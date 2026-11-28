@@ -69,4 +69,4 @@ and rewrites *only* the marker line below — the prose above is
 maintained here by hand and does not auto-update, so a codec added
 upstream will not be described until this file is edited.
 
-Synced at upstream commit: `7b458cff0fc9c397f671c422db4770c72fc22f5c` (perf(mp3): decode ~17x faster — tables instead of libm in the inner loops).
+Synced at upstream commit: `a3ead9b4c292e331bfb52bc90380ec2999166d2c` (Merge pull request #5 from CrispStrobe/contrib/sjk7-msvc-gapless).
