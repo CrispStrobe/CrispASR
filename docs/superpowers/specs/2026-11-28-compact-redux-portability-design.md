@@ -1,0 +1,7 @@
+# Compact Redux portability and acceleration
+
+The follow-up is approved for the same compact Redux model and checksum. Keep the original file directly usable through CrispASR while qualifying CPU builds independently on Windows, Linux, Android, macOS and iOS. Hardware offload must be demonstrated on the actual device, not inferred from a compiled backend. Do not publish artifacts, change global tools, consume paid services, or use private devices without separate authority.
+
+Reuse the Windows draft's packed CPU implementation as the portable baseline and add the reference Arm NEON kernel where applicable. Extend the existing linked and dynamically loaded ggml build layouts rather than adding a new downloader or model format. Prevent mixing stock and compact-enabled ggml backend modules by separating their module compatibility version. Keep ordinary builds and the public CrispASR ABI unchanged.
+
+For accelerators, prefer an existing packed kernel port with real numeric coverage, then route this model only when the device demonstrably supports its packed matrix multiplies. Keep CPU fallback when an accelerator does not support this format. Do not substitute expanded weights and call that packed execution. CUDA and Vulkan are separate ports; Metal and Hexagon require explicit backend work or independently proven capability. Other CrispASR accelerators remain subject to the same per-device gate.
