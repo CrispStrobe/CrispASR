@@ -3767,10 +3767,10 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
                 std::string dir = model_path;
                 const size_t cut = dir.find_last_of("/\\");
                 dir = cut == std::string::npos ? std::string(".") : dir.substr(0, cut);
-                const std::string near = dir + "/ggml-silero-v6.2.0.bin";
-                if (FILE* f = std::fopen(near.c_str(), "rb")) {
+                const std::string adjacent_vad = dir + "/ggml-silero-v6.2.0.bin";
+                if (FILE* f = std::fopen(adjacent_vad.c_str(), "rb")) {
                     std::fclose(f);
-                    vp = near;
+                    vp = adjacent_vad;
                 } else {
                     vp = crispasr_managed_download("ggml-silero-v6.2.0.bin",
                                                    "https://huggingface.co/ggml-org/whisper-vad/resolve/"
