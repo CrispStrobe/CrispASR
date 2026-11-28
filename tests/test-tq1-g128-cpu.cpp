@@ -1,6 +1,7 @@
 // Verify the on-disk block against independent expected values, not ggml's own packer.
 #include "ggml.h"
-#include "ggml-cpu.h"
+#include "ggml-alloc.h"
+#include "ggml-backend.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -28,7 +29,18 @@ static bool gguf_accepts_type(unsigned char type) {
     return true;
 }
 
-int main() {
+static bool rejects_stock_plugin(const char* path) {
+    bool mismatch = false;
+    ggml_log_set([](ggml_log_level, const char* text, void* data) {
+        if (std::strstr(text, "incompatible API version"))
+            *static_cast<bool*>(data) = true;
+    }, &mismatch);
+    const auto plugin = ggml_backend_load(path);
+    ggml_log_set(nullptr, nullptr);
+    return !plugin && mismatch;
+}
+
+int main(int argc, char** argv) {
     constexpr auto packed_type = static_cast<ggml_type>(96);
     if (GGML_TYPE_COUNT <= 96 || ggml_blck_size(packed_type) != 256 || ggml_type_size(packed_type) != 56) {
         std::fprintf(stderr, "missing packed type 96 (256 weights in 56 bytes)\n");
@@ -44,6 +56,22 @@ int main() {
             return 1;
         }
     }
+    // A stock plugin can accidentally be on PATH; it is not compatible with this type table.
+    if (argc >= 2 && !rejects_stock_plugin(argv[1])) {
+        std::fprintf(stderr, "stock module was not rejected for an incompatible API version\n");
+        return 1;
+    }
+#ifdef GGML_BACKEND_DL
+    if (argc == 3)
+        ggml_backend_load_all_from_path(argv[2]);
+    else
+        ggml_backend_load_all();
+#endif
+    ggml_backend_t cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+    if (!cpu) {
+        std::fprintf(stderr, "no matching ggml CPU backend was registered\n");
+        return 1;
+    }
     // The first group is all +1 at fp16 scale 1; the second is all -1 at fp16 scale 2.
     std::array<unsigned char, 2 * 56> packed{};
     std::fill_n(packed.begin(), 24, 255);
@@ -56,25 +84,42 @@ int main() {
     packed[56] = 185;
     packed[56 + 53] = 0x3c;
 
-    ggml_context* ctx = ggml_init({64 * 1024, nullptr, false});
+    ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
     ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, 512, 1);
-    std::memcpy(weights->data, packed.data(), packed.size());
-    ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 512, 2);
-    auto* values = static_cast<float*>(input->data);
-    std::fill_n(values, 512, 1.0f);
+    ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 512, 3);
+    std::array<float, 1536> values{};
+    std::fill_n(values.data(), 512, 1.0f);
     values[272] = -1.0f;
-    std::fill_n(values + 512, 512, 2.0f);
-    std::fill_n(values + 640, 128, -2.0f);
+    std::fill_n(values.data() + 512, 512, 2.0f);
+    std::fill_n(values.data() + 640, 128, -2.0f);
     ggml_tensor* output = ggml_mul_mat(ctx, weights, input);
     ggml_cgraph* graph = ggml_new_graph_custom(ctx, 16, false);
     ggml_build_forward_expand(graph, output);
-    const auto status = ggml_graph_compute_with_ctx(ctx, graph, 1);
-    const auto* out = static_cast<const float*>(output->data);
+    auto* buffer = ggml_backend_alloc_ctx_tensors(ctx, cpu);
+    if (!buffer || !ggml_backend_supports_op(cpu, output)) {
+        std::fprintf(stderr, "CPU backend cannot allocate or execute packed matmul\n");
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(cpu);
+        return 1;
+    }
+    ggml_backend_tensor_set(weights, packed.data(), 0, packed.size());
+    ggml_backend_tensor_set(input, values.data(), 0, sizeof(values));
+    const auto status = ggml_backend_graph_compute(cpu, graph);
+    std::array<float, 3> out{};
+    std::array<unsigned char, 2 * 56> stored{};
+    if (status == GGML_STATUS_SUCCESS) {
+        ggml_backend_tensor_get(output, out.data(), 0, sizeof(out));
+        ggml_backend_tensor_get(weights, stored.data(), 0, stored.size());
+    }
     const bool ok = status == GGML_STATUS_SUCCESS && std::fabs(out[0] + 126.0f) <= 0.01f &&
-                    std::fabs(out[1] - 768.0f) <= 0.01f &&
-                    std::memcmp(weights->data, packed.data(), packed.size()) == 0;
+                    std::fabs(out[1] - 768.0f) <= 0.01f && out[2] == 0.0f &&
+                    stored == packed;
     if (!ok)
-        std::fprintf(stderr, "packed matmul: status=%d actual=[%g,%g] expected=[-126,768]\n", status, out[0], out[1]);
+        std::fprintf(stderr, "packed matmul: status=%d actual=[%g,%g,%g] expected=[-126,768,0]\n",
+                     status, out[0], out[1], out[2]);
+    ggml_backend_buffer_free(buffer);
     ggml_free(ctx);
+    ggml_backend_free(cpu);
     return ok ? 0 : 1;
 }

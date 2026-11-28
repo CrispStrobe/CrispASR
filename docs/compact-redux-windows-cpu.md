@@ -11,7 +11,7 @@ cmake --build build-redux-cpu --target crispasr-lib crispasr-cli test-tq1-g128-c
 build-redux-cpu\bin\crispasr.exe -t 4 -m .bench-models\parakeet-redux-0.6b-TQ1_Q8_0.gguf -f samples\jfk.wav -l en
 ```
 
-The build option is off by default and requires bundled ggml at the pinned revision. It patches an exported copy inside the build directory, leaving the submodule and the model file unchanged. The compact profile forces its own CPU path even when GPU use is enabled in the application. Builds with dynamically loaded ggml backend modules (`GGML_BACKEND_DL`) are not supported by this draft. Do not mix the resulting executables or library with ggml DLLs from another build.
+The build option is off by default and requires bundled ggml at the pinned revision. It patches an exported copy inside the build directory, leaving the submodule and the model file unchanged. The compact profile forces its own CPU path even when GPU use is enabled in the application. With `GGML_BACKEND_DL=ON`, build and distribute the matching CPU module with the application: the compact build uses a separate internal backend compatibility ID and rejects stock modules. This does not change the public CrispASR ABI. Do not mix the resulting executables or library with ggml DLLs from another build.
 
 To check the CPU kernel and full application path:
 

@@ -2,7 +2,7 @@
 
 Windows x64 CPU draft implemented on `feat/compact-redux-tq1-g128`: the original 159,121,504-byte Redux GGUF transcribes through the C session ABI and CLI with 264 resident packed encoder tensors. See [build and test instructions](docs/compact-redux-windows-cpu.md). Next lane: qualify Linux, macOS, Android and iOS CPU on the same fixture before qualifying accelerator placement and performance per backend.
 
-Portability and acceleration follow-up claimed on the same branch. Start with module compatibility and Arm CPU, then qualify packed offload per backend: [design](docs/superpowers/specs/2026-11-28-compact-redux-portability-design.md) and [plan](docs/superpowers/plans/2026-11-28-compact-redux-portability.md).
+Portability follow-up on the same branch: matching dynamic CPU modules and the Arm NEON kernel are implemented. See [qualification and toolchain status](docs/compact-redux-portability.md), [design](docs/superpowers/specs/2026-11-28-compact-redux-portability-design.md), and [remaining plan](docs/superpowers/plans/2026-11-28-compact-redux-portability.md).
 
 ### Silero VAD v6.3 — now the `--vad` default (2026-11-27)
 

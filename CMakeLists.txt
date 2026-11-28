@@ -294,10 +294,6 @@ option(CRISPASR_COMPACT_REDUX "Build the experimental packed Parakeet Redux CPU 
 if (CRISPASR_COMPACT_REDUX AND (CRISPASR_USE_SYSTEM_GGML OR TARGET ggml))
     message(FATAL_ERROR "CRISPASR_COMPACT_REDUX requires CrispASR's bundled ggml")
 endif()
-if (CRISPASR_COMPACT_REDUX AND GGML_BACKEND_DL)
-    message(FATAL_ERROR "CRISPASR_COMPACT_REDUX does not support dynamic ggml backend modules (GGML_BACKEND_DL)")
-endif()
-
 if (NOT TARGET ggml)
     if (CRISPASR_USE_SYSTEM_GGML)
         find_package(ggml REQUIRED)
