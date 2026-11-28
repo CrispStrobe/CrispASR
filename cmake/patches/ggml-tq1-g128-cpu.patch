@@ -1,0 +1,426 @@
+Adapted from NairoDorian/transcribe.cpp at ba949120d60f29daaaa13eec65b9c28c2c2112a6, patches/ggml/0003-tq1_g128-ternary.patch. See LICENSE-transcribe.cpp.
+
+diff --git a/include/ggml.h b/include/ggml.h
+--- a/include/ggml.h
++++ b/include/ggml.h
+@@ -260,7 +260,9 @@
+         GGML_TYPE_Q1_0    = 41,
+         GGML_TYPE_Q2_0    = 42,
+         GGML_TYPE_F8_E4M3 = 43,
+-        GGML_TYPE_COUNT   = 44,
++        // Downstream GGUF compatibility: preserve every upstream ID; 44 through 95 remain unassigned.
++        GGML_TYPE_TQ1_G128 = 96,
++        GGML_TYPE_COUNT   = 97,
+     };
+ 
+     // [TAG_GGML_PREC]
+diff --git a/src/ggml-common.h b/src/ggml-common.h
+--- a/src/ggml-common.h
++++ b/src/ggml-common.h
+@@ -286,6 +286,22 @@
+     ggml_half d;
+ } block_tq2_0;
+ static_assert(sizeof(block_tq2_0) == sizeof(ggml_half) + QK_K / 4, "wrong tq2_0 block size/padding");
++
++// 1.75 bpw: ternary codes {-1, 0, +1} with one fp16 scale per 128 weights
++// (moondream thrush-ternary-v2 and similar group-128 ternary checkpoints).
++// A block is two independent 128-weight groups; group g uses qs[24g..24g+23],
++// qh[2g..2g+1] and d[g]. Within a group the trits follow TQ1_0's layout scaled
++// by one half: 16 qs bytes x 5 trits (elements 0..79, stride 16), 8 qs bytes x
++// 5 trits (80..119, stride 8), 2 qh bytes x 4 trits (120..127, stride 2). A
++// byte holds its trits most-significant first, stored as ceil(v * 256 / 243)
++// so trit n decodes as ((uint8_t)(q * 3^n) * 3) >> 8, exactly like TQ1_0.
++#define QK_TQ1_G128 128
++typedef struct {
++    uint8_t   qs[48];                    // 24 per group
++    uint8_t   qh[4];                     //  2 per group
++    ggml_half d[QK_K/QK_TQ1_G128];       // one scale per group
++} block_tq1_g128;
++static_assert(sizeof(block_tq1_g128) == 2*sizeof(ggml_half) + 52, "wrong tq1_g128 block size/padding");
+ 
+ //
+ // Super-block quantization structures
+diff --git a/src/ggml-cpu/arch-fallback.h b/src/ggml-cpu/arch-fallback.h
+--- a/src/ggml-cpu/arch-fallback.h
++++ b/src/ggml-cpu/arch-fallback.h
+@@ -1,5 +1,9 @@
+ 
+ #pragma once
++
++#if !defined(__x86_64__) && !defined(__i386__) && !defined(_M_IX86) && !defined(_M_X64) || defined(GGML_CPU_GENERIC)
++#define ggml_vec_dot_tq1_g128_q8_K_generic ggml_vec_dot_tq1_g128_q8_K
++#endif
+ 
+ // Rename `_generic` functions if no native implementation is available.
+ // This effectively selects the generic implementation.
+diff --git a/src/ggml-cpu/arch/x86/quants.c b/src/ggml-cpu/arch/x86/quants.c
+--- a/src/ggml-cpu/arch/x86/quants.c
++++ b/src/ggml-cpu/arch/x86/quants.c
+@@ -1455,6 +1455,86 @@
+     }
+ 
+     *s = sumf;
++}
++
++void ggml_vec_dot_tq1_g128_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
++    assert(nrc == 1);
++    UNUSED(nrc);
++    UNUSED(bx);
++    UNUSED(by);
++    UNUSED(bs);
++
++#if defined(__AVX2__)
++    const block_tq1_g128 * GGML_RESTRICT x = vx;
++    const block_q8_K     * GGML_RESTRICT y = vy;
++
++    const int nb = n / QK_K;
++
++    static const uint16_t pow3[5] = {1, 3, 9, 27, 81};
++    const __m256i mask8  = _mm256_set1_epi16(0xFF);
++    const __m256i three  = _mm256_set1_epi16(3);
++    const __m128i mask8s = _mm_set1_epi16(0xFF);
++    const __m128i threes = _mm_set1_epi16(3);
++
++    float sumf = 0.0f;
++
++    for (int i = 0; i < nb; ++i) {
++        float blk = 0.0f;
++        for (int g = 0; g < 2; ++g) {
++            const uint8_t * qs = x[i].qs + 24*g;
++            const uint8_t * qh = x[i].qh + 2*g;
++            const int8_t  * q8 = y[i].qs + 128*g;
++
++            // Sum of code * q over the group, codes in {0, 1, 2}.
++            __m256i acc = _mm256_setzero_si256();
++            __m128i accs = _mm_setzero_si128();
++
++            // elements 0..79: 16 bytes, trit l covers elements 16 l .. 16 l + 15
++            const __m256i qa = _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *) qs));
++            // elements 80..119: 8 bytes, trit l covers 80 + 8 l .. 80 + 8 l + 7
++            const __m128i qb = _mm_cvtepu8_epi16(_mm_loadl_epi64((const __m128i *) (qs + 16)));
++            for (int l = 0; l < 5; ++l) {
++                const __m256i p  = _mm256_set1_epi16((short) pow3[l]);
++                const __m256i ta = _mm256_and_si256(_mm256_mullo_epi16(qa, p), mask8);
++                const __m256i ca = _mm256_srli_epi16(_mm256_mullo_epi16(ta, three), 8);
++                const __m256i ya = _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *) (q8 + 16*l)));
++                acc = _mm256_add_epi32(acc, _mm256_madd_epi16(ca, ya));
++
++                const __m128i ps = _mm_set1_epi16((short) pow3[l]);
++                const __m128i tb = _mm_and_si128(_mm_mullo_epi16(qb, ps), mask8s);
++                const __m128i cb = _mm_srli_epi16(_mm_mullo_epi16(tb, threes), 8);
++                const __m128i yb = _mm_cvtepi8_epi16(_mm_loadl_epi64((const __m128i *) (q8 + 80 + 8*l)));
++                accs = _mm_add_epi32(accs, _mm_madd_epi16(cb, yb));
++            }
++
++            __m128i s4 = _mm_add_epi32(_mm256_castsi256_si128(acc), _mm256_extracti128_si256(acc, 1));
++            s4 = _mm_add_epi32(s4, accs);
++            s4 = _mm_hadd_epi32(s4, s4);
++            s4 = _mm_hadd_epi32(s4, s4);
++            int sum = _mm_cvtsi128_si32(s4);
++
++            // elements 120..127: 2 bytes x 4 trits
++            for (int l = 0; l < 4; ++l) {
++                for (int j = 0; j < 2; ++j) {
++                    const uint8_t q = qh[j] * (uint8_t) pow3[l];
++                    sum += (((uint16_t) q * 3) >> 8) * q8[120 + j + 2*l];
++                }
++            }
++
++            // codes are weight + 1: subtract the group's activation sum
++            int qsum = 0;
++            for (int k = 0; k < 8; ++k) {
++                qsum += y[i].bsums[8*g + k];
++            }
++            blk += (float) (sum - qsum) * GGML_CPU_FP16_TO_FP32(x[i].d[g]);
++        }
++        sumf += blk * y[i].d;
++    }
++
++    *s = sumf;
++#else
++    ggml_vec_dot_tq1_g128_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
++#endif
+ }
+ 
+ void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+diff --git a/src/ggml-cpu/ggml-cpu.c b/src/ggml-cpu/ggml-cpu.c
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -418,6 +418,12 @@
+     [GGML_TYPE_TQ2_0] = {
+         .from_float               = quantize_row_tq2_0,
+         .vec_dot                  = ggml_vec_dot_tq2_0_q8_K,
++        .vec_dot_type             = GGML_TYPE_Q8_K,
++        .nrows                    = 1,
++    },
++    [GGML_TYPE_TQ1_G128] = {
++        .from_float               = quantize_row_tq1_g128,
++        .vec_dot                  = ggml_vec_dot_tq1_g128_q8_K,
+         .vec_dot_type             = GGML_TYPE_Q8_K,
+         .nrows                    = 1,
+     },
+diff --git a/src/ggml-cpu/quants.c b/src/ggml-cpu/quants.c
+--- a/src/ggml-cpu/quants.c
++++ b/src/ggml-cpu/quants.c
+@@ -108,6 +108,12 @@
+ }
+ 
+ // ====================== Ternary (de)-quantization (BitNet b1.58 and TriLMs)
++
++void quantize_row_tq1_g128(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
++    assert(k % QK_K == 0);
++    block_tq1_g128 * GGML_RESTRICT y = vy;
++    quantize_row_tq1_g128_ref(x, y, k);
++}
+ 
+ void quantize_row_tq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
+     assert(k % QK_K == 0);
+@@ -575,6 +581,53 @@
+         }
+ 
+         sumf += (float) sum * (GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d);
++    }
++
++    *s = sumf;
++}
++
++void ggml_vec_dot_tq1_g128_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
++    assert(nrc == 1);
++    UNUSED(nrc);
++    UNUSED(bx);
++    UNUSED(by);
++    UNUSED(bs);
++
++    const block_tq1_g128 * GGML_RESTRICT x = vx;
++    const block_q8_K     * GGML_RESTRICT y = vy;
++
++    const int nb = n / QK_K;
++
++    const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++
++    float sumf = 0.0f;
++
++    for (int i = 0; i < nb; ++i) {
++        float blk = 0.0f;
++        for (int g = 0; g < 2; ++g) {
++            const uint8_t * qs = x[i].qs + 24*g;
++            const uint8_t * qh = x[i].qh + 2*g;
++            const int8_t  * q8 = y[i].qs + 128*g;
++            int sum = 0;
++            for (int l = 0; l < 5; ++l) {
++                for (int m = 0; m < 16; ++m) {
++                    const uint8_t q = qs[m] * pow3[l];
++                    sum += ((((uint16_t) q * 3) >> 8) - 1) * q8[m + 16*l];
++                }
++                for (int m = 0; m < 8; ++m) {
++                    const uint8_t q = qs[16 + m] * pow3[l];
++                    sum += ((((uint16_t) q * 3) >> 8) - 1) * q8[80 + m + 8*l];
++                }
++            }
++            for (int l = 0; l < 4; ++l) {
++                for (int j = 0; j < 2; ++j) {
++                    const uint8_t q = qh[j] * pow3[l];
++                    sum += ((((uint16_t) q * 3) >> 8) - 1) * q8[120 + j + 2*l];
++                }
++            }
++            blk += (float) sum * GGML_CPU_FP16_TO_FP32(x[i].d[g]);
++        }
++        sumf += blk * y[i].d;
+     }
+ 
+     *s = sumf;
+diff --git a/src/ggml-cpu/quants.h b/src/ggml-cpu/quants.h
+--- a/src/ggml-cpu/quants.h
++++ b/src/ggml-cpu/quants.h
+@@ -33,6 +33,7 @@
+ void quantize_row_q8_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ 
+ void quantize_row_tq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
++void quantize_row_tq1_g128(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ 
+ void quantize_row_iq4_nl (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+@@ -58,6 +59,7 @@
+ void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
+ void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
++void ggml_vec_dot_tq1_g128_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
+ void ggml_vec_dot_iq2_xxs_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+@@ -86,6 +88,7 @@
+ void ggml_vec_dot_nvfp4_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
+ void ggml_vec_dot_tq1_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
++void ggml_vec_dot_tq1_g128_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_tq2_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ 
+ void ggml_vec_dot_q2_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+diff --git a/src/ggml-quants.c b/src/ggml-quants.c
+--- a/src/ggml-quants.c
++++ b/src/ggml-quants.c
+@@ -2423,6 +2423,84 @@
+                 y[i].qs[j + m] = q;
+             }
+             x += 4*32;
++        }
++    }
++}
++
++// Pack one 128-weight group of codes (values 0, 1, 2 = weight -1, 0, +1) into
++// its 24 qs + 2 qh bytes. Shared by the float quantizer below and by
++// converters that already hold exact ternary codes.
++static void tq1_g128_pack_group(const uint8_t * GGML_RESTRICT c, uint8_t * GGML_RESTRICT qs, uint8_t * GGML_RESTRICT qh) {
++    // elements 0..79: 16 bytes x 5 trits, element m + 16 n
++    for (int m = 0; m < 16; ++m) {
++        uint16_t q = 0;
++        for (int n = 0; n < 5; ++n) { q = q*3 + c[m + 16*n]; }
++        qs[m] = (uint8_t)((q * 256 + (243 - 1)) / 243);
++    }
++    // elements 80..119: 8 bytes x 5 trits, element 80 + m + 8 n
++    for (int m = 0; m < 8; ++m) {
++        uint16_t q = 0;
++        for (int n = 0; n < 5; ++n) { q = q*3 + c[80 + m + 8*n]; }
++        qs[16 + m] = (uint8_t)((q * 256 + (243 - 1)) / 243);
++    }
++    // elements 120..127: 2 bytes x 4 trits, element 120 + j + 2 n; the fifth
++    // (least significant) trit is padding 0
++    for (int j = 0; j < 2; ++j) {
++        uint16_t q = 0;
++        for (int n = 0; n < 4; ++n) { q = q*3 + c[120 + j + 2*n]; }
++        q *= 3;
++        qh[j] = (uint8_t)((q * 256 + (243 - 1)) / 243);
++    }
++}
++
++void quantize_row_tq1_g128_ref(const float * GGML_RESTRICT x, block_tq1_g128 * GGML_RESTRICT y, int64_t k) {
++    assert(k % QK_K == 0);
++    uint8_t c[QK_TQ1_G128];
++    for (int64_t i = 0; i < k / QK_K; ++i) {
++        for (int g = 0; g < 2; ++g) {
++            const float * xg = x + i*QK_K + g*QK_TQ1_G128;
++            float amax = 0.0f;
++            for (int j = 0; j < QK_TQ1_G128; ++j) { amax = MAX(amax, fabsf(xg[j])); }
++            const float id = amax ? 1.0f/amax : 0.0f;
++            for (int j = 0; j < QK_TQ1_G128; ++j) { c[j] = (uint8_t)(lroundf(xg[j] * id) + 1); }
++            tq1_g128_pack_group(c, y[i].qs + 24*g, y[i].qh + 2*g);
++            y[i].d[g] = GGML_FP32_TO_FP16(amax);
++        }
++    }
++}
++
++size_t quantize_tq1_g128(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
++    (void)quant_weights; // not used
++    const size_t row_size = ggml_row_size(GGML_TYPE_TQ1_G128, n_per_row);
++    quantize_row_tq1_g128_ref(src, dst, (int64_t)nrow*n_per_row);
++    return nrow * row_size;
++}
++
++void dequantize_row_tq1_g128(const block_tq1_g128 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
++    assert(k % QK_K == 0);
++    const uint8_t pow3[5] = {1, 3, 9, 27, 81};
++    for (int64_t i = 0; i < k / QK_K; ++i) {
++        for (int g = 0; g < 2; ++g) {
++            const float d = GGML_FP16_TO_FP32(x[i].d[g]);
++            const uint8_t * qs = x[i].qs + 24*g;
++            const uint8_t * qh = x[i].qh + 2*g;
++            float * yg = y + i*QK_K + g*QK_TQ1_G128;
++            for (int n = 0; n < 5; ++n) {
++                for (int m = 0; m < 16; ++m) {
++                    const uint8_t q = qs[m] * pow3[n];
++                    yg[m + 16*n] = (float)((((uint16_t) q * 3) >> 8) - 1) * d;
++                }
++                for (int m = 0; m < 8; ++m) {
++                    const uint8_t q = qs[16 + m] * pow3[n];
++                    yg[80 + m + 8*n] = (float)((((uint16_t) q * 3) >> 8) - 1) * d;
++                }
++            }
++            for (int n = 0; n < 4; ++n) {
++                for (int j = 0; j < 2; ++j) {
++                    const uint8_t q = qh[j] * pow3[n];
++                    yg[120 + j + 2*n] = (float)((((uint16_t) q * 3) >> 8) - 1) * d;
++                }
++            }
+         }
+     }
+ }
+@@ -5709,6 +5787,17 @@
+             {
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_tq2_0, data, nb);
+             } break;
++        case GGML_TYPE_TQ1_G128:
++            {
++                const block_tq1_g128 * q = (const block_tq1_g128 *) data;
++                for (size_t i = 0; i < nb; ++i) {
++                    for (int g = 0; g < 2; ++g) {
++                        if (!validate_fp16(q[i].d[g], i)) {
++                            return false;
++                        }
++                    }
++                }
++            } break;
+         case GGML_TYPE_IQ1_S:
+             {
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_iq1_s, data, nb);
+diff --git a/src/ggml-quants.h b/src/ggml-quants.h
+--- a/src/ggml-quants.h
++++ b/src/ggml-quants.h
+@@ -35,6 +35,7 @@
+ GGML_API void quantize_row_q8_K_ref(const float * GGML_RESTRICT x, block_q8_K * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void quantize_row_tq1_0_ref(const float * GGML_RESTRICT x, block_tq1_0 * GGML_RESTRICT y, int64_t k);
++GGML_API void quantize_row_tq1_g128_ref(const float * GGML_RESTRICT x, block_tq1_g128 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_tq2_0_ref(const float * GGML_RESTRICT x, block_tq2_0 * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void quantize_row_iq3_xxs_ref(const float * GGML_RESTRICT x, block_iq3_xxs * GGML_RESTRICT y, int64_t k);
+@@ -65,6 +66,7 @@
+ GGML_API void dequantize_row_q8_K(const block_q8_K * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void dequantize_row_tq1_0(const block_tq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
++GGML_API void dequantize_row_tq1_g128(const block_tq1_g128 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ 
+ GGML_API void dequantize_row_iq2_xxs(const block_iq2_xxs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+@@ -89,6 +91,7 @@
+ GGML_API size_t quantize_iq3_s  (const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ 
+ GGML_API size_t quantize_tq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
++GGML_API size_t quantize_tq1_g128(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_tq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ 
+ GGML_API size_t quantize_q2_K(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+diff --git a/src/ggml.c b/src/ggml.c
+--- a/src/ggml.c
++++ b/src/ggml.c
+@@ -942,6 +942,14 @@
+         .to_float                 = (ggml_to_float_t) dequantize_row_tq2_0,
+         .from_float_ref           = (ggml_from_float_t) quantize_row_tq2_0_ref,
+     },
++    [GGML_TYPE_TQ1_G128] = {
++        .type_name                = "tq1_g128",
++        .blck_size                = QK_K,
++        .type_size                = sizeof(block_tq1_g128),
++        .is_quantized             = true,
++        .to_float                 = (ggml_to_float_t) dequantize_row_tq1_g128,
++        .from_float_ref           = (ggml_from_float_t) quantize_row_tq1_g128_ref,
++    },
+     [36] = { // GGML_TYPE_IQ4_NL_4_4
+         .type_name                = "TYPE_IQ4_NL_4_4 REMOVED, use IQ4_NL with runtime repacking",
+         .blck_size                = 0,
+@@ -1375,7 +1383,7 @@
+ const char * ggml_type_name(enum ggml_type type) {
+     assert(type >= 0);
+     assert(type < GGML_TYPE_COUNT);
+-    return type_traits[type].type_name;
++    return type_traits[type].type_name ? type_traits[type].type_name : "unassigned";
+ }
+ 
+ bool ggml_is_quantized(enum ggml_type type) {
+@@ -8284,6 +8292,7 @@
+         case GGML_TYPE_Q6_K:    result = quantize_q6_K   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_TQ1_0:   result = quantize_tq1_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_TQ2_0:   result = quantize_tq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
++        case GGML_TYPE_TQ1_G128: result = quantize_tq1_g128(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ3_XXS: result = quantize_iq3_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;

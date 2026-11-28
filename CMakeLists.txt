@@ -290,6 +290,14 @@ endif()
 # build the library
 #
 
+option(CRISPASR_COMPACT_REDUX "Build the experimental packed Parakeet Redux CPU path" OFF)
+if (CRISPASR_COMPACT_REDUX AND (CRISPASR_USE_SYSTEM_GGML OR TARGET ggml))
+    message(FATAL_ERROR "CRISPASR_COMPACT_REDUX requires CrispASR's bundled ggml")
+endif()
+if (CRISPASR_COMPACT_REDUX AND GGML_BACKEND_DL)
+    message(FATAL_ERROR "CRISPASR_COMPACT_REDUX does not support dynamic ggml backend modules (GGML_BACKEND_DL)")
+endif()
+
 if (NOT TARGET ggml)
     if (CRISPASR_USE_SYSTEM_GGML)
         find_package(ggml REQUIRED)
@@ -346,7 +354,24 @@ if (NOT TARGET ggml)
             endif()
         endif()
 
-        add_subdirectory(ggml)
+        if (CRISPASR_COMPACT_REDUX)
+            include(cmake/CrispasrCompactRedux.cmake)
+            crispasr_prepare_compact_ggml(_crispasr_ggml_src)
+            # The exported source is inside our Git worktree; do not report CrispASR's HEAD as ggml's provenance.
+            set(GGML_BUILD_COMMIT "7c0a928-redux-cpu")
+            set(GIT_EXE "")
+            add_subdirectory("${_crispasr_ggml_src}" ggml)
+            unset(GIT_EXE)
+            add_compile_definitions(CRISPASR_COMPACT_REDUX)
+            add_executable(test-tq1-g128-cpu EXCLUDE_FROM_ALL tests/test-tq1-g128-cpu.cpp)
+            target_link_libraries(test-tq1-g128-cpu PRIVATE ggml)
+            if (CRISPASR_BUILD_TESTS)
+                set_property(TARGET test-tq1-g128-cpu PROPERTY EXCLUDE_FROM_ALL FALSE)
+                add_test(NAME test-tq1-g128-cpu COMMAND test-tq1-g128-cpu)
+            endif()
+        else()
+            add_subdirectory(ggml)
+        endif()
         if(WIN32 AND MSVC AND GGML_CUDA AND TARGET ggml-cuda AND NOT GGML_CUDA_NO_VMM)
             # CUDA 12's CUDA::cuda_driver target normally gives ggml-cuda.dll a
             # process-start import of nvcuda.dll. That prevents even --version

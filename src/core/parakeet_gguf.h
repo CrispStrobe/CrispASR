@@ -2,6 +2,10 @@
 
 #include "gguf.h"
 
+#ifdef CRISPASR_COMPACT_REDUX
+#include "parakeet_compact_redux.h"
+#endif
+
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -43,9 +47,39 @@ inline const char* string_value(const gguf_context* ctx, const char* key, const 
     return i >= 0 && gguf_get_kv_type(ctx, i) == GGUF_TYPE_STRING ? gguf_get_val_str(ctx, i) : fallback;
 }
 
-inline bool reject_external(const gguf_context* ctx, const char* path) {
-    if (!external_schema(ctx))
+inline bool compact_redux(const gguf_context* ctx) {
+#ifdef CRISPASR_COMPACT_REDUX
+    return core_parakeet_redux::matches(ctx);
+#else
+    (void)ctx;
+    return false;
+#endif
+}
+
+inline bool packed_tensors(const gguf_context* ctx) {
+#ifdef CRISPASR_COMPACT_REDUX
+    for (int64_t i = 0; i < gguf_get_n_tensors(ctx); ++i)
+        if (gguf_get_tensor_type(ctx, i) == GGML_TYPE_TQ1_G128)
+            return true;
+#else
+    (void)ctx;
+#endif
+    return false;
+}
+
+inline bool unsupported_schema(const gguf_context* ctx, bool allow_compact) {
+    return (external_schema(ctx) || packed_tensors(ctx)) && (!allow_compact || !compact_redux(ctx));
+}
+
+inline bool reject_external(const gguf_context* ctx, const char* path, bool allow_compact = true) {
+    if (!unsupported_schema(ctx, allow_compact))
         return false;
+    if (packed_tensors(ctx)) {
+        fprintf(stderr,
+                "crispasr: unsupported packed Parakeet GGUF '%s'; TQ1_G128 needs the validated compact Redux profile "
+                "and the parakeet backend.\n", path);
+        return true;
+    }
     fprintf(stderr,
             "crispasr: unsupported Parakeet GGUF architecture/layout for '%s' (model '%s', architecture '%s'): "
             "transcribe.cpp schema is not supported by CrispASR. This is not evidence of a pure-CTC model; "
@@ -54,7 +88,7 @@ inline bool reject_external(const gguf_context* ctx, const char* path) {
     return true;
 }
 
-inline bool reject_external_file(const char* path, bool report = true) {
+inline bool reject_external_file(const char* path, bool report = true, bool allow_compact = true) {
     if (!path || !*path)
         return false;
     // Legacy Whisper and ONNX inputs must not produce GGUF bad-magic errors.
@@ -71,7 +105,8 @@ inline bool reject_external_file(const char* path, bool report = true) {
     gguf_context* ctx = gguf_init_from_file(path, params);
     if (!ctx)
         return false;
-    const bool rejected = report ? reject_external(ctx, path) : external_schema(ctx);
+    const bool rejected =
+        report ? reject_external(ctx, path, allow_compact) : unsupported_schema(ctx, allow_compact);
     gguf_free(ctx);
     return rejected;
 }

@@ -44,6 +44,7 @@
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/ctc.h"
 #include "core/fastconformer.h"
+#include "core/mel.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -251,6 +252,7 @@ struct parakeet_joint {
 
 struct parakeet_model {
     parakeet_hparams hparams;
+    bool compact_redux = false;
 
     // Mel preprocessor weights (baked into the .nemo checkpoint)
     ggml_tensor* mel_fb = nullptr;     // (1, n_mels, n_fft/2+1)
@@ -294,6 +296,9 @@ struct parakeet_model {
     core_conformer::PwRepackBuf pw_q8;
     // Fused Q/K/V weight concat (issue #81, CRISPASR_FC_FUSED_QKV)
     core_conformer::PwRepackBuf qkv_fused;
+#ifdef CRISPASR_COMPACT_REDUX
+    core_conformer::PwRepackBuf redux_constants;
+#endif
 
     std::map<std::string, ggml_tensor*> tensors;
 };
@@ -400,6 +405,69 @@ static bool parakeet_ffn_mode(const char* mode) {
     return e && std::strcmp(e, mode) == 0;
 }
 
+#ifdef CRISPASR_COMPACT_REDUX
+static bool parakeet_bind_redux_weights(parakeet_model& model, ggml_backend_t backend) {
+    namespace redux = core_parakeet_redux;
+    decltype(model.tensors) mapped;
+    if (!redux::visit_weights([&](const std::string& external, const std::string& native, ggml_type type,
+                                  const int64_t* shape) {
+            auto it = model.tensors.find(external);
+            if (it == model.tensors.end() || it->second->type != type ||
+                !std::equal(shape, shape + 4, it->second->ne))
+                return false;
+            return mapped.emplace(native, it->second).second;
+        }))
+        return false;
+
+    // transcribe.cpp derives the frontend and combines LSTM biases. Supply the small missing constants without touching encoder weights.
+    auto& constants = model.redux_constants;
+    constants.ctx = ggml_init({(redux::layers + 4) * ggml_tensor_overhead(), nullptr, true});
+    if (!constants.ctx)
+        return false;
+    const auto make = [&](const std::string& name, int n) {
+        ggml_tensor* t = ggml_new_tensor_1d(constants.ctx, GGML_TYPE_F32, n);
+        ggml_set_name(t, name.c_str());
+        mapped.emplace(name, t);
+        return t;
+    };
+    ggml_tensor* window = make("preprocessor.window", redux::win);
+    ggml_tensor* fb = make("preprocessor.fb", redux::mels * (redux::fft / 2 + 1));
+    for (int i = 0; i < redux::layers; ++i)
+        make("encoder.layers." + std::to_string(i) + ".conv.dw.bias", redux::width);
+    for (int i = 0; i < 2; ++i)
+        make("decoder.lstm." + std::to_string(i) + ".b_hh", 4 * redux::hidden);
+    constants.buf = ggml_backend_alloc_ctx_tensors(constants.ctx, backend);
+    if (!constants.buf)
+        return false;
+    ggml_backend_buffer_clear(constants.buf, 0);
+    float hann[redux::win];
+    for (int i = 0; i < redux::win; ++i)
+        hann[i] = static_cast<float>(0.5 - 0.5 * std::cos(6.283185307179586 * i / (redux::win - 1)));
+    const auto filters = core_mel::build_slaney_fb(redux::rate, redux::fft, redux::mels, 0.0f, redux::rate / 2.0f);
+    ggml_backend_tensor_set(window, hann, 0, sizeof(hann));
+    ggml_backend_tensor_set(fb, filters.data(), 0, filters.size() * sizeof(float));
+    model.tensors = std::move(mapped);
+    return true;
+}
+
+static bool parakeet_check_redux_encoder(const parakeet_model& model) {
+    size_t count = 0, bytes = 0;
+    for (const auto& e : model.enc) {
+        for (const auto* t : {e.ff1_l1_w, e.ff1_l2_w, e.ff2_l1_w, e.ff2_l2_w, e.attn_q_w, e.attn_k_w, e.attn_v_w,
+                              e.attn_out_w, e.attn_pos_w, e.conv_pw1_w, e.conv_pw2_w}) {
+            if (!t || !t->buffer || t->type != GGML_TYPE_TQ1_G128 || !ggml_backend_buffer_is_host(t->buffer))
+                return false;
+            ++count;
+            bytes += ggml_nbytes(t);
+        }
+    }
+    if (count != 264 || bytes != 132120576)
+        return false;
+    fprintf(stderr, "parakeet: compact Redux CPU: %zu resident TQ1_G128 tensors, %zu packed bytes\n", count, bytes);
+    return true;
+}
+#endif
+
 static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, const char* path,
                                 ggml_backend_t backend) {
     // ---- pass 1: read hparams + vocab via metadata-only context ----
@@ -410,11 +478,11 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
 
         // Inspect schema before allocating/loading weights. A foreign RNN-T
         // predictor spelling must never be reported as proof of a CTC model.
-        if (core_parakeet_gguf::reject_external(gctx, path)) {
+        if (core_parakeet_gguf::reject_external(gctx, path, model.compact_redux)) {
             core_gguf::free_metadata(gctx);
             return false;
         }
-        if (!core_parakeet_gguf::has_predictor(gctx)) {
+        if (!model.compact_redux && !core_parakeet_gguf::has_predictor(gctx)) {
             if (core_parakeet_gguf::compatible_ctc(gctx))
                 fprintf(stderr,
                         "parakeet: '%s' uses the compatible pure-CTC layout; "
@@ -431,8 +499,9 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
 
         auto& hp = model.hparams;
         model.phonon2 =
-            core_gguf::kv_str(gctx, "general.name", "") == "Phonon-2" ||
-            core_gguf::kv_str(gctx, "general.source.huggingface.repository", "") == "FermionResearch/Phonon-2";
+            !model.compact_redux &&
+            (core_gguf::kv_str(gctx, "general.name", "") == "Phonon-2" ||
+             core_gguf::kv_str(gctx, "general.source.huggingface.repository", "") == "FermionResearch/Phonon-2");
         model.english_only = model.phonon2 || core_gguf::kv_str(gctx, "parakeet.language", "") == "en";
         hp.sample_rate = core_gguf::kv_u32(gctx, "parakeet.sample_rate", hp.sample_rate);
         hp.n_mels = core_gguf::kv_u32(gctx, "parakeet.n_mels", hp.n_mels);
@@ -454,7 +523,9 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
         // by sqrt(d_model) = 32: crispasr-diff vs NeMo, v3 F16, jfk: encoder
         // cos 0.594 with the fallback, 0.99995 without (Kaggle 2026-09-28).
         // Every other published parakeet GGUF records the key explicitly.
-        if (gguf_find_key(gctx, "parakeet.xscaling") >= 0) {
+        if (model.compact_redux) {
+            hp.xscaling = false;
+        } else if (gguf_find_key(gctx, "parakeet.xscaling") >= 0) {
             hp.xscaling = core_gguf::kv_bool(gctx, "parakeet.xscaling", hp.xscaling);
         } else {
             hp.xscaling = false;
@@ -507,6 +578,30 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
             model.ctc_vocab_size = core_gguf::kv_u32(gctx, "parakeet.ctc_vocab_size", 0);
 
         // Vocab: tokenizer.ggml.tokens is a string array.
+#ifdef CRISPASR_COMPACT_REDUX
+        if (model.compact_redux) {
+            namespace redux = core_parakeet_redux;
+            hp.sample_rate = redux::rate;
+            hp.n_mels = redux::mels;
+            hp.n_fft = redux::fft;
+            hp.win_length = redux::win;
+            hp.hop_length = redux::hop;
+            hp.d_model = redux::width;
+            hp.n_layers = redux::layers;
+            hp.n_heads = redux::heads;
+            hp.head_dim = redux::width / redux::heads;
+            hp.ff_dim = redux::ffn;
+            hp.subsampling_factor = 8;
+            hp.subsampling_channels = redux::channels;
+            hp.conv_kernel = redux::kernel;
+            hp.pred_hidden = hp.joint_hidden = redux::hidden;
+            hp.pred_layers = 2;
+            hp.vocab_size = redux::vocab - 1; // CrispASR stores the number of nonblank tokens here.
+            hp.blank_id = redux::vocab - 1;
+            hp.n_tdt_durations = redux::durations;
+            hp.frame_dur_cs = 8;
+        }
+#endif
         auto tokens = core_gguf::kv_str_array(gctx, "tokenizer.ggml.tokens");
         if (!tokens.empty()) {
             vocab.id_to_token = std::move(tokens);
@@ -520,7 +615,7 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
 
     // ---- pass 2: load tensor data via the shared helper ----
     core_gguf::WeightLoad wl;
-    const bool repack = parakeet_ffn_mode("repack") && core_cpu_backend::is_cpu(backend);
+    const bool repack = !model.compact_redux && parakeet_ffn_mode("repack") && core_cpu_backend::is_cpu(backend);
     const bool loaded =
         repack ? core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr, "parakeet.ffn", wl)
                : core_gguf::load_weights(path, backend, "parakeet", wl);
@@ -530,6 +625,10 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
     model.buf = wl.buf;
     model.buf_default_partition = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
+#ifdef CRISPASR_COMPACT_REDUX
+    if (model.compact_redux && !parakeet_bind_redux_weights(model, backend))
+        return false;
+#endif
 
     // ---- bind named tensors into the per-layer structs ----
 
@@ -799,7 +898,6 @@ static void parakeet_fft_r2c(const float* in, int N, float* out) {
 // contiguous in memory).
 // ===========================================================================
 
-#include "core/mel.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/sched_prof.h"
 #include "core/rnnt_ggml.h" // §232 GPU transducer decode (shared)
@@ -3691,7 +3789,13 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
     ctx->params = params;
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
-    ctx->backend = pick_backend(params.use_gpu);
+#ifdef CRISPASR_COMPACT_REDUX
+    if (gguf_context* meta = core_gguf::open_metadata(path_model)) {
+        ctx->model.compact_redux = core_parakeet_gguf::compact_redux(meta);
+        core_gguf::free_metadata(meta);
+    }
+#endif
+    ctx->backend = pick_backend(params.use_gpu && !ctx->model.compact_redux);
     ctx->backend_cpu = core_cpu_backend::init();
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
@@ -3704,7 +3808,7 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
 
     // CPU-only experiment: let the scheduler route supported encoder matmuls
     // through a registered BLAS backend; all other operations retain CPU kernels.
-    if (core_cpu_backend::is_cpu(ctx->backend)) {
+    if (!ctx->model.compact_redux && core_cpu_backend::is_cpu(ctx->backend)) {
         const char* e = crispasr_env::get("CRISPASR_PARAKEET_ENCODER_BLAS");
         ctx->ffn_blas = parakeet_ffn_mode("blas");
         if ((e && e[0] == '1') || ctx->ffn_blas) {
@@ -3752,7 +3856,7 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
 
     // Repack F16 conv pw1/pw2 to Q8_0 (issue #81 — the 3D conv layout dodges
     // crispasr-quantize, and the CPU F16 mul_mat path is ~6x slower than Q8_0).
-    {
+    if (!ctx->model.compact_redux) {
         auto& m = ctx->model;
         std::vector<core_conformer::BlockWeights*> layers;
         for (auto& e : m.enc)
@@ -3761,6 +3865,13 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
         core_conformer::repack_conv_pw_q8(layers, ctx->backend, quantized, m.pw_q8, "parakeet");
         core_conformer::fuse_qkv(layers, ctx->backend, m.qkv_fused, "parakeet");
     }
+#ifdef CRISPASR_COMPACT_REDUX
+    if (ctx->model.compact_redux && !parakeet_check_redux_encoder(ctx->model)) {
+        fprintf(stderr, "parakeet: compact Redux encoder did not retain its packed CPU layout\n");
+        parakeet_free(ctx);
+        return nullptr;
+    }
+#endif
 
     // Hybrid TDT+CTC models with a single-LSTM predictor (parakeet-tdt_ctc-110m
     // has pred_layers=1) default to the CTC head — historically the RNNT
@@ -3781,6 +3892,9 @@ extern "C" void parakeet_free(struct parakeet_context* ctx) {
         ggml_backend_sched_free(ctx->sched);
     ctx->model.pw_q8.free();
     ctx->model.qkv_fused.free();
+#ifdef CRISPASR_COMPACT_REDUX
+    ctx->model.redux_constants.free();
+#endif
     if (ctx->model.buf_ffn_f32)
         ggml_backend_buffer_free(ctx->model.buf_ffn_f32);
     if (ctx->model.ctx_ffn_f32)

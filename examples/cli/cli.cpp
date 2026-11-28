@@ -2876,7 +2876,9 @@ int main(int argc, char** argv) {
 
         // #551: do not fall through to legacy Whisper or a forced incompatible
         // loader when a known unsupported GGUF yields an empty detector result.
-        if (!model_is_auto && core_parakeet_gguf::reject_external_file(params.model.c_str()))
+        if (!model_is_auto &&
+            core_parakeet_gguf::reject_external_file(params.model.c_str(), true,
+                                                    !explicit_backend || params.backend == "parakeet"))
             return 11;
 
         bool auto_detected_non_whisper = false;

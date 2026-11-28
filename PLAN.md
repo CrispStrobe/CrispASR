@@ -1,6 +1,6 @@
 ### Compact Parakeet Redux — Windows CPU draft (2026-11-28)
 
-Claimed on `feat/compact-redux-tq1-g128`. Run the original 159,121,504-byte Redux GGUF through the C session ABI and CLI without unpacking its encoder. The draft qualifies Windows CPU only; track portable CPU and accelerator qualification separately. See [the draft design](docs/superpowers/specs/2026-11-28-compact-redux-design.md) and [implementation plan](docs/superpowers/plans/2026-11-28-compact-redux.md).
+Windows x64 CPU draft implemented on `feat/compact-redux-tq1-g128`: the original 159,121,504-byte Redux GGUF transcribes through the C session ABI and CLI with 264 resident packed encoder tensors. See [build and test instructions](docs/compact-redux-windows-cpu.md). Next lane: qualify Linux, macOS, Android and iOS CPU on the same fixture before qualifying accelerator placement and performance per backend.
 
 ### Silero VAD v6.3 — now the `--vad` default (2026-11-27)
 

@@ -3362,8 +3362,12 @@ int crispasr_run_backend(const whisper_params& params_in) {
 
     // Reject the foreign Parakeet schema even if a filename or explicit backend
     // bypassed metadata auto-detection. Do this before loading weights/processing.
+#ifndef CRISPASR_COMPACT_REDUX
     if (core_parakeet_gguf::family_backend(backend_name.c_str()) &&
         core_parakeet_gguf::reject_external_file(params.model.c_str()))
+#else
+    if (core_parakeet_gguf::reject_external_file(params.model.c_str(), true, backend_name == "parakeet"))
+#endif
         return 11;
 
     // A pure-CTC FastConformer model (parakeet-ctc-*, stt_*_fastconformer_ctc:

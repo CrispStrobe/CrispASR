@@ -517,7 +517,7 @@ static bool cc_load_model(cc_model& model, canary_ctc_vocab& vocab, const char* 
         if (!gctx)
             return false;
 
-        if (core_parakeet_gguf::reject_external(gctx, path)) {
+        if (core_parakeet_gguf::reject_external(gctx, path, false)) {
             core_gguf::free_metadata(gctx);
             return false;
         }
