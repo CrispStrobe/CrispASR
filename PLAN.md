@@ -10,7 +10,7 @@ CUDA, Metal, and Qualcomm Hexagon follow-up: [packed accelerator plan](docs/supe
 
 Hexagon v73 emulation completed: both packed arithmetic oracles passed in QEMU with 128-byte HVX. See [replay and evidence](docs/compact-redux-portability.md#replay-the-emulated-hexagon-witness). Native qualification remains in the accelerator plan.
 
-Metal compatibility lookup and offline compiler attempt completed. [The Metal qualification notes](docs/compact-redux-portability.md#offline-compilation-and-compatibility-layers) record the Vulkan translation options, the `mslc` limits, and the remaining Apple compiler and runtime checks.
+Metal Windows compilation completed: Apple Metal Developer Tools 6.2 compiled the staged shader for macOS 14.0 and linked both packed entry points after the decoder linkage fix. [The Metal qualification notes](docs/compact-redux-portability.md#offline-compilation-and-compatibility-layers) record the exact artifacts and the separate translation and native runtime checks.
 
 ### Silero VAD v6.3 — now the `--vad` default (2026-11-27)
 

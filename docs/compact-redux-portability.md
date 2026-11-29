@@ -63,7 +63,7 @@ For an isolated device-kernel check independent of the host compiler, run `pytho
 
 On an Apple target with Xcode and Metal available, configure with `CRISPASR_COMPACT_REDUX=ON`, `GGML_METAL=ON`, `CRISPASR_COMPACT_REDUX_METAL=ON`, and `GGML_METAL_EMBED_LIBRARY=ON`. Embedding lets the CLI and the Python C ABI test use the same shader source without depending on the executable's resource directory. For a non-embedded build, build `ggml-metal-lib` explicitly and verify that both entry points can find the resulting shaders. Set `GGML_METAL_TQ1_G128=1` before the process starts and request `--gpu-backend metal` or call `crispasr_set_gpu_backend("metal")` before opening the C session. The device must expose the packed vector and four-column tile pipelines with 32-wide SIMD groups. Without this capability or opt-in, compact Redux selects CPU.
 
-The host witness ran the decoder and tile arithmetic for 722 independently checked results, including partial tiles and padded activation strides. The Metal host dispatch passed a C++ syntax check. The shaders have not been compiled with Apple's compiler or run on Metal. Qualify pipeline creation and inference on the intended Apple target:
+The host witness ran the decoder and tile arithmetic for 722 independently checked results, including partial tiles and padded activation strides. The Metal host dispatch passed a C++ syntax check. Apple's Windows tools compiled the packed shader and linked both entry points; no Metal device has run them. Qualify pipeline creation and inference on the intended Apple target:
 
 ```text
 GGML_METAL_TQ1_G128=1 test-tq1-g128-cpu --device MTL0
@@ -79,15 +79,23 @@ GGML_METAL_TQ1_G128=0 python tests/live-parakeet-redux.py --library <library> --
 
 On Windows, [mslc at `6ee69b7`](https://github.com/cristim/mslc/tree/6ee69b7bd37c4250fd06826fb1f6f6120dde6362) compiled a simple MSL control to SPIR-V through its public API. It rejected both the stock and patched `kernels/mul_mv.metal` at the same anonymous union in `ggml-common.h`, before reaching the packed entry points. Separate probes also confirmed that it cannot lower `simd_shuffle_down` or the extracted packed decoder's local device pointers. There was no SPIR-V or AIR output for the packed shader. The independent host arithmetic replay still passed all 722 output comparisons on the same staged source.
 
-The offline test used ggml pin `7c0a9284329b168cf29642b5c6b4b47abf6094b2`, CMake CPU-plus-Metal patch-set digest `db2899af96ec164c739d622558ca6ba234841a42a23f8388df377ef5b3b178dc`, and patched `mul_mv.metal` SHA-256 `89b26f6a843dd7fbe0f41e78639fb8cca8d4b68d1ac81405d28e00d330e988e5`.
+The `mslc` test used ggml pin `7c0a9284329b168cf29642b5c6b4b47abf6094b2`, CMake CPU-plus-Metal patch-set digest `db2899af96ec164c739d622558ca6ba234841a42a23f8388df377ef5b3b178dc`, and patched `mul_mv.metal` SHA-256 `89b26f6a843dd7fbe0f41e78639fb8cca8d4b68d1ac81405d28e00d330e988e5`.
 
-Apple's [Metal Developer Tools for Windows](https://developer.apple.com/metal/tools/) can compile MSL without a Mac, but Apple's download required sign-in and the compiler was not installed locally. With that toolchain available, use its macOS-targeting `metal.exe` on the exact staged translation unit, then confirm that `kernel_mul_mv_ext_tq1_g128_f32_r1_1` and `kernel_mul_mv_ext_tq1_g128_f32_r1_4` are present in the resulting AIR/library:
+Apple's [Metal Developer Tools for Windows](https://developer.apple.com/metal/tools/) 6.2 compiled and linked the exact CMake-staged `mul_mv.metal`. The installer and compiler had valid Apple Inc. Authenticode signatures. The installer was 339,551,184 bytes (0.316 GiB), and the installed directory held 1,827,196,573 logical file bytes (1.702 GiB); these are separate observed sizes, not the installer's peak disk use. `metal.exe` and AIR-LLD reported `32023.850`. From the installed package's `bin` directory, or using absolute paths to its tools, run:
 
 ```text
-metal.exe -O3 -I <patched-ggml>/src -I <patched-ggml>/src/ggml-metal -c <patched-ggml>/src/ggml-metal/kernels/mul_mv.metal -o mul_mv.air
+metal.exe -O3 -mmacosx-version-min=14.0 -I <patched-ggml>/src -I <patched-ggml>/src/ggml-metal -c <patched-ggml>/src/ggml-metal/kernels/mul_mv.metal -o mul_mv.air
+metal-nm.exe --defined-only mul_mv.air
+metallib.exe mul_mv.air -o mul_mv.metallib
+metal-objdump.exe --metallib --air-version=kernel_mul_mv_ext_tq1_g128_f32_r1_1 mul_mv.metallib
+metal-objdump.exe --metallib --air-version=kernel_mul_mv_ext_tq1_g128_f32_r1_4 mul_mv.metallib
 ```
 
-That would establish offline shader compilation. A subsequent Vulkan translation and dispatch could check those translated kernels against the CPU oracle. Native Metal pipeline creation, placement, numerical parity and speech still require a separate Metal runtime check.
+The compiler's default `air64-apple-darwin19.0.0` target rejected 64-bit GPU buffer fields in both stock and patched ggml. Targeting macOS 14.0 let both compile; this is the tested deployment target, not a determination of the minimum supported OS. The original packed patch still returned exit 0 without emitting the two packed entries: `static` on the decoder gave its function-pointer template argument internal linkage. Using external `inline` linkage, consistent with ggml's exported template specializations, left the arithmetic unchanged and added exactly the two packed compute entries to the linked function table. The host arithmetic replay on the corrected stage passed all 722 comparisons.
+
+The corrected stage used the same ggml pin, CPU-plus-Metal patch-set digest `6499bcec04f0e9a60b77a5c2cceaef97b18c90728b2b498f1fb740334e6f7611`, and shader SHA-256 `d79c2046319c156a46ee3533bdbf67583fed90e10916593c57250d1f0c680a48`. Both names are defined in `air.kernel` metadata for `air64_v26-apple-macosx14.0.0`, and `metal-objdump` reports AIR 2.6 for each linked entry. The recorded 356,000-byte AIR had SHA-256 `309f45aa87c8933ba844066672501668cc92325444b3a4085321cc97594cdc8c`; the 1,314,661-byte Metal library had SHA-256 `63cfaf4a550e1c1e631df797027b8813bb404268c8a12486e58424a5b7b94c39`.
+
+This qualifies offline compilation and linking of the packed translation unit. A Vulkan translation and dispatch could check the translated kernels against the CPU oracle. Native Metal pipeline creation, placement, numerical parity and speech still require a separate Metal runtime check.
 
 ## Qualcomm Hexagon status
 

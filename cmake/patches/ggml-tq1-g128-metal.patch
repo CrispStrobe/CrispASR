@@ -164,12 +164,13 @@ diff --git a/src/ggml-metal/kernels/mul_mv.metal b/src/ggml-metal/kernels/mul_mv
 index a2747da36..57ffd7f30 100644
 --- a/src/ggml-metal/kernels/mul_mv.metal
 +++ b/src/ggml-metal/kernels/mul_mv.metal
-@@ -837,6 +837,35 @@ kernel void kernel_mul_mv_ext_q4x4_f32_disp(
+@@ -837,6 +837,36 @@ kernel void kernel_mul_mv_ext_q4x4_f32_disp(
  typedef decltype(kernel_mul_mv_ext_q4_f32_disp  <2, block_q8_0, 32,  dequantize_q8_0_t4>) mul_mv_ext_q4_f32_t;
  typedef decltype(kernel_mul_mv_ext_q4x4_f32_disp<2, block_q4_K, 256, dequantize_q4_K>)    mul_mv_ext_q4x4_f32_t;
  
 +#ifdef QK_TQ1_G128
-+static inline void dequantize_tq1_g128(device const block_tq1_g128 * xb, short il, thread float4x4 & reg) {
++// External linkage lets Metal emit the kernel specializations that take this function as a template argument.
++inline void dequantize_tq1_g128(device const block_tq1_g128 * xb, short il, thread float4x4 & reg) {
 +    constexpr short segments_per_group = QK_TQ1_G128 / 16;
 +    constexpr uint16_t pow3[5] = {1, 3, 9, 27, 81};
 +    const short group = il / segments_per_group;
