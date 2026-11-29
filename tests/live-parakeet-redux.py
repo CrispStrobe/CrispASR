@@ -19,8 +19,13 @@ MODEL_SHA256 = "74f43ba852479e86e29df92cdbc89aa8215c7e8070f711be424ff466415b6184
 MODEL_BYTES = 159_121_504
 EXPECTED = "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
 PACKED_WITNESS = b"264 resident TQ1_G128 tensors, 132120576 packed bytes"
-VULKAN_PLACEMENT = re.compile(rb"compact Redux packed matmuls: backend=Vulkan\d+ device=264 total=264\b")
+DEVICE_NAMES = {"vulkan": rb"Vulkan\d+", "cuda": rb"CUDA\d+"}
 CPU_RESIDENCY = b"compact Redux CPU: " + PACKED_WITNESS
+
+
+def has_device_placement(log, gpu_backend):
+    return re.search(rb"compact Redux packed matmuls: backend=" + DEVICE_NAMES[gpu_backend] +
+                     rb" device=264 total=264\b", log)
 
 
 def normalized(text):
@@ -183,8 +188,8 @@ def check_cli(cli, model, wav, env, gpu_backend, expect_cpu):
             raise ValueError(f"CLI failed or did not retain packed weights: {run.stderr.decode(errors='replace')}")
         if expect_cpu and CPU_RESIDENCY not in run.stderr:
             raise ValueError("CLI did not retain the packed encoder on CPU")
-        if gpu_backend == "vulkan" and not expect_cpu and not VULKAN_PLACEMENT.search(run.stderr):
-            raise ValueError(f"CLI did not run all packed projections on Vulkan: {run.stderr.decode(errors='replace')}")
+        if gpu_backend in DEVICE_NAMES and not expect_cpu and not has_device_placement(run.stderr, gpu_backend):
+            raise ValueError(f"CLI did not run all packed projections on {gpu_backend}: {run.stderr.decode(errors='replace')}")
         segments = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))["transcription"]
         if normalized(" ".join(s["text"] for s in segments)) != EXPECTED:
             raise ValueError("CLI JFK lexical transcript mismatch")
@@ -200,7 +205,7 @@ def main():
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--wav", type=Path, default=Path(__file__).resolve().parents[1] / "samples/jfk.wav")
     parser.add_argument("--cli", type=Path)
-    parser.add_argument("--gpu-backend", choices=("cpu", "vulkan"))
+    parser.add_argument("--gpu-backend", choices=("cpu", *DEVICE_NAMES))
     parser.add_argument("--expect-cpu", action="store_true", help="require CPU residency even with a Vulkan preference")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -219,8 +224,8 @@ def main():
         if args.expect_cpu and CPU_RESIDENCY not in run.stderr:
             print("C session did not retain the packed encoder on CPU", file=sys.stderr)
             return 1
-        if args.gpu_backend == "vulkan" and not args.expect_cpu and not VULKAN_PLACEMENT.search(run.stderr):
-            print("C session did not run all packed projections on Vulkan", file=sys.stderr)
+        if args.gpu_backend in DEVICE_NAMES and not args.expect_cpu and not has_device_placement(run.stderr, args.gpu_backend):
+            print(f"C session did not run all packed projections on {args.gpu_backend}", file=sys.stderr)
             return 1
         if args.cli:
             try:

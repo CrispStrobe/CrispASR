@@ -3784,8 +3784,8 @@ static std::vector<parakeet_emitted_token> parakeet_ctc_decode(parakeet_context*
 // Backend selection
 // ===========================================================================
 
-#ifdef CRISPASR_COMPACT_REDUX_VULKAN
-static bool parakeet_supports_redux_vulkan(ggml_backend_dev_t device) {
+#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA)
+static bool parakeet_supports_packed_redux(ggml_backend_dev_t device) {
     namespace redux = core_parakeet_redux;
     constexpr int64_t shapes[][2] = {{redux::width, redux::width}, {redux::width, 2 * redux::width},
                                     {redux::width, redux::ffn}, {redux::ffn, redux::width}};
@@ -3804,21 +3804,21 @@ static bool parakeet_supports_redux_vulkan(ggml_backend_dev_t device) {
     return true;
 }
 
-static ggml_backend_t parakeet_try_redux_vulkan(const std::string& preference) {
+static ggml_backend_t parakeet_try_redux_device(const char* registry, const std::string& preference) {
     try {
-        const auto reg = ggml_backend_reg_by_name("Vulkan");
+        const auto reg = ggml_backend_reg_by_name(registry);
         if (reg) {
             int index = crispasr_gpu_device_pref_storage();
             for (size_t i = 0; i < ggml_backend_reg_dev_count(reg); ++i) {
                 const auto dev = ggml_backend_reg_dev_get(reg, i);
                 if (ci_starts_with(ggml_backend_dev_name(dev), preference.c_str()) && index-- == 0)
-                    return parakeet_supports_redux_vulkan(dev) ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+                    return parakeet_supports_packed_redux(dev) ? ggml_backend_dev_init(dev, nullptr) : nullptr;
             }
         }
     } catch (const std::exception& e) {
-        fprintf(stderr, "parakeet: Vulkan initialization failed: %s\n", e.what());
+        fprintf(stderr, "parakeet: %s initialization failed: %s\n", registry, e.what());
     } catch (...) {
-        fprintf(stderr, "parakeet: Vulkan initialization failed\n");
+        fprintf(stderr, "parakeet: %s initialization failed\n", registry);
     }
     return nullptr;
 }
@@ -3856,15 +3856,24 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
         return nullptr;
     }
     ctx->backend = params.use_gpu && !ctx->model.compact_redux ? crispasr_init_gpu_backend() : ctx->backend_cpu;
-#ifdef CRISPASR_COMPACT_REDUX_VULKAN
+#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA)
     if (ctx->model.compact_redux && params.use_gpu) {
         const auto pref = crispasr_get_gpu_backend_pref();
         // Explicit opt-in keeps existing automatic compact Redux selection on CPU.
-        if (ci_starts_with(pref.c_str(), "vulkan")) {
-            if (auto* candidate = parakeet_try_redux_vulkan(pref)) {
+        const char* registry = nullptr;
+#ifdef CRISPASR_COMPACT_REDUX_VULKAN
+        if (ci_starts_with(pref.c_str(), "vulkan"))
+            registry = "Vulkan";
+#endif
+#ifdef CRISPASR_COMPACT_REDUX_CUDA
+        if (ci_starts_with(pref.c_str(), "cuda"))
+            registry = "CUDA";
+#endif
+        if (registry) {
+            if (auto* candidate = parakeet_try_redux_device(registry, pref)) {
                 ctx->backend = candidate;
             } else {
-                fprintf(stderr, "parakeet: Vulkan cannot run both packed Redux matrix paths; using CPU\n");
+                fprintf(stderr, "parakeet: %s cannot run both packed Redux matrix paths; using CPU\n", registry);
             }
         }
     }
@@ -3904,9 +3913,9 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
     }
 
     if (!parakeet_load_model(ctx->model, ctx->vocab, path_model, ctx->backend)) {
-#ifdef CRISPASR_COMPACT_REDUX_VULKAN
+#ifdef CRISPASR_COMPACT_REDUX
         if (ctx->model.compact_redux && !core_cpu_backend::is_cpu(ctx->backend)) {
-            fprintf(stderr, "parakeet: compact Redux Vulkan model load failed; retrying on CPU\n");
+            fprintf(stderr, "parakeet: compact Redux %s model load failed; retrying on CPU\n", ggml_backend_name(ctx->backend));
             parakeet_free(ctx);
             params.use_gpu = false;
             return parakeet_init_from_file(path_model, params);

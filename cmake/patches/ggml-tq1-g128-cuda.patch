@@ -1,0 +1,194 @@
+CUDA packed ternary decoding adapted from NairoDorian/transcribe.cpp at ba949120d60f29daaaa13eec65b9c28c2c2112a6. See LICENSE-transcribe.cpp.
+
+diff --git a/src/ggml-cuda/ggml-cuda.cu b/src/ggml-cuda/ggml-cuda.cu
+--- a/src/ggml-cuda/ggml-cuda.cu
++++ b/src/ggml-cuda/ggml-cuda.cu
+@@ -76,6 +76,9 @@
+ #include "ggml-cuda/fill.cuh"
+ #include "ggml-cuda/lightning-indexer.cuh"
+ #include "ggml-cuda/top-k-mask.cuh"
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++#include "ggml-cuda/tq1-g128-kernels.cuh"
++#endif
+ #include "ggml.h"
+ 
+ #include <algorithm>
+@@ -83,6 +86,7 @@
+ #include <atomic>
+ #include <charconv>
+ #include <cinttypes>
++#include <climits>
+ #include <condition_variable>
+ #include <cstddef>
+ #include <cstdint>
+@@ -2420,6 +2424,13 @@
+     ggml_tensor *       src1 = tensor->src[1];
+     const ggml_tensor * dst  = tensor;
+ 
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    // The generic MMVQ heuristic accepts unknown quantized types; packed Redux has its own dispatch and no fused epilogue.
++    if (src0->type == GGML_TYPE_TQ1_G128) {
++        return false;
++    }
++#endif
++
+     const bool bad_padding_clear = ggml_backend_buffer_get_usage(src0->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE &&
+                                    ggml_nbytes(src0) != ggml_backend_buffer_get_alloc_size(src0->buffer, src0) &&
+                                    src0->view_src;
+@@ -2614,8 +2625,42 @@
+     return ggml_cuda_mmq_fusion_is_efficient(x_up->type, ggml_prec_get_src(up, 1), x_up->ne[1], ncols, nchannels, device);
+ }
+ 
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++static bool ggml_cuda_supports_packed_redux_mul_mat(const ggml_tensor * op) {
++    if (op->op != GGML_OP_MUL_MAT || op->type != GGML_TYPE_F32) {
++        return false;
++    }
++    const auto * a = op->src[0];
++    const auto * b = op->src[1];
++    return a->type == GGML_TYPE_TQ1_G128 && b->type == GGML_TYPE_F32 &&
++        a->ne[0] > 0 && a->ne[0] <= INT_MAX - 256 && a->ne[0] % 256 == 0 &&
++        a->ne[1] > 0 && a->ne[1] <= INT_MAX - 16 && b->ne[1] > 0 && b->ne[1] <= 65535 * 16 &&
++        a->ne[2] == 1 && a->ne[3] == 1 && b->ne[2] == 1 && b->ne[3] == 1 &&
++        a->view_offs == 0 && b->view_offs == 0 && ggml_is_contiguous(a) && ggml_is_contiguous(b) &&
++        ggml_prec_get_src(op, 1) != GGML_PREC_BF16;
++}
++#endif
++
+ static void ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     GGML_TENSOR_BINARY_OP_LOCALS
++
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    if (src0->type == GGML_TYPE_TQ1_G128) {
++        GGML_ASSERT(ggml_cuda_supports_packed_redux_mul_mat(dst));
++        const int k = static_cast<int>(ne00);
++        const int m = static_cast<int>(ne01);
++        const int n = static_cast<int>(ne11);
++        const auto * a = static_cast<const unsigned char *>(src0->data);
++        const auto * b = static_cast<const float *>(src1->data);
++        auto * c = static_cast<float *>(dst->data);
++        if (n == 1) {
++            tq1_g128_matvec<<<dim3((m + 7) / 8), dim3(32, 8), 0, ctx.stream()>>>(a, b, c, k, m, n);
++        } else {
++            tq1_g128_matmul<<<dim3((m + 15) / 16, (n + 15) / 16), dim3(16, 16), 0, ctx.stream()>>>(a, b, c, k, m, n);
++        }
++        return;
++    }
++#endif
+ 
+     if (ggml_cuda_op_mul_mat_use_fwht(dst) && ggml_cuda_op_fwht(ctx, src1, dst)) {
+         return;
+@@ -6424,8 +6469,14 @@
+ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
+     ggml_backend_cuda_device_context * dev_ctx = (ggml_backend_cuda_device_context *) dev->context;
+ 
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    bool packed = op->type == GGML_TYPE_TQ1_G128;
++#endif
+     // check if all the sources are allocated on this device
+     for (int i = 0; i < GGML_MAX_SRC; i++) {
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++        packed = packed || (op->src[i] && op->src[i]->type == GGML_TYPE_TQ1_G128);
++#endif
+         if (op->src[i] && op->src[i]->buffer && ggml_backend_buft_is_cuda(op->src[i]->buffer->buft)) {
+             ggml_backend_cuda_buffer_type_context * buft_ctx = (ggml_backend_cuda_buffer_type_context *)op->src[i]->buffer->buft->context;
+             if (buft_ctx->device != dev_ctx->device) {
+@@ -6433,6 +6484,13 @@
+             }
+         }
+     }
++
++#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
++    if (packed) {
++        // Backend buffer transfers preserve packed bytes. Generic compute kernels have no packed type implementation.
++        return ggml_op_is_empty(op->op) || ggml_cuda_supports_packed_redux_mul_mat(op);
++    }
++#endif
+ 
+     switch (op->op) {
+         case GGML_OP_UNARY:
+diff --git a/src/ggml-cuda/tq1-g128-kernels.cuh b/src/ggml-cuda/tq1-g128-kernels.cuh
+new file mode 100644
+--- /dev/null
++++ b/src/ggml-cuda/tq1-g128-kernels.cuh
+@@ -0,0 +1,80 @@
++#pragma once
++
++// Decode the original TQ1_G128 wire layout. The three digit groups are ordered
++// as 16 x 5, 8 x 5 and 2 x 4; the final two little-endian halfs scale 128 values each.
++static __device__ __forceinline__ float tq1_g128_weight(const unsigned char * row, int index) {
++    const unsigned char * block = row + (index / 256) * 56;
++    const int group = (index / 128) & 1;
++    const int lane = index & 127;
++    unsigned char byte;
++    int digit;
++    if (lane < 80) {
++        byte = block[24 * group + (lane & 15)];
++        digit = lane / 16;
++    } else if (lane < 120) {
++        byte = block[24 * group + 16 + (lane & 7)];
++        digit = (lane - 80) / 8;
++    } else {
++        byte = block[48 + 2 * group + (lane & 1)];
++        digit = (lane - 120) / 2;
++    }
++    const int pow3 = digit == 0 ? 1 : digit == 1 ? 3 : digit == 2 ? 9 : digit == 3 ? 27 : 81;
++    const int trit = ((byte * pow3 & 255) * 3 >> 8) - 1;
++    const int offset = 52 + 2 * group;
++    const unsigned short bits = block[offset] | (block[offset + 1] << 8);
++    float scale;
++    asm("cvt.f32.f16 %0, %1;" : "=f"(scale) : "h"(bits));
++    return scale * trit;
++}
++
++// The NVRTC witness compiles these exact entry points without ggml's host toolchain.
++extern "C" __global__ void tq1_g128_matvec(const unsigned char * a, const float * b, float * c,
++                                          int k, int m, int) {
++    const int row = blockIdx.x * 8 + threadIdx.y;
++    if (row >= m) {
++        return;
++    }
++    const auto * weights = a + static_cast<unsigned long long>(row) * (k / 256) * 56;
++    float sum = 0.0f;
++    for (int i = threadIdx.x; i < k; i += 32) {
++        sum = fmaf(tq1_g128_weight(weights, i), b[i], sum);
++    }
++    for (int offset = 16; offset > 0; offset /= 2) {
++        sum += __shfl_down_sync(0xffffffffu, sum, offset);
++    }
++    if (threadIdx.x == 0) {
++        c[row] = sum;
++    }
++}
++
++extern "C" __global__ void tq1_g128_matmul(const unsigned char * a, const float * b, float * c,
++                                          int k, int m, int n) {
++    constexpr int tile = 16;
++    __shared__ float wa[tile][tile + 1];
++    __shared__ float xb[tile][tile + 1];
++    const int x = threadIdx.x;
++    const int y = threadIdx.y;
++    const int row_base = blockIdx.x * tile;
++    const int col = blockIdx.y * tile + y;
++    const int load_row = row_base + y;
++    const int result_row = row_base + x;
++    float sum = 0.0f;
++
++    // Decode only the active weight tile in shared memory; there is no global expanded weight buffer.
++    for (int start = 0; start < k; start += tile) {
++        const int i = start + x;
++        wa[x][y] = load_row < m
++            ? tq1_g128_weight(a + static_cast<unsigned long long>(load_row) * (k / 256) * 56, i)
++            : 0.0f;
++        xb[y][x] = col < n ? b[static_cast<unsigned long long>(col) * k + i] : 0.0f;
++        __syncthreads();
++        #pragma unroll
++        for (int j = 0; j < tile; ++j) {
++            sum = fmaf(wa[j][x], xb[y][j], sum);
++        }
++        __syncthreads();
++    }
++    if (result_row < m && col < n) {
++        c[static_cast<unsigned long long>(col) * m + result_row] = sum;
++    }
++}

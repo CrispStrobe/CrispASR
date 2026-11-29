@@ -34,9 +34,21 @@ On Windows x64, the RTX 3060 Laptop GPU passed the numeric tests and ran all 264
 
 For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatures2`, which the pinned Vulkan backend links directly. For the Vulkan cross-build, use `-DANDROID_PLATFORM=android-28` or higher and the matching API's `libvulkan.so` for `Vulkan_LIBRARY`. NDK r28c built `libcrispasr.a` and linked the ELF64 AArch64 packed-kernel test against the API 28 loader. Android Vulkan is cross-build verified only; inference still needs a device with the Vulkan features required by ggml.
 
+## Experimental CUDA
+
+For a CUDA build, configure with `CRISPASR_COMPACT_REDUX=ON` and `GGML_CUDA=ON`. The `--gpu-backend cuda` CLI flag or `crispasr_set_gpu_backend("cuda")` explicitly opts into the direct FP32-activation path. The kernels decode the original TQ1_G128 blocks, use a warp reduction for one column or a shared-memory tile for multiple columns, and never allocate an unpacked global weight matrix. The packed path currently accepts contiguous two-dimensional inputs.
+
+The RTX 3060 passed independent numeric and packed byte readback checks for the CUDA kernel sources, compiled with the installed NVRTC runtime compiler. This does not verify the enclosing ggml CUDA build or model routing. The local CUDA 12.3 compiler fails against MSVC 19.51, and the WSL Ubuntu disk is unavailable. A supported CUDA/host compiler pair is required to build CrispASR and run the end-to-end witness:
+
+```text
+test-tq1-g128-cpu --device CUDA0
+python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <original-compact-gguf> --gpu-backend cuda
+```
+
+For an isolated device-kernel check independent of the host compiler, run `python tests/live-tq1-g128-cuda.py <patched-ggml>/src/ggml-cuda/tq1-g128-kernels.cuh --nvrtc <nvrtc-library>`.
+
 ## Other GPU/NPU status and prerequisites
 
-- **CUDA:** The reference provides native packed matrix-vector kernels and a cuBLAS path that expands weights transiently for larger matrix products. The pinned dispatcher uses a different path for small matrix products; wire capability and numerical tests before opting into CUDA. The available CUDA 12.3 compiler rejects MSVC 19.51 even with stock ggml.
 - **Metal:** Neither the pin nor the reference implements this type. It needs packed dequantization and matrix-pipeline support, plus Apple hardware and a supported Xcode/SDK. Do not route by a generic `supports_op` result alone.
 - **Hexagon:** The pinned ggml has a FastRPC/HTP backend, not a packed G128 matmul. Add a matching host/DSP tensor type and HVX kernel, and test with a compatible Qualcomm Hexagon SDK, Snapdragon CDSP firmware, and an authorized real device. HVX DSP execution is not HMX matrix-engine execution. A useful experiment must prove placement, parity, and a speedup over CPU on that same device.
 

@@ -1,0 +1,28 @@
+# Compact Redux CUDA, Metal and Hexagon Implementation Plan
+
+> **For agentic workers:** Use `executing-plans` and the packed-kernel test before enabling a model route. Work in the assigned feature worktree.
+
+**Goal:** Run Compact Redux projections directly from the existing 56-byte packed blocks on CUDA, Metal and Qualcomm Hexagon, qualifying each separately.
+
+**Architecture:** Extend the pinned ggml backends in build-local patches. CUDA can share the reference decoder layout with a direct tiled FP32 kernel; Metal should reuse its generic direct tiled kernel; Hexagon must carry the type and layout through both FastRPC sides and dispatch a native DSP kernel. A backend is opt-in with the existing preference and considered eligible only when it reports both real packed projection shapes. Whole-matrix expansion and graph-wide emulation are not substitutes for offload.
+
+**Tech Stack:** ggml CUDA, Metal compute, Qualcomm FastRPC/HTP, CMake, original digest-pinned GGUF.
+
+**Spec:** [Compact Redux portability and acceleration](../specs/2026-11-28-compact-redux-portability-design.md).
+
+## Global constraints
+
+Preserve the original GGUF, each packed row and the public C ABI. Keep CPU fallback. Do not publish or merge follow-up changes outside this worktree. Build and device results are independent gates.
+
+## Review focus
+
+Check zero-offset views, activations with padded or transposed storage, partial matrix tiles, graph fusion that could bypass a packed kernel, backend selection failure, and stale host or DSP modules.
+
+- [x] CUDA: implement direct packed FP32 matvec and tiled matmul. NVRTC compiled the kernel from the patch applied to the pin; the RTX 3060 checked partial tiles, two scales per block, varied digits and packed byte readback. Compute Sanitizer memcheck reported zero errors on those cases.
+- [ ] CUDA integration: build the full backend and exercise the exact model through the C ABI and CLI on a supported compiler/driver combination. CUDA 12.3 and MSVC 19.51 fail even on a trivial `nvcc -ptx` witness (`STL1002` and front-end errors); `-allow-unsupported-compiler` does not resolve the incompatible Windows standard library.
+- [ ] Metal: verify the shader decoder and host dispatch on the exact pin, then require the numeric oracle and CLI/C ABI on authorized Apple hardware before claiming support.
+- [ ] Hexagon: check transport, DSP caps and packed kernel separately. Verify the exact host and DSP build with the Qualcomm SDK, then require the numeric oracle and exact model on Snapdragon. Report HVX placement separately from HMX.
+
+**Decision:** Reuse the pinned dispatch and an exact-profile probe instead of creating separate inference backends. Prefer a direct first implementation that can be compared with CPU before optimizing tile sizes or adding special matrix-engine support.
+
+**CUDA review:** The generic vector-fusion heuristic accepts quantized types it has no kernel for, so the packed type bypasses that fusion. CUDA advertises packed projection and metadata-only operations, and the launch uses the same projection guard as device discovery. The shared regression witness now includes a one-column projection with bias and checks rejection of a non-contiguous packed copy on CUDA. Those host-path CUDA checks still require a compatible compiler.

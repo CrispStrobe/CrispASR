@@ -42,14 +42,19 @@ static bool rejects_stock_plugin(const char* path) {
 }
 
 static bool rejects_offset_packed_view(ggml_backend_t backend, ggml_type packed_type) {
-    auto* ctx = ggml_init({4 * ggml_tensor_overhead(), nullptr, true});
+    auto* ctx = ggml_init({5 * ggml_tensor_overhead(), nullptr, true});
     auto* weights = ggml_new_tensor_2d(ctx, packed_type, 1024, 8);
     auto* view = ggml_view_2d(ctx, weights, 1024, 7, weights->nb[1], weights->nb[1]);
     auto* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1024, 64);
-    const bool rejected = !ggml_backend_supports_op(backend, ggml_mul_mat(ctx, view, input));
+    bool rejected = !ggml_backend_supports_op(backend, ggml_mul_mat(ctx, view, input));
+    if (std::strncmp(ggml_backend_name(backend), "CUDA", 4) == 0) {
+        // A packed view is metadata; materializing the unsupported view would invoke a CUDA copy kernel.
+        rejected = rejected && ggml_backend_supports_op(backend, view) &&
+            !ggml_backend_supports_op(backend, ggml_cont(ctx, view));
+    }
     ggml_free(ctx);
     if (!rejected)
-        std::fprintf(stderr, "%s advertised a packed matrix with a nonzero buffer view offset\n", ggml_backend_name(backend));
+        std::fprintf(stderr, "%s did not enforce the packed view capability boundary\n", ggml_backend_name(backend));
     return rejected;
 }
 
@@ -109,11 +114,15 @@ int main(int argc, char** argv) {
         ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
         ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, k, rows);
         ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, columns);
-        ggml_tensor* output = ggml_mul_mat(ctx, weights, input);
+        ggml_tensor* matmul = ggml_mul_mat(ctx, weights, input);
+        // The one-column projection plus bias must work even if the backend's usual quantized fusion cannot handle this type.
+        ggml_tensor* bias = columns == 1 ? ggml_new_tensor_1d(ctx, GGML_TYPE_F32, rows) : nullptr;
+        ggml_tensor* output = bias ? ggml_add(ctx, matmul, bias) : matmul;
         ggml_cgraph* graph = ggml_new_graph_custom(ctx, 16, false);
         ggml_build_forward_expand(graph, output);
         auto* buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
-        if (!buffer || !ggml_backend_supports_op(backend, output)) {
+        if (!buffer || !ggml_backend_supports_op(backend, matmul) ||
+            (bias && !ggml_backend_supports_op(backend, output))) {
             std::fprintf(stderr, "%s cannot allocate or execute packed matmul [%d,%d]\n",
                          ggml_backend_name(backend), rows, columns);
             ggml_backend_buffer_free(buffer);
@@ -129,6 +138,11 @@ int main(int argc, char** argv) {
             std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + k * column);
         ggml_backend_tensor_set(weights, packed_rows.data(), 0, packed_rows.size());
         ggml_backend_tensor_set(input, inputs.data(), 0, inputs.size() * sizeof(float));
+        constexpr float bias_value = 0.125f;
+        if (bias) {
+            const std::vector<float> bias_values(rows, bias_value);
+            ggml_backend_tensor_set(bias, bias_values.data(), 0, bias_values.size() * sizeof(float));
+        }
         const auto status = ggml_backend_graph_compute(backend, graph);
         bool ok = status == GGML_STATUS_SUCCESS;
         if (ok) {
@@ -140,7 +154,7 @@ int main(int argc, char** argv) {
             for (int col = 0; ok && col < columns; ++col) {
                 for (int row = 0; ok && row < rows; ++row) {
                     const float actual = output_values[col * rows + row];
-                    const float want = row % 2 == 0 ? expected[col % 3] : 0.0f;
+                    const float want = (row % 2 == 0 ? expected[col % 3] : 0.0f) + (bias ? bias_value : 0.0f);
                     ok = std::fabs(actual - want) <= 0.01f;
                     if (!ok)
                         std::fprintf(stderr, "%s packed matmul [%d,%d] (%d,%d): actual=%g expected=%g\n",
