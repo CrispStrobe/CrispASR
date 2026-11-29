@@ -41,6 +41,18 @@ static bool rejects_stock_plugin(const char* path) {
     return !plugin && mismatch;
 }
 
+static bool rejects_offset_packed_view(ggml_backend_t backend, ggml_type packed_type) {
+    auto* ctx = ggml_init({4 * ggml_tensor_overhead(), nullptr, true});
+    auto* weights = ggml_new_tensor_2d(ctx, packed_type, 1024, 8);
+    auto* view = ggml_view_2d(ctx, weights, 1024, 7, weights->nb[1], weights->nb[1]);
+    auto* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1024, 64);
+    const bool rejected = !ggml_backend_supports_op(backend, ggml_mul_mat(ctx, view, input));
+    ggml_free(ctx);
+    if (!rejected)
+        std::fprintf(stderr, "%s advertised a packed matrix with a nonzero buffer view offset\n", ggml_backend_name(backend));
+    return rejected;
+}
+
 int main(int argc, char** argv) {
     constexpr auto packed_type = static_cast<ggml_type>(96);
     if (GGML_TYPE_COUNT <= 96 || ggml_blck_size(packed_type) != 256 || ggml_type_size(packed_type) != 56) {
@@ -93,10 +105,10 @@ int main(int argc, char** argv) {
     std::fill_n(values.data() + 512, 512, 2.0f);
     std::fill_n(values.data() + 640, 128, -2.0f);
     const float expected[] = {-126.0f, 768.0f, 0.0f};
-    const auto exercise = [&](int rows, int columns) {
+    const auto exercise = [&](int k, int rows, int columns) {
         ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
-        ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, 512, rows);
-        ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 512, columns);
+        ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, k, rows);
+        ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, columns);
         ggml_tensor* output = ggml_mul_mat(ctx, weights, input);
         ggml_cgraph* graph = ggml_new_graph_custom(ctx, 16, false);
         ggml_build_forward_expand(graph, output);
@@ -108,12 +120,13 @@ int main(int argc, char** argv) {
             ggml_free(ctx);
             return false;
         }
-        std::vector<unsigned char> packed_rows(packed.size() * rows);
+        std::vector<unsigned char> packed_rows(ggml_nbytes(weights));
         for (int row = 0; row < rows; ++row)
-            std::copy(packed.begin(), packed.end(), packed_rows.begin() + row * packed.size());
-        std::vector<float> inputs(512 * columns);
+            if (row % 2 == 0)
+                std::copy(packed.begin(), packed.end(), packed_rows.begin() + row * weights->nb[1]);
+        std::vector<float> inputs(k * columns);
         for (int column = 0; column < columns; ++column)
-            std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + 512 * column);
+            std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + k * column);
         ggml_backend_tensor_set(weights, packed_rows.data(), 0, packed_rows.size());
         ggml_backend_tensor_set(input, inputs.data(), 0, inputs.size() * sizeof(float));
         const auto status = ggml_backend_graph_compute(backend, graph);
@@ -127,10 +140,11 @@ int main(int argc, char** argv) {
             for (int col = 0; ok && col < columns; ++col) {
                 for (int row = 0; ok && row < rows; ++row) {
                     const float actual = output_values[col * rows + row];
-                    ok = std::fabs(actual - expected[col % 3]) <= 0.01f;
+                    const float want = row % 2 == 0 ? expected[col % 3] : 0.0f;
+                    ok = std::fabs(actual - want) <= 0.01f;
                     if (!ok)
                         std::fprintf(stderr, "%s packed matmul [%d,%d] (%d,%d): actual=%g expected=%g\n",
-                                     ggml_backend_name(backend), rows, columns, row, col, actual, expected[col % 3]);
+                                     ggml_backend_name(backend), rows, columns, row, col, actual, want);
                 }
             }
         }
@@ -138,7 +152,9 @@ int main(int argc, char** argv) {
         ggml_free(ctx);
         return ok;
     };
-    const bool ok = gpu_test ? exercise(256, 1) && exercise(256, 64) : exercise(1, 3);
+    const bool ok = gpu_test ? exercise(1024, 256, 1) && exercise(512, 256, 64) &&
+                                   rejects_offset_packed_view(backend, packed_type)
+                             : exercise(512, 1, 3);
     if (ok)
         std::printf("%s packed matmul passed\n", ggml_backend_name(backend));
     ggml_backend_free(backend);

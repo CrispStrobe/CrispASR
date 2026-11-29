@@ -58,7 +58,9 @@
 #include <random>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -3782,36 +3784,43 @@ static std::vector<parakeet_emitted_token> parakeet_ctc_decode(parakeet_context*
 // Backend selection
 // ===========================================================================
 
-static ggml_backend_t pick_backend() {
-    ggml_backend_t b = crispasr_init_gpu_backend();
-    return b ? b : core_cpu_backend::init();
-}
-
-static ggml_backend_t pick_backend(bool use_gpu) {
-    return use_gpu ? pick_backend() : core_cpu_backend::init();
-}
-
 #ifdef CRISPASR_COMPACT_REDUX_VULKAN
-static bool parakeet_supports_redux_vulkan(ggml_backend_t backend) {
-    if (!ci_starts_with(ggml_backend_name(backend), "vulkan"))
-        return false;
-
+static bool parakeet_supports_redux_vulkan(ggml_backend_dev_t device) {
     namespace redux = core_parakeet_redux;
     constexpr int64_t shapes[][2] = {{redux::width, redux::width}, {redux::width, 2 * redux::width},
                                     {redux::width, redux::ffn}, {redux::ffn, redux::width}};
-    auto* probe = ggml_init({ggml_tensor_overhead() * 20, nullptr, true});
+    const std::unique_ptr<ggml_context, decltype(&ggml_free)> probe(
+        ggml_init({ggml_tensor_overhead() * 20, nullptr, true}), ggml_free);
     if (!probe)
         return false;
-    bool supported = true;
     for (const auto& shape : shapes) {
-        auto* weights = ggml_new_tensor_2d(probe, GGML_TYPE_TQ1_G128, shape[0], shape[1]);
+        auto* weights = ggml_new_tensor_2d(probe.get(), GGML_TYPE_TQ1_G128, shape[0], shape[1]);
         for (int columns : {1, 64}) {
-            auto* input = ggml_new_tensor_2d(probe, GGML_TYPE_F32, shape[0], columns);
-            supported = supported && ggml_backend_supports_op(backend, ggml_mul_mat(probe, weights, input));
+            auto* input = ggml_new_tensor_2d(probe.get(), GGML_TYPE_F32, shape[0], columns);
+            if (!ggml_backend_dev_supports_op(device, ggml_mul_mat(probe.get(), weights, input)))
+                return false;
         }
     }
-    ggml_free(probe);
-    return supported;
+    return true;
+}
+
+static ggml_backend_t parakeet_try_redux_vulkan(const std::string& preference) {
+    try {
+        const auto reg = ggml_backend_reg_by_name("Vulkan");
+        if (reg) {
+            int index = crispasr_gpu_device_pref_storage();
+            for (size_t i = 0; i < ggml_backend_reg_dev_count(reg); ++i) {
+                const auto dev = ggml_backend_reg_dev_get(reg, i);
+                if (ci_starts_with(ggml_backend_dev_name(dev), preference.c_str()) && index-- == 0)
+                    return parakeet_supports_redux_vulkan(dev) ? ggml_backend_dev_init(dev, nullptr) : nullptr;
+            }
+        }
+    } catch (const std::exception& e) {
+        fprintf(stderr, "parakeet: Vulkan initialization failed: %s\n", e.what());
+    } catch (...) {
+        fprintf(stderr, "parakeet: Vulkan initialization failed\n");
+    }
+    return nullptr;
 }
 #endif
 
@@ -3840,33 +3849,33 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
         core_gguf::free_metadata(meta);
     }
 #endif
-    ctx->backend = pick_backend(params.use_gpu && !ctx->model.compact_redux);
+    ctx->backend_cpu = core_cpu_backend::init();
+    if (!ctx->backend_cpu) {
+        fprintf(stderr, "parakeet: no CPU backend available for the encoder scheduler\n");
+        parakeet_free(ctx);
+        return nullptr;
+    }
+    ctx->backend = params.use_gpu && !ctx->model.compact_redux ? crispasr_init_gpu_backend() : ctx->backend_cpu;
 #ifdef CRISPASR_COMPACT_REDUX_VULKAN
     if (ctx->model.compact_redux && params.use_gpu) {
         const auto pref = crispasr_get_gpu_backend_pref();
         // Explicit opt-in keeps existing automatic compact Redux selection on CPU.
         if (ci_starts_with(pref.c_str(), "vulkan")) {
-            auto* candidate = crispasr_init_gpu_backend();
-            if (candidate && parakeet_supports_redux_vulkan(candidate)) {
-                if (ctx->backend)
-                    ggml_backend_free(ctx->backend);
+            if (auto* candidate = parakeet_try_redux_vulkan(pref)) {
                 ctx->backend = candidate;
             } else {
-                if (candidate)
-                    ggml_backend_free(candidate);
                 fprintf(stderr, "parakeet: Vulkan cannot run both packed Redux matrix paths; using CPU\n");
             }
         }
     }
 #endif
-    ctx->backend_cpu = core_cpu_backend::init();
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 
     // Apply the public thread parameter to both CPU instances, including the
     // scheduler fallback when the selected backend is a GPU.
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
-    if (core_cpu_backend::is_cpu(ctx->backend))
+    if (ctx->backend != ctx->backend_cpu && core_cpu_backend::is_cpu(ctx->backend))
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
 
     // CPU-only experiment: let the scheduler route supported encoder matmuls

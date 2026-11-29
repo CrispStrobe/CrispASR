@@ -19,7 +19,7 @@ cmake --build build-redux-android --target test-tq1-g128-cpu crispasr-lib --para
 
 ## Experimental Vulkan
 
-Configure a separate build with both `CRISPASR_COMPACT_REDUX=ON` and `GGML_VULKAN=ON`, using the Vulkan C++ headers, loader and SPIR-V headers required by the pinned ggml. If you use the [Windows CPU recipe](compact-redux-windows-cpu.md), change the build directory and add `-DGGML_VULKAN=ON`. Use the original GGUF by path and explicitly select `--gpu-backend vulkan` in the CLI or call `crispasr_set_gpu_backend("vulkan")` before opening the C session. CPU remains the default for compact Redux. Vulkan devices must expose both the packed vector and generic matrix kernels for this profile; other devices fall back to CPU.
+Configure a separate build with CMake ≥3.20, `CRISPASR_COMPACT_REDUX=ON` and `GGML_VULKAN=ON`, using the Vulkan C++ headers, loader and SPIR-V headers required by the pinned ggml. If you use the [Windows CPU recipe](compact-redux-windows-cpu.md), change the build directory and add `-DGGML_VULKAN=ON`. Use the original GGUF by path and explicitly select `--gpu-backend vulkan` in the CLI or call `crispasr_set_gpu_backend("vulkan")` before opening the C session. CPU remains the default for compact Redux. Vulkan devices must expose both the packed vector and generic matrix kernels for this profile; other devices fall back to CPU.
 
 ```text
 build-redux-vulkan\bin\test-tq1-g128-cpu.exe --device Vulkan0
@@ -31,6 +31,8 @@ The device test checks packed matrix-vector and matrix-matrix results and reads 
 The generic tiled shader reads 56-byte blocks and decodes values into its working tiles. It does not allocate an expanded weight tensor. Cooperative-matrix pipelines for this packed type have not been ported; a device using those pipelines for ordinary ggml matmuls can be tested with `GGML_VK_DISABLE_COOPMAT=1` and `GGML_VK_DISABLE_COOPMAT2=1` to select ggml's generic path for that process.
 
 On Windows x64, the RTX 3060 Laptop GPU passed the numeric tests and ran all 264 packed projections on Vulkan in both the CLI and C session. The original GGUF retained 132,120,576 bytes of packed encoder weights. Vulkan and CPU returned the same JFK transcript and `0.24–10.88 s` segment; the CLI and C session also passed with Vulkan hidden. The first observed Vulkan encoder compute was 5.49 s; a later fresh-process run took 0.41 s versus 2.91 s on CPU with the same build and clip. These are individual encoder timings; they do not measure startup or establish a sustained speedup, and no other Vulkan device or OS has been qualified.
+
+For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatures2`, which the pinned Vulkan backend links directly. Use API 28 or higher when cross-building Vulkan with the NDK, and use the matching API's `libvulkan.so` for `Vulkan_LIBRARY`. That is a link requirement; the device must also expose the Vulkan features required by ggml.
 
 ## Other GPU/NPU status and prerequisites
 
