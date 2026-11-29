@@ -17,10 +17,24 @@ cmake -S . -B build-redux-android -G Ninja -DCMAKE_TOOLCHAIN_FILE=<NDK>/build/cm
 cmake --build build-redux-android --target test-tq1-g128-cpu crispasr-lib --parallel 5
 ```
 
-## GPU/NPU status and prerequisites
+## Experimental Vulkan
+
+Configure a separate build with both `CRISPASR_COMPACT_REDUX=ON` and `GGML_VULKAN=ON`, using the Vulkan C++ headers, loader and SPIR-V headers required by the pinned ggml. If you use the [Windows CPU recipe](compact-redux-windows-cpu.md), change the build directory and add `-DGGML_VULKAN=ON`. Use the original GGUF by path and explicitly select `--gpu-backend vulkan` in the CLI or call `crispasr_set_gpu_backend("vulkan")` before opening the C session. CPU remains the default for compact Redux. Vulkan devices must expose both the packed vector and generic matrix kernels for this profile; other devices fall back to CPU.
+
+```text
+build-redux-vulkan\bin\test-tq1-g128-cpu.exe --device Vulkan0
+python tests/live-parakeet-redux.py --library build-redux-vulkan/bin/crispasr.dll --cli build-redux-vulkan/bin/crispasr.exe --model .bench-models/parakeet-redux-0.6b-TQ1_Q8_0.gguf --gpu-backend vulkan
+```
+
+The device test checks packed matrix-vector and matrix-matrix results and reads the weight bytes back from Vulkan. The live check independently requires placement of all 264 packed encoder projections on Vulkan, validates the unchanged model digest, and compares the JFK English transcript and segment bounds with the pinned reference. For a no-device fallback check, set `GGML_VK_VISIBLE_DEVICES` to a single space in the test process and add `--expect-cpu`; this requires CPU residency even though Vulkan was requested.
+
+The generic tiled shader reads 56-byte blocks and decodes values into its working tiles. It does not allocate an expanded weight tensor. Cooperative-matrix pipelines for this packed type have not been ported; a device using those pipelines for ordinary ggml matmuls can be tested with `GGML_VK_DISABLE_COOPMAT=1` and `GGML_VK_DISABLE_COOPMAT2=1` to select ggml's generic path for that process.
+
+On Windows x64, the RTX 3060 Laptop GPU passed the numeric tests and ran all 264 packed projections on Vulkan in both the CLI and C session. The original GGUF retained 132,120,576 bytes of packed encoder weights. Vulkan and CPU returned the same JFK transcript and `0.24–10.88 s` segment; the CLI and C session also passed with Vulkan hidden. The first observed Vulkan encoder compute was 5.49 s; a later fresh-process run took 0.41 s versus 2.91 s on CPU with the same build and clip. These are individual encoder timings; they do not measure startup or establish a sustained speedup, and no other Vulkan device or OS has been qualified.
+
+## Other GPU/NPU status and prerequisites
 
 - **CUDA:** The reference provides native packed matrix-vector kernels and a cuBLAS path that expands weights transiently for larger matrix products. The pinned dispatcher uses a different path for small matrix products; wire capability and numerical tests before opting into CUDA. The available CUDA 12.3 compiler rejects MSVC 19.51 even with stock ggml.
-- **Vulkan:** The reference provides packed matrix-vector and tiled matrix shaders, but its host dispatch and one cooperative-matrix shader conflict with the pinned sources. Qualify the generic packed path first, then separately test cooperative-matrix variants. Android NDK `glslc` alone does not provide the Vulkan C++ and SPIR-V headers/configuration required by the pinned backend.
 - **Metal:** Neither the pin nor the reference implements this type. It needs packed dequantization and matrix-pipeline support, plus Apple hardware and a supported Xcode/SDK. Do not route by a generic `supports_op` result alone.
 - **Hexagon:** The pinned ggml has a FastRPC/HTP backend, not a packed G128 matmul. Add a matching host/DSP tensor type and HVX kernel, and test with a compatible Qualcomm Hexagon SDK, Snapdragon CDSP firmware, and an authorized real device. HVX DSP execution is not HMX matrix-engine execution. A useful experiment must prove placement, parity, and a speedup over CPU on that same device.
 

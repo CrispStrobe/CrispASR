@@ -11,7 +11,7 @@ cmake --build build-redux-cpu --target crispasr-lib crispasr-cli test-tq1-g128-c
 build-redux-cpu\bin\crispasr.exe -t 4 -m .bench-models\parakeet-redux-0.6b-TQ1_Q8_0.gguf -f samples\jfk.wav -l en
 ```
 
-The build option is off by default and requires bundled ggml at the pinned revision. It patches an exported copy inside the build directory, leaving the submodule and the model file unchanged. The compact profile forces its own CPU path even when GPU use is enabled in the application. With `GGML_BACKEND_DL=ON`, build and distribute the matching CPU module with the application: the compact build uses a separate internal backend compatibility ID and rejects stock modules. This does not change the public CrispASR ABI. Do not mix the resulting executables or library with ggml DLLs from another build.
+The build option is off by default and requires bundled ggml at the pinned revision. It patches an exported copy inside the build directory, leaving the submodule and the model file unchanged. Compact Redux uses CPU unless [experimental Vulkan](compact-redux-portability.md#experimental-vulkan) is built and explicitly selected. With `GGML_BACKEND_DL=ON`, build and distribute the matching CPU module with the application: the compact build uses a separate internal backend compatibility ID and rejects stock modules. This does not change the public CrispASR ABI. Do not mix the resulting executables or library with ggml DLLs from another build.
 
 To check the CPU kernel and full application path:
 
@@ -29,4 +29,4 @@ The Windows x64 CPU path was checked against a same-file, same-audio, four-threa
 
 The [standard CrispASR Redux Q4_K model](https://huggingface.co/cstr/parakeet-redux-GGUF/resolve/main/parakeet-redux-q4_k.gguf) (SHA-256 `c07c7a0c76aa573334df88afc3a0c3bed45f90a35f09c22979e811078be30e6d`) passed the same JFK CLI smoke test. The existing Haas dispatch test passed 14 entry-point and 7 capability checks. Targeted binding and publication-safety tests passed 172 tests with one skip (`KAGGLE_ACCOUNT` unset) under `python -X utf8 -m pytest`; the Windows legacy code page caused three unrelated binding-test source-decoding failures without UTF-8 mode. The full test suite was not run.
 
-CUDA, Vulkan, Metal, other GPUs and Qualcomm Hexagon are not enabled for this profile. Qualify portable CPU builds on Linux, macOS, Android and iOS first; then qualify packed offload per backend. For Hexagon, measure real encoder placement, transfer overhead, packed memory behavior and accuracy on a supported physical device before describing it as NPU accelerated.
+CUDA, Metal, other GPUs and Qualcomm Hexagon are not enabled for this profile. See the [platform qualification record](compact-redux-portability.md) for port and testing status.
