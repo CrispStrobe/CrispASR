@@ -19,7 +19,7 @@ MODEL_SHA256 = "74f43ba852479e86e29df92cdbc89aa8215c7e8070f711be424ff466415b6184
 MODEL_BYTES = 159_121_504
 EXPECTED = "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
 PACKED_WITNESS = b"264 resident TQ1_G128 tensors, 132120576 packed bytes"
-DEVICE_NAMES = {"vulkan": rb"Vulkan\d+", "cuda": rb"CUDA\d+"}
+DEVICE_NAMES = {"vulkan": rb"Vulkan\d+", "cuda": rb"CUDA\d+", "metal": rb"MTL\d+"}
 CPU_RESIDENCY = b"compact Redux CPU: " + PACKED_WITNESS
 
 
@@ -206,7 +206,7 @@ def main():
     parser.add_argument("--wav", type=Path, default=Path(__file__).resolve().parents[1] / "samples/jfk.wav")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--gpu-backend", choices=("cpu", *DEVICE_NAMES))
-    parser.add_argument("--expect-cpu", action="store_true", help="require CPU residency even with a Vulkan preference")
+    parser.add_argument("--expect-cpu", action="store_true", help="require CPU residency even when an accelerator is requested")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.worker:

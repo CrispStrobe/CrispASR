@@ -1,0 +1,202 @@
+Metal FP32 tile support for the packed format from NairoDorian/transcribe.cpp at ba949120d60f29daaaa13eec65b9c28c2c2112a6. See LICENSE-transcribe.cpp.
+
+diff --git a/src/ggml-metal/ggml-metal-device.m b/src/ggml-metal/ggml-metal-device.m
+index d12895a99..35ae9a28a 100644
+--- a/src/ggml-metal/ggml-metal-device.m
++++ b/src/ggml-metal/ggml-metal-device.m
+@@ -943,6 +943,7 @@ struct ggml_metal_device {
+     ggml_metal_rsets_t rsets;
+ 
+     ggml_metal_library_t library;
++    bool use_tq1_g128;
+ 
+     struct ggml_metal_device_props props;
+ 
+@@ -1256,6 +1257,9 @@ ggml_metal_device_t ggml_metal_device_init(int device, int n_devices) {
+                 dev->props.has_simdgroup_reduction  = [dev->mtl_device supportsFamily:MTLGPUFamilyApple7];
+                 dev->props.has_simdgroup_reduction |= [dev->mtl_device supportsFamily:MTLGPUFamilyMetal3_GGML];
+ 
++                const char * tq1_g128 = getenv("GGML_METAL_TQ1_G128");
++                dev->use_tq1_g128 = tq1_g128 && strcmp(tq1_g128, "1") == 0;
++
+                 dev->props.has_simdgroup_mm = [dev->mtl_device supportsFamily:MTLGPUFamilyApple7];
+                 dev->props.has_unified_memory = dev->mtl_device.hasUnifiedMemory;
+ 
+@@ -1678,7 +1682,60 @@ static bool ggml_metal_supports_mul_mat_op(
+     return mm_path;
+ }
+ 
++static bool ggml_metal_supports_tq1_g128_mat(ggml_metal_device_t dev, const struct ggml_tensor * op) {
++    if (!dev->use_tq1_g128 || !dev->props.has_simdgroup_reduction || !dev->library ||
++        op->op != GGML_OP_MUL_MAT || op->type != GGML_TYPE_F32) {
++        return false;
++    }
++
++    const struct ggml_tensor * weights = op->src[0];
++    const struct ggml_tensor * input = op->src[1];
++    const enum ggml_prec acc_prec = ggml_prec_get_acc(op);
++    const enum ggml_prec input_prec = ggml_prec_get_src(op, 1);
++    if (!weights || !input || weights->type != GGML_TYPE_TQ1_G128 || input->type != GGML_TYPE_F32 ||
++        (acc_prec != GGML_PREC_UNDEFINED && acc_prec != GGML_PREC_F32) ||
++        (input_prec != GGML_PREC_UNDEFINED && input_prec != GGML_PREC_F32) ||
++        ggml_get_op_params_i32(op, 1) != GGML_HINT_NONE) {
++        return false;
++    }
++
++    // mul_mv_ext reads aligned float4x4 input tiles and stores a dense F32 output.
++    const int64_t k = weights->ne[0];
++    if (!ggml_is_matrix(weights) || !ggml_is_matrix(input) || !ggml_is_matrix(op) ||
++        ggml_is_empty(weights) || ggml_is_empty(input) || k != input->ne[0] ||
++        k > INT32_MAX || k % ggml_blck_size(weights->type) != 0 ||
++        weights->ne[1] > INT32_MAX - 32 || input->ne[1] > INT32_MAX - 32 ||
++        weights->view_offs != 0 || input->view_offs != 0 || op->view_offs != 0 ||
++        !ggml_is_contiguous(weights) || !ggml_is_contiguous(op) ||
++        input->nb[0] != sizeof(float) || input->nb[1] < (uint64_t) k * sizeof(float) || input->nb[1] % 16 != 0) {
++        return false;
++    }
++
++    // A compatible device family is not enough if the matching function or pipeline is missing.
++    const struct ggml_metal_pipeline_with_params pipeline = ggml_metal_library_get_pipeline_mul_mv_ext(
++            dev->library, op, N_SG_TQ1_G128, N_XPSG_TQ1_G128, N_R1_TQ1_G128(input->ne[1]));
++    return pipeline.pipeline && pipeline.pipeline->obj.threadExecutionWidth == 32 &&
++           pipeline.pipeline->obj.maxTotalThreadsPerThreadgroup >= 32 * N_SG_TQ1_G128;
++}
++
+ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_tensor * op) {
++    bool packed = op->type == GGML_TYPE_TQ1_G128;
++    for (size_t i = 0; !packed && i < GGML_MAX_SRC; ++i) {
++        packed = op->src[i] && op->src[i]->type == GGML_TYPE_TQ1_G128;
++    }
++    if (packed) {
++        switch (op->op) {
++            case GGML_OP_NONE:
++            case GGML_OP_RESHAPE:
++            case GGML_OP_VIEW:
++            case GGML_OP_TRANSPOSE:
++            case GGML_OP_PERMUTE:
++                return true;
++            default:
++                return ggml_metal_supports_tq1_g128_mat(dev, op);
++        }
++    }
++
+     const bool has_simdgroup_mm        = dev->props.has_simdgroup_mm;
+     const bool has_simdgroup_reduction = dev->props.has_simdgroup_reduction;
+     const bool has_bfloat              = dev->props.has_bfloat;
+diff --git a/src/ggml-metal/ggml-metal-impl.h b/src/ggml-metal/ggml-metal-impl.h
+index ebdef0515..d11857927 100644
+--- a/src/ggml-metal/ggml-metal-impl.h
++++ b/src/ggml-metal/ggml-metal-impl.h
+@@ -102,6 +102,11 @@
+ #define N_R0_TQ2_0 4
+ #define N_SG_TQ2_0 2
+ 
++// FP32 mul_mv_ext launch used for both packed vector and matrix inputs.
++#define N_SG_TQ1_G128    2
++#define N_XPSG_TQ1_G128  8
++#define N_R1_TQ1_G128(n) ((n) == 1 ? 1 : 4)
++
+ // function constants offsets
+ #define FC_FLASH_ATTN_EXT_PAD          100
+ #define FC_FLASH_ATTN_EXT_BLK          200
+diff --git a/src/ggml-metal/ggml-metal-ops.cpp b/src/ggml-metal/ggml-metal-ops.cpp
+index 060ec4234..11cbd45bc 100644
+--- a/src/ggml-metal/ggml-metal-ops.cpp
++++ b/src/ggml-metal/ggml-metal-ops.cpp
+@@ -2746,12 +2746,13 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+     ggml_metal_encoder_t enc = ctx->enc;
+ 
+     const ggml_metal_device_props * props_dev = ggml_metal_device_get_props(ctx->dev);
++    const bool tq1_g128 = op->src[0]->type == GGML_TYPE_TQ1_G128;
+ 
+-    if (ggml_metal_op_mul_mat_use_fwht(op, props_dev->max_theadgroup_memory_size)) {
++    if (!tq1_g128 && ggml_metal_op_mul_mat_use_fwht(op, props_dev->max_theadgroup_memory_size)) {
+         return ggml_metal_op_fwht(ctx, idx);
+     }
+ 
+-    if (props_dev->has_simdgroup_mm && ggml_metal_op_mul_mat_use_mma(op)) {
++    if (!tq1_g128 && props_dev->has_simdgroup_mm && ggml_metal_op_mul_mat_use_mma(op)) {
+         return ggml_metal_op_mul_mat_mma(ctx, idx);
+     }
+ 
+@@ -2981,10 +2982,12 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+         tsrc0 == GGML_TYPE_Q2_K || tsrc0 == GGML_TYPE_Q3_K;
+     const bool ext_supported = ext_basic_q || ext_k_quant;
+ 
+-    // first try to use small-batch mat-mv kernels
++    // TQ1_G128 uses this packed FP32 dot-product template for every column count, without the half/tensor matmul paths.
++    // For other types, first try to use small-batch mat-mv kernels.
+     // these should be efficient for BS [2, ~8]
+     if (op->src[1]->type == GGML_TYPE_F32 && (ne00%128 == 0) &&
+         (
++         tq1_g128 ||
+          (
+           (
+            op->src[0]->type == GGML_TYPE_F32  || // TODO: helper function
+@@ -3024,11 +3027,13 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+         //       my current hypothesis is that the work grid is not evenly divisible for different nsg
+         //       values and there can be some tail effects when nsg is high. need to confirm this
+         //
+-        const int nsg    = 2;                 // num simdgroups per threadgroup
++        const int nsg = tq1_g128 ? N_SG_TQ1_G128 : 2;
+ 
+         // num threads along row per simdgroup
+         int16_t nxpsg = 0;
+-        if (ne00 % 256 == 0 && ne11 < 3) {
++        if (tq1_g128) {
++            nxpsg = N_XPSG_TQ1_G128;
++        } else if (ne00 % 256 == 0 && ne11 < 3) {
+             nxpsg = 16;
+         } else if (ne00 % 128 == 0) {
+             nxpsg = 8;
+@@ -3040,7 +3045,9 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+         const int16_t r0ptg  = nypsg*nsg;         // num src0 rows per threadgroup
+               int16_t r1ptg  = 4;                 // num src1 rows per threadgroup
+ 
+-        if (prec_f32 && ne11 > 8) {
++        if (tq1_g128) {
++            r1ptg = N_R1_TQ1_G128(ne11);
++        } else if (prec_f32 && ne11 > 8) {
+             // CrispASR patch (#83): for PREC_F32 with ne11 > 8, pick a fixed
+             // r1ptg=4 — kernel instantiations only cover {2,3,4,5} and the
+             // dispatch grid handles partial tail tiles via the in-kernel
+diff --git a/src/ggml-metal/kernels/mul_mv.metal b/src/ggml-metal/kernels/mul_mv.metal
+index a2747da36..57ffd7f30 100644
+--- a/src/ggml-metal/kernels/mul_mv.metal
++++ b/src/ggml-metal/kernels/mul_mv.metal
+@@ -837,6 +837,35 @@ kernel void kernel_mul_mv_ext_q4x4_f32_disp(
+ typedef decltype(kernel_mul_mv_ext_q4_f32_disp  <2, block_q8_0, 32,  dequantize_q8_0_t4>) mul_mv_ext_q4_f32_t;
+ typedef decltype(kernel_mul_mv_ext_q4x4_f32_disp<2, block_q4_K, 256, dequantize_q4_K>)    mul_mv_ext_q4x4_f32_t;
+ 
++#ifdef QK_TQ1_G128
++static inline void dequantize_tq1_g128(device const block_tq1_g128 * xb, short il, thread float4x4 & reg) {
++    constexpr short segments_per_group = QK_TQ1_G128 / 16;
++    constexpr uint16_t pow3[5] = {1, 3, 9, 27, 81};
++    const short group = il / segments_per_group;
++    const short start = (il % segments_per_group) * 16;
++    const float scale = xb->d[group];
++    device const uint8_t * qs = xb->qs + 24*group;
++    device const uint8_t * qh = xb->qh + 2*group;
++
++    // Each 128-weight group has trit planes with byte strides 16, 8, then 2.
++    FOR_UNROLL (short k = 0; k < 16; ++k) {
++        const short i = start + k;
++        uint8_t q;
++        if (i < 80) {
++            q = (uint8_t) (qs[i % 16] * pow3[i / 16]);
++        } else if (i < 120) {
++            q = (uint8_t) (qs[16 + (i - 80) % 8] * pow3[(i - 80) / 8]);
++        } else {
++            q = (uint8_t) (qh[(i - 120) % 2] * pow3[(i - 120) / 2]);
++        }
++        reg[k / 4][k % 4] = scale * (float) (((uint16_t(q) * 3) >> 8) - 1);
++    }
++}
++
++template [[host_name("kernel_mul_mv_ext_tq1_g128_f32_r1_1")]] kernel mul_mv_ext_q4x4_f32_t kernel_mul_mv_ext_q4x4_f32_disp<1, block_tq1_g128, QK_K, dequantize_tq1_g128>;
++template [[host_name("kernel_mul_mv_ext_tq1_g128_f32_r1_4")]] kernel mul_mv_ext_q4x4_f32_t kernel_mul_mv_ext_q4x4_f32_disp<4, block_tq1_g128, QK_K, dequantize_tq1_g128>;
++#endif
++
+ template [[host_name("kernel_mul_mv_ext_f32_f32_r1_2")]]    kernel mul_mv_ext_q4_f32_t kernel_mul_mv_ext_q4_f32_disp<2, float4,       4,  dequantize_f32_t4>;
+ template [[host_name("kernel_mul_mv_ext_f32_f32_r1_3")]]    kernel mul_mv_ext_q4_f32_t kernel_mul_mv_ext_q4_f32_disp<3, float4,       4,  dequantize_f32_t4>;
+ template [[host_name("kernel_mul_mv_ext_f32_f32_r1_4")]]    kernel mul_mv_ext_q4_f32_t kernel_mul_mv_ext_q4_f32_disp<4, float4,       4,  dequantize_f32_t4>;

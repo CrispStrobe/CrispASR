@@ -38,7 +38,7 @@ For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatu
 
 For a CUDA build, configure with `CRISPASR_COMPACT_REDUX=ON` and `GGML_CUDA=ON`. The `--gpu-backend cuda` CLI flag or `crispasr_set_gpu_backend("cuda")` explicitly opts into the direct FP32-activation path. The kernels decode the original TQ1_G128 blocks, use a warp reduction for one column or a shared-memory tile for multiple columns, and never allocate an unpacked global weight matrix. The packed path currently accepts contiguous two-dimensional inputs.
 
-The RTX 3060 passed independent numeric and packed byte readback checks for the CUDA kernel sources, compiled with the installed NVRTC runtime compiler. This does not verify the enclosing ggml CUDA build or model routing. The local CUDA 12.3 compiler fails against MSVC 19.51, and the WSL Ubuntu disk is unavailable. A supported CUDA/host compiler pair is required to build CrispASR and run the end-to-end witness:
+The RTX 3060 passed independent numeric and packed byte readback checks for the CUDA kernels compiled with NVRTC. Compute Sanitizer memcheck reported zero errors for those cases. The full ggml CUDA build and model routing remain unverified: nvcc 12.3 fails with MSVC 19.51, the available Clang 19 rejects this toolkit's Windows math headers, and the WSL Ubuntu disk is unavailable. Build CrispASR with a supported CUDA/host compiler pair to run the end-to-end witness:
 
 ```text
 test-tq1-g128-cpu --device CUDA0
@@ -47,9 +47,22 @@ python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <ori
 
 For an isolated device-kernel check independent of the host compiler, run `python tests/live-tq1-g128-cuda.py <patched-ggml>/src/ggml-cuda/tq1-g128-kernels.cuh --nvrtc <nvrtc-library>`.
 
-## Other GPU/NPU status and prerequisites
+## Experimental Metal
 
-- **Metal:** Neither the pin nor the reference implements this type. It needs packed dequantization and matrix-pipeline support, plus Apple hardware and a supported Xcode/SDK. Do not route by a generic `supports_op` result alone.
+On an Apple target with Xcode and Metal available, configure with `CRISPASR_COMPACT_REDUX=ON`, `GGML_METAL=ON`, `CRISPASR_COMPACT_REDUX_METAL=ON`, and `GGML_METAL_EMBED_LIBRARY=ON`. Embedding lets the CLI and the Python C ABI test use the same shader source without depending on the executable's resource directory. For a non-embedded build, build `ggml-metal-lib` explicitly and verify that both entry points can find the resulting shaders. Set `GGML_METAL_TQ1_G128=1` before the process starts and request `--gpu-backend metal` or call `crispasr_set_gpu_backend("metal")` before opening the C session. The device must expose the packed vector and four-column tile pipelines with 32-wide SIMD groups. Without this capability or opt-in, compact Redux selects CPU.
+
+The host witness ran the decoder and tile arithmetic for 722 independently checked results, including partial tiles and padded activation strides. The Metal host dispatch passed a C++ syntax check. Apple shader compilation, pipeline creation, and on-device inference are still unverified. Qualify them on the intended Apple target:
+
+```text
+GGML_METAL_TQ1_G128=1 test-tq1-g128-cpu --device MTL0
+GGML_METAL_TQ1_G128=1 python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <original-compact-gguf> --gpu-backend metal
+GGML_METAL_TQ1_G128=0 python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <original-compact-gguf> --gpu-backend metal --expect-cpu
+```
+
+`tests/test_compact_redux_metal_host.py <patched-ggml> <scratch-dir> --cxx <compiler>` replays the host arithmetic check with a C++20 compiler. The device test and live run are separate from that check. The placement line reports scheduler assignment. The pinned Metal backend logs asynchronous command-buffer failures separately; CPU fallback at device selection or model load does not recover a command buffer that fails during inference.
+
+## Qualcomm Hexagon status
+
 - **Hexagon:** The pinned ggml has a FastRPC/HTP backend, not a packed G128 matmul. Add a matching host/DSP tensor type and HVX kernel, and test with a compatible Qualcomm Hexagon SDK, Snapdragon CDSP firmware, and an authorized real device. HVX DSP execution is not HMX matrix-engine execution. A useful experiment must prove placement, parity, and a speedup over CPU on that same device.
 
 The CPU path stays available while these backends are unqualified. An expanded Q4_K or F16 model is not evidence that this packed model runs on an accelerator.

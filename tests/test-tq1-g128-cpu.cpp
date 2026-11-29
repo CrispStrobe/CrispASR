@@ -130,12 +130,13 @@ int main(int argc, char** argv) {
             return false;
         }
         std::vector<unsigned char> packed_rows(ggml_nbytes(weights));
+        // Put the nonzero blocks at the end so a kernel that truncates a 4096-wide reduction fails the oracle.
         for (int row = 0; row < rows; ++row)
             if (row % 2 == 0)
-                std::copy(packed.begin(), packed.end(), packed_rows.begin() + row * weights->nb[1]);
+                std::copy(packed.begin(), packed.end(), packed_rows.begin() + (row + 1) * weights->nb[1] - packed.size());
         std::vector<float> inputs(k * columns);
         for (int column = 0; column < columns; ++column)
-            std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + k * column);
+            std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + k * (column + 1) - 512);
         ggml_backend_tensor_set(weights, packed_rows.data(), 0, packed_rows.size());
         ggml_backend_tensor_set(input, inputs.data(), 0, inputs.size() * sizeof(float));
         constexpr float bias_value = 0.125f;
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
         ggml_free(ctx);
         return ok;
     };
-    const bool ok = gpu_test ? exercise(1024, 256, 1) && exercise(512, 256, 64) &&
+    const bool ok = gpu_test ? exercise(1024, 256, 1) && exercise(512, 256, 64) && exercise(4096, 259, 5) &&
                                    rejects_offset_packed_view(backend, packed_type)
                              : exercise(512, 1, 3);
     if (ok)

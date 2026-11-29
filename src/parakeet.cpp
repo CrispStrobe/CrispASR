@@ -3784,7 +3784,7 @@ static std::vector<parakeet_emitted_token> parakeet_ctc_decode(parakeet_context*
 // Backend selection
 // ===========================================================================
 
-#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA)
+#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA) || defined(CRISPASR_COMPACT_REDUX_METAL)
 static bool parakeet_supports_packed_redux(ggml_backend_dev_t device) {
     namespace redux = core_parakeet_redux;
     constexpr int64_t shapes[][2] = {{redux::width, redux::width}, {redux::width, 2 * redux::width},
@@ -3856,9 +3856,9 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
         return nullptr;
     }
     ctx->backend = params.use_gpu && !ctx->model.compact_redux ? crispasr_init_gpu_backend() : ctx->backend_cpu;
-#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA)
+#if defined(CRISPASR_COMPACT_REDUX_VULKAN) || defined(CRISPASR_COMPACT_REDUX_CUDA) || defined(CRISPASR_COMPACT_REDUX_METAL)
     if (ctx->model.compact_redux && params.use_gpu) {
-        const auto pref = crispasr_get_gpu_backend_pref();
+        auto pref = crispasr_get_gpu_backend_pref();
         // Explicit opt-in keeps existing automatic compact Redux selection on CPU.
         const char* registry = nullptr;
 #ifdef CRISPASR_COMPACT_REDUX_VULKAN
@@ -3868,6 +3868,12 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
 #ifdef CRISPASR_COMPACT_REDUX_CUDA
         if (ci_starts_with(pref.c_str(), "cuda"))
             registry = "CUDA";
+#endif
+#ifdef CRISPASR_COMPACT_REDUX_METAL
+        if (ci_starts_with(pref.c_str(), "metal"))
+            pref.replace(0, 5, "MTL");
+        if (ci_starts_with(pref.c_str(), "mtl"))
+            registry = "MTL";
 #endif
         if (registry) {
             if (auto* candidate = parakeet_try_redux_device(registry, pref)) {
