@@ -75,11 +75,30 @@ GGML_METAL_TQ1_G128=0 python tests/live-parakeet-redux.py --library <library> --
 
 ## Qualcomm Hexagon status
 
-The packed HVX row kernel reads the original TQ1_G128 weights with Q8_K activations. Its host oracle passed 62,208 one-hot cases, 64 dense projection rows at widths 1024 and 4096, and all 63,488 finite FP16 scales. A standalone Hexagon v73 build linked and emitted HVX instructions. This establishes code generation, not CDSP execution or HMX use.
+The packed HVX row kernel reads TQ1_G128 weights directly with Q8_K activations. The standalone oracle passed 62,208 one-hot cases, 64 dense projection rows at widths 1024 and 4096, and 63,488 finite FP16 encodings on both x64 and emulated Hexagon v73. The runtime arithmetic oracle also passed signed Q8_K preparation and nearest-even rounding, scratch capacity and reuse in an eight-plus-one activation split, and the disjoint output ranges of three sequential worker calls.
 
 For the experimental FastRPC route on Android arm64-v8a, enable `CRISPASR_COMPACT_REDUX`, `GGML_HEXAGON`, and `CRISPASR_COMPACT_REDUX_HEXAGON`, and pass `HEXAGON_SDK_ROOT`. Set `GGML_HEXAGON_TQ1_G128=1` before process startup and request `--gpu-backend hexagon` or `crispasr_set_gpu_backend("hexagon")`. Only a single v73 device with a skeleton that acknowledges the packed capability can qualify at model selection. A stock skeleton, disabled capability or other DSP version leaves compact Redux on CPU. The experimental path reserves at most eight activation rows of scratch and does not repack the weights.
 
-Compile `tests/test-ggml-hexagon-tq1-g128.c` and `tests/test-ggml-hexagon-tq1-g128-runtime.c` separately with Clang and `-I <patched-ggml>/src` for the standalone host checks. The second test covers signed Q8_K preparation, chunk boundaries and three-worker output partitioning. The planner witness in `tests/test-ggml-hexagon-tq1-g128-planner.cpp` uses the real ggml solver and tensor metadata with controlled capability and scratch limits. The host planner and DSP math were exercised separately; Android configuration reached the backend but required a Qualcomm SDK providing QAIC, FastRPC, DSP tools and QuRT. The full host/stub/skeleton build and on-device inference are still unverified.
+### Replay the emulated Hexagon witness
+
+Run from the repository root with the pinned `ggml` submodule initialized, CMake ≥3.19, Python, Clang with the Hexagon frontend, GNU-flavor LLD with the Hexagon target, `llvm-nm`, and `qemu-system-hexagon` that lists both `virt` and `v73` and supports filtered instruction traces. The runner uses the same CMake source export and patches as the production build. It does not require the Qualcomm SDK, QuRT, Android, or a model download.
+
+```text
+python tests/live-hexagon-v73-qemu.py --clang <clang> --lld <ld.lld-or-rust-lld> --llvm-nm <llvm-nm> --qemu <qemu-system-hexagon> --output-dir build-hexagon-qemu/replay-01
+```
+
+The output directory must be new. The runner builds freestanding `-mv73 -mhvx -mhvx-length=128b` ELFs, prints their SHA-256 digests, and boots each on `virt` with a single v73 CPU and TCG. It requires both a passing UART verdict and a QEMU `in_asm` trace of an HVX load and multiply within the packed dot helper in each ELF. The guest parks after its verdict and the runner stops QEMU. The serial and filtered traces remain in the output directory. To run the two C oracles on a host instead, compile them separately with Clang and `-I <staged-ggml>/src`.
+
+The Windows run used [QEMU 11.1.0](https://qemu.weilnetz.de/w64/2026/) (`v11.1.0-12130-ge470268ff4`), extracted locally after verifying the publisher's SHA-512, Android NDK r28c Clang 19.0.1, and `rust-lld` 21.1.8. Both guests passed and both filtered traces showed HVX `vmem` loads and `vmpy` inside the packed dot helper. Seven separate controls using `--ggml` with modified source copies each returned exit 1: adding one to the dot, replacing HVX with numerically equivalent scalar code, overlapping worker writes, addressing the wrong weight row, leaving a stale zero-row scale, broadcasting the first activation lane, and removing the eight-row cap. A guest that emitted no verdict timed out, and an invalid image failed on early QEMU exit.
+
+- Staged ggml pin: `7c0a9284329b168cf29642b5c6b4b47abf6094b2`; CMake patch-set digest: `dc20fd472f6810085949047d3be9bca13fe559fd1cf8286b79808700a052f5d9`.
+- Windows `qemu-system-hexagon.exe` SHA-256: `b42efcb5a9b1987d51f9c7492dc6b740d10f3024bb8a770585089584fe8b360a`.
+- `test-ggml-hexagon-tq1-g128.elf` SHA-256: `3b15ad591c6a82b16e0e7cee377c43022f84ed4f964b18b4f65c88cd24f74279`.
+- `test-ggml-hexagon-tq1-g128-runtime.elf` SHA-256: `59b9c8c9fc9a59f70f16f4335b757c9250b94f0618f07b1191bb11bd2132f445`.
+
+### Qualify native FastRPC separately
+
+The emulation result covers guest arithmetic only. The tests use synthetic projection inputs and sequential calls to the DSP worker arithmetic. Native CDSP execution, HMX, Android-to-DSP transport, concurrent worker dispatch, backend placement, full-model speech parity, failure recovery, and performance still require hardware evidence. The planner witness in `tests/test-ggml-hexagon-tq1-g128-planner.cpp` exercises the real ggml solver and tensor metadata with controlled capability and scratch limits. The full host, QAIC stub, and DSP skeleton build still requires the Qualcomm SDK with QAIC, FastRPC, DSP tools and QuRT.
 
 On an authorized Snapdragon v73 target, run `test-tq1-g128-cpu --device HTP0` with the runtime opt-in. For the initial qualification, use one active HTP session per device: the pinned backend shares mutable queues across handles. Run the digest-pinned live check with `--gpu-backend hexagon`, capturing DSP execution evidence as well as scheduler placement. Compare encoder output with CPU using identical mel input, and test fallback in fresh processes with `GGML_HEXAGON_TQ1_G128=0` and with a stock skeleton. The digest-pinned Python test requires the target library and CLI to be runnable in its environment. The pinned FastRPC backend can abort on DSP errors after graph submission; CPU selection when the capability is absent does not imply recovery from a mid-inference DSP failure.
 

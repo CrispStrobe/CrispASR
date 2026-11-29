@@ -113,7 +113,16 @@ static int test_finite_weight_scales(void) {
             continue; // ggml rejects non-finite weight scales.
         }
         weight.d[0] = bits;
+#ifdef __hexagon__
+        // The freestanding guest has no half-conversion library. Derive the finite value from its significand and an exact power of two.
+        const unsigned exponent = (bits >> 10) & 31;
+        const unsigned significand = (bits & 1023) + (exponent ? 1024 : 0);
+        const uint32_t factor_bits = (102u + (exponent ? exponent : 1u)) << 23;
+        const float want = (bits & 0x8000 ? -(float) significand : (float) significand) *
+                           __builtin_bit_cast(float, factor_bits);
+#else
         const float want = (float) __builtin_bit_cast(_Float16, weight.d[0]);
+#endif
         const float got = htp_hvx_vec_dot_tq1_g128_q8_k(&weight, &activation, 1);
         if (got != want) {
             fprintf(stderr, "scale 0x%04x: expected %g, got %g\n", bits, want, got);
@@ -127,6 +136,6 @@ int main(void) {
     if (test_every_packed_digit() || test_projection_rows() || test_finite_weight_scales()) {
         return 1;
     }
-    puts("Hexagon TQ1_G128/Q8_K exact host oracle passed (62,208 one-hot, 64 dense rows, 63,488 finite scales)");
+    puts("Hexagon TQ1_G128/Q8_K exact oracle passed (62,208 one-hot, 64 dense rows, 63,488 finite scales)");
     return 0;
 }
