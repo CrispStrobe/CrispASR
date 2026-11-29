@@ -44,12 +44,18 @@ For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatu
 
 For a CUDA build, configure with `CRISPASR_COMPACT_REDUX=ON` and `GGML_CUDA=ON`. The `--gpu-backend cuda` CLI flag or `crispasr_set_gpu_backend("cuda")` explicitly opts into the direct FP32-activation path. The kernels decode the original TQ1_G128 blocks, use a warp reduction for one column or a shared-memory tile for multiple columns, and never allocate an unpacked global weight matrix. The packed path currently accepts contiguous two-dimensional inputs.
 
-The RTX 3060 passed independent numeric and packed byte readback checks for the CUDA kernels compiled with NVRTC. Compute Sanitizer memcheck reported zero errors for those cases. The full ggml CUDA build and model routing remain unverified: nvcc 12.3 fails with MSVC 19.51, the available Clang 19 rejects this toolkit's Windows math headers, and the WSL Ubuntu disk is unavailable. Build CrispASR with a supported CUDA/host compiler pair to run the end-to-end witness:
+The RTX 3060 passed independent numeric and packed byte readback checks for the CUDA kernels compiled with NVRTC. Compute Sanitizer memcheck reported zero errors for those cases. The full Windows x64 build also passed with CUDA 13.3 (`nvcc 13.3.33`), MSVC 19.51.36248, and `CMAKE_CUDA_ARCHITECTURES=86-real`, using the existing NVIDIA 610.60 driver. CUDA 12.3 was incompatible with this MSVC toolchain.
+
+With the original digest-pinned GGUF, the Windows CLI, C session and encoder probe passed on `CUDA0`. All 264 packed projections were assigned to CUDA, retaining 132,120,576 packed bytes. The full `138 × 1024` encoder output from identical mel input matched CPU within the parity thresholds: cosine `0.999749677`, relative L2 `0.022380053`. CPU and CUDA returned the same JFK transcript and `0.24–10.88 s` segment. With `CUDA_VISIBLE_DEVICES=-1`, the CUDA build fell back to CPU and the encoder output matched the CPU reference exactly. These results cover one GPU, one speech fixture and one toolchain.
+
+Build CrispASR with a supported CUDA/host compiler pair to reproduce:
 
 ```text
 test-tq1-g128-cpu --device CUDA0
-python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <original-compact-gguf> --gpu-backend cuda
+python tests/live-parakeet-redux.py --library <library> --cli <cli> --model <original-compact-gguf> --encoder-probe <test-compact-redux-encoder> --gpu-backend cuda
 ```
+
+The Windows build used NVIDIA's [CUDA 13.3 redistributable packages](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.3.0.json) for nvcc, CRT, CUDA runtime, CCCL, NVVM and cuBLAS. A local toolkit can be selected with `CUDAToolkit_ROOT` and `CMAKE_CUDA_COMPILER`; ensure the matching CUDA runtime and cuBLAS DLLs are beside the test executables and `crispasr.dll` for the Windows live test.
 
 For an isolated device-kernel check independent of the host compiler, run `python tests/live-tq1-g128-cuda.py <patched-ggml>/src/ggml-cuda/tq1-g128-kernels.cuh --nvrtc <nvrtc-library>`.
 
