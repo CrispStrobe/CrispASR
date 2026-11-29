@@ -23,6 +23,11 @@ function(crispasr_prepare_compact_ggml out)
     if (CRISPASR_COMPACT_REDUX_METAL)
         list(APPEND patches "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-metal.patch")
     endif()
+    if (CRISPASR_COMPACT_REDUX_HEXAGON)
+        list(APPEND patches
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-hexagon.patch"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-hexagon-runtime.patch")
+    endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${patches})
     file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-cpu.patch" digest)
     list(LENGTH patches patch_count)

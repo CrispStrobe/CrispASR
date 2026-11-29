@@ -19,7 +19,7 @@ MODEL_SHA256 = "74f43ba852479e86e29df92cdbc89aa8215c7e8070f711be424ff466415b6184
 MODEL_BYTES = 159_121_504
 EXPECTED = "and so my fellow americans ask not what your country can do for you ask what you can do for your country"
 PACKED_WITNESS = b"264 resident TQ1_G128 tensors, 132120576 packed bytes"
-DEVICE_NAMES = {"vulkan": rb"Vulkan\d+", "cuda": rb"CUDA\d+", "metal": rb"MTL\d+"}
+DEVICE_NAMES = {"vulkan": rb"Vulkan\d+", "cuda": rb"CUDA\d+", "metal": rb"MTL\d+", "hexagon": rb"HTP\d+(?::\d+)?"}
 CPU_RESIDENCY = b"compact Redux CPU: " + PACKED_WITNESS
 
 

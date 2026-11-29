@@ -41,10 +41,10 @@ static bool rejects_stock_plugin(const char* path) {
     return !plugin && mismatch;
 }
 
-static bool rejects_offset_packed_view(ggml_backend_t backend, ggml_type packed_type) {
+static bool rejects_offset_packed_view(ggml_backend_t backend, ggml_type packed_type, int rows) {
     auto* ctx = ggml_init({5 * ggml_tensor_overhead(), nullptr, true});
-    auto* weights = ggml_new_tensor_2d(ctx, packed_type, 1024, 8);
-    auto* view = ggml_view_2d(ctx, weights, 1024, 7, weights->nb[1], weights->nb[1]);
+    auto* weights = ggml_new_tensor_2d(ctx, packed_type, 1024, rows + 1);
+    auto* view = ggml_view_2d(ctx, weights, 1024, rows, weights->nb[1], weights->nb[1]);
     auto* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1024, 64);
     bool rejected = !ggml_backend_supports_op(backend, ggml_mul_mat(ctx, view, input));
     if (std::strncmp(ggml_backend_name(backend), "CUDA", 4) == 0) {
@@ -110,11 +110,12 @@ int main(int argc, char** argv) {
     std::fill_n(values.data() + 512, 512, 2.0f);
     std::fill_n(values.data() + 640, 128, -2.0f);
     const float expected[] = {-126.0f, 768.0f, 0.0f};
-    const auto exercise = [&](int k, int rows, int columns) {
+    const auto exercise = [&](int k, int rows, int columns, bool reshape_weights = false) {
         ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
         ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, k, rows);
         ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, k, columns);
-        ggml_tensor* matmul = ggml_mul_mat(ctx, weights, input);
+        ggml_tensor* projection_weights = reshape_weights ? ggml_reshape_2d(ctx, weights, k, rows) : weights;
+        ggml_tensor* matmul = ggml_mul_mat(ctx, projection_weights, input);
         // The one-column projection plus bias must work even if the backend's usual quantized fusion cannot handle this type.
         ggml_tensor* bias = columns == 1 ? ggml_new_tensor_1d(ctx, GGML_TYPE_F32, rows) : nullptr;
         ggml_tensor* output = bias ? ggml_add(ctx, matmul, bias) : matmul;
@@ -167,9 +168,19 @@ int main(int argc, char** argv) {
         ggml_free(ctx);
         return ok;
     };
-    const bool ok = gpu_test ? exercise(1024, 256, 1) && exercise(512, 256, 64) && exercise(4096, 259, 5) &&
-                                   rejects_offset_packed_view(backend, packed_type)
-                             : exercise(512, 1, 3);
+    const bool hexagon = gpu_test && std::strncmp(ggml_backend_name(backend), "HTP", 3) == 0;
+    bool ok;
+    if (hexagon) {
+        // The experimental HTP solver supports only the actual model projection widths.
+        ok = exercise(1024, 1024, 1) && exercise(1024, 2048, 9, true) &&
+             exercise(1024, 4096, 11) && exercise(4096, 1024, 9) &&
+             rejects_offset_packed_view(backend, packed_type, 1024);
+    } else if (gpu_test) {
+        ok = exercise(1024, 256, 1) && exercise(512, 256, 64) && exercise(4096, 259, 5) &&
+             rejects_offset_packed_view(backend, packed_type, 7);
+    } else {
+        ok = exercise(512, 1, 3);
+    }
     if (ok)
         std::printf("%s packed matmul passed\n", ggml_backend_name(backend));
     ggml_backend_free(backend);

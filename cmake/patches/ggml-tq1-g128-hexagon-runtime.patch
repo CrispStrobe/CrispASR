@@ -1,0 +1,470 @@
+Experimental v73 FastRPC/HVX runtime for flat TQ1_G128 Redux projections. Apply after the CPU and Hexagon kernel patches. Requires explicit GGML_HEXAGON_TQ1_G128=1 and a matching v73 DSP skeleton capability; local SDK/device qualification is pending.
+
+diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
+index f9daf10f2..f92b4944f 100644
+--- a/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -57,6 +57,7 @@
+ #include "htp-opnode.h"
+ #include "htp/htp-ops.h"
+ #include "htp_iface.h"
++#include "htp/htp-tq1-g128-layout.h"
+ #include "htp-drv.h"
+ #include "htp-repack.h"
+ #include "htp-common.h"
+@@ -325,6 +326,7 @@ struct ggml_hexagon_session {
+     uint32_t n_threads   = 0;
+     uint32_t n_hvx       = 0;
+     uint32_t n_hmx       = 0;
++    bool     tq1_g128    = false;
+     uint64_t vtcm_size   = 0;
+     size_t   max_vmem    = 0;
+     uint32_t fence_seq   = 0;
+@@ -395,6 +397,7 @@ size_t       htp_session_vtcm_size(const struct ggml_hexagon_session * sess) { r
+ uint32_t     htp_session_n_hvx(const struct ggml_hexagon_session * sess) { return sess->n_hvx; }
+ uint32_t     htp_session_n_hmx(const struct ggml_hexagon_session * sess) { return sess->n_hmx; }
+ uint32_t     htp_session_mdev_count(const struct ggml_hexagon_session * sess) { return sess->mdev.count; }
++bool         htp_session_tq1_g128(const struct ggml_hexagon_session * sess) { return sess->tq1_g128; }
+ 
+ // ** backend buffers
+ 
+@@ -2124,6 +2127,7 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+     this->valid_handle  = false;
+     this->valid_queue   = false;
+     this->valid_iface   = false;
++    this->tq1_g128      = false;
+ 
+     this->name          = config.name;
+     this->phys_idx      = phys_idx;
+@@ -2288,6 +2292,15 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+                 }
+                 this->vtcm_size = opt_vtcm_size;
+             }
++            const char * allow_tq1 = getenv("GGML_HEXAGON_TQ1_G128");
++            if (allow_tq1 && strcmp(allow_tq1, "1") == 0 && opt_arch == 73 && this->mdev.count == 1 && this->n_hvx > 0) {
++                int detected_arch = 0;
++                if (htpdrv_get_arch(config.domain_id, &detected_arch) == 0 && detected_arch == 73) {
++                    const htp_iface_pmu_conf unused{};
++                    this->tq1_g128 = htp_iface_profiler(this->handle, HTP_TQ1_G128_PROBE_MODE, &unused) == AEE_SUCCESS;
++                }
++                GGML_LOG_INFO("ggml-hex: %s packed TQ1_G128 capability: %s\n", this->c_name(), this->tq1_g128 ? "yes" : "no");
++            }
+             GGML_LOG_INFO("ggml-hex: %s hwinfo: threads %u, hvx %u, hmx %u, vtcm %llu MB\n",
+                           this->c_name(), this->n_threads, this->n_hvx, this->n_hmx,
+                           (unsigned long long)(this->vtcm_size / (1024 * 1024)));
+@@ -3529,6 +3542,8 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+                   "please update hexagon_type to match ggml_type");
+     static_assert((unsigned int) HTP_TYPE_BF16 == (unsigned int) GGML_TYPE_BF16,
+                   "please update hexagon_type to match ggml_type");
++    static_assert((unsigned int) HTP_TYPE_TQ1_G128 == (unsigned int) GGML_TYPE_TQ1_G128,
++                  "please update hexagon_type to match ggml_type");
+ 
+     const char * str_verbose  = getenv("GGML_HEXAGON_VERBOSE");
+     const char * str_opbatch  = getenv("GGML_HEXAGON_OPBATCH");
+diff --git a/src/ggml-hexagon/htp-common.h b/src/ggml-hexagon/htp-common.h
+index 235b99c13..93bad7b1a 100644
+--- a/src/ggml-hexagon/htp-common.h
++++ b/src/ggml-hexagon/htp-common.h
+@@ -118,6 +118,7 @@ size_t       htp_session_vtcm_size(const struct ggml_hexagon_session * sess);
+ uint32_t     htp_session_n_hvx(const struct ggml_hexagon_session * sess);
+ uint32_t     htp_session_n_hmx(const struct ggml_hexagon_session * sess);
+ uint32_t     htp_session_mdev_count(const struct ggml_hexagon_session * sess);
++bool         htp_session_tq1_g128(const struct ggml_hexagon_session * sess);
+ 
+ htp_op_code  htp_op_remap(const struct ggml_tensor * t);
+ 
+diff --git a/src/ggml-hexagon/htp-kparams.cpp b/src/ggml-hexagon/htp-kparams.cpp
+index 6d365b811..9aaed69a4 100644
+--- a/src/ggml-hexagon/htp-kparams.cpp
++++ b/src/ggml-hexagon/htp-kparams.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "htp-kparams.h"
+ #include "htp-opnode.h"
++#include "htp/htp-tq1-g128-layout.h"
+ #include "ggml-impl.h"
+ 
+ #include <algorithm>
+@@ -1036,6 +1037,57 @@ static bool htp_matmul_check_types(
+     }
+ }
+ 
++static bool htp_kparams_solve_tq1_g128(
++    const struct ggml_hexagon_session * sess,
++    const struct ggml_tensor * src0,
++    const struct ggml_tensor * src1,
++    const struct ggml_tensor * dst,
++    struct htp_mm_kernel_params * kparams
++) {
++    if (!htp_session_tq1_g128(sess) || opt_mm_select < 1 || htp_session_mdev_count(sess) != 1) {
++        return false;
++    }
++    if (!src0 || !src1 || !dst || dst->op != GGML_OP_MUL_MAT || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
++        ggml_prec_get_src(dst, 1) != GGML_PREC_UNDEFINED || ggml_is_view(dst) ||
++        src1->view_offs % sizeof(float) != 0) {
++        return false;
++    }
++    // Compact Redux pointwise weights arrive through an identity reshape. The marshaller uses the inherited buffer and data offset; this view covers the original packed matrix in full.
++    if (const auto * parent = src0->view_src) {
++        if (src0->op != GGML_OP_RESHAPE || src0->src[0] != parent || src0->view_offs != 0 ||
++            src0->type != parent->type || !ggml_are_same_shape(src0, parent) || !ggml_is_contiguous(parent)) {
++            return false;
++        }
++    }
++    for (const auto * t : { src0, src1, dst }) {
++        if (t->ne[0] <= 0 || t->ne[0] > UINT32_MAX || t->ne[1] <= 0 || t->ne[1] > UINT32_MAX ||
++            t->ne[2] != 1 || t->ne[3] != 1 || !ggml_is_contiguous(t)) {
++            return false;
++        }
++    }
++    const uint32_t k = src0->ne[0];
++    const uint32_t n = src0->ne[1];
++    const uint32_t m = src1->ne[1];
++    if (!htp_tq1_g128_projection(k, n, m) || src1->ne[0] != k || dst->ne[0] != n || dst->ne[1] != m) {
++        return false;
++    }
++    if (src0->nb[0] != HTP_TQ1_G128_WEIGHT_BYTES || src0->nb[1] != k / HTP_TQ1_G128_BLOCK_K * HTP_TQ1_G128_WEIGHT_BYTES ||
++        src1->nb[0] != sizeof(float) || src1->nb[1] != k * sizeof(float) ||
++        dst->nb[0] != sizeof(float) || dst->nb[1] != n * sizeof(float)) {
++        return false;
++    }
++    const uint32_t threads = htp_session_n_hvx(sess);
++    const uint32_t chunk = htp_tq1_g128_chunk_rows(k, m, htp_session_vtcm_size(sess));
++    if (threads == 0 || chunk == 0) {
++        return false;
++    }
++    *kparams = {};
++    kparams->kernel_type = HTP_MM_KERNEL_HVX_TQ1_G128;
++    kparams->n_hvx = threads;
++    kparams->vtcm_size = chunk * htp_tq1_g128_act_row_size(k);
++    return true;
++}
++
+ static bool htp_kparams_solve_matmul(
+     const struct ggml_hexagon_session * sess,
+     const struct ggml_tensor * op,
+@@ -1045,6 +1097,9 @@ static bool htp_kparams_solve_matmul(
+     const struct ggml_tensor * src1 = op->src[1];
+     const struct ggml_tensor * dst  = op;
+ 
++    if (src0->type == GGML_TYPE_TQ1_G128) {
++        return htp_kparams_solve_tq1_g128(sess, src0, src1, dst, kparams);
++    }
+     if (!htp_matmul_check_types(src0, src1, dst)) {
+         return false;
+     }
+@@ -1086,6 +1141,9 @@ bool htp_kparams_solve_matmul_add(
+     const struct ggml_tensor * dst,
+     struct htp_mm_kernel_params * kparams
+ ) {
++    if (src0->type == GGML_TYPE_TQ1_G128) {
++        return false;
++    }
+     if (htp_matmul_add_can_collapse(src0, src1, src2, dst)) {
+         const ggml_tensor src1_collapsed = htp_tensor_collapse_rows(src1);
+         const ggml_tensor dst_collapsed  = htp_tensor_collapse_rows(dst);
+@@ -1107,6 +1165,9 @@ bool htp_kparams_solve_mmnx(
+     int32_t n_weights,
+     struct htp_mm_kernel_params * kparams
+ ) {
++    if (src0->type == GGML_TYPE_TQ1_G128) {
++        return false;
++    }
+     const uint32_t n_hvx       = htp_session_n_hvx(sess);
+     const uint32_t n_hmx       = htp_session_n_hmx(sess);
+     const size_t   vtcm_budget = htp_session_vtcm_size(sess);
+@@ -5603,6 +5664,10 @@ bool htp_kparams_solve(
+     const struct ggml_hexagon_session * sess,
+     htp_opnode & node
+ ) {
++    if (node.opcode == HTP_OP_MUL_MAT && node.inputs.size() == 2 &&
++        node.inputs[0] && node.inputs[0]->type == GGML_TYPE_TQ1_G128) {
++        return htp_kparams_solve_tq1_g128(sess, node.inputs[0], node.inputs[1], node.dst(), node.kparams<htp_mm_kernel_params>());
++    }
+     htp_opnode_collapse(sess, node);
+ 
+     const ggml_tensor * src0 = node.inputs.empty() ? nullptr : node.inputs[0];
+diff --git a/src/ggml-hexagon/htp/htp-ctx.h b/src/ggml-hexagon/htp/htp-ctx.h
+index 27b56ff0b..298710e01 100644
+--- a/src/ggml-hexagon/htp/htp-ctx.h
++++ b/src/ggml-hexagon/htp/htp-ctx.h
+@@ -97,6 +97,7 @@ struct htp_context {
+     int                    thread_prio;
+ 
+     bool                   hmx_enabled;
++    bool                   tq1_g128;
+     bool                   etm;
+     uint32_t               profiler;
+ 
+diff --git a/src/ggml-hexagon/htp/htp-ops.h b/src/ggml-hexagon/htp/htp-ops.h
+index 2cb49c0a8..f558c0145 100644
+--- a/src/ggml-hexagon/htp/htp-ops.h
++++ b/src/ggml-hexagon/htp/htp-ops.h
+@@ -39,7 +39,8 @@ enum htp_data_type {
+     HTP_TYPE_Q1_0   = 41,
+     HTP_TYPE_Q2_0   = 42,
+ 
+-    HTP_TYPE_INVALID
++    HTP_TYPE_INVALID,
++    HTP_TYPE_TQ1_G128 = 96,
+ };
+ 
+ // Do not reorder first 4 (used as an index)
+diff --git a/src/ggml-hexagon/htp/htp-tq1-g128-layout.h b/src/ggml-hexagon/htp/htp-tq1-g128-layout.h
+new file mode 100644
+index 000000000..4f60c7730
+--- /dev/null
++++ b/src/ggml-hexagon/htp/htp-tq1-g128-layout.h
+@@ -0,0 +1,30 @@
++#ifndef HTP_TQ1_G128_LAYOUT_H
++#define HTP_TQ1_G128_LAYOUT_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++// Versioned extension of the existing profiler RPC before start. A stock skeleton rejects all pre-start profiler calls.
++#define HTP_TQ1_G128_PROBE_MODE UINT32_C(0x54513101)
++#define HTP_TQ1_G128_BLOCK_K   256u
++#define HTP_TQ1_G128_WEIGHT_BYTES 56u
++#define HTP_TQ1_G128_ACT_BYTES 292u
++#define HTP_TQ1_G128_CHUNK_MAX 8u
++
++static inline bool htp_tq1_g128_projection(uint32_t k, uint32_t n, uint32_t m) {
++    const bool shape = (k == 1024 && (n == 1024 || n == 2048 || n == 4096)) || (k == 4096 && n == 1024);
++    return shape && m > 0 && m <= UINT32_MAX / (sizeof(float) * (k > n ? k : n));
++}
++
++static inline size_t htp_tq1_g128_act_row_size(uint32_t k) {
++    return k / HTP_TQ1_G128_BLOCK_K * HTP_TQ1_G128_ACT_BYTES;
++}
++
++static inline uint32_t htp_tq1_g128_chunk_rows(uint32_t k, uint32_t m, size_t vtcm) {
++    const size_t rows = vtcm / htp_tq1_g128_act_row_size(k);
++    const uint32_t cap = m < HTP_TQ1_G128_CHUNK_MAX ? m : HTP_TQ1_G128_CHUNK_MAX;
++    return rows < cap ? (uint32_t) rows : cap;
++}
++
++#endif // HTP_TQ1_G128_LAYOUT_H
+diff --git a/src/ggml-hexagon/htp/htp-tq1-g128-matmul.h b/src/ggml-hexagon/htp/htp-tq1-g128-matmul.h
+new file mode 100644
+index 000000000..059b0d105
+--- /dev/null
++++ b/src/ggml-hexagon/htp/htp-tq1-g128-matmul.h
+@@ -0,0 +1,68 @@
++#ifndef HTP_TQ1_G128_MATMUL_H
++#define HTP_TQ1_G128_MATMUL_H
++
++#include "htp-tq1-g128-layout.h"
++#include "hvx-tq1-g128.h"
++
++_Static_assert(QK_K == HTP_TQ1_G128_BLOCK_K, "unexpected Q8_K block width");
++_Static_assert(sizeof(block_tq1_g128) == HTP_TQ1_G128_WEIGHT_BYTES, "unexpected packed weight block size");
++_Static_assert(sizeof(block_q8_K) == HTP_TQ1_G128_ACT_BYTES, "unexpected Q8_K block size");
++
++static inline bool htp_tq1_g128_quantize(const float * input, block_q8_K * output, uint32_t nblocks) {
++#pragma clang fp contract(off)
++    for (uint32_t b = 0; b < nblocks; ++b, input += QK_K) {
++        uint32_t max_bits = 0;
++        float peak = 0.0f;
++        for (uint32_t k = 0; k < QK_K; ++k) {
++            const uint32_t abs_bits = __builtin_bit_cast(uint32_t, input[k]) & UINT32_C(0x7fffffff);
++            if (abs_bits >= UINT32_C(0x7f800000)) {
++                return false;
++            }
++            if (abs_bits > max_bits) {
++                max_bits = abs_bits;
++                peak = input[k];
++            }
++        }
++        if (max_bits == 0) {
++            output[b].d = 0.0f; // Zero blocks are skipped by the packed dot.
++            continue;
++        }
++
++        // Use the reference Q8_K signed scale and nearest-even rounding. Divide before multiplying if the reciprocal overflows.
++        const float inverse = -127.0f / peak;
++        const bool finite_inverse = (__builtin_bit_cast(uint32_t, inverse) & UINT32_C(0x7fffffff)) < UINT32_C(0x7f800000);
++        output[b].d = finite_inverse ? 1.0f / inverse : peak / -127.0f;
++        for (uint32_t k = 0; k < QK_K; ++k) {
++            const float scaled = finite_inverse ? input[k] * inverse : (input[k] / peak) * -127.0f;
++            const float biased = scaled + 12582912.0f;
++            const int32_t q = (int32_t) (__builtin_bit_cast(uint32_t, biased) & UINT32_C(0x007fffff)) - 0x00400000;
++            output[b].qs[k] = q > 127 ? 127 : (q < -127 ? -127 : q);
++        }
++        // Q8_K block sums are not consumed by the packed dot.
++    }
++    return true;
++}
++
++struct htp_tq1_g128_job {
++    const block_tq1_g128 * weights;
++    const block_q8_K * activations;
++    float * output;
++    uint32_t nblocks;
++    uint32_t nout;
++    uint32_t nact;
++};
++
++static inline void htp_tq1_g128_compute(const struct htp_tq1_g128_job * job, uint32_t nthreads, uint32_t ith) {
++    // Split only on 128-byte lines; each worker owns disjoint output cache lines for every activation row.
++    const uint32_t lines = job->nout / 32;
++    const uint32_t first = (lines * ith / nthreads) * 32;
++    const uint32_t end = (lines * (ith + 1) / nthreads) * 32;
++    for (uint32_t row = first; row < end; ++row) {
++        const block_tq1_g128 * w = job->weights + row * job->nblocks;
++        for (uint32_t a = 0; a < job->nact; ++a) {
++            job->output[a * job->nout + row] = htp_hvx_vec_dot_tq1_g128_q8_k(w, job->activations + a * job->nblocks, job->nblocks);
++        }
++    }
++}
++
++#endif // HTP_TQ1_G128_MATMUL_H
+diff --git a/src/ggml-hexagon/htp/main.c b/src/ggml-hexagon/htp/main.c
+index 712e898d2..bcdfc78df 100644
+--- a/src/ggml-hexagon/htp/main.c
++++ b/src/ggml-hexagon/htp/main.c
+@@ -32,6 +32,7 @@
+ #include "htp-dcache.h"
+ #include "htp-ops.h"
+ #include "htp_iface.h"
++#include "htp-tq1-g128-layout.h"
+ #include "work-queue.h"
+ #include "htp-trace.h"
+ #include "allreduce-ops.h"
+@@ -48,6 +49,7 @@ atomic_uint htp_thread_count = 0;
+ 
+ struct htp_handle {
+     struct htp_context * ctx;
++    bool tq1_g128;
+ };
+ 
+ static inline uint64_t htp_mmap(uint32_t fd, uint64_t size, uint32_t flags) {
+@@ -151,6 +153,15 @@ AEEResult htp_iface_etm(remote_handle64 handle, uint32_t enable) {
+ 
+ AEEResult htp_iface_profiler(remote_handle64 handle, uint32_t mode, const htp_iface_pmu_conf* pmu_conf) {
+     struct htp_handle * h = (struct htp_handle *) handle;
++    if (mode == HTP_TQ1_G128_PROBE_MODE) {
++#if __HVX_ARCH__ == 73
++        if (h && !h->ctx) {
++            h->tq1_g128 = true;
++            return AEE_SUCCESS;
++        }
++#endif
++        return AEE_EBADPARM;
++    }
+     if (!h || !h->ctx) {
+         return AEE_EBADPARM;
+     }
+@@ -560,6 +571,8 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+ 
+     h->ctx = (struct htp_context *) block;
+     struct htp_context * ctx = h->ctx;
++    ctx->tq1_g128 = h->tq1_g128;
++    h->tq1_g128 = false;
+     ctx->footprint = footprint;
+ 
+     ctx->thread_id   = fastrpc_tid;
+diff --git a/src/ggml-hexagon/htp/matmul-ops.c b/src/ggml-hexagon/htp/matmul-ops.c
+index ea05937a5..8f10ee64b 100644
+--- a/src/ggml-hexagon/htp/matmul-ops.c
++++ b/src/ggml-hexagon/htp/matmul-ops.c
+@@ -26,6 +26,10 @@
+ #include "matmul-ops.h"
+ #include "htp-vtcm.h"
+ 
++#if __HVX_ARCH__ == 73
++#include "htp-tq1-g128-matmul.h"
++#endif
++
+ typedef struct {
+     float        *dst;
+     dma_addr_t    bias_addr;
+@@ -3789,6 +3793,61 @@ static int hmx_mm_op_matmul(struct htp_ops_context * octx, const struct htp_mm_k
+     return HTP_STATUS_OK;
+ }
+ 
++#if __HVX_ARCH__ == 73
++static void hvx_tq1_g128_worker(const htp_thread_t * th, unsigned int nth, unsigned int ith, void * data) {
++    htp_trace_event_start(th->trace, HTP_TRACE_EVT_HVX_COMP, 0);
++    htp_tq1_g128_compute(data, nth, ith);
++    htp_trace_event_stop(th->trace, HTP_TRACE_EVT_HVX_COMP, 0);
++}
++
++static bool htp_tq1_g128_flat(const struct htp_tensor * t, uint32_t type, uint32_t block_bytes, uint32_t row_bytes, uint32_t align) {
++    return t->type == type && t->ne[2] == 1 && t->ne[3] == 1 && !htp_tensor_is_tiled(t) &&
++           t->nb[0] == block_bytes && t->nb[1] == row_bytes && t->size == (uint64_t) row_bytes * t->ne[1] &&
++           t->data != 0 && !htp_tensor_is_extended(t) && (t->data & (align - 1)) == 0;
++}
++
++static int hvx_matmul_tq1_g128(struct htp_ops_context * octx) {
++    struct htp_context * ctx = octx->ctx;
++    const struct htp_tensor * w = octx->src[0];
++    const struct htp_tensor * a = octx->src[1];
++    const struct htp_tensor * dst = octx->dst;
++    if (!ctx->tq1_g128 || ctx->mdev.count > 1 || octx->op != HTP_OP_MUL_MAT || !w || !a || !dst || octx->src[2]) {
++        return HTP_STATUS_NO_SUPPORT;
++    }
++    const uint32_t k = w->ne[0];
++    const uint32_t n = w->ne[1];
++    const uint32_t m = a->ne[1];
++    const uint32_t nblocks = k / QK_K;
++    if (!htp_tq1_g128_projection(k, n, m) || a->ne[0] != k || dst->ne[0] != n || dst->ne[1] != m ||
++        !htp_tq1_g128_flat(w, HTP_TYPE_TQ1_G128, sizeof(block_tq1_g128), nblocks * sizeof(block_tq1_g128), _Alignof(block_tq1_g128)) ||
++        !htp_tq1_g128_flat(a, HTP_TYPE_F32, sizeof(float), k * sizeof(float), _Alignof(float)) ||
++        !htp_tq1_g128_flat(dst, HTP_TYPE_F32, sizeof(float), n * sizeof(float), HTP_TENSOR_MDEV_LINE_SIZE)) {
++        return HTP_STATUS_INVAL_PARAMS;
++    }
++    const uint32_t chunk = htp_tq1_g128_chunk_rows(k, m, ctx->vtcm_size);
++    if (!ctx->vtcm_base || (uintptr_t) ctx->vtcm_base % _Alignof(block_q8_K) != 0 || chunk == 0) {
++        return HTP_STATUS_VTCM_TOO_SMALL;
++    }
++    block_q8_K * q8 = (block_q8_K *) ctx->vtcm_base;
++    const float * input = (const float *) (uintptr_t) a->data;
++    float * output = (float *) (uintptr_t) dst->data;
++    const block_tq1_g128 * weights = (const block_tq1_g128 *) (uintptr_t) w->data;
++    for (uint32_t base = 0; base < m; base += chunk) {
++        const uint32_t count = MIN(chunk, m - base);
++        for (uint32_t i = 0; i < count; ++i) {
++            if (!htp_tq1_g128_quantize(input + (size_t) (base + i) * k, q8 + i * nblocks, nblocks)) {
++                return HTP_STATUS_INVAL_PARAMS;
++            }
++        }
++        struct htp_tq1_g128_job job = { weights, q8, output + (size_t) base * n, nblocks, n, count };
++        if (!work_queue_run(ctx->hvx_queue, hvx_tq1_g128_worker, &job, octx->n_hvx)) {
++            return HTP_STATUS_INTERNAL_ERR;
++        }
++    }
++    return HTP_STATUS_OK;
++}
++#endif
++
+ static int op_matmul_impl(struct htp_ops_context * octx) {
+     const struct htp_mm_kernel_params * kparams = (const struct htp_mm_kernel_params *) octx->kernel_params;
+ 
+@@ -3797,6 +3856,13 @@ static int op_matmul_impl(struct htp_ops_context * octx) {
+         return status;
+     }
+ 
++    if (kparams->kernel_type == HTP_MM_KERNEL_HVX_TQ1_G128) {
++#if __HVX_ARCH__ == 73
++        return kparams->n_hmx == 0 ? hvx_matmul_tq1_g128(octx) : HTP_STATUS_NO_SUPPORT;
++#else
++        return HTP_STATUS_NO_SUPPORT;
++#endif
++    }
+     if (kparams->n_hmx) {
+         return hmx_mm_op_matmul(octx, kparams);
+     }
+diff --git a/src/ggml-hexagon/htp/matmul-ops.h b/src/ggml-hexagon/htp/matmul-ops.h
+index 94441cf8c..d0f593bf9 100644
+--- a/src/ggml-hexagon/htp/matmul-ops.h
++++ b/src/ggml-hexagon/htp/matmul-ops.h
+@@ -55,6 +55,7 @@ enum htp_mm_kernel_type {
+     // HVX quantized paths
+     HTP_MM_KERNEL_HVX_QUANT_ROW,      // standard row-wise parallel quantization
+     HTP_MM_KERNEL_HVX_QUANT_BLOCK,    // parallel block-wise quantization
++    HTP_MM_KERNEL_HVX_TQ1_G128,       // flat packed projection with Q8_K activation scratch
+ };
+ 
+ // Op-specific struct for precomputed matmul params
