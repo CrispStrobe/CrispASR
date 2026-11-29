@@ -484,6 +484,15 @@ endif()
 
 add_subdirectory(src)
 
+if (CRISPASR_COMPACT_REDUX)
+    add_executable(test-compact-redux-encoder EXCLUDE_FROM_ALL tests/test-compact-redux-encoder.cpp)
+    target_link_libraries(test-compact-redux-encoder PRIVATE parakeet)
+    if (CRISPASR_BUILD_TESTS)
+        set_property(TARGET test-compact-redux-encoder PROPERTY EXCLUDE_FROM_ALL FALSE)
+        add_test(NAME test-compact-redux-encoder COMMAND test-compact-redux-encoder --self-test)
+    endif()
+endif()
+
 # ---------------------------------------------------------------------------
 # WASM / JS bindings (Emscripten only, all backends)
 # ---------------------------------------------------------------------------

@@ -29,3 +29,8 @@ Check zero-offset views, activations with padded or transposed storage, partial 
 **Decision:** Reuse the pinned dispatch and an exact-profile probe instead of creating separate inference backends. Prefer a direct first implementation that can be compared with CPU before optimizing tile sizes or adding special matrix-engine support.
 
 **CUDA review:** The generic vector-fusion heuristic accepts quantized types it has no kernel for, so the packed type bypasses that fusion. CUDA advertises packed projection and metadata-only operations, and the launch uses the same projection guard as device discovery. The shared regression witness now includes a one-column projection with bias and checks rejection of a non-contiguous packed copy on CUDA. Those host-path CUDA checks still require a compatible compiler.
+
+## Exact-model encoder parity witness
+
+- [x] Add `test-compact-redux-encoder`: reuse the repository's WAV reader and Parakeet stage entry points, compute mel once on CPU, and feed the identical bytes into the CPU and requested backend encoders. Compare complete finite outputs with matching dimensions, cosine of at least 0.999 and relative L2 of at most 0.05. The fixture-free comparator check rejected shape, non-finite and magnitude mismatches.
+- [x] Expose the witness via `tests/live-parakeet-redux.py --encoder-probe <exe>` so the same digest and packed-placement checks apply. On Windows, the `138 × 1024` JFK encoder output had cosine `0.999750705` and relative L2 `0.022335538` on Vulkan versus CPU. Hiding Vulkan produced exact CPU-to-CPU parity; the placement requirement rejected that result unless CPU fallback was explicitly expected.
