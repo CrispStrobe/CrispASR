@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <vector>
 
 static bool gguf_accepts_type(unsigned char type) {
     // One tensor, no KV pairs, 256 weights; a zero-filled payload fits either F32 or the packed layout.
@@ -56,20 +57,22 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    const bool gpu_test = argc == 3 && std::strcmp(argv[1], "--device") == 0;
     // A stock plugin can accidentally be on PATH; it is not compatible with this type table.
-    if (argc >= 2 && !rejects_stock_plugin(argv[1])) {
+    if (argc >= 2 && !gpu_test && !rejects_stock_plugin(argv[1])) {
         std::fprintf(stderr, "stock module was not rejected for an incompatible API version\n");
         return 1;
     }
 #ifdef GGML_BACKEND_DL
-    if (argc == 3)
+    if (argc == 3 && !gpu_test)
         ggml_backend_load_all_from_path(argv[2]);
     else
         ggml_backend_load_all();
 #endif
-    ggml_backend_t cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
-    if (!cpu) {
-        std::fprintf(stderr, "no matching ggml CPU backend was registered\n");
+    ggml_backend_t backend = gpu_test ? ggml_backend_init_by_name(argv[2], nullptr)
+                                      : ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+    if (!backend) {
+        std::fprintf(stderr, "no ggml backend for %s\n", gpu_test ? argv[2] : "CPU");
         return 1;
     }
     // The first group is all +1 at fp16 scale 1; the second is all -1 at fp16 scale 2.
@@ -84,42 +87,60 @@ int main(int argc, char** argv) {
     packed[56] = 185;
     packed[56 + 53] = 0x3c;
 
-    ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
-    ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, 512, 1);
-    ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 512, 3);
     std::array<float, 1536> values{};
     std::fill_n(values.data(), 512, 1.0f);
     values[272] = -1.0f;
     std::fill_n(values.data() + 512, 512, 2.0f);
     std::fill_n(values.data() + 640, 128, -2.0f);
-    ggml_tensor* output = ggml_mul_mat(ctx, weights, input);
-    ggml_cgraph* graph = ggml_new_graph_custom(ctx, 16, false);
-    ggml_build_forward_expand(graph, output);
-    auto* buffer = ggml_backend_alloc_ctx_tensors(ctx, cpu);
-    if (!buffer || !ggml_backend_supports_op(cpu, output)) {
-        std::fprintf(stderr, "CPU backend cannot allocate or execute packed matmul\n");
+    const float expected[] = {-126.0f, 768.0f, 0.0f};
+    const auto exercise = [&](int rows, int columns) {
+        ggml_context* ctx = ggml_init({64 * 1024, nullptr, true});
+        ggml_tensor* weights = ggml_new_tensor_2d(ctx, packed_type, 512, rows);
+        ggml_tensor* input = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 512, columns);
+        ggml_tensor* output = ggml_mul_mat(ctx, weights, input);
+        ggml_cgraph* graph = ggml_new_graph_custom(ctx, 16, false);
+        ggml_build_forward_expand(graph, output);
+        auto* buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        if (!buffer || !ggml_backend_supports_op(backend, output)) {
+            std::fprintf(stderr, "%s cannot allocate or execute packed matmul [%d,%d]\n",
+                         ggml_backend_name(backend), rows, columns);
+            ggml_backend_buffer_free(buffer);
+            ggml_free(ctx);
+            return false;
+        }
+        std::vector<unsigned char> packed_rows(packed.size() * rows);
+        for (int row = 0; row < rows; ++row)
+            std::copy(packed.begin(), packed.end(), packed_rows.begin() + row * packed.size());
+        std::vector<float> inputs(512 * columns);
+        for (int column = 0; column < columns; ++column)
+            std::copy_n(values.begin() + 512 * (column % 3), 512, inputs.begin() + 512 * column);
+        ggml_backend_tensor_set(weights, packed_rows.data(), 0, packed_rows.size());
+        ggml_backend_tensor_set(input, inputs.data(), 0, inputs.size() * sizeof(float));
+        const auto status = ggml_backend_graph_compute(backend, graph);
+        bool ok = status == GGML_STATUS_SUCCESS;
+        if (ok) {
+            std::vector<float> output_values(rows * columns);
+            std::vector<unsigned char> stored(packed_rows.size());
+            ggml_backend_tensor_get(output, output_values.data(), 0, output_values.size() * sizeof(float));
+            ggml_backend_tensor_get(weights, stored.data(), 0, stored.size());
+            ok = stored == packed_rows;
+            for (int col = 0; ok && col < columns; ++col) {
+                for (int row = 0; ok && row < rows; ++row) {
+                    const float actual = output_values[col * rows + row];
+                    ok = std::fabs(actual - expected[col % 3]) <= 0.01f;
+                    if (!ok)
+                        std::fprintf(stderr, "%s packed matmul [%d,%d] (%d,%d): actual=%g expected=%g\n",
+                                     ggml_backend_name(backend), rows, columns, row, col, actual, expected[col % 3]);
+                }
+            }
+        }
         ggml_backend_buffer_free(buffer);
         ggml_free(ctx);
-        ggml_backend_free(cpu);
-        return 1;
-    }
-    ggml_backend_tensor_set(weights, packed.data(), 0, packed.size());
-    ggml_backend_tensor_set(input, values.data(), 0, sizeof(values));
-    const auto status = ggml_backend_graph_compute(cpu, graph);
-    std::array<float, 3> out{};
-    std::array<unsigned char, 2 * 56> stored{};
-    if (status == GGML_STATUS_SUCCESS) {
-        ggml_backend_tensor_get(output, out.data(), 0, sizeof(out));
-        ggml_backend_tensor_get(weights, stored.data(), 0, stored.size());
-    }
-    const bool ok = status == GGML_STATUS_SUCCESS && std::fabs(out[0] + 126.0f) <= 0.01f &&
-                    std::fabs(out[1] - 768.0f) <= 0.01f && out[2] == 0.0f &&
-                    stored == packed;
-    if (!ok)
-        std::fprintf(stderr, "packed matmul: status=%d actual=[%g,%g,%g] expected=[-126,768,0]\n",
-                     status, out[0], out[1], out[2]);
-    ggml_backend_buffer_free(buffer);
-    ggml_free(ctx);
-    ggml_backend_free(cpu);
+        return ok;
+    };
+    const bool ok = gpu_test ? exercise(256, 1) && exercise(256, 64) : exercise(1, 3);
+    if (ok)
+        std::printf("%s packed matmul passed\n", ggml_backend_name(backend));
+    ggml_backend_free(backend);
     return ok ? 0 : 1;
 }

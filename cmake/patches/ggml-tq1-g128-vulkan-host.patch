@@ -1,0 +1,142 @@
+CrispASR dispatch for the packed Vulkan kernels adapted from NairoDorian/transcribe.cpp. See LICENSE-transcribe.cpp.
+
+diff --git a/src/ggml-vulkan/ggml-vulkan.cpp b/src/ggml-vulkan/ggml-vulkan.cpp
+--- a/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -1688,7 +1688,7 @@
+     return qk + state + p_inv + delta_solved + lower + scan;
+ }
+ 
+-static bool ggml_vk_matmul_shmem_support(const vk_device& device, const std::vector<uint32_t>& warptile, bool mul_mat_id, ggml_type src0_type) {
++static bool ggml_vk_matmul_shmem_support(const vk_device& device, const std::vector<uint32_t>& warptile, bool mul_mat_id, ggml_type src0_type, bool force_fp32 = false) {
+ 
+     uint32_t lut_size = 0;
+     switch (src0_type) {
+@@ -1731,7 +1731,7 @@
+     const bool intel_shmem_stride_pad_zero = device->vendor_id == VK_VENDOR_ID_INTEL && device->coopmat_support &&
+                                               device->driver_id == vk::DriverId::eIntelProprietaryWindows;
+     const uint32_t bank_conflict_offset = intel_shmem_stride_pad_zero ? 0 : (device->coopmat_support ? 8 : 1);
+-    const uint32_t type_size = device->fp16 ? sizeof(ggml_fp16_t) : sizeof(float);
++    const uint32_t type_size = device->fp16 && !force_fp32 ? sizeof(ggml_fp16_t) : sizeof(float);
+     const uint32_t warps = warptile[0] / warptile[10];
+ 
+     const uint32_t load_bufs = (warptile[1] + warptile[2]) * (warptile[3] + bank_conflict_offset) * type_size;
+@@ -3207,6 +3207,22 @@
+         }
+     }
+ 
++    // Use the generic FP32 tile kernel only. The cooperative-matrix shaders do not decode this type yet.
++    if (!device->coopmat_support && !device->coopmat2) {
++        auto tc = filter_tc(tc_mmq, GGML_TYPE_TQ1_G128, false);
++        tc.erase(std::remove_if(tc.begin(), tc.end(), [&](const vk_tile_config& tile) {
++            return !ggml_vk_matmul_shmem_support(device, tile.warptile, false, GGML_TYPE_TQ1_G128, true);
++        }), tc.end());
++        if (!tc.empty()) {
++            const spec_fn_t spec = [&](const std::vector<uint32_t>& wt, bool aligned) {
++                return ggml_vk_mul_mm_spec_quant(wt, aligned, GGML_TYPE_TQ1_G128);
++            };
++            create_mm_pipelines({GGML_TYPE_TQ1_G128, GGML_TYPE_F32, false, false}, tc,
++                "matmul_tq1_g128_f32", matmul_quant_f32_fp32_len, matmul_quant_f32_fp32_data,
++                sizeof(vk_mat_mat_push_constants), 3, spec);
++        }
++    }
++
+     // Set up tile selector functions
+     if (device->coopmat2) {
+         device->matmul_tile_selector = [](uint32_t m, uint32_t n, uint32_t /*k*/, uint32_t shader_core_count,
+@@ -3347,6 +3363,10 @@
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_Q5_K][i], "mul_mat_vec_q5_k_f32_f32", arr_dmmv_q5_k_f32_f32_len[reduc16], arr_dmmv_q5_k_f32_f32_data[reduc16], "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_kq, 1, 1}, {wg_size_subgroup16, rm_kq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_Q6_K][i], "mul_mat_vec_q6_k_f32_f32", arr_dmmv_q6_k_f32_f32_len[reduc16], arr_dmmv_q6_k_f32_f32_data[reduc16], "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_kq, 1, 1}, {wg_size_subgroup16, rm_kq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_TQ1_0][i], "mul_mat_vec_tq1_0_f32_f32", arr_dmmv_tq1_0_f32_f32_len[reduc16], arr_dmmv_tq1_0_f32_f32_data[reduc16], "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_kq, 1, 1}, {wg_size_subgroup16, rm_kq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
++            ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_TQ1_G128][i],
++                "mul_mat_vec_tq1_g128_f32_f32", arr_dmmv_tq1_g128_f32_f32_len[reduc16], arr_dmmv_tq1_g128_f32_f32_data[reduc16],
++                "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_kq, 1, 1},
++                {wg_size_subgroup16, rm_kq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_TQ2_0][i], "mul_mat_vec_tq2_0_f32_f32", arr_dmmv_tq2_0_f32_f32_len[reduc16], arr_dmmv_tq2_0_f32_f32_data[reduc16], "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_kq, 1, 1}, {wg_size_subgroup16, rm_kq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_IQ1_S][i],   "mul_mat_vec_iq1_s_f32_f32",   arr_dmmv_iq1_s_f32_f32_len[reduc16],   arr_dmmv_iq1_s_f32_f32_data[reduc16],   "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_iq, 1, 1}, {wg_size_subgroup16, rm_iq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+             ggml_vk_create_pipeline(device, device->pipeline_dequant_mul_mat_vec_f32_f32[w][GGML_TYPE_IQ1_M][i],   "mul_mat_vec_iq1_m_f32_f32",   arr_dmmv_iq1_m_f32_f32_len[reduc16],   arr_dmmv_iq1_m_f32_f32_data[reduc16],   "main", mul_mat_vec_num_bindings, sizeof(vk_mat_vec_push_constants), {rm_iq, 1, 1}, {wg_size_subgroup16, rm_iq, i+1}, 1, true, use_subgroups16, force_subgroup_size16);
+@@ -6310,6 +6330,7 @@
+         case GGML_TYPE_NVFP4:
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
++        case GGML_TYPE_TQ1_G128:
+             break;
+         default:
+             return nullptr;
+@@ -16725,6 +16746,25 @@
+         case GGML_OP_MUL_MAT_ID:
+             {
+                 ggml_type src0_type = op->src[0]->type;
++                if (op->src[1]->type == GGML_TYPE_TQ1_G128) {
++                    return false;
++                }
++                if (src0_type == GGML_TYPE_TQ1_G128) {
++                    // Never advertise an operation that would reach the generic expanded-weight fallback.
++                    const auto * a = op->src[0];
++                    const auto * b = op->src[1];
++                    if (op->op != GGML_OP_MUL_MAT || b->type != GGML_TYPE_F32 || op->ne[1] <= 0 ||
++                        !ggml_vk_dim01_contiguous(a) || !ggml_vk_dim01_contiguous(b) ||
++                        ggml_prec_get_src(op, 1) == GGML_PREC_BF16 || ggml_prec_get_src(op, 1) == GGML_PREC_F32 ||
++                        ggml_nbytes(a) > device->properties.limits.maxStorageBufferRange) {
++                        return false;
++                    }
++                    if (op->ne[1] == 1 || (op->ne[1] <= ggml_vk_mul_mat_vec_max_cols(device) && b->ne[2] * b->ne[3] == 1)) {
++                        return device->pipeline_dequant_mul_mat_vec_f32_f32[DMMV_WG_SIZE_SUBGROUP][src0_type][op->ne[1] - 1] != nullptr;
++                    }
++                    const auto it = device->pipeline_matmul.find({src0_type, GGML_TYPE_F32, false, false, false});
++                    return it != device->pipeline_matmul.end() && !it->second.empty();
++                }
+                 if (op->op == GGML_OP_MUL_MAT_ID) {
+                     if (!ggml_vk_use_mul_mat_vec_id(op)) {
+                         const ggml_tensor * ids = op->src[2];
+@@ -17961,4 +18001,3 @@
+     subctx->debug_labels.push_back(name);
+     ggml_vk_cmd_label_begin(subctx->s->buffer->buf, subctx->debug_labels.back().c_str());
+ }
+-
+diff --git a/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+--- a/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -73,6 +73,7 @@
+     "mxfp4",
+     "nvfp4",
+     "tq1_0",
++    "tq1_g128",
+     "tq2_0",
+     "bf16",
+ };
+@@ -794,6 +795,15 @@
+     for (const auto& tname : type_names) {
+         // mul mat vec
+         std::string data_a_key = "DATA_A_" + to_uppercase(tname);
++        if (tname == "tq1_g128") {
++            // The compact Redux port only exposes direct multiplication with F32 activations.
++            const auto dict = merge_maps(base_dict, {{data_a_key, "1"}, {"B_TYPE", "float"}, {"B_TYPEV2", "vec2"}, {"B_TYPEV4", "vec4"}, {"D_TYPE", "float"}});
++            const auto shader = "mul_mat_vec_tq1_g128.comp";
++            string_to_spv("mul_mat_vec_tq1_g128_f32_f32", shader, dict);
++            string_to_spv("mul_mat_vec_tq1_g128_f32_f32_subgroup", shader, merge_maps(dict, {{"USE_SUBGROUP_ADD", "1"}}));
++            string_to_spv("mul_mat_vec_tq1_g128_f32_f32_subgroup_no_shmem", shader, merge_maps(dict, {{"USE_SUBGROUP_ADD_NO_SHMEM", "1"}}));
++            continue;
++        }
+         std::string shader = (string_ends_with(tname, "_k") || string_starts_with(tname, "iq1_") || string_starts_with(tname, "iq2_") || string_starts_with(tname, "iq3_") || tname == "iq4_xs" || tname == "tq2_0" || tname == "tq1_0") ? "mul_mat_vec_" + tname + ".comp" : "mul_mat_vec.comp";
+ 
+         string_to_spv("mul_mat_vec_" + tname + "_f32_f32", shader, merge_maps(base_dict, {{data_a_key, "1"}, {"B_TYPE", "float"}, {"B_TYPEV2", "vec2"}, {"B_TYPEV4", "vec4"}, {"D_TYPE", "float"}}));
+@@ -1326,6 +1336,9 @@
+ 
+     for (const std::string& btype : btypes) {
+     for (const auto& tname : type_names) {
++        if (tname == "tq1_g128" && btype != "f32") {
++            continue;
++        }
+         if (btype == "q8_1" && !is_legacy_quant(tname) && tname != "mxfp4" && !is_k_quant(tname) && tname != "iq1_s" && tname != "iq1_m" && tname != "iq4_xs") {
+             continue;
+         }
+@@ -1336,7 +1349,7 @@
+             src << "const uint64_t arr_dmmv_" << tname << "_" << btype << "_f32_len[3] =  {mul_mat_vec_" << tname << "_" << btype << "_f32_len,  mul_mat_vec_" << tname << "_" << btype << "_f32_subgroup_len, mul_mat_vec_"  << tname << "_" << btype << "_f32_subgroup_no_shmem_len};\n";
+         }
+ 
+-        if (btype == "f16") {
++        if (btype == "f16" || tname == "tq1_g128") {
+             continue;
+         }
+         hdr << "extern const void * arr_dmmv_id_"   << tname << "_" << btype << "_f32_data[3];\n";

@@ -290,7 +290,7 @@ endif()
 # build the library
 #
 
-option(CRISPASR_COMPACT_REDUX "Build the experimental packed Parakeet Redux CPU path" OFF)
+option(CRISPASR_COMPACT_REDUX "Build experimental packed Parakeet Redux support" OFF)
 if (CRISPASR_COMPACT_REDUX AND (CRISPASR_USE_SYSTEM_GGML OR TARGET ggml))
     message(FATAL_ERROR "CRISPASR_COMPACT_REDUX requires CrispASR's bundled ggml")
 endif()
@@ -355,8 +355,15 @@ if (NOT TARGET ggml)
             crispasr_prepare_compact_ggml(_crispasr_ggml_src)
             # The exported source is inside our Git worktree; do not report CrispASR's HEAD as ggml's provenance.
             set(GGML_BUILD_COMMIT "7c0a928-redux-cpu")
+            set(_crispasr_ggml_build ggml)
+            if (GGML_VULKAN)
+                set(GGML_BUILD_COMMIT "7c0a928-redux-vulkan")
+                # The Vulkan shader generator has its own CMake cache bound to the exported source path.
+                get_filename_component(_crispasr_ggml_key "${_crispasr_ggml_src}" NAME)
+                string(REPLACE "ggml-redux-" "vk-" _crispasr_ggml_build "${_crispasr_ggml_key}")
+            endif()
             set(GIT_EXE "")
-            add_subdirectory("${_crispasr_ggml_src}" ggml)
+            add_subdirectory("${_crispasr_ggml_src}" "${_crispasr_ggml_build}")
             unset(GIT_EXE)
             add_compile_definitions(CRISPASR_COMPACT_REDUX)
             add_executable(test-tq1-g128-cpu EXCLUDE_FROM_ALL tests/test-tq1-g128-cpu.cpp)

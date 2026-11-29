@@ -1,0 +1,192 @@
+Shader subset adapted from NairoDorian/transcribe.cpp at ba949120d60f29daaaa13eec65b9c28c2c2112a6, patches/ggml/0003-tq1_g128-ternary.patch. See LICENSE-transcribe.cpp.
+
+diff --git a/src/ggml-vulkan/vulkan-shaders/ggml_type_ids.glsl b/src/ggml-vulkan/vulkan-shaders/ggml_type_ids.glsl
+index 0f10c733..3c6ae355 100644
+--- a/src/ggml-vulkan/vulkan-shaders/ggml_type_ids.glsl
++++ b/src/ggml-vulkan/vulkan-shaders/ggml_type_ids.glsl
+@@ -25,6 +25,7 @@
+ #define GGML_TYPE_IQ1_M   29u
+ #define GGML_TYPE_BF16    30u
+ #define GGML_TYPE_TQ1_0   34u
++#define GGML_TYPE_TQ1_G128 96u
+ #define GGML_TYPE_TQ2_0   35u
+ #define GGML_TYPE_MXFP4   39u
+ #define GGML_TYPE_NVFP4   40u
+diff --git a/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_tq1_g128.comp b/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_tq1_g128.comp
+new file mode 100644
+index 00000000..263c51dd
+--- /dev/null
++++ b/src/ggml-vulkan/vulkan-shaders/mul_mat_vec_tq1_g128.comp
+@@ -0,0 +1,85 @@
++#version 450
++#extension GL_EXT_shader_explicit_arithmetic_types : require
++
++#include "mul_mat_vec_base.glsl"
++
++layout(local_size_x_id = 0, local_size_y = 1, local_size_z = 1) in;
++
++FLOAT_TYPE temp[NUM_COLS][NUM_ROWS];
++
++// TQ1_G128: two 128-weight groups per 256-block, each with its own scale.
++// Walks the packed bytes directly (byte m, trit t), one byte per thread,
++// expanded in place; eight threads share a block.
++void compute_outputs(const uint32_t first_row, const uint32_t num_rows) {
++    uint a_offset, b_offset, d_offset;
++    get_offsets(a_offset, b_offset, d_offset);
++
++    const uint num_blocks_per_row = p.ncols / QUANT_K;
++    const uint tid = gl_LocalInvocationID.x;
++
++    [[unroll]] for (uint j = 0; j < NUM_COLS; ++j) {
++        [[unroll]] for (uint i = 0; i < NUM_ROWS; ++i) {
++            temp[j][i] = FLOAT_TYPE(0);
++        }
++    }
++
++    for (uint nrow = 0; nrow < num_rows; ++nrow) {
++        const uint ib0 = a_offset + (first_row + nrow) * num_blocks_per_row;
++        for (uint jcol = 0; jcol < NUM_COLS; ++jcol) {
++            const uint b_base = (jcol * p.batch_stride_b);
++            for (uint i = tid/8; i < num_blocks_per_row; i += gl_WorkGroupSize.x/8) {
++                [[unroll]] for (uint g = 0; g < 2; ++g) {
++                    const FLOAT_TYPE d = FLOAT_TYPE(float(data_a[ib0 + i].d[g]));
++                    const uint gbase = i * QUANT_K + g * 128u;
++
++                    // elements 0..79: 16 bytes x 5 trits, element t*16 + m
++                    [[unroll]] for (uint m = tid%8; m < 16; m += 8) {
++                        const uint q_byte = uint(data_a[ib0 + i].qs[24u*g + m]);
++                        [[unroll]] for (uint t = 0; t < 5; ++t) {
++                            const uint xi = tq1_0_trit(q_byte, t);
++                            const FLOAT_TYPE w = d * (FLOAT_TYPE(xi) - FLOAT_TYPE(1));
++                            temp[jcol][nrow] += w * FLOAT_TYPE(data_b[b_base + b_offset + gbase + t * 16u + m]);
++                        }
++                    }
++
++                    // elements 80..119: 8 bytes x 5 trits, element 80 + t*8 + m
++                    {
++                        const uint m = tid%8;
++                        const uint q_byte = uint(data_a[ib0 + i].qs[24u*g + 16u + m]);
++                        [[unroll]] for (uint t = 0; t < 5; ++t) {
++                            const uint xi = tq1_0_trit(q_byte, t);
++                            const FLOAT_TYPE w = d * (FLOAT_TYPE(xi) - FLOAT_TYPE(1));
++                            temp[jcol][nrow] += w * FLOAT_TYPE(data_b[b_base + b_offset + gbase + 80u + t * 8u + m]);
++                        }
++                    }
++
++                    // elements 120..127: 2 bytes x 4 trits, element 120 + t*2 + j
++                    if (tid%8 < 2) {
++                        const uint j = tid%8;
++                        const uint qh_byte = uint(data_a[ib0 + i].qh[2u*g + j]);
++                        [[unroll]] for (uint t = 0; t < 4; ++t) {
++                            const uint xi = tq1_0_trit(qh_byte, t);
++                            const FLOAT_TYPE w = d * (FLOAT_TYPE(xi) - FLOAT_TYPE(1));
++                            temp[jcol][nrow] += w * FLOAT_TYPE(data_b[b_base + b_offset + gbase + 120u + t * 2u + j]);
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    reduce_result(temp, d_offset, first_row, num_rows, tid);
++}
++
++void main() {
++    const uint first_row = NUM_ROWS * (gl_WorkGroupID.x + gl_NumWorkGroups.x * gl_WorkGroupID.z);
++
++    if (first_row + NUM_ROWS <= p.stride_d) {
++        compute_outputs(first_row, NUM_ROWS);
++    } else {
++        if (first_row >= p.stride_d) {
++            return;
++        }
++        compute_outputs(first_row, p.stride_d - first_row);
++    }
++}
+diff --git a/src/ggml-vulkan/vulkan-shaders/mul_mm.comp b/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+index 11098ee7..9cae6b28 100644
+--- a/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
++++ b/src/ggml-vulkan/vulkan-shaders/mul_mm.comp
+@@ -103,6 +103,7 @@ layout (binding = 0) readonly buffer BUF_Q4_K     { block_q4_K data[];     } a_q
+ layout (binding = 0) readonly buffer BUF_Q5_K     { block_q5_K data[];     } a_q5_k;
+ layout (binding = 0) readonly buffer BUF_Q6_K     { block_q6_K data[];     } a_q6_k;
+ layout (binding = 0) readonly buffer BUF_TQ1_0    { block_tq1_0 data[];    } a_tq1_0;
++layout (binding = 0) readonly buffer BUF_TQ1_G128 { block_tq1_g128 data[]; } a_tq1_g128;
+ layout (binding = 0) readonly buffer BUF_TQ2_0    { block_tq2_0 data[];    } a_tq2_0;
+ // Packed16 aliases
+ layout (binding = 0) readonly buffer BUF_Q4_0_P16   { block_q4_0_packed16 data[];   } a_q4_0_p16;
+diff --git a/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl b/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+index 588fb735..fcf55b98 100644
+--- a/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
++++ b/src/ggml-vulkan/vulkan-shaders/mul_mm_funcs.glsl
+@@ -614,6 +614,24 @@ void load_a_to_shmem(const uint pos_a, const uint row, const uint col, const uin
+             v[kk] = d * (float(tq1_0_trit(qbyte, tq1_0_digit_of(e))) - 1.0);
+         }
+ 
++        const uint k_pair = row * mm_load_vec_a() / 2;
++        store_a(col, k_pair, FLOAT_TYPEV2(v.xy));
++    } else if (MmTypeA == GGML_TYPE_TQ1_G128) {
++        const uint idx = pos_a + col * p.stride_a / mm_load_vec_a() + row;
++
++        const uint ib  = idx / 128;                        // 2 values per idx
++        const uint iqs = (idx % 128) * 2;                  // elem 0,2,4..254
++
++        const float d = float(a_tq1_g128.data[ib].d[iqs >> 7u]); // pair never straddles a group
++        vec2 v;
++        for (uint kk = 0u; kk < 2u; ++kk) {
++            const uint e = iqs + kk;
++            const uint bidx = tq1_g128_byte_of(e);
++            const uint qbyte = uint(bidx < 48u ? a_tq1_g128.data[ib].qs[bidx]
++                                               : a_tq1_g128.data[ib].qh[bidx - 48u]);
++            v[kk] = d * (float(tq1_0_trit(qbyte, tq1_g128_digit_of(e))) - 1.0);
++        }
++
+         const uint k_pair = row * mm_load_vec_a() / 2;
+         store_a(col, k_pair, FLOAT_TYPEV2(v.xy));
+     } else if (MmTypeA == GGML_TYPE_TQ2_0) {
+diff --git a/src/ggml-vulkan/vulkan-shaders/types.glsl b/src/ggml-vulkan/vulkan-shaders/types.glsl
+index 7d62e92e..b23f4cd8 100644
+--- a/src/ggml-vulkan/vulkan-shaders/types.glsl
++++ b/src/ggml-vulkan/vulkan-shaders/types.glsl
+@@ -338,6 +338,41 @@ uint tq1_0_trit(uint qbyte, uint t) {
+ #define DATA_A_QUANT_K
+ #endif
+ 
++#define QUANT_K_TQ1_G128 256
++
++// TQ1_G128: two 128-weight groups per block, one fp16 scale each. Group g
++// uses qs[24g..24g+23], qh[2g..2g+1], d[g]; inside a group the trits follow
++// TQ1_0's stripes at half size (16 x 5, 8 x 5, 2 x 4). Decoded with
++// tq1_0_trit() like TQ1_0.
++struct block_tq1_g128
++{
++    uint8_t qs[48];
++    uint8_t qh[4];
++    float16_t d[2];
++};
++
++// Element e in [0,255] -> packed byte (0..47 qs, 48..51 qh) and trit index.
++uint tq1_g128_byte_of(uint e) {
++    const uint g = e >> 7u;
++    const uint l = e & 127u;
++    return l < 80u  ? 24u*g + (l % 16u)
++         : l < 120u ? 24u*g + 16u + ((l - 80u) % 8u)
++         : 48u + 2u*g + ((l - 120u) % 2u);
++}
++uint tq1_g128_digit_of(uint e) {
++    const uint l = e & 127u;
++    return l < 80u  ? (l / 16u)
++         : l < 120u ? ((l - 80u) / 8u)
++         : ((l - 120u) / 2u);
++}
++
++#if defined(DATA_A_TQ1_G128)
++#define QUANT_K QUANT_K_TQ1_G128
++#define QUANT_R 1
++#define A_TYPE block_tq1_g128
++#define DATA_A_QUANT_K
++#endif
++
+ #define QUANT_K_TQ2_0 256
+ 
+ // ternary (BitNet): 2-bit codes, w = (q - 1) * d; qs layout matches q2_K's

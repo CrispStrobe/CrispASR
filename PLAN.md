@@ -4,6 +4,8 @@ Windows x64 CPU draft implemented on `feat/compact-redux-tq1-g128`: the original
 
 Portability follow-up on the same branch: matching dynamic CPU modules and the Arm NEON kernel are implemented. See [qualification and toolchain status](docs/compact-redux-portability.md), [design](docs/superpowers/specs/2026-11-28-compact-redux-portability-design.md), and [remaining plan](docs/superpowers/plans/2026-11-28-compact-redux-portability.md).
 
+Vulkan follow-up claimed on the same branch after the CPU integration. See the [packed Vulkan plan](docs/superpowers/plans/2026-11-29-compact-redux-vulkan.md); shader verification and actual device offload are separate gates.
+
 ### Silero VAD v6.3 — now the `--vad` default (2026-11-27)
 
 `-vm silero-v6.3` downloads `ggml-silero-v6.3.0.bin` from cstr/silero-vad-GGUF

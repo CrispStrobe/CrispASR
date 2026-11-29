@@ -1,0 +1,21 @@
+# Compact Redux Vulkan Implementation Plan
+
+> **For agentic workers:** Use `executing-plans` and `test-driven-development` on `feat/compact-redux-tq1-g128`. Do not publish unfinished Vulkan work with the already-published Windows CPU baseline.
+
+**Goal:** Execute matrix-vector and matrix-matrix projections of the original compact Redux model directly from its packed 56-byte Vulkan blocks, keeping CPU fallback if the requested device cannot run those operations.
+
+**Architecture:** Reuse the reference's type layout and generic Vulkan matmul shaders first. Add the host pipeline registrations separately, with device and shape gates for single-column and ordinary encoder projections. Do not identify a selected Vulkan device as proof of GPU execution.
+
+**Tech stack:** ggml Vulkan, GLSL, SPIR-V, CMake and Vulkan on the existing RTX 3060/Intel devices.
+
+**Spec:** [Compact Redux portability design](../specs/2026-11-28-compact-redux-portability-design.md).
+
+- [x] Compile the real pinned shader sources for packed vector and tiled matrix variants with `tests/test_compact_redux_vulkan_shaders.py`. Stock ggml failed for lack of the packed shader; all four candidate variants validated `std430` offsets 0, 48 and 52 with a 56-byte block stride.
+- [x] Build the pinned Vulkan host backend and register only Vulkan operations supported by existing packed kernels. The RTX 3060 Laptop GPU rejected the packed operation before the patch; the final numeric test passed both `[256,1]` and `[256,64]` projections and verified unchanged packed bytes. The CPU fixture passed with the same build.
+- [ ] Gate the actual model route so the selected Vulkan device can run the required operations; retain packed buffers and observable CPU fallback. Exercise the C ABI and CLI with the original digest-pinned model, require actual GPU placement of packed matmuls, and compare the transcript and timestamps with CPU.
+
+**Non-goals:** No temporary expansion masquerading as direct packed matmul, no cooperative-matrix claim without shader/target tests, no CUDA/Metal/Hexagon change, and no additional pushes without authorization.
+
+Ruling: Omit row-gather and stand-alone dequantization entry points for the first Vulkan port. Redux's type-96 tensors are projection weights; omitting a Vulkan weight-expansion kernel makes it impossible to silently expand these tensors in the generic matmul fallback. Graphs requiring a different operation or cooperative-matrix pipeline remain on CPU.
+
+Ruling: Give each Vulkan patch digest a separate, short binary directory because the external shader compiler's CMake cache is bound to the source shadow. An incremental reconfigure from the CPU-only patch demonstrated the stale-cache failure; a short directory also avoids the Windows resource compiler path limit. Retain prior build outputs under `build-redux-vulkan/`.

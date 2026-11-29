@@ -11,9 +11,22 @@ function(crispasr_prepare_compact_ggml out)
         message(FATAL_ERROR "Compact Redux CPU patch expects ggml ${pin}; found ${head}. Initialize the pinned submodule or rebase the patch before enabling it.")
     endif()
 
-    set(patch "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-cpu.patch")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
-    file(SHA256 "${patch}" digest)
+    set(patches "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-cpu.patch")
+    if (GGML_VULKAN)
+        list(APPEND patches
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-vulkan-shaders.patch"
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-vulkan-host.patch")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${patches})
+    file(SHA256 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/ggml-tq1-g128-cpu.patch" digest)
+    if (GGML_VULKAN)
+        set(patch_digests "")
+        foreach(patch IN LISTS patches)
+            file(SHA256 "${patch}" patch_digest)
+            string(APPEND patch_digests "${patch_digest}\n")
+        endforeach()
+        string(SHA256 digest "${patch_digests}")
+    endif()
     string(SUBSTRING "${digest}" 0 16 key)
     set(shadow "${CMAKE_CURRENT_BINARY_DIR}/ggml-redux-${key}")
     if (NOT EXISTS "${shadow}/.patched")
@@ -24,7 +37,7 @@ function(crispasr_prepare_compact_ggml out)
         file(ARCHIVE_EXTRACT INPUT "${shadow}/ggml.tar" DESTINATION "${shadow}")
         # Stop Git from interpreting patch paths relative to the enclosing CrispASR worktree.
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
-            "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${patch}"
+            "${GIT_EXECUTABLE}" apply --whitespace=nowarn ${patches}
             WORKING_DIRECTORY "${shadow}" COMMAND_ERROR_IS_FATAL ANY)
         file(REMOVE "${shadow}/ggml.tar")
         file(WRITE "${shadow}/.patched" "${pin}\n${digest}\n")
