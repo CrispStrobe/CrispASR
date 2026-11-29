@@ -32,7 +32,7 @@ The generic tiled shader reads 56-byte blocks and decodes values into its workin
 
 On Windows x64, the RTX 3060 Laptop GPU passed the numeric tests and ran all 264 packed projections on Vulkan in both the CLI and C session. The original GGUF retained 132,120,576 bytes of packed encoder weights. Vulkan and CPU returned the same JFK transcript and `0.24–10.88 s` segment; the CLI and C session also passed with Vulkan hidden. The first observed Vulkan encoder compute was 5.49 s; a later fresh-process run took 0.41 s versus 2.91 s on CPU with the same build and clip. These are individual encoder timings; they do not measure startup or establish a sustained speedup, and no other Vulkan device or OS has been qualified.
 
-For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatures2`, which the pinned Vulkan backend links directly. Use API 28 or higher when cross-building Vulkan with the NDK, and use the matching API's `libvulkan.so` for `Vulkan_LIBRARY`. That is a link requirement; the device must also expose the Vulkan features required by ggml.
+For Android, the CPU-only recipe's API 24 loader lacks `vkGetPhysicalDeviceFeatures2`, which the pinned Vulkan backend links directly. For the Vulkan cross-build, use `-DANDROID_PLATFORM=android-28` or higher and the matching API's `libvulkan.so` for `Vulkan_LIBRARY`. NDK r28c built `libcrispasr.a` and linked the ELF64 AArch64 packed-kernel test against the API 28 loader. Android Vulkan is cross-build verified only; inference still needs a device with the Vulkan features required by ggml.
 
 ## Other GPU/NPU status and prerequisites
 
