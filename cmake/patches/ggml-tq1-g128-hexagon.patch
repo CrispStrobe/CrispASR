@@ -1,0 +1,99 @@
+Standalone packed HVX row kernel for SDK/device qualification. Apply after ggml-tq1-g128-cpu.patch for the shared block layouts. Runtime registration is pending qualification.
+
+diff --git a/src/ggml-hexagon/htp/hvx-tq1-g128.h b/src/ggml-hexagon/htp/hvx-tq1-g128.h
+new file mode 100644
+index 000000000..2b61f388b
+--- /dev/null
++++ b/src/ggml-hexagon/htp/hvx-tq1-g128.h
+@@ -0,0 +1,91 @@
++#ifndef HVX_TQ1_G128_H
++#define HVX_TQ1_G128_H
++
++#ifndef GGML_COMMON_DECL_C
++#define GGML_COMMON_DECL_C
++#endif
++#include "ggml-common.h"
++
++typedef uint8_t htp_tq1_u8x32 __attribute__((ext_vector_type(32)));
++typedef uint8_t htp_tq1_u8x128 __attribute__((ext_vector_type(QK_TQ1_G128)));
++typedef int8_t htp_tq1_i8x128 __attribute__((ext_vector_type(QK_TQ1_G128)));
++typedef int16_t htp_tq1_i16x128 __attribute__((ext_vector_type(QK_TQ1_G128)));
++typedef htp_tq1_i8x128 htp_tq1_q8_load __attribute__((aligned(4), may_alias));
++
++static inline int32_t htp_hvx_dot_tq1_g128_group(const uint8_t * qs, const uint8_t * qh, const int8_t * q8) {
++    htp_tq1_u8x32 packed = { 0 };
++    __builtin_memcpy(&packed, __builtin_assume_aligned(qs, 2), 24);
++    __builtin_memcpy((uint8_t *) &packed + 24, __builtin_assume_aligned(qh, 2), 2);
++
++    // Gather the packed byte feeding each output lane: 16 bytes with five digits, 8 with five, and 2 with four.
++#define TQ1_LANES_16 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
++#define TQ1_LANES_8 16, 17, 18, 19, 20, 21, 22, 23
++#define TQ1_LANES_2 24, 25
++    const htp_tq1_u8x128 lanes = __builtin_shufflevector(packed, packed,
++        TQ1_LANES_16, TQ1_LANES_16, TQ1_LANES_16, TQ1_LANES_16, TQ1_LANES_16,
++        TQ1_LANES_8, TQ1_LANES_8, TQ1_LANES_8, TQ1_LANES_8, TQ1_LANES_8,
++        TQ1_LANES_2, TQ1_LANES_2, TQ1_LANES_2, TQ1_LANES_2);
++#undef TQ1_LANES_2
++#undef TQ1_LANES_8
++#undef TQ1_LANES_16
++
++    // Multiplication wraps in each byte. For the wrapped byte q, floor(3q/256) is (q > 85) + (q > 170).
++#define TQ1_POW_2(p) p, p
++#define TQ1_POW_8(p) TQ1_POW_2(p), TQ1_POW_2(p), TQ1_POW_2(p), TQ1_POW_2(p)
++#define TQ1_POW_16(p) TQ1_POW_8(p), TQ1_POW_8(p)
++    const htp_tq1_u8x128 powers = {
++        TQ1_POW_16(1), TQ1_POW_16(3), TQ1_POW_16(9), TQ1_POW_16(27), TQ1_POW_16(81),
++        TQ1_POW_8(1), TQ1_POW_8(3), TQ1_POW_8(9), TQ1_POW_8(27), TQ1_POW_8(81),
++        TQ1_POW_2(1), TQ1_POW_2(3), TQ1_POW_2(9), TQ1_POW_2(27),
++    };
++#undef TQ1_POW_16
++#undef TQ1_POW_8
++#undef TQ1_POW_2
++    const htp_tq1_u8x128 q = lanes * powers;
++    const htp_tq1_i8x128 above_first = (htp_tq1_i8x128) (q > (uint8_t) 85);
++    const htp_tq1_i8x128 above_second = (htp_tq1_i8x128) (q > (uint8_t) 170);
++    const htp_tq1_i8x128 trits = (int8_t) -1 - above_first - above_second;
++
++    // Q8_K guarantees four-byte alignment, including the second group; a vector-aligned activation row is not required.
++    const htp_tq1_i8x128 activations = *(const htp_tq1_q8_load *) q8;
++    const htp_tq1_i16x128 products = __builtin_convertvector(trits, htp_tq1_i16x128) *
++                                    __builtin_convertvector(activations, htp_tq1_i16x128);
++    // All partial sums fit signed 16 bits: 128 × max(|q8|) = 16384.
++    return __builtin_reduce_add(products);
++}
++
++static inline float htp_tq1_g128_scale_f32(uint16_t bits) {
++    // Widen IEEE binary16 without a scalar half-conversion libcall in the HVX loop.
++    const uint32_t sign = (uint32_t) (bits & 0x8000) << 16;
++    const uint32_t exponent = bits & 0x7c00;
++    uint32_t magnitude;
++    if (exponent == 0) {
++        const float subnormal = (float) (bits & 0x03ff) * 0x1p-24f;
++        magnitude = __builtin_bit_cast(uint32_t, subnormal);
++    } else {
++        const uint32_t rebase = exponent == 0x7c00 ? 0x70000000 : 0x38000000;
++        magnitude = ((uint32_t) (bits & 0x7fff) << 13) + rebase;
++    }
++    return __builtin_bit_cast(float, sign | magnitude);
++}
++
++// A flat packed weight row times a Q8_K activation row, with the same per-group and per-block scales as the CPU dot product.
++static inline float htp_hvx_vec_dot_tq1_g128_q8_k(const block_tq1_g128 * weights, const block_q8_K * activations, uint32_t nblocks) {
++    float sum = 0.0f;
++    for (uint32_t i = 0; i < nblocks; ++i) {
++        if (activations[i].d == 0.0f) {
++            continue;
++        }
++        float block_sum = 0.0f;
++        for (unsigned g = 0; g < 2; ++g) {
++            const float d = htp_tq1_g128_scale_f32(weights[i].d[g]);
++            const int32_t dot = htp_hvx_dot_tq1_g128_group(weights[i].qs + 24 * g, weights[i].qh + 2 * g,
++                                                        activations[i].qs + QK_TQ1_G128 * g);
++            block_sum += d * (float) dot;
++        }
++        sum += block_sum * activations[i].d;
++    }
++    return sum;
++}
++
++#endif // HVX_TQ1_G128_H

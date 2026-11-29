@@ -63,6 +63,8 @@ GGML_METAL_TQ1_G128=0 python tests/live-parakeet-redux.py --library <library> --
 
 ## Qualcomm Hexagon status
 
-- **Hexagon:** The pinned ggml has a FastRPC/HTP backend, not a packed G128 matmul. Add a matching host/DSP tensor type and HVX kernel, and test with a compatible Qualcomm Hexagon SDK, Snapdragon CDSP firmware, and an authorized real device. HVX DSP execution is not HMX matrix-engine execution. A useful experiment must prove placement, parity, and a speedup over CPU on that same device.
+The packed HVX row kernel reads the original TQ1_G128 weights with Q8_K activations. Its host oracle passed 62,208 one-hot cases, 64 dense projection rows at widths 1024 and 4096, and all 63,488 finite FP16 scales. A standalone Hexagon v73 build linked and emitted HVX instructions. This establishes code generation, not CDSP execution or HMX use.
+
+The standalone oracle is `tests/test-ggml-hexagon-tq1-g128.c`. First apply the CPU and Hexagon patches to a fresh export of pinned ggml; then compile the oracle with Clang and the patched `src` include directory. End-to-end qualification requires a matching host/DSP FastRPC implementation, a Qualcomm SDK providing QAIC, FastRPC, DSP tools and QuRT, and an authorized Snapdragon target that can load the resulting skeleton. On that target, verify packed projection placement, numerical and transcript parity, CPU fallback, and performance against CPU.
 
 The CPU path stays available while these backends are unqualified. An expanded Q4_K or F16 model is not evidence that this packed model runs on an accelerator.
