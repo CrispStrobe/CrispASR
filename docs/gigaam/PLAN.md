@@ -1,7 +1,9 @@
-# GigaAM-v3 port — PLAN
+# GigaAM-v3 / GigaAM-v4 port — PLAN
 
 Port of [`ai-sage/GigaAM-v3`](https://huggingface.co/ai-sage/GigaAM-v3) — Russian
-ASR, 16-layer rotary Conformer (220 M) + CTC or RNN-T head.
+ASR, 16-layer rotary Conformer (220 M) + CTC or RNN-T head — and of
+[`ai-sage/GigaAM-v4`](https://huggingface.co/ai-sage/GigaAM-v4) (offline, see
+"GigaAM-v4" at the end).
 
 ## NOW — active work
 
@@ -130,3 +132,72 @@ python tools/dump_reference.py --backend gigaam \
 
 `example.wav` is
 `https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav`.
+
+## GigaAM-v4 (#618, offline)
+
+Port of [`ai-sage/GigaAM-v4`](https://huggingface.co/ai-sage/GigaAM-v4) —
+Russian + English, Zapformer encoder, the v3 heads. Same runtime and backend
+name; a GGUF with `gigaam.encoder_type = "zapformer"` takes the new encoder
+path (architecture: `docs/architecture.md#gigaam`, "GigaAM-v4 (Zapformer)").
+
+- **Converter** `models/convert-gigaam-v4-to-gguf.py` (safetensors + numpy,
+  no torch). One head per GGUF, like v3's revisions: `--revision rnnt|ctc`,
+  `--head e2e|raw`. Encoder matrices F16 (the checkpoint's own precision),
+  `--quant q8_0`, or `--outtype f32`; frontend, norms, scalars, depthwise
+  kernels, the RoPE table and the heads stay as stored. The per-stack
+  settings, comma-separated strings in the HF config, become integer arrays
+  (`gigaam.zap.*`). Unimplemented options (`language_conditioning`, a
+  non-causal frontend, Swish activations, `embed_dim`) and unmapped tensors
+  are errors.
+- **Runtime**: Zapformer graph in `src/gigaam.cpp`; mel, decode, C ABI,
+  sessions and the CLI adapter unchanged apart from the v4 log line.
+- **Reference**: `tools/reference_backends/gigaam.py` handles v4 snapshots
+  (`GIGAAM_HEAD=e2e|raw`); `encoder_layer_K` is stack K. Note that
+  `from_pretrained` on a local v4 snapshot also wants `vad.safetensors` and
+  `vad_config.json` from the repo.
+
+### Acceptance
+
+`crispasr-diff gigaam` against the dump of `modeling_gigaam.py`
+(`ai-sage/GigaAM-v4@rnnt` 9fe3ebf5 / `@ctc` 5b81216a, fp32), CPU (x86-64,
+AVX-512):
+
+| GGUF | clip | encoder_output (vs PyTorch) | transcript |
+|---|---|---|---|
+| e2e RNN-T F16 | example.wav (11.3 s) | cos 1.000000, max_abs 7.6e-6, rms 9.4e-7 | byte-identical |
+| e2e RNN-T F16 | 45 s Russian lecture (odd frame count, 1125) | cos 1.000000, max_abs 6.0e-5, rms 2.0e-6 | byte-identical |
+| raw RNN-T F16 | example.wav | cos 1.000000, max_abs 7.6e-6 | byte-identical |
+| e2e RNN-T F16 | LibriSpeech test-other (odd frame count, 63) | cos 1.000000, max_abs 6.4e-6 | byte-identical |
+| e2e CTC F16 | example.wav | cos 1.000000, max_abs 2.4e-4 | byte-identical |
+| e2e RNN-T Q8_0 | example.wav | cos_min 0.99938 | byte-identical |
+
+CLI transcripts (`crispasr -ck 0`) against the PyTorch transcripts of the
+same audio: example.wav, the 45 s lecture, `sample_16k.wav`, four LibriSpeech
+test clips and a 5 min lecture cut into the reference's 14 chunks of ≤ 25 s
+— RNN-T F16 e2e 21/21 and raw 21/21 byte-identical; CTC F16 e2e 3/3 and
+raw 3/3; Q8_0 raw 21/21,
+Q8_0 e2e 18/21 (three single-word differences: "forwarded" → "foaded",
+"Cove" → "Covio", one dropped word). `crispasr-quantize … q8_0` on the
+F16 GGUF gives the same transcripts as `--quant q8_0`. The CLI passes its
+`-fa` default (on) as `use_flash`, so these runs use `ggml_flash_attn_ext`,
+while `crispasr-diff` above runs the manual QK^T / softmax path: both
+attention paths match the reference.
+
+RoPE: `modeling_gigaam.py` rotates with a cos/sin table stored in F16 in the
+checkpoint. The GGUF keeps that table (`encoder.rope.{cos,sin}`, 640 KB) and
+the graph rotates with it; with exact `ggml_rope_ext` instead (the fallback
+when the table is absent or a chunk exceeds its 10 000 positions = 400 s) the
+encoder differs by ~1e-4 rms and the transcripts above were still identical.
+
+### Not done / follow-ups
+
+- **Streaming** (160 / 320 / 640 ms chunks, `GigaAMStreaming`), GigaAM's own
+  long-form VAD (`vad.safetensors`) and the language-conditioned
+  GigaAM-Multilingual-v2 are not ported.
+- **`-l en`.** The adapter keeps `sole_language() == "ru"`, which the CLI
+  checks before the model is loaded, so `-l en` is rejected for v4 too;
+  English audio is transcribed under the default `-l auto` (or `-l ru`) —
+  the model has no language input either way.
+- **Registry / published GGUFs**: none yet; `-m auto` still resolves to v3.
+- **Long audio** goes through the CLI's chunking (30 s default), which is
+  also upstream's `transcribe` limit (`LONGFORM_THRESHOLD`).

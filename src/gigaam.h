@@ -1,7 +1,7 @@
-// gigaam.h — public C API for the ai-sage/GigaAM-v3 ggml runtime
+// gigaam.h — public C API for the ai-sage/GigaAM-v3 and GigaAM-v4 ggml runtime
 //
-// Russian ASR. A 16-layer rotary Conformer encoder (220 M params) with
-// either a CTC head or an RNN-Transducer head, in four shipped flavours:
+// GigaAM-v3: Russian ASR. A 16-layer rotary Conformer encoder (220 M params)
+// with either a CTC head or an RNN-Transducer head, in four shipped flavours:
 //
 //   gigaam-v3-ctc        charwise vocab (33 Cyrillic chars), lowercase, no
 //                        punctuation
@@ -10,12 +10,25 @@
 //                        normalization baked into the vocabulary
 //   gigaam-v3-e2e-rnnt   SentencePiece 1024, punctuation + ITN, best WER
 //
-// A single GGUF carries the head type (`gigaam.head_type`) and tokenizer
-// kind (`gigaam.tokenizer_type`), so one runtime serves all four.
+// GigaAM-v4: Russian + English ASR. A Zapformer encoder (three stacks, the
+// middle one at half the frame rate) with the same two head kinds. The HF
+// checkpoints carry two heads each — `e2e` (punctuation + casing + ITN) and
+// `raw` (lowercase, unpunctuated) — and the converter writes one per GGUF:
+//
+//   gigaam-v4-e2e-rnnt   SentencePiece 1024 per head
+//   gigaam-v4-raw-rnnt
+//   gigaam-v4-e2e-ctc    charwise, 145 / 60 characters
+//   gigaam-v4-raw-ctc
+//
+// A single GGUF carries the encoder kind (`gigaam.encoder_type`, absent =
+// v3 Conformer), the head type (`gigaam.head_type`) and tokenizer kind
+// (`gigaam.tokenizer_type`), so one runtime serves all eight.
 //
 // Models come from GGUF files produced by:
 //   python models/convert-gigaam-to-gguf.py --model <dir|repo> --revision <rev>
-//          --output X.gguf
+//          --output X.gguf                                       (v3)
+//   python models/convert-gigaam-v4-to-gguf.py --model <dir|repo> --revision <rnnt|ctc>
+//          --head <e2e|raw> --output X.gguf                      (v4)
 
 #pragma once
 
@@ -91,12 +104,16 @@ int gigaam_frame_dur_cs(struct gigaam_context* ctx); // centiseconds per encoder
 int gigaam_n_mels(struct gigaam_context* ctx);
 int gigaam_sample_rate(struct gigaam_context* ctx);
 int gigaam_d_model(struct gigaam_context* ctx);
+// v3: Conformer layers. v4: Zapformer stacks — the granularity of
+// gigaam_run_encoder_dump().
 int gigaam_n_layers(struct gigaam_context* ctx);
 // 1 iff this GGUF carries an RNN-T head (0 = CTC head).
 int gigaam_is_rnnt(struct gigaam_context* ctx);
 // 1 iff the tokenizer is SentencePiece (0 = charwise). SentencePiece models
 // are the `e2e_*` ones and emit punctuation + capitalisation.
 int gigaam_is_spm(struct gigaam_context* ctx);
+// 1 iff the encoder is GigaAM-v4's Zapformer (0 = the v3 Conformer).
+int gigaam_is_zapformer(struct gigaam_context* ctx);
 // Approximate encoder frame count for n_samples (for memory policy).
 int gigaam_est_enc_frames(struct gigaam_context* ctx, int n_samples);
 
@@ -120,8 +137,10 @@ float* gigaam_run_encoder(struct gigaam_context* ctx, const float* mel, int n_me
                           int* out_d_model);
 
 // Run the encoder and capture per-stage intermediates.
-//   out[0]    : after pre-encode (conv1d subsampling)
-//   out[1..N] : after each conformer layer (N = n_layers)
+//   out[0]    : after pre-encode (v3: conv1d subsampling; v4: the Conv2d
+//               frontend + its output projection)
+//   out[1..N] : after each conformer layer (v3) or Zapformer stack (v4),
+//               N = gigaam_n_layers()
 // Each buffer must hold T_enc * d_model floats; use gigaam_est_enc_frames()
 // to size them. Returns 0 on success.
 int gigaam_run_encoder_dump(struct gigaam_context* ctx, const float* mel, int n_mels, int T_mel, float** out,

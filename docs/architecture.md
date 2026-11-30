@@ -1856,6 +1856,66 @@ the encoder — opt-in until it has its own A/B),
 `CRISPASR_GIGAAM_FORCE_SCALAR=1` (scalar LSTM/joint instead of cblas),
 `CRISPASR_GIGAAM_QUANT_ALL=1` (quantize the heads too).
 
+#### GigaAM-v4 (Zapformer)
+
+ai-sage/GigaAM-v4 — Russian + English ASR on the same runtime. The mel and
+both head kinds are v3's; the encoder is new. A GGUF with
+`gigaam.encoder_type = "zapformer"` takes the Zapformer path (no key = v3
+Conformer). The HF checkpoints carry two heads, `e2e` (punctuation, casing,
+ITN) and `raw` (lowercase, unpunctuated), each with its own tokenizer; the
+converter (`models/convert-gigaam-v4-to-gguf.py`) writes one head per GGUF,
+so decoding, the C ABI and the diff harness are unchanged.
+
+| revision | head | vocabulary | output |
+|---|---|---|---|
+| `rnnt` | `e2e` RNN-T | SentencePiece 1024 | punctuation + casing + ITN |
+| `rnnt` | `raw` RNN-T | SentencePiece 1024 | lowercase, unpunctuated |
+| `ctc` | `e2e` CTC | 145 characters | punctuation + casing |
+| `ctc` | `raw` CTC | 60 characters | lowercase, unpunctuated |
+
+```
+log-mel → causal Conv2d frontend (time = height, mel = width):
+            pad(mel ±1, time 2 left) → Conv2d 1→16 → SiLU
+            → Conv2d 16→32 s2 → SiLU → Conv2d 32→64 s2 → SiLU
+            → ConvNeXt (causal dw 3x3 → 1x1 64→192 → SiLU → 1x1 → +x)
+            → flatten (c·15 + f) → Linear 960→768               (4x, 40 ms)
+        → 3 Zapformer stacks: 4 x 768 (12 heads), 11 x 1024 (16 heads) on
+          frame PAIRS (1536-wide input), 4 x 768 (12 heads)
+        → RmsNorm (no weight: x·scale/sqrt(mean(x²)+eps²))
+        → v3's CTC / RNN-T heads
+```
+
+What differs from the v3 block, from `modeling_gigaam.py`:
+
+- **Stacks with a bypass.** A stack projects its input with an
+  `OrthogonalLinear` (no bias; the weight is used scaled by `in^-0.5 / 0.3`),
+  sums `residual_scales[i]` × every layer output into a bypass, and returns
+  `input + proj^T(bypass)` — the same matrix transposed. The transposed copy
+  is its own tensor (`proj_t.weight`) so the quantizer treats it as any
+  other matrix; the scale is applied at runtime, not baked into the
+  weights. `input_scale`, `residual_scales` and the final norm's `scale` /
+  `eps` are trained scalars read from the checkpoint.
+- **Layer.** `x = x0 + FF1(x0)` (no pre-norm, no ½). Queries and keys come
+  from `RMSNorm(x0)` — the layer INPUT — values and two sigmoid gates from
+  the FF1 output: `v·σ(g_in)` is attended, the result is multiplied by
+  `σ(g_out)`. RoPE is applied to q and k after the projection, with
+  interleaved pairs (`GGML_ROPE_TYPE_NORMAL`, not v3's NEOX), base 10000,
+  positions restarting at 0 on every stack. The outer stacks then run a
+  convolution module (`u, gate = in(x)`; depthwise k=5 over `u` plus the
+  mean of `u` over the chunk times a learned vector; `·σ(gate)`; SiLU;
+  Linear) and FF2; the middle stack has neither. The layer output is
+  `RMSNorm(x0 + 0.25·(x − x0))`.
+- **Odd frame counts.** The middle stack needs an even number of frames, so
+  an odd count gets one zero frame. That frame is not an attention key, is
+  zeroed before the depthwise convolution and the mean (whose denominator is
+  the number of real frames) and before the frame pairing, and is dropped at
+  the end — the encoder output keeps it and the caller reads the first
+  `T_enc` frames.
+
+`gigaam_n_layers()` returns the number of stacks for v4, and
+`gigaam_run_encoder_dump()` captures the frontend output and each stack's
+output, so `crispasr-diff gigaam` compares v4 per stack.
+
 ### paraformer
 
 FunASR Paraformer-zh — non-autoregressive (single-pass decode). 220M

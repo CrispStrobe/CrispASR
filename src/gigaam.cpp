@@ -1,8 +1,13 @@
-// gigaam.cpp — ai-sage/GigaAM-v3 ggml runtime (Russian ASR)
+// gigaam.cpp — ai-sage/GigaAM-v3 and GigaAM-v4 ggml runtime
 //
-// Rotary Conformer encoder + CTC or RNN-Transducer head. The blueprint is
-// `modeling_gigaam.py` in the HF snapshot (trust_remote_code), which is the
-// code that actually runs the model — every decision below is traced to it.
+// v3: rotary Conformer encoder + CTC or RNN-Transducer head (Russian).
+// v4: Zapformer encoder + the same CTC / RNN-T heads (Russian + English);
+//     see the "GigaAM-v4: Zapformer encoder" section below. The GGUF says
+//     which with `gigaam.encoder_type`; the mel and the heads are shared.
+//
+// The blueprint is `modeling_gigaam.py` in the HF snapshot (trust_remote_code),
+// which is the code that actually runs the model — every decision below is
+// traced to it.
 //
 // Shape of the pipeline:
 //
@@ -177,6 +182,12 @@ struct gigaam_hparams {
     bool is_spm = true;
     uint32_t pred_hidden = 320;
     uint32_t joint_hidden = 320;
+
+    // GigaAM-v4 (gigaam.encoder_type = "zapformer"). n_layers then counts the
+    // stacks, which is the granularity of gigaam_run_encoder_dump().
+    bool zapformer = false;
+    std::vector<int> zap_frontend_channels; // 3 convolutions
+    float zap_norm_eps = 1e-6f;
 };
 
 // ===========================================================================
@@ -189,6 +200,44 @@ struct gigaam_pre_encode {
 };
 
 struct gigaam_enc_layer : core_conformer::BlockWeights {};
+
+// ---- GigaAM-v4 (Zapformer) weights ----
+
+struct gigaam_zap_frontend {
+    ggml_tensor *conv1_w = nullptr, *conv1_b = nullptr; // (3, 3, 1, c1)
+    ggml_tensor *conv2_w = nullptr, *conv2_b = nullptr; // (3, 3, c1, c2)
+    ggml_tensor *conv3_w = nullptr, *conv3_b = nullptr; // (3, 3, c2, c3)
+    ggml_tensor *dw_w = nullptr, *dw_b = nullptr;       // ConvNeXt depthwise (3, 3, 1, c3)
+    ggml_tensor *pw1_w = nullptr, *pw1_b = nullptr;     // ConvNeXt 1x1 (c3, 3*c3)
+    ggml_tensor *pw2_w = nullptr, *pw2_b = nullptr;     // ConvNeXt 1x1 (3*c3, c3)
+    ggml_tensor *out_w = nullptr, *out_b = nullptr;     // (c3 * mel_bins, d_model)
+};
+
+struct gigaam_zap_layer {
+    ggml_tensor *ff1_in_w = nullptr, *ff1_in_b = nullptr, *ff1_out_w = nullptr, *ff1_out_b = nullptr;
+    ggml_tensor* attn_norm_w = nullptr;
+    ggml_tensor *qk_w = nullptr, *qk_b = nullptr; // d -> 2 * heads * qdim
+    ggml_tensor *vg_w = nullptr, *vg_b = nullptr; // d -> 3 * heads * vdim (value, input gate, output gate)
+    ggml_tensor *attn_out_w = nullptr, *attn_out_b = nullptr;
+    // convolution module and FF2 — absent in stacks with conv kernel 0
+    ggml_tensor *conv_in_w = nullptr, *conv_in_b = nullptr;
+    ggml_tensor *conv_dw_w = nullptr, *conv_dw_b = nullptr; // (K, d) F32
+    ggml_tensor* conv_mean_w = nullptr;
+    ggml_tensor *conv_out_w = nullptr, *conv_out_b = nullptr;
+    ggml_tensor *ff2_in_w = nullptr, *ff2_in_b = nullptr, *ff2_out_w = nullptr, *ff2_out_b = nullptr;
+    ggml_tensor* norm_w = nullptr;
+};
+
+struct gigaam_zap_stack {
+    int ds = 1; // frames concatenated before the stack (downsampling_factor)
+    int dim = 0, n_heads = 0, qdim = 0, vdim = 0, ff_mult = 4, conv_kernel = 0;
+    float proj_scale = 1.0f;            // OrthogonalLinear: in^-0.5 / weight_rms
+    float input_scale = 1.0f;           // read from the GGUF at load
+    std::vector<float> residual_scales; // n_layers + 1
+    ggml_tensor* proj_w = nullptr;      // (ds * d_model) -> dim
+    ggml_tensor* proj_t_w = nullptr;    // the same matrix transposed: dim -> (ds * d_model)
+    std::vector<gigaam_zap_layer> layers;
+};
 
 struct gigaam_head {
     // CTC
@@ -226,6 +275,14 @@ struct gigaam_model {
     gigaam_pre_encode pre_encode;
     std::vector<gigaam_enc_layer> enc;
     gigaam_head head;
+
+    // GigaAM-v4
+    gigaam_zap_frontend zap_pre;
+    std::vector<gigaam_zap_stack> zap;
+    float zap_out_scale = 1.0f, zap_out_eps = 0.0f; // final RmsNorm scalars
+    // The checkpoint's RoPE table (F16, (qdim/2, max_positions)). Optional:
+    // without it, or past its end, RoPE is computed by ggml_rope_ext.
+    ggml_tensor *zap_rope_cos = nullptr, *zap_rope_sin = nullptr;
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
@@ -310,6 +367,169 @@ static int gigaam_subsampled_len(const gigaam_hparams& hp, int T_mel) {
 // Model loading
 // ===========================================================================
 
+// Integer array from the GGUF metadata (the v4 converter writes INT32).
+static std::vector<int> gigaam_kv_int_array(gguf_context* gctx, const char* key) {
+    std::vector<int> out;
+    const int64_t k = gguf_find_key(gctx, key);
+    if (k < 0 || gguf_get_kv_type(gctx, k) != GGUF_TYPE_ARRAY)
+        return out;
+    const size_t n = gguf_get_arr_n(gctx, k);
+    const void* data = gguf_get_arr_data(gctx, k);
+    if (gguf_get_arr_type(gctx, k) == GGUF_TYPE_INT32) {
+        const auto* d = (const int32_t*)data;
+        out.assign(d, d + n);
+    } else if (gguf_get_arr_type(gctx, k) == GGUF_TYPE_UINT32) {
+        const auto* d = (const uint32_t*)data;
+        for (size_t i = 0; i < n; i++)
+            out.push_back((int)d[i]);
+    }
+    return out;
+}
+
+// GigaAM-v4: per-stack geometry, one entry per stack in every array.
+static bool gigaam_read_zap_geometry(gigaam_model& model, gguf_context* gctx) {
+    auto& hp = model.hparams;
+    const std::vector<int> ds = gigaam_kv_int_array(gctx, "gigaam.zap.downsampling");
+    const std::vector<int> dim = gigaam_kv_int_array(gctx, "gigaam.zap.dim");
+    const std::vector<int> layers = gigaam_kv_int_array(gctx, "gigaam.zap.n_layers");
+    const std::vector<int> heads = gigaam_kv_int_array(gctx, "gigaam.zap.n_heads");
+    const std::vector<int> qdim = gigaam_kv_int_array(gctx, "gigaam.zap.query_head_dim");
+    const std::vector<int> vdim = gigaam_kv_int_array(gctx, "gigaam.zap.value_head_dim");
+    const std::vector<int> ff = gigaam_kv_int_array(gctx, "gigaam.zap.ff_multiple");
+    const std::vector<int> kernel = gigaam_kv_int_array(gctx, "gigaam.zap.conv_kernel");
+    const std::vector<float> proj_scale = core_gguf::kv_f32_array(gctx, "gigaam.zap.proj_scale");
+    hp.zap_frontend_channels = gigaam_kv_int_array(gctx, "gigaam.zap.frontend_channels");
+    hp.zap_norm_eps = core_gguf::kv_f32(gctx, "gigaam.zap.norm_eps", hp.zap_norm_eps);
+
+    const size_t n = ds.size();
+    if (n == 0 || dim.size() != n || layers.size() != n || heads.size() != n || qdim.size() != n || vdim.size() != n ||
+        ff.size() != n || kernel.size() != n || proj_scale.size() != n || hp.zap_frontend_channels.size() != 3) {
+        fprintf(stderr, "gigaam: GigaAM-v4 GGUF has incomplete gigaam.zap.* geometry — re-convert with "
+                        "models/convert-gigaam-v4-to-gguf.py\n");
+        return false;
+    }
+    model.zap.resize(n);
+    for (size_t s = 0; s < n; s++) {
+        auto& st = model.zap[s];
+        st.ds = ds[s];
+        st.dim = dim[s];
+        st.n_heads = heads[s];
+        st.qdim = qdim[s];
+        st.vdim = vdim[s];
+        st.ff_mult = ff[s];
+        st.conv_kernel = kernel[s];
+        st.proj_scale = proj_scale[s];
+        st.layers.resize((size_t)layers[s]);
+    }
+    hp.n_layers = (uint32_t)n;
+    return true;
+}
+
+// Tensors of the Zapformer encoder. The scalars (input_scale,
+// residual_scales, the final RmsNorm's scale and eps) are read back to the
+// host here: they only ever multiply whole tensors.
+static bool gigaam_bind_zapformer(gigaam_model& model) {
+    auto& f = model.zap_pre;
+    f.conv1_w = require(model, "encoder.pre.conv1.weight");
+    f.conv1_b = require(model, "encoder.pre.conv1.bias");
+    f.conv2_w = require(model, "encoder.pre.conv2.weight");
+    f.conv2_b = require(model, "encoder.pre.conv2.bias");
+    f.conv3_w = require(model, "encoder.pre.conv3.weight");
+    f.conv3_b = require(model, "encoder.pre.conv3.bias");
+    f.dw_w = require(model, "encoder.pre.convnext.dw.weight");
+    f.dw_b = require(model, "encoder.pre.convnext.dw.bias");
+    f.pw1_w = require(model, "encoder.pre.convnext.pw1.weight");
+    f.pw1_b = require(model, "encoder.pre.convnext.pw1.bias");
+    f.pw2_w = require(model, "encoder.pre.convnext.pw2.weight");
+    f.pw2_b = require(model, "encoder.pre.convnext.pw2.bias");
+    f.out_w = require(model, "encoder.pre.out.weight");
+    f.out_b = require(model, "encoder.pre.out.bias");
+    bool ok = f.conv1_w && f.conv1_b && f.conv2_w && f.conv2_b && f.conv3_w && f.conv3_b && f.dw_w && f.dw_b &&
+              f.pw1_w && f.pw1_b && f.pw2_w && f.pw2_b && f.out_w && f.out_b;
+
+    char buf[160];
+    for (size_t s = 0; s < model.zap.size(); s++) {
+        auto& st = model.zap[s];
+        auto get_stack = [&](const char* suf) {
+            snprintf(buf, sizeof(buf), "encoder.stacks.%zu.%s", s, suf);
+            return require(model, buf);
+        };
+        st.proj_w = get_stack("proj.weight");
+        st.proj_t_w = get_stack("proj_t.weight");
+        ggml_tensor* in_scale = get_stack("input_scale");
+        ggml_tensor* res_scales = get_stack("residual_scales");
+        ok = ok && st.proj_w && st.proj_t_w && in_scale && res_scales;
+        if (in_scale)
+            st.input_scale = tensor_to_f32(in_scale)[0];
+        if (res_scales)
+            st.residual_scales = tensor_to_f32(res_scales);
+        if (st.residual_scales.size() != st.layers.size() + 1) {
+            fprintf(stderr, "gigaam: stack %zu has %zu residual scales for %zu layers\n", s, st.residual_scales.size(),
+                    st.layers.size());
+            ok = false;
+        }
+
+        for (size_t i = 0; i < st.layers.size(); i++) {
+            auto& L = st.layers[i];
+            auto get = [&](const char* suf) {
+                snprintf(buf, sizeof(buf), "encoder.stacks.%zu.layers.%zu.%s", s, i, suf);
+                return require(model, buf);
+            };
+            L.ff1_in_w = get("ff1.in.weight");
+            L.ff1_in_b = get("ff1.in.bias");
+            L.ff1_out_w = get("ff1.out.weight");
+            L.ff1_out_b = get("ff1.out.bias");
+            L.attn_norm_w = get("attn.norm.weight");
+            L.qk_w = get("attn.qk.weight");
+            L.qk_b = get("attn.qk.bias");
+            L.vg_w = get("attn.vg.weight");
+            L.vg_b = get("attn.vg.bias");
+            L.attn_out_w = get("attn.out.weight");
+            L.attn_out_b = get("attn.out.bias");
+            L.norm_w = get("norm.weight");
+            ok = ok && L.ff1_in_w && L.ff1_in_b && L.ff1_out_w && L.ff1_out_b && L.attn_norm_w && L.qk_w && L.qk_b &&
+                 L.vg_w && L.vg_b && L.attn_out_w && L.attn_out_b && L.norm_w;
+            if (st.conv_kernel > 0) {
+                L.conv_in_w = get("conv.in.weight");
+                L.conv_in_b = get("conv.in.bias");
+                L.conv_dw_w = get("conv.dw.weight");
+                L.conv_dw_b = get("conv.dw.bias");
+                L.conv_mean_w = get("conv.mean.weight");
+                L.conv_out_w = get("conv.out.weight");
+                L.conv_out_b = get("conv.out.bias");
+                L.ff2_in_w = get("ff2.in.weight");
+                L.ff2_in_b = get("ff2.in.bias");
+                L.ff2_out_w = get("ff2.out.weight");
+                L.ff2_out_b = get("ff2.out.bias");
+                ok = ok && L.conv_in_w && L.conv_in_b && L.conv_dw_w && L.conv_dw_b && L.conv_mean_w && L.conv_out_w &&
+                     L.conv_out_b && L.ff2_in_w && L.ff2_in_b && L.ff2_out_w && L.ff2_out_b;
+            }
+        }
+    }
+
+    model.zap_rope_cos = core_gguf::try_get(model.tensors, "encoder.rope.cos");
+    model.zap_rope_sin = core_gguf::try_get(model.tensors, "encoder.rope.sin");
+    if (model.zap_rope_cos && model.zap_rope_sin) {
+        for (const auto& st : model.zap) {
+            if (model.zap_rope_cos->ne[0] * 2 != st.qdim) {
+                fprintf(stderr, "gigaam: RoPE table is %lld wide, stack qdim is %d\n",
+                        (long long)model.zap_rope_cos->ne[0], st.qdim);
+                ok = false;
+            }
+        }
+    } else {
+        model.zap_rope_cos = model.zap_rope_sin = nullptr;
+    }
+
+    ggml_tensor* out_scale = require(model, "encoder.out_norm.scale");
+    ggml_tensor* out_eps = require(model, "encoder.out_norm.eps");
+    if (out_scale && out_eps) {
+        model.zap_out_scale = tensor_to_f32(out_scale)[0];
+        model.zap_out_eps = tensor_to_f32(out_eps)[0];
+    }
+    return ok && out_scale && out_eps;
+}
+
 static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const char* path, ggml_backend_t backend) {
     {
         gguf_context* gctx = core_gguf::open_metadata(path);
@@ -339,6 +559,11 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
         hp.joint_hidden = core_gguf::kv_u32(gctx, "gigaam.joint_hidden", hp.joint_hidden);
         hp.is_rnnt = core_gguf::kv_str(gctx, "gigaam.head_type", "rnnt") == "rnnt";
         hp.is_spm = core_gguf::kv_str(gctx, "gigaam.tokenizer_type", "spm") == "spm";
+        hp.zapformer = core_gguf::kv_str(gctx, "gigaam.encoder_type", "conformer") == "zapformer";
+        if (hp.zapformer && !gigaam_read_zap_geometry(model, gctx)) {
+            core_gguf::free_metadata(gctx);
+            return false;
+        }
 
         vocab.id_to_token = core_gguf::kv_str_array(gctx, "tokenizer.ggml.tokens");
 
@@ -355,58 +580,65 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
     model.mel_fb = require(model, "preprocessor.fb");
     model.mel_window = require(model, "preprocessor.window");
 
-    model.pre_encode.conv0_w = require(model, "encoder.pre.conv.0.weight");
-    model.pre_encode.conv0_b = require(model, "encoder.pre.conv.0.bias");
-    model.pre_encode.conv1_w = require(model, "encoder.pre.conv.2.weight");
-    model.pre_encode.conv1_b = require(model, "encoder.pre.conv.2.bias");
+    if (model.hparams.zapformer) {
+        if (!gigaam_bind_zapformer(model)) {
+            fprintf(stderr, "gigaam: GigaAM-v4 GGUF is missing encoder tensors\n");
+            return false;
+        }
+    } else {
+        model.pre_encode.conv0_w = require(model, "encoder.pre.conv.0.weight");
+        model.pre_encode.conv0_b = require(model, "encoder.pre.conv.0.bias");
+        model.pre_encode.conv1_w = require(model, "encoder.pre.conv.2.weight");
+        model.pre_encode.conv1_b = require(model, "encoder.pre.conv.2.bias");
 
-    model.enc.resize(model.hparams.n_layers);
-    for (uint32_t i = 0; i < model.hparams.n_layers; i++) {
-        char buf[128];
-        auto& e = model.enc[i];
-        auto get = [&](const char* suf) {
-            snprintf(buf, sizeof(buf), "encoder.layers.%u.%s", i, suf);
-            return require(model, buf);
-        };
+        model.enc.resize(model.hparams.n_layers);
+        for (uint32_t i = 0; i < model.hparams.n_layers; i++) {
+            char buf[128];
+            auto& e = model.enc[i];
+            auto get = [&](const char* suf) {
+                snprintf(buf, sizeof(buf), "encoder.layers.%u.%s", i, suf);
+                return require(model, buf);
+            };
 
-        e.norm_ff1_w = get("norm_ff1.weight");
-        e.norm_ff1_b = get("norm_ff1.bias");
-        e.ff1_l1_w = get("ff1.linear1.weight");
-        e.ff1_l1_b = get("ff1.linear1.bias");
-        e.ff1_l2_w = get("ff1.linear2.weight");
-        e.ff1_l2_b = get("ff1.linear2.bias");
+            e.norm_ff1_w = get("norm_ff1.weight");
+            e.norm_ff1_b = get("norm_ff1.bias");
+            e.ff1_l1_w = get("ff1.linear1.weight");
+            e.ff1_l1_b = get("ff1.linear1.bias");
+            e.ff1_l2_w = get("ff1.linear2.weight");
+            e.ff1_l2_b = get("ff1.linear2.bias");
 
-        e.norm_attn_w = get("norm_attn.weight");
-        e.norm_attn_b = get("norm_attn.bias");
-        e.attn_q_w = get("attn.q.weight");
-        e.attn_q_b = get("attn.q.bias");
-        e.attn_k_w = get("attn.k.weight");
-        e.attn_k_b = get("attn.k.bias");
-        e.attn_v_w = get("attn.v.weight");
-        e.attn_v_b = get("attn.v.bias");
-        e.attn_out_w = get("attn.out.weight");
-        e.attn_out_b = get("attn.out.bias");
+            e.norm_attn_w = get("norm_attn.weight");
+            e.norm_attn_b = get("norm_attn.bias");
+            e.attn_q_w = get("attn.q.weight");
+            e.attn_q_b = get("attn.q.bias");
+            e.attn_k_w = get("attn.k.weight");
+            e.attn_k_b = get("attn.k.bias");
+            e.attn_v_w = get("attn.v.weight");
+            e.attn_v_b = get("attn.v.bias");
+            e.attn_out_w = get("attn.out.weight");
+            e.attn_out_b = get("attn.out.bias");
 
-        e.norm_conv_w = get("norm_conv.weight");
-        e.norm_conv_b = get("norm_conv.bias");
-        e.conv_pw1_w = get("conv.pw1.weight");
-        e.conv_pw1_b = get("conv.pw1.bias");
-        e.conv_dw_w = get("conv.dw.weight");
-        e.conv_dw_b = get("conv.dw.bias");
-        e.conv_ln_w = get("conv.ln.weight");
-        e.conv_ln_b = get("conv.ln.bias");
-        e.conv_pw2_w = get("conv.pw2.weight");
-        e.conv_pw2_b = get("conv.pw2.bias");
+            e.norm_conv_w = get("norm_conv.weight");
+            e.norm_conv_b = get("norm_conv.bias");
+            e.conv_pw1_w = get("conv.pw1.weight");
+            e.conv_pw1_b = get("conv.pw1.bias");
+            e.conv_dw_w = get("conv.dw.weight");
+            e.conv_dw_b = get("conv.dw.bias");
+            e.conv_ln_w = get("conv.ln.weight");
+            e.conv_ln_b = get("conv.ln.bias");
+            e.conv_pw2_w = get("conv.pw2.weight");
+            e.conv_pw2_b = get("conv.pw2.bias");
 
-        e.norm_ff2_w = get("norm_ff2.weight");
-        e.norm_ff2_b = get("norm_ff2.bias");
-        e.ff2_l1_w = get("ff2.linear1.weight");
-        e.ff2_l1_b = get("ff2.linear1.bias");
-        e.ff2_l2_w = get("ff2.linear2.weight");
-        e.ff2_l2_b = get("ff2.linear2.bias");
+            e.norm_ff2_w = get("norm_ff2.weight");
+            e.norm_ff2_b = get("norm_ff2.bias");
+            e.ff2_l1_w = get("ff2.linear1.weight");
+            e.ff2_l1_b = get("ff2.linear1.bias");
+            e.ff2_l2_w = get("ff2.linear2.weight");
+            e.ff2_l2_b = get("ff2.linear2.bias");
 
-        e.norm_out_w = get("norm_out.weight");
-        e.norm_out_b = get("norm_out.bias");
+            e.norm_out_w = get("norm_out.weight");
+            e.norm_out_b = get("norm_out.bias");
+        }
     }
 
     auto& h = model.head;
@@ -427,10 +659,22 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
         h.ctc_b = require(model, "head.ctc.bias");
     }
 
-    fprintf(stderr, "gigaam: d_model=%u layers=%u heads=%u ff=%u head=%s tokenizer=%s classes=%u vocab=%zu\n",
-            model.hparams.d_model, model.hparams.n_layers, model.hparams.n_heads, model.hparams.ff_dim,
-            model.hparams.is_rnnt ? "rnnt" : "ctc", model.hparams.is_spm ? "spm" : "charwise",
-            model.hparams.num_classes, vocab.id_to_token.size());
+    if (model.hparams.zapformer) {
+        std::string geo;
+        for (const auto& st : model.zap) {
+            char b[64];
+            snprintf(b, sizeof(b), "%s%zux%d/%dh", geo.empty() ? "" : " ", st.layers.size(), st.dim, st.n_heads);
+            geo += b;
+        }
+        fprintf(stderr, "gigaam: zapformer d_model=%u stacks=[%s] head=%s tokenizer=%s classes=%u vocab=%zu\n",
+                model.hparams.d_model, geo.c_str(), model.hparams.is_rnnt ? "rnnt" : "ctc",
+                model.hparams.is_spm ? "spm" : "charwise", model.hparams.num_classes, vocab.id_to_token.size());
+    } else {
+        fprintf(stderr, "gigaam: d_model=%u layers=%u heads=%u ff=%u head=%s tokenizer=%s classes=%u vocab=%zu\n",
+                model.hparams.d_model, model.hparams.n_layers, model.hparams.n_heads, model.hparams.ff_dim,
+                model.hparams.is_rnnt ? "rnnt" : "ctc", model.hparams.is_spm ? "spm" : "charwise",
+                model.hparams.num_classes, vocab.id_to_token.size());
+    }
     return true;
 }
 
@@ -667,6 +911,330 @@ static ggml_cgraph* gigaam_build_graph_encoder(gigaam_context* ctx, int T_mel, b
     return gf;
 }
 
+// ===========================================================================
+// GigaAM-v4: Zapformer encoder
+// ===========================================================================
+//
+// ZapformerEncoder.forward with chunk_size=-1 (offline, full context), from
+// `modeling_gigaam.py` of ai-sage/GigaAM-v4. With batch 1 and full context
+// the attention mask is all ones, so the only masking left is the padding
+// frame added when the frame count is odd (see "padding" below).
+//
+// frontend   the log-mel is an image: time is the height, mel the width.
+//            ggml layout [W=mel, H=time, C]. Causal padding is (mel ±1,
+//            time 2 on the left); conv2/conv3 stride 2 with time padding 1,
+//            so each halves the frame count as (L + 1) / 2. Every frame is
+//            valid at batch 1, so the per-conv length masks are no-ops.
+//            The flatten before `out` is channel-major: feature c*bins + f.
+//
+// stacks     a stack with downsampling ds concatenates ds neighbouring
+//            frames along the features (frames 2j and 2j+1 → one 1536-wide
+//            vector for the middle stack). That is a plain reshape of the
+//            (d_model, T) tensor. Each stack:
+//              x = proj(in) * s; bypass = r0 * x; x = input_scale * x
+//              per layer: x = layer(x); bypass += r[i+1] * x
+//              out = in + proj^T(bypass) * s
+//
+// layer      differs from the v3 Conformer in every block:
+//              x = x0 + FF1(x0)                  no norm before it, no ½
+//              q, k = qk(RMSNorm(x0))            queries/keys from the LAYER INPUT
+//              v, g_in, g_out = vg(x)            values/gates from the FF1 output
+//              RoPE on q and k AFTER the projection, interleaved pairs
+//              (x[2i], x[2i+1]) = GGML_ROPE_TYPE_NORMAL, base 10000,
+//              from the checkpoint's F16 table when the GGUF has it
+//              x += out(attn(q, k, v * σ(g_in)) * σ(g_out))
+//            outer stacks only (conv kernel > 0):
+//              u, gate = in(x); u *= valid
+//              x += out(SiLU((dwconv(u) + mean_t(u) * w_mean) * σ(gate)))
+//              x += FF2(x)
+//            out = RMSNorm(x0 + 0.25 * (x - x0))
+//            `mean_t` is the mean over the valid frames: in full context
+//            every query sees every key, so it is one vector for the chunk.
+//
+// padding    the frame count is padded to a multiple of max(ds) with zero
+//            frames. Those frames are excluded as attention keys and from
+//            the conv mean, zeroed before a downsampling stack, and dropped
+//            at the end. They are inputs only when padding exists — an
+//            input the graph never reads would stay unallocated.
+//
+// The last stack's output is left padded: the caller reads the first T
+// frames, which are contiguous, instead of cutting them in the graph.
+
+static ggml_tensor* zap_linear(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* x, ggml_tensor* b) {
+    ggml_tensor* y = ggml_mul_mat(ctx0, w, x);
+    return b ? ggml_add(ctx0, y, b) : y;
+}
+
+// Feature rows [start, start + count) of a (features, T) tensor, contiguous.
+static ggml_tensor* zap_rows(ggml_context* ctx0, ggml_tensor* x, int64_t start, int64_t count) {
+    return ggml_cont(ctx0, ggml_view_2d(ctx0, x, count, x->ne[1], x->nb[1], (size_t)start * x->nb[0]));
+}
+
+static ggml_tensor* zap_ff(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* in_w, ggml_tensor* in_b, ggml_tensor* out_w,
+                           ggml_tensor* out_b) {
+    return zap_linear(ctx0, out_w, ggml_silu(ctx0, zap_linear(ctx0, in_w, x, in_b)), out_b);
+}
+
+// bias (C,) broadcast over a [W, H, C, 1] conv output
+static ggml_tensor* zap_conv_bias(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* b) {
+    return ggml_add(ctx0, x, ggml_reshape_4d(ctx0, b, 1, 1, b->ne[0], 1));
+}
+
+// ZapformerFrontend + out projection. `mel` is (T_mel, n_mels) — ne[0]=T.
+// Returns (d_model, T).
+static ggml_tensor* zap_build_frontend(ggml_context* ctx0, ggml_tensor* mel, const gigaam_zap_frontend& f, int n_mels) {
+    const int64_t T_mel = mel->ne[0];
+    ggml_tensor* x = ggml_cont(ctx0, ggml_transpose(ctx0, mel)); // (n_mels, T): mel is the width
+    x = ggml_reshape_4d(ctx0, x, n_mels, T_mel, 1, 1);
+    x = ggml_pad_ext(ctx0, x, 1, 1, 2, 0, 0, 0, 0, 0); // mel ±1, two causal frames on the left
+    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv1_w, x, 1, 1, 0, 0, 1, 1), f.conv1_b));
+    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv2_w, x, 2, 2, 0, 1, 1, 1), f.conv2_b));
+    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv3_w, x, 2, 2, 0, 1, 1, 1), f.conv3_b));
+    const int64_t bins = x->ne[0], T = x->ne[1], C = x->ne[2]; // [bins, T, C]
+
+    // ConvNeXt: causal depthwise 3x3, then two 1x1 convolutions as matmuls
+    // over the channels.
+    ggml_tensor* y = ggml_pad_ext(ctx0, x, 1, 1, 2, 0, 0, 0, 0, 0);
+    y = zap_conv_bias(ctx0, ggml_conv_2d_dw_direct(ctx0, f.dw_w, y, 1, 1, 0, 0, 1, 1), f.dw_b);
+    y = ggml_cont(ctx0, ggml_permute(ctx0, y, 1, 2, 0, 3)); // [bins, T, C] -> [C, bins, T]
+    y = ggml_reshape_2d(ctx0, y, C, bins * T);
+    y = ggml_silu(ctx0, zap_linear(ctx0, f.pw1_w, y, f.pw1_b));
+    y = zap_linear(ctx0, f.pw2_w, y, f.pw2_b);
+    y = ggml_reshape_3d(ctx0, y, C, bins, T);
+    x = ggml_add(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, x, 1, 2, 0, 3)), y); // [C, bins, T]
+
+    // x.transpose(1, 2).flatten(2): feature index c * bins + f
+    x = ggml_cont(ctx0, ggml_permute(ctx0, x, 1, 0, 2, 3)); // [bins, C, T]
+    x = ggml_reshape_2d(ctx0, x, bins * C, T);
+    return zap_linear(ctx0, f.out_w, x, f.out_b);
+}
+
+// RoPE with the checkpoint's own cos/sin table, which modeling_gigaam.py
+// stores (and applies) rounded to F16: apply_rope() rotates the interleaved
+// pairs (x[2i], x[2i+1]) by cos/sin[pos, i]. Matching the rounding keeps the
+// encoder at ~1e-5 of the reference instead of ~1e-4 with exact RoPE.
+// x is (qd, H, n); cos and sin are (qd/2, n), already gathered by position.
+static ggml_tensor* zap_rope_table(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* cos, ggml_tensor* sin) {
+    const int64_t half = x->ne[0] / 2, H = x->ne[1], n = x->ne[2];
+    ggml_tensor* xp = ggml_reshape_4d(ctx0, x, 2, half, H, n);
+    ggml_tensor* x0 = ggml_cont(ctx0, ggml_view_4d(ctx0, xp, 1, half, H, n, xp->nb[1], xp->nb[2], xp->nb[3], 0));
+    ggml_tensor* x1 =
+        ggml_cont(ctx0, ggml_view_4d(ctx0, xp, 1, half, H, n, xp->nb[1], xp->nb[2], xp->nb[3], xp->nb[0]));
+    x0 = ggml_reshape_3d(ctx0, x0, half, H, n);
+    x1 = ggml_reshape_3d(ctx0, x1, half, H, n);
+    ggml_tensor* c = ggml_reshape_3d(ctx0, cos, half, 1, n);
+    ggml_tensor* s = ggml_reshape_3d(ctx0, sin, half, 1, n);
+    ggml_tensor* y0 = ggml_sub(ctx0, ggml_mul(ctx0, x0, c), ggml_mul(ctx0, x1, s));
+    ggml_tensor* y1 = ggml_add(ctx0, ggml_mul(ctx0, x0, s), ggml_mul(ctx0, x1, c));
+    ggml_tensor* y =
+        ggml_concat(ctx0, ggml_reshape_4d(ctx0, y0, 1, half, H, n), ggml_reshape_4d(ctx0, y1, 1, half, H, n), 0);
+    return ggml_reshape_3d(ctx0, y, 2 * half, H, n);
+}
+
+// Positional rotation for one stack: the table rows for its positions, or
+// nothing when ggml_rope_ext is used instead.
+struct zap_rope {
+    ggml_tensor* pos = nullptr; // I32 (n,)
+    ggml_tensor* cos = nullptr; // (qd/2, n) or nullptr
+    ggml_tensor* sin = nullptr;
+    float base = 10000.0f;
+};
+
+static ggml_tensor* zap_apply_rope(ggml_context* ctx0, ggml_tensor* x, const zap_rope& r) {
+    if (r.cos)
+        return zap_rope_table(ctx0, x, r.cos, r.sin);
+    return ggml_rope_ext(ctx0, x, r.pos, nullptr, (int)x->ne[0], GGML_ROPE_TYPE_NORMAL, 0, r.base, 1.0f, 0.0f, 1.0f,
+                         0.0f, 0.0f);
+}
+
+// One ZapformerLayer. x0 is (d, n). `n_keys` frames from the start are valid
+// keys; `valid` (1, n) zeroes the padded frames in the conv module (nullptr
+// when there are none).
+static ggml_tensor* zap_build_layer(ggml_context* ctx0, ggml_tensor* x0, const gigaam_zap_layer& L,
+                                    const gigaam_zap_stack& st, const zap_rope& rope, ggml_tensor* valid, int n_keys,
+                                    float eps, bool use_flash) {
+    const int64_t n = x0->ne[1];
+    const int H = st.n_heads, qd = st.qdim, vd = st.vdim;
+
+    ggml_tensor* x = ggml_add(ctx0, x0, zap_ff(ctx0, x0, L.ff1_in_w, L.ff1_in_b, L.ff1_out_w, L.ff1_out_b));
+
+    // ---- gated attention ----
+    ggml_tensor* qk = zap_linear(ctx0, L.qk_w, ggml_mul(ctx0, ggml_rms_norm(ctx0, x0, eps), L.attn_norm_w), L.qk_b);
+    ggml_tensor* q = ggml_reshape_3d(ctx0, zap_rows(ctx0, qk, 0, (int64_t)H * qd), qd, H, n);
+    ggml_tensor* k = ggml_reshape_3d(ctx0, zap_rows(ctx0, qk, (int64_t)H * qd, (int64_t)H * qd), qd, H, n);
+    q = zap_apply_rope(ctx0, q, rope);
+    k = zap_apply_rope(ctx0, k, rope);
+
+    ggml_tensor* vg = zap_linear(ctx0, L.vg_w, x, L.vg_b);
+    const int64_t hv = (int64_t)H * vd;
+    ggml_tensor* v = ggml_mul(ctx0, zap_rows(ctx0, vg, 0, hv), ggml_sigmoid(ctx0, zap_rows(ctx0, vg, hv, hv)));
+    ggml_tensor* gate_out = ggml_sigmoid(ctx0, zap_rows(ctx0, vg, 2 * hv, hv));
+    v = ggml_reshape_3d(ctx0, v, vd, H, n);
+
+    if (n_keys < n) { // padded frames are not keys
+        k = ggml_view_3d(ctx0, k, qd, H, n_keys, k->nb[1], k->nb[2], 0);
+        v = ggml_view_3d(ctx0, v, vd, H, n_keys, v->nb[1], v->nb[2], 0);
+    }
+
+    ggml_tensor* Q3 = ggml_permute(ctx0, q, 0, 2, 1, 3); // (qd, n, H)
+    ggml_tensor* K3 = ggml_permute(ctx0, k, 0, 2, 1, 3); // (qd, n_keys, H)
+    const float scale = 1.0f / sqrtf((float)qd);
+    ggml_tensor* attn;
+    if (use_flash) {
+        ggml_tensor* V3 = ggml_permute(ctx0, v, 0, 2, 1, 3); // (vd, n_keys, H)
+        attn = ggml_flash_attn_ext(ctx0, Q3, K3, V3, nullptr, scale, 0.0f, 0.0f);
+        attn = ggml_reshape_2d(ctx0, attn, hv, n);
+    } else {
+        ggml_tensor* scores = ggml_mul_mat(ctx0, ggml_cont(ctx0, K3), ggml_cont(ctx0, Q3)); // (n_keys, n, H)
+        scores = ggml_soft_max_ext(ctx0, scores, nullptr, scale, 0.0f);
+        ggml_tensor* V_t = ggml_cont(ctx0, ggml_permute(ctx0, v, 1, 2, 0, 3)); // (n_keys, vd, H)
+        attn = ggml_mul_mat(ctx0, V_t, scores);                                // (vd, n, H)
+        attn = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)), hv, n);
+    }
+    x = ggml_add(ctx0, x, zap_linear(ctx0, L.attn_out_w, ggml_mul(ctx0, attn, gate_out), L.attn_out_b));
+
+    if (st.conv_kernel > 0) {
+        // ---- convolution module ----
+        const int64_t d = x->ne[0];
+        const int K = st.conv_kernel;
+        ggml_tensor* ug = zap_linear(ctx0, L.conv_in_w, x, L.conv_in_b);
+        ggml_tensor* u = zap_rows(ctx0, ug, 0, d);
+        ggml_tensor* gate = ggml_sigmoid(ctx0, zap_rows(ctx0, ug, d, d));
+        if (valid)
+            u = ggml_mul(ctx0, u, valid);
+        ggml_tensor* ut = ggml_cont(ctx0, ggml_transpose(ctx0, u)); // (n, d)
+
+        ggml_tensor* mean = ggml_reshape_2d(ctx0, ggml_sum_rows(ctx0, ut), d, 1);
+        mean = ggml_mul(ctx0, ggml_scale(ctx0, mean, 1.0f / (float)n_keys), L.conv_mean_w);
+
+        // depthwise Conv1d(k=K, padding=(K-1)/2), as v3's conv module
+        ggml_tensor* dw_w = ggml_reshape_4d(ctx0, L.conv_dw_w, K, 1, 1, d);
+        ggml_tensor* y = ggml_reshape_4d(ctx0, ut, n, 1, d, 1);
+        y = ggml_conv_2d_dw_direct(ctx0, dw_w, y, 1, 1, (K - 1) / 2, 0, 1, 1);
+        y = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, y, 1, 2, 0, 3)), d, n);
+        y = ggml_add(ctx0, ggml_add(ctx0, y, L.conv_dw_b), mean);
+        y = ggml_silu(ctx0, ggml_mul(ctx0, y, gate));
+        x = ggml_add(ctx0, x, zap_linear(ctx0, L.conv_out_w, y, L.conv_out_b));
+
+        x = ggml_add(ctx0, x, zap_ff(ctx0, x, L.ff2_in_w, L.ff2_in_b, L.ff2_out_w, L.ff2_out_b));
+    }
+
+    // norm(residual + 0.25 * (x - residual))
+    x = ggml_add(ctx0, x0, ggml_scale(ctx0, ggml_sub(ctx0, x, x0), 0.25f));
+    return ggml_mul(ctx0, ggml_rms_norm(ctx0, x, eps), L.norm_w);
+}
+
+// Encoder frames for T_mel mel frames: (L + 1) / 2 per stride-2 convolution.
+static int gigaam_zap_frames(int T_mel) {
+    return ((T_mel + 1) / 2 + 1) / 2;
+}
+
+static int gigaam_zap_max_ds(const gigaam_model& m) {
+    int out = 1;
+    for (const auto& st : m.zap)
+        out = std::max(out, st.ds);
+    return out;
+}
+
+// Graph inputs: "mel", "pos" (I32, padded length) and — only when there is
+// padding — "zap_valid" (1, T_pad) plus "zap_valid_<s>" for the stacks whose
+// kept frames include padding. Outputs: "enc_out" (d_model, T_pad), and with
+// `dump` "pre_enc" (d_model, T) and "layer_<s>" (d_model, T_pad) per stack.
+static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel, bool dump, ggml_context** out_ctx0) {
+    const auto& m = ctx->model;
+    const auto& hp = m.hparams;
+
+    ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
+    ggml_context* ctx0 = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8192, false);
+
+    ggml_tensor* mel = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, T_mel, (int)hp.n_mels);
+    ggml_set_name(mel, "mel");
+    ggml_set_input(mel);
+
+    ggml_tensor* x = zap_build_frontend(ctx0, mel, m.zap_pre, (int)hp.n_mels);
+    const int T = (int)x->ne[1];
+    if (dump) {
+        ggml_tensor* snap = ggml_dup(ctx0, x);
+        ggml_set_name(snap, "pre_enc");
+        ggml_set_output(snap);
+        ggml_build_forward_expand(gf, snap);
+    }
+
+    const int max_ds = gigaam_zap_max_ds(m);
+    const int T_pad = (T + max_ds - 1) / max_ds * max_ds;
+    const int64_t embed = x->ne[0];
+    ggml_tensor* valid = nullptr;
+    if (T_pad > T) {
+        x = ggml_pad(ctx0, x, 0, T_pad - T, 0, 0);
+        valid = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, T_pad);
+        ggml_set_name(valid, "zap_valid");
+        ggml_set_input(valid);
+    }
+
+    ggml_tensor* pos = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T_pad);
+    ggml_set_name(pos, "pos");
+    ggml_set_input(pos);
+
+    const bool use_flash = ctx->params.use_flash || gigaam_flash_gate();
+    for (size_t s = 0; s < m.zap.size(); s++) {
+        const auto& st = m.zap[s];
+        const int n = T_pad / st.ds;
+        const int n_keys = (T + st.ds - 1) / st.ds; // valid[::ds]
+        if (st.ds > 1 && valid)
+            x = ggml_mul(ctx0, x, valid);
+        ggml_tensor* in = ggml_reshape_2d(ctx0, ggml_cont(ctx0, x), embed * st.ds, n);
+
+        ggml_tensor* stack_valid = nullptr;
+        if (n_keys < n) {
+            if (st.ds == 1) {
+                stack_valid = valid;
+            } else {
+                char nm[32];
+                snprintf(nm, sizeof(nm), "zap_valid_%zu", s);
+                stack_valid = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, n);
+                ggml_set_name(stack_valid, nm);
+                ggml_set_input(stack_valid);
+            }
+        }
+        zap_rope rope;
+        rope.pos = ggml_view_1d(ctx0, pos, n, 0);
+        rope.base = hp.rope_base;
+        if (m.zap_rope_cos && n <= m.zap_rope_cos->ne[1]) {
+            rope.cos = ggml_get_rows(ctx0, m.zap_rope_cos, rope.pos);
+            rope.sin = ggml_get_rows(ctx0, m.zap_rope_sin, rope.pos);
+        }
+
+        ggml_tensor* h = ggml_scale(ctx0, ggml_mul_mat(ctx0, st.proj_w, in), st.proj_scale);
+        ggml_tensor* bypass = ggml_scale(ctx0, h, st.residual_scales[0]);
+        ggml_tensor* cur = ggml_scale(ctx0, h, st.input_scale);
+        for (size_t i = 0; i < st.layers.size(); i++) {
+            cur = zap_build_layer(ctx0, cur, st.layers[i], st, rope, stack_valid, n_keys, hp.zap_norm_eps, use_flash);
+            bypass = ggml_add(ctx0, bypass, ggml_scale(ctx0, cur, st.residual_scales[i + 1]));
+        }
+        x = ggml_add(ctx0, in, ggml_scale(ctx0, ggml_mul_mat(ctx0, st.proj_t_w, bypass), st.proj_scale));
+        x = ggml_reshape_2d(ctx0, x, embed, T_pad);
+
+        if (dump) {
+            char nm[32];
+            snprintf(nm, sizeof(nm), "layer_%zu", s);
+            ggml_tensor* snap = ggml_dup(ctx0, x);
+            ggml_set_name(snap, nm);
+            ggml_set_output(snap);
+            ggml_build_forward_expand(gf, snap);
+        }
+    }
+
+    // RmsNorm without weight: x * scale / sqrt(mean(x^2) + eps^2)
+    x = ggml_scale(ctx0, ggml_rms_norm(ctx0, x, m.zap_out_eps * m.zap_out_eps), m.zap_out_scale);
+    ggml_set_name(x, "enc_out");
+    ggml_set_output(x);
+    ggml_build_forward_expand(gf, x);
+    if (out_ctx0)
+        *out_ctx0 = ctx0;
+    return gf;
+}
+
 static bool gigaam_ensure_sched(gigaam_context* ctx) {
     if (ctx->sched)
         return true;
@@ -687,8 +1255,10 @@ static bool gigaam_run_encoder_impl(gigaam_context* ctx, const float* mel, int n
     }
     const bool dump = dump_out != nullptr && dump_count > 0;
 
+    const bool zap = ctx->model.hparams.zapformer;
     ggml_context* ctx0 = nullptr;
-    ggml_cgraph* gf = gigaam_build_graph_encoder(ctx, T_mel, dump, &ctx0);
+    ggml_cgraph* gf = zap ? gigaam_build_graph_zapformer(ctx, T_mel, dump, &ctx0)
+                          : gigaam_build_graph_encoder(ctx, T_mel, dump, &ctx0);
     // Freeing ctx0 does NOT free the graph nodes (they live in
     // ctx->compute_meta), so every early return still has to release it.
     struct Ctx0Guard {
@@ -713,14 +1283,36 @@ static bool gigaam_run_encoder_impl(gigaam_context* ctx, const float* mel, int n
     ggml_backend_tensor_set(mel_t, mel, 0, (size_t)n_mels * T_mel * sizeof(float));
 
     ggml_tensor* enc_t = ggml_graph_get_tensor(gf, "enc_out");
-    T_enc = (int)enc_t->ne[1];
+    // v4: enc_out keeps the padding frame, if any; the first T_enc frames are
+    // the real ones and are read as a contiguous prefix below.
+    T_enc = zap ? gigaam_zap_frames(T_mel) : (int)enc_t->ne[1];
     d_model_out = (int)enc_t->ne[0];
 
     ggml_tensor* pos_t = ggml_graph_get_tensor(gf, "pos");
-    std::vector<int32_t> pos((size_t)T_enc);
-    for (int i = 0; i < T_enc; i++)
-        pos[(size_t)i] = i;
+    std::vector<int32_t> pos((size_t)pos_t->ne[0]);
+    for (size_t i = 0; i < pos.size(); i++)
+        pos[i] = (int32_t)i;
     ggml_backend_tensor_set(pos_t, pos.data(), 0, pos.size() * sizeof(int32_t));
+
+    if (zap) {
+        // Padding masks: "zap_valid" over the padded frames, "zap_valid_<s>"
+        // over a downsampling stack's kept frames.
+        auto set_valid = [&](const char* name, int ds) {
+            ggml_tensor* t = ggml_graph_get_tensor(gf, name);
+            if (!t || !t->buffer)
+                return;
+            std::vector<float> v((size_t)t->ne[1]);
+            for (size_t j = 0; j < v.size(); j++)
+                v[j] = (int)j * ds < T_enc ? 1.0f : 0.0f;
+            ggml_backend_tensor_set(t, v.data(), 0, v.size() * sizeof(float));
+        };
+        set_valid("zap_valid", 1);
+        for (size_t s = 0; s < ctx->model.zap.size(); s++) {
+            char nm[32];
+            snprintf(nm, sizeof(nm), "zap_valid_%zu", s);
+            set_valid(nm, ctx->model.zap[s].ds);
+        }
+    }
 
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "gigaam: encoder graph compute failed\n");
@@ -1241,13 +1833,16 @@ extern "C" int gigaam_is_rnnt(struct gigaam_context* ctx) {
 extern "C" int gigaam_is_spm(struct gigaam_context* ctx) {
     return ctx && ctx->model.hparams.is_spm ? 1 : 0;
 }
+extern "C" int gigaam_is_zapformer(struct gigaam_context* ctx) {
+    return ctx && ctx->model.hparams.zapformer ? 1 : 0;
+}
 
 extern "C" int gigaam_est_enc_frames(struct gigaam_context* ctx, int n_samples) {
     if (!ctx || n_samples <= 0)
         return 0;
     const auto& hp = ctx->model.hparams;
     const int T_mel = n_samples >= (int)hp.win_length ? (n_samples - (int)hp.win_length) / (int)hp.hop_length + 1 : 0;
-    return gigaam_subsampled_len(hp, T_mel);
+    return hp.zapformer ? gigaam_zap_frames(T_mel) : gigaam_subsampled_len(hp, T_mel);
 }
 
 extern "C" void gigaam_set_max_symbols(struct gigaam_context* ctx, int max_symbols) {

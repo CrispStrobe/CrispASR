@@ -143,7 +143,7 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
     // affects the model-registry lookup + CLI dispatch.
     if (name == "whisper" || name == "tiron")
         return crispasr_make_whisper_backend();
-    if (name == "gigaam" || name == "gigaam-v3" || name == "gigaam3")
+    if (name == "gigaam" || name == "gigaam-v3" || name == "gigaam3" || name == "gigaam-v4" || name == "gigaam4")
         return crispasr_make_gigaam_backend();
     if (name == "dolphin")
         return crispasr_make_dolphin_backend();

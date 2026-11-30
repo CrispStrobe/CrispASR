@@ -46,6 +46,7 @@ TEST_CASE("gigaam accessors: NULL context returns zero/empty", "[unit][gigaam]")
     REQUIRE(gigaam_n_layers(nullptr) == 0);
     REQUIRE(gigaam_is_rnnt(nullptr) == 0);
     REQUIRE(gigaam_is_spm(nullptr) == 0);
+    REQUIRE(gigaam_is_zapformer(nullptr) == 0);
     REQUIRE(gigaam_est_enc_frames(nullptr, 16000) == 0);
     REQUIRE(std::string(gigaam_token_to_str(nullptr, 0)).empty());
 }

@@ -1,4 +1,5 @@
-// crispasr_backend_gigaam.cpp — adapter for ai-sage/GigaAM-v3 (Russian ASR).
+// crispasr_backend_gigaam.cpp — adapter for ai-sage/GigaAM-v3 (Russian ASR) and
+// GigaAM-v4 (Russian + English), one runtime for both.
 //
 // Wraps gigaam_init_from_file + gigaam_transcribe_ex and converts the native
 // gigaam_result into std::vector<crispasr_segment>.
@@ -40,6 +41,9 @@ public:
 
     // Russian-only, so `-l auto` should not download and run a whisper-tiny
     // LID pass to "detect" a language the model cannot change (#227).
+    // GigaAM-v4 also transcribes English, but it has no language input either,
+    // and this is consulted before the model is loaded; v4 transcribes English
+    // audio the same way under `-l auto` / `-l ru`.
     const char* sole_language() const override { return "ru"; }
 
     bool init(const whisper_params& p) override {
@@ -54,9 +58,16 @@ public:
             fprintf(stderr, "crispasr[gigaam]: failed to load model '%s'\n", p.model.c_str());
             return false;
         }
-        // GigaAM-v3 is Russian-only; a language flag cannot steer it.
+        // GigaAM has no language input; a language flag cannot steer it.
         if (!p.language.empty() && p.language != "auto" && p.language != "ru") {
-            fprintf(stderr, "crispasr[gigaam]: '%s' ignored — GigaAM-v3 is a Russian-only model\n", p.language.c_str());
+            if (gigaam_is_zapformer(ctx_))
+                fprintf(stderr,
+                        "crispasr[gigaam]: '%s' ignored — GigaAM-v4 transcribes Russian and English "
+                        "without a language setting\n",
+                        p.language.c_str());
+            else
+                fprintf(stderr, "crispasr[gigaam]: '%s' ignored — GigaAM-v3 is a Russian-only model\n",
+                        p.language.c_str());
         }
         return true;
     }

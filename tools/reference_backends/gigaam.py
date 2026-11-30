@@ -1,4 +1,4 @@
-"""GigaAM-v3 (ai-sage/GigaAM-v3) reference dump backend.
+"""GigaAM-v3 / GigaAM-v4 (ai-sage/GigaAM-v3, ai-sage/GigaAM-v4) reference dump backend.
 
 Loads the HF checkpoint with `trust_remote_code=True` — the driving
 inference code IS `modeling_gigaam.py` in the snapshot, so every stage is
@@ -6,6 +6,15 @@ captured from the module the model actually runs, not a re-implementation.
 
 `model_dir` is a local snapshot of ONE revision (ctc / rnnt / e2e_ctc /
 e2e_rnnt) or the repo id `ai-sage/GigaAM-v3` plus `GIGAAM_REVISION=<rev>`.
+
+GigaAM-v4 snapshots (revisions `rnnt` / `ctc`) carry two heads; the dump
+covers the one named by `GIGAAM_HEAD=e2e|raw` (default e2e), matching the
+one-head-per-GGUF converter. Its encoder is three Zapformer stacks, so
+`pre_encode_output` is the Conv2d frontend's output and `encoder_layer_K`
+is the output of stack K (K < 3), reshaped back to (T_enc, d_model) — the
+middle stack runs on frame pairs. `generated_text` comes from the
+checkpoint's own decoding object (`model.decodings[head].decode`), which is
+what `transcribe()` calls after loading the file through ffmpeg.
 
 Stages:
 
@@ -54,7 +63,7 @@ from typing import Dict, Set
 
 import numpy as np
 
-N_LAYERS = 16
+N_LAYERS = 16  # v3 conformer layers; v4 dumps its 3 stacks under the first names
 
 DEFAULT_STAGES = [
     "raw_audio",
@@ -95,16 +104,25 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
     kwargs = {"trust_remote_code": True}
     if revision:
         kwargs["revision"] = revision
-    print(f"  loading GigaAM-v3 from {model_dir}"
+    print(f"  loading GigaAM from {model_dir}"
           + (f" (revision {revision})" if revision else ""))
     wrapper = AutoModel.from_pretrained(str(model_dir), **kwargs)
     wrapper.eval()
-    model = wrapper.model  # GigaAMASR
+    model = wrapper.model  # GigaAMASR (v3) | GigaAMDualASR (v4)
     dev = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
 
-    head_type = model.cfg["model_class"]  # "ctc" | "rnnt"
-    print(f"  head={head_type} dtype={dtype}")
+    dual = hasattr(model, "heads")  # GigaAM-v4
+    if dual:
+        head_name = os.environ.get("GIGAAM_HEAD", "e2e")
+        head = model.heads[head_name]
+        decoding = model.decodings[head_name]
+        head_type = "rnnt" if hasattr(head, "joint") else "ctc"
+        print(f"  GigaAM-v4 head={head_name} ({head_type}) dtype={dtype}")
+    else:
+        head = model.head
+        head_type = model.cfg["model_class"]  # "ctc" | "rnnt"
+        print(f"  head={head_type} dtype={dtype}")
 
     out: Dict[str, np.ndarray] = {}
     if "raw_audio" in stages:
@@ -118,8 +136,9 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
     enc = model.encoder
     stage_modules = []
     if "pre_encode_output" in stages:
-        stage_modules.append(("pre_encode_output", enc.pre_encode))
-    for i, layer in enumerate(enc.layers):
+        stage_modules.append(("pre_encode_output", enc.encoder_embed if dual else enc.pre_encode))
+    blocks = enc.encoder.encoders if dual else enc.layers
+    for i, layer in enumerate(blocks):
         name = f"encoder_layer_{i}"
         if name in stages:
             stage_modules.append((name, layer))
@@ -136,6 +155,13 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
 
         encoded, enc_len = model.encoder(feats, feat_len)
         T_enc = int(enc_len.item())
+        if dual:
+            # A stack's output is (B, T_pad / ds, ds * d_model): back to frames.
+            d_model = encoded.shape[1]
+            for i in range(len(blocks)):
+                name = f"encoder_layer_{i}"
+                if name in captured:
+                    captured[name] = captured[name].reshape(1, -1, d_model)
         # encoder() returns (B, d_model, T_enc); crispasr keeps (T_enc, d_model).
         enc_td = encoded[0, :, :T_enc].transpose(0, 1).contiguous()
         if "encoder_output" in stages:
@@ -143,17 +169,17 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
 
         if head_type == "ctc" and "ctc_log_probs" in stages:
             # CTCHead already applies log_softmax and returns (B, T, C).
-            lp = model.head(encoder_output=encoded)
+            lp = head(encoder_output=encoded)
             out["ctc_log_probs"] = lp[0, :T_enc].detach().cpu().float().numpy()
 
         if head_type == "rnnt":
-            joint = model.head.joint
+            joint = head.joint
             if "joint_enc_proj" in stages:
                 pe = joint.enc(enc_td)
                 out["joint_enc_proj"] = pe.detach().cpu().float().numpy()
             # predict(None, None) feeds the zeros embedding through the LSTM
             # with zero state — the decoder's t=0 entry point.
-            g, _ = model.head.decoder.predict(None, None)
+            g, _ = head.decoder.predict(None, None)
             if "pred_initial" in stages:
                 out["pred_initial"] = g[0, 0].detach().cpu().float().numpy()
             if "joint_logits_t0" in stages:
@@ -167,7 +193,11 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
     _hooks.drop_hooks(handles)
     out.update(_hooks.finalize(captured, T_max=T_enc))
 
-    if "generated_text" in stages:
+    if "generated_text" in stages and dual:
+        with torch.inference_mode():
+            out["generated_text"] = decoding.decode(head, encoded, enc_len)[0][0]
+        print(f"  reference transcript: {out['generated_text']!r}")
+    elif "generated_text" in stages:
         wav_path = _write_temp_wav(audio)
         try:
             out["generated_text"] = model.transcribe(wav_path)

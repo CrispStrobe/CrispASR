@@ -145,6 +145,11 @@ export CRISPASR_MODEL_WESPEAKER="${CRISPASR_MODEL_WESPEAKER:-$CRISPASR_MODELS_DI
 export CRISPASR_MODEL_GIGAAM="${CRISPASR_MODEL_GIGAAM:-$CRISPASR_MODELS_DIR/gigaam-v3-e2e-rnnt-q4_k.gguf}"
 export CRISPASR_MODEL_GIGAAM_F16="${CRISPASR_MODEL_GIGAAM_F16:-$CRISPASR_MODELS_DIR/gigaam-v3-e2e-rnnt-f16.gguf}"
 export CRISPASR_FIXTURE_GIGAAM="${CRISPASR_FIXTURE_GIGAAM:-$CRISPASR_MODELS_DIR/fixtures/gigaam-example.wav}"
+# GigaAM-v4 (ai-sage/GigaAM-v4, Russian + English): e2e RNN-T head, converted with
+#   python models/convert-gigaam-v4-to-gguf.py --model ai-sage/GigaAM-v4 --revision rnnt \
+#       --head e2e --output gigaam-v4-e2e-rnnt-f16.gguf   [--quant q8_0]
+export CRISPASR_MODEL_GIGAAM_V4="${CRISPASR_MODEL_GIGAAM_V4:-$CRISPASR_MODELS_DIR/gigaam-v4-e2e-rnnt-f16.gguf}"
+export CRISPASR_MODEL_GIGAAM_V4_Q8="${CRISPASR_MODEL_GIGAAM_V4_Q8:-$CRISPASR_MODELS_DIR/gigaam-v4-e2e-rnnt-q8_0.gguf}"
 
 # ── Nemotron (streaming ASR) ──
 export CRISPASR_MODEL_NEMOTRON="${CRISPASR_MODEL_NEMOTRON:-$CRISPASR_MODELS_DIR/nemotron-3.5-asr-streaming-0.6b-f16.gguf}"
