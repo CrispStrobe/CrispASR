@@ -1673,6 +1673,12 @@ extern "C" struct gigaam_context* gigaam_init_from_file(const char* path_model, 
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
+    // Apply n_threads to both CPU instances (crispasr_init_gpu_backend() can
+    // return a CPU backend of its own on a machine without a GPU); otherwise
+    // the encoder runs on ggml's default of 4 threads whatever -t says.
+    core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
+    if (core_cpu_backend::is_cpu(ctx->backend))
+        core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     if (params.verbosity > 0)
         fprintf(stderr, "gigaam: backend = %s\n", ggml_backend_name(ctx->backend));
 
