@@ -40,10 +40,18 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
                                                  **kw).eval()
     model.model.audio_tower.float()
     model.model.embed_audio.float()
+    # CUDA when present and supported by the installed torch (sm_70+; Kaggle's
+    # torch dropped sm_60, so a P100 stays on CPU).
+    dev = "cpu"
+    if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 7:
+        dev = "cuda"
+        model.to(dev)
+    print(f"  reference device: {dev}")
 
     prompt = processor.tokenizer.apply_chat_template([{"role": "user", "content": [{"type": "audio"}]}],
                                                      tokenize=False, add_generation_prompt=True)
-    inputs = processor(text=[prompt], audio=[audio.astype(np.float32)], sampling_rate=16000, return_tensors="pt")
+    inputs = processor(text=[prompt], audio=[audio.astype(np.float32)], sampling_rate=16000,
+                       return_tensors="pt").to(dev)
     print(f"  prompt ids: {inputs['input_ids'].shape[1]}, mel: {tuple(inputs['input_features'].shape)}")
 
     out: Dict[str, np.ndarray] = {}
@@ -59,12 +67,12 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
     for h in hooks:
         h.remove()
     if "mel_spectrogram" in stages:
-        out["mel_spectrogram"] = inputs["input_features"][0].float().numpy()
+        out["mel_spectrogram"] = inputs["input_features"][0].float().cpu().numpy()
     for k in ("encoder_output", "adapter_output"):
         if k in stages and k in caps:
-            out[k] = caps[k].numpy()
+            out[k] = caps[k].cpu().numpy()
     if "prefill_logits_step0" in stages:
-        out["prefill_logits_step0"] = fwd.logits[0, -1].float().numpy()
+        out["prefill_logits_step0"] = fwd.logits[0, -1].float().cpu().numpy()
         am = int(fwd.logits[0, -1].argmax())
         print(f"  ref first-token argmax = {am} ({processor.tokenizer.convert_ids_to_tokens(am)!r})")
     if "generated_text" in stages:
