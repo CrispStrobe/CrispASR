@@ -3593,7 +3593,8 @@ int crispasr_run_backend(const whisper_params& params_in) {
     // rather than a rejected flag. Compared through whisper_lang_id() so the
     // spelled-out form (`-l german`) is caught the same way, with a raw string
     // compare as the fallback for codes outside whisper's table.
-    if (const char* sole_lang = backend->sole_language(); sole_lang && params.language != "auto") {
+    if (const char* sole_lang = backend->sole_language_for_model(params.model);
+        sole_lang && params.language != "auto") {
         const int want = whisper_lang_id(params.language.c_str());
         const int have = whisper_lang_id(sole_lang);
         const bool same = (want != -1 && have != -1) ? (want == have) : (params.language == sole_lang);

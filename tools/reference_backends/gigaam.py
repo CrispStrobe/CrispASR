@@ -1,4 +1,5 @@
-"""GigaAM-v3 / GigaAM-v4 (ai-sage/GigaAM-v3, ai-sage/GigaAM-v4) reference dump backend.
+"""GigaAM-v3 / GigaAM-v4 / GigaAM-Multilingual-v2 (ai-sage/GigaAM-v3,
+ai-sage/GigaAM-v4, ai-sage/GigaAM-Multilingual-v2) reference dump backend.
 
 Loads the HF checkpoint with `trust_remote_code=True` — the driving
 inference code IS `modeling_gigaam.py` in the snapshot, so every stage is
@@ -15,6 +16,12 @@ is the output of stack K (K < 3), reshaped back to (T_enc, d_model) — the
 middle stack runs on frame pairs. `generated_text` comes from the
 checkpoint's own decoding object (`model.decodings[head].decode`), which is
 what `transcribe()` calls after loading the file through ffmpeg.
+
+GigaAM-Multilingual-v2 (revision `rnnt`) is dumped the same way, conditioned
+on `GIGAAM_LANGUAGE` (unset = the model's default, "auto"; "ru", "ru-en",
+...): the stacks include FiLM, and `encoder_output` is taken after the late
+language fusion, i.e. what the heads consume. A local snapshot needs the same
+`vad.safetensors` / `vad_config.json` as v4.
 
 Stages:
 
@@ -112,13 +119,18 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
     dev = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
 
-    dual = hasattr(model, "heads")  # GigaAM-v4
+    dual = hasattr(model, "heads")  # GigaAM-v4 / Multilingual-v2
+    language = os.environ.get("GIGAAM_LANGUAGE") or None
+    conditioned = dual and getattr(model, "language_embedding", None) is not None
+    if conditioned:
+        print(f"  language hint: {language or 'default (' + str(model.default_language or 'auto') + ')'}")
     if dual:
         head_name = os.environ.get("GIGAAM_HEAD", "e2e")
         head = model.heads[head_name]
         decoding = model.decodings[head_name]
         head_type = "rnnt" if hasattr(head, "joint") else "ctc"
-        print(f"  GigaAM-v4 head={head_name} ({head_type}) dtype={dtype}")
+        family = "GigaAM-Multilingual-v2" if conditioned else "GigaAM-v4"
+        print(f"  {family} head={head_name} ({head_type}) dtype={dtype}")
     else:
         head = model.head
         head_type = model.cfg["model_class"]  # "ctc" | "rnnt"
@@ -153,7 +165,15 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
             T_mel = int(feat_len.item())
             out["mel_spectrogram"] = feats[0, :, :T_mel].detach().cpu().float().numpy()
 
-        encoded, enc_len = model.encoder(feats, feat_len)
+        if conditioned:
+            # GigaAM.forward: the embedding conditions the stacks (FiLM) and,
+            # after the encoder, the late fusion.
+            embedding = model.encode_language(language, 1)
+            encoded, enc_len = model.encoder(feats, feat_len, lang_embedding=embedding)
+            if model.language_fusion is not None:
+                encoded = model.language_fusion(encoded, embedding)
+        else:
+            encoded, enc_len = model.encoder(feats, feat_len)
         T_enc = int(enc_len.item())
         if dual:
             # A stack's output is (B, T_pad / ds, ds * d_model): back to frames.

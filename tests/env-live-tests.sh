@@ -150,6 +150,10 @@ export CRISPASR_FIXTURE_GIGAAM="${CRISPASR_FIXTURE_GIGAAM:-$CRISPASR_MODELS_DIR/
 #       --head e2e --output gigaam-v4-e2e-rnnt-f16.gguf   [--quant q8_0]
 export CRISPASR_MODEL_GIGAAM_V4="${CRISPASR_MODEL_GIGAAM_V4:-$CRISPASR_MODELS_DIR/gigaam-v4-e2e-rnnt-f16.gguf}"
 export CRISPASR_MODEL_GIGAAM_V4_Q8="${CRISPASR_MODEL_GIGAAM_V4_Q8:-$CRISPASR_MODELS_DIR/gigaam-v4-e2e-rnnt-q8_0.gguf}"
+# GigaAM-Multilingual-v2 (ai-sage/GigaAM-Multilingual-v2, 21 languages): e2e RNN-T head, same converter:
+#   python models/convert-gigaam-v4-to-gguf.py --model ai-sage/GigaAM-Multilingual-v2 --revision rnnt \
+#       --head e2e --quant q8_0 --output gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf
+export CRISPASR_MODEL_GIGAAM_MLV2="${CRISPASR_MODEL_GIGAAM_MLV2:-$CRISPASR_MODELS_DIR/gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf}"
 
 # ── Nemotron (streaming ASR) ──
 export CRISPASR_MODEL_NEMOTRON="${CRISPASR_MODEL_NEMOTRON:-$CRISPASR_MODELS_DIR/nemotron-3.5-asr-streaming-0.6b-f16.gguf}"

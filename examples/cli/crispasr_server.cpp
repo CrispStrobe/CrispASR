@@ -51,6 +51,7 @@
 #include "common-crispasr.h"    // read_audio_data
 #include "core/separation_io.h" // §381: separation result view + stem-to-WAV
 #include "core/gguf_loader.h"   // §381: arch detection for --separate-model
+#include "gigaam.h"             // per-request language check of Multilingual-v2
 #include "htdemucs.h"           // §381: htdemucs separation backend
 #include "mel_band_roformer.h"  // §381: mel-band-roformer separation backend
 #include "mini_bs_roformer.h"
@@ -406,9 +407,23 @@ static bool form_bool(const httplib::Request& req, const std::string& key, bool 
 // backend the server loaded); monolingual backends reject any other language
 // outright, compared through whisper_lang_id() so "german" is caught like
 // "de". Returns an error message, empty when the request is satisfiable.
-static std::string validate_request_language(const std::string& backend, const std::string& lang) {
+//
+// GigaAM-Multilingual-v2 has its own language list and takes `ru-en` style
+// mixtures, so it is checked against the list in its GGUF first, keyed on the
+// backend that was actually loaded (`loaded`; `backend` is what --backend
+// said, empty when it was auto-detected). v3 / v4 have no list and fall
+// through unchanged.
+static std::string validate_request_language(const std::string& backend, const std::string& loaded,
+                                             const std::string& model, const std::string& lang) {
     if (lang.empty() || lang == "auto")
         return "";
+    if (loaded == "gigaam") {
+        const int ok = gigaam_check_language_file(model.c_str(), lang.c_str());
+        if (ok == 0)
+            return "language '" + lang + "' is not one of this GigaAM model's languages";
+        if (ok == 1)
+            return "";
+    }
     const bool is_whisper = backend.empty() || backend == "whisper";
     if (is_whisper && whisper_lang_id(lang.c_str()) == -1)
         return "unknown language '" + lang + "'";
@@ -2006,7 +2021,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         // Per-request parameter overrides.
         whisper_params rp = params;
         rp.language = form_string(req, "language", rp.language);
-        if (std::string lerr = validate_request_language(params.backend, rp.language); !lerr.empty()) {
+        if (std::string lerr = validate_request_language(params.backend, backend_name, params.model, rp.language);
+            !lerr.empty()) {
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
         }
@@ -2209,7 +2225,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         // Parse OpenAI form fields + CrispASR extensions.
         std::string response_format = form_string(req, "response_format", "json");
         std::string language = form_string(req, "language", params.language);
-        if (std::string lerr = validate_request_language(params.backend, language); !lerr.empty()) {
+        if (std::string lerr = validate_request_language(params.backend, backend_name, params.model, language);
+            !lerr.empty()) {
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
         }

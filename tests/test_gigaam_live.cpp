@@ -1,4 +1,5 @@
-// tests/test_gigaam_live.cpp — integration tests for the GigaAM-v3 and v4 backend.
+// tests/test_gigaam_live.cpp — integration tests for the GigaAM-v3, v4 and
+// Multilingual-v2 backend.
 //
 // Live tests: require model + audio files on disk. Gated behind [.live].
 // Run: ctest -R test-gigaam --output-on-failure
@@ -8,6 +9,7 @@
 //   CRISPASR_MODEL_GIGAAM_F16     — F16 GGUF path (optional)
 //   CRISPASR_MODEL_GIGAAM_V4      — GigaAM-v4 e2e RNN-T F16 GGUF path
 //   CRISPASR_MODEL_GIGAAM_V4_Q8   — GigaAM-v4 e2e RNN-T Q8_0 GGUF path (optional)
+//   CRISPASR_MODEL_GIGAAM_MLV2    — GigaAM-Multilingual-v2 e2e RNN-T GGUF path (F16 or Q8_0)
 //   CRISPASR_FIXTURE_GIGAAM       — 16 kHz mono Russian WAV
 //
 // The fixture is GigaAM's own `example.wav`
@@ -289,4 +291,85 @@ TEST_CASE("gigaam v4: F16 and Q8_0 agree on the transcript", "[gigaam][.live]") 
     INFO("F16:  " << text_f);
     INFO("Q8_0: " << text_q);
     CHECK(text_q == text_f);
+}
+
+// ---- GigaAM-Multilingual-v2 (Zapformer + language input) ----
+
+TEST_CASE("gigaam multilingual-v2: languages and hints", "[gigaam][.live]") {
+    const std::string model = get_env("CRISPASR_MODEL_GIGAAM_MLV2");
+    if (model.empty())
+        SKIP("CRISPASR_MODEL_GIGAAM_MLV2 not set");
+
+    // From the file alone, before loading it.
+    CHECK(gigaam_check_language_file(model.c_str(), "auto") == 1);
+    CHECK(gigaam_check_language_file(model.c_str(), "ru-en") == 1);
+    CHECK(gigaam_check_language_file(model.c_str(), "en-US") == 1);
+    CHECK(gigaam_check_language_file(model.c_str(), "ja") == 0);
+
+    gigaam_context_params cp = gigaam_context_default_params();
+    cp.n_threads = 2;
+    cp.verbosity = 0;
+    gigaam_context* ctx = gigaam_init_from_file(model.c_str(), cp);
+    REQUIRE(ctx != nullptr);
+    CHECK(gigaam_is_zapformer(ctx) == 1);
+    CHECK(gigaam_d_model(ctx) == 1024);
+    REQUIRE(gigaam_n_languages(ctx) == 21);
+    CHECK(std::string(gigaam_language_code(ctx, 0)) == "ru");
+    CHECK(std::string(gigaam_language_code(ctx, 1)) == "en");
+    CHECK(gigaam_language_code(ctx, 21) == nullptr);
+    CHECK(std::string(gigaam_get_language(ctx)) == "auto");
+
+    CHECK(gigaam_set_language(ctx, "de") == 0);
+    CHECK(gigaam_set_language(ctx, "ru-en") == 0); // mixture
+    CHECK(gigaam_set_language(ctx, "KZ") == 0);    // alias of kk
+    CHECK(gigaam_set_language(ctx, "pt-BR") == 0); // region dropped
+    CHECK(gigaam_set_language(ctx, "es-419") == 0);
+    CHECK(std::string(gigaam_get_language(ctx)) == "es-419");
+    CHECK(gigaam_set_language(ctx, "ja") == -1); // not a checkpoint language: hint unchanged
+    CHECK(gigaam_set_language(ctx, "us-en") == -1);
+    CHECK(gigaam_set_language(ctx, "ru-") == -1);
+    CHECK(std::string(gigaam_get_language(ctx)) == "es-419");
+    CHECK(gigaam_set_language(ctx, nullptr) == 0);
+    CHECK(std::string(gigaam_get_language(ctx)) == "auto");
+    gigaam_free(ctx);
+}
+
+TEST_CASE("gigaam multilingual-v2: Russian transcription, auto and ru", "[gigaam][.live]") {
+    const std::string model = get_env("CRISPASR_MODEL_GIGAAM_MLV2");
+    const std::string fixture = get_env("CRISPASR_FIXTURE_GIGAAM");
+    if (model.empty() || fixture.empty())
+        SKIP("CRISPASR_MODEL_GIGAAM_MLV2 / CRISPASR_FIXTURE_GIGAAM not set");
+    auto pcm = load_wav_16k_mono(fixture);
+    REQUIRE(!pcm.empty());
+    gigaam_context_params cp = gigaam_context_default_params();
+    cp.n_threads = 2;
+    cp.verbosity = 0;
+    gigaam_context* ctx = gigaam_init_from_file(model.c_str(), cp);
+    REQUIRE(ctx != nullptr);
+    for (const char* hint : {"auto", "ru"}) {
+        REQUIRE(gigaam_set_language(ctx, hint) == 0);
+        char* text = gigaam_transcribe(ctx, pcm.data(), (int)pcm.size());
+        REQUIRE(text != nullptr);
+        const std::string got(text);
+        std::free(text);
+        INFO(hint << ": " << got);
+        CHECK(got.find("лукоморья") != std::string::npos);
+        CHECK(got.size() > 60);
+    }
+    gigaam_free(ctx);
+}
+
+TEST_CASE("gigaam v4: no language input, hints are ignored", "[gigaam][.live]") {
+    const std::string model = get_env("CRISPASR_MODEL_GIGAAM_V4");
+    if (model.empty())
+        SKIP("CRISPASR_MODEL_GIGAAM_V4 not set");
+    CHECK(gigaam_check_language_file(model.c_str(), "en") == -1);
+    gigaam_context_params cp = gigaam_context_default_params();
+    cp.verbosity = 0;
+    gigaam_context* ctx = gigaam_init_from_file(model.c_str(), cp);
+    REQUIRE(ctx != nullptr);
+    CHECK(gigaam_n_languages(ctx) == 0);
+    CHECK(gigaam_get_language(ctx) == nullptr);
+    CHECK(gigaam_set_language(ctx, "en") == 0);
+    gigaam_free(ctx);
 }

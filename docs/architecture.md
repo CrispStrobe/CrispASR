@@ -1916,6 +1916,45 @@ What differs from the v3 block, from `modeling_gigaam.py`:
 `gigaam_run_encoder_dump()` captures the frontend output and each stack's
 output, so `crispasr-diff gigaam` compares v4 per stack.
 
+#### GigaAM-Multilingual-v2
+
+ai-sage/GigaAM-Multilingual-v2 — 21 languages (ru en kk ky uz be fr es ba ka
+hy ro tk az tg de it nl pl pt tt), RNN-T `e2e` / `raw` heads (SentencePiece
+4026 / 2026), converted by the same `models/convert-gigaam-v4-to-gguf.py`
+(`--revision rnnt`). It is the v4 encoder grown (stacks 7 x 1024, 12 x 1280
+on frame pairs, 6 x 1024; 64-wide heads; frontend channels 16/64/128; a
+convolution module and FF2 in every stack, kernel 3 in the middle one) with
+three additions, read off `modeling_gigaam.py` of that repo:
+
+- **Shifted Swish.** The config has no `activation`, so the constructor
+  default "swish" applies: `SwishL(x) = silu(0.6395·x − 2.0870) − 0.0210·x +
+  0.2303` in the ConvNeXt block, `SwishR(x) = silu(0.6832·x − 0.3160) −
+  0.0129·x + 0.1332` everywhere else. The GGUF says
+  `gigaam.zap.activation = "swish"`; without the key it is SiLU, so v4 GGUFs
+  are unchanged.
+- **Language input.** A hint becomes a weight vector over 32 slots (slot 0 =
+  `auto`, slot i + 1 = language i): one language gets weight 1, a mixture
+  such as `ru-en` splits it equally. The embedding is that vector times a
+  32 x 128 table, computed on the host per hint. It conditions the encoder
+  twice: **FiLM** after layers 3, 7, 11, 15, 19, 23 (global index across the
+  stacks, before the stack's bypass sum), `x·(1 + γ) + β` with
+  `[γ; β] = W·emb + b`; and **late fusion** after the final RmsNorm,
+  `enc + Linear(ReLU(Linear([enc ; emb])))` (1152 → 2048 → 1024), which is
+  what the heads see. Tensors: `lang.embedding.weight`, `lang.film.<layer>.*`,
+  `lang.fusion.{in,out}.*`, all F32; codes in `gigaam.lang.codes`.
+- **Decoding** emits at most 3 symbols per frame (`max_symbols_per_step`,
+  `gigaam.max_symbols`), against 10 for v3 / v4.
+
+The hint is `-l` in the CLI (`auto` by default, which is the model's own
+slot, so no external language ID runs), the per-call or sticky language of a
+session, or the request's `language` on the server. Parts are
+case-insensitive and `kz` is the checkpoint's alias of `kk`. A part after the
+first that is not a language of the checkpoint but looks like a region
+subtag (two letters or three digits) is dropped — `en-US` means `en`,
+`pt-BR` means `pt`, `es-419` means `es` — where `modeling_gigaam.py` would
+raise; a region that is also a language code (`fr-be`, `ru-kz`) stays a
+mixture, as in the reference. Any other unknown code is an error.
+
 ### paraformer
 
 FunASR Paraformer-zh — non-autoregressive (single-pass decode). 220M

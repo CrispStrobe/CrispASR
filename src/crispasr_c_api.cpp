@@ -6082,8 +6082,15 @@ static const char* session_sole_language(const std::string& backend, const std::
             return nullptr;
         return "en";
     }
+#ifdef CA_HAVE_GIGAAM
+    // v3 / v4 are Russian-first without a language input; Multilingual-v2
+    // (language codes in the GGUF) takes a hint, checked per call.
+    if (backend == "gigaam")
+        return gigaam_check_language_file(model_path.c_str(), "auto") >= 0 ? nullptr : "ru";
+#else
     if (backend == "gigaam")
         return "ru";
+#endif
     // Upstream card: English-only preview; zh/de audio yields rough English
     // translations at rc 0 without this (verified 2026-09-02). The diarize
     // sibling is a different checkpoint and is deliberately NOT listed here.
@@ -7095,12 +7102,21 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
 #endif
 #ifdef CA_HAVE_GIGAAM
     if (s->backend == "gigaam" && s->gigaam_ctx) {
-        // GigaAM-v3 is Russian-only, so the sticky source_language is not a
-        // steering knob here; it is ignored on purpose.
+        // GigaAM-v3 / v4 have no language input, so the sticky
+        // source_language is not a steering knob for them; it is ignored on
+        // purpose. Multilingual-v2 takes it as its hint: the per-call language
+        // wins, then the sticky one, then "auto".
         // The transducer's per-frame symbol cap is this backend's only decode
         // knob — forward it here too, not just in the CLI adapter (#292: a fix
         // made in one surface never reaches bindings/server).
         gigaam_set_max_symbols(s->gigaam_ctx, s->max_new_tokens);
+        if (gigaam_n_languages(s->gigaam_ctx) > 0) {
+            const char* hint = lang_set ? language : (s->source_language.empty() ? "auto" : s->source_language.c_str());
+            if (gigaam_set_language(s->gigaam_ctx, hint) != 0) {
+                delete r;
+                return nullptr;
+            }
+        }
         gigaam_result* gr = gigaam_transcribe_ex(s->gigaam_ctx, pcm, n_samples, 0);
         if (!gr) {
             delete r;
