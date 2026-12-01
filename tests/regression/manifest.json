@@ -1168,9 +1168,9 @@
       "backend_id": "gigaam",
       "gguf": {"repo": "cstr/gigaam-v3-GGUF", "revision": "5df03d88f87f66ab6afc17c615370d20cda93669", "file": "gigaam-v3-e2e-rnnt-q8_0.gguf", "approx_size_mb": 249},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/ru_ru/1554.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/ru_ru/1554.wav"},
       "expected_transcript": "Он сказал, что создал дверной звонок, работающий от WiFi.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ru_ru id 1554, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ru_ru id 1554, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.25},
       "_tolerance_note": "First CI run (43170649072) read 'Wi-Fi' for the reference 'WiFi': one word becomes two after normalisation (2/9 = 0.22); everything else exact."
     },
@@ -1179,9 +1179,9 @@
       "backend_id": "dolphin",
       "gguf": {"repo": "cstr/dolphin-cn-dialect-small-streaming-GGUF", "revision": "eb7bdd060bec6075ac3a8501ade6d07300110363", "file": "dolphin-cn-dialect-small-streaming-q4_k.gguf", "approx_size_mb": 258},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/cmn_hans_cn/1605.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/cmn_hans_cn/1605.wav"},
       "expected_transcript": "因为远离大陆，哺乳动物无法长途跋涉而来，使得巨龟成为科隆群岛主要的食草动物。",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation cmn_hans_cn id 1605, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation cmn_hans_cn id 1605, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.2, "wer_max": 0.1},
       "_tolerance_note": "CER counts punctuation: the model emits none (3 of the 5 local edits are dropped commas/full stop) and reads 科隆 as 克隆; local CER 0.13."
     },
@@ -1200,9 +1200,9 @@
       "backend_id": "parakeet",
       "gguf": {"repo": "cstr/quds-v4-fa-GGUF", "revision": "6fc8f4bf4bd73d20ef250d98a6c42a4384138358", "file": "quds-v4-fa-q8_0.gguf", "approx_size_mb": 127},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/fa_ir/1645.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/fa_ir/1645.wav"},
       "expected_transcript": "قدرت همه جانبه آن همه را تحت تأثیر قرار داد از پاشاه گرفته تا افراد عادی.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation fa_ir id 1645, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation fa_ir id 1645, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.15, "wer_max": 0.35}
     },
     {
@@ -1347,9 +1347,9 @@
       "backend_id": "cohere",
       "gguf": {"repo": "cstr/cohere-transcribe-arabic-07-2026-GGUF", "revision": "dfd6d279cd26c4a8862e5af601976e5c552e709e", "file": "cohere-transcribe-arabic-q4_k-imatrix.gguf", "approx_size_mb": 1510},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/ar_eg/1610.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/ar_eg/1610.wav"},
       "expected_transcript": "أصبحت مثل هذه الأشياء مجالات منفصلة تركز على تقديم حلول لمشاكل الحياة الحقيقية.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ar_eg id 1610, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ar_eg id 1610, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.15, "wer_max": 0.35}
     },
     {
@@ -1449,9 +1449,9 @@
       "backend_id": "moonshine",
       "gguf": {"repo": "cstr/moonshine-base-de-fidoriel-GGUF", "revision": "5f7a394b96976967d587637ab6711ae62c75be2d", "file": "moonshine-base-de-fidoriel-q4_k.gguf", "approx_size_mb": 40, "companion_files": ["tokenizer.bin"]},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.3}
     },
     {
@@ -1459,9 +1459,9 @@
       "backend_id": "moonshine",
       "gguf": {"repo": "cstr/moonshine-tiny-de-fidoriel-GGUF", "revision": "395eb54bddf881a5d840a96ac711b3a90555bb9b", "file": "moonshine-tiny-de-fidoriel-q4_k.gguf", "approx_size_mb": 18, "companion_files": ["tokenizer.bin"]},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.5, "wer_max": 0.7},
       "_tolerance_note": "Tiny German model is weak on this clip: local run read WER 0.60 (hallucinated filler words at both edges, 'bereiteste', 'Mal bereit'). The bound tracks the model, not the reference; wrong-language or empty output still scores ~1.0."
     },
@@ -1470,9 +1470,9 @@
       "backend_id": "moonshine",
       "gguf": {"repo": "cstr/moonshine-tiny-de-dattazigzag-GGUF", "revision": "c5d7964c5284893b35fa937536b7187fe78a3f9e", "file": "moonshine-tiny-de-dattazigzag-q4_k.gguf", "approx_size_mb": 18, "companion_files": ["tokenizer.bin"]},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.5, "wer_max": 0.7},
       "_tolerance_note": "Tiny German model is weak on this clip: local run read WER 0.60 (hallucinated filler words at both edges, 'bereiteste', 'Mal bereit'). The bound tracks the model, not the reference; wrong-language or empty output still scores ~1.0."
     },
@@ -1481,9 +1481,9 @@
       "backend_id": "wav2vec2",
       "gguf": {"repo": "cstr/wav2vec2-large-xlsr-53-german-GGUF", "revision": "5412e12375c34d351f5d442fb7b8c83627d1ee16", "file": "wav2vec2-large-xlsr-53-german-q4_k.gguf", "approx_size_mb": 222},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.3}
     },
     {
@@ -1491,9 +1491,9 @@
       "backend_id": "fastconformer-ctc",
       "gguf": {"repo": "cstr/stt-de-fastconformer-hybrid-ctc-large-GGUF", "revision": "a872a749c701298b0c1544090597677d27fffbc1", "file": "stt-de-fastconformer-hybrid-ctc-large-q4_k.gguf", "approx_size_mb": 70},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation de_de id 1581, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.3}
     },
     {
@@ -1501,9 +1501,9 @@
       "backend_id": "fastconformer-ctc",
       "gguf": {"repo": "cstr/stt-ru-fastconformer-hybrid-ctc-large-GGUF", "revision": "d2c81ae7e3af263b6762b4e440ff8a9650082d45", "file": "stt-ru-fastconformer-hybrid-ctc-large-q4_k.gguf", "approx_size_mb": 70},
       "skip_diff": true,
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/ru_ru/1554.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/ru_ru/1554.wav"},
       "expected_transcript": "Он сказал, что создал дверной звонок, работающий от WiFi.",
-      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ru_ru id 1554, CC-BY-4.0; the clip is a verbatim 16 kHz PCM copy uploaded to the fixtures repo.",
+      "expected_transcript_source": "Human transcript (raw_transcription) of google/fleurs@70bb2e84 validation ru_ru id 1554, CC-BY-4.0; the clip is a 16 kHz PCM16 conversion of the first recording, re-uploaded to the fixtures repo (fleurs-validation/provenance.json).",
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.35}
     },
     {
@@ -2829,7 +2829,7 @@
       "task": "diarize",
       "gguf": {"repo": "cstr/wespeaker-resnet34-lm-GGUF", "revision": "e83b67c3eb19a5d0c47524d83078860938dc0a8e", "file": "wespeaker-resnet34-lm.gguf", "approx_size_mb": 24},
       "sample": "samples/jfk.wav",
-      "second_speaker": {"sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/en_us/1620.wav"}},
+      "second_speaker": {"sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/en_us/1620.wav"}},
       "host_asr": "parakeet-tdt-0.6b-en",
       "diarize_method": "foxnose",
       "_check_note": "Two real speakers back to back (JFK, male; FLEURS en_us 1620, female) with 0.5 s silence between. Gate: every labelled segment before the boundary has one speaker label, every one after has one, and the two differ - a constant label or a per-segment label both fail."
@@ -2863,7 +2863,7 @@
       "backend_id": "truecaser",
       "task": "truecase",
       "gguf": {"repo": "cstr/truecaser-de", "revision": "82c8bf60e07382c390a5a82f699e7c71bddee370", "file": "truecaser-lstm-de.bin", "approx_size_mb": 3},
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "host_asr": "wav2vec2-large-xlsr-53-german-q4_k",
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
       "case_acc_min": 0.8,
@@ -2875,7 +2875,7 @@
       "backend_id": "truecaser",
       "task": "truecase",
       "gguf": {"repo": "cstr/truecaser-de", "revision": "82c8bf60e07382c390a5a82f699e7c71bddee370", "file": "truecaser-crf-de.bin", "approx_size_mb": 9},
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "host_asr": "wav2vec2-large-xlsr-53-german-q4_k",
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
       "case_acc_min": 0.8,
@@ -2887,7 +2887,7 @@
       "backend_id": "truecaser",
       "task": "truecase",
       "gguf": {"repo": "cstr/truecaser-de", "revision": "82c8bf60e07382c390a5a82f699e7c71bddee370", "file": "truecaser-de.bin", "approx_size_mb": 2},
-      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "0e0c4dfb541647af315f73c94c24c65394ccdabf", "file": "fleurs-validation/de_de/1581.wav"},
+      "sample_hf": {"repo": "cstr/crispasr-regression-fixtures", "revision": "a24c42235e75fd4897644cc68e272f96f556cf54", "file": "fleurs-validation/de_de/1581.wav"},
       "host_asr": "wav2vec2-large-xlsr-53-german-q4_k",
       "expected_transcript": "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis zu sechs Meilen breit.",
       "case_acc_min": 0.8,
