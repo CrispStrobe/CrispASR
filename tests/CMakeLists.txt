@@ -7358,6 +7358,21 @@ catch_discover_tests(test-cpu-linear
     PROPERTIES LABELS "unit;firered"
 )
 
+# ─── test-packed-linear — core_packed_linear (the gigaam decoder's SIMD
+# GEMV/GEMM) vs the scalar loop it replaced, bit for bit on every ISA the host
+# has. Contraction off for this TU so the reference is the unfused chain the
+# kernels reproduce (see the hift-simdconv note above). No model required.
+if (NOT MSVC)
+    set_source_files_properties(test-packed-linear.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+add_executable(test-packed-linear test-packed-linear.cpp)
+target_include_directories(test-packed-linear PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-packed-linear PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-packed-linear
+    TEST_SPEC "[unit][core][packed_linear]"
+    PROPERTIES LABELS "unit;core;gigaam"
+)
+
 # ─── test-gpu-plugin-hint — GPU plugin load-failure advice wording (#606) ────
 add_executable(test-gpu-plugin-hint test-gpu-plugin-hint.cpp)
 target_include_directories(test-gpu-plugin-hint PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli)

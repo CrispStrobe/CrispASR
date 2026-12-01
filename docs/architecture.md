@@ -1853,7 +1853,8 @@ Russian. An explicit `--punc-model` still applies.
 Env gates: `CRISPASR_GIGAAM_BENCH=1` (per-stage timings),
 `CRISPASR_GIGAAM_DEBUG=1`, `CRISPASR_GIGAAM_FLASH=1` (flash attention in
 the encoder — opt-in until it has its own A/B),
-`CRISPASR_GIGAAM_FORCE_SCALAR=1` (scalar LSTM/joint instead of cblas),
+`CRISPASR_GIGAAM_FORCE_SCALAR=1` (scalar LSTM/joint/CTC kernels instead of
+the SIMD ones or cblas — same bits as SIMD, an A/B switch),
 `CRISPASR_GIGAAM_QUANT_ALL=1` (quantize the heads too).
 
 #### GigaAM-v4 (Zapformer)

@@ -93,10 +93,14 @@ the diff harness (HARD RULE #3b — the harness ends at the logits):
   QK^T + `soft_max_ext` + V path is what the per-stage diff was validated on;
   flash accumulates differently, so it needs its own A/B (both arms
   back-to-back under identical load) before the default can flip.
-- **RNN-T decode runs on CPU cblas**, not `core_rnnt_ggml::Decoder` — that
-  helper hardcodes a 2-layer LSTM and GigaAM's predictor has one. Generalising
-  it is worthwhile only if a decode-side profile says the LSTM matters; at
-  43× realtime it does not yet.
+- **RNN-T / CTC decode runs on the CPU**, not `core_rnnt_ggml::Decoder` (that
+  helper hardcodes a 2-layer LSTM; GigaAM's predictor has one). Until the
+  decoder follow-up to #621 it was scalar loops everywhere but Apple — on
+  Multilingual-v2's 4027-token joint ~17.7 s of a 10.7 min file at any
+  thread count. Now `core/packed_linear.h` (SIMD, one output per lane, the
+  scalar loop's rounding, threaded), the joint on 8-frame windows like the
+  reference, one batched encoder projection; Accelerate keeps cblas. Output
+  is byte-identical to the scalar decoder (full JSON incl. token p).
 - **Long audio** relies on the CLI's VAD/chunking. Upstream's own recipe
   segments with pyannote at 22 s max / 30 s hard; the model has a ~25 s
   practical window (full attention, O(T²)). Worth checking whether a
@@ -112,7 +116,7 @@ the diff harness (HARD RULE #3b — the harness ends at the logits):
 | `CRISPASR_GIGAAM_BENCH=1` | per-stage timings (mel / encoder / decode) |
 | `CRISPASR_GIGAAM_DEBUG=1` | encoder output min/max/mean |
 | `CRISPASR_GIGAAM_FLASH=1` | `ggml_flash_attn_ext` in the encoder (opt-in) |
-| `CRISPASR_GIGAAM_FORCE_SCALAR=1` | scalar LSTM/joint loops instead of cblas |
+| `CRISPASR_GIGAAM_FORCE_SCALAR=1` | scalar LSTM/joint/CTC kernels instead of SIMD (same bits) or cblas |
 | `CRISPASR_GIGAAM_QUANT_ALL=1` | let `crispasr-quantize` quantize the heads too |
 
 ## Reproducing
