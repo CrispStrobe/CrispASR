@@ -24,6 +24,8 @@ from typing import Dict, Set
 
 import numpy as np
 
+DEFAULT_STAGES = ["mel_spectrogram", "encoder_output", "adapter_output", "prefill_logits_step0", "generated_text"]
+
 
 def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens: int) -> Dict[str, np.ndarray]:
     import torch

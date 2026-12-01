@@ -10,7 +10,7 @@ reference leaks on the same utterances, it is model behaviour; if it does not,
 the port diverges and the per-utterance texts say where.
 
   gh workflow run heavy-cpu.yml --ref main -f script=tools/ci-heavy/nemotron_613_thai_control.py \\
-     -f pip="huggingface_hub soundfile requests torch transformers==5.19.0" -f timeout_minutes=180
+     -f pip="huggingface_hub soundfile librosa requests torch transformers==5.19.0" -f timeout_minutes=180
 """
 import json
 import os

@@ -111,6 +111,13 @@ constexpr Entry k_registry[] = {
     {"gigaam", "gigaam-v3-e2e-rnnt-q8_0.gguf",
      "https://huggingface.co/cstr/gigaam-v3-GGUF/resolve/main/gigaam-v3-e2e-rnnt-q8_0.gguf", "~249 MB", nullptr,
      nullptr},
+    // GigaAM-v4 (ai-sage/GigaAM-v4, #619): Russian + English Zapformer. e2e RNN-T
+    // Q8_0 matched the PyTorch transcript on JFK and example.wav (CER 0, heavy-cpu
+    // 46648024779); the published bytes equal that run's (sha256 9347ba5a...).
+    {"gigaam-v4", "gigaam-v4-e2e-rnnt-q8_0.gguf",
+     "https://huggingface.co/cstr/gigaam-v4-GGUF/resolve/e871032515f71694ac45ee2cc9e1790ec58a718f/"
+     "gigaam-v4-e2e-rnnt-q8_0.gguf",
+     "~263 MB", nullptr, nullptr},
     // #324: speaker embedder for --diarize-method foxnose. NOT an ASR backend —
     // registered so --diarize-embedder auto can fetch it. ⚠ CC-BY-4.0 weights:
     // redistribution requires attribution (see THIRD_PARTY_NOTICES.txt).
