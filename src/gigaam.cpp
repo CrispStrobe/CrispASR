@@ -83,6 +83,8 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/mel.h"
+#include "core/packed_linear.h"
+#include "core/parallel_for.h"
 
 #if defined(HAVE_ACCELERATE)
 #include <Accelerate/Accelerate.h>
@@ -135,7 +137,9 @@ static bool gigaam_flash_gate() {
     return v != 0;
 }
 
-// Scalar fallback for the LSTM / joint loops (A/B against the cblas path).
+// Plain scalar loops for the LSTM / joint / CTC head instead of the SIMD
+// kernels (or cblas on Accelerate). The SIMD kernels give the same bits, so
+// this is an A/B switch for the kernels themselves.
 static bool gigaam_force_scalar() {
     static int v = -1;
     if (v < 0)
@@ -252,17 +256,17 @@ struct gigaam_head {
     ggml_tensor *joint_out_w = nullptr, *joint_out_b = nullptr;
 };
 
-// CPU F32 mirrors of the decode-path weights (the transducer steps are tiny
-// per-token GEMVs — see the "per-step GPU dispatch is launch-bound" note in
-// the dev guide — so they run on cblas, not the sched).
+// Host copies of the decode-path weights. The transducer steps are tiny
+// per-token GEMVs (see the "per-step GPU dispatch is launch-bound" note in
+// the dev guide), so they run on the CPU, not the sched: packed for the SIMD
+// kernels of core/packed_linear.h, or row-major for cblas on Accelerate.
 struct gigaam_decode_weights {
-    std::vector<float> embed;                  // (C, H)
-    std::vector<float> w_ih, w_hh, b_ih, b_hh; // LSTM, 4H gates
-    std::vector<float> enc_w, enc_b;           // joint.enc (Jh, d_model)
-    std::vector<float> pred_w, pred_b;         // joint.pred (Jh, H)
-    std::vector<float> out_w, out_b;           // joint.out (C, Jh)
-    std::vector<float> ctc_w, ctc_b;           // CTC head (C, d_model)
+    std::vector<float> embed;                          // (C, H) row-major
+    core_packed_linear::PackedLinear lstm_ih, lstm_hh; // LSTM (4H, H); lstm_ih's bias = b_ih + b_hh
+    core_packed_linear::PackedLinear enc, pred, out;   // joint.enc (Jh, d_model), .pred (Jh, H), .out (C, Jh)
+    core_packed_linear::PackedLinear ctc;              // CTC head (C, d_model)
     int H = 0, Jh = 0, C = 0, D = 0;
+    bool use_blas = false; // Accelerate cblas (row-major weights)
     bool initialised = false;
 };
 
@@ -1364,47 +1368,84 @@ static void gigaam_init_decode_weights(gigaam_context* ctx) {
     const auto& hp = ctx->model.hparams;
     const auto& h = ctx->model.head;
 
+    using core_packed_linear::Isa;
+    const bool force_scalar = gigaam_force_scalar();
+#if defined(HAVE_ACCELERATE)
+    W.use_blas = !force_scalar;
+#else
+    W.use_blas = false;
+#endif
+    // cblas and the scalar A/B path read the plain row-major layout.
+    const Isa isa = (W.use_blas || force_scalar) ? Isa::scalar : core_packed_linear::best_isa();
+
     W.D = (int)hp.d_model;
     W.C = (int)hp.num_classes;
     if (hp.is_rnnt) {
         W.H = (int)hp.pred_hidden;
         W.Jh = (int)hp.joint_hidden;
-        W.embed = tensor_to_f32(h.embed_w);
-        W.w_ih = tensor_to_f32(h.lstm_w_ih);
-        W.w_hh = tensor_to_f32(h.lstm_w_hh);
-        W.b_ih = tensor_to_f32(h.lstm_b_ih);
-        W.b_hh = tensor_to_f32(h.lstm_b_hh);
-        W.enc_w = tensor_to_f32(h.joint_enc_w);
-        W.enc_b = tensor_to_f32(h.joint_enc_b);
-        W.pred_w = tensor_to_f32(h.joint_pred_w);
-        W.pred_b = tensor_to_f32(h.joint_pred_b);
-        W.out_w = tensor_to_f32(h.joint_out_w);
-        W.out_b = tensor_to_f32(h.joint_out_b);
         W.C = (int)h.joint_out_b->ne[0];
+        W.embed = tensor_to_f32(h.embed_w);
+        const int H4 = 4 * W.H;
+        {
+            const auto w_ih = tensor_to_f32(h.lstm_w_ih), w_hh = tensor_to_f32(h.lstm_w_hh);
+            const auto b_ih = tensor_to_f32(h.lstm_b_ih), b_hh = tensor_to_f32(h.lstm_b_hh);
+            std::vector<float> bias((size_t)H4);
+            for (int j = 0; j < H4; j++)
+                bias[(size_t)j] = b_ih[(size_t)j] + b_hh[(size_t)j];
+            W.lstm_ih.reset(w_ih.data(), bias.data(), H4, W.H, isa);
+            W.lstm_hh.reset(w_hh.data(), nullptr, H4, W.H, isa);
+        }
+        {
+            const auto w = tensor_to_f32(h.joint_enc_w), b = tensor_to_f32(h.joint_enc_b);
+            W.enc.reset(w.data(), b.data(), W.Jh, W.D, isa);
+        }
+        {
+            const auto w = tensor_to_f32(h.joint_pred_w), b = tensor_to_f32(h.joint_pred_b);
+            W.pred.reset(w.data(), b.data(), W.Jh, W.H, isa);
+        }
+        {
+            const auto w = tensor_to_f32(h.joint_out_w), b = tensor_to_f32(h.joint_out_b);
+            W.out.reset(w.data(), b.data(), W.C, W.Jh, isa);
+        }
     } else {
-        W.ctc_w = tensor_to_f32(h.ctc_w);
-        W.ctc_b = tensor_to_f32(h.ctc_b);
         W.C = (int)h.ctc_b->ne[0];
+        const auto w = tensor_to_f32(h.ctc_w), b = tensor_to_f32(h.ctc_b);
+        W.ctc.reset(w.data(), b.data(), W.C, W.D, isa);
     }
+    if (gigaam_debug_enabled())
+        fprintf(stderr, "gigaam: decoder kernels: %s\n", W.use_blas ? "cblas" : core_packed_linear::isa_name(isa));
     W.initialised = true;
 }
 
-// y = b + M·x with M row-major (rows, cols).
-static void gemv_bias(const float* M, const float* b, const float* x, int rows, int cols, float* y) {
+// Per-step work (one joint window, one LSTM step) is split across threads
+// only when there is an OpenMP team to reuse: without one, launching
+// std::threads for every step costs more than the step.
+static int gigaam_step_threads(const gigaam_context* ctx) {
+#if defined(_OPENMP)
+    return ctx->n_threads;
+#else
+    (void)ctx;
+    return 1;
+#endif
+}
+
+// y[c] = b + L·x[c] for n_cols columns (x rows ldx apart, y rows ldy apart).
+static void gigaam_linear(const gigaam_decode_weights& W, const core_packed_linear::PackedLinear& L, const float* x,
+                          size_t ldx, int n_cols, float* y, size_t ldy, int n_threads) {
 #if defined(HAVE_ACCELERATE)
-    if (!gigaam_force_scalar()) {
-        std::memcpy(y, b, (size_t)rows * sizeof(float));
-        cblas_sgemv(CblasRowMajor, CblasNoTrans, rows, cols, 1.0f, M, cols, x, 1, 1.0f, y, 1);
+    if (W.use_blas) {
+        for (int c = 0; c < n_cols; c++) {
+            float* yc = y + (size_t)c * ldy;
+            std::memcpy(yc, L.b.data(), (size_t)L.n_out * sizeof(float));
+            cblas_sgemv(CblasRowMajor, CblasNoTrans, L.n_out, L.n_in, 1.0f, L.rows(), L.n_in, x + (size_t)c * ldx, 1,
+                        1.0f, yc, 1);
+        }
         return;
     }
+#else
+    (void)W;
 #endif
-    for (int i = 0; i < rows; i++) {
-        float s = b[i];
-        const float* row = M + (size_t)i * cols;
-        for (int k = 0; k < cols; k++)
-            s += row[k] * x[k];
-        y[i] = s;
-    }
+    core_packed_linear::run(L, x, ldx, n_cols, y, ldy, n_threads);
 }
 
 // ===========================================================================
@@ -1412,36 +1453,31 @@ static void gemv_bias(const float* M, const float* b, const float* x, int rows, 
 // ===========================================================================
 
 struct gigaam_lstm_state {
-    std::vector<float> h, c;
+    std::vector<float> h, c, gates;
     void init(int H) {
         h.assign((size_t)H, 0.0f);
         c.assign((size_t)H, 0.0f);
+        gates.assign((size_t)4 * H, 0.0f);
     }
 };
 
-// One PyTorch LSTM cell step, gate order [i, f, g, o].
+// One PyTorch LSTM cell step, gate order [i, f, g, o]. The gate
+// pre-activations are b_ih + b_hh + sum_k (w_ih·x + w_hh·h), one paired
+// multiply-add per k, in k order (core_packed_linear::run_dual).
 static void gigaam_lstm_step(const gigaam_decode_weights& W, const float* x_in, gigaam_lstm_state& st,
-                             std::vector<float>& h_out) {
+                             std::vector<float>& h_out, int n_threads) {
     const int H = W.H;
-    const int H4 = 4 * H;
-    std::vector<float> gates((size_t)H4);
-    for (int j = 0; j < H4; j++)
-        gates[(size_t)j] = W.b_ih[(size_t)j] + W.b_hh[(size_t)j];
+    float* gates = st.gates.data();
 #if defined(HAVE_ACCELERATE)
-    if (!gigaam_force_scalar()) {
-        cblas_sgemv(CblasRowMajor, CblasNoTrans, H4, H, 1.0f, W.w_ih.data(), H, x_in, 1, 1.0f, gates.data(), 1);
-        cblas_sgemv(CblasRowMajor, CblasNoTrans, H4, H, 1.0f, W.w_hh.data(), H, st.h.data(), 1, 1.0f, gates.data(), 1);
+    if (W.use_blas) {
+        const int H4 = 4 * H;
+        std::memcpy(gates, W.lstm_ih.b.data(), (size_t)H4 * sizeof(float));
+        cblas_sgemv(CblasRowMajor, CblasNoTrans, H4, H, 1.0f, W.lstm_ih.rows(), H, x_in, 1, 1.0f, gates, 1);
+        cblas_sgemv(CblasRowMajor, CblasNoTrans, H4, H, 1.0f, W.lstm_hh.rows(), H, st.h.data(), 1, 1.0f, gates, 1);
     } else
 #endif
     {
-        for (int j = 0; j < H4; j++) {
-            float s = gates[(size_t)j];
-            const float* ri = W.w_ih.data() + (size_t)j * H;
-            const float* rh = W.w_hh.data() + (size_t)j * H;
-            for (int k = 0; k < H; k++)
-                s += ri[k] * x_in[k] + rh[k] * st.h[(size_t)k];
-            gates[(size_t)j] = s;
-        }
+        core_packed_linear::run_dual(W.lstm_ih, W.lstm_hh, x_in, st.h.data(), gates, n_threads);
     }
     auto sig = [](float v) { return 1.0f / (1.0f + expf(-v)); };
     h_out.resize((size_t)H);
@@ -1460,31 +1496,96 @@ static void gigaam_lstm_step(const gigaam_decode_weights& W, const float* x_in, 
 // (the blueprint's `torch.zeros((batch, 1, pred_hidden))` branch), otherwise
 // the embedding row for `token_id`.
 static void gigaam_predictor_step(const gigaam_decode_weights& W, const int* token_id, gigaam_lstm_state& st,
-                                  std::vector<float>& pred_out) {
+                                  std::vector<float>& pred_out, int n_threads) {
     std::vector<float> x((size_t)W.H, 0.0f);
     if (token_id)
         std::memcpy(x.data(), W.embed.data() + (size_t)(*token_id) * W.H, (size_t)W.H * sizeof(float));
-    gigaam_lstm_step(W, x.data(), st, pred_out);
+    gigaam_lstm_step(W, x.data(), st, pred_out, n_threads);
 }
 
-static void gigaam_joint_proj_enc(const gigaam_decode_weights& W, const float* enc_t, std::vector<float>& out) {
-    out.resize((size_t)W.Jh);
-    gemv_bias(W.enc_w.data(), W.enc_b.data(), enc_t, W.Jh, W.D, out.data());
-}
-
-// joint_net(enc(f) + pred(g)) — RAW logits. The blueprint's log_softmax is
-// argmax-invariant, so greedy decode skips it; the diff harness compares the
-// same raw values (see gigaam.py's joint_logits_t0).
-static void gigaam_joint_step_cpu(const gigaam_decode_weights& W, const float* proj_enc, const float* pred_u,
-                                  std::vector<float>& logits) {
-    std::vector<float> mid((size_t)W.Jh);
-    gemv_bias(W.pred_w.data(), W.pred_b.data(), pred_u, W.Jh, W.H, mid.data());
-    for (int i = 0; i < W.Jh; i++) {
-        const float v = proj_enc[i] + mid[(size_t)i];
-        mid[(size_t)i] = v > 0.0f ? v : 0.0f; // ReLU
+// ReLU(enc(f) + pred(g)) — the joint_net input; proj_enc and pred_proj
+// already carry their biases.
+static void gigaam_joint_hidden(int Jh, const float* proj_enc, const float* pred_proj, float* mid) {
+    for (int i = 0; i < Jh; i++) {
+        const float v = proj_enc[i] + pred_proj[i];
+        mid[i] = v > 0.0f ? v : 0.0f;
     }
+}
+
+struct gigaam_argmax_part {
+    float v;
+    int i;
+};
+
+// joint_net's output layer for n_cols hidden vectors — RAW logits. The
+// blueprint's log_softmax is argmax-invariant, so greedy decode skips it;
+// the diff harness compares the same raw values (see gigaam.py's
+// joint_logits_t0). `tok[c]` gets the first index of column c's maximum,
+// exactly what the sequential `if (logits[v] > best)` scan returns: each
+// worker scans its own rows and the partial winners are merged in row order
+// with the same strict comparison.
+static void gigaam_joint_out(const gigaam_decode_weights& W, const float* mid, int n_cols, float* logits, int* tok,
+                             int n_threads, std::vector<gigaam_argmax_part>& part) {
+    const auto& L = W.out;
+    const int C = W.C;
+    if (W.use_blas) {
+        gigaam_linear(W, L, mid, (size_t)W.Jh, n_cols, logits, (size_t)C, 1);
+        for (int c = 0; c < n_cols; c++) {
+            const float* lg = logits + (size_t)c * C;
+            int best_i = 0;
+            float best = lg[0];
+            for (int v = 1; v < C; v++) {
+                if (lg[v] > best) {
+                    best = lg[v];
+                    best_i = v;
+                }
+            }
+            tok[c] = best_i;
+        }
+        return;
+    }
+    const int nb = L.n_blocks;
+    part.assign((size_t)n_cols * nb, gigaam_argmax_part{0.0f, -1});
+    core_parallel::for_each_chunk_work(nb, n_threads, (uint64_t)L.n_in * L.width * n_cols,
+                                       core_packed_linear::min_work_per_thread, [&](int b0, int b1) {
+                                           core_packed_linear::run_blocks(L, mid, (size_t)W.Jh, n_cols, logits,
+                                                                          (size_t)C, b0, b1);
+                                           const int r0 = b0 * L.width, r1 = std::min(b1 * L.width, C);
+                                           for (int c = 0; c < n_cols; c++) {
+                                               const float* lg = logits + (size_t)c * C;
+                                               int best_i = -1;
+                                               float best = -INFINITY;
+                                               for (int v = r0; v < r1; v++) {
+                                                   if (lg[v] > best) {
+                                                       best = lg[v];
+                                                       best_i = v;
+                                                   }
+                                               }
+                                               part[(size_t)c * nb + b0] = {best, best_i};
+                                           }
+                                       });
+    for (int c = 0; c < n_cols; c++) {
+        const gigaam_argmax_part* p = part.data() + (size_t)c * nb;
+        int best_i = 0;
+        float best = logits[(size_t)c * C];
+        for (int b = 0; b < nb; b++) {
+            if (p[b].i >= 0 && p[b].v > best) {
+                best = p[b].v;
+                best_i = p[b].i;
+            }
+        }
+        tok[c] = best_i;
+    }
+}
+
+// Single (proj_enc, pred_out) joint, for the C API.
+static void gigaam_joint_step_cpu(const gigaam_decode_weights& W, const float* proj_enc, const float* pred_u,
+                                  std::vector<float>& logits, int n_threads) {
+    std::vector<float> pred_proj((size_t)W.Jh), mid((size_t)W.Jh);
+    gigaam_linear(W, W.pred, pred_u, (size_t)W.H, 1, pred_proj.data(), (size_t)W.Jh, n_threads);
+    gigaam_joint_hidden(W.Jh, proj_enc, pred_proj.data(), mid.data());
     logits.resize((size_t)W.C);
-    gemv_bias(W.out_w.data(), W.out_b.data(), mid.data(), W.C, W.Jh, logits.data());
+    gigaam_linear(W, W.out, mid.data(), (size_t)W.Jh, 1, logits.data(), (size_t)W.C, n_threads);
 }
 
 // ===========================================================================
@@ -1498,80 +1599,120 @@ struct gigaam_emitted {
     float p;
 };
 
-// RNNTGreedyDecoding._greedy_decode. The blueprint recomputes
-// `predict(last_label, dec_state)` at the top of every inner iteration, but
-// with (last_label, dec_state) unchanged that call is pure — so carrying the
-// cached predictor output forward is equivalent and halves the LSTM work.
+// Frames the joint is evaluated for at once with one predictor state — the
+// reference's own window (RNNTJoint.supports_frame_windows, 8 frames).
+static constexpr int GIGAAM_JOINT_WINDOW = 8;
+
+// RNNTGreedyDecoding.decode. Like the reference, the joint runs on a window
+// of up to 8 frames with the current predictor state; the first non-blank
+// frame emits, and the frames after it are evaluated again with the new
+// state. That is the frame-by-frame greedy loop (at most max_symbols
+// emissions per frame) computed in fewer, wider steps: every column is an
+// independent dot product with the scalar loop's rounding, so each logit —
+// and each emitted token — is the one the frame-by-frame loop produces.
+// The encoder side of the joint is projected for all frames in one batch,
+// and the predictor output and its projection are carried between emissions
+// (the blueprint recomputes predict(last_label, dec_state) at the top of
+// every inner iteration, but with (last_label, dec_state) unchanged that
+// call is pure).
 static std::vector<gigaam_emitted> gigaam_rnnt_decode(gigaam_context* ctx, const float* enc, int T_enc, int d_model) {
     gigaam_init_decode_weights(ctx);
     const auto& W = ctx->dec;
     const int blank_id = (int)ctx->model.hparams.blank_id;
     const int max_symbols = ctx->max_symbols > 0 ? ctx->max_symbols : 10;
+    const int nt = gigaam_step_threads(ctx);
+    // cblas keeps the frame-by-frame order (one sgemv per evaluated frame).
+    const int window = W.use_blas ? 1 : GIGAAM_JOINT_WINDOW;
 
     std::vector<gigaam_emitted> emitted;
+    if (T_enc <= 0)
+        return emitted;
+
+    std::vector<float> proj_e((size_t)T_enc * W.Jh);
+    gigaam_linear(W, W.enc, enc, (size_t)d_model, T_enc, proj_e.data(), (size_t)W.Jh, ctx->n_threads);
+
     gigaam_lstm_state st;
     st.init(W.H);
+    std::vector<float> pred_out, pred_proj((size_t)W.Jh);
+    gigaam_predictor_step(W, nullptr, st, pred_out, nt); // predict(None, None)
+    gigaam_linear(W, W.pred, pred_out.data(), (size_t)W.H, 1, pred_proj.data(), (size_t)W.Jh, nt);
 
-    std::vector<float> pred_out;
-    gigaam_predictor_step(W, nullptr, st, pred_out); // predict(None, None)
+    std::vector<float> mid((size_t)window * W.Jh), logits((size_t)window * W.C);
+    std::vector<int> tok((size_t)window);
+    std::vector<gigaam_argmax_part> part;
+    int t = 0, repeats = 0;
+    while (t < T_enc) {
+        const int n = std::min(window, T_enc - t);
+        for (int c = 0; c < n; c++)
+            gigaam_joint_hidden(W.Jh, proj_e.data() + (size_t)(t + c) * W.Jh, pred_proj.data(),
+                                mid.data() + (size_t)c * W.Jh);
+        gigaam_joint_out(W, mid.data(), n, logits.data(), tok.data(), nt, part);
 
-    std::vector<float> proj_e, logits;
-    for (int t = 0; t < T_enc; t++) {
-        gigaam_joint_proj_enc(W, enc + (size_t)t * d_model, proj_e);
+        int c = 0;
+        while (c < n && tok[(size_t)c] == blank_id)
+            c++;
+        if (c == n) { // all blank: move past the window
+            t += n;
+            repeats = 0;
+            continue;
+        }
+        t += c;
+        repeats = c > 0 ? 1 : repeats + 1;
+        const int id = tok[(size_t)c];
 
-        for (int sym = 0; sym < max_symbols; sym++) {
-            gigaam_joint_step_cpu(W, proj_e.data(), pred_out.data(), logits);
+        // softmax probability of the emitted token (for the token/word
+        // confidence fields; not used by the decode itself)
+        const float* lg = logits.data() + (size_t)c * W.C;
+        const float maxl = lg[id];
+        float sum = 0.0f;
+        for (int v = 0; v < W.C; v++)
+            sum += expf(lg[v] - maxl);
+        emitted.push_back({id, t, t + 1, 1.0f / sum});
 
-            int tok = 0;
-            float best = logits[0];
-            for (int v = 1; v < W.C; v++) {
-                if (logits[(size_t)v] > best) {
-                    best = logits[(size_t)v];
-                    tok = v;
-                }
-            }
-            if (tok == blank_id)
-                break;
-
-            // softmax probability of the emitted token (for the token/word
-            // confidence fields; not used by the decode itself)
-            float maxl = best, sum = 0.0f;
-            for (int v = 0; v < W.C; v++)
-                sum += expf(logits[(size_t)v] - maxl);
-
-            emitted.push_back({tok, t, t + 1, 1.0f / sum});
-            gigaam_predictor_step(W, &tok, st, pred_out);
+        gigaam_predictor_step(W, &id, st, pred_out, nt);
+        gigaam_linear(W, W.pred, pred_out.data(), (size_t)W.H, 1, pred_proj.data(), (size_t)W.Jh, nt);
+        if (repeats >= max_symbols) { // max_symbols_per_step reached on this frame
+            t++;
+            repeats = 0;
         }
     }
     return emitted;
 }
 
-// CTCGreedyDecoding.decode: argmax, collapse repeats, drop blanks.
+// CTCGreedyDecoding.decode: argmax, collapse repeats, drop blanks. The head
+// runs on blocks of frames (one weight pass per four frames).
 static std::vector<gigaam_emitted> gigaam_ctc_decode(gigaam_context* ctx, const float* enc, int T_enc, int d_model) {
     gigaam_init_decode_weights(ctx);
     const auto& W = ctx->dec;
     const int blank_id = (int)ctx->model.hparams.blank_id;
+    const int chunk = W.use_blas ? 1 : 64;
 
     std::vector<gigaam_emitted> emitted;
-    std::vector<float> logits((size_t)W.C);
+    std::vector<float> logits((size_t)chunk * W.C);
     int prev = -1;
-    for (int t = 0; t < T_enc; t++) {
-        gemv_bias(W.ctc_w.data(), W.ctc_b.data(), enc + (size_t)t * d_model, W.C, W.D, logits.data());
-        int tok = 0;
-        float best = logits[0];
-        for (int v = 1; v < W.C; v++) {
-            if (logits[(size_t)v] > best) {
-                best = logits[(size_t)v];
-                tok = v;
+    for (int t0 = 0; t0 < T_enc; t0 += chunk) {
+        const int n = std::min(chunk, T_enc - t0);
+        gigaam_linear(W, W.ctc, enc + (size_t)t0 * d_model, (size_t)d_model, n, logits.data(), (size_t)W.C,
+                      ctx->n_threads);
+        for (int i = 0; i < n; i++) {
+            const int t = t0 + i;
+            const float* lg = logits.data() + (size_t)i * W.C;
+            int tok = 0;
+            float best = lg[0];
+            for (int v = 1; v < W.C; v++) {
+                if (lg[v] > best) {
+                    best = lg[v];
+                    tok = v;
+                }
             }
+            if (tok != blank_id && tok != prev) {
+                float sum = 0.0f;
+                for (int v = 0; v < W.C; v++)
+                    sum += expf(lg[v] - best);
+                emitted.push_back({tok, t, t + 1, 1.0f / sum});
+            }
+            prev = tok;
         }
-        if (tok != blank_id && tok != prev) {
-            float sum = 0.0f;
-            for (int v = 0; v < W.C; v++)
-                sum += expf(logits[(size_t)v] - best);
-            emitted.push_back({tok, t, t + 1, 1.0f / sum});
-        }
-        prev = tok;
     }
     return emitted;
 }
@@ -1921,9 +2062,9 @@ extern "C" float* gigaam_ctc_log_probs(struct gigaam_context* ctx, const float* 
     auto* out = (float*)malloc((size_t)T_enc * W.C * sizeof(float));
     if (!out)
         return nullptr;
+    gigaam_linear(W, W.ctc, enc_frames, (size_t)d_model, T_enc, out, (size_t)W.C, ctx->n_threads);
     for (int t = 0; t < T_enc; t++) {
         float* row = out + (size_t)t * W.C;
-        gemv_bias(W.ctc_w.data(), W.ctc_b.data(), enc_frames + (size_t)t * d_model, W.C, W.D, row);
         // CTCHead ends in log_softmax; reproduce it so the values (not just
         // the argmax) match the reference dump.
         float mx = row[0];
@@ -1950,8 +2091,7 @@ extern "C" float* gigaam_joint_project_encoder(struct gigaam_context* ctx, const
     auto* out = (float*)malloc((size_t)T_enc * W.Jh * sizeof(float));
     if (!out)
         return nullptr;
-    for (int t = 0; t < T_enc; t++)
-        gemv_bias(W.enc_w.data(), W.enc_b.data(), enc_frames + (size_t)t * d_model, W.Jh, W.D, out + (size_t)t * W.Jh);
+    gigaam_linear(W, W.enc, enc_frames, (size_t)d_model, T_enc, out, (size_t)W.Jh, ctx->n_threads);
     if (out_joint_hidden)
         *out_joint_hidden = W.Jh;
     return out;
@@ -1965,7 +2105,7 @@ extern "C" float* gigaam_predictor_initial(struct gigaam_context* ctx, int* out_
     gigaam_lstm_state st;
     st.init(W.H);
     std::vector<float> pred_out;
-    gigaam_predictor_step(W, nullptr, st, pred_out);
+    gigaam_predictor_step(W, nullptr, st, pred_out, 1);
     auto* out = (float*)malloc((size_t)W.H * sizeof(float));
     if (!out)
         return nullptr;
@@ -1982,7 +2122,7 @@ extern "C" float* gigaam_joint_step(struct gigaam_context* ctx, const float* pro
     gigaam_init_decode_weights(ctx);
     const auto& W = ctx->dec;
     std::vector<float> logits;
-    gigaam_joint_step_cpu(W, proj_enc, pred_out, logits);
+    gigaam_joint_step_cpu(W, proj_enc, pred_out, logits, 1);
     auto* out = (float*)malloc((size_t)W.C * sizeof(float));
     if (!out)
         return nullptr;
