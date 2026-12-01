@@ -117,7 +117,9 @@ def main():
     gates = {
         "q4_k_new zh CER within 0.05 of F16": q4n["err"] <= f16["err"] + 0.05,
         "q8_0_new zh CER within 0.02 of F16": q8n["err"] <= f16["err"] + 0.02,
-        "no Thai chars in new q4_k / q8_0 zh": q4n["thai"] == 0 and q8n["thai"] == 0,
+        # F16 itself leaks a few Thai chars (2/20 utts on the first run), so the
+        # quantized files are held to F16's level, not to zero.
+        "new q4_k / q8_0 leak no more Thai than F16": q4n["thai"] <= f16["thai"] and q8n["thai"] <= f16["thai"],
         "en WER new q4_k within 0.03 of F16": res[("q4_k_new", "en")]["err"] <= res[("f16", "en")]["err"] + 0.03,
         "control (old recipe) reproduces the failure": ctlr["err"] > f16["err"] + 0.2 or ctlr["thai"] > 0,
     }
@@ -137,13 +139,14 @@ def main():
     from huggingface_hub import HfApi
     api = HfApi(token=os.environ["HF_TOKEN"])
     msg = "Requantize with joint/decoder.embed/prompt_kernel at source precision (CrispASR #613)"
-    for repo, keys in ((REPO_A[0], ("q4_k_new",)), (REPO_B[0], ("q4_k_new", "q8_0_new"))):
+    # Only Q4_K is replaced: the published Q8_0 already matches F16 (#613 run 46641748961).
+    for repo, keys in ((REPO_A[0], ("q4_k_new",)), (REPO_B[0], ("q4_k_new",))):
         for k in keys:
             api.upload_file(path_or_fileobj=str(m[k]), path_in_repo=Path(m[k]).name, repo_id=repo,
                             commit_message=msg)
     import requests
     from huggingface_hub import hf_hub_url
-    for repo, keys in ((REPO_A[0], ("q4_k_new",)), (REPO_B[0], ("q4_k_new", "q8_0_new"))):
+    for repo, keys in ((REPO_A[0], ("q4_k_new",)), (REPO_B[0], ("q4_k_new",))):
         for k in keys:
             s = requests.Session()
             s.trust_env = False
@@ -152,7 +155,7 @@ def main():
                 h.update(b)
             if h.hexdigest() != files[k]["sha256"]:
                 raise SystemExit(f"readback mismatch {repo} {k}")
-    C.summary(["", "Published new q4_k to both repos and q8_0 to the 0.6b repo; anonymous readback matches."])
+    C.summary(["", "Published the new q4_k to both repos; anonymous readback matches."])
 
 
 if __name__ == "__main__":
