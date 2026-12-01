@@ -868,6 +868,20 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                __func__);
     }
 
+    // Nemotron streaming RNN-T (arch "nemotron", #613): same joint argmax as
+    // parakeet, but over a 13088-token multilingual vocab, plus the language
+    // prompt projection (prompt_kernel.*). Quantizing them leaked rare-script
+    // tokens (Thai U+0E48 runs) into Mandarin output. All are tiny next to the
+    // encoder. Override with CRISPASR_NEMOTRON_QUANT_ALL=1.
+    const bool is_nemotron = (arch == "nemotron");
+    const char* env_nemotron_all = std::getenv("CRISPASR_NEMOTRON_QUANT_ALL");
+    const bool nemotron_quant_all = env_nemotron_all && *env_nemotron_all && *env_nemotron_all != '0';
+    if (is_nemotron && !nemotron_quant_all) {
+        printf("%s: nemotron — keeping joint.*, decoder.embed.* and prompt_kernel.* at source precision "
+               "(override with CRISPASR_NEMOTRON_QUANT_ALL=1)\n",
+               __func__);
+    }
+
     // Sidon speech restoration (arch "sidon"): w2v-BERT predictor + continuous
     // DAC. The 64 attention/FFN matrices (1024x1024, 1024x4096) are the bulk and
     // quantize normally; the DAC decoder is 3-D conv and is skipped by ok_dims.
@@ -1137,6 +1151,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                sname.find("fast_embeddings") == 0 || sname.find("fast_output") == 0)) &&
             !(is_parakeet && parakeet_is_rnnt && !parakeet_quant_all &&
               (sname.find("joint.") == 0 || sname.find("decoder.embed") == 0)) &&
+            !(is_nemotron && !nemotron_quant_all &&
+              (sname.find("joint.") == 0 || sname.find("decoder.embed") == 0 || sname.find("prompt_kernel.") == 0)) &&
             // encoder.pre.* stays unquantized for the same reason it is F32 in the
             // converter: the mel is un-normalized log-mel, so the subsampling convs
             // carry large values whose rounding error cascades through all 16 blocks.
