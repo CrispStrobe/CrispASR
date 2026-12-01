@@ -1,9 +1,10 @@
-# GigaAM-v3 / GigaAM-v4 port — PLAN
+# GigaAM-v3 / GigaAM-v4 / GigaAM-Multilingual-v2 port — PLAN
 
 Port of [`ai-sage/GigaAM-v3`](https://huggingface.co/ai-sage/GigaAM-v3) — Russian
 ASR, 16-layer rotary Conformer (220 M) + CTC or RNN-T head — and of
-[`ai-sage/GigaAM-v4`](https://huggingface.co/ai-sage/GigaAM-v4) (offline, see
-"GigaAM-v4" at the end).
+[`ai-sage/GigaAM-v4`](https://huggingface.co/ai-sage/GigaAM-v4) and
+[`ai-sage/GigaAM-Multilingual-v2`](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2)
+(offline, see "GigaAM-v4" and "GigaAM-Multilingual-v2" at the end).
 
 ## NOW — active work
 
@@ -191,13 +192,79 @@ encoder differs by ~1e-4 rms and the transcripts above were still identical.
 
 ### Not done / follow-ups
 
-- **Streaming** (160 / 320 / 640 ms chunks, `GigaAMStreaming`), GigaAM's own
-  long-form VAD (`vad.safetensors`) and the language-conditioned
-  GigaAM-Multilingual-v2 are not ported.
-- **`-l en`.** The adapter keeps `sole_language() == "ru"`, which the CLI
-  checks before the model is loaded, so `-l en` is rejected for v4 too;
-  English audio is transcribed under the default `-l auto` (or `-l ru`) —
-  the model has no language input either way.
+- **Streaming** (160 / 320 / 640 ms chunks, `GigaAMStreaming`) and GigaAM's
+  own long-form VAD (`vad.safetensors`) are not ported.
+- **`-l en`.** v4 has no language input, and the CLI keeps rejecting `-l en`
+  for it before the model is loaded (now through
+  `sole_language_for_model()`, which reads the file; see
+  "GigaAM-Multilingual-v2" for the model that does take a language). English
+  audio is transcribed under the default `-l auto` (or `-l ru`).
 - **Registry / published GGUFs**: none yet; `-m auto` still resolves to v3.
 - **Long audio** goes through the CLI's chunking (30 s default), which is
   also upstream's `transcribe` limit (`LONGFORM_THRESHOLD`).
+
+## GigaAM-Multilingual-v2 (#618, offline)
+
+Port of [`ai-sage/GigaAM-Multilingual-v2`](https://huggingface.co/ai-sage/GigaAM-Multilingual-v2)
+(revision `rnnt`) — 21 languages, the v4 Zapformer grown to 776 M parameters
+with a language input (architecture: `docs/architecture.md#gigaam`,
+"GigaAM-Multilingual-v2"). Same runtime, backend and converter.
+
+- **Converter**: `models/convert-gigaam-v4-to-gguf.py --revision rnnt --head
+  e2e|raw`. Writes `gigaam.zap.activation = "swish"`, `gigaam.max_symbols = 3`,
+  `gigaam.lang.codes` / `gigaam.lang.default` and the `lang.*` tensors (F32)
+  — and nothing new for v4, whose GGUFs come out byte-identical. Rejected:
+  activations other than SiLU / swish, a late fusion other than the ReLU
+  MLP, `unknown_policy` other than `raise` (`modeling_gigaam.py` does not
+  read it and always raises), FiLM tensors that do not match the config's
+  placement.
+- **Runtime**: shifted Swish (`zap_activate`), FiLM after the listed layers,
+  late fusion after the final norm; the hint's embedding is computed on the
+  host and is the graph input `lang_emb`. C ABI: `gigaam_n_languages`,
+  `gigaam_language_code`, `gigaam_get_language`, `gigaam_set_language`,
+  `gigaam_check_language_file` (metadata only).
+- **Language surfaces**: CLI `-l` (`auto` default, `CAP_LANGUAGE_DETECT` once
+  the model is loaded so no whisper-tiny LID runs; the pre-init guard asks
+  `sole_language_for_model()`, which for gigaam reads the file — v3 / v4
+  stay "ru"), session per-call / sticky language, server `language` field
+  (checked against the file's list, 400 on an unknown code).
+- **Reference**: `tools/reference_backends/gigaam.py` with `GIGAAM_LANGUAGE`;
+  `crispasr-diff gigaam` reads the same variable.
+
+### Acceptance
+
+`crispasr-diff gigaam` against the dump of `modeling_gigaam.py`
+(`ai-sage/GigaAM-Multilingual-v2@rnnt` c21483b5, fp32), CPU (x86-64,
+AVX-512), F16: every stage PASS with cos 1.000000 on Russian (example.wav,
+a 45 s lecture with an odd frame count), English (`sample_16k.wav`, a
+LibriSpeech clip), German, Kazakh and Romanian FLEURS clips, with `auto` and
+with `ru-en`, `kk`, `ro` hints; encoder_output max_abs ≤ 4.7e-5, each
+stack's output ≤ 6e-6; the manual and the flash attention path. Q8_0:
+encoder cos_min 0.991–0.993, transcripts still identical on those clips.
+
+CLI transcripts (`crispasr -ck 0 -l …`) against the PyTorch transcripts of
+the same audio, 30 clip/hint pairs per head (13 clips with `auto`, the same
+with their language or `ru-en`, two pieces of concatenated voice commands
+with `ru`, two Romanian clips): F16 e2e 30/30, raw 30/30 byte-identical;
+Q8_0 e2e 27/30, raw 28/30 (one spelling, punctuation, one English word, and
+where the cut falls in the voice-command piece, which PyTorch itself
+truncates).
+
+WER, FLEURS test, 300 random utterances per language, e2e Q8_0, `-l auto`,
+whole utterance, transcribe.cpp's scorer (whisper_normalizer + jiwer):
+
+| ru | en | de | kk | ro |
+|---|---|---|---|---|
+| 3.96 % | 4.50 % | 3.87 % | 4.54 % | 4.30 % |
+
+GigaAM-v3 / v4, moonshine-tiny and whisper base: same transcripts and `-l`
+exit codes as `main`; v4 GGUFs from this converter are byte-identical.
+
+### Not done / follow-ups
+
+- Streaming and GigaAM's long-form VAD, as for v4.
+- No published GGUFs / registry entry.
+- On long chunks made of many short phrases with pauses (25 s of voice
+  commands) the checkpoint can drop words or return nothing at full
+  context — PyTorch does the same. Cutting at pauses avoids it (the PyTorch
+  long-form path, which cuts with GigaAM's own VAD, does not show it).

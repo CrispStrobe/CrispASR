@@ -1,4 +1,5 @@
-// gigaam.h — public C API for the ai-sage/GigaAM-v3 and GigaAM-v4 ggml runtime
+// gigaam.h — public C API for the ai-sage/GigaAM-v3, GigaAM-v4 and
+// GigaAM-Multilingual-v2 ggml runtime
 //
 // GigaAM-v3: Russian ASR. A 16-layer rotary Conformer encoder (220 M params)
 // with either a CTC head or an RNN-Transducer head, in four shipped flavours:
@@ -20,15 +21,22 @@
 //   gigaam-v4-e2e-ctc    charwise, 145 / 60 characters
 //   gigaam-v4-raw-ctc
 //
+// GigaAM-Multilingual-v2: the same Zapformer family, larger, with a language
+// input — 21 languages, RNN-T heads only:
+//
+//   gigaam-multilingual-v2-e2e-rnnt   SentencePiece, 4026 pieces
+//   gigaam-multilingual-v2-raw-rnnt   SentencePiece, 2026 pieces
+//
 // A single GGUF carries the encoder kind (`gigaam.encoder_type`, absent =
-// v3 Conformer), the head type (`gigaam.head_type`) and tokenizer kind
-// (`gigaam.tokenizer_type`), so one runtime serves all eight.
+// v3 Conformer), the head type (`gigaam.head_type`), the tokenizer kind
+// (`gigaam.tokenizer_type`) and, for Multilingual-v2, its languages
+// (`gigaam.lang.codes`), so one runtime serves all of them.
 //
 // Models come from GGUF files produced by:
 //   python models/convert-gigaam-to-gguf.py --model <dir|repo> --revision <rev>
 //          --output X.gguf                                       (v3)
 //   python models/convert-gigaam-v4-to-gguf.py --model <dir|repo> --revision <rnnt|ctc>
-//          --head <e2e|raw> --output X.gguf                      (v4)
+//          --head <e2e|raw> --output X.gguf                      (v4, Multilingual-v2)
 
 #pragma once
 
@@ -112,15 +120,45 @@ int gigaam_is_rnnt(struct gigaam_context* ctx);
 // 1 iff the tokenizer is SentencePiece (0 = charwise). SentencePiece models
 // are the `e2e_*` ones and emit punctuation + capitalisation.
 int gigaam_is_spm(struct gigaam_context* ctx);
-// 1 iff the encoder is GigaAM-v4's Zapformer (0 = the v3 Conformer).
+// 1 iff the encoder is the Zapformer of GigaAM-v4 / Multilingual-v2 (0 = the
+// v3 Conformer).
 int gigaam_is_zapformer(struct gigaam_context* ctx);
 // Approximate encoder frame count for n_samples (for memory policy).
 int gigaam_est_enc_frames(struct gigaam_context* ctx, int n_samples);
 
 // Max symbols the RNN-T greedy decoder may emit per encoder frame.
-// Matches RNNTGreedyDecoding(max_symbols_per_step=10). <= 0 restores the
-// default. No effect on CTC heads.
+// Matches RNNTGreedyDecoding(max_symbols_per_step): 10 for v3 / v4, 3 for
+// Multilingual-v2. <= 0 restores the model's value. No effect on CTC heads.
 void gigaam_set_max_symbols(struct gigaam_context* ctx, int max_symbols);
+
+// ---- Language hint (GigaAM-Multilingual-v2) ----
+//
+// Multilingual-v2 conditions its encoder on a language hint:
+//   "auto"           the model's own "auto" slot (the default)
+//   "ru", "de", ...  one of the checkpoint's languages
+//   "ru-en"          a mixture: the named languages weighted equally
+// Parts are case-insensitive; "kz" is an alias of "kk". A part after the
+// first that is not a language of the checkpoint but looks like a region
+// subtag (two letters or three digits) is ignored, so "en-US" means "en" and
+// "pt-BR" means "pt". v3 and v4 have no language input.
+
+// Number of languages the model is conditioned on (21 for Multilingual-v2),
+// 0 for a model without a language input (v3, v4).
+int gigaam_n_languages(struct gigaam_context* ctx);
+// Code of language i, 0 <= i < gigaam_n_languages(); NULL otherwise.
+const char* gigaam_language_code(struct gigaam_context* ctx, int i);
+// The current hint ("auto" after init), or NULL for a model without a
+// language input.
+const char* gigaam_get_language(struct gigaam_context* ctx);
+// Sets the hint for the following transcriptions. NULL or "" = "auto".
+// Returns 0 on success, -1 when a part names no language of this model
+// (the message goes to stderr and the previous hint stays). On v3 / v4 the
+// hint is ignored and 0 is returned.
+int gigaam_set_language(struct gigaam_context* ctx, const char* language);
+// Checks a hint against a GGUF without loading it (metadata only): 1 = the
+// model has a language input and the hint is valid for it, 0 = it has one and
+// the hint is not valid, -1 = no language input (v3, v4) or unreadable file.
+int gigaam_check_language_file(const char* path, const char* language);
 
 // ---- Stage-level entry points (for crispasr-diff) ----
 // Each returns a malloc'd F32 buffer the caller must free(), or nullptr.

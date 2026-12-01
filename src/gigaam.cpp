@@ -1,9 +1,11 @@
-// gigaam.cpp — ai-sage/GigaAM-v3 and GigaAM-v4 ggml runtime
+// gigaam.cpp — ai-sage/GigaAM-v3, GigaAM-v4 and GigaAM-Multilingual-v2 ggml runtime
 //
 // v3: rotary Conformer encoder + CTC or RNN-Transducer head (Russian).
 // v4: Zapformer encoder + the same CTC / RNN-T heads (Russian + English);
 //     see the "GigaAM-v4: Zapformer encoder" section below. The GGUF says
 //     which with `gigaam.encoder_type`; the mel and the heads are shared.
+// Multilingual-v2: the Zapformer with a language input (21 languages, RNN-T);
+//     same section, plus "Language hints" for the hint parser.
 //
 // The blueprint is `modeling_gigaam.py` in the HF snapshot (trust_remote_code),
 // which is the code that actually runs the model — every decision below is
@@ -89,6 +91,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -188,6 +191,19 @@ struct gigaam_hparams {
     bool zapformer = false;
     std::vector<int> zap_frontend_channels; // 3 convolutions
     float zap_norm_eps = 1e-6f;
+    // `gigaam.zap.activation`: false = SiLU (v4, and every GGUF without the
+    // key), true = the shifted Swish pair of Multilingual-v2.
+    bool zap_swish = false;
+
+    // RNNTGreedyDecoding(max_symbols_per_step): 10 for v3 / v4, 3 for
+    // Multilingual-v2 (`gigaam.max_symbols`).
+    uint32_t max_symbols = 10;
+
+    // Multilingual-v2 language conditioning: the checkpoint's language codes
+    // (slot i + 1; slot 0 is "auto") and the default hint. Empty = the model
+    // has no language input.
+    std::vector<std::string> lang_codes;
+    std::string lang_default = "auto";
 };
 
 // ===========================================================================
@@ -226,6 +242,8 @@ struct gigaam_zap_layer {
     ggml_tensor *conv_out_w = nullptr, *conv_out_b = nullptr;
     ggml_tensor *ff2_in_w = nullptr, *ff2_in_b = nullptr, *ff2_out_w = nullptr, *ff2_out_b = nullptr;
     ggml_tensor* norm_w = nullptr;
+    // Multilingual-v2: FiLM projection after this layer (embedding -> 2 * dim), or nullptr
+    ggml_tensor *film_w = nullptr, *film_b = nullptr;
 };
 
 struct gigaam_zap_stack {
@@ -284,6 +302,14 @@ struct gigaam_model {
     // without it, or past its end, RoPE is computed by ggml_rope_ext.
     ggml_tensor *zap_rope_cos = nullptr, *zap_rope_sin = nullptr;
 
+    // Multilingual-v2 language conditioning. The embedding table (slots x
+    // dim) is read to the host: a hint only ever needs one weighted sum of
+    // its rows. Late fusion: enc + out(ReLU(in([enc, embedding]))).
+    std::vector<float> lang_table;
+    int lang_slots = 0, lang_dim = 0;
+    ggml_tensor *lang_fusion_in_w = nullptr, *lang_fusion_in_b = nullptr;
+    ggml_tensor *lang_fusion_out_w = nullptr, *lang_fusion_out_b = nullptr;
+
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     core_conformer::PwRepackBuf pw_q8;
@@ -309,7 +335,12 @@ struct gigaam_context {
     gigaam_decode_weights dec;
 
     int n_threads = 4;
-    int max_symbols = 10; // RNNTGreedyDecoding(max_symbols_per_step=10)
+    int max_symbols = 10; // RNNTGreedyDecoding(max_symbols_per_step); the model's value after load
+
+    // Multilingual-v2: the current language hint and its embedding (lang_dim
+    // floats), fed to the encoder graph as "lang_emb".
+    std::string lang_hint;
+    std::vector<float> lang_emb;
 };
 
 // ===========================================================================
@@ -425,6 +456,69 @@ static bool gigaam_read_zap_geometry(gigaam_model& model, gguf_context* gctx) {
     return true;
 }
 
+// Multilingual-v2 language conditioning: the embedding table (to the host),
+// FiLM projections by global layer index, the late-fusion MLP. A GGUF
+// without `gigaam.lang.codes` has none of them.
+static bool gigaam_bind_language(gigaam_model& model) {
+    const auto& hp = model.hparams;
+    ggml_tensor* table = core_gguf::try_get(model.tensors, "lang.embedding.weight");
+    if (hp.lang_codes.empty()) {
+        if (table) {
+            fprintf(stderr, "gigaam: lang.embedding.weight without gigaam.lang.codes\n");
+            return false;
+        }
+        return true;
+    }
+    if (!table) {
+        fprintf(stderr, "gigaam: gigaam.lang.codes without lang.embedding.weight\n");
+        return false;
+    }
+    model.lang_dim = (int)table->ne[0];
+    model.lang_slots = (int)table->ne[1];
+    if (model.lang_slots < (int)hp.lang_codes.size() + 1) {
+        fprintf(stderr, "gigaam: %d language slots for %zu languages\n", model.lang_slots, hp.lang_codes.size());
+        return false;
+    }
+    model.lang_table = tensor_to_f32(table);
+
+    bool ok = true;
+    char buf[64];
+    int global = 0, n_film = 0;
+    for (auto& st : model.zap) {
+        for (auto& L : st.layers) {
+            snprintf(buf, sizeof(buf), "lang.film.%d.weight", global);
+            L.film_w = core_gguf::try_get(model.tensors, buf);
+            snprintf(buf, sizeof(buf), "lang.film.%d.bias", global);
+            L.film_b = core_gguf::try_get(model.tensors, buf);
+            if ((L.film_w != nullptr) != (L.film_b != nullptr) ||
+                (L.film_w && (L.film_w->ne[0] != model.lang_dim || L.film_w->ne[1] != 2 * st.dim ||
+                              L.film_b->ne[0] != 2 * st.dim))) {
+                fprintf(stderr, "gigaam: FiLM projection of layer %d does not fit (dim %d)\n", global, st.dim);
+                ok = false;
+            }
+            n_film += L.film_w != nullptr;
+            global++;
+        }
+    }
+    model.lang_fusion_in_w = core_gguf::try_get(model.tensors, "lang.fusion.in.weight");
+    model.lang_fusion_in_b = core_gguf::try_get(model.tensors, "lang.fusion.in.bias");
+    model.lang_fusion_out_w = core_gguf::try_get(model.tensors, "lang.fusion.out.weight");
+    model.lang_fusion_out_b = core_gguf::try_get(model.tensors, "lang.fusion.out.bias");
+    const bool fusion =
+        model.lang_fusion_in_w || model.lang_fusion_in_b || model.lang_fusion_out_w || model.lang_fusion_out_b;
+    if (fusion && !(model.lang_fusion_in_w && model.lang_fusion_in_b && model.lang_fusion_out_w &&
+                    model.lang_fusion_out_b && model.lang_fusion_in_w->ne[0] == (int64_t)hp.d_model + model.lang_dim &&
+                    model.lang_fusion_out_w->ne[1] == (int64_t)hp.d_model)) {
+        fprintf(stderr, "gigaam: incomplete or mis-shaped late-fusion tensors\n");
+        ok = false;
+    }
+    if (n_film == 0 && !fusion) {
+        fprintf(stderr, "gigaam: language codes but neither FiLM nor late fusion\n");
+        ok = false;
+    }
+    return ok;
+}
+
 // Tensors of the Zapformer encoder. The scalars (input_scale,
 // residual_scales, the final RmsNorm's scale and eps) are read back to the
 // host here: they only ever multiply whole tensors.
@@ -521,6 +615,9 @@ static bool gigaam_bind_zapformer(gigaam_model& model) {
         model.zap_rope_cos = model.zap_rope_sin = nullptr;
     }
 
+    if (!gigaam_bind_language(model))
+        ok = false;
+
     ggml_tensor* out_scale = require(model, "encoder.out_norm.scale");
     ggml_tensor* out_eps = require(model, "encoder.out_norm.eps");
     if (out_scale && out_eps) {
@@ -563,6 +660,18 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
         if (hp.zapformer && !gigaam_read_zap_geometry(model, gctx)) {
             core_gguf::free_metadata(gctx);
             return false;
+        }
+        hp.max_symbols = core_gguf::kv_u32(gctx, "gigaam.max_symbols", hp.max_symbols);
+        if (hp.zapformer) {
+            const std::string act = core_gguf::kv_str(gctx, "gigaam.zap.activation", "silu");
+            if (act != "silu" && act != "swish") {
+                fprintf(stderr, "gigaam: unknown gigaam.zap.activation '%s'\n", act.c_str());
+                core_gguf::free_metadata(gctx);
+                return false;
+            }
+            hp.zap_swish = act == "swish";
+            hp.lang_codes = core_gguf::kv_str_array(gctx, "gigaam.lang.codes");
+            hp.lang_default = core_gguf::kv_str(gctx, "gigaam.lang.default", "auto");
         }
 
         vocab.id_to_token = core_gguf::kv_str_array(gctx, "tokenizer.ggml.tokens");
@@ -669,6 +778,9 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
         fprintf(stderr, "gigaam: zapformer d_model=%u stacks=[%s] head=%s tokenizer=%s classes=%u vocab=%zu\n",
                 model.hparams.d_model, geo.c_str(), model.hparams.is_rnnt ? "rnnt" : "ctc",
                 model.hparams.is_spm ? "spm" : "charwise", model.hparams.num_classes, vocab.id_to_token.size());
+        if (!model.hparams.lang_codes.empty())
+            fprintf(stderr, "gigaam: %zu languages, default hint '%s'\n", model.hparams.lang_codes.size(),
+                    model.hparams.lang_default.c_str());
     } else {
         fprintf(stderr, "gigaam: d_model=%u layers=%u heads=%u ff=%u head=%s tokenizer=%s classes=%u vocab=%zu\n",
                 model.hparams.d_model, model.hparams.n_layers, model.hparams.n_heads, model.hparams.ff_dim,
@@ -959,6 +1071,19 @@ static ggml_cgraph* gigaam_build_graph_encoder(gigaam_context* ctx, int T_mel, b
 //
 // The last stack's output is left padded: the caller reads the first T
 // frames, which are contiguous, instead of cutting them in the graph.
+//
+// GigaAM-Multilingual-v2 is the same encoder, larger, with three additions
+// (all from `modeling_gigaam.py` of ai-sage/GigaAM-Multilingual-v2):
+//
+// activation  the constructor default "swish" instead of SiLU: SwishL in
+//            the ConvNeXt block, SwishR everywhere else (zap_activate).
+// FiLM        after layers 3, 7, 11, ... (global index across the stacks)
+//            x = x * (1 + gamma) + beta, [gamma, beta] = W * emb + b. The
+//            stack adds the FiLM'd output to its bypass.
+// late fusion after the final RmsNorm: enc + out(ReLU(in([enc ; emb]))),
+//            the embedding repeated over the frames.
+// `emb` is one vector per utterance (the hint's weighted mix of the language
+// embedding rows, computed on the host), the graph input "lang_emb".
 
 static ggml_tensor* zap_linear(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* x, ggml_tensor* b) {
     ggml_tensor* y = ggml_mul_mat(ctx0, w, x);
@@ -970,9 +1095,32 @@ static ggml_tensor* zap_rows(ggml_context* ctx0, ggml_tensor* x, int64_t start, 
     return ggml_cont(ctx0, ggml_view_2d(ctx0, x, count, x->ne[1], x->nb[1], (size_t)start * x->nb[0]));
 }
 
+// _zap_activation: SiLU, or (Multilingual-v2) the shifted Swish pair
+// SwishL / SwishR = silu(a * x + b) + c * x + d. `left` picks SwishL, which
+// only the frontend's ConvNeXt block uses.
+static ggml_tensor* zap_activate(ggml_context* ctx0, ggml_tensor* x, bool swish, bool left = false) {
+    if (!swish)
+        return ggml_silu(ctx0, x);
+    const float a = left ? 0.639521598815918f : 0.683202862739563f;
+    const float b = left ? -2.087040662765503f : -0.31602001190185547f;
+    const float c = left ? -0.021007252857089043f : -0.012898006476461887f;
+    const float d = left ? 0.2303316444158554f : 0.133248575988922f;
+    return ggml_add(ctx0, ggml_silu(ctx0, ggml_scale_bias(ctx0, x, a, b)), ggml_scale_bias(ctx0, x, c, d));
+}
+
 static ggml_tensor* zap_ff(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* in_w, ggml_tensor* in_b, ggml_tensor* out_w,
-                           ggml_tensor* out_b) {
-    return zap_linear(ctx0, out_w, ggml_silu(ctx0, zap_linear(ctx0, in_w, x, in_b)), out_b);
+                           ggml_tensor* out_b, bool swish) {
+    return zap_linear(ctx0, out_w, zap_activate(ctx0, zap_linear(ctx0, in_w, x, in_b), swish), out_b);
+}
+
+// LanguageFiLM: x * (1 + gamma) + beta, [gamma; beta] = W * emb + b.
+// x is (dim, n), emb (emb_dim, 1).
+static ggml_tensor* zap_film(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, ggml_tensor* emb) {
+    const int64_t dim = x->ne[0];
+    ggml_tensor* gb = ggml_add(ctx0, ggml_mul_mat(ctx0, w, emb), b); // (2 * dim, 1)
+    ggml_tensor* gamma = ggml_view_2d(ctx0, gb, dim, 1, gb->nb[1], 0);
+    ggml_tensor* beta = ggml_view_2d(ctx0, gb, dim, 1, gb->nb[1], (size_t)dim * ggml_element_size(gb));
+    return ggml_add(ctx0, ggml_mul(ctx0, x, ggml_scale_bias(ctx0, gamma, 1.0f, 1.0f)), beta);
 }
 
 // bias (C,) broadcast over a [W, H, C, 1] conv output
@@ -982,14 +1130,15 @@ static ggml_tensor* zap_conv_bias(ggml_context* ctx0, ggml_tensor* x, ggml_tenso
 
 // ZapformerFrontend + out projection. `mel` is (T_mel, n_mels) — ne[0]=T.
 // Returns (d_model, T).
-static ggml_tensor* zap_build_frontend(ggml_context* ctx0, ggml_tensor* mel, const gigaam_zap_frontend& f, int n_mels) {
+static ggml_tensor* zap_build_frontend(ggml_context* ctx0, ggml_tensor* mel, const gigaam_zap_frontend& f, int n_mels,
+                                       bool swish) {
     const int64_t T_mel = mel->ne[0];
     ggml_tensor* x = ggml_cont(ctx0, ggml_transpose(ctx0, mel)); // (n_mels, T): mel is the width
     x = ggml_reshape_4d(ctx0, x, n_mels, T_mel, 1, 1);
     x = ggml_pad_ext(ctx0, x, 1, 1, 2, 0, 0, 0, 0, 0); // mel ±1, two causal frames on the left
-    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv1_w, x, 1, 1, 0, 0, 1, 1), f.conv1_b));
-    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv2_w, x, 2, 2, 0, 1, 1, 1), f.conv2_b));
-    x = ggml_silu(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv3_w, x, 2, 2, 0, 1, 1, 1), f.conv3_b));
+    x = zap_activate(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv1_w, x, 1, 1, 0, 0, 1, 1), f.conv1_b), swish);
+    x = zap_activate(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv2_w, x, 2, 2, 0, 1, 1, 1), f.conv2_b), swish);
+    x = zap_activate(ctx0, zap_conv_bias(ctx0, ggml_conv_2d(ctx0, f.conv3_w, x, 2, 2, 0, 1, 1, 1), f.conv3_b), swish);
     const int64_t bins = x->ne[0], T = x->ne[1], C = x->ne[2]; // [bins, T, C]
 
     // ConvNeXt: causal depthwise 3x3, then two 1x1 convolutions as matmuls
@@ -998,7 +1147,7 @@ static ggml_tensor* zap_build_frontend(ggml_context* ctx0, ggml_tensor* mel, con
     y = zap_conv_bias(ctx0, ggml_conv_2d_dw_direct(ctx0, f.dw_w, y, 1, 1, 0, 0, 1, 1), f.dw_b);
     y = ggml_cont(ctx0, ggml_permute(ctx0, y, 1, 2, 0, 3)); // [bins, T, C] -> [C, bins, T]
     y = ggml_reshape_2d(ctx0, y, C, bins * T);
-    y = ggml_silu(ctx0, zap_linear(ctx0, f.pw1_w, y, f.pw1_b));
+    y = zap_activate(ctx0, zap_linear(ctx0, f.pw1_w, y, f.pw1_b), swish, /*left=*/true);
     y = zap_linear(ctx0, f.pw2_w, y, f.pw2_b);
     y = ggml_reshape_3d(ctx0, y, C, bins, T);
     x = ggml_add(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, x, 1, 2, 0, 3)), y); // [C, bins, T]
@@ -1052,11 +1201,11 @@ static ggml_tensor* zap_apply_rope(ggml_context* ctx0, ggml_tensor* x, const zap
 // when there are none).
 static ggml_tensor* zap_build_layer(ggml_context* ctx0, ggml_tensor* x0, const gigaam_zap_layer& L,
                                     const gigaam_zap_stack& st, const zap_rope& rope, ggml_tensor* valid, int n_keys,
-                                    float eps, bool use_flash) {
+                                    float eps, bool use_flash, bool swish) {
     const int64_t n = x0->ne[1];
     const int H = st.n_heads, qd = st.qdim, vd = st.vdim;
 
-    ggml_tensor* x = ggml_add(ctx0, x0, zap_ff(ctx0, x0, L.ff1_in_w, L.ff1_in_b, L.ff1_out_w, L.ff1_out_b));
+    ggml_tensor* x = ggml_add(ctx0, x0, zap_ff(ctx0, x0, L.ff1_in_w, L.ff1_in_b, L.ff1_out_w, L.ff1_out_b, swish));
 
     // ---- gated attention ----
     ggml_tensor* qk = zap_linear(ctx0, L.qk_w, ggml_mul(ctx0, ggml_rms_norm(ctx0, x0, eps), L.attn_norm_w), L.qk_b);
@@ -1113,10 +1262,10 @@ static ggml_tensor* zap_build_layer(ggml_context* ctx0, ggml_tensor* x0, const g
         y = ggml_conv_2d_dw_direct(ctx0, dw_w, y, 1, 1, (K - 1) / 2, 0, 1, 1);
         y = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, y, 1, 2, 0, 3)), d, n);
         y = ggml_add(ctx0, ggml_add(ctx0, y, L.conv_dw_b), mean);
-        y = ggml_silu(ctx0, ggml_mul(ctx0, y, gate));
+        y = zap_activate(ctx0, ggml_mul(ctx0, y, gate), swish);
         x = ggml_add(ctx0, x, zap_linear(ctx0, L.conv_out_w, y, L.conv_out_b));
 
-        x = ggml_add(ctx0, x, zap_ff(ctx0, x, L.ff2_in_w, L.ff2_in_b, L.ff2_out_w, L.ff2_out_b));
+        x = ggml_add(ctx0, x, zap_ff(ctx0, x, L.ff2_in_w, L.ff2_in_b, L.ff2_out_w, L.ff2_out_b, swish));
     }
 
     // norm(residual + 0.25 * (x - residual))
@@ -1152,7 +1301,7 @@ static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel,
     ggml_set_name(mel, "mel");
     ggml_set_input(mel);
 
-    ggml_tensor* x = zap_build_frontend(ctx0, mel, m.zap_pre, (int)hp.n_mels);
+    ggml_tensor* x = zap_build_frontend(ctx0, mel, m.zap_pre, (int)hp.n_mels, hp.zap_swish);
     const int T = (int)x->ne[1];
     if (dump) {
         ggml_tensor* snap = ggml_dup(ctx0, x);
@@ -1175,6 +1324,14 @@ static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel,
     ggml_tensor* pos = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T_pad);
     ggml_set_name(pos, "pos");
     ggml_set_input(pos);
+
+    // Multilingual-v2: the language embedding, one vector per utterance.
+    ggml_tensor* lang_emb = nullptr;
+    if (m.lang_dim > 0) {
+        lang_emb = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, m.lang_dim, 1);
+        ggml_set_name(lang_emb, "lang_emb");
+        ggml_set_input(lang_emb);
+    }
 
     const bool use_flash = ctx->params.use_flash || gigaam_flash_gate();
     for (size_t s = 0; s < m.zap.size(); s++) {
@@ -1209,7 +1366,10 @@ static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel,
         ggml_tensor* bypass = ggml_scale(ctx0, h, st.residual_scales[0]);
         ggml_tensor* cur = ggml_scale(ctx0, h, st.input_scale);
         for (size_t i = 0; i < st.layers.size(); i++) {
-            cur = zap_build_layer(ctx0, cur, st.layers[i], st, rope, stack_valid, n_keys, hp.zap_norm_eps, use_flash);
+            cur = zap_build_layer(ctx0, cur, st.layers[i], st, rope, stack_valid, n_keys, hp.zap_norm_eps, use_flash,
+                                  hp.zap_swish);
+            if (st.layers[i].film_w)
+                cur = zap_film(ctx0, cur, st.layers[i].film_w, st.layers[i].film_b, lang_emb);
             bypass = ggml_add(ctx0, bypass, ggml_scale(ctx0, cur, st.residual_scales[i + 1]));
         }
         x = ggml_add(ctx0, in, ggml_scale(ctx0, ggml_mul_mat(ctx0, st.proj_t_w, bypass), st.proj_scale));
@@ -1227,6 +1387,12 @@ static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel,
 
     // RmsNorm without weight: x * scale / sqrt(mean(x^2) + eps^2)
     x = ggml_scale(ctx0, ggml_rms_norm(ctx0, x, m.zap_out_eps * m.zap_out_eps), m.zap_out_scale);
+    if (m.lang_fusion_in_w) {
+        // LanguageLateFusion: enc + out(ReLU(in([enc ; emb]))), emb repeated over the frames
+        ggml_tensor* rep = ggml_repeat_4d(ctx0, lang_emb, m.lang_dim, x->ne[1], 1, 1);
+        ggml_tensor* h = zap_linear(ctx0, m.lang_fusion_in_w, ggml_concat(ctx0, x, rep, 0), m.lang_fusion_in_b);
+        x = ggml_add(ctx0, x, zap_linear(ctx0, m.lang_fusion_out_w, ggml_relu(ctx0, h), m.lang_fusion_out_b));
+    }
     ggml_set_name(x, "enc_out");
     ggml_set_output(x);
     ggml_build_forward_expand(gf, x);
@@ -1312,6 +1478,9 @@ static bool gigaam_run_encoder_impl(gigaam_context* ctx, const float* mel, int n
             snprintf(nm, sizeof(nm), "zap_valid_%zu", s);
             set_valid(nm, ctx->model.zap[s].ds);
         }
+        ggml_tensor* lang_t = ggml_graph_get_tensor(gf, "lang_emb");
+        if (lang_t && lang_t->buffer)
+            ggml_backend_tensor_set(lang_t, ctx->lang_emb.data(), 0, ctx->lang_emb.size() * sizeof(float));
     }
 
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
@@ -1652,6 +1821,99 @@ static void gigaam_group_words(const gigaam_context* ctx, const std::vector<giga
 }
 
 // ===========================================================================
+// Language hints (Multilingual-v2)
+// ===========================================================================
+
+// LanguageEmbedding._vector for a string hint, over `codes` (slot i + 1) and
+// "auto" (slot 0). Parts are split on '-', trimmed and lowercased; "kz" is
+// the checkpoint's alias of "kk". A mixture weighs its DISTINCT parts
+// equally, aliases counted before they are resolved ("kk-kz-en" puts 2/3 on
+// kk, like the reference's dict of raw tags).
+//
+// One addition: a part after the first that is not a checkpoint language
+// but has the shape of a BCP-47 region subtag (two letters, or three digits)
+// is dropped, so "en-US" is "en" and "pt-BR" is "pt" where the reference
+// raises. A region code that is also a language code of the checkpoint
+// ("fr-be": be is Belarusian; "ru-kz") stays a mixture, as in the reference.
+//
+// Returns false, with `err` set, when a part names no checkpoint language.
+static bool gigaam_parse_language(const std::vector<std::string>& codes, int n_slots, const char* hint,
+                                  std::vector<float>& weights, std::string& err) {
+    auto trim_lower = [](std::string v) {
+        const size_t a = v.find_first_not_of(" \t\r\n");
+        const size_t b = v.find_last_not_of(" \t\r\n");
+        v = a == std::string::npos ? std::string() : v.substr(a, b - a + 1);
+        for (auto& c : v)
+            c = (char)std::tolower((unsigned char)c);
+        return v;
+    };
+    auto slot_of = [&](const std::string& code) -> int {
+        if (code == "auto")
+            return 0;
+        const std::string c = code == "kz" ? "kk" : code;
+        for (size_t i = 0; i < codes.size(); i++)
+            if (codes[i] == c)
+                return (int)i + 1;
+        return -1;
+    };
+    auto is_region = [](const std::string& v) {
+        if (v.size() == 2)
+            return std::isalpha((unsigned char)v[0]) && std::isalpha((unsigned char)v[1]);
+        return v.size() == 3 && std::isdigit((unsigned char)v[0]) && std::isdigit((unsigned char)v[1]) &&
+               std::isdigit((unsigned char)v[2]);
+    };
+
+    const std::string all = trim_lower(hint && *hint ? hint : "auto");
+    std::vector<std::string> parts;
+    for (size_t pos = 0;;) {
+        const size_t dash = all.find('-', pos);
+        parts.push_back(trim_lower(all.substr(pos, dash == std::string::npos ? std::string::npos : dash - pos)));
+        if (dash == std::string::npos)
+            break;
+        pos = dash + 1;
+    }
+
+    weights.assign((size_t)std::max(n_slots, (int)codes.size() + 1), 0.0f);
+    std::vector<std::string> seen;
+    for (size_t i = 0; i < parts.size(); i++) {
+        const std::string& part = parts[i];
+        if (std::find(seen.begin(), seen.end(), part) != seen.end())
+            continue;
+        const int slot = slot_of(part);
+        if (slot < 0) {
+            if (i > 0 && is_region(part))
+                continue; // a region subtag: en-US -> en
+            std::string known = "auto";
+            for (const auto& c : codes)
+                known += ", " + c;
+            err = "'" + part + "' in language hint '" + all + "' is not a language of this model (" + known + ")";
+            return false;
+        }
+        seen.push_back(part);
+        weights[(size_t)slot] += 1.0f;
+    }
+    float sum = 0.0f;
+    for (float w : weights)
+        sum += w;
+    for (auto& w : weights)
+        w /= sum;
+    return true;
+}
+
+// The hint's embedding: sum over slots of weight * table row.
+static void gigaam_language_embedding(const gigaam_model& m, const std::vector<float>& weights,
+                                      std::vector<float>& emb) {
+    emb.assign((size_t)m.lang_dim, 0.0f);
+    for (int s = 0; s < m.lang_slots && s < (int)weights.size(); s++) {
+        if (weights[(size_t)s] == 0.0f)
+            continue;
+        const float* row = m.lang_table.data() + (size_t)s * m.lang_dim;
+        for (int d = 0; d < m.lang_dim; d++)
+            emb[(size_t)d] += weights[(size_t)s] * row[d];
+    }
+}
+
+// ===========================================================================
 // Public API
 // ===========================================================================
 
@@ -1686,6 +1948,11 @@ extern "C" struct gigaam_context* gigaam_init_from_file(const char* path_model, 
 
     if (!gigaam_load_model(ctx->model, ctx->vocab, path_model, ctx->backend)) {
         fprintf(stderr, "gigaam: failed to load model from '%s'\n", path_model);
+        gigaam_free(ctx);
+        return nullptr;
+    }
+    ctx->max_symbols = (int)ctx->model.hparams.max_symbols;
+    if (ctx->model.lang_dim > 0 && gigaam_set_language(ctx, ctx->model.hparams.lang_default.c_str()) != 0) {
         gigaam_free(ctx);
         return nullptr;
     }
@@ -1854,7 +2121,56 @@ extern "C" int gigaam_est_enc_frames(struct gigaam_context* ctx, int n_samples) 
 extern "C" void gigaam_set_max_symbols(struct gigaam_context* ctx, int max_symbols) {
     if (!ctx)
         return;
-    ctx->max_symbols = max_symbols > 0 ? max_symbols : 10;
+    ctx->max_symbols = max_symbols > 0 ? max_symbols : (int)ctx->model.hparams.max_symbols;
+}
+
+extern "C" int gigaam_n_languages(struct gigaam_context* ctx) {
+    return ctx && ctx->model.lang_dim > 0 ? (int)ctx->model.hparams.lang_codes.size() : 0;
+}
+
+extern "C" const char* gigaam_language_code(struct gigaam_context* ctx, int i) {
+    if (!ctx || i < 0 || i >= gigaam_n_languages(ctx))
+        return nullptr;
+    return ctx->model.hparams.lang_codes[(size_t)i].c_str();
+}
+
+extern "C" const char* gigaam_get_language(struct gigaam_context* ctx) {
+    return ctx && ctx->model.lang_dim > 0 ? ctx->lang_hint.c_str() : nullptr;
+}
+
+extern "C" int gigaam_set_language(struct gigaam_context* ctx, const char* language) {
+    if (!ctx)
+        return -1;
+    const auto& m = ctx->model;
+    if (m.lang_dim == 0)
+        return 0; // v3 / v4: no language input, nothing to steer
+    const std::string hint = language && *language ? language : "auto";
+    if (hint == ctx->lang_hint && !ctx->lang_emb.empty())
+        return 0;
+    std::vector<float> weights;
+    std::string err;
+    if (!gigaam_parse_language(m.hparams.lang_codes, m.lang_slots, hint.c_str(), weights, err)) {
+        fprintf(stderr, "gigaam: %s\n", err.c_str());
+        return -1;
+    }
+    gigaam_language_embedding(m, weights, ctx->lang_emb);
+    ctx->lang_hint = hint;
+    return 0;
+}
+
+extern "C" int gigaam_check_language_file(const char* path, const char* language) {
+    if (!path || !*path)
+        return -1;
+    gguf_context* gctx = core_gguf::open_metadata(path);
+    if (!gctx)
+        return -1;
+    const std::vector<std::string> codes = core_gguf::kv_str_array(gctx, "gigaam.lang.codes");
+    core_gguf::free_metadata(gctx);
+    if (codes.empty())
+        return -1;
+    std::vector<float> weights;
+    std::string err;
+    return gigaam_parse_language(codes, (int)codes.size() + 1, language, weights, err) ? 1 : 0;
 }
 
 // ---- Stage entry points ----

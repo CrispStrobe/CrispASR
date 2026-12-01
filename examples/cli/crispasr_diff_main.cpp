@@ -5326,7 +5326,8 @@ int main(int argc, char** argv) {
         }
         xasr_free(ctx);
     } else if (backend_name == "gigaam") {
-        // GigaAM-v3: rotary Conformer + CTC or RNN-T head.
+        // GigaAM-v3: rotary Conformer + CTC or RNN-T head; v4 / Multilingual-v2:
+        // Zapformer (GIGAAM_LANGUAGE sets the Multilingual-v2 hint).
         // Reference: tools/reference_backends/gigaam.py (the HF blueprint).
         auto cp = gigaam_context_default_params();
         cp.n_threads = 4;
@@ -5334,6 +5335,11 @@ int main(int argc, char** argv) {
         gigaam_context* ctx = gigaam_init_from_file(model_path.c_str(), cp);
         if (!ctx) {
             fprintf(stderr, "failed to load gigaam model\n");
+            return 4;
+        }
+        // Multilingual-v2: the same hint the reference was dumped with.
+        if (const char* hint = std::getenv("GIGAAM_LANGUAGE"); hint && *hint && gigaam_set_language(ctx, hint) != 0) {
+            gigaam_free(ctx);
             return 4;
         }
 

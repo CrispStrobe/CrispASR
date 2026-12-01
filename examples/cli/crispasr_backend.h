@@ -396,6 +396,13 @@ public:
     // multilingual backend — that would wrongly force its output language.
     virtual const char* sole_language() const { return nullptr; }
 
+    // sole_language() for a model that is not loaded yet: the CLI's guard
+    // against an unsatisfiable `-l` runs before init(). A backend whose
+    // checkpoints differ in language coverage answers it from the model file
+    // (gigaam: v3 / v4 are "ru", Multilingual-v2 is multilingual). Default:
+    // sole_language().
+    virtual const char* sole_language_for_model(const std::string& /*model_path*/) const { return sole_language(); }
+
     // Detect the spoken language using the ALREADY-LOADED model, when the
     // backend can do so without a second one. Returns false (the default) when
     // it cannot, and the caller falls back to external LID (whisper-tiny etc.).

@@ -47,6 +47,10 @@ TEST_CASE("gigaam accessors: NULL context returns zero/empty", "[unit][gigaam]")
     REQUIRE(gigaam_is_rnnt(nullptr) == 0);
     REQUIRE(gigaam_is_spm(nullptr) == 0);
     REQUIRE(gigaam_is_zapformer(nullptr) == 0);
+    REQUIRE(gigaam_n_languages(nullptr) == 0);
+    REQUIRE(gigaam_language_code(nullptr, 0) == nullptr);
+    REQUIRE(gigaam_get_language(nullptr) == nullptr);
+    REQUIRE(gigaam_set_language(nullptr, "ru") == -1);
     REQUIRE(gigaam_est_enc_frames(nullptr, 16000) == 0);
     REQUIRE(std::string(gigaam_token_to_str(nullptr, 0)).empty());
 }
@@ -67,4 +71,10 @@ TEST_CASE("gigaam stage entry points: NULL context returns nullptr", "[unit][gig
 TEST_CASE("gigaam_result_free: NULL result is a no-op", "[unit][gigaam]") {
     gigaam_result_free(nullptr);
     SUCCEED("gigaam_result_free tolerated a NULL result.");
+}
+
+TEST_CASE("gigaam_check_language_file: no file, no language list", "[unit][gigaam]") {
+    REQUIRE(gigaam_check_language_file(nullptr, "ru") == -1);
+    REQUIRE(gigaam_check_language_file("", "ru") == -1);
+    REQUIRE(gigaam_check_language_file("/nonexistent/gigaam.gguf", "ru") == -1);
 }

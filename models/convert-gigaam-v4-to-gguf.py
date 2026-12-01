@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Convert ai-sage/GigaAM-v4 (HuggingFace, trust_remote_code) → GGUF.
+Convert ai-sage/GigaAM-v4 and ai-sage/GigaAM-Multilingual-v2 (HuggingFace,
+trust_remote_code) → GGUF.
 
 GigaAM-v4 is Russian + English ASR. One checkpoint carries ONE Zapformer
 encoder and TWO heads, and there are two revisions in the HF repo:
@@ -19,6 +20,14 @@ GigaAM-v3 revisions, so this converter writes one head per file:
 
 The encoder is shared, so `--head raw` on the same snapshot produces a GGUF
 whose encoder tensors are identical.
+
+GigaAM-Multilingual-v2 (21 languages, RNN-T only, revision `rnnt`) is the
+same Zapformer family, larger (stacks of 7/12/6 layers, 1024/1280/1024 wide,
+a convolution module in every stack), with shifted Swish activations instead
+of SiLU and a language input (see "language conditioning" below):
+
+  python models/convert-gigaam-v4-to-gguf.py --model ai-sage/GigaAM-Multilingual-v2 \\
+      --revision rnnt --head e2e --output gigaam-multilingual-v2-e2e-rnnt-f16.gguf
 
 Architecture — read off `modeling_gigaam.py` + `config.json`, NOT inferred:
 
@@ -60,10 +69,37 @@ Architecture — read off `modeling_gigaam.py` + `config.json`, NOT inferred:
                         out = RMSNorm(x0 + 0.25·(x − x0))
                  final RmsNorm without weight: x·scale/sqrt(mean(x²)+eps²).
 
+  activation     `encoder.activation`: "SiLU" (v4) or the constructor
+                 default "swish" (Multilingual-v2, which has no such key):
+                 SwishL(x) = silu(0.6395·x − 2.0870) − 0.0210·x + 0.2303 in the
+                 ConvNeXt block, SwishR(x) = silu(0.6832·x − 0.3160)
+                 − 0.0129·x + 0.1332 everywhere else. Written as
+                 `gigaam.zap.activation = "swish"`; absent = SiLU.
+
+  language       Multilingual-v2 only (`language_conditioning` in the
+  conditioning   config). A hint ("auto", "ru", "ru-en", ...) becomes a
+                 weight vector over 32 slots (slot 0 = auto, slot i+1 =
+                 languages[i]), and embedding = vector · language_embedding
+                 (32 × 128). It enters twice:
+                   FiLM   after encoder layers 3, 7, 11, ... (global index,
+                          every_n = 4): x · (1 + γ) + β with
+                          [γ, β] = Linear(128 → 2·width)(embedding)
+                   late   after the final RmsNorm:
+                   fusion enc + Linear(2048 → d)(ReLU(Linear(d + 128 → 2048)(
+                          [enc, embedding])))
+                 Tensors `lang.embedding.weight`, `lang.film.<layer>.*`
+                 (global layer index), `lang.fusion.{in,out}.*`, all F32;
+                 codes in `gigaam.lang.codes`, the default hint in
+                 `gigaam.lang.default`.
+
   head (rnnt)    as v3: Embedding(1025, 320) + 1-layer LSTM(320), joint
                  enc(768→320) + pred(320→320) → ReLU → Linear(320→1025),
                  blank = 1024.
   head (ctc)     Conv1d(768 → C, k=1), blank = C − 1.
+
+  decoding       RNNTGreedyDecoding(max_symbols_per_step): 10 for v4, 3 for
+                 Multilingual-v2 — written as `gigaam.max_symbols` when it is
+                 not 10.
 
 Tensor dtypes: the checkpoint stores the encoder in F16 and the heads in F32.
 Encoder matrices are written as F16 (the checkpoint's own precision, so F16
@@ -166,6 +202,19 @@ def remap_name(src: str, head: str) -> str | None:
     if ".rope_bank." in n:
         return None
 
+    # Language conditioning (Multilingual-v2). FiLM projections keep their
+    # global layer index.
+    if n == "language_embedding.weight":
+        return "lang.embedding.weight"
+    if n.startswith("encoder.language_film.projections."):
+        layer, leaf = n[len("encoder.language_film.projections."):].split(".", 1)
+        if leaf in ("weight", "bias"):
+            return f"lang.film.{int(layer)}.{leaf}"
+    fusion = {"language_fusion.kernel.0": "lang.fusion.in", "language_fusion.kernel.3": "lang.fusion.out"}
+    mod, _, leaf = n.rpartition(".")
+    if mod in fusion and leaf in ("weight", "bias"):
+        return f"{fusion[mod]}.{leaf}"
+
     if n == "preprocessor.featurizer.0.spectrogram.window":
         return "preprocessor.window"
     if n == "preprocessor.featurizer.0.mel_scale.fb":
@@ -248,6 +297,48 @@ _QUANT_TYPE_MAP: dict[str, gguf.GGMLQuantizationType] = {
 }
 
 
+def language_conditioning(cond: dict | None, n_layers: int) -> dict | None:
+    """GigaAMDualASR._initialize_language_conditioning: a language embedding
+    exists only when FiLM or late fusion is enabled. Returns the codes, the
+    default hint, the global layer indices that get FiLM and whether late
+    fusion is on — or None for a model without a language input (v4).
+    Settings the runtime does not implement are errors."""
+    if not cond:
+        return None
+    film, fusion = cond.get("film", {}) or {}, cond.get("late_fusion", {}) or {}
+    if not film.get("enabled", False) and not fusion.get("enabled", False):
+        return None
+    codes = [str(c) for c in cond["languages"]]
+    if len(set(codes)) != len(codes) or any(c != c.strip().lower() or "-" in c or c == "auto" or not c
+                                             for c in codes):
+        sys.exit(f"unexpected language codes {codes}")
+    if int(cond["num_slots"]) < len(codes) + 1:
+        sys.exit(f"num_slots={cond['num_slots']} cannot hold auto + {len(codes)} languages")
+    # LanguageEmbedding._vector raises on a code it does not know; the config's
+    # `unknown_policy` is not read by modeling_gigaam.py. Anything but the
+    # behaviour it implements is rejected here rather than guessed.
+    if cond.get("unknown_policy", "raise") != "raise":
+        sys.exit(f"unknown_policy={cond['unknown_policy']!r} is not implemented (only 'raise')")
+    default = cond.get("default_tag") or "auto"
+    if default != "auto" and default not in codes:
+        sys.exit(f"default_tag {default!r} is not one of the languages")
+    film_layers: list[int] = []
+    if film.get("enabled", False):
+        placement = film.get("placement", "every_n")
+        if placement == "all":
+            film_layers = list(range(n_layers))
+        elif placement == "custom":
+            film_layers = sorted(int(i) for i in film["layers"])
+        else:
+            every = int(film.get("every_n", 4))
+            film_layers = list(range(every - 1, n_layers, every))
+    if fusion.get("enabled", False):
+        if str(fusion.get("fusion", "mlp")) != "mlp" or str(fusion.get("activation", "relu")).lower() != "relu":
+            sys.exit(f"late fusion {fusion} is not implemented (only the ReLU MLP)")
+    return {"codes": codes, "default": default, "num_slots": int(cond["num_slots"]), "film": film_layers,
+            "fusion": bool(fusion.get("enabled", False))}
+
+
 # ---------------------------------------------------------------------------
 # Main conversion
 # ---------------------------------------------------------------------------
@@ -264,7 +355,7 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
     cfg = json.loads(cfg_path.read_text())["cfg"]
     enc = cfg.get("encoder", {})
     if not enc.get("_target_", "").endswith("ZapformerEncoder") or "heads" not in cfg:
-        sys.exit(f"{src_dir} is not a GigaAM-v4 (Zapformer, dual-head) snapshot; "
+        sys.exit(f"{src_dir} is not a GigaAM-v4 / Multilingual-v2 (Zapformer, dual-head) snapshot; "
                  f"use convert-gigaam-to-gguf.py for GigaAM-v3")
     if head not in cfg["heads"]:
         sys.exit(f"no head {head!r} in this snapshot (has {sorted(cfg['heads'])})")
@@ -283,15 +374,17 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
         sys.exit("this build assumes preprocessor center=False")
     if not enc.get("causal_frontend", False):
         sys.exit("this build implements the causal frontend only (causal_frontend=true)")
-    if str(enc.get("activation", "")).lower() != "silu":
-        sys.exit(f"this build implements SiLU activations only, got {enc.get('activation')!r}")
+    # _zap_activation: "silu" (any case) is nn.SiLU, anything else the shifted
+    # Swish pair. The constructor default is "swish", which Multilingual-v2
+    # relies on (its config has no `activation`); v4 says "SiLU".
+    activation = str(enc.get("activation", "swish")).lower()
+    if activation not in ("silu", "swish"):
+        sys.exit(f"unknown encoder activation {enc.get('activation')!r} (this build knows SiLU and swish)")
     if enc.get("embed_dim") is not None:
         sys.exit("embed_dim is not supported (the frontend width must equal the first stack's)")
-    # The ZapformerEncoder constructor defaults (causal_frontend=False,
-    # activation="swish") are NOT v4's values, so nothing is defaulted here:
-    # anything this build does not implement is rejected.
-    if cfg.get("language_conditioning"):
-        sys.exit("language_conditioning (FiLM / late fusion) is not implemented")
+    # The other ZapformerEncoder constructor default (causal_frontend=False) is
+    # NOT these checkpoints' value either: anything this build does not
+    # implement is rejected rather than defaulted.
 
     # ---- encoder geometry: canonical per-stack integer arrays ----
     ds = zap_tuple(enc["downsampling_factor"], key="downsampling_factor")
@@ -310,6 +403,9 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
     embed = dims[0]
     max_ds = max(ds)
     proj_scale = [float((d * embed) ** -0.5 / ORTHOGONAL_WEIGHT_RMS) for d in ds]
+
+    # ---- language conditioning (Multilingual-v2) ----
+    lang = language_conditioning(cfg.get("language_conditioning"), sum(layers))
 
     # ---- vocabulary ----
     if decoding.get("model_path"):
@@ -342,11 +438,16 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
     hop = int(prep["hop_length"])
     subsampling_factor = 4  # conv2 and conv3 each stride 2 in time
     frame_dur_cs = int(round(hop * subsampling_factor * 100 / sr))
-    model_name = f"v4_{head}_{model_class}"
+    max_symbols = int(decoding.get("max_symbols_per_step", 10))
+    model_name = f"{'multilingual_v2' if lang else 'v4'}_{head}_{model_class}"
 
     print(f"  {model_name}: stacks={n_stacks} ds={ds} dims={dims} layers={layers} heads={heads} "
           f"qdim={qdims} vdim={vdims} ff={ff_mult} conv={kernels} frontend={frontend_ch}")
-    print(f"  head={head} ({model_class}) classes={num_classes} vocab={len(vocab)} ({tokenizer_type})")
+    print(f"  head={head} ({model_class}) classes={num_classes} vocab={len(vocab)} ({tokenizer_type}) "
+          f"activation={activation} max_symbols={max_symbols}")
+    if lang:
+        print(f"  languages={','.join(lang['codes'])} default={lang['default']} film={lang['film']} "
+              f"late_fusion={lang['fusion']}")
 
     weights_path = src_dir / "model.safetensors"
     if not weights_path.exists():
@@ -380,6 +481,14 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
     writer.add_array("gigaam.zap.ff_multiple", ff_mult)
     writer.add_array("gigaam.zap.conv_kernel", kernels)
     writer.add_array("gigaam.zap.proj_scale", proj_scale)
+    # Written only when they differ from v4, so a v4 GGUF stays as it was.
+    if activation != "silu":
+        writer.add_string("gigaam.zap.activation", activation)
+    if max_symbols != 10:
+        writer.add_uint32("gigaam.max_symbols", max_symbols)
+    if lang:
+        writer.add_array("gigaam.lang.codes", lang["codes"])
+        writer.add_string("gigaam.lang.default", lang["default"])
     writer.add_string("gigaam.head_type", model_class)
     writer.add_string("gigaam.head_name", head)
     writer.add_uint32("gigaam.num_classes", num_classes)
@@ -471,9 +580,28 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
             if kernels[s] > 0:
                 expect += [p + "conv.in.weight", p + "conv.dw.weight", p + "conv.mean.weight", p + "ff2.in.weight"]
     expect += ["joint.out.weight", "decoder.lstm.0.w_ih"] if model_class == "rnnt" else ["head.ctc.weight"]
+    if lang:
+        expect.append("lang.embedding.weight")
+        expect += [f"lang.film.{i}.{leaf}" for i in lang["film"] for leaf in ("weight", "bias")]
+        if lang["fusion"]:
+            expect += [f"lang.fusion.{m}.{leaf}" for m in ("in", "out") for leaf in ("weight", "bias")]
     missing = [e for e in expect if e not in names]
     if missing:
         sys.exit(f"missing tensors: {missing[:8]}")
+    extra_film = sorted(int(n.split(".")[2]) for n in names if n.startswith("lang.film.") and n.endswith(".weight"))
+    if extra_film != (lang["film"] if lang else []):
+        sys.exit(f"FiLM projections at layers {extra_film}, config says {lang['film'] if lang else []}")
+    if lang:
+        emb = sd["model.language_embedding.weight"]
+        if emb.shape[0] != lang["num_slots"] or emb.shape[0] < len(lang["codes"]) + 1:
+            sys.exit(f"language_embedding has {emb.shape[0]} slots for {len(lang['codes'])} languages")
+        for i in lang["film"]:
+            w = sd[f"model.encoder.language_film.projections.{i}.weight"]
+            width = [d for d, n in zip(dims, layers) for _ in range(n)][i]
+            if w.shape != (2 * width, emb.shape[1]):
+                sys.exit(f"FiLM projection {i} is {w.shape}, expected {(2 * width, emb.shape[1])}")
+        if lang["fusion"] and sd["model.language_fusion.kernel.0.weight"].shape[1] != embed + emb.shape[1]:
+            sys.exit("late-fusion input width is not d_model + embedding_dim")
 
     label = f", {quant_type.name}: {n_quant}" if quant_type else ""
     print(f"  total tensors: {n_written}  (F16: {n_f16}, F32: {n_f32}{label})")
@@ -488,8 +616,10 @@ def convert(src_dir: Path, out_path: Path, head: str, outtype: str, quant: str |
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Convert ai-sage/GigaAM-v4 → GGUF (one head per file)")
-    p.add_argument("--model", required=True, help="local snapshot dir, or the HF repo id 'ai-sage/GigaAM-v4'")
+    p = argparse.ArgumentParser(
+        description="Convert ai-sage/GigaAM-v4 or ai-sage/GigaAM-Multilingual-v2 → GGUF (one head per file)")
+    p.add_argument("--model", required=True,
+                   help="local snapshot dir, or the HF repo id 'ai-sage/GigaAM-v4' / 'ai-sage/GigaAM-Multilingual-v2'")
     p.add_argument("--revision", default=None, help="HF revision when --model is a repo id: rnnt | ctc")
     p.add_argument("--head", default="e2e", choices=["e2e", "raw"],
                    help="e2e: punctuated + cased (default); raw: lowercase, unpunctuated")
