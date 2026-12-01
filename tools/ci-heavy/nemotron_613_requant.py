@@ -7,7 +7,7 @@ This requantizes the F16 with the fixed tool and compares, through the real
 CLI, on FLEURS test cmn_hans_cn and en_us (first N files by name, as in the
 report): F16, the published Q4_K / Q8_0, the new Q4_K / Q8_0, and a control
 Q4_K with CRISPASR_NEMOTRON_QUANT_ALL=1 (the old recipe) that must reproduce
-the failure. Gates, then (--publish) upload the new files to both repos.
+the failure. Gates, then (--publish) replace the published Q4_K in both repos.
 
   gh workflow run heavy-cpu.yml --ref main -f script=tools/ci-heavy/nemotron_613_requant.py \\
      -f args=--publish -f pip="huggingface_hub soundfile requests" -f timeout_minutes=240

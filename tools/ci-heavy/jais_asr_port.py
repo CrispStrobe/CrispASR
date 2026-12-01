@@ -32,7 +32,7 @@ import sweep_controls_common as C  # noqa: E402
 SRC = "IFM/Jais-ASR"
 REV = "1323995fa189c479369a3929be0e95039eba5cba"
 DEST = "cstr/jais-asr-GGUF"
-FIX = ("cstr/crispasr-regression-fixtures", "a24c42235e75fd4897644cc68e272f96f556cf54")
+FIX = ("cstr/crispasr-regression-fixtures", "0e0c4dfb541647af315f73c94c24c65394ccdabf")  # model repo
 NT = str(os.cpu_count() or 4)
 
 
@@ -66,7 +66,7 @@ def main():
     from huggingface_hub import hf_hub_download, snapshot_download
     clips = {"jfk_en": C.ROOT / "samples" / "jfk.wav"}
     for k, f in (("ar_eg_1610", "fleurs-validation/ar_eg/1610.wav"), ("en_us_1620", "fleurs-validation/en_us/1620.wav")):
-        clips[k] = Path(hf_hub_download(FIX[0], f, revision=FIX[1], repo_type="dataset",
+        clips[k] = Path(hf_hub_download(FIX[0], f, revision=FIX[1],
                                         cache_dir=str(C.SCRATCH / "hf")))
     snap = Path(snapshot_download(SRC, revision=REV, cache_dir=str(C.SCRATCH / "hf")))
 
