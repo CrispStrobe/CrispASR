@@ -389,6 +389,10 @@
 #include "moss_transcribe.h"
 #define CA_HAVE_MOSS_TRANSCRIBE 1
 #endif
+#if __has_include("jais_asr.h")
+#include "jais_asr.h"
+#define CA_HAVE_JAIS_ASR 1
+#endif
 #if __has_include("moss_transcribe_diarize.h")
 #include "moss_transcribe_diarize.h"
 #include "core/moss_diarize_segments.h"
@@ -2591,6 +2595,9 @@ struct crispasr_session {
 #endif
 #ifdef CA_HAVE_MOSS_TRANSCRIBE
     moss_transcribe_context* moss_transcribe_ctx = nullptr;
+#ifdef CA_HAVE_JAIS_ASR
+    jais_asr_context* jais_asr_ctx = nullptr;
+#endif
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     moss_diarize_context* moss_diarize_ctx = nullptr;
@@ -4705,6 +4712,21 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_JAIS_ASR
+    if (s->backend == "jais-asr" || s->backend == "jais_asr" || s->backend == "jais") {
+        s->backend = "jais-asr";
+        jais_asr_context_params p = jais_asr_context_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        s->jais_asr_ctx = jais_asr_init_from_file(model_path, p);
+        if (!s->jais_asr_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     if (s->backend == "moss-diarize" || s->backend == "moss_diarize" || s->backend == "moss-transcribe-diarize" ||
         s->backend == "moss_transcribe_diarize") {
@@ -5542,6 +5564,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_MOSS_TRANSCRIBE
     list += ",moss-transcribe";
+#endif
+#ifdef CA_HAVE_JAIS_ASR
+    list += ",jais-asr";
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     list += ",moss-diarize";
@@ -8732,6 +8757,17 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             // nowhere to inject an ask/language hint. Both are ignored.
             hojo_asr_set_max_new_tokens(s->hojo_asr_ctx, s->max_new_tokens); // #292
             text = hojo_asr_transcribe(s->hojo_asr_ctx, pcm, n_samples);
+            need_free = true;
+        }
+#endif
+#ifdef CA_HAVE_JAIS_ASR
+        if (!text && s->jais_asr_ctx) {
+            // Language → decision-tag prefill ([EG], [en], ...); unknown → model decides.
+            const std::string eff_lang = lang_set ? lang : s->source_language;
+            if (!jais_asr_set_language(s->jais_asr_ctx, eff_lang.c_str()))
+                jais_asr_set_language(s->jais_asr_ctx, "auto");
+            jais_asr_set_max_new_tokens(s->jais_asr_ctx, s->max_new_tokens);
+            text = jais_asr_transcribe(s->jais_asr_ctx, pcm, n_samples);
             need_free = true;
         }
 #endif
@@ -13485,6 +13521,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_MOSS_TRANSCRIBE
     if (s->moss_transcribe_ctx)
         moss_transcribe_free(s->moss_transcribe_ctx);
+#ifdef CA_HAVE_JAIS_ASR
+    if (s->jais_asr_ctx)
+        jais_asr_free(s->jais_asr_ctx);
+#endif
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     if (s->moss_diarize_ctx)

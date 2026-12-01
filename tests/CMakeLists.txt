@@ -2454,6 +2454,22 @@ catch_discover_tests(test-gigaam-params
     PROPERTIES LABELS "unit;gigaam"
 )
 
+# ─── test-jais-asr-params — jais_asr defaults and null guards (#614). No GGUF required.
+add_executable(test-jais-asr-params
+    test-jais-asr-params.cpp
+)
+target_include_directories(test-jais-asr-params PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-jais-asr-params PRIVATE
+    Catch2::Catch2WithMain
+    jais_asr
+)
+catch_discover_tests(test-jais-asr-params
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;jais-asr"
+)
+
 # ─── test-wespeaker — live integration tests for the WeSpeaker embedder
 add_executable(test-wespeaker
     test_wespeaker_live.cpp

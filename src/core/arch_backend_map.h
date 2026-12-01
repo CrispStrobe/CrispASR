@@ -157,6 +157,8 @@ inline const entry* table(size_t* n_out) {
         {"moss-audio",                "moss-audio"},
         {"hojo_asr",                  "hojo-asr"},
         {"hojo-asr",                  "hojo-asr"},
+        {"jais_asr",                  "jais-asr"},
+        {"jais-asr",                  "jais-asr"},
         {"moss_transcribe",           "moss-transcribe"},
         {"moss-transcribe",           "moss-transcribe"},
         {"moss_transcribe_diarize",   "moss-diarize"},

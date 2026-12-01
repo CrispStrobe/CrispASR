@@ -335,6 +335,9 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # Qwen3-1.7B LM. Ships modeling+processing code (no GitHub clone needed).
     # model_dir = OpenMOSS-Team/MOSS-Transcribe-preview-2B HF id or local dir.
     "moss-transcribe": "reference_backends.moss_transcribe",
+    # Jais-ASR (#614): Qwen3-Omni audio tower + projector + K2-Horizon LM, via
+    # the checkpoint's own trust_remote_code processor / generate().
+    "jais-asr": "reference_backends.jais_asr",
     # Hojo-ASR-Multi-V1: Qwen3-Omni audio tower + 2-block WeNet Conformer
     # adapter + Qwen3-4B LM. Drives the upstream `hojo-asr` PyPI package
     # (pip install hojo-asr) rather than re-implementing the forward pass.

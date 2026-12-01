@@ -93,6 +93,7 @@ static const BackendCaps k_backend_caps[] = {
      "download"},
     {"indextts", 206080u, "temperature,flash-attn,auto-download,tts,voice-cloning"},
     {"irodori-tts", 204800u, "auto-download,tts,voice-cloning"},
+    {"jais-asr", 270848u, "beam-search,punctuation-native,auto-download"},
     {"kartoffel-orpheus-de-natural", 75008u, "temperature,flash-attn,auto-download,tts"},
     {"kartoffel-orpheus-de-synthetic", 75008u, "temperature,flash-attn,auto-download,tts"},
     {"kartoffelbox-turbo", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},

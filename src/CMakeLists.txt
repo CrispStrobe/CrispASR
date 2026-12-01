@@ -1775,6 +1775,18 @@ if(NOT MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
+# jais_asr — IFM/Jais-ASR (Qwen3-Omni audio encoder + K2-Horizon 3.7B LLM, #614)
+# ---------------------------------------------------------------------------
+add_library(jais_asr STATIC jais_asr.h jais_asr.cpp)
+set_target_properties(jais_asr PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(jais_asr PUBLIC .)
+target_compile_features   (jais_asr PUBLIC cxx_std_17)
+target_link_libraries     (jais_asr PUBLIC crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+if(NOT MSVC)
+    target_compile_options(jais_asr PRIVATE -O3)
+endif()
+
+# ---------------------------------------------------------------------------
 # moss_transcribe_diarize — OpenMOSS-Team/MOSS-Transcribe-Diarize-0.9B (Whisper encoder + Qwen3-0.6B LLM)
 # ---------------------------------------------------------------------------
 add_library(moss_transcribe_diarize STATIC moss_transcribe_diarize.h moss_transcribe_diarize.cpp)
@@ -3266,6 +3278,9 @@ if (TARGET hojo_asr)
 endif()
 if (TARGET moss_transcribe)
     target_link_libraries(crispasr-lib PUBLIC moss_transcribe)
+endif()
+if (TARGET jais_asr)
+    target_link_libraries(crispasr-lib PUBLIC jais_asr)
 endif()
 if (TARGET moss_transcribe_diarize)
     target_link_libraries(crispasr-lib PUBLIC moss_transcribe_diarize)

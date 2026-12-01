@@ -111,6 +111,7 @@ add_executable(${TARGET}
     crispasr_backend_moss_tts_local.cpp
     crispasr_backend_hojo_asr.cpp
     crispasr_backend_moss_transcribe.cpp
+    crispasr_backend_jais_asr.cpp
     crispasr_backend_moss_transcribe_diarize.cpp
     crispasr_backend_funasr.cpp
     crispasr_backend_paraformer.cpp
@@ -284,6 +285,7 @@ target_link_libraries(crispasr-diff PRIVATE
     hojo_asr
     moss_transcribe
     moss_transcribe_diarize
+    jais_asr
     voxcpm2_tts
     funasr
     paraformer
@@ -454,6 +456,7 @@ target_link_libraries(${TARGET} PRIVATE
     hojo_asr
     moss_transcribe
     moss_transcribe_diarize
+    jais_asr
     miotts
     zonos3_tts
     arktts
