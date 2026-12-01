@@ -39,7 +39,7 @@ print("@@" + json.dumps(res, ensure_ascii=False))
 def main():
     res = {"expected": EXPECTED}
     wav = C.hf("cstr/crispasr-regression-fixtures", "fleurs-validation/ru_ru/1554.wav",
-               "a24c42235e75fd4897644cc68e272f96f556cf54")
+               "0e0c4dfb541647af315f73c94c24c65394ccdabf")
     res["wav"] = str(wav)
     b = C.build_crispasr()
     for q in ("f16", "q4_k"):
