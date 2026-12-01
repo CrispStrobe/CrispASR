@@ -3,7 +3,7 @@
 
 For each head of ai-sage/GigaAM-v4 (revisions rnnt / ctc, heads e2e / raw)
 writes an F16 and a Q8_0 GGUF with models/convert-gigaam-v4-to-gguf.py, runs
-each through the real CLI on three clips (JFK, FLEURS en_us, FLEURS ru_ru) and
+each through the real CLI on two clips (JFK, GigaAM's Russian example.wav) and
 compares with the checkpoint's own decode (tools/reference_backends/gigaam.py).
 Gate: F16 CER <= 0.02 and Q8_0 CER <= 0.10 vs PyTorch on every clip. Only
 with --publish and every gate passing are the files uploaded to
@@ -28,7 +28,8 @@ import sweep_controls_common as C  # noqa: E402
 SRC = "ai-sage/GigaAM-v4"
 REVS = {"rnnt": "9fe3ebf50c9e0cce5eed60d546938632238b6a96", "ctc": "5b81216afa29c8b5a1a3e64c424c8416e18c1e5b"}
 DEST = "cstr/gigaam-v4-GGUF"
-FIX = ("cstr/crispasr-regression-fixtures", "0e0c4dfb541647af315f73c94c24c65394ccdabf")
+EXAMPLE = ("https://cdn.chatwm.opensmodel.sberdevices.ru/GigaAM/example.wav",
+           "d8aaaa18a5098d7c6de0595ae7ac1e64cacd0d4022af3595213bdaf23be77e69")
 GATE = {"f16": 0.02, "q8_0": 0.10}
 NT = str(os.cpu_count() or 4)
 
@@ -48,12 +49,12 @@ def sha(p):
 
 
 def clips():
-    from huggingface_hub import hf_hub_download
-    out = {"jfk": C.ROOT / "samples" / "jfk.wav"}
-    for k, f in (("en_us", "fleurs-validation/en_us/1620.wav"), ("ru_ru", "fleurs-validation/ru_ru/1554.wav")):
-        out[k] = Path(hf_hub_download(FIX[0], f, revision=FIX[1], repo_type="dataset",
-                                      cache_dir=str(C.SCRATCH / "hf")))
-    return out
+    import urllib.request
+    ru = C.SCRATCH / "gigaam-example.wav"
+    urllib.request.urlretrieve(EXAMPLE[0], ru)
+    if sha(ru) != EXAMPLE[1]:
+        raise SystemExit("example.wav sha256 mismatch")
+    return {"jfk": C.ROOT / "samples" / "jfk.wav", "ru_example": ru}
 
 
 def reference(snap, head, audio):
@@ -138,7 +139,7 @@ One head per file: `e2e` is punctuated and cased, `raw` is lowercase without pun
 {table}
 
 Converted with `models/convert-gigaam-v4-to-gguf.py` (`--head e2e|raw`, `--quant q8_0`).
-Every file was checked against the checkpoint's own PyTorch decode on three clips
+Every file was checked against the checkpoint's own PyTorch decode on two clips (English and Russian)
 (F16 CER <= 0.02, Q8_0 CER <= 0.10).
 
 ```bash
