@@ -270,6 +270,8 @@ static bool whisper_params_parse_arg_general(int argc, char** argv, int& i, whis
         params.translate = true;
     } else if (arg == "-di" || arg == "--diarize") {
         params.diarize = true;
+    } else if (arg == "--no-speaker-labels") {
+        params.no_speaker_labels = true;
     } else if (arg == "-tdrz" || arg == "--tinydiarize") {
         params.tinydiarize = true;
     } else if (arg == "-sow" || arg == "--split-on-word") {
@@ -1152,6 +1154,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.translate ? "true" : "false");
     fprintf(out, "  -di,       --diarize              [%-7s] stereo audio diarization\n",
             params.diarize ? "true" : "false");
+    fprintf(out,
+            "            --no-speaker-labels    [%-7s] diarize, but keep \"(speaker N)\" out of txt/srt/vtt/lrc text "
+            "(JSON keeps it)\n",
+            params.no_speaker_labels ? "true" : "false");
     fprintf(out, "  -tdrz,     --tinydiarize          [%-7s] enable tinydiarize (requires a tdrz model)\n",
             params.tinydiarize ? "true" : "false");
     fprintf(out, "  -nf,       --no-fallback          [%-7s] do not use temperature fallback while decoding\n",
@@ -1844,6 +1850,8 @@ static void whisper_print_segment_callback(struct whisper_context* ctx, struct w
         if (params.diarize && pcmf32s.size() == 2) {
             speaker = estimate_diarization_speaker(pcmf32s, t0, t1);
         }
+        if (params.no_speaker_labels)
+            speaker.clear();
 
         if (params.print_colors) {
             for (int j = 0; j < whisper_full_n_tokens(ctx, i); ++j) {
@@ -1959,6 +1967,8 @@ static void output_txt(const std::vector<crispasr_segment>& segs, std::ofstream&
             const int64_t t1 = segs[i].t1;
             speaker = estimate_diarization_speaker(pcmf32s, t0, t1);
         }
+        if (params.no_speaker_labels)
+            speaker.clear();
 
         fout << speaker << text << "\n";
     }
@@ -2012,6 +2022,8 @@ static void output_srt(const std::vector<crispasr_segment>& segs, std::ofstream&
         if (speaker.empty() && params.diarize && pcmf32s.size() == 2) {
             speaker = estimate_diarization_speaker(pcmf32s, t0, t1);
         }
+        if (params.no_speaker_labels)
+            speaker.clear();
 
         fout << i + 1 + params.offset_n << "\n";
         fout << to_timestamp(t0, true) << " --> " << to_timestamp(t1, true) << "\n";
@@ -2582,6 +2594,7 @@ int main(int argc, char** argv) {
         whisper_print_usage(argc, argv, params, stderr);
         return 1;
     }
+    crispasr_output_set_speaker_labels(!params.no_speaker_labels);
     if (!params.ultra_head.empty() && !params.align_only) {
         fprintf(stderr, "crispasr: --ultra-head requires --align-only\n");
         return 1;

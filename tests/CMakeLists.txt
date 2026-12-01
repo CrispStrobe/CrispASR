@@ -7360,3 +7360,20 @@ catch_discover_tests(test-bt2-sampling
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;tts"
 )
+
+# ─── test-issue-617-speaker-labels — --no-speaker-labels drops "(speaker N)" from text output (hermetic, unit)
+add_executable(test-issue-617-speaker-labels
+    test-issue-617-speaker-labels.cpp
+    ${PROJECT_SOURCE_DIR}/examples/cli/crispasr_output.cpp
+)
+target_include_directories(test-issue-617-speaker-labels PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-issue-617-speaker-labels PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-issue-617-speaker-labels
+    TEST_SPEC "[issue-617]"
+    PROPERTIES LABELS "unit;output;issue-617"
+)

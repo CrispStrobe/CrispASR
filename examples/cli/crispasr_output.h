@@ -105,6 +105,10 @@ bool crispasr_write_lrc(const std::string& path, const std::vector<crispasr_disp
 // segment separated by spaces.
 void crispasr_print_stdout(const std::vector<crispasr_disp_segment>& segs, bool show_timestamps);
 
+// #617: when false, the plain-text writers (txt, srt, vtt, lrc, stdout) omit
+// the "(speaker N) " prefix; JSON keeps the speaker. Default true.
+void crispasr_output_set_speaker_labels(bool on);
+
 // Print per-token alternatives (--alt mode). Shows each token with its
 // confidence and top-N alternative candidates, inspired by antirez/voxtral.c.
 void crispasr_print_alternatives(const std::vector<crispasr_segment>& segs, int n_alt);

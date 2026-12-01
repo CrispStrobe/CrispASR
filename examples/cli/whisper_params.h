@@ -45,6 +45,7 @@ struct whisper_params {
     bool translate = false;
     bool detect_language = false;
     bool diarize = false;
+    bool no_speaker_labels = false; // #617: no "(speaker N) " in txt/srt/lrc/console
     bool tinydiarize = false;
     bool split_on_word = false;
     bool no_fallback = false;

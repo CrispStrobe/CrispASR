@@ -1212,6 +1212,7 @@ Supporting flags:
 
 | Flag | Meaning |
 |---|---|
+| `--no-speaker-labels` | Keep diarization but leave `(speaker N)` out of the text of txt / srt / vtt / lrc and the console (#617). JSON output keeps the speaker; whisper's VTT `<v>` voice tags are kept |
 | `--diarize-embedder MODEL` | Speaker-embedding model (`auto` / `titanet` / `indextts` / `ecapa` / path). Empty = off |
 | `--diarize-cluster-threshold F` | Cosine merge threshold (default 0.5) — consulted only when passed explicitly (#326) |
 | `--diarize-max-speakers N` | Hard cap on the cluster count (default 8) |

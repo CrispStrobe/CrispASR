@@ -552,8 +552,14 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
 // Writers
 // ---------------------------------------------------------------------------
 
+static bool g_speaker_labels = true;
+
+void crispasr_output_set_speaker_labels(bool on) {
+    g_speaker_labels = on;
+}
+
 static const char* prefix_speaker(const std::string& speaker) {
-    return speaker.empty() ? "" : speaker.c_str();
+    return !g_speaker_labels || speaker.empty() ? "" : speaker.c_str();
 }
 
 bool crispasr_write_txt(const std::string& path, const std::vector<crispasr_disp_segment>& segs) {
