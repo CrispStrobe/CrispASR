@@ -59,6 +59,11 @@ curl -H "Authorization: Bearer key-one" \
 `POST /v1/audio/transcriptions` is a drop-in replacement for the
 [OpenAI Whisper API](https://platform.openai.com/docs/api-reference/audio/createTranscription).
 
+If the client disconnects, the server stops the transcription before the next
+long-form slice (or before diarization) and frees the worker (#615). The
+log says `client disconnected, stopping transcription`. A proxy that keeps
+the upstream connection open hides the disconnect.
+
 ```bash
 # Same curl syntax as the OpenAI API:
 curl http://localhost:8080/v1/audio/transcriptions \
