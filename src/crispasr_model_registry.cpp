@@ -118,6 +118,14 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/gigaam-v4-GGUF/resolve/e871032515f71694ac45ee2cc9e1790ec58a718f/"
      "gigaam-v4-e2e-rnnt-q8_0.gguf",
      "~263 MB", nullptr, nullptr},
+    // GigaAM-Multilingual-v2 (ai-sage/GigaAM-Multilingual-v2 rnnt @c21483b5, #621):
+    // 21 languages, language hint via -l. F16 matched the PyTorch transcript on all
+    // 32 gate cases (en/ru/de/kk/ro, explicit hint and auto); Q8_0 on 30/32, max CER
+    // 0.038 (Kaggle v3). Published bytes equal that run's (sha256 a1914fda...).
+    {"gigaam-multilingual-v2", "gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf",
+     "https://huggingface.co/cstr/gigaam-multilingual-v2-GGUF/resolve/16115dad78d959ab725350a294f58dd20fb3eaa1/"
+     "gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf",
+     "~864 MB", nullptr, nullptr},
     // Jais-ASR (IFM/Jais-ASR @1323995f, #614): Qwen3-Omni audio tower + K2-Horizon
     // 3.7B LM, Arabic dialects + English. F16 matched the PyTorch transcript on all
     // gate clips (CER 0) with every stage diff at cos >= 0.9995 (Kaggle v2); the
@@ -2052,6 +2060,8 @@ const Entry* find_by_backend(const std::string& backend) {
     // to select the Haas checkpoint rather than Parakeet's default model.
     if (core_backend::is_haas_alias(backend) && backend != "haas")
         return find_by_backend("haas");
+    if (backend == "gigaam-mlv2")
+        return find_by_backend("gigaam-multilingual-v2");
     // Fallback: the CLI passes the raw `--backend` alias (e.g. the short
     // `cosyvoice3` / `voxcpm2`) while the registry keys the canonical
     // `cosyvoice3-tts` / `voxcpm2-tts`. When the exact alias has no entry,

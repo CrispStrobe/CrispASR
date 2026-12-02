@@ -870,6 +870,18 @@ TEST_CASE("registry: gigaam-v4 has a pinned entry; gigaam stays v3", "[unit][reg
     REQUIRE(e.filename == "gigaam-v3-e2e-rnnt-q8_0.gguf");
 }
 
+TEST_CASE("registry: gigaam-multilingual-v2 has a pinned entry under both names", "[unit][registry]") {
+    for (const char* name : {"gigaam-multilingual-v2", "gigaam-mlv2"}) {
+        CrispasrRegistryEntry e;
+        REQUIRE(crispasr_registry_lookup(name, e));
+        REQUIRE(e.filename == "gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf");
+        REQUIRE(e.url.find("/resolve/16115dad78d959ab725350a294f58dd20fb3eaa1/") != std::string::npos);
+    }
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("gigaam", e));
+    REQUIRE(e.filename == "gigaam-v3-e2e-rnnt-q8_0.gguf");
+}
+
 TEST_CASE("registry: jais-asr has a pinned Q4_K entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("jais-asr", e));
