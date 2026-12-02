@@ -2437,8 +2437,8 @@ catch_discover_tests(test-mimoasr-params
     PROPERTIES LABELS "unit;mimo_asr"
 )
 
-# ─── test-gigaam-params — Catch2 unit tests for gigaam_context_params defaults
-# and null-guard coverage. No GGUF required. ───────────────────────────────────
+# ─── test-gigaam-params — Catch2 unit tests for gigaam_context_params defaults,
+# null-guard coverage and the language-hint grammar (metadata-only GGUF). ─────
 add_executable(test-gigaam-params
     test-gigaam-params.cpp
 )
@@ -2448,6 +2448,7 @@ target_include_directories(test-gigaam-params PRIVATE
 target_link_libraries(test-gigaam-params PRIVATE
     Catch2::Catch2WithMain
     gigaam
+    ggml
 )
 catch_discover_tests(test-gigaam-params
     TEST_SPEC "[unit]"
