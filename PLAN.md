@@ -11,14 +11,30 @@
   Existing Actions queued/in-progress lists were empty. Use one bounded hosted
   CPU producer, checkpoint converted bytes/reference before native acceptance,
   then validate exact artifact/source in a separate consumer phase.
-- Producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098)
-  submitted at frozen source `086ae5b7550691363cfe7aef9a8a9034955eceaf` on
-  `qualify/623-thewhisper-cpu-20261202`; native consumer not dispatched yet.
-  16 pure controls and the probe syntax pass; no actual model result yet.
+- First producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098)
+  at `086ae5b7550691363cfe7aef9a8a9034955eceaf` failed before model work:
+  OpenAI Whisper's isolated setup imports unavailable `pkg_resources`.
+  The actual producer script was skipped; no reference/native result exists.
+- Repair: a producer-specific build constraint pins setuptools80.9.0 (official
+  wheel inspected/verified to contain pkg_resources). Runtime/model/SDK pins,
+  build isolation and all numerical/transcript gates remain unchanged.
+  Preserve the failed run; move the qualification branch only by normal
+  fast-forward after terminal failure and submit one repaired producer.
+- 16 pure controls and the probe syntax pass; native consumer remains unrun.
 - Planned gates: immutable source/model/audio/tokenizer hashes, converted-binary/header
   integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output
   match through CLI and session C ABI. Two public fixtures only; no model/quant
   sweep, GPU/performance claim or registry entry before actual acceptance.
+
+### GPU input preparation — metadata complete, execution unrun (2026-12-02)
+
+- [#610/#613 immutable inputs](docs/validation/gpu-610-613-input-pins.md):
+  current VibeVoice Q8_0 and corrected Nemotron Q4_K are pinned by revision,
+  byte size and published SHA; both FLEURS text manifests are hashed. No model
+  weights/audio were downloaded and exact reporter input identity is incomplete.
+- Fresh headroom later admitted one read-only provider-account listing, which
+  succeeded. GPU quota/slots/device remain unverified; no GPU run was started.
+  Preserve the existing TheWhisper compute submission and actual runtime gates.
 
 ### Release/backlog preparation — completed; GPU acceptance blocked (2026-12-02)
 

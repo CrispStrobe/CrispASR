@@ -1,6 +1,6 @@
 # Targeted GPU acceptance: VibeVoice #610 and Nemotron #613
 
-Status: **execution blocked; no GPU result**, 2026-12-02.
+Status: **execution unrun; no GPU result**, 2026-12-02.
 Source reviewed: `fc2547e8609ba66b533eb7bf4aaa2a4f90dd795f`.
 This is a planned maintainer acceptance protocol, not an executed diagnostic
 procedure or evidence that either GPU path passes.
@@ -13,9 +13,10 @@ procedure or evidence that either GPU path passes.
   the 5 GiB hard limit. A provider client budget of 128 MiB would leave less
   than the required 1 GiB headroom. It was therefore not started. Earlier
   status work observed 4.27 GiB; no build was admitted at either reading.
-- The Kaggle command and private authentication file exist. Authentication,
-  active-session count, quota and assigned GPU capability were **not queried**
-  and are not claimed available. No provider job was created or replaced.
+- Later, when fresh headroom admitted a 128 MiB client budget, one read-only
+  listing of the configured account succeeded. Authentication/read access is
+  therefore verified. Active GPU-session count, quota and assigned device
+  capability remain unverified. No provider job was created or replaced.
 - The existing usage policy was read. A future admitted job must use the
   configured account, respect the two-session cap, use the existing harness
   and retain terminal source/log/output before replacing a version. No account
@@ -109,9 +110,11 @@ Completion needs an actual terminal result with exact source/model/audio pins,
 real device work, retained failed controls, output bytes and independent metric
 checks. No runtime, CUDA, speed or reporter-fix claim is made by this document.
 
-Current blocker: this host has no usable local CUDA device, and resource
-admission did not permit even the bounded provider client. Remote access/slot
-availability and exact runnable fixtures still need verification on a suitable
-admitted worker. Source-only reconciliation, release notes and model triage can
-finish independently. Keep #610/#613 open; request or consume reporter evidence
+Current blocker: this host has no usable local CUDA device. Provider read
+access now works, but suitable remote GPU availability/assignment, slot/quota
+admission and runnable input identity remain unverified. The existing
+TheWhisper CPU submission owns the active compute lane; do not create duplicate
+work while it awaits a runner. [Immutable input planning](gpu-610-613-input-pins.md)
+now supplies model/file and dataset-manifest pins without claiming exact reporter
+audio or runtime proof. Keep #610/#613 open; request or consume reporter evidence
 only within explicit communication authorization.

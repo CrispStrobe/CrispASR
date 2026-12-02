@@ -1,0 +1,3 @@
+# openai-whisper20240930's setup imports pkg_resources. Constrain its isolated
+# build environment only; preserve the pinned runtime/model versions and gates.
+setuptools==80.9.0

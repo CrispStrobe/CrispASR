@@ -61,7 +61,10 @@ or published by this preparation.
    format/CPU in the existing ggml fork, consumer pin/loader next, accelerators
    split. Type-ID/module compatibility and contributor agreement remain open;
    its 17 retained workflow runs still require action/approval.
-3. Follow the [completed #623 triage](validation/issue623-model-triage.md):
+3. Continue the [active standard TheWhisper CPU qualification](validation/thewhisper-623-cpu-qualification.md):
+   source `086ae5b7550691363cfe7aef9a8a9034955eceaf`, producer46963069098;
+   await its complete artifact before the same-source native consumer. No
+   model result is accepted yet. Follow the [completed #623 triage](validation/issue623-model-triage.md):
    TheWhisper standard checkpoint conversion/qualification first, Fourier's
    exact recipe and NC treatment next, Ishiki as a separate orchestration port.
    No exact checkpoint is qualified and usable VRAM remains unmeasured.

@@ -1,12 +1,31 @@
 # TheWhisper standard-checkpoint CPU qualification
 
-Status: producer submitted; actual reference/native results pending.
-Frozen source: `086ae5b7550691363cfe7aef9a8a9034955eceaf` on active branch
-`qualify/623-thewhisper-cpu-20261202`.
-Producer: [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098),
-job `143756271566`; no native consumer has been dispatched.
+Status: first producer failed before model work; bounded build-tool repair prepared.
+
+The first frozen source was `086ae5b7550691363cfe7aef9a8a9034955eceaf`.
+Producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098),
+job `143756271566`, failed in **Install extra pip packages**:
+OpenAI Whisper's isolated wheel-requirements hook imports `pkg_resources`,
+which is absent from the unconstrained build environment. The actual producer
+script did not run; no source weights, converted model, reference or native
+acceptance result was produced. Its failed log is preserved; no unchanged
+retry or native consumer was submitted.
+
+The repair adds `tools/ci-heavy/thewhisper-build-constraints.txt`, pinning
+setuptools80.9.0 only inside the isolated build. The official PyPI wheel was
+SHA-verified (`062d34222ad13e0cc312a4c02d73f059e86a4acbfbdea8f8f76b28c99f306922`)
+and inspected to confirm it includes `pkg_resources/__init__.py`; no package was
+installed/executed locally. Pass
+`--build-constraint=tools/ci-heavy/thewhisper-build-constraints.txt` in the
+workflow's existing `pip` input along with the unchanged runtime pins.
+[Pip's build-constraint mechanism](https://pip.pypa.io/en/stable/user_guide/#build-constraints)
+keeps this isolated from the installed runtime package selection. No workflow
+or global environment change, build-isolation disable, Whisper/model version
+change, SDK change or relaxed gate is part of this repair.
+
 Local prerequisites:16 pure controls pass; the actual C++ probe passes single-TU
 syntax; all5 privacy checks pass unskipped. These do not establish model parity.
+
 This task follows [#623 triage](issue623-model-triage.md). It qualifies only the
 ordinary root checkpoint at `TheStageAI/thewhisper-large-v3-turbo` revision
 `27cace36991425c1836e6c5bc7ed1010a313c74e`, not Elastic XL/L/M/S, CoreML,
