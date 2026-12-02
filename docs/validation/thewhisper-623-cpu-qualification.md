@@ -1,6 +1,12 @@
 # TheWhisper standard-checkpoint CPU qualification
 
-Status: producer/consumer tooling prepared; actual hosted results pending.
+Status: producer submitted; actual reference/native results pending.
+Frozen source: `086ae5b7550691363cfe7aef9a8a9034955eceaf` on active branch
+`qualify/623-thewhisper-cpu-20261202`.
+Producer: [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098),
+job `143756271566`; no native consumer has been dispatched.
+Local prerequisites:16 pure controls pass; the actual C++ probe passes single-TU
+syntax; all5 privacy checks pass unskipped. These do not establish model parity.
 This task follows [#623 triage](issue623-model-triage.md). It qualifies only the
 ordinary root checkpoint at `TheStageAI/thewhisper-large-v3-turbo` revision
 `27cace36991425c1836e6c5bc7ed1010a313c74e`, not Elastic XL/L/M/S, CoreML,

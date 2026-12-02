@@ -11,7 +11,11 @@
   Existing Actions queued/in-progress lists were empty. Use one bounded hosted
   CPU producer, checkpoint converted bytes/reference before native acceptance,
   then validate exact artifact/source in a separate consumer phase.
-- Planned gates: immutable source/model/audio/tokenizer hashes, tensor conversion
+- Producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098)
+  submitted at frozen source `086ae5b7550691363cfe7aef9a8a9034955eceaf` on
+  `qualify/623-thewhisper-cpu-20261202`; native consumer not dispatched yet.
+  16 pure controls and the probe syntax pass; no actual model result yet.
+- Planned gates: immutable source/model/audio/tokenizer hashes, converted-binary/header
   integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output
   match through CLI and session C ABI. Two public fixtures only; no model/quant
   sweep, GPU/performance claim or registry entry before actual acceptance.
