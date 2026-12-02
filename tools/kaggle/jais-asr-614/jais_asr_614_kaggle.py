@@ -13,7 +13,7 @@ Results: /kaggle/working/out (summary.md, jais_asr.json, logs).
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "jais-614-v3"
+SCRIPT_VERSION = "jais-614-v4"
 REF = os.environ.get("CRISPASR_BRANCH", "main")
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 # Scratch on the largest local disk (model 11 GB + F16 11 GB + quants ~10 GB).
@@ -34,7 +34,6 @@ kh.init_progress()
 kh.install_build_toolchain()
 head = subprocess.run(["git", "-C", str(CR), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 print(f"{SCRIPT_VERSION}: CrispASR {head}", flush=True)
-subprocess.run(["nvidia-smi", "--query-gpu=name,compute_cap,memory.total", "--format=csv,noheader"])
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "safetensors", "gguf", "tokenizers",
                 "soundfile", "requests", "transformers>=5.5"], check=True)
 
