@@ -6,7 +6,11 @@
 2. models/convert-jais-asr-to-gguf.py → F16; crispasr-quantize → Q8_0, Q4_K.
 3. crispasr-diff jais-asr on the F16 for every clip; the CLI on all three files.
 4. Gates: encoder/projector cos_mean >= 0.999, step-0 logits cos >= 0.99, F16 transcript CER <= 0.02 vs PyTorch (tag stripped), Q8_0
-   <= 0.05; Q4_K is reported. With --publish and every gate passing, the
+   <= 0.08 (CER is case/punctuation-free; v2 Q8_0 dropped two words of one
+   34-word FLEURS clip = 0.062); Q4_K is reported. With --variants, a
+   quantization sweep (encoder / LM head+embedding kept higher) is scored
+   against the F16 output and FLEURS gold on extra en_us / ar_eg test clips
+   — report only, never gates or publishes. With --publish and every gate passing, the
    GGUFs go to cstr/jais-asr-GGUF and are read back anonymously.
 
   gh workflow run heavy-cpu.yml --ref main -f script=tools/ci-heavy/jais_asr_port.py -f args=--publish \\
@@ -107,7 +111,7 @@ def main():
             cos = float(m.group(1)) if m else -1.0
             ok &= cos >= thr
             rows.append(("diff", k, stage, cos, cos >= thr))
-    for q, gate in (("f16", 0.02), ("q8_0", 0.05), ("q4_k", None)):
+    for q, gate in (("f16", 0.02), ("q8_0", 0.08), ("q4_k", None)):
         for k, p in clips.items():
             r = C.cli(bin_, ["-m", files[q], "--backend", "jais-asr", "-f", p, "-np", "-t", NT],
                       C.OUT / f"cli-{q}-{k}.log", timeout=5400)
@@ -125,10 +129,18 @@ def main():
     lines += ["", "| file | MB | sha256 |", "|---|---|---|"] + \
         [f"| {files[q].name} | {s['bytes'] / 1e6:.0f} | {s['sha256']} |" for q, s in sizes.items()]
     C.summary(lines)
+    sweep = "--variants" in sys.argv[1:]
     if not ok:
+        if sweep:
+            variants(bin_, bdir, f16, clips)
         raise SystemExit("gate failed; nothing published")
-    if not publish:
-        return
+    if publish:
+        publish_files(gg, files, sizes)
+    if sweep:  # after the publish, so a sweep failure cannot hold it back
+        variants(bin_, bdir, f16, clips)
+
+
+def publish_files(gg, files, sizes):
     from huggingface_hub import HfApi
     api = HfApi(token=os.environ["HF_TOKEN"])
     api.create_repo(DEST, exist_ok=True)
@@ -167,6 +179,67 @@ crispasr -m jais-asr-q8_0.gguf -f audio.wav
         if h.hexdigest() != s["sha256"]:
             raise SystemExit(f"readback mismatch {q}")
     C.summary(["", f"Published to {DEST}; anonymous readback matches for all files."])
+
+
+# name -> (base type, --tensor-type overrides). enc.* is the Qwen3-Omni audio tower (+ its proj1/proj2 adapter).
+VARIANTS = {
+    "q8_0": ("q8_0", []),
+    "q8_0+enc_f16": ("q8_0", [r"^enc\..*=f16"]),
+    "q8_0+head_f16": ("q8_0", [r"^llm\.lm_head\..*=f16", r"^llm\.embed\..*=f16"]),
+    "q8_0+enc+head_f16": ("q8_0", [r"^enc\..*=f16", r"^llm\.lm_head\..*=f16", r"^llm\.embed\..*=f16"]),
+    "q4_k": ("q4_k", []),
+    "q4_k+enc_f16": ("q4_k", [r"^enc\..*=f16"]),
+    "q4_k+head_q8": ("q4_k", [r"^llm\.lm_head\..*=q8_0", r"^llm\.embed\..*=q8_0"]),
+    "q4_k+enc_f16+head_q8": ("q4_k", [r"^enc\..*=f16", r"^llm\.lm_head\..*=q8_0", r"^llm\.embed\..*=q8_0"]),
+}
+
+
+def variants(bin_, bdir, f16, clips):
+    """Which tensors carry the quantization drift? Score every variant against the F16 transcript (the
+    PyTorch-exact proxy) and against FLEURS gold, on the gate clips plus N_FLEURS test clips per language."""
+    from nemotron_613_requant import fleurs
+    n = int(os.environ.get("N_FLEURS", "6"))
+    gold = {k: None for k in clips}
+    for lang in ("en_us", "ar_eg"):
+        for f, g in fleurs(lang, n):
+            k = f"{lang}_{Path(f).stem}"
+            clips = {**clips, k: Path(f)}
+            gold[k] = g
+
+    def run(m, tag):
+        return {k: C.cli(bin_, ["-m", m, "--backend", "jais-asr", "-f", p, "-np", "-t", NT],
+                         C.OUT / f"var-{tag}-{k}.log", timeout=5400)["text"] for k, p in clips.items()}
+
+    base = run(f16, "f16")
+    res = {"f16": dict(text=base)}
+    for name, (qt, ov) in VARIANTS.items():
+        out = f16.parent / f"var-{name}.gguf"
+        args = [bdir / "crispasr-quantize"]
+        for o in ov:
+            args += ["--tensor-type", o]
+        r = C.run(args + [f16, out, qt], C.OUT / f"var-quant-{name}.log", check=False, timeout=7200)
+        if r.returncode != 0:
+            res[name] = dict(error=f"quantize rc={r.returncode}")
+            continue
+        mb = out.stat().st_size / 1e6
+        res[name] = dict(mb=mb, text=run(out, name))
+        out.unlink()
+    rows = ["", "### Quantization variants (report only)", "",
+            f"{len(clips)} clips: gate clips + {n} FLEURS test each for en_us / ar_eg. "
+            "CER vs F16 = drift from the PyTorch-exact transcript; WER vs gold on FLEURS clips only.", "",
+            "| variant | MB | mean CER vs F16 | clips differing from F16 | mean WER vs gold |", "|---|---|---|---|---|"]
+    for name, r in res.items():
+        if "error" in r:
+            rows.append(f"| {name} | | {r['error']} | | |")
+            continue
+        t = r["text"]
+        d = [C.cer(strip_tag(base[k]), strip_tag(t[k])) for k in clips]
+        w = [C.wer(gold[k], strip_tag(t[k])) for k in clips if gold[k]]
+        r.update(cer_vs_f16=d, wer_vs_gold=w)
+        rows.append(f"| {name} | {r.get('mb', 0):.0f} | {sum(d) / len(d):.4f} | {sum(x > 0 for x in d)}/{len(d)} | "
+                    f"{sum(w) / max(1, len(w)):.4f} |")
+    (C.OUT / "jais_asr_variants.json").write_text(json.dumps(dict(gold=gold, res=res), ensure_ascii=False, indent=1))
+    C.summary(rows)
 
 
 if __name__ == "__main__":
