@@ -118,6 +118,14 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/gigaam-v4-GGUF/resolve/e871032515f71694ac45ee2cc9e1790ec58a718f/"
      "gigaam-v4-e2e-rnnt-q8_0.gguf",
      "~263 MB", nullptr, nullptr},
+    // Jais-ASR (IFM/Jais-ASR @1323995f, #614): Qwen3-Omni audio tower + K2-Horizon
+    // 3.7B LM, Arabic dialects + English. F16 matched the PyTorch transcript on all
+    // gate clips (CER 0) with every stage diff at cos >= 0.9995 (Kaggle v2); the
+    // published Q4_K is byte-identical to that gated run (sha256 dd51254b...).
+    {"jais-asr", "jais-asr-q4_k.gguf",
+     "https://huggingface.co/cstr/jais-asr-GGUF/resolve/94219ce6fdadbfead058824730a727d89c15dd25/"
+     "jais-asr-q4_k.gguf",
+     "~3.2 GB", nullptr, nullptr},
     // #324: speaker embedder for --diarize-method foxnose. NOT an ASR backend —
     // registered so --diarize-embedder auto can fetch it. ⚠ CC-BY-4.0 weights:
     // redistribution requires attribution (see THIRD_PARTY_NOTICES.txt).

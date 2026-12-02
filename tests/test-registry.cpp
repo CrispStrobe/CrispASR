@@ -870,6 +870,13 @@ TEST_CASE("registry: gigaam-v4 has a pinned entry; gigaam stays v3", "[unit][reg
     REQUIRE(e.filename == "gigaam-v3-e2e-rnnt-q8_0.gguf");
 }
 
+TEST_CASE("registry: jais-asr has a pinned Q4_K entry", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("jais-asr", e));
+    REQUIRE(e.filename == "jais-asr-q4_k.gguf");
+    REQUIRE(e.url.find("/resolve/94219ce6fdadbfead058824730a727d89c15dd25/") != std::string::npos);
+}
+
 TEST_CASE("registry: moss-transcribe has entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("moss-transcribe", e));
