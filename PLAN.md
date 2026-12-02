@@ -1,3 +1,21 @@
+### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
+
+- Continue #623's first candidate from docs-only checkpoint `db57a6061`.
+  Pin `TheStageAI/thewhisper-large-v3-turbo` revision
+  `27cace36991425c1836e6c5bc7ed1010a313c74e`; standard root checkpoint only,
+  not TheStageAI's Elastic SDK/engine variants.
+- Root owns hosted orchestration; two bounded existing agents own the public
+  Whisper logit-probe fixture and pure scale-aware/transcript controls. No
+  runtime graph changes or duplicated provider/model runs.
+- Local user.slice is above build admission; no local model/build is allowed.
+  Existing Actions queued/in-progress lists were empty. Use one bounded hosted
+  CPU producer, checkpoint converted bytes/reference before native acceptance,
+  then validate exact artifact/source in a separate consumer phase.
+- Planned gates: immutable source/model/audio/tokenizer hashes, tensor conversion
+  integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output
+  match through CLI and session C ABI. Two public fixtures only; no model/quant
+  sweep, GPU/performance claim or registry entry before actual acceptance.
+
 ### Release/backlog preparation — completed; GPU acceptance blocked (2026-12-02)
 
 - Audited code `fc2547e8609ba66b533eb7bf4aaa2a4f90dd795f`; branch

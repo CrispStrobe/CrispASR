@@ -7305,6 +7305,9 @@ if(Python3_EXECUTABLE AND CRISPASR_BUILD_EXAMPLES)
     endforeach()
 endif()
 if(Python3_EXECUTABLE)
+    add_test(NAME thewhisper-acceptance-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_acceptance_checks.py -v)
+    set_tests_properties(thewhisper-acceptance-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME sanitized-python-launch-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_sanitized_python_launch.py -v)
     set_tests_properties(sanitized-python-launch-controls PROPERTIES LABELS "unit;ci" TIMEOUT 90)
