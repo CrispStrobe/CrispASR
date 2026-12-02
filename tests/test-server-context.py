@@ -70,7 +70,9 @@ extern "C" whisper_full_params whisper_full_default_params(whisper_sampling_stra
 }
 using form_part = httplib::FormData;
 ''' + readers + r'''
-static std::string validate_request_language(const std::string&, const std::string&) { return {}; }
+template<class... Args> std::string validate_request_language(Args&&...) { return {}; }
+// The request handlers pass the loaded backend to the language check.
+static const std::string backend_name = "recording-unsupported";
 template<class... Args> void json_error(Args&&...) { std::abort(); }
 static std::string crispasr_json_escape(const std::string& value) { return value; }
 static void require(bool condition) { if (!condition) std::abort(); }
