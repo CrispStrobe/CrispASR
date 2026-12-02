@@ -11,7 +11,7 @@ Results: /kaggle/working/out (summary.md, jais_asr.json, logs).
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "jais-614-v1"
+SCRIPT_VERSION = "jais-614-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "main")
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 # Scratch on the largest local disk (model 11 GB + F16 11 GB + quants ~10 GB).
