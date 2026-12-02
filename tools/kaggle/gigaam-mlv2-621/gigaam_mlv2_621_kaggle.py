@@ -6,12 +6,14 @@ here, where the crispasr-hf-token dataset supplies a write token. CPU kernel.
 The script converts F16 / Q8_0 per head, checks every file against the
 checkpoint's own PyTorch decode under the same language hint, and uploads to
 cstr/gigaam-multilingual-v2-GGUF with anonymous readback.
+transformers is pinned below 5: 5.x builds the model on the meta device and
+the checkpoint's torchaudio MelSpectrogram makes CPU tensors in __init__ (v1).
 Results: /kaggle/working/out (summary.md, gigaam_mlv2.json, logs).
 """
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "gigaam-621-v1"
+SCRIPT_VERSION = "gigaam-621-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "main")
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 # Scratch on the largest local disk.
@@ -33,7 +35,7 @@ kh.install_build_toolchain()
 head = subprocess.run(["git", "-C", str(CR), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 print(f"{SCRIPT_VERSION}: CrispASR {head}", flush=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "safetensors", "gguf", "tokenizers",
-                "soundfile", "requests", "transformers", "sentencepiece", "omegaconf"], check=True)
+                "soundfile", "requests", "transformers>=4.56,<5", "sentencepiece", "omegaconf"], check=True)
 
 env = dict(os.environ)
 env.update(HEAVY_SCRATCH=str(ROOT / "scratch"), HEAVY_OUT=str(OUT), HF_HOME=str(ROOT / "scratch" / "hf"),
