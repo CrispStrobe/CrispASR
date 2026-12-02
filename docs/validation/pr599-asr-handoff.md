@@ -1,5 +1,7 @@
 # PR #599 ASR handoff
 
+> Historical checkpoint, superseded 2026-11-20: [PR #599](https://github.com/CrispStrobe/CrispASR/pull/599) merged as `553c067085f7a6a51ff1815342c5cd2505bc6516`; #598 closed. The SDK downloader, Python sanitizer launch and VAD/Conformer checks received later changes. The old draft/19-failure/SDK-route status below belongs to the recorded November snapshot. Use the [current maintenance handoff](../maintenance-handoff.md) and [December readiness report](release-readiness-20261202.md) for current work; do not resume this checkpoint automatically.
+
 Checkpoint recorded 2026-11-18T17:46:30.680828+00:00.
 
 ## State and publication

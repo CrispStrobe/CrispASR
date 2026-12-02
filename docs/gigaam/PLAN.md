@@ -203,7 +203,12 @@ encoder differs by ~1e-4 rms and the transcripts above were still identical.
   `sole_language_for_model()`, which reads the file; see
   "GigaAM-Multilingual-v2" for the model that does take a language). English
   audio is transcribed under the default `-l auto` (or `-l ru`).
-- **Registry / published GGUFs**: none yet; `-m auto` still resolves to v3.
+- **Registry / published GGUFs (updated 2026-12-02):** `gigaam-v4` resolves to
+  `gigaam-v4-e2e-rnnt-q8_0.gguf` (~263 MB), pinned at
+  `cstr/gigaam-v4-GGUF@e871032515f71694ac45ee2cc9e1790ec58a718f`
+  (`db3857a06`, `src/crispasr_model_registry.cpp`). The existing `gigaam` entry
+  still selects v3; select `gigaam-v4` for v4. Publication is complete and no
+  longer a follow-up; this does not add streaming or long-form-VAD support.
 - **Long audio** goes through the CLI's chunking (30 s default), which is
   also upstream's `transcribe` limit (`LONGFORM_THRESHOLD`).
 
@@ -267,7 +272,12 @@ exit codes as `main`; v4 GGUFs from this converter are byte-identical.
 ### Not done / follow-ups
 
 - Streaming and GigaAM's long-form VAD, as for v4.
-- No published GGUFs / registry entry.
+- **Publication/registry complete (updated 2026-12-02):**
+  `gigaam-multilingual-v2` resolves to
+  `gigaam-multilingual-v2-e2e-rnnt-q8_0.gguf` (~864 MB), pinned at
+  `cstr/gigaam-multilingual-v2-GGUF@16115dad78d959ab725350a294f58dd20fb3eaa1`
+  (`fc2547e86`, `src/crispasr_model_registry.cpp`). This supersedes the older
+  unpublished-state note while preserving the bounded acceptance above.
 - On long chunks made of many short phrases with pauses (25 s of voice
   commands) the checkpoint can drop words or return nothing at full
   context — PyTorch does the same. Cutting at pauses avoids it (the PyTorch

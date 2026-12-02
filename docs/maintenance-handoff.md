@@ -1,6 +1,93 @@
-# Fresh-agent maintainer handoff — updated 2026-11-03
+# Fresh-agent maintainer handoff — updated 2026-12-02
 
-This is the current handoff. No previous chat is needed to understand the work,
+Read `AGENTS.md`, the full sibling development guide when present, and ignored
+local recovery notes before implementation. Claim one bounded task in
+[PLAN.md](../PLAN.md). The detailed November and October snapshots below are
+retained evidence; their old active queues, failed-head statuses and ownership
+claims must not start work automatically.
+
+## Current audited source
+
+- Source: `fc2547e8609ba66b533eb7bf4aaa2a4f90dd795f` on `main`.
+- Latest published release and `VERSION`: **v0.8.55**, published 2026-11-21;
+  audited main is 86 commits ahead of that tag. Later documentation/source
+  commits need their own exact-head workflow conclusions.
+- All 11 workflow runs reported for this source completed successfully,
+  including [CI 46932365749](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365749),
+  [regression 46932365727](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365727),
+  [lint 46932365724](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365724)
+  and [secret scan 46932365722](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365722).
+  This is the existing workflow record, not a new local run or blanket device
+  qualification.
+- Snapshot: **14 open issues / one open PR (#616)**. Read full issue/PR threads
+  before acting; issue-open state is not evidence that the implementation is
+  missing.
+
+Use the [2026-12-02 readiness and issue reconciliation](validation/release-readiness-20261202.md)
+for all 14 issue dispositions, source commits, complete workflow links, exact
+blockers and release gates.
+The [draft v0.8.56 notes](../RELEASE_NOTES_v0.8.56.md) are prepared from the
+audited delta; the version number remains provisional and no release is tagged
+or published by this preparation.
+
+## Work already on main — preserve it
+
+- PR #599 merged (`553c067085f7a6a51ff1815342c5cd2505bc6516`); #598 is closed.
+  The old 63-pass/19-fail checkpoint belongs to a superseded head. The NuGet SDK
+  route, sanitizer launch, GCC15 startup and Conformer test fixes landed later;
+  do not revive the old blocked phase from its historical handoff.
+- #615 disconnect cancellation and #617 `--no-speaker-labels` are implemented.
+  Release/user acceptance remains useful; do not write those features again.
+- GigaAM-v4, GigaAM-Multilingual-v2 and Jais-ASR have implemented backends and
+  managed model entries. GigaAM streaming/own long-form VAD remain separate work.
+- #609 clause-aware splitting and per-request bt2 sampling/token limits are
+  implemented. The latest owner analysis and reporter follow-up supersede old
+  PLAN items saying the reply or setters are missing. Residual pronunciation
+  and sampling defects are not all implementation bugs.
+- #613's sensitive-tensor quantizer recipe and corrected Q4_K files are reported
+  shipped; its actual CUDA/session-stream confirmation is distinct from CPU
+  evidence. #610's parser/offload/encoder-retry code exists; GPU-memory proof
+  remains open.
+- Ultra base auto-download and the experimental local head/bindings exist.
+  #579 now concerns broader qualification and experimental RE-USE scope, not
+  reimplementing those surfaces.
+
+## Bounded next actions
+
+1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
+   then follow exact-version/target/assets gates before publication. No version
+   bump, tag or release was created by this preparation.
+2. Take forward the [dependency-first Compact Redux direction](validation/compact-redux-integration-direction.md):
+   format/CPU in the existing ggml fork, consumer pin/loader next, accelerators
+   split. Type-ID/module compatibility and contributor agreement remain open;
+   its 17 retained workflow runs still require action/approval.
+3. Follow the [completed #623 triage](validation/issue623-model-triage.md):
+   TheWhisper standard checkpoint conversion/qualification first, Fourier's
+   exact recipe and NC treatment next, Ishiki as a separate orchestration port.
+   No exact checkpoint is qualified and usable VRAM remains unmeasured.
+4. The [targeted GPU acceptance protocol](validation/gpu-acceptance-610-613.md)
+   is prepared for #610/#613. This host has no CUDA device; provider-client
+   admission failed the projected memory-headroom guard. No new GPU result or
+   remote slot/authentication claim was produced.
+5. Preserve true external holds: #532 needs the exact failing case/assertion;
+   #456 needs rights/policy review; large Nemotron and broader research ports
+   need separate prioritization and acceptance campaigns.
+
+Before builds, enforce fresh `user.slice` <= 3.8 GiB and at least 1 GiB projected
+headroom under the 5 GiB limit; heavy builds additionally need at least 12 GiB
+free fast disk and no competing heavy owner. No model/performance/provider/CI
+run or release publication is implied by a documentation reconciliation.
+
+---
+
+Everything below this separator is historical evidence. Follow the current
+source, the dated readiness report above and newly claimed tasks instead of
+resuming the older queues.
+
+# Archived maintainer handoff — 2026-11-03
+
+This is a retained historical snapshot. Its task and ownership claims are not current.
+No previous chat was needed at the time to understand the work,
 what is complete, or what to do next. Read `AGENTS.md` and the full maintainer
 development guide it names when present; this document does not replace that
 mandatory method. Read gitignored local `CLAUDE.md` for private worktree/storage,

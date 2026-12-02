@@ -1,3 +1,34 @@
+### Release/backlog preparation — completed; GPU acceptance blocked (2026-12-02)
+
+- Audited code `fc2547e8609ba66b533eb7bf4aaa2a4f90dd795f`; branch
+  `review/status-20261202`. Three bounded subagents completed the release,
+  Compact Redux and #623 lanes; root reconciled this plan and assessed GPU
+  admission. No duplicate runtime experiments or builds.
+- [Current maintenance handoff](docs/maintenance-handoff.md) and
+  [release readiness](docs/validation/release-readiness-20261202.md) reconcile
+  all 14 open issues and the sole open PR against actual source/comments.
+  [Draft v0.8.56 notes](RELEASE_NOTES_v0.8.56.md) are ready; VERSION remains
+  0.8.55. No bump/tag/publication or issue closure.
+- [PR #616 direction](docs/validation/compact-redux-integration-direction.md):
+  prefer the existing ggml fork, format/CPU first and separate accelerators;
+  serialized type-ID, module compatibility and contributor agreement still
+  need resolution. No public reply, workflow approval or merge was sent.
+- [#623 triage](docs/validation/issue623-model-triage.md): TheWhisper standard
+  checkpoint first; Fourier needs full generation-recipe plumbing and NC
+  treatment; Ishiki needs multi-stream/router/fusion orchestration. Exact
+  checkpoint support and actual VRAM by quant remain unqualified.
+- [GPU acceptance](docs/validation/gpu-acceptance-610-613.md) for #610/#613 is
+  prepared but unrun. No local CUDA device; 128 MiB provider-client allowance
+  would violate 1 GiB projected headroom at the observed user.slice usage.
+  Remote authentication/slots are unverified. No provider job was launched.
+- Existing audited source has 11 successful reported workflows. The dated
+  queues below are historical: #599 merged/#598 closed; #609 per-request
+  setters/reply and #579 Ultra auto-download/local head already exist.
+- Keep user.slice <=3.8 GiB before builds, at least1 GiB projected headroom
+  under5 GiB and at least12 GiB free fast disk for heavy builds. Preserve all
+  runtime, model, sanitizer, feature and performance gates. No new backend,
+  model, performance or CI execution is implied by these documentation results.
+
 ### Silero VAD v6.3 — now the `--vad` default (2026-11-27)
 
 `-vm silero-v6.3` downloads `ggml-silero-v6.3.0.bin` from cstr/silero-vad-GGUF
@@ -356,7 +387,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
 ### Issue #609 bt2-tts remaining defects — fix on main, reply drafted (2026-11-27)
 
 - Done: 2de2f9ae splits a sentence over the 600-byte TTS chunk cap at a clause boundary (000522: old cut broken in 9/28 runs, clause split 0/28; CI 46000563841, lint 46000568395 green). The other 26 defect classes are the model's, measured in HISTORY 2026-11-27 with `tools/ci-heavy/bt2_609_ab.py`; input-side guidance (write `Monsieur`, spell out elided years, no `[brackets]` around spoken text) is in the bt2-tts row of `docs/tts.md`.
-- Open: (1) the #609 reply is drafted in the session report and waits for the maintainer; (2) the server copies a request's `temperature` into the params, but the bt2 CLI/server adapter applies only the startup value (`breeze_tts_2_set_temperature` is never called per request; the session C-ABI does call it); (3) the first two words of a generation hold 5/28 of the reported defect sites; no mitigation tried.
+- Reconciled 2026-12-02: the owner reply is already posted on #609. Per-request temperature/top-k/top-p/repetition penalty are implemented in `93cc8f44c`; per-request token limits are implemented in `c12523fdf`. These are completed source fixes, not pending adapter work. The reporter plans a new corpus pass. Remaining name/year/pronunciation/sampling limitations are described in the issue; the retained CPU measurements do not certify GPU behavior. See [release readiness](docs/validation/release-readiness-20261202.md).
 
 ### Issue #589 generated semantic feedback — gated implementation Codex (2026-11-14)
 
