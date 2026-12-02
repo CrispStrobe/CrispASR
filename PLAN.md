@@ -20,6 +20,13 @@
   build isolation and all numerical/transcript gates remain unchanged.
   Preserve the failed run; move the qualification branch only by normal
   fast-forward after terminal failure and submit one repaired producer.
+- Repaired producer [46966980070](https://github.com/CrispStrobe/CrispASR/actions/runs/46966980070),
+  job `143770586751`, source `ddce2cabdab81ea4da2df95cdb5c680a4268d7ba`;
+  terminal failed before reference inference; no native consumer was submitted.
+- Producer46966980070 passed installation and conversion, then failed before
+  reference inference because ffmpeg was absent. Its partial converted artifact
+  15652912896 is retained, with no COMPLETE marker. Add pinned imageio-ffmpeg0.6.0
+  and an early decoder/version preflight; preserve model/converter/gates.
 - 16 pure controls and the probe syntax pass; native consumer remains unrun.
 - Planned gates: immutable source/model/audio/tokenizer hashes, converted-binary/header
   integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output

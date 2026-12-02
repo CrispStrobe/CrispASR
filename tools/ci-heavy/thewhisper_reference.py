@@ -61,7 +61,13 @@ def prepare(root, scratch, out, run):
                       MKL_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2")
     _require(importlib.metadata.version("transformers") == "4.52.3", "Transformers4.52.3 required")
     packages = {name: importlib.metadata.version(name) for name in
-                ("transformers", "torch", "numpy", "huggingface-hub", "safetensors", "openai-whisper", "accelerate")}
+                ("transformers", "torch", "numpy", "huggingface-hub", "safetensors", "openai-whisper",
+                 "accelerate", "imageio-ffmpeg")}
+    _require(packages["imageio-ffmpeg"] == "0.6.0", "Pinned imageio-ffmpeg0.6.0 required")
+    import imageio_ffmpeg
+    decoder = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
+    _require(decoder.is_file(), "Pinned audio decoder executable unavailable")
+    run([str(decoder), "-version"], "audio-decoder-preflight", timeout=30)
     from huggingface_hub import snapshot_download
 
     source = Path(snapshot_download(REPO, revision=REVISION, allow_patterns=list(SOURCE_FILES),
@@ -121,7 +127,7 @@ def prepare(root, scratch, out, run):
         original = root / "samples" / fixture
         _require(original.is_file(), f"Missing repository audio fixture: {fixture}")
         audio = inputs / f"{name}.wav"
-        run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(original),
+        run([str(decoder), "-v", "error", "-nostdin", "-y", "-i", str(original),
              "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", str(audio)],
             f"decode-{name}", timeout=120)
         with wave.open(str(audio), "rb") as wav:
@@ -189,6 +195,8 @@ def prepare(root, scratch, out, run):
                 "license": "cc-by-4.0", "license_evidence": "source_metadata/README.md",
                 "packages": packages, "device": "cpu", "dtype": "float32", "threads": 2,
                 "attention_implementation": "eager", "ggml_revision": ggml_revision,
+                "audio_decoder": {"package": "imageio-ffmpeg", "version": packages["imageio-ffmpeg"],
+                                  "executable_sha256": _sha(decoder), "binary_name": decoder.name},
                 "conversion_integrity": "Full converted binary SHA256 and format header checked; pinned "
                                         "source tensor size/SHA256 and tokenizer/config identities recorded; "
                                         "no converted tensor-payload equivalence audit claimed.",

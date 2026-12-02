@@ -1,6 +1,6 @@
 # TheWhisper standard-checkpoint CPU qualification
 
-Status: first producer failed before model work; bounded build-tool repair prepared.
+Status: two producer setup failures retained; decoder dependency/preflight repair prepared.
 
 The first frozen source was `086ae5b7550691363cfe7aef9a8a9034955eceaf`.
 Producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098),
@@ -22,6 +22,34 @@ workflow's existing `pip` input along with the unchanged runtime pins.
 keeps this isolated from the installed runtime package selection. No workflow
 or global environment change, build-isolation disable, Whisper/model version
 change, SDK change or relaxed gate is part of this repair.
+
+Repaired producer: [46966980070](https://github.com/CrispStrobe/CrispASR/actions/runs/46966980070),
+job `143770586751`, source `ddce2cabdab81ea4da2df95cdb5c680a4268d7ba` on
+`qualify/623-thewhisper-cpu-20261202`. This run is terminal failed. Both failed
+runs remain evidence; no native consumer or model-acceptance claim has been made.
+Move the qualification branch only after terminal failure, then freeze the next
+producer source for its eventual same-source consumer.
+
+The repaired producer46966980070 passed dependency installation, confirming
+the setuptools constraint. It then failed before original-reference inference
+because the runner had no `ffmpeg` executable. Its converted F16 and source
+metadata remain retained in [artifact15652912896](https://github.com/CrispStrobe/CrispASR/actions/runs/46966980070/artifacts/15652912896),
+archive digest `d36cda6187eda62a1a092219bd5030b96f6410ab88d3d0b5a52334726abd9b75`.
+The artifact is partial and has no completion marker; it is not native or
+reference acceptance and cannot be consumed as a completed producer.
+
+The next source repair declares `imageio-ffmpeg==0.6.0`, resolves its decoder
+executable explicitly and runs a version preflight before source-weight
+download/conversion. Its exact binary SHA is added to reference provenance.
+No model math, converter mapping, precision or numerical/transcript gate changes.
+No reference inference or native acceptance has completed yet. The next producer
+uses the unchanged pinned dependency input plus `imageio-ffmpeg==0.6.0` and the
+same isolated build constraint. No workflow-wide decoder/package change is needed.
+
+Decoder repair checks: AST and three new pure mock controls pass: preflight
+occurs before download/model work, a missing executable fails closed, and a
+wrong decoder-package version fails closed. No decoder/model/network execution
+was used in these local controls. Hosted decoding remains unrun.
 
 Local prerequisites:16 pure controls pass; the actual C++ probe passes single-TU
 syntax; all5 privacy checks pass unskipped. These do not establish model parity.
@@ -86,6 +114,15 @@ and consumer work. Local pure-control success and C++ syntax do not qualify a
 model, numerical parity, actual native inference or CUDA.
 
 ## Scope and artifact retention
+
+The HF reference and CLI arm request no timestamps. The public Session arm
+retains its native default timestamped decoding/token-timestamp behavior in
+`src/crispasr_c_api.cpp`; it is a separate content/surface gate against the same
+reference transcript, not proof of identical decoder conditioning or timestamp
+parity. The same-mel logit probe alone uses the exact supplied HF prefill. A
+Session-only mismatch must preserve this recipe distinction before attributing
+it to model arithmetic; no production defaults or acceptance thresholds are
+changed to hide it.
 
 Full converted-binary SHA/header and source/tokenizer identities are checked.
 A complete converted tensor-payload equivalence audit is not claimed. Raw

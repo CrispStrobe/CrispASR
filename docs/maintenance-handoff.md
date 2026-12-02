@@ -62,16 +62,20 @@ or published by this preparation.
    split. Type-ID/module compatibility and contributor agreement remain open;
    its 17 retained workflow runs still require action/approval.
 3. Continue the [active standard TheWhisper CPU qualification](validation/thewhisper-623-cpu-qualification.md):
-   source `086ae5b7550691363cfe7aef9a8a9034955eceaf`, producer46963069098;
-   await its complete artifact before the same-source native consumer. No
-   model result is accepted yet. Follow the [completed #623 triage](validation/issue623-model-triage.md):
+   repaired source `ddce2cabdab81ea4da2df95cdb5c680a4268d7ba`, producer46966980070;
+   terminal failed because ffmpeg was absent after conversion. The partial
+   artifact is retained but incomplete. Pin imageio-ffmpeg0.6.0 with an early
+   preflight, then await a complete producer before the same-source consumer.
+   The first producer46963069098 failed during package setup before model work;
+   its exact `pkg_resources` failure is repaired with an isolated build-tool
+   constraint. No model result is accepted yet. Follow the [completed #623 triage](validation/issue623-model-triage.md):
    TheWhisper standard checkpoint conversion/qualification first, Fourier's
    exact recipe and NC treatment next, Ishiki as a separate orchestration port.
    No exact checkpoint is qualified and usable VRAM remains unmeasured.
 4. The [targeted GPU acceptance protocol](validation/gpu-acceptance-610-613.md)
-   is prepared for #610/#613. This host has no CUDA device; provider-client
-   admission failed the projected memory-headroom guard. No new GPU result or
-   remote slot/authentication claim was produced.
+   is prepared for #610/#613. This host has no CUDA device. A later admitted
+   read-only provider-client listing succeeded; GPU quota, slots and devices
+   remain unverified. No GPU runtime result was produced.
 5. Preserve true external holds: #532 needs the exact failing case/assertion;
    #456 needs rights/policy review; large Nemotron and broader research ports
    need separate prioritization and acceptance campaigns.
