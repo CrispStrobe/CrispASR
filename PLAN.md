@@ -1,12 +1,14 @@
 ### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
 
-- Repaired consumer terminalFAIL verified independently. Next source-only
-  preparation: [one Korean attention-path diagnostic](docs/validation/thewhisper-attention-diagnostic-plan.md).
-  Actualnative logFA1 versusreferenceeager is a concrete difference, notcause.
-  Samebinary/model/mel/prefill default-v-noFA probe; productiondefaults unchanged,
-  sixpurecontrols/CPPsyntax-only/style/source reviewPASS. HostedmeasurementsUNRUN;
-  no newrun submitted. Priorqueueexception coveredcompletedtwophases only;
-  normaladmission oroneexplicitdiagnosticexception requiredifqueuebusy.
+- Owner: existing ASR lane. Repaired consumer terminalFAIL remains retained.
+  [Matched Korean diagnostic](docs/validation/thewhisper-attention-diagnostic-plan.md)
+  run47065418186/source dbdcaa9cf completed: defaultFA FAIL is byte-identical to
+  prior qualification, noFA PASS (cos0.99998499/relL2 0.00599112). Independent
+  raw-vector/hash/flag auditPASS; this is attention sensitivity, not acceptance.
+  Source candidate corrects unmasked padded audio K/V logical lengths while
+  preserving physical cache strides, FA defaults and all gates. Added CPU
+  padding regression; native compile/operator/model/GPU/performance checksUNRUN.
+  No further hosted run approved by the completed one-diagnostic exception.
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

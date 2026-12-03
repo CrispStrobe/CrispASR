@@ -1,4 +1,4 @@
-# Korean attention-path diagnostic — submitted, runtime pending
+# Korean attention-path diagnostic — completed; attention sensitivity confirmed
 
 The repaired qualification is a retained **failure**, not an accepted model:
 English logits/CLI/Session pass, Korean logits fail cosine0.9927898238244293 /
@@ -55,7 +55,8 @@ remains open. A completed diagnostic workflow is not model acceptance:
 - C++ syntax-only check PASS under fresh original memory/disk admission and
   a192MiB process address-space cap; no object, link or model execution.
 - clang-format18 dry-run PASS; original eight-argument probe behavior retained.
-- Hosted build, matched native measurements, CTest and exact-head CI: **UNRUN**.
+- Hosted CPU build and both matched native measurements: **completed**.
+- CTest, GPU, performance and a repaired full qualification: **UNRUN**.
 
 ## Admission and command
 
@@ -63,8 +64,8 @@ The user explicitly authorized this one additional matched diagnostic after
 the busy-queue exception question. Submitted run [47065418186](https://github.com/CrispStrobe/CrispASR/actions/runs/47065418186),
 job144111057130, reports exact source
 `dbdcaa9cf965778489c5a708902523eb82a301d8` on the frozen
-`diagnose/623-cpu-attention-20261203` ref. Initial status: queued.
-No runtime measurement or acceptance result is available yet. No duplicate
+`diagnose/623-cpu-attention-20261203` ref. Initial status was queued. The run completed successfully at2026-12-03T09:03:30Z.
+Both raw measurements are now independently audited; model acceptance remains false. No duplicate
 run, new matrix or unrestricted queue exception is authorized by this dispatch.
 
 ```sh
@@ -89,3 +90,69 @@ The runner/probe hashes match the retained six-control/syntax-check receipts.
 A final admission read found queued Actions runs (including47064522930); no
 diagnostic had been submitted at that check. The subsequent specific user
 exception and actual dispatch are recorded above.
+
+## Actual result and next boundary
+
+[Independent raw-vector audit](thewhisper-attention-diagnostic-20261203.json):
+
+| Korean arm | Cosine | Relative L2 | Fixed gates |
+|---|---:|---:|---|
+| Default Flash Attention | 0.9927898238244294 | 0.13512478926789895 | FAIL |
+| Explicit no-flash | 0.9999849918864222 | 0.005991120094535218 | PASS |
+
+The default vector matches the previous failed qualification SHA byte-for-byte.
+Both arms used identical binary/input hashes, verified producer lineage and
+actual CPU runtime flag logs. The method is at dbdcaa9cf; runtime source is6486d6f8.
+This establishes attention-path sensitivity for this fixture. It does not
+localize encoder versus decoder, prove a graph repair, complete Korean CLI/Session
+or qualify GPU execution. Do not disable Flash Attention globally or waive gates.
+
+Source audit found an additional concrete semantic discrepancy: the encoder and
+cross-attention FA views expose1536 rows for1500 real audio positions and pass no
+mask; cache allocation is zero-cleared and only1500 rows are copied. The CPU
+kernel iterates every exposed K row. A zero K/V row still adds exp(0) to the
+softmax denominator; zero padding is not an attention mask. The non-FA path uses
+only1500 positions. This fact supports a targeted valid-length repair, but its
+contribution to the observed full-model error remains to be measured. Preserve
+padded physical allocations and cross-layer offsets, and test the valid logical
+length with FA still enabled. No further hosted run is authorized by the prior
+one-diagnostic exception.
+
+## Prepared valid-length source correction — native checks unrun
+
+The candidate changes the encoder K/V logical length from `n_ctx_pad` to `n_ctx`
+and decoder cross-attention K/V logical length from `n_audio_ctx_pad` to
+`n_audio_ctx`. It removes the now-unused encoder local only. Physical cache
+allocation and padded cross-layer offsets are retained; self-attention, defaults,
+KV precision and numerical/performance gates are unchanged.
+
+Local source review confirms CPU uses the logical length, CUDA has unpadded-KV
+and guarded-tail paths, and Metal reserves partial-tail scratch. These source
+facts are not GPU runtime or performance evidence; kernel dispatch may change.
+
+The new `test-whisper-attention-padding.cpp` adds a CPU operator regression to
+the existing `test-flash-attn-kv-view` target. It uses token-major F16 K/V, two
+heads, nonzero padded layer offset, and partial17/aligned32 context lengths.
+Zero Q/K and constant valid V give an independent exact-mean oracle: logical
+views must preserve V, whereas the old zero-padded view returns V*17/32.
+Neighboring layers contain different sentinel values. This test remains **UNRUN**.
+
+Actual new checks: independent raw-array audit PASS, clang-format18 on the new
+test and changed source ranges PASS, whitespace check PASS, source-only review.
+No new local compile/inference was attempted: fresh user.slice was
+4094832640bytes (above3.8GiB admission); no heavy operation is admitted here.
+Earlier six synthetic controls and probe syntax PASS belong to the unchanged
+diagnostic method and do not validate this production graph change.
+
+Next proof: run the operator target, then measure the corrected default-FA path
+on the pinned Korean inputs and preserve the original failed vector/control.
+Full two-clip logits/CLI/Session qualification must follow on exact reviewed
+source before model acceptance. CUDA/Metal and performance remain separate
+actual-hardware checks; do not infer them from CPU/source review. A new hosted
+run requires normal admission or a separate explicit busy-queue exception.
+
+Candidate source bindings:
+
+- `src/crispasr.cpp` SHA256 `e6f0d1646f525add1317e2a39ef35672edd67e59913cb2857f9eccf84d6089aa`.
+- `tests/test-whisper-attention-padding.cpp` SHA256 `050d8ac79715a91cd031d751b57b58af7f0ed64606eaf918c7bad8c5ad44d0f8`.
+- `tests/CMakeLists.txt` SHA256 `d3012e788074aac7cf93691b001140594bd33197b9a38e3270d9e4da277b6108`.

@@ -70,7 +70,10 @@ The repaired full producer subsequently passed; same-head native consumer
 47057549713 failed the unchanged Korean gate again. English logits/CLI/Session
 pass, Korean CLI/Session remain unrun; publication is blocked. The
 [next matched diagnostic](validation/thewhisper-attention-diagnostic-plan.md)
-is prepared but unrun, with no production default change or inferred cause.
+completed in run47065418186: default FA reproduces the failure byte-for-byte;
+explicit no-flash passes Korean logits. This is attention sensitivity, not full
+acceptance. Source audit is isolating unmasked padded audio rows; no global
+default change or production-fix claim.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version
