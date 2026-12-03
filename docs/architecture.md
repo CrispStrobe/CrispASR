@@ -2494,12 +2494,17 @@ stock parakeet-tdt-0.6b-v3 architecture, published in transformers'
   symmetric Hann 400);
 - it takes the vocabulary from `tokenizer.json`.
 
-**redux** stores its encoder linears as base-3 packed ternary codes: five
-codes per byte, least-significant digit first, with `w = scale · (code − 1)`
-per group. The converter unpacks them exactly, so the GGUF holds ordinary
-F16/Q8_0/Q4_K weights. The reference is transformers' `ParakeetForTDT`
-(`tools/reference_backends/parakeet_hf.py`), with moondream's Photon runtime
-as an independent transcript check.
+**Redux** stores its encoder projections as base-3 packed ternary codes: five codes per byte, least-significant digit first, with `w = scale · (code − 1)` per group. With `--quant q2_0`, the converter preserves those codes and FP16 scales in standard ggml `Q2_0` blocks. A 128-weight source group becomes two 64-weight blocks with the same scale. The remaining tensors use the converter's existing F16/F32 rules. F16, Q8_0 and Q4_K conversion are also available.
+
+Use the original [`moondream/parakeet-redux`](https://huggingface.co/moondream/parakeet-redux) checkpoint (repository ID or a local snapshot with `ternary.json`). The converter needs a `gguf-py` build with `Q2_0` support; if your installed version lacks it, install from the following llama.cpp revision:
+
+```sh
+python -m pip install "gguf @ https://github.com/ggml-org/llama.cpp/archive/9b4a75c47316f83f3d14ab8ac1189d9f459b7c26.tar.gz#subdirectory=gguf-py"
+python models/convert-parakeet-to-gguf.py --hf moondream/parakeet-redux --quant q2_0 --output parakeet-redux-q2_0.gguf
+crispasr-cli -m parakeet-redux-q2_0.gguf -f speech.wav
+```
+
+The resulting `parakeet` GGUF uses the normal model loading and inference path. The reference is transformers' `ParakeetForTDT` (`tools/reference_backends/parakeet_hf.py`), with Moondream's Photon runtime as an independent transcript check.
 
 
 ### fluid-speech-pro
