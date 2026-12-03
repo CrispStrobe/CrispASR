@@ -9,8 +9,9 @@
   preserving physical cache strides, FA defaults and all gates. Added CPU
   padding regression; native compile/operator/model/GPU/performance checksUNRUN.
   User subsequently approved one new two-phase requalification. Producer
-  47101165606/job144235021524 queued at exact d74094353; consumer unsubmitted
-  until successful complete producer. Operator regression remainsUNRUN.
+  47101165606/job144235021524 PASS at exact d74094353; bounded completion/
+  reference auditPASS. Same-head consumer47102800791/job144240648629 queued.
+  Patched model acceptance pending; operator regression remainsUNRUN.
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

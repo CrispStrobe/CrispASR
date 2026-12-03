@@ -562,11 +562,23 @@
       "run_id": 47101165606,
       "job_id": 144235021524,
       "initial_status": "queued",
-      "conclusion": null
+      "conclusion": "success",
+      "status": "completed",
+      "completed_at": "2026-12-03T12:07:42Z",
+      "artifact_id": 15716706516,
+      "artifact_bytes": 1494404328,
+      "artifact_official_digest": "fcfaf1d9d8374ed3c78d70c8728d8cf93a3a354ad1268a5bfe6dcdd499765ef9",
+      "independent_selected_evidence_audit": "thewhisper-padding-producer-20261203.json"
     },
     "consumer": {
-      "submitted": false,
-      "condition": "Only after exact-head producer completed successfully with complete artifact"
+      "submitted": true,
+      "run_id": 47102800791,
+      "job_id": 144240648629,
+      "head_sha": "d74094353cb83fe64d75fe5586f1097daee737cb",
+      "initial_status": "queued",
+      "conclusion": null,
+      "model_accepted": false,
+      "full_model_integrity_validation": "Required by consumer before native execution; not locally recomputed"
     },
     "flash_attention": "enabled by existing default; no waiver",
     "operator_regression_runtime": "UNRUN",

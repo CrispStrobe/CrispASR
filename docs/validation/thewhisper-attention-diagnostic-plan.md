@@ -170,3 +170,19 @@ original two-clip logits/CLI/Session gates and enabled Flash Attention.
 No actual patched model result is available yet; the added operator control is
 also still unrun. Earlier failed controls and the matched on/off result remain
 retained. This exception is not authorization for a sweep or duplicate run.
+
+### Producer success and same-head consumer
+
+Producer47101165606 completed **success** at2026-12-03T12:07:42Z.
+[Bounded independent audit](thewhisper-padding-producer-20261203.json) verified
+COMPLETE/manifest/source/ggml/reference hashes, both finite51866-value vectors,
+nonempty original transcripts and EOS. Only376724 archive-body bytes were read;
+no complete model was downloaded or rehashed locally. The model SHA remains
+`8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3`.
+
+The approved consumer [47102800791](https://github.com/CrispStrobe/CrispASR/actions/runs/47102800791),
+job144240648629, was then submitted and reports exact source
+`d74094353cb83fe64d75fe5586f1097daee737cb`. Initial status queued. It must
+verify all prepared files/full model SHA before native execution. No patched
+logit/CLI/Session result is available yet. Model acceptance remains false;
+operator regression and GPU/performance runtime remain unrun.
