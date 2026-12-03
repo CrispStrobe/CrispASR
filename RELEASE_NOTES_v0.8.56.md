@@ -32,6 +32,15 @@ the scalar loop's rounding. Reference-stage and transcript results are scoped
 to the documented checkpoints, languages, clips and precisions; these additions
 do not establish universal multilingual or device accuracy.
 
+- **Parakeet-Redux in lossless Q2_0** ([#624](https://github.com/CrispStrobe/CrispASR/pull/624),
+  thanks @lrq3000): `convert-parakeet-to-gguf.py --quant q2_0` keeps the
+  ternary encoder codes and FP16 scales as stock ggml `Q2_0`. Every one of
+  the 264 matrices dequantizes bit-identically to the F16 conversion, and
+  CPU transcripts equal F16 on the checked clips. `-m parakeet-redux` now
+  selects the pinned 217 MB Q2_0 file instead of the 402 MB Q4_K; Q4_K and
+  Q8_0 stay available. GPU Q2_0 kernels are ggml's own; the contributor
+  reports matching CUDA transcripts, but no other device was checked here.
+
 ## Transcription, subtitles and server behavior
 
 - **Cancel work after a transcription client disconnects.** The server checks
@@ -136,10 +145,9 @@ Specific remaining scope:
   exact bytes; the reporter's CUDA/session-stream confirmation remains distinct.
   Remaining Thai characters also occur in the upstream model on the documented
   Mandarin clips. [#613](https://github.com/CrispStrobe/CrispASR/issues/613).
-- [PR #616 Compact Redux](https://github.com/CrispStrobe/CrispASR/pull/616) is not
-  part of this source. Its integration direction and upstream workflow approval
-  are still pending; contributor emulation/offline builds do not qualify every
-  native target.
+- PR #616 (packed Compact Redux kernels) was closed in favour of #624 (below),
+  which needs no ggml patch. Whether the packed kernels are faster than Q2_0 is
+  still open; we asked the contributor for measurements.
 - The reported private Canary allocation failure still needs its exact
   reproducer; Nyra remains deferred for the stated rights/policy review. Ultra
   local-head and RE-USE broader device/audio qualification remain experimental
