@@ -303,6 +303,14 @@ constexpr Entry k_registry[] = {
     {"rumble-2-flash", "rumble-2-flash-q4_k.gguf",
      "https://huggingface.co/cstr/rumble-2-flash-GGUF/resolve/main/rumble-2-flash-q4_k.gguf", "~400 MB", nullptr,
      nullptr},
+    // oruk-fourier-2b (#623) — oruk/oruk-fourier-2b, an English fine-tune of
+    // Qwen3-ASR-1.7B on the standard qwen3 runtime. F16 matches the original
+    // qwen_asr package at every stage. CC-BY-NC-4.0: NON-COMMERCIAL, so -m auto
+    // needs --accept-license cc-by-nc-4.0 (or CRISPASR_ACCEPT_LICENSE).
+    {"oruk-fourier-2b", "oruk-fourier-2b-q4_k.gguf",
+     "https://huggingface.co/cstr/oruk-fourier-2b-GGUF/resolve/5b1ecd066066739381e88173f77e1ca299ece7e6/oruk-fourier-2b-q4_k.gguf",
+     "~1.5 GB", nullptr, nullptr, nullptr,
+     "CC-BY-NC-4.0 — NON-COMMERCIAL use only (oruk/oruk-fourier-2b, https://huggingface.co/oruk/oruk-fourier-2b)"},
     // Qwen3-ASR-1.7B fine-tuned for Japanese anime/galgame speech (Apache-2.0).
     // Same architecture as qwen3-1.7b; uses the standard qwen3 backend.
     {"qwen3-ja-anime", "qwen3-asr-1.7b-ja-anime-q4_k.gguf",

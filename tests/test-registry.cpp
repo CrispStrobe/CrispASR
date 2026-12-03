@@ -7,6 +7,7 @@
 
 #include "crispasr_model_registry.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -214,6 +215,7 @@ TEST_CASE("registry: non-permissive supported weights carry policy metadata", "[
         {"orpheus", "llama3.2", true},
         {"omnivoice", "omnivoice-terms", true},
         {"supertonic", "OpenRAIL-M", true},
+        {"oruk-fourier-2b", "CC-BY-NC-4.0", true},
     };
     for (const auto& c : cases) {
         CrispasrRegistryEntry e;
@@ -286,6 +288,39 @@ TEST_CASE("registry: the Breeze TTS 2 non-commercial gate actually blocks", "[un
     // sentence, the gate would silently stop firing while the prose still read
     // as restrictive.
     REQUIRE_FALSE(crispasr_license_requires_acceptance("apache-2.0 (not other, despite the word other here)"));
+}
+
+TEST_CASE("registry: the oruk-fourier-2b non-commercial gate actually blocks", "[unit][registry][license]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("oruk-fourier-2b", e));
+    REQUIRE(std::string(e.license).find("NON-COMMERCIAL") != std::string::npos);
+    REQUIRE(std::string(e.license).find("oruk/oruk-fourier-2b") != std::string::npos);
+    REQUIRE(crispasr_license_requires_acceptance(e.license));
+
+    // The bundle -m auto reads must agree, or the gate is decorative.
+    CrispasrRegistryBundle bundle;
+    REQUIRE(crispasr_registry_default_bundle("oruk-fourier-2b", bundle));
+    REQUIRE(bundle.requires_license_acceptance);
+
+    // Blocks without acceptance, opens with the exact tag.
+#ifdef _WIN32
+    _putenv_s("CRISPASR_ACCEPT_LICENSE", "");
+#else
+    unsetenv("CRISPASR_ACCEPT_LICENSE");
+#endif
+    REQUIRE_FALSE(crispasr_license_accepted(e.license, ""));
+    REQUIRE_FALSE(crispasr_license_accepted(e.license, "apache-2.0"));
+    REQUIRE(crispasr_license_accepted(e.license, "cc-by-nc-4.0"));
+
+    // Pinned to the published revision, never a moving branch.
+    const std::string url = e.url;
+    REQUIRE(url.find("/resolve/main/") == std::string::npos);
+    const auto at = url.find("/resolve/");
+    REQUIRE(at != std::string::npos);
+    const std::string rev = url.substr(at + 9, url.find('/', at + 9) - (at + 9));
+    REQUIRE(rev.size() == 40);
+    REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
+    REQUIRE(e.filename == "oruk-fourier-2b-q4_k.gguf");
 }
 
 TEST_CASE("registry: default bundle rejects unknown backends", "[unit][registry]") {
