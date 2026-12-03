@@ -65,7 +65,15 @@ or published by this preparation.
    repaired source `ddce2cabdab81ea4da2df95cdb5c680a4268d7ba`, producer46966980070;
    terminal failed because ffmpeg was absent after conversion. The partial
    artifact is retained but incomplete. Pin imageio-ffmpeg0.6.0 with an early
-   preflight, then await a complete producer before the same-source consumer.
+   preflight; producer46972536328 at frozen203ef7fead92786672ca11c4941c1b09dbd8bfe9
+   passed and its selected COMPLETE/manifest/logit evidence was independently
+   hash/finite/EOS checked. Same-source native consumer46974908702 failed the
+   Korean logit gate (cosine0.992777336, relativeL2 0.135223685); English logits/CLI/Session passed; Korean CLI/Session were not reached. Artifact15656803701 is retained.
+   Recovered headroom admitted acquisition and independent raw-array audit,
+   reproducing English PASS and Korean FAIL. English CLI/Session independently
+   match; Korean CLI/Session remain UNRUN. User requested one network-enabled
+   GPU retained-array audit; source prepared, runtime pending. No new model,
+   native build, unchanged model retry or relaxed gate. Numerical cause unknown.
    The first producer46963069098 failed during package setup before model work;
    its exact `pkg_resources` failure is repaired with an isolated build-tool
    constraint. No model result is accepted yet. Follow the [completed #623 triage](validation/issue623-model-triage.md):
@@ -1405,3 +1413,12 @@ outputs; define a new hypothesis/input and acceptance boundary.
   remote main when authorized, and verify the readback. Do not publish a draft,
   close a hardware/reproducer/rights hold, rewrite a tag or advertise broader
   acceptance to make a task appear complete. Keep private recovery current.
+
+
+2026-12-03 evidence correction and GPU audit: the downloaded raw receipt shows
+English logits, CLI and Session PASS; Korean logits FAIL. Earlier English-failure
+attribution came from a generic traceback and was incorrect. Independent raw
+array metrics reproduce both outcomes; English transcripts independently match.
+User explicitly requested one network-enabled GPU kernel. Prepared CUDA/CPU
+retained-array audit with pinned artifacts and existing credential dataset; no
+model or native build. No threshold/pin/feature waiver. Runtime result pending.

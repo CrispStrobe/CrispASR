@@ -1,6 +1,6 @@
 # TheWhisper standard-checkpoint CPU qualification
 
-Status: two producer setup failures retained; decoder dependency/preflight repair prepared.
+Status: reference producer/audit passed; native qualification failed the Korean logit gate. No promotion.
 
 The first frozen source was `086ae5b7550691363cfe7aef9a8a9034955eceaf`.
 Producer [46963069098](https://github.com/CrispStrobe/CrispASR/actions/runs/46963069098),
@@ -42,14 +42,80 @@ The next source repair declares `imageio-ffmpeg==0.6.0`, resolves its decoder
 executable explicitly and runs a version preflight before source-weight
 download/conversion. Its exact binary SHA is added to reference provenance.
 No model math, converter mapping, precision or numerical/transcript gate changes.
-No reference inference or native acceptance has completed yet. The next producer
-uses the unchanged pinned dependency input plus `imageio-ffmpeg==0.6.0` and the
+At that repair checkpoint, reference inference and native acceptance had not
+completed. The repaired producer uses the unchanged pinned dependency input plus `imageio-ffmpeg==0.6.0` and the
 same isolated build constraint. No workflow-wide decoder/package change is needed.
 
 Decoder repair checks: AST and three new pure mock controls pass: preflight
 occurs before download/model work, a missing executable fails closed, and a
 wrong decoder-package version fails closed. No decoder/model/network execution
-was used in these local controls. Hosted decoding remains unrun.
+was used in these local controls. Hosted decoding was subsequently exercised
+by the successful producer below.
+
+Decoder-repaired producer: [46972536328](https://github.com/CrispStrobe/CrispASR/actions/runs/46972536328),
+job `143790929708`, frozen source `203ef7fead92786672ca11c4941c1b09dbd8bfe9`.
+Submitted after Pages46971792009 succeeded and fresh queued/in-progress lists
+were both empty. Both earlier failed results remain excluded as consumer
+inputs; their absence of completion markers is not waived.
+
+Producer46972536328 completed successfully (job143790929708,5m18s).
+Artifact15657835502, `heavy-46972536328`, archive1,492,984,604bytes;
+GitHub archive digest `06cd46c5a77fb933558c4f4039929cd10a88e59152a2aa1e6499e91560e68300`.
+Its log records completed original-reference text for both English and Korean.
+Independent bounded evidence audit verified COMPLETE → manifest SHA
+`3ed82c80f8d3dbe8ab81bb51814d98c05763cdb558dcf376673bd6963e493628`,
+both case JSON/logit hashes, finite/nonzero51,866-element arrays and EOS on both
+references. Converted-model SHA in the producer manifest is
+`9ccf13cbe22483463668ab12b2162a85c298a03b7a21f2e3fdf9f6202d110f26`.
+Only376,717 archive-body bytes were transferred to the shared host using explicit
+HTTP206 ranges; model payload was not downloaded locally. GitHub's full archive
+digest is reported, not independently recomputed locally. The consumer verifies
+all prepared payload hashes remotely before using them.
+
+Native consumer [46974908702](https://github.com/CrispStrobe/CrispASR/actions/runs/46974908702)
+was submitted at the **same frozen source** after fresh queued/in-progress lists
+were empty. Its input is `--phase validate --producer-run 46972536328`, with
+`numpy==1.26.4` only. Job143799564161 failed after14m22s at the Korean
+logit gate: cosine0.992777336 (required >=0.999), relativeL2 0.135223685
+(required <=0.02). The native build and probes ran. English logits/CLI/Session passed; Korean
+logits failed and Korean CLI/Session transcript checks were not reached. This is a real
+failed qualification; no tolerance, source pin or feature changes are justified
+by that aggregate alone.
+
+Consumer artifact15656803701 (`heavy-46974908702`,411,483bytes) is retained;
+GitHub archive digest
+`bb4a58d22f2426acecc8ae9a79733e20aa0f875eeeca7a38647c6c7a097873b1`.
+Raw job log SHA256:
+`fb64dbff582e6795ceaaf43b70b551b3781cfd3d21ed879ef43525567457f695`.
+On2026-12-03, recovered headroom admitted local acquisition and an independent
+stdlib raw-array audit. Both native/reference vectors are finite and51,866-wide;
+the recomputed metrics agree with the retained receipt within1e-12. English
+cosine0.9999363921088451, relativeL2 0.011668021618322571 passes. Its CLI and
+Session texts independently match the reference after the declared normalization.
+Korean cosine0.9927773356766457, relativeL2 0.13522368530545328 fails.
+The top predicted token agrees, but that does not waive the failed logit gate.
+No numerical cause has been established. No local model or native build ran.
+
+Correction: an earlier report attributed the generic traceback to English.
+The actual per-case receipt establishes the outcomes above; Korean CLI/Session
+alone remain unrun. The earlier attribution was incorrect.
+
+## GPU audit preparation
+
+The sibling Kaggle guide was read in full. An offline CPU route was prepared
+but never published; the user subsequently explicitly requested one GPU kernel
+with network access. The [GPU audit source and delivery contract](../../tools/kaggle/thewhisper-623-logit-audit/README.md)
+replaces that route. It uses the existing private credential dataset and fetches
+pinned owned GitHub evidence directly, avoiding a new staging dataset. Credentials
+are not forwarded to artifact storage. Model payload is excluded by bounded
+selected-member ranges; the small native archive gets full SHA/CRC verification.
+
+The script performs actual CUDA float64 dot/norm calculations and independent
+stdlib calculations, requires agreement with the retained failed run, and keeps
+the original thresholds. This is retained-array CUDA evidence, not execution of
+the ASR CUDA backend. No model, conversion or native build runs in this kernel.
+Preinstalled-torch/P100 incompatibility is an explicit blocker, with no hardware
+lottery/re-push loop. Publication/runtime outcome remains pending below.
 
 Local prerequisites:16 pure controls pass; the actual C++ probe passes single-TU
 syntax; all5 privacy checks pass unskipped. These do not establish model parity.
@@ -59,6 +125,9 @@ ordinary root checkpoint at `TheStageAI/thewhisper-large-v3-turbo` revision
 `27cace36991425c1836e6c5bc7ed1010a313c74e`, not Elastic XL/L/M/S, CoreML,
 compiled engines or the vendor SDK. No registry entry or published quant is
 created by this validation.
+
+The [machine-readable receipt](thewhisper-623-cpu-20261202.json) records exact
+source/run/artifact identities, retained failures, actual checks and scope.
 
 ## Immutable inputs and phase separation
 
@@ -149,3 +218,12 @@ is successful and checkpointed, use the same frozen source with
 `--phase validate --producer-run RUN`. Both paths refuse non-hosted execution.
 Do not replace an artifact identity with a filename or use another source's
 success as current-head proof.
+
+
+2026-12-03 evidence correction and GPU audit: the downloaded raw receipt shows
+English logits, CLI and Session PASS; Korean logits FAIL. Earlier English-failure
+attribution came from a generic traceback and was incorrect. Independent raw
+array metrics reproduce both outcomes; English transcripts independently match.
+User explicitly requested one network-enabled GPU kernel. Prepared CUDA/CPU
+retained-array audit with pinned artifacts and existing credential dataset; no
+model or native build. No threshold/pin/feature waiver. Runtime result pending.

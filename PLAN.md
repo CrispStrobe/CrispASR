@@ -27,7 +27,24 @@
   reference inference because ffmpeg was absent. Its partial converted artifact
   15652912896 is retained, with no COMPLETE marker. Add pinned imageio-ffmpeg0.6.0
   and an early decoder/version preflight; preserve model/converter/gates.
-- 16 pure controls and the probe syntax pass; native consumer remains unrun.
+- Decoder-repaired producer [46972536328](https://github.com/CrispStrobe/CrispASR/actions/runs/46972536328),
+  job143790929708, frozen source203ef7fead92786672ca11c4941c1b09dbd8bfe9,
+  submitted after Pages succeeded and active/queued lists were empty. Await
+  its exact result; no duplicate model/provider run. Producer passed; independent
+  COMPLETE/manifest/case-logit hash/finite/EOS audit passed (selected evidence
+  only, no local model payload). Same-source native consumer46974908702 is
+  failed at the Korean logit gate: cosine0.992777336, relativeL2 0.135223685.
+  Preserve failed artifact15656803701; no threshold/pin/feature waiver.
+- Retained16 pure controls, probe syntax and three decoder mock controls pass.
+  Recovered headroom admitted native-artifact acquisition and independent raw
+  audit: English logits/CLI/Session PASS; Korean logits FAIL. Korean CLI/Session
+  alone remain UNRUN. No model/native execution occurred on the shared host.
+- User explicitly requested one GPU kernel with network access after reading
+  the sibling Kaggle guide. Prepared self-contained CUDA/stdlib retained-array
+  audit in `tools/kaggle/thewhisper-623-logit-audit/`, with direct pinned evidence
+  retrieval and the existing credential dataset. No new evidence dataset,
+  model, native build or threshold waiver. AST/CPU controls pass; publication
+  and actual CUDA audit are pending. Preserve the failed Korean result.
 - Planned gates: immutable source/model/audio/tokenizer hashes, converted-binary/header
   integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output
   match through CLI and session C ABI. Two public fixtures only; no model/quant
@@ -1309,3 +1326,12 @@ instructions remain in gitignored local Markdown.
   exact; invalid mode/count/input/F16 overflow controls and0.25 perturbation pass.
   [Receipt](docs/vibevoice/prefill-kv-mode-control-2026-11-15.json).
 - No native rebuild,7B/GPU run, production-default or threshold change.
+
+
+2026-12-03 evidence correction and GPU audit: the downloaded raw receipt shows
+English logits, CLI and Session PASS; Korean logits FAIL. Earlier English-failure
+attribution came from a generic traceback and was incorrect. Independent raw
+array metrics reproduce both outcomes; English transcripts independently match.
+User explicitly requested one network-enabled GPU kernel. Prepared CUDA/CPU
+retained-array audit with pinned artifacts and existing credential dataset; no
+model or native build. No threshold/pin/feature waiver. Runtime result pending.

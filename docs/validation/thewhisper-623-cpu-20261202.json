@@ -1,0 +1,216 @@
+{
+  "schema": "crispasr.thewhisper.cpu.receipt.v1",
+  "status": "native-logit-gate-failed-no-promotion",
+  "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
+  "source_ref": "qualify/623-thewhisper-cpu-20261202",
+  "scope": "Standard root checkpoint F16 CPU, two public clips only; not Elastic SDK, GPU, VRAM, quantization or broad multilingual/performance qualification.",
+  "model": {
+    "repo": "TheStageAI/thewhisper-large-v3-turbo",
+    "revision": "27cace36991425c1836e6c5bc7ed1010a313c74e",
+    "source_bytes": 3235581408,
+    "source_sha256": "e64bba564f1a50277c1731e5b7a4722a8fa6c1bde0c3da4759f642dec0533002",
+    "converted_sha256": "9ccf13cbe22483463668ab12b2162a85c298a03b7a21f2e3fdf9f6202d110f26"
+  },
+  "failed_runs": [
+    {
+      "run": 46963069098,
+      "job": 143756271566,
+      "source": "086ae5b7550691363cfe7aef9a8a9034955eceaf",
+      "cause": "OpenAI Whisper isolated build hook could not import pkg_resources; producer script skipped.",
+      "repair": "Producer-only setuptools80.9.0 isolated build constraint; package installation passed in subsequent runs.",
+      "raw_log_sha256": "32067303ebdda0945665bc1112410a0d77fbafbb4a96409e91dd7bd872fdde97"
+    },
+    {
+      "run": 46966980070,
+      "job": 143770586751,
+      "source": "ddce2cabdab81ea4da2df95cdb5c680a4268d7ba",
+      "cause": "Missing ffmpeg executable after conversion/model load, before audio decoding/reference inference.",
+      "partial_artifact": 15652912896,
+      "repair": "Pinned imageio-ffmpeg0.6.0 with explicit executable and preflight before model work.",
+      "raw_log_sha256": "e0cdb3a15d9c5cc8ea965198c66045a7c61e89bb08ffcb9d56e5e473d8b2c12b"
+    }
+  ],
+  "producer": {
+    "run": 46972536328,
+    "job": 143790929708,
+    "conclusion": "success",
+    "artifact": 15657835502,
+    "archive_bytes": 1492984604,
+    "reported_archive_sha256": "06cd46c5a77fb933558c4f4039929cd10a88e59152a2aa1e6499e91560e68300",
+    "archive_sha256_locally_recomputed": false,
+    "raw_log_sha256": "e2be0a5fed823d17ebd8b17b55e19e2d5a9006d6b97cf1b2ce0b54c14c33f246",
+    "independent_selected_evidence_audit": {
+      "passed": true,
+      "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
+      "manifest_sha256": "3ed82c80f8d3dbe8ab81bb51814d98c05763cdb558dcf376673bd6963e493628",
+      "converted_model_sha256": "9ccf13cbe22483463668ab12b2162a85c298a03b7a21f2e3fdf9f6202d110f26",
+      "cases": [
+        {
+          "name": "jfk",
+          "logits": 51866,
+          "eos_observed": true,
+          "reference_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "prefill_tokens": [
+            50258,
+            50259,
+            50360,
+            50364
+          ]
+        },
+        {
+          "name": "ko369",
+          "logits": 51866,
+          "eos_observed": true,
+          "reference_text": "내일 오전에 회의 자료를 보내 주세요.",
+          "prefill_tokens": [
+            50258,
+            50264,
+            50360,
+            50364
+          ]
+        }
+      ],
+      "model_payload_downloaded_locally": false,
+      "full_archive_digest_locally_verified": false,
+      "selected_files_hashes_verified": true,
+      "range_method": "Explicit final22 bytes using owned API archive size; standard suffix range was rejected HTTP200 before body read.",
+      "audio_decoder": {
+        "package": "imageio-ffmpeg",
+        "version": "0.6.0",
+        "executable_sha256": "e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99",
+        "binary_name": "ffmpeg-linux-x86_64-v7.0.2"
+      }
+    },
+    "selected_archive_body_bytes": 376717
+  },
+  "consumer": {
+    "run": 46974908702,
+    "job": 143799564161,
+    "status": "completed",
+    "conclusion": "failure",
+    "artifact": 15656803701,
+    "archive_bytes": 411483,
+    "reported_archive_sha256": "bb4a58d22f2426acecc8ae9a79733e20aa0f875eeeca7a38647c6c7a097873b1",
+    "raw_log_sha256": "fb64dbff582e6795ceaaf43b70b551b3781cfd3d21ed879ef43525567457f695",
+    "failed_case": "ko369",
+    "failed_gate": "logits",
+    "reported_cosine": 0.992777336,
+    "reported_relative_l2": 0.135223685,
+    "independent_native_raw_array_audit": {
+      "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
+      "cases": [
+        {
+          "name": "jfk",
+          "reference_sha256": "0463123065a7985a930eb73eff8a515097a26d624b7df4b953298d59e201f01a",
+          "native_sha256": "f84fc78e8bdf33223637636eed776954509a8c8c572a92a0c9750761011e77e3",
+          "cosine": 0.9999363921088451,
+          "relative_l2": 0.011668021618322571,
+          "norm_ratio": 0.9969479155505306,
+          "centered_cosine": 0.997519982492841,
+          "reference_top10": [
+            5289,
+            474,
+            1,
+            56,
+            400,
+            5973,
+            7835,
+            8297,
+            6455,
+            58
+          ],
+          "native_top10": [
+            5289,
+            474,
+            1,
+            56,
+            5973,
+            400,
+            8297,
+            7835,
+            6455,
+            58
+          ],
+          "passed": true
+        },
+        {
+          "name": "ko369",
+          "reference_sha256": "126d11c54a18277dbcb8c1a1012cbe7a1bf57071129c0f34f0125847b6dda9c8",
+          "native_sha256": "f59f0c791d4003ea0c7b272f45968fb7a17c8ffd702c429022df83eb5eaf2e63",
+          "cosine": 0.9927773356766457,
+          "relative_l2": 0.13522368530545328,
+          "norm_ratio": 0.9303891693243029,
+          "centered_cosine": 0.9958593298072556,
+          "reference_top10": [
+            25141,
+            17507,
+            11318,
+            8580,
+            42831,
+            167,
+            3468,
+            22485,
+            6918,
+            15496
+          ],
+          "native_top10": [
+            25141,
+            17507,
+            11318,
+            42831,
+            8580,
+            167,
+            6918,
+            3468,
+            15496,
+            22485
+          ],
+          "passed": false
+        }
+      ],
+      "english_cli_and_session_independently_match": true,
+      "korean_transcripts": "UNRUN",
+      "model_or_native_runtime_executed_locally": false,
+      "numerical_cause": "UNKNOWN; top-token agreement and aggregate diagnostics do not establish cause"
+    },
+    "unrun": [
+      "ko369 CLI transcript",
+      "ko369 Session transcript"
+    ],
+    "numerical_cause": "UNKNOWN: aggregate mismatch does not establish a causal source repair",
+    "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9"
+  },
+  "fixed_gates": {
+    "logit_cosine_min": 0.999,
+    "logit_relative_l2_max": 0.02,
+    "cli_session_transcript": "nonempty normalized exact equality for both cases; preserve scripts/digits/symbols",
+    "required_cases": 2
+  },
+  "local_proof": {
+    "pure_acceptance_controls": {
+      "passed": 16,
+      "retained": true
+    },
+    "probe_single_translation_unit_syntax": "PASS; link/runtime not local",
+    "decoder_new_mock_controls": {
+      "passed": 3,
+      "actual_decoder_execution": false
+    },
+    "no_local_model_or_full_build": true
+  },
+  "native_acceptance": false,
+  "kaggle_audit": {
+    "source": "tools/kaggle/thewhisper-623-logit-audit/audit.py",
+    "status": "GPU_NETWORK_READY_TO_PUBLISH",
+    "device": "CUDA",
+    "internet": true,
+    "models_or_builds": false,
+    "input_delivery": "Pinned owned GitHub artifacts fetched directly on GPU worker; existing private token dataset only",
+    "source_syntax_controls": "AST/import PASS;2newpurecontrols PASS;both retained-array metric recomputations PASS;network/CUDA runtime UNRUN",
+    "privacy_check_and_publish": "Required final staged privacy check pending",
+    "native_artifact_remote_retrieval": "Connected GitHub tool completed; local staging/raw inspection not completed",
+    "remaining_external_action": "No memory release request pending; current bounded local admission succeeds"
+  },
+  "gpu_runtime_proof": false,
+  "registry_published": false
+}
