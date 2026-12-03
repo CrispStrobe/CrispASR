@@ -3,10 +3,13 @@
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip
   [requalification plan](docs/validation/thewhisper-623-requalification-plan.md).
-  No new run submitted. Existing extended47023942208 has137 jobs:61 success,
+  User approved the explicit two-phase queue exception. Producer47048610521,
+  job144054539821, source6486d6f8, submitted once06:15:08UTC; initialQUEUED.
+  Consumer only after successful complete producer; source stays frozen.
+  Existing extended47023942208 snapshot has137 jobs:61 success,
   2 active,74 queued (full job inventory; run-level status alone was incomplete).
-  Preserve that matrix. The operator's empty-queue rule requires either normal
-  admission or an explicit one-producer exception; old GPU audit stays separate.
+  Preserve that matrix. The explicit exception covers this producer and its
+  conditional same-head consumer; old GPU audit stays separate.
 
 - 2026-12-03 root claim: with provider queues still occupied, perform a bounded
   byte audit of the old converted artifact and one source tensor. Read only

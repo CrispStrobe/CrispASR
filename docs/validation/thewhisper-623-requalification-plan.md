@@ -1,4 +1,4 @@
-# Targeted repair qualification — ready, not submitted
+# Targeted repair qualification — producer submitted
 
 Frozen source: `6486d6f8090b832e142e5d25205fc897137dcc1c`.
 Qualification ref: `qualify/623-precision-20261203`.
@@ -16,7 +16,19 @@ gates as the [existing protocol](thewhisper-623-cpu-qualification.md). It adds
 no models, quantizations, languages, hardware matrix or performance sweep.
 This is changed-source repair qualification, not an unchanged retry.
 
-## Admission blocker
+## Actual authorization and submission
+
+The user approved the explicit queue exception for this two-phase plan. The
+exception covers one producer and its same-head consumer only after the producer
+succeeds with a verified complete artifact; it changes no model/package/gate.
+
+Producer [47048610521](https://github.com/CrispStrobe/CrispASR/actions/runs/47048610521),
+job144054539821, was submitted once at2026-12-03T06:15:08Z. The API confirms
+head `6486d6f8090b832e142e5d25205fc897137dcc1c`; its initial status is queued.
+No earlier run existed on this ref. No consumer has been submitted. Keep the
+source frozen and await this run's actual terminal result and complete artifact.
+
+## Original admission blocker and approved exception
 
 The sibling operator guide says `heavy-cpu.yml` is used only when its queue
 is empty. Existing scheduled extended run47023942208 is active at job level:
@@ -25,10 +37,9 @@ Its run-level `queued` status does not mean all jobs are idle. Preserve this
 work and its existing successes; do not cancel or alter its matrix.
 
 The single old-array GPU audit remains queued without a failure message. It
-does not validate the repair. No second GPU kernel or new Heavy CPU run has
-been submitted by this plan. A specific operator exception is needed to queue
-the following producer while that unrelated scheduled matrix remains queued;
-otherwise wait for the guide's normal admission condition.
+does not validate the repair. No second GPU kernel was submitted. The approved exception allowed the single
+producer above while that unrelated matrix remains queued; existing work was
+not cancelled or altered. This approval does not authorize extra runs or retries.
 
 ## Producer command
 

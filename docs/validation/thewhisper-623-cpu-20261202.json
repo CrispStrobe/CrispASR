@@ -311,7 +311,7 @@
     "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
     "ref": "qualify/623-precision-20261203",
     "plan": "thewhisper-623-requalification-plan.md",
-    "submitted": false,
+    "submitted": true,
     "scope": "Same pinned standard checkpoint/two clips/packages/gates; changed-source converter repair",
     "blocker": "Sibling operator guide requires empty Actions queue; scheduled extended matrix has active/queued jobs",
     "existing_extended_run": 47023942208,
@@ -321,6 +321,18 @@
       "queued": 74,
       "total": 137
     },
-    "queue_exception_approved": false
+    "queue_exception_approved": true,
+    "approval": "User go on in direct response to the explicit two-phase queue-exception question",
+    "producer": {
+      "run": 47048610521,
+      "job": 144054539821,
+      "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+      "created_at_utc": "2026-12-03T06:15:08Z",
+      "initial_status": "queued"
+    },
+    "consumer": {
+      "submitted": false,
+      "condition": "Only after exact-head producer terminal success and verified complete artifact"
+    }
   }
 }
