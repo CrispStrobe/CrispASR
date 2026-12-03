@@ -62,6 +62,10 @@ The single retained-array GPU audit remains submitted; do not duplicate it.
 An isolated follow-up with the producer's pinned NumPy1.26.4 now reproduces the
 same failed baseline and4/4 passing repaired controls using actual NumPy arrays
 and file writes. This is component serialization proof, not Torch/model conversion.
+The [actual tensor byte audit](validation/thewhisper-tensor-prefix-20261203.json)
+also confirms all1,280 F32 conv1-bias values in the old candidate were rounded
+through F16; the repaired real NumPy loop preserves the source tensor exactly.
+This bounded sample does not establish the Korean runtime fix or full-model parity.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version

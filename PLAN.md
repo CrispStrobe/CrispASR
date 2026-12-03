@@ -1,5 +1,18 @@
 ### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
 
+- 2026-12-03 root claim: with provider queues still occupied, perform a bounded
+  byte audit of the old converted artifact and one source tensor. Read only
+  a capped compressed prefix and the pinned safetensors header/conv1 bias;
+  do not download/load a full model or run inference. Establish whether the
+  actual candidate bytes exhibit the repaired F32-rounding defect before any
+  numerical-cause claim.
+  Completed: all1,280 actual conv1-bias values in the old F32-designated payload
+  exactly match source rounded through F16, with maximum error0.0001047849655.
+  The repaired real NumPy loop preserves original source bytes. Read4.2MB
+  archive/74KB source, no full model or runtime. Three parser/comparison controls
+  pass; [scoped result](docs/validation/thewhisper-tensor-prefix-20261203.json).
+  This proves candidate conversion damage, not the Korean gate's runtime fix.
+
 - 2026-12-03 root claim: source inspection confirms the converter unconditionally
   rounds tensor data to F16 before choosing F32 output. Repaired the cast
   branch; actual-loop IEEE mock baseline2FAIL/2PASS becomes4/4PASS. Existing

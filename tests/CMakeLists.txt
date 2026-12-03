@@ -7305,6 +7305,9 @@ if(Python3_EXECUTABLE AND CRISPASR_BUILD_EXAMPLES)
     endforeach()
 endif()
 if(Python3_EXECUTABLE)
+    add_test(NAME thewhisper-tensor-probe-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_tensor_probe.py -v)
+    set_tests_properties(thewhisper-tensor-probe-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)

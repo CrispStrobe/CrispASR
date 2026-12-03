@@ -216,7 +216,7 @@
     "uploaded_script_sha256": "93dba311b8a46296201bb7867e7c324591e2bec8a22e5e0bc4b198170e3e8c1d",
     "uploaded_source_pulled_hash_verified": true,
     "runtime_cuda_proof": false,
-    "status_observed_at_utc": "2026-12-03T04:47Z",
+    "status_observed_at_utc": "2026-12-03T05:43Z",
     "provider_failure_message": null,
     "queue_diagnostic": {
       "read_only_quota_query": true,
@@ -276,13 +276,8 @@
     "pure_controls_passed": 4
   },
   "heavy_submission_admission": {
-    "snapshot_utc": "2026-12-03T04:47Z",
+    "snapshot_utc": "2026-12-03T05:22Z",
     "github_queued": [
-      {
-        "run": 47037422746,
-        "workflow": "pages-build-deployment",
-        "source": "9f07a88b90fbb7e383d0694ec015b7e6e4cedb17"
-      },
       {
         "run": 47023942208,
         "workflow": "Regression (extended)",
@@ -291,12 +286,25 @@
     ],
     "github_in_progress": [
       {
-        "run": 47027553227,
+        "run": 47038874309,
         "workflow": "Regression (nightly)",
-        "source": "4b08f8d7d672d589832677671bc6b0dad30f4205"
+        "source": "9dfd8377af2faf535811c6ddff5a1ea33edc8f4c"
       }
     ],
     "new_heavy_run_submitted": false,
     "current_exact_head_ci_proof": false
+  },
+  "candidate_tensor_byte_audit": {
+    "result_file": "thewhisper-tensor-prefix-20261203.json",
+    "tensor": "model.encoder.conv1.bias",
+    "source_f32_elements": 1280,
+    "old_artifact_changed_elements": 1280,
+    "old_artifact_exactly_matches_f32_after_f16": true,
+    "current_converter_actual_numpy_preserves_source": true,
+    "full_model_crc_sha_independently_verified": false,
+    "model_execution": false,
+    "korean_runtime_fix_proven": false,
+    "parser_controls_passed": 3,
+    "probe_sha256": "3055bf796997b15113cd713c4e831407bb56e7433b411604fa3cbacac6945f1b"
   }
 }

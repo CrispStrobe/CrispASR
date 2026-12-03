@@ -63,6 +63,43 @@ Set `TMPDIR` to task scratch for this mode's temporary file. The ordinary unit
 test still needs only the Python standard library. The check covers NumPy
 casting/serialization in the actual loop, not Torch loading or full conversion.
 
+## Actual checkpoint byte audit
+
+A bounded [tensor probe](../../tools/validation/thewhisper_tensor_probe.py)
+subsequently checked the retained candidate, rather than only synthetic fixtures.
+Its [exact result](thewhisper-tensor-prefix-20261203.json) binds the producer
+artifact/run/manifest, immutable HF revision and linked source SHA/size, sample
+hashes, converter hashes and probe-source hash.
+
+- Source `model.encoder.conv1.bias`:1,280 F32 values.
+- Retained GGML `encoder.conv1.bias`:F32 with shape[1,1280].
+- All1,280 stored values differ from source F32 and exactly equal
+  F32(F16(source)); maximum absolute difference is0.00010478496551513672.
+- The repaired actual converter loop with NumPy1.26.4 writes the original
+  source bytes exactly for this real tensor.
+
+The probe read4,200,039 archive-body bytes and74,208 source-body bytes. Model
+inflate output and compressed prefix were each capped at4MiB; parsing reached
+the target after1,619,130 uncompressed bytes. No full model was downloaded or
+executed. Full-model ZIP CRC/SHA were **not** independently recomputed by this
+sample; the report explicitly distinguishes declared identities from sample
+verification. Three pure parser/comparison controls and source review pass.
+
+This establishes that the precision defect affected the actual candidate, not
+just hypothetical F32 input. It still does not establish its contribution to
+the Korean forward-pass mismatch. A repaired full-model qualification is needed.
+
+The probe obtains `GH_TOKEN` privately from its caller before its192MiB address-
+space cap; the Go credential CLI cannot reserve its arena under that cap
+(the failed launch evidence is retained). It sends credentials only to the
+owned GitHub API and uses unauthenticated signed-storage/HF range requests.
+With that environment and pinned NumPy module supplied, run:
+
+```sh
+python3 -B tools/validation/thewhisper_tensor_probe.py \
+  --check-converter --output "$QUALIFICATION_EVIDENCE/tensor-prefix.json"
+```
+
 ## Scope and next proof
 
 This establishes a serialization-precision defect and its source/control repair.
