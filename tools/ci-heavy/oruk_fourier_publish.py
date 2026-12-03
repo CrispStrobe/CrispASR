@@ -16,6 +16,7 @@ the files uploaded to cstr/oruk-fourier-2b-GGUF (CC-BY-NC-4.0, as the source)
 and read back anonymously, hash-checked.
 
   python tools/ci-heavy/oruk_fourier_publish.py --publish     # HF_TOKEN with write access to cstr/
+  python tools/ci-heavy/oruk_fourier_publish.py --ref qwen3   # reference from the original qwen_asr package
 """
 from __future__ import annotations
 
@@ -40,6 +41,41 @@ CASES = [  # name, sample, language (English name for the template, ISO for the 
     ("multi-auto", "samples/multispeaker.wav", None, None),
 ]
 QUANTS = ["f16", "q8_0", "q4_k"]
+# --ref qwen3 (or ORUK_REF=qwen3): reference from the original qwen_asr package instead of
+# transformers' native qwen3_asr. The oruk weights are renamed into the base
+# Qwen3-ASR-1.7B thinker layout next to the base repo's config/tokenizer files.
+REF = "qwen3" if "qwen3" in sys.argv[1:] else os.environ.get("ORUK_REF", "transformers")
+BASE = "Qwen/Qwen3-ASR-1.7B"
+BASE_REVISION = "7278e1e70fe206f11671096ffdd38061171dd6e5"
+RENAMES = [("model.audio_tower.", "thinker.audio_tower."),
+           ("model.multi_modal_projector.linear_1.", "thinker.audio_tower.proj1."),
+           ("model.multi_modal_projector.linear_2.", "thinker.audio_tower.proj2."),
+           ("model.language_model.", "thinker.model.")]
+
+
+def thinker_dir(md):
+    """The oruk checkpoint in the base repo's qwen_asr (thinker.*) layout."""
+    from huggingface_hub import snapshot_download
+    from safetensors.torch import load_file, save_file
+    td = Path(snapshot_download(BASE, revision=BASE_REVISION, local_dir=SCR / "thinker",
+                                allow_patterns=["*.json", "*.txt", "*.jinja"]))
+    (td / "model.safetensors.index.json").unlink(missing_ok=True)
+    sd = load_file(str(md / "model.safetensors"))
+    out = {}
+    for k, v in sd.items():
+        new = next((n + k[len(o):] for o, n in RENAMES if k.startswith(o)), None)
+        if new is None:
+            raise SystemExit(f"unmapped oruk tensor {k}")
+        out[new] = v
+    out["thinker.lm_head.weight"] = out["thinker.model.embed_tokens.weight"]
+    save_file({k: v.contiguous().clone() for k, v in out.items()}, str(td / "model.safetensors"))
+    return td
+
+
+def ref_text(path):
+    import gguf
+    f = gguf.GGUFReader(str(path)).fields.get("crispasr.ref.generated_text")
+    return bytes(f.parts[f.data[0]]).decode("utf-8") if f else ""
 
 
 def readback(name, expected):
@@ -62,7 +98,7 @@ def main():
     publish = "--publish" in sys.argv[1:]
     OUT.mkdir(parents=True, exist_ok=True)
     SCR.mkdir(parents=True, exist_ok=True)
-    res = {"repo": REPO, "revision": REVISION, "cases": {}, "quants": {}}
+    res = {"repo": REPO, "revision": REVISION, "reference": REF, "cases": {}, "quants": {}}
 
     bd = SCR / "build"
     run(["cmake", "-S", ROOT, "-B", bd, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGGML_NATIVE=OFF"],
@@ -91,20 +127,27 @@ def main():
     for q, p in gg.items():
         res["quants"][q] = {"name": p.name, "bytes": p.stat().st_size, "sha256": sha256(p)}
 
+    td = thinker_dir(md) if REF == "qwen3" else None
     failures = []
     for name, sample, lang_name, lang_iso in CASES:
         c = res["cases"].setdefault(name, {"sample": sample, "language": lang_name})
         ref = SCR / f"ref-{name}.gguf"
-        p = run([sys.executable, ROOT / "tools/dump_reference.py", "--backend", "rumble2", "--model-dir", md,
-                 "--audio", ROOT / sample, "--output", ref, "--max-new-tokens", "512",
-                 "--stages", "mel_spectrogram,conv_out,enc_blk00_out,ln_post_out,encoder_output,trace_input_ids,"
-                 "trace_audio_pad_pos,trace_inputs_embeds,trace_first_logits,generated_text"],
-                OUT / f"ref-{name}.log", env={"RUMBLE_REF_LANGUAGE": lang_name or ""})
-        m = re.search(r"transcription: '(.*)'\s*$", p.stdout, re.M) or re.search(r'transcription: "(.*)"\s*$',
-                                                                                    p.stdout, re.M)
-        ref_text = m.group(1) if m else ""
-        c["reference_text"] = ref_text
-        if not ref_text:
+        if td is not None:
+            run([sys.executable, ROOT / "tools/dump_reference.py", "--backend", "qwen3", "--model-dir", td,
+                 "--audio", ROOT / sample, "--output", ref, "--max-new-tokens", "512"],
+                OUT / f"ref-{name}.log", env={"QWEN3_REF_DTYPE": "float32"})
+            ref_txt = ref_text(ref)
+        else:
+            p = run([sys.executable, ROOT / "tools/dump_reference.py", "--backend", "rumble2", "--model-dir", md,
+                     "--audio", ROOT / sample, "--output", ref, "--max-new-tokens", "512",
+                     "--stages", "mel_spectrogram,conv_out,enc_blk00_out,ln_post_out,encoder_output,"
+                     "trace_input_ids,trace_audio_pad_pos,trace_inputs_embeds,trace_first_logits,generated_text"],
+                    OUT / f"ref-{name}.log", env={"RUMBLE_REF_LANGUAGE": lang_name or ""})
+            m = re.search(r"transcription: '(.*)'\s*$", p.stdout, re.M) or re.search(
+                r'transcription: "(.*)"\s*$', p.stdout, re.M)
+            ref_txt = m.group(1) if m else ""
+        c["reference_text"] = ref_txt
+        if not ref_txt:
             failures.append(f"{name}: empty reference")
         for q in QUANTS:
             r = c.setdefault(q, {})
@@ -121,7 +164,7 @@ def main():
             t = run(cmd, OUT / f"cli-{name}-{q}.log", check=False, merge=False)
             hyp = " ".join(line.strip() for line in t.stdout.splitlines() if line.strip())
             r["cli_text"] = hyp
-            r["cer_vs_transformers"] = cer(hyp, ref_text) if ref_text else None
+            r["cer_vs_transformers"] = cer(hyp, ref_txt) if ref_txt else None
             if sample.endswith("jfk.wav"):
                 r["wer_vs_human"] = wer(hyp, JFK)
                 if r["wer_vs_human"] > 0.10:
@@ -131,8 +174,8 @@ def main():
     res["failures"] = failures
     (OUT / "result.json").write_text(json.dumps(res, indent=1, ensure_ascii=False))
 
-    lines = [f"## {REPO} (#623) @ {REVISION[:12]}", "",
-             "| case | reference (transformers fp32) | quant | CLI | CER vs ref | WER vs human |",
+    lines = [f"## {REPO} (#623) @ {REVISION[:12]}, reference: {REF}", "",
+             f"| case | reference ({REF} fp32) | quant | CLI | CER vs ref | WER vs human |",
              "|---|---|---|---|---|---|"]
     for name, c in res["cases"].items():
         for q in QUANTS:
