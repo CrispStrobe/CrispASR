@@ -1,11 +1,12 @@
-### Whisper padding repair — PR625 final owner action pending
+### Whisper padding repair — merged PR625 (2026-12-03)
 
-- Owner: existing ASR lane. Draft PR625 headfa89619f1 is CLEAN. Normal CI14/14,
-  Lint11/11 and cppcheckPASS at that exact head; schedule-only helperSKIP.
-  [Final readiness and scope](docs/validation/whisper-pr625-readiness-20261203.md).
-  Retained CPU model qualification and2/2 operator tests alsoPASS. Await final
-  owner undraft/normal-merge confirmation for this newer PR; no merge or issue
-  change yet. GPU/Metal FA runtime, performance and publication remain unproven/held.
+- Owner: existing ASR lane. PR625 normally squash-merged as e361fa2b7 after
+  explicit final approval. Tested PR headfa89619f1: normal CI14/14, Lint11/11,
+  cppcheckPASS; schedule-only helperSKIP. CPU model qualification and2/2
+  operator controls PASS. Relevant merge/runtime/test hashes match the tested
+  head. [Final merge receipt](docs/validation/whisper-pr625-readiness-20261203.md).
+  No model publication, registry, release or issue closure. GPU/Metal FA runtime
+  and performance remain unproven; private publication packet remainsHELD.
 
 ### Historical qualification trail
 

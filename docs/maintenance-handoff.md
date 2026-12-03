@@ -54,6 +54,15 @@ or published by this preparation.
 
 ## Bounded next actions
 
+PR625's Whisper audio-padding correction is now merged as e361fa2b7. Exact
+pre-merge headfa89619f1 passed normal CI14/14, Lint11/11 and cppcheck, alongside
+retained CPU model and2/2 operator proof. Relevant merged source hashes match.
+[Final receipt](validation/whisper-pr625-readiness-20261203.md) distinguishes
+pre-merge green results from the approved post-merge skip-ci hold. No model,
+registry, release, issue closure or GPU/performance promotion was performed.
+The private publication candidate stays DRAFT/HELD; target-GPU/Metal FA runtime
+and performance remain unproven.
+
 The December3 [Whisper converter precision repair](validation/whisper-converter-precision-20261203.md)
 retains its failed controls and4/4 repaired component checks. Full conversion is
 now exercised, but the converter repair alone did not close the Korean native

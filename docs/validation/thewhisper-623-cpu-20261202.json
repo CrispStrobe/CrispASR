@@ -1,6 +1,6 @@
 {
   "schema": "crispasr.thewhisper.cpu.receipt.v1",
-  "status": "padding-repair-two-fixture-f16-cpu-pass-publication-held",
+  "status": "runtime-code-merged-pr625-cpu-qualified-model-publication-held",
   "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
   "source_ref": "qualify/623-thewhisper-cpu-20261202",
   "scope": "Standard root checkpoint F16 CPU, two public clips only; not Elastic SDK, GPU, VRAM, quantization or broad multilingual/performance qualification.",
@@ -540,7 +540,7 @@
     "scope": "One Korean F16 CPU logit diagnostic. No CLI/Session, GPU or performance qualification. No local model inference or full-model rehash."
   },
   "padding_source_candidate": {
-    "status": "Two-fixture CPU native PASS; operator regression UNRUN",
+    "status": "MERGED PR625; bounded CPU qualification, operator2/2 and normal exact-head CI PASS",
     "source_sha256": {
       "src/crispasr.cpp": "e6f0d1646f525add1317e2a39ef35672edd67e59913cb2857f9eccf84d6089aa",
       "tests/test-whisper-attention-padding.cpp": "050d8ac79715a91cd031d751b57b58af7f0ed64606eaf918c7bad8c5ad44d0f8",
@@ -552,7 +552,7 @@
     "local_build": "NOT ATTEMPTED; hosted consumer compile/native results PASS",
     "source_review": "CPU/CUDA/Metal logical-length/tail handling reviewed; no hardware claim",
     "qualification_passed": true,
-    "remaining": "Normal PR checks; CUDA/Metal/performance and publication scope"
+    "remaining": "CUDA/Metal FA runtime, performance and model publication scope"
   },
   "padding_requalification": {
     "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
@@ -634,13 +634,14 @@
   "current_pr_readiness": {
     "pr_number": 625,
     "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
-    "draft": true,
-    "merge_state": "CLEAN",
+    "draft": false,
+    "merge_state": "MERGED",
     "normal_ci_jobs_passed": 14,
     "lint_jobs_passed": 11,
     "cppcheck": "PASS",
     "receipt": "whisper-pr625-readiness-20261203.json",
-    "merge_commit": null,
-    "next_action": "Final owner undraft/normal-merge confirmation for PR625"
+    "merge_commit": "e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71",
+    "next_action": "Runtime code delivered; GPU/Metal/performance and model publication remain separately unproven/held",
+    "merged_at": "2026-12-03T18:09:56Z"
   }
 }

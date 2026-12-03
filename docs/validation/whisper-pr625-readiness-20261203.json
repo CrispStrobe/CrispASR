@@ -2,9 +2,9 @@
   "pr_number": 625,
   "source_branch": "fix/whisper-audio-padding-20261203",
   "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
-  "pr_draft": true,
-  "merge_state": "CLEAN",
-  "merge_commit": null,
+  "pr_draft": false,
+  "merge_state": "MERGED",
+  "merge_commit": "e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71",
   "normal_workflows": [
     {
       "run_id": 47151858375,
@@ -193,6 +193,21 @@
   "gpu_metal_fa_runtime_proof": false,
   "performance_proof": false,
   "model_publication_authorized": false,
-  "merge_authorization": "Current PR625 final owner action requires confirmation; previous explicit named merge instructions concerned PR590/PR599.",
-  "issue_state_changes": []
+  "merge_authorization": "User go on directly following final PR625 undraft/normal-squash-merge approval question, retaining skip-ci.",
+  "issue_state_changes": [],
+  "merged_at": "2026-12-03T18:09:56Z",
+  "merge_method": "squash",
+  "expected_head_check": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+  "merge_parent": "b0f7adde4fd06ba2ebdfe2c180a64810adba4384",
+  "merged_runtime_ggml_and_operator_source_identical_to_tested_head": true,
+  "post_merge_model_performance_runs_observed": [],
+  "post_merge_workflow_snapshot": [
+    {
+      "run_id": 47170670322,
+      "workflow": "pages-build-deployment",
+      "event": "dynamic",
+      "status": "queued"
+    }
+  ],
+  "post_merge_ci_note": "Approved skip-ci retained. Tests were not rerun on squash SHA; exact-head pre-merge results and byte-identical relevant runtime/test sources are recorded separately."
 }

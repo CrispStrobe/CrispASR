@@ -1,10 +1,11 @@
-# PR625 final owner checkpoint
+# PR625 merged owner checkpoint
 
-Draft [PR625](https://github.com/CrispStrobe/CrispASR/pull/625), branch
-`fix/whisper-audio-padding-20261203`, has fixed head
-`fa89619f15f57b7b01e05aa85151b67cf6987def`. GitHub reports draft/CLEAN;
-no merge or issue-state change has occurred. This status-branch receipt does
-not change the tested PR head.
+[PR625](https://github.com/CrispStrobe/CrispASR/pull/625) was undrafted and
+normally squash-merged at2026-12-03T18:09:56Z, matching tested head
+`fa89619f15f57b7b01e05aa85151b67cf6987def`. Actual merge/main readback is
+[`e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71`](https://github.com/CrispStrobe/CrispASR/commit/e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71).
+Source branch `fix/whisper-audio-padding-20261203` and all frozen evidence refs
+are retained. No force/admin bypass or issue-state change was performed.
 
 ## Actual exact-head results
 
@@ -34,12 +35,19 @@ retained on the status branch and in the PR evidence links.
 
 ## Final action and limits
 
-The next action is an owner undraft and normal merge of PR625 with a matched
-head check. No force/admin bypass or supervisor self-merge is proposed. The
-earlier explicit named merge instructions concerned PR590/PR599; final merge
-confirmation for this newer PR625 is being requested after this checkpoint.
+The user explicitly approved this newer PR's final owner action after the green
+checkpoint. Normal squash merge used an expected-head check and retained
+`[skip ci]` in the merge commit as approved. Only Pages deployment was reported
+on the merge SHA at readback; no model/performance run was reported. No new
+watcher or duplicate validation job was started.
+
+The merge parent is b0f7adde4. Relevant runtime files, ggml pin and operator C++
+source are byte-identical between tested headfa89619f1 and mergee361fa2b7. The
+26 passing jobs above ran on the pre-merge PR head, not on the new squash SHA;
+post-merge tests were not rerun. This distinction is preserved in the receipt.
 
 CUDA/Metal FA runtime and performance remain unproven. No upstream full CI,
 extended regression, performance sweep or new GPU job was launched. No model,
-registry, release, tag or issue closure is authorized by this receipt. Any merge
-must retain those scope limits rather than describe the fix as full GPU parity.
+registry, release, tag or issue closure follows from the merge. The private
+model delivery packet remains DRAFT/publicationHELD. Future work needs the
+actual hardware/publication scope; do not promote the CPU proof into GPU parity.
