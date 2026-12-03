@@ -198,7 +198,6 @@ for name in list_vars.keys():
     # checkpoint (e.g. Trelis/tiron) would raise "unsupported ScalarType
     # BFloat16" on a bare .numpy(). Harmless for f16/f32 tensors.
     data = list_vars[src].squeeze().float().numpy()
-    data = data.astype(np.float16)
 
     # reshape conv bias from [n] to [n, 1]
     if name in ["encoder.conv1.bias", "encoder.conv2.bias"]:
@@ -223,6 +222,8 @@ for name in list_vars.keys():
             print("  Converting to float32")
             data = data.astype(np.float32)
             ftype = 0
+        else:
+            data = data.astype(np.float16)
     else:
         data = data.astype(np.float32)
         ftype = 0

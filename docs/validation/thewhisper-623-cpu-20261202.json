@@ -178,7 +178,8 @@
       "ko369 Session transcript"
     ],
     "numerical_cause": "UNKNOWN: aggregate mismatch does not establish a causal source repair",
-    "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9"
+    "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
+    "archive_sha256_locally_recomputed": true
   },
   "fixed_gates": {
     "logit_cosine_min": 0.999,
@@ -201,16 +202,43 @@
   "native_acceptance": false,
   "kaggle_audit": {
     "source": "tools/kaggle/thewhisper-623-logit-audit/audit.py",
-    "status": "GPU_NETWORK_READY_TO_PUBLISH",
+    "status": "QUEUED",
     "device": "CUDA",
     "internet": true,
     "models_or_builds": false,
     "input_delivery": "Pinned owned GitHub artifacts fetched directly on GPU worker; existing private token dataset only",
-    "source_syntax_controls": "AST/import PASS;2newpurecontrols PASS;both retained-array metric recomputations PASS;network/CUDA runtime UNRUN",
-    "privacy_check_and_publish": "Required final staged privacy check pending",
+    "source_syntax_controls": "Final AST/import/JSON PASS;2newpurecontrols PASS;both retained-array metrics PASS;6downloader mocks PASS;actual bounded evidence acquisition PASS",
+    "privacy_check_and_publish": "5/5privacy PASS unskipped; normal commit/push complete; kpush succeeded version1",
     "native_artifact_remote_retrieval": "Connected GitHub tool completed; local staging/raw inspection not completed",
-    "remaining_external_action": "No memory release request pending; current bounded local admission succeeds"
+    "remaining_external_action": "Wait for the existing queued GPU kernel; provider supplies no failure reason. No duplicate job or repush.",
+    "version": 1,
+    "source_commit": "4b08f8d7d",
+    "uploaded_script_sha256": "93dba311b8a46296201bb7867e7c324591e2bec8a22e5e0bc4b198170e3e8c1d",
+    "uploaded_source_pulled_hash_verified": true,
+    "runtime_cuda_proof": false,
+    "status_observed_at_utc": "2026-12-03T04:42:41Z",
+    "provider_failure_message": null
   },
   "gpu_runtime_proof": false,
-  "registry_published": false
+  "registry_published": false,
+  "converter_precision_repair": {
+    "tests": 4,
+    "passed": 4,
+    "returncode": 0,
+    "baseline": {
+      "failed": 2,
+      "passed": 2
+    },
+    "model_framework_native_execution": false,
+    "ctest_execution": "UNRUN",
+    "model_numerical_recheck": "UNRUN",
+    "source_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab",
+    "test_sha256": "cf809b2d731b7a611c654e6ed100d2f5771cad21d2e64cd869891a6950e97137",
+    "scope": "F32 serialization precision repaired; impact on Korean model gate UNPROVEN",
+    "source": "models/convert-h5-to-ggml.py",
+    "regression": "tests/test_whisper_converter_precision.py",
+    "normal_exact_head_ci": "UNRUN",
+    "actual_numpy_framework_conversion": "UNRUN",
+    "existing_retained_artifacts": "Old converter bytes; cannot certify repaired converter"
+  }
 }

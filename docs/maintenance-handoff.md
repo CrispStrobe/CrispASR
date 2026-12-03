@@ -54,6 +54,12 @@ or published by this preparation.
 
 ## Bounded next actions
 
+The December3 [Whisper converter precision repair](validation/whisper-converter-precision-20261203.md)
+removes premature half rounding from F32 output. Its failed baseline and4/4
+passing pure controls are retained. Framework/model conversion and exact-head
+CI remain unrun; the Korean qualification failure is not claimed fixed.
+The single retained-array GPU audit remains submitted; do not duplicate it.
+
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version
    bump, tag or release was created by this preparation.

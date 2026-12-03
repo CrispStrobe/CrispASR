@@ -1,5 +1,14 @@
 ### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
 
+- 2026-12-03 root claim: source inspection confirms the converter unconditionally
+  rounds tensor data to F16 before choosing F32 output. Repaired the cast
+  branch; actual-loop IEEE mock baseline2FAIL/2PASS becomes4/4PASS. Existing
+  F16 input/output controls pass. CTest/exact-head CI/framework/model conversion
+  remain UNRUN. This deterministic serialization defect does not establish a
+  fix for the Korean mismatch. Existing GPU audit still QUEUED at04:42:41UTC
+  with no failure message; no new model/provider run or re-push. See
+  [precision repair](docs/validation/whisper-converter-precision-20261203.md).
+
 - Continue #623's first candidate from docs-only checkpoint `db57a6061`.
   Pin `TheStageAI/thewhisper-large-v3-turbo` revision
   `27cace36991425c1836e6c5bc7ed1010a313c74e`; standard root checkpoint only,
@@ -44,7 +53,9 @@
   audit in `tools/kaggle/thewhisper-623-logit-audit/`, with direct pinned evidence
   retrieval and the existing credential dataset. No new evidence dataset,
   model, native build or threshold waiver. AST/CPU controls pass; publication
-  and actual CUDA audit are pending. Preserve the failed Korean result.
+  succeeded: version1 accepted, uploaded script hash93dba311...e3e8c1d verified
+  by pull. Initial state QUEUED; actual CUDA report pending. Five privacy checks
+  and actual bounded acquisition pass. Preserve the failed Korean result.
 - Planned gates: immutable source/model/audio/tokenizer hashes, converted-binary/header
   integrity, same-mel/prefill first-step logits (cosine and scale), decoded-output
   match through CLI and session C ABI. Two public fixtures only; no model/quant
