@@ -1,0 +1,28 @@
+{
+  "runtime_source": "e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71",
+  "version": "whisper-padding-cuda-v1",
+  "kernel_slug": "crispasr-whisper-padding-cuda-v1",
+  "submitted": false,
+  "pure_controls": {
+    "passed": 12,
+    "failed": 0,
+    "errors": 0,
+    "scope": "Pure synthetic placement rejection/source transform/local guard only; no native/build/model/provider/GPU execution",
+    "worker_sha256": "242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8",
+    "test_sha256": "4e74afed50709cbc445c9ad7cb12c805a00ab81762794fbb70cd5c6b021f994a",
+    "metadata_sha256": "444654fa7a61ecfb27f92a5986e86f7b5a2f1bb1380f134e8004d69ca5d6b411"
+  },
+  "admission": {
+    "capacity_passed": true,
+    "quota_passed": true,
+    "observed_at": "2026-12-03T19:16:02.573941+00:00",
+    "status_snapshot_count": 20,
+    "running_observed": 0,
+    "unknown_observed": 0,
+    "scope": "Single configured account; numeric quota/session details retained privately"
+  },
+  "native_cuda_build": "UNRUN",
+  "model_cuda_execution": "UNRUN",
+  "actual_gpu_model_proof": false,
+  "publication_authorized": false
+}

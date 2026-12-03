@@ -1,3 +1,16 @@
+### NOW — bounded Whisper CUDA qualification (2026-12-03)
+
+- Owner: existing ASR lane. User requested testing per sibling Kaggle guide.
+  Prepare one legitimate native CUDA test of merged e361fa2b7 using the existing
+  pinned F16 model and JFK/Korean original-reference fixtures. No conversion,
+  quantization, benchmark matrix or publication. Keep the existing CPU gates.
+  Require actual GPU compute evidence separately for logits, CLI and Session.
+  Existing old GPU array audit is a separate queued control, not runtime proof.
+  Final source/guard/witness controls12/12 PASS; numeric quota and bounded
+  session admissionPASS privately. No new kernel submitted yet; CUDA native
+  build/model/proof remainUNRUN.
+  [Protocol/actual state](docs/validation/whisper-cuda-qualification-20261203.md).
+
 ### Whisper audio-padding repair — CPU pass, PR625 draft validation pending
 
 - Owner: existing ASR lane; [draft PR625](https://github.com/CrispStrobe/CrispASR/pull/625).
