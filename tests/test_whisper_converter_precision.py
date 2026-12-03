@@ -1,18 +1,24 @@
 """Exercise the converter's real tensor loop using tiny IEEE-float mocks.
 
-No framework import, model, conversion job or native build. The mock implements
-only the cast/shape/file operations used by that loop; expected output bytes
-are checked independently with struct's IEEE binary16/binary32 formats.
+The default path imports no array framework. CRISPASR_TEST_REAL_NUMPY=1 also
+exercises the same loop using real NumPy arrays/file writes. Neither path uses
+Torch, a model, a conversion job or a native build. Expected output bytes are
+checked independently with struct's IEEE binary16/binary32 formats.
 """
 import ast
 import io
 import math
+import os
 from pathlib import Path
 import struct
+import tempfile
 from types import SimpleNamespace
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1] / 'models/convert-h5-to-ggml.py'
+NUMPY = None
+if os.environ.get('CRISPASR_TEST_REAL_NUMPY') == '1':
+    import numpy as NUMPY
 
 
 class Array:
@@ -28,6 +34,8 @@ class Array:
         return self.astype('f')
 
     def numpy(self):
+        if NUMPY is not None:
+            return NUMPY.asarray(self.values, dtype=NUMPY.float32).reshape(self.shape)
         return self
 
     def astype(self, dtype):
@@ -46,20 +54,24 @@ def convert(tensors, use_f16):
                    and any(isinstance(t, ast.Name) and t.id == 'conv_map' for t in n.targets))
     loop = next(n for n in tree.body if isinstance(n, ast.For) and isinstance(n.target, ast.Name)
                 and n.target.id == 'name' and ast.unparse(n.iter) == 'list_vars.keys()')
-    output = io.BytesIO()
-    namespace = {'list_vars': tensors, 'use_f16': use_f16, 'fout': output,
-                 'conv_map': ast.literal_eval(mapping.value), 'struct': struct,
-                 'np': SimpleNamespace(float16='e', float32='f'), 'print': lambda *a: None}
-    exec(compile(ast.Module(body=[loop], type_ignores=[]), str(SOURCE), 'exec'), namespace)
-    output.seek(0)
-    records = {}
-    while header := output.read(12):
-        ndim, name_len, ftype = struct.unpack('<3i', header)
-        shape = struct.unpack('<'+'i'*ndim, output.read(4*ndim))
-        name = output.read(name_len).decode()
-        payload = output.read(math.prod(shape)*(4 if ftype == 0 else 2))
-        records[name] = (ftype, shape, payload)
-    return records
+    # NumPy.tofile requires a real descriptor. Callers can select a task-local
+    # scratch filesystem with TMPDIR; ordinary pure controls remain in memory.
+    with (tempfile.TemporaryFile() if NUMPY is not None else io.BytesIO()) as output:
+        namespace = {'list_vars': tensors, 'use_f16': use_f16, 'fout': output,
+                     'conv_map': ast.literal_eval(mapping.value), 'struct': struct,
+                     'np': NUMPY if NUMPY is not None else SimpleNamespace(float16='e', float32='f'),
+                     'print': lambda *a: None}
+        exec(compile(ast.Module(body=[loop], type_ignores=[]), str(SOURCE), 'exec'), namespace)
+        output.flush()
+        output.seek(0)
+        records = {}
+        while header := output.read(12):
+            ndim, name_len, ftype = struct.unpack('<3i', header)
+            shape = struct.unpack('<'+'i'*ndim, output.read(4*ndim))
+            name = output.read(name_len).decode()
+            payload = output.read(math.prod(shape)*(4 if ftype == 0 else 2))
+            records[name] = (ftype, shape, payload)
+        return records
 
 
 class ConverterPrecision(unittest.TestCase):

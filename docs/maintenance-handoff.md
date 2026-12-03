@@ -59,6 +59,9 @@ removes premature half rounding from F32 output. Its failed baseline and4/4
 passing pure controls are retained. Framework/model conversion and exact-head
 CI remain unrun; the Korean qualification failure is not claimed fixed.
 The single retained-array GPU audit remains submitted; do not duplicate it.
+An isolated follow-up with the producer's pinned NumPy1.26.4 now reproduces the
+same failed baseline and4/4 passing repaired controls using actual NumPy arrays
+and file writes. This is component serialization proof, not Torch/model conversion.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version

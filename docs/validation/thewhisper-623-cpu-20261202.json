@@ -216,8 +216,15 @@
     "uploaded_script_sha256": "93dba311b8a46296201bb7867e7c324591e2bec8a22e5e0bc4b198170e3e8c1d",
     "uploaded_source_pulled_hash_verified": true,
     "runtime_cuda_proof": false,
-    "status_observed_at_utc": "2026-12-03T04:42:41Z",
-    "provider_failure_message": null
+    "status_observed_at_utc": "2026-12-03T04:47Z",
+    "provider_failure_message": null,
+    "queue_diagnostic": {
+      "read_only_quota_query": true,
+      "quota_exhaustion_indicated": false,
+      "raw_account_resource_details": "Retained privately",
+      "scheduler_reason": "UNKNOWN; provider state QUEUED and failureMessage null",
+      "new_sessions_started": false
+    }
   },
   "gpu_runtime_proof": false,
   "registry_published": false,
@@ -233,12 +240,63 @@
     "ctest_execution": "UNRUN",
     "model_numerical_recheck": "UNRUN",
     "source_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab",
-    "test_sha256": "cf809b2d731b7a611c654e6ed100d2f5771cad21d2e64cd869891a6950e97137",
+    "test_sha256": "6d1d26db177bc7c53aa9f67264f58702e4f6e9d8fa37011d67a4d76ca027129f",
     "scope": "F32 serialization precision repaired; impact on Korean model gate UNPROVEN",
     "source": "models/convert-h5-to-ggml.py",
     "regression": "tests/test_whisper_converter_precision.py",
     "normal_exact_head_ci": "UNRUN",
-    "actual_numpy_framework_conversion": "UNRUN",
-    "existing_retained_artifacts": "Old converter bytes; cannot certify repaired converter"
+    "existing_retained_artifacts": "Old converter bytes; cannot certify repaired converter",
+    "actual_numpy_tensor_loop": {
+      "numpy": "1.26.4",
+      "python": "3.12.3",
+      "wheel_sha256": "675d61ffbfa78604709862923189bad94014bef562cc35cf61d3a07bba02a7ed",
+      "results": {
+        "baseline": {
+          "returncode": 1,
+          "tests": 4,
+          "passed": 2,
+          "failed": 2,
+          "source_sha256": "fe8b0d8a06096a12e3e302a20e8875827244743c3605810a9c9c463c5dc34b2d"
+        },
+        "final": {
+          "returncode": 0,
+          "tests": 4,
+          "passed": 4,
+          "failed": 0,
+          "source_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab"
+        }
+      },
+      "pure_controls_passed": 4,
+      "test_sha256": "6d1d26db177bc7c53aa9f67264f58702e4f6e9d8fa37011d67a4d76ca027129f",
+      "torch_model_native_backend_execution": false,
+      "shared_environment_modified": false,
+      "normal_ci_model_requalification": "UNRUN"
+    },
+    "full_torch_model_conversion": "UNRUN",
+    "pure_controls_passed": 4
+  },
+  "heavy_submission_admission": {
+    "snapshot_utc": "2026-12-03T04:47Z",
+    "github_queued": [
+      {
+        "run": 47037422746,
+        "workflow": "pages-build-deployment",
+        "source": "9f07a88b90fbb7e383d0694ec015b7e6e4cedb17"
+      },
+      {
+        "run": 47023942208,
+        "workflow": "Regression (extended)",
+        "source": "4b08f8d7d672d589832677671bc6b0dad30f4205"
+      }
+    ],
+    "github_in_progress": [
+      {
+        "run": 47027553227,
+        "workflow": "Regression (nightly)",
+        "source": "4b08f8d7d672d589832677671bc6b0dad30f4205"
+      }
+    ],
+    "new_heavy_run_submitted": false,
+    "current_exact_head_ci_proof": false
   }
 }

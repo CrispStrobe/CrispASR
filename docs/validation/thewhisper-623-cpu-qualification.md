@@ -107,6 +107,9 @@ in F32 converter outputs. The [precision repair](whisper-converter-precision-202
 has a retained failing baseline and4/4 passing bounded controls; actual model
 requalification remains unrun. The queued audit uses the original retained
 artifacts and cannot validate the repaired converter.
+The same four controls also pass using an isolated, SHA-verified NumPy1.26.4
+wheel matching the producer pin; its actual-loop baseline reproduces2FAIL/2PASS.
+That adds NumPy casting/file-write proof without any Torch/model execution.
 
 The sibling Kaggle guide was read in full. An offline CPU route was prepared
 but never published; the user subsequently explicitly requested one GPU kernel

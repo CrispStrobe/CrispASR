@@ -8,6 +8,13 @@
   fix for the Korean mismatch. Existing GPU audit still QUEUED at04:42:41UTC
   with no failure message; no new model/provider run or re-push. See
   [precision repair](docs/validation/whisper-converter-precision-20261203.md).
+- Follow-up actual NumPy1.26.4 component check: official cp312 wheel size/SHA
+  verified and extracted into task isolation; no shared environment change or
+  compile. The actual converter loop with NumPy reproduces2FAIL/2PASS before
+  the repair and4/4PASS after; updated default pure controls also4/4PASS.
+  Same four cases, no Torch/model execution. Added an opt-in real NumPy mode;
+  full model conversion/qualification and exact-head CI remain UNRUN. Existing
+  provider queues prevent another heavy submission; do not duplicate jobs.
 
 - Continue #623's first candidate from docs-only checkpoint `db57a6061`.
   Pin `TheStageAI/thewhisper-large-v3-turbo` revision
