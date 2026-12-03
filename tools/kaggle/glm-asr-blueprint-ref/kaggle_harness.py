@@ -396,8 +396,13 @@ def install_build_toolchain() -> dict:
 
     Returns {'ninja','ccache','mold': bool}."""
     global _HAS_CCACHE, _HAS_MOLD, _HAS_NINJA
-    sh("apt-get update -qq && apt-get install -y --no-install-recommends "
-       "cmake ninja-build g++ ccache mold || true", check=False)
+    # Non-interactive and time-boxed: a debconf prompt or a held dpkg lock
+    # once hung this step silently until Kaggle's 12 h limit (#614 v1).
+    sh("export DEBIAN_FRONTEND=noninteractive; "
+       "timeout 300 apt-get update -qq && timeout 600 apt-get install -y -q "
+       "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "
+       "-o DPkg::Lock::Timeout=60 --no-install-recommends "
+       "cmake ninja-build g++ ccache mold < /dev/null || true", check=False)
     if not shutil.which("ninja"):
         subprocess.run("pip install -q ninja", shell=True, capture_output=True)
     _HAS_NINJA = shutil.which("ninja") is not None
