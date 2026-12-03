@@ -548,11 +548,11 @@
     },
     "change": "Use real audio K/V logical lengths; preserve padded storage/layer offsets and Flash Attention defaults",
     "new_regression": "test-whisper-attention-padding.cpp; partial/aligned contexts, F16 KV, nonzero layer offset, independent exact-mean oracle",
-    "regression_runtime": "UNRUN",
+    "regression_runtime": "PASS:2/2",
     "local_build": "NOT ATTEMPTED; hosted consumer compile/native results PASS",
     "source_review": "CPU/CUDA/Metal logical-length/tail handling reviewed; no hardware claim",
     "qualification_passed": true,
-    "remaining": "CPU operator CTest; exact normal PR checks; CUDA/Metal/performance and publication scope"
+    "remaining": "Normal PR checks; CUDA/Metal/performance and publication scope"
   },
   "padding_requalification": {
     "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
@@ -587,7 +587,7 @@
       "independent_raw_audit": "thewhisper-padding-native-20261203.json"
     },
     "flash_attention": "enabled by existing default; no waiver",
-    "operator_regression_runtime": "UNRUN",
+    "operator_regression_runtime": "PASS:2/2 CTest at method081795e13, protected source identity againstd74094353 verified",
     "model_accepted": true,
     "acceptance_scope": "Pinned standard checkpoint F16 CPU, two fixtures logits and normalized CLI/Session transcripts; no Elastic, quantization, GPU, VRAM, speed, broad multilingual or operator-test execution claim",
     "publication_authorized": false,
@@ -624,9 +624,11 @@
       "job_id": 144294199610,
       "method_head": "081795e1360494525aee4f31a5621f6f5aa416fb",
       "initial_status": "queued",
-      "conclusion": null,
+      "conclusion": "success",
       "normal_queue_empty_admission": true,
-      "compiled_or_executed_result": "PENDING"
+      "compiled_or_executed_result": "2/2 CTest PASS",
+      "status": "completed",
+      "evidence": "thewhisper-padding-unit-pass-20261203.json"
     }
   }
 }

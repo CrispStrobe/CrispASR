@@ -281,3 +281,13 @@ job144294199610, was submitted on `validate/623-padding-unit-cli-20261203`
 and reports that exact method head; initial status queued. No operator result
 yet. Original failed run47115598622 remains retained. Production graph/test
 sources and the successful two-clip CPU qualification are unchanged.
+
+### Corrected operator result — 2/2 PASS
+
+Run47118018328 completed success at2026-12-03T13:44:34Z.
+[Independent artifact audit](thewhisper-padding-unit-pass-20261203.json) verifies
+phase-log/source hashes, candidate/worktree guards, actual Catch2v3.7.1 build,
+exactly both registered tests and2/2 CTest PASS. Native model proof remains the
+separate d74094353 two-fixture qualification; no model was run by this unit job.
+Old configure failure47115598622 remains retained. GPU/Metal/performance and
+normal PR checks remain unproven; publication remains held.

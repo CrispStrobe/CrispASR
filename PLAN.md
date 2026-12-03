@@ -7,14 +7,10 @@
   0.9999851609355004 / relativeL2 0.00592689227610707; gates unchanged.
   [Actual result](docs/validation/thewhisper-padding-native-20261203.json).
   Retain earlier failures and [matched FA control](docs/validation/thewhisper-attention-diagnostic-plan.md).
-  Remaining: new operator CTest UNRUN, normal PR checks, target-GPU/performance
-  scope and publication hold. Local builds blocked by memory admission; hosted
-  operator runner submitted after explicit pinned Catch2 fetch allowance and
-  empty-queue admission:47115598622/job144285633854 at methoda943b0236,
-  failed before compilation: examplesOFF left registered crispasr-cli target
-  unresolved. Minimal runner fix examplesON is prepared; operator CTest UNRUN.
-  Corrected retry47118018328/job144294199610 submitted after a subsequent
-  empty-queue admission, method081795e13; initialstatusQUEUED.
+  Operator run47118018328/job144294199610 **2/2 CTest PASS** at081795e13,
+  protected source identity againstd74094353 verified. Initial runner-config
+  failure47115598622 and its minimal repair remain retained. Remaining: minimal
+  PR/normal checks, target-GPU/Metal/performance and publication scope.
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip
