@@ -7,8 +7,9 @@
   Require actual GPU compute evidence separately for logits, CLI and Session.
   Existing old GPU array audit is a separate queued control, not runtime proof.
   Final source/guard/witness controls12/12 PASS; numeric quota and bounded
-  session admissionPASS privately. No new kernel submitted yet; CUDA native
-  build/model/proof remainUNRUN.
+  session admissionPASS privately. Native CUDA kernelv1 submittedONCE, initial
+  QUEUED/failure-null; pulled source SHA242a8f2e...exactmatch. CUDA native
+  build/model/proof remainUNRUN at that readback. No watcher/duplicate run.
   [Protocol/actual state](docs/validation/whisper-cuda-qualification-20261203.md).
 
 ### Whisper audio-padding repair — CPU pass, PR625 draft validation pending

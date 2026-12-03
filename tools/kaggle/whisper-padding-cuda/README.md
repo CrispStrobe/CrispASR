@@ -67,4 +67,7 @@ the reviewed source, then use `tools/kaggle/kpush.py` once. A push immediately
 starts execution; it is not staging. Pull the uploaded source and verify SHA.
 No watcher, accelerator lottery, benchmark matrix or unchanged re-push.
 
-Current hardware execution: **UNRUN** until an actual submitted worker completes.
+Submission: private native CUDA v1 was pushed once; initial statusQUEUED,
+uploaded source hash verified. Hardware execution and acceptance remain
+**UNRUN** until the actual worker supplies its proof. See
+[launch receipt](../../../docs/validation/whisper-cuda-qualification-20261203.md).

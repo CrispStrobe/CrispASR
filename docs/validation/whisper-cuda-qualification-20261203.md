@@ -60,3 +60,23 @@ Frozen source bindings:
 - `worker_sha256`: `242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8`.
 - `test_sha256`: `4e74afed50709cbc445c9ad7cb12c805a00ab81762794fbb70cd5c6b021f994a`.
 - `metadata_sha256`: `444654fa7a61ecfb27f92a5986e86f7b5a2f1bb1380f134e8004d69ca5d6b411`.
+
+## Submitted v1 — source verified, runtime pending
+
+The reviewed worker was committed/pushed as
+`79ae2f02ce3fb9d68988473a7fc9c478c18ab623`, then submitted exactly once through
+kpush as private `crispasr-whisper-padding-cuda-v1`, version1. A source pull
+returned exactly one matching Python file, SHA256
+`242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8`.
+Initial official status: **QUEUED**, failure message null. No hardware/device,
+build, CUDA model output or numerical/transcript result is available yet.
+
+Final offline controls12/12 and privacy5/5 PASS; no normal CI or local native
+compile was run for this new validation-tool checkpoint. The existing older
+array-audit kernel was not replaced. No watcher or accelerator-selection loop
+was started, and no model, registry or release was published.
+
+Next: one actual status read of this submitted v1. On terminal state, preserve
+full private stdout/stderr and small output files before any revision; inspect
+actual source/device/compiled architecture and per-process CUDA work alongside
+the unchanged gates. A queued status is not execution proof or a failure cause.
