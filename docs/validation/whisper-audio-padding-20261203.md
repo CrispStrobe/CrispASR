@@ -71,6 +71,11 @@ check is not exact-head CI for the new integration commit.
 
 ## Remaining scope
 
+Draft [PR625](https://github.com/CrispStrobe/CrispASR/pull/625) contains this
+minimal integration. Initial GitHub readback reports draft/CLEAN with no normal
+CI checks reported. Mergeability is not a test result; do not undraft or merge
+until required exact-head checks and the intended device scope are satisfied.
+
 Normal PR CI on the final integration head is unrun. The draft PR commit uses
 `[skip ci]` to avoid starting the prohibited broad model/performance matrix;
 skipped workflows are not green proof. GPU/Metal runtime and performance remain

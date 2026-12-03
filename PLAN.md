@@ -1,6 +1,7 @@
-### Whisper audio-padding repair — CPU pass, draft PR validation pending
+### Whisper audio-padding repair — CPU pass, PR625 draft validation pending
 
-- Owner: existing ASR lane. Four logical K/V lengths now exclude unmasked
+- Owner: existing ASR lane; [draft PR625](https://github.com/CrispStrobe/CrispASR/pull/625).
+  Four logical K/V lengths now exclude unmasked
   physical padding while retaining padded storage/offsets and FA defaults.
   Producer47101165606 and consumer47102800791 at d74094353 pass both clips'
   logits/CLI/Session; CPU operator run47118018328 passes2/2 tests. See
