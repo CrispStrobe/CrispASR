@@ -1,0 +1,60 @@
+{
+  "schema": "crispasr.thewhisper.tensor-prefix.v2",
+  "profile": "repaired",
+  "artifact_source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+  "producer_run": 47048610521,
+  "artifact": 15693267104,
+  "model_repo": "TheStageAI/thewhisper-large-v3-turbo",
+  "model_revision": "27cace36991425c1836e6c5bc7ed1010a313c74e",
+  "source_weights_sha256": "e64bba564f1a50277c1731e5b7a4722a8fa6c1bde0c3da4759f642dec0533002",
+  "declared_converted_model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+  "producer_converter_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab",
+  "current_converter_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab",
+  "probe_sha256": "9e8c001a80c5ad00f30e95b1ff06d5d5b76c6dc7e8c0311a8873db4bdba51c0c",
+  "tensor": "model.encoder.conv1.bias",
+  "source_dtype": "F32",
+  "source_shape": [
+    1280
+  ],
+  "converted": {
+    "header": [
+      1734831468,
+      51866,
+      1500,
+      1280,
+      20,
+      32,
+      448,
+      1280,
+      20,
+      4,
+      128,
+      1
+    ],
+    "tensor_shape": [
+      1,
+      1280
+    ],
+    "tensor_ftype": 0,
+    "payload_offset": 1614010,
+    "prefix_bytes_parsed": 1619130
+  },
+  "comparison": {
+    "elements": 1280,
+    "source_f32_sha256": "bb448ecdd6069f14276dedc5d3fc3ab2d63b7896fd8657a76793bc9be8082c80",
+    "converted_f32_sha256": "bb448ecdd6069f14276dedc5d3fc3ab2d63b7896fd8657a76793bc9be8082c80",
+    "half_then_float_sha256": "94d2ef0010fbbef09aa2e083d70845e33bad4da439588dd0212f5a217d407898",
+    "matches_source_f32": true,
+    "matches_half_then_float": false,
+    "changed_elements": 0,
+    "maximum_absolute_error": 0.0
+  },
+  "archive_body_bytes_read": 4200044,
+  "source_body_bytes_read": 74208,
+  "full_model_downloaded": false,
+  "model_executed": false,
+  "full_model_crc_sha_independently_verified": false,
+  "identity": "Owned archive metadata/manifest and pinned HF linked SHA/size; bounded tensor bytes only",
+  "korean_runtime_fix_proven": false,
+  "current_converter_actual_numpy_preserves_source": true
+}

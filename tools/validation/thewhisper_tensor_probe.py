@@ -119,8 +119,17 @@ def resolve_source(helper):
     return helper.HttpRanges(location, WEIGHT_SIZE)
 
 
-def probe(check_converter=False):
+def probe(check_converter=False, repaired=False):
     helper = load_module('evidence_helper', ROOT/'tools/kaggle/thewhisper-623-logit-audit/audit.py')
+    if repaired:
+        # A second immutable profile, not relaxed identity checks. These are
+        # the independently verified repaired producer and COMPLETE manifest.
+        helper.SOURCE_COMMIT = '6486d6f8090b832e142e5d25205fc897137dcc1c'
+        helper.PRODUCER = {'run': 47048610521, 'conclusion': 'success', 'id': 15693267104,
+                           'name': 'heavy-47048610521', 'bytes': 1494404386,
+                           'sha256': 'eeb9d6632b853fece6ef32cea35d2c6cf3932ecbcb2b5b4d031c5d26751b005d'}
+        helper.MANIFEST_SHA256 = '9b853787ad8b9f50881641933efcd307de2bca93c410dabf308e939238f15ae3'
+        helper.MODEL_SHA256 = '8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3'
     # Resolve credentials in the caller, before this process's address-space
     # cap; Go's CLI reserves a much larger virtual arena even for tiny requests.
     token = os.environ.get('GH_TOKEN', '').strip()
@@ -163,12 +172,13 @@ def probe(check_converter=False):
     first, last = tensor_header['data_offsets']
     require(0 <= first < last and last-first == 5120, 'Invalid source bias offsets')
     source = source_ranges.at(8 + header_size + first, last-first)
-    result = {'schema': 'crispasr.thewhisper.tensor-prefix.v1',
+    result = {'schema': 'crispasr.thewhisper.tensor-prefix.v2',
+              'profile': 'repaired' if repaired else 'original',
               'artifact_source_commit': manifest['source_commit'], 'producer_run': helper.PRODUCER['run'],
               'artifact': helper.PRODUCER['id'], 'model_repo': manifest['model_repo'],
               'model_revision': REVISION, 'source_weights_sha256': WEIGHT_SHA,
               'declared_converted_model_sha256': manifest['model_sha256'],
-              'old_converter_sha256': manifest['code']['converter_sha256'],
+              'producer_converter_sha256': manifest['code']['converter_sha256'],
               'current_converter_sha256': hashlib.sha256((ROOT/'models/convert-h5-to-ggml.py').read_bytes()).hexdigest(),
               'probe_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'tensor': SOURCE_NAME, 'source_dtype': tensor_header['dtype'],
@@ -195,10 +205,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--check-converter', action='store_true')
+    parser.add_argument('--repaired', action='store_true', help='Inspect the pinned repaired producer')
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_AS, (192 << 20, 192 << 20))
     try:
-        result = probe(args.check_converter)
+        result = probe(args.check_converter, args.repaired)
     except Exception as error:
         # Never log signed storage URLs, request headers or credentials.
         result = {'failed': True, 'error_type': type(error).__name__}

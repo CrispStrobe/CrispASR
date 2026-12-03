@@ -1,6 +1,6 @@
 {
   "schema": "crispasr.thewhisper.cpu.receipt.v1",
-  "status": "native-logit-gate-failed-no-promotion",
+  "status": "repaired-producer-pass-native-consumer-in-progress",
   "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
   "source_ref": "qualify/623-thewhisper-cpu-20261202",
   "scope": "Standard root checkpoint F16 CPU, two public clips only; not Elastic SDK, GPU, VRAM, quantization or broad multilingual/performance qualification.",
@@ -272,8 +272,16 @@
       "shared_environment_modified": false,
       "normal_ci_model_requalification": "UNRUN"
     },
-    "full_torch_model_conversion": "UNRUN",
-    "pure_controls_passed": 4
+    "full_torch_model_conversion": "PASS: producer47048610521; newly converted full model retained, native parity pending",
+    "pure_controls_passed": 4,
+    "repaired_candidate_byte_audit": {
+      "result_file": "thewhisper-repaired-tensor-prefix-20261203.json",
+      "profile": "repaired",
+      "changed_elements_vs_source_f32": 0,
+      "matches_source_f32": true,
+      "actual_numpy_check": true,
+      "full_model_crc_sha_independently_verified": false
+    }
   },
   "heavy_submission_admission": {
     "snapshot_utc": "2026-12-03T05:22Z",
@@ -329,17 +337,74 @@
       "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
       "created_at_utc": "2026-12-03T06:15:08Z",
       "initial_status": "queued",
-      "latest_observed_status": "queued",
-      "status_observed_at_utc": "2026-12-03T06:28Z",
-      "runner_id": 0,
-      "runner_name": "",
-      "execution_steps": 0,
-      "blocker": "Hosted ubuntu-latest runner not assigned; no execution steps yet; provider has not supplied a failure reason"
+      "status": "completed",
+      "conclusion": "success",
+      "artifact": 15693267104,
+      "archive_bytes": 1494404386,
+      "reported_archive_sha256": "eeb9d6632b853fece6ef32cea35d2c6cf3932ecbcb2b5b4d031c5d26751b005d",
+      "manifest_sha256": "9b853787ad8b9f50881641933efcd307de2bca93c410dabf308e939238f15ae3",
+      "converted_model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+      "declared_model_bytes": 1624575106,
+      "raw_log_sha256": "44dd00fd9da92d99e6cfcffd6911a15c378438db40f2a4128a130067f30ca354",
+      "independent_selected_evidence_audit": {
+        "passed": true,
+        "producer_run": 47048610521,
+        "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+        "manifest_sha256": "9b853787ad8b9f50881641933efcd307de2bca93c410dabf308e939238f15ae3",
+        "converted_model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+        "converter_sha256": "0c4cae34a4228ea670b824ef90221aa63a8b15424bcab9326733f74be49c7cab",
+        "new_model_bytes_declared": true,
+        "selected_case_hashes_verified": true,
+        "cases": [
+          {
+            "name": "jfk",
+            "reference_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+            "logits": 51866,
+            "eos_observed": true,
+            "reference_sha256": "c7f58451b4c044cf9f45b9caafe27c5252fd754085c257f3982e7750fd757baa",
+            "same_reference_bytes_as_old": false
+          },
+          {
+            "name": "ko369",
+            "reference_text": "내일 오전에 회의 자료를 보내 주세요.",
+            "logits": 51866,
+            "eos_observed": true,
+            "reference_sha256": "42891ce48366525c5fce71bcb3ea7aa92c432ef4823cbeb97dc5de7f671e27ab",
+            "same_reference_bytes_as_old": false
+          }
+        ],
+        "full_model_locally_downloaded_or_sha_recomputed": false
+      }
     },
     "consumer": {
-      "submitted": false,
+      "submitted": true,
       "condition": "Only after exact-head producer terminal success and verified complete artifact",
-      "already_authorized": true
+      "already_authorized": true,
+      "run": 47057549713,
+      "job": 144084624777,
+      "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+      "created_at_utc": "2026-12-03T07:23:36Z",
+      "latest_observed_status": "in_progress",
+      "native_result": "UNVERIFIED_PENDING_TERMINAL"
+    },
+    "reference_comparison": {
+      "same_immutable_source_files": true,
+      "same_runtime_source_hashes": true,
+      "cases": [
+        {
+          "name": "jfk",
+          "identical_source_audio_pcm_mel_prompt_flags": true,
+          "cosine_old_new_reference": 0.999999999991602,
+          "relative_l2_old_new_reference": 1.5412543287953942e-05
+        },
+        {
+          "name": "ko369",
+          "identical_source_audio_pcm_mel_prompt_flags": true,
+          "cosine_old_new_reference": 0.999999999983228,
+          "relative_l2_old_new_reference": 7.121713630143538e-06
+        }
+      ],
+      "interpretation": "Reference arrays differ in low bits; this comparison does not alone identify hardware/numerical cause"
     }
   }
 }

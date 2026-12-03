@@ -33,8 +33,9 @@ these are the same four controls, not eight distinct cases. With real NumPy1.26.
 the original source also reproduces2FAIL/2PASS and the repair passes4/4.
 Converter/test AST checks and whitespace checks pass. The test is registered as
 `whisper-converter-precision` with unit/CI labels. CMake configuration, CTest,
-normal exact-head CI and full Torch/model conversion are **UNRUN** for this
-repair. Source review found no branch/preservation blocker.
+normal exact-head CI and CTest remain **UNRUN**. Full Torch conversion has now
+succeeded in repaired producer47048610521; native model parity is pending its
+consumer. Source review found no branch/preservation blocker.
 
 ## Pinned NumPy component check
 
@@ -107,14 +108,26 @@ It does **not** establish that the Korean model gate is fixed. The retained
 [qualification receipt](thewhisper-623-cpu-20261202.json) still shows English
 logits/CLI/Session passing and Korean logits failing; Korean CLI/Session are unrun.
 
-The existing queued GPU job audits those **old retained arrays**, with their
-original source identities. It cannot certify this new converter output.
-After the existing job's terminal evidence is saved, a separately authorized
-targeted qualification would need newly converted bytes, immutable provenance,
-the same original-reference inputs and unchanged numerical/transcript gates.
-Do not promote the old artifact as a repaired model or retry it unchanged.
+The existing queued GPU job audits **old retained arrays**, with their original
+source identities. It cannot certify this new converter output. The targeted
+new producer and native consumer were separately authorized under a queue
+exception and are described below. Keep all original numerical/transcript gates;
+do not promote the old artifact as a repaired model or retry it unchanged.
 
 A read-only provider quota query did not indicate weekly GPU quota exhaustion;
-its account-resource details are retained privately. The audit remains queued
-without a supplied failure reason. No new session or duplicate heavy run was
-started. That external queue still prevents collection of CUDA runtime evidence.
+its account-resource details are retained privately. The separate old-array GPU
+audit has no runtime report. No duplicate GPU session was created.
+
+## Repaired full artifact
+
+Producer47048610521 atsource6486d6f8 has now performed full Torch conversion
+and both original CPU-reference cases successfully. The repaired model SHA is
+`8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3`,
+with declared artifact-member size1,624,575,106bytes (file size, not peak RAM/VRAM).
+The [repaired artifact sample](thewhisper-repaired-tensor-prefix-20261203.json)
+contains exactly the original F32 conv1-bias bytes:0/1280 changed, max error0.
+The same capped probe now supports `--repaired` with immutable expected producer
+IDs/source/manifest/digests; original-profile identities remain separate.
+
+Native consumer47057549713 is in progress. This full conversion and byte sample
+still do not establish native logit/transcript parity or a Korean runtime fix.

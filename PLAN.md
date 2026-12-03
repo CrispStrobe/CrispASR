@@ -4,11 +4,12 @@
   `qualify/623-precision-20261203` and use the exact two-clip
   [requalification plan](docs/validation/thewhisper-623-requalification-plan.md).
   User approved the explicit two-phase queue exception. Producer47048610521,
-  job144054539821, source6486d6f8, submitted once06:15:08UTC; initialQUEUED.
-  Consumer already authorized only after successful complete producer; source
-  stays frozen. At06:28UTC producer remainsQUEUED, runner_id0/no execution
-  steps. Local read-only status client stopped; remote job not cancelled.
-  Hosted-runner admission is the concrete blocker; no duplicate/poll loop.
+  job144054539821, source6486d6f8, PASSED with complete artifact15693267104.
+  Independent reference/manifest/EOS audit passed; new model8f2db078...13383d3,
+  declared1624575106bytes. Actualnewbias samplematches1280sourceF32valuesexactly.
+  Same-head consumer47057549713/job144084624777 submitted07:23:36UTC and is
+  IN_PROGRESS after setup/pip. Native parity/transcripts still unverified;
+  preserve source648 and await this run, no duplicate/model sweep.
   Existing extended47023942208 snapshot has137 jobs:61 success,
   2 active,74 queued (full job inventory; run-level status alone was incomplete).
   Preserve that matrix. The explicit exception covers this producer and its

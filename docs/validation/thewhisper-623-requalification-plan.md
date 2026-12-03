@@ -23,18 +23,26 @@ exception covers one producer and its same-head consumer only after the producer
 succeeds with a verified complete artifact; it changes no model/package/gate.
 
 Producer [47048610521](https://github.com/CrispStrobe/CrispASR/actions/runs/47048610521),
-job144054539821, was submitted once at2026-12-03T06:15:08Z. The API confirms
-head `6486d6f8090b832e142e5d25205fc897137dcc1c`; its initial status is queued.
-No earlier run existed on this ref. No consumer has been submitted. Keep the
-source frozen and await this run's actual terminal result and complete artifact.
+job144054539821, completed **successfully** at exact head
+`6486d6f8090b832e142e5d25205fc897137dcc1c`. Artifact15693267104 is complete;
+its manifest SHA is `9b853787ad8b9f50881641933efcd307de2bca93c410dabf308e939238f15ae3`.
+The repaired model SHA is
+`8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3`.
+Independent bounded checks verify completion, both finite51866-value references,
+EOS, payload identities and matching runtime-source hashes. Audio/PCM/mel/
+prompt/flags/source-file identities match the old reference run; reference
+relativeL2 differs only1.54e-5 English/7.12e-6 Korean. Full repaired conversion
+has therefore executed, but native model acceptance is not established yet.
 
-At2026-12-03T06:28Z, direct job metadata still reports queued, `runner_id=0`,
-empty runner name and no execution steps. The API's queued-job `started_at`
-field is not evidence that a worker executed the script. No model result or
-failure exists yet. The local read-only status client was stopped; the remote
-run was not cancelled. No additional poll loop or duplicate run was created.
-The conditional consumer is already authorized; resume from this exact producer
-when terminal evidence becomes available, without asking for the same approval.
+The [new artifact's sampled F32 bias](thewhisper-repaired-tensor-prefix-20261203.json)
+now matches all1280 original F32 values exactly, whereas the old artifact's
+sample matched F32(F16(source)). This sample is not a full-model checksum audit.
+
+Consumer [47057549713](https://github.com/CrispStrobe/CrispASR/actions/runs/47057549713),
+job144084624777, was submitted once at2026-12-03T07:23:36Z under the existing
+conditional authorization. Its API head is the same frozen6486d6f8. Setup and
+package installation passed, and the native validation script is in progress.
+Await its terminal raw logits/CLI/Session evidence. Do not start a duplicate run.
 
 ## Original admission blocker and approved exception
 
