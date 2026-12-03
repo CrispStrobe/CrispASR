@@ -1,0 +1,39 @@
+{
+  "run_id": 47118018328,
+  "job_id": 144294199610,
+  "method_head": "081795e1360494525aee4f31a5621f6f5aa416fb",
+  "candidate_runtime_source": "d74094353cb83fe64d75fe5586f1097daee737cb",
+  "status": "completed",
+  "conclusion": "success",
+  "completed_at": "2026-12-03T13:44:34Z",
+  "artifact_id": 15726768428,
+  "artifact_bytes": 6242,
+  "artifact_official_digest": "e23ad279ebc8d7fe52583e2e31f97554916adbc5448fb033e4eb8b2e9e49b28d",
+  "receipt_sha256": "19002356faed835c9421feb2c345c0ca04b64f198f9e4ace1d916bdc25d88666",
+  "source_sha256": {
+    "src/crispasr.cpp": "e6f0d1646f525add1317e2a39ef35672edd67e59913cb2857f9eccf84d6089aa",
+    "tests/CMakeLists.txt": "d3012e788074aac7cf93691b001140594bd33197b9a38e3270d9e4da277b6108",
+    "tests/test-whisper-attention-padding.cpp": "050d8ac79715a91cd031d751b57b58af7f0ed64606eaf918c7bad8c5ad44d0f8"
+  },
+  "phase_log_sha256": {
+    "fetch-base": "9a39312d90a541b562c0d4690e0ca04447ffa1341cebb284c9c44f7c85ef5b0a",
+    "candidate-diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "worktree-diff": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "configure": "6ea170061f5fac189bd510f89a8e6437470bbddd745baf4b9ad69f548464a6d6",
+    "build": "5713dbc33f79ec50605bc9459c85b89456f2fb006a15bc826352b9d58cca3084",
+    "inventory": "dd93ce49c18223c49a5edbdafd68208d1917d04bc4cdbcfa07acce83e365b381",
+    "operator-tests": "33040bf9202ed084c0a2e6ab0622c7e2b5763c376ae005e4ec4e77c76daaae51"
+  },
+  "registered_tests": [
+    "Whisper attention excludes physical cache padding",
+    "flash attention accepts an offset KV-cache layer view"
+  ],
+  "tests_passed": 2,
+  "tests_failed": 0,
+  "independent_artifact_audit_passed": true,
+  "model_execution": false,
+  "gpu_execution": false,
+  "performance_execution": false,
+  "scope": "CPU operator semantics only; does not invoke static Whisper graph builders. Full-model CPU proof is separately bound to d74094353.",
+  "failed_prior_attempt": 47115598622
+}

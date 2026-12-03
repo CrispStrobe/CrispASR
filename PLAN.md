@@ -1,15 +1,27 @@
-### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
+### Whisper audio-padding repair — CPU pass, PR625 draft validation pending
 
-- 2026-12-03 next model step: freeze repaired source6486d6f8 on
+- Owner: existing ASR lane; [draft PR625](https://github.com/CrispStrobe/CrispASR/pull/625).
+  Four logical K/V lengths now exclude unmasked
+  physical padding while retaining padded storage/offsets and FA defaults.
+  Producer47101165606 and consumer47102800791 at d74094353 pass both clips'
+  logits/CLI/Session; CPU operator run47118018328 passes2/2 tests. See
+  [source, evidence and remaining scope](docs/validation/whisper-audio-padding-20261203.md).
+  Minimal review branch is based on current main892936099; qualified runtime
+  files/ggml pin and operator source hashes match. Normal exact-head PR CI,
+  GPU/Metal/performance and publication remain unproven/held.
+
+
+- Historical first converter-repair attempt (superseded by the padding result):
+  frozen source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip
   [requalification plan](docs/validation/thewhisper-623-requalification-plan.md).
   User approved the explicit two-phase queue exception. Producer47048610521,
   job144054539821, source6486d6f8, PASSED with complete artifact15693267104.
   Independent reference/manifest/EOS audit passed; new model8f2db078...13383d3,
   declared1624575106bytes. Actualnewbias samplematches1280sourceF32valuesexactly.
-  Same-head consumer47057549713/job144084624777 submitted07:23:36UTC and is
-  IN_PROGRESS after setup/pip. Native parity/transcripts still unverified;
-  preserve source648 and await this run, no duplicate/model sweep.
+  Same-head consumer47057549713/job144084624777 completedFAILURE: English
+  logits/CLI/SessionPASS; KoreanlogitsFAIL, KoreanCLI/SessionUNRUN. Preserve
+  that failed source648 control alongside the later passing padding repair.
   Existing extended47023942208 snapshot has137 jobs:61 success,
   2 active,74 queued (full job inventory; run-level status alone was incomplete).
   Preserve that matrix. The explicit exception covers this producer and its

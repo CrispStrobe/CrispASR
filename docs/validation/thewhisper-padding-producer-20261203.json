@@ -1,0 +1,27 @@
+{
+  "producer_run_id": 47101165606,
+  "producer_job_id": 144235021524,
+  "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
+  "artifact_id": 15716706516,
+  "artifact_bytes": 1494404328,
+  "artifact_official_digest": "fcfaf1d9d8374ed3c78d70c8728d8cf93a3a354ad1268a5bfe6dcdd499765ef9",
+  "prepared_manifest_sha256": "358ce74c6bde38e3b9ef87340a1b93d17aea8357c0d57393b58c7151c2d0d473",
+  "model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+  "cases": [
+    {
+      "name": "jfk",
+      "reference_logits_sha256": "0463123065a7985a930eb73eff8a515097a26d624b7df4b953298d59e201f01a",
+      "original_reference_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "eos_observed": true
+    },
+    {
+      "name": "ko369",
+      "reference_logits_sha256": "126d11c54a18277dbcb8c1a1012cbe7a1bf57071129c0f34f0125847b6dda9c8",
+      "original_reference_text": "내일 오전에 회의 자료를 보내 주세요.",
+      "eos_observed": true
+    }
+  ],
+  "selected_evidence_audit_passed": true,
+  "local_full_model_rehash": false,
+  "scope": "Bounded COMPLETE/manifest/source/ggml/reference hash, finite51866-vector, nonempty/EOS checks; full model hash must be checked by consumer before execution"
+}
