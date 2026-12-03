@@ -1,4 +1,4 @@
-# Korean attention-path diagnostic — completed; attention sensitivity confirmed
+# Korean attention-path diagnosis — padding repair passes bounded CPU qualification
 
 The repaired qualification is a retained **failure**, not an accepted model:
 English logits/CLI/Session pass, Korean logits fail cosine0.9927898238244293 /
@@ -186,3 +186,51 @@ job144240648629, was then submitted and reports exact source
 verify all prepared files/full model SHA before native execution. No patched
 logit/CLI/Session result is available yet. Model acceptance remains false;
 operator regression and GPU/performance runtime remain unrun.
+
+## Patched default-FA CPU qualification — PASS
+
+Consumer47102800791 completed success at2026-12-03T12:37:09Z, exact d74094353.
+[Independent retained-output audit](thewhisper-padding-native-20261203.json)
+verified both51866-value raw arrays and CLI/Session transcripts. All six runtime
+logs report CPU/use_gpu0 and Flash Attention1. Prepared/source/model hashes are
+bound to the successful same-head producer; its full-file/model checks execute
+before configure/build. No model was executed locally.
+
+| Clip | Cosine | Relative L2 | CLI | Session |
+|---|---:|---:|---|---|
+| JFK | 0.9999982179099416 | 0.0038663622362053824 | PASS | PASS |
+| Korean | 0.9999851609355004 | 0.00592689227610707 | PASS | PASS |
+
+The corrected default-FA path clears the unchanged gates on both fixtures. This
+supports the padding correction for the demonstrated CPU failure; it is not an
+attribution of every numerical difference to padding. Prior failed/default and
+noFA controls remain retained. This is bounded standard-checkpoint F16 CPU
+acceptance only. Operator CTest, GPU/Metal, performance, other languages/quant
+and normal PR checks remain unproven; publication is still held.
+
+## Remaining operator control — prepared, not submitted
+
+`tools/ci-heavy/thewhisper_padding_unit.py` performs a hosted-only build of the
+existing CPU operator target, requires exactly both registered tests, and runs
+only them. It checks runtime/test sources against d74094353. Method head is
+recorded separately; no reference/model/GPU/performance run occurs. The runner
+AST and local hosted-launch guard PASS (no subprocess/output before rejection);
+hosted configure/build/CTest is UNRUN.
+
+The queue was empty when checked, but `tests/CMakeLists.txt:11` configures
+`https://github.com/catchorg/Catch2.git` at the unchanged pin `v3.7.1`. This is
+outside the retained CrispStrobe-only GitHub-read restriction. No fetch/job was
+attempted. An explicit allowance for that existing dependency fetch is required
+before launch. The original memory limit also blocks local compilation.
+
+Proposed one-job command, only after the external dependency allowance and
+normal queue admission:
+
+```sh
+gh workflow run heavy-cpu.yml --repo CrispStrobe/CrispASR \
+  --ref validate/623-padding-unit-20261203 \
+  -f script=tools/ci-heavy/thewhisper_padding_unit.py \
+  -f timeout_minutes=60
+```
+
+Unit runner SHA256 `f9799dbd842950343be7c260ece5084160920cc25a0b51848da4064175c03e7e`.

@@ -1,6 +1,6 @@
 {
   "schema": "crispasr.thewhisper.cpu.receipt.v1",
-  "status": "repaired-native-qualification-failed-korean-no-promotion",
+  "status": "padding-repair-two-fixture-f16-cpu-pass-publication-held",
   "source_commit": "203ef7fead92786672ca11c4941c1b09dbd8bfe9",
   "source_ref": "qualify/623-thewhisper-cpu-20261202",
   "scope": "Standard root checkpoint F16 CPU, two public clips only; not Elastic SDK, GPU, VRAM, quantization or broad multilingual/performance qualification.",
@@ -199,7 +199,7 @@
     },
     "no_local_model_or_full_build": true
   },
-  "native_acceptance": false,
+  "native_acceptance": true,
   "kaggle_audit": {
     "source": "tools/kaggle/thewhisper-623-logit-audit/audit.py",
     "status": "QUEUED",
@@ -540,7 +540,7 @@
     "scope": "One Korean F16 CPU logit diagnostic. No CLI/Session, GPU or performance qualification. No local model inference or full-model rehash."
   },
   "padding_source_candidate": {
-    "status": "prepared; native UNRUN",
+    "status": "Two-fixture CPU native PASS; operator regression UNRUN",
     "source_sha256": {
       "src/crispasr.cpp": "e6f0d1646f525add1317e2a39ef35672edd67e59913cb2857f9eccf84d6089aa",
       "tests/test-whisper-attention-padding.cpp": "050d8ac79715a91cd031d751b57b58af7f0ed64606eaf918c7bad8c5ad44d0f8",
@@ -549,10 +549,10 @@
     "change": "Use real audio K/V logical lengths; preserve padded storage/layer offsets and Flash Attention defaults",
     "new_regression": "test-whisper-attention-padding.cpp; partial/aligned contexts, F16 KV, nonzero layer offset, independent exact-mean oracle",
     "regression_runtime": "UNRUN",
-    "local_build": "NOT ATTEMPTED; fresh user.slice4094832640 bytes exceeds3.8GiB compiler admission",
+    "local_build": "NOT ATTEMPTED; hosted consumer compile/native results PASS",
     "source_review": "CPU/CUDA/Metal logical-length/tail handling reviewed; no hardware claim",
-    "qualification_passed": false,
-    "remaining": "Operator regression; patched default-FA pinned Korean proof; full exact-head two-clip CLI/Session; hardware/performance scope"
+    "qualification_passed": true,
+    "remaining": "CPU operator CTest; exact normal PR checks; CUDA/Metal/performance and publication scope"
   },
   "padding_requalification": {
     "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
@@ -576,12 +576,25 @@
       "job_id": 144240648629,
       "head_sha": "d74094353cb83fe64d75fe5586f1097daee737cb",
       "initial_status": "queued",
-      "conclusion": null,
+      "conclusion": "success",
       "model_accepted": false,
-      "full_model_integrity_validation": "Required by consumer before native execution; not locally recomputed"
+      "full_model_integrity_validation": "Required by consumer before native execution; not locally recomputed",
+      "status": "completed",
+      "completed_at": "2026-12-03T12:37:09Z",
+      "artifact_id": 15719552071,
+      "artifact_archive_bytes": 412012,
+      "artifact_official_digest": "e1cbcc145f422e88ecb766de9ec916134f8744a464a58fa65ab18258b0223b70",
+      "independent_raw_audit": "thewhisper-padding-native-20261203.json"
     },
     "flash_attention": "enabled by existing default; no waiver",
     "operator_regression_runtime": "UNRUN",
-    "model_accepted": false
-  }
+    "model_accepted": true,
+    "acceptance_scope": "Pinned standard checkpoint F16 CPU, two fixtures logits and normalized CLI/Session transcripts; no Elastic, quantization, GPU, VRAM, speed, broad multilingual or operator-test execution claim",
+    "publication_authorized": false,
+    "publication_status": "HELD"
+  },
+  "original_source_fields_scope": "Top source_commit/source_ref/model and original producer/consumer describe retained first qualification; current result is padding_requalification.",
+  "historical_baseline_native_acceptance": false,
+  "native_acceptance_scope": "Only d74094353 standard checkpoint F16 CPU, two fixtures logits/CLI/Session; not GPU/performance/quantization or publication authorization",
+  "gpu_array_audit_latest_status": "QUEUED; existing kernel checked once this turn; no GPU proof"
 }

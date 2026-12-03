@@ -1,17 +1,16 @@
 ### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
 
-- Owner: existing ASR lane. Repaired consumer terminalFAIL remains retained.
-  [Matched Korean diagnostic](docs/validation/thewhisper-attention-diagnostic-plan.md)
-  run47065418186/source dbdcaa9cf completed: defaultFA FAIL is byte-identical to
-  prior qualification, noFA PASS (cos0.99998499/relL2 0.00599112). Independent
-  raw-vector/hash/flag auditPASS; this is attention sensitivity, not acceptance.
-  Source candidate corrects unmasked padded audio K/V logical lengths while
-  preserving physical cache strides, FA defaults and all gates. Added CPU
-  padding regression; native compile/operator/model/GPU/performance checksUNRUN.
-  User subsequently approved one new two-phase requalification. Producer
-  47101165606/job144235021524 PASS at exact d74094353; bounded completion/
-  reference auditPASS. Same-head consumer47102800791/job144240648629 queued.
-  Patched model acceptance pending; operator regression remainsUNRUN.
+- Owner: existing ASR lane. Padding repair d74094353 now **passes** the bounded
+  standard-checkpoint F16 CPU protocol: producer47101165606 and consumer47102800791
+  success, independent raw/source/hash auditPASS. Both JFK and Korean logits,
+  CLI and Session transcripts PASS with actual CPU/FA1 logs. Korean cosine
+  0.9999851609355004 / relativeL2 0.00592689227610707; gates unchanged.
+  [Actual result](docs/validation/thewhisper-padding-native-20261203.json).
+  Retain earlier failures and [matched FA control](docs/validation/thewhisper-attention-diagnostic-plan.md).
+  Remaining: new operator CTest UNRUN, normal PR checks, target-GPU/performance
+  scope and publication hold. Local builds blocked by memory admission; hosted
+  operator runner prepared but not submitted (pinned Catch2 external-origin
+  access needs explicit allowance under the retained GitHub restriction).
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

@@ -55,25 +55,26 @@ or published by this preparation.
 ## Bounded next actions
 
 The December3 [Whisper converter precision repair](validation/whisper-converter-precision-20261203.md)
-removes premature half rounding from F32 output. Its failed baseline and4/4
-passing pure controls are retained. Framework/model conversion and exact-head
-CI remain unrun; the Korean qualification failure is not claimed fixed.
-The single retained-array GPU audit remains submitted; do not duplicate it.
-An isolated follow-up with the producer's pinned NumPy1.26.4 now reproduces the
-same failed baseline and4/4 passing repaired controls using actual NumPy arrays
-and file writes. This is component serialization proof, not Torch/model conversion.
-The [actual tensor byte audit](validation/thewhisper-tensor-prefix-20261203.json)
-also confirms all1,280 F32 conv1-bias values in the old candidate were rounded
-through F16; the repaired real NumPy loop preserves the source tensor exactly.
-This bounded sample does not establish the Korean runtime fix or full-model parity.
-The repaired full producer subsequently passed; same-head native consumer
-47057549713 failed the unchanged Korean gate again. English logits/CLI/Session
-pass, Korean CLI/Session remain unrun; publication is blocked. The
-[next matched diagnostic](validation/thewhisper-attention-diagnostic-plan.md)
-completed in run47065418186: default FA reproduces the failure byte-for-byte;
-explicit no-flash passes Korean logits. This is attention sensitivity, not full
-acceptance. Source audit is isolating unmasked padded audio rows; no global
-default change or production-fix claim.
+retains its failed controls and4/4 repaired component checks. Full conversion is
+now exercised, but the converter repair alone did not close the Korean native
+failure. The matched FA diagnostic reproduced that failure byte-for-byte; noFA
+passed. The subsequent graph repair excludes physical audio-cache padding from
+unmasked FA K/V logical views while keeping padded allocation/offsets/defaults.
+
+At exact d74094353, producer47101165606 and consumer47102800791 **passed**.
+[Independent raw audit](validation/thewhisper-padding-native-20261203.json)
+confirms both English/Korean logits and CLI/Session transcripts with CPU/FA1
+actual logs. This is bounded F16 CPU acceptance, not Elastic/GPU/VRAM/speed,
+quantization, broad-language coverage or publication authorization. Earlier
+failures remain preserved. The existing GPU retained-array audit is still queued.
+
+The new operator CTest remains unrun. Its prepared hosted runner builds only
+`test-flash-attn-kv-view`, requires both registered tests, and runs no models or
+benchmarks. Local compilation is outside memory admission; hosted configuration
+fetches already-pinned Catch2v3.7.1 from an external GitHub owner, which needs an
+explicit exception to the retained owner-read restriction. No job was launched.
+Normal PR checks and hardware/performance scope also remain open. No model,
+registry, issue closure, release or tag was published by this result.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version
