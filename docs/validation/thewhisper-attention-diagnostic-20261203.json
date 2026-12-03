@@ -1,0 +1,53 @@
+{
+  "run_id": 47065418186,
+  "job_id": 144111057130,
+  "method_head": "dbdcaa9cf965778489c5a708902523eb82a301d8",
+  "runtime_source": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+  "artifact_id": 15702053297,
+  "artifact_archive_bytes": 609525,
+  "artifact_official_digest": "702fb0f6e725bd733009bcb2eeaf36e650d36f80bcad967efbfd44933b1227c5",
+  "receipt_sha256": "3cf6acbe151f025cd78f09d64cfa0f85591c763feb9bdb70e061ba52adefea27",
+  "model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+  "binary_sha256": {
+    "library": "fe173c6249e783f007575245afcc64d8c0e1912402edfb4c6282039ad6759bf5",
+    "probe": "a8f746cb4a1afded8256e02758088697bf553f12c19efaf2a4bf954d4599be30"
+  },
+  "independent_raw_metrics": {
+    "default": {
+      "logits_sha256": "86f86287eb58bc5895bc64d78b46ff7974abe915f25fee3d611b0873f2873b2a",
+      "log_sha256": "33c77d2f13fcecd27df2763c5cc59773d27de1b7b7298eedbacc4d268d0e343d",
+      "metrics": {
+        "shape": [
+          51866
+        ],
+        "count": 51866,
+        "cosine": 0.9927898238244294,
+        "relative_l2": 0.13512478926789895,
+        "norm_ratio": 0.9304172099299056,
+        "reference_l2_norm": 657.5903236090469,
+        "actual_l2_norm": 611.8333541692332
+      },
+      "passed": false
+    },
+    "no-flash": {
+      "logits_sha256": "016e968e5629147a40190af472ce787284aa770ecdf94da055d74b5d871c3714",
+      "log_sha256": "5a041626608689ff3aaa4f55d3e4a39c012d57ea9b00f3f0da6826c0abad9004",
+      "metrics": {
+        "shape": [
+          51866
+        ],
+        "count": 51866,
+        "cosine": 0.9999849918864222,
+        "relative_l2": 0.005991120094535218,
+        "norm_ratio": 1.002409351198628,
+        "reference_l2_norm": 657.5903236090469,
+        "actual_l2_norm": 659.1746896434406
+      },
+      "passed": true
+    }
+  },
+  "matched_default_reproduces_failure_byte_for_byte": true,
+  "audit_passed": true,
+  "model_accepted": false,
+  "scope": "One Korean F16 CPU logit diagnostic. No CLI/Session, GPU or performance qualification. No local model inference or full-model rehash."
+}

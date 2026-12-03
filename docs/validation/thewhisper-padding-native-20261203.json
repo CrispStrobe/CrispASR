@@ -1,0 +1,85 @@
+{
+  "consumer_run_id": 47102800791,
+  "consumer_job_id": 144240648629,
+  "producer_run_id": 47101165606,
+  "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
+  "receipt_sha256": "3190496f99001b7eb9fed019a4c20240a015eb95e05c55e95c0c7b340dd30294",
+  "prepared_manifest_sha256": "358ce74c6bde38e3b9ef87340a1b93d17aea8357c0d57393b58c7151c2d0d473",
+  "model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+  "native_binary_sha256": {
+    "cli": "91853f23f65f04157fc2510e4054b6f05b84095b4424f7e075a8243efc4cd367",
+    "library": "a1edf158dbd6c538c53e27083e64bf3414dc3a3c16019c49236aedb9672e2edc",
+    "probe": "2bd7dcdc4622912f118fa7da9a5a8bf9d032b23ce7e533775a5c5b78c5c8c15c"
+  },
+  "independent_raw_audit_passed": true,
+  "two_fixture_cpu_qualification_passed": true,
+  "cases": [
+    {
+      "name": "jfk",
+      "reference_logits_sha256": "0463123065a7985a930eb73eff8a515097a26d624b7df4b953298d59e201f01a",
+      "native_logits_sha256": "254aba472984a5815f3e47aa37002ed7053010f3fe53a9ea53f70e532ad5e87a",
+      "metrics": {
+        "shape": [
+          51866
+        ],
+        "count": 51866,
+        "cosine": 0.9999982179099416,
+        "relative_l2": 0.0038663622362053824,
+        "norm_ratio": 1.003372322235607,
+        "reference_l2_norm": 1954.0225350619987,
+        "actual_l2_norm": 1960.6121287058656
+      },
+      "logits_passed": true,
+      "cli_passed": true,
+      "session_passed": true,
+      "reference_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "cli_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.\n",
+      "session_text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "flash_attn": true,
+      "log_sha256": "9490880c2546d4b1c78edd8acb8c8be4d101ff184a9464dfc66d758f1a384d77"
+    },
+    {
+      "name": "ko369",
+      "reference_logits_sha256": "126d11c54a18277dbcb8c1a1012cbe7a1bf57071129c0f34f0125847b6dda9c8",
+      "native_logits_sha256": "55f496453739d207249be8cc965bce7aa58be138b3d43ed65716659096424f1b",
+      "metrics": {
+        "shape": [
+          51866
+        ],
+        "count": 51866,
+        "cosine": 0.9999851609355004,
+        "relative_l2": 0.00592689227610707,
+        "norm_ratio": 1.0023197151222871,
+        "reference_l2_norm": 657.5875984215278,
+        "actual_l2_norm": 659.1130143178146
+      },
+      "logits_passed": true,
+      "cli_passed": true,
+      "session_passed": true,
+      "reference_text": "내일 오전에 회의 자료를 보내 주세요.",
+      "cli_text": "내일 오전에 회의 자료를 보내 주세요.\n",
+      "session_text": "내일 오전에 회의 자료를 보내 주세요.",
+      "flash_attn": true,
+      "log_sha256": "9490880c2546d4b1c78edd8acb8c8be4d101ff184a9464dfc66d758f1a384d77"
+    }
+  ],
+  "scope": "Pinned standard checkpoint F16 CPU, two fixtures logits and normalized CLI/Session transcripts; no Elastic, quantization, GPU, VRAM, speed, broad multilingual or operator-test execution claim",
+  "local_full_model_rehash": false,
+  "artifact_id": 15719552071,
+  "artifact_archive_bytes": 412012,
+  "artifact_official_digest": "e1cbcc145f422e88ecb766de9ec916134f8744a464a58fa65ab18258b0223b70",
+  "completed_at": "2026-12-03T12:37:09Z",
+  "job_log_sha256": "1dbccb6df0615152a0795b9f5a9019c0b4d52739f9b008efeef3d8ca3da09b43",
+  "all_six_runtime_logs_cpu_and_fa_enabled": true,
+  "runtime_log_sha256": {
+    "jfk-logits.log": "9490880c2546d4b1c78edd8acb8c8be4d101ff184a9464dfc66d758f1a384d77",
+    "jfk-cli.log": "c1c4e8136580c74913c9503234fd21f14937ec639f50a092124d9454306d6801",
+    "jfk-session.log": "6effa318d04aa999ec9dce64b1217e0e32885990562580b281b4cc713a549299",
+    "ko369-logits.log": "9490880c2546d4b1c78edd8acb8c8be4d101ff184a9464dfc66d758f1a384d77",
+    "ko369-cli.log": "3b39aceb6f10cd01cc678bcc0e7226a68c863d28be9a228d4c89078bbd8db26f",
+    "ko369-session.log": "6effa318d04aa999ec9dce64b1217e0e32885990562580b281b4cc713a549299"
+  },
+  "operator_regression_runtime": "UNRUN",
+  "gpu_runtime_proof": false,
+  "performance_proof": false
+}

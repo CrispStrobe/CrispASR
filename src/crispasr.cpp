@@ -2751,8 +2751,6 @@ static struct ggml_cgraph* whisper_build_graph_encoder(whisper_context& wctx, wh
 
     CRISPASR_ASSERT(!!kv_pad.buffer);
 
-    const int n_ctx_pad = GGML_PAD(n_ctx, 256);
-
     struct ggml_init_params params = {
         /*.mem_size   =*/wstate.sched_encode.meta.size(),
         /*.mem_buffer =*/wstate.sched_encode.meta.data(),
@@ -2828,15 +2826,16 @@ static struct ggml_cgraph* whisper_build_graph_encoder(whisper_context& wctx, wh
                 ggml_permute(ctx0, ggml_reshape_3d(ctx0, Qcur, n_state_head, n_head, n_ctx), 0, 2, 1, 3);
 
             if (wctx.params.flash_attn) {
+                // Padding reserves storage; it is not an attention position or mask.
                 ggml_build_forward_expand(gf, ggml_cpy(ctx0, Kcur, ggml_view_1d(ctx0, kv_pad.k, n_ctx * n_state, 0)));
                 ggml_build_forward_expand(gf, ggml_cpy(ctx0, Vcur, ggml_view_1d(ctx0, kv_pad.v, n_ctx * n_state, 0)));
 
                 struct ggml_tensor* K =
-                    ggml_view_3d(ctx0, kv_pad.k, n_state_head, n_ctx_pad, n_head, ggml_element_size(kv_pad.k) * n_state,
+                    ggml_view_3d(ctx0, kv_pad.k, n_state_head, n_ctx, n_head, ggml_element_size(kv_pad.k) * n_state,
                                  ggml_element_size(kv_pad.k) * n_state_head, 0);
 
                 struct ggml_tensor* V =
-                    ggml_view_3d(ctx0, kv_pad.v, n_state_head, n_ctx_pad, n_head, ggml_element_size(kv_pad.v) * n_state,
+                    ggml_view_3d(ctx0, kv_pad.v, n_state_head, n_ctx, n_head, ggml_element_size(kv_pad.v) * n_state,
                                  ggml_element_size(kv_pad.v) * n_state_head, 0);
 
                 cur = ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, KQscale, 0.0f, 0.0f);
@@ -3289,12 +3288,12 @@ static struct ggml_cgraph* whisper_build_graph_decoder(whisper_context& wctx, wh
 
             if (wctx.params.flash_attn) {
                 struct ggml_tensor* Kcross = ggml_view_3d(
-                    ctx0, wstate.kv_cross.k, n_state_head, n_audio_ctx_pad, n_head,
+                    ctx0, wstate.kv_cross.k, n_state_head, n_audio_ctx, n_head,
                     ggml_element_size(wstate.kv_cross.k) * n_state, ggml_element_size(wstate.kv_cross.k) * n_state_head,
                     ggml_element_size(wstate.kv_cross.k) * n_state * n_audio_ctx_pad * il);
 
                 struct ggml_tensor* Vcross = ggml_view_3d(
-                    ctx0, wstate.kv_cross.v, n_state_head, n_audio_ctx_pad, n_head,
+                    ctx0, wstate.kv_cross.v, n_state_head, n_audio_ctx, n_head,
                     ggml_element_size(wstate.kv_cross.v) * n_state, ggml_element_size(wstate.kv_cross.v) * n_state_head,
                     ggml_element_size(wstate.kv_cross.v) * n_state * n_audio_ctx_pad * il);
 
