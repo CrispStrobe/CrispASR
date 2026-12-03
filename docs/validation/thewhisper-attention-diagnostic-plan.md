@@ -270,3 +270,14 @@ queued job47117673718, so the corrected run was not dispatched. Wait for normal
 empty-queue admission; do not cancel another owner's job or add a watcher.
 
 Corrected runner SHA256 `74571639f48644575539a22a4d0d832ca5964cdab946e46402266ab221166c5c`.
+
+### Corrected operator run submitted after empty-queue admission
+
+After the repaired method was frozen at
+`081795e1360494525aee4f31a5621f6f5aa416fb`, a fresh normal admission query
+returned no queued runs. Corrected run
+[47118018328](https://github.com/CrispStrobe/CrispASR/actions/runs/47118018328),
+job144294199610, was submitted on `validate/623-padding-unit-cli-20261203`
+and reports that exact method head; initial status queued. No operator result
+yet. Original failed run47115598622 remains retained. Production graph/test
+sources and the successful two-clip CPU qualification are unchanged.

@@ -617,7 +617,16 @@
     "failure_evidence": "thewhisper-padding-unit-20261203.json",
     "corrected_runner_sha256": "74571639f48644575539a22a4d0d832ca5964cdab946e46402266ab221166c5c",
     "retry_ref": "validate/623-padding-unit-cli-20261203",
-    "retry_submitted": false,
-    "retry_blocker": "Nonempty Actions queue at admission check; run47117673718"
+    "retry_submitted": true,
+    "retry_blocker": null,
+    "corrected_attempt": {
+      "run_id": 47118018328,
+      "job_id": 144294199610,
+      "method_head": "081795e1360494525aee4f31a5621f6f5aa416fb",
+      "initial_status": "queued",
+      "conclusion": null,
+      "normal_queue_empty_admission": true,
+      "compiled_or_executed_result": "PENDING"
+    }
   }
 }
