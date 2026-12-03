@@ -7071,6 +7071,17 @@ if(Python3_Interpreter_FOUND AND UNIX)
     set_tests_properties(cann-nz-cache-lifecycle PROPERTIES LABELS "unit;cann" TIMEOUT 60)
 endif()
 
+# #624: Redux base-3 ternary -> ggml Q2_0 packing. The converter round-trips
+# skip without a Q2_0-capable gguf-py; the wire-layout checks need numpy and
+# pytest, and the test reports skipped (77) where either is missing.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME parakeet-redux-q2
+             COMMAND ${Python3_EXECUTABLE} -B -c
+                     "import importlib.util as u, sys; sys.exit(77) if not all(u.find_spec(m) for m in ('numpy', 'pytest')) else None; import pytest; sys.exit(pytest.main(['-q', '-p', 'no:cacheprovider', sys.argv[1]]))"
+                     ${PROJECT_SOURCE_DIR}/tests/test_parakeet_redux_q2.py)
+    set_tests_properties(parakeet-redux-q2 PROPERTIES LABELS "unit;parakeet" TIMEOUT 300 SKIP_RETURN_CODE 77)
+endif()
+
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.

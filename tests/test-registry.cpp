@@ -882,6 +882,16 @@ TEST_CASE("registry: gigaam-multilingual-v2 has a pinned entry under both names"
     REQUIRE(e.filename == "gigaam-v3-e2e-rnnt-q8_0.gguf");
 }
 
+TEST_CASE("registry: parakeet-redux defaults to the pinned lossless Q2_0", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("parakeet-redux", e));
+    REQUIRE(e.filename == "parakeet-redux-q2_0.gguf");
+    REQUIRE(e.url.find("/resolve/da54375705b594a5b8bedc0d36b75f068bd66e12/") != std::string::npos);
+    // An explicit quant still finds the published Q4_K / Q8_0 siblings.
+    REQUIRE(crispasr_registry_lookup("parakeet-redux", e, "q4_k"));
+    REQUIRE(e.filename == "parakeet-redux-q4_k.gguf");
+}
+
 TEST_CASE("registry: jais-asr has a pinned Q4_K entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("jais-asr", e));

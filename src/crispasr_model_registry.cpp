@@ -848,10 +848,14 @@ constexpr Entry k_registry[] = {
     // architecture shipped in transformers' ParakeetForTDT format with a
     // base-3 packed ternary encoder; the converter dequantises it exactly
     // (--hf). Transcripts equal transformers and moondream Photon at F16,
-    // Q8_0 and Q4_K on en + de.
-    {"parakeet-redux", "parakeet-redux-q4_k.gguf",
-     "https://huggingface.co/cstr/parakeet-redux-GGUF/resolve/main/parakeet-redux-q4_k.gguf", "~402 MB", nullptr,
-     nullptr, nullptr, "CC-BY-4.0 (see https://huggingface.co/moondream/parakeet-redux)"},
+    // Q8_0 and Q4_K on en + de. The default is Q2_0 (#624): --quant q2_0 keeps
+    // the ternary codes and scales as stock ggml Q2_0, all 264 encoder matrices
+    // bit-identical to the F16 dequantisation, transcripts identical to F16;
+    // 217 MB instead of 402 MB for Q4_K.
+    {"parakeet-redux", "parakeet-redux-q2_0.gguf",
+     "https://huggingface.co/cstr/parakeet-redux-GGUF/resolve/da54375705b594a5b8bedc0d36b75f068bd66e12/"
+     "parakeet-redux-q2_0.gguf",
+     "~217 MB", nullptr, nullptr, nullptr, "CC-BY-4.0 (see https://huggingface.co/moondream/parakeet-redux)"},
     // fluid-speech-pro (#595) — FluidVoice-Labs/fluid-speech-pro: parakeet-tdt-0.6b-v3
     // plus one FrameCleaner block after subsampling (encoder.fv_insert.*, run by
     // the parakeet runtime when present). Converted from the .nemo; F16/Q8_0
@@ -2119,8 +2123,8 @@ std::string strip_known_quant_suffix(const std::string& filename) {
     const size_t stem_end = filename.size() - dot.size();
     const std::string stem = filename.substr(0, stem_end);
     static const char* k_known_quants[] = {
-        "-q2_k", "-q3_k", "-q4_0", "-q4_1", "-q4_k", "-q4_k_m", "-q5_0",
-        "-q5_1", "-q5_k", "-q6_k", "-q8_0", "-f16",  "-bf16",
+        "-q2_0", "-q2_k", "-q3_k", "-q4_0", "-q4_1", "-q4_k", "-q4_k_m",
+        "-q5_0", "-q5_1", "-q5_k", "-q6_k", "-q8_0", "-f16",  "-bf16",
     };
     for (const char* q : k_known_quants) {
         const std::string suffix = q;
@@ -2143,8 +2147,8 @@ std::string apply_quant_to_filename(const std::string& filename, const std::stri
     const size_t stem_end = filename.size() - dot.size();
     const std::string stem = filename.substr(0, stem_end);
     static const char* k_known_quants[] = {
-        "-q2_k", "-q3_k", "-q4_0", "-q4_1", "-q4_k", "-q4_k_m", "-q5_0",
-        "-q5_1", "-q5_k", "-q6_k", "-q8_0", "-f16",  "-bf16",
+        "-q2_0", "-q2_k", "-q3_k", "-q4_0", "-q4_1", "-q4_k", "-q4_k_m",
+        "-q5_0", "-q5_1", "-q5_k", "-q6_k", "-q8_0", "-f16",  "-bf16",
     };
     for (const char* q : k_known_quants) {
         const std::string suffix = q;
