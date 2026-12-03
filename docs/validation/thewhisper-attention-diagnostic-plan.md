@@ -234,3 +234,17 @@ gh workflow run heavy-cpu.yml --repo CrispStrobe/CrispASR \
 ```
 
 Unit runner SHA256 `f9799dbd842950343be7c260ece5084160920cc25a0b51848da4064175c03e7e`.
+
+### Operator dispatch — approved dependency fetch, normal admission
+
+The user explicitly allowed the existing pinned Catch2v3.7.1 fetch and this one
+CPU operator job. The Actions queued-run query returned an empty list before
+dispatch, so no additional busy-queue exception was used.
+
+[47115598622](https://github.com/CrispStrobe/CrispASR/actions/runs/47115598622),
+job144285633854, reports method head
+`a943b0236903fb3f73be03adcca7d5535d54f60d` on
+`validate/623-padding-unit-20261203`; initial status queued. Runtime/test source
+identity is guarded against the CPU-qualified d74094353 candidate. No actual
+operator result exists yet. The already audited two-clip CPU qualification
+remains passed; GPU/performance/normal PR checks and publication remain open.

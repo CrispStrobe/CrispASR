@@ -9,8 +9,9 @@
   Retain earlier failures and [matched FA control](docs/validation/thewhisper-attention-diagnostic-plan.md).
   Remaining: new operator CTest UNRUN, normal PR checks, target-GPU/performance
   scope and publication hold. Local builds blocked by memory admission; hosted
-  operator runner prepared but not submitted (pinned Catch2 external-origin
-  access needs explicit allowance under the retained GitHub restriction).
+  operator runner submitted after explicit pinned Catch2 fetch allowance and
+  empty-queue admission:47115598622/job144285633854 at methoda943b0236,
+  initialstatusQUEUED; no operator result yet.
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

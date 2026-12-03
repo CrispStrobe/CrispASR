@@ -596,5 +596,21 @@
   "original_source_fields_scope": "Top source_commit/source_ref/model and original producer/consumer describe retained first qualification; current result is padding_requalification.",
   "historical_baseline_native_acceptance": false,
   "native_acceptance_scope": "Only d74094353 standard checkpoint F16 CPU, two fixtures logits/CLI/Session; not GPU/performance/quantization or publication authorization",
-  "gpu_array_audit_latest_status": "QUEUED; existing kernel checked once this turn; no GPU proof"
+  "gpu_array_audit_latest_status": "QUEUED; existing kernel checked once this turn; no GPU proof",
+  "padding_operator_check": {
+    "run_id": 47115598622,
+    "job_id": 144285633854,
+    "method_head": "a943b0236903fb3f73be03adcca7d5535d54f60d",
+    "candidate_runtime_source": "d74094353cb83fe64d75fe5586f1097daee737cb",
+    "ref": "validate/623-padding-unit-20261203",
+    "initial_status": "queued",
+    "conclusion": null,
+    "normal_queue_empty_admission": true,
+    "existing_catch2_v3_7_1_fetch_explicitly_authorized": true,
+    "model_execution": false,
+    "gpu_execution": false,
+    "performance_execution": false,
+    "tests_expected": 2,
+    "actual_test_result": "PENDING; no native operator result yet"
+  }
 }
