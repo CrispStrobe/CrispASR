@@ -248,3 +248,25 @@ job144285633854, reports method head
 identity is guarded against the CPU-qualified d74094353 candidate. No actual
 operator result exists yet. The already audited two-clip CPU qualification
 remains passed; GPU/performance/normal PR checks and publication remain open.
+
+### Operator configuration failure and minimal runner repair
+
+Run47115598622 completed failure at2026-12-03T13:28:47Z, before compilation.
+[Retained failure receipt](thewhisper-padding-unit-20261203.json) binds its
+artifact/raw-log hashes. Candidate/worktree source guards passed. CMake failed
+because the wrapper set `CRISPASR_BUILD_EXAMPLES=OFF` while registered tests use
+`$<TARGET_FILE:crispasr-cli>`. Bounded extraction found only that missing-target
+name. Neither operator test ran; this does not overturn the earlier CPU model
+qualification, whose runtime source is unchanged.
+
+The wrapper now configures `CRISPASR_BUILD_EXAMPLES=ON`. It still builds only
+`test-flash-attn-kv-view` and requires exactly the same two operator tests. It
+does not build/run CLI or model tests. Runner AST and whitespace checks PASS;
+corrected configure/build/CTest remain UNRUN. No unchanged retry was submitted.
+
+Corrected method ref: `validate/623-padding-unit-cli-20261203`. Existing pinned
+Catch2 fetch allowance continues to apply. Normal queue admission found another
+queued job47117673718, so the corrected run was not dispatched. Wait for normal
+empty-queue admission; do not cancel another owner's job or add a watcher.
+
+Corrected runner SHA256 `74571639f48644575539a22a4d0d832ca5964cdab946e46402266ab221166c5c`.

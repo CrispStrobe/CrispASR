@@ -604,13 +604,20 @@
     "candidate_runtime_source": "d74094353cb83fe64d75fe5586f1097daee737cb",
     "ref": "validate/623-padding-unit-20261203",
     "initial_status": "queued",
-    "conclusion": null,
+    "conclusion": "failure",
     "normal_queue_empty_admission": true,
     "existing_catch2_v3_7_1_fetch_explicitly_authorized": true,
     "model_execution": false,
     "gpu_execution": false,
     "performance_execution": false,
     "tests_expected": 2,
-    "actual_test_result": "PENDING; no native operator result yet"
+    "actual_test_result": "UNRUN: CMake generation failed before compilation; missing crispasr-cli because runner disabled examples",
+    "status": "completed",
+    "completed_at": "2026-12-03T13:28:47Z",
+    "failure_evidence": "thewhisper-padding-unit-20261203.json",
+    "corrected_runner_sha256": "74571639f48644575539a22a4d0d832ca5964cdab946e46402266ab221166c5c",
+    "retry_ref": "validate/623-padding-unit-cli-20261203",
+    "retry_submitted": false,
+    "retry_blocker": "Nonempty Actions queue at admission check; run47117673718"
   }
 }

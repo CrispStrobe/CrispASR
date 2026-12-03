@@ -68,12 +68,15 @@ actual logs. This is bounded F16 CPU acceptance, not Elastic/GPU/VRAM/speed,
 quantization, broad-language coverage or publication authorization. Earlier
 failures remain preserved. The existing GPU retained-array audit is still queued.
 
-The new operator CTest remains unrun. Its prepared hosted runner builds only
-`test-flash-attn-kv-view`, requires both registered tests, and runs no models or
-benchmarks. Local compilation is outside memory admission; hosted configuration
-fetches already-pinned Catch2v3.7.1 from an external GitHub owner, which needs an
-explicit exception to the retained owner-read restriction. No job was launched.
-Normal PR checks and hardware/performance scope also remain open. No model,
+The new operator CTest remains unrun. Its first hosted job47115598622 failed
+before compilation because the runner configured examplesOFF while registered
+tests reference crispasr-cli. The [failure receipt](validation/thewhisper-padding-unit-20261203.json)
+preserves the actual evidence. The minimal runner repair configures examplesON
+but still builds only test-flash-attn-kv-view and executes only its two named
+operator tests; production/runtime/test source is unchanged. Pinned Catch2v3.7.1
+fetch was explicitly allowed. Corrected run awaits empty-queue admission; another
+owner's47117673718 was queued at check. No unchanged retry or model run started.
+Normal PR checks and hardware/performance scope remain open. No model,
 registry, issue closure, release or tag was published by this result.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),

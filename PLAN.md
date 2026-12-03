@@ -11,7 +11,9 @@
   scope and publication hold. Local builds blocked by memory admission; hosted
   operator runner submitted after explicit pinned Catch2 fetch allowance and
   empty-queue admission:47115598622/job144285633854 at methoda943b0236,
-  initialstatusQUEUED; no operator result yet.
+  failed before compilation: examplesOFF left registered crispasr-cli target
+  unresolved. Minimal runner fix examplesON is prepared; operator CTest UNRUN.
+  Corrected retry awaits empty-queue admission (47117673718 queued at check).
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

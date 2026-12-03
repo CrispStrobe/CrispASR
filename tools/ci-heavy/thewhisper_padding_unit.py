@@ -56,7 +56,7 @@ def main():
                                      'tests/test-whisper-attention-padding.cpp')}
         run(['cmake', '-S', ROOT, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
              '-DGGML_NATIVE=OFF', '-DGGML_CUDA=OFF', '-DGGML_METAL=OFF', '-DGGML_VULKAN=OFF',
-             '-DGGML_BLAS=OFF', '-DCRISPASR_BUILD_TESTS=ON', '-DCRISPASR_BUILD_EXAMPLES=OFF',
+             '-DGGML_BLAS=OFF', '-DCRISPASR_BUILD_TESTS=ON', '-DCRISPASR_BUILD_EXAMPLES=ON',
              '-DCRISPASR_BUILD_SERVER=OFF'], 'configure')
         run(['cmake', '--build', build, '--target', 'test-flash-attn-kv-view', '-j2'], 'build')
         names = {'Whisper attention excludes physical cache padding',
