@@ -1,5 +1,13 @@
 ### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
 
+- Repaired consumer terminalFAIL verified independently. Next source-only
+  preparation: [one Korean attention-path diagnostic](docs/validation/thewhisper-attention-diagnostic-plan.md).
+  Actualnative logFA1 versusreferenceeager is a concrete difference, notcause.
+  Samebinary/model/mel/prefill default-v-noFA probe; productiondefaults unchanged,
+  sixpurecontrols/CPPsyntax-only/style/source reviewPASS. HostedmeasurementsUNRUN;
+  no newrun submitted. Priorqueueexception coveredcompletedtwophases only;
+  normaladmission oroneexplicitdiagnosticexception requiredifqueuebusy.
+
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip
   [requalification plan](docs/validation/thewhisper-623-requalification-plan.md).
@@ -7,9 +15,12 @@
   job144054539821, source6486d6f8, PASSED with complete artifact15693267104.
   Independent reference/manifest/EOS audit passed; new model8f2db078...13383d3,
   declared1624575106bytes. Actualnewbias samplematches1280sourceF32valuesexactly.
-  Same-head consumer47057549713/job144084624777 submitted07:23:36UTC and is
-  IN_PROGRESS after setup/pip. Native parity/transcripts still unverified;
-  preserve source648 and await this run, no duplicate/model sweep.
+  Same-head consumer47057549713/job144084624777 completedFAILURE12m25s:
+  Englishlogits/CLI/SessionPASS; Koreanlogitscos0.9927898238244293,
+  relL2 0.13512478926789895 FAIL; KoreanCLI/SessionUNRUN. Independentrawaudit
+  verifiesallmetrics andworkerinput-integritycompletion. No promotion or
+  unchangedretry; serializationfixreal butKoreanparitynotfixed. Terminalaudit:
+  [repaired-native receipt](docs/validation/thewhisper-repaired-native-20261203.json).
   Existing extended47023942208 snapshot has137 jobs:61 success,
   2 active,74 queued (full job inventory; run-level status alone was incomplete).
   Preserve that matrix. The explicit exception covers this producer and its

@@ -1,4 +1,4 @@
-# Targeted repair qualification — producer submitted
+# Targeted repair qualification — completed, Korean gate failed
 
 Frozen source: `6486d6f8090b832e142e5d25205fc897137dcc1c`.
 Qualification ref: `qualify/623-precision-20261203`.
@@ -40,9 +40,29 @@ sample matched F32(F16(source)). This sample is not a full-model checksum audit.
 
 Consumer [47057549713](https://github.com/CrispStrobe/CrispASR/actions/runs/47057549713),
 job144084624777, was submitted once at2026-12-03T07:23:36Z under the existing
-conditional authorization. Its API head is the same frozen6486d6f8. Setup and
-package installation passed, and the native validation script is in progress.
-Await its terminal raw logits/CLI/Session evidence. Do not start a duplicate run.
+conditional authorization. Its API head is the same frozen6486d6f8. It completed **failure** after12m25s. Configure, native build, probe compilation
+and execution passed. The worker reached the post-integrity manifest binding
+before native execution, enforcing full producer/model/source hashes; this is
+not a root-local full-model digest recomputation.
+
+Independent raw-array and transcript audit confirms:
+
+| Clip | Cosine | RelativeL2 | CLI / Session |
+|---|---:|---:|---|
+| JFK English | 0.9999360138734117 | 0.011768170954395595 | Both exact normalized match |
+| ko369 Korean | 0.9927898238244293 | 0.13512478926789895 | UNRUN after logit failure |
+
+The fixed thresholds remain0.999/0.02. The real serialization repair did not
+close the large Korean mismatch. The [terminal audit](thewhisper-repaired-native-20261203.json)
+binds both raw reference/native array hashes and actual outcomes. Artifact
+15696846117 (411484bytes) is retained, archive digest
+`d57ec05519094ff83faeeba9d0049be49668148fe2c04a2626e667186afae683`.
+Raw job-log SHA:
+`3091e678ec84453e2658c3e7b5ed6b75632a6265e87f39204853d00d58da36f2`.
+
+No duplicate or unchanged retry is scheduled. Candidate publication and registry
+remain blocked. The approved two-phase qualification is complete as a failed
+qualification; an additional diagnostic requires its own admission/scope.
 
 ## Original admission blocker and approved exception
 

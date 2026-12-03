@@ -1,0 +1,38 @@
+{
+  "evidence_audit_passed": true,
+  "qualification_passed": false,
+  "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+  "producer_run": 47048610521,
+  "consumer_run": 47057549713,
+  "manifest_sha256": "9b853787ad8b9f50881641933efcd307de2bca93c410dabf308e939238f15ae3",
+  "model_sha256": "8f2db0786bdf237c7f69039ddf56ca49fe7383e550e9393a5eca1e87c13383d3",
+  "consumer_full_payload_checks": "Worker reached post-integrity manifest binding/configure, enforcing full hashes before native execution; not locally recomputed model SHA",
+  "cases": [
+    {
+      "name": "jfk",
+      "reference_sha256": "c7f58451b4c044cf9f45b9caafe27c5252fd754085c257f3982e7750fd757baa",
+      "native_sha256": "49d36ed14bc6169f8e2a8a0f846bda04499ff101d3cfd917116fe970507de9d9",
+      "cosine": 0.9999360138734117,
+      "relative_l2": 0.011768170954395595,
+      "fixed_logit_gate_passed": true,
+      "cli_session_exact_normalized_match": true,
+      "relative_l2_old_new_native": 0.00028990758070923927
+    },
+    {
+      "name": "ko369",
+      "reference_sha256": "42891ce48366525c5fce71bcb3ea7aa92c432ef4823cbeb97dc5de7f671e27ab",
+      "native_sha256": "86f86287eb58bc5895bc64d78b46ff7974abe915f25fee3d611b0873f2873b2a",
+      "cosine": 0.9927898238244293,
+      "relative_l2": 0.13512478926789895,
+      "fixed_logit_gate_passed": false,
+      "cli_session": "UNRUN after failed logit gate",
+      "relative_l2_old_new_native": 0.00045151922742942815
+    }
+  ],
+  "unrun": [
+    "ko369 CLI transcript",
+    "ko369 Session transcript"
+  ],
+  "conclusion": "Real F32 serialization defect repaired; large Korean native logit mismatch persists with unchanged gates",
+  "remaining_cause": "UNKNOWN; no automatic precision/ISA/tolerance change authorized by this audit"
+}

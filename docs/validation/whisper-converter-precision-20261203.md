@@ -34,8 +34,8 @@ the original source also reproduces2FAIL/2PASS and the repair passes4/4.
 Converter/test AST checks and whitespace checks pass. The test is registered as
 `whisper-converter-precision` with unit/CI labels. CMake configuration, CTest,
 normal exact-head CI and CTest remain **UNRUN**. Full Torch conversion has now
-succeeded in repaired producer47048610521; native model parity is pending its
-consumer. Source review found no branch/preservation blocker.
+succeeded in repaired producer47048610521; its native consumer has now failed
+the unchanged Korean gate. Source review found no branch/preservation blocker.
 
 ## Pinned NumPy component check
 
@@ -129,5 +129,10 @@ contains exactly the original F32 conv1-bias bytes:0/1280 changed, max error0.
 The same capped probe now supports `--repaired` with immutable expected producer
 IDs/source/manifest/digests; original-profile identities remain separate.
 
-Native consumer47057549713 is in progress. This full conversion and byte sample
-still do not establish native logit/transcript parity or a Korean runtime fix.
+Native consumer47057549713 failed the unchanged Korean gate: cosine
+0.9927898238244293, relativeL2 0.13512478926789895. English logits/CLI/Session
+pass; Korean CLI/Session are unrun. The [independent terminal audit](thewhisper-repaired-native-20261203.json)
+confirms those actual raw results. New-versus-old native vector relativeL2 is
+only0.0002899 English/0.0004515 Korean, while the Korean reference gap remains
+about0.135. This serialization repair is real but does not close that gap.
+No runtime cause, model acceptance, publication or registry change is inferred.

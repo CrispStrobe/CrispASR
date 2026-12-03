@@ -48,8 +48,11 @@ static std::vector<whisper_token> parse_tokens(std::string_view text, int n_voca
 
 int main(int argc, char** argv) {
     try {
-        check(argc == 8,
-              "usage: thewhisper-logit-probe model.bin mel.f32 n_mels n_frames prefill_ids logits.f32 threads");
+        check(argc == 8 || argc == 9,
+              "usage: thewhisper-logit-probe model.bin mel.f32 n_mels n_frames prefill_ids logits.f32 threads "
+              "[no-flash-attn]");
+        const bool disable_flash_attn = argc == 9;
+        check(!disable_flash_attn || std::string_view(argv[8]) == "no-flash-attn", "unknown attention mode");
         static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559, "requires IEEE float32");
         const uint32_t endian = 1;
         check(*reinterpret_cast<const unsigned char*>(&endian) == 1, "raw f32 files require a little-endian host");
@@ -73,6 +76,9 @@ int main(int argc, char** argv) {
             whisper_context_default_params_by_ref(), whisper_free_context_params);
         check(bool(params), "context params allocation failed");
         params->use_gpu = false;
+        if (disable_flash_attn) {
+            params->flash_attn = false;
+        }
         std::unique_ptr<whisper_context, decltype(&whisper_free)> context(
             whisper_init_from_file_with_params_by_ref(argv[1], params.get()), whisper_free);
         check(bool(context), "model initialization failed");
@@ -125,7 +131,8 @@ int main(int argc, char** argv) {
               "logits output has an unexpected byte count");
         std::cout << "{\"n_vocab\":" << n_vocab << ",\"n_tokens\":" << tokens.size() << ",\"n_mels\":" << n_mels
                   << ",\"n_frames\":" << n_frames << ",\"mel_bytes\":" << mel_bytes
-                  << ",\"logits_bytes\":" << logits_bytes << ",\"threads\":" << threads << "}\n"
+                  << ",\"logits_bytes\":" << logits_bytes << ",\"threads\":" << threads
+                  << ",\"flash_attn\":" << (params->flash_attn ? "true" : "false") << "}\n"
                   << std::flush;
         check(bool(std::cout), "metadata output failed");
         return 0;

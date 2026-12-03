@@ -66,6 +66,11 @@ The [actual tensor byte audit](validation/thewhisper-tensor-prefix-20261203.json
 also confirms all1,280 F32 conv1-bias values in the old candidate were rounded
 through F16; the repaired real NumPy loop preserves the source tensor exactly.
 This bounded sample does not establish the Korean runtime fix or full-model parity.
+The repaired full producer subsequently passed; same-head native consumer
+47057549713 failed the unchanged Korean gate again. English logits/CLI/Session
+pass, Korean CLI/Session remain unrun; publication is blocked. The
+[next matched diagnostic](validation/thewhisper-attention-diagnostic-plan.md)
+is prepared but unrun, with no production default change or inferred cause.
 
 1. Review the prepared release notes and [readiness report](validation/release-readiness-20261202.md),
    then follow exact-version/target/assets gates before publication. No version
