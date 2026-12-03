@@ -306,5 +306,21 @@
     "korean_runtime_fix_proven": false,
     "parser_controls_passed": 3,
     "probe_sha256": "3055bf796997b15113cd713c4e831407bb56e7433b411604fa3cbacac6945f1b"
+  },
+  "planned_requalification": {
+    "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
+    "ref": "qualify/623-precision-20261203",
+    "plan": "thewhisper-623-requalification-plan.md",
+    "submitted": false,
+    "scope": "Same pinned standard checkpoint/two clips/packages/gates; changed-source converter repair",
+    "blocker": "Sibling operator guide requires empty Actions queue; scheduled extended matrix has active/queued jobs",
+    "existing_extended_run": 47023942208,
+    "observed_job_counts": {
+      "success": 61,
+      "in_progress": 2,
+      "queued": 74,
+      "total": 137
+    },
+    "queue_exception_approved": false
   }
 }
