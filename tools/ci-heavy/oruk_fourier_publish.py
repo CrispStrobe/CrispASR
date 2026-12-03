@@ -195,12 +195,12 @@ def main():
     print("\n".join(lines))
     if failures:
         return 1
-    if not publish:
-        return 0
-    if not os.environ.get("HF_TOKEN"):
-        raise SystemExit("HF_TOKEN missing; gate passed but nothing published")
-    api = HfApi(token=os.environ["HF_TOKEN"])
-    api.create_repo(DEST, exist_ok=True)
+    checked = ("Checked against the original qwen_asr package (fp32; the oruk weights in the base Qwen3-ASR-1.7B layout) on "
+               "two English clips.\nEvery F16 stage diff passes (mel, all 24 encoder blocks, prompt embedding, first-step "
+               "logits), and every F16 transcript equals the reference." if REF == "qwen3" else
+               "Checked against the model in transformers (fp32, the repo's chat template) on two English clips.\nEvery F16 "
+               "stage diff passes (mel, encoder, prompt embedding, first-step logits), and every F16 transcript equals "
+               "transformers.")
     table = "\n".join(f"| `{v['name']}` | {v['bytes'] / 1e6:.0f} MB | `{v['sha256']}` |"
                       for v in res["quants"].values())
     jfk = res["cases"]["jfk-auto"]
@@ -220,16 +220,31 @@ Non-commercial use only, as the original.
 {table}
 
 Converted with `models/convert-qwen3-asr-to-gguf.py`; Q8_0 / Q4_K with `crispasr-quantize`.
-Checked against the model in transformers (fp32, the repo's chat template) on two English clips.
-Every F16 stage diff passes (mel, encoder, prompt embedding, first-step logits), and every F16 transcript equals transformers.
+{checked}
 JFK WER: F16 {jfk['f16']['wer_vs_human']:.3f}, Q8_0 {jfk['q8_0']['wer_vs_human']:.3f}, Q4_K {jfk['q4_k']['wer_vs_human']:.3f}.
 
-Memory: weights take the file size (Q4_K ~1.3 GB, Q8_0 ~2.2 GB, F16 ~4.1 GB); add a few hundred MB for activations and KV cache.
+Memory: weights take the file size (Q4_K ~1.5 GB, Q8_0 ~2.5 GB, F16 ~4.7 GB); add a few hundred MB for activations and KV cache.
 
 ```bash
 crispasr --backend qwen3 -m {STEM}-q4_k.gguf -f audio.wav
+crispasr --backend oruk-fourier-2b -m auto --accept-license cc-by-nc-4.0 -f audio.wav   # downloads the Q4_K
 ```
 """
+    if "--export-gguf" in sys.argv[1:]:
+        # The gate passed: ship the files and model card in the run artifact, for
+        # an upload from a machine with a write token (the runners' is read-only).
+        import shutil
+        ed = OUT / "gguf"
+        ed.mkdir(exist_ok=True)
+        for p in gg.values():
+            shutil.copy2(p, ed / p.name)
+        (ed / "README.md").write_text(readme)
+    if not publish:
+        return 0
+    if not os.environ.get("HF_TOKEN"):
+        raise SystemExit("HF_TOKEN missing; gate passed but nothing published")
+    api = HfApi(token=os.environ["HF_TOKEN"])
+    api.create_repo(DEST, exist_ok=True)
     gd = SCR / "publish"
     gd.mkdir(exist_ok=True)
     for p in gg.values():
