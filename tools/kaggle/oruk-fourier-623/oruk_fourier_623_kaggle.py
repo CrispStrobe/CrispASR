@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""#623 oruk/oruk-fourier-2b on Kaggle: run tools/ci-heavy/oruk_fourier_publish.py --publish.
+"""#623 oruk/oruk-fourier-2b on Kaggle: run tools/ci-heavy/oruk_fourier_publish.py --ref qwen3 --publish.
 
 The GitHub runners' HF token is read-only for cstr/, so the gated publish runs
 here, where the crispasr-hf-token dataset supplies a write token. CPU kernel:
-build, convert F16, quantize Q8_0 / Q4_K, fp32 transformers reference and
+build, convert F16, quantize Q8_0 / Q4_K, fp32 qwen_asr-package reference and
 crispasr-diff per stage, CLI transcripts, gate, upload with anonymous readback.
 Results: /kaggle/working/out (summary.md, result.json, logs).
 """
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "oruk-623-v1"
+SCRIPT_VERSION = "oruk-623-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "main")
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 # Scratch on the largest local disk.
@@ -32,13 +32,14 @@ kh.install_build_toolchain()
 head = subprocess.run(["git", "-C", str(CR), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 print(f"{SCRIPT_VERSION}: CrispASR {head}", flush=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub", "safetensors", "gguf", "tokenizers",
-                "soundfile", "requests", "transformers>=5.5", "librosa"], check=True)
+                "soundfile", "requests", "qwen-asr", "librosa"], check=True)
 
 env = dict(os.environ)
 env.update(HEAVY_SCRATCH=str(ROOT / "scratch"), HEAVY_OUT=str(OUT), HF_HOME=str(ROOT / "scratch" / "hf"),
            HF_TOKEN=kh.resolve_hf_token(require=True))
 log = open(OUT / "run.log", "w")
-p = subprocess.Popen([sys.executable, "-u", str(CR / "tools" / "ci-heavy" / "oruk_fourier_publish.py"), "--publish"],
+p = subprocess.Popen([sys.executable, "-u", str(CR / "tools" / "ci-heavy" / "oruk_fourier_publish.py"),
+                      "--ref", "qwen3", "--publish"],
                      env=env, cwd=str(CR), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 with kh.build_heartbeat("oruk_fourier_publish", interval_s=300):
     for line in p.stdout:
