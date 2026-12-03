@@ -272,6 +272,18 @@ def load_hf(path: str, *, redux_q2: bool = False) -> dict:
         if tern["quant"].get("group_size") != group:
             sys.exit("ternary.json and config.json disagree on the Redux scale group size")
     raw = load_file(str(p / "model.safetensors"))
+    if redux_q2:
+        modules = tern.get("quantized_modules", [])
+        q2_modules = {module["name"]: module for module in modules}
+        if not q2_modules or len(q2_modules) != len(modules):
+            sys.exit("--quant q2_0: expected a nonempty manifest of unique Redux projections")
+        packed_names = {k.removesuffix(".qweight") for k in raw if k.endswith(".qweight")}
+        missing = q2_modules.keys() - packed_names
+        if missing:
+            sys.exit(f"--quant q2_0: missing projection {min(missing)} ({len(missing)} missing)")
+        unexpected = packed_names - q2_modules.keys()
+        if unexpected:
+            sys.exit(f"--quant q2_0: projection {min(unexpected)} is not listed in ternary.json")
     enc = cfg["encoder_config"]
     d, ffd = enc["hidden_size"], enc["intermediate_size"]
 
@@ -287,6 +299,11 @@ def load_hf(path: str, *, redux_q2: bool = False) -> dict:
                 name = hf_to_nemo_name(base + ".weight")
                 if name is None or not name.startswith("encoder.layers."):
                     sys.exit(f"--quant q2_0: unexpected ternary tensor {k}")
+                module = q2_modules[base]
+                if module["in_features"] != in_f or module["group_size"] != group:
+                    sys.exit(f"--quant q2_0: {base}: input dimensions or group size disagree with ternary.json")
+                if t.ndim == 0 or t.shape[0] != module["out_features"]:
+                    sys.exit(f"--quant q2_0: {base}: wrong row count for ternary.json")
                 try:
                     q2_weights[name] = pack_q2_0(t.numpy(), raw[base + ".scales"].numpy(), in_f, group)
                 except (KeyError, ValueError) as e:
@@ -300,8 +317,6 @@ def load_hf(path: str, *, redux_q2: bool = False) -> dict:
         if n is not None:
             sd[n] = t
     if redux_q2:
-        if not q2_weights:
-            sys.exit("--quant q2_0: no Redux ternary weights found")
         if q2_weights.keys() & sd.keys():
             sys.exit("--quant q2_0: checkpoint contains both packed and dense copies of a weight")
         print(f"  ternary: packed {len(q2_weights)} matrices as Q2_0 (group {group})")
