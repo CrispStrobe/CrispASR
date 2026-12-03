@@ -28,6 +28,14 @@ head `6486d6f8090b832e142e5d25205fc897137dcc1c`; its initial status is queued.
 No earlier run existed on this ref. No consumer has been submitted. Keep the
 source frozen and await this run's actual terminal result and complete artifact.
 
+At2026-12-03T06:28Z, direct job metadata still reports queued, `runner_id=0`,
+empty runner name and no execution steps. The API's queued-job `started_at`
+field is not evidence that a worker executed the script. No model result or
+failure exists yet. The local read-only status client was stopped; the remote
+run was not cancelled. No additional poll loop or duplicate run was created.
+The conditional consumer is already authorized; resume from this exact producer
+when terminal evidence becomes available, without asking for the same approval.
+
 ## Original admission blocker and approved exception
 
 The sibling operator guide says `heavy-cpu.yml` is used only when its queue

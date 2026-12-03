@@ -5,7 +5,10 @@
   [requalification plan](docs/validation/thewhisper-623-requalification-plan.md).
   User approved the explicit two-phase queue exception. Producer47048610521,
   job144054539821, source6486d6f8, submitted once06:15:08UTC; initialQUEUED.
-  Consumer only after successful complete producer; source stays frozen.
+  Consumer already authorized only after successful complete producer; source
+  stays frozen. At06:28UTC producer remainsQUEUED, runner_id0/no execution
+  steps. Local read-only status client stopped; remote job not cancelled.
+  Hosted-runner admission is the concrete blocker; no duplicate/poll loop.
   Existing extended47023942208 snapshot has137 jobs:61 success,
   2 active,74 queued (full job inventory; run-level status alone was incomplete).
   Preserve that matrix. The explicit exception covers this producer and its

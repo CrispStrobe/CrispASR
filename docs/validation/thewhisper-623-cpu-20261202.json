@@ -328,11 +328,18 @@
       "job": 144054539821,
       "source_commit": "6486d6f8090b832e142e5d25205fc897137dcc1c",
       "created_at_utc": "2026-12-03T06:15:08Z",
-      "initial_status": "queued"
+      "initial_status": "queued",
+      "latest_observed_status": "queued",
+      "status_observed_at_utc": "2026-12-03T06:28Z",
+      "runner_id": 0,
+      "runner_name": "",
+      "execution_steps": 0,
+      "blocker": "Hosted ubuntu-latest runner not assigned; no execution steps yet; provider has not supplied a failure reason"
     },
     "consumer": {
       "submitted": false,
-      "condition": "Only after exact-head producer terminal success and verified complete artifact"
+      "condition": "Only after exact-head producer terminal success and verified complete artifact",
+      "already_authorized": true
     }
   }
 }
