@@ -1,4 +1,14 @@
-### TheWhisper standard-checkpoint CPU qualification — active (2026-12-02)
+### Whisper padding repair — PR625 final owner action pending
+
+- Owner: existing ASR lane. Draft PR625 headfa89619f1 is CLEAN. Normal CI14/14,
+  Lint11/11 and cppcheckPASS at that exact head; schedule-only helperSKIP.
+  [Final readiness and scope](docs/validation/whisper-pr625-readiness-20261203.md).
+  Retained CPU model qualification and2/2 operator tests alsoPASS. Await final
+  owner undraft/normal-merge confirmation for this newer PR; no merge or issue
+  change yet. GPU/Metal FA runtime, performance and publication remain unproven/held.
+
+### Historical qualification trail
+
 
 - Owner: existing ASR lane. Padding repair d74094353 now **passes** the bounded
   standard-checkpoint F16 CPU protocol: producer47101165606 and consumer47102800791

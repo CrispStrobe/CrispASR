@@ -1,0 +1,198 @@
+{
+  "pr_number": 625,
+  "source_branch": "fix/whisper-audio-padding-20261203",
+  "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+  "pr_draft": true,
+  "merge_state": "CLEAN",
+  "merge_commit": null,
+  "normal_workflows": [
+    {
+      "run_id": 47151858375,
+      "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+      "conclusion": "success",
+      "jobs_passed": 14,
+      "jobs": [
+        {
+          "name": "linux-x86_64",
+          "id": 144415194704,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-unit",
+          "id": 144415195212,
+          "conclusion": "success"
+        },
+        {
+          "name": "changes",
+          "id": 144415195363,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-vulkan",
+          "id": 144426985471,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-backend-dl",
+          "id": 144426985651,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-opus-fetch",
+          "id": 144426985668,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-asan-audio",
+          "id": 144426985729,
+          "conclusion": "success"
+        },
+        {
+          "name": "windows",
+          "id": 144426985752,
+          "conclusion": "success"
+        },
+        {
+          "name": "macos",
+          "id": 144426985913,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-amr-fetch (clang++)",
+          "id": 144426985940,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-amr-fetch (g++)",
+          "id": 144426986062,
+          "conclusion": "success"
+        },
+        {
+          "name": "linux-fuzz-smoke",
+          "id": 144426986197,
+          "conclusion": "success"
+        },
+        {
+          "name": "ios",
+          "id": 144426986396,
+          "conclusion": "success"
+        },
+        {
+          "name": "android",
+          "id": 144426986400,
+          "conclusion": "success"
+        }
+      ],
+      "terminal_metadata_sha256": "ba549e5007c384cd04aa799802212433d361c8ac74948bc28a0e5ffed14b5ca4"
+    },
+    {
+      "run_id": 47151880698,
+      "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+      "conclusion": "success",
+      "jobs_passed": 11,
+      "jobs": [
+        {
+          "name": "changes",
+          "id": 144415269227,
+          "conclusion": "success"
+        },
+        {
+          "name": "README language metadata",
+          "id": 144415269871,
+          "conclusion": "success"
+        },
+        {
+          "name": "clang-tidy (lint / types / security)",
+          "id": 144423765846,
+          "conclusion": "success"
+        },
+        {
+          "name": "doc anchors resolve",
+          "id": 144423765863,
+          "conclusion": "success"
+        },
+        {
+          "name": "CUDA runtime ships split from every package",
+          "id": 144423765867,
+          "conclusion": "success"
+        },
+        {
+          "name": "core_cpu_backend header reachable everywhere",
+          "id": 144423765881,
+          "conclusion": "success"
+        },
+        {
+          "name": "kaggle_harness bundled-copy sync",
+          "id": 144423766016,
+          "conclusion": "success"
+        },
+        {
+          "name": "clang-format (style)",
+          "id": 144423766050,
+          "conclusion": "success"
+        },
+        {
+          "name": "version files agree with VERSION",
+          "id": 144423766056,
+          "conclusion": "success"
+        },
+        {
+          "name": "model-registry URLs resolve",
+          "id": 144423766145,
+          "conclusion": "success"
+        },
+        {
+          "name": "chat ABI bound by every binding",
+          "id": 144423766184,
+          "conclusion": "success"
+        }
+      ],
+      "terminal_metadata_sha256": "dbd913c6f1138e613917c136b4d348a21fb9b522ae19e47d33a2aa4a9fd1cbae"
+    }
+  ],
+  "cppcheck": {
+    "run_id": 47123925038,
+    "job_id": 144315029712,
+    "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+    "conclusion": "success",
+    "completed_at": "2026-12-03T15:22:55Z",
+    "raw_job_log_sha256": "5bd9ff0855bc8d75df2e0de13482b54641f2f16dfab6dfa9dcb6ff4b44262313"
+  },
+  "workflow_jobs_passed_total": 26,
+  "schedule_only_helper_skipped": 1,
+  "github_pr_rollup_observed": [],
+  "rollup_note": "Readiness is supported by direct terminal workflow/job metadata at exact head, not an empty PR aggregate.",
+  "windows_path_check": {
+    "artifact_id": 15753570843,
+    "artifact_bytes": 938,
+    "artifact_official_digest": "116b36464a96f44cac13cefcd50ee5e2363bd83445b1feb310859237794f888e",
+    "report_sha256": "7bfd3aa43132eba5e6467143b149259fcbd3bb0ee230d33fb58ebcff1387e995",
+    "head": "fa89619f15f57b7b01e05aa85151b67cf6987def",
+    "passed": true,
+    "use_gpu": false,
+    "model_revision": "d9e3ba65a6579796389ea89e5939509ed257f972",
+    "model_sha256": "5a61e6c7d956c3c72a76fafcd798cac0c9ea66d0e29b3910cd04865a1e42cc17",
+    "model_bytes": 673554880,
+    "scope": "ASCII/Unicode C ABI path equivalence; not language quality",
+    "same_text_and_segments": true
+  },
+  "retained_cpu_model_qualification": {
+    "source": "d74094353cb83fe64d75fe5586f1097daee737cb",
+    "producer_run": 47101165606,
+    "consumer_run": 47102800791,
+    "scope": "Two standard checkpoint F16 CPU fixtures, logits/CLI/Session with FA enabled",
+    "passed": true
+  },
+  "operator_control": {
+    "method_head": "081795e1360494525aee4f31a5621f6f5aa416fb",
+    "run_id": 47118018328,
+    "tests_passed": 2,
+    "tests_failed": 0
+  },
+  "local_formatter_note": "Earlier capped local launch produced no verdict; the exact-head normal Lint clang-format job now passed. No source waiver.",
+  "gpu_metal_fa_runtime_proof": false,
+  "performance_proof": false,
+  "model_publication_authorized": false,
+  "merge_authorization": "Current PR625 final owner action requires confirmation; previous explicit named merge instructions concerned PR590/PR599.",
+  "issue_state_changes": []
+}
