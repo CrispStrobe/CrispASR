@@ -454,7 +454,7 @@
     "plan": "thewhisper-attention-diagnostic-plan.md",
     "script": "tools/ci-heavy/thewhisper_attention_diag.py",
     "ref": "diagnose/623-cpu-attention-20261203",
-    "submitted": false,
+    "submitted": true,
     "scope": "Same F16 candidate, one Korean mel/prefill/reference; same binary default-v-no-flash matched controls",
     "production_defaults_changed": false,
     "model_accepted": false,
@@ -467,8 +467,20 @@
     },
     "cpp_syntax_only": "PASS; no object/link/runtime",
     "cpp_style": "clang-format18 dry-run PASS",
-    "hosted_measurements": "UNRUN",
-    "queue_exception_approved": false,
-    "evidence_basis": "Actual native log use_gpu0/flash_attn1 vs original eager reference; numerical cause remains unknown"
+    "hosted_measurements": "PENDING; queued at initial dispatch read",
+    "queue_exception_approved": true,
+    "evidence_basis": "Actual native log use_gpu0/flash_attn1 vs original eager reference; numerical cause remains unknown",
+    "run_id": 47065418186,
+    "head_sha": "dbdcaa9cf965778489c5a708902523eb82a301d8"
+  },
+  "attention_diagnostic_submission": {
+    "run_id": 47065418186,
+    "job_id": 144111057130,
+    "head_sha": "dbdcaa9cf965778489c5a708902523eb82a301d8",
+    "initial_status": "queued",
+    "conclusion": null,
+    "one_busy_queue_exception_authorized": true,
+    "native_measurements_available": false,
+    "model_accepted": false
   }
 }

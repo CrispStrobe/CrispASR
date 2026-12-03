@@ -1,4 +1,4 @@
-# Korean attention-path diagnostic — prepared, unrun
+# Korean attention-path diagnostic — submitted, runtime pending
 
 The repaired qualification is a retained **failure**, not an accepted model:
 English logits/CLI/Session pass, Korean logits fail cosine0.9927898238244293 /
@@ -59,10 +59,13 @@ remains open. A completed diagnostic workflow is not model acceptance:
 
 ## Admission and command
 
-No diagnostic run has been submitted. The previous two-phase queue exception
-covered the completed producer/consumer, not an unrestricted new run. Use the
-normal empty-queue admission, or obtain one specific exception if busy.
-Freeze the reviewed method at `diagnose/623-cpu-attention-20261203` before dispatch.
+The user explicitly authorized this one additional matched diagnostic after
+the busy-queue exception question. Submitted run [47065418186](https://github.com/CrispStrobe/CrispASR/actions/runs/47065418186),
+job144111057130, reports exact source
+`dbdcaa9cf965778489c5a708902523eb82a301d8` on the frozen
+`diagnose/623-cpu-attention-20261203` ref. Initial status: queued.
+No runtime measurement or acceptance result is available yet. No duplicate
+run, new matrix or unrestricted queue exception is authorized by this dispatch.
 
 ```sh
 gh workflow run heavy-cpu.yml --repo CrispStrobe/CrispASR \
@@ -84,4 +87,5 @@ two-clip CLI/Session protocol without changing its gates.
 
 The runner/probe hashes match the retained six-control/syntax-check receipts.
 A final admission read found queued Actions runs (including47064522930); no
-diagnostic was submitted. Busy-queue exception remains unrequested/ungranted.
+diagnostic had been submitted at that check. The subsequent specific user
+exception and actual dispatch are recorded above.
