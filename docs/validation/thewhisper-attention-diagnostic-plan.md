@@ -156,3 +156,17 @@ Candidate source bindings:
 - `src/crispasr.cpp` SHA256 `e6f0d1646f525add1317e2a39ef35672edd67e59913cb2857f9eccf84d6089aa`.
 - `tests/test-whisper-attention-padding.cpp` SHA256 `050d8ac79715a91cd031d751b57b58af7f0ed64606eaf918c7bad8c5ad44d0f8`.
 - `tests/CMakeLists.txt` SHA256 `d3012e788074aac7cf93691b001140594bd33197b9a38e3270d9e4da277b6108`.
+
+## Patched-source requalification submission
+
+The user approved one further two-phase CPU requalification after the busy-queue
+question. Frozen ref `qualify/623-padding-20261203` is at
+`d74094353cb83fe64d75fe5586f1097daee737cb`. Producer
+[47101165606](https://github.com/CrispStrobe/CrispASR/actions/runs/47101165606),
+job144235021524, was submitted and reports that exact head; initial status queued.
+The consumer remains unsubmitted and is authorized only after this exact-head
+producer completes successfully with its complete artifact. It will retain the
+original two-clip logits/CLI/Session gates and enabled Flash Attention.
+No actual patched model result is available yet; the added operator control is
+also still unrun. Earlier failed controls and the matched on/off result remain
+retained. This exception is not authorization for a sweep or duplicate run.

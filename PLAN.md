@@ -8,7 +8,9 @@
   Source candidate corrects unmasked padded audio K/V logical lengths while
   preserving physical cache strides, FA defaults and all gates. Added CPU
   padding regression; native compile/operator/model/GPU/performance checksUNRUN.
-  No further hosted run approved by the completed one-diagnostic exception.
+  User subsequently approved one new two-phase requalification. Producer
+  47101165606/job144235021524 queued at exact d74094353; consumer unsubmitted
+  until successful complete producer. Operator regression remainsUNRUN.
 
 - 2026-12-03 next model step: freeze repaired source6486d6f8 on
   `qualify/623-precision-20261203` and use the exact two-clip

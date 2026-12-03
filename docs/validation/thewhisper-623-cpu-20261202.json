@@ -553,5 +553,23 @@
     "source_review": "CPU/CUDA/Metal logical-length/tail handling reviewed; no hardware claim",
     "qualification_passed": false,
     "remaining": "Operator regression; patched default-FA pinned Korean proof; full exact-head two-clip CLI/Session; hardware/performance scope"
+  },
+  "padding_requalification": {
+    "source_commit": "d74094353cb83fe64d75fe5586f1097daee737cb",
+    "ref": "qualify/623-padding-20261203",
+    "two_phase_busy_queue_exception_authorized": true,
+    "producer": {
+      "run_id": 47101165606,
+      "job_id": 144235021524,
+      "initial_status": "queued",
+      "conclusion": null
+    },
+    "consumer": {
+      "submitted": false,
+      "condition": "Only after exact-head producer completed successfully with complete artifact"
+    },
+    "flash_attention": "enabled by existing default; no waiver",
+    "operator_regression_runtime": "UNRUN",
+    "model_accepted": false
   }
 }
