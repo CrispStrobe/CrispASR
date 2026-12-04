@@ -1811,6 +1811,8 @@
       "roundtrip_asr_backend": "parakeet-tdt-0.6b-en",
       "wer_max": 0.2,
       "wer_max_note": "Parler TTS Mini v1.1 (~900M). T5 encoder + DAC decoder. Prompt-conditioned voice via --instruct.",
+      "tts_extra_args": ["--temperature", "0.1"],
+      "tts_extra_args_note": "Pin low-temperature sampling for this short regression fixture. Fixed-seed default sampling produced different words across CPU runners, including a 2/9 error result after the disclosure was removed. The production default and WER limit are unchanged.",
       "no_voice": true
     },
     {
