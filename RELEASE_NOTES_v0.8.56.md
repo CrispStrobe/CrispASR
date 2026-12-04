@@ -40,9 +40,22 @@ do not establish universal multilingual or device accuracy.
   selects the pinned 217 MB Q2_0 file instead of the 402 MB Q4_K; Q4_K and
   Q8_0 stay available. GPU Q2_0 kernels are ggml's own; the contributor
   reports matching CUDA transcripts, but no other device was checked here.
+- **Fourier-2B** (`--backend oruk-fourier-2b`, aliases `oruk-fourier` and
+  `oruk`): an English fine-tune of Qwen3-ASR-1.7B on the existing qwen3
+  runtime. `-m auto` selects the pinned Q4_K file; F16 and Q8_0 are also
+  published. The model is **CC-BY-NC-4.0 (non-commercial)**, so `-m auto`
+  downloads it only with `--accept-license cc-by-nc-4.0` or
+  `CRISPASR_ACCEPT_LICENSE=cc-by-nc-4.0`. F16 matches the original `qwen_asr`
+  package stage by stage on the checked clips. See
+  [#623](https://github.com/CrispStrobe/CrispASR/issues/623).
 
 ## Transcription, subtitles and server behavior
 
+- **Whisper no longer attends to padded audio-cache rows.** Encoder and
+  cross-attention K/V views now cover only the real audio frames, while the
+  padded storage stays allocated, so flash attention ignores the padding. CPU
+  logits, CLI and Session checks pass; CUDA/Metal flash-attention behaviour
+  is unproven. [#625](https://github.com/CrispStrobe/CrispASR/pull/625).
 - **Cancel work after a transcription client disconnects.** The server checks
   the connection before processing, between long-form slices and before
   diarization. Workers can stop abandoned requests at those boundaries;
@@ -141,6 +154,8 @@ Specific remaining scope:
 - VibeVoice session layer placement and genuine GPU allocation-failure retry
   need actual target-device evidence; CPU transcript/parser acceptance does not
   prove these paths. [#610](https://github.com/CrispStrobe/CrispASR/issues/610).
+- The Whisper padding fix (#625) is verified on CPU only; its CUDA check is
+  queued on hardware that is currently unavailable.
 - The corrected Nemotron Q4_K recipe has CPU/reference evidence and published
   exact bytes; the reporter's CUDA/session-stream confirmation remains distinct.
   Remaining Thai characters also occur in the upstream model on the documented
