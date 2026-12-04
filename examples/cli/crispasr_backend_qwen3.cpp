@@ -49,16 +49,17 @@ public:
     bool honours_context() const override { return context_enabled_; }
 
     uint32_t capabilities() const override {
-        // CAP_LANGUAGE_DETECT intentionally NOT declared. The transcribe
-        // path scrapes a "language <name>" prefix off the model output
-        // when the system prompt asks for translation, but the default
-        // ASR system prompt is empty — so qwen3 emits no language tag
-        // for plain `-dl` and the cap would be dishonest. With it
-        // absent, `-dl` correctly routes through the framework's
-        // whisper-tiny pre-step LID.
-        return CAP_TIMESTAMPS_CTC | CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE | CAP_PUNCTUATION_TOGGLE | CAP_FLASH_ATTN |
-               CAP_TOKEN_CONFIDENCE | CAP_TRANSLATE | CAP_SRC_TGT_LANGUAGE | CAP_DIARIZE | CAP_PARALLEL_PROCESSORS |
-               CAP_BEAM_SEARCH;
+        // CAP_LANGUAGE_DETECT: with no language forced, the prompt has no
+        // assistant prefill and the model writes its own "language <Name>
+        // <asr_text>" header, exactly as qwen_asr's transcribe() does; the
+        // detokenizer below strips it and reports the language. Without the
+        // cap the CLI ran whisper-tiny LID first and, when that model was
+        // not cached, defaulted to "en" and forced "language English" —
+        // which makes Qwen3-ASR checkpoints TRANSLATE German/French/
+        // Spanish/Arabic speech into English (R2T2 FLEURS check, #445).
+        return CAP_LANGUAGE_DETECT | CAP_TIMESTAMPS_CTC | CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE | CAP_PUNCTUATION_TOGGLE |
+               CAP_FLASH_ATTN | CAP_TOKEN_CONFIDENCE | CAP_TRANSLATE | CAP_SRC_TGT_LANGUAGE | CAP_DIARIZE |
+               CAP_PARALLEL_PROCESSORS | CAP_BEAM_SEARCH;
     }
 
     bool init(const whisper_params& p) override {
