@@ -43,5 +43,22 @@
   },
   "blocker": "Kaggle acknowledged cancellation with null failure message and no logs/output; cancellation actor/reason and worker execution are unknown.",
   "next_action": "Obtain provider-side cancellation cause or new execution evidence before any source repair/revision. No unchanged retry or duplicate submission.",
-  "new_tests_run": false
+  "new_tests_run": false,
+  "resumed_attempt": {
+    "version": 2,
+    "worker_version": "whisper-padding-cuda-v2",
+    "provider_slug_unchanged": true,
+    "user_request": "Check a Kaggle kernel for current work after reported long-running task obstruction",
+    "admission_snapshot": "2026-12-04T06:11:38.146713+00:00",
+    "recent_sessions": 30,
+    "running": 0,
+    "queued": 0,
+    "unknown": 0,
+    "quota_remaining_seconds": 54117.112,
+    "worker_sha256": "b2453b9993197c21828fa5fe856d1c7b04d6683a385604efef8ca3b0c3fd14c3",
+    "change_scope": "Only VERSION/output namespace v1 to v2; runtime/inputs/gates unchanged",
+    "submitted": false,
+    "runtime_proof": false,
+    "v1_evidence_preserved": true
+  }
 }

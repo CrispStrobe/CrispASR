@@ -71,3 +71,9 @@ Submission: private native CUDA v1 was pushed once; initial statusQUEUED,
 uploaded source hash verified. Hardware execution and acceptance remain
 **UNRUN** until the actual worker supplies its proof. See
 [launch receipt](../../../docs/validation/whisper-cuda-qualification-20261203.md).
+
+December4: v1 ended CANCEL_ACKNOWLEDGED with null failure message, log0bytes
+and no output; reason/execution unknown. A renewed user request and fresh
+capacity/quota snapshot admit one version2 attempt on the same slug. Only the
+VERSION/output namespace changes; runtime and all acceptance gates stay pinned.
+Preserve v1 evidence; no automatic retry loop or device selection.

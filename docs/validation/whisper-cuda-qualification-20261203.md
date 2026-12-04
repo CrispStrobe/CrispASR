@@ -101,3 +101,19 @@ execution evidence for version1. Without that evidence there is no demonstrated
 source defect to repair. Preserve this failed-to-obtain-runtime-proof attempt;
 do not repush unchanged or infer quota, hardware, source or numerical failure.
 PR625 remains merged; the model candidate remains private and held.
+
+## December4 resumed request — one bounded version2 attempt
+
+User requested checking current Kaggle capacity/work after reporting a long
+running task had blocked other work. A fresh official snapshot at
+`2026-12-04T06:11:38.146713+00:00` found30 most-recent sessions terminal, no
+running/queued/unknown sessions and about15h2m quota remaining, reserved0.
+This admits one resumed native CUDA qualification; it does not prove the
+reported task caused the earlier cancellation. No other owner's job is changed.
+
+Version2 uses the same provider slug, pinned runtime/model/two clips/gates. Only
+the script VERSION and output namespace change to `whisper-padding-cuda-v2`;
+worker SHA256 `b2453b9993197c21828fa5fe856d1c7b04d6683a385604efef8ca3b0c3fd14c3`. This is a user-resumed attempt after
+the cancellation checkpoint, not a source-defect fix or automatic retry loop.
+Version1 terminal evidence is retained. No expanded model/performance scope.
+Submission/actual runtime results must be recorded separately after push.

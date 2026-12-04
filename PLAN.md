@@ -12,6 +12,9 @@
   and cancellation reason unknown. CUDA runtime remainsUNPROVEN. Need actual
   provider cancellation cause/execution evidence before repair; no unchanged
   retry, duplicate run, watcher or publication.
+  December4 renewed user request: fresh30-session snapshot terminal, no
+  running/queued/unknown and~15h quota remaining admitsONE version2 attempt.
+  Only VERSION/output namespace changes, same pinned runtime/model/gates.
   [Protocol/actual state](docs/validation/whisper-cuda-qualification-20261203.md).
 
 ### Whisper audio-padding repair — CPU pass, PR625 draft validation pending
