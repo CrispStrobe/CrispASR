@@ -9,6 +9,14 @@
   artifact15816454815 ready for actual static/loader/notice audit. No models
   or heavy build locally; GPU remains separate pending scope.
 
+- Parser repair sourcef0b18d9f1 pushed normally; corrected acceptance
+  [47345251383](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383)
+  dispatchedONCE/QUEUED. Final pure11/11/privacy5/5PASS, no runtime proof yet.
+  Linux candidate artifact15816454815 auditedPASS:7ELF closure/$ORIGIN,
+  GLIBC<=2.35, notices exactsource, CLIversion/help and quantizer usage start.
+  No model inference, package rebuild or publication.
+  [Terminal results, hashes and limits](docs/validation/cpu-release-preparation-20261204.md).
+
 ### NOW — CPU server cancellation / release preparation (2026-12-04)
 
 - Owner: existing ASR lane, branch `validate/server-cpu-release-20261204`.

@@ -1,3 +1,14 @@
+# Current terminal follow-up — CPU package passed, acceptance repaired
+
+First CPU acceptance47284854658 built successfully and ran actual #617
+CTest1/1 PASS, then wrapper rejected new CTest summary wording. It failed
+before models/HTTP; retain that failure. Minimal parser fixf0b18d9f1 has
+11/11 pure controlsPASS and one corrected run47345251383QUEUED.
+Linux dryrun47284943826 PASSED at c0f125b7b; artifact15816454815 passed
+actual dependency/notices/loader/version/help audit. No package model
+inference or publication. See [current receipt](validation/cpu-release-preparation-20261204.md).
+Older queued snapshots below are retained history, not current disposition.
+
 # Current December4 handoff — supersedes older pending Whisper claims
 
 Whisper PR625 is merged, producer/consumer both original-reference clips and

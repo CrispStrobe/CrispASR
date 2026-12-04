@@ -74,3 +74,10 @@ Final pure controls11/11 PASS (including the actual retained CTest wording),
 syntax/diff PASS. One corrected-source hosted run is permitted; the passed
 Linux package is retained, not rebuilt. HTTP/model acceptance remains UNRUN
 until that run supplies actual proof.
+
+Corrected source `f0b18d9f1a49df9adad01f4dfb4b98fcf76cf8c1` is frozen on
+`validate/server-cpu-release-20261204-r2`; one hosted run
+[47345251383](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383)
+was accepted and is QUEUED. Relevant server/Parakeet/#617 source hashes are
+unchanged from first-run c0f. No model or HTTP result from this corrected run
+is claimed yet.
