@@ -282,7 +282,7 @@ def tts_disclosure_offset_ms(stderr: str, tts_args: list[str]) -> int:
     if "--tts-trim-silence" in tts_args or "--tts-pad-silence-ms" in tts_args:
         return 0
     witnesses = re.findall(
-        r"^crispasr: disclaimer synthesized \(([0-9]+) samples @ ([0-9]+) Hz\)[ \t]*$",
+        r"^crispasr: disclaimer synthesized \(([0-9]+) samples @ ([0-9]+) Hz(?:, [0-9]+\.[0-9]+s)?\)[ \t]*$",
         stderr, re.MULTILINE,
     )
     if len(witnesses) != 1:

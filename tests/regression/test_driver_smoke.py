@@ -966,8 +966,8 @@ class AiDisclaimerStripTests(unittest.TestCase):
     PHRASE = "the quick brown fox jumps over the lazy dog"
 
     def test_disclosure_offset_uses_native_samples_and_gap(self):
-        log = "unrelated log\ncrispasr: disclaimer synthesized (48001 samples @ 24000 Hz)\n"
-        self.assertEqual(run_one.tts_disclosure_offset_ms(log, []), 2300)
+        log = "unrelated log\ncrispasr: disclaimer synthesized (591360 samples @ 44100 Hz, 13.41s)\n"
+        self.assertEqual(run_one.tts_disclosure_offset_ms(log, []), 13709)
 
     def test_disclosure_offset_requires_unambiguous_valid_timing(self):
         log = "crispasr: disclaimer synthesized (48000 samples @ 24000 Hz)\n"
