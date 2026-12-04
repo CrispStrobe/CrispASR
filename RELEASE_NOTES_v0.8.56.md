@@ -49,9 +49,9 @@ do not establish universal multilingual or device accuracy.
 
 - **Whisper no longer attends to padded audio-cache rows.** Encoder and
   cross-attention K/V views now cover only the real audio frames, while the
-  padded storage stays allocated, so flash attention ignores the padding. CPU
-  logits, CLI and Session checks pass; CUDA/Metal flash-attention behaviour
-  is unproven. [#625](https://github.com/CrispStrobe/CrispASR/pull/625).
+  padded storage stays allocated, so flash attention ignores the padding. CPU and Apple M1 Metal
+  logits, CLI and Session checks pass on the two reference clips. CUDA
+  qualification is still pending. [#625](https://github.com/CrispStrobe/CrispASR/pull/625).
 - **Cancel work after a transcription client disconnects.** The server checks
   the connection before processing, between long-form slices and before
   diarization. Workers can stop abandoned requests at those boundaries;
@@ -107,8 +107,8 @@ measurements do not certify every GPU sample or voice. See
   F32-designated tensors in default F16 output retain source F32 values instead
   of being rounded to half first. Intentional F16 matrix output remains F16.
   The precision-only attempt did not fix the Korean runtime failure. The later
-  padding repair above passes both original-reference clips on CPU with flash
-  attention enabled; CUDA/Metal remain unproven. See [CPU evidence and retained
+  padding repair above passes both original-reference clips with flash
+  attention enabled on CPU and Apple M1 Metal. See [CPU evidence and retained
   failures](docs/validation/whisper-audio-padding-20261203.md).
 
 - **ARM64 Linux releases** select among portable CPU backend variants instead
@@ -135,13 +135,16 @@ measurements do not certify every GPU sample or voice. See
 The [CPU server acceptance](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383)
 passed five model-backed HTTP cases covering disconnect handling and worker
 reuse, plus the speaker-label CTest. The [Whisper CPU checks](docs/validation/whisper-audio-padding-20261203.md)
-cover both original-reference clips through the CLI and Session.
+cover both original-reference clips through the CLI and Session. On a
+physical Apple M1, the release candidate matched both pinned F16 logit and
+transcript references with Metal and flash attention enabled. The packaged
+CLI also matched both transcripts using a local Q4_K conversion, and the
+packaged macOS server passed the five disconnect and worker-reuse cases.
 
 - VibeVoice session layer placement and genuine GPU allocation-failure retry
   need actual target-device evidence; CPU transcript/parser acceptance does not
   prove these paths. [#610](https://github.com/CrispStrobe/CrispASR/issues/610).
-- The Whisper padding fix (#625) is verified on CPU only; its CUDA check is
-  queued on hardware that is currently unavailable.
+- CUDA qualification for the Whisper padding fix (#625) remains pending.
 - The corrected Nemotron Q4_K recipe has CPU/reference evidence and published
   exact bytes; the reporter's CUDA/session-stream confirmation remains distinct.
   Remaining Thai characters also occur in the upstream model on the documented

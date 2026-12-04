@@ -277,6 +277,22 @@ def strip_ai_disclaimer(transcript: str, *, disclosure_emitted: bool = False) ->
     return transcript
 
 
+def tts_disclosure_offset_ms(stderr: str, tts_args: list[str]) -> int:
+    """Locate requested speech after the CLI's actual disclosure and gap."""
+    if "--tts-trim-silence" in tts_args or "--tts-pad-silence-ms" in tts_args:
+        return 0
+    witnesses = re.findall(
+        r"^crispasr: disclaimer synthesized \(([0-9]+) samples @ ([0-9]+) Hz\)[ \t]*$",
+        stderr, re.MULTILINE,
+    )
+    if len(witnesses) != 1:
+        return 0
+    samples, rate = map(int, witnesses[0])
+    # Match the 300 ms PCM gap from crispasr_tts_prepend_disclaimer. Round
+    # down to avoid clipping the first sample of the requested speech.
+    return (samples + rate * 3 // 10) * 1000 // rate if samples and rate else 0
+
+
 def run_transcript(crispasr_bin: Path, gguf: Path, sample: Path, *, srt: bool = False,
                    label: str = "transcript", extra_args: list[str] | None = None) -> str:
     """Run `crispasr -m gguf -f sample`, return the transcript line.
@@ -1525,7 +1541,8 @@ def tts_roundtrip_for(name: str, manifest: dict, work_dir: Path,
         print(f"\033[31m  FAIL\033[0m  TTS produced no usable output: {out_wav}")
         return 1
 
-    disclosure_emitted = "crispasr: disclaimer synthesized (" in (proc.stderr or "")
+    synth_stderr = proc.stderr or ""
+    disclosure_offset = tts_disclosure_offset_ms(synth_stderr, syn_cmd)
 
     # ---- 4. Transcribe with parakeet (or whichever ASR is pinned) ----
     asr_cmd = [str(crispasr_bin),
@@ -1533,6 +1550,9 @@ def tts_roundtrip_for(name: str, manifest: dict, work_dir: Path,
                "-m", str(asr_gguf_local),
                "-f", str(out_wav),
                "--no-prints"]
+    if disclosure_offset:
+        asr_cmd += ["--offset-t", str(disclosure_offset)]
+        print(f"  scoring requested speech after {disclosure_offset} ms of disclosure and gap")
     try:
         proc = _run_captured(asr_cmd, check=False, timeout=180, label="roundtrip-asr")
     except subprocess.TimeoutExpired:
@@ -1549,12 +1569,13 @@ def tts_roundtrip_for(name: str, manifest: dict, work_dir: Path,
         return 1
     text_lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     raw_transcript = text_lines[-1] if text_lines else ""
-    # Voice-cloned output carries a mandatory spoken AI-disclosure prefix that
-    # `--no-watermark` does not remove; strip it before scoring.
-    transcript = strip_ai_disclaimer(raw_transcript, disclosure_emitted=disclosure_emitted)
+    # Without a verified audio boundary, retain the text fallback for
+    # voice-clone or preset disclosure that the recognizer writes out.
+    transcript = raw_transcript if disclosure_offset else strip_ai_disclaimer(
+        raw_transcript, disclosure_emitted="crispasr: disclaimer synthesized (" in synth_stderr)
     # `disclosure_prefix_words`: the disclosure is spoken in a non-English
     # voice the fuzzy English match cannot recognise; drop that many leading words.
-    if entry.get("disclosure_prefix_words") and transcript == raw_transcript:
+    if not disclosure_offset and entry.get("disclosure_prefix_words") and transcript == raw_transcript:
         transcript = " ".join(_normalize_for_wer(raw_transcript)[int(entry["disclosure_prefix_words"]):])
 
     # ---- 5. WER ----
