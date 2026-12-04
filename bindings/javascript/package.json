@@ -1,6 +1,6 @@
 {
   "name": "crispasr",
-  "version": "0.8.55",
+  "version": "0.8.56",
   "description": "CrispASR speech recognition",
   "main": "crispasr.js",
   "exports": {
