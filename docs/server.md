@@ -818,6 +818,16 @@ prefix. That's R2T2's prefix-rollback algorithm, on its `example.py` schedule
 session for other Qwen3-ASR models, and `CRISPASR_QWEN3_STREAM_STEP_MS`,
 `_LOOKAHEAD_MS` and `_UNFIXED_TOKENS` tune it.
 
+The managed `confucius4-r2t2` alias uses the compact Q4_K download. In the
+[pinned CPU offline benchmark](https://github.com/CrispStrobe/CrispASR/actions/runs/47308287497),
+Q4_K had substantially higher word error rates than F16 on the German, French,
+and Spanish samples. The test used four FLEURS clips per language with
+automatic language selection. The same test also found language-dependent
+errors in F16, so check the intended language and use the explicit F16 or Q8_0
+filename from the [GGUF repository](https://huggingface.co/cstr/confucius4-r2t2-GGUF)
+if it works better for your recordings. The benchmark measured offline
+transcription quality.
+
 `--vad --vad-model MODEL` enables server-side turn detection on this endpoint.
 PCM is held outside ASR until speech is detected, a bounded onset buffer protects
 the first phoneme, `input_audio_buffer.speech_started` / `.speech_stopped` events

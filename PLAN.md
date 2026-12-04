@@ -1,3 +1,11 @@
+### NOW — v0.8.56 release candidate
+
+- Branch `release/v0.8.56-candidate` from `77f83e417`. Reproduce the two
+  extended TTS failures, decide the R2T2 managed default using the pinned
+  benchmarks, then validate the versioned candidate and native/wheel assets.
+  Publish only after the release checks pass. Preserve the existing GPU
+  qualification runs and report any device-specific evidence gaps.
+
 ### NOW — explicitly requested single Kaggle CUDA v3 retry
 
 - Existing ASR owner. User requested one more GPU attempt after version2

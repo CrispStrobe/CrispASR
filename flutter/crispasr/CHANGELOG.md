@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.56
+
+* **Recognition:** Jais-ASR and offline GigaAM-v4 and GigaAM-Multilingual-v2.
+* **Runtime:** improved Whisper audio padding and VibeVoice-ASR transcript recovery.
+* **Packaging:** portable ARM64 Linux CPU variants and clearer CUDA plugin diagnostics.
+
 ## 0.8.55
 
 * **New backends:** ZONOS3-Mini TTS, Rumble-2-Flash ASR, Inworld Voice Isolator, Fluid Speech Pro and Musci-ASR. **Fixes:** bt2-tts instruction bleed (#594), mini-bs-roformer on Metal by default (#568), NeMo-exact punctuation spacing for punctuated FastConformer CTC models, gcc 15 VAD segfault, voxcpm2 VAE upload (#461).
