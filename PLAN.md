@@ -1,3 +1,17 @@
+### NOW — CPU server cancellation / release preparation (2026-12-04)
+
+- Owner: existing ASR lane, branch `validate/server-cpu-release-20261204`.
+  User authorized targeted #615 CPU acceptance and release preparation.
+  Reuse existing cancellation implementation; qualify actual HTTP disconnect,
+  long-form boundary, skipped diarization and subsequent worker reuse with
+  pinned Parakeet/Sortformer inputs on one GitHub CPU job. Internal Parakeet
+  decode is one server slice: no instantaneous/backend-internal stop claim.
+  Heavy CPU queue empty at admission. No local native/model build; preserve
+  user.slice5GiB/1GiB reserve. No new models or performance matrix.
+  Refresh draft v0.8.56 packaging/readiness from code and existing evidence;
+  no version bump/tag/publication. Existing Kaggle version2 stays queued;
+  no duplicate GPU attempt. Claim precedes acceptance-script changes.
+
 ### NOW — bounded Whisper CUDA qualification (2026-12-03)
 
 - Owner: existing ASR lane. User requested testing per sibling Kaggle guide.

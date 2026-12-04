@@ -7319,6 +7319,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME whisper-cuda-kernel-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_cuda_kernel.py -v)
     set_tests_properties(whisper-cuda-kernel-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME server-disconnect-acceptance-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_server_disconnect_acceptance_controls.py -v)
+    set_tests_properties(server-disconnect-acceptance-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME thewhisper-tensor-probe-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_tensor_probe.py -v)
     set_tests_properties(thewhisper-tensor-probe-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
