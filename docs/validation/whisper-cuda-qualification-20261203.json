@@ -41,8 +41,8 @@
     "next_page_token": null,
     "capture_errors": 0
   },
-  "blocker": "Version2 awaits Kaggle worker execution. Version1 cancellation actor/reason remains unknown.",
-  "next_action": "Read version2 actual status once on continuation; on terminal result preserve logs/output before any revision and assess actual hardware, CUDA compute and original gates. No watcher or automatic retry.",
+  "blocker": "Preparing the explicitly requested single v3 attempt; prior v2 remains QUEUED with no execution proof and cancellation unconfirmed.",
+  "next_action": "Commit/push reviewed v3, submit exactly once via kpush after fresh admission, then verify uploaded source and actual per-version states. No retry loop.",
   "new_tests_run": "12/12 pure controls for VERSION change; 5/5 privacy. No native/model/performance/normal CI execution.",
   "resumed_attempt": {
     "version": 2,
@@ -77,5 +77,25 @@
       "skipped": 0
     }
   },
-  "previous_attempt_status": "CANCEL_ACKNOWLEDGED"
+  "previous_attempt_status": "CANCEL_ACKNOWLEDGED",
+  "explicit_retry_v3": {
+    "user_request": "once more try a kaggle gpu kernel",
+    "worker_version": "whisper-padding-cuda-v3",
+    "worker_sha256": "8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0",
+    "change_scope": "Only VERSION/output namespace v2 to v3; same runtime/model/clips/gates",
+    "admission_observed_at": "2026-12-04T14:01:33.945862+00:00",
+    "session_count": 30,
+    "running": 0,
+    "queued": 1,
+    "unknown": 0,
+    "quota_remaining_seconds": 54117.112,
+    "quota_reserved_seconds": 0,
+    "previous_version_status": "QUEUED",
+    "previous_log_bytes": 0,
+    "previous_output_files": 0,
+    "previous_cancel_confirmed": false,
+    "cancellation_blocker": "Public metadata exposes kernel ID but not execution-session ID required by cancel endpoint; web metadata HTTP403. No cancellation request sent to unverified ID.",
+    "submitted": false,
+    "runtime_proof": false
+  }
 }

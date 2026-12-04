@@ -133,3 +133,23 @@ actual CUDA acceptance false. Version1 empty logs/files were captured again
 before push and remain private. No other job was cancelled or replaced; no
 watcher/automatic retry or model publication. Next bounded read targets this
 version2; save terminal evidence before any revision.
+
+## Explicit user retry — version3 preparation
+
+User requested "once more try a kaggle gpu kernel". At
+`2026-12-04T14:01:33.945862+00:00`, version2 stillQUEUED/failureMessage null
+after almost8h. A bounded30-session account snapshot had0running,1queued,
+0unknown and about15GPUh remaining/0reserved. Previous log0bytes/output0files
+were saved again before any push; they do not prove execution or a cause.
+
+The cancellation endpoint requires an execution-session ID not supplied by
+public kernel metadata. The web metadata endpoint returned403, so no cancel
+request was sent using an unverified identifier. Version2 cancellation is
+**unconfirmed**. This explicitly requested single v3 retry stays within the
+two-session cap; no automatic retry/device-selection loop or account change.
+
+Only VERSION/output namespace changes to `whisper-padding-cuda-v3`, worker
+SHA256 `8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0`. Same provider slug, pinned runtime/model,
+two original clips, CUDA-compute witnesses and unchanged acceptance gates.
+No new model, benchmark, local native build, publication or CPU dispatch.
+Submission/actual per-version readbacks must be recorded separately.

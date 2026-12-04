@@ -1,3 +1,15 @@
+### NOW — explicitly requested single Kaggle CUDA v3 retry
+
+- Existing ASR owner. User requested one more GPU attempt after version2
+  remained QUEUED for almost8h. Fresh account snapshot:0running,1queued,
+  0unknown among30 recent sessions; about15GPUh remaining,0reserved.
+  Save version2 logs/files before push. Same provider slug, VERSION/output
+  namespace v3 only; same pinned e361 runtime/model/two clips/gates. No
+  selector/device fishing, model matrix, publication or CPU-job retry.
+  Public metadata lacks session ID required by cancellation endpoint, web
+  metadata access403; no cancellation was sent to an unverified ID. Existing
+  version2 cancellation is UNCONFIRMED; requested one retry fits2-session cap.
+
 ### NOW — #615 actual CTest-summary repair / Linux artifact audit
 
 - Existing ASR owner, branch `validate/server-cpu-release-20261204-r2`.

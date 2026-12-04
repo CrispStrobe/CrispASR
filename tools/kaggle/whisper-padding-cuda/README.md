@@ -77,3 +77,8 @@ and no output; reason/execution unknown. A renewed user request and fresh
 capacity/quota snapshot admit one version2 attempt on the same slug. Only the
 VERSION/output namespace changes; runtime and all acceptance gates stay pinned.
 Preserve v1 evidence; no automatic retry loop or device selection.
+
+Explicit December4 user retry: v3 changes only VERSION/output namespace.
+V2 was still queued and its empty logs/files were saved; cancellation could
+not be confirmed with available API identity. One new requested attempt,
+within the two-session cap; report per-version actual state separately.
