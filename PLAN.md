@@ -1,3 +1,14 @@
+### NOW — #615 actual CTest-summary repair / Linux artifact audit
+
+- Existing ASR owner, branch `validate/server-cpu-release-20261204-r2`.
+  Run47284854658 at c0f125b7b built CPU CLI and passed actual #617 CTest1/1,
+  then wrapper rejected new CTest summary `100% tests passed out of 1`.
+  HTTP/model cases UNRUN. Preserve failure/artifact15819367591; repair only
+  demonstrated summary-parser defect, add rejecting controls, one corrected
+  exact-source acceptance dispatch. No package rebuild:47284943826 PASSED,
+  artifact15816454815 ready for actual static/loader/notice audit. No models
+  or heavy build locally; GPU remains separate pending scope.
+
 ### NOW — CPU server cancellation / release preparation (2026-12-04)
 
 - Owner: existing ASR lane, branch `validate/server-cpu-release-20261204`.

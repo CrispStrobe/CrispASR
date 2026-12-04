@@ -55,3 +55,22 @@ runner_id0 and steps[] at the retained readback. This is a concrete hosted
 allocation blocker, not runtime acceptance. See the [combined release
 receipt](cpu-release-preparation-20261204.json) for source hashes and actual
 checks versus UNRUN work. No unchanged retry.
+
+## Actual first result and minimal repair
+
+Run47284854658 completed FAILURE: native CPU CLI and #617 output test built
+successfully, and actual CTest ran1/1 PASS. Its new CTest summary was
+`100% tests passed out of 1`; the wrapper expected the older redundant
+`, 0 tests failed` clause and rejected that passing result. It stopped before
+model downloads/HTTP execution: cases[], complete:false. Failed run and
+artifact15819367591 (31435 bytes, provider zip SHA256
+`daf5aeeabfca669918b793274df489f718d82d74af4cc2886f7de311883e5ba5`)
+are preserved, including raw build/CTest logs and error receipt.
+
+The repair accepts both exact100% nonzero-test summary formats while keeping
+CTest's checked zero exit code and rejecting zero/missing/truncated/failed
+summaries. No runtime, backend, model pin or acceptance gate is changed.
+Final pure controls11/11 PASS (including the actual retained CTest wording),
+syntax/diff PASS. One corrected-source hosted run is permitted; the passed
+Linux package is retained, not rebuilt. HTTP/model acceptance remains UNRUN
+until that run supplies actual proof.
