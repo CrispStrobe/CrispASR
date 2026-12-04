@@ -285,7 +285,7 @@ constexpr Entry k_registry[] = {
     // enables the prefix-rollback realtime session (CrispasrRealtimeSession).
     // Weights are under the NetEase Youdao Model Use License, not open source.
     {"confucius4-r2t2", "confucius4-r2t2-q4_k.gguf",
-     "https://huggingface.co/cstr/confucius4-r2t2-GGUF/resolve/main/confucius4-r2t2-q4_k.gguf", "~1.5 GB", nullptr,
+     "https://huggingface.co/cstr/confucius4-r2t2-GGUF/resolve/6a9aa41833f577a7a2f5d0a2ed61d8250c0c57b4/confucius4-r2t2-q4_k.gguf", "~1.5 GB", nullptr,
      nullptr, nullptr, "NetEase Youdao Model Use License (see https://huggingface.co/cstr/confucius4-r2t2-GGUF)"},
     // raon-speech (#455) — KRAFTON/Raon-Speech-9B, speech-to-text subset only
     // (Qwen3-Omni audio tower + EmbeddingAdaptor + Qwen3 36L LLM); runs on the

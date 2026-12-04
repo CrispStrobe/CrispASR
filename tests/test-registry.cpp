@@ -934,6 +934,14 @@ TEST_CASE("registry: jais-asr has a pinned Q4_K entry", "[unit][registry]") {
     REQUIRE(e.url.find("/resolve/94219ce6fdadbfead058824730a727d89c15dd25/") != std::string::npos);
 }
 
+TEST_CASE("registry: confucius4-r2t2 is pinned to the published Q4_K revision", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("confucius4-r2t2", e));
+    REQUIRE(e.filename == "confucius4-r2t2-q4_k.gguf");
+    REQUIRE(e.url.find("/resolve/6a9aa41833f577a7a2f5d0a2ed61d8250c0c57b4/") != std::string::npos);
+    REQUIRE(std::string(e.license).find("NetEase Youdao") != std::string::npos);
+}
+
 TEST_CASE("registry: moss-transcribe has entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("moss-transcribe", e));
