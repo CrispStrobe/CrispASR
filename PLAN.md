@@ -16,6 +16,9 @@
   CPU acceptance47284854658 and Linux-only empty-tag packaging47284943826
   dispatchedONCE, queued/no allocated runner or steps at readback. Pure8/8,
   privacy5/5, syntax/diffPASS; native/HTTP/#617/package proof remainsUNRUN.
+  Follow-up: Linux job144879249004 now running Build after checkout/depsPASS;
+  no package artifact yet. CPU HTTP job stillQUEUED/steps[]. Fresh Kagglev2
+  read07:04UTC stillQUEUED/failure-null; no new run or unchanged controls.
   [Actual scope, source hashes and remaining gates](docs/validation/cpu-release-preparation-20261204.md).
 
 ### NOW — bounded Whisper CUDA qualification (2026-12-03)

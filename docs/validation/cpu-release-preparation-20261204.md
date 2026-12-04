@@ -9,7 +9,7 @@ release, model, wheel or registry publication. New model ports deferred.
 | Purpose | Existing run at the exact source | Current proof |
 |---|---|---|
 | Real CPU #615 HTTP disconnect plus #617 output test | [47284854658](https://github.com/CrispStrobe/CrispASR/actions/runs/47284854658) | Queued; no runner/steps, runtime UNRUN |
-| Actual Linux CPU package, release workflow `only=build-linux`, empty `tag` | [47284943826](https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826) | Queued; package UNBUILT |
+| Actual Linux CPU package, release workflow `only=build-linux`, empty `tag` | [47284943826](https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826) | Follow-up: build-linux in progress; checkout/deps PASS, no artifact yet |
 
 Both were dispatched once. The heavy CPU queue was empty before acceptance
 dispatch. The source branch is frozen at the tested commit; subsequent docs
@@ -65,6 +65,14 @@ tag. Verify checks on that actual bump/tag target, all intended platform
 assets/notices and downstream native/wheel/wrapper readbacks. Publication is
 a separate action after these gates, not performed by this preparation.
 
-Current concrete blocker: both CPU jobs lack allocated runners/steps in the
-retained snapshot; the GPU test lacks execution evidence. Preserve queued
-work rather than dispatch duplicates or call preparation complete validation.
+Follow-up on continuation: Linux job144879249004 started at07:00:10UTC;
+checkout/dependency installation passed, Build started07:00:37UTC and remains
+in progress in the retained snapshot. Package/upload have not run, and the
+artifact listing is empty. Validation helper jobs remain queued. CPU HTTP
+acceptance remains queued/steps[]. Fresh Kaggle readback at
+2026-12-04T07:04:04.711990+00:00 remains QUEUED/failureMessage null.
+
+Current concrete blocker: awaiting the active Linux build/package result,
+allocation for CPU acceptance, and GPU execution. No new failure or source
+repair is demonstrated. No controls rerun, additional dispatch, local native
+execution or publication. Preserve existing work until actual terminal proof.

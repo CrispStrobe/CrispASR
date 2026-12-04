@@ -11,7 +11,8 @@
     "kernel_slug": "crispasr-whisper-padding-cuda-v1",
     "provider_version": 2,
     "last_observed_status": "QUEUED",
-    "status_scope": "Prior readback/user report; no new query or submission in this phase"
+    "status_scope": "Fresh bounded official status read on continuation; QUEUED/failureMessage null, no new submission.",
+    "last_observed_at": "2026-12-04T07:04:04.711990+00:00"
   },
   "local_checks": {
     "pure_acceptance_controls": {
@@ -331,9 +332,108 @@
           "steps": 0
         }
       ],
-      "candidate_assets": "UNBUILT at queued snapshot"
+      "candidate_assets": "No artifact in latest readback; build-linux in progress after successful checkout/dependency install. Package/upload not executed yet.",
+      "latest_run_status": "queued",
+      "latest_job_snapshot": [
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 144879248542,
+          "name": "validate-glint-fresh",
+          "startedAt": "2026-12-04T06:54:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826/job/144879248542"
+        },
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 144879248973,
+          "name": "validate-version",
+          "startedAt": "2026-12-04T06:54:09Z",
+          "status": "queued",
+          "steps": [],
+          "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826/job/144879248973"
+        },
+        {
+          "completedAt": "0001-01-01T00:00:00Z",
+          "conclusion": "",
+          "databaseId": 144879249004,
+          "name": "build-linux",
+          "startedAt": "2026-12-04T07:00:09Z",
+          "status": "in_progress",
+          "steps": [
+            {
+              "completedAt": "2026-12-04T07:00:11Z",
+              "conclusion": "success",
+              "name": "Set up job",
+              "number": 1,
+              "startedAt": "2026-12-04T07:00:10Z",
+              "status": "completed"
+            },
+            {
+              "completedAt": "2026-12-04T07:00:20Z",
+              "conclusion": "success",
+              "name": "Run actions/checkout@v6",
+              "number": 2,
+              "startedAt": "2026-12-04T07:00:11Z",
+              "status": "completed"
+            },
+            {
+              "completedAt": "2026-12-04T07:00:37Z",
+              "conclusion": "success",
+              "name": "Install deps",
+              "number": 3,
+              "startedAt": "2026-12-04T07:00:20Z",
+              "status": "completed"
+            },
+            {
+              "completedAt": "0001-01-01T00:00:00Z",
+              "conclusion": "",
+              "name": "Build",
+              "number": 4,
+              "startedAt": "2026-12-04T07:00:37Z",
+              "status": "in_progress"
+            },
+            {
+              "completedAt": "0001-01-01T00:00:00Z",
+              "conclusion": "",
+              "name": "Package",
+              "number": 5,
+              "startedAt": "0001-01-01T00:00:00Z",
+              "status": "pending"
+            },
+            {
+              "completedAt": "0001-01-01T00:00:00Z",
+              "conclusion": "",
+              "name": "Run actions/upload-artifact@v4",
+              "number": 6,
+              "startedAt": "0001-01-01T00:00:00Z",
+              "status": "pending"
+            },
+            {
+              "completedAt": "0001-01-01T00:00:00Z",
+              "conclusion": "",
+              "name": "Attach crispasr-linux-x86_64.tar.gz to release",
+              "number": 7,
+              "startedAt": "0001-01-01T00:00:00Z",
+              "status": "pending"
+            },
+            {
+              "completedAt": "0001-01-01T00:00:00Z",
+              "conclusion": "",
+              "name": "Post Run actions/checkout@v6",
+              "number": 14,
+              "startedAt": "0001-01-01T00:00:00Z",
+              "status": "pending"
+            }
+          ],
+          "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826/job/144879249004"
+        }
+      ]
     }
   },
-  "blocker": "Hosted CPU jobs awaiting runner allocation; CUDA job awaiting Kaggle worker. No actual current-source runtime or package output yet.",
-  "next_action": "Use terminal hosted results; preserve bounded failure logs or actual artifacts. Require real five-case result and existing #617 CTest, inspect Linux candidate dependency closure/notices/loader before acceptance. No duplicate dispatch or publication."
+  "blocker": "Linux CPU build is executing; no package artifact yet. CPU HTTP acceptance still queued with steps[]. CUDA version2 still QUEUED. No current-source runtime or package acceptance result yet.",
+  "next_action": "Use terminal hosted results; preserve bounded failure logs or actual artifacts. Require real five-case result and existing #617 CTest, inspect Linux candidate dependency closure/notices/loader before acceptance. No duplicate dispatch or publication.",
+  "followup_observed_at": "2026-12-04T07:05:32.773818+00:00"
 }
