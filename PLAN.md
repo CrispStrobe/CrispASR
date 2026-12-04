@@ -6,10 +6,12 @@
   quantization, benchmark matrix or publication. Keep the existing CPU gates.
   Require actual GPU compute evidence separately for logits, CLI and Session.
   Existing old GPU array audit is a separate queued control, not runtime proof.
-  Final source/guard/witness controls12/12 PASS; numeric quota and bounded
-  session admissionPASS privately. Native CUDA kernelv1 submittedONCE, initial
-  QUEUED/failure-null; pulled source SHA242a8f2e...exactmatch. CUDA native
-  build/model/proof remainUNRUN at that readback. No watcher/duplicate run.
+  Final source/guard/witness controls12/12 PASS retained, not rerun. Native
+  CUDA kernelv1 was submittedONCE; December4 statusCANCEL_ACKNOWLEDGED with
+  null failure message. Preserved version1 log0bytes/output0files; execution
+  and cancellation reason unknown. CUDA runtime remainsUNPROVEN. Need actual
+  provider cancellation cause/execution evidence before repair; no unchanged
+  retry, duplicate run, watcher or publication.
   [Protocol/actual state](docs/validation/whisper-cuda-qualification-20261203.md).
 
 ### Whisper audio-padding repair — CPU pass, PR625 draft validation pending

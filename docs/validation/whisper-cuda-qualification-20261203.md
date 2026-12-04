@@ -80,3 +80,24 @@ Next: one actual status read of this submitted v1. On terminal state, preserve
 full private stdout/stderr and small output files before any revision; inspect
 actual source/device/compiled architecture and per-process CUDA work alongside
 the unchanged gates. A queued status is not execution proof or a failure cause.
+
+## December4 terminal checkpoint — cancellation cause unknown
+
+The bounded official status read returned **CANCEL_ACKNOWLEDGED**, failure
+message null. This owner did not request cancellation. Version1 logs and file
+listing were preserved privately before any revision: at
+`2026-12-04T03:22:01.933001+00:00`, log length was **0 bytes**, output files
+**0**, next-page token null, and neither capture returned an error. Empty
+evidence cannot establish whether the worker started or why it was cancelled.
+
+No actual device, CUDA build, model logits, CLI/Session transcripts or CUDA
+compute witness is available. All runtime qualification remains **UNPROVEN**.
+The frozen worker/source/runtime hashes and retained12/12 pure controls above
+are unchanged; no controls, builds, models, benchmarks or CI were rerun. No
+second submission, watcher, source repair or publication was made.
+
+Concrete next proof: provider-side cancellation reason/actor or newly available
+execution evidence for version1. Without that evidence there is no demonstrated
+source defect to repair. Preserve this failed-to-obtain-runtime-proof attempt;
+do not repush unchanged or infer quota, hardware, source or numerical failure.
+PR625 remains merged; the model candidate remains private and held.

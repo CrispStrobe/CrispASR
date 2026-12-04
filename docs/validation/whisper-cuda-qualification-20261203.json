@@ -21,8 +21,8 @@
     "unknown_observed": 0,
     "scope": "Single configured account; numeric quota/session details retained privately"
   },
-  "native_cuda_build": "UNRUN at initial QUEUED readback",
-  "model_cuda_execution": "UNRUN at initial QUEUED readback",
+  "native_cuda_build": "UNPROVEN: no execution logs/output returned",
+  "model_cuda_execution": "UNPROVEN: no execution logs/output returned",
   "actual_gpu_model_proof": false,
   "publication_authorized": false,
   "kernel_version": 1,
@@ -30,5 +30,18 @@
   "failure_message": null,
   "source_checkpoint": "79ae2f02ce3fb9d68988473a7fc9c478c18ab623",
   "uploaded_source_exact_match": true,
-  "uploaded_script_sha256": "242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8"
+  "uploaded_script_sha256": "242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8",
+  "current_status": "CANCEL_ACKNOWLEDGED",
+  "status_observed_date": "2026-12-04",
+  "terminal_evidence": {
+    "observed_at": "2026-12-04T03:22:01.933001+00:00",
+    "version": 1,
+    "log_bytes": 0,
+    "output_files": 0,
+    "next_page_token": null,
+    "capture_errors": 0
+  },
+  "blocker": "Kaggle acknowledged cancellation with null failure message and no logs/output; cancellation actor/reason and worker execution are unknown.",
+  "next_action": "Obtain provider-side cancellation cause or new execution evidence before any source repair/revision. No unchanged retry or duplicate submission.",
+  "new_tests_run": false
 }
