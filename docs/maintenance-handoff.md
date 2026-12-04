@@ -1,3 +1,20 @@
+# Current December4 handoff — supersedes older pending Whisper claims
+
+Whisper PR625 is merged, producer/consumer both original-reference clips and
+operator2/2 CPU tests passed; the old Korean failure below is retained history,
+not current CPU disposition. Actual CUDA qualification provider version2 is
+queued/unproven. Do not restart the old converter diagnosis or duplicate GPU
+work. See [CPU release preparation](validation/cpu-release-preparation-20261204.md)
+and [CUDA state](validation/whisper-cuda-qualification-20261203.md).
+
+User authorized real CPU #615 acceptance and release preparation. Exact-source
+run47284854658 and Linux-only empty-tag package dryrun47284943826 are queued
+at c0f125b7b; no actual native/runtime/package pass claimed. Final package
+inspection and future exact-tag/platform checks remain required. VERSION
+0.8.55, draft0.8.56; no tag/publication. No new model port or baseline change.
+The following December2/3 material is historical context; its source snapshots
+and failures remain preserved.
+
 # Fresh-agent maintainer handoff — updated 2026-12-02
 
 Read `AGENTS.md`, the full sibling development guide when present, and ignored

@@ -6,9 +6,11 @@ covers the 86 commits from `v0.8.55` to audited source
 No version bump, release tag, asset publication or next-release acceptance is
 implied by these notes.
 
-Post-audit addition: the December3 converter repair below has bounded source
-controls; its exact-head CI and model acceptance are not part of the 86-commit
-audit above.
+Post-audit additions include the merged December3 Whisper repair and later
+registry changes. The [December4 preparation receipt](docs/validation/cpu-release-preparation-20261204.md)
+covers source c0f125b7b (117 commits since v0.8.55) and distinguishes retained
+CPU acceptance from newly queued HTTP/package checks. No final release-target
+or GPU acceptance is implied by these additions.
 
 ## New ASR models
 
@@ -110,8 +112,10 @@ measurements do not certify every GPU sample or voice. See
 - **Whisper conversion preserves requested precision.** F32 output and
   F32-designated tensors in default F16 output retain source F32 values instead
   of being rounded to half first. Intentional F16 matrix output remains F16.
-  Four bounded controls pass; actual model requalification remains unrun.
-  See [repair and validation scope](docs/validation/whisper-converter-precision-20261203.md).
+  The precision-only attempt did not fix the Korean runtime failure. The later
+  padding repair above passes both original-reference clips on CPU with flash
+  attention enabled; CUDA/Metal remain unproven. See [CPU evidence and retained
+  failures](docs/validation/whisper-audio-padding-20261203.md).
 
 - **ARM64 Linux releases** select among portable CPU backend variants instead
   of assuming the build runner's SVE-capable CPU. Packaged transcript checks

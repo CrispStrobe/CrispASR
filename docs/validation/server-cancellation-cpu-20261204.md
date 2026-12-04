@@ -46,3 +46,12 @@ failed hosted run. No zero-test CTest success is accepted.
 Initial source check:8/8 pure controls PASS; real build, #617 CTest and HTTP
 cases UNRUN until the exact-source hosted result is recorded. Do not equate
 that result with original-model or release-asset acceptance.
+
+## Submitted source
+
+One exact-source hosted run[47284854658](https://github.com/CrispStrobe/CrispASR/actions/runs/47284854658)
+is queued at `c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38`, job144878952771,
+runner_id0 and steps[] at the retained readback. This is a concrete hosted
+allocation blocker, not runtime acceptance. See the [combined release
+receipt](cpu-release-preparation-20261204.json) for source hashes and actual
+checks versus UNRUN work. No unchanged retry.

@@ -12,6 +12,12 @@
   no version bump/tag/publication. Existing Kaggle version2 stays queued;
   no duplicate GPU attempt. Claim precedes acceptance-script changes.
 
+- Exact source `c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38` pushed normally.
+  CPU acceptance47284854658 and Linux-only empty-tag packaging47284943826
+  dispatchedONCE, queued/no allocated runner or steps at readback. Pure8/8,
+  privacy5/5, syntax/diffPASS; native/HTTP/#617/package proof remainsUNRUN.
+  [Actual scope, source hashes and remaining gates](docs/validation/cpu-release-preparation-20261204.md).
+
 ### NOW — bounded Whisper CUDA qualification (2026-12-03)
 
 - Owner: existing ASR lane. User requested testing per sibling Kaggle guide.

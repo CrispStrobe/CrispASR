@@ -1,0 +1,339 @@
+{
+  "source": "c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38",
+  "observed_at": "2026-12-04T06:55:50.131150+00:00",
+  "version_file": "0.8.55",
+  "proposed_release": "0.8.56 DRAFT",
+  "source_commits_since_v0855": 117,
+  "published": false,
+  "new_model_ports_started": false,
+  "gpu_proof": false,
+  "cuda_attempt": {
+    "kernel_slug": "crispasr-whisper-padding-cuda-v1",
+    "provider_version": 2,
+    "last_observed_status": "QUEUED",
+    "status_scope": "Prior readback/user report; no new query or submission in this phase"
+  },
+  "local_checks": {
+    "pure_acceptance_controls": {
+      "passed": 8,
+      "failed": 0,
+      "scope": "Pure synthetic/log predicate and local execution guard; not native/runtime proof"
+    },
+    "privacy": {
+      "passed": 5,
+      "skipped": 0
+    },
+    "python_syntax": "PASS",
+    "diff_check": "PASS",
+    "native_build": "UNRUN locally",
+    "models": "UNRUN locally"
+  },
+  "source_hashes": {
+    "tools/ci-heavy/server_disconnect_acceptance.py": "54cfe739e80ee179ecf4f99357f1fcc2dbe61ce0ea242a07a164a9c7b090030d",
+    "tests/test_server_disconnect_acceptance_controls.py": "3278dc1764fd67cb6bbe4d0ae69477d249583fc84742b54dde2a5cf3aa0da2d8",
+    "tests/CMakeLists.txt": "56fb30e88d4f3b5108837def2588bf757c86a5f692e1258968d58191661e6a88"
+  },
+  "hosted_runs": {
+    "acceptance": {
+      "id": 47284854658,
+      "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284854658",
+      "head": "c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38",
+      "jobs": [
+        {
+          "name": "run",
+          "id": 144878952771,
+          "status": "queued",
+          "conclusion": null,
+          "runner_id": 0,
+          "runner_name": "",
+          "steps": 0
+        }
+      ],
+      "runtime_acceptance": "UNRUN at queued snapshot"
+    },
+    "linux_package_dry_run": {
+      "id": 47284943826,
+      "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826",
+      "head": "c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38",
+      "inputs": {
+        "only": "build-linux",
+        "tag": ""
+      },
+      "jobs": [
+        {
+          "name": "validate-glint-fresh",
+          "id": 144879248542,
+          "status": "queued",
+          "conclusion": null,
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "validate-version",
+          "id": 144879248973,
+          "status": "queued",
+          "conclusion": null,
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux",
+          "id": 144879249004,
+          "status": "queued",
+          "conclusion": null,
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-x86_64",
+          "id": 144879250484,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-x86_64-cuda",
+          "id": 144879250556,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-windows-x86_64-cpu-legacy",
+          "id": 144879250583,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux-arm64",
+          "id": 144879250585,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-x86_64-hip",
+          "id": 144879250602,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-python-linux-arm64",
+          "id": 144879250603,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-macos-x86_64",
+          "id": 144879250666,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-x86_64-avx512",
+          "id": 144879250675,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-macos",
+          "id": 144879250681,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-wasm",
+          "id": 144879250694,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux-cpu-legacy",
+          "id": 144879250710,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-python-linux",
+          "id": 144879250743,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-windows-cpu-legacy",
+          "id": 144879250745,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-arm64",
+          "id": 144879250799,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-windows-x86_64",
+          "id": 144879250801,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-x86_64-vulkan",
+          "id": 144879250850,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-windows-cuda13",
+          "id": 144879250974,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux-x86_64-avx512",
+          "id": 144879250988,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-macos-arm64",
+          "id": 144879251010,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-xcframework",
+          "id": 144879251035,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux-x86_64-vulkan",
+          "id": 144879251125,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-linux-x86_64-hip",
+          "id": 144879251140,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-android-arm64",
+          "id": 144879251176,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-windows-cuda",
+          "id": 144879251187,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-linux-arm64-cuda",
+          "id": 144879251263,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-windows-x86_64-cuda",
+          "id": 144879251284,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        },
+        {
+          "name": "build-libs-windows-x86_64-vulkan",
+          "id": 144879251311,
+          "status": "completed",
+          "conclusion": "skipped",
+          "runner_id": null,
+          "runner_name": null,
+          "steps": 0
+        }
+      ],
+      "candidate_assets": "UNBUILT at queued snapshot"
+    }
+  },
+  "blocker": "Hosted CPU jobs awaiting runner allocation; CUDA job awaiting Kaggle worker. No actual current-source runtime or package output yet.",
+  "next_action": "Use terminal hosted results; preserve bounded failure logs or actual artifacts. Require real five-case result and existing #617 CTest, inspect Linux candidate dependency closure/notices/loader before acceptance. No duplicate dispatch or publication."
+}
