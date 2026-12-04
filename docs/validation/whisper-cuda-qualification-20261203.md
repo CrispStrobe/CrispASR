@@ -117,3 +117,19 @@ worker SHA256 `b2453b9993197c21828fa5fe856d1c7b04d6683a385604efef8ca3b0c3fd14c3`
 the cancellation checkpoint, not a source-defect fix or automatic retry loop.
 Version1 terminal evidence is retained. No expanded model/performance scope.
 Submission/actual runtime results must be recorded separately after push.
+
+### Version2 accepted — exact uploaded source verified
+
+Source checkpoint `aae4d3c82cc21272f2d9f0d230c5ad79d2f488f8` was pushed
+normally to main before the single resumed kpush. Kaggle accepted provider
+version2 at `2026-12-04T06:13:22.339765+00:00`. Readback at
+`2026-12-04T06:13:38.426651+00:00`: **QUEUED**, failure message null. A source
+pull returned one Python file matching the new worker SHA above exactly.
+
+After the VERSION-only change, pure controls **12/12 PASS** and privacy
+**5/5 PASS**, no skips; diff check PASS. No local native/model/performance or
+normal CI execution. GPU hardware/build/model evidence remains pending and
+actual CUDA acceptance false. Version1 empty logs/files were captured again
+before push and remain private. No other job was cancelled or replaced; no
+watcher/automatic retry or model publication. Next bounded read targets this
+version2; save terminal evidence before any revision.

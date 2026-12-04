@@ -31,7 +31,7 @@
   "source_checkpoint": "79ae2f02ce3fb9d68988473a7fc9c478c18ab623",
   "uploaded_source_exact_match": true,
   "uploaded_script_sha256": "242a8f2ea2ebc8c343e125919212bc622e046ae3dac4ae4dfe40e9cba2256ca8",
-  "current_status": "CANCEL_ACKNOWLEDGED",
+  "current_status": "QUEUED",
   "status_observed_date": "2026-12-04",
   "terminal_evidence": {
     "observed_at": "2026-12-04T03:22:01.933001+00:00",
@@ -41,9 +41,9 @@
     "next_page_token": null,
     "capture_errors": 0
   },
-  "blocker": "Kaggle acknowledged cancellation with null failure message and no logs/output; cancellation actor/reason and worker execution are unknown.",
-  "next_action": "Obtain provider-side cancellation cause or new execution evidence before any source repair/revision. No unchanged retry or duplicate submission.",
-  "new_tests_run": false,
+  "blocker": "Version2 awaits Kaggle worker execution. Version1 cancellation actor/reason remains unknown.",
+  "next_action": "Read version2 actual status once on continuation; on terminal result preserve logs/output before any revision and assess actual hardware, CUDA compute and original gates. No watcher or automatic retry.",
+  "new_tests_run": "12/12 pure controls for VERSION change; 5/5 privacy. No native/model/performance/normal CI execution.",
   "resumed_attempt": {
     "version": 2,
     "worker_version": "whisper-padding-cuda-v2",
@@ -57,8 +57,25 @@
     "quota_remaining_seconds": 54117.112,
     "worker_sha256": "b2453b9993197c21828fa5fe856d1c7b04d6683a385604efef8ca3b0c3fd14c3",
     "change_scope": "Only VERSION/output namespace v1 to v2; runtime/inputs/gates unchanged",
-    "submitted": false,
+    "submitted": true,
     "runtime_proof": false,
-    "v1_evidence_preserved": true
-  }
+    "v1_evidence_preserved": true,
+    "provider_version": 2,
+    "source_checkpoint": "aae4d3c82cc21272f2d9f0d230c5ad79d2f488f8",
+    "source_pull_exact_match": true,
+    "status": "QUEUED",
+    "failure_message": null,
+    "status_observed_at": "2026-12-04T06:13:38.426651+00:00",
+    "pure_controls": {
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "scope": "Same pure suite after VERSION/output namespace change; no native/model/GPU execution"
+    },
+    "privacy_checks": {
+      "passed": 5,
+      "skipped": 0
+    }
+  },
+  "previous_attempt_status": "CANCEL_ACKNOWLEDGED"
 }

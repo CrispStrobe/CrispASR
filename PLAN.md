@@ -15,6 +15,8 @@
   December4 renewed user request: fresh30-session snapshot terminal, no
   running/queued/unknown and~15h quota remaining admitsONE version2 attempt.
   Only VERSION/output namespace changes, same pinned runtime/model/gates.
+  Version2 ACCEPTED at sourceaae4d3c82; readbackQUEUED/failure-null, uploaded
+  SHAb2453b99...exactmatch. New version pure12/12/privacy5/5PASS; CUDA pending.
   [Protocol/actual state](docs/validation/whisper-cuda-qualification-20261203.md).
 
 ### Whisper audio-padding repair — CPU pass, PR625 draft validation pending
