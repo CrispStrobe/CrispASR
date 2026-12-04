@@ -153,3 +153,26 @@ SHA256 `8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0`. Same 
 two original clips, CUDA-compute witnesses and unchanged acceptance gates.
 No new model, benchmark, local native build, publication or CPU dispatch.
 Submission/actual per-version readbacks must be recorded separately.
+
+### Version3 accepted — both version states explicit
+
+Source `2e1009d4f8fa67b6358e7669b656a17137e853f9` was pushed normally
+to main and frozen on `validate/whisper-cuda-retry-v3-20261204` before the
+single kpush. Final admission at2026-12-04T14:08:04.698825+00:00 still had
+one live/queued prior attempt and quota sufficient for the two-session cap.
+Provider version3 was accepted at2026-12-04T14:08:24.793929+00:00.
+
+Official version-specific readback at2026-12-04T14:08:55.703162+00:00:
+**version2 QUEUED/null failure; version3 QUEUED/null failure**. A version3
+source pull returned one Python file matching SHA256
+`8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0`.
+No actual hardware, configure/build, numerical/transcript or CUDA-compute
+evidence is available. Model acceptance remains false. Version2 was not
+confirmed cancelled; no unsupported cancellation identity was used.
+
+Final version3 pure controls12/12 PASS, privacy5/5 PASS (no skips), diff PASS.
+No local native/model/GPU execution or additional CI job. Only this explicitly
+requested retry was submitted; no automatic retry, accelerator-selection loop,
+account change, release/model publication or existing CPU-run duplication.
+Next: existing version3 result/evidence only, with version2's state recorded
+separately. Further submissions are not part of this one-retry authorization.

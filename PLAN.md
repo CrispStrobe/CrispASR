@@ -10,6 +10,12 @@
   metadata access403; no cancellation was sent to an unverified ID. Existing
   version2 cancellation is UNCONFIRMED; requested one retry fits2-session cap.
 
+- Version3 acceptedONCE at source2e1009d4f, finalpure12/12/privacy5/5PASS.
+  Version-specific14:08:55UTC readback: v2QUEUED andv3QUEUED/failure-null;
+  pulledv3SHA8da3f856...exactmatch. No CUDA execution proof. Prior2 is not
+  confirmed cancelled; no further submit/selector/account change.
+  [Actual protocol/state](docs/validation/whisper-cuda-qualification-20261203.md).
+
 ### NOW — #615 actual CTest-summary repair / Linux artifact audit
 
 - Existing ASR owner, branch `validate/server-cpu-release-20261204-r2`.
