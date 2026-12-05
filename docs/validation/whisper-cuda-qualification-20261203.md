@@ -224,3 +224,33 @@ Kaggle confirmed the private dataset attachment and the uploaded source SHA-256
 `5fa63779a518f2c2a8c11d0d0422a68cfce50e439055805fac643b3dc0dee5ab`.
 The initial status was `QUEUED`. CUDA qualification requires the terminal
 logit, CLI, and Session receipts.
+
+## December 5 Colab T4 pass
+
+One Colab Tesla T4 (SM 7.5, driver 580.82.07, CUDA 13.0.88) ran the same pinned
+runtime `e361fa2b`, archive `15716706516`, F16 model, and JFK and Korean369
+references. The Mac authenticated the artifact metadata and supplied a
+short-lived download URL. The VM verified the archive and model hashes.
+
+| Clip | Logit cosine | Relative L2 | CLI and Session normalized CER |
+| --- | ---: | ---: | ---: |
+| JFK | 0.99999810 | 0.00527054 | 0 |
+| Korean369 | 0.99998672 | 0.00533981 | 0 |
+
+Both logit phases, CLI decoding, and Python Session transcription recorded
+CUDA0 flash-attention and matrix-multiply compute assignments in successful
+inference for each clip. The existing cosine and relative L2 limits passed.
+The final replay verified its CLI and library SHA-256 against the prior build.
+
+The initial cold build inherited a 45-minute worker limit and stopped after
+146 Ninja steps. Resuming the same tree completed the remaining 674 steps.
+The initial Python Session attempt stopped at its Kaggle-specific hosted
+execution guard. The Colab adapter updated that guard and replayed all six
+checks with the same binaries. The final adapter SHA-256 was
+`6398334f78d1bb5aa5315d5077cf07c28e95285dbbd4163c5c13a9710dcaf1d4`.
+
+The raw evidence, partial and completed Ninja trees, and compiler cache
+were retained privately. The completed cache and build archives passed
+SHA-256 and gzip verification. Colab reported zero active assignments and
+zero burn rate after stopping the runtime. Kaggle v5 was still queued at
+this readback.

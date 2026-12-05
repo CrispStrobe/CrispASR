@@ -1,3 +1,11 @@
+### Whisper CUDA qualification — Colab T4 fallback
+
+- Completed on one Colab Tesla T4 with the pinned runtime and reference
+  archive. Both clips passed CUDA flash-attention logits, CLI, and Python
+  Session gates. The partial and completed build trees and ccache are
+  retained privately. The runtime stopped and the reported burn rate is zero.
+  [Results](docs/validation/whisper-cuda-qualification-20261203.md#december-5-colab-t4-pass).
+
 ### Whisper CUDA qualification — temporary private credential delivery
 
 - Maintainer follow-up on `validate/whisper-cuda-readback-20261205`. The owner
