@@ -176,3 +176,29 @@ requested retry was submitted; no automatic retry, accelerator-selection loop,
 account change, release/model publication or existing CPU-run duplication.
 Next: existing version3 result/evidence only, with version2's state recorded
 separately. Further submissions are not part of this one-retry authorization.
+
+
+## December 5 terminal readback
+
+The existing versions both reached a Kaggle GPU worker and ended with provider
+status `ERROR`. Their version-specific logs show the expected script version
+and runtime checkout `e361fa2`. The workers produced hardware and `nvcc` logs
+and reached the credential step after checking out the ggml submodule.
+
+| Kaggle version | Readback | First failed stage |
+| --- | --- | --- |
+| 2 | [Actions status and logs](https://github.com/CrispStrobe/CrispASR/actions/runs/47484049663) | GitHub credential acquisition |
+| 3 | [Actions status and logs](https://github.com/CrispStrobe/CrispASR/actions/runs/47483786951) | GitHub credential acquisition |
+
+On both versions, all three Kaggle Secrets calls for `GH_TOKEN` raised
+`ConnectionError`. The fallback scanned the mounted input layout and found no
+usable `gh_token.txt`. Both logs ended at the worker's failure handler before
+fixture download, CUDA configure/build, logits or transcription. The available
+readbacks support worker admission and source checkout. CUDA model acceptance
+remains unproven.
+
+GitHub still lists producer artifact `15716706516` with the pinned SHA-256 and
+size. Its current expiration is December 17 at 12:06 UTC. Restore authorized
+read access to that exact archive from the GPU worker before testing again.
+Local Kaggle status authentication returned HTTP 401. The read-only status
+workflow supplied both version results. No new GPU session was submitted.

@@ -1,3 +1,12 @@
+### Whisper CUDA qualification — December 5 readback
+
+- Maintainer follow-up on `validate/whisper-cuda-readback-20261205`.
+  Recover the existing Kaggle v2 and v3 results and identify the first failed
+  stage. Both versions reached the GPU worker and failed during GitHub
+  credential acquisition before the fixture download. Restore authorized
+  fixture access for the GPU worker before repeating qualification.
+  [Qualification and readback](docs/validation/whisper-cuda-qualification-20261203.md).
+
 ### NOW — v0.8.56 release candidate
 
 - Branch `release/v0.8.56-candidate` from `77f83e417`. Reproduce the two
