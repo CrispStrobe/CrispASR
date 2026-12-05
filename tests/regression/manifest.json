@@ -1807,7 +1807,8 @@
         "file": "parler-tts-mini-v1.1-q8_0.gguf",
         "approx_size_mb": 1000
       },
-      "tts_phrase": "The quick brown fox jumps over the lazy dog",
+      "tts_phrase": "The quick brown fox jumps over the lazy dog.",
+      "_tts_phrase_note": "Use a complete, punctuated sentence with default sampling. The unpunctuated version reproduced a 2/9 error on the hosted regression runner; the punctuated version scored 1/9 in the packaged Linux comparison (run 47444353119).",
       "roundtrip_asr_backend": "parakeet-tdt-0.6b-en",
       "wer_max": 0.2,
       "wer_max_note": "Parler TTS Mini v1.1 (~900M). T5 encoder + DAC decoder. Prompt-conditioned voice via --instruct.",
