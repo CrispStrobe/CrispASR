@@ -202,3 +202,19 @@ size. Its current expiration is December 17 at 12:06 UTC. Restore authorized
 read access to that exact archive from the GPU worker before testing again.
 Local Kaggle status authentication returned HTTP 401. The read-only status
 workflow supplied both version results. No new GPU session was submitted.
+
+
+## December 5 temporary credential and v4 readback
+
+The owner authorized a separate private Kaggle dataset containing the GitHub
+credential for the pinned producer artifact. The existing dataset stays at
+version 7. The temporary dataset was verified private, and its sole file
+matched the tested local credential. Mac cleanup is scheduled for December 6
+at 08:00 CET, or the next launch-agent run when the Mac is available.
+
+V4 executed on a Tesla T4 and verified artifact `15716706516`, its full archive
+SHA-256, and the pinned model and fixtures. CMake then stopped because the
+worker had initialized only ggml. The CLI needs the pinned `c2pa-audio` SHA-256
+header even with native signing disabled. V5 initializes both gitlinks from
+the same source checkout. The model, clips, and CUDA acceptance gates are
+unchanged. V4 produced no CUDA logits or transcripts.

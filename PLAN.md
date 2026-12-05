@@ -1,9 +1,11 @@
 ### Whisper CUDA qualification — temporary private credential delivery
 
 - Maintainer follow-up on `validate/whisper-cuda-readback-20261205`. The owner
-  authorized a separate private credential dataset and one corrected launch.
+  authorized a separate private credential dataset and CUDA qualification.
   Preserve v2 and v3 logs and the original source, fixtures, and acceptance
-  gates. Remove the temporary dataset on December 6.
+  gates. V4 verified the archive on a T4, then CMake stopped because the
+  worker had not initialized `third_party/c2pa-audio`. V5 initializes that
+  pinned submodule. Remove the temporary dataset on December 6.
 
 ### Whisper CUDA qualification — December 5 readback
 

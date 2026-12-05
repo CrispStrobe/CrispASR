@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = 'whisper-padding-cuda-v4'
+VERSION = 'whisper-padding-cuda-v5'
 SOURCE = 'e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71'
 PRODUCER_SOURCE = 'd74094353cb83fe64d75fe5586f1097daee737cb'
 PRODUCER_RUN = 47101165606
@@ -398,7 +398,8 @@ def main():
         run('git-checkout', ['git', '-C', str(repo), 'checkout', '--detach', 'FETCH_HEAD'])
         require(subprocess.check_output(['git', '-C', str(repo), 'rev-parse', 'HEAD'], text=True).strip() == SOURCE,
                 'Runtime checkout identity mismatch')
-        run('git-ggml', ['git', '-C', str(repo), 'submodule', 'update', '--init', '--depth=1', '--', 'ggml'])
+        run('git-submodules', ['git', '-C', str(repo), 'submodule', 'update', '--init', '--depth=1', '--',
+                               'ggml', 'third_party/c2pa-audio'])
         sys.path.insert(0, str(repo / 'tools/kaggle'))
         import kaggle_harness as kh
         require(kh.detect_cuda_arch(default='') == arch, 'Harness/actual GPU architecture mismatch')

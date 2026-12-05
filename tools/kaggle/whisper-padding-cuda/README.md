@@ -45,8 +45,10 @@ raw vectors/logs; no gate relaxation, no-FA substitution or device-fishing retry
 
 Only `qualify.py` is uploaded. It bootstraps the pinned repo and imports its
 canonical `kaggle_harness`; sibling files are not a fallback. Metadata uses the
-configured-account placeholder and existing token dataset only. No tooling or
-cache dataset is created, and no HF/model/progress publication is performed.
+configured-account placeholder. The normal credential dataset stays attached.
+The temporary private dataset supplies the GitHub credential for artifact
+readback. The worker initializes both pinned build submodules and publishes
+no model or progress artifacts to Hugging Face.
 
 Detect actual GPU, free VRAM and nvcc-supported architecture before large input
 download. Native F16 ggml may work on P100 even when installed Torch does not;
