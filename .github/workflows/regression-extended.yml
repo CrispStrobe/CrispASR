@@ -93,7 +93,9 @@ jobs:
   regression:
     needs: select
     if: needs.select.outputs.matrix != '[]' && needs.select.outputs.matrix != ''
-    runs-on: ubuntu-latest
+    # Parler's short TTS fixture is sensitive to the compiler and CPU
+    # instruction set. Exercise the same baseline as Release's build-linux.
+    runs-on: ${{ matrix.backend == 'parler-tts-mini-v1.1' && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -116,12 +118,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install huggingface_hub numpy gguf
       - name: Configure + build crispasr-cli, crispasr-diff, crispasr-lid and crispasr-model-probe
+        env:
+          BACKEND: ${{ matrix.backend }}
         run: |
+          release_cpu=()
+          if [[ "$BACKEND" == parler-tts-mini-v1.1 ]]; then
+            release_cpu=(
+              -DBUILD_SHARED_LIBS=OFF -DGGML_OPENBLAS=ON -DGGML_NATIVE=OFF
+              -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
+              -DCRISPASR_C2PA_FETCH=ON -DCRISPASR_OPUS_FETCH=ON
+            )
+          fi
           cmake -S . -B build-regression -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
               -DCRISPASR_BUILD_TESTS=OFF \
               -DCRISPASR_BUILD_EXAMPLES=ON \
-              -DCRISPASR_BUILD_SERVER=OFF
+              -DCRISPASR_BUILD_SERVER=OFF "${release_cpu[@]}"
           cmake --build build-regression --target crispasr-cli crispasr-diff crispasr-lid crispasr-model-probe -j"$(nproc)"
       - name: Run regression for ${{ matrix.backend }}
         env:
