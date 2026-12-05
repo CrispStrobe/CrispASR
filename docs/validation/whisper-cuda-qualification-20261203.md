@@ -218,3 +218,9 @@ worker had initialized only ggml. The CLI needs the pinned `c2pa-audio` SHA-256
 header even with native signing disabled. V5 initializes both gitlinks from
 the same source checkout. The model, clips, and CUDA acceptance gates are
 unchanged. V4 produced no CUDA logits or transcripts.
+
+V5 was submitted once from worker commit `31fdd8034c1cede6c45b0ab34534149b040a6a7e`.
+Kaggle confirmed the private dataset attachment and the uploaded source SHA-256
+`5fa63779a518f2c2a8c11d0d0422a68cfce50e439055805fac643b3dc0dee5ab`.
+The initial status was `QUEUED`. CUDA qualification requires the terminal
+logit, CLI, and Session receipts.
