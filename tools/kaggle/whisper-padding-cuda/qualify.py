@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = 'whisper-padding-cuda-v3'
+VERSION = 'whisper-padding-cuda-v4'
 SOURCE = 'e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71'
 PRODUCER_SOURCE = 'd74094353cb83fe64d75fe5586f1097daee737cb'
 PRODUCER_RUN = 47101165606
@@ -404,7 +404,8 @@ def main():
         require(kh.detect_cuda_arch(default='') == arch, 'Harness/actual GPU architecture mismatch')
         kh.init_progress(progress_path=str(out / 'progress.jsonl'), hf_progress_repo='')
         kh.provenance(VERSION, str(repo))
-        token = os.environ.get('GH_TOKEN') or kh.kaggle_secret('GH_TOKEN') or kh.kaggle_token_from_dataset('gh_token.txt')
+        token = (kh.kaggle_token_from_dataset('gh_token.txt') or os.environ.get('GH_TOKEN')
+                 or kh.kaggle_secret('GH_TOKEN'))
         require(bool(token), 'GH_TOKEN unavailable')
         receipt['pre_download_admission'] = guard(scratch)
         archive = scratch / 'producer.zip'

@@ -1,3 +1,10 @@
+### Whisper CUDA qualification — temporary private credential delivery
+
+- Maintainer follow-up on `validate/whisper-cuda-readback-20261205`. The owner
+  authorized a separate private credential dataset and one corrected launch.
+  Preserve v2 and v3 logs and the original source, fixtures, and acceptance
+  gates. Remove the temporary dataset on December 6.
+
 ### Whisper CUDA qualification — December 5 readback
 
 - Maintainer follow-up on `validate/whisper-cuda-readback-20261205`.
