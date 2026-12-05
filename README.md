@@ -1,7 +1,5 @@
 # CrispASR
 
-[Impressum](https://crispstrobe.github.io/impressum.html)
-
 **One C++ binary, 149 backends — 71 of them TTS engines — plus multilingual text translation, zero Python dependencies.**
 
 CrispASR started as a fork of [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and extends that base into a **unified speech engine** called `crispasr`, backed by full ggml C++ runtimes for major open-weights ASR *and* TTS architectures. One build, one binary, one consistent CLI — pick the backend at the command line or let CrispASR auto-detect it from your GGUF file. See [Text-to-Speech](#text-to-speech-models) for the TTS side.
@@ -1243,6 +1241,6 @@ downloads (in that order).
 
 ## License
 
-Same as upstream whisper.cpp: **MIT**.
+Same as upstream whisper.cpp: **MIT**. [Impressum](https://crispstrobe.github.io/impressum.html)
 
 Per-model weights are covered by their respective HuggingFace model licenses (see [Supported backends](#supported-backends)). The `crispasr` binary itself links model runtimes that are mostly permissively licensed (MIT / Apache-2.0 / CC-BY-4.0 for weights).
