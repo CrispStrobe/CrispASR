@@ -20,6 +20,14 @@
   Publish only after the release checks pass. Preserve the existing GPU
   qualification runs and report any device-specific evidence gaps.
 
+### R2T2 offline greedy decoding ends inside the language header
+
+- The pinned Q4_K model ended the automatic JFK decode after the
+  `language` token. The CLI now retries an incomplete header once at
+  `<asr_text>`. All five CPU and six Metal Q4_K cases passed, including
+  explicit language, Mandarin, silence, and noise. The Metal beam control
+  passed. The Q8_0 JFK control produced text on its first decode.
+
 ### NOW — explicitly requested single Kaggle CUDA v3 retry
 
 - Existing ASR owner. User requested one more GPU attempt after version2

@@ -418,6 +418,35 @@ public:
         if (!params.no_prints && n_runs > 1)
             fprintf(stderr, "crispasr[qwen3]: best-of-%d picked score=%.4f\n", n_runs, best_score);
 
+        // R2T2 can end immediately after the "language" token on real speech.
+        // Retry this incomplete header once at the transcript marker. Keep
+        // complete headers, including "language None", on the normal path.
+        if (stream_recipe_ == "r2t2" && !raon_ && (params.language.empty() || params.language == "auto") &&
+            params.ask.empty() && !params.translate && dec_cfg.temperature <= 0.0f && best_dec.tokens.size() == 2 &&
+            best_dec.tokens.back() == eos_id) {
+            const char* first_piece = qwen3_asr_token_text(ctx_, best_dec.tokens.front());
+            if (first_piece && std::strcmp(first_piece, "language") == 0) {
+                const int32_t tag = special_id("<asr_text>");
+                float* tag_embed = tag >= 0 ? qwen3_asr_embed_tokens(ctx_, &tag, 1) : nullptr;
+                int n_t = 0, vocab = 0;
+                // Overwrite the generated "language" KV entry. The prompt
+                // slots still hold the original context and encoded audio.
+                float* logits =
+                    tag_embed ? qwen3_asr_run_llm_kv(ctx_, tag_embed, 1, prompt_len, &n_t, &vocab) : nullptr;
+                free(tag_embed);
+                if (logits && n_t == 1 && vocab == dec_cfg.vocab_size) {
+                    if (!params.no_prints)
+                        fprintf(stderr, "crispasr[qwen3]: retrying incomplete R2T2 language header with <asr_text>\n");
+                    const int next = core_greedy_decode::argmax(logits, vocab);
+                    const float p = core_greedy_decode::softmax_of(logits, vocab, next, logits[next]);
+                    best_dec = core_greedy_decode::run_with_probs(ctx_, next, p, prompt_len + 1, qwen3_asr_embed_tokens,
+                                                                  qwen3_asr_run_llm_kv, dec_cfg);
+                    assistant_prefill = "<asr_text>";
+                }
+                free(logits);
+            }
+        }
+
         const std::vector<int32_t>& gen = best_dec.tokens;
         const std::vector<float>& probs = best_dec.probs;
 
