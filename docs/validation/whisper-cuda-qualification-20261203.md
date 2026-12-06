@@ -176,3 +176,30 @@ requested retry was submitted; no automatic retry, accelerator-selection loop,
 account change, release/model publication or existing CPU-run duplication.
 Next: existing version3 result/evidence only, with version2's state recorded
 separately. Further submissions are not part of this one-retry authorization.
+
+
+## December 5 Colab T4 acceptance
+
+A Colab Tesla T4 (SM 7.5, driver 580.82.07, CUDA 13.0.88) ran the pinned
+`e361fa2b` runtime, reference artifact `15716706516`, and the Whisper F16
+model. The worker verified the hashes of the model and reference archive.
+
+| Clip | Logit cosine | Relative L2 | CLI and Python Session normalized CER |
+| --- | ---: | ---: | ---: |
+| JFK | 0.99999810 | 0.00527054 | 0 |
+| Korean369 | 0.99998672 | 0.00533981 | 0 |
+
+Both logit phases, the CLI, and Python Session recorded CUDA0 flash-attention
+and matrix-multiply operations on both clips. The existing numerical and
+transcript thresholds passed. The final replay verified that it used the same
+CLI and shared library as the completed build.
+
+The first build reached 146 Ninja steps before the worker time limit. Resuming
+that build completed the remaining 674 steps. The first Python Session run
+stopped at a Kaggle-specific execution check. A Colab adapter updated that check,
+and the worker replayed all six checks with the same binaries. The final adapter
+SHA-256 was
+`6398334f78d1bb5aa5315d5077cf07c28e95285dbbd4163c5c13a9710dcaf1d4`.
+
+This receipt covers the pinned source and the Colab T4 run. Kaggle v5 was still
+queued at the time of this readback.

@@ -68,6 +68,9 @@
 
 ### NOW — bounded Whisper CUDA qualification (2026-12-03)
 
+- The pinned Colab T4 run passed both clips' CUDA logits, CLI, and Python
+  Session checks. [Acceptance receipt](docs/validation/whisper-cuda-qualification-20261203.md#december-5-colab-t4-acceptance).
+
 - Owner: existing ASR lane. User requested testing per sibling Kaggle guide.
   Prepare one legitimate native CUDA test of merged e361fa2b7 using the existing
   pinned F16 model and JFK/Korean original-reference fixtures. No conversion,
