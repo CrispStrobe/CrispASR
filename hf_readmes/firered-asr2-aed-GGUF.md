@@ -54,7 +54,22 @@ cmake -S . -B build && cmake --build build -j8
 ./build/bin/crispasr --backend firered-asr -m firered-asr2-aed-q4_k.gguf -f audio.wav -osrt
 ```
 
-Note: Output is in UPPERCASE (the model was trained with uppercase English text). CTC decoding is used; beam search decoder not yet implemented.
+The model was trained with uppercase English text. The AED decoder defaults to
+beam search with a beam size of 3.
+
+### Auxiliary CTC scores and GPU greedy decoding
+
+`Session.transcribe_with_logits()` returns the AED transcript and the auxiliary
+CTC score grid. Rows are encoder frames at a 40 ms stride and columns correspond
+to the token IDs in `Session.ctc_vocab()`. The blank token is ID 0 in these
+GGUFs. Scores are raw, before softmax. The auxiliary head can drift from speech.
+AED token timestamps remain unset. To request CLI alignment, pass a separate
+CTC aligner model with `-am MODEL`.
+
+Set `CRISPASR_FIRERED_GPU_DECODER=1` with GPU enabled and `-bs 1` in the CLI or
+`Session.set_beam_size(1)` in Python to use the greedy GPU decoder. Beam search
+continues to use the CPU decoder. The greedy GPU path uses additional device
+memory for decoder weights and attention caches.
 
 ## Conversion
 

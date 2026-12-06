@@ -85,3 +85,14 @@ float* firered_asr_run_encoder(struct firered_asr_context* ctx, const float* fea
 #ifdef __cplusplus
 }
 #endif
+
+#ifdef __cplusplus
+#include <vector>
+
+int firered_asr_n_ctc_vocab(const firered_asr_context* ctx);
+
+// Internal Session entry point. The optional auxiliary scores are raw, frame-major,
+// and independent of the AED token sequence.
+firered_asr_result* firered_asr_transcribe_with_ctc_logits(firered_asr_context* ctx, const float* samples,
+                                                           int n_samples, std::vector<float>& logits, int& vocab);
+#endif

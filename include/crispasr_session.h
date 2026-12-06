@@ -263,8 +263,8 @@ CRISPASR_SESSION_API int crispasr_session_available_backends(char* out_csv, int 
 // returns the code length in bytes, or -1 on bad args. Distinct from the
 // text-LID pass crispasr_text_detect_language.
 CRISPASR_SESSION_API int crispasr_session_detected_language(crispasr_session* s, char* out_buf, int out_cap);
-// CTC vocabulary access (Omni CTC backend). crispasr_session_n_vocab returns
-// the number of SentencePiece pieces in the loaded model (0 for backends that
+// CTC vocabulary access. crispasr_session_n_vocab returns
+// the number of CTC vocabulary pieces in the loaded model (0 for backends that
 // don't expose a CTC vocab); crispasr_session_token_text maps a token id in
 // [0, n_vocab) to its raw piece (U+2581 word-boundary marker intact), or ""
 // when out of range or unsupported. Pairs with crispasr_session_result_logits
@@ -454,9 +454,10 @@ CRISPASR_SESSION_API void crispasr_free_aligner_cache(void);
 CRISPASR_SESSION_API float crispasr_session_result_segment_no_speech_prob(crispasr_session_result* r, int i_seg);
 // Per-frame CTC logits (opted in via crispasr_session_set_return_logits) for
 // backends that produce a dense CTC grid (Omni CTC, wav2vec2/hubert/data2vec,
-// canary-ctc). Frame-major: logits[t * n_logit_vocab + v]. Raw pre-softmax for
-// Omni & wav2vec2; log-probabilities for canary-ctc. _logits returns NULL when
-// none captured.
+// canary-ctc, FireRed-ASR). Frame-major: logits[t * n_logit_vocab + v]. Raw
+// pre-softmax for Omni, wav2vec2 and FireRed-ASR; log-probabilities for
+// canary-ctc. FireRed-ASR scores come from its auxiliary encoder head.
+// _logits returns NULL when no grid was captured.
 CRISPASR_SESSION_API int crispasr_session_result_n_logit_frames(crispasr_session_result* r);
 CRISPASR_SESSION_API int crispasr_session_result_n_logit_vocab(crispasr_session_result* r);
 CRISPASR_SESSION_API const float* crispasr_session_result_logits(crispasr_session_result* r);

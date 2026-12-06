@@ -168,7 +168,7 @@ All 149 backends compiled into the `crispasr` binary, with their declared capabi
 | Language detect | Detects the spoken language automatically. |
 | Auto-download | `-m auto` downloads the model from the HF registry on first use. |
 | Timestamps (native) | Model produces segment timestamps natively. |
-| Timestamps (CTC) | Timestamps recovered by CTC alignment, not predicted by the model. |
+| Timestamps (CTC) | CTC alignment for timestamps. FireRed-ASR needs a separate aligner model. |
 | Word timestamps | Per-word start/end timestamps. |
 | Token confidence | Per-token probability/confidence scores. |
 | Temperature | Sampling temperature control for decoding. |

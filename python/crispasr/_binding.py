@@ -2212,10 +2212,12 @@ class Session(SessionExtras):
         needed), then returns ``(segments, logits)``. ``logits`` is a 2D
         float32 numpy array of shape ``(n_frames, n_vocab)`` — frame-major, i.e.
         ``logits[t, v]`` is the score for vocabulary entry ``v`` at encoder
-        frame ``t``. The Omni CTC and wav2vec2/hubert/data2vec grids are raw
-        logits (pre-softmax); the canary-ctc grid is log-probabilities. It is
-        ``None`` for backends that don't produce a dense CTC grid, when the
-        transcript is empty, or on dylibs predating the accessor.
+        frame ``t``. Omni CTC, wav2vec2/hubert/data2vec and FireRed-ASR return
+        raw logits (pre-softmax). Canary-CTC returns log-probabilities.
+        FireRed-ASR exposes its auxiliary head at a 40 ms frame stride. This
+        grid is independent of AED token timing and can drift from speech.
+        ``logits`` is ``None`` when the backend or model has no available
+        dense grid, or on libraries predating the accessor.
 
         ``sample_rate`` / ``language`` behave exactly as in :meth:`transcribe`.
         """
@@ -2255,7 +2257,7 @@ class Session(SessionExtras):
             self._lib.crispasr_session_result_free(res)
 
     def ctc_vocab(self) -> Optional[List[str]]:
-        """Return the Omni CTC vocabulary as raw pieces, indexed by token id.
+        """Return the backend's CTC vocabulary as raw pieces, indexed by token id.
 
         ``vocab[id]`` is the raw piece for token ``id`` — word-boundary marker
         intact (the v2 Omni vocab uses a literal space, v1 uses U+2581) — so a

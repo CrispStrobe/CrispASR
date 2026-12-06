@@ -19,6 +19,8 @@
 #include "core/cpu_attention.h" // cpu_dot + cpu_online_softmax_accumulate (shared)
 #include "core/parallel_for.h"
 #include "core/cpu_model_kernels.h"
+#include "core/firered_decoder.h"
+#include "core/step_graph_cache.h"
 #include "core/fastconformer.h" // core_conformer::rel_shift (ggml rel-pos attention)
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -244,9 +246,17 @@ struct firered_model {
     ggml_backend_buffer_t buf_cpu = nullptr; // decoder partition when enc.* is split to GPU
 };
 
+struct firered_gpu_decoder {
+    decltype(firered_model::dec) dec;
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> arena{nullptr, ggml_free};
+    std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)> weights{nullptr,
+                                                                                      ggml_backend_buffer_free};
+};
+
 struct firered_asr_context {
     firered_asr_context_params params;
     firered_model model;
+    std::unique_ptr<firered_gpu_decoder> gpu_dec;
 
     ggml_backend_t backend = nullptr;
     ggml_backend_t backend_cpu = nullptr;
@@ -645,6 +655,7 @@ extern "C" void firered_asr_free(struct firered_asr_context* ctx) {
             ggml_free(kv.second.gctx);
     }
     ctx->dec_matvec_cache.clear();
+    ctx->gpu_dec.reset();
     if (ctx->kv_buf)
         ggml_backend_buffer_free(ctx->kv_buf);
     if (ctx->kv_ctx)
@@ -1981,12 +1992,325 @@ static void conv2d_subsample_cpu(const float* features, int n_frames, int n_mels
 // Transcribe (CTC path)
 // ===========================================================================
 
+// A greedy GPU context retains device weights across utterances. The original
+// CPU weights remain available for beam search and for an unsupported GPU op.
+static bool firered_load_gpu_decoder(firered_asr_context* ctx) {
+    if (ctx->gpu_dec)
+        return true;
+    auto gpu = std::make_unique<firered_gpu_decoder>();
+    const auto& dec = ctx->model.dec;
+    gpu->dec = dec;
+    gpu->arena.reset(ggml_init({ggml_tensor_overhead() * (8 + 24 * dec.blocks.size()), nullptr, true}));
+    if (!gpu->arena)
+        return false;
+
+    std::vector<const ggml_tensor*> src;
+    std::vector<ggml_tensor*> dst;
+    auto copy = [&](ggml_tensor*& tensor) {
+        if (!tensor)
+            return;
+        src.push_back(tensor);
+        tensor = ggml_dup_tensor(gpu->arena.get(), tensor);
+        ggml_set_name(tensor, ggml_get_name(src.back()));
+        dst.push_back(tensor);
+    };
+    auto copy_attn = [&](firered_dec_attn& a) {
+        for (auto** t : {&a.w_qs, &a.w_qs_b, &a.w_ks, &a.w_vs, &a.w_vs_b, &a.fc_w, &a.fc_b})
+            copy(*t);
+    };
+    for (auto** t : {&gpu->dec.emb_w, &gpu->dec.pe, &gpu->dec.norm_out_w, &gpu->dec.norm_out_b, &gpu->dec.prj_w})
+        copy(*t);
+    for (auto& b : gpu->dec.blocks) {
+        copy_attn(b.sattn);
+        copy_attn(b.xattn);
+        for (auto** t : {&b.sattn_norm_w, &b.sattn_norm_b, &b.xattn_norm_w, &b.xattn_norm_b, &b.mlp_norm_w,
+                         &b.mlp_norm_b, &b.mlp_w1, &b.mlp_b1, &b.mlp_w2, &b.mlp_b2})
+            copy(*t);
+    }
+    gpu->weights.reset(ggml_backend_alloc_ctx_tensors(gpu->arena.get(), ctx->backend));
+    if (!gpu->weights)
+        return false;
+    ggml_backend_buffer_set_usage(gpu->weights.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    ggml_backend_tensor_copy_n(src.data(), dst.data(), src.size());
+    ctx->gpu_dec = std::move(gpu);
+    return true;
+}
+
+static bool firered_gpu_greedy(firered_asr_context* ctx, const std::vector<float>& enc, int frames, int max_len,
+                               bool repeat_break, std::vector<int>& tokens, std::vector<float>* token_logprobs) {
+    const auto& hp = ctx->model.hp;
+    if (!ctx->model.dec.pe || hp.n_head_dec <= 0 || hp.d_model % hp.n_head_dec != 0 || !firered_load_gpu_decoder(ctx))
+        return false;
+
+    const auto& dec = ctx->gpu_dec->dec;
+    const auto layers = dec.blocks.size();
+    const int d = hp.d_model;
+    std::unique_ptr<ggml_context, decltype(&ggml_free)> cache(
+        ggml_init({ggml_tensor_overhead() * 4 * layers, nullptr, true}), ggml_free);
+    if (!cache)
+        return false;
+    struct layer_cache {
+        ggml_tensor* self_k;
+        ggml_tensor* self_v;
+        ggml_tensor* cross_k;
+        ggml_tensor* cross_v;
+    };
+    std::vector<layer_cache> kv;
+    for (size_t i = 0; i < layers; ++i) {
+        kv.push_back({ggml_new_tensor_2d(cache.get(), GGML_TYPE_F32, d, max_len),
+                      ggml_new_tensor_2d(cache.get(), GGML_TYPE_F32, d, max_len),
+                      ggml_new_tensor_2d(cache.get(), GGML_TYPE_F32, d, frames),
+                      ggml_new_tensor_2d(cache.get(), GGML_TYPE_F32, d, frames)});
+    }
+    std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)> kv_buffer(
+        ggml_backend_alloc_ctx_tensors(cache.get(), ctx->backend), ggml_backend_buffer_free);
+    if (!kv_buffer)
+        return false;
+    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> alloc(
+        ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend)), ggml_gallocr_free);
+    if (!alloc)
+        return false;
+
+    // The encoder K/V projection runs once, on-device, for all decoder steps.
+    std::vector<uint8_t> metadata(ggml_tensor_overhead() * 2048 + ggml_graph_overhead_custom(2048, false));
+    const auto make_graph_context = [&] { return ggml_init({metadata.size(), metadata.data(), true}); };
+    const auto project = [](ggml_context* g, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+        auto* y = ggml_mul_mat(g, w, x);
+        return b ? ggml_add(g, y, b) : y;
+    };
+    const auto norm = [](ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b) {
+        auto* y = ggml_mul(g, ggml_norm(g, x, 1e-5f), w);
+        return b ? ggml_add(g, y, b) : y;
+    };
+    const auto allocate = [&](ggml_cgraph* graph) {
+        return core_step_cache::supports_graph(ctx->backend, graph, "firered AED") &&
+               ggml_gallocr_alloc_graph(alloc.get(), graph);
+    };
+    {
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> g(make_graph_context(), ggml_free);
+        if (!g)
+            return false;
+        auto* graph = ggml_new_graph_custom(g.get(), 2048, false);
+        auto* input = ggml_new_tensor_2d(g.get(), GGML_TYPE_F32, d, frames);
+        ggml_set_input(input);
+        for (size_t i = 0; i < layers; ++i) {
+            const auto& x = dec.blocks[i].xattn;
+            ggml_build_forward_expand(graph,
+                                      ggml_cpy(g.get(), project(g.get(), x.w_ks, nullptr, input), kv[i].cross_k));
+            ggml_build_forward_expand(graph,
+                                      ggml_cpy(g.get(), project(g.get(), x.w_vs, x.w_vs_b, input), kv[i].cross_v));
+        }
+        if (!allocate(graph))
+            return false;
+        ggml_backend_tensor_set(input, enc.data(), 0, enc.size() * sizeof(float));
+        if (ggml_backend_graph_compute(ctx->backend, graph) != GGML_STATUS_SUCCESS)
+            return false;
+    }
+
+    tokens = {hp.sos_id};
+    for (int step = 0; step < max_len; ++step) {
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> graph_ctx(make_graph_context(), ggml_free);
+        auto* g = graph_ctx.get();
+        if (!g)
+            return false;
+        auto* graph = ggml_new_graph_custom(g, 2048, false);
+        auto* token = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
+        ggml_set_input(token);
+        auto* x = ggml_reshape_1d(g, ggml_get_rows(g, dec.emb_w, token), d);
+        x = ggml_scale(g, x, std::sqrt((float)d));
+        if (step < dec.pe->ne[1]) {
+            auto* pos = ggml_view_1d(g, dec.pe, d, step * dec.pe->nb[1]);
+            if (pos->type != GGML_TYPE_F32)
+                pos = ggml_cast(g, pos, GGML_TYPE_F32);
+            x = ggml_add(g, x, pos);
+        }
+        for (size_t i = 0; i < layers; ++i) {
+            const auto& b = dec.blocks[i];
+            const auto& c = kv[i];
+            auto* xn = norm(g, x, b.sattn_norm_w, b.sattn_norm_b);
+            auto* q = project(g, b.sattn.w_qs, b.sattn.w_qs_b, xn);
+            auto* k = project(g, b.sattn.w_ks, nullptr, xn);
+            auto* v = project(g, b.sattn.w_vs, b.sattn.w_vs_b, xn);
+            ggml_build_forward_expand(graph, ggml_cpy(g, k, ggml_view_1d(g, c.self_k, d, step * c.self_k->nb[1])));
+            ggml_build_forward_expand(graph, ggml_cpy(g, v, ggml_view_1d(g, c.self_v, d, step * c.self_v->nb[1])));
+            auto* keys = ggml_view_2d(g, c.self_k, d, step + 1, c.self_k->nb[1], 0);
+            auto* values = ggml_view_2d(g, c.self_v, d, step + 1, c.self_v->nb[1], 0);
+            auto* attn = core_firered::decoder_attention(g, q, keys, values, hp.n_head_dec);
+            x = ggml_add(g, x, project(g, b.sattn.fc_w, b.sattn.fc_b, attn));
+
+            xn = norm(g, x, b.xattn_norm_w, b.xattn_norm_b);
+            q = project(g, b.xattn.w_qs, b.xattn.w_qs_b, xn);
+            attn = core_firered::decoder_attention(g, q, c.cross_k, c.cross_v, hp.n_head_dec);
+            x = ggml_add(g, x, project(g, b.xattn.fc_w, b.xattn.fc_b, attn));
+
+            xn = norm(g, x, b.mlp_norm_w, b.mlp_norm_b);
+            auto* hidden = ggml_gelu(g, project(g, b.mlp_w1, b.mlp_b1, xn));
+            x = ggml_add(g, x, project(g, b.mlp_w2, b.mlp_b2, hidden));
+        }
+        auto* logits = ggml_mul_mat(g, dec.prj_w, norm(g, x, dec.norm_out_w, dec.norm_out_b));
+        auto* next = ggml_argmax(g, logits);
+        ggml_set_output(next);
+        ggml_build_forward_expand(graph, next);
+        ggml_tensor* probs = nullptr;
+        if (token_logprobs) {
+            probs = ggml_soft_max(g, logits);
+            ggml_set_output(probs);
+            ggml_build_forward_expand(graph, probs);
+        }
+        if (!allocate(graph))
+            return false;
+        const int32_t previous = tokens.back();
+        ggml_backend_tensor_set(token, &previous, 0, sizeof(previous));
+        if (ggml_backend_graph_compute(ctx->backend, graph) != GGML_STATUS_SUCCESS)
+            return false;
+        int32_t id = -1;
+        ggml_backend_tensor_get(next, &id, 0, sizeof(id));
+        if (id < 0 || id >= hp.odim)
+            return false;
+        if (id == hp.eos_id)
+            break;
+        tokens.push_back(id);
+        if (probs) {
+            float probability;
+            ggml_backend_tensor_get(probs, &probability, (size_t)id * sizeof(float), sizeof(float));
+            token_logprobs->push_back(std::log(probability));
+        }
+        if (repeat_break && core_repeat::tail_is_repetition(tokens))
+            break;
+    }
+    return true;
+}
+
+static int firered_ctc_vocab_size(const firered_model& model) {
+    const auto& hp = model.hp;
+    const auto* w = model.ctc_w;
+    return w && ggml_is_matrix(w) && w->ne[0] == hp.d_model && w->ne[1] == hp.odim &&
+                   (!model.ctc_b || ggml_nelements(model.ctc_b) == hp.odim)
+               ? hp.odim
+               : 0;
+}
+
+// The auxiliary projection runs on the encoder output already used by AED.
+static std::vector<float> firered_ctc_logits(firered_asr_context* ctx, const std::vector<float>& enc_output,
+                                             int frames) {
+    struct ggml_init_params gp = {
+        /*.mem_size   =*/ctx->compute_meta.size(),
+        /*.mem_buffer =*/ctx->compute_meta.data(),
+        /*.no_alloc   =*/true,
+    };
+    const auto& m = ctx->model;
+    const auto& hp = m.hp;
+    if (!firered_ctc_vocab_size(m) || frames <= 0 || enc_output.size() != (size_t)hp.d_model * frames)
+        return {};
+
+    ggml_context* ctx0 = ggml_init(gp);
+    if (!ctx0)
+        return {};
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 256, false);
+
+    // Input: encoder output [d_model, frames] in ggml layout
+    ggml_tensor* enc_inp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_model, frames);
+    ggml_set_name(enc_inp, "enc_output");
+    ggml_set_input(enc_inp);
+
+    ggml_tensor* ctc_logits = ggml_mul_mat(ctx0, m.ctc_w, enc_inp);
+    if (m.ctc_b)
+        ctc_logits = ggml_add(ctx0, ctc_logits, m.ctc_b);
+    ggml_set_name(ctc_logits, "ctc_logits");
+    ggml_set_output(ctc_logits);
+    ggml_build_forward_expand(gf, ctc_logits);
+
+    ggml_backend_sched_reset(ctx->sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
+        fprintf(stderr, "firered_asr: failed to alloc CTC graph\n");
+        ggml_backend_sched_reset(ctx->sched);
+        ggml_free(ctx0);
+        return {};
+    }
+
+    // Encoder rows are contiguous in the same order as the ggml input.
+    ggml_backend_tensor_set(enc_inp, enc_output.data(), 0, enc_output.size() * sizeof(float));
+
+    if (core_sched_prof::compute(ctx->sched, gf, "firered-asr") != GGML_STATUS_SUCCESS) {
+        fprintf(stderr, "firered_asr: CTC compute failed\n");
+        ggml_backend_sched_reset(ctx->sched);
+        ggml_free(ctx0);
+        return {};
+    }
+
+    std::vector<float> logits_data((size_t)hp.odim * frames);
+    ggml_backend_tensor_get(ctc_logits, logits_data.data(), 0, logits_data.size() * sizeof(float));
+    ggml_backend_sched_reset(ctx->sched);
+    ggml_free(ctx0);
+    return logits_data;
+}
+
+static std::string firered_decode_tokens(const firered_model& m, const std::vector<int>& tokens,
+                                         const std::vector<float>& tok_logprobs, bool is_lid,
+                                         std::vector<int>* out_token_ids, std::vector<float>* out_token_probs) {
+    const auto& hp = m.hp;
+    std::string result;
+    if (is_lid) {
+        // LID: take only the first token as language code
+        for (int i = 1; i < (int)tokens.size(); i++) {
+            int tid = tokens[i];
+            if (tid < (int)m.vocab.size() && tid != hp.pad_id && tid != hp.sos_id && tid != hp.eos_id &&
+                tid != hp.blank_id) {
+                result = m.vocab[tid];
+                break; // first meaningful token = language
+            }
+        }
+    } else {
+        // ASR: decode full token sequence
+        for (int i = 1; i < (int)tokens.size(); i++) {
+            int tid = tokens[i];
+            if (tid < (int)m.vocab.size() && tid != hp.pad_id && tid != hp.sos_id && tid != hp.eos_id) {
+                std::string piece = m.vocab[tid];
+                std::string decoded;
+                for (size_t ci = 0; ci < piece.size(); ci++) {
+                    if ((unsigned char)piece[ci] == 0xE2 && ci + 2 < piece.size() &&
+                        (unsigned char)piece[ci + 1] == 0x96 && (unsigned char)piece[ci + 2] == 0x81) {
+                        decoded += ' ';
+                        ci += 2;
+                    } else {
+                        decoded += piece[ci];
+                    }
+                }
+                result += decoded;
+                if (out_token_ids && out_token_probs) {
+                    out_token_ids->push_back(tid);
+                    // tok_logprobs is parallel to tokens[1..]; index i-1.
+                    const float lp = (i - 1 < (int)tok_logprobs.size()) ? tok_logprobs[i - 1] : 0.0f;
+                    out_token_probs->push_back(expf(lp));
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+static char* firered_copy_transcript(const std::string& text) {
+    if (text.empty())
+        return nullptr;
+    const auto start = text.find_first_not_of(' ');
+    const auto size = start == std::string::npos ? 0 : text.find_last_not_of(' ') - start + 1;
+    auto* result = (char*)malloc(size + 1);
+    if (result) {
+        if (size)
+            memcpy(result, text.data() + start, size);
+        result[size] = '\0';
+    }
+    return result;
+}
+
 // Internal entry point. When `out_token_ids` and `out_token_probs` are
 // non-null, the AR path additionally fills them with one entry per emitted
 // (non-special) token from the winning beam. CTC-fallback path does not
 // populate them. Returns nullptr / empty out on failure.
 static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const float* samples, int n_samples,
-                                         std::vector<int>* out_token_ids, std::vector<float>* out_token_probs) {
+                                         std::vector<int>* out_token_ids, std::vector<float>* out_token_probs,
+                                         std::vector<float>* out_ctc_logits = nullptr) {
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
 
@@ -2066,7 +2390,10 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                 enc_output[7]);
     }
 
-    // Step 4: Greedy decoder (Transformer with cross-attention)
+    if (out_ctc_logits)
+        *out_ctc_logits = firered_ctc_logits(ctx, enc_output, T_sub);
+
+    // Step 4: AED decoder (Transformer with cross-attention)
     // If decoder weights are loaded, use decoder path; else fall back to CTC
     firered_bench_stage _b_dec("decoder");
     if (m.dec.emb_w && m.dec.prj_w && !m.dec.blocks.empty()) {
@@ -2078,16 +2405,6 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
             return e && *e && *e != '0';
         }();
 
-        // Read decoder weights to CPU
-        std::vector<float> emb_w, pe_dec, norm_w, norm_b, prj_w;
-        read_f32_vec(m.dec.emb_w, emb_w); // [odim, d]
-        read_f32_vec(m.dec.pe, pe_dec);   // [pe_maxlen, d] (sinusoidal)
-        read_f32_vec(m.dec.norm_out_w, norm_w);
-        read_f32_vec(m.dec.norm_out_b, norm_b);
-        if (beam_f32 && std::max(1, ctx->params.beam_size) > 1)
-            read_f32_vec(m.dec.prj_w, prj_w); // [odim, d] — F32 beam fallback only
-
-        float scale = sqrtf((float)hp.d_model);
         // For LID models (odim <= 256, small vocab), only 1 decode step needed —
         // the first token after SOS is the language. Full ASR needs longer sequences.
         const bool is_lid = (hp.odim <= 256);
@@ -2098,6 +2415,56 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
         int d = hp.d_model;
         int odim = hp.odim;
         const bool use_gpu_decoder_proj = !core_cpu_backend::is_cpu(ctx->backend);
+
+        // F1 decode-time repetition break (greedy path only; on by default).
+        // Greedy firered runs away on hard audio (a song's backing vocals →
+        // "OOH" ×35, saturating max_len=150 and burning ~350 s of decode) — the
+        // same runaway moonshine had. Beam search self-terminates, so the break
+        // is wired ONLY into the beam_size==1 branch below. Disable with
+        // CRISPASR_FIRERED_NO_REPEAT_BREAK=1. (firered's CLI adapter has no
+        // core_ngram::fix_loops, so this also cleans the garbage tail from the
+        // decoded output, not just compute.)
+        const bool repeat_break = [] {
+            const char* e = std::getenv("CRISPASR_FIRERED_NO_REPEAT_BREAK");
+            return !(e && e[0] && e[0] != '0');
+        }();
+
+        const char* gpu_decoder = crispasr_env::get("CRISPASR_FIRERED_GPU_DECODER");
+        if (gpu_decoder && *gpu_decoder && *gpu_decoder != '0' && !is_lid && beam_size_effective == 1 &&
+            ctx->params.use_gpu && !core_cpu_backend::is_cpu(ctx->backend)) {
+            const int64_t gpu_started = ggml_time_us();
+            std::vector<int> tokens;
+            std::vector<float> token_logprobs;
+            if (firered_gpu_greedy(ctx, enc_output, T_sub, max_len, repeat_break, tokens,
+                                   out_token_probs ? &token_logprobs : nullptr)) {
+                auto result = firered_decode_tokens(m, tokens, token_logprobs, false, out_token_ids, out_token_probs);
+                if (auto* text = firered_copy_transcript(result)) {
+                    if (ctx->params.verbosity >= 1 || firered_bench_enabled())
+                        fprintf(stderr, "firered_asr: greedy decoder ran on %s, emitted %zu tokens in %.1fms\n",
+                                ggml_backend_name(ctx->backend), tokens.size() - 1,
+                                (ggml_time_us() - gpu_started) / 1e3);
+                    return text;
+                }
+                if (out_token_ids)
+                    out_token_ids->clear();
+                if (out_token_probs)
+                    out_token_probs->clear();
+            } else {
+                ctx->gpu_dec.reset();
+                fprintf(stderr, "firered_asr: greedy GPU decoder unavailable; using legacy decoder\n");
+            }
+        }
+
+        // Read decoder weights to CPU
+        std::vector<float> emb_w, pe_dec, norm_w, norm_b, prj_w;
+        read_f32_vec(m.dec.emb_w, emb_w); // [odim, d]
+        read_f32_vec(m.dec.pe, pe_dec);   // [pe_maxlen, d] (sinusoidal)
+        read_f32_vec(m.dec.norm_out_w, norm_w);
+        read_f32_vec(m.dec.norm_out_b, norm_b);
+        if (beam_f32 && std::max(1, ctx->params.beam_size) > 1)
+            read_f32_vec(m.dec.prj_w, prj_w); // [odim, d] — F32 beam fallback only
+
+        float scale = sqrtf((float)hp.d_model);
         // Debug: set FIRERED_DEBUG_DECODER_STEP=N FIRERED_DEBUG_DECODER_LAYER=M
         // to dump intermediate values at decode step N, layer M (beam path only).
 
@@ -2292,18 +2659,6 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                     beam_size_effective, hp.n_layers_dec);
         int64_t t_dec0 = ggml_time_us();
 
-        // F1 decode-time repetition break (greedy path only; on by default).
-        // Greedy firered runs away on hard audio (a song's backing vocals →
-        // "OOH" ×35, saturating max_len=150 and burning ~350 s of decode) — the
-        // same runaway moonshine had. Beam search self-terminates, so the break
-        // is wired ONLY into the beam_size==1 branch below. Disable with
-        // CRISPASR_FIRERED_NO_REPEAT_BREAK=1. (firered's CLI adapter has no
-        // core_ngram::fix_loops, so this also cleans the garbage tail from the
-        // decoded output, not just compute.)
-        const bool repeat_break = [] {
-            const char* e = std::getenv("CRISPASR_FIRERED_NO_REPEAT_BREAK");
-            return !(e && e[0] && e[0] != '0');
-        }();
 
         for (int step = 0; step < max_len; step++) {
             // Check if all beams finished
@@ -2774,44 +3129,8 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
         auto& tokens = beams[best_beam].tokens;
         auto& tok_logprobs = beams[best_beam].token_logprobs;
 
-        // Decode tokens
-        std::string result;
-        if (is_lid) {
-            // LID: take only the first token as language code
-            for (int i = 1; i < (int)tokens.size(); i++) {
-                int tid = tokens[i];
-                if (tid < (int)m.vocab.size() && tid != hp.pad_id && tid != hp.sos_id && tid != hp.eos_id &&
-                    tid != hp.blank_id) {
-                    result = m.vocab[tid];
-                    break; // first meaningful token = language
-                }
-            }
-        } else {
-            // ASR: decode full token sequence
-            for (int i = 1; i < (int)tokens.size(); i++) {
-                int tid = tokens[i];
-                if (tid < (int)m.vocab.size() && tid != hp.pad_id && tid != hp.sos_id && tid != hp.eos_id) {
-                    std::string piece = m.vocab[tid];
-                    std::string decoded;
-                    for (size_t ci = 0; ci < piece.size(); ci++) {
-                        if ((unsigned char)piece[ci] == 0xE2 && ci + 2 < piece.size() &&
-                            (unsigned char)piece[ci + 1] == 0x96 && (unsigned char)piece[ci + 2] == 0x81) {
-                            decoded += ' ';
-                            ci += 2;
-                        } else {
-                            decoded += piece[ci];
-                        }
-                    }
-                    result += decoded;
-                    if (out_token_ids && out_token_probs) {
-                        out_token_ids->push_back(tid);
-                        // tok_logprobs is parallel to tokens[1..]; index i-1.
-                        const float lp = (i - 1 < (int)tok_logprobs.size()) ? tok_logprobs[i - 1] : 0.0f;
-                        out_token_probs->push_back(expf(lp));
-                    }
-                }
-            }
-        }
+        const std::string result =
+            firered_decode_tokens(m, tokens, tok_logprobs, is_lid, out_token_ids, out_token_probs);
 
         if (ctx->params.verbosity >= 1) {
             int64_t t_dec1 = ggml_time_us();
@@ -2820,61 +3139,18 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                     tokens.size() > 1 ? (t_dec1 - t_dec0) / 1e3 / (tokens.size() - 1) : 0);
         }
 
-        if (!result.empty()) {
-            while (!result.empty() && result.front() == ' ')
-                result.erase(result.begin());
-            while (!result.empty() && result.back() == ' ')
-                result.pop_back();
-            char* out = (char*)malloc(result.size() + 1);
-            memcpy(out, result.c_str(), result.size());
-            out[result.size()] = '\0';
-            return out;
-        }
+        if (auto* text = firered_copy_transcript(result))
+            return text;
     }
 
-    // Step 5: CTC head (fallback if no decoder or decoder fails)
-    struct ggml_init_params gp = {
-        /*.mem_size   =*/ctx->compute_meta.size(),
-        /*.mem_buffer =*/ctx->compute_meta.data(),
-        /*.no_alloc   =*/true,
-    };
-    ggml_context* ctx0 = ggml_init(gp);
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 256, false);
-
-    // Input: encoder output [d_model, T_sub] in ggml layout
-    ggml_tensor* enc_inp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_model, T_sub);
-    ggml_set_name(enc_inp, "enc_output");
-    ggml_set_input(enc_inp);
-
-    ggml_tensor* ctc_logits = ggml_mul_mat(ctx0, m.ctc_w, enc_inp);
-    if (m.ctc_b)
-        ctc_logits = ggml_add(ctx0, ctc_logits, m.ctc_b);
-    ggml_set_name(ctc_logits, "ctc_logits");
-    ggml_set_output(ctc_logits);
-    ggml_build_forward_expand(gf, ctc_logits);
-
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
-        fprintf(stderr, "firered_asr: failed to alloc CTC graph\n");
-        ggml_free(ctx0);
+    // CTC fallback can reuse the auxiliary grid captured before AED decoding.
+    std::vector<float> fallback_logits;
+    if (!out_ctc_logits || out_ctc_logits->empty())
+        fallback_logits = firered_ctc_logits(ctx, enc_output, T_sub);
+    const auto& logits_data = out_ctc_logits && !out_ctc_logits->empty() ? *out_ctc_logits : fallback_logits;
+    if (logits_data.empty())
         return nullptr;
-    }
-
-    // The enc_output is [T_sub, d_model] row-major (CPU) but ggml expects [d_model, T_sub] col-major
-    // In ggml col-major: ne[0]=d_model fastest → same memory layout as row-major [T_sub, d_model]
-    // So we can feed it directly!
-    ggml_backend_tensor_set(enc_inp, enc_output.data(), 0, T_sub * hp.d_model * sizeof(float));
-
-    if (core_sched_prof::compute(ctx->sched, gf, "firered-asr") != GGML_STATUS_SUCCESS) {
-        fprintf(stderr, "firered_asr: CTC compute failed\n");
-        ggml_free(ctx0);
-        return nullptr;
-    }
-
-    // Read CTC logits and greedy decode
-    int odim = hp.odim;
-    std::vector<float> logits_data(odim * T_sub);
-    ggml_backend_tensor_get(ctc_logits, logits_data.data(), 0, odim * T_sub * sizeof(float));
+    const int odim = hp.odim;
 
     // Greedy CTC: argmax per frame, collapse repeats, remove blanks
     std::string result;
@@ -2907,8 +3183,6 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
         }
         prev_id = best_id;
     }
-
-    ggml_free(ctx0);
 
     if (ctx->params.verbosity >= 1) {
         fprintf(stderr, "firered_asr: CTC decoded %d frames → %zu chars\n", T_sub, result.size());
@@ -2946,24 +3220,47 @@ extern "C" char* firered_asr_transcribe(struct firered_asr_context* ctx, const f
     return firered_asr_transcribe_impl(ctx, samples, n_samples, nullptr, nullptr);
 }
 
-extern "C" struct firered_asr_result* firered_asr_transcribe_with_probs(struct firered_asr_context* ctx,
-                                                                        const float* samples, int n_samples) {
+static firered_asr_result* firered_transcribe_result(firered_asr_context* ctx, const float* samples, int n_samples,
+                                                     std::vector<float>* logits) {
     std::vector<int> token_ids;
     std::vector<float> token_probs;
-    char* text = firered_asr_transcribe_impl(ctx, samples, n_samples, &token_ids, &token_probs);
-    if (!text)
+    char* text = firered_asr_transcribe_impl(ctx, samples, n_samples, &token_ids, &token_probs, logits);
+    if (!text && (!logits || logits->empty()))
         return nullptr;
 
     auto* r = (firered_asr_result*)calloc(1, sizeof(firered_asr_result));
+    if (!r) {
+        free(text);
+        return nullptr;
+    }
     r->text = text;
     r->n_tokens = (int)token_ids.size();
     if (r->n_tokens > 0) {
         r->token_ids = (int*)malloc(sizeof(int) * (size_t)r->n_tokens);
         r->token_probs = (float*)malloc(sizeof(float) * (size_t)r->n_tokens);
+        if (!r->token_ids || !r->token_probs) {
+            firered_asr_result_free(r);
+            return nullptr;
+        }
         memcpy(r->token_ids, token_ids.data(), sizeof(int) * (size_t)r->n_tokens);
         memcpy(r->token_probs, token_probs.data(), sizeof(float) * (size_t)r->n_tokens);
     }
     return r;
+}
+
+extern "C" firered_asr_result* firered_asr_transcribe_with_probs(firered_asr_context* ctx, const float* samples,
+                                                                 int n_samples) {
+    return firered_transcribe_result(ctx, samples, n_samples, nullptr);
+}
+
+firered_asr_result* firered_asr_transcribe_with_ctc_logits(firered_asr_context* ctx, const float* samples,
+                                                           int n_samples, std::vector<float>& logits, int& vocab) {
+    logits.clear();
+    vocab = 0;
+    auto* result = firered_transcribe_result(ctx, samples, n_samples, &logits);
+    if (result && !logits.empty())
+        vocab = ctx->model.hp.odim;
+    return result;
 }
 
 extern "C" void firered_asr_result_free(struct firered_asr_result* r) {
@@ -2973,6 +3270,10 @@ extern "C" void firered_asr_result_free(struct firered_asr_result* r) {
     free(r->token_ids);
     free(r->token_probs);
     free(r);
+}
+
+int firered_asr_n_ctc_vocab(const firered_asr_context* ctx) {
+    return ctx ? firered_ctc_vocab_size(ctx->model) : 0;
 }
 
 extern "C" const char* firered_asr_token_text(struct firered_asr_context* ctx, int id) {
