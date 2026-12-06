@@ -1,3 +1,17 @@
+### FireRedASR2-AED CTC output and GPU greedy decoder (#627)
+
+- Claim `fix/firered-asr-627-20261206`. Expose the auxiliary frame logits via
+  the existing Session API, clarify the external aligner requirement, and
+  qualify a greedy GPU decoder with unchanged beam search behavior. Run unit
+  and real-model acceptance checks.
+
+- Local acceptance passed with 7 unit cases and the Q8_0 GGUF on Apple M1.
+  Python Session matched transcripts on Mandarin and JFK in CPU and Metal
+  modes and returned 326 × 8667 and 275 × 8667 CTC scores. The CLI matched
+  greedy transcripts with and without decoder offload and exercised beam
+  size 3. The Mandarin decoder stage took 4.99 s before offload and 1.57 s
+  with Metal. Windows CUDA acceptance remains open.
+
 ### NOW — v0.8.56 release candidate
 
 - Branch `release/v0.8.56-candidate` from `77f83e417`. Reproduce the two

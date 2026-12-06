@@ -57,7 +57,7 @@ CAP_LABELS: list[tuple[str, str, str]] = [
     ("timestamps-native", "Timestamps (native)",
      "Model produces segment timestamps natively."),
     ("timestamps-ctc", "Timestamps (CTC)",
-     "Timestamps recovered by CTC alignment, not predicted by the model."),
+     "CTC alignment for timestamps. FireRed-ASR needs a separate aligner model."),
     ("word-timestamps", "Word timestamps",
      "Per-word start/end timestamps."),
     ("token-confidence", "Token confidence",

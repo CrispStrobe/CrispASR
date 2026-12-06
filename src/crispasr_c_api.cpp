@@ -5242,7 +5242,7 @@ CA_EXPORT int crispasr_session_output_channels(crispasr_session* s) {
     return crispasr_session_output_sample_rate(s) > 0 ? 1 : 0;
 }
 
-// CTC vocabulary access (Omni CTC backend). Surfaces the SentencePiece pieces
+// CTC vocabulary access. Surfaces the vocabulary pieces
 // already loaded from the GGUF so callers can detokenize a greedy CTC decode
 // over crispasr_session_result_logits. Returns 0 / "" for other backends.
 CA_EXPORT int crispasr_session_n_vocab(crispasr_session* s) {
@@ -5259,6 +5259,10 @@ CA_EXPORT int crispasr_session_n_vocab(crispasr_session* s) {
 #ifdef CA_HAVE_CTC
     if ((s->backend == "canary-ctc" || s->backend == "fastconformer-ctc") && s->ctc_ctx)
         return canary_ctc_n_vocab(s->ctc_ctx);
+#endif
+#ifdef CA_HAVE_FIRERED
+    if (s->firered_ctx)
+        return firered_asr_n_ctc_vocab((firered_asr_context*)s->firered_ctx);
 #endif
     return 0;
 }
@@ -5279,6 +5283,13 @@ CA_EXPORT const char* crispasr_session_token_text(crispasr_session* s, int id) {
 #ifdef CA_HAVE_CTC
     if ((s->backend == "canary-ctc" || s->backend == "fastconformer-ctc") && s->ctc_ctx)
         return canary_ctc_token_text(s->ctc_ctx, id);
+#endif
+#ifdef CA_HAVE_FIRERED
+    auto* firered = (firered_asr_context*)s->firered_ctx;
+    if (id >= 0 && id < firered_asr_n_ctc_vocab(firered)) {
+        const char* piece = firered_asr_token_text(firered, id);
+        return piece ? piece : "";
+    }
 #endif
     return "";
 }
@@ -8395,19 +8406,25 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             firered_asr_set_beam_size((firered_asr_context*)s->firered_ctx, s->beam_size);
         }
+        auto* ctx = (firered_asr_context*)s->firered_ctx;
         firered_asr_result* fr =
-            firered_asr_transcribe_with_probs((firered_asr_context*)s->firered_ctx, pcm, n_samples);
-        if (!fr || !fr->text) {
-            if (fr)
-                firered_asr_result_free(fr);
+            s->return_logits ? firered_asr_transcribe_with_ctc_logits(ctx, pcm, n_samples, r->logits, r->n_logit_vocab)
+                             : firered_asr_transcribe_with_probs(ctx, pcm, n_samples);
+        if (!fr) {
             delete r;
             return nullptr;
+        }
+        if (r->n_logit_vocab > 0)
+            r->n_logit_frames = (int)(r->logits.size() / (size_t)r->n_logit_vocab);
+        if (!fr->text) {
+            firered_asr_result_free(fr);
+            return r;
         }
         std::vector<ca_token_record> toks;
         toks.reserve((size_t)fr->n_tokens);
         for (int i = 0; i < fr->n_tokens; i++) {
             ca_token_record tk;
-            const char* piece = firered_asr_token_text((firered_asr_context*)s->firered_ctx, fr->token_ids[i]);
+            const char* piece = firered_asr_token_text(ctx, fr->token_ids[i]);
             if (piece) {
                 std::string p = piece;
                 for (size_t ci = 0; ci < p.size(); ci++) {
@@ -8425,9 +8442,9 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             tk.p = fr->token_probs[i];
             toks.push_back(std::move(tk));
         }
-        char* text = strdup(fr->text);
+        auto* result = package_with_tokens(fr->text, std::move(toks));
         firered_asr_result_free(fr);
-        return package_with_tokens(text, std::move(toks));
+        return result;
     }
 #endif
 #ifdef CA_HAVE_HIKARI
@@ -9731,11 +9748,12 @@ CA_EXPORT float crispasr_session_result_segment_no_speech_prob(crispasr_session_
 
 // Per-frame CTC logits (opted in via crispasr_session_set_return_logits) for
 // backends that produce a dense CTC grid (Omni CTC, wav2vec2/hubert/data2vec,
-// canary-ctc). Shape is n_logit_vocab × n_logit_frames;
+// canary-ctc, FireRed-ASR). Shape is n_logit_vocab × n_logit_frames;
 // crispasr_session_result_logits returns a frame-major buffer
 // (logits[t * n_logit_vocab + v]) valid for that many floats, or NULL when none
 // were captured. Raw pre-softmax for Omni & wav2vec2; log-probabilities for
-// canary-ctc. Owned by `r`; freed with crispasr_session_result_free.
+// canary-ctc. FireRed-ASR returns raw scores from the auxiliary head.
+// The result owns the buffer and releases it in crispasr_session_result_free.
 CA_EXPORT int crispasr_session_result_n_logit_frames(crispasr_session_result* r) {
     return r ? r->n_logit_frames : 0;
 }
