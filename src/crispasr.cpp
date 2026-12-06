@@ -9233,6 +9233,7 @@ int whisper_full_parallel(struct whisper_context* ctx, struct whisper_full_param
     // overflows the old sample_rate * offset_ms int intermediate.
     const int64_t offset_samples_wide = int64_t(CRISPASR_SAMPLE_RATE) * params.offset_ms / 1000;
     if (offset_samples_wide >= n_samples) {
+        whisper_reset_vad_mapping(ctx->state);
         ctx->state->result_all.clear();
         return 0;
     }
@@ -10347,9 +10348,17 @@ static void median_filter(struct ggml_tensor* dst, const struct ggml_tensor* a, 
         return;
     }
     int filter_width = ((median_filter_user_data*)userdata)->filter_width;
-    CRISPASR_ASSERT(filter_width < a->ne[2]);
+    // Upstream whisper.cpp a46fadb36a9b (MIT): narrow the filter for a
+    // short alignment window instead of aborting; width 1 is a no-op.
+    if (filter_width >= a->ne[2]) {
+        filter_width = (a->ne[2] % 2) ? (int)a->ne[2] - 2 : (int)a->ne[2] - 1;
+        if (filter_width < 1) {
+            filter_width = 1;
+        }
+    }
+    CRISPASR_ASSERT(filter_width < a->ne[2] || filter_width == 1);
     CRISPASR_ASSERT(filter_width % 2);
-    CRISPASR_ASSERT(ggml_n_dims(a) == 3);
+    CRISPASR_ASSERT(a->ne[2] > 0 && a->ne[3] == 1);
     CRISPASR_ASSERT(a->type == GGML_TYPE_F32);
 
     std::vector<float> filter;

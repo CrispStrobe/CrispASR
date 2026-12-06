@@ -1499,3 +1499,9 @@ array metrics reproduce both outcomes; English transcripts independently match.
 User explicitly requested one network-enabled GPU kernel. Prepared CUDA/CPU
 retained-array audit with pinned artifacts and existing credential dataset; no
 model or native build. No threshold/pin/feature waiver. Runtime result pending.
+
+### Whisper short DTW windows and VAD state reuse
+
+- Recovered the short-window alignment and parallel VAD state fixes from the
+  October validation branches. The 15 model-free timeline tests pass,
+  including one- to four-frame DTW windows and offsets beyond available audio.
