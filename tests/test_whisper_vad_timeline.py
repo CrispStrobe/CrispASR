@@ -1,4 +1,4 @@
-"""Literal VAD stitch/map/getters plus real decode entry code, without models.
+"""Exercise the VAD timeline, decode entry, and DTW median filter without models.
 
 Only VAD detections and the decoder body after entry bookkeeping are controlled;
 no GGML inference or replacement timestamp implementation is compiled.
@@ -74,7 +74,12 @@ void whisper_vad_free_segments(whisper_vad_segments* segments) { delete segments
         fixture += 'static std::pair<int, int> native_seek_range(whisper_full_params params, int length) {\n'
         fixture += 'fixture_mel_length = length; whisper_state* state = nullptr;\n' + source[start:end]
         fixture += 'return {seek_start, seek_end}; }\n'
-        fixture += (ROOT / 'tests/fixtures/whisper-vad-timeline-main.cpp').read_text()
+        cases = (ROOT / 'tests/fixtures/whisper-vad-timeline-main.cpp').read_text()
+        median = '\n'.join((
+            definition(source, 'struct median_filter_user_data {') + ';',
+            definition(source, 'static void median_filter('),
+        ))
+        fixture += cases.replace('// PRODUCTION_MEDIAN_FILTER', median)
         (path / 'probe.cpp').write_text(fixture)
         cls.binary = path / 'vad-timeline-probe'
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-pthread', '-O1',
@@ -128,6 +133,12 @@ void whisper_vad_free_segments(whisper_vad_segments* segments) { delete segments
 
     def test_empty_parallel_input_clears_previous_mapping(self):
         self.check_case('empty')
+
+    def test_parallel_offset_past_end_clears_previous_mapping(self):
+        self.check_case('offset-past-end')
+
+    def test_dtw_median_filter_handles_short_audio(self):
+        self.check_case('short-dtw')
 
 
 if __name__ == '__main__':
