@@ -140,6 +140,7 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # autoregresses with a KV cache that doesn't have a clean "per-step
     # logits" entry point the way the speech-LLMs do.
     "cohere":     "reference_backends.cohere",
+    "cohere_v2":  "reference_backends.cohere_v2",  # Cohere Transcribe 2 / Nano (independent torch reference)
     # Tiron (#295): Whisper large-v3 + inline <|speakerN|> markers. Dumps mel +
     # encoder_output (structural parity) and the CONSTRAINED-GRAMMAR decoded
     # transcript (the acceptance target — see reference_backends/tiron.py). The

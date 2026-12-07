@@ -3802,6 +3802,22 @@ catch_discover_tests(test-ngram-loop-fix-cjk
     PROPERTIES LABELS "unit;ngram-loop;cjk"
 )
 
+# ─── test-cohere-v2-align — label-id CTC forced alignment (Cohere Transcribe 2 word timestamps)
+add_executable(test-cohere-v2-align
+    test-cohere-v2-align.cpp
+)
+target_include_directories(test-cohere-v2-align PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-cohere-v2-align PRIVATE
+    Catch2::Catch2WithMain
+    ctc-align
+)
+catch_discover_tests(test-cohere-v2-align
+    TEST_SPEC "[cohere_v2-align]"
+    PROPERTIES LABELS "unit;cohere_v2"
+)
+
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
 # ctc_forced_align() emits t0==t1==0 for out-of-vocab words and for words the
 # Viterbi path never visits, inside a SUCCESSFUL return. Nothing checked for it.

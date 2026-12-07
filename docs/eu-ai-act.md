@@ -898,7 +898,7 @@ original providers, not with a downstream requantizer. Model cards in
 
 | Feature | Classification | Enforcement |
 |---|---|---|
-| ASR transcription (61 backends) | Minimal risk; Art. 50(2) assistive exemption | — |
+| ASR transcription (62 backends) | Minimal risk; Art. 50(2) assistive exemption | — |
 | Text translation | Minimal risk; semantics-preserving | — |
 | Language identification | Not biometric categorisation | — |
 | Denoise / source separation | Art. 50(2) assistive exemption | — |

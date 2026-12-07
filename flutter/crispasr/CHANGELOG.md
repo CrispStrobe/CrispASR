@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.57
+
+* **Recognition:** Cohere Transcribe 2 and Transcribe 2 Nano, including native word timestamps.
+
 ## 0.8.56
 
 * **Recognition:** Jais-ASR and offline GigaAM-v4 and GigaAM-Multilingual-v2.

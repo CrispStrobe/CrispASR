@@ -425,6 +425,83 @@ No mixed-source cue alternatives or wider timestamp bound are used. The released
 source itself fails a separately retained repeated-English context stress;
 focused parity does not establish broad language accuracy.
 
+### cohere_v2
+
+Cohere Transcribe 2 (2.15B) and Transcribe 2 Nano (0.45B), HF `cohere_asr_v2`; GGUF
+arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
+`src/cohere_v2.cpp`. Separate from the 03-2026 `cohere` runtime, whose GGUFs are unchanged.
+
+- **Front end:** NeMo-style log-mel (128 bins, n_fft 512, hop 160, pre-emphasis 0.97,
+  per-feature z-score). Valid length is `n / hop` frames (the extractor's attention
+  mask), not the `n / hop + 1` STFT frames.
+- **Encoder:** 8x conv subsampling (SiLU), then FastConformer blocks (24 x 768 / 48 x
+  1280): pre-RMSNorm macaron SwiGLU feed-forwards (x0.5, with biases), RoPE attention
+  with per-head QK RMSNorm, conv module (GLU, depthwise k=9, BatchNorm folded at load,
+  SiLU), no per-block output norm; final RMSNorm.
+- **Decoder:** 4 / 8 layers, d=1024, GQA self-attention (8 query / 4 KV heads) with RoPE
+  and QK-norm, cross-attention with QK-norm (K/V precomputed once per chunk), SwiGLU,
+  RMSNorm, tied output head. Prompt `▁ <|startofcontext|> <|startoftranscript|> <|pnc|>
+  <|verbatim|clean|> <|lang|unklang|>`; greedy by default, `-bs N` beam search.
+- **Word timestamps:** the CTC head (encoder block 8, vocabulary derived from the
+  tokenizer and stored in the GGUF) is force-aligned on the 80 ms frames
+  (`ctc_forced_align_labels`, `src/align.cpp`); the word boundary head (block 18 / 24 +
+  log-mel, dilated GroupNorm/GELU convs) places each word's start and end on the 10 ms
+  frames around those anchors. `CRISPASR_COHERE_V2_TIMESTAMPS=ctc` uses the CTC times.
+- **Long audio:** split like the upstream feature extractor — no overlap, each chunk
+  <= 35 s ends at the quietest 100 ms window of its last 5 s; chunk times are offset by
+  the chunk's valid spectrogram length.
+- **Quantization:** `ctc.*` and `wb.*` stay at source precision (upstream keeps both
+  heads in fp32).
+- **Performance options:** on CPU the matmul-only weights go to ggml's repack buffer
+  (Q4_K: ~24% faster per transcription; `CRISPASR_GGUF_REPACK=0` disables). The timestamp
+  heads run inside the encoder graph. GPU-oriented, off by default until measured on
+  Metal/CUDA: `CRISPASR_COHERE_V2_GRAPH_CACHE=1` (decoder graph reuse per KV bucket),
+  `CRISPASR_COHERE_V2_FLASH=1` (flash attention), `CRISPASR_COHERE_V2_CROSS_F16=1` (F16
+  cross K/V); a converter `--fuse` layout (one QKV / gate-up matmul) is read too. All give
+  identical transcripts on the parity clips; `CRISPASR_COHERE_V2_BENCH=1` prints stage times
+  and where a decoder step goes. Measured on Metal (M1): FLASH makes decode 2–4x slower and
+  CROSS_F16 gains nothing, so both stay off there. **Metal defaults** (the fastest measured
+  combination; each env var overrides, `0` = off): `CRISPASR_COHERE_V2_DIRECT_CONV` (subsampling
+  convs with the direct conv kernels instead of im2col: front end ~4x, encoder −25%),
+  `CRISPASR_COHERE_V2_GQA_BROADCAST` (no per-step repeat of the K/V history;
+  `core_attn::GQA_BROADCAST`; decode −10..15%), `CRISPASR_COHERE_V2_BATCH=8` (long audio: 8
+  chunks decoded at once in lockstep, greedy; decode ~3.4x). On a quiet M1: 25 s −22%, 153 s
+  −50% (Nano 28x -> 56x real time); parity identical for F16/Q8_0/Q6_K/Q5_K/Q5_0, Q4_K differs
+  in near-ties only. **CPU defaults** (x86 AVX512 VPS, 2026-11-28): DIRECT_CONV,
+  `CRISPASR_COHERE_V2_ENC_FLASH` and `CRISPASR_COHERE_V2_FUSED_GLU` together cut the Nano encoder
+  ~25-30% (25 s clip: F16 3.69 -> 2.76 s, Q4_K 2.68 -> 2.18 s); parity set F16 identical (56/58,
+  same word times), Q4_K 33/58 with CER 0.86 -> 0.48%. An F32 GGUF is no faster on CPU (encoder
+  equal to F16, decode +40%, 2x RAM). x86 Q8_0 is repacked since ggml a9441f94 (AVX2 kernels for the
+  q8_0_4x8 layout; single-thread encoder -13..15%, decode -10%; parity 56/58, CER 0.019%).
+  The CLI skips both timestamp heads when no output uses times. The OpenAI-compatible server
+  also skips them for text and default JSON requests. With timestamps enabled at startup, it runs
+  them for timestamped responses, diarization, and strict word-timestamp requirements. **CUDA** (T4, 2026-11-28): BATCH=8 and BATCH_BEAM are the default (-30% on 153 s audio, transcripts identical); DIRECT_CONV and KSTEP are slower there and stay opt-in. Vulkan is opt-in until measured. `CRISPASR_COHERE_V2_CPU_BLAS` sends the encoder's F16/F32-weight matmuls to ggml's BLAS backend: the default on Apple CPUs (Accelerate; M1 Nano 25 s F16 -66%, Q8_0 -7% more), opt-in elsewhere (x86 OpenBLAS: F16 +17%, Q8_0 -9% single-thread). On x86 with OpenBLAS (Skylake VPS, Nano 25 s, single thread) it is a loss for F16 (encoder +17%) and -9% for Q8_0; 4-thread runs were too noisy to judge, so it stays opt-in on x86. `CRISPASR_COHERE_V2_MATMUL_F32=1` (opt-in, all backends) tags the
+  weight matmuls GGML_PREC_F32 (Cohere's precision notes: the 2B SwiGLU product into the FFN down
+  projection peaks ~44k). It has no effect on CPU. On M1 Metal, the 2B F16 A/B produced identical
+  transcripts, matched two fewer boundary timestamps exactly (920/942 vs 922/942), and increased
+  median transcription latency by 5.9%. The option stays off by default.
+  `cohere-transcribe-2-q4_k-down-q5_k.gguf` is a 2B Q4_K variant that stores the FFN down
+  projections at Q5_K (about 5% larger). GRAPH_CACHE and the `--fuse` layout gain nothing on Metal.
+  The C-ABI session leaves long audio to the backend's own chunking (`session_autochunk.h`), so
+  bindings get the upstream chunk boundaries and the batched decode too.
+  `CRISPASR_COHERE_V2_BATCH_BEAM` (Metal default) decodes all `-bs N` beams in one graph per
+  step (beam KV in batch slots, reordered in-graph by a `get_rows` gather of `[0, n_past)`, one
+  shared cross K/V; `core_beam_decode::run_hf_batched`): 3.4x faster beam decode, identical for
+  F16/Q8_0. `CRISPASR_COHERE_V2_KSTEP=4` (Metal default; K greedy steps per persistent graph
+  with an in-graph argmax; the host re-checks every token, so the output equals the per-step
+  loop; 25 s −6..8%); `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
+  batched long-audio decode, byte-identical, decode ~−12%. Opt-in: `CRISPASR_COHERE_V2_STEP_CACHE=1` (persistent single-token graph
+  per 16-key KV bucket, `core_step_cache`),
+  `CRISPASR_COHERE_V2_FUSED_GLU=1` (one `ggml_siglu_swapped`; needs the ggml Metal SIGLU kernel),
+  `CRISPASR_COHERE_V2_ENC_FLASH=1` (no gain on Metal).
+  `CRISPASR_SCHED_PROFILE=sections` gives per-block GPU time (the per-node profile mostly
+  measures forced syncs on Metal).
+- **Parity:** `tools/cohere_v2_parity.py` (checkpoint parity set + extra clips),
+  `crispasr-diff cohere_v2` against `tools/reference_backends/cohere_v2.py` (an
+  independent torch reference). The contract is `tools/cohere_v2_parity_manifest.json`:
+  per GGUF sha256, pinned parity set and backend, the gates and every transcript's hash
+  (`--manifest ... --gguf-dir DIR` checks, `--record --reason` re-records).
+
 ### Canary
 
 `canary` is one metadata-driven encoder-decoder backend, not a backend per

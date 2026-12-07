@@ -57,3 +57,22 @@ struct ctc_word_stamp {
  */
 std::vector<ctc_word_stamp> ctc_forced_align(const float* logits, int T, int V, const std::vector<std::string>& words,
                                              const std::vector<std::string>& vocab, int blank_id, float frame_dur);
+
+// One CTC label's span on the frames, [start, end) — torchaudio's merge_tokens.
+struct ctc_label_span {
+    int start;
+    int end;
+};
+
+/**
+ * CTC forced alignment over a ready label sequence (no tokenisation here):
+ * the same Viterbi DP as ctc_forced_align(), for models whose labels come from
+ * their own tokenizer (Cohere Transcribe 2's word timestamp head).
+ *
+ * @param logits  Raw CTC logits [T x V] row-major (log-softmax applied internally).
+ * @param labels  Label ids (no blanks); adjacent repeats need a blank frame between them.
+ * @return One span per label, in order; empty if there is no complete CTC path
+ *         (e.g. fewer frames than labels plus adjacent repeats).
+ */
+std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, int V, const std::vector<int>& labels,
+                                                    int blank_id);

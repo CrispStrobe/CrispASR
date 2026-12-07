@@ -1235,6 +1235,22 @@ if(NOT MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
+# Cohere Transcribe 2 / Nano (cohere_asr_v2) — FastConformer (RoPE, RMSNorm,
+# SwiGLU) + GQA decoder. Separate from `cohere` so v1 GGUFs are untouched.
+# ---------------------------------------------------------------------------
+add_library(cohere_v2 STATIC
+            cohere_v2.h
+            cohere_v2.cpp
+            )
+target_include_directories(cohere_v2 PUBLIC . ../include)
+target_compile_features   (cohere_v2 PUBLIC cxx_std_17)
+set_target_properties(cohere_v2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries     (cohere_v2 PUBLIC ggml ggml-base Threads::Threads crispasr-core ctc-align)
+if(NOT MSVC)
+    target_compile_options(cohere_v2 PRIVATE -O3)
+endif()
+
+# ---------------------------------------------------------------------------
 # X-ASR — icefall streaming Zipformer2 transducer (#436)
 # ---------------------------------------------------------------------------
 add_library(xasr STATIC
@@ -3108,6 +3124,9 @@ if (TARGET xasr)
 endif()
 if (TARGET dolphin)
     target_link_libraries(crispasr-lib PUBLIC dolphin)
+endif()
+if (TARGET cohere_v2)
+    target_link_libraries(crispasr-lib PUBLIC cohere_v2)
 endif()
 if (TARGET wespeaker)
     target_link_libraries(crispasr-lib PUBLIC wespeaker)
