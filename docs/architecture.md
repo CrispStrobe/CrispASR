@@ -489,7 +489,11 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   shared cross K/V; `core_beam_decode::run_hf_batched`): 3.4x faster beam decode, identical for
   F16/Q8_0. `CRISPASR_COHERE_V2_KSTEP=4` (Metal default; K greedy steps per persistent graph
   with an in-graph argmax; the host re-checks every token, so the output equals the per-step
-  loop; 25 s −6..8%); `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
+  loop; 25 s −6..8%). `CRISPASR_COHERE_V2_KSTEP_PIPE` (Metal default) pipelines those blocks: the
+  next block is queued on the GPU before the host reads the current one, starting from the argmax
+  of the current block's last logits (kept on the device), so the host's Metal encoding overlaps
+  the GPU; a block whose chain the host does not confirm is dropped. Nano on an M1: decode
+  −15..21%, output byte-identical (15/15 JSON). `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
   batched long-audio decode, byte-identical, decode ~−12%. Opt-in: `CRISPASR_COHERE_V2_STEP_CACHE=1` (persistent single-token graph
   per 16-key KV bucket, `core_step_cache`),
   `CRISPASR_COHERE_V2_FUSED_GLU=1` (one `ggml_siglu_swapped`; needs the ggml Metal SIGLU kernel),
