@@ -753,7 +753,8 @@ type StreamingUpdate struct {
 }
 
 // StreamKind returns 0 for unavailable streaming, 1 for rolling windows,
-// 2 for persistent model caches, or 3 for text-prefix streaming.
+// 2 for persistent model caches, 3 for text-prefix streaming, or 4 for the
+// utterance stream over an offline recognizer (see docs/streaming.md).
 func (s *CrispasrSession) StreamKind() int {
 	s.nativeHandle()
 	s.nativeHandle()

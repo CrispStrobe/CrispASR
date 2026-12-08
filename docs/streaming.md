@@ -4,8 +4,40 @@
 
 `crispasr_session_stream_kind(session)` reports the implementation actually
 available for the loaded model: 0 unavailable, 1 repeated rolling windows,
-2 persistent model caches, 3 text-prefix streaming. A streaming model name or
-per-token callback alone does not imply persistent state across audio calls.
+2 persistent model caches, 3 text-prefix streaming, 4 utterance stream. A
+streaming model name or per-token callback alone does not imply persistent state
+across audio calls.
+
+### Utterance streams for offline recognizers (kind 4)
+
+Every other speech recognizer (Cohere Transcribe 2, Canary, Granite, FastConformer
+CTC, moonshine, ...) gets an **utterance stream** from `crispasr_session_stream_open`
+/ `session.openStream()`, so offline-only backends work in live apps too:
+
+- An energy VAD splits the incoming PCM into utterances. Speech is judged against
+  a running noise estimate (3x the 10th-percentile level of the last 3 s), so
+  quiet recordings work. About 0.5 s of audio before the speech starts is kept
+  (`keep_ms`, minimum 500).
+- The open utterance is re-transcribed every `step_ms` (default 1000) as a
+  partial. A pause of 0.8 s ends it: it is transcribed once more and committed.
+- An utterance longer than `max(length_ms, 20 s)` is committed at a **word
+  boundary**: only the words that end at least 2 s before the end of the buffer
+  are committed, using the backend's word timestamps, and the rest of the audio
+  stays open, so no word is cut in half. Backends without word timestamps
+  commit the whole buffer. A sentence cut this way continues in lower case.
+- `get_text` returns the committed transcript plus the current partial. The last
+  words of the partial may still change ("Niyi." becomes "Niragongo." a second
+  later); committed text does not. Chinese and Japanese are joined without spaces.
+- The partial decodes do not fire the session's segment callbacks.
+
+Cost: each partial decodes the whole open utterance, so a fast backend and a step
+of about 1 s suit it. Measured on an Apple M1 at a load average of ~200 (other
+jobs), Cohere Transcribe 2 Nano Q8_0 streamed a 25 s German FLEURS clip with a
+partial every ~1 s and a final text identical to the offline transcript; on a
+153 s English recording every word of the offline transcript came through (363/363,
+differences only in punctuation at utterance boundaries and one word in a clip
+recorded ~40x quieter). The logic is `src/core/utterance_stream.h`, tested without
+a model by `test-utterance-stream`.
 
 The session C ABI now exposes Nemotron's cache-aware encoder/RNN-T stream and
 Qwen3-ASR's prefix rollback stream, as well as the existing Voxtral realtime

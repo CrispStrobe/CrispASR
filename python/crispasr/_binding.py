@@ -3247,7 +3247,28 @@ class Session(SessionExtras):
             )
             if rc < 0:
                 raise RuntimeError(f"stream_get_text failed (rc={rc})")
-            return {"text": buf.value.decode("utf-8"), "t0": t0.value, "t1": t1.value, "counter": counter.value}
+            raw = buf.value
+            cb = self.committed_bytes()
+            return {
+                "text": raw.decode("utf-8"),
+                "t0": t0.value,
+                "t1": t1.value,
+                "counter": counter.value,
+                # utterance streams (stream kind 4): characters of "text" that are committed; the rest is the
+                # current partial whose last words may still change. -1 when the stream does not track it.
+                "committed": len(raw[:cb].decode("utf-8", "ignore")) if 0 <= cb <= len(raw) else -1,
+            }
+
+        def committed_bytes(self) -> int:
+            """Utterance streams (stream kind 4): bytes at the start of the text that are committed and
+            will not change; the rest is the current partial. -1 when the stream does not track it."""
+            if self._closed:
+                raise RuntimeError("stream is closed")
+            if not hasattr(self._lib, "crispasr_stream_get_committed_bytes"):
+                return -1
+            self._lib.crispasr_stream_get_committed_bytes.argtypes = [ctypes.c_void_p]
+            self._lib.crispasr_stream_get_committed_bytes.restype = ctypes.c_int64
+            return int(self._lib.crispasr_stream_get_committed_bytes(self._handle))
 
         def flush(self) -> None:
             """Finalise any remaining buffered audio."""

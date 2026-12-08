@@ -214,6 +214,9 @@ CRISPASR_SESSION_API int crispasr_stream_feed(crispasr_stream* s, const float* p
 CRISPASR_SESSION_API int crispasr_stream_get_text(crispasr_stream* s, char* out_text, int out_cap, double* out_t0_s,
                                                   double* out_t1_s, int64_t* out_counter);
 CRISPASR_SESSION_API int crispasr_stream_flush(crispasr_stream* s);
+// Utterance streams (kind 4): bytes at the start of the get_text output that are committed and will
+// not change; the rest is the current partial. -1 when the stream does not track it.
+CRISPASR_SESSION_API int64_t crispasr_stream_get_committed_bytes(crispasr_stream* s);
 CRISPASR_SESSION_API void crispasr_stream_set_live_decode(crispasr_stream* s, int enabled);
 CRISPASR_SESSION_API parakeet_context* crispasr_parakeet_init(const char* model_path, int n_threads, int use_flash);
 CRISPASR_SESSION_API void crispasr_parakeet_free(parakeet_context* ctx);
@@ -763,8 +766,13 @@ CRISPASR_SESSION_API char* crispasr_session_translate_text(crispasr_session* s, 
                                                            const char* tgt_lang, int max_tokens);
 CRISPASR_SESSION_API void crispasr_session_translate_text_free(char* text);
 // Streaming implementation: 0 unavailable, 1 rolling windows, 2 persistent
-// model caches, 3 text-prefix streaming. Model session must outlive its stream;
-// only one active stream/inference call per model session is supported.
+// model caches, 3 text-prefix streaming, 4 utterance stream (any other ASR
+// backend: an energy VAD splits the audio into utterances, the open one is
+// re-transcribed every step_ms as a partial and committed on a pause; utterances
+// over max(length_ms, 20 s) are committed at a word boundary 2 s before their
+// end; get_text returns the committed transcript plus the current partial, whose
+// last words may still change). Model session must outlive its stream; only one
+// active stream/inference call per model session is supported.
 CRISPASR_SESSION_API int crispasr_session_stream_kind(crispasr_session* s);
 CRISPASR_SESSION_API crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int n_threads, int step_ms,
                                                                    int length_ms, int keep_ms, const char* language,

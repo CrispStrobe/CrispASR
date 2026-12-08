@@ -16,7 +16,8 @@
 #include "core/win_compat.h"
 #include "core/arch_backend_map.h" // #335: general.architecture → backend table, SHARED with the CLI
 #include "core/backend_aliases.h"
-#include "core/gap_fill_policy.h" // #605: gap-fill policy, SHARED with the CLI
+#include "core/gap_fill_policy.h"  // #605: gap-fill policy, SHARED with the CLI
+#include "core/utterance_stream.h" // stream kind 4: VAD utterances over offline backends
 #include "core/parakeet_gguf.h"
 #include "core/bpe.h"
 #include "core/utf8.h"
@@ -1146,6 +1147,8 @@ struct crispasr_stream {
     int64_t decode_counter = 0;
 
     double stream_time_s = 0.0; // total audio fed, in seconds
+    // Utterance streams (kind 4): bytes of out_text that are committed and will not change; -1 = not tracked.
+    int64_t committed_bytes = -1;
 
     // PLAN #62c — opaque kyutai_stt_stream*; when set, all crispasr_stream_*
     // functions route to the kyutai backend instead of whisper. Mutually
@@ -1496,6 +1499,13 @@ CA_EXPORT int crispasr_stream_get_text(crispasr_stream* s, char* out_text, int o
     if (out_counter)
         *out_counter = s->decode_counter;
     return (int)s->out_text.size();
+}
+
+// Bytes at the start of the text from crispasr_stream_get_text that are committed and will
+// not change any more (utterance streams, kind 4); the rest is the current partial.
+// -1 when the stream does not distinguish committed from partial text.
+CA_EXPORT int64_t crispasr_stream_get_committed_bytes(crispasr_stream* s) {
+    return s ? s->committed_bytes : -1;
 }
 
 /// Force a decode on whatever audio is currently buffered, regardless of
@@ -11999,6 +12009,50 @@ CA_EXPORT void crispasr_session_translate_text_free(char* text) {
 
 // 0: unavailable, 1: rolling windows, 2: persistent model caches,
 // 3: text-prefix streaming (re-encodes accumulated audio).
+// Stream kind 4 (utterance stream) needs a backend that transcribes speech. ASR is
+// implied by the absence of the non-recognition verbs in the capability table.
+static bool session_is_offline_asr(const crispasr_session* s) {
+    if (!s || s->backend.empty())
+        return false;
+    const std::string runtime = core_backend::canonical_runtime_name(s->backend.c_str());
+    for (int i = 0; i < core_backend_caps::k_backend_caps_count; ++i) {
+        const auto& e = core_backend_caps::k_backend_caps[i];
+        if (runtime != e.name)
+            continue;
+        const std::string caps = std::string(",") + e.caps_csv + ",";
+        for (const char* verb : {",tts,", ",separate,", ",piano,", ",tab,", ",pitch,", ",chords,", ",beats,"})
+            if (caps.find(verb) != std::string::npos)
+                return false;
+        return true;
+    }
+    return false;
+}
+
+// One transcription for the utterance stream: the same path as
+// crispasr_session_transcribe_lang, minus the segment callbacks (partials would
+// fire them several times per utterance). Words are seconds relative to `pcm`.
+static bool session_transcribe_for_stream(crispasr_session* s, const std::string& lang, const float* pcm, int n,
+                                          core_utt_stream::Result& out) {
+    const char* l = lang.empty() ? nullptr : lang.c_str();
+    if (!session_language_satisfiable(s, l))
+        return false;
+    crispasr_session_result* r = transcribe_autochunk(s, pcm, n, l);
+    if (!r)
+        return false;
+    apply_session_hygiene(r, !s->hygiene_defer_merge);
+    apply_session_punc_model(s, r);
+    normalize_session_result_utf8(r);
+    out.text.clear();
+    out.words.clear();
+    for (const auto& seg : r->segments) {
+        out.text = core_utt_stream::join(out.text, seg.text);
+        for (const auto& w : seg.words)
+            out.words.push_back({core_utt_stream::trim(w.text), w.t0 / 100.0, w.t1 / 100.0});
+    }
+    crispasr_session_result_free(r);
+    return true;
+}
+
 CA_EXPORT int crispasr_session_stream_kind(crispasr_session* s) {
     if (!s)
         return 0;
@@ -12026,13 +12080,22 @@ CA_EXPORT int crispasr_session_stream_kind(crispasr_session* s) {
 #endif
 #if __has_include("moonshine_streaming.h")
 #ifdef CRISPASR_HAS_ONNX
-    if (s->moonshine_onnx_ctx)
-        return moonshine_onnx_incremental(s->moonshine_onnx_ctx) ? 2 : 0;
+    if (s->moonshine_onnx_ctx && moonshine_onnx_incremental(s->moonshine_onnx_ctx))
+        return 2;
 #endif
     if (s->moonshine_streaming_ctx)
         return 1;
 #endif
-    return 0;
+#ifdef CA_HAVE_HIKARI
+    if (s->hikari_ctx)
+        return 2; // persistent simultaneous-policy session
+#endif
+#ifdef CA_HAVE_PARAKEET
+    if (s->parakeet_ctx)
+        return 1; // rolling window over parakeet_transcribe_ex
+#endif
+    // 4: utterance stream (energy VAD + re-decode) over an offline backend.
+    return session_is_offline_asr(s) ? 4 : 0;
 }
 
 static int crispasr_stream_publish(crispasr_stream* w, const std::string& text) {
@@ -12343,6 +12406,42 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
         return w;
     }
 #endif
+    // Stream kind 4: any other ASR backend. step_ms paces the partial decodes
+    // (default 1 s); utterances longer than max(length_ms, 20 s) are committed
+    // at a word boundary; keep_ms (at least 0.5 s) is the pre-speech audio kept.
+    if (!translate && session_is_offline_asr(s)) {
+        auto* w = new crispasr_stream();
+        w->n_threads = n_threads;
+        core_utt_stream::Params p;
+        if (step_ms > 0)
+            p.partial_every_s = step_ms / 1000.0;
+        if (length_ms > 20000)
+            p.max_utt_s = length_ms / 1000.0;
+        p.preroll_s = std::max(0.5, keep_ms / 1000.0);
+        auto st = std::make_shared<core_utt_stream::Stream>(
+            [s, lang](const float* pcm, int n, bool /*want_words*/, core_utt_stream::Result& out) {
+                return session_transcribe_for_stream(s, lang, pcm, n, out);
+            },
+            p);
+        w->append = [w, st](const float* pcm, int n, bool flush) {
+            const int rc = st->feed(pcm, n, flush);
+            if (rc < 0)
+                return rc;
+            // committed text is a prefix of text(); it can grow while text() stays the same (a flush
+            // commits the partial), so update it before the change check.
+            w->committed_bytes = (int64_t)st->committed().size();
+            const std::string t = st->text();
+            if (t.empty() || t == w->out_text)
+                return 0;
+            w->out_text = t;
+            w->out_t0_s = 0.0;
+            w->out_t1_s = st->time_s();
+            w->has_output = true;
+            ++w->decode_counter;
+            return 1;
+        };
+        return w;
+    }
     return nullptr;
 }
 

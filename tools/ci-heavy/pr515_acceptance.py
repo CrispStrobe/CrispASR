@@ -137,7 +137,8 @@ def stream_text(session, packet):
 variants = [
     ('moonshine-streaming-tiny-de-onnx', 2), ('moonshine-streaming-small-de-onnx', 2),
     ('moonshine-streaming-tiny-de-onnx-f32', 2), ('moonshine-streaming-small-de-onnx-f32', 2),
-    ('moonshine-tiny-de-phreak87-onnx', 0), ('moonshine-tiny-de-dattazigzag', 0),
+    # Offline moonshine variants get the utterance stream (kind 4) since #636.
+    ('moonshine-tiny-de-phreak87-onnx', 4), ('moonshine-tiny-de-dattazigzag', 4),
     ('nemotron', 2), ('qwen3', 3),
 ]
 cache = SCRATCH / 'cache'
