@@ -6121,6 +6121,15 @@ set_tests_properties(test-server-tts PROPERTIES
     LABELS "live;server;tts"
     TIMEOUT 600)
 
+# ─── #634: Kokoro GGUF voice switching on a single HTTP server.
+add_test(NAME test-server-kokoro-voices
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server-kokoro-voices.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-server-kokoro-voices PROPERTIES
+    LABELS "live;server;tts;kokoro"
+    TIMEOUT 1500
+    SKIP_RETURN_CODE 77)
+
 # ─── test-server-progress — live: GET /progress contract (#408): idle -1,
 # busy with 0..100 during a running job, reset after, and auth-gated like the
 # other introspection routes. Auto-discovers a small whisper/moonshine model;
