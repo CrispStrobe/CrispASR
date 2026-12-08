@@ -938,7 +938,7 @@ TEST_CASE("registry: confucius4-r2t2 is pinned to the published Q4_K revision", 
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("confucius4-r2t2", e));
     REQUIRE(e.filename == "confucius4-r2t2-q4_k.gguf");
-    REQUIRE(e.url.find("/resolve/6a9aa41833f577a7a2f5d0a2ed61d8250c0c57b4/") != std::string::npos);
+    REQUIRE(e.url.find("/resolve/4daf5d9602fbb044c30ee40b6170f5d43c36ee85/") != std::string::npos);
     REQUIRE(std::string(e.license).find("NetEase Youdao") != std::string::npos);
 }
 

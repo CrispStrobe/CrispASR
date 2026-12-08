@@ -276,16 +276,16 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/index-echo-9b-GGUF/resolve/main/index-echo-9b-decoder-f16.gguf", "~16.69 GiB"},
 
     {"qwen3", "qwen3-asr-0.6b-q4_k.gguf",
-     "https://huggingface.co/cstr/qwen3-asr-0.6b-GGUF/resolve/main/qwen3-asr-0.6b-q4_k.gguf", "~500 MB", nullptr, nullptr},
+     "https://huggingface.co/cstr/qwen3-asr-0.6b-GGUF/resolve/0ad0cd8fb1ac09d2b76233443afd7a2982ec7d1c/qwen3-asr-0.6b-q4_k.gguf", "~670 MB", nullptr, nullptr},
     {"qwen3-1.7b", "qwen3-asr-1.7b-q4_k.gguf",
-     "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/resolve/main/qwen3-asr-1.7b-q4_k.gguf",
-     "~1.3 GB", nullptr, nullptr},
+     "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/resolve/e03b1343bb603f92efe9318381465c080634f4f6/qwen3-asr-1.7b-q4_k.gguf",
+     "~1.6 GB", nullptr, nullptr},
     // confucius4-r2t2 (#445) — NetEase Youdao's streaming Qwen3-ASR-1.7B
     // fine-tune (tied lm_head). Carries qwen3asr.streaming_recipe=r2t2, which
     // enables the prefix-rollback realtime session (CrispasrRealtimeSession).
     // Weights are under the NetEase Youdao Model Use License, not open source.
     {"confucius4-r2t2", "confucius4-r2t2-q4_k.gguf",
-     "https://huggingface.co/cstr/confucius4-r2t2-GGUF/resolve/6a9aa41833f577a7a2f5d0a2ed61d8250c0c57b4/confucius4-r2t2-q4_k.gguf", "~1.5 GB", nullptr,
+     "https://huggingface.co/cstr/confucius4-r2t2-GGUF/resolve/4daf5d9602fbb044c30ee40b6170f5d43c36ee85/confucius4-r2t2-q4_k.gguf", "~1.6 GB", nullptr,
      nullptr, nullptr, "NetEase Youdao Model Use License (see https://huggingface.co/cstr/confucius4-r2t2-GGUF)"},
     // raon-speech (#455) — KRAFTON/Raon-Speech-9B, speech-to-text subset only
     // (Qwen3-Omni audio tower + EmbeddingAdaptor + Qwen3 36L LLM); runs on the
@@ -301,15 +301,15 @@ constexpr Entry k_registry[] = {
     // control tokens <digits><nofiller><verbatim> in the system turn via
     // qwen3asr.system_prefix). 45 languages. Apache-2.0.
     {"rumble-2-flash", "rumble-2-flash-q4_k.gguf",
-     "https://huggingface.co/cstr/rumble-2-flash-GGUF/resolve/main/rumble-2-flash-q4_k.gguf", "~400 MB", nullptr,
+     "https://huggingface.co/cstr/rumble-2-flash-GGUF/resolve/4e3ff0e297d37c65f265c65f12f1a5aa3c526c4a/rumble-2-flash-q4_k.gguf", "~470 MB", nullptr,
      nullptr},
     // oruk-fourier-2b (#623) — oruk/oruk-fourier-2b, an English fine-tune of
     // Qwen3-ASR-1.7B on the standard qwen3 runtime. F16 matches the original
     // qwen_asr package at every stage. CC-BY-NC-4.0: NON-COMMERCIAL, so -m auto
     // needs --accept-license cc-by-nc-4.0 (or CRISPASR_ACCEPT_LICENSE).
     {"oruk-fourier-2b", "oruk-fourier-2b-q4_k.gguf",
-     "https://huggingface.co/cstr/oruk-fourier-2b-GGUF/resolve/5b1ecd066066739381e88173f77e1ca299ece7e6/oruk-fourier-2b-q4_k.gguf",
-     "~1.5 GB", nullptr, nullptr, nullptr,
+     "https://huggingface.co/cstr/oruk-fourier-2b-GGUF/resolve/cf9298143655d4e1f78adcb9c4434de79d4d3f80/oruk-fourier-2b-q4_k.gguf",
+     "~1.6 GB", nullptr, nullptr, nullptr,
      "CC-BY-NC-4.0 — NON-COMMERCIAL use only (oruk/oruk-fourier-2b, https://huggingface.co/oruk/oruk-fourier-2b)"},
     // Qwen3-ASR-1.7B fine-tuned for Japanese anime/galgame speech (Apache-2.0).
     // Same architecture as qwen3-1.7b; uses the standard qwen3 backend.
