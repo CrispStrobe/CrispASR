@@ -58,11 +58,15 @@ struct TempVoices {
 };
 } // namespace
 
-extern "C" kokoro_context_params test634_context_default_params() { return {}; }
+extern "C" kokoro_context_params test634_context_default_params() {
+    return {};
+}
 extern "C" test634_context* test634_init_from_file(const char*, kokoro_context_params) {
     return new test634_context;
 }
-extern "C" void test634_free(test634_context* ctx) { delete ctx; }
+extern "C" void test634_free(test634_context* ctx) {
+    delete ctx;
+}
 extern "C" int test634_load_voice_pack(test634_context* ctx, const char* path) {
     ++loads;
     last_path = path;
@@ -88,11 +92,21 @@ extern "C" float* test634_synthesize(test634_context* ctx, const char*, int* n) 
 extern "C" float* test634_synthesize_phonemes(test634_context* ctx, const char* text, int* n) {
     return test634_synthesize(ctx, text, n);
 }
-extern "C" void test634_pcm_free(float* pcm) { std::free(pcm); }
-extern "C" int test634_resolve_model_for_lang(const char*, const char*, char*, int) { return 1; }
-extern "C" int test634_resolve_fallback_voice(const char*, const char*, char*, int, char*, int) { return 1; }
-extern "C" bool test634_lang_has_native_voice(const char*) { return true; }
-extern "C" bool test634_lang_is_german(const char*) { return false; }
+extern "C" void test634_pcm_free(float* pcm) {
+    std::free(pcm);
+}
+extern "C" int test634_resolve_model_for_lang(const char*, const char*, char*, int) {
+    return 1;
+}
+extern "C" int test634_resolve_fallback_voice(const char*, const char*, char*, int, char*, int) {
+    return 1;
+}
+extern "C" bool test634_lang_has_native_voice(const char*) {
+    return true;
+}
+extern "C" bool test634_lang_is_german(const char*) {
+    return false;
+}
 
 TEST_CASE("#634 Kokoro resolves and switches requested voice packs on one backend", "[unit][kokoro]") {
     TempVoices files;
@@ -130,9 +144,8 @@ TEST_CASE("#634 Kokoro resolves and switches requested voice packs on one backen
     // Streaming fallback shares synthesize(), hence the same voice selection.
     p.tts_voice = "kokoro-voice-af_heart";
     std::vector<float> streamed;
-    backend->synthesize_streaming("hello", p, [&](const float* pcm, int n, bool) {
-        streamed.insert(streamed.end(), pcm, pcm + n);
-    });
+    backend->synthesize_streaming(
+        "hello", p, [&](const float* pcm, int n, bool) { streamed.insert(streamed.end(), pcm, pcm + n); });
     CHECK(streamed == std::vector<float>{1.0f});
 }
 
