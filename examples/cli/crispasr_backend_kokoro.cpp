@@ -10,6 +10,8 @@
 
 #include "crispasr_backend.h"
 #include "crispasr_backend_utils.h"
+#include "crispasr_voice_provenance.h"
+#include "core/tts_voice_policy.h"
 #include "whisper_params.h"
 
 #include "kokoro.h"
@@ -71,6 +73,7 @@ public:
     }
 
     bool init(const whisper_params& p) override {
+        shutdown();
         kokoro_context_params cp = kokoro_context_default_params();
         cp.n_threads = p.n_threads;
         cp.verbosity = p.no_prints ? 0 : 1;
@@ -95,12 +98,13 @@ public:
         if (!ctx_ || text.empty())
             return {};
 
-        // Voice pack: load once on first call. Required — without it, synthesis
-        // returns nullptr (predictor needs a (style_pred, style_dec) reference).
-        // Resolution order: --voice (explicit) → ff_siwis fallback for non-native
-        // languages → sibling kokoro-voice-af_heart.gguf (auto-download default
-        // companion) → empty (synthesis will fail with a clear error).
-        std::string voice_path = params.tts_voice;
+        // Resolve the request independently of the voice already resident in
+        // this model context (#634). Use the same bare-name resolver as the
+        // server provenance/consent gate, so /v1/voices stems name the same GGUF
+        // at both layers. Explicit CLI paths remain unchanged.
+        // Resolution order: --voice (explicit) → language fallback → sibling
+        // kokoro-voice-af_heart.gguf (auto-download companion).
+        std::string voice_path = crispasr_voice::resolve_voice_path(params.tts_voice, params.tts_voice_dir);
         if (voice_path.empty() && !params.language.empty() && params.language != "auto" &&
             !crispasr_kokoro_lang_has_native_voice(params.language.c_str())) {
             std::string picked;
@@ -154,12 +158,23 @@ public:
                 voice_path = std::move(candidate);
             }
         }
-        if (!voice_loaded_ && !voice_path.empty()) {
+        // Never synthesize with a previous request's pack when the current
+        // request has no usable default, or its explicitly selected pack fails.
+        if (voice_path.empty()) {
+            loaded_voice_key_.clear();
+            fprintf(stderr, "crispasr[kokoro]: no voice pack found; pass --voice <path> or configure --voice-dir\n");
+            return {};
+        }
+        // Include the file identity so replacing/deleting a pack in a running
+        // server does not leave the old voice cached under the same name.
+        const std::string voice_key = voice_path + '\x01' + core_tts_voice::reference_file_key(voice_path);
+        if (voice_key != loaded_voice_key_) {
             if (kokoro_load_voice_pack(ctx_, voice_path.c_str()) != 0) {
+                loaded_voice_key_.clear();
                 fprintf(stderr, "crispasr[kokoro]: failed to load voice pack '%s'\n", voice_path.c_str());
                 return {};
             }
-            voice_loaded_ = true;
+            loaded_voice_key_ = voice_key;
         }
 
         // Apply per-request speaking rate / duration scaling. Explicitly reset
@@ -187,12 +202,12 @@ public:
             kokoro_free(ctx_);
             ctx_ = nullptr;
         }
-        voice_loaded_ = false;
+        loaded_voice_key_.clear();
     }
 
 private:
     kokoro_context* ctx_ = nullptr;
-    bool voice_loaded_ = false;
+    std::string loaded_voice_key_;
     bool is_german_backbone_ = false;
 };
 
