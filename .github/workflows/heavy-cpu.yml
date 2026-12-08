@@ -77,7 +77,7 @@ permissions:
 
 # One run per script at a time; a second dispatch queues instead of racing.
 concurrency:
-  group: heavy-cpu-${{ inputs.script == 'tools/ci-heavy/index_echo_validate.py' && inputs.validation_group || inputs.script }}
+  group: heavy-cpu-${{ inputs.script == 'tools/ci-heavy/index_echo_validate.py' && inputs.validation_group || format('{0} {1}', inputs.script, inputs.args) }}
   cancel-in-progress: false
 
 jobs:

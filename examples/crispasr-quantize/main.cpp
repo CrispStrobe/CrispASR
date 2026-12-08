@@ -1302,14 +1302,16 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         }
 
         // Qwen3-ASR sub-6-bit recipe (see qwen3asr_plain_q4 above).
-        if (is_qwen3_asr && !qwen3asr_plain_q4 && should_quantize && ggml_is_quantized(target_types[i]) &&
-            target_types[i] != GGML_TYPE_Q8_0 && target_types[i] != GGML_TYPE_Q6_K) {
+        // Keyed on the requested type, not target_types[i]: the audio floor
+        // above has already moved the front-end projections to Q8_0.
+        if (is_qwen3_asr && !qwen3asr_plain_q4 && should_quantize && ggml_is_quantized(qtype) &&
+            qtype != GGML_TYPE_Q8_0 && qtype != GGML_TYPE_Q6_K && ggml_is_quantized(target_types[i])) {
             const bool llm_sensitive =
                 sname.rfind("blk.", 0) == 0 &&
                 (sname.size() >= 14 &&
                  (sname.compare(sname.size() - 14, 14, ".attn_v.weight") == 0 ||
                   (sname.size() >= 16 && sname.compare(sname.size() - 16, 16, ".ffn_down.weight") == 0)));
-            if (llm_sensitive && ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
+            if (llm_sensitive && target_types[i] != GGML_TYPE_Q8_0 && ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
                 target_types[i] = GGML_TYPE_Q6_K;
             if (sname == "audio.conv_out.weight" || sname == "audio.proj1.weight" || sname == "audio.proj2.weight")
                 target_types[i] = GGML_TYPE_F16;
