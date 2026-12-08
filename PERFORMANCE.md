@@ -1,3 +1,26 @@
+## Cohere Transcribe 2 Nano on Metal vs other runtimes — 2026-12-08 (#638)
+
+Apple M1, warm in-process (one session, repeated calls), Nano Q8_0, median of 3
+interleaved rounds. The machine was shared (load 59-136), so compare ratios, not
+absolute times; an earlier run at load 100-190 overstated every gap.
+
+| Clip | cohere-metal (Swift + hand-written Metal, 4-bit decoder) | CrispASR, K-step pipelined (#638) | CrispASR before #638 |
+|---|---|---|---|
+| English 10 s | 186 ms | 301 ms (1.62x) | 349 ms (1.88x) |
+| German 25 s | 384 ms | 782 ms (2.04x) | 998 ms (2.60x) |
+| English 153 s | 3.74 s | 5.05 s (1.35x) | 5.31 s (1.42x) |
+
+- mlx-audio was 1-2x slower than CrispASR on short clips and 2-4x on long ones;
+  Transformers fp16 on MPS 2.1-2.5x slower.
+- What is left of the gap is GPU time per decoder step: ~2.75 ms (Q8_0) vs ~2.4 ms
+  with cohere-metal's 4-bit decoder. Host work per K-step block (4 steps, 984
+  nodes) is ~1.9 ms of Metal encoding plus ~0.3 ms of allocation, inputs and
+  readback; #638 overlaps it with the GPU.
+- A Q4_K decoder (encoder Q8_0) cut decode ~20% but matched only 45/58 parity
+  clips exactly (CER 0.309%) against Q8_0's 56/58 (0.019%): not a default.
+- `crispasr_session_set_word_timestamps(s, 0)` (#637) skips the timestamp pass:
+  968 -> 825 ms (-15%) on a 24 s clip, identical text.
+
 ## 2026-10-24 — Granite Speech5 Q4_K precision qualification
 
 The selected mixed Q4_K file is4,074,560,192 bytes versus5,581,888,128 for F16
