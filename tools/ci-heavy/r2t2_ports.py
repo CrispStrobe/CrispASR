@@ -59,6 +59,11 @@ def timed(cmd, log, rss=False, env=None):
 
 
 def text_of(stdout):
+    # transcribe-cli -q still prints its audio/model header; the transcript is
+    # the "text:" field, ended by "detected-language:" or "realtime:".
+    m = re.search(r"^text:\s*(.*?)\s*^(?:detected-language|realtime):", stdout, re.S | re.M)
+    if m:
+        return " ".join(ln.strip() for ln in m.group(1).splitlines() if ln.strip())
     lines = [ln.strip() for ln in stdout.splitlines() if ln.strip()]
     lines = [ln for ln in lines if not ln.startswith(("[", "crispasr", "transcribe", "qwen_asr:"))]
     return " ".join(lines)
