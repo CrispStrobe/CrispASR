@@ -20,8 +20,8 @@
 namespace {
 
 bool wants_word_timestamps(const whisper_params& p) {
-    return !p.no_timestamps || p.output_wts || p.output_jsn || p.output_jsn_full || p.output_srt ||
-           p.output_vtt || p.output_lrc || p.output_csv || p.max_len > 0 || p.split_on_punct || p.diarize;
+    return !p.no_timestamps || p.output_wts || p.output_jsn || p.output_jsn_full || p.output_srt || p.output_vtt ||
+           p.output_lrc || p.output_csv || p.max_len > 0 || p.split_on_punct || p.diarize;
 }
 
 class CohereV2Backend : public CrispasrBackend {
