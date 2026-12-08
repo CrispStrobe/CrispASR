@@ -2981,8 +2981,8 @@ extern "C" int kokoro_load_voice_pack(struct kokoro_context* ctx, const char* pa
     }
 
     vp.pack = it->second;
-    if (vp.pack->type != GGML_TYPE_F32 || vp.pack->ne[0] != 256 || vp.pack->ne[1] != 1 ||
-        vp.pack->ne[2] <= 0 || vp.pack->ne[3] != 1) {
+    if (vp.pack->type != GGML_TYPE_F32 || vp.pack->ne[0] != 256 || vp.pack->ne[1] != 1 || vp.pack->ne[2] <= 0 ||
+        vp.pack->ne[3] != 1) {
         fprintf(stderr, "kokoro: voice pack '%s' has invalid 'voice.pack' shape or type\n", path);
         core_gguf::free_weights(wl);
         return -1;
