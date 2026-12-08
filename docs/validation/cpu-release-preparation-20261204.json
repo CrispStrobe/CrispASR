@@ -27,7 +27,8 @@
     "python_syntax": "PASS",
     "diff_check": "PASS",
     "native_build": "UNRUN locally",
-    "models": "UNRUN locally"
+    "models": "UNRUN locally",
+    "package_startup": "PASS: archived CLI --version/--help, quantizer expected no-argument usage; no model executed, fresh cgroup<=3.8GiB and projected>=1GiB reserve"
   },
   "source_hashes": {
     "tools/ci-heavy/server_disconnect_acceptance.py": "54cfe739e80ee179ecf4f99357f1fcc2dbe61ce0ea242a07a164a9c7b090030d",
@@ -50,7 +51,17 @@
           "steps": 0
         }
       ],
-      "runtime_acceptance": "UNRUN at queued snapshot"
+      "runtime_acceptance": "UNRUN at queued snapshot",
+      "terminal_conclusion": "failure",
+      "actual_result": {
+        "native_build": "PASS",
+        "speaker_labels_ctest": "1/1 PASS",
+        "harness_error": "New CTest summary omits redundant zero-failure clause; old regex rejected actual passing test",
+        "model_downloads": "UNRUN",
+        "http_cases": [],
+        "artifact_id": 15819367591,
+        "artifact_zip_sha256_metadata": "daf5aeeabfca669918b793274df489f718d82d74af4cc2886f7de311883e5ba5"
+      }
     },
     "linux_package_dry_run": {
       "id": 47284943826,
@@ -332,7 +343,7 @@
           "steps": 0
         }
       ],
-      "candidate_assets": "No artifact in latest readback; build-linux in progress after successful checkout/dependency install. Package/upload not executed yet.",
+      "candidate_assets": "PASS: artifact15816454815, independent static/dependency/notice/CLI-startup audit passed. This is v0.8.55 sourcec0f dry-run archive, not published v0.8.56.",
       "latest_run_status": "queued",
       "latest_job_snapshot": [
         {
@@ -430,10 +441,119 @@
           ],
           "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826/job/144879249004"
         }
-      ]
+      ],
+      "terminal_conclusion": "success",
+      "independent_audit": {
+        "source": "c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38",
+        "run": 47284943826,
+        "artifact_id": 15816454815,
+        "artifact_zip_digest_metadata": "sha256:652b77f8e4459972f108b798505fc313c62d57cec99af79fb29f5d9083e17edc",
+        "archive_sha256": "c5c31ab3ef05fba9414821d03c8b65e5202959e4af0e3f6e8a078a1c858733cf",
+        "admission_memory_current": 1963671552,
+        "process_virtual_limit": 536870912,
+        "headroom_projected_bytes": 2868166656,
+        "host_isa": {
+          "avx2": true,
+          "fma": true,
+          "f16c": true
+        },
+        "files": {
+          "LICENSE": {
+            "bytes": 1184,
+            "sha256": "aa918fb53ff1948e12cdae8136e045210fb6db222a1f6f0c14bad48e6de2100e",
+            "symlink": false
+          },
+          "THIRD_PARTY_NOTICES.txt": {
+            "bytes": 53350,
+            "sha256": "57ce6c4c433489e76ed9e85b425a1f085a2e3d126d628dc60f9e4d4303b18ae0",
+            "symlink": false
+          },
+          "crispasr": {
+            "bytes": 33415040,
+            "sha256": "f2556427ad2b357fafd6f9d955015ba6b7c89eb0efc4df7d0a11ead7cb650394",
+            "symlink": false
+          },
+          "crispasr-quantize": {
+            "bytes": 29746328,
+            "sha256": "dc255faf7128602598565e36c74ef621711a00e8189fa4a8ab58bae2aa05aade",
+            "symlink": false
+          },
+          "libc2pa_c.so": {
+            "bytes": 22118968,
+            "sha256": "903a9d66ac448ef488e3129a5e41807fe849c9d0384623c8881bb7223b683ba8",
+            "symlink": false
+          },
+          "libgfortran.so.5": {
+            "bytes": 3041224,
+            "sha256": "1f88b664f788e688d0999b6ef01a0e92afdf2bcfe9955ff0d34447ce86b54624",
+            "symlink": false
+          },
+          "libgomp.so.1": {
+            "bytes": 317376,
+            "sha256": "4427bcbbc6faac6eaa4e8906ea4668e1615c9cfdff442549a8f5b49c3639217f",
+            "symlink": false
+          },
+          "libopenblas.so.0": {
+            "bytes": 38433296,
+            "sha256": "a8bd40c188fa20362bc1d5728a21370211c5203ddb7d689ebffe8aae0c57eb0a",
+            "symlink": false
+          },
+          "libquadmath.so.0": {
+            "bytes": 293488,
+            "sha256": "aae16e635cf513d7cb1a809b26d7b544a05b44558da271ccc4def7240a295bd4",
+            "symlink": false
+          }
+        },
+        "commands": [
+          {
+            "label": "dependency-audit",
+            "returncode": 0
+          },
+          {
+            "label": "cli-version",
+            "returncode": 0
+          },
+          {
+            "label": "cli-help",
+            "returncode": 0
+          },
+          {
+            "label": "quantizer-usage",
+            "returncode": 1,
+            "expected_returncode": 1,
+            "scope": "Expected no-argument usage path of actual examples/crispasr-quantize target; no model loaded or quantized"
+          }
+        ],
+        "model_execution": false,
+        "cuda_proof": false,
+        "notices_exact_source_match": true,
+        "help_has_no_speaker_labels": true,
+        "complete": true,
+        "retained_audit_error": "Initial assertion expected examples/quantize legacy usage; actual package uses examples/crispasr-quantize/main.cpp. Raw first output preserved; corrected check records actual rc1/current usage. No loader failure demonstrated."
+      },
+      "publication": "Attach/Create Release/Set release notes skipped; no release published"
     }
   },
-  "blocker": "Linux CPU build is executing; no package artifact yet. CPU HTTP acceptance still queued with steps[]. CUDA version2 still QUEUED. No current-source runtime or package acceptance result yet.",
-  "next_action": "Use terminal hosted results; preserve bounded failure logs or actual artifacts. Require real five-case result and existing #617 CTest, inspect Linux candidate dependency closure/notices/loader before acceptance. No duplicate dispatch or publication.",
-  "followup_observed_at": "2026-12-04T07:05:32.773818+00:00"
+  "blocker": "Corrected exact-source HTTP acceptance47345251383 awaits runner; no actual cancellation/model proof yet. CUDA version2 remains unproven at prior QUEUED readback. Other platform/wheel/final tag-target gates UNRUN.",
+  "next_action": "Read corrected existing run terminal result, preserve failure/raw proof, require all five real HTTP cases. Retain successful Linux artifact without rebuild. No unchanged retry, duplicate GPU run, model port or publication.",
+  "followup_observed_at": "2026-12-04T07:05:32.773818+00:00",
+  "terminal_observed_at": "2026-12-04T13:37:08.032347+00:00",
+  "corrected_acceptance": {
+    "id": 47345251383,
+    "url": "https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383",
+    "head": "f0b18d9f1a49df9adad01f4dfb4b98fcf76cf8c1",
+    "status": "queued",
+    "change": "Only CTest result-summary parser accepts both actual formats; zero/nonpassing/missing summaries still rejected; checked subprocess rc unchanged",
+    "prior_runtime_source_hashes_unchanged": true,
+    "pure_controls": {
+      "passed": 11,
+      "failed": 0
+    },
+    "privacy": {
+      "passed": 5,
+      "skipped": 0
+    },
+    "http_acceptance": "UNRUN pending worker",
+    "worker_sha256": "ba1badf8c90bbd5d3a16b793debf40ecc0089423fd709d2f93b7cd3c0ae3d525"
+  }
 }

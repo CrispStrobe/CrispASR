@@ -94,6 +94,7 @@ inline const entry* table(size_t* n_out) {
         // runtime and its GGUF architecture is plain "cohere"/"cohere-transcribe".
         {"cohere",                    "cohere"},
         {"cohere-transcribe",         "cohere"},
+        {"cohere-transcribe-v2",      "cohere_v2"},
         {"qwen3-asr",                 "qwen3"},
         {"qwen3_asr",                 "qwen3"},
         {"qwen3asr",                  "qwen3"},

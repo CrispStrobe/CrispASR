@@ -2939,6 +2939,9 @@ extern "C" int kokoro_load_voice_pack(struct kokoro_context* ctx, const char* pa
     if (!ctx || !path)
         return -1;
 
+    // Stage the replacement before changing the resident pack. A failed
+    // request must not leave the context with a half-loaded voice (#634).
+    kokoro_voice_pack vp;
     // Read voice metadata: kokoro_voice.{name,max_phonemes,style_dim}.
     {
         gguf_context* g = core_gguf::open_metadata(path);
@@ -2955,19 +2958,10 @@ extern "C" int kokoro_load_voice_pack(struct kokoro_context* ctx, const char* pa
             return -1;
         }
 
-        kokoro_voice_pack vp;
         vp.name = core_gguf::kv_str(g, "kokoro_voice.name", "");
         vp.max_phonemes = core_gguf::kv_u32(g, "kokoro_voice.max_phonemes", 0);
         vp.style_dim = core_gguf::kv_u32(g, "kokoro_voice.style_dim", 0);
         gguf_free(g);
-
-        // Replace any previously-loaded pack.
-        if (ctx->vp.vp_buf_w)
-            core_gguf::release_weight_buffer(ctx->vp.vp_buf_w);
-        if (ctx->vp.vp_ctx_w)
-            ggml_free(ctx->vp.vp_ctx_w);
-        ctx->vp = std::move(vp);
-        ctx->vp_loaded = false;
     }
 
     // Load the single F32 tensor `voice.pack`. Use the main `backend` so
@@ -2982,15 +2976,35 @@ extern "C" int kokoro_load_voice_pack(struct kokoro_context* ctx, const char* pa
     auto it = wl.tensors.find("voice.pack");
     if (it == wl.tensors.end() || !it->second) {
         fprintf(stderr, "kokoro: voice pack '%s' missing 'voice.pack' tensor\n", path);
-        core_gguf::release_weight_buffer(wl.buf);
-        ggml_free(wl.ctx);
+        core_gguf::free_weights(wl);
         return -1;
     }
 
-    ctx->vp.tensors = std::move(wl.tensors);
-    ctx->vp.pack = it->second;
-    ctx->vp.vp_ctx_w = wl.ctx;
-    ctx->vp.vp_buf_w = wl.buf;
+    vp.pack = it->second;
+    if (vp.pack->type != GGML_TYPE_F32 || vp.pack->ne[0] != 256 || vp.pack->ne[1] != 1 || vp.pack->ne[2] <= 0 ||
+        vp.pack->ne[3] != 1) {
+        fprintf(stderr, "kokoro: voice pack '%s' has invalid 'voice.pack' shape or type\n", path);
+        core_gguf::free_weights(wl);
+        return -1;
+    }
+    vp.tensors = std::move(wl.tensors);
+    vp.vp_ctx_w = wl.ctx;
+    vp.vp_buf_w = wl.buf;
+
+    // Synthesis is synchronous, but the schedulers can still retain graph
+    // allocations referencing the previous pack. Drop those before releasing
+    // its weight buffer, then publish the fully loaded replacement.
+    if (ctx->vp_loaded) {
+        if (ctx->gen_sched)
+            ggml_backend_sched_reset(ctx->gen_sched);
+        if (ctx->sched)
+            ggml_backend_sched_reset(ctx->sched);
+    }
+    if (ctx->vp.vp_buf_w)
+        core_gguf::release_weight_buffer(ctx->vp.vp_buf_w);
+    if (ctx->vp.vp_ctx_w)
+        ggml_free(ctx->vp.vp_ctx_w);
+    ctx->vp = std::move(vp);
     ctx->vp_loaded = true;
 
     if (ctx->params.verbosity >= 1) {

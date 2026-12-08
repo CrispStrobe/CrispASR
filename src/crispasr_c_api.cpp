@@ -152,6 +152,10 @@
 #include "cohere.h"
 #define CA_HAVE_COHERE 1
 #endif
+#if __has_include("cohere_v2.h")
+#include "cohere_v2.h"
+#define CA_HAVE_COHERE_V2 1
+#endif
 #if __has_include("granite_speech.h")
 #include "granite_speech.h"
 #include "core/granite_prompt.h"
@@ -2248,6 +2252,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_HIGGS_STT
     higgs_stt_context* higgs_ctx = nullptr;
 #endif
+#ifdef CA_HAVE_COHERE_V2
+    cohere_v2_context* cohere_v2_ctx = nullptr;
+#endif
 #ifdef CA_HAVE_COHERE
     cohere_context* cohere_ctx = nullptr;
 #endif
@@ -3162,6 +3169,21 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         p.flash_attn = g_open_flash_attn_tls;
         s->higgs_ctx = higgs_stt_init_from_file(model_path, p);
         if (!s->higgs_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
+#ifdef CA_HAVE_COHERE_V2
+    if (s->backend == "cohere_v2") {
+        cohere_v2_context_params p = cohere_v2_context_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        p.word_timestamps = true; // the model's own CTC + word boundary heads
+        s->cohere_v2_ctx = cohere_v2_init_from_file(model_path, p);
+        if (!s->cohere_v2_ctx) {
             delete s;
             return nullptr;
         }
@@ -5242,7 +5264,7 @@ CA_EXPORT int crispasr_session_output_channels(crispasr_session* s) {
     return crispasr_session_output_sample_rate(s) > 0 ? 1 : 0;
 }
 
-// CTC vocabulary access (Omni CTC backend). Surfaces the SentencePiece pieces
+// CTC vocabulary access. Surfaces the vocabulary pieces
 // already loaded from the GGUF so callers can detokenize a greedy CTC decode
 // over crispasr_session_result_logits. Returns 0 / "" for other backends.
 CA_EXPORT int crispasr_session_n_vocab(crispasr_session* s) {
@@ -5259,6 +5281,10 @@ CA_EXPORT int crispasr_session_n_vocab(crispasr_session* s) {
 #ifdef CA_HAVE_CTC
     if ((s->backend == "canary-ctc" || s->backend == "fastconformer-ctc") && s->ctc_ctx)
         return canary_ctc_n_vocab(s->ctc_ctx);
+#endif
+#ifdef CA_HAVE_FIRERED
+    if (s->firered_ctx)
+        return firered_asr_n_ctc_vocab((firered_asr_context*)s->firered_ctx);
 #endif
     return 0;
 }
@@ -5279,6 +5305,13 @@ CA_EXPORT const char* crispasr_session_token_text(crispasr_session* s, int id) {
 #ifdef CA_HAVE_CTC
     if ((s->backend == "canary-ctc" || s->backend == "fastconformer-ctc") && s->ctc_ctx)
         return canary_ctc_token_text(s->ctc_ctx, id);
+#endif
+#ifdef CA_HAVE_FIRERED
+    auto* firered = (firered_asr_context*)s->firered_ctx;
+    if (id >= 0 && id < firered_asr_n_ctc_vocab(firered)) {
+        const char* piece = firered_asr_token_text(firered, id);
+        return piece ? piece : "";
+    }
 #endif
     return "";
 }
@@ -5332,6 +5365,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_COHERE
     list += ",cohere";
+#endif
+#ifdef CA_HAVE_COHERE_V2
+    list += ",cohere_v2";
 #endif
 #ifdef CA_HAVE_GRANITE
     list += ",granite,granite-4.1,granite-4.1-plus,granite-4.1-nar";
@@ -7675,6 +7711,49 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         return r;
     }
 #endif
+#ifdef CA_HAVE_COHERE_V2
+    if (s->backend == "cohere_v2" && s->cohere_v2_ctx) {
+        // One language (or "auto": the model detects it but doesn't report it); per-call wins, sticky next.
+        // Transcript mode is the model's default (verbatim) until a session setter exists.
+        const std::string src = lang_set ? lang : s->source_language;
+        if (s->beam_size_explicit)
+            cohere_v2_set_beam_size(s->cohere_v2_ctx, s->beam_size);
+        cohere_v2_result* cr =
+            cohere_v2_transcribe_ex(s->cohere_v2_ctx, pcm, n_samples, src.empty() ? nullptr : src.c_str(), nullptr);
+        if (!cr) {
+            delete r;
+            return nullptr;
+        }
+        crispasr_session_seg seg;
+        seg.text = cr->text ? cr->text : "";
+        seg.t0 = 0;
+        seg.t1 = (int64_t)((double)n_samples * 100.0 / 16000.0);
+        std::vector<ca_token_record> toks;
+        toks.reserve((size_t)cr->n_tokens);
+        for (int i = 0; i < cr->n_tokens; i++) {
+            ca_token_record tk;
+            std::string t = cohere_v2_token_text(s->cohere_v2_ctx, cr->tokens[i]);
+            for (size_t pos = 0; (pos = t.find("\xE2\x96\x81", pos)) != std::string::npos;)
+                t.replace(pos, 3, " ");
+            tk.text = t;
+            tk.p = std::exp(cr->token_logprobs[i]); // no native token times (-1)
+            toks.push_back(std::move(tk));
+        }
+        _fire_token_callbacks(s, toks);
+        // measured word times from the model's timestamp heads, not estimated from tokens
+        for (int i = 0; i < cr->n_words; i++) {
+            crispasr_session_seg::word w;
+            w.text = cr->words[i].text;
+            w.t0 = (int64_t)std::lround(cr->words[i].t0 * 100.0f);
+            w.t1 = (int64_t)std::lround(cr->words[i].t1 * 100.0f);
+            seg.words.push_back(std::move(w));
+        }
+        seg.tokens = std::move(toks);
+        cohere_v2_result_free(cr);
+        r->segments.push_back(std::move(seg));
+        return r;
+    }
+#endif
 #ifdef CA_HAVE_COHERE
     if (s->backend == "cohere" && s->cohere_ctx) {
         // Cohere takes a single `lang` (source); per-call wins, sticky next.
@@ -8395,19 +8474,25 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             firered_asr_set_beam_size((firered_asr_context*)s->firered_ctx, s->beam_size);
         }
+        auto* ctx = (firered_asr_context*)s->firered_ctx;
         firered_asr_result* fr =
-            firered_asr_transcribe_with_probs((firered_asr_context*)s->firered_ctx, pcm, n_samples);
-        if (!fr || !fr->text) {
-            if (fr)
-                firered_asr_result_free(fr);
+            s->return_logits ? firered_asr_transcribe_with_ctc_logits(ctx, pcm, n_samples, r->logits, r->n_logit_vocab)
+                             : firered_asr_transcribe_with_probs(ctx, pcm, n_samples);
+        if (!fr) {
             delete r;
             return nullptr;
+        }
+        if (r->n_logit_vocab > 0)
+            r->n_logit_frames = (int)(r->logits.size() / (size_t)r->n_logit_vocab);
+        if (!fr->text) {
+            firered_asr_result_free(fr);
+            return r;
         }
         std::vector<ca_token_record> toks;
         toks.reserve((size_t)fr->n_tokens);
         for (int i = 0; i < fr->n_tokens; i++) {
             ca_token_record tk;
-            const char* piece = firered_asr_token_text((firered_asr_context*)s->firered_ctx, fr->token_ids[i]);
+            const char* piece = firered_asr_token_text(ctx, fr->token_ids[i]);
             if (piece) {
                 std::string p = piece;
                 for (size_t ci = 0; ci < p.size(); ci++) {
@@ -8425,9 +8510,9 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             tk.p = fr->token_probs[i];
             toks.push_back(std::move(tk));
         }
-        char* text = strdup(fr->text);
+        auto* result = package_with_tokens(fr->text, std::move(toks));
         firered_asr_result_free(fr);
-        return package_with_tokens(text, std::move(toks));
+        return result;
     }
 #endif
 #ifdef CA_HAVE_HIKARI
@@ -9731,11 +9816,12 @@ CA_EXPORT float crispasr_session_result_segment_no_speech_prob(crispasr_session_
 
 // Per-frame CTC logits (opted in via crispasr_session_set_return_logits) for
 // backends that produce a dense CTC grid (Omni CTC, wav2vec2/hubert/data2vec,
-// canary-ctc). Shape is n_logit_vocab × n_logit_frames;
+// canary-ctc, FireRed-ASR). Shape is n_logit_vocab × n_logit_frames;
 // crispasr_session_result_logits returns a frame-major buffer
 // (logits[t * n_logit_vocab + v]) valid for that many floats, or NULL when none
 // were captured. Raw pre-softmax for Omni & wav2vec2; log-probabilities for
-// canary-ctc. Owned by `r`; freed with crispasr_session_result_free.
+// canary-ctc. FireRed-ASR returns raw scores from the auxiliary head.
+// The result owns the buffer and releases it in crispasr_session_result_free.
 CA_EXPORT int crispasr_session_result_n_logit_frames(crispasr_session_result* r) {
     return r ? r->n_logit_frames : 0;
 }
@@ -13200,6 +13286,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_HIGGS_STT
     if (s->higgs_ctx)
         higgs_stt_free(s->higgs_ctx);
+#endif
+#ifdef CA_HAVE_COHERE_V2
+    if (s->cohere_v2_ctx)
+        cohere_v2_free(s->cohere_v2_ctx);
 #endif
 #ifdef CA_HAVE_COHERE
     if (s->cohere_ctx)

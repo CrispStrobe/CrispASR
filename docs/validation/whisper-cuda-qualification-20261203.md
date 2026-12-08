@@ -133,3 +133,73 @@ actual CUDA acceptance false. Version1 empty logs/files were captured again
 before push and remain private. No other job was cancelled or replaced; no
 watcher/automatic retry or model publication. Next bounded read targets this
 version2; save terminal evidence before any revision.
+
+## Explicit user retry — version3 preparation
+
+User requested "once more try a kaggle gpu kernel". At
+`2026-12-04T14:01:33.945862+00:00`, version2 stillQUEUED/failureMessage null
+after almost8h. A bounded30-session account snapshot had0running,1queued,
+0unknown and about15GPUh remaining/0reserved. Previous log0bytes/output0files
+were saved again before any push; they do not prove execution or a cause.
+
+The cancellation endpoint requires an execution-session ID not supplied by
+public kernel metadata. The web metadata endpoint returned403, so no cancel
+request was sent using an unverified identifier. Version2 cancellation is
+**unconfirmed**. This explicitly requested single v3 retry stays within the
+two-session cap; no automatic retry/device-selection loop or account change.
+
+Only VERSION/output namespace changes to `whisper-padding-cuda-v3`, worker
+SHA256 `8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0`. Same provider slug, pinned runtime/model,
+two original clips, CUDA-compute witnesses and unchanged acceptance gates.
+No new model, benchmark, local native build, publication or CPU dispatch.
+Submission/actual per-version readbacks must be recorded separately.
+
+### Version3 accepted — both version states explicit
+
+Source `2e1009d4f8fa67b6358e7669b656a17137e853f9` was pushed normally
+to main and frozen on `validate/whisper-cuda-retry-v3-20261204` before the
+single kpush. Final admission at2026-12-04T14:08:04.698825+00:00 still had
+one live/queued prior attempt and quota sufficient for the two-session cap.
+Provider version3 was accepted at2026-12-04T14:08:24.793929+00:00.
+
+Official version-specific readback at2026-12-04T14:08:55.703162+00:00:
+**version2 QUEUED/null failure; version3 QUEUED/null failure**. A version3
+source pull returned one Python file matching SHA256
+`8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0`.
+No actual hardware, configure/build, numerical/transcript or CUDA-compute
+evidence is available. Model acceptance remains false. Version2 was not
+confirmed cancelled; no unsupported cancellation identity was used.
+
+Final version3 pure controls12/12 PASS, privacy5/5 PASS (no skips), diff PASS.
+No local native/model/GPU execution or additional CI job. Only this explicitly
+requested retry was submitted; no automatic retry, accelerator-selection loop,
+account change, release/model publication or existing CPU-run duplication.
+Next: existing version3 result/evidence only, with version2's state recorded
+separately. Further submissions are not part of this one-retry authorization.
+
+
+## December 5 Colab T4 acceptance
+
+A Colab Tesla T4 (SM 7.5, driver 580.82.07, CUDA 13.0.88) ran the pinned
+`e361fa2b` runtime, reference artifact `15716706516`, and the Whisper F16
+model. The worker verified the hashes of the model and reference archive.
+
+| Clip | Logit cosine | Relative L2 | CLI and Python Session normalized CER |
+| --- | ---: | ---: | ---: |
+| JFK | 0.99999810 | 0.00527054 | 0 |
+| Korean369 | 0.99998672 | 0.00533981 | 0 |
+
+Both logit phases, the CLI, and Python Session recorded CUDA0 flash-attention
+and matrix-multiply operations on both clips. The existing numerical and
+transcript thresholds passed. The final replay verified that it used the same
+CLI and shared library as the completed build.
+
+The first build reached 146 Ninja steps before the worker time limit. Resuming
+that build completed the remaining 674 steps. The first Python Session run
+stopped at a Kaggle-specific execution check. A Colab adapter updated that check,
+and the worker replayed all six checks with the same binaries. The final adapter
+SHA-256 was
+`6398334f78d1bb5aa5315d5077cf07c28e95285dbbd4163c5c13a9710dcaf1d4`.
+
+This receipt covers the pinned source and the Colab T4 run. Kaggle v5 was still
+queued at the time of this readback.

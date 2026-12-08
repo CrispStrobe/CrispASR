@@ -36,6 +36,7 @@
 #include "crispasr_diff.h"
 #include "core/backend_aliases.h"
 #include "crispasr_dia_diff.h"
+#include "crispasr_cohere_v2_diff.h"
 #include "crispasr_openvoice_diff.h"
 #include "core/backend_validation.h"
 #include "gguf.h"
@@ -5102,6 +5103,12 @@ int main(int argc, char** argv) {
             n_fail++;
         }
         granite_nle_free(ctx);
+    } else if (backend_name == "cohere_v2") {
+        // Cohere Transcribe 2 / Nano. Reference: tools/reference_backends/cohere_v2.py.
+        const int nf = cohere_v2_diff::run(ref, model_path, samples, COS_THRESHOLD);
+        if (nf < 0)
+            return 4;
+        n_fail += nf;
     } else if (backend_name == "dolphin") {
         // Dolphin (#436): E-Branchformer + Transformer decoder + CTC.
         // Reference: tools/reference_backends/dolphin.py (upstream package, dither 0).

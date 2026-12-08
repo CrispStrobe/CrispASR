@@ -4,26 +4,54 @@ Prepared source: `c0f125b7b7fa05d2af2cc65b81c02a1d5da7ac38`, 117 commits
 after v0.8.55. VERSION stays0.8.55; v0.8.56 remains a draft. No bump, tag,
 release, model, wheel or registry publication. New model ports deferred.
 
-## Submitted bounded work
+## Actual terminal results and corrected acceptance
 
-| Purpose | Existing run at the exact source | Current proof |
+| Purpose | Existing run/source | Actual result |
 |---|---|---|
-| Real CPU #615 HTTP disconnect plus #617 output test | [47284854658](https://github.com/CrispStrobe/CrispASR/actions/runs/47284854658) | Queued; no runner/steps, runtime UNRUN |
-| Actual Linux CPU package, release workflow `only=build-linux`, empty `tag` | [47284943826](https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826) | Follow-up: build-linux in progress; checkout/deps PASS, no artifact yet |
+| First CPU #615/#617 attempt | [47284854658](https://github.com/CrispStrobe/CrispASR/actions/runs/47284854658), c0f125b7b | Build PASS; actual #617 CTest1/1 PASS; wrapper then FAIL on new CTest summary format. HTTP/model UNRUN |
+| Linux CPU package, empty tag | [47284943826](https://github.com/CrispStrobe/CrispASR/actions/runs/47284943826), c0f125b7b | SUCCESS; artifact15816454815; release attach/create/notes skipped |
+| Corrected CPU acceptance | [47345251383](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383), f0b18d9f1 | Submitted once, QUEUED; HTTP acceptance UNRUN |
 
-Both were dispatched once. The heavy CPU queue was empty before acceptance
-dispatch. The source branch is frozen at the tested commit; subsequent docs
-checkpoints on main do not change that job. Actual job allocation metadata is
-in the [machine receipt](cpu-release-preparation-20261204.json). A queued
-`startedAt` value is not proof of worker execution. No new watcher/retry.
+The [method/failure/repair](server-cancellation-cpu-20261204.md) retains the
+actual first failure. CTest now prints `100% tests passed out of 1`; the repair
+accepts both that and the older zero-failure wording without admitting zero,
+missing, failed or truncated summaries. Checked CTest exit code is unchanged.
+Final pure controls11/11 PASS, privacy5/5 PASS, syntax/diff PASS. Relevant native
+source hashes match the first build. No production/backend/model-pin change,
+new model port, tolerance change or package rebuild.
 
-The [acceptance method](server-cancellation-cpu-20261204.md) separates default
-Parakeet internal dispatch from explicit imported boundaries and requires real
-connected/diarization controls and subsequent single-worker reuse. It does not
-claim backend-internal instantaneous abort, two-hour/two-worker reproduction,
-returned RSS, WER, throughput or GPU correctness. Pure controls8/8 PASS;
-privacy5/5 PASS; syntax/diff PASS. Local builds/models UNRUN. Native/HTTP/#617
-CTest and final-source normal CI remain unproven until actual hosted results.
+The HTTP method still requires actual Parakeet entry, cancellation at the
+expected boundary, skipped diarization, idle state and successful follow-up
+Sortformer requests on one server worker. It does not claim instantaneous
+internal decode abort, returned RSS, throughput, WER or the reporter's private
+two-hour/two-worker reproduction. Local native builds/models remain UNRUN.
+
+## Actual Linux candidate inspection
+
+Artifact15816454815 is45027784 bytes (GitHub zip SHA256 metadata
+`652b77f8e4459972f108b798505fc313c62d57cec99af79fb29f5d9083e17edc`).
+The downloaded contained archive is45449576 bytes, SHA256
+`c5c31ab3ef05fba9414821d03c8b65e5202959e4af0e3f6e8a078a1c858733cf`;
+unpacked regular bytes127420254. Exact per-member hashes are in the machine
+receipt. No claim is made of independently hashing the outer GitHub zip.
+
+Actual archived-file checks passed:
+
+- Dependency closure:7 ELF files, `$ORIGIN` RUNPATHs, no unbundled non-system
+  dependencies; highest GLIBC2.35, GLIBCXX3.4.30. OpenBLAS/libgomp and their
+  required runtime closure are bundled.
+- LICENSE and THIRD_PARTY_NOTICES match the exact c0f source byte-for-byte.
+- CLI `--version` and `--help` return0 with isolated loader environment. It
+  reports version0.8.55/gitc0f125b7; help advertises `--no-speaker-labels`.
+- Quantizer no-argument startup reaches the current GGUF usage path with its
+  documented exit1; no model is loaded or quantized. The first audit assertion
+  expected the obsolete `examples/quantize` usage text; its output is retained
+  alongside the corrected actual-target check. No loader failure demonstrated.
+
+These bounded loader/metadata checks ran under fresh cgroup admission and a
+512MiB process limit with at least1GiB projected reserve. No local model,
+conversion, quantization or native build. No ASR inference of this archive or
+full platform/release qualification is inferred from startup.
 
 ## Release content and scope
 
@@ -50,13 +78,10 @@ a nonempty tag/tag push, and downstream wheel setup requires a tag-shaped
 trigger ref; main does not satisfy it. Rust/Dart publication remains tag-only
 or a separate explicit dispatch. None was requested.
 
-When the Linux build completes, inspect `crispasr-linux-x86_64.tar.gz` from
-this exact run: binary/version and hash inventory, `$ORIGIN` dependency
-resolution for CLI/quantizer, included OpenBLAS/libgomp when linked, LICENSE
-and THIRD_PARTY_NOTICES. Preserve the release workflow's actual
-`check-bundled-deps.py` gate and any failure. A source build or green unrelated
-job cannot certify the archive. Other platform/wheel/binding candidate assets
-are UNRUN; no complete release inventory is claimed.
+The Linux archive inspection above is complete for sourcec0f. Other
+platform/wheel/binding candidate assets are UNRUN; no complete release
+inventory or final-tag-target acceptance is claimed. Preserve the actual
+package check and this artifact; no rebuild was dispatched.
 
 Before a future publication, freeze the selected candidate, run normal
 exact-target CI and required acceptance, choose the final version and use
@@ -65,14 +90,8 @@ tag. Verify checks on that actual bump/tag target, all intended platform
 assets/notices and downstream native/wheel/wrapper readbacks. Publication is
 a separate action after these gates, not performed by this preparation.
 
-Follow-up on continuation: Linux job144879249004 started at07:00:10UTC;
-checkout/dependency installation passed, Build started07:00:37UTC and remains
-in progress in the retained snapshot. Package/upload have not run, and the
-artifact listing is empty. Validation helper jobs remain queued. CPU HTTP
-acceptance remains queued/steps[]. Fresh Kaggle readback at
-2026-12-04T07:04:04.711990+00:00 remains QUEUED/failureMessage null.
-
-Current concrete blocker: awaiting the active Linux build/package result,
-allocation for CPU acceptance, and GPU execution. No new failure or source
-repair is demonstrated. No controls rerun, additional dispatch, local native
-execution or publication. Preserve existing work until actual terminal proof.
+Current concrete blocker: corrected CPU HTTP run47345251383 awaits execution;
+its five model-backed cases remain unproven. Kaggle version2 has no CUDA proof
+at its last QUEUED readback. No duplicate package/GPU dispatch, unchanged
+controls, new model port or publication. Continue the existing corrected run
+and retain all first-attempt failure evidence.

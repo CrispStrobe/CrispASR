@@ -498,8 +498,16 @@ for the backend (a `.gguf` profile wins, as in the consent gate), and a name
 with no file in `--voice-dir` stays a preset/bank name. pocket-tts, tada and
 vibevoice keep their own documented resolution.
 
-Preset-only backends (kokoro, orpheus) interpret `voice` according to their
-own conventions — see `docs/tts.md` for per-backend specifics.
+Kokoro loads a separate GGUF voice pack per speaker. With
+`--voice-dir ./voices`, a request with `"voice": "kokoro-voice-af_heart"`
+selects `./voices/kokoro-voice-af_heart.gguf` — use the exact extensionless
+name reported by `GET /v1/voices`. Changing that name on the next request
+switches packs on the same loaded model (#634); omitting it restores the
+server's startup `--voice` or the normal language/model companion fallback.
+Unknown or unreadable packs fail synthesis instead of reusing the last voice.
+The CLI also accepts an explicit `--voice /path/to/pack.gguf`.
+
+Orpheus interprets `voice` as its own preset name — see `docs/tts.md`.
 
 ### Long-form chunking for /v1/audio/speech
 
@@ -817,6 +825,16 @@ prefix. That's R2T2's prefix-rollback algorithm, on its `example.py` schedule
 (160 ms steps). Deltas are append-only. `CRISPASR_QWEN3_STREAM=1` enables the
 session for other Qwen3-ASR models, and `CRISPASR_QWEN3_STREAM_STEP_MS`,
 `_LOOKAHEAD_MS` and `_UNFIXED_TOKENS` tune it.
+
+The managed `confucius4-r2t2` alias uses the compact Q4_K download. In the
+[pinned CPU offline benchmark](https://github.com/CrispStrobe/CrispASR/actions/runs/47308287497),
+Q4_K had substantially higher word error rates than F16 on the German, French,
+and Spanish samples. The test used four FLEURS clips per language with
+automatic language selection. The same test also found language-dependent
+errors in F16, so check the intended language and use the explicit F16 or Q8_0
+filename from the [GGUF repository](https://huggingface.co/cstr/confucius4-r2t2-GGUF)
+if it works better for your recordings. The benchmark measured offline
+transcription quality.
 
 `--vad --vad-model MODEL` enables server-side turn detection on this endpoint.
 PCM is held outside ASR until speech is detected, a bounded onset buffer protects

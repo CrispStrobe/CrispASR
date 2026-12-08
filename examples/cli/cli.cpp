@@ -414,6 +414,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.target_lang = whisper_param_turn_lowercase(ARGV_NEXT);
     } else if (arg == "--no-punctuation") {
         params.punctuation = false;
+    } else if (arg == "--transcript-mode") {
+        params.transcript_mode = ARGV_NEXT;
     } else if (arg == "--punc-model") {
         params.punc_model = ARGV_NEXT;
     } else if (arg == "--truecase-model") {
@@ -1251,6 +1253,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     fprintf(out, "                                              language to speak, overrides -l)\n");
     fprintf(out, "             --no-punctuation       [%-7s] disable punctuation (canary, cohere)\n",
             params.punctuation ? "false" : "true");
+    fprintf(out, "             --transcript-mode MODE [%-7s] cohere_v2: verbatim (keeps fillers) or clean\n",
+            params.transcript_mode.empty() ? "verbatim" : params.transcript_mode.c_str());
     fprintf(out, "             --punc-model FNAME     [%-7s] punctuation GGUF: auto|firered|fullstop|punctuate-all\n",
             params.punc_model.c_str());
     fprintf(out, "             --truecase-model FNAME [%-7s] truecaser: auto (de) or path to .bin\n",

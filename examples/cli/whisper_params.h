@@ -176,6 +176,7 @@ struct whisper_params {
     std::string source_lang;
     std::string target_lang;
     bool punctuation = true;
+    std::string transcript_mode; // cohere_v2: "verbatim" (default) or "clean"
     std::string punc_model;
     std::string truecase_model;
     int flush_after = 0;

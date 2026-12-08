@@ -29,6 +29,9 @@ TEST_CASE("self-chunking backends are skipped", "[unit][session-autochunk]") {
     REQUIRE_FALSE(ac(true, "parakeet", 300, 30, false, false));
     REQUIRE_FALSE(ac(true, "reazonspeech", 300, 30, false, false));
     REQUIRE_FALSE(ac(true, "index-echo", 300, 30, false, false));
+    // cohere_v2 splits like the upstream feature extractor (35 s, quietest window); a 30 s session
+    // pre-split would change its chunk boundaries and defeat its batched chunk decode.
+    REQUIRE_FALSE(ac(true, "cohere_v2", 300, 30, false, false));
 }
 
 TEST_CASE("disabled gate / logits / explicit-chunk skip", "[unit][session-autochunk]") {

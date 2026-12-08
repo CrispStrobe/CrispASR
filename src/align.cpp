@@ -677,3 +677,100 @@ std::vector<ctc_word_stamp> ctc_forced_align(const float* logits, int T, int V, 
         return ctc_forced_align_optimized(logits, T, V, words, vocab, blank_id, frame_dur);
     return ctc_forced_align_baseline(logits, T, V, words, vocab, blank_id, frame_dur);
 }
+
+std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, int V, const std::vector<int>& labels,
+                                                    int blank_id) {
+    const int N = (int)labels.size();
+    if (!logits || T <= 0 || V <= 0 || N == 0 || blank_id < 0 || blank_id >= V)
+        return {};
+    for (int l : labels)
+        if (l < 0 || l >= V || l == blank_id)
+            return {};
+    const int S = 2 * N + 1;
+    // Only the transcript's labels and the blank are ever read: map them to a compact
+    // column set so the per-frame log-softmax table is (T x n_used), not (T x V).
+    std::vector<int> col_of(V, -1), cols;
+    auto col = [&](int id) {
+        if (col_of[id] < 0) {
+            col_of[id] = (int)cols.size();
+            cols.push_back(id);
+        }
+        return col_of[id];
+    };
+    std::vector<int> seq(S);  // class ids (blank tests, repeat tests)
+    std::vector<int> seqc(S); // compact columns
+    for (int j = 0; j < S; j++) {
+        seq[j] = (j % 2 == 0) ? blank_id : labels[j / 2];
+        seqc[j] = col(seq[j]);
+    }
+    const int C = (int)cols.size();
+
+    // log-softmax per frame (log-sum-exp over all V classes), in double for a stable path
+    std::vector<double> lp((size_t)T * C);
+    for (int t = 0; t < T; t++) {
+        const float* src = logits + (size_t)t * V;
+        const float mx = *std::max_element(src, src + V);
+        double s = 0.0;
+        for (int i = 0; i < V; i++)
+            s += std::exp((double)src[i] - mx);
+        const double ls = mx + std::log(s);
+        for (int k = 0; k < C; k++)
+            lp[(size_t)t * C + k] = (double)src[cols[k]] - ls;
+    }
+
+    // Viterbi; back: 0 stay, 1 from j-1, 2 skip a blank from j-2. Ties keep the
+    // earlier choice (stay, then j-1), as in ctc_forced_align().
+    const double NEG = -1e300;
+    std::vector<double> a(S, NEG), an(S);
+    std::vector<int8_t> back((size_t)T * S, 0);
+    a[0] = lp[seqc[0]];
+    if (S > 1)
+        a[1] = lp[seqc[1]];
+    for (int t = 1; t < T; t++) {
+        const double* l = lp.data() + (size_t)t * C;
+        std::fill(an.begin(), an.end(), NEG);
+        for (int j = 0; j < S; j++) {
+            double best = a[j];
+            int8_t src = 0;
+            if (j >= 1 && a[j - 1] > best) {
+                best = a[j - 1];
+                src = 1;
+            }
+            if (j >= 2 && seq[j] != blank_id && seq[j] != seq[j - 2] && a[j - 2] > best) {
+                best = a[j - 2];
+                src = 2;
+            }
+            if (best > NEG / 2) {
+                an[j] = best + l[seqc[j]];
+                back[(size_t)t * S + j] = src;
+            }
+        }
+        a.swap(an);
+    }
+    int j = (S >= 2 && a[S - 2] > a[S - 1]) ? S - 2 : S - 1;
+    if (a[j] <= NEG / 2)
+        return {};
+    std::vector<int> path(T);
+    for (int t = T - 1; t >= 0; t--) {
+        path[t] = j;
+        if (t > 0)
+            j -= back[(size_t)t * S + j];
+    }
+    std::vector<ctc_label_span> spans;
+    int prev = -1;
+    for (int t = 0; t < T; t++) {
+        const int s = path[t];
+        if (seq[s] == blank_id) {
+            prev = -1;
+            continue;
+        }
+        if (s == prev)
+            spans.back().end = t + 1;
+        else
+            spans.push_back({t, t + 1});
+        prev = s;
+    }
+    if ((int)spans.size() != N)
+        return {};
+    return spans;
+}

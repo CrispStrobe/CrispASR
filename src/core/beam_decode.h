@@ -244,8 +244,13 @@ template <typename State> struct HfBeam {
     State child{}; // the state after feeding it: inherited by this beam's children
 };
 
-template <typename State, typename ExpandFn>
-inline Result hf_search(const float* prefill_logits, const Config& cfg, State seed_child, ExpandFn expand) {
+// Batched form: `expand_batch(running, logits)` fills logits[b] (V floats) for every running beam whose
+// score is above 0.5 * -1e9 (a hit beam kept only to fill B; leave its entry empty) and may set each
+// beam's child. One call per step, so a backend can decode all beams in one graph. hf_search() below
+// is the per-beam form; both run the same selection logic.
+template <typename State, typename ExpandBatchFn>
+inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, State seed_child,
+                              ExpandBatchFn expand_batch) {
     Result result;
     const int B = std::max(1, cfg.beam_size), V = cfg.vocab_size;
     std::vector<int> eos = cfg.eos_ids;
@@ -394,20 +399,29 @@ inline Result hf_search(const float* prefill_logits, const Config& cfg, State se
             break;
         // 5. next-token logits for every running beam
         logits.assign(running.size(), {});
-        for (size_t b = 0; b < running.size(); b++) {
-            if (running[b].score <= 0.5f * NEG)
-                continue; // a hit beam kept only to fill B: never selectable again
-            float* lg = expand(running[b]);
-            if (lg) {
-                logits[b].assign(lg, lg + V);
-                std::free(lg);
-            }
-        }
+        expand_batch(running, logits);
     }
     const HfBeam<State>& best = fin[0];
     result.tokens = best.tokens;
     result.probs = best.probs;
     return result;
+}
+
+template <typename State, typename ExpandFn>
+inline Result hf_search(const float* prefill_logits, const Config& cfg, State seed_child, ExpandFn expand) {
+    const int V = cfg.vocab_size;
+    return hf_search_batch<State>(prefill_logits, cfg, seed_child,
+                                  [&](std::vector<HfBeam<State>>& running, std::vector<std::vector<float>>& logits) {
+                                      for (size_t b = 0; b < running.size(); b++) {
+                                          if (running[b].score <= 0.5f * -1.0e9f)
+                                              continue; // a hit beam kept only to fill B: never selectable again
+                                          float* lg = expand(running[b]);
+                                          if (lg) {
+                                              logits[b].assign(lg, lg + V);
+                                              std::free(lg);
+                                          }
+                                      }
+                                  });
 }
 
 } // namespace detail
@@ -753,6 +767,32 @@ inline Result run_with_probs_branched(Ctx* ctx, const float* prefill_logits, Sav
     result.tokens = std::move(beams[0].tokens);
     result.probs = std::move(beams[0].probs);
     return result;
+}
+
+// HF beam search (transformers semantics, as run_with_probs_branched with Semantics::HF) for backends
+// that decode all beams in one graph. KV lives in `beam_size` slots; a beam's state is the slot that
+// holds the KV right BEFORE feeding its last token (the seed's children: slot 0, filled by the caller's
+// prefill). `step(src_slots, tokens, skip, n_past, logits)`: for each i < tokens.size(), first make
+// slot i a copy of slot src_slots[i] (positions [0, n_past)), then feed tokens[i] into slot i at
+// position n_past; fill logits[i] (V floats; leave it empty where skip[i]). Returns false on failure.
+template <typename StepFn> inline Result run_hf_batched(const float* prefill_logits, const Config& cfg, StepFn step) {
+    using B = detail::HfBeam<int>;
+    return detail::hf_search_batch<int>(prefill_logits, cfg, 0,
+                                        [&](std::vector<B>& running, std::vector<std::vector<float>>& logits) {
+                                            std::vector<int> src(running.size());
+                                            std::vector<int32_t> toks(running.size());
+                                            std::vector<char> skip(running.size());
+                                            for (size_t i = 0; i < running.size(); i++) {
+                                                src[i] = running[i].state;
+                                                toks[i] = running[i].tokens.back();
+                                                skip[i] = running[i].score <= 0.5f * -1.0e9f;
+                                            }
+                                            const int n_past = cfg.prompt_len + (int)running[0].tokens.size() - 1;
+                                            if (!step(src, toks, skip, n_past, logits))
+                                                return;
+                                            for (size_t i = 0; i < running.size(); i++)
+                                                running[i].child = (int)i;
+                                        });
 }
 
 } // namespace core_beam_decode

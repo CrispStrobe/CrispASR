@@ -50,6 +50,13 @@ def backend_entered(log):
     return bool(re.search(r'parakeet: (?:mel OK|chunk @|mel chunk @)', log))
 
 
+def ctest_passed_count(log):
+    # CTest versions differ: newer ones omit the redundant zero-failure clause.
+    match = re.search(r'^100% tests passed(?:, 0 tests failed)? out of ([1-9][0-9]*)\s*$', log, re.MULTILINE)
+    require(match, 'No #617 CTest actually passed')
+    return int(match[1])
+
+
 def multipart(audio, fields):
     boundary = 'crispasr-615-bounded-fixture'
     data = bytearray()
@@ -92,8 +99,7 @@ def main():
              '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], 'configure')
         run(['cmake', '--build', bd, '--target', 'crispasr-cli', 'test-issue-617-speaker-labels', '-j2'], 'build', 5400)
         run(['ctest', '--test-dir', bd, '-L', 'issue-617', '--output-on-failure'], 'speaker-labels', 90)
-        require(re.search(r'100% tests passed, 0 tests failed out of [1-9]',
-                          (out / 'speaker-labels.log').read_text()), 'No #617 CTest actually passed')
+        receipt['speaker_labels_ctest_count'] = ctest_passed_count((out / 'speaker-labels.log').read_text())
         receipt['speaker_labels_ctest'] = 'PASS'
         cli = bd / 'bin/crispasr'
         receipt['cli_sha256'] = sha(cli)

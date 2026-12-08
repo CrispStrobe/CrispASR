@@ -619,6 +619,10 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
     // punctuation model that the server never loaded is a hard error (the
     // server loads punc at startup, so this catches "required but absent").
     const crispasr_strict_reqs strict = crispasr_compute_strict_reqs(rp);
+    if (std::strcmp(backend->name(), "cohere_v2") == 0) {
+        // Its native word times also set segment bounds used by diarization.
+        rp.no_timestamps = !need_timestamps && !strict.words && !rp.diarize && rp.diarize_embedder.empty();
+    }
     bool aligner_load_failed = false; // #311: OR-accumulated across forced-aligner calls
     if (strict.punc && !punc_ctx && !pcs_ctx) {
         result.error = "punctuation required (require_punctuation/strict_pipeline) but the server has no punctuation "

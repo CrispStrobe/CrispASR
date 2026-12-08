@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-VERSION = 'whisper-padding-cuda-v2'
+VERSION = 'whisper-padding-cuda-v3'
 SOURCE = 'e361fa2b7b1087ad2ee6ca2f995a156c4c5bfa71'
 PRODUCER_SOURCE = 'd74094353cb83fe64d75fe5586f1097daee737cb'
 PRODUCER_RUN = 47101165606

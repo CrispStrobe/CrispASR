@@ -44,6 +44,8 @@ static const BackendCaps k_backend_caps[] = {
     {"cohere", 28493u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},
+    {"cohere_v2", 1311261u,
+     "timestamps-native,word-timestamps,token-confidence,language-detect,beam-search,punctuation-native"},
     {"confucius4-tts", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts-rl", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
@@ -110,9 +112,9 @@ static const BackendCaps k_backend_caps[] = {
     {"madlad", 12832u, "translate,beam-search,src-tgt-language,auto-download"},
     {"marian", 4640u, "translate,beam-search,src-tgt-language"},
     {"meanvc2", 3153920u, "auto-download,s2s"},
-    {"mega-asr", 32618u,
-     "timestamps-ctc,token-confidence,translate,diarize,temperature,beam-search,flash-attn,punctuation-toggle,src-tgt-"
-     "language,auto-download,parallel-processors"},
+    {"mega-asr", 32634u,
+     "timestamps-ctc,token-confidence,language-detect,translate,diarize,temperature,beam-search,flash-attn,punctuation-"
+     "toggle,src-tgt-language,auto-download,parallel-processors"},
     {"mel-band-roformer", 5251072u, "auto-download,separate"},
     {"melotts", 65536u, "tts"},
     {"mimo-asr", 272218u,
@@ -170,12 +172,12 @@ static const BackendCaps k_backend_caps[] = {
     {"quds-fa", 1601357u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},
-    {"qwen3", 32618u,
-     "timestamps-ctc,token-confidence,translate,diarize,temperature,beam-search,flash-attn,punctuation-toggle,src-tgt-"
-     "language,auto-download,parallel-processors"},
-    {"qwen3-1.7b", 32618u,
-     "timestamps-ctc,token-confidence,translate,diarize,temperature,beam-search,flash-attn,punctuation-toggle,src-tgt-"
-     "language,auto-download,parallel-processors"},
+    {"qwen3", 32634u,
+     "timestamps-ctc,token-confidence,language-detect,translate,diarize,temperature,beam-search,flash-attn,punctuation-"
+     "toggle,src-tgt-language,auto-download,parallel-processors"},
+    {"qwen3-1.7b", 32634u,
+     "timestamps-ctc,token-confidence,language-detect,translate,diarize,temperature,beam-search,flash-attn,punctuation-"
+     "toggle,src-tgt-language,auto-download,parallel-processors"},
     {"qwen3-tts", 8598784u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning,streaming"},
     {"qwen3-tts-1.7b-base", 8598784u,
      "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning,streaming"},
@@ -183,9 +185,9 @@ static const BackendCaps k_backend_caps[] = {
     {"qwen3-tts-1.7b-voicedesign", 8467712u, "temperature,flash-attn,src-tgt-language,auto-download,tts,streaming"},
     {"qwen3-tts-customvoice", 8467712u, "temperature,flash-attn,src-tgt-language,auto-download,tts,streaming"},
     {"raon", 204800u, "auto-download,tts,voice-cloning"},
-    {"raon-speech", 32618u,
-     "timestamps-ctc,token-confidence,translate,diarize,temperature,beam-search,flash-attn,punctuation-toggle,src-tgt-"
-     "language,auto-download,parallel-processors"},
+    {"raon-speech", 32634u,
+     "timestamps-ctc,token-confidence,language-detect,translate,diarize,temperature,beam-search,flash-attn,punctuation-"
+     "toggle,src-tgt-language,auto-download,parallel-processors"},
     {"reazonspeech", 1601357u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},

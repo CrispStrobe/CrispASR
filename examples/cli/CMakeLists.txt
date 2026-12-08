@@ -29,6 +29,7 @@ add_executable(${TARGET}
     crispasr_backend_nemotron.cpp
     crispasr_backend_gigaam.cpp
     crispasr_backend_dolphin.cpp
+    crispasr_backend_cohere_v2.cpp
     crispasr_backend_xasr.cpp
     crispasr_backend_parakeet.cpp
     crispasr_backend_canary.cpp
@@ -258,6 +259,7 @@ target_link_libraries(crispasr-diff PRIVATE
     xasr
     canary
     cohere
+    cohere_v2
     granite_speech
     granite_nle
     voxtral
@@ -408,6 +410,7 @@ target_link_libraries(${TARGET} PRIVATE
     xasr
     canary
     cohere
+    cohere_v2
     granite_speech
     granite_nle
     voxtral
@@ -499,11 +502,13 @@ target_link_libraries(${TARGET} PRIVATE glint)
 
 # Optional libmp3lame fallback (used if glint fails, or forced with
 # CRISPASR_MP3_ENCODER=lame for A/B comparisons)
+# Search codec include directories after project headers so a shared prefix
+# such as Homebrew's cannot shadow the in-tree parakeet.h.
 find_library(LAME_LIBRARY NAMES mp3lame)
 find_path(LAME_INCLUDE_DIR lame/lame.h)
 if (LAME_LIBRARY AND LAME_INCLUDE_DIR)
     target_link_libraries(${TARGET} PRIVATE ${LAME_LIBRARY})
-    target_include_directories(${TARGET} PRIVATE ${LAME_INCLUDE_DIR})
+    target_include_directories(${TARGET} SYSTEM PRIVATE ${LAME_INCLUDE_DIR})
     target_compile_definitions(${TARGET} PRIVATE CRISPASR_HAVE_LAME=1)
     message(STATUS "MP3 output: glint + libmp3lame fallback")
 else()
@@ -515,7 +520,7 @@ find_library(OPUS_LIBRARY NAMES opus)
 find_path(OPUS_INCLUDE_DIR opus/opus.h)
 if (OPUS_LIBRARY AND OPUS_INCLUDE_DIR)
     target_link_libraries(${TARGET} PRIVATE ${OPUS_LIBRARY})
-    target_include_directories(${TARGET} PRIVATE ${OPUS_INCLUDE_DIR})
+    target_include_directories(${TARGET} SYSTEM PRIVATE ${OPUS_INCLUDE_DIR})
     target_compile_definitions(${TARGET} PRIVATE CRISPASR_HAVE_OPUS=1)
     message(STATUS "Opus output enabled (libopus)")
 else()

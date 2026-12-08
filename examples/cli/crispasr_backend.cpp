@@ -25,6 +25,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_index_echo_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_lfm2_audio_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mini_omni2_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_cohere_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_cohere_v2_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_granite_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_granite_nle_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_voxtral_backend();
@@ -170,6 +171,8 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         return crispasr_make_mini_omni2_backend();
     if (name == "cohere" || name == "cohere-ar")
         return crispasr_make_cohere_backend();
+    if (name == "cohere_v2")
+        return crispasr_make_cohere_v2_backend();
     if (name == "granite" || name == "granite-4.1" || name == "granite-4.1-plus")
         return crispasr_make_granite_backend();
     if (name == "granite-4.1-nar" || name == "granite-nar")
@@ -419,6 +422,7 @@ std::vector<std::string> crispasr_list_backends() {
         "lfm2-audio",
         "mini-omni2",
         "cohere",
+        "cohere_v2",
         "granite",
         "granite-4.1",
         "granite-4.1-plus",
@@ -856,8 +860,12 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "lfm2-audio";
     if (contains_ci("mini-omni2") || contains_ci("mini_omni2") || contains_ci("miniomni2"))
         return "mini-omni2";
-    if (contains_ci("cohere"))
-        return "cohere";
+    if (contains_ci("cohere")) {
+        // Transcribe 2 / Nano GGUFs share the "cohere" name with 03-2026 but need
+        // the cohere_v2 runtime; the GGUF architecture decides.
+        const std::string by_arch = gguf_arch_backend(model_path);
+        return by_arch.empty() ? "cohere" : by_arch;
+    }
     if (contains_ci("mega-asr") || contains_ci("mega_asr") || contains_ci("megaasr"))
         return "mega-asr";
     if (contains_ci("qwen3") && contains_ci("asr"))

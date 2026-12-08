@@ -610,6 +610,11 @@ enum GqaMode {
     GQA_MANUAL_CONT = 0,   // reshape_4d / repeat_4d / reshape_3d + ggml_cont
     GQA_MANUAL_NOCONT = 1, // reshape_4d / repeat_4d / reshape_3d, no final cont
     GQA_NATIVE = 2,        // no expansion; flash_attn_ext handles GQA itself
+    // No expansion on either path: flash_attn_ext handles GQA itself, and the eager path
+    // relies on ggml_mul_mat broadcasting src0 over dim 2 (query head h reads KV head
+    // h / n_kv_grp, the HF repeat_kv grouping). Saves a repeat + cont of the whole K/V
+    // history per layer and step. Opt-in per backend, so existing graphs are unchanged.
+    GQA_BROADCAST = 3,
 };
 
 struct KvSelfAttnParams {
@@ -918,7 +923,7 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     // per-backend Vulkan plumbing needed). Scoped to exactly the crash
     // condition so Metal/CPU and the GQA_NATIVE / MHA / quantized / F32-cache
     // paths stay bit-identical even on Vulkan.
-    const bool gqa_manual_repeat = (p.gqa_mode != GQA_NATIVE) && (grp > 1);
+    const bool gqa_manual_repeat = (p.gqa_mode != GQA_NATIVE) && (p.gqa_mode != GQA_BROADCAST) && (grp > 1);
     const bool kv_f16_repeat_on_vulkan = gqa_manual_repeat && (kv_k->type == GGML_TYPE_F16) && kv_k->buffer && [&]() {
         const char* bn = ggml_backend_buft_name(ggml_backend_buffer_get_type(kv_k->buffer));
         return bn && std::strstr(bn, "Vulkan") != nullptr;
@@ -930,7 +935,7 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     ggml_tensor* Vfull = need_dequant_v ? ggml_cast(ctx0, v_layer_view, GGML_TYPE_F32) : ggml_cont(ctx0, v_layer_view);
 
     // ---- GQA expansion ----
-    if (p.gqa_mode != GQA_NATIVE && grp > 1) {
+    if (gqa_manual_repeat) {
         ggml_tensor* K4 = ggml_reshape_4d(ctx0, Kfull, hd, Lk, 1, n_kv);
         ggml_tensor* V4 = ggml_reshape_4d(ctx0, Vfull, hd, Lk, 1, n_kv);
         K4 = ggml_repeat_4d(ctx0, K4, hd, Lk, grp, n_kv);

@@ -3802,6 +3802,22 @@ catch_discover_tests(test-ngram-loop-fix-cjk
     PROPERTIES LABELS "unit;ngram-loop;cjk"
 )
 
+# ─── test-cohere-v2-align — label-id CTC forced alignment (Cohere Transcribe 2 word timestamps)
+add_executable(test-cohere-v2-align
+    test-cohere-v2-align.cpp
+)
+target_include_directories(test-cohere-v2-align PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-cohere-v2-align PRIVATE
+    Catch2::Catch2WithMain
+    ctc-align
+)
+catch_discover_tests(test-cohere-v2-align
+    TEST_SPEC "[cohere_v2-align]"
+    PROPERTIES LABELS "unit;cohere_v2"
+)
+
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
 # ctc_forced_align() emits t0==t1==0 for out-of-vocab words and for words the
 # Viterbi path never visits, inside a SUCCESSFUL return. Nothing checked for it.
@@ -4400,7 +4416,12 @@ catch_discover_tests(test-speaker-identity
 # cloning backend as <voice-dir>/<name>.wav + <name>.txt, the same clone
 # reference `--voice <path> --ref-text` gives it, and the same file the consent
 # gate hashed. Temp files + a fake backend; no model.
-add_executable(test-voice-dir-reference test-voice-dir-reference.cpp)
+# Include the #634 model-free test of the actual Kokoro adapter in this target
+# (same frontend includes and link dependencies, no new model downloads).
+add_executable(test-voice-dir-reference
+    test-voice-dir-reference.cpp
+    test-kokoro-voice-switch.cpp
+)
 target_include_directories(test-voice-dir-reference PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/examples
@@ -6099,6 +6120,15 @@ add_test(NAME test-server-tts
 set_tests_properties(test-server-tts PROPERTIES
     LABELS "live;server;tts"
     TIMEOUT 600)
+
+# ─── #634: Kokoro GGUF voice switching on a single HTTP server.
+add_test(NAME test-server-kokoro-voices
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server-kokoro-voices.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-server-kokoro-voices PROPERTIES
+    LABELS "live;server;tts;kokoro"
+    TIMEOUT 1500
+    SKIP_RETURN_CODE 77)
 
 # ─── test-server-progress — live: GET /progress contract (#408): idle -1,
 # busy with 0..100 during a running job, reset after, and auth-gated like the

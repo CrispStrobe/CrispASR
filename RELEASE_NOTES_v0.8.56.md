@@ -1,16 +1,4 @@
-# Draft v0.8.56 — new ASR models and reliability fixes
-
-**Release preparation only.** The next patch number is provisional. This draft
-covers the 86 commits from `v0.8.55` to audited source
-`fc2547e8609ba66b533eb7bf4aaa2a4f90dd795f`; `VERSION` remains `0.8.55`.
-No version bump, release tag, asset publication or next-release acceptance is
-implied by these notes.
-
-Post-audit additions include the merged December3 Whisper repair and later
-registry changes. The [December4 preparation receipt](docs/validation/cpu-release-preparation-20261204.md)
-covers source c0f125b7b (117 commits since v0.8.55) and distinguishes retained
-CPU acceptance from newly queued HTTP/package checks. No final release-target
-or GPU acceptance is implied by these additions.
+# v0.8.56 — new ASR models and reliability fixes
 
 ## New ASR models
 
@@ -53,11 +41,17 @@ do not establish universal multilingual or device accuracy.
 
 ## Transcription, subtitles and server behavior
 
+- **Confucius4-R2T2:** the managed download is pinned to the tested repository
+  revision. The alias selects the compact Q4_K file, which showed higher word
+  error rates than F16 on the tested German, French, and Spanish clips.
+  F16 also showed language-dependent errors with automatic language
+  selection. [Pinned CPU offline comparison](https://github.com/CrispStrobe/CrispASR/actions/runs/47308287497).
+
 - **Whisper no longer attends to padded audio-cache rows.** Encoder and
   cross-attention K/V views now cover only the real audio frames, while the
-  padded storage stays allocated, so flash attention ignores the padding. CPU
-  logits, CLI and Session checks pass; CUDA/Metal flash-attention behaviour
-  is unproven. [#625](https://github.com/CrispStrobe/CrispASR/pull/625).
+  padded storage stays allocated, so flash attention ignores the padding. CPU and Apple M1 Metal
+  logits, CLI and Session checks pass on the two reference clips. CUDA
+  qualification is still pending. [#625](https://github.com/CrispStrobe/CrispASR/pull/625).
 - **Cancel work after a transcription client disconnects.** The server checks
   the connection before processing, between long-form slices and before
   diarization. Workers can stop abandoned requests at those boundaries;
@@ -113,8 +107,8 @@ measurements do not certify every GPU sample or voice. See
   F32-designated tensors in default F16 output retain source F32 values instead
   of being rounded to half first. Intentional F16 matrix output remains F16.
   The precision-only attempt did not fix the Korean runtime failure. The later
-  padding repair above passes both original-reference clips on CPU with flash
-  attention enabled; CUDA/Metal remain unproven. See [CPU evidence and retained
+  padding repair above passes both original-reference clips with flash
+  attention enabled on CPU and Apple M1 Metal. See [CPU evidence and retained
   failures](docs/validation/whisper-audio-padding-20261203.md).
 
 - **ARM64 Linux releases** select among portable CPU backend variants instead
@@ -138,36 +132,27 @@ measurements do not certify every GPU sample or voice. See
 
 ## Validation and release limits
 
-At the audited code snapshot, all 11 reported workflow runs completed
-successfully, including [CI](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365749),
-[regression](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365727),
-[Lint](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365724),
-[Lint Deep](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365707),
-and [secret scan](https://github.com/CrispStrobe/CrispASR/actions/runs/46932365722).
-Those are existing source-head conclusions, not a new local run or acceptance
-of an uncreated release/tag target.
-
-Before publication, follow [release-readiness gates](docs/validation/release-readiness-20261202.md):
-choose the version, use `scripts/bump-version.sh`, require green exact-target
-checks, then verify actual native/wheel/container/binding assets and notices.
-No final release asset inventory or publication readback has been performed for
-this draft.
-
-Specific remaining scope:
+The [CPU server acceptance](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383)
+passed five model-backed HTTP cases covering disconnect handling and worker
+reuse, plus the speaker-label CTest. The [Whisper CPU checks](docs/validation/whisper-audio-padding-20261203.md)
+cover both original-reference clips through the CLI and Session. On a
+physical Apple M1, the release candidate matched both pinned F16 logit and
+transcript references with Metal and flash attention enabled. The packaged
+CLI also matched both transcripts using a local Q4_K conversion, and the
+packaged macOS server passed the five disconnect and worker-reuse cases.
 
 - VibeVoice session layer placement and genuine GPU allocation-failure retry
   need actual target-device evidence; CPU transcript/parser acceptance does not
   prove these paths. [#610](https://github.com/CrispStrobe/CrispASR/issues/610).
-- The Whisper padding fix (#625) is verified on CPU only; its CUDA check is
-  queued on hardware that is currently unavailable.
+- CUDA qualification for the Whisper padding fix (#625) remains pending.
 - The corrected Nemotron Q4_K recipe has CPU/reference evidence and published
   exact bytes; the reporter's CUDA/session-stream confirmation remains distinct.
   Remaining Thai characters also occur in the upstream model on the documented
   Mandarin clips. [#613](https://github.com/CrispStrobe/CrispASR/issues/613).
-- PR #616 (packed Compact Redux kernels) was closed in favour of #624 (below),
-  which needs no ggml patch. Whether the packed kernels are faster than Q2_0 is
-  still open; we asked the contributor for measurements.
+- Stock Q2_0 is the Parakeet Redux default. The original packed format has
+  a smaller footprint, and its performance on physical mobile devices
+  remains open. [Contributor comparison and follow-up](https://github.com/CrispStrobe/CrispASR/pull/616).
 - The reported private Canary allocation failure still needs its exact
   reproducer; Nyra remains deferred for the stated rights/policy review. Ultra
   local-head and RE-USE broader device/audio qualification remain experimental
-  follow-up work. No unrelated hold is closed by this release draft.
+  follow-up work.

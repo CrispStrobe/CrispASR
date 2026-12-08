@@ -3,6 +3,37 @@ static void check_mapping_cleared(const whisper_state& state) {
     require(!state.has_vad_segments && state.vad_mapping_table.empty() && state.vad_segments.empty(),
             "previous VAD timeline survived plain decoding");
 }
+#define CRISPASR_ASSERT(condition) require((condition), #condition)
+
+static float whisper_get_f32_nd(const ggml_tensor* tensor, int64_t, int64_t, int64_t k, int64_t) {
+    require(k >= 0 && k < tensor->ne[2], "DTW median read beyond the audio window");
+    return static_cast<const float*>(tensor->data)[k];
+}
+
+static void whisper_set_f32_nd(ggml_tensor* tensor, int64_t, int64_t, int64_t k, int64_t, float value) {
+    require(k >= 0 && k < tensor->ne[2], "DTW median write beyond the audio window");
+    static_cast<float*>(tensor->data)[k] = value;
+}
+
+// PRODUCTION_MEDIAN_FILTER
+
+#undef CRISPASR_ASSERT
+
+static void check_dtw_median(int frames, int width, std::vector<float> expected) {
+    float input[] = {3, 1, 4, 2, 5};
+    std::vector<float> output(frames);
+    ggml_tensor in{};
+    in.type = GGML_TYPE_F32;
+    in.ne[0] = in.ne[1] = in.ne[3] = 1;
+    in.ne[2] = frames;
+    in.data = input;
+    ggml_tensor out = in;
+    out.data = output.data();
+    median_filter_user_data config{width};
+    median_filter(&out, &in, 0, 1, &config);
+    require(output == expected, "DTW median output differs");
+}
+
 int main(int argc, char** argv) {
     require(argc == 2, "select a case");
     std::string test = argv[1];
@@ -131,6 +162,22 @@ int main(int argc, char** argv) {
     if (test == "empty") {
         require(whisper_full_parallel(&ctx, params, nullptr, 0, 3) == 0, "empty input rejected");
         check_mapping_cleared(state);
+        return 0;
+    }
+    if (test == "short-dtw") {
+        check_dtw_median(1, 7, {3});
+        check_dtw_median(2, 7, {3, 1});
+        check_dtw_median(3, 7, {3, 1, 4});
+        check_dtw_median(4, 7, {1, 3, 2, 4});
+        check_dtw_median(5, 3, {1, 3, 2, 4, 2});
+        return 0;
+    }
+    if (test == "offset-past-end") {
+        params.offset_ms = 8000;
+        require(whisper_full_parallel(&ctx, params, pcm.data(), int(pcm.size()), 3) == 0,
+                "out-of-range offset rejected");
+        check_mapping_cleared(state);
+        require(state.result_all.empty(), "out-of-range offset retained old results");
         return 0;
     }
     if (test == "stitch") {

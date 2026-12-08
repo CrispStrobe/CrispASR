@@ -41,9 +41,9 @@
     "next_page_token": null,
     "capture_errors": 0
   },
-  "blocker": "Version2 awaits Kaggle worker execution. Version1 cancellation actor/reason remains unknown.",
-  "next_action": "Read version2 actual status once on continuation; on terminal result preserve logs/output before any revision and assess actual hardware, CUDA compute and original gates. No watcher or automatic retry.",
-  "new_tests_run": "12/12 pure controls for VERSION change; 5/5 privacy. No native/model/performance/normal CI execution.",
+  "blocker": "Requested v3 accepted but QUEUED; v2 also QUEUED, cancellation unconfirmed. Neither has actual CUDA execution proof.",
+  "next_action": "No further submission. Inspect existing version3 on continuation and preserve terminal logs/output before any revision; record version2 state separately. Explicit older-version cancellation requires a verified execution-session identity or user UI action.",
+  "new_tests_run": "V3 VERSION change pure12/12 PASS and privacy5/5 PASS; no local native/model/GPU or CI run.",
   "resumed_attempt": {
     "version": 2,
     "worker_version": "whisper-padding-cuda-v2",
@@ -77,5 +77,46 @@
       "skipped": 0
     }
   },
-  "previous_attempt_status": "CANCEL_ACKNOWLEDGED"
+  "previous_attempt_status": "CANCEL_ACKNOWLEDGED",
+  "explicit_retry_v3": {
+    "user_request": "once more try a kaggle gpu kernel",
+    "worker_version": "whisper-padding-cuda-v3",
+    "worker_sha256": "8da3f8565751f3fb47e06b02073fa92c33c3392d453a63f1a22bec6dad982fe0",
+    "change_scope": "Only VERSION/output namespace v2 to v3; same runtime/model/clips/gates",
+    "admission_observed_at": "2026-12-04T14:01:33.945862+00:00",
+    "session_count": 30,
+    "running": 0,
+    "queued": 1,
+    "unknown": 0,
+    "quota_remaining_seconds": 54117.112,
+    "quota_reserved_seconds": 0,
+    "previous_version_status": "QUEUED",
+    "previous_log_bytes": 0,
+    "previous_output_files": 0,
+    "previous_cancel_confirmed": false,
+    "cancellation_blocker": "Public metadata exposes kernel ID but not execution-session ID required by cancel endpoint; web metadata HTTP403. No cancellation request sent to unverified ID.",
+    "submitted": true,
+    "runtime_proof": false,
+    "provider_version": 3,
+    "source_checkpoint": "2e1009d4f8fa67b6358e7669b656a17137e853f9",
+    "submitted_at": "2026-12-04T14:08:24.793929+00:00",
+    "readback_at": "2026-12-04T14:08:55.703162+00:00",
+    "status": "QUEUED",
+    "failure_message": null,
+    "source_pull_exact_match": true,
+    "pure_controls": {
+      "passed": 12,
+      "failed": 0,
+      "errors": 0,
+      "scope": "Pure controls after VERSION-only v3 change; no native/model/GPU execution"
+    },
+    "privacy_checks": {
+      "passed": 5,
+      "skipped": 0
+    },
+    "final_admission_at": "2026-12-04T14:08:04.698825+00:00",
+    "live_before": 1,
+    "projected_live_after": 2
+  },
+  "current_attempt": 3
 }

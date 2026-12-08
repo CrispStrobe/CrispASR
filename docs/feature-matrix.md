@@ -3,7 +3,7 @@
 
 # Feature matrix
 
-All 149 backends compiled into the `crispasr` binary, with their declared capability bits. For an interactive sortable/filterable view, open [`feature-matrix.html`](https://htmlpreview.github.io/?https://github.com/CrispStrobe/CrispASR/blob/main/docs/feature-matrix.html).
+All 150 backends compiled into the `crispasr` binary, with their declared capability bits. For an interactive sortable/filterable view, open [`feature-matrix.html`](https://htmlpreview.github.io/?https://github.com/CrispStrobe/CrispASR/blob/main/docs/feature-matrix.html).
 
 | Backend | TTS | Voice cloning | Translate | Src/Tgt language | Language detect | Auto-download | Timestamps (native) | Timestamps (CTC) | Word timestamps | Token confidence | Temperature | Beam search | Punctuation toggle | Flash attention | Diarize | GBNF grammar | VAD (internal) | Parallel processors | Beats | Chords | Piano | Pitch | Punctuation Native | S2S | Separate | Streaming | Tab | TTS Speed |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -22,6 +22,7 @@ All 149 backends compiled into the `crispasr` binary, with their declared capabi
 | `lfm2-audio` | ✓ |  |  |  |  | ✓ |  |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `mini-omni2` | ✓ |  |  |  |  | ✓ |  |  |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |
 | `cohere` |  |  |  |  |  | ✓ | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |
+| `cohere_v2` |  |  |  |  | ✓ |  | ✓ |  | ✓ | ✓ |  | ✓ |  |  |  |  |  |  |  |  |  |  | ✓ |  |  |  |  |  |
 | `granite` |  |  | ✓ | ✓ |  | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |
 | `granite-4.1` |  |  | ✓ | ✓ |  | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |
 | `granite-4.1-plus` |  |  | ✓ | ✓ |  | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |  |  |  |  |  |  |  |  |  |  |
@@ -168,7 +169,7 @@ All 149 backends compiled into the `crispasr` binary, with their declared capabi
 | Language detect | Detects the spoken language automatically. |
 | Auto-download | `-m auto` downloads the model from the HF registry on first use. |
 | Timestamps (native) | Model produces segment timestamps natively. |
-| Timestamps (CTC) | Timestamps recovered by CTC alignment, not predicted by the model. |
+| Timestamps (CTC) | CTC alignment for timestamps. FireRed-ASR needs a separate aligner model. |
 | Word timestamps | Per-word start/end timestamps. |
 | Token confidence | Per-token probability/confidence scores. |
 | Temperature | Sampling temperature control for decoding. |

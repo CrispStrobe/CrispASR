@@ -1810,7 +1810,7 @@
       "tts_phrase": "The quick brown fox jumps over the lazy dog",
       "roundtrip_asr_backend": "parakeet-tdt-0.6b-en",
       "wer_max": 0.2,
-      "wer_max_note": "Parler TTS Mini v1.1 (~900M). T5 encoder + DAC decoder. Prompt-conditioned voice via --instruct.",
+      "wer_max_note": "Parler TTS Mini v1.1 (~900M). T5 encoder + DAC decoder. The extended job uses the portable Linux release CPU profile, which scored 0 WER on the default-sampling fixture in package comparison 47444353119.",
       "no_voice": true
     },
     {

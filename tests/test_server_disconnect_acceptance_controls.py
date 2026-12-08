@@ -17,6 +17,19 @@ def log(phase='between slices'):
 
 
 class Controls(unittest.TestCase):
+    def test_retained_actual_ctest_summary(self):
+        self.assertEqual(W.ctest_passed_count('1/1 Test #352: speaker labels ...   Passed    0.00 sec\n\n100% tests passed out of 1\n'), 1)
+
+    def test_previous_ctest_summary(self):
+        self.assertEqual(W.ctest_passed_count('100% tests passed, 0 tests failed out of 1\n'), 1)
+
+    def test_zero_missing_failed_or_truncated_ctest_summary_rejected(self):
+        for text in ('No tests were found!!!', '100% tests passed out of 0\n',
+                     '50% tests passed, 1 tests failed out of 2\n',
+                     '100% tests passed, 1 tests failed out of 1\n', '100% tests passed out of '):
+            with self.assertRaises(RuntimeError):
+                W.ctest_passed_count(text)
+
     def test_actual_boundary_and_before_diarization_accepted(self):
         for phase in ('between slices', 'before diarization'):
             self.assertEqual(W.cancelled_phase(log(phase), phase), phase)

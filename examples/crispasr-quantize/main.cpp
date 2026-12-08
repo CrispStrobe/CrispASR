@@ -275,6 +275,10 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // to stop deriving the im2col geometry from the kernel's own shape.
     const bool is_crepe = (arch == "crepe");
     const bool is_tabcnn = (arch == "tabcnn");
+    // Cohere Transcribe 2: the word timestamp (CTC) head and the word boundary head stay at source
+    // precision, as upstream keeps them in fp32 (_keep_in_fp32_modules); they are ~12 M params and
+    // decide word times on frame-level near-ties.
+    const bool is_cohere_v2 = (arch == "cohere-transcribe-v2");
 
     // Mini BS RoFormer V2.5 shares one complex-mask decoder across all four
     // stems. Keep its spectral input projections and mask/gate heads at source
@@ -1033,6 +1037,7 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             // `--q4_k` silently falls back to Q4_0. That fallback is why the q4
             // row costs so much -- it is Q4_0, not a k-quant.
             !(is_tabcnn && sname == "head.weight") &&
+            !(is_cohere_v2 && (sname.rfind("ctc.", 0) == 0 || sname.rfind("wb.", 0) == 0)) &&
             // Supertonic-3: allow-list vf.*/voc.* (see is_supertonic note).
             !(is_supertonic && !(sname.rfind("vf.", 0) == 0 || sname.rfind("voc.", 0) == 0)) &&
             !(is_granite_family && !granite_quant_all && sname.find("enc.") == 0) &&

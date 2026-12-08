@@ -1,3 +1,70 @@
+### FireRedASR2-AED CTC output and GPU greedy decoder (#627)
+
+- Claim `fix/firered-asr-627-20261206`. Expose the auxiliary frame logits via
+  the existing Session API, clarify the external aligner requirement, and
+  qualify a greedy GPU decoder with unchanged beam search behavior. Run unit
+  and real-model acceptance checks.
+
+- Local acceptance passed with 7 unit cases and the Q8_0 GGUF on Apple M1.
+  Python Session matched transcripts on Mandarin and JFK in CPU and Metal
+  modes and returned 326 × 8667 and 275 × 8667 CTC scores. The CLI matched
+  greedy transcripts with and without decoder offload and exercised beam
+  size 3. The Mandarin decoder stage took 4.99 s before offload and 1.57 s
+  with Metal. Windows CUDA acceptance remains open.
+
+### NOW — v0.8.56 release candidate
+
+- Branch `release/v0.8.56-candidate` from `77f83e417`. Reproduce the two
+  extended TTS failures, decide the R2T2 managed default using the pinned
+  benchmarks, then validate the versioned candidate and native/wheel assets.
+  Publish only after the release checks pass. Preserve the existing GPU
+  qualification runs and report any device-specific evidence gaps.
+
+### R2T2 offline greedy decoding ends inside the language header
+
+- The pinned Q4_K model ended the automatic JFK decode after the
+  `language` token. The CLI now retries an incomplete header once at
+  `<asr_text>`. All five CPU and six Metal Q4_K cases passed, including
+  explicit language, Mandarin, silence, and noise. The Metal beam control
+  passed. The Q8_0 JFK control produced text on its first decode.
+
+### NOW — explicitly requested single Kaggle CUDA v3 retry
+
+- Existing ASR owner. User requested one more GPU attempt after version2
+  remained QUEUED for almost8h. Fresh account snapshot:0running,1queued,
+  0unknown among30 recent sessions; about15GPUh remaining,0reserved.
+  Save version2 logs/files before push. Same provider slug, VERSION/output
+  namespace v3 only; same pinned e361 runtime/model/two clips/gates. No
+  selector/device fishing, model matrix, publication or CPU-job retry.
+  Public metadata lacks session ID required by cancellation endpoint, web
+  metadata access403; no cancellation was sent to an unverified ID. Existing
+  version2 cancellation is UNCONFIRMED; requested one retry fits2-session cap.
+
+- Version3 acceptedONCE at source2e1009d4f, finalpure12/12/privacy5/5PASS.
+  Version-specific14:08:55UTC readback: v2QUEUED andv3QUEUED/failure-null;
+  pulledv3SHA8da3f856...exactmatch. No CUDA execution proof. Prior2 is not
+  confirmed cancelled; no further submit/selector/account change.
+  [Actual protocol/state](docs/validation/whisper-cuda-qualification-20261203.md).
+
+### NOW — #615 actual CTest-summary repair / Linux artifact audit
+
+- Existing ASR owner, branch `validate/server-cpu-release-20261204-r2`.
+  Run47284854658 at c0f125b7b built CPU CLI and passed actual #617 CTest1/1,
+  then wrapper rejected new CTest summary `100% tests passed out of 1`.
+  HTTP/model cases UNRUN. Preserve failure/artifact15819367591; repair only
+  demonstrated summary-parser defect, add rejecting controls, one corrected
+  exact-source acceptance dispatch. No package rebuild:47284943826 PASSED,
+  artifact15816454815 ready for actual static/loader/notice audit. No models
+  or heavy build locally; GPU remains separate pending scope.
+
+- Parser repair sourcef0b18d9f1 pushed normally; corrected acceptance
+  [47345251383](https://github.com/CrispStrobe/CrispASR/actions/runs/47345251383)
+  dispatchedONCE/QUEUED. Final pure11/11/privacy5/5PASS, no runtime proof yet.
+  Linux candidate artifact15816454815 auditedPASS:7ELF closure/$ORIGIN,
+  GLIBC<=2.35, notices exactsource, CLIversion/help and quantizer usage start.
+  No model inference, package rebuild or publication.
+  [Terminal results, hashes and limits](docs/validation/cpu-release-preparation-20261204.md).
+
 ### NOW — CPU server cancellation / release preparation (2026-12-04)
 
 - Owner: existing ASR lane, branch `validate/server-cpu-release-20261204`.
@@ -22,6 +89,9 @@
   [Actual scope, source hashes and remaining gates](docs/validation/cpu-release-preparation-20261204.md).
 
 ### NOW — bounded Whisper CUDA qualification (2026-12-03)
+
+- The pinned Colab T4 run passed both clips' CUDA logits, CLI, and Python
+  Session checks. [Acceptance receipt](docs/validation/whisper-cuda-qualification-20261203.md#december-5-colab-t4-acceptance).
 
 - Owner: existing ASR lane. User requested testing per sibling Kaggle guide.
   Prepare one legitimate native CUDA test of merged e361fa2b7 using the existing
@@ -533,6 +603,120 @@ before starting. The full scope of each task (exact runs, inputs, commands and
 acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-tasks--fully-scoped).
 
 ## NOW — open lanes, fully scoped (2026-11-03)
+
+### Verified long-form TTS / Twelve-TTS-inspired improvements (2026-12-08)
+
+- Status: OPEN, unclaimed; feature backlog, not a release blocker. Claim one
+  task at a time with owner, source SHA and missing evidence before coding.
+  Recheck current code and in-flight branches; do not duplicate shipped work.
+- References: [Twelve-TTS](https://github.com/heynomads/twelve-tts),
+  [MOSS Local v1.5](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5),
+  [existing GGUFs](https://huggingface.co/cstr/moss-tts-local-v1.5-GGUF),
+  [#249](https://github.com/CrispStrobe/CrispASR/issues/249),
+  [TTS guide](docs/tts.md). Existing native MOSS Local inference, codec,
+  authorized reference-WAV cloning and sentence/clause chunking are the
+  starting point. Extend common TTS orchestration, not a redundant Twelve
+  backend. No Python/PyTorch or network service in the production runtime.
+
+- [ ] **VT01 — Source/license audit and baseline.** Pin Twelve source revision,
+  MOSS/codec model revisions, checkpoint and asset hashes; inventory required
+  versus optional dependencies, individual licenses and voice/data rights.
+  Inspect existing segmenter, sampler, C ABI, server, ASR and speaker
+  embedding APIs. Record a small fixed EN/DE corpus (numbers, negation,
+  repeated words, punctuation, multi-paragraph text) with rights-cleared
+  synthetic/authorized references, seeds and baseline failures.
+  **DoD:** reproducible manifest, commands and CPU/Metal baseline receipt
+  with text errors, duration, termination, RTF and peak memory; license
+  decisions documented. No GPL/NC production dependencies; no claim that
+  a weight license grants voice/personality rights.
+
+- [ ] **VT02 — Native text/audio quality scorer (after VT01).** Reuse native
+  ASR and the existing audio/resampling layer. Normalize locale-aware
+  spoken text without masking numbers, negations or omissions; report
+  WER/CER, substitutions, insertions/deletions, repetitions, silence,
+  duration outliers and termination. Thresholds configurable per language;
+  ASR uncertainty is a diagnostic, not proof of correct/incorrect speech.
+  **DoD:** model-free golden tests for each error class, Unicode, empty
+  output and uncertain ASR; pinned real ASR controls with accepted and
+  rejected clips; stable per-segment machine-readable diagnostics.
+
+- [ ] **VT03 — Bounded verified synthesis and retries (after VT02).** Reuse
+  existing sentence/clause splitting and TTS sessions. Add opt-in common
+  policy for bounded per-segment attempts, deterministic seed derivation,
+  token/time limits, cancellation, ranking and explicit fail/partial-output
+  semantics. Do not silently accept the last failed candidate or alter
+  unverified-mode defaults. Reuse models/reference tokens where possible;
+  provide a sequential/low-memory execution mode.
+  **DoD:** fake-backend tests cover success, retry, exhaustion, cancellation,
+  missing ASR, concurrency and no leaked contexts; real MOSS Local plus
+  one unrelated native TTS backend demonstrate failure detection and recovery.
+  Expose CLI and common session/C ABI options, then HTTP with matching
+  semantics; bind through existing wrapper patterns, test ABI autodetection
+  separately from CLI, and document unsupported streaming modes.
+
+- [ ] **VT04 — MOSS Local sampling and quantization stability (after VT01;
+  independent of VT02–03).** Compare upstream text/stop-channel sampling,
+  EOS/token-budget behavior and reference conditioning against the native
+  implementation. Reproduce the documented Q4_K long-form runaway and
+  isolate the failing stage; evaluate selective F16/Q8 retention rather
+  than treating retries as a numerical fix. Keep current reliable defaults
+  until parity and quality are demonstrated.
+  **DoD:** pinned upstream reference dumps and native stage comparisons;
+  fixed-seed short/long EN/DE controls for F16, Q8_0 and Q4_K/mixed;
+  report termination, WER/CER, RTF and peak memory on CPU/Metal; CUDA
+  explicitly unqualified until run. Record failures as well as improvements.
+
+- [ ] **VT05 — Speaker consistency, reference cache and joins (after VT03).**
+  Reuse qualified native speaker embeddings (audit TitaNet/ECAPA options);
+  compare each generated segment to the authorized reference, calibrate
+  similarity with same/different-speaker controls, and keep it optional.
+  Cache reference conditioning by model/codec/reference/settings identity;
+  isolate requests and invalidate on changes. Use native DSP for bounded
+  loudness normalization, silence trimming and click-free joins; apply
+  existing disclosure/watermark/provenance handling to final output.
+  **DoD:** cache hit/miss and isolation tests; speaker-score false
+  accept/reject controls; sample-rate/length/clipping/join tests; real
+  multi-paragraph synthesis with drift and resource metrics. Never bypass
+  existing cloning authorization or expose reference audio in diagnostics.
+
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).**
+  Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
+  and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
+  separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
+  verify pinned revisions and provenance). Compare config/tensor schema to
+  the existing MOSS Local converter; support sharded safetensors only if
+  needed. Convert locally with exact tensor accounting and F16 oracle;
+  check Q8/mixed quantization after F16 passes. Import presets as explicit,
+  attributed, rights-cleared references, not hardcoded identities.
+  **DoD:** reproducible conversion/hash manifest, tokenizer/codec compatibility,
+  native F16 parity and fixed-text smoke tests; publish/register only cleared
+  artifacts with notices, no automatic download/default switch before
+  approval. Unreleased production fine-tune is out of scope.
+
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).**
+  Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
+  architecture/config and codec compatibility; reuse native MOSS delay
+  transformer and codec primitives where actually equivalent. Implement
+  converter, text-description conditioning and reference audio generation;
+  feed the generated reference into existing authorized cloning workflow.
+  **DoD:** pinned license/hash manifest, upstream-to-GGUF tensor accounting,
+  stage parity and end-to-end F16 CPU/Metal samples for contrasting
+  descriptions; mixed quant only after quality gates. Register model,
+  document CLI/C ABI and test architecture-based autodetection; no claim
+  of CUDA or description fidelity without measured evidence.
+
+- [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
+  short and multi-paragraph EN/DE/one additional supported language corpus;
+  compare baseline versus verified synthesis, record accepted/rejected
+  segments, retries, WER/CER, speaker similarity, duration, RTF and peak
+  memory (including a 16 GiB Apple Silicon target). Add opt-in batching
+  only after a sequential baseline; verify ordering, bounded memory and
+  cancellation. Do not promise universal correctness from ASR agreement.
+  **DoD:** model-free CTest/CI tests green, reproducible real-model receipts,
+  CLI/HTTP/C ABI regression coverage and documented binding support,
+  no changed default quality or disclosure behavior, user-facing examples
+  in `docs/tts.md` and limitations/acceptance gaps in the validation receipt.
+  Move completed tasks to HISTORY only with commit and evidence links.
 
 ### Issue #610 VibeVoice GPU parts — local Apple-silicon Metal check, open (2026-11-24)
 
@@ -1437,3 +1621,9 @@ array metrics reproduce both outcomes; English transcripts independently match.
 User explicitly requested one network-enabled GPU kernel. Prepared CUDA/CPU
 retained-array audit with pinned artifacts and existing credential dataset; no
 model or native build. No threshold/pin/feature waiver. Runtime result pending.
+
+### Whisper short DTW windows and VAD state reuse
+
+- Recovered the short-window alignment and parallel VAD state fixes from the
+  October validation branches. The 15 model-free timeline tests pass,
+  including one- to four-frame DTW windows and offsets beyond available audio.

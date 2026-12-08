@@ -23,14 +23,17 @@ namespace core_session {
 //   already_chunking — an explicit chunked request is in flight (force_chunk>=0)
 //
 // Skips backends that already chunk internally (parakeet/reazonspeech
-// self-chunk in transcribe_single), the logits path, an explicit chunk request,
-// and audio at/under the window.
+// self-chunk in transcribe_single; cohere_v2 splits like its upstream feature
+// extractor), the logits path, an explicit chunk request, and audio at/under the
+// window.
 inline bool session_autochunk_applicable(bool enabled, const std::string& backend, int n_samples, int sr,
                                          int chunk_seconds, bool return_logits, bool already_chunking) {
     if (!enabled || return_logits || already_chunking)
         return false;
     if (backend == "parakeet" || backend == "reazonspeech" || backend == "index-echo")
         return false; // self-chunk in transcribe_single
+    if (backend == "cohere_v2")
+        return false; // 35 s chunks at the quietest window, as upstream (and batched decode)
     if (sr <= 0 || chunk_seconds <= 0)
         return false;
     return (long long)n_samples > (long long)chunk_seconds * sr;
