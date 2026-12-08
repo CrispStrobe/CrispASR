@@ -1147,6 +1147,8 @@ struct crispasr_stream {
     int64_t decode_counter = 0;
 
     double stream_time_s = 0.0; // total audio fed, in seconds
+    // Utterance streams (kind 4): bytes of out_text that are committed and will not change; -1 = not tracked.
+    int64_t committed_bytes = -1;
 
     // PLAN #62c — opaque kyutai_stt_stream*; when set, all crispasr_stream_*
     // functions route to the kyutai backend instead of whisper. Mutually
@@ -1497,6 +1499,13 @@ CA_EXPORT int crispasr_stream_get_text(crispasr_stream* s, char* out_text, int o
     if (out_counter)
         *out_counter = s->decode_counter;
     return (int)s->out_text.size();
+}
+
+// Bytes at the start of the text from crispasr_stream_get_text that are committed and will
+// not change any more (utterance streams, kind 4); the rest is the current partial.
+// -1 when the stream does not distinguish committed from partial text.
+CA_EXPORT int64_t crispasr_stream_get_committed_bytes(crispasr_stream* s) {
+    return s ? s->committed_bytes : -1;
 }
 
 /// Force a decode on whatever audio is currently buffered, regardless of
@@ -12418,6 +12427,9 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
             const int rc = st->feed(pcm, n, flush);
             if (rc < 0)
                 return rc;
+            // committed text is a prefix of text(); it can grow while text() stays the same (a flush
+            // commits the partial), so update it before the change check.
+            w->committed_bytes = (int64_t)st->committed().size();
             const std::string t = st->text();
             if (t.empty() || t == w->out_text)
                 return 0;

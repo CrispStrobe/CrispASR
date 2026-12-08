@@ -1505,11 +1505,18 @@ class StreamingUpdate {
   /// text" from "stale text replayed".
   final int counter;
 
+  /// Utterance streams (`streamingKind == 4`): length of the prefix of
+  /// [text] (in Dart string units) that is committed and will not change;
+  /// the rest is the current partial, whose last words may still be revised.
+  /// -1 when the stream does not distinguish committed from partial text.
+  final int committedLength;
+
   const StreamingUpdate({
     required this.text,
     required this.start,
     required this.end,
     required this.counter,
+    this.committedLength = -1,
   });
 
   @override
@@ -2580,6 +2587,10 @@ class CrispASR {
       getText: _streamGetText!,
       close: _streamClose!,
       setLiveDecode: _streamSetLiveDecode,
+      committedBytes: _lib.providesSymbol('crispasr_stream_get_committed_bytes')
+          ? _lib.lookupFunction<Int64 Function(Pointer<Void>),
+              int Function(Pointer<Void>)>('crispasr_stream_get_committed_bytes')
+          : null,
     );
     _streams.add(stream);
     return stream;
@@ -2657,7 +2668,9 @@ class StreamingSession {
     required _StreamGetText getText,
     required _StreamClose close,
     _StreamSetLiveDecode? setLiveDecode,
+    int Function(Pointer<Void>)? committedBytes,
   })  : _handle = handle,
+        _committedBytesFn = committedBytes,
         _ownerCheck = ownerCheck,
         _onClosed = onClosed,
         _feedFn = feed,
@@ -2674,6 +2687,7 @@ class StreamingSession {
   final _StreamGetText _getTextFn;
   final _StreamClose _closeFn;
   final _StreamSetLiveDecode? _setLiveDecodeFn;
+  final int Function(Pointer<Void>)? _committedBytesFn;
 
   bool _closed = false;
   int _lastCounter = -1;
@@ -2739,11 +2753,20 @@ class StreamingSession {
       final counter = cntPtr.value;
       if (counter == _lastCounter) return null; // same decode we already saw
       _lastCounter = counter;
+      final text = out.toDartString();
+      var committedLength = -1;
+      final cb = _committedBytesFn?.call(_handle) ?? -1;
+      if (cb >= 0 && cb <= n) {
+        committedLength = utf8
+            .decode(outBuf.asTypedList(cb), allowMalformed: true)
+            .length;
+      }
       return StreamingUpdate(
-        text: out.toDartString(),
+        text: text,
         start: t0Ptr.value,
         end: t1Ptr.value,
         counter: counter,
+        committedLength: committedLength,
       );
     } finally {
       calloc.free(outBuf);
@@ -5714,6 +5737,10 @@ class CrispasrSession {
       getText: getTextFn,
       close: closeFn,
       setLiveDecode: setLiveDecodeFn,
+      committedBytes: _lib.providesSymbol('crispasr_stream_get_committed_bytes')
+          ? _lib.lookupFunction<Int64 Function(Pointer<Void>),
+              int Function(Pointer<Void>)>('crispasr_stream_get_committed_bytes')
+          : null,
     );
     _streams.add(stream);
     return stream;

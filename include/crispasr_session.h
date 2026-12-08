@@ -214,6 +214,9 @@ CRISPASR_SESSION_API int crispasr_stream_feed(crispasr_stream* s, const float* p
 CRISPASR_SESSION_API int crispasr_stream_get_text(crispasr_stream* s, char* out_text, int out_cap, double* out_t0_s,
                                                   double* out_t1_s, int64_t* out_counter);
 CRISPASR_SESSION_API int crispasr_stream_flush(crispasr_stream* s);
+// Utterance streams (kind 4): bytes at the start of the get_text output that are committed and will
+// not change; the rest is the current partial. -1 when the stream does not track it.
+CRISPASR_SESSION_API int64_t crispasr_stream_get_committed_bytes(crispasr_stream* s);
 CRISPASR_SESSION_API void crispasr_stream_set_live_decode(crispasr_stream* s, int enabled);
 CRISPASR_SESSION_API parakeet_context* crispasr_parakeet_init(const char* model_path, int n_threads, int use_flash);
 CRISPASR_SESSION_API void crispasr_parakeet_free(parakeet_context* ctx);
