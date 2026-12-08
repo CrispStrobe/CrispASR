@@ -2588,8 +2588,10 @@ class CrispASR {
       close: _streamClose!,
       setLiveDecode: _streamSetLiveDecode,
       committedBytes: _lib.providesSymbol('crispasr_stream_get_committed_bytes')
-          ? _lib.lookupFunction<Int64 Function(Pointer<Void>),
-              int Function(Pointer<Void>)>('crispasr_stream_get_committed_bytes')
+          ? _lib.lookupFunction<
+              Int64 Function(Pointer<Void>),
+              int Function(
+                  Pointer<Void>)>('crispasr_stream_get_committed_bytes')
           : null,
     );
     _streams.add(stream);
@@ -2757,9 +2759,8 @@ class StreamingSession {
       var committedLength = -1;
       final cb = _committedBytesFn?.call(_handle) ?? -1;
       if (cb >= 0 && cb <= n) {
-        committedLength = utf8
-            .decode(outBuf.asTypedList(cb), allowMalformed: true)
-            .length;
+        committedLength =
+            utf8.decode(outBuf.asTypedList(cb), allowMalformed: true).length;
       }
       return StreamingUpdate(
         text: text,
@@ -5738,8 +5739,10 @@ class CrispasrSession {
       close: closeFn,
       setLiveDecode: setLiveDecodeFn,
       committedBytes: _lib.providesSymbol('crispasr_stream_get_committed_bytes')
-          ? _lib.lookupFunction<Int64 Function(Pointer<Void>),
-              int Function(Pointer<Void>)>('crispasr_stream_get_committed_bytes')
+          ? _lib.lookupFunction<
+              Int64 Function(Pointer<Void>),
+              int Function(
+                  Pointer<Void>)>('crispasr_stream_get_committed_bytes')
           : null,
     );
     _streams.add(stream);
