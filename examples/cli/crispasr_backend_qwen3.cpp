@@ -394,60 +394,11 @@ public:
 
             free(logits);
 
-            // Auto language (no prefill): the model writes "language <Name>
-            // <asr_text>" itself. A quantized LLM sometimes picks "None" there
-            // and then emits no transcript (R2T2 Q4_K: empty text on 4 of 41
-            // FLEURS/JFK clips, #445). Take the best real language instead —
-            // only at that one step, so F16 (which never picks None on speech)
-            // stays token-identical to qwen_asr. CRISPASR_QWEN3_ALLOW_LANG_NONE=1
-            // keeps the model's choice.
-            std::vector<int32_t> header;
-            std::vector<float> header_p;
-            int n_past = (int)ids.size();
-            const bool allow_none = [] {
-                const char* e = getenv("CRISPASR_QWEN3_ALLOW_LANG_NONE");
-                return e && atoi(e) != 0;
-            }();
-            const char* first_piece = qwen3_asr_token_text(ctx_, next);
-            if (!raon_ && !allow_none && assistant_prefill.empty() && dec_cfg.temperature <= 0.0f && first_piece &&
-                std::string(first_piece) == "language") {
-                float* emb = qwen3_asr_embed_tokens(ctx_, &next, 1);
-                int nt2 = 0, v2 = 0;
-                float* lg = emb ? qwen3_asr_run_llm_kv(ctx_, emb, 1, n_past, &nt2, &v2) : nullptr;
-                free(emb);
-                if (!lg) {
-                    fprintf(stderr, "crispasr[qwen3]: language-header step failed\n");
-                    free(text_embeds);
-                    return out;
-                }
-                float* row = lg + (size_t)(nt2 - 1) * v2;
-                for (const char* none : {"None", " None", "none", " none"}) {
-                    int n_none = 0;
-                    int32_t* none_ids = qwen3_asr_tokenize(ctx_, none, &n_none);
-                    if (none_ids && n_none == 1 && none_ids[0] >= 0 && none_ids[0] < v2)
-                        row[none_ids[0]] = -INFINITY;
-                    free(none_ids);
-                }
-                const int name = core_greedy_decode::argmax(row, v2);
-                const float name_p = core_greedy_decode::softmax_of(row, v2, name, row[name]);
-                free(lg);
-                header = {next};
-                header_p = {next_p};
-                n_past += 1;
-                next = name;
-                next_p = name_p;
-            }
-
             auto dec = core_greedy_decode::run_with_probs(ctx_,
                                                           /*first_token=*/next,
                                                           /*first_prob=*/next_p,
-                                                          /*initial_n_past=*/n_past, qwen3_asr_embed_tokens,
+                                                          /*initial_n_past=*/(int)ids.size(), qwen3_asr_embed_tokens,
                                                           qwen3_asr_run_llm_kv, dec_cfg);
-            if (!header.empty()) {
-                dec.tokens.insert(dec.tokens.begin(), header.begin(), header.end());
-                if (!dec.probs.empty())
-                    dec.probs.insert(dec.probs.begin(), header_p.begin(), header_p.end());
-            }
 
             double sum = 0.0;
             int cnt = 0;
