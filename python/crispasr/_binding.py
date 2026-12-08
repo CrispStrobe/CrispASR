@@ -2522,6 +2522,35 @@ class Session(SessionExtras):
         if rc != 0:
             raise RuntimeError(f"set_source_language failed (rc={rc})")
 
+    def set_word_timestamps(self, enabled: bool) -> None:
+        """Word timestamps on (default) or off. Cohere Transcribe 2 skips its
+        timestamp heads and forced alignment when off, which saves time when
+        only the text is needed; segments then carry no words. Other backends
+        ignore it.
+        """
+        if not hasattr(self._lib, "crispasr_session_set_word_timestamps"):
+            raise RuntimeError("set_word_timestamps is not present in this libcrispasr build")
+        self._lib.crispasr_session_set_word_timestamps.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self._lib.crispasr_session_set_word_timestamps.restype = ctypes.c_int
+        rc = self._lib.crispasr_session_set_word_timestamps(self._handle, 1 if enabled else 0)
+        if rc != 0:
+            raise RuntimeError(f"set_word_timestamps failed (rc={rc})")
+
+    def set_transcript_mode(self, mode: str) -> None:
+        """Sticky transcript mode. Cohere Transcribe 2: ``"verbatim"`` (default,
+        keeps fillers and repetitions) or ``"clean"``. Empty string restores the
+        default. Other backends ignore it.
+        """
+        if not hasattr(self._lib, "crispasr_session_set_transcript_mode"):
+            raise RuntimeError("set_transcript_mode is not present in this libcrispasr build")
+        self._lib.crispasr_session_set_transcript_mode.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        self._lib.crispasr_session_set_transcript_mode.restype = ctypes.c_int
+        rc = self._lib.crispasr_session_set_transcript_mode(self._handle, mode.encode("utf-8"))
+        if rc == -2:
+            raise ValueError(f"unknown transcript mode {mode!r} (expected 'verbatim' or 'clean')")
+        if rc != 0:
+            raise RuntimeError(f"set_transcript_mode failed (rc={rc})")
+
     def set_target_language(self, lang: str) -> None:
         """Sticky target-language. When set ≠ source on canary/cohere, the
         backend emits a translation. For whisper, pair with
