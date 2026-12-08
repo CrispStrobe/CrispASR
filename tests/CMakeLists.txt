@@ -4416,7 +4416,12 @@ catch_discover_tests(test-speaker-identity
 # cloning backend as <voice-dir>/<name>.wav + <name>.txt, the same clone
 # reference `--voice <path> --ref-text` gives it, and the same file the consent
 # gate hashed. Temp files + a fake backend; no model.
-add_executable(test-voice-dir-reference test-voice-dir-reference.cpp)
+# Include the #634 model-free test of the actual Kokoro adapter in this target
+# (same frontend includes and link dependencies, no new model downloads).
+add_executable(test-voice-dir-reference
+    test-voice-dir-reference.cpp
+    test-kokoro-voice-switch.cpp
+)
 target_include_directories(test-voice-dir-reference PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/examples
