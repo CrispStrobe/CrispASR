@@ -3802,6 +3802,22 @@ catch_discover_tests(test-ngram-loop-fix-cjk
     PROPERTIES LABELS "unit;ngram-loop;cjk"
 )
 
+# ─── test-utterance-stream — utterance streaming for offline backends (stream kind 4):
+# VAD utterances, partials, commits at word boundaries (src/core/utterance_stream.h).
+add_executable(test-utterance-stream
+    test-utterance-stream.cpp
+)
+target_include_directories(test-utterance-stream PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-utterance-stream PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-utterance-stream
+    TEST_SPEC "[utterance-stream]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cohere-v2-align — label-id CTC forced alignment (Cohere Transcribe 2 word timestamps)
 add_executable(test-cohere-v2-align
     test-cohere-v2-align.cpp

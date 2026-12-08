@@ -5631,7 +5631,9 @@ class CrispasrSession {
   }
 
   /// 0: unavailable, 1: rolling windows, 2: persistent model caches,
-  /// 3: text-prefix streaming (accumulated audio is re-encoded).
+  /// 3: text-prefix streaming (accumulated audio is re-encoded),
+  /// 4: utterance stream for offline recognizers (VAD utterances, partials
+  /// re-decoded every step, committed on pauses; see docs/streaming.md).
   /// Older libraries report 0 rather than claiming unsupported streaming.
   int get streamingKind {
     if (_closed) throw StateError('CrispasrSession is closed');
