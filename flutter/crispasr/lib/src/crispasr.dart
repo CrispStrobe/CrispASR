@@ -3736,8 +3736,10 @@ class CrispasrSession {
       throw UnsupportedError(
           'setWordTimestamps is not present in this libcrispasr build');
     }
-    final fn = _lib.lookupFunction<Int32 Function(Pointer<Void>, Int32),
-        int Function(Pointer<Void>, int)>('crispasr_session_set_word_timestamps');
+    final fn = _lib.lookupFunction<
+        Int32 Function(Pointer<Void>, Int32),
+        int Function(
+            Pointer<Void>, int)>('crispasr_session_set_word_timestamps');
     final rc = fn(_handle, enabled ? 1 : 0);
     if (rc != 0) throw Exception('setWordTimestamps failed (rc=$rc)');
   }
