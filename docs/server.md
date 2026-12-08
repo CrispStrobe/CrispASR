@@ -498,8 +498,16 @@ for the backend (a `.gguf` profile wins, as in the consent gate), and a name
 with no file in `--voice-dir` stays a preset/bank name. pocket-tts, tada and
 vibevoice keep their own documented resolution.
 
-Preset-only backends (kokoro, orpheus) interpret `voice` according to their
-own conventions — see `docs/tts.md` for per-backend specifics.
+Kokoro loads a separate GGUF voice pack per speaker. With
+`--voice-dir ./voices`, a request with `"voice": "kokoro-voice-af_heart"`
+selects `./voices/kokoro-voice-af_heart.gguf` — use the exact extensionless
+name reported by `GET /v1/voices`. Changing that name on the next request
+switches packs on the same loaded model (#634); omitting it restores the
+server's startup `--voice` or the normal language/model companion fallback.
+Unknown or unreadable packs fail synthesis instead of reusing the last voice.
+The CLI also accepts an explicit `--voice /path/to/pack.gguf`.
+
+Orpheus interprets `voice` as its own preset name — see `docs/tts.md`.
 
 ### Long-form chunking for /v1/audio/speech
 
