@@ -66,7 +66,7 @@ This is the **first speech-LLM** in the CrispASR family — every other model in
 | `qwen3-asr-0.6b-q8_0.gguf`   | 961 MB  | Q8_0, near-lossless |
 | `qwen3-asr-0.6b-q4_k.gguf`   | 669 MB  | **Q4_K — recommended default**, faster than realtime on a 4-core CPU |
 | `qwen3-asr-0.6b-q4_k-imatrix.gguf` | 669 MB | Q4_K, **importance-matrix calibrated** — see below. |
-| `qwen3-asr-0.6b-q3_k-imatrix.gguf` | 531 MB | Q3_K + imatrix — smallest usable variant. |
+| `qwen3-asr-0.6b-q3_k-imatrix.gguf` | 585 MB | Q3_K + imatrix — smallest variant; re-made 2026-12-08 with the current recipe (mean error 0.148 vs F16 0.111 on the 41-clip set; the previous file scored 0.334 with 8 empty outputs). Noticeably weaker than Q4_K on Arabic, Korean, Russian and German. |
 | `qwen3-asr-0.6b-en-de.imatrix.gguf` | 913 KB | The importance matrix itself (CC0 Common Voice EN+DE calibration), for reproducibility / re-quantising other sizes. |
 
 All quantisations produce the correct transcript on `samples/jfk.wav`:
