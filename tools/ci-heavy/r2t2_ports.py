@@ -80,6 +80,17 @@ def main():
         runners[f"crispasr {q}"] = (
             lambda wav, log, rss, p=p: timed([cbin, "--backend", "qwen3", "-m", p, "-f", wav, "-nt", "-np", "-t", B.NT],
                                              log, rss), p.stat().st_size)
+    # candidate recipe from r2t2_quant_ab.py: LLM attn_v/ffn_down Q6_K, encoder front F16
+    C.run(["cmake", "--build", C.SCRATCH / "build", "-j", B.NT, "--target", "crispasr-quantize"],
+          C.OUT / "build-quantize.log", timeout=3600)
+    cand = C.SCRATCH / "r2t2-q4_k_m-front_f16.gguf"
+    C.run([C.SCRATCH / "build" / "bin" / "crispasr-quantize", C.hf(B.DEST, B.GGUF["f16"][0], B.GGUF_REVISION), cand,
+           "q4_k", "--tensor-type", r"^blk\.\d+\.(attn_v|ffn_down)\.weight$=q6_k",
+           "--tensor-type", r"^audio\.(conv_out|proj1|proj2)\.weight$=f16"], C.OUT / "quantize-candidate.log",
+          timeout=3600)
+    runners["crispasr q4_k_m+front_f16"] = (
+        lambda wav, log, rss: timed([cbin, "--backend", "qwen3", "-m", cand, "-f", wav, "-nt", "-np", "-t", B.NT],
+                                    log, rss), cand.stat().st_size)
     res["runtimes"]["crispasr"] = {"commit": C.run(["git", "-C", C.ROOT, "rev-parse", "HEAD"]).stdout.strip()}
 
     # ---- upstream checkpoint (also the reference and antirez's input) ----
@@ -95,7 +106,8 @@ def main():
     C.run(["cmake", "--build", td / "build", "-j", B.NT], C.OUT / "tc-build.log", timeout=5400)
     tbin = lambda n: next(p for p in (td / "build" / "bin" / n, td / "build" / n) if p.exists())  # noqa: E731
     bf16 = C.SCRATCH / "tc-r2t2-BF16.gguf"
-    C.run([sys.executable, td / "scripts/convert-qwen3_asr.py", md, bf16, "--repo-id", B.REPO],
+    C.run([sys.executable, td / "scripts/convert-qwen3_asr.py", md, bf16, "--repo-id", B.REPO,
+           "--variant", "qwen3-asr-1.7b"],
           C.OUT / "tc-convert.log", timeout=3600)
     tc_models = {"BF16": bf16}
     for preset in ("Q8_0", "Q4_K_M"):
