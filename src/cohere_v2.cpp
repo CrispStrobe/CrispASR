@@ -581,7 +581,7 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
     // ggml_backend_sched places graph inputs on the CPU, and a weightless op that reads only an input stays
     // there: one CPU split (copy down, sync, copy up) for the word boundary head's mel transpose.
     if (ggml_tensor* t = ggml_graph_get_tensor(gf, "mel_t");
-        t && !ggml_backend_is_cpu(c->backend) && ggml_backend_supports_op(c->backend, t))
+        t && !core_cpu_backend::is_cpu(c->backend) && ggml_backend_supports_op(c->backend, t))
         ggml_backend_sched_set_tensor_backend(c->sched, t, c->backend);
     if (c->backend_blas) // BLAS only for wide matmuls over F16/F32 weights (the encoder); it would take every one
         for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
@@ -2324,12 +2324,12 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // set F16 identical (56/58, same word times), Q4_K 33/58 and CER 0.86 -> 0.48%. CUDA/Vulkan are
     // unmeasured, so opt-in. Each env var overrides: 0 = off, otherwise on / N.
     const char* bn = ggml_backend_name(c->backend);
-    const bool metal = !ggml_backend_is_cpu(c->backend) && bn && std::strncmp(bn, "MTL", 3) == 0;
+    const bool cpu = core_cpu_backend::is_cpu(c->backend);
+    const bool metal = !cpu && bn && std::strncmp(bn, "MTL", 3) == 0;
     auto env_or = [](const char* k, bool def) {
         const char* v = std::getenv(k);
         return (v && *v) ? std::strcmp(v, "0") != 0 : def;
     };
-    const bool cpu = ggml_backend_is_cpu(c->backend);
     // CUDA (T4, Kaggle 2026-11-28): batched chunks -30% total on 153 s audio, transcripts identical; DIRECT_CONV
     // (+6..13% on 25 s) and KSTEP (+6..12%) are slower there, so only the batch options are the CUDA default.
     const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;

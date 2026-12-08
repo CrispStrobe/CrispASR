@@ -22,7 +22,7 @@ std::vector<float> frames(const std::vector<int>& hot) {
 
 } // namespace
 
-TEST_CASE("spans follow the label peaks, [start, end) on frames", "[unit][cohere_v2-align]") {
+TEST_CASE("alignment follows label peaks with half-open frame spans", "[unit][cohere_v2-align]") {
     //                 t: 0      1  2  3      4  5
     auto l = frames({BLANK, 1, 1, BLANK, 2, BLANK});
     auto s = ctc_forced_align_labels(l.data(), 6, V, {1, 2}, BLANK);
