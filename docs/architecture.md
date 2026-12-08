@@ -493,7 +493,11 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   next block is queued on the GPU before the host reads the current one, starting from the argmax
   of the current block's last logits (kept on the device), so the host's Metal encoding overlaps
   the GPU; a block whose chain the host does not confirm is dropped. Nano on an M1: decode
-  −15..21%, output byte-identical (15/15 JSON). `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
+  −15..21%, output byte-identical (15/15 JSON). `CRISPASR_COHERE_V2_VIEW_KV` (Metal default) drops
+  the per-step copies in decoder attention: the strided K/V cache views feed the mat-muls directly
+  (V transposed in one copy instead of two) and the single-query permutes become reshapes. Of
+  ~28 copies per step these were the slow ones (strided F16, ~70 us each serialized); decode
+  −3..11% on an M1 under load, 28/28 parity JSON byte-identical. `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
   batched long-audio decode, byte-identical, decode ~−12%. Opt-in: `CRISPASR_COHERE_V2_STEP_CACHE=1` (persistent single-token graph
   per 16-key KV bucket, `core_step_cache`),
   `CRISPASR_COHERE_V2_FUSED_GLU=1` (one `ggml_siglu_swapped`; needs the ggml Metal SIGLU kernel),
