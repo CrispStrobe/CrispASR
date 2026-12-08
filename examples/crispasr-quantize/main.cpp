@@ -628,6 +628,17 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         const char* e = std::getenv("CRISPASR_QWEN3ASR_QUANT_AUDIO");
         return e && *e && *e != '0';
     }();
+    // Qwen3-ASR sub-6-bit recipe (#445): with plain Q4_K across the LLM, R2T2's
+    // first-step logits reach only cos 0.80 vs qwen_asr and, once the model picks
+    // the language itself, 9-14 of 41 FLEURS/JFK clips decode to EMPTY text.
+    // Keeping blk.*.attn_v + blk.*.ffn_down at Q6_K (llama.cpp's Q4_K_M idea) and
+    // the encoder front (audio.conv_out, proj1, proj2) at F16 costs +116 MB on
+    // the 1.7B and gave 0 empties with near-F16 error rates in 10 languages
+    // (CI 47351067730). CRISPASR_QWEN3ASR_PLAIN_Q4=1 restores the old recipe.
+    const bool qwen3asr_plain_q4 = []() {
+        const char* e = std::getenv("CRISPASR_QWEN3ASR_PLAIN_Q4");
+        return e && *e && *e != '0';
+    }();
 
     // Hikari (sbintuitions/hikari-medium): 24-layer causal encoder + 24-layer decoder.
     // Sub-8-bit enc.* compounds per-block drift across the 24 causal self-attention
@@ -1288,6 +1299,20 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         if (is_qwen3_asr && !qwen3asr_quant_audio && sname.find("audio.") == 0 && should_quantize &&
             ggml_is_quantized(target_types[i]) && target_types[i] != GGML_TYPE_Q8_0) {
             target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+        }
+
+        // Qwen3-ASR sub-6-bit recipe (see qwen3asr_plain_q4 above).
+        if (is_qwen3_asr && !qwen3asr_plain_q4 && should_quantize && ggml_is_quantized(target_types[i]) &&
+            target_types[i] != GGML_TYPE_Q8_0 && target_types[i] != GGML_TYPE_Q6_K) {
+            const bool llm_sensitive =
+                sname.rfind("blk.", 0) == 0 &&
+                (sname.size() >= 14 &&
+                 (sname.compare(sname.size() - 14, 14, ".attn_v.weight") == 0 ||
+                  (sname.size() >= 16 && sname.compare(sname.size() - 16, 16, ".ffn_down.weight") == 0)));
+            if (llm_sensitive && ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
+                target_types[i] = GGML_TYPE_Q6_K;
+            if (sname == "audio.conv_out.weight" || sname == "audio.proj1.weight" || sname == "audio.proj2.weight")
+                target_types[i] = GGML_TYPE_F16;
         }
 
         // Hikari causal encoder Q8_0 floor (see is_hikari note above).
