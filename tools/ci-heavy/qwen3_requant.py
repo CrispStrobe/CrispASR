@@ -20,6 +20,9 @@ For MODEL (argv[1], a key of MODELS) this:
 
   gh workflow run heavy-cpu.yml -f script=tools/ci-heavy/qwen3_requant.py -f args=confucius4-r2t2 \
      -f pip="numpy soundfile huggingface_hub" -f timeout_minutes=300
+
+Pass --export-anyway after the model key to export the new file even when the
+gate fails (the run still fails), for a maintainer decision to publish it.
 """
 from __future__ import annotations
 
@@ -52,6 +55,7 @@ EQUIVALENT_RULES = ["--tensor-type", r"^blk\.\d+\.(attn_v|ffn_down)\.weight$=q6_
 
 def main():
     key = sys.argv[1]
+    export_anyway = "--export-anyway" in sys.argv[2:]  # maintainer override: publish a gate-failed file
     repo, anchor_fn, q4_fn = MODELS[key]
     C.OUT.mkdir(parents=True, exist_ok=True)
     C.SCRATCH.mkdir(parents=True, exist_ok=True)
@@ -136,12 +140,12 @@ def main():
     lines += ["", f"gate failures: {failures or 'none'}"]
     C.summary(lines)
     print("\n".join(lines))
-    if failures:
+    if failures and not export_anyway:
         return 1
     ed = C.OUT / "gguf"
     ed.mkdir(exist_ok=True)
     shutil.copy2(new, ed / new.name)
-    return 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
