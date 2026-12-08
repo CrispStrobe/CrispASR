@@ -162,6 +162,16 @@ struct cohere_v2_context {
     int kstep_batch = 0;
     core_step_cache::Cache kstep_cache;
     int kstep_gen = -1;
+    // CRISPASR_COHERE_V2_KSTEP_PIPE: pipelined K-step. The next block is queued on the GPU before the host reads
+    // the current one; it starts from argmax(kcarry), the device copy of the current block's last logits. Two
+    // slots (separate allocations) x two variants (fresh: first token from the host; chained: from kcarry).
+    bool kpipe = false;
+    core_step_cache::Cache kpipe_cache[2][2];
+    int kpipe_gen = -1;
+    ggml_context* kcarry_ctx = nullptr;
+    ggml_backend_buffer_t kcarry_buf = nullptr;
+    ggml_tensor* kcarry = nullptr; // F32 [vocab]
+    ggml_backend_event_t kpipe_ev[2] = {nullptr, nullptr};
     int kstep_runs = 0, kstep_used = 0; // bench: blocks run, steps consumed
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
@@ -1080,10 +1090,18 @@ void build_decoder(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int T
 // K chained single-token steps in one graph (CRISPASR_COHERE_V2_KSTEP): step j feeds the device argmax of step
 // j-1 (step 0: input "tok0"); KV written with set_rows at "pos_j", attention over lk slots under "mask_j".
 // Outputs per step: "logits_j" (V) and "tok_j" (argmax, I32).
-void build_decoder_kstep(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int K, int lk) {
-    ggml_tensor* tok = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
-    ggml_set_name(tok, "tok0");
-    ggml_set_input(tok);
+// carry: 0 = plain; 1 = first token from input "tok0", last logits copied to c->kcarry; 2 = first token
+// argmax(c->kcarry) (the previous block's last logits, still on the device), last logits copied to c->kcarry.
+void build_decoder_kstep(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int K, int lk, int carry = 0) {
+    ggml_tensor* tok;
+    if (carry == 2) {
+        tok = ggml_argmax(g, ggml_reshape_2d(g, c->kcarry, c->m.hp.vocab, 1));
+    } else {
+        tok = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
+        ggml_set_name(tok, "tok0");
+        ggml_set_input(tok);
+    }
+    ggml_tensor* last = nullptr;
     for (int j = 0; j < K; j++) {
         ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
         ggml_format_name(pos, "pos_%d", j);
@@ -1099,7 +1117,10 @@ void build_decoder_kstep(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf,
         ggml_format_name(tok, "tok_%d", j);
         ggml_set_output(tok);
         ggml_build_forward_expand(gf, tok);
+        last = y;
     }
+    if (carry && last) // I32 copies are not a Metal op; carry the logits, the next block takes their argmax
+        ggml_build_forward_expand(gf, ggml_cpy(g, last, c->kcarry));
 }
 
 void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_past, int Lk) {
@@ -1237,6 +1258,76 @@ bool decoder_kstep(cohere_v2_context* c, int32_t tok, int n_past, std::vector<st
     }
     c->kstep_runs++;
     return true;
+}
+
+// Pipelined K-step (CRISPASR_COHERE_V2_KSTEP_PIPE). Submit a block without waiting: slot 0/1, chained = start
+// from argmax(kcarry). Returns the entry to collect, or nullptr.
+core_step_cache::Entry* kpipe_submit(cohere_v2_context* c, int slot, bool chained, int32_t tok, int n_past) {
+    const int K = c->kstep, ctx_len = (int)c->kv_k->ne[1], V = c->m.hp.vocab;
+    if (n_past + K > ctx_len)
+        return nullptr;
+    if (!c->kcarry) {
+        ggml_init_params ip = {ggml_tensor_overhead() * 2, nullptr, true};
+        c->kcarry_ctx = ggml_init(ip);
+        c->kcarry = ggml_new_tensor_1d(c->kcarry_ctx, GGML_TYPE_F32, V);
+        c->kcarry_buf = ggml_backend_alloc_ctx_tensors(c->kcarry_ctx, c->backend);
+        ggml_backend_dev_t dev = ggml_backend_get_device(c->backend);
+        for (auto& ev : c->kpipe_ev)
+            ev = dev ? ggml_backend_event_new(dev) : nullptr;
+        if (!c->kcarry_buf || !c->kpipe_ev[0] || !c->kpipe_ev[1]) {
+            c->kpipe = false; // no events on this backend: stay on the plain K-step
+            return nullptr;
+        }
+    }
+    if (c->kpipe_gen != c->cross_gen) {
+        for (auto& row : c->kpipe_cache)
+            for (auto& kc : row)
+                kc.clear();
+        c->kpipe_gen = c->cross_gen;
+    }
+    auto& kc = c->kpipe_cache[slot][chained ? 1 : 0];
+    core_step_cache::Entry* e =
+        kc.get_or_build(c->backend, n_past + K, ctx_len, kGraphNodes, kTag, [&](ggml_context* g, int lk) {
+            ggml_cgraph* gf = ggml_new_graph_custom(g, kGraphNodes, false);
+            build_decoder_kstep(c, g, gf, K, lk, chained ? 2 : 1);
+            return gf;
+        });
+    if (!e || !ggml_gallocr_alloc_graph(e->galloc, e->graph))
+        return nullptr;
+    if (!chained)
+        ggml_backend_tensor_set(ggml_graph_get_tensor(e->graph, "tok0"), &tok, 0, sizeof(int32_t));
+    std::vector<float> mk((size_t)e->lk);
+    for (int j = 0; j < K; j++) {
+        char nm[32];
+        const int32_t p = n_past + j;
+        snprintf(nm, sizeof(nm), "pos_%d", j);
+        ggml_backend_tensor_set(ggml_graph_get_tensor(e->graph, nm), &p, 0, sizeof(int32_t));
+        for (int k = 0; k < e->lk; k++)
+            mk[(size_t)k] = k <= p ? 0.0f : -INFINITY;
+        snprintf(nm, sizeof(nm), "mask_%d", j);
+        ggml_backend_tensor_set(ggml_graph_get_tensor(e->graph, nm), mk.data(), 0, mk.size() * sizeof(float));
+    }
+    if (ggml_backend_graph_compute_async(c->backend, e->graph) != GGML_STATUS_SUCCESS)
+        return nullptr;
+    ggml_backend_event_record(c->kpipe_ev[slot], c->backend);
+    return e;
+}
+
+// Wait for one submitted block (not for anything queued after it) and read its rows.
+void kpipe_collect(cohere_v2_context* c, int slot, core_step_cache::Entry* e, std::vector<std::vector<float>>& L,
+                   std::vector<int32_t>& D) {
+    ggml_backend_event_synchronize(c->kpipe_ev[slot]);
+    const int K = c->kstep, V = c->m.hp.vocab;
+    L.assign(K, std::vector<float>(V));
+    D.assign(K, 0);
+    for (int j = 0; j < K; j++) {
+        char nm[32];
+        snprintf(nm, sizeof(nm), "logits_%d", j);
+        get(e->graph, nm, L[j].data(), V);
+        snprintf(nm, sizeof(nm), "tok_%d", j);
+        ggml_backend_tensor_get(ggml_graph_get_tensor(e->graph, nm), &D[j], 0, sizeof(int32_t));
+    }
+    c->kstep_runs++;
 }
 
 bool decoder_step(cohere_v2_context* c, const std::vector<int32_t>& ids, int n_past, std::vector<float>& logits) {
@@ -1620,6 +1711,8 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     std::vector<std::vector<float>> pending;
     std::vector<int32_t> dev;
     size_t pi = 0;
+    core_step_cache::Entry* spec_e = nullptr; // pipelined K-step: the block queued ahead
+    int spec_slot = 1, spec_n_past = -1;
     for (int step = 0; step < limit; step++) {
         if (all_logits)
             all_logits->insert(all_logits->end(), logits.begin(), logits.end());
@@ -1638,6 +1731,38 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             n_past++;
             continue;
         }
+        if (c->kpipe && !all_logits && c->kstep > 1) {
+            // Pipelined: the speculative block continues the chain iff this token is what the device chose
+            // after the previous block's last row (dev.back()), i.e. every row of that block was consumed.
+            const int K = c->kstep, ctx_len = (int)c->kv_k->ne[1];
+            const bool chain =
+                spec_e && spec_n_past == n_past && pi == pending.size() && !dev.empty() && dev.back() == t;
+            if (!chain && spec_e) { // drop the speculative block: its KV positions are rewritten below
+                ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);
+                spec_e = nullptr;
+            }
+            core_step_cache::Entry* cur = spec_e;
+            int cur_slot = spec_slot;
+            if (!cur) {
+                cur_slot = 0;
+                cur = kpipe_submit(c, cur_slot, false, t, n_past);
+            }
+            spec_e = nullptr;
+            if (cur) {
+                // queue the next block before reading this one (it starts from this block's last logits)
+                if (step + 1 + K < limit && n_past + 2 * K <= ctx_len) {
+                    spec_slot = 1 - cur_slot;
+                    spec_n_past = n_past + K;
+                    spec_e = kpipe_submit(c, spec_slot, true, 0, spec_n_past);
+                }
+                kpipe_collect(c, cur_slot, cur, pending, dev);
+                logits.swap(pending[0]);
+                pi = 1;
+                c->kstep_used++;
+                n_past++;
+                continue;
+            }
+        }
         pending.clear();
         pi = 0;
         if (!all_logits && c->kstep > 1 && decoder_kstep(c, t, n_past, pending, dev)) {
@@ -1651,6 +1776,8 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             return false;
         n_past++;
     }
+    if (spec_e) // a block queued past the end (EOS or limit): let it finish before anything reuses the KV
+        ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);
     // Measurement only (CRISPASR_COHERE_V2_SPEC_ORACLE=K): the ceiling of speculative decoding. Re-decodes `out`
     // with a perfect draft (the greedy tokens themselves) in K-token verify forwards and reports the time and how
     // many drafted tokens the verifier accepts. The transcript is the greedy one above, unchanged.
@@ -2350,6 +2477,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     if (const char* v = std::getenv("CRISPASR_COHERE_V2_KSTEP_BATCH"); v && *v)
         c->kstep_batch = std::max(0, std::min(16, std::atoi(v)));
     c->kstep_cache.enabled = c->kstep > 1;
+    // Pipelined K-step: Metal default (M1, Nano: decode -15..21%, output byte-identical); needs backend events.
+    c->kpipe = env_or("CRISPASR_COHERE_V2_KSTEP_PIPE", metal) && !cpu;
 #if defined(__APPLE__)
     // Accelerate (M1, Nano 25 s, 4 threads): F16 total -66% (encoder 4.6 -> 1.3 s), Q8_0 -7% on top of the CPU
     // defaults. Other BLAS vendors (OpenBLAS on x86) are unmeasured: opt-in there.
@@ -2380,8 +2509,10 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
                 "cross_f16=%d\n",
                 kTag, c->direct_conv, c->gqa_broadcast, c->batch, c->batch_beam, c->graph_cache, c->flash,
                 c->cross_f16);
-        fprintf(stderr, "%s: options: kstep=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d cpu_blas=%d\n",
-                kTag, c->kstep, c->kstep_batch, c->step_cache.enabled, c->enc_flash, c->fused_glu,
+        fprintf(stderr,
+                "%s: options: kstep=%d kstep_pipe=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d "
+                "cpu_blas=%d\n",
+                kTag, c->kstep, c->kpipe, c->kstep_batch, c->step_cache.enabled, c->enc_flash, c->fused_glu,
                 c->backend_blas != nullptr);
     }
     return c;
@@ -2392,6 +2523,16 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         return;
     free_cross(c);
     free_batch(c);
+    for (auto& row : c->kpipe_cache)
+        for (auto& kc : row)
+            kc.clear();
+    for (auto& ev : c->kpipe_ev)
+        if (ev)
+            ggml_backend_event_free(ev);
+    if (c->kcarry_buf)
+        ggml_backend_buffer_free(c->kcarry_buf);
+    if (c->kcarry_ctx)
+        ggml_free(c->kcarry_ctx);
     if (c->dec_cache.g)
         ggml_free(c->dec_cache.g);
     if (c->dec_cache.sched)
