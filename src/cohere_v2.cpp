@@ -166,6 +166,12 @@ struct cohere_v2_context {
     // the current one; it starts from argmax(kcarry), the device copy of the current block's last logits. Two
     // slots (separate allocations) x two variants (fresh: first token from the host; chained: from kcarry).
     bool kpipe = false, view_kv = false;
+    // Opt-in, no gain measured: CRISPASR_COHERE_V2_FUSED_QKV / _FUSED_GATE_UP stack the decoder's Q/K/V (and FFN
+    // gate/up) weights at load time into one matrix each (a byte concatenation of rows): 5 mat-vecs per layer
+    // become 2, but the separate ones already overlap on Metal.
+    bool fused_qkv = false, fused_gate_up = false;
+    ggml_context* fuse_ctx = nullptr;
+    ggml_backend_buffer_t fuse_buf = nullptr;
     core_step_cache::Cache kpipe_cache[2][2];
     int kpipe_gen = -1;
     ggml_context* kcarry_ctx = nullptr;
@@ -1093,6 +1099,59 @@ void build_decoder(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int T
 // K chained single-token steps in one graph (CRISPASR_COHERE_V2_KSTEP): step j feeds the device argmax of step
 // j-1 (step 0: input "tok0"); KV written with set_rows at "pos_j", attention over lk slots under "mask_j".
 // Outputs per step: "logits_j" (V) and "tok_j" (argmax, I32).
+// Stack rows of same-type matrices [ne0, ne1_i] into one [ne0, sum ne1_i] tensor (rows are contiguous, so this is a
+// byte concatenation): the decoder's Q/K/V and/or gate/up when the GGUF does not ship them fused.
+bool fuse_decoder_weights(cohere_v2_context* c, bool qkv, bool gate_up) {
+    auto& m = c->m;
+    auto want_qkv = [&](const dec_layer& L) { return qkv && !L.qkv_w && L.q_w && L.k_w && L.v_w; };
+    auto want_gu = [&](const dec_layer& L) { return gate_up && !L.gate_up_w && L.gate_w && L.up_w; };
+    std::vector<std::vector<ggml_tensor*>> groups;
+    for (auto& L : m.dec) {
+        if (want_qkv(L))
+            groups.push_back({L.q_w, L.k_w, L.v_w});
+        if (want_gu(L))
+            groups.push_back({L.gate_w, L.up_w}); // ggml_swiglu: silu(first half) * second half
+    }
+    for (auto& gr : groups)
+        for (auto* t : gr)
+            if (t->type != gr[0]->type || t->ne[0] != gr[0]->ne[0] || !ggml_is_contiguous(t))
+                return false;
+    if (groups.empty())
+        return true;
+    ggml_init_params ip = {groups.size() * ggml_tensor_overhead(), nullptr, true};
+    c->fuse_ctx = ggml_init(ip);
+    std::vector<ggml_tensor*> out;
+    for (auto& gr : groups) {
+        int64_t rows = 0;
+        for (auto* t : gr)
+            rows += t->ne[1];
+        out.push_back(ggml_new_tensor_2d(c->fuse_ctx, gr[0]->type, gr[0]->ne[0], rows));
+    }
+    c->fuse_buf = ggml_backend_alloc_ctx_tensors(c->fuse_ctx, c->backend);
+    if (!c->fuse_buf)
+        return false;
+    std::vector<uint8_t> tmp;
+    for (size_t i = 0; i < groups.size(); i++) {
+        size_t off = 0;
+        for (auto* t : groups[i]) {
+            const size_t n = ggml_nbytes(t);
+            tmp.resize(n);
+            ggml_backend_tensor_get(t, tmp.data(), 0, n);
+            ggml_backend_tensor_set(out[i], tmp.data(), off, n);
+            off += n;
+        }
+    }
+    size_t gi = 0;
+    for (auto& L : m.dec) {
+        const bool a = want_qkv(L), b = want_gu(L);
+        if (a)
+            L.qkv_w = out[gi++];
+        if (b)
+            L.gate_up_w = out[gi++];
+    }
+    return true;
+}
+
 // Write a float mask into an F32 or F16 (flash attention) mask tensor.
 void set_mask(ggml_tensor* mt, const std::vector<float>& mk) {
     if (mt->type == GGML_TYPE_F16) {
@@ -2496,6 +2555,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // Decoder attention without the per-step K/V cache copies (strided views into the mat-muls) and without the
     // single-query permute copies: Metal default (M1, Nano Q8_0: decode -3..11%, 28/28 parity JSON byte-identical).
     c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal);
+    c->fused_qkv = env_or("CRISPASR_COHERE_V2_FUSED_QKV", false);
+    c->fused_gate_up = env_or("CRISPASR_COHERE_V2_FUSED_GATE_UP", false);
 #if defined(__APPLE__)
     // Accelerate (M1, Nano 25 s, 4 threads): F16 total -66% (encoder 4.6 -> 1.3 s), Q8_0 -7% on top of the CPU
     // defaults. Other BLAS vendors (OpenBLAS on x86) are unmeasured: opt-in there.
@@ -2514,6 +2575,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
         cohere_v2_free(c);
         return nullptr;
     }
+    if ((c->fused_qkv || c->fused_gate_up) && !fuse_decoder_weights(c, c->fused_qkv, c->fused_gate_up))
+        fprintf(stderr, "%s: decoder weight fusion skipped\n", kTag);
     if (params.verbosity > 0) {
         const auto& hp = c->m.hp;
         fprintf(stderr, "%s: encoder %d x d=%d, decoder %d x d=%d (%d/%d heads), vocab %d, %zu languages, backend %s\n",
@@ -2528,8 +2591,10 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
                 c->cross_f16);
         fprintf(stderr,
                 "%s: options: kstep=%d kstep_pipe=%d view_kv=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d "
-                "cpu_blas=%d\n",
+                "fused_qkv=%d fused_gate_up=%d metal_q8_0_nsg=%s cpu_blas=%d\n",
                 kTag, c->kstep, c->kpipe, c->view_kv, c->kstep_batch, c->step_cache.enabled, c->enc_flash, c->fused_glu,
+                c->fused_qkv, c->fused_gate_up,
+                std::getenv("CRISPASR_METAL_Q8_0_NSG") ? std::getenv("CRISPASR_METAL_Q8_0_NSG") : "default",
                 c->backend_blas != nullptr);
     }
     return c;
@@ -2543,6 +2608,10 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
     for (auto& row : c->kpipe_cache)
         for (auto& kc : row)
             kc.clear();
+    if (c->fuse_buf)
+        ggml_backend_buffer_free(c->fuse_buf);
+    if (c->fuse_ctx)
+        ggml_free(c->fuse_ctx);
     for (auto& ev : c->kpipe_ev)
         if (ev)
             ggml_backend_event_free(ev);

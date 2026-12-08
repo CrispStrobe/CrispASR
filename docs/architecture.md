@@ -497,7 +497,17 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   the per-step copies in decoder attention: the strided K/V cache views feed the mat-muls directly
   (V transposed in one copy instead of two) and the single-query permutes become reshapes. Of
   ~28 copies per step these were the slow ones (strided F16, ~70 us each serialized); decode
-  −3..11% on an M1 under load, 28/28 parity JSON byte-identical. `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
+  −3..11% on an M1 under load, 28/28 parity JSON byte-identical. Opt-in, kept for measurement
+  (no gain on an M1): `CRISPASR_COHERE_V2_FUSED_QKV=1` / `CRISPASR_COHERE_V2_FUSED_GATE_UP=1`
+  stack the decoder's Q/K/V and FFN gate/up weights at load time (550 → 495 Metal dispatches per
+  4-step block; decode +3%/0% at low load, noise-level under load: the separate mat-vecs already
+  overlap). FUSED_QKV is byte-identical (28/28 JSON); FUSED_GATE_UP changes token p / word times
+  through the SwiGLU kernel (28/28 same text, 3/28 identical JSON).
+  `CRISPASR_METAL_Q8_0_NSG={1,2,4,8}` (ggml-metal, all models) sets the simdgroups of the Q8_0
+  mat-vec kernel (default 4): every value tried was slower in an isolated mat-vec benchmark (2:
+  −10%, 8: −30% throughput) and it changes the summation order (same text, 2–4/28 identical JSON).
+  The rows per simdgroup (`N_R0_Q8_0`) are a compile-time kernel parameter: 1, 4 and 8 were also
+  slower; not a runtime knob. `CRISPASR_COHERE_V2_KSTEP_BATCH=8` (Metal default) does the same for the
   batched long-audio decode, byte-identical, decode ~−12%. Opt-in: `CRISPASR_COHERE_V2_STEP_CACHE=1` (persistent single-token graph
   per 16-key KV bucket, `core_step_cache`),
   `CRISPASR_COHERE_V2_FUSED_GLU=1` (one `ggml_siglu_swapped`; needs the ggml Metal SIGLU kernel),
