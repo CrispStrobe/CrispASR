@@ -2009,6 +2009,7 @@ struct crispasr_session {
     // args still win when supplied; these are the fallback.
     std::string source_language; // canary/cohere/voxtral source-lang hint
     std::string transcript_mode; // "" = backend default; Cohere Transcribe 2: "verbatim" | "clean"
+    bool word_timestamps = true; // backends whose word times cost extra work (Cohere Transcribe 2) skip them when false
     std::string target_language; // canary/cohere/voxtral target-lang (≠ source ⇒ translate)
     // #329: the language a voice-cloning REFERENCE clip is spoken in. Distinct
     // from source_language, which for TTS already serves as the output-language
@@ -7729,9 +7730,9 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         const std::string src = lang_set ? lang : s->source_language;
         if (s->beam_size_explicit)
             cohere_v2_set_beam_size(s->cohere_v2_ctx, s->beam_size);
-        cohere_v2_result* cr =
-            cohere_v2_transcribe_ex(s->cohere_v2_ctx, pcm, n_samples, src.empty() ? nullptr : src.c_str(),
-                                    s->transcript_mode.empty() ? nullptr : s->transcript_mode.c_str());
+        cohere_v2_result* cr = cohere_v2_transcribe_with_timestamps(
+            s->cohere_v2_ctx, pcm, n_samples, src.empty() ? nullptr : src.c_str(),
+            s->transcript_mode.empty() ? nullptr : s->transcript_mode.c_str(), s->word_timestamps);
         if (!cr) {
             delete r;
             return nullptr;
@@ -14043,6 +14044,16 @@ CA_EXPORT int crispasr_session_set_source_language(crispasr_session* s, const ch
     if (!s)
         return -1;
     s->source_language = (lang ? lang : "");
+    return 0;
+}
+
+// Word timestamps on/off (default on). Backends that compute them with extra work (Cohere
+// Transcribe 2: two encoder heads plus a forced alignment, ~100-180 ms per 25 s on an M1) skip
+// that work when off; their segments then carry no words. Other backends ignore it.
+CA_EXPORT int crispasr_session_set_word_timestamps(crispasr_session* s, int enabled) {
+    if (!s)
+        return -1;
+    s->word_timestamps = enabled != 0;
     return 0;
 }
 

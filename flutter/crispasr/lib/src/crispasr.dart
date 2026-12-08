@@ -3727,6 +3727,21 @@ class CrispasrSession {
   // Sticky session-state setters (PLAN #59 partial unblock).
   // ---------------------------------------------------------------------------
 
+  /// Word timestamps on (default) or off. Cohere Transcribe 2 skips its
+  /// timestamp heads and forced alignment when off, which saves time when only
+  /// the text is needed; segments then carry no words. Other backends ignore it.
+  void setWordTimestamps(bool enabled) {
+    if (_closed) throw StateError('CrispasrSession is closed');
+    if (!_lib.providesSymbol('crispasr_session_set_word_timestamps')) {
+      throw UnsupportedError(
+          'setWordTimestamps is not present in this libcrispasr build');
+    }
+    final fn = _lib.lookupFunction<Int32 Function(Pointer<Void>, Int32),
+        int Function(Pointer<Void>, int)>('crispasr_session_set_word_timestamps');
+    final rc = fn(_handle, enabled ? 1 : 0);
+    if (rc != 0) throw Exception('setWordTimestamps failed (rc=$rc)');
+  }
+
   /// Sticky transcript mode. Cohere Transcribe 2: 'verbatim' (default, keeps
   /// fillers and repetitions) or 'clean'. Empty string restores the default.
   /// Other backends ignore it.

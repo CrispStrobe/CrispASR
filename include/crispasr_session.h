@@ -832,6 +832,9 @@ CRISPASR_SESSION_API int crispasr_session_set_target_language(crispasr_session* 
 // Sticky transcript mode. Cohere Transcribe 2: "verbatim" (default) or "clean" (drops fillers and
 // repetitions). "" or NULL restores the default; -2 = unknown mode; other backends ignore it.
 CRISPASR_SESSION_API int crispasr_session_set_transcript_mode(crispasr_session* s, const char* mode);
+// Word timestamps on (default) or off. Cohere Transcribe 2 skips its timestamp heads and alignment when
+// off (segments then have no words); other backends ignore it.
+CRISPASR_SESSION_API int crispasr_session_set_word_timestamps(crispasr_session* s, int enabled);
 // #329 — the language a voice-cloning REFERENCE clip is spoken in (ISO-ish;
 // "" or NULL clears). Cross-lingual TTS backends (cosyvoice3) compare it to the
 // requested output language and, when they differ, drop the reference
