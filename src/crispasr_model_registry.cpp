@@ -319,7 +319,7 @@ constexpr Entry k_registry[] = {
     // Musci-ASR-qwen-1019 (#595): GRPO fine-tune of Qwen3-ASR-1.7B (Apache-2.0),
     // config/tokenizer/template identical to the base; standard qwen3 backend.
     {"musci-asr", "musci-asr-qwen-1019-q4_k.gguf",
-     "https://huggingface.co/cstr/musci-asr-qwen-1019-GGUF/resolve/main/musci-asr-qwen-1019-q4_k.gguf", "~1.5 GB",
+     "https://huggingface.co/cstr/musci-asr-qwen-1019-GGUF/resolve/0924f33cc06ab5416239318f0b5285603584b89d/musci-asr-qwen-1019-q4_k.gguf", "~1.6 GB",
      nullptr, nullptr},
     // higgs-audio-v3-stt: Whisper-large-v3 encoder + Qwen3-1.7B decoder (Apache-2.0).
     {"higgs-stt", "higgs-stt-q4_k.gguf",
@@ -329,8 +329,8 @@ constexpr Entry k_registry[] = {
     // offline. It uses the standard qwen3 backend at runtime; the upstream
     // router is not required for this always-on robust path.
     {"mega-asr", "mega-asr-1.7b-q4_k.gguf",
-     "https://huggingface.co/cstr/mega-asr-GGUF/resolve/main/mega-asr-1.7b-q4_k.gguf",
-     "~1.3 GB", nullptr, nullptr},
+     "https://huggingface.co/cstr/mega-asr-GGUF/resolve/24718ffd5c69c5993caf2eab8e0e89d80e89544c/mega-asr-1.7b-q4_k.gguf",
+     "~1.6 GB", nullptr, nullptr},
     // FunAudioLLM/Fun-ASR-Nano-2512: 70 SANM encoder blocks + 2-block
     // Transformer adaptor + Qwen3-0.6B LLM decoder. zh/yue/en/ja/ko.
     // Only F16 ships today (Q4_K + Q8_0 pending). Upstream code is
