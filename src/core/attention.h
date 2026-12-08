@@ -661,6 +661,10 @@ struct KvSelfAttnParams {
     // flash_attn_ext perf path for every other (non-sensitive) backend. Env
     // CRISPASR_CORE_ATTN_EAGER_F32 overrides per-run for A/B testing.
     bool eager_f32_attn = false;
+    // Eager path only, F16/F32 cache without a dequantising read: feed the strided per-layer cache views straight
+    // to the attention mat-muls (K as is, V transposed in one copy) instead of first copying K and V into
+    // contiguous tensors. Same values, two fewer copies per layer and step. Default off (opt-in per backend).
+    bool eager_view_kv = false;
     // YaRN: ggml includes its logarithmic magnitude correction when ext_factor
     // is nonzero. Callers must compensate a model-specific attention factor.
     float rope_freq_scale = 1.0f;
@@ -931,8 +935,16 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     const bool want_f32_read = s_kv_read_f32 || p.force_kv_read_f32 || kv_f16_repeat_on_vulkan;
     const bool need_dequant_k = ggml_is_quantized(kv_k->type) || (want_f32_read && kv_k->type != GGML_TYPE_F32);
     const bool need_dequant_v = ggml_is_quantized(kv_v->type) || (want_f32_read && kv_v->type != GGML_TYPE_F32);
-    ggml_tensor* Kfull = need_dequant_k ? ggml_cast(ctx0, k_layer_view, GGML_TYPE_F32) : ggml_cont(ctx0, k_layer_view);
-    ggml_tensor* Vfull = need_dequant_v ? ggml_cast(ctx0, v_layer_view, GGML_TYPE_F32) : ggml_cont(ctx0, v_layer_view);
+    // view_kv: see KvSelfAttnParams::eager_view_kv (no repeat, no dequant, eager attention, no debug dump).
+    const bool view_kv = p.eager_view_kv && p.eager_f32_attn && !need_dequant_k && !need_dequant_v &&
+                         !gqa_manual_repeat && !std::getenv("CRISPASR_CORE_ATTN_EAGER_F32") &&
+                         !std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
+    ggml_tensor* Kfull = need_dequant_k ? ggml_cast(ctx0, k_layer_view, GGML_TYPE_F32)
+                         : view_kv      ? k_layer_view
+                                        : ggml_cont(ctx0, k_layer_view);
+    ggml_tensor* Vfull = need_dequant_v ? ggml_cast(ctx0, v_layer_view, GGML_TYPE_F32)
+                         : view_kv      ? v_layer_view
+                                        : ggml_cont(ctx0, v_layer_view);
 
     // ---- GQA expansion ----
     if (gqa_manual_repeat) {
@@ -974,7 +986,9 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     }
 
     // ---- Permute Q to (hd, T, n_q) for flash-attn ----
-    Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+    // One query row: (hd, n_q, 1) and (hd, 1, n_q) share the layout, so view_kv reshapes instead of copying.
+    Q = (view_kv && T == 1 && ggml_is_contiguous(Q)) ? ggml_reshape_3d(ctx0, Q, hd, 1, n_q)
+                                                     : ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
 
     // ---- Attention: flash by default, or explicit eager (CRISPASR_CORE_ATTN_EAGER_F32
     // =1). The eager path is the full-scores softmax llama.cpp uses for LM decode:
@@ -1002,7 +1016,8 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
         // Match flash_attn_ext's (hd, n_q, T) = [d, head, query] layout so the shared
         // reshape_2d(hd*n_q, T) below packs [head,query] correctly (else it scrambles
         // heads with queries — cos -0.05).
-        attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)); // (hd, n_q, T)
+        attn = (view_kv && T == 1) ? ggml_reshape_3d(ctx0, attn, hd, n_q, 1)                // same layout for one query
+                                   : ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)); // (hd, n_q, T)
     } else {
         attn = ggml_flash_attn_ext(ctx0, Q, Kfull, Vfull, causal_mask, p.attn_scale, /*max_bias*/ 0.0f,
                                    /*logit_softcap*/ 0.0f);

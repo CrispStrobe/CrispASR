@@ -165,7 +165,7 @@ struct cohere_v2_context {
     // CRISPASR_COHERE_V2_KSTEP_PIPE: pipelined K-step. The next block is queued on the GPU before the host reads
     // the current one; it starts from argmax(kcarry), the device copy of the current block's last logits. Two
     // slots (separate allocations) x two variants (fresh: first token from the host; chained: from kcarry).
-    bool kpipe = false;
+    bool kpipe = false, view_kv = false;
     core_step_cache::Cache kpipe_cache[2][2];
     int kpipe_gen = -1;
     ggml_context* kcarry_ctx = nullptr;
@@ -996,6 +996,7 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     sp.gqa_mode = c->gqa_broadcast ? core_attn::GQA_BROADCAST : core_attn::GQA_MANUAL_CONT;
     sp.rope_type = GGML_ROPE_TYPE_NEOX;
     sp.eager_f32_attn = !c->flash;
+    sp.eager_view_kv = c->view_kv;
 
     ggml_tensor* x = core_sched_prof::section(ggml_get_rows(g, c->m.emb, tid), "dec.0_embed"); // (d, T)
     for (int il = 0; il < hp.dec_layers; il++) {
@@ -1008,7 +1009,9 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
         ggml_tensor* q = rms(g, ggml_reshape_3d(g, ggml_mul_mat(g, D.cq_w, h), hd, H, T), D.cq_norm, hp.dec_eps);
-        q = ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
+        q = (c->view_kv && T == 1 && ggml_is_contiguous(q))
+                ? ggml_reshape_3d(g, q, hd, 1, H)               // same layout
+                : ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
         x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross_attend(c, g, q, il))),
                                      "dec.2_cross_attn");
         h = rms(g, x, D.ffn_norm, hp.dec_eps);
@@ -1090,6 +1093,17 @@ void build_decoder(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int T
 // K chained single-token steps in one graph (CRISPASR_COHERE_V2_KSTEP): step j feeds the device argmax of step
 // j-1 (step 0: input "tok0"); KV written with set_rows at "pos_j", attention over lk slots under "mask_j".
 // Outputs per step: "logits_j" (V) and "tok_j" (argmax, I32).
+// Write a float mask into an F32 or F16 (flash attention) mask tensor.
+void set_mask(ggml_tensor* mt, const std::vector<float>& mk) {
+    if (mt->type == GGML_TYPE_F16) {
+        std::vector<ggml_fp16_t> mh(mk.size());
+        ggml_fp32_to_fp16_row(mk.data(), mh.data(), (int64_t)mk.size());
+        ggml_backend_tensor_set(mt, mh.data(), 0, mh.size() * sizeof(ggml_fp16_t));
+    } else {
+        ggml_backend_tensor_set(mt, mk.data(), 0, mk.size() * sizeof(float));
+    }
+}
+
 // carry: 0 = plain; 1 = first token from input "tok0", last logits copied to c->kcarry; 2 = first token
 // argmax(c->kcarry) (the previous block's last logits, still on the device), last logits copied to c->kcarry.
 void build_decoder_kstep(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int K, int lk, int carry = 0) {
@@ -1106,7 +1120,7 @@ void build_decoder_kstep(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf,
         ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
         ggml_format_name(pos, "pos_%d", j);
         ggml_set_input(pos);
-        ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, lk, 1);
+        ggml_tensor* mask = ggml_new_tensor_2d(g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, lk, 1); // flash: F16
         ggml_format_name(mask, "mask_%d", j);
         ggml_set_input(mask);
         ggml_tensor* y = decoder_forward(c, g, gf, tok, pos, mask, 1, 0, lk);
@@ -1242,7 +1256,7 @@ bool decoder_kstep(cohere_v2_context* c, int32_t tok, int n_past, std::vector<st
         for (int k = 0; k < e->lk; k++)
             mk[(size_t)k] = k <= p ? 0.0f : -INFINITY;
         snprintf(nm, sizeof(nm), "mask_%d", j);
-        ggml_backend_tensor_set(ggml_graph_get_tensor(e->graph, nm), mk.data(), 0, mk.size() * sizeof(float));
+        set_mask(ggml_graph_get_tensor(e->graph, nm), mk);
     }
     if (ggml_backend_graph_compute(c->backend, e->graph) != GGML_STATUS_SUCCESS)
         return false;
@@ -1305,7 +1319,7 @@ core_step_cache::Entry* kpipe_submit(cohere_v2_context* c, int slot, bool chaine
         for (int k = 0; k < e->lk; k++)
             mk[(size_t)k] = k <= p ? 0.0f : -INFINITY;
         snprintf(nm, sizeof(nm), "mask_%d", j);
-        ggml_backend_tensor_set(ggml_graph_get_tensor(e->graph, nm), mk.data(), 0, mk.size() * sizeof(float));
+        set_mask(ggml_graph_get_tensor(e->graph, nm), mk);
     }
     if (ggml_backend_graph_compute_async(c->backend, e->graph) != GGML_STATUS_SUCCESS)
         return nullptr;
@@ -2479,6 +2493,9 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->kstep_cache.enabled = c->kstep > 1;
     // Pipelined K-step: Metal default (M1, Nano: decode -15..21%, output byte-identical); needs backend events.
     c->kpipe = env_or("CRISPASR_COHERE_V2_KSTEP_PIPE", metal) && !cpu;
+    // Decoder attention without the per-step K/V cache copies (strided views into the mat-muls) and without the
+    // single-query permute copies: Metal default (M1, Nano Q8_0: decode -3..11%, 28/28 parity JSON byte-identical).
+    c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal);
 #if defined(__APPLE__)
     // Accelerate (M1, Nano 25 s, 4 threads): F16 total -66% (encoder 4.6 -> 1.3 s), Q8_0 -7% on top of the CPU
     // defaults. Other BLAS vendors (OpenBLAS on x86) are unmeasured: opt-in there.
@@ -2510,9 +2527,9 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
                 kTag, c->direct_conv, c->gqa_broadcast, c->batch, c->batch_beam, c->graph_cache, c->flash,
                 c->cross_f16);
         fprintf(stderr,
-                "%s: options: kstep=%d kstep_pipe=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d "
+                "%s: options: kstep=%d kstep_pipe=%d view_kv=%d kstep_batch=%d step_cache=%d enc_flash=%d fused_glu=%d "
                 "cpu_blas=%d\n",
-                kTag, c->kstep, c->kpipe, c->kstep_batch, c->step_cache.enabled, c->enc_flash, c->fused_glu,
+                kTag, c->kstep, c->kpipe, c->view_kv, c->kstep_batch, c->step_cache.enabled, c->enc_flash, c->fused_glu,
                 c->backend_blas != nullptr);
     }
     return c;
