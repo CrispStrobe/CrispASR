@@ -3727,6 +3727,32 @@ class CrispasrSession {
   // Sticky session-state setters (PLAN #59 partial unblock).
   // ---------------------------------------------------------------------------
 
+  /// Sticky transcript mode. Cohere Transcribe 2: 'verbatim' (default, keeps
+  /// fillers and repetitions) or 'clean'. Empty string restores the default.
+  /// Other backends ignore it.
+  void setTranscriptMode(String mode) {
+    if (_closed) throw StateError('CrispasrSession is closed');
+    if (!_lib.providesSymbol('crispasr_session_set_transcript_mode')) {
+      throw UnsupportedError(
+          'setTranscriptMode is not present in this libcrispasr build');
+    }
+    final fn = _lib.lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Utf8>),
+        int Function(Pointer<Void>,
+            Pointer<Utf8>)>('crispasr_session_set_transcript_mode');
+    final p = mode.toNativeUtf8();
+    try {
+      final rc = fn(_handle, p);
+      if (rc == -2) {
+        throw ArgumentError.value(
+            mode, 'mode', "expected 'verbatim' or 'clean'");
+      }
+      if (rc != 0) throw Exception('setTranscriptMode failed (rc=$rc)');
+    } finally {
+      calloc.free(p);
+    }
+  }
+
   /// Sticky source-language hint (canary, cohere, voxtral, whisper).
   /// Empty string clears. Per-call language arg passed to transcribe
   /// methods still wins.

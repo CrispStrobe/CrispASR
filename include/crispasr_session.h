@@ -829,6 +829,9 @@ CRISPASR_SESSION_API int crispasr_kokoro_resolve_fallback_voice_abi(const char*,
 CRISPASR_SESSION_API int crispasr_session_kokoro_clear_phoneme_cache(crispasr_session*);
 CRISPASR_SESSION_API int crispasr_session_set_source_language(crispasr_session* s, const char* lang);
 CRISPASR_SESSION_API int crispasr_session_set_target_language(crispasr_session* s, const char* lang);
+// Sticky transcript mode. Cohere Transcribe 2: "verbatim" (default) or "clean" (drops fillers and
+// repetitions). "" or NULL restores the default; -2 = unknown mode; other backends ignore it.
+CRISPASR_SESSION_API int crispasr_session_set_transcript_mode(crispasr_session* s, const char* mode);
 // #329 — the language a voice-cloning REFERENCE clip is spoken in (ISO-ish;
 // "" or NULL clears). Cross-lingual TTS backends (cosyvoice3) compare it to the
 // requested output language and, when they differ, drop the reference
