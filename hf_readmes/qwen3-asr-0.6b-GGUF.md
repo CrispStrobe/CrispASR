@@ -65,7 +65,7 @@ This is the **first speech-LLM** in the CrispASR family — every other model in
 | `qwen3-asr-0.6b.gguf`        | 1.88 GB | F16 |
 | `qwen3-asr-0.6b-q8_0.gguf`   | 961 MB  | Q8_0, near-lossless |
 | `qwen3-asr-0.6b-q4_k.gguf`   | 669 MB  | **Q4_K — recommended default**, faster than realtime on a 4-core CPU |
-| `qwen3-asr-0.6b-q4_k-imatrix.gguf` | 631 MB | Q4_K, **importance-matrix calibrated** — see below. |
+| `qwen3-asr-0.6b-q4_k-imatrix.gguf` | 669 MB | Q4_K, **importance-matrix calibrated** — see below. |
 | `qwen3-asr-0.6b-q3_k-imatrix.gguf` | 531 MB | Q3_K + imatrix — smallest usable variant. |
 | `qwen3-asr-0.6b-en-de.imatrix.gguf` | 913 KB | The importance matrix itself (CC0 Common Voice EN+DE calibration), for reproducibility / re-quantising other sizes. |
 
@@ -110,7 +110,16 @@ collected by running real audio through the F16 model
 model actually uses (the same idea as llama.cpp's `llama-imatrix`, but computed
 from **audio** rather than a text corpus).
 
-The imatrix file was made with the previous Q4_K recipe and has not been re-made; the comparison below is against the previous `q4_k.gguf`.
+2026-12-08: re-made with the current Q4_K recipe (LLM `attn_v`/`ffn_down` Q6_K, audio front F16) and the same importance matrix. Word/character error over the 41 short clips used for the Q4_K gate (lower is better):
+
+| file | mean error | long-form clip |
+| --- | ---: | ---: |
+| F16 | 0.111 | 0.071 |
+| `q4_k.gguf` (current) | 0.129 | 0.084 |
+| previous `q4_k-imatrix.gguf` | 0.123 | 0.089 |
+| **`q4_k-imatrix.gguf` (current)** | **0.116** | **0.084** |
+
+The logit-cosine comparison below was measured with the previous recipe.
 
 Calibrated on a **CC0 [Mozilla Common Voice](https://commonvoice.mozilla.org)**
 English + German sample, published at
@@ -130,7 +139,7 @@ made the imatrix *worse*; the EN+DE mix is what produced the gains above.
 **Long-form caveat:** the calibration corpus is short utterances. On long
 single-pass audio (`--chunk-seconds 0`, several minutes in one prompt) the
 imatrix variants can still drift into repetition where the plain `-q4_k.gguf`
-stays clean — for long-form use prefer `-q4_k.gguf` or `-q8_0.gguf`.
+stays clean (seen with the previous recipe; the current file matched the plain Q4_K on the one long clip measured) — for long-form use prefer `-q4_k.gguf` or `-q8_0.gguf`.
 
 The mel filterbank from `WhisperFeatureExtractor` is **baked into the GGUF** as `audio.mel_filters` (along with `audio.mel_window`), so the C++ runtime computes the log-mel spectrogram natively without needing torch / librosa / scipy at inference time.
 
