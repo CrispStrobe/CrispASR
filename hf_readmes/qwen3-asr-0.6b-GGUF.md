@@ -64,13 +64,29 @@ This is the **first speech-LLM** in the CrispASR family — every other model in
 | --- | ---: | --- |
 | `qwen3-asr-0.6b.gguf`        | 1.88 GB | F16 |
 | `qwen3-asr-0.6b-q8_0.gguf`   | 961 MB  | Q8_0, near-lossless |
-| `qwen3-asr-0.6b-q4_k.gguf`   | 631 MB  | **Q4_K — recommended default**, faster than realtime on a 4-core CPU |
+| `qwen3-asr-0.6b-q4_k.gguf`   | 669 MB  | **Q4_K — recommended default**, faster than realtime on a 4-core CPU |
 | `qwen3-asr-0.6b-q4_k-imatrix.gguf` | 631 MB | Q4_K, **importance-matrix calibrated** — see below. |
 | `qwen3-asr-0.6b-q3_k-imatrix.gguf` | 531 MB | Q3_K + imatrix — smallest usable variant. |
 | `qwen3-asr-0.6b-en-de.imatrix.gguf` | 913 KB | The importance matrix itself (CC0 Common Voice EN+DE calibration), for reproducibility / re-quantising other sizes. |
 
 All quantisations produce the correct transcript on `samples/jfk.wav`:
 > And so, my fellow Americans, ask not what your country can do for you; ask what you can do for your country.
+
+### 2026-12-08 — Q4_K re-quantized (more precision on sensitive tensors)
+
+`qwen3-asr-0.6b-q4_k.gguf` was replaced by a re-quantization of the same F16 with CrispASR's new Qwen3-ASR recipe: the LLM `attn_v` and `ffn_down` matrices at Q6_K instead of Q4_K, and the audio encoder's input and output projections (`audio.conv_out`, `proj1`, `proj2`) at F16. Everything else is unchanged. The file grows to 669 MB (sha256 `968e5695eaa8a6cafa2da1e080869072fdba8f3509c4b8dc1f489d519629bc91`).
+
+Why: the 4-bit LLM weights cost noticeable accuracy against the F16 on the same clips, and in other Qwen3-ASR models they made the file return empty transcripts with the model's own language detection.
+
+Measured on 42 clips (FLEURS test, first 4 files in each of 10 languages, `jfk.wav`, and a 3-minute English recording), CER for zh/yue/ja and WER otherwise, language auto-detected:
+
+| | F16 | previous Q4_K | current Q4_K |
+|---|---|---|---|
+| mean error, 41 short clips | 0.112 | 0.137 | 0.121 |
+| 3-minute recording | 0.071 | 0.071 | 0.076 |
+| empty transcripts | 0 | 0 | 0 |
+
+It passed CrispASR's re-quantization gate against the F16: no empty output, mean within 0.02, every language the model handles within 0.10, long-form within 0.05. Run: CrispASR heavy-cpu [48053563450](https://github.com/CrispStrobe/CrispASR/actions/runs/48053563450). The previous Q4_K is still available at revision `58bd3202`.
 
 ### 2026-07 rebake — audio tower now Q8_0 (fixes long-audio repetition loops)
 
@@ -93,6 +109,8 @@ collected by running real audio through the F16 model
 (`CRISPASR_IMATRIX_OUT`), so the quantiser spends precision on the columns the
 model actually uses (the same idea as llama.cpp's `llama-imatrix`, but computed
 from **audio** rather than a text corpus).
+
+The imatrix file was made with the previous Q4_K recipe and has not been re-made; the comparison below is against the previous `q4_k.gguf`.
 
 Calibrated on a **CC0 [Mozilla Common Voice](https://commonvoice.mozilla.org)**
 English + German sample, published at
@@ -222,3 +240,11 @@ See [`qwen3-asr-todo.md`](https://github.com/CrispStrobe/CrispASR/blob/main/qwen
 ## License
 
 Apache-2.0, inherited from the base model.
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [Qwen/Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) — published by `Qwen`.
+- **Upstream licence:** `apache-2.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF/GGML). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.

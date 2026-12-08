@@ -65,8 +65,24 @@ This GGUF release uses the **always-on robust path**: the Mega-ASR LoRA is merge
 | File | Size | Notes |
 | --- | ---: | --- |
 | `mega-asr-1.7b-f16.gguf` | 4.4 GB | F16 merged-LoRA model |
-| `mega-asr-1.7b-q4_k.gguf` | 1.3 GB | Q4_K, recommended default |
+| `mega-asr-1.7b-q4_k.gguf` | 1.6 GB | Q4_K, recommended default |
 | `mega-asr-router.gguf` | 2.8 MB | Converted upstream audio-quality router weights; auxiliary artifact, not used by current CrispASR inference |
+
+### 2026-12-08 — Q4_K re-quantized (more precision on sensitive tensors)
+
+`mega-asr-1.7b-q4_k.gguf` was replaced by a re-quantization of the same F16 with CrispASR's new Qwen3-ASR recipe: the LLM `attn_v` and `ffn_down` matrices at Q6_K instead of Q4_K, and the audio encoder's input and output projections (`audio.conv_out`, `proj1`, `proj2`) at F16. Everything else is unchanged. The file grows to 1607 MB (sha256 `1e4ec6a88805ed8a7b34c6048ee3a35fcbe176f923326beda13cf85ed6feb951`).
+
+Why: the 4-bit LLM weights cost noticeable accuracy against the F16 on the same clips, and in other Qwen3-ASR models they made the file return empty transcripts with the model's own language detection.
+
+Measured on 42 clips (FLEURS test, first 4 files in each of 10 languages, `jfk.wav`, and a 3-minute English recording), CER for zh/yue/ja and WER otherwise, language auto-detected:
+
+| | F16 | previous Q4_K | current Q4_K |
+|---|---|---|---|
+| mean error, 41 short clips | 0.096 | 0.553 | 0.101 |
+| 3-minute recording | 0.066 | 0.130 | 0.071 |
+| empty transcripts | 0 | 0 | 0 |
+
+It passes every check except Cantonese, where it scores 0.32 against the F16's 0.19 (4 clips). It is published because it is far better than the previous Q4_K everywhere; use the F16 or Q8_0 for Cantonese. Run: CrispASR heavy-cpu [48126229100](https://github.com/CrispStrobe/CrispASR/actions/runs/48126229100). The previous Q4_K is still available at revision `1daa8765`.
 
 ## Quick Start
 
@@ -76,7 +92,7 @@ Build CrispASR:
 git clone https://github.com/CrispStrobe/CrispASR
 cd CrispASR
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc) --target crispasr-lib
+cmake --build build -j$(nproc) --target crispasr
 ```
 
 Download the recommended quant:
@@ -116,7 +132,7 @@ This downloads `mega-asr-1.7b-q4_k.gguf` and runs it with the existing Qwen3-ASR
 
 ## Validation
 
-Smoke test on `samples/jfk.wav`, CPU-only VPS build:
+Smoke test on `samples/jfk.wav`, CPU-only build (previous Q4_K file; the current one also transcribes it with WER 0):
 
 ```bash
 ./build/bin/crispasr \
@@ -165,3 +181,11 @@ For degraded audio, the always-on merged model is the intended useful path. For 
 ## License
 
 Apache-2.0, inherited from the upstream Mega-ASR project and Qwen3-ASR base model.
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) — published by `Qwen`.
+- **Upstream licence:** `apache-2.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF/GGML). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.
