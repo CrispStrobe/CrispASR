@@ -127,7 +127,7 @@ inline std::string decapitalize(const std::string& t) {
 
 class Stream {
 public:
-    Stream(TranscribeFn fn, Params p = {}) : fn_(std::move(fn)), p_(p) {}
+    Stream(TranscribeFn fn, const Params& p = {}) : fn_(std::move(fn)), p_(p) {}
 
     // Feed PCM (n may be 0 with flush). Returns 1 if the published text changed,
     // 0 if not, -2 if a transcription failed.

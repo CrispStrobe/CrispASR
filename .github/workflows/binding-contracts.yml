@@ -66,11 +66,33 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Maven Central rate-limits shared runner IPs (HTTP 429), so the jar is
+      # cached, falls back to Google's Maven Central mirror, and is checked
+      # against its pinned SHA-256 whichever source it came from.
+      - name: Cache pinned JNA dependency
+        if: matrix.language == 'java'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/crispasr-jna
+          key: jna-5.13.0
       - name: Fetch pinned JNA dependency
         if: matrix.language == 'java'
         run: |
-          curl --fail --retry 3 --location https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar --output "$RUNNER_TEMP/jna.jar"
-          echo "CRISPASR_JNA_JAR=$RUNNER_TEMP/jna.jar" >> "$GITHUB_ENV"
+          jar="$HOME/.cache/crispasr-jna/jna-5.13.0.jar"
+          sha=66d4f819a062a51a1d5627bffc23fac55d1677f0e0a1feba144aabdd670a64bb
+          mkdir -p "$(dirname "$jar")"
+          if ! echo "$sha  $jar" | sha256sum -c --status 2>/dev/null; then
+            rel=net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar
+            for base in https://repo.maven.apache.org/maven2 \
+                        https://maven-central.storage-download.googleapis.com/maven2; do
+              curl --fail --retry 3 --retry-delay 5 --location "$base/$rel" --output "$jar" \
+                && echo "$sha  $jar" | sha256sum -c --status && break
+              echo "JNA download from $base failed or did not verify"
+              rm -f "$jar"
+            done
+          fi
+          echo "$sha  $jar" | sha256sum -c
+          echo "CRISPASR_JNA_JAR=$jar" >> "$GITHUB_ENV"
       - uses: dart-lang/setup-dart@v1
         if: matrix.language == 'dart'
         with:

@@ -12035,7 +12035,7 @@ CA_EXPORT void crispasr_session_translate_text_free(char* text) {
 static bool session_is_offline_asr(const crispasr_session* s) {
     if (!s || s->backend.empty())
         return false;
-    const std::string runtime = core_backend::canonical_runtime_name(s->backend.c_str());
+    const std::string runtime = core_backend::canonical_runtime_name(s->backend);
     for (int i = 0; i < core_backend_caps::k_backend_caps_count; ++i) {
         const auto& e = core_backend_caps::k_backend_caps[i];
         if (runtime != e.name)
