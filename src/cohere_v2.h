@@ -69,6 +69,11 @@ void cohere_v2_result_free(struct cohere_v2_result* r);
 char* cohere_v2_transcribe(struct cohere_v2_context* ctx, const float* samples, int n_samples, const char* language);
 
 void cohere_v2_set_beam_size(struct cohere_v2_context* ctx, int beam_size); // <= 1: greedy
+// Contextual biasing, with the same arguments as parakeet_set_hotwords: in greedy decoding `boost` (default 2)
+// is added to the logit of each token that starts one of the hotwords (words or phrases), 2 * boost to the
+// tokens that continue one already started, and an optional "word^weight" to the token that completes it.
+// Beam search ignores them. n_hotwords = 0 clears them.
+void cohere_v2_set_hotwords(struct cohere_v2_context* ctx, const char** hotwords, int n_hotwords, float boost);
 bool cohere_v2_is_supported_language(struct cohere_v2_context* ctx, const char* language);
 int cohere_v2_n_enc_layers(struct cohere_v2_context* ctx);
 int cohere_v2_n_mels(struct cohere_v2_context* ctx);
