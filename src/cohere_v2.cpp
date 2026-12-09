@@ -1710,10 +1710,11 @@ int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& 
     if (c->hotword_trie.empty())
         return (int)(std::max_element(logits, logits + V) - logits);
     scratch.assign(logits, logits + V);
-    // Not core_context_bias::apply_bias, which gives every step of a match the same bonus. Measured on 2.5 h
-    // of French meetings with 29 domain terms (greedy, Nano q8_0): one bonus of 2 everywhere wrote 120 of
-    // them right where none wrote 113; 2 to start and 4 to continue wrote 126 with one inserted where it was
-    // not said; and a bonus of 3 to start made the decoder loop ("de choix de choix de choix ...").
+    // Not core_context_bias::apply_bias, which gives every step of a match the same bonus. Measured on a 74 min
+    // French meeting with 29 domain terms (greedy, Nano q8_0): without hotwords 113 of them were written right;
+    // apply_bias with 2 (and 2 more on the completing token, as Parakeet builds its trie) 120; 2 to start and 4
+    // to continue 126, with 2 written where something else was said; apply_bias with 3 made the decoder loop
+    // ("de choix de choix de choix ...").
     const auto& nodes = c->hotword_trie.nodes;
     for (int cur = hw.node;; cur = nodes[cur].fail) {
         const float b = cur == 0 ? c->hotword_boost : 2.0f * c->hotword_boost;
