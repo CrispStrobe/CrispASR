@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "core/asr_context_bias.h"
 
+#include <algorithm>
 #include <numeric>
 #include <vector>
 #include <string>
@@ -235,4 +236,74 @@ TEST_CASE("repeated advance and reset", "[context_bias]") {
     // Manual reset
     st.reset();
     REQUIRE(st.node == 0);
+}
+
+// ── apply_bias_ar: start vs continue boost (cohere_v2 greedy decoding) ──
+
+TEST_CASE("apply_bias_ar on an empty trie is a no-op", "[context_bias]") {
+    Trie trie;
+    MatchState st;
+    std::vector<float> logits(256, 1.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    for (float x : logits)
+        REQUIRE(x == 1.0f);
+}
+
+TEST_CASE("apply_bias_ar: start boost at the root, continue boost inside a match", "[context_bias]") {
+    auto trie = build_trie({"cat"}, char_tokenize, 0.0f);
+    MatchState st;
+    std::vector<float> logits(256, 0.0f);
+
+    // Nothing started: only the first token of the hotword, by the start boost.
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE_THAT(logits['c'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
+    REQUIRE(logits['a'] == 0.0f);
+    REQUIRE(logits['t'] == 0.0f);
+
+    // After "c": "a" continues it (continue boost), and "c" can still start a
+    // new one from the root (start boost).
+    advance(trie, st, 'c');
+    std::fill(logits.begin(), logits.end(), 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE_THAT(logits['a'], Catch::Matchers::WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(logits['c'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
+    REQUIRE(logits['t'] == 0.0f);
+
+    // A token that leaves the hotword drops back to the root.
+    advance(trie, st, 'x');
+    REQUIRE(st.node == 0);
+}
+
+TEST_CASE("apply_bias_ar adds a word's own ^weight on the completing token", "[context_bias]") {
+    auto trie = build_trie({"ab^1.5"}, char_tokenize, 0.0f);
+    MatchState st;
+    advance(trie, st, 'a');
+    std::vector<float> logits(256, 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE_THAT(logits['b'], Catch::Matchers::WithinAbs(4.0f + 1.5f, 1e-6f));
+}
+
+TEST_CASE("apply_bias_ar ignores token ids outside the vocabulary", "[context_bias]") {
+    Trie trie;
+    trie.insert({300, 5}, 0.0f);
+    trie.build_failure_links();
+    MatchState st;
+    std::vector<float> logits(256, 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f); // id 300 >= n_vocab: must not write
+    for (float x : logits)
+        REQUIRE(x == 0.0f);
+}
+
+TEST_CASE("apply_bias_ar follows failure links into a suffix hotword", "[context_bias]") {
+    // "ab" and "bc": after "a","b" the state is inside "ab" (complete), and its
+    // failure link points into "bc", so "c" continues that one.
+    auto trie = build_trie({"ab", "bc"}, char_tokenize, 0.0f);
+    MatchState st;
+    advance(trie, st, 'a');
+    advance(trie, st, 'b');
+    std::vector<float> logits(256, 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE_THAT(logits['c'], Catch::Matchers::WithinAbs(4.0f, 1e-6f));
+    REQUIRE_THAT(logits['a'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
+    REQUIRE_THAT(logits['b'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
 }

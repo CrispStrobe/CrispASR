@@ -55,6 +55,12 @@ struct Config {
     // Requiring low coverage too keeps the signal ("barely any speech found")
     // and drops the accident ("speech found, in one piece").
     double few_segment_max_coverage = 0.10;
+    // A recording whose loudest sample is below this is digital silence (a
+    // muted microphone writes exact zeros; 2/32768 is two steps of 16-bit
+    // audio). There the empty VAD result is right, and failing over hands the
+    // model only zeros, which some models answer with an invented sentence
+    // repeated for the whole clip (issue #643).
+    double silence_peak = 2.0 / 32768.0;
 };
 
 struct Verdict {
@@ -62,12 +68,13 @@ struct Verdict {
     double speech_sec = 0.0;
     double coverage = 0.0;
     int segment_count = 0;
-    std::string reason; // empty iff !failover
+    bool digital_silence = false; // would have failed over, but the clip is silent
+    std::string reason;           // why it failed over, or why it did not because of silence
 };
 
-// `audio_sec <= 0` means unknown — never fail over, since every signal here is
-// a ratio against the clip length.
-inline Verdict assess(const std::vector<Span>& spans, double audio_sec, const Config& cfg = {}) {
+// The thresholds alone. `audio_sec <= 0` means unknown — never fail over,
+// since every signal here is a ratio against the clip length.
+inline Verdict assess_thresholds(const std::vector<Span>& spans, double audio_sec, const Config& cfg = {}) {
     Verdict v;
     v.segment_count = (int)spans.size();
     if (audio_sec <= 0.0)
@@ -104,6 +111,20 @@ inline Verdict assess(const std::vector<Span>& spans, double audio_sec, const Co
         return v;
     }
 
+    return v;
+}
+
+// `peak_abs` is the clip's largest absolute sample (negative = unknown): a
+// clip below `cfg.silence_peak` never fails over.
+inline Verdict assess(const std::vector<Span>& spans, double audio_sec, const Config& cfg = {},
+                      double peak_abs = -1.0) {
+    Verdict v = assess_thresholds(spans, audio_sec, cfg);
+    if (v.failover && peak_abs >= 0.0 && peak_abs < cfg.silence_peak) {
+        v.failover = false;
+        v.digital_silence = true;
+        v.reason = "the " + std::to_string((long)audio_sec) + "s clip is digital silence (peak " +
+                   std::to_string(peak_abs) + ")";
+    }
     return v;
 }
 

@@ -253,7 +253,13 @@ static std::vector<crispasr_audio_slice> finish_vad_slices(std::vector<crispasr_
             for (const auto& s : slices)
                 spans.push_back({(double)s.t0_cs / 100.0, (double)s.t1_cs / 100.0});
             const double audio_sec = (double)n_samples / (double)sample_rate;
-            const auto verdict = core_vad_failover::assess(spans, audio_sec);
+            double peak = 0.0;
+            for (int i = 0; samples && i < n_samples; i++)
+                peak = std::max(peak, (double)std::fabs(samples[i]));
+            const auto verdict = core_vad_failover::assess(spans, audio_sec, {}, samples ? peak : -1.0);
+            if (verdict.digital_silence)
+                fprintf(stderr, "crispasr[vad]: no speech found and %s — not falling back to full-clip chunks\n",
+                        verdict.reason.c_str());
             if (verdict.failover) {
                 fprintf(stderr, "crispasr[vad]: %s — falling back to full-clip chunks\n", verdict.reason.c_str());
                 const int chunk = opts.chunk_seconds > 0 ? opts.chunk_seconds : 30;

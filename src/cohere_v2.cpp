@@ -19,6 +19,7 @@
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
+#include "core/dither.h"
 #include "core/mel.h"
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
@@ -58,6 +59,7 @@ struct hparams {
     int ctc_vocab = 0;
     int sample_rate = 16000, n_mels = 128, n_fft = 512, hop = 160, win = 400, max_clip_s = 35;
     float preemph = 0.97f;
+    float dither = 1e-5f;   // audio.dither: Gaussian noise added to each chunk before pre-emphasis
     int chunk_search_s = 5; // audio.overlap_chunk_s: where the split point is searched
     // word timestamps
     int ctc_layer = 8, wb_layer = 18, wb_window = 48, wb_min_dur = 6;
@@ -321,6 +323,7 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
     u("audio.max_clip_s", hp.max_clip_s);
     u("audio.overlap_chunk_s", hp.chunk_search_s);
     f("audio.preemphasis", hp.preemph);
+    f("audio.dither", hp.dither);
     u("ctc.layer", hp.ctc_layer);
     u("wb.layer", hp.wb_layer);
     u("wb.window_frames", hp.wb_window);
@@ -638,6 +641,20 @@ void get(ggml_cgraph* gf, const char* name, float* dst, size_t n) {
 
 std::vector<float> compute_mel(const model& m, const float* samples, int n, int& T) {
     const auto& hp = m.hp;
+    // Dither as in the checkpoint's feature extractor: N(0, dither^2) noise on every sample, seeded by the chunk's
+    // length so it is deterministic. Without it digital silence (all zeros) makes every mel bin the same constant,
+    // the per-feature normalization turns that into an all-zero input the model never saw in training, and the
+    // decoder loops on an invented sentence instead of returning nothing (#643). The noise itself differs from
+    // torch's generator; at 1e-5 only its presence matters. CRISPASR_COHERE_V2_DITHER overrides the amount (0 = off).
+    float dither = hp.dither;
+    if (const char* v = std::getenv("CRISPASR_COHERE_V2_DITHER"); v && *v)
+        dither = (float)std::atof(v);
+    std::vector<float> in;
+    if (dither > 0.0f && n > 0) {
+        in.assign(samples, samples + n);
+        core_dither::add_gaussian(in.data(), n, dither, (uint32_t)n);
+        samples = in.data();
+    }
     // Pre-emphasis as in the checkpoint's feature extractor (first sample unchanged).
     std::vector<float> pe((size_t)n);
     if (n > 0)
@@ -1715,15 +1732,7 @@ int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& 
     // apply_bias with 2 (and 2 more on the completing token, as Parakeet builds its trie) 120; 2 to start and 4
     // to continue 126, with 2 written where something else was said; apply_bias with 3 made the decoder loop
     // ("de choix de choix de choix ...").
-    const auto& nodes = c->hotword_trie.nodes;
-    for (int cur = hw.node;; cur = nodes[cur].fail) {
-        const float b = cur == 0 ? c->hotword_boost : 2.0f * c->hotword_boost;
-        for (const auto& [tid, child] : nodes[cur].children)
-            if (tid >= 0 && tid < V)
-                scratch[tid] += b + nodes[child].boost;
-        if (cur == 0)
-            break;
-    }
+    core_context_bias::apply_bias_ar(c->hotword_trie, hw, scratch.data(), V, c->hotword_boost, 2.0f * c->hotword_boost);
     return (int)(std::max_element(scratch.begin(), scratch.end()) - scratch.begin());
 }
 
