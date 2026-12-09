@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.58
+
+* **Recognition:** Cohere Transcribe 2 decodes about 20–30% faster on Apple Metal, supports hotwords in greedy decoding, and returns an empty transcript for digital silence instead of a repeated invented sentence (#643).
+* **Sessions:** live utterance streams for offline recognizers; transcript mode and a switch to skip word timestamps.
+* **Qwen3-ASR:** `-l auto` lets the model detect the language; re-quantized Q4_K files in the registry.
+
 ## 0.8.57
 
 * **Recognition:** Cohere Transcribe 2 and Transcribe 2 Nano, including native word timestamps.
