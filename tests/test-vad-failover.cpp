@@ -123,3 +123,41 @@ TEST_CASE("thresholds are configurable", "[vad-failover]") {
     lax.min_audio_sec = 7200.0;
     REQUIRE_FALSE(assess({}, 900.0, lax).failover);
 }
+
+// ── Digital silence (issue #643) ─────────────────────────────────────
+// A muted microphone records exact zeros. There "no speech" is the right
+// answer, and failing over feeds the model only zeros, which Cohere
+// Transcribe 2 answered with one invented sentence repeated for the clip.
+
+TEST_CASE("no speech on a long all-zero clip does not fail over", "[vad-failover]") {
+    const auto v = assess({}, 300.0, Config{}, 0.0);
+    REQUIRE_FALSE(v.failover);
+    REQUIRE(v.digital_silence);
+    REQUIRE_FALSE(v.reason.empty());
+}
+
+TEST_CASE("a clip one 16-bit step loud still counts as silence", "[vad-failover]") {
+    const auto v = assess({}, 300.0, Config{}, 1.0 / 32768.0);
+    REQUIRE_FALSE(v.failover);
+    REQUIRE(v.digital_silence);
+}
+
+TEST_CASE("quiet but real audio still fails over", "[vad-failover]") {
+    // Peak -50 dBFS: far below speech level, but not digital silence. The VAD
+    // finding nothing here can be a broken VAD, so the failover stays.
+    const auto v = assess({}, 300.0, Config{}, 0.003);
+    REQUIRE(v.failover);
+    REQUIRE_FALSE(v.digital_silence);
+}
+
+TEST_CASE("unknown peak keeps the old behaviour", "[vad-failover]") {
+    REQUIRE(assess({}, 300.0).failover);
+    REQUIRE(assess({}, 300.0, Config{}, -1.0).failover);
+}
+
+TEST_CASE("silence never turns a non-failover into anything else", "[vad-failover]") {
+    // Short clip: no failover regardless, and not flagged as silence either.
+    const auto v = assess({}, 30.0, Config{}, 0.0);
+    REQUIRE_FALSE(v.failover);
+    REQUIRE_FALSE(v.digital_silence);
+}

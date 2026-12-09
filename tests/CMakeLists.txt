@@ -3868,6 +3868,23 @@ catch_discover_tests(test-vad-failover
     PROPERTIES LABELS "unit;vad-failover"
 )
 
+# ─── test-core-dither — deterministic Gaussian dither for feature front ends
+# (core/dither.h; issue #643: without it digital silence reached Cohere
+# Transcribe 2 as an all-zero input and was transcribed as a looping sentence).
+add_executable(test-core-dither
+    test-core-dither.cpp
+)
+target_include_directories(test-core-dither PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-core-dither PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-core-dither
+    TEST_SPEC "[dither]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-vad-keywords — --help and the resolver are two hand-maintained lists
 # that must agree. They had already drifted: help named 2 of 6 keywords, so
 # whisper-vad / marblenet / webrtc / auto were undiscoverable.

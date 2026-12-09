@@ -132,6 +132,28 @@ inline void apply_bias(const Trie& trie, const MatchState& st, float* logits, in
     }
 }
 
+// The autoregressive variant (cohere_v2's greedy decoding): `start_boost` on
+// the tokens that start a hotword (children of the root), `continue_boost` on
+// the tokens that continue one already started (children of any deeper node
+// on the current state's failure chain), plus the child's own endpoint boost
+// (`word^weight`). A token reachable from several nodes on the chain gets each
+// bonus. apply_bias's single bonus for every step measured worse for an
+// autoregressive decoder: too small and a started hotword is abandoned, too
+// large and the decoder loops on the first token of one.
+inline void apply_bias_ar(const Trie& trie, const MatchState& st, float* logits, int n_vocab, float start_boost,
+                          float continue_boost) {
+    if (trie.empty())
+        return;
+    for (int cur = st.node;; cur = trie.nodes[cur].fail) {
+        const float b = cur == 0 ? start_boost : continue_boost;
+        for (const auto& [tid, child_idx] : trie.nodes[cur].children)
+            if (tid >= 0 && tid < n_vocab)
+                logits[tid] += b + trie.nodes[child_idx].boost;
+        if (cur == 0)
+            break;
+    }
+}
+
 // Convenience: build a trie from a list of hotword strings using a
 // tokenizer function. The tokenizer converts a string to token IDs.
 using Tokenizer = std::function<std::vector<int32_t>(const std::string&)>;
