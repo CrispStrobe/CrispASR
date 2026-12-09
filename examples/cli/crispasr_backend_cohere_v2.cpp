@@ -3,19 +3,22 @@
 // -l takes one of the model's 14 languages, or "auto" / none for the model's
 // own language detection (it doesn't report the language it picked).
 // --transcript-mode verbatim (default, keeps fillers and repetitions) or clean.
-// Decoding is greedy; long audio is split inside the runtime below the model's
-// 35 s clip limit.
+// Decoding is greedy (--beam-size N for beam search); long audio is split
+// inside the runtime below the model's 35 s clip limit. --hotwords biases
+// greedy decoding toward the listed words.
 
 #include "crispasr_backend.h"
 #include "crispasr_backend_utils.h"
 #include "whisper_params.h"
 
 #include "cohere_v2.h"
+#include "core/asr_context_bias.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -54,6 +57,16 @@ public:
         if (!ctx_) {
             fprintf(stderr, "crispasr[cohere_v2]: failed to load model '%s'\n", p.model.c_str());
             return false;
+        }
+        if (!p.hotwords.empty()) {
+            const auto hw = core_context_bias::parse_hotwords(p.hotwords);
+            std::vector<const char*> ptrs;
+            for (const auto& s : hw)
+                ptrs.push_back(s.c_str());
+            cohere_v2_set_hotwords(ctx_, ptrs.data(), (int)ptrs.size(), p.hotwords_boost);
+            if (p.beam_size > 1 && !p.no_prints)
+                fprintf(stderr,
+                        "crispasr[cohere_v2]: --hotwords applies to greedy decoding; ignored with --beam-size\n");
         }
         return true;
     }

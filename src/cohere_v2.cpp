@@ -23,6 +23,7 @@
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
+#include "core/asr_context_bias.h"
 #include "core/unicode_categ.h"
 
 #include "ggml-alloc.h"
@@ -179,6 +180,11 @@ struct cohere_v2_context {
     ggml_tensor* kcarry = nullptr; // F32 [vocab]
     ggml_backend_event_t kpipe_ev[2] = {nullptr, nullptr};
     int kstep_runs = 0, kstep_used = 0; // bench: blocks run, steps consumed
+    // Contextual biasing (cohere_v2_set_hotwords), on the Parakeet trie (core/asr_context_bias.h): greedy
+    // decoding adds hotword_boost to the logits of the tokens that start a hotword, twice that to the tokens
+    // that continue one already started, and a word's own "^weight" to the token that completes it.
+    core_context_bias::Trie hotword_trie;
+    float hotword_boost = 2.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -1697,6 +1703,30 @@ float log_softmax_at(const std::vector<float>& l, int i) {
     return l[i] - mx - (float)std::log(s);
 }
 
+// The greedy pick from `logits` (V of them). With hotwords, the argmax of a biased copy (in `scratch`), so the
+// log-probabilities reported stay those of the model.
+int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& hw, const float* logits, int V,
+               std::vector<float>& scratch) {
+    if (c->hotword_trie.empty())
+        return (int)(std::max_element(logits, logits + V) - logits);
+    scratch.assign(logits, logits + V);
+    // Not core_context_bias::apply_bias, which gives every step of a match the same bonus. Measured on a 74 min
+    // French meeting with 29 domain terms (greedy, Nano q8_0): without hotwords 113 of them were written right;
+    // apply_bias with 2 (and 2 more on the completing token, as Parakeet builds its trie) 120; 2 to start and 4
+    // to continue 126, with 2 written where something else was said; apply_bias with 3 made the decoder loop
+    // ("de choix de choix de choix ...").
+    const auto& nodes = c->hotword_trie.nodes;
+    for (int cur = hw.node;; cur = nodes[cur].fail) {
+        const float b = cur == 0 ? c->hotword_boost : 2.0f * c->hotword_boost;
+        for (const auto& [tid, child] : nodes[cur].children)
+            if (tid >= 0 && tid < V)
+                scratch[tid] += b + nodes[child].boost;
+        if (cur == 0)
+            break;
+    }
+    return (int)(std::max_element(scratch.begin(), scratch.end()) - scratch.begin());
+}
+
 bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
             std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits) {
     const auto& hp = c->m.hp;
@@ -1786,13 +1816,17 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     size_t pi = 0;
     core_step_cache::Entry* spec_e = nullptr; // pipelined K-step: the block queued ahead
     int spec_slot = 1, spec_n_past = -1;
+    // A biased pick can differ from the device's argmax: the K-step checks below then drop the block.
+    core_context_bias::MatchState hw;
+    std::vector<float> scratch;
     for (int step = 0; step < limit; step++) {
         if (all_logits)
             all_logits->insert(all_logits->end(), logits.begin(), logits.end());
-        const int t = (int)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
         if (t == hp.eos)
             break;
         out.push_back(t);
+        core_context_bias::advance(c->hotword_trie, hw, t);
         if (logprobs)
             logprobs->push_back(log_softmax_at(logits, t));
         if (step + 1 == limit)
@@ -1976,6 +2010,8 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
     std::vector<std::vector<float>> pend;
     std::vector<std::vector<int32_t>> dev;
     size_t pi = 0;
+    std::vector<core_context_bias::MatchState> hws(B);
+    std::vector<float> scratch;
     for (int step = 0; step < limit; step++) {
         ids.assign(B, hp.eos);
         int live = 0;
@@ -1983,12 +2019,13 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
             if (done[b])
                 continue;
             const std::vector<float> lb(logits.begin() + (size_t)b * V, logits.begin() + (size_t)(b + 1) * V);
-            const int t = (int)(std::max_element(lb.begin(), lb.end()) - lb.begin());
+            const int t = pick_token(c, hws[b], lb.data(), V, scratch);
             if (t == hp.eos) {
                 done[b] = 1;
                 continue;
             }
             outs[b].push_back(t);
+            core_context_bias::advance(c->hotword_trie, hws[b], t);
             lps[b].push_back(log_softmax_at(lb, t));
             ids[b] = t;
             live++;
@@ -2642,6 +2679,29 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
     if (c->backend)
         ggml_backend_free(c->backend);
     delete c;
+}
+
+extern "C" void cohere_v2_set_hotwords(struct cohere_v2_context* c, const char** hotwords, int n_hotwords,
+                                       float boost) {
+    if (!c)
+        return;
+    std::vector<std::string> list;
+    for (int i = 0; hotwords && i < n_hotwords; i++)
+        if (hotwords[i] && *hotwords[i])
+            list.push_back(hotwords[i]);
+    // As the decoder writes a word after a space: the SentencePiece word marker before each of its words.
+    auto tokenize = [c](const std::string& word) {
+        std::string t = kSpmWord;
+        for (char ch : word)
+            if (ch == ' ')
+                t += kSpmWord;
+            else
+                t.push_back(ch);
+        return core_spm_bpe::bpe_merge(t, c->m.spm_tok2id, c->m.merge_rank);
+    };
+    c->hotword_boost = boost > 0.0f ? boost : 2.0f;
+    // No completion bonus unless a word asks for one ("word^1.5").
+    c->hotword_trie = core_context_bias::build_trie(list, tokenize, 0.0f);
 }
 
 extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_size) {

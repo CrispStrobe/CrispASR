@@ -11928,6 +11928,24 @@ CA_EXPORT int crispasr_session_set_hotwords(crispasr_session* s, const char* hot
         }
     }
 #endif
+#ifdef CA_HAVE_COHERE_V2
+    // Cohere Transcribe 2: the same trie, biasing greedy decoding (an empty list clears it).
+    if (s->cohere_v2_ctx) {
+        std::vector<std::string> hw_strings;
+        std::istringstream iss(s->hotwords);
+        std::string token;
+        while (std::getline(iss, token, ',')) {
+            size_t start = token.find_first_not_of(" \t");
+            size_t end = token.find_last_not_of(" \t");
+            if (start != std::string::npos)
+                hw_strings.push_back(token.substr(start, end - start + 1));
+        }
+        std::vector<const char*> ptrs;
+        for (auto& w : hw_strings)
+            ptrs.push_back(w.c_str());
+        cohere_v2_set_hotwords(s->cohere_v2_ctx, ptrs.data(), (int)ptrs.size(), s->hotwords_boost);
+    }
+#endif
 
     // For LLM backends, hotwords are injected into the ask prompt at
     // transcribe time. The stored string is consumed in the transcribe
