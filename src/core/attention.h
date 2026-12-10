@@ -665,6 +665,11 @@ struct KvSelfAttnParams {
     // to the attention mat-muls (K as is, V transposed in one copy) instead of first copying K and V into
     // contiguous tensors. Same values, two fewer copies per layer and step. Default off (opt-in per backend).
     bool eager_view_kv = false;
+    // The same for the flash-attention path: hand flash_attn_ext the strided per-layer cache views instead of
+    // contiguous copies. Needs GQA_NATIVE or GQA_BROADCAST (no manual repeat), so a decode step no longer copies
+    // the whole K/V history of every layer. Default off (opt-in per backend; only voxtral sets it, the other
+    // flash-attention callers still copy).
+    bool fa_view_kv = false;
     // YaRN: ggml includes its logarithmic magnitude correction when ext_factor
     // is nonzero. Callers must compensate a model-specific attention factor.
     float rope_freq_scale = 1.0f;
@@ -935,8 +940,8 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     const bool want_f32_read = s_kv_read_f32 || p.force_kv_read_f32 || kv_f16_repeat_on_vulkan;
     const bool need_dequant_k = ggml_is_quantized(kv_k->type) || (want_f32_read && kv_k->type != GGML_TYPE_F32);
     const bool need_dequant_v = ggml_is_quantized(kv_v->type) || (want_f32_read && kv_v->type != GGML_TYPE_F32);
-    // view_kv: see KvSelfAttnParams::eager_view_kv (no repeat, no dequant, eager attention, no debug dump).
-    const bool view_kv = p.eager_view_kv && p.eager_f32_attn && !need_dequant_k && !need_dequant_v &&
+    // view_kv: see KvSelfAttnParams::eager_view_kv and fa_view_kv (no repeat, no dequant, no debug dump).
+    const bool view_kv = (p.eager_f32_attn ? p.eager_view_kv : p.fa_view_kv) && !need_dequant_k && !need_dequant_v &&
                          !gqa_manual_repeat && !std::getenv("CRISPASR_CORE_ATTN_EAGER_F32") &&
                          !std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
     ggml_tensor* Kfull = need_dequant_k ? ggml_cast(ctx0, k_layer_view, GGML_TYPE_F32)
