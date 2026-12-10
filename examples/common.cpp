@@ -5,6 +5,15 @@
 #include <codecvt>
 #include <cstring>
 #include <fstream>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <locale>
 #include <regex>
 #include <sstream>
@@ -669,6 +678,22 @@ float similarity(const std::string & s0, const std::string & s1) {
 }
 
 bool is_file_exist(const char * filename) {
+#ifdef _WIN32
+    // #651: filename is UTF-8 (the CLI converts argv from the wide command line). A narrow
+    // std::ifstream reads it in the ANSI code page (e.g. GBK), so non-ASCII paths were
+    // "not found". Ask the wide API instead; this works without the UTF-8 manifest too.
+    if (!filename) {
+        return false;
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, nullptr, 0);
+    if (n > 0) {
+        std::wstring w((size_t)n, L'\0');
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename, -1, &w[0], n);
+        const DWORD attrs = GetFileAttributesW(w.c_str());
+        return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    // Not valid UTF-8: an ANSI path from a caller that kept the narrow argv.
+#endif
     std::ifstream infile(filename);
     return infile.good();
 }

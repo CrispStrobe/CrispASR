@@ -103,11 +103,18 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/scripts/ci_changes.py'
               - 'tests/test_windows_unicode_inference.py'
+              - 'tests/test_windows_unicode_cli.py'
             windows_unicode:
               - 'src/core/gguf_loader.cpp'
               - 'src/core/gguf_loader.h'
               - 'src/core/gguf_file.h'
               - 'tests/test_windows_unicode_inference.py'
+              - 'tests/test_windows_unicode_cli.py'
+              - 'examples/common.cpp'
+              - 'examples/cli/cli.cpp'
+              - 'examples/cli/CMakeLists.txt'
+              - 'examples/cli/crispasr-cli.manifest'
+              - 'examples/cli/crispasr-cli-manifest.rc'
         run: python3 .github/scripts/ci_changes.py >> "$GITHUB_OUTPUT"
 
   # The configuration the shipped CUDA packages are built in — and, until
@@ -761,6 +768,14 @@ jobs:
           --dll build/bin/Release/crispasr.dll
           --wav samples/jfk.wav
           --output windows-unicode-inference.json
+
+      # #651: the CLI with a non-ASCII input path (and model path), writing -otxt next to it.
+      - name: CLI with non-ASCII input, model and output paths
+        if: needs.changes.outputs.windows_unicode != 'false'
+        timeout-minutes: 15
+        env:
+          PYTHONUTF8: '1'
+        run: python tests/test_windows_unicode_cli.py --exe build/bin/Release/crispasr.exe --wav samples/jfk.wav
 
       - name: Upload Unicode session inference result
         if: always() && needs.changes.outputs.windows_unicode != 'false'

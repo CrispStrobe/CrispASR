@@ -392,6 +392,17 @@ endif()
 
 set_target_properties(${TARGET} PROPERTIES OUTPUT_NAME crispasr)
 
+# #651: UTF-8 as the process ANSI code page on Windows, so the UTF-8 argv paths open through
+# every narrow API (fopen / std::ifstream / std::ofstream). MSVC merges a .manifest source;
+# MinGW embeds it through a resource script.
+if (WIN32)
+    if (MSVC)
+        target_sources(${TARGET} PRIVATE crispasr-cli.manifest)
+    elseif (MINGW)
+        target_sources(${TARGET} PRIVATE crispasr-cli-manifest.rc)
+    endif()
+endif()
+
 # httplib.h is in the server example directory
 target_include_directories(${TARGET} PRIVATE
     ${CMAKE_SOURCE_DIR}/examples/server
