@@ -52,7 +52,7 @@ fluid-speech-pro|fluid-speech-pro-q8_0.gguf
 fluid-speech-pro-clean|fluid-speech-pro-clean-q8_0.gguf
 confucius4-r2t2|confucius4-r2t2-q4_k.gguf
 rumble-2-flash|rumble-2-flash-q4_k.gguf|qwen3
-musci-asr|musci-asr-qwen-1019-q4_k.gguf|qwen3
+musci-asr|musci-asr-qwen-1019-q4_k-imatrix.gguf|qwen3
 dolphin|dolphin-cn-dialect-small-streaming-q4_k.gguf|dolphin
 xasr|x-asr-zh-en-q8_0.gguf|xasr
 auto|granite-speech-5.0-2b-q4_k.gguf|granite
