@@ -163,22 +163,29 @@ public:
             // Runaway decode in auto mode: the model used every token without
             // ending ("2位3位4位..." on a Japanese clip from the ja-anime
             // fine-tune on CPU). Fine-tunes trained only on the forced-language
-            // prompt are not reliable at writing their own header. Force the
-            // language: the model's own header if it wrote one, otherwise the
-            // external LID this CLI ran for Qwen3 before it declared
-            // CAP_LANGUAGE_DETECT.
-            std::string name = have_header ? lang_name : std::string();
+            // prompt are not reliable at writing their own header, and a header
+            // from a decode that then ran away is suspect too. Force the
+            // language from the external LID this CLI ran for Qwen3 before it
+            // declared CAP_LANGUAGE_DETECT; the model's own header only when
+            // that LID is off or fails.
+            std::string name;
+            const char* source = "LID";
             const bool lid_off = params.lid_backend == "off" || params.lid_backend == "none";
-            if (name.empty() && !lid_off) {
+            if (!lid_off) {
                 crispasr_lid_result lid;
                 if (crispasr_detect_language_cli(samples, n_samples, params, lid) && !lid.lang_code.empty())
                     name = crispasr_iso_to_english_lang(lid.lang_code);
             }
+            if (name.empty() && have_header) {
+                name = lang_name;
+                source = "the model's own header";
+            }
             if (!name.empty()) {
                 if (!params.no_prints)
                     fprintf(stderr,
-                            "crispasr[qwen3]: auto-language decode ran out of tokens; retrying with 'language %s'\n",
-                            name.c_str());
+                            "crispasr[qwen3]: auto-language decode ran out of tokens; retrying with 'language %s' "
+                            "(from %s)\n",
+                            name.c_str(), source);
                 force_lang_name_ = name;
                 out = transcribe_once(samples, n_samples, t_offset_cs, params);
                 force_lang_name_.clear();
