@@ -245,6 +245,11 @@ struct voxtral_context {
     // on this model's geometry — see core/step_graph_cache.h on why the
     // bucket width is not portable between backends.
     core_step_cache::Cache step_cache;
+
+    // CRISPASR_VOXTRAL_VIEW_KV (default on Metal and Apple CPU): decoder self-attention with native GQA, the strided
+    // K/V cache views going straight into flash_attn_ext. Off, every step repeats each KV head n_q/n_kv times and
+    // copies every layer's whole cache history, so a step grows with everything decoded before it.
+    bool view_kv = false;
 };
 
 // ===========================================================================
@@ -846,6 +851,17 @@ extern "C" voxtral_context* voxtral_init_from_file(const char* path, voxtral_con
     if (core_cpu_backend::is_cpu(ctx->backend)) {
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     }
+    {
+        // Measured on an Apple M4, Metal and CPU (output byte-identical); CUDA, Vulkan and x86 CPUs are
+        // unmeasured, so opt-in there.
+#if defined(__APPLE__)
+        const bool def = core_cpu_backend::is_metal(ctx->backend) || core_cpu_backend::is_cpu(ctx->backend);
+#else
+        const bool def = false;
+#endif
+        const char* v = std::getenv("CRISPASR_VOXTRAL_VIEW_KV");
+        ctx->view_kv = (v && *v) ? std::strcmp(v, "0") != 0 : def;
+    }
 
     if (!voxtral_load_model(ctx->model, ctx->vocab, path, ctx->backend, ctx->backend_cpu)) {
         voxtral_free(ctx); // frees the backends this ctx already owns
@@ -937,9 +953,9 @@ extern "C" voxtral_context* voxtral_init_from_file(const char* path, voxtral_con
     if (params.verbosity >= 1) {
         fprintf(stderr,
                 "voxtral: loaded %s  (audio %u layers, llm %u layers, vocab %u, "
-                "tekken %d specials + %d BPE)\n",
+                "tekken %d specials + %d BPE, view_kv=%d)\n",
                 path, ctx->model.hparams.audio_n_layers, ctx->model.hparams.llm_n_layers,
-                ctx->model.hparams.llm_vocab_size, ctx->vocab.n_specials, ctx->vocab.n_vocab);
+                ctx->model.hparams.llm_vocab_size, ctx->vocab.n_specials, ctx->vocab.n_vocab, ctx->view_kv);
     }
     return ctx;
 }
@@ -1061,7 +1077,7 @@ static ggml_cgraph* voxtral_build_graph_llm_kv(voxtral_context* ctx, int n_past,
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1072,8 +1088,9 @@ static ggml_cgraph* voxtral_build_graph_llm_kv(voxtral_context* ctx, int n_past,
         /*rope_beta_slow*/ 1.0f,
         /*attn_scale*/ attn_scale,
         /*qk_norm_eps*/ 0.0f, // voxtral has no Q/K norm
-        /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
+        /*gqa_mode*/ ctx->view_kv ? core_attn::GQA_NATIVE : core_attn::GQA_MANUAL_CONT,
     };
+    kvp.fa_view_kv = ctx->view_kv;
 
     for (uint32_t il = 0; il < hp.llm_n_layers; il++) {
         const auto& b = m.llm.blocks[il];
