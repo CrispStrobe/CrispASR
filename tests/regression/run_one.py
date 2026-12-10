@@ -732,9 +732,18 @@ def regression_for(name: str, manifest: dict, work_dir: Path,
                                 extra_args=extra_args)
     # WER-normalised gate, shared with the Kaggle suite; see transcript_gate.
     ok, lines = transcript_gate(entry, actual)
+    # `advisory: true` (as for TTS entries): report the transcript gate but never
+    # fail the run on it — for a model we have decided not to gate (see the
+    # entry's advisory_note). The diff harness below still gates as usual.
+    transcript_advisory = bool(entry.get("advisory", False)) and not ok
+    if transcript_advisory:
+        lines = [lines[0].replace("\033[31m  FAIL\033[0m", "\033[33m  ADVISORY\033[0m", 1)
+                 + " [advisory — not gating]"] + lines[1:]
     for ln in lines:
         print(ln)
-    if not ok:
+    if transcript_advisory and entry.get("advisory_note"):
+        print(f"    advisory_note: {entry['advisory_note']}")
+    if not ok and not transcript_advisory:
         failures += 1
     if "human_reference_transcript" in entry:
         _, human_wer = compute_transcript_metrics(entry["human_reference_transcript"], actual)
