@@ -1714,6 +1714,12 @@ end-to-end cosine cannot do.
   Vulkan and x86 (unmeasured). Voxtral Mini 3B Q8_0 on an Apple M4, German
   speech, interleaved: Metal 120 s 464–554 → 52–58 ms/token (318–373 s → 54–57 s
   total), 60 s 196–252 → 46–52 ms/token; CPU (8 threads) 60 s 116 → 64 ms/token.
+- `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
+  every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into
+  `flash_attn_ext`. `0` restores the per-step repeat-and-copy. Default **on** for
+  Metal and for the CPU on Apple; opt-in on CUDA, Vulkan and x86. Transcripts
+  are byte-identical on and off (checked on x86 CPU in CI with the variable set
+  both ways).
   Transcripts byte-identical with the option on and off: Metal on JFK, 60 s and
   120 s (also with `CRISPASR_VOXTRAL_STEP_CACHE=1`, `CRISPASR_KV_QUANT=q8_0`
   and `CRISPASR_CORE_ATTN_EAGER_F32=1`), CPU on JFK, 30 s and 60 s.

@@ -240,6 +240,11 @@ struct crisp_audio_context;
 struct qwen3_asr_context {
     qwen3_asr_context_params params;
 
+    // CRISPASR_QWEN3_VIEW_KV (default on Metal and Apple CPU), as CRISPASR_VOXTRAL_VIEW_KV (#647): decoder
+    // self-attention with native GQA, the strided K/V cache views going straight into flash_attn_ext. Off, every
+    // step repeats each KV head n_q/n_kv times and copies every layer's whole cache history.
+    bool view_kv = false;
+
     qwen3_asr_model model;
     qwen3_asr_vocab vocab;
 
@@ -1293,7 +1298,7 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1304,8 +1309,9 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
         /*rope_beta_slow*/ 1.0f,
         /*attn_scale*/ attn_scale,
         /*qk_norm_eps*/ eps,
-        /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
+        /*gqa_mode*/ ctx->view_kv ? core_attn::GQA_NATIVE : core_attn::GQA_MANUAL_CONT,
     };
+    kvp.fa_view_kv = ctx->view_kv;
 
     for (uint32_t il = 0; il < hp.llm_n_layers; il++) {
         const auto& b = m.llm.blocks[il];
@@ -1553,6 +1559,16 @@ extern "C" qwen3_asr_context* qwen3_asr_init_from_file(const char* path, qwen3_a
     if (core_cpu_backend::is_cpu(ctx->backend)) {
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     }
+    {
+        // Same default as voxtral (#647): on for Metal and Apple CPU; CUDA, Vulkan and x86 CPUs opt in.
+#if defined(__APPLE__)
+        const bool def = core_cpu_backend::is_metal(ctx->backend) || core_cpu_backend::is_cpu(ctx->backend);
+#else
+        const bool def = false;
+#endif
+        const char* v = std::getenv("CRISPASR_QWEN3_VIEW_KV");
+        ctx->view_kv = (v && *v) ? std::strcmp(v, "0") != 0 : def;
+    }
 
     if (!qwen3_asr_load_model(ctx->model, ctx->vocab, path, ctx->backend, ctx->backend_cpu)) {
         qwen3_asr_free(ctx); // frees the backends this ctx already owns
@@ -1637,9 +1653,9 @@ extern "C" qwen3_asr_context* qwen3_asr_init_from_file(const char* path, qwen3_a
     ctx->compute_meta.resize(ggml_tensor_overhead() * 16384 + ggml_graph_overhead_custom(16384, false));
 
     if (params.verbosity >= 1) {
-        fprintf(stderr, "qwen3_asr: loaded %s  (audio %u layers, llm %u layers, vocab %u)\n", path,
+        fprintf(stderr, "qwen3_asr: loaded %s  (audio %u layers, llm %u layers, vocab %u, view_kv=%d)\n", path,
                 ctx->model.hparams.audio_n_layers, ctx->model.hparams.llm_n_layers,
-                (uint32_t)ctx->vocab.id_to_token.size());
+                (uint32_t)ctx->vocab.id_to_token.size(), ctx->view_kv);
     }
     return ctx;
 }
