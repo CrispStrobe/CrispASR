@@ -142,10 +142,16 @@ public:
         // prompt qwen_asr builds for a known language.
         const bool auto_lang = params.language.empty() || params.language == "auto";
         const size_t b0 = last_detected_.find_first_not_of(" \t");
-        const std::string lang_name = b0 == std::string::npos ? "" : last_detected_.substr(b0);
-        std::string lc = lang_name;
+        std::string lc = b0 == std::string::npos ? "" : last_detected_.substr(b0);
         for (auto& c : lc)
             c = (char)std::tolower((unsigned char)c);
+        // Force the header in the canonical Title-Case form qwen_asr prompts with ("language Japanese"):
+        // the ja-anime fine-tune writes its own header as "language japanese" and, forced back in that
+        // lowercase form, runs away on CPU ("2位3位4位..."), while "language Japanese" transcribes.
+        std::string lang_name = lc;
+        for (size_t i = 0; i < lang_name.size(); i++)
+            if (i == 0 || lang_name[i - 1] == ' ')
+                lang_name[i] = (char)std::toupper((unsigned char)lang_name[i]);
         bool no_text = true;
         for (const auto& sg : out)
             if (sg.text.find_first_not_of(" \n\t") != std::string::npos)
