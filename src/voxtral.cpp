@@ -852,12 +852,13 @@ extern "C" voxtral_context* voxtral_init_from_file(const char* path, voxtral_con
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     }
     {
-        // Measured on an Apple M4, Metal and CPU (output byte-identical); CUDA, Vulkan and x86 CPUs are
-        // unmeasured, so opt-in there.
+        // On by default for Metal, CUDA and the CPU on Apple; output byte-identical on and off.
+        // Apple M4 Metal/CPU (#647); NVIDIA L4 CUDA, 121 s clip: voxtral 30.8 -> 17.4 s, qwen3 5.2 -> 4.9 s.
+        // Vulkan and x86 CPUs are unmeasured, so opt-in there.
+        const char* bn = ctx->backend ? ggml_backend_name(ctx->backend) : nullptr;
+        bool def = bn && std::strncmp(bn, "CUDA", 4) == 0;
 #if defined(__APPLE__)
-        const bool def = core_cpu_backend::is_metal(ctx->backend) || core_cpu_backend::is_cpu(ctx->backend);
-#else
-        const bool def = false;
+        def = def || core_cpu_backend::is_metal(ctx->backend) || core_cpu_backend::is_cpu(ctx->backend);
 #endif
         const char* v = std::getenv("CRISPASR_VOXTRAL_VIEW_KV");
         ctx->view_kv = (v && *v) ? std::strcmp(v, "0") != 0 : def;
