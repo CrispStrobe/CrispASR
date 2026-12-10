@@ -3885,6 +3885,23 @@ catch_discover_tests(test-core-dither
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-hf-endpoint — HF_ENDPOINT mirror rewrite for automatic downloads and
+# the rule that HF_TOKEN is never sent to a mirror without an explicit opt-in
+# (core/hf_endpoint.h, issue #648).
+add_executable(test-hf-endpoint
+    test-hf-endpoint.cpp
+)
+target_include_directories(test-hf-endpoint PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-hf-endpoint PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-hf-endpoint
+    TEST_SPEC "[hf-endpoint]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-vad-keywords — --help and the resolver are two hand-maintained lists
 # that must agree. They had already drifted: help named 2 of 6 keywords, so
 # whisper-vad / marblenet / webrtc / auto were undiscoverable.

@@ -1887,6 +1887,18 @@ same registry + cache helpers are reachable from the language
 bindings (see [bindings.md](bindings.md)) so Python/Rust/Dart callers
 can drive `-m auto`-style resolution without re-implementing it.
 
+**Hugging Face mirror.** Set `HF_ENDPOINT` (the same variable
+`huggingface_hub` reads) to download from a mirror instead of
+huggingface.co, e.g. `HF_ENDPOINT=https://hf-mirror.com crispasr
+--backend whisper -m auto -f samples/jfk.wav`. Every
+`https://huggingface.co/...` URL is rewritten to `$HF_ENDPOINT/...`;
+other URLs (GitHub release assets) are fetched as before. `HF_TOKEN` is
+**not** sent to the mirror unless you also set
+`CRISPASR_HF_ENDPOINT_SEND_TOKEN=1`, so gated repositories need either
+that opt-in or a mirror that serves them without authentication. The
+cache is keyed by the original huggingface.co URL, so switching the
+mirror on or off does not re-download files you already have.
+
 ## Audio formats
 
 CrispASR decodes most common formats natively — no ffmpeg required — and

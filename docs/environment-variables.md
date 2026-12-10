@@ -91,6 +91,7 @@ These are not tied to a single backend.
 |----------|---------|
 | `CRISPASR_MODELS_DIR` | Directory searched for GGUF models (also the auto-download target root). |
 | `CRISPASR_CACHE_DIR` | Base cache directory for auto-downloaded models/assets. Resolution order is `CRISPASR_CACHE_DIR` → `CRISPASR_MODELS_DIR` → platform default (`$HOME/.cache/crispasr`; `%USERPROFILE%\.cache\crispasr` on Windows). |
+| `CRISPASR_HF_ENDPOINT_SEND_TOKEN` | `=1` exactly sends `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` to the `HF_ENDPOINT` mirror as well. Off by default: a mirror is a third party, so the token only ever goes to `huggingface.co` itself (#648). Never extends to non-Hugging-Face URLs. |
 | `CRISPASR_SCRATCH_DIR` | Scratch directory for temporary run artifacts. |
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
@@ -300,7 +301,8 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 |----------|--------|
 | `HOME`, `USERPROFILE`, `LOCALAPPDATA`, `XDG_CACHE_HOME` | OS home / cache dirs. |
 | `TMPDIR`, `TEMP`, `TMP` | OS temp dir (also the default ref-cache root). |
-| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | HuggingFace auth (Hub convention). |
+| `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | HuggingFace auth (Hub convention). Sent only to `https://huggingface.co` URLs, never to a mirror or other host unless `CRISPASR_HF_ENDPOINT_SEND_TOKEN=1` (mirror only). |
+| `HF_ENDPOINT` | Hugging Face mirror for automatic downloads (Hub convention, e.g. `https://hf-mirror.com`). `https://huggingface.co/<path>` is fetched as `$HF_ENDPOINT/<path>`; other URLs are untouched. Must start with `http://` or `https://`, otherwise ignored. See `CRISPASR_HF_ENDPOINT_SEND_TOKEN` (#648). |
 | `CUDA_VISIBLE_DEVICES` | CUDA device selection. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `LLAMA_*` | Vendored `llama.cpp` (talk-llama example). |
