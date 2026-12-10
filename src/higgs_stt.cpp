@@ -1099,7 +1099,7 @@ static ggml_cgraph* higgs_stt_build_graph_llm_kv(higgs_stt_context* ctx, int n_p
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1112,6 +1112,7 @@ static ggml_cgraph* higgs_stt_build_graph_llm_kv(higgs_stt_context* ctx, int n_p
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend));
 
     for (uint32_t il = 0; il < hp.llm_n_layers; il++) {
         const auto& b = m.llm.blocks[il];

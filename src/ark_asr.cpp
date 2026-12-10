@@ -699,6 +699,7 @@ static ggml_cgraph* ark_build_decoder_graph(ark_asr_context* ctx, int T, int n_p
     ap.rope_beta_slow = 1.0f;
     ap.attn_scale = 1.0f / std::sqrt((float)hp.llm_head_dim);
     ap.gqa_mode = core_attn::GQA_MANUAL_CONT;
+    core_attn::use_view_kv(ap, core_attn::view_kv_enabled(ctx->backend));
     ap.rope_type = GGML_ROPE_TYPE_NEOX;
 
     for (uint32_t il = 0; il < hp.llm_layers; il++) {
