@@ -2,8 +2,10 @@
 // See header for the contract.
 
 #include "crispasr_cache.h"
+#include "core/hf_endpoint.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -300,7 +302,7 @@ static int curl_progress_cb(void* userdata, curl_off_t dltotal, curl_off_t dlnow
 // Fetch url → dest using the libcurl C API.
 // Follows redirects automatically (CURLOPT_FOLLOWLOCATION).
 // Returns true iff the file was written and is non-empty.
-static bool fetch_libcurl(const std::string& url, const std::string& dest, bool quiet) {
+static bool fetch_libcurl(const std::string& url, const std::string& dest, bool quiet, bool send_token) {
     CURL* curl = curl_easy_init();
     if (!curl)
         return false;
@@ -328,8 +330,8 @@ static bool fetch_libcurl(const std::string& url, const std::string& dest, bool 
     // HF xet storage: add Accept header for binary downloads + auth token if available
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Accept: application/octet-stream");
-    const char* hf_token = getenv("HF_TOKEN");
-    if (!hf_token)
+    const char* hf_token = send_token ? getenv("HF_TOKEN") : nullptr;
+    if (send_token && !hf_token)
         hf_token = getenv("HUGGING_FACE_HUB_TOKEN");
     if (hf_token && hf_token[0]) {
         std::string auth = "Authorization: Bearer " + std::string(hf_token);
@@ -500,15 +502,32 @@ bool file_present(const std::string& path) {
 
 // Worker: download `url` straight into `dest` (which the public fetch() sets to
 // a unique temp path). Split out so the public wrapper can add atomic rename.
-static bool fetch_download(const std::string& url, const std::string& dest, bool quiet) {
+static bool fetch_download(const std::string& requested_url, const std::string& dest, bool quiet) {
 #ifdef __EMSCRIPTEN__
     // WASM: no network from C++ side. Models are pre-loaded by JS into MEMFS.
-    (void)url;
+    (void)requested_url;
     (void)dest;
     (void)quiet;
     fprintf(stderr, "crispasr: download not available in WASM — load model via JS FS.writeFile\n");
     return false;
 #endif
+    // HF_ENDPOINT mirror (issue #648): rewrite https://huggingface.co/... to the
+    // mirror, and only attach HF_TOKEN when the request goes to huggingface.co
+    // itself (or the user opted in for the mirror). Policy in core/hf_endpoint.h.
+    const core_hf_endpoint::Resolved target =
+        core_hf_endpoint::resolve(requested_url, getenv("HF_ENDPOINT"), getenv("CRISPASR_HF_ENDPOINT_SEND_TOKEN"));
+    const std::string& url = target.url;
+    const bool send_token = target.may_send_token;
+    (void)send_token; // unused where only WinHTTP (which sends no token) is compiled in
+    if (target.rewritten && !quiet) {
+        static std::atomic<bool> announced{false};
+        if (!announced.exchange(true)) {
+            // Host only: an endpoint URL may carry user:password@.
+            fprintf(stderr, "crispasr: HF_ENDPOINT set — downloading Hugging Face files from mirror %s%s\n",
+                    core_hf_endpoint::url_host(url).c_str(),
+                    send_token ? " (sending HF_TOKEN: CRISPASR_HF_ENDPOINT_SEND_TOKEN=1)" : "");
+        }
+    }
 #ifdef _WIN32
     // ── WinHTTP: built-in Windows HTTPS stack, no shell-quoting issues ──────
     if (!quiet)
@@ -523,7 +542,7 @@ static bool fetch_download(const std::string& url, const std::string& dest, bool
     // ── libcurl API (preferred on POSIX; fallback after WinHTTP on Windows) ──
     if (!quiet)
         fprintf(stderr, "crispasr: downloading via libcurl...\n");
-    if (fetch_libcurl(url, dest, quiet) && file_present(dest))
+    if (fetch_libcurl(url, dest, quiet, send_token) && file_present(dest))
         return true;
     if (!quiet)
         fprintf(stderr, "crispasr: libcurl failed, falling back to curl CLI...\n");
@@ -535,7 +554,7 @@ static bool fetch_download(const std::string& url, const std::string& dest, bool
         std::string curl_cmd = "curl -fL ";
         curl_cmd += quiet ? "-s " : "--progress-bar ";
         curl_cmd += "-H " + shell_quote("Accept: application/octet-stream") + " ";
-        {
+        if (send_token) {
             const char* tok = getenv("HF_TOKEN");
             if (!tok)
                 tok = getenv("HUGGING_FACE_HUB_TOKEN");
@@ -551,7 +570,7 @@ static bool fetch_download(const std::string& url, const std::string& dest, bool
         std::string wget_cmd = "wget ";
         wget_cmd += quiet ? "-q " : "--show-progress ";
         wget_cmd += "--header=" + shell_quote("Accept: application/octet-stream") + " ";
-        {
+        if (send_token) {
             const char* tok = getenv("HF_TOKEN");
             if (!tok)
                 tok = getenv("HUGGING_FACE_HUB_TOKEN");
