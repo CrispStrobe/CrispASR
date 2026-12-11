@@ -15,17 +15,26 @@ size_t buffer_bytes(ggml_backend_buffer_t buffer) {
     return buffer ? ggml_backend_buffer_get_size(buffer) : 0;
 }
 
-long rss_kib(const char* key) {
+struct rss_reading {
+    long current_kib = -1;
+    long peak_kib = -1;
+};
+
+// One /proc snapshot. A worker can release pages between two separate reads,
+// so comparing a previous VmRSS against a later VmHWM can fail spuriously.
+rss_reading read_rss() {
     std::ifstream status("/proc/self/status");
+    rss_reading rss;
     std::string line;
     while (std::getline(status, line)) {
-        if (line.rfind(key, 0) == 0) {
-            long kib = 0;
-            if (std::istringstream(line.substr(std::strlen(key))) >> kib)
-                return kib;
-        }
+        if (line.rfind("VmRSS:", 0) == 0)
+            std::istringstream(line.substr(6)) >> rss.current_kib;
+        if (line.rfind("VmHWM:", 0) == 0)
+            std::istringstream(line.substr(6)) >> rss.peak_kib;
+        if (rss.current_kib > 0 && rss.peak_kib > 0)
+            break;
     }
-    return -1;
+    return rss;
 }
 
 // Linux clear_refs value 5 starts a new VmHWM interval at current RSS.
@@ -69,7 +78,7 @@ int main(int argc, char** argv) {
     if (!ctx || !core_cpu_backend::is_cpu(ctx->backend))
         return 1;
     const auto& hp = ctx->m.hp;
-    const long load_peak = rss_kib("VmHWM:");
+    const long load_peak = read_rss().peak_kib;
     std::cout << "step,seconds,ms,tokens,words,scheduler,self_kv,cross_kv,batch,rss_kib,load_peak_kib,"
                  "call_peak_kib,window,batch_limit,chunks\n";
     // At the default window, 44 s tests two uneven chunks and 264 s fills
@@ -96,10 +105,11 @@ int main(int argc, char** argv) {
         const int tokens = result->n_tokens, words = result->n_words;
         result.reset();
         const size_t arena = ctx->sched ? ggml_backend_sched_get_buffer_size(ctx->sched, ctx->backend) : 0;
+        const auto rss = read_rss();
         std::cout << i++ << ',' << seconds << ',' << std::chrono::duration<double, std::milli>(elapsed).count()
                   << ',' << tokens << ',' << words << ',' << arena << ',' << buffer_bytes(ctx->kv_buf) << ','
-                  << buffer_bytes(ctx->cross_buf) << ',' << buffer_bytes(ctx->bt.buf) << ',' << rss_kib("VmRSS:")
-                  << ',' << load_peak << ',' << rss_kib("VmHWM:") << ',' << hp.max_clip_s << ',' << ctx->batch
+                  << buffer_bytes(ctx->cross_buf) << ',' << buffer_bytes(ctx->bt.buf) << ',' << rss.current_kib
+                  << ',' << load_peak << ',' << rss.peak_kib << ',' << hp.max_clip_s << ',' << ctx->batch
                   << ',' << count << std::endl;
     }
     outputs.close();
