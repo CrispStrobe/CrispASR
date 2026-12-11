@@ -995,7 +995,7 @@ Per-word boost suffix: `"Berenz^5.0,NVIDIA^3.0,plain"`.
 | Mechanism | Backends |
 |---|---|
 | **CTC-WS trie (Phase A)** — token-level logit boost during CTC/TDT decode | parakeet (CTC + TDT) |
-| **Same trie in greedy autoregressive decoding** — logit boost before each argmax: `boost` to start a hotword, `2 × boost` to continue one (beam search unbiased) | cohere_v2 (Transcribe 2 / Nano) |
+| **Same trie in greedy autoregressive decoding** — logit boost before each argmax: `boost` to start a hotword (none if its first token has fewer than two letters or digits), `2 × boost` to continue one (beam search unbiased) | cohere_v2 (Transcribe 2 / Nano) |
 | **LLM prompt injection (Phase B)** — hotwords appended to the system/instruction prompt | qwen3-asr, voxtral |
 | **Free-form prompt injection** — separate `--context` flag (see below) | qwen3, vibevoice |
 | Not applicable | voxtral4b (fixed streaming prompt), granite-nle (NAR, no text prompt), funasr (hardcoded prompt), whisper (use `--prompt` instead) |

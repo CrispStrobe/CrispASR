@@ -183,8 +183,9 @@ struct cohere_v2_context {
     ggml_backend_event_t kpipe_ev[2] = {nullptr, nullptr};
     int kstep_runs = 0, kstep_used = 0; // bench: blocks run, steps consumed
     // Contextual biasing (cohere_v2_set_hotwords), on the Parakeet trie (core/asr_context_bias.h): greedy
-    // decoding adds hotword_boost to the logits of the tokens that start a hotword, twice that to the tokens
-    // that continue one already started, and a word's own "^weight" to the token that completes it.
+    // decoding adds hotword_boost to the logits of the tokens that start a hotword (unless the token has fewer
+    // than two letters or digits), twice that to the tokens that continue one already started, and a word's
+    // own "^weight" to the token that completes it.
     core_context_bias::Trie hotword_trie;
     float hotword_boost = 2.0f;
     struct {
@@ -2255,6 +2256,23 @@ std::string normalize_ctc_text(const model& m, const std::string& text, bool kee
 
 const char* kSpmWord = "\xE2\x96\x81"; // ▁
 
+// Letters and digits in a vocabulary piece, without the word marker; a non-ASCII character counts as one.
+int piece_word_chars(const std::string& piece) {
+    int n = 0;
+    for (size_t i = 0; i < piece.size(); i++) {
+        if (piece.compare(i, 3, kSpmWord) == 0) {
+            i += 2;
+            continue;
+        }
+        const unsigned char ch = (unsigned char)piece[i];
+        if (ch < 0x80)
+            n += isalnum(ch) ? 1 : 0;
+        else if ((ch & 0xC0) != 0x80)
+            n++;
+    }
+    return n;
+}
+
 bool is_byte_piece(const std::string& p) {
     return p.size() == 6 && p.compare(0, 3, "<0x") == 0 && p[5] == '>' && isxdigit((unsigned char)p[3]) &&
            isxdigit((unsigned char)p[4]);
@@ -2711,6 +2729,14 @@ extern "C" void cohere_v2_set_hotwords(struct cohere_v2_context* c, const char**
     c->hotword_boost = boost > 0.0f ? boost : 2.0f;
     // No completion bonus unless a word asks for one ("word^1.5").
     c->hotword_trie = core_context_bias::build_trie(list, tokenize, 0.0f);
+    // A first token with fewer than two letters or digits ("▁G" of "GGUF", "▁T" of "Tailscale") also starts many
+    // ordinary words, and the start boost wrote it there: "guten" became "Guten", "tausende" "Tausende". Measured with
+    // boost 3 on Transcribe 2 q5_k: without the start boost on such tokens, 0 instead of 11 of 180 recordings
+    // without any of 21 product names changed, and 342 dictations with their own terms got 91.6 % of the terms
+    // right instead of 91.0 %.
+    auto& nodes = c->hotword_trie.nodes;
+    for (const auto& [tid, child] : nodes[0].children)
+        nodes[child].weak_start = tid >= 0 && tid < (int)c->m.vocab.size() && piece_word_chars(c->m.vocab[tid]) < 2;
 }
 
 extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_size) {
