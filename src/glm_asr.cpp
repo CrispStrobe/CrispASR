@@ -1565,6 +1565,7 @@ static ggml_cgraph* glm_build_llm_kv(glm_asr_context* ctx, int n_past, int T, bo
         ap.attn_scale = scale;
         ap.qk_norm_eps = 0.0f;
         ap.gqa_mode = core_attn::GQA_MANUAL_CONT;
+        core_attn::use_view_kv(ap, core_attn::view_kv_enabled(ctx->backend));
 
         ggml_tensor* residual = cur;
 

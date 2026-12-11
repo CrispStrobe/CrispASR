@@ -667,8 +667,7 @@ struct KvSelfAttnParams {
     bool eager_view_kv = false;
     // The same for the flash-attention path: hand flash_attn_ext the strided per-layer cache views instead of
     // contiguous copies. Needs GQA_NATIVE or GQA_BROADCAST (no manual repeat), so a decode step no longer copies
-    // the whole K/V history of every layer. Default off (opt-in per backend; only voxtral sets it, the other
-    // flash-attention callers still copy).
+    // the whole K/V history of every layer. Default off; backends opt in through use_view_kv / view_kv_enabled.
     bool fa_view_kv = false;
     // YaRN: ggml includes its logarithmic magnitude correction when ext_factor
     // is nonzero. Callers must compensate a model-specific attention factor.
@@ -676,6 +675,41 @@ struct KvSelfAttnParams {
     float rope_ext_factor = 0.0f;
     float rope_attn_factor = 1.0f;
 };
+
+// Default for the decoder view-KV path (fa_view_kv + GQA_NATIVE). A backend-specific variable
+// (`backend_env`, e.g. CRISPASR_VOXTRAL_VIEW_KV) wins, then CRISPASR_VIEW_KV; "0" turns it off, any
+// other non-empty value on. Unset: on for CUDA, Metal and the CPU on Apple, where it was measured
+// (byte-identical transcripts; voxtral 1.8x faster on a 121 s clip on an NVIDIA L4), off elsewhere.
+inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nullptr) {
+    for (const char* name : {backend_env, "CRISPASR_VIEW_KV"}) {
+        const char* v = name ? std::getenv(name) : nullptr;
+        if (v && *v)
+            return std::strcmp(v, "0") != 0;
+    }
+    ggml_backend_dev_t dev = backend ? ggml_backend_get_device(backend) : nullptr;
+    if (!dev)
+        return false;
+    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+    const char* reg_name = reg ? ggml_backend_reg_name(reg) : nullptr;
+    if (reg_name && std::strcmp(reg_name, "CUDA") == 0)
+        return true;
+#if defined(__APPLE__)
+    if (reg_name && std::strcmp(reg_name, "MTL") == 0)
+        return true;
+    if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU)
+        return true;
+#endif
+    return false;
+}
+
+// Switch a decoder's self-attention to the view-KV path: native GQA in flash_attn_ext, fed the strided
+// cache views, instead of repeating and copying every layer's whole K/V history on each step.
+inline void use_view_kv(KvSelfAttnParams& p, bool on) {
+    if (on) {
+        p.gqa_mode = GQA_NATIVE;
+        p.fa_view_kv = true;
+    }
+}
 
 // KV-cached self-attention. Writes the new K/V into the persistent cache
 // slice at [n_past, n_past + T) for layer `il`, then reads the full history

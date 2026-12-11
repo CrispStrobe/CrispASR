@@ -1171,7 +1171,7 @@ static ggml_cgraph* funasr_build_graph_llm_kv_impl(funasr_context* ctx, int n_pa
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1184,6 +1184,7 @@ static ggml_cgraph* funasr_build_graph_llm_kv_impl(funasr_context* ctx, int n_pa
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend));
 
     // For the cached step path: tell kv_self_attn to write via
     // ggml_set_rows keyed by `positions` (the runtime n_past tensor)

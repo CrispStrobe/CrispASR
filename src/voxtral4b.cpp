@@ -842,7 +842,7 @@ static ggml_cgraph* voxtral4b_build_graph_llm_kv(voxtral4b_context* ctx, int n_p
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -855,6 +855,7 @@ static ggml_cgraph* voxtral4b_build_graph_llm_kv(voxtral4b_context* ctx, int n_p
         /*qk_norm_eps*/ 0.0f, // no Q/K norm
         /*gqa_mode*/ core_attn::GQA_MANUAL_NOCONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend));
 
     for (int il = 0; il < n_layers; il++) {
         const auto& b = m.llm.blocks[il];

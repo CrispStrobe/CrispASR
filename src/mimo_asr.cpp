@@ -910,7 +910,7 @@ static ggml_cgraph* mimo_asr_build_prefill_graph(mimo_asr_context* ctx, int T_gr
         ggml_set_name(causal_mask, "lm_causal_mask");
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -923,6 +923,7 @@ static ggml_cgraph* mimo_asr_build_prefill_graph(mimo_asr_context* ctx, int T_gr
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend));
 
     ggml_tensor* cur = inputs_embeds;
     for (uint32_t il = 0; il < hp.llm_layers; il++) {
@@ -1040,7 +1041,7 @@ static ggml_cgraph* mimo_asr_build_step_graph(mimo_asr_context* ctx, int n_past,
     GGML_ASSERT(n_past + T <= ctx->kv_max_ctx);
     GGML_ASSERT(Lk <= ctx->kv_max_ctx);
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1053,6 +1054,7 @@ static ggml_cgraph* mimo_asr_build_step_graph(mimo_asr_context* ctx, int n_past,
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend));
 
     // When fixed_kv_len is set, hand `positions` to kv_self_attn as the
     // kv_indices tensor — it scatters K/V via ggml_set_rows keyed by the

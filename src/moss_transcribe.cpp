@@ -1003,6 +1003,7 @@ static ggml_cgraph* moss_transcribe_build_llm_kv_graph(moss_transcribe_context* 
     attn_p.attn_scale = 1.0f / std::sqrt((float)head_dim);
     attn_p.qk_norm_eps = hp.llm_rms_eps;
     attn_p.gqa_mode = core_attn::GQA_MANUAL_CONT;
+    core_attn::use_view_kv(attn_p, core_attn::view_kv_enabled(ctx->backend));
     attn_p.rope_type = GGML_ROPE_TYPE_NEOX;
 
     ggml_tensor* cur = embeds_in;

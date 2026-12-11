@@ -1717,6 +1717,15 @@ end-to-end cosine cannot do.
   NVIDIA L4 (CUDA, Q4_K, 121 s English, wall incl. load, 2 runs after warm-up):
   30.7–30.9 → 17.3–17.5 s; Qwen3-ASR 1.7B Q4_K 5.2 → 4.8–4.9 s; 11 s clips
   within 5 %. Transcripts byte-identical.
+- `CRISPASR_VIEW_KV` — the view-KV decoder path for every backend that uses it:
+  native GQA in `flash_attn_ext`, fed the strided K/V cache views, instead of
+  repeating and copying every layer's whole cache history on each decode step.
+  `0` off, `1` on; a backend's own variable (`CRISPASR_VOXTRAL_VIEW_KV`,
+  `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and the
+  CPU on Apple, off on Vulkan and x86 CPUs. Covers voxtral, voxtral4b, qwen3,
+  canary-qwen, glm-asr, mimo-asr, funasr, higgs-stt, hojo-asr, ark-asr,
+  moss-transcribe, moss-transcribe-diarize, moss-audio and mini-omni2.
+  Transcripts byte-identical on and off (x86 CPU in CI).
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into
   `flash_attn_ext`. `0` restores the per-step repeat-and-copy. Default **on** for
