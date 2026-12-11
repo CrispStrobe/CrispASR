@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.59
+
+* **Recognition:** 14 LLM-based recognizers (Voxtral, Qwen3-ASR, Canary-Qwen, GLM-ASR, MiMo-ASR, MOSS and others) decode faster on CUDA, Metal and Apple CPU with identical output.
+* **Downloads:** automatic model downloads honour `HF_ENDPOINT`.
+* **Qwen3-ASR:** a runaway `-l auto` decode is retried once with the language forced.
+
 ## 0.8.58
 
 * **Recognition:** Cohere Transcribe 2 decodes about 20–30% faster on Apple Metal, supports hotwords in greedy decoding, and returns an empty transcript for digital silence instead of a repeated invented sentence (#643).
