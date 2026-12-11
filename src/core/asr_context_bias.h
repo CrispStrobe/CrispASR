@@ -31,7 +31,8 @@ namespace core_context_bias {
 struct TrieNode {
     std::unordered_map<int32_t, int> children; // token_id → child node index
     int fail = 0;                              // failure link (index into nodes[])
-    float boost = 0.0f;                        // accumulated boost at this node (>0 if a hotword ends here)
+    float boost = 0.0f;                        // CTC endpoint boost including suffix matches
+    float own_boost = 0.0f;                    // endpoint boost for just this token sequence
     int depth = 0;                             // number of tokens from root to this node
     bool weak_start = false;                   // a hotword's first token that apply_bias_ar gives no start boost
 };
@@ -56,7 +57,8 @@ struct Trie {
                 cur = it->second;
             }
         }
-        nodes[cur].boost += boost; // accumulate if duplicate
+        nodes[cur].own_boost += boost; // accumulate if duplicate
+        nodes[cur].boost = nodes[cur].own_boost;
     }
 
     // Build Aho-Corasick failure links. Must be called after all inserts
@@ -78,7 +80,7 @@ struct Trie {
                 auto it = nodes[f].children.find(tid);
                 nodes[v].fail = (it != nodes[f].children.end() && it->second != v) ? it->second : 0;
                 // Propagate boost from suffix matches
-                nodes[v].boost += nodes[nodes[v].fail].boost;
+                nodes[v].boost = nodes[v].own_boost + nodes[nodes[v].fail].boost;
                 q.push(v);
             }
         }
@@ -153,7 +155,8 @@ inline void apply_bias_ar(const Trie& trie, const MatchState& st, float* logits,
                 continue;
             const TrieNode& child = trie.nodes[child_idx];
             const float b = cur != 0 ? continue_boost : child.weak_start ? 0.0f : start_boost;
-            logits[tid] += b + child.boost;
+            // This loop visits suffix matches itself. The CTC aggregate would count them again.
+            logits[tid] += b + child.own_boost;
         }
         if (cur == 0)
             break;
