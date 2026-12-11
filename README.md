@@ -1113,7 +1113,9 @@ per backend, and worked examples for each architecture.
 
 ## GPU backend selection
 
-All backends use `ggml_backend_init_best()` which automatically picks the highest-priority compiled backend: CUDA > Metal > Vulkan > CPU. To force a specific backend:
+Whisper defaults to the first visible GPU, which can be integrated. Engines using
+ggml's automatic selection can prefer a discrete GPU. Use `--gpu-backend` to
+restrict selection to a backend and `--device` to choose a GPU within it.
 
 ```bash
 # Force Vulkan even when CUDA is available
@@ -1132,7 +1134,9 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 crispasr -m model.gguf -f audio.wav
 Build flags: `-DGGML_CUDA=ON`, `-DGGML_METAL=ON`, `-DGGML_VULKAN=ON`, `-DGGML_CANN=ON`.
 
 Notes:
-- `--gpu-backend vulkan` selects the Vulkan backend, but it does not choose which physical GPU to use. Use `-dev N` to select the Vulkan device index.
+- `--gpu-backend vulkan -dev 1` selects the second visible Vulkan GPU.
+  The CLI respects existing `GGML_VK_VISIBLE_DEVICES` and `CUDA_VISIBLE_DEVICES`
+  filters. If only one GPU is visible, its index is zero.
 - On some Windows laptops, Vulkan device `0` is the Intel iGPU and the NVIDIA GPU is `1`. If Vulkan looks unexpectedly slow, rerun with `-dev 1`.
 - The Windows convenience script `build-vulkan.bat` creates a separate Vulkan-capable binary at `build-vulkan\bin\crispasr.exe`.
 

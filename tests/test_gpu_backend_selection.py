@@ -5,6 +5,7 @@ These controls need no GPU SDK/model; they prove routing, not NPU inference.
 Use --header to run the same controls against a historical production header.
 """
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -133,6 +134,104 @@ class GPUBackendSelectionTest(unittest.TestCase):
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+
+    def test_cli_visible_device_ordinals(self):
+        # #663: compile the CLI's device parsing and both Whisper selectors.
+        # Check device identities, including the first weight buffer candidate.
+        cli = (ROOT / "examples/cli/cli.cpp").read_text()
+        whisper = (ROOT / "src/crispasr.cpp").read_text()
+        header = (ROOT / "src/core/gpu_backend_pref.h").read_text()
+        helper = header[header.index('namespace crispasr_gpu_pref {'):
+                        header.index('// ── Can this backend actually run')]
+        parser = cli[cli.index("static int parse_gpu_device("):
+                     cli.index("static bool whisper_params_parse_arg_backend_vad(")]
+        env = cli[cli.index('    if (const char* env_device ='):
+                  cli.index('    for (int i = 1;', cli.index('static bool whisper_params_parse('))]
+        flags = cli[cli.index('if (arg == "-dev"'):cli.index('    } else if (arg == "--backend")')]
+        propagate = cli[cli.index("        const int pin = crispasr_gpu_pref::cli_device();"):
+                        cli.index("\n    }", cli.index("        const int pin = crispasr_gpu_pref::cli_device();"))]
+        compute = whisper[whisper.index('void crispasr_apply_cli_gpu_pref('):
+                          whisper.index('static std::vector<ggml_backend_t> whisper_backend_init(')]
+        weights = whisper[whisper.index('using buft_list_t ='):whisper.index('    // CPU Extra\n')]
+        stubs = r"""
+#include <cerrno>
+#include <climits>
+#define ggml_log_set(...)
+#define CRISPASR_LOG_INFO(...)
+#define CRISPASR_LOG_ERROR(...)
+struct whisper_context_params { bool use_gpu = true; int gpu_device = 0; std::string gpu_backend; };
+using ggml_backend_buffer_type_t = Backend*;
+Backend* ggml_backend_dev_buffer_type(Device* dev) { return &dev->backend; }
+"""
+        main = """
+    return buft_list;
+}
+int main(int argc, char** argv) {
+    whisper_context_params params;
+""" + env + """
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+#define ARGV_NEXT argv[++i]
+""" + flags + r"""
+        } else return 3;
+    }
+""" + propagate + r"""
+    auto mask = [](const char* key) { auto* s = getenv(key); return s ? s : "-"; };
+    const std::string vk = mask("GGML_VK_VISIBLE_DEVICES");
+    Device host{"CPU", GGML_BACKEND_DEVICE_TYPE_CPU, {-1}};
+    Device igpu{"Vulkan0", GGML_BACKEND_DEVICE_TYPE_IGPU, {0}};
+    Device dgpu{"Vulkan1", GGML_BACKEND_DEVICE_TYPE_GPU, {1}};
+    Device cuda{"CUDA0", GGML_BACKEND_DEVICE_TYPE_GPU, {9}};
+    devices = {&host};
+    if (getenv("MIXED")) devices.push_back(&cuda);
+    if (vk == "1" || vk == "1,0") {
+        std::swap(igpu.name, dgpu.name); // Vulkan numbers the visible order
+        devices.push_back(&dgpu);
+    }
+    if (vk != "1") devices.push_back(&igpu);
+    if (vk == "-") devices.push_back(&dgpu);
+    auto* compute = whisper_backend_init_gpu(params);
+    auto weights = make_buft_list(params);
+    auto* shared = crispasr_init_gpu_backend();
+    printf("%d %d %d %s %s\n", compute ? compute->id : -1,
+           weights.empty() ? -1 : weights.front().second->id, shared ? shared->id : -99,
+           vk.c_str(), mask("CUDA_VISIBLE_DEVICES"));
+}
+"""
+        src = Path(self.temp.name) / "cli.cpp"
+        exe = src.with_suffix("")
+        src.write_text(MOCK + stubs + helper + parser + compute + weights + main)
+        subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)],
+                       check=True, timeout=60)
+        clean = {k: v for k, v in os.environ.items() if k not in (
+            "CRISPASR_ARG_DEVICE", "GGML_VK_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES",
+            "CRISPASR_GPU_PREF_CPU_LEGACY", "MIXED")}
+        for args, overrides, expected in (
+            ("", {}, "0 0 -2"),  # shared helper keeps auto selection until explicitly pinned
+            ("-dev 0", {}, "0 0 0"),
+            ("-dev 1", {}, "1 1 1"),
+            ("--gpu-backend AUTO -dev 1", {}, "1 1 1"),
+            ("--device 1 --gpu-backend vulkan", {"MIXED": "1"}, "1 1 1"),
+            ("--gpu-backend cuda -dev 0", {"MIXED": "1"}, "9 9 9"),
+            ("--gpu-backend cuda -dev 1", {"MIXED": "1"}, "-1 -1 -1"),
+            ("-dev 1", {"GGML_VK_VISIBLE_DEVICES": "1,0", "CUDA_VISIBLE_DEVICES": "2"}, "0 0 0"),
+            ("-dev 0", {"GGML_VK_VISIBLE_DEVICES": "1"}, "1 1 1"),
+            ("-dev 1", {"GGML_VK_VISIBLE_DEVICES": "1"}, "-1 -1 -1"),
+            ("--gpu-backend cpu -dev 1", {}, "-1 -1 -1"),
+            ("", {"CRISPASR_ARG_DEVICE": "1"}, "1 1 1"),
+            ("-dev 0", {"CRISPASR_ARG_DEVICE": "1"}, "0 0 0"),
+        ):
+            with self.subTest(args=args, overrides=overrides):
+                result = subprocess.run([str(exe), *args.split()], env={**clean, **overrides},
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                masks = [overrides.get(k, "-") for k in ("GGML_VK_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES")]
+                self.assertEqual(result.stdout.strip(), " ".join([expected, *masks]))
+        for value in ("", "-1", "1x", "2147483648", "99999999999999999999999"):
+            with self.subTest(value=value):
+                result = subprocess.run([str(exe), "--device", value], env=clean,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_mini_bs_session_preserves_process_device_preference(self):
         source = (ROOT / "src/crispasr_c_api.cpp").read_text()
