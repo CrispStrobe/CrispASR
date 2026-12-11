@@ -1,0 +1,157 @@
+// #664: exercise the real decoder and its error exits without a checkpoint or GPU.
+// The allocation hook exists only in this standalone test executable.
+#include "ggml-backend.h"
+#include "ggml-alloc.h"
+#include "../src/core/attention.h" // keep the hooks below out of shared beam-search helpers
+
+static bool fail_next = false;
+static int live_kv_buffers = 0;
+
+static ggml_backend_buffer_t test_alloc(ggml_context* ctx, ggml_backend_t backend) {
+    if (fail_next) {
+        fail_next = false;
+        return nullptr;
+    }
+    auto buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+    if (buf)
+        ++live_kv_buffers;
+    return buf;
+}
+
+static void test_free(ggml_backend_buffer_t buf) {
+    if (buf)
+        --live_kv_buffers;
+    ggml_backend_buffer_free(buf);
+}
+
+#define ggml_backend_alloc_ctx_tensors test_alloc
+#define ggml_backend_buffer_free test_free
+#include "../src/cohere_v2.cpp"
+#undef ggml_backend_buffer_free
+#undef ggml_backend_alloc_ctx_tensors
+
+static void check_chunks() {
+    GGML_ASSERT(chunk_seconds(nullptr, 35) == 35);
+    for (const char* v : {"", "0", "-1", "1.5", "12s", "35", "36", "999999999999999999999999"})
+        GGML_ASSERT(chunk_seconds(v, 35) == 35);
+    GGML_ASSERT(chunk_seconds("15", 35) == 15);
+    GGML_ASSERT(chunk_seconds("15", 10) == 10);
+
+    constexpr int sr = 16000, n = 36 * sr;
+    const std::vector<float> silence(n);
+    for (int window : {1, 3, 5, 35}) {
+        const int limit = window * sr;
+        GGML_ASSERT(chunks(silence.data(), limit, sr, window, 5).size() == 1);
+        const auto spans = chunks(silence.data(), n, sr, window, 5);
+        int next = 0;
+        for (auto span : spans) {
+            GGML_ASSERT(span.first == next && span.second > next && span.second <= next + limit);
+            GGML_ASSERT(span.second == n || span.second - next >= limit / 2);
+            next = span.second;
+        }
+        GGML_ASSERT(next == n);
+        if (window == 35)
+            GGML_ASSERT(spans.front().second == 30 * sr);
+    }
+}
+
+// Zero weights give deterministic token 0 on every step. Use the subsampler,
+// one encoder and decoder layer and a tiny vocabulary. Share equal-shaped weights.
+static cohere_v2_context* fixture() {
+    auto* c = new cohere_v2_context{};
+    c->backend = c->backend_cpu = core_cpu_backend::init();
+    GGML_ASSERT(c->backend);
+    core_cpu_backend::set_n_threads(c->backend, 1);
+    c->compute_meta.resize(ggml_tensor_overhead() * kGraphNodes + ggml_graph_overhead_custom(kGraphNodes, false));
+    c->params = cohere_v2_context_default_params();
+    c->params.max_new_tokens = 2;
+    c->batch = 2;
+    c->graph_cache = true;
+    c->step_cache.enabled = false;
+    auto& m = c->m;
+    auto& hp = m.hp;
+    constexpr int d = 16;
+    hp.n_mels = hp.enc_d = hp.dec_d = hp.dec_hd = d;
+    hp.enc_layers = 1;
+    hp.dec_layers = hp.enc_heads = hp.dec_heads = hp.dec_kv_heads = 1;
+    hp.max_clip_s = 1;
+    hp.max_length = 16;
+    hp.vocab = 4;
+    m.vocab = {"a", "b", "c", "<|eos|>"};
+    m.prompt_template = {"b"};
+    m.tok2id["b"] = 1;
+    m.window.assign(hp.win, 1.f);
+    m.mel_fb.assign((hp.n_fft / 2 + 1) * hp.n_mels, 1.f);
+    m.ctx = ggml_init({32 * ggml_tensor_overhead(), nullptr, true});
+    auto w = [&](int a, int b = 1, int channels = 1, int out = 1) {
+        return ggml_new_tensor_4d(m.ctx, GGML_TYPE_F32, a, b, channels, out);
+    };
+    m.pre_w[0] = m.pre_w[2] = m.pre_w[5] = w(3, 3, 1, 4);
+    m.pre_w[3] = m.pre_w[6] = w(1, 1, 4, 4);
+    for (int i : {0, 2, 3, 5, 6})
+        m.pre_b[i] = w(4);
+    m.pre_out_w = w(4 * d / 8, d);
+    m.pre_out_b = m.enc_out_norm = m.dec_out_norm = w(d);
+    m.emb = w(d, hp.vocab);
+    m.enc.resize(1);
+    auto& e = m.enc.front();
+    e.ff1_norm = e.ff2_norm = e.attn_norm = e.conv_norm = e.q_norm = e.k_norm = w(d);
+    e.ff1_gu_w = e.ff2_gu_w = e.pw1_w = w(d, 2 * d);
+    e.ff1_down_w = e.ff2_down_w = e.pw2_w = e.o_w = w(d, d);
+    e.qkv_w = w(d, 3 * d);
+    e.dw_w = w(hp.conv_k, d);
+    e.dw_b = w(d);
+    m.dec.resize(1);
+    auto& l = m.dec.front();
+    l.attn_norm = l.cross_norm = l.ffn_norm = l.q_norm = l.k_norm = l.cq_norm = l.ck_norm = w(d);
+    l.q_w = l.k_w = l.v_w = l.o_w = l.cq_w = l.ck_w = l.cv_w = l.co_w = m.bridge_w = w(d, d);
+    l.gate_w = l.up_w = l.down_w = w(d, d);
+    m.buf = ggml_backend_alloc_ctx_tensors(m.ctx, c->backend);
+    GGML_ASSERT(m.buf);
+    ggml_backend_buffer_clear(m.buf, 0);
+    return c;
+}
+
+int main() {
+    check_chunks();
+    auto* c = fixture();
+    const int sr = c->m.hp.sample_rate;
+    const std::vector<float> silence(2 * sr);
+    auto run_clip = [&](int n, int tokens) {
+        auto* r = cohere_v2_transcribe_ex(c, silence.data(), n, nullptr, nullptr);
+        GGML_ASSERT(!fail_next);
+        GGML_ASSERT(tokens ? r && r->n_tokens == tokens : !r);
+        for (int i = 0; i < tokens; ++i)
+            GGML_ASSERT(r->tokens[i] == 0);
+        cohere_v2_result_free(r);
+        GGML_ASSERT(live_kv_buffers == (c->kv_buf ? 1 : 0));
+        GGML_ASSERT(!c->cross_ctx && !c->cross_buf && c->cross_k.empty() && c->cross_vt.empty());
+        GGML_ASSERT(!c->bt.ctx && !c->bt.buf && c->bt.ck.empty() && c->bt.cvt.empty());
+        GGML_ASSERT(!c->dec_cache.g && !c->dec_cache.gf && c->step_cache.entries.empty());
+        if (c->trim)
+            GGML_ASSERT(!c->sched && !c->dec_cache.sched && !c->kv_buf && !c->kv_ctx);
+    };
+
+    fail_next = true; // self KV
+    run_clip(sr, 0);
+    GGML_ASSERT(!c->kv_ctx && !c->kv_buf && !c->kv_k && !c->kv_v);
+    run_clip(sr, 2);
+    GGML_ASSERT(c->kv_buf && c->kv_k->data && c->kv_v->data && c->sched && c->dec_cache.sched);
+    fail_next = true; // cross KV, with the self KV already allocated
+    run_clip(sr, 0);
+    run_clip(sr, 2);
+    c->trim = true;
+    fail_next = true; // batch allocation
+    run_clip(2 * sr, 0);
+    run_clip(sr + sr / 2, 4); // batch only
+    run_clip(2 * sr, 6); // two half-second chunks in a batch, one single-chunk tail
+    c->step_cache.enabled = true;
+    run_clip(sr, 2);
+    GGML_ASSERT(c->step_cache.n_builds > 0);
+    c->kstep = 2;
+    run_clip(sr, 2);
+    GGML_ASSERT(c->kstep_cache.n_builds > 0 && c->kstep_cache.entries.empty());
+    cohere_v2_free(c);
+    GGML_ASSERT(live_kv_buffers == 0);
+    return 0;
+}
