@@ -148,7 +148,9 @@ class GPUBackendSelectionTest(unittest.TestCase):
         env = cli[cli.index('    if (const char* env_device ='):
                   cli.index('    for (int i = 1;', cli.index('static bool whisper_params_parse('))]
         flags = cli[cli.index('if (arg == "-dev"'):cli.index('    } else if (arg == "--backend")')]
-        compute = whisper[whisper.index('static bool whisper_dev_matches_gpu_pref('):
+        propagate = cli[cli.index("        const int pin = crispasr_gpu_pref::cli_device();"):
+                        cli.index("\n    }", cli.index("        const int pin = crispasr_gpu_pref::cli_device();"))]
+        compute = whisper[whisper.index('void crispasr_apply_cli_gpu_pref('):
                           whisper.index('static std::vector<ggml_backend_t> whisper_backend_init(')]
         weights = whisper[whisper.index('using buft_list_t ='):whisper.index('    // CPU Extra\n')]
         stubs = r"""
@@ -173,7 +175,7 @@ int main(int argc, char** argv) {
 """ + flags + r"""
         } else return 3;
     }
-    crispasr_set_gpu_backend_pref(params.gpu_backend.c_str());
+""" + propagate + r"""
     auto mask = [](const char* key) { auto* s = getenv(key); return s ? s : "-"; };
     const std::string vk = mask("GGML_VK_VISIBLE_DEVICES");
     Device host{"CPU", GGML_BACKEND_DEVICE_TYPE_CPU, {-1}};

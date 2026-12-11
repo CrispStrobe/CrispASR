@@ -14,6 +14,7 @@
 #include "crispasr_cache.h"            // crispasr_cache::ensure_cached_file (for --hf-repo, #128)
 #include "core/asr_sensitivity.h"      // --sensitivity presets (PLAN.md §W7)
 #include "core/parakeet_gguf.h"
+#include "core/cli_gpu_pref.h"
 #include "core/ggml_cpu_backend.h" // CPU-backend probe — fail fast when no module loads (#405)
 #include "core/gpu_backend_pref.h" // crispasr_set_gpu_backend_pref (#214)
 #include "core/win_compat.h"       // setenv/unsetenv shims for MSVC
@@ -2701,8 +2702,12 @@ int main(int argc, char** argv) {
         // previously fell through to ggml_backend_init_best() — i.e. the
         // statically-linked Metal backend, which load_all-skipping alone
         // never prevented.
-        if (!params.gpu_backend.empty()) {
+        // Some backends link into the executable, while Whisper may live in
+        // a separate DLL. Give both the same filter and visible index (#663).
+        const int pin = crispasr_gpu_pref::cli_device();
+        if (!params.gpu_backend.empty() || pin >= 0) {
             crispasr_set_gpu_backend_pref(params.gpu_backend.c_str());
+            crispasr_apply_cli_gpu_pref(params.gpu_backend.c_str(), pin);
         }
     }
 
