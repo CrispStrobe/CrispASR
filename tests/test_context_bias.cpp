@@ -274,6 +274,25 @@ TEST_CASE("apply_bias_ar: start boost at the root, continue boost inside a match
     REQUIRE(st.node == 0);
 }
 
+TEST_CASE("apply_bias_ar gives a weak first token no start boost", "[context_bias]") {
+    auto trie = build_trie({"cat", "dog"}, char_tokenize, 0.0f);
+    trie.nodes[trie.nodes[0].children.at('c')].weak_start = true;
+    MatchState st;
+    std::vector<float> logits(256, 0.0f);
+
+    // Only "dog" gets the start boost.
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE(logits['c'] == 0.0f);
+    REQUIRE_THAT(logits['d'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
+
+    // Once the decoder writes "c" on its own, "a" still gets the continue boost.
+    advance(trie, st, 'c');
+    std::fill(logits.begin(), logits.end(), 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 2.0f, 4.0f);
+    REQUIRE_THAT(logits['a'], Catch::Matchers::WithinAbs(4.0f, 1e-6f));
+    REQUIRE(logits['c'] == 0.0f);
+}
+
 TEST_CASE("apply_bias_ar adds a word's own ^weight on the completing token", "[context_bias]") {
     auto trie = build_trie({"ab^1.5"}, char_tokenize, 0.0f);
     MatchState st;
