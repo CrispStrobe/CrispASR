@@ -318,8 +318,8 @@ constexpr Entry k_registry[] = {
      "~1.3 GB", nullptr, nullptr},
     // Musci-ASR-qwen-1019 (#595): GRPO fine-tune of Qwen3-ASR-1.7B (Apache-2.0),
     // config/tokenizer/template identical to the base; standard qwen3 backend.
-    {"musci-asr", "musci-asr-qwen-1019-q4_k.gguf",
-     "https://huggingface.co/cstr/musci-asr-qwen-1019-GGUF/resolve/0924f33cc06ab5416239318f0b5285603584b89d/musci-asr-qwen-1019-q4_k.gguf", "~1.6 GB",
+    {"musci-asr", "musci-asr-qwen-1019-q4_k-imatrix.gguf",
+     "https://huggingface.co/cstr/musci-asr-qwen-1019-GGUF/resolve/19552b8eb42ef3ca15eb4c1c6543f57cb9f5f7b1/musci-asr-qwen-1019-q4_k-imatrix.gguf", "~1.6 GB",
      nullptr, nullptr},
     // higgs-audio-v3-stt: Whisper-large-v3 encoder + Qwen3-1.7B decoder (Apache-2.0).
     {"higgs-stt", "higgs-stt-q4_k.gguf",

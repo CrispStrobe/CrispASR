@@ -23,6 +23,11 @@ For MODEL (argv[1], a key of MODELS) this:
 
 Pass --export-anyway after the model key to export the new file even when the
 gate fails (the run still fails), for a maintainer decision to publish it.
+
+Pass --imatrix to also collect an importance matrix on the anchor from the
+10-language Common Voice set (CALIB_REPO/CALIB_DIR, no overlap with the FLEURS
+gate clips), quantize once more with it, and gate that file instead; it and the
+matrix are exported.
 """
 from __future__ import annotations
 
@@ -49,6 +54,7 @@ MODELS = {  # key -> (repo, anchor file, published Q4_K file)
     "musci-asr": ("cstr/musci-asr-qwen-1019-GGUF", "musci-asr-qwen-1019-f16.gguf", "musci-asr-qwen-1019-q4_k.gguf"),
     "mega-asr": ("cstr/mega-asr-GGUF", "mega-asr-1.7b-f16.gguf", "mega-asr-1.7b-q4_k.gguf"),
 }
+CALIB_REPO, CALIB_DIR = "cstr/crispasr-imatrix-calib", "ml10"
 EQUIVALENT_RULES = ["--tensor-type", r"^blk\.\d+\.(attn_v|ffn_down)\.weight$=q6_k",
                     "--tensor-type", r"^audio\.(conv_out|proj1|proj2)\.weight$=f16"]
 
@@ -56,6 +62,7 @@ EQUIVALENT_RULES = ["--tensor-type", r"^blk\.\d+\.(attn_v|ffn_down)\.weight$=q6_
 def main():
     key = sys.argv[1]
     export_anyway = "--export-anyway" in sys.argv[2:]  # maintainer override: publish a gate-failed file
+    use_imatrix = "--imatrix" in sys.argv[2:]
     repo, anchor_fn, q4_fn = MODELS[key]
     C.OUT.mkdir(parents=True, exist_ok=True)
     C.SCRATCH.mkdir(parents=True, exist_ok=True)
@@ -80,6 +87,29 @@ def main():
         res["files"][k] = {"name": p.name, "bytes": p.stat().st_size, "sha256": sha(p)}
     res["default_equals_tested_recipe"] = sha(ctrl) == res["files"]["new_q4_k"]["sha256"]
     ctrl.unlink()
+    cand = "new_q4_k"
+    if use_imatrix:
+        from huggingface_hub import snapshot_download
+        crev = HfApi().dataset_info(CALIB_REPO).sha
+        cdir = Path(snapshot_download(CALIB_REPO, repo_type="dataset", revision=crev,
+                                      allow_patterns=[f"{CALIB_DIR}/*/*.mp3"], local_dir=C.SCRATCH / "calib"))
+        clips = sorted((cdir / CALIB_DIR).glob("*/*.mp3"))
+        imx = C.SCRATCH / f"{key}-{CALIB_DIR}.imatrix.gguf"
+        t0 = time.time()
+        for f in clips:
+            subprocess.run([str(x) for x in [cbin, "--backend", "qwen3", "-m", anchor, "-f", f, "-nt", "-t", B.NT]],
+                           capture_output=True, text=True, timeout=3600,
+                           env={**os.environ, "CRISPASR_IMATRIX_OUT": str(imx)})
+        res["imatrix"] = {"repo": CALIB_REPO, "revision": crev, "clips": len(clips),
+                          "seconds": round(time.time() - t0), "sha256": sha(imx)}
+        files["imatrix_q4_k"] = C.SCRATCH / q4_fn.replace("q4_k", "q4_k-imatrix")
+        C.run([qbin, anchor, files["imatrix_q4_k"], "q4_k", "--imatrix", imx], C.OUT / "quantize-imatrix.log",
+              timeout=3600)
+        res["files"]["imatrix_q4_k"] = {"name": files["imatrix_q4_k"].name,
+                                        "bytes": files["imatrix_q4_k"].stat().st_size,
+                                        "sha256": sha(files["imatrix_q4_k"])}
+        cand = "imatrix_q4_k"
+    res["candidate"] = cand
 
     cases = B.clips()
     for name, path, lang, gold, by_char in cases:
@@ -103,21 +133,21 @@ def main():
     failures = []
     if not res["default_equals_tested_recipe"]:
         failures.append("default recipe differs from the tested --tensor-type recipe")
-    empties = [n for n, c in res["cases"].items() if c["new_q4_k"]["rc"] != 0 or not c["new_q4_k"]["text"]]
+    empties = [n for n, c in res["cases"].items() if c[cand]["rc"] != 0 or not c[cand]["text"]]
     if empties:
-        failures.append(f"new Q4_K empty/failed on {empties}")
-    a, n = mean([c["anchor"]["vs_gold"] for c in short]), mean([c["new_q4_k"]["vs_gold"] for c in short])
+        failures.append(f"{cand} empty/failed on {empties}")
+    a, n = mean([c["anchor"]["vs_gold"] for c in short]), mean([c[cand]["vs_gold"] for c in short])
     if n > a + 0.02:
         failures.append(f"mean short-clip error {n} > anchor {a} + 0.02")
     for lang, cs in groups.items():
-        la, ln = mean([c["anchor"]["vs_gold"] for c in cs]), mean([c["new_q4_k"]["vs_gold"] for c in cs])
+        la, ln = mean([c["anchor"]["vs_gold"] for c in cs]), mean([c[cand]["vs_gold"] for c in cs])
         # only languages the model handles (anchor error < 0.5): English-only or
         # Japanese-only fine-tunes produce noise elsewhere, and noise drifts.
         if la < 0.5 and ln > la + 0.10:
             failures.append(f"{lang}: {ln} > anchor {la} + 0.10")
     lg = res["cases"]["long-en"]
-    if lg["new_q4_k"]["vs_gold"] > lg["anchor"]["vs_gold"] + 0.05:
-        failures.append(f"long-form {lg['new_q4_k']['vs_gold']} > anchor {lg['anchor']['vs_gold']} + 0.05")
+    if lg[cand]["vs_gold"] > lg["anchor"]["vs_gold"] + 0.05:
+        failures.append(f"long-form {lg[cand]['vs_gold']} > anchor {lg['anchor']['vs_gold']} + 0.05")
     res["failures"] = failures
     C.save(res)
 
@@ -125,7 +155,7 @@ def main():
              f"Default recipe == tested --tensor-type recipe (byte-identical): {res['default_equals_tested_recipe']}",
              "", "| file | MB | sha256 |", "|---|---|---|"]
     lines += [f"| {k}: {v['name']} | {v['bytes'] / 1e6:.0f} | {v['sha256']} |" for k, v in res["files"].items()]
-    lines += ["", "| language | clips | anchor | old Q4_K | new Q4_K |", "|---|---|---|---|---|"]
+    lines += ["", "| language | clips | " + " | ".join(files) + " |", "|---|---|" + "---|" * len(files)]
     for lang, cs in groups.items():
         lines.append(f"| {lang} | {len(cs)} | " + " | ".join(str(mean([c[k]['vs_gold'] for c in cs]))
                                                           for k in files) + " |")
@@ -137,14 +167,16 @@ def main():
         rt = sum(1 for c in res["cases"].values() if c[k]["retried"])
         lines.append(f"\n{k}: {e} empty outputs, {rt} empty-output retries, "
                      f"{sum(c[k]['seconds'] for c in short):.0f} s on short clips")
-    lines += ["", f"gate failures: {failures or 'none'}"]
+    lines += ["", f"gate ({cand} vs anchor) failures: {failures or 'none'}"]
     C.summary(lines)
     print("\n".join(lines))
     if failures and not export_anyway:
         return 1
     ed = C.OUT / "gguf"
     ed.mkdir(exist_ok=True)
-    shutil.copy2(new, ed / new.name)
+    shutil.copy2(files[cand], ed / files[cand].name)
+    if use_imatrix:
+        shutil.copy2(imx, ed / imx.name)
     return 1 if failures else 0
 
 
