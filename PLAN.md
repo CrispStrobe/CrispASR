@@ -11,6 +11,12 @@
   synthesis with the same text and seed in zero-shot mode. Windows CUDA
   and hardware Vulkan remain to be confirmed.
 
+### CLI device selection (#663)
+
+- `fix/whisper-device-663` applies a visible GPU index once, after backend
+  filtering. Check Whisper compute and weight placement together, preserve
+  caller visibility settings and cover engines using the shared selector.
+
 ### FireRedASR2-AED CTC output and GPU greedy decoder (#627)
 
 - Claim `fix/firered-asr-627-20261206`. Expose the auxiliary frame logits via

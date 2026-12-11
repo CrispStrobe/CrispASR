@@ -48,6 +48,13 @@ inline std::mutex& pref_mutex() {
     return m;
 }
 
+// CLI device 0 is an explicit choice. With no pin, leave automatic backend
+// selection and the default device fields of library callers unchanged.
+inline int& cli_device() {
+    static int index = -1;
+    return index;
+}
+
 } // namespace crispasr_gpu_pref
 
 // Set the GPU backend preference. Call once at startup, before any
@@ -73,6 +80,11 @@ inline void crispasr_set_gpu_device_pref(int device) {
     crispasr_gpu_device_pref_storage() = device;
 }
 
+inline void crispasr_pin_gpu_device(int device) {
+    crispasr_gpu_pref::cli_device() = device;
+    crispasr_set_gpu_device_pref(device);
+}
+
 // Case-insensitive prefix check: does `haystack` start with `needle`?
 inline bool ci_starts_with(const char* haystack, const char* needle) {
     for (; *needle; ++haystack, ++needle) {
@@ -88,8 +100,8 @@ inline bool ci_starts_with(const char* haystack, const char* needle) {
 // If a gpu_backend preference is set, iterate registered devices and
 // pick the requested GPU/iGPU device whose name starts with the preference
 // (e.g. "vulkan" matches "Vulkan0", "Vulkan1", …).
-// Falls back to ggml_backend_init_best() when no preference is set or
-// the preferred backend isn't found.
+// An explicit CLI index is relative to the visible, matching GPUs. Without
+// a CLI pin, keep the existing fallback to ggml_backend_init_best().
 inline ggml_backend_t crispasr_init_gpu_backend() {
     std::string pref = crispasr_get_gpu_backend_pref();
 
@@ -133,8 +145,9 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
     if (pref.size() >= 3 && ci_starts_with("metal", pref.c_str()))
         pref = "mtl";
 
-    if (!pref.empty()) {
-        const int preferred_device = crispasr_gpu_device_pref_storage();
+    const int pin = crispasr_gpu_pref::cli_device();
+    if (!pref.empty() || pin >= 0) {
+        const int preferred_device = pin >= 0 ? pin : crispasr_gpu_device_pref_storage();
         int matching_device = 0;
         // Iterate all registered devices and find the first GPU whose
         // name starts with the preference string.
@@ -159,7 +172,7 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
         // Also try matching against the registry (backend library) name,
         // e.g. the user writes "vulkan" and the registry name is "Vulkan".
         matching_device = 0;
-        for (size_t i = 0; i < ggml_backend_reg_count(); ++i) {
+        for (size_t i = 0; !pref.empty() && i < ggml_backend_reg_count(); ++i) {
             ggml_backend_reg_t reg = ggml_backend_reg_get(i);
             const char* reg_name = ggml_backend_reg_name(reg);
             if (!ci_starts_with(reg_name, pref.c_str()))
@@ -181,6 +194,11 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
             }
         }
 
+        if (pin >= 0) {
+            fprintf(stderr, "%s: GPU device %d unavailable for backend '%s', falling back to CPU\n", __func__, pin,
+                    pref.empty() ? "auto" : pref.c_str());
+            return core_cpu_backend::init();
+        }
         fprintf(stderr,
                 "%s: WARNING: --gpu-backend '%s' requested but no matching "
                 "GPU device found, falling back to auto\n",
