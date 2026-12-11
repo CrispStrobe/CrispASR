@@ -1,3 +1,11 @@
+### Cohere v2 memory use across recordings (#664)
+
+- `fix/cohere-v2-memory-664` releases obsolete decoder buffers, repairs
+  allocation retries and adds shorter windows and opt-in workspace trimming.
+  Run the Cohere v2 memory replay on the pinned 2B and Nano Q8_0 models.
+  Compare retained buffers and peak RSS separately. CUDA VRAM and throughput
+  still need the reporter's device profile.
+
 ### VoxCPM2 reference encoding on discrete GPUs (#661)
 
 - `fix/voxcpm2-voice-661` keeps the VAE and RALM host-readable while
