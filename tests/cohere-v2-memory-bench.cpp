@@ -28,6 +28,15 @@ long rss_kib(const char* key) {
     return -1;
 }
 
+// Linux clear_refs value 5 starts a new VmHWM interval at current RSS.
+// Save the previous peak first. Loading and repacking can dwarf inference.
+bool start_interval() {
+    std::ofstream reset("/proc/self/clear_refs");
+    reset << "5\n";
+    reset.close();
+    return reset.good();
+}
+
 // Exact output comparison includes each token's score and all returned times.
 void save_output(std::ostream& out, const cohere_v2_result& r) {
     out << std::quoted(r.text) << ' ' << r.n_tokens << ' ' << r.n_words << std::hexfloat;
@@ -46,7 +55,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     constexpr int sr = 16000;
-    std::vector<float> pcm(44 * sr);
+    std::vector<float> pcm(264 * sr);
     std::ifstream audio(argv[2], std::ios::binary);
     std::ofstream outputs(argv[3]);
     if (!outputs || !audio.read(reinterpret_cast<char*>(pcm.data()), pcm.size() * sizeof(float)))
@@ -59,12 +68,21 @@ int main(int argc, char** argv) {
                                                                     cohere_v2_free);
     if (!ctx || !core_cpu_backend::is_cpu(ctx->backend))
         return 1;
-    std::cout << "step,seconds,ms,tokens,words,scheduler,self_kv,cross_kv,batch,rss_kib,peak_kib,window,batch_limit\n";
-    // The first short call warms the model. A long call exercises multiple slots,
-    // followed by five identical short calls in the same context.
-    const int lengths[] = {6, 44, 6, 6, 6, 6, 6};
+    const auto& hp = ctx->m.hp;
+    const long load_peak = rss_kib("VmHWM:");
+    std::cout << "step,seconds,ms,tokens,words,scheduler,self_kv,cross_kv,batch,rss_kib,load_peak_kib,"
+                 "call_peak_kib,window,batch_limit,chunks\n";
+    // At the default window, 44 s tests two uneven chunks and 264 s fills
+    // all eight slots. Keep the same model context through the short replays.
+    std::vector<int> lengths = {6, 44, 264};
+    lengths.insert(lengths.end(), 20, 6);
     int i = 0;
     for (int seconds : lengths) {
+        const auto count = chunks(pcm.data(), seconds * sr, sr, hp.max_clip_s, hp.chunk_search_s).size();
+        if (!start_interval()) {
+            std::cerr << "cannot reset this process's RSS high-water mark\n";
+            return 1;
+        }
         const auto start = std::chrono::steady_clock::now();
         std::unique_ptr<cohere_v2_result, decltype(&cohere_v2_result_free)> result(
             cohere_v2_transcribe_ex(ctx.get(), pcm.data(), seconds * sr, "en", "verbatim"), cohere_v2_result_free);
@@ -81,7 +99,8 @@ int main(int argc, char** argv) {
         std::cout << i++ << ',' << seconds << ',' << std::chrono::duration<double, std::milli>(elapsed).count()
                   << ',' << tokens << ',' << words << ',' << arena << ',' << buffer_bytes(ctx->kv_buf) << ','
                   << buffer_bytes(ctx->cross_buf) << ',' << buffer_bytes(ctx->bt.buf) << ',' << rss_kib("VmRSS:")
-                  << ',' << rss_kib("VmHWM:") << ',' << ctx->m.hp.max_clip_s << ',' << ctx->batch << std::endl;
+                  << ',' << load_peak << ',' << rss_kib("VmHWM:") << ',' << hp.max_clip_s << ',' << ctx->batch
+                  << ',' << count << std::endl;
     }
     outputs.close();
     return outputs ? 0 : 1;

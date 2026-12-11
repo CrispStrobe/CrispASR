@@ -18,7 +18,7 @@ def audio(path):
         pcm = array.array("h", wav.readframes(wav.getnframes()))
     if sys.byteorder != "little":
         raise ValueError("benchmark expects a little-endian Linux host")
-    path.write_bytes(array.array("f", (sample / 32768 for sample in pcm * 4)).tobytes())
+    path.write_bytes(array.array("f", (sample / 32768 for sample in pcm)).tobytes() * 24)
 
 
 def require(condition, reason):
@@ -38,24 +38,29 @@ def measure(args, name, settings):
                        env=env, check=True, stdout=stream)
     with report.open() as stream:
         rows = list(csv.DictReader(stream))
-    require([int(r["seconds"]) for r in rows] == [6, 44, 6, 6, 6, 6, 6], "missing calls")
+    require([int(r["seconds"]) for r in rows] == [6, 44, 264] + [6] * 20, "missing calls")
+    expected = [4, 24] if settings.get("CHUNK_SECONDS") == 15 else [2, 8]
+    require([int(r["chunks"]) for r in rows[1:3]] == expected, "unexpected chunk count")
     require(all(int(r["window"]) == settings.get("CHUNK_SECONDS", 35)
                 and int(r["batch_limit"]) == settings.get("BATCH", 8) for r in rows), "wrong runtime options")
-    require(all(0 < int(r["rss_kib"]) <= int(r["peak_kib"]) for r in rows), "missing RSS")
+    require(all(0 < int(r["rss_kib"]) <= int(r["call_peak_kib"]) and int(r["load_peak_kib"]) > 0
+                for r in rows), "missing RSS")
     if name != "base":
         require(all(int(r["cross_kv"]) == int(r["batch"]) == 0 for r in rows), "stale decoder buffers")
     else:
         print("Baseline batch bytes after returning to short audio:", rows[-1]["batch"], flush=True)
     retained = [sum(int(r[k]) for k in ("scheduler", "self_kv", "cross_kv", "batch")) for r in rows]
-    require(len(set(retained[2:])) == 1, "tracked bytes changed on identical repeated input")
+    require(len(set(retained[3:])) == 1, "tracked bytes changed on identical repeated input")
     if settings.get("TRIM"):
         require(not any(retained), "trim left scheduler or K/V storage")
     data = output.read_bytes()
     require(len(data.splitlines()) == len(rows), "incomplete output file")
-    summary = (f"| {name} | {float(rows[1]['ms']):.0f} | "
-               f"{statistics.median(float(r['ms']) for r in rows[2:]):.0f} | "
-               f"{retained[1] / 2**20:.2f} | {retained[-1] / 2**20:.2f} | "
-               f"{int(rows[-1]['rss_kib']) / 1024:.1f} | {max(int(r['peak_kib']) for r in rows) / 1024:.1f} |")
+    short = rows[3:]
+    rss = [int(r["rss_kib"]) / 1024 for r in short]
+    summary = (f"| {name} | {float(rows[1]['ms']):.0f} | {float(rows[2]['ms']):.0f} | "
+               f"{statistics.median(float(r['ms']) for r in short):.0f} | {retained[-1] / 2**20:.2f} | "
+               f"{min(rss):.1f}–{max(rss):.1f} | {rss[-1]:.1f} | {int(rows[0]['load_peak_kib']) / 1024:.1f} | "
+               f"{int(rows[1]['call_peak_kib']) / 1024:.1f} | {int(rows[2]['call_peak_kib']) / 1024:.1f} |")
     print(summary, hashlib.sha256(data).hexdigest(), flush=True)
     return data, summary
 
@@ -71,14 +76,17 @@ def main():
     summaries = [
         "### Cohere v2 CPU memory replay",
         "",
-        "One 6 s warm-up, 44 s of repeated JFK, then five identical 6 s calls. "
+        "One 6 s warm-up, 44 s and 264 s of repeated JFK, then 20 identical 6 s calls. "
         "Retained MiB counts the primary scheduler and decoder K/V after freeing the result. "
-        "RSS covers the whole process including weights. These are CPU results.",
+        "RSS in MiB includes weights. Each call gets its own Linux high-water mark. "
+        "Both serial runs use trim and batch size 1. These are CPU results.",
         "",
-        "| Arm | 44 s ms | Median 6 s ms | Retained after 44 s MiB | Retained after 6 s MiB | Final RSS MiB | Peak RSS MiB |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Arm | 44 s ms | 264 s ms | Median 6 s ms | Final retained | Short RSS range | Final RSS | "
+        "Load peak | 44 s peak | 264 s peak |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for name, settings in [("base", {}), ("head", {}), ("trim", {"TRIM": 1}),
+                           ("35s-serial", {"BATCH": 1, "TRIM": 1}),
                            ("15s-serial", {"CHUNK_SECONDS": 15, "BATCH": 1, "TRIM": 1})]:
         data, summary = measure(args, name, settings)
         summaries.append(summary)
@@ -87,7 +95,7 @@ def main():
         elif name in ("head", "trim"):
             require(data == reference, f"{name} changed text, tokens, scores or timestamps")
     summaries.extend(["", "Base, head and trim outputs matched exactly. "
-                      "The 15 s serial run changes boundaries and is measured separately."])
+                      "Serial runs are measured separately. The 15 s limit changes chunk boundaries."])
     markdown = "\n".join(summaries) + "\n"
     (args.out / "summary.md").write_text(markdown)
     if os.getenv("GITHUB_STEP_SUMMARY"):
