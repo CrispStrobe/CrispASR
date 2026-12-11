@@ -88,6 +88,7 @@ float* voxcpm2_extract_stage(struct voxcpm2_context* ctx, const char* text, cons
 #include <vector>
 
 namespace voxcpm2_test {
+bool uses_split_weights(const voxcpm2_context* ctx);
 std::vector<float> test_wn_reconstruct(const float* weight_g, const float* weight_v, int out_ch, int in_ch, int ksize);
 void test_snake1d(const float* alpha, const float* x_in, float* x_out, int C, int T);
 bool test_is_gpu_unlimited_backend_name(const char* backend_name);

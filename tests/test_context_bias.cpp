@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "core/asr_context_bias.h"
+#include "cohere_v2_hotwords.h"
 
 #include <algorithm>
 #include <numeric>
@@ -16,7 +17,8 @@ using namespace core_context_bias;
 // Trivial "tokenizer": each character maps to its ASCII value.
 static std::vector<int32_t> char_tokenize(const std::string& s) {
     std::vector<int32_t> ids;
-    for (char c : s) ids.push_back((int32_t)(unsigned char)c);
+    for (char c : s)
+        ids.push_back((int32_t)(unsigned char)c);
     return ids;
 }
 
@@ -48,7 +50,7 @@ TEST_CASE("single hotword insert + match", "[context_bias]") {
     // At root: only token 99 ('c') should be boosted
     std::vector<float> logits(V, 0.0f);
     apply_bias(trie, st, logits.data(), V, boost);
-    REQUIRE(logits[99] > 0.0f); // 'c' boosted
+    REQUIRE(logits[99] > 0.0f);  // 'c' boosted
     REQUIRE(logits[97] == 0.0f); // 'a' not boosted yet
     REQUIRE(logits[0] == 0.0f);  // unrelated token
 
@@ -325,4 +327,86 @@ TEST_CASE("apply_bias_ar follows failure links into a suffix hotword", "[context
     REQUIRE_THAT(logits['c'], Catch::Matchers::WithinAbs(4.0f, 1e-6f));
     REQUIRE_THAT(logits['a'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
     REQUIRE_THAT(logits['b'], Catch::Matchers::WithinAbs(2.0f, 1e-6f));
+}
+
+// Cohere Transcribe 2 / Nano. Exercise the same BPE merges and classification
+// as the setter with a small vocabulary and synthetic logits (#659).
+TEST_CASE("Cohere hotwords leave a one-letter start to the decoder", "[context_bias]") {
+    const std::string marker = "\xE2\x96\x81";
+    const std::vector<std::string> vocab = {marker + "G", "G", "U", "F", marker + "g", marker + "Go"};
+    const std::unordered_map<std::string, int32_t> ids = {{vocab[0], 0}, {"G", 1},      {"U", 2},
+                                                          {"F", 3},      {vocab[4], 4}, {vocab[5], 5}};
+    const auto trie = cohere_v2_hotwords::build({"GGUF", "Go"}, vocab, ids, {{marker + " G", 0}, {marker + "G o", 1}});
+    MatchState st;
+    std::vector<float> logits = {0, 0, 0, 0, 2, -5};
+    apply_bias_ar(trie, st, logits.data(), (int)logits.size(), 3.0f, 6.0f);
+    CHECK(logits[0] == 0.0f); // "▁G" must not win over "▁g" in "guten".
+    CHECK(std::max_element(logits.begin(), logits.end()) == logits.begin() + 4);
+    CHECK(logits[5] == -2.0f); // "▁Go" still gets the start boost.
+
+    for (int id = 0; id < 3; ++id) {
+        advance(trie, st, id);
+        std::fill(logits.begin(), logits.end(), 0.0f);
+        apply_bias_ar(trie, st, logits.data(), (int)logits.size(), 3.0f, 6.0f);
+        CHECK(logits[id + 1] == 6.0f); // G, U, F
+        CHECK(logits[0] == 0.0f);
+    }
+}
+
+TEST_CASE("Cohere counts Unicode letters and numbers in SentencePiece starts", "[context_bias]") {
+    using cohere_v2_hotwords::weak_start;
+    CHECK(weak_start(""));
+    CHECK(weak_start("\xE2\x96\x81")); // bare ▁
+    CHECK(weak_start("T-"));
+    CHECK(weak_start("G\xE2\x80\x94")); // em dash
+    CHECK(weak_start("e\xCC\x81"));     // combining acute
+    CHECK(weak_start("\xC3\xA9"));      // precomposed é
+    CHECK(weak_start("\xE7\x8C\xAB"));  // 猫
+    CHECK_FALSE(weak_start("A7"));
+    CHECK_FALSE(weak_start("1-2"));
+    CHECK_FALSE(weak_start("\xC3\xA9t"));
+    CHECK_FALSE(weak_start("\xE7\x8C\xAB\xE7\x8C\xAB"));
+    CHECK_FALSE(weak_start("X\xD9\xA3")); // Arabic-Indic digit three
+}
+
+TEST_CASE("Cohere byte fallback is one byte regardless of its printed spelling", "[context_bias]") {
+    // Without a dedicated ▁ token, BPE encodes it as three separate bytes.
+    const auto trie = cohere_v2_hotwords::build({"Q"}, {"<0xE2>", "<0x96>", "<0x81>", "Q"},
+                                                {{"<0xE2>", 0}, {"<0x96>", 1}, {"<0x81>", 2}, {"Q", 3}}, {});
+    MatchState st;
+    float logits[4] = {};
+    apply_bias_ar(trie, st, logits, 4, 3.0f, 6.0f);
+    CHECK(logits[0] == 0.0f);
+    advance(trie, st, 0);
+    apply_bias_ar(trie, st, logits, 4, 3.0f, 6.0f);
+    CHECK(logits[1] == 6.0f);
+}
+
+TEST_CASE("Cohere applies a weak hotword weight once when it also completes a phrase", "[context_bias]") {
+    const std::string marker = "\xE2\x96\x81";
+    const auto trie =
+        cohere_v2_hotwords::build({"Go G^2", "G^1.5"}, {marker + "Go", marker + "G"},
+                                  {{marker + "Go", 0}, {marker + "G", 1}}, {{marker + " G", 0}, {marker + "G o", 1}});
+    MatchState st;
+    float start[2] = {};
+    apply_bias_ar(trie, st, start, 2, 3.0f, 6.0f);
+    CHECK(start[1] == 1.5f); // only the explicit weight
+    float ctc[2] = {};
+    apply_bias(trie, st, ctc, 2, 3.0f);
+    CHECK(ctc[1] == 4.5f); // CTC ignores the weak-start flag.
+
+    advance(trie, st, 0);
+    float end[2] = {};
+    apply_bias_ar(trie, st, end, 2, 3.0f, 6.0f);
+    CHECK(end[1] == 6.0f + 2.0f + 1.5f);
+}
+
+TEST_CASE("apply_bias_ar preserves all matching edges and counts each endpoint once", "[context_bias]") {
+    const auto trie = build_trie({"abc^2", "bc^4", "c^1"}, char_tokenize, 0.0f);
+    MatchState st;
+    advance(trie, st, 'a');
+    advance(trie, st, 'b');
+    std::vector<float> logits(256, 0.0f);
+    apply_bias_ar(trie, st, logits.data(), 256, 3.0f, 6.0f);
+    CHECK(logits['c'] == (6.0f + 2.0f) + (6.0f + 4.0f) + (3.0f + 1.0f));
 }

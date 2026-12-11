@@ -1,3 +1,16 @@
+### VoxCPM2 reference encoding on discrete GPUs (#661)
+
+- `fix/voxcpm2-voice-661` keeps the VAE and RALM host-readable while
+  leaving TSLM, LocEnc and LocDiT blocks on the GPU by default. Tested the
+  host filter with all 112 encoder block names and a mixed GGUF fixture.
+- For hardware acceptance, build `test-voxcpm2-vae-live` with CUDA or Vulkan.
+  Set `CRISPASR_MODEL_VOXCPM2_FULL` to the full model path and
+  `CRISPASR_VOXCPM2_TEST_SPLIT=1`, leave `CRISPASR_VOXCPM2_HOST_WEIGHTS`
+  unset and run `ctest --test-dir build -R "VoxCPM2 voice cloning" -V`.
+  The test requires split weights and compares reference-conditioned
+  synthesis with the same text and seed in zero-shot mode. Windows CUDA
+  and hardware Vulkan remain to be confirmed.
+
 ### FireRedASR2-AED CTC output and GPU greedy decoder (#627)
 
 - Claim `fix/firered-asr-627-20261206`. Expose the auxiliary frame logits via

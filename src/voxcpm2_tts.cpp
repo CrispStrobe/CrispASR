@@ -16,6 +16,7 @@ static int g_cpu_n_threads = 4;
 
 #include "voxcpm2_tts.h"
 #include "voxcpm2_vae.h"
+#include "voxcpm2_weight_policy.h"
 #include "core/attention.h"
 #include "core/conv.h"
 #include "core/ffn.h"
@@ -3210,7 +3211,7 @@ static std::vector<float> cfm_euler_solve(voxcpm2_context* ctx, const float* mu,
     // VOXCPM2_FA_CPU=1 forces LocDiT/LocEnc to CPU — required on P100
     // where flash_attn_ext F16 accumulator overflows on mu-conditioned
     // attention from the second AR step onwards (#164).
-    static const bool fa_cpu = vox_env_bool("CRISPASR_VOXCPM2_FA_CPU");
+    const bool fa_cpu = vox_env_bool("CRISPASR_VOXCPM2_FA_CPU");
     static const bool cfg_batch = vox_env_bool_default_on("CRISPASR_VOXCPM2_CFG_BATCH");
     auto locdit_call = [&](const float* x_tc, const float* mu_in, float t_cur, const float* cond_in,
                            float dt_in) -> std::vector<float> {
@@ -6146,12 +6147,6 @@ static std::vector<int32_t> vox_tokenize(const vox_tokenizer& tok, const std::st
 // Model loading — two-pass GGUF
 // ---------------------------------------------------------------------------
 
-static bool vox_is_host_tensor(const char* name, void*) {
-    // RALM keeps its host blocks: its prefill runs eagerly on the CPU even
-    // with a GPU backend (ralm_prefill_multi).
-    return strstr(name, ".blk.") == nullptr || strncmp(name, "ralm.", 5) == 0;
-}
-
 static bool vox_is_vae_tensor(const char* name, void*) {
     return name && std::strncmp(name, "vae.", 4) == 0;
 }
@@ -6387,12 +6382,15 @@ static bool vox_load_weights(voxcpm2_context* ctx, const char* path) {
             weight_backend = ctx->backend_cpu;
         }
     }
-    // Discrete GPU: load every tensor straight to the GPU, and only the
-    // non-block tensors (embeddings, norms, projections, heads, VAE) to the
-    // host for the CPU-side paths.
+    // Load directly onto the discrete GPU and keep the VAE, RALM and
+    // other CPU inputs host-readable. Legacy transformer execution
+    // dereferences block weights too, so it needs a full host copy.
     const char* host_env = getenv("CRISPASR_VOXCPM2_HOST_WEIGHTS");
-    bool split_host =
-        !ctx->vae_only && ctx->backend && weight_backend != ctx->backend && !(host_env && host_env[0] == '1');
+    bool split_host = !ctx->vae_only && ctx->backend && weight_backend != ctx->backend &&
+                      !(host_env && host_env[0] == '1') &&
+                      voxcpm2_weights::can_drop_blocks(vox_env_bool_default_on("CRISPASR_VOXCPM2_USE_GRAPH"),
+                                                       vox_env_bool("CRISPASR_VOXCPM2_LEGACY_PREFILL"),
+                                                       vox_env_bool("CRISPASR_VOXCPM2_FA_CPU"));
     if (split_host) {
         WeightLoad gl;
         if (load_weights(path, ctx->backend, "voxcpm2", gl)) {
@@ -6409,7 +6407,7 @@ static bool vox_load_weights(voxcpm2_context* ctx, const char* path) {
     if (ctx->vae_only)
         loaded = load_weights_filtered(path, weight_backend, vox_is_vae_tensor, nullptr, "voxcpm2-vae", wl);
     else if (split_host)
-        loaded = load_weights_filtered(path, weight_backend, vox_is_host_tensor, nullptr, "voxcpm2", wl);
+        loaded = load_weights_filtered(path, weight_backend, voxcpm2_weights::keep_on_host, nullptr, "voxcpm2", wl);
     else
         loaded = load_weights(path, weight_backend, "voxcpm2", wl);
     if (!loaded)
@@ -6759,7 +6757,8 @@ static vox_prefill_inputs build_prefill_inputs_impl(voxcpm2_context* ctx, const 
     int d_dit = (int)hp.locdit_d_model;
     int P_frames = (int)hp.patch_frames;
     int feat_dim_vae = 64;
-    const bool use_graph = vox_env_bool_default_on("CRISPASR_VOXCPM2_USE_GRAPH");
+    const bool use_graph =
+        vox_env_bool_default_on("CRISPASR_VOXCPM2_USE_GRAPH") && !vox_env_bool("CRISPASR_VOXCPM2_FA_CPU");
 
     // 1. Tokenise (vox_tokenize already appends audio_start_token).
     std::vector<int32_t> text_tokens = vox_tokenize(ctx->tokenizer, text);
@@ -7051,6 +7050,8 @@ static float* vox_synthesize_internal(voxcpm2_context* ctx, const char* text, co
     // fresh prefill cache.
     // ralm_prefill_multi sets ralm_kv_synced when it fills backend KV directly.
 
+    const bool fa_cpu_le = vox_env_bool("CRISPASR_VOXCPM2_FA_CPU");
+
     // Python AR loop order (from voxcpm2.py _inference, lines 1060-1108):
     //   1. Build mu → CFM solve → LocEnc → enc_to_lm → collect patch
     //   2. Stop check (on PREVIOUS lm_hidden, BEFORE TSLM step)
@@ -7078,7 +7079,6 @@ static float* vox_synthesize_internal(voxcpm2_context* ctx, const char* text, co
 
         // 1c. LocEnc on predicted patch
         tb = bench ? vox_now_ms() : 0;
-        static const bool fa_cpu_le = vox_env_bool("CRISPASR_VOXCPM2_FA_CPU");
         std::vector<float> enc_out = (use_graph_tslm && !fa_cpu_le) ? locenc_forward_graph(ctx, patch_tf.data())
                                                                     : locenc_forward(ctx, patch_tf.data(), cpu_be);
         if (bench)
@@ -7667,10 +7667,8 @@ void voxcpm2_free(struct voxcpm2_context* ctx) {
     }
     // GPU weight mirrors (discrete GPU only)
     ctx->gpu_tensors.clear();
-    if (ctx->gpu_weight_buf) {
-        ggml_backend_buffer_free(ctx->gpu_weight_buf);
-        ctx->gpu_weight_buf = nullptr;
-    }
+    // The direct GGUF load may own additional split buffers (e.g. Vulkan).
+    core_gguf::release_weight_buffer(ctx->gpu_weight_buf);
     if (ctx->gpu_ggml_ctx) {
         ggml_free(ctx->gpu_ggml_ctx);
         ctx->gpu_ggml_ctx = nullptr;
@@ -8670,6 +8668,9 @@ float* voxcpm2_extract_stage(struct voxcpm2_context* ctx, const char* text, cons
 } // extern "C"
 
 namespace voxcpm2_test {
+bool uses_split_weights(const voxcpm2_context* ctx) {
+    return ctx && ctx->host_blk_dropped && ctx->has_gpu_weights;
+}
 std::vector<float> test_wn_reconstruct(const float* weight_g, const float* weight_v, int out_ch, int in_ch, int ksize) {
     return wn_reconstruct(weight_g, weight_v, out_ch, in_ch, ksize);
 }

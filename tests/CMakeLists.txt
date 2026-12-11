@@ -2396,7 +2396,7 @@ catch_discover_tests(test-kugelaudio-params
 
 # ─── params/null-guard unit tests for backends the wiring audit flagged as
 # missing a test (tools/check-backend-wiring.py). No GGUF required. ─────────────
-add_executable(test-voxcpm2-tts-params test-voxcpm2-tts-params.cpp)
+add_executable(test-voxcpm2-tts-params test-voxcpm2-tts-params.cpp test-voxcpm2-weights.cpp)
 target_include_directories(test-voxcpm2-tts-params PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-voxcpm2-tts-params PRIVATE Catch2::Catch2WithMain voxcpm2_tts)
 catch_discover_tests(test-voxcpm2-tts-params
