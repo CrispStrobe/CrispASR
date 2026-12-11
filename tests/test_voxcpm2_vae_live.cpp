@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -181,4 +182,43 @@ TEST_CASE("VoxCPM2 TTS and AudioVAE contexts coexist", "[integration][voxcpm2-va
     input.resize(8000);
     require_valid_upscale(vae, input);
     voxcpm2_vae_free(vae);
+}
+
+// With CRISPASR_VOXCPM2_TEST_SPLIT=1 require a non-host GPU and the default
+// split loader. A CPU fallback or HOST_WEIGHTS=1 would mask the #661 crash.
+TEST_CASE("VoxCPM2 voice cloning uses reference audio with split GPU weights", "[integration][voxcpm2-vae][split]") {
+    const char* enable = std::getenv("CRISPASR_VOXCPM2_TEST_SPLIT");
+    if (!enable || std::strcmp(enable, "1") != 0)
+        SKIP("Set CRISPASR_VOXCPM2_TEST_SPLIT=1 on a discrete GPU");
+    const char* model = std::getenv("CRISPASR_MODEL_VOXCPM2_FULL");
+    REQUIRE(model);
+    auto params = voxcpm2_context_default_params();
+    params.use_gpu = true;
+    params.seed = 42;
+    params.max_len = 4; // Bounded smoke test, no speech-quality claim.
+    params.inference_steps = 3;
+    std::unique_ptr<voxcpm2_context, decltype(&voxcpm2_free)> ctx(voxcpm2_init_from_file(model, params), voxcpm2_free);
+    REQUIRE(ctx);
+    REQUIRE(voxcpm2_test::uses_split_weights(ctx.get()));
+
+    auto input = load_voxcpm2_vae_wav("samples/jfk.wav");
+    REQUIRE(input.size() >= 16000);
+    const char* text = "Bonjour.";
+    using Pcm = std::unique_ptr<float, decltype(&voxcpm2_pcm_free)>;
+    int n = 0;
+    Pcm clone(voxcpm2_synthesize_clone(ctx.get(), text, input.data(), 16000, &n), voxcpm2_pcm_free);
+    REQUIRE(clone);
+    REQUIRE(n > 0);
+    REQUIRE(std::all_of(clone.get(), clone.get() + n, [](float x) { return std::isfinite(x); }));
+    REQUIRE(std::any_of(clone.get(), clone.get() + n, [](float x) { return std::fabs(x) > 1e-5f; }));
+
+    // Each call re-seeds the RNG. A silent fallback to zero-shot synthesis
+    // would produce the same PCM with the same prompt and seed.
+    int n_plain = 0;
+    Pcm plain(voxcpm2_synthesize(ctx.get(), text, &n_plain), voxcpm2_pcm_free);
+    REQUIRE(plain);
+    REQUIRE(n_plain > 0);
+    REQUIRE(std::all_of(plain.get(), plain.get() + n_plain, [](float x) { return std::isfinite(x); }));
+    const bool identical = n == n_plain && std::equal(clone.get(), clone.get() + n, plain.get());
+    CHECK_FALSE(identical);
 }
