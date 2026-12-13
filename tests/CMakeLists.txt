@@ -6430,6 +6430,10 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_text_integrity.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-cohere-v2-text-integrity PROPERTIES LABELS "unit;cohere_v2;issue-668" TIMEOUT 60)
+    add_test(NAME test-punctuation-language-warning
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_punctuation_language_warning.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-punctuation-language-warning PROPERTIES LABELS "unit;punctuation;issue-667" TIMEOUT 60)
     add_test(NAME test-cohere-v2-retry-failures
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
