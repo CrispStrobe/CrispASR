@@ -18,8 +18,40 @@
   formatter change is needed. [Audio/model/source identities and results](docs/validation/issue667-japanese-songs.md)
   distinguish the #665 native producer from the merged #670 formatter.
 - The full recording, native Cohere v1, F16 Windows/CUDA, human lyric/timing
-  accuracy and Qwen3 inference remain outside this bounded check. Root owns
-  GitHub publication and the pending #665 merge.
+  accuracy and Qwen3 inference remain outside this bounded check. PR #665
+  merged on 2026-12-13 as `d20f0a9`; #671 integrates that main and requires
+  fresh combined-head CI before merge.
+
+### Cohere v2 memory use across recordings (#664)
+
+- `fix/cohere-v2-memory-664` releases obsolete decoder buffers, repairs
+  allocation retries and adds shorter windows and opt-in workspace trimming.
+  Run the Cohere v2 memory replay on the pinned 2B and Nano Q8_0 models.
+  Compare retained buffers and peak RSS separately. CUDA VRAM and throughput
+  still need the reporter's device profile.
+- Continuation claimed on 2026-12-13 in
+  `fix/cohere-v2-memory-664-integration`: integrate main `2497f9d`, repair the
+  two missing direct CPU-backend includes, and verify the existing memory
+  fixture plus the #668 repetition retry with and without workspace trimming.
+  Reuse the pinned model and existing native build dependencies. No new CUDA
+  VRAM result or full-repository build is implied by these bounded checks.
+- Integration checks pass: the direct-header gate covers all 147 users; the
+  existing native allocation/cleanup fixture exits successfully. On the exact
+  #668 first-loop clip, default and `TRIM=1` both recover 116 tokens and 107
+  positive timed units, exactly matching the earlier repaired output. Both
+  release per-decode caches; trim reduces tracked retained scheduler/KV bytes
+  from 143,190,624 to zero. [Scope and measurements](docs/validation/issue664-main-integration.md).
+- Review also reproduced a late beam-expansion failure being accepted by the
+  retry as a short successful decode. Both beam paths now propagate callback
+  failure before accepting output, so the retry preserves the original tokens
+  and probabilities. Eight focused controls pass normally and under UBSan;
+  the two late-failure cases failed before the fix. The native memory fixture
+  was rebuilt successfully on the final source, and one final-source default
+  first-loop run exactly matches the earlier recovered output and memory state.
+
+- Merged on 2026-12-13 as `d20f0a9` (47 successful checks, 5 skipped;
+  both 2B and Nano Q8_0 replays passed). Issue #664 remains open for CUDA
+  measurements from the reporter.
 
 ### Japanese Cohere v2 subtitle and alignment integrity (#668)
 

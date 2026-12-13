@@ -1,0 +1,82 @@
+name: Cohere v2 memory replay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - src/cohere_v2.cpp
+      - tests/test-cohere-v2-memory.cpp
+      - tests/cohere-v2-memory-bench.cpp
+      - tools/cohere_v2_memory_bench.py
+      - .github/workflows/cohere-v2-memory.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cohere-v2-memory-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    name: ${{ matrix.size }} Q8_0 CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - size: 2B
+            repo: cohere-transcribe-2.0-GGUF
+            rev: 2965d8452a2b9f951439f66bc287ec469a4118af
+            file: cohere-transcribe-2-q8_0.gguf
+          - size: Nano
+            repo: cohere-transcribe-2.0-nano-GGUF
+            rev: 9a191d6b52e9f34aeb69411cb801c0ec4931f857
+            file: cohere-transcribe-2-nano-q8_0.gguf
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare the base and proposed implementations in the same build
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+        run: |
+          set -euo pipefail
+          git rev-parse "$BASE" HEAD
+          git -C ggml rev-parse HEAD
+          mkdir reference
+          git show "$BASE:src/cohere_v2.cpp" > reference/cohere_v2.cpp
+          sha256sum reference/cohere_v2.cpp src/cohere_v2.cpp samples/jfk.wav
+          lscpu | head -n 24
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_BUILD_TESTS=ON \
+            -DGGML_NATIVE=ON -DGGML_BLAS=OFF -DCRISPASR_COHERE_V2_REFERENCE_DIR="$PWD/reference"
+          cmake --build build --target test-cohere-v2-memory cohere-v2-memory-base cohere-v2-memory-bench -j 4
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^cohere-v2-memory$'
+      - name: Verify the model against the existing parity manifest
+        env:
+          MODEL: ${{ matrix.file }}
+          REPO: ${{ matrix.repo }}
+          REV: ${{ matrix.rev }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 --retry-all-errors --max-time 300 \
+            "https://huggingface.co/cstr/$REPO/resolve/$REV/$MODEL" -o model.gguf
+          jq -er --arg name "$MODEL" '.targets[] | select(.file == $name) | .gguf_sha256 + "  model.gguf"' \
+            tools/cohere_v2_parity_manifest.json | sha256sum --check
+      - name: Replay short, long and repeated short audio with word timestamps
+        run: python3 tools/cohere_v2_memory_bench.py --model model.gguf
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cohere-v2-memory-${{ matrix.size }}-${{ github.sha }}
+          path: |
+            memory-results/*.csv
+            memory-results/*.txt
+            memory-results/summary.md
+            build/Testing/Temporary/LastTest.log
+          retention-days: 14
