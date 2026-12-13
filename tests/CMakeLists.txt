@@ -3833,6 +3833,25 @@ catch_discover_tests(test-utterance-stream
     PROPERTIES LABELS "unit"
 )
 
+# These probes inspect private Cohere v2 allocation state. Each builds the
+# implementation once, without exporting test hooks or linking cohere_v2.
+add_executable(test-cohere-v2-memory test-cohere-v2-memory.cpp)
+target_link_libraries(test-cohere-v2-memory PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
+add_test(NAME cohere-v2-memory COMMAND test-cohere-v2-memory)
+set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
+
+# The optional reference directory contains the base revision's cohere_v2.cpp.
+# Keep the ggml revision, compiler flags and harness identical across both arms.
+function(cohere_v2_benchmark target)
+    add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp)
+    target_link_libraries(${target} PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
+endfunction()
+cohere_v2_benchmark(cohere-v2-memory-bench)
+if(CRISPASR_COHERE_V2_REFERENCE_DIR)
+    cohere_v2_benchmark(cohere-v2-memory-base)
+    target_include_directories(cohere-v2-memory-base BEFORE PRIVATE "${CRISPASR_COHERE_V2_REFERENCE_DIR}")
+endif()
+
 # ─── test-cohere-v2-align — label-id CTC forced alignment (Cohere Transcribe 2 word timestamps)
 add_executable(test-cohere-v2-align
     test-cohere-v2-align.cpp
@@ -6411,6 +6430,10 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_text_integrity.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-cohere-v2-text-integrity PROPERTIES LABELS "unit;cohere_v2;issue-668" TIMEOUT 60)
+    add_test(NAME test-cohere-v2-retry-failures
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-retry-failures PROPERTIES LABELS "unit;cohere_v2;issue-664;issue-668" TIMEOUT 120)
     add_test(NAME test-issue668-qwen-alignment
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue668_qwen_alignment.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

@@ -450,6 +450,23 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
 - **Long audio:** split like the upstream feature extractor — no overlap, each chunk
   <= 35 s ends at the quietest 100 ms window of its last 5 s; chunk times are offset by
   the chunk's valid spectrogram length.
+- **Memory on constrained devices.** Set the environment before creating the
+  session. Start with greedy decoding and `CRISPASR_COHERE_V2_BATCH=1` for long
+  recordings. The encoder already runs one chunk at a time. On CUDA, try
+  `CRISPASR_COHERE_V2_DIRECT_CONV=1` for the encoder workspace even for single
+  chunks. `CRISPASR_COHERE_V2_CROSS_F16=1` halves cross-attention K/V storage.
+  Check speed and transcripts before enabling these options in production.
+  - `CRISPASR_COHERE_V2_CHUNK_SECONDS=N` lowers the model's maximum window.
+    For example, 15 searches for a quiet cut between 10 and 15 seconds.
+    The search covers at most half of a short window. Zero, invalid values
+    and values above the model limit leave the default unchanged. Shorter
+    windows can affect recognition and timestamps. Pair with batch size 1
+    to avoid turning a single clip into several simultaneous decoder slots.
+  - The decoder releases cross K/V and batch slots after each group.
+    `CRISPASR_COHERE_V2_TRIM=1` also discards reusable scheduler arenas and
+    single-sequence self K/V after each transcription, at the cost of fresh
+    allocation on subsequent calls. Weights and backend memory pools can
+    remain resident. These controls cannot guarantee a process VRAM ceiling.
 - **Quantization:** `ctc.*` and `wb.*` stay at source precision (upstream keeps both
   heads in fp32).
 - **Performance options:** on CPU the matmul-only weights go to ggml's repack buffer
