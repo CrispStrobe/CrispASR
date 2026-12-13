@@ -7,8 +7,9 @@ The repair preserves Japanese decoder text in subtitles, restores byte-fallback
 characters and punctuation to native CTC alignment, and retries extreme
 low-beam decoder loops once. Long external Qwen3 alignment now requires
 known text/audio windows, and collapsed alignment is rejected before replacing
-the native result. Export replay and bounded native CPU inference are recorded
-separately below. Windows/CUDA and complete-file neural acceptance remain open.
+the native result. Export replay, focused native CPU comparisons and a fresh
+complete-file CPU run are recorded separately below. Windows/CUDA, the wider
+beam/VAD matrix and real Qwen-model acceptance remain open.
 
 ## Report and reproducible inputs
 
@@ -250,6 +251,49 @@ and reports no alignment error. Its chunk transcripts match the independently
 run repaired chunks 12 and 13 above. This verifies recovery after batched
 decoding as well as after single-chunk decoding. One invocation took 39.340 s.
 
+## Complete recording: fresh native CPU inference and subtitles
+
+The repaired native runtime also processed the entire original 708.608-second
+WAV in one call, using the same pinned Q8_0 model, Japanese `verbatim` mode,
+requested beam 1 and four CPU threads. All 22 production energy chunks
+completed. Exactly the three previously identified chunks triggered a single
+beam-5 retry each; the other 19 chunks retained the requested decoding path.
+
+The result contains 2,469 tokens and 2,186 positive-duration timed units,
+reports no alignment error, and preserves the complete decoder text in those
+units after whitespace removal. The decoded text contains no replacement
+characters and is valid UTF-8. One invocation took 300.576 seconds; this is a
+single CPU measurement rather than a platform performance benchmark.
+
+The native result was then converted using the CLI backend's centisecond
+rounding and segment bounds and passed to the production subtitle formatter
+and SRT writer with `max_len = 0` and `split_on_punct = true`:
+
+| Fresh full-recording export | Result |
+|---|---:|
+| Cues | 190 |
+| Longest cue | 8.00 s |
+| Maximum characters in a cue | 42 |
+| Zero-duration cues | 0 |
+| Overlapping cues | 0 |
+| Gaps between cues | 169 |
+| Full decoder text after whitespace removal | Preserved |
+| Invalid UTF-8 / replacement characters | 0 / 0 |
+
+This verifies the combined decoder, native alignment and subtitle behavior
+on fresh complete-file inference. It is not a full CLI executable run, a
+Windows/CUDA check or an independent assessment of recognition and phonetic
+timing accuracy. The `相変わらず` passage starts at 286.18 s, `あ、誰?` at
+568.66 s and `女から電話。` at 569.22 s, matching the native anchors used in
+the historical beam-5 export comparison above.
+
+The production anchored-window planner also accepts this fresh native result:
+all 2,681 speech characters are matched with zero unmapped words, producing
+12 non-overlapping windows whose maximum duration is 59.78 seconds. Their
+concatenated transcripts preserve all 8,376 UTF-8 bytes exactly and retain all
+2,670 alignment units without splitting a unit at a boundary. This UBSan-backed
+check verifies planning and text coverage; it does not run the Qwen model.
+
 ## Practical use and remaining acceptance
 
 For Japanese subtitle work, the reporter's follow-up supports trying a wider
@@ -266,8 +310,9 @@ without VAD best on this particular recording, while VAD and Haas produced
 better subtitles in the supplied comparisons. The export replay above does
 not establish a new accuracy ranking or a universal best beam setting.
 
-Still outstanding: Windows/CUDA execution of the repaired code; complete-file
-native inference across the requested beam/VAD configurations; real Qwen
+Still outstanding: Windows/CUDA execution of the repaired code; the broader
+complete-file beam/VAD inference matrix; real Qwen
 inference through the new anchored windows; and independent listening-based
 assessment of alignment accuracy. The completed checks substantiate the
-specified text/segmentation repairs and the bounded native recovery result.
+specified text/segmentation repairs, bounded native recovery and the fresh
+complete-file CPU result.

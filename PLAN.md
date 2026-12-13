@@ -8,10 +8,14 @@
 - Verified all 11 supplied exports: full decoder text preserved; native beam 3
   becomes 195 cues and beam 5 becomes 187, both with maximum 8 s cues. Native
   CPU inference independently reproduces and repairs all three reported loops,
-  including a two-chunk batched retry. Formatter 25 cases/463 assertions,
+  including a two-chunk batched retry. Fresh complete-file CPU beam-1 inference
+  completes all 22 chunks with exactly three recoveries, 2,186 positive timed
+  units and complete text. Its SRT has 190 cues, maximum 42 characters / 8 s,
+  no overlaps or zero-duration cues, and 169 timing gaps.
+  Formatter 25 cases/463 assertions,
   Cohere integrity 11 tests, Qwen integration 11 tests, and existing alignment
   controls pass. [Inputs, results and limits](docs/validation/issue668-japanese-subtitles.md).
-- Windows/CUDA, full-file beam/VAD inference, and real Qwen model acceptance
+- Windows/CUDA, the broader full-file beam/VAD matrix, and real Qwen model acceptance
   remain separate gates. No release or full-resolution timing claim.
 
 ### VoxCPM2 reference encoding on discrete GPUs (#661)
