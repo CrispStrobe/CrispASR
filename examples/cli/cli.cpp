@@ -14,6 +14,7 @@
 #include "crispasr_cache.h"            // crispasr_cache::ensure_cached_file (for --hf-repo, #128)
 #include "core/asr_sensitivity.h"      // --sensitivity presets (PLAN.md §W7)
 #include "core/parakeet_gguf.h"
+#include "core/cli_gpu_pref.h"
 #include "core/ggml_cpu_backend.h" // CPU-backend probe — fail fast when no module loads (#405)
 #include "core/gpu_backend_pref.h" // crispasr_set_gpu_backend_pref (#214)
 #include "core/win_compat.h"       // setenv/unsetenv shims for MSVC
@@ -26,6 +27,8 @@
 
 #include <cmath>
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <fstream>
 #include <cstdio>
 #include <cstdlib>
@@ -357,6 +360,20 @@ static bool whisper_params_parse_arg_output(int argc, char** argv, int& i, whisp
 #undef ARGV_NEXT
 }
 
+// #663: Whisper indexes the visible devices for both weights and execution.
+// Filtering that list again here would renumber the selected GPU to zero.
+static int parse_gpu_device(const char* value) {
+    char* end = nullptr;
+    errno = 0;
+    const long index = std::strtol(value, &end, 10);
+    if (errno == ERANGE || end == value || *end || index < 0 || index > INT_MAX) {
+        fprintf(stderr, "crispasr: expected a nonnegative GPU device index, got '%s'\n", value);
+        exit(2);
+    }
+    crispasr_pin_gpu_device((int)index);
+    return (int)index;
+}
+
 static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, whisper_params& params) {
     std::string arg = argv[i];
 #define ARGV_NEXT (((i + 1) < argc) ? argv[++i] : requires_value_error(arg))
@@ -390,22 +407,11 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
     } else if (arg == "-ls" || arg == "--log-score") {
         params.log_score = true;
     } else if (arg == "-dev" || arg == "--device") {
-        params.gpu_device = std::stoi(ARGV_NEXT);
-        {
-            char buf[16];
-            std::snprintf(buf, sizeof(buf), "%d", params.gpu_device);
-#if defined(_WIN32)
-            if (!std::getenv("GGML_VK_VISIBLE_DEVICES"))
-                _putenv_s("GGML_VK_VISIBLE_DEVICES", buf);
-            if (!std::getenv("CUDA_VISIBLE_DEVICES"))
-                _putenv_s("CUDA_VISIBLE_DEVICES", buf);
-#else
-            setenv("GGML_VK_VISIBLE_DEVICES", buf, 0);
-            setenv("CUDA_VISIBLE_DEVICES", buf, 0);
-#endif
-        }
+        params.gpu_device = parse_gpu_device(ARGV_NEXT);
     } else if (arg == "--gpu-backend") {
         params.gpu_backend = ARGV_NEXT;
+        if (params.gpu_backend.size() == 4 && ci_starts_with(params.gpu_backend.c_str(), "auto"))
+            params.gpu_backend.clear();
     } else if (arg == "--backend") {
         params.backend = ARGV_NEXT;
     } else if (arg == "-sl" || arg == "--source-lang") {
@@ -1030,7 +1036,7 @@ static bool whisper_params_parse_arg_translate(int argc, char** argv, int& i, wh
 
 static bool whisper_params_parse(int argc, char** argv, whisper_params& params) {
     if (const char* env_device = std::getenv("CRISPASR_ARG_DEVICE")) {
-        params.gpu_device = std::stoi(env_device);
+        params.gpu_device = parse_gpu_device(env_device);
     }
 
     for (int i = 1; i < argc; i++) {
@@ -1217,7 +1223,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     fprintf(out, "  -ls,       --log-score            [%-7s] log best decoder scores of tokens\n",
             params.log_score ? "true" : "false");
     fprintf(out, "  -ng,       --no-gpu               [%-7s] disable GPU\n", params.use_gpu ? "false" : "true");
-    fprintf(out, "  -dev N,    --device N             [%-7d] GPU device ID (default: 0)\n", params.gpu_device);
+    fprintf(out, "  -dev N,    --device N             [%-7d] visible GPU index within the selected backend\n",
+            params.gpu_device);
     fprintf(
         out,
         "  --gpu-backend NAME                [%-7s] force GPU backend: cuda|vulkan|metal|cann|cpu (default: auto)\n",
@@ -2695,11 +2702,12 @@ int main(int argc, char** argv) {
         // previously fell through to ggml_backend_init_best() — i.e. the
         // statically-linked Metal backend, which load_all-skipping alone
         // never prevented.
-        if (!params.gpu_backend.empty()) {
+        // Some backends link into the executable, while Whisper may live in
+        // a separate DLL. Give both the same filter and visible index (#663).
+        const int pin = crispasr_gpu_pref::cli_device();
+        if (!params.gpu_backend.empty() || pin >= 0) {
             crispasr_set_gpu_backend_pref(params.gpu_backend.c_str());
-            if (ci_starts_with(params.gpu_backend.c_str(), "cann")) {
-                crispasr_set_gpu_device_pref(params.gpu_device);
-            }
+            crispasr_apply_cli_gpu_pref(params.gpu_backend.c_str(), pin);
         }
     }
 

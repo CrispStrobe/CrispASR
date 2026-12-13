@@ -116,8 +116,16 @@ crispasr --list-backends
 | `--diagnostics`, `--diag` | Full diagnostics (build + env + GPU enumeration) and exit |
 | `-v`, `--verbose` | Verbose debug: model/cache paths, device pick, per-stage timings |
 | `--gpu-backend NAME` | Force GPU backend: `cuda`, `vulkan`, `metal`, or `cpu` (default: `auto`) |
-| `--no-gpu` / `--device N` | Disable GPU entirely, or pin to GPU index N |
+| `--no-gpu` / `--device N` | Disable GPU entirely, or pin to visible GPU index N (also `-dev N`) |
 | `--return-logits` | For dense CTC backends, write `<audio>.ctc-logits.json` containing the frame-major CTC grid (`data[t * n_vocab + v]`) plus shape metadata and any exposed vocab |
+
+Whisper counts integrated and discrete GPUs from zero after applying the
+backend filter. Without a device choice, Whisper uses the first matching GPU.
+To use the second Vulkan GPU on a hybrid laptop, run
+`crispasr --backend whisper --gpu-backend vulkan --device 1 -m auto -f audio.wav`.
+If `GGML_VK_VISIBLE_DEVICES=1` already exposes only that GPU, use index zero.
+The CLI leaves this filter and `CUDA_VISIBLE_DEVICES` unchanged.
+`--device` overrides the default from `CRISPASR_ARG_DEVICE`.
 
 ### Model resolution flags
 

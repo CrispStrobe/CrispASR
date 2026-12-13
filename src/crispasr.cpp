@@ -8,6 +8,7 @@
 #include "ggml-backend.h"
 #include "crispasr_imatrix.h"
 #include "ggml-cpu.h"
+#include "core/cli_gpu_pref.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/silero_context.h"
 #include "core/whisper_special_tokens.h" // serialized-vs-legacy special ids (#322)
@@ -1784,6 +1785,12 @@ static size_t aheads_masks_nbytes(struct whisper_aheads_masks& aheads_masks) {
             size += ggml_nbytes(aheads_masks.m[i]);
     }
     return size;
+}
+
+void crispasr_apply_cli_gpu_pref(const char* backend, int device) {
+    crispasr_set_gpu_backend_pref(backend);
+    if (device >= 0)
+        crispasr_pin_gpu_device(device);
 }
 
 // Shared GPU-device pref matcher for the vendored whisper stack. The wrapper
