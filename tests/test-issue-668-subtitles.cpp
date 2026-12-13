@@ -1,0 +1,207 @@
+// Pure output/alignment regressions derived from issue #668. No model needed.
+#include "crispasr_output.h"
+#include "core/transcript_anchors.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::string joined(const std::vector<crispasr_disp_segment>& cues) {
+    std::string text;
+    for (const auto& cue : cues)
+        text += cue.text;
+    return text;
+}
+
+size_t characters(const std::string& text) {
+    size_t result = 0;
+    for (size_t i = 0; i < text.size();) {
+        const size_t n = core_transcript::utf8_sequence_length(text, i);
+        REQUIRE(n > 0);
+        i += n;
+        ++result;
+    }
+    return result;
+}
+
+std::string slurp(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream result;
+    result << input.rdbuf();
+    return result.str();
+}
+
+} // namespace
+
+TEST_CASE("#668 an incidental timed ellipsis cannot drop kanji or split digits", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "寿司を100個。緑茶を11m先で...配膳します。最後です。";
+    seg.t1 = 700;
+    const std::vector<std::string> labels = {"司", "を", "1",  "00",  "個", "茶",     "を",   "1",   "1",
+                                             "m",  "先", "で", "...", "配", "します", "最後", "です"};
+    int64_t t = 20;
+    for (const auto& label : labels) {
+        seg.words.push_back({label, t, t + 20});
+        t += 20;
+    }
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(cues.size() == 4);
+    CHECK(joined(cues) == seg.text);
+    CHECK(cues[0].text == "寿司を100個。");
+    CHECK(cues[1].text == "緑茶を11m先で...");
+    CHECK(cues[2].text == "配膳します。");
+}
+
+TEST_CASE("#668 punctuation-free labels retain local timing and silence gaps", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "寿司を食べる。緑茶を飲む。終わり。";
+    seg.t0 = 0;
+    seg.t1 = 70000;
+    seg.words = {{"寿司を食べる", 100, 250}, {"緑茶を飲む", 28618, 28762}, {"終わり", 56866, 57000}};
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(cues.size() == 3);
+    CHECK(joined(cues) == seg.text);
+    CHECK(cues[0].t0 == 100);
+    CHECK(cues[0].t1 == 250);
+    CHECK(cues[1].t0 == 28618);
+    CHECK(cues[1].t1 == 28762);
+    CHECK(cues[2].t0 == 56866);
+    CHECK(cues[2].t1 == 57000);
+}
+
+TEST_CASE("#668 sparse punctuation is bounded inside a multi-sentence transcript", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "開始。";
+    seg.words = {{"開始", 100, 180}};
+    for (int i = 0; i < 100; ++i) {
+        seg.text += "あ";
+        seg.words.push_back({"あ", 1000 + i * 30, 1030 + i * 30});
+    }
+    seg.text += "終わり。";
+    seg.words.push_back({"終わり", 4000, 4100});
+    seg.t1 = 4200;
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(cues.size() > 3);
+    CHECK(joined(cues) == seg.text);
+    for (const auto& cue : cues) {
+        CHECK(characters(cue.text) <= 42);
+        CHECK(cue.t1 > cue.t0);
+        CHECK(cue.t1 - cue.t0 <= 800);
+    }
+}
+
+TEST_CASE("#668 explicit max-len retains UTF-8 characters and original text", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "日本語の文章を区切ります";
+    seg.t1 = 1200;
+    seg.words = {{seg.text, 100, 1100}};
+    const auto cues = crispasr_make_disp_segments({seg}, 5, false);
+    REQUIRE(cues.size() == 3);
+    CHECK(joined(cues) == seg.text);
+    for (const auto& cue : cues)
+        CHECK(characters(cue.text) <= 5);
+}
+
+TEST_CASE("#668 explicit max-len also bounds long ASCII runs in Japanese", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "日本語ABCDEFGHIJKLMN";
+    seg.t1 = 1800;
+    seg.words = {{seg.text, 100, 1700}};
+    const auto cues = crispasr_make_disp_segments({seg}, 5, false);
+    CHECK(joined(cues) == seg.text);
+    for (const auto& cue : cues)
+        CHECK(characters(cue.text) <= 5);
+}
+
+TEST_CASE("#668 punctuation clusters and closing quotes remain together", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "「寿司！？」次は緑茶...最後。";
+    seg.t1 = 1000;
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(cues.size() == 3);
+    CHECK(cues[0].text == "「寿司！？」");
+    CHECK(cues[1].text == "次は緑茶...");
+    CHECK(cues[2].text == "最後。");
+    CHECK(joined(cues) == seg.text);
+}
+
+TEST_CASE("#668 text-only CJK fallback applies to each long sentence", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "短い文。";
+    for (int i = 0; i < 100; ++i)
+        seg.text += "文";
+    seg.text += "。最後。";
+    seg.t1 = 6000;
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(cues.size() == 5);
+    CHECK(joined(cues) == seg.text);
+    for (const auto& cue : cues)
+        CHECK(characters(cue.text) <= 43); // closing punctuation stays attached
+}
+
+TEST_CASE("#668 zero-duration alignment cannot create zero-duration CJK cues", "[unit][output][issue-668]") {
+    crispasr_segment seg;
+    seg.text = "寿司。緑茶。終わり。";
+    seg.t1 = 1000;
+    seg.words = {{"寿司", 100, 200}, {"緑茶", 200, 200}, {"終わり", 200, 300}};
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    CHECK(joined(cues) == seg.text);
+    for (const auto& cue : cues)
+        CHECK(cue.t1 > cue.t0);
+}
+
+TEST_CASE("#668 projection consumes invalid timing words before repeated syllables", "[unit][output][issue-668]") {
+    const std::vector<crispasr_word> words = {{"あ", 100, 100}, {"あ", 120, 140}, {"い", 160, 180}};
+    const auto mapped = core_transcript::project("ああい", words, 0, 200);
+    REQUIRE(mapped.units.size() == 3);
+    CHECK_FALSE(mapped.units[0].matched);
+    CHECK(mapped.units[1].matched);
+    CHECK(mapped.units[1].word_index == 1);
+    CHECK(mapped.units[1].t0 == 120);
+    CHECK(mapped.matched_words == 2);
+    CHECK(mapped.matched_speech == 2);
+    CHECK(mapped.total_speech == 3);
+}
+
+TEST_CASE("#668 projection normalizes labels without changing original script", "[unit][output][issue-668]") {
+    const std::vector<crispasr_word> words = {{"寿司", 10, 30}, {"100", 30, 50}, {"a", 50, 60}};
+    const auto mapped = core_transcript::project("寿司１００。Ａ!", words, 0, 100);
+    CHECK(mapped.text == "寿司１００。Ａ!");
+    CHECK(mapped.matched_speech == 6);
+    CHECK(mapped.total_speech == 6);
+    CHECK(mapped.unmapped_words == 0);
+}
+
+TEST_CASE("#668 malformed decoder bytes are replaced consistently in subtitles and JSON", "[unit][output][issue-668]") {
+    const std::string malformed = std::string("寿司") + "\xE5\xE5\xBF\xC0\xAF\xED\xA0\x80\xF0\x9F";
+    const std::string expected = crispasr_json_escape(malformed);
+    crispasr_segment seg;
+    seg.text = malformed;
+    seg.t1 = 100;
+    const auto cues = crispasr_make_disp_segments({seg}, 0, false);
+    REQUIRE(cues.size() == 1);
+    CHECK(cues[0].text == expected);
+    CHECK(crispasr_segments_to_srt({seg}).find(expected) != std::string::npos);
+    CHECK(crispasr_segments_to_vtt({seg}).find(expected) != std::string::npos);
+
+    // The public file writers must also protect callers supplying display
+    // segments directly, without passing through the display builder.
+    const std::vector<crispasr_disp_segment> raw = {{0, 100, malformed, ""}};
+    const std::string srt = "test-issue-668-utf8.srt";
+    const std::string vtt = "test-issue-668-utf8.vtt";
+    REQUIRE(crispasr_write_srt(srt, raw));
+    REQUIRE(crispasr_write_vtt(vtt, raw));
+    const std::string srt_text = slurp(srt), vtt_text = slurp(vtt);
+    std::remove(srt.c_str());
+    std::remove(vtt.c_str());
+    CHECK(srt_text.find(expected) != std::string::npos);
+    CHECK(vtt_text.find(expected) != std::string::npos);
+    CHECK(characters(srt_text) > 0);
+    CHECK(characters(vtt_text) > 0);
+}

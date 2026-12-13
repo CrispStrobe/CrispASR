@@ -27,6 +27,7 @@
 #include "core/spm_bpe.h"
 #include "core/asr_context_bias.h"
 #include "core/unicode_categ.h"
+#include "core/utf8.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -2119,6 +2120,10 @@ std::string detok(const model& m, const std::vector<int32_t>& ids) {
             piece.replace(p, 3, " ");
         s += piece;
     }
+    // Byte fallback pieces may be individual bytes, so validate only after
+    // assembling the transcript. A decoder loop must not emit invalid UTF-8
+    // through the direct result API or subtitle writers (#668).
+    core_utf8::replace_invalid(s);
     const size_t b = s.find_first_not_of(' ');
     const size_t e = s.find_last_not_of(' ');
     return b == std::string::npos ? std::string() : s.substr(b, e - b + 1);
@@ -2288,15 +2293,11 @@ std::string pieces_to_string(const std::vector<std::string>& pieces) {
         size_t i = 0;
         bool ok = true;
         while (i < bytes.size()) {
-            const unsigned char c = (unsigned char)bytes[i];
-            const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-            if (!len || i + len > bytes.size()) {
+            const size_t len = core_utf8::sequence_length(bytes, i);
+            if (!len) {
                 ok = false;
                 break;
             }
-            for (size_t k = 1; k < len; k++)
-                if (((unsigned char)bytes[i + k] >> 6) != 2)
-                    ok = false;
             i += len;
         }
         if (ok)
@@ -2352,15 +2353,39 @@ struct word_labels {
     std::vector<int> labels;
 };
 
-std::vector<word_labels> map_to_ctc_labels(const model& m, const std::string& text, bool no_space) {
+// Japanese / Chinese retain token-sized alignment units, but a byte-fallback
+// character spans several tokens. Decode it as one group before normalization;
+// decoding each byte separately replaces the whole character with U+FFFD.
+std::vector<std::vector<std::string>> group_ctc_pieces(const std::vector<std::string>& pieces, bool no_space) {
     std::vector<std::vector<std::string>> groups;
-    for (auto& p : spm_tokenize(m, text)) {
+    for (size_t i = 0; i < pieces.size();) {
+        const auto& p = pieces[i];
+        if (no_space && is_byte_piece(p)) {
+            const size_t start = i;
+            std::string bytes;
+            while (i < pieces.size() && is_byte_piece(pieces[i]))
+                bytes.push_back((char)core_spm::byte_piece_value(pieces[i++]));
+            for (size_t at = 0; at < bytes.size();) {
+                const size_t len = std::max<size_t>(1, core_utf8::sequence_length(bytes, at));
+                groups.emplace_back(pieces.begin() + (ptrdiff_t)(start + at),
+                                    pieces.begin() + (ptrdiff_t)(start + at + len));
+                at += len;
+            }
+            continue;
+        }
         if (!no_space && !groups.empty() && p.compare(0, 3, kSpmWord) != 0)
             groups.back().push_back(p);
         else
             groups.push_back({p});
+        ++i;
     }
+    return groups;
+}
+
+std::vector<word_labels> map_to_ctc_labels(const model& m, const std::string& text, bool no_space) {
+    auto groups = group_ctc_pieces(spm_tokenize(m, text), no_space);
     std::vector<word_labels> out;
+    std::string leading_text;
     for (auto& g : groups) {
         word_labels w;
         w.word = pieces_to_string(g);
@@ -2373,9 +2398,57 @@ std::vector<word_labels> map_to_ctc_labels(const model& m, const std::string& te
                     w.labels.push_back(it->second);
             }
         }
+        // Punctuation has no CTC label, but is still part of the transcript.
+        // Attach it to a timed neighbor instead of silently dropping it in
+        // align_words. Leading punctuation belongs to the first timed unit.
+        if (w.labels.empty()) {
+            if (out.empty())
+                leading_text += w.word;
+            else
+                out.back().word += w.word;
+            continue;
+        }
+        if (!leading_text.empty()) {
+            w.word.insert(0, leading_text);
+            leading_text.clear();
+        }
         out.push_back(std::move(w));
     }
     return out;
+}
+
+// A retry trigger, never a text-deletion rule. Require 32 consecutive repeats
+// of a short token cycle, comfortably beyond ordinary repeated speech such as
+// the 9-10 occurrences of 来た in #668. Inspect the entire sequence: a loop may
+// end before EOS, so a tail-only test misses the reported 183-token あ run.
+bool excessive_repetition(const std::vector<int32_t>& ids) {
+    constexpr size_t min_repeats = 32;
+    for (size_t period = 1; period <= 4; ++period) {
+        size_t matching = 0;
+        for (size_t i = period; i < ids.size(); ++i) {
+            matching = ids[i] == ids[i - period] ? matching + 1 : 0;
+            if (matching >= period * (min_repeats - 1))
+                return true;
+        }
+    }
+    return false;
+}
+
+bool retry_repetitive_decode(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt,
+                             std::vector<int32_t>& ids, std::vector<float>& logprobs) {
+    const int requested_beam = c->params.beam_size;
+    if (requested_beam >= 5 || !excessive_repetition(ids))
+        return false;
+    std::vector<int32_t> retry_ids;
+    std::vector<float> retry_lp;
+    c->params.beam_size = 5;
+    const bool ok = greedy(c, enc, T_enc, prompt, c->params.max_new_tokens, retry_ids, &retry_lp, nullptr);
+    c->params.beam_size = requested_beam;
+    if (!ok || retry_ids.empty() || excessive_repetition(retry_ids) || detok(c->m, retry_ids).empty())
+        return false;
+    ids.swap(retry_ids);
+    logprobs.swap(retry_lp);
+    return true;
 }
 
 // _place_word_boundaries: starts/ends on the spectrogram frames, start_1 < end_1 <=
@@ -2873,6 +2946,19 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 st.dec_ms = dt;
         }
         for (auto& st : cs) {
+            // Retry only pathological chunks, using the encoder output we
+            // already have. This also covers batched greedy output. Keep the
+            // original tokens/probabilities if the bounded retry fails or
+            // still loops; never truncate repetitions and call that recovery.
+            if (excessive_repetition(st.ids)) {
+                const auto retry_start = clk::now();
+                const bool recovered = retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+                st.dec_ms += ms(retry_start, clk::now());
+                if (c->params.verbosity > 0)
+                    fprintf(stderr, "%s: repetitive decode at %.2f-%.2f s; %s\n", kTag, st.a / (double)hp.sample_rate,
+                            st.b / (double)hp.sample_rate,
+                            recovered ? "replaced by one beam-5 retry" : "retained original output; review this chunk");
+            }
             const auto t_ts = clk::now();
             const std::string t = detok(c->m, st.ids);
             if (c->params.verbosity > 1)

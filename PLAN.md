@@ -1,3 +1,19 @@
+### Japanese Cohere v2 subtitle and alignment integrity (#668)
+
+- Implemented in `fix/issue-668-japanese-subtitles` on 2026-12-13 after reading
+  the full issue and comment 7667160100. Japanese byte tokens and punctuation
+  survive native alignment; subtitles retain canonical text and local timing;
+  extreme low-beam loops receive one beam-5 retry. Long CLI Qwen alignment uses
+  complete native anchors and rejects invalid replacements transactionally.
+- Verified all 11 supplied exports: full decoder text preserved; native beam 3
+  becomes 195 cues and beam 5 becomes 187, both with maximum 8 s cues. Native
+  CPU inference independently reproduces and repairs all three reported loops,
+  including a two-chunk batched retry. Formatter 25 cases/463 assertions,
+  Cohere integrity 11 tests, Qwen integration 11 tests, and existing alignment
+  controls pass. [Inputs, results and limits](docs/validation/issue668-japanese-subtitles.md).
+- Windows/CUDA, full-file beam/VAD inference, and real Qwen model acceptance
+  remain separate gates. No release or full-resolution timing claim.
+
 ### VoxCPM2 reference encoding on discrete GPUs (#661)
 
 - `fix/voxcpm2-voice-661` keeps the VAE and RALM host-readable while
