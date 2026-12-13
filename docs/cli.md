@@ -1401,9 +1401,27 @@ whether to switch to cross-lingual synthesis. See
 | Flag | Meaning |
 |---|---|
 | `--no-punctuation` | Disable punctuation in the output. Native for cohere/canary, post-processed for everyone else |
-| `--punc-model FNAME` | Punctuation-restoration GGUF: `auto`, `firered`, `fullstop`, `punctuate-all`, or a path |
+| `--punc-model FNAME` | Punctuation-restoration GGUF: `auto`, `firered`, `fullstop`, `punctuate-all`, or a path; `none`/`off` disables the optional model |
 | `--truecase-model FNAME` | Truecaser: `auto` (German) or a path to a `.bin` |
 | `--flush-after N` | Flush SRT to stdout every N segments (`0` = all at the end, the default) |
+
+The managed [`punctuate-all` checkpoint](https://huggingface.co/kredor/punctuate-all)
+documents support for `en`, `de`, `fr`, `es`, `bg`, `it`, `pl`, `nl`, `cs`,
+`pt`, `sk` and `sl`. Japanese, Chinese and Korean are outside that list.
+The CLI warns when this alias is selected with a known CJK language name or
+code, before downloading or loading the punctuation model, and continues with
+the requested model. Local/custom model paths receive no language-capability
+claim. Its whitespace-based restoration cannot insert internal marks into an
+unspaced word, so it cannot supply Japanese sentence boundaries that way.
+
+For Cohere output, `--punc-model none` disables the optional post-processor while
+retaining native punctuation. `--no-punctuation` requests punctuation-free
+output. Use `--split-on-punct` for additional subtitle breaks based on native
+word times, length and silence even when sentence punctuation is sparse.
+Supplying `-am MODEL` alone keeps native timestamps; use `--force-aligner` to
+explicitly request replacement alignment. See the
+[Japanese song validation](validation/issue667-japanese-songs.md) for the
+measured cue lengths and the limits of the CPU/Q8 check.
 
 ### Text-to-text translate (m2m100, WMT21, Opus-MT, MADLAD-400)
 

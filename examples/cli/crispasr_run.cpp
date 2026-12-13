@@ -509,6 +509,26 @@ static int crispasr_write_synth_audio(const std::string& out_path, const float* 
     return 0;
 }
 
+// The managed punctuate-all checkpoint does not document CJK support. Warn
+// only when the requested output language is clear; this must not change the
+// selected model, reject custom fine-tunes, or override native alignment.
+static void crispasr_warn_punc_language(const whisper_params& params) {
+    if (params.no_prints || params.detect_language || params.translate || !params.source_lang.empty() ||
+        !params.target_lang.empty() || params.live_translate || !params.translate_model.empty() ||
+        !params.translate_backend.empty() || !params.translate_source_lang.empty() ||
+        !params.translate_target_lang.empty())
+        return;
+    const char* lang = crispasr_punc_unsupported_cjk_language(params.punc_model, params.language);
+    if (!lang)
+        return;
+    fprintf(stderr,
+            "crispasr: warning: --punc-model punctuate-all has no documented support for '%s' "
+            "(supported: en/de/fr/es/bg/it/pl/nl/cs/pt/sk/sl).\n"
+            "         Its restoration uses whitespace-separated words and cannot add internal punctuation to an "
+            "unspaced run. Continuing with the requested model; use --punc-model none to retain native punctuation.\n",
+            lang);
+}
+
 // Apply FireRedPunc punctuation restoration to all segments.
 static void apply_punc_model(fireredpunc_context* punc_ctx, std::vector<crispasr_segment>& segs) {
     if (!punc_ctx)
@@ -4340,6 +4360,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
     // The alias → model mapping is shared with the HTTP server via the resolver
     // in crispasr_punc_loader.h, so the two front-ends can't drift apart.
     const crispasr_punc_spec punc_spec = crispasr_resolve_punc_model(params.punc_model);
+    crispasr_warn_punc_language(params);
     std::unique_ptr<fireredpunc_context, decltype(&fireredpunc_free)> punc_ctx(nullptr, fireredpunc_free);
     if (punc_spec.kind == crispasr_punc_kind::fireredpunc) {
         std::string punc_path = punc_spec.direct_path;

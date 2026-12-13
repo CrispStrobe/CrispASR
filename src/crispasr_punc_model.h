@@ -25,6 +25,27 @@ struct crispasr_punc_spec {
     std::string direct_path;    // explicit on-disk path     ("" for an alias)
 };
 
+// Diagnostic only for the managed checkpoint in #667. Its documented training
+// languages are en/de/fr/es/bg/it/pl/nl/cs/pt/sk/sl, excluding Japanese, Chinese
+// and Korean: https://huggingface.co/kredor/punctuate-all
+// Do not infer the capabilities of a local path or an unknown language tag.
+// A null result means no diagnostic, not a claim that the language is supported.
+inline const char* crispasr_punc_unsupported_cjk_language(const std::string& punc_model, const std::string& language) {
+    if (punc_model != "punctuate-all")
+        return nullptr;
+    std::string lang = language;
+    for (char& c : lang)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c + ('a' - 'A'));
+    if (lang == "ja" || lang == "jpn" || lang == "japanese")
+        return "ja";
+    if (lang == "zh" || lang == "zho" || lang == "chi" || lang == "chinese")
+        return "zh";
+    if (lang == "ko" || lang == "kor" || lang == "korean")
+        return "ko";
+    return nullptr;
+}
+
 // Map a `--punc-model` value to a model spec. Pure: no I/O, no model load.
 inline crispasr_punc_spec crispasr_resolve_punc_model(const std::string& punc_model) {
     crispasr_punc_spec s;

@@ -1,3 +1,26 @@
+### Japanese song subtitle follow-up (#667)
+
+- Implemented in `fix/cohere-japanese-song-667` on 2026-12-13 after reading the
+  complete issue and reporter command. The CLI warns before loading the
+  managed `punctuate-all` checkpoint for known Japanese/Chinese/Korean
+  languages. It preserves the requested model and explicit forced-aligner
+  contract, with no capability inference for custom model files.
+- Fresh CPU Q8_0 inference covers the supplied song's 745–818 s passage.
+  With the same native text/times, the old formatter's two beam-5 cues reach
+  39.26 s; the merged #670 formatter gives 13 cues, maximum 8 s. Actual
+  FireRed VAD with CLI defaults and beam 1 reproduces a 65.43 s unpunctuated
+  cue, close to the attached 65.40 s cue; the repair again gives 13 cues,
+  maximum 8 s. Both controls preserve complete decoded text, positive timing
+  and inter-cue gaps without overlaps. Short Latin-word boundary grace can
+  exceed the default 42-character target.
+- The diagnostic passes eight tests / 61 cases normally and under UBSan;
+  the actual CLI translation unit passes syntax-only compilation. No further
+  formatter change is needed. [Audio/model/source identities and results](docs/validation/issue667-japanese-songs.md)
+  distinguish the #665 native producer from the merged #670 formatter.
+- The full recording, native Cohere v1, F16 Windows/CUDA, human lyric/timing
+  accuracy and Qwen3 inference remain outside this bounded check. Root owns
+  GitHub publication and the pending #665 merge.
+
 ### Japanese Cohere v2 subtitle and alignment integrity (#668)
 
 - Implemented in `fix/issue-668-japanese-subtitles` on 2026-12-13 after reading
