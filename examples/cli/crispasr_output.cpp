@@ -6,6 +6,7 @@
 #include "crispasr_sentence_end.h"
 
 #include "core/asr_time_order.h"
+#include "core/transcript_anchors.h"
 
 #include <cmath>
 #include <cstdint>
@@ -354,6 +355,108 @@ static std::vector<std::string> pack_text_to_maxlen(const std::string& text, int
     return out;
 }
 
+// Japanese/Chinese aligners often omit punctuation and previously lost byte
+// fallback characters. Use the decoder text as the display source, retaining
+// measured words only as local timing anchors. A single timed "..." must not
+// decide whether the entire recording is rebuilt from an incomplete stream.
+static void append_cjk_display_segments(const crispasr_segment& seg, int max_len, bool split_on_punct,
+                                        std::vector<crispasr_disp_segment>& out) {
+    const auto mapped = core_transcript::project(seg.text, seg.words, seg.t0, seg.t1);
+    const auto& units = mapped.units;
+    if (units.empty())
+        return;
+    const size_t first_output = out.size();
+    const int limit = max_len > 1 ? max_len : split_on_punct ? 42 : 0;
+    // Text-only timing remains an estimate. Duration/silence decisions require
+    // measured anchors; preserve the historical text-only sentence behavior.
+    const bool timed_bounds = split_on_punct && mapped.matched_words > 0;
+    size_t start = 0;
+    int chars = 0;
+    int64_t first_speech = -1, last_speech = -1;
+
+    auto flush = [&](size_t end) {
+        size_t begin = start, trimmed_end = end;
+        while (begin < trimmed_end && core_transcript::whitespace(units[begin].cp))
+            ++begin;
+        while (trimmed_end > begin && core_transcript::whitespace(units[trimmed_end - 1].cp))
+            --trimmed_end;
+        if (begin == trimmed_end) {
+            start = end;
+            chars = 0;
+            first_speech = last_speech = -1;
+            return;
+        }
+        int64_t t0 = units[begin].t0, t1 = units[trimmed_end - 1].t1;
+        for (size_t j = begin; j < trimmed_end; ++j) {
+            if (units[j].speech) {
+                t0 = units[j].t0;
+                break;
+            }
+        }
+        // An unalignable run can have no available duration between anchors.
+        // Keep it with the next timed piece rather than writing zero-duration
+        // subtitle cues or discarding its characters.
+        if (t1 <= t0)
+            return;
+        out.push_back({t0, t1, mapped.text.substr(units[begin].begin, units[trimmed_end - 1].end - units[begin].begin),
+                       seg.speaker});
+        start = end;
+        chars = 0;
+        first_speech = last_speech = -1;
+    };
+    auto ascii_word = [](uint32_t cp) {
+        return (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+    };
+    auto closing_mark = [](uint32_t cp) {
+        return cp == ')' || cp == ']' || cp == '}' || cp == '"' || cp == '\'' || cp == 0x300D || cp == 0x300F ||
+               cp == 0x3011 || cp == 0x300B || cp == 0x201D || cp == 0x2019;
+    };
+    bool sentence_pending = false;
+    for (size_t i = 0; i < units.size(); ++i) {
+        const auto& u = units[i];
+        const bool inside_ascii_word = i > start && ascii_word(units[i - 1].cp) && ascii_word(u.cp);
+        const bool overflow = limit > 0 && chars >= limit &&
+                              (!inside_ascii_word || max_len > 1 || chars >= 2 * limit) &&
+                              !core_unicode::is_punct_p(u.cp) && !core_transcript::whitespace(u.cp);
+        const bool time_break =
+            timed_bounds && u.speech && first_speech >= 0 && (u.t1 - first_speech > 800 || u.t0 - last_speech >= 100);
+        if (i > start && (overflow || (time_break && !inside_ascii_word))) {
+            flush(i);
+            sentence_pending = false;
+        }
+        ++chars;
+        if (u.speech) {
+            if (first_speech < 0)
+                first_speech = u.t0;
+            last_speech = u.t1;
+        }
+        const bool sentence_end = split_on_punct && is_sentence_end_at(mapped.text, u.begin) > 0 &&
+                                  (u.cp != '.' || crispasr_period_ends_sentence(mapped.text, u.begin));
+        if (sentence_end)
+            sentence_pending = true;
+        else if (!closing_mark(u.cp))
+            sentence_pending = false;
+        const bool next_closes = i + 1 < units.size() && (closing_mark(units[i + 1].cp) ||
+                                                          is_sentence_end_at(mapped.text, units[i + 1].begin) > 0);
+        const bool clause_end =
+            split_on_punct && max_len <= 0 && chars >= 20 && is_clause_break_at(mapped.text, u.begin) > 0;
+        if ((sentence_pending && !next_closes) || clause_end) {
+            flush(i + 1);
+            sentence_pending = false;
+        }
+    }
+    flush(units.size());
+    if (start < units.size()) {
+        // Only a zero-duration suffix remains. Retain its exact text with the
+        // preceding cue; do not invent a timestamp for rejected alignment.
+        const std::string remainder = mapped.text.substr(units[start].begin);
+        if (out.size() > first_output)
+            out.back().text += remainder;
+        else
+            out.push_back({seg.t0, seg.t1, mapped.text, seg.speaker});
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Issue #356: time-order guard
 //
@@ -375,6 +478,10 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
     std::vector<crispasr_disp_segment> out;
 
     for (const auto& seg : segments) {
+        if (max_len != 1 && (split_on_punct || max_len > 1) && core_transcript::has_unspaced_cjk(seg.text)) {
+            append_cjk_display_segments(seg, max_len, split_on_punct, out);
+            continue;
+        }
         // Easy path: no word data, or no splitting/max_len requested.
         // Also forced when split_on_punct is on but the words don't carry
         // sentence-ending punctuation — e.g. cohere on Japanese, where every
@@ -545,6 +652,8 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
         }
         flush();
     }
+    for (auto& s : out)
+        core_utf8::replace_invalid(s.text);
     return out;
 }
 
@@ -569,7 +678,7 @@ bool crispasr_write_txt(const std::string& path, const std::vector<crispasr_disp
         return false;
     }
     for (const auto& s : segs) {
-        f << prefix_speaker(s.speaker) << s.text << "\n";
+        f << prefix_speaker(s.speaker) << core_transcript::sanitize_utf8(s.text) << "\n";
     }
     return true;
 }
@@ -584,7 +693,7 @@ bool crispasr_write_srt(const std::string& path, const std::vector<crispasr_disp
         f << (i + 1) << "\n"
           << crispasr_to_timestamp(segs[i].t0, /*comma=*/true) << " --> "
           << crispasr_to_timestamp(segs[i].t1, /*comma=*/true) << "\n"
-          << prefix_speaker(segs[i].speaker) << segs[i].text << "\n\n";
+          << prefix_speaker(segs[i].speaker) << core_transcript::sanitize_utf8(segs[i].text) << "\n\n";
     }
     return true;
 }
@@ -598,7 +707,7 @@ bool crispasr_write_vtt(const std::string& path, const std::vector<crispasr_disp
     f << "WEBVTT\n\n";
     for (const auto& s : segs) {
         f << crispasr_to_timestamp(s.t0) << " --> " << crispasr_to_timestamp(s.t1) << "\n"
-          << prefix_speaker(s.speaker) << s.text << "\n\n";
+          << prefix_speaker(s.speaker) << core_transcript::sanitize_utf8(s.text) << "\n\n";
     }
     return true;
 }
@@ -645,35 +754,7 @@ bool crispasr_write_csv(const std::string& path, const std::vector<crispasr_disp
 // Length of one well-formed UTF-8 sequence at s[i] (RFC 3629: no overlongs, no
 // surrogates, nothing above U+10FFFF), or 0 when the bytes there are not one.
 static size_t utf8_seq_len(const std::string& s, size_t i) {
-    const unsigned char c = (unsigned char)s[i];
-    if (c < 0x80)
-        return 1;
-    size_t n;
-    unsigned char lo = 0x80, hi = 0xBF; // allowed range of the SECOND byte
-    if (c >= 0xC2 && c <= 0xDF)
-        n = 2;
-    else if (c >= 0xE0 && c <= 0xEF) {
-        n = 3;
-        if (c == 0xE0)
-            lo = 0xA0; // overlong
-        else if (c == 0xED)
-            hi = 0x9F; // UTF-16 surrogates
-    } else if (c >= 0xF0 && c <= 0xF4) {
-        n = 4;
-        if (c == 0xF0)
-            lo = 0x90; // overlong
-        else if (c == 0xF4)
-            hi = 0x8F; // > U+10FFFF
-    } else
-        return 0; // continuation byte, C0/C1, F5..FF
-    if (i + n > s.size())
-        return 0;
-    for (size_t k = 1; k < n; k++) {
-        const unsigned char b = (unsigned char)s[i + k];
-        if (k == 1 ? (b < lo || b > hi) : (b < 0x80 || b > 0xBF))
-            return 0;
-    }
-    return n;
+    return core_transcript::utf8_sequence_length(s, i);
 }
 
 // #475: byte-level BPE tokens can hold PART of a character. Length of the
