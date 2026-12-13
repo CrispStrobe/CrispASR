@@ -44,6 +44,10 @@ struct CrispasrAlignedWord {
     int64_t t0_cs = 0; // centiseconds, absolute (includes t_offset_cs)
     int64_t t1_cs = 0;
     std::vector<CrispasrAlignedCharacter> characters{}; // measured wav2vec2 CTC labels only
+    // Number of transcript alignment units represented by this measured span.
+    // Qwen3's 80 ms grid can tie one or two adjacent characters; they are
+    // coalesced into a neighboring positive span, not given invented times.
+    size_t input_units = 1;
 };
 
 /// A re-timed segment: one input SRT cue (or one text line) with timings
@@ -105,6 +109,8 @@ std::vector<std::string> crispasr_parse_json_segments(const std::string& raw);
 /// (per crispasr_tokenise_align_words). Segment timings are the first
 /// word's t0 and the last word's t1; leftover words extend the last
 /// segment; segments left without words (alignment ended early) are dropped.
+/// Coalesced Qwen3 units are counted via input_units. If a measured span crosses
+/// a source cue boundary, returns empty rather than inventing an internal cut.
 std::vector<CrispasrAlignedSegment> crispasr_group_aligned_segments(const std::vector<std::string>& segment_texts,
                                                                     const std::vector<CrispasrAlignedWord>& words);
 
@@ -120,6 +126,13 @@ std::vector<CrispasrAlignedSegment> crispasr_group_aligned_segments(const std::v
 /// input (30-second cores by default), then one global transcript alignment.
 /// chunk_seconds changes the core duration; zero explicitly disables windowing.
 /// Host logits/DP memory still scales with recording length. VAD is not applied.
+///
+/// Qwen3-FA requires a matching transcript/audio interval no longer than 120 s.
+/// Longer unanchored input is rejected: proportional transcript partitioning
+/// cannot establish audio boundaries. The CLI uses bounded native word anchors
+/// when available, or VAD slices. One or two tied Qwen3-FA units can share an
+/// adjacent measured span; longer collapses reject the whole alignment instead
+/// of replacing existing native timing with partial results.
 ///
 /// Returns an empty vector on any failure (error printed to stderr).
 ///

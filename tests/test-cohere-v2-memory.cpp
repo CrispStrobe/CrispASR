@@ -2,6 +2,7 @@
 // The allocation hook exists only in this standalone test executable.
 #include "ggml-backend.h"
 #include "ggml-alloc.h"
+#include "core/ggml_cpu_backend.h"
 #include "../src/core/attention.h" // keep the hooks below out of shared beam-search helpers
 
 static bool fail_next = false;

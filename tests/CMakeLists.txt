@@ -3543,6 +3543,21 @@ catch_discover_tests(test-issue-150-cjk-fallback
     PROPERTIES LABELS "unit;output;issue-150"
 )
 
+# Japanese transcript preservation and local subtitle timing (#668).
+add_executable(test-issue-668-subtitles
+    test-issue-668-subtitles.cpp
+    ${PROJECT_SOURCE_DIR}/examples/cli/crispasr_output.cpp
+)
+target_include_directories(test-issue-668-subtitles PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-issue-668-subtitles PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-issue-668-subtitles
+    TEST_SPEC "[issue-668]"
+    PROPERTIES LABELS "unit;output;issue-668"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
@@ -6411,6 +6426,18 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_session_utf8.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-session-utf8 PROPERTIES LABELS "unit;session" TIMEOUT 60)
+    add_test(NAME test-cohere-v2-text-integrity
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_text_integrity.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-text-integrity PROPERTIES LABELS "unit;cohere_v2;issue-668" TIMEOUT 60)
+    add_test(NAME test-cohere-v2-retry-failures
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-retry-failures PROPERTIES LABELS "unit;cohere_v2;issue-664;issue-668" TIMEOUT 120)
+    add_test(NAME test-issue668-qwen-alignment
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue668_qwen_alignment.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-issue668-qwen-alignment PROPERTIES LABELS "unit;align;issue-668" TIMEOUT 120)
     add_test(NAME test-parakeet-window-metadata
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_parakeet_window_metadata.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

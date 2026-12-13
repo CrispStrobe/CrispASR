@@ -371,6 +371,18 @@ TEST_CASE("align-only: group aligned words into segments", "[unit][align]") {
         CHECK(grouped[1].word_begin == 2);
     }
 
+    SECTION("coalesced Qwen units preserve source cue boundaries") {
+        auto words = make_words({"你好", "world"});
+        words[0].input_units = 2;
+        const auto grouped = crispasr_group_aligned_segments({"你好", "world"}, words);
+        REQUIRE(grouped.size() == 2);
+        CHECK(grouped[0].word_end == 1);
+        CHECK(grouped[0].t1_cs == 80);
+        CHECK(grouped[1].word_begin == 1);
+        CHECK(grouped[1].t0_cs == 100);
+        CHECK(crispasr_group_aligned_segments({"你", "好 world"}, words).empty());
+    }
+
     SECTION("empty inputs") {
         CHECK(crispasr_group_aligned_segments({}, {}).empty());
         CHECK(crispasr_group_aligned_segments({"text"}, {}).empty());

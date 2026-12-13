@@ -47,7 +47,8 @@ struct cohere_v2_result {
     int n_tokens;      // generated tokens across all chunks (no prompt, no EOS)
     int32_t* tokens;
     float* token_logprobs; // log-softmax of each generated token
-    // word timestamps (params.word_timestamps); words without a CTC label (punctuation only) are left out
+    // Word timestamps (params.word_timestamps). Byte-fallback characters are
+    // kept whole; punctuation without a CTC label is attached to a timed neighbor.
     int n_words;
     struct cohere_v2_word* words;
     char* align_error; // NULL, or why words are missing / timestamps failed

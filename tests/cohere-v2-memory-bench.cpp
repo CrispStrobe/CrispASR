@@ -2,6 +2,7 @@
 // separately from Linux RSS. Include the selected implementation for private
 // buffer inspection. Neither the model nor the runtime ABI needs test hooks.
 #include "cohere_v2.cpp"
+#include "core/ggml_cpu_backend.h"
 
 #include <fstream>
 #include <iomanip>

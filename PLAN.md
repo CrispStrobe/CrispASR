@@ -5,6 +5,45 @@
   Run the Cohere v2 memory replay on the pinned 2B and Nano Q8_0 models.
   Compare retained buffers and peak RSS separately. CUDA VRAM and throughput
   still need the reporter's device profile.
+- Continuation claimed on 2026-12-13 in
+  `fix/cohere-v2-memory-664-integration`: integrate main `2497f9d`, repair the
+  two missing direct CPU-backend includes, and verify the existing memory
+  fixture plus the #668 repetition retry with and without workspace trimming.
+  Reuse the pinned model and existing native build dependencies. No new CUDA
+  VRAM result or full-repository build is implied by these bounded checks.
+- Integration checks pass: the direct-header gate covers all 147 users; the
+  existing native allocation/cleanup fixture exits successfully. On the exact
+  #668 first-loop clip, default and `TRIM=1` both recover 116 tokens and 107
+  positive timed units, exactly matching the earlier repaired output. Both
+  release per-decode caches; trim reduces tracked retained scheduler/KV bytes
+  from 143,190,624 to zero. [Scope and measurements](docs/validation/issue664-main-integration.md).
+- Review also reproduced a late beam-expansion failure being accepted by the
+  retry as a short successful decode. Both beam paths now propagate callback
+  failure before accepting output, so the retry preserves the original tokens
+  and probabilities. Eight focused controls pass normally and under UBSan;
+  the two late-failure cases failed before the fix. The native memory fixture
+  was rebuilt successfully on the final source, and one final-source default
+  first-loop run exactly matches the earlier recovered output and memory state.
+
+### Japanese Cohere v2 subtitle and alignment integrity (#668)
+
+- Implemented in `fix/issue-668-japanese-subtitles` on 2026-12-13 after reading
+  the full issue and comment 7667160100. Japanese byte tokens and punctuation
+  survive native alignment; subtitles retain canonical text and local timing;
+  extreme low-beam loops receive one beam-5 retry. Long CLI Qwen alignment uses
+  complete native anchors and rejects invalid replacements transactionally.
+- Verified all 11 supplied exports: full decoder text preserved; native beam 3
+  becomes 195 cues and beam 5 becomes 187, both with maximum 8 s cues. Native
+  CPU inference independently reproduces and repairs all three reported loops,
+  including a two-chunk batched retry. Fresh complete-file CPU beam-1 inference
+  completes all 22 chunks with exactly three recoveries, 2,186 positive timed
+  units and complete text. Its SRT has 190 cues, maximum 42 characters / 8 s,
+  no overlaps or zero-duration cues, and 169 timing gaps.
+  Formatter 25 cases/463 assertions,
+  Cohere integrity 11 tests, Qwen integration 11 tests, and existing alignment
+  controls pass. [Inputs, results and limits](docs/validation/issue668-japanese-subtitles.md).
+- Windows/CUDA, the broader full-file beam/VAD matrix, and real Qwen model acceptance
+  remain separate gates. No release or full-resolution timing claim.
 
 ### VoxCPM2 reference encoding on discrete GPUs (#661)
 

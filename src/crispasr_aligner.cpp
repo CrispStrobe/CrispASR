@@ -264,14 +264,59 @@ bool is_wav2vec2_aligner_model(const std::string& model_path, const std::string&
 // Issue #217.
 static constexpr int QWEN3_FA_MAX_CHUNK_SAMPLES = 120 * 16000; // 120 s @ 16 kHz
 
-// Align a single chunk — factored out so the chunking loop and the
-// short-audio fast path share the same code.
+// The timestamp head has an 80 ms grid, so a fast syllable can tie its neighbor.
+// Coalesce at most two tied units into an adjacent *measured* positive span.
+// A longer run, a tie without an adjacent span, or an all-zero result is not a
+// usable alignment. Never invent sub-frame timestamps to make it look valid.
+static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<CrispasrAlignedWord> words) {
+    std::vector<CrispasrAlignedWord> out;
+    for (size_t i = 0; i < words.size();) {
+        if (words[i].t1_cs > words[i].t0_cs) {
+            out.push_back(std::move(words[i++]));
+            continue;
+        }
+        size_t end = i + 1;
+        const int64_t tick = words[i].t0_cs;
+        while (end < words.size() && words[end].t0_cs == tick && words[end].t1_cs == tick)
+            ++end;
+        if (end - i > 2) {
+            fprintf(stderr, "crispasr[aligner-qwen3]: %zu collapsed units at %lld cs; discarding alignment\n", end - i,
+                    (long long)tick);
+            return {};
+        }
+        if (!out.empty() && out.back().t1_cs == tick) {
+            for (; i < end; ++i) {
+                out.back().text += words[i].text;
+                out.back().input_units += words[i].input_units;
+            }
+        } else if (end < words.size() && words[end].t0_cs == tick && words[end].t1_cs > tick) {
+            CrispasrAlignedWord joined;
+            joined.t0_cs = tick;
+            joined.t1_cs = words[end].t1_cs;
+            joined.input_units = 0;
+            for (; i <= end; ++i) {
+                joined.text += words[i].text;
+                joined.input_units += words[i].input_units;
+            }
+            out.push_back(std::move(joined));
+        } else {
+            fprintf(stderr, "crispasr[aligner-qwen3]: isolated zero-duration unit at %lld cs; discarding alignment\n",
+                    (long long)tick);
+            return {};
+        }
+    }
+    return out;
+}
+
+// Align a transcript whose audio interval is known. A long transcript cannot
+// be allocated to audio windows by word count: uneven speech density makes
+// that assignment wrong before the model is even called (#668).
 static std::vector<CrispasrAlignedWord> align_qwen3_fa_one_chunk(qwen3_asr_context* ctx,
                                                                  const std::vector<std::string>& words,
                                                                  const float* samples, int n_samples,
                                                                  int64_t t_offset_cs) {
     std::vector<CrispasrAlignedWord> out;
-    if (words.empty())
+    if (words.empty() || !samples || n_samples <= 0 || n_samples > QWEN3_FA_MAX_CHUNK_SAMPLES)
         return out;
 
     std::vector<const char*> word_ptrs(words.size());
@@ -288,23 +333,54 @@ static std::vector<CrispasrAlignedWord> align_qwen3_fa_one_chunk(qwen3_asr_conte
         return out;
     }
 
+    // The timestamp head uses an 80 ms grid. Allow its final cell to extend
+    // by one grid step, but never accept reordered or out-of-range speech units.
+    // In particular, a positive overall span does not validate hundreds of
+    // zero-duration units at a chunk edge (#668).
+    const int64_t end_cs = (int64_t)n_samples * 100 / 16000;
+    int64_t previous_end_cs = 0;
+    int64_t previous_end_ms = 0;
     out.reserve(words.size());
     for (size_t i = 0; i < words.size(); i++) {
+        const int64_t start_cs = start_ms[i] / 10;
+        const int64_t stop_cs = end_ms[i] / 10;
+        if (start_ms[i] < previous_end_ms || end_ms[i] < start_ms[i] || start_cs < previous_end_cs ||
+            stop_cs < start_cs || stop_cs > end_cs + 8) {
+            fprintf(stderr,
+                    "crispasr[aligner-qwen3]: unusable word %zu at %lld..%lld ms in %.2fs clip; "
+                    "discarding the complete alignment\n",
+                    i, (long long)start_ms[i], (long long)end_ms[i], (double)n_samples / 16000.0);
+            return {};
+        }
         CrispasrAlignedWord cw;
         cw.text = words[i];
-        cw.t0_cs = t_offset_cs + start_ms[i] / 10;
-        cw.t1_cs = t_offset_cs + end_ms[i] / 10;
+        cw.t0_cs = t_offset_cs + start_cs;
+        cw.t1_cs = t_offset_cs + stop_cs;
         out.push_back(std::move(cw));
+        previous_end_cs = stop_cs;
+        previous_end_ms = end_ms[i];
     }
-    return out;
+    return coalesce_qwen3_ties(std::move(out));
 }
 
 std::vector<CrispasrAlignedWord> align_qwen3_fa(const std::string& model_path, const std::vector<std::string>& words,
                                                 const float* samples, int n_samples, int64_t t_offset_cs,
                                                 int n_threads) {
     std::vector<CrispasrAlignedWord> out;
-    if (words.empty())
+    if (words.empty() || !samples || n_samples <= 0)
         return out;
+
+    // Do this before loading a model. Without transcript/audio anchors, a
+    // long-file split is a guess that can create convincing but false times.
+    // The CLI can call us with bounded windows derived from native word times;
+    // standalone callers should supply matching short transcripts/audio clips.
+    if (n_samples > QWEN3_FA_MAX_CHUNK_SAMPLES) {
+        fprintf(stderr,
+                "crispasr[aligner-qwen3]: %.1fs exceeds the %ds unanchored clip limit; "
+                "use VAD or matching short transcript/audio windows (native timestamps are retained)\n",
+                (double)n_samples / 16000.0, QWEN3_FA_MAX_CHUNK_SAMPLES / 16000);
+        return out;
+    }
 
     // §176e: reuse cached context if same model path.
     std::lock_guard<std::mutex> lock(g_aligner_cache_mtx);
@@ -333,73 +409,7 @@ std::vector<CrispasrAlignedWord> align_qwen3_fa(const std::string& model_path, c
         return out;
     }
 
-    // ── Short audio fast path: fits in one chunk ────────────────────────
-    if (n_samples <= QWEN3_FA_MAX_CHUNK_SAMPLES) {
-        return align_qwen3_fa_one_chunk(ctx, words, samples, n_samples, t_offset_cs);
-    }
-
-    // ── Long audio: split into chunks of QWEN3_FA_MAX_CHUNK_SAMPLES ────
-    // Words are assigned proportionally to audio chunks by their index
-    // position. This assumes roughly uniform speech density, which is
-    // imperfect but sufficient for forced alignment — the model corrects
-    // any drift within each chunk.
-    const int n_chunks = (n_samples + QWEN3_FA_MAX_CHUNK_SAMPLES - 1) / QWEN3_FA_MAX_CHUNK_SAMPLES;
-    const int n_words_total = (int)words.size();
-
-    fprintf(stderr, "crispasr[aligner-qwen3]: audio %.1fs exceeds %ds limit, splitting into %d chunks\n",
-            (double)n_samples / 16000.0, QWEN3_FA_MAX_CHUNK_SAMPLES / 16000, n_chunks);
-
-    out.reserve(words.size());
-    int word_cursor = 0;
-
-    for (int c = 0; c < n_chunks; c++) {
-        const int chunk_start = c * QWEN3_FA_MAX_CHUNK_SAMPLES;
-        const int chunk_samples = std::min(QWEN3_FA_MAX_CHUNK_SAMPLES, n_samples - chunk_start);
-        const int64_t chunk_offset_cs = t_offset_cs + (int64_t)chunk_start * 100 / 16000;
-
-        // Assign words: proportional split by audio position.
-        // Word range for chunk c: [word_cursor, word_end)
-        int word_end;
-        if (c == n_chunks - 1) {
-            word_end = n_words_total; // last chunk gets all remaining words
-        } else {
-            // Proportional: fraction of total audio covered after this chunk
-            double frac = (double)(chunk_start + chunk_samples) / (double)n_samples;
-            word_end = std::min(n_words_total, std::max(word_cursor + 1, (int)std::round(frac * n_words_total)));
-        }
-        if (word_cursor >= n_words_total)
-            break; // no more words to align
-
-        const int chunk_n_words = word_end - word_cursor;
-        std::vector<std::string> chunk_words(words.begin() + word_cursor, words.begin() + word_end);
-
-        auto chunk_aligned =
-            align_qwen3_fa_one_chunk(ctx, chunk_words, samples + chunk_start, chunk_samples, chunk_offset_cs);
-
-        if (chunk_aligned.empty()) {
-            fprintf(stderr, "crispasr[aligner-qwen3]: chunk %d/%d failed (%d words, %.1fs audio)\n", c + 1, n_chunks,
-                    chunk_n_words, (double)chunk_samples / 16000.0);
-            // Continue with remaining chunks — partial alignment is better
-            // than no alignment. The missing words will leave a gap.
-        }
-
-        for (auto& w : chunk_aligned)
-            out.push_back(std::move(w));
-
-        word_cursor = word_end;
-    }
-
-    // Ensure monotonicity across chunk boundaries — the last word of
-    // chunk N may have a later timestamp than the first word of chunk
-    // N+1 due to proportional word assignment imprecision.
-    for (size_t i = 1; i < out.size(); i++) {
-        if (out[i].t0_cs < out[i - 1].t1_cs)
-            out[i].t0_cs = out[i - 1].t1_cs;
-        if (out[i].t1_cs < out[i].t0_cs)
-            out[i].t1_cs = out[i].t0_cs;
-    }
-
-    return out;
+    return align_qwen3_fa_one_chunk(ctx, words, samples, n_samples, t_offset_cs);
 }
 
 std::vector<CrispasrAlignedWord> align_wav2vec2_ctc(const std::string& model_path,
@@ -627,7 +637,21 @@ std::vector<CrispasrAlignedSegment> crispasr_group_aligned_segments(const std::v
         CrispasrAlignedSegment seg;
         seg.text = segment_texts[s];
         seg.word_begin = w;
-        seg.word_end = std::min(w + n, words.size());
+        seg.word_end = w;
+        size_t units = 0;
+        while (units < n && seg.word_end < words.size()) {
+            const size_t count = words[seg.word_end].input_units;
+            if (count == 0)
+                return {};
+            if (count > n - units && s + 1 < segment_texts.size()) {
+                // A coalesced Qwen span has no measured internal boundary.
+                // Reject the grouping instead of shifting all later cues.
+                fprintf(stderr, "crispasr[aligner]: measured span crosses a source cue boundary\n");
+                return {};
+            }
+            units += std::min(count, n - units);
+            ++seg.word_end;
+        }
         // Leftover words (count mismatch) extend the last segment.
         if (s + 1 == segment_texts.size())
             seg.word_end = words.size();
@@ -811,13 +835,41 @@ static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& alig
             }
         }
     }
-    // Restore the original-script text onto the aligned words. Every arm
-    // aligns label_words 1:1, so a size match is the expected case; on a
-    // mismatch (an arm dropped words) keep the arm's text rather than guess.
+    // Restore original script and punctuation. Most arms are 1:1. Qwen3 can
+    // coalesce sparse sub-frame ties; input_units preserves the exact mapping
+    // without assigning invented times to the individual characters.
     auto restore_text = [&](std::vector<CrispasrAlignedWord> v) {
-        if (v.size() == orig_words.size() && display_words.size() == orig_words.size()) {
-            for (size_t i = 0; i < v.size(); i++)
-                v[i].text = display_words[i];
+        size_t units = 0;
+        for (const auto& word : v) {
+            if (word.input_units == 0 || word.input_units > orig_words.size() - units)
+                return std::vector<CrispasrAlignedWord>{};
+            units += word.input_units;
+        }
+        if (units == orig_words.size() && display_words.size() == orig_words.size()) {
+            std::vector<bool> space_before(orig_words.size(), false);
+            size_t source_cursor = 0;
+            for (size_t i = 0; i < orig_words.size(); ++i) {
+                const size_t found = transcript.find(orig_words[i], source_cursor);
+                if (found == std::string::npos)
+                    return std::vector<CrispasrAlignedWord>{};
+                for (size_t j = source_cursor; j < found; ++j) {
+                    if (transcript[j] == ' ' || transcript[j] == '\t' || transcript[j] == '\r' || transcript[j] == '\n')
+                        space_before[i] = true;
+                }
+                source_cursor = found + orig_words[i].size();
+            }
+            size_t cursor = 0;
+            for (auto& word : v) {
+                word.text.clear();
+                const size_t end = cursor + word.input_units;
+                for (; cursor < end; ++cursor) {
+                    const auto& text = display_words[cursor];
+                    if (!word.text.empty() && space_before[cursor] && !text.empty() && text.front() != ' ' &&
+                        word.text.back() != ' ')
+                        word.text += ' ';
+                    word.text += text;
+                }
+            }
         } else if (!v.empty()) {
             fprintf(stderr,
                     "crispasr[aligner]: aligned %zu words for %zu inputs — keeping the aligner's "

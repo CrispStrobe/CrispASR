@@ -8,6 +8,7 @@
 // historical crispasr behaviour is bit-identical.
 
 #include "core/align_json.h"
+#include "core/anchored_alignment.h"
 #include "core/lid_probe.h"
 #include "core/parakeet_gguf.h"
 #include "crispasr_backend.h"
@@ -710,17 +711,41 @@ std::vector<crispasr_segment> merge_segments(std::vector<std::vector<crispasr_se
 }
 
 bool crispasr_words_have_positive_span(const std::vector<crispasr_word>& words) {
-    return !words.empty() && words.back().t1 > words.front().t0;
+    if (words.empty())
+        return false;
+    int64_t previous_end = words.front().t0;
+    for (const auto& word : words) {
+        if (word.t0 < previous_end || word.t1 <= word.t0)
+            return false;
+        previous_end = word.t1;
+    }
+    return true;
+}
+
+static bool crispasr_alignment_has_input_units(const std::vector<CrispasrAlignedWord>& words, size_t expected) {
+    size_t units = 0;
+    for (const auto& word : words) {
+        if (word.input_units == 0 || word.input_units > expected - units)
+            return false;
+        units += word.input_units;
+    }
+    return units == expected;
 }
 
 // The Python forced-aligner blueprint runs once for an audio chunk and that
 // chunk's complete transcript.  Doing one model call per ASR segment loses the
-// global monotonic sequence and was the root of #444.  Align the slice once,
+// global monotonic sequence and was the root of #444. Align the slice once,
 // then partition the returned units back onto the original display segments.
+// Long Qwen3 input is the exception: #668 requires known native text/audio
+// anchors before making bounded calls. Never divide the text by word count.
 static bool crispasr_align_slice_segments(const std::string& aligner_model, const std::vector<float>& samples,
                                           int range_start, int range_end, int64_t offset_cs, int n_threads,
                                           bool force_aligner, std::vector<crispasr_segment>& segs,
                                           bool* out_load_failed = nullptr) {
+    if (out_load_failed)
+        *out_load_failed = false;
+    if (range_start < 0 || range_end <= range_start || (size_t)range_end > samples.size())
+        return false;
     std::vector<size_t> targets;
     std::vector<size_t> counts;
     std::string transcript;
@@ -738,12 +763,79 @@ static bool crispasr_align_slice_segments(const std::string& aligner_model, cons
         counts.push_back(n);
         expected_words += n;
     }
-    if (targets.empty() || range_end <= range_start)
+    if (targets.empty())
         return false;
 
-    auto aligned = crispasr_align_words(aligner_model, transcript, samples.data() + range_start,
-                                        range_end - range_start, offset_cs, n_threads, out_load_failed);
-    if (aligned.size() != expected_words) {
+    const bool qwen3 = crispasr_aligner_is_qwen3_forced_aligner(aligner_model);
+    std::vector<CrispasrAlignedWord> aligned;
+    if (qwen3 && range_end - range_start > 120 * 16000) {
+        struct input_window {
+            std::string text;
+            core_anchored_alignment::window audio;
+            size_t words = 0;
+        };
+        std::vector<input_window> windows;
+        // Plan and validate every text boundary before starting model work.
+        // A missing anchor must not produce a partly replaced transcript.
+        const int64_t clip_end_cs = offset_cs + (int64_t)(range_end - range_start) * 100 / 16000;
+        for (size_t target = 0; target < targets.size(); ++target) {
+            const auto& seg = segs[targets[target]];
+            std::vector<core_anchored_alignment::window> segment_windows;
+            std::string text = core_transcript::sanitize_utf8(seg.text);
+            if (seg.t0 >= offset_cs && seg.t1 <= clip_end_cs && seg.t1 > seg.t0 && seg.t1 - seg.t0 <= 12000) {
+                // The ASR backend has already supplied a bounded segment.
+                const int start = range_start + (int)((seg.t0 - offset_cs) * 160);
+                const int end = range_start + (int)((seg.t1 - offset_cs) * 160);
+                segment_windows.push_back({0, text.size(), start, end, seg.t0});
+            } else if (crispasr_words_have_positive_span(seg.words)) {
+                const auto projected = core_transcript::project(seg.text, seg.words, offset_cs, clip_end_cs);
+                text = projected.text;
+                segment_windows = core_anchored_alignment::plan(projected, range_start, range_end, offset_cs);
+            }
+            if (segment_windows.empty()) {
+                fprintf(stderr, "crispasr[aligner-qwen3]: long segment lacks complete native text/audio anchors; "
+                                "use VAD or matching short clips; keeping ASR timestamps\n");
+                return false;
+            }
+            size_t count = 0;
+            for (const auto& window : segment_windows) {
+                const auto chunk_text = text.substr(window.text_begin, window.text_end - window.text_begin);
+                const size_t n = crispasr_tokenise_align_words(chunk_text).size();
+                if (n == 0)
+                    return false;
+                count += n;
+                windows.push_back({chunk_text, window, n});
+            }
+            // A native tokenizer may split digits or Latin words differently.
+            // Reject a boundary inside such a unit rather than shifting all
+            // subsequent units when regrouping the aligned result.
+            if (count != counts[target]) {
+                fprintf(stderr,
+                        "crispasr[aligner-qwen3]: native window splits an alignment unit; keeping ASR timestamps\n");
+                return false;
+            }
+        }
+        for (const auto& window : windows) {
+            bool load_failed = false;
+            auto words = crispasr_align_words(aligner_model, window.text, samples.data() + window.audio.start,
+                                              window.audio.end - window.audio.start, window.audio.offset_cs, n_threads,
+                                              &load_failed);
+            if (out_load_failed)
+                *out_load_failed = *out_load_failed || load_failed;
+            if (!crispasr_alignment_has_input_units(words, window.words)) {
+                fprintf(stderr,
+                        "crispasr[aligner-qwen3]: anchored window returned %zu/%zu units; keeping ASR timestamps\n",
+                        words.size(), window.words);
+                return false;
+            }
+            for (auto& word : words)
+                aligned.push_back(std::move(word));
+        }
+    } else {
+        aligned = crispasr_align_words(aligner_model, transcript, samples.data() + range_start, range_end - range_start,
+                                       offset_cs, n_threads, out_load_failed);
+    }
+    if (!crispasr_alignment_has_input_units(aligned, expected_words)) {
         fprintf(stderr, "crispasr[aligner]: slice returned %zu units for %zu inputs; keeping ASR timestamps\n",
                 aligned.size(), expected_words);
         return false;
@@ -755,9 +847,10 @@ static bool crispasr_align_slice_segments(const std::string& aligner_model, cons
     const int64_t end_cs = offset_cs + (int64_t)(range_end - range_start) * 100 / 16000;
     int64_t previous_end = offset_cs;
     for (const auto& w : aligned) {
-        if (w.t0_cs < previous_end || w.t1_cs < w.t0_cs || w.t0_cs < offset_cs || w.t1_cs > end_cs + 8) {
+        if (w.t0_cs < previous_end || w.t1_cs < w.t0_cs || (qwen3 && w.t1_cs == w.t0_cs) || w.t0_cs < offset_cs ||
+            w.t1_cs > end_cs + 8) {
             fprintf(stderr,
-                    "crispasr[aligner]: non-monotonic/out-of-range slice result at %lld..%lld cs "
+                    "crispasr[aligner]: invalid/non-monotonic/out-of-range slice result at %lld..%lld cs "
                     "(clip %lld..%lld); keeping ASR timestamps\n",
                     (long long)w.t0_cs, (long long)w.t1_cs, (long long)offset_cs, (long long)end_cs);
             return false;
@@ -767,13 +860,32 @@ static bool crispasr_align_slice_segments(const std::string& aligner_model, cons
     if (aligned.back().t1_cs <= aligned.front().t0_cs)
         return false;
 
+    // Sparse ties may coalesce multiple input units into one measured span.
+    // Determine all segment cuts before modifying any original words. A
+    // coalesced span across an ASR segment boundary has no measured internal
+    // cut, so keep native timing instead of inventing one.
+    std::vector<size_t> cuts{0};
     size_t cursor = 0;
+    for (const size_t count : counts) {
+        size_t units = 0;
+        while (units < count && cursor < aligned.size()) {
+            if (aligned[cursor].input_units > count - units) {
+                fprintf(stderr,
+                        "crispasr[aligner]: measured span crosses an ASR segment boundary; keeping ASR timestamps\n");
+                return false;
+            }
+            units += aligned[cursor++].input_units;
+        }
+        if (units != count)
+            return false;
+        cuts.push_back(cursor);
+    }
     for (size_t j = 0; j < targets.size(); j++) {
         auto& seg = segs[targets[j]];
         seg.words.clear();
-        seg.words.reserve(counts[j]);
-        for (size_t k = 0; k < counts[j]; k++) {
-            auto& src = aligned[cursor++];
+        seg.words.reserve(cuts[j + 1] - cuts[j]);
+        for (size_t k = cuts[j]; k < cuts[j + 1]; ++k) {
+            auto& src = aligned[k];
             seg.words.push_back({std::move(src.text), src.t0_cs, src.t1_cs});
         }
         seg.t0 = seg.words.front().t0;
@@ -1537,15 +1649,13 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
                 const auto range = crispasr_alignment_audio_range(seg.t0, seg.t1, 0, (int)samples.size(), SR);
                 if (range.valid()) {
                     bool load_failed = false;
-                    auto words =
-                        crispasr_ctc_align(params.aligner_model, seg.text, samples.data() + range.start,
-                                           range.end - range.start, range.offset_cs, params.n_threads, &load_failed);
+                    std::vector<crispasr_segment> candidate{seg};
+                    const bool aligned = crispasr_align_slice_segments(params.aligner_model, samples, range.start,
+                                                                       range.end, range.offset_cs, params.n_threads,
+                                                                       params.force_aligner, candidate, &load_failed);
                     aligner_load_failed = aligner_load_failed || load_failed;
-                    if (crispasr_words_have_positive_span(words)) {
-                        seg.t0 = words.front().t0;
-                        seg.t1 = words.back().t1;
-                        seg.words = std::move(words);
-                    }
+                    if (aligned)
+                        seg = std::move(candidate.front());
                 }
             }
         }
