@@ -22,8 +22,7 @@ std::vector<float> generate_synthetic_audio(int n_samples, int sample_rate = 160
     std::vector<float> audio((size_t)n_samples);
     for (int i = 0; i < n_samples; i++) {
         const double t = (double)i / sample_rate;
-        audio[(size_t)i] = 0.6f * std::sin(2.0 * M_PI * 300.0 * t) +
-                           0.3f * std::sin(2.0 * M_PI * 1200.0 * t) +
+        audio[(size_t)i] = 0.6f * std::sin(2.0 * M_PI * 300.0 * t) + 0.3f * std::sin(2.0 * M_PI * 1200.0 * t) +
                            0.1f * std::sin(2.0 * M_PI * 3400.0 * t);
     }
     return audio;
