@@ -67,6 +67,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_htdemucs_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mel_band_roformer_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mini_bs_roformer_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_voice_isolator_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_mt_sidon_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_scnet_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_crepe_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_btc_chords_backend();
@@ -317,6 +318,8 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
     if (name == "voice-isolator" || name == "voice_isolator" || name == "inworld-voice-isolator" ||
         name == "voice-isolator-realtime")
         return crispasr_make_voice_isolator_backend();
+    if (name == "mtsidon" || name == "mt-sidon" || name == "mt_sidon")
+        return crispasr_make_mt_sidon_backend();
     if (name == "mel-band-roformer" || name == "mel_band_roformer" || name == "melbandroformer" || name == "mbr")
         return crispasr_make_mel_band_roformer_backend();
     if (name == "crepe" || name == "crepe-tiny" || name == "crepe-full" || name == "pitch")
@@ -552,6 +555,7 @@ std::vector<std::string> crispasr_list_backends() {
         "mel-band-roformer",
         "mini-bs-roformer",
         "voice-isolator",
+        "mtsidon",
         "scnet",
         "crepe",
         "btc-chords",
@@ -786,6 +790,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "mini-bs-roformer";
     if (contains_ci("voice-isolator") || contains_ci("voice_isolator"))
         return "voice-isolator";
+    if (contains_ci("mt-sidon") || contains_ci("mt_sidon") || contains_ci("mtsidon"))
+        return "mtsidon";
     if (contains_ci("mel-band-roformer") || contains_ci("mel_band_roformer") || contains_ci("roformer"))
         return "mel-band-roformer";
     if (contains_ci("crepe"))

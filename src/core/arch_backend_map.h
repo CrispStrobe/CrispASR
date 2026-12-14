@@ -315,6 +315,7 @@ inline const entry* table(size_t* n_out) {
         {"demucs",                    "htdemucs"},
         {"mini-bs-roformer",          "mini-bs-roformer"},
         {"voice-isolator",            "voice-isolator"},
+        {"mtsidon",                   "mtsidon"},
         {"scnet",                     "scnet"},
         {"mel-band-roformer",         "mel-band-roformer"},
         {"mel_band_roformer",         "mel-band-roformer"},

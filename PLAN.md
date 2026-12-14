@@ -1,3 +1,15 @@
+### MT-Sidon multi-speaker separation (#675)
+
+- Claimed 2026-12-14 in `feat/mt-sidon-675`: `--separate --backend mtsidon`,
+  one 24 kHz track per speaker. Encoder and decoder run in `src/sidon.cpp`,
+  activities come from `nemotron3-diar`. `tools/ci-heavy/mt_sidon_port.py`
+  converts, quantizes and compares with upstream's Python on CPU.
+- F16 and Q8_0 pass every stage against upstream on CPU and CUDA; Q4_K fails the
+  predictor and is not published. Q8_0 (registry default) and F16 are on
+  `cstr/MT-Sidon-GGUF`. [Numbers](docs/mt-sidon.md#validation).
+- Left out: upstream's `--enrollment` mode (needs WavLM-SV), and a mixed-precision
+  Q4.
+
 ### Cohere v1 and v2 front end against transformers
 
 - `fix/cohere-v2-exact-frontend` (2026-12-14): the GGUFs hold the checkpoint's

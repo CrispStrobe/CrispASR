@@ -17,6 +17,7 @@
 #include "speaker_db.h"
 #include "whisper_params.h"
 
+#include <fstream>
 #include <set>
 
 #include "core/diarize_tracks.h"
@@ -1356,4 +1357,15 @@ bool crispasr_identify_single_speaker(std::vector<crispasr_segment>& segs, const
     if (!no_prints)
         fprintf(stderr, "crispasr: speaker-db: recording -> '%s' (cos %.2f)\n", name, score);
     return true;
+}
+
+std::string crispasr_resolve_mt_sidon_diarizer(const whisper_params& params, const std::string& model_path) {
+    if (params.diarize_model.empty()) {
+        const size_t slash = model_path.find_last_of("/\\");
+        const std::string sibling = (slash == std::string::npos ? std::string() : model_path.substr(0, slash + 1)) +
+                                    "Nemotron-3-Diarization.q8_0.gguf";
+        if (std::ifstream(sibling, std::ios::binary).good())
+            return sibling;
+    }
+    return resolve_sortformer_model(params);
 }
