@@ -2160,6 +2160,14 @@ static std::vector<float> ct_get_f32(const ggml_tensor* t) {
     return core_cpu::to_f32(t); // F32/F16/quantized-safe
 }
 
+// Mel filterbank and STFT window. The checkpoint holds both rounded to bf16; transformers computes them, so use the
+// exact values too.
+static void cohere_load_frontend(const cohere_model& m, std::vector<float>& mel_fb, std::vector<float>& window) {
+    mel_fb = ct_get_f32(m.fe_mel_fb);
+    window = ct_get_f32(m.fe_window);
+    core_mel::restore_rounded_frontend(window, mel_fb, m.hparams.sample_rate, m.hparams.n_fft, m.hparams.n_mels);
+}
+
 // ---------------------------------------------------------------------------
 // BatchNorm folding — called once after model load.
 //
@@ -2386,8 +2394,8 @@ struct cohere_result* cohere_transcribe_ex(struct cohere_context* ctx, const flo
 
     // --- Feature extraction (single chunk ≤ 30s) ---
     cohere_bench_stage _b_total("total");
-    auto mel_fb = ct_get_f32(ctx->model.fe_mel_fb);
-    auto window = ct_get_f32(ctx->model.fe_window);
+    std::vector<float> mel_fb, window;
+    cohere_load_frontend(ctx->model, mel_fb, window);
 
     // --- Feature extraction + Encoder ---
     // For audio > 30s: process in 30s chunks to cap O(T²) attention cost.
@@ -3510,8 +3518,8 @@ float* cohere_compute_mel(struct cohere_context* ctx, const float* samples, int 
 
     // Pull the mel filterbank + STFT window out of GGUF on the CPU side
     // (same path cohere_transcribe_ex uses inside its chunk loop).
-    auto mel_fb = ct_get_f32(ctx->model.fe_mel_fb);
-    auto window = ct_get_f32(ctx->model.fe_window);
+    std::vector<float> mel_fb, window;
+    cohere_load_frontend(ctx->model, mel_fb, window);
 
     int T_mel = 0;
     auto mel = cohere_compute_features(hp, mel_fb.data(), window.data(), samples, n_samples, T_mel);
