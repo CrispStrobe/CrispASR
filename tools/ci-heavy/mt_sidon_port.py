@@ -8,6 +8,8 @@ track. Uploads nothing; the GGUFs and reference archives are in the artifact.
   gh workflow run heavy-cpu.yml --ref <branch> -f script=tools/ci-heavy/mt_sidon_port.py \\
     -f pip="torch==2.8.0 torchaudio==2.8.0 transformers==4.56.1 lightning descript-audio-codec==1.0.0 scipy \\
             safetensors huggingface_hub gguf soundfile omegaconf"
+
+On a CUDA machine, `--cuda` builds with CUDA and runs every check on both devices.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ MODEL_REVISION = "ef5b08a3e1847e0fe448c3ea4ded6627c6c959b8"
 DIARIZER_REVISION = "52a432672732425e4c19765b9fec9b5810e6f4ba"
 QUANTS = ("q8_0", "q4_k")
 SR = 24000
+CUDA = "--cuda" in sys.argv  # also build with CUDA and run every check on the GPU
 summary: list[str] = []
 
 
@@ -146,8 +149,9 @@ def main() -> int:
 
     build = work / "build"
     run("cmake", "-S", ROOT, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
-        "-DCRISPASR_BUILD_TESTS=OFF", "-DGGML_NATIVE=ON", "-DGGML_BLAS=OFF", log=OUT / "cmake.log")
-    run("cmake", "--build", build, "--target", "crispasr-cli", "crispasr-diff", "crispasr-quantize", "-j", "4",
+        "-DCRISPASR_BUILD_TESTS=OFF", "-DGGML_NATIVE=ON", "-DGGML_BLAS=OFF",
+        *(["-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=native"] if CUDA else []), log=OUT / "cmake.log")
+    run("cmake", "--build", build, "--target", "crispasr-cli", "crispasr-diff", "crispasr-quantize", "-j", str(os.cpu_count()),
         log=OUT / "build.log")
 
     def tool(name: str) -> Path:
@@ -157,30 +161,34 @@ def main() -> int:
         return hits[0]
 
     failed = []
-    say("| model | MB | case | speakers (ref) | SI-SDR vs upstream, dB | s |\n|---|---|---|---|---|---|")
+    say("| model | MB | device | case | speakers (ref) | SI-SDR vs upstream, dB | s |\n|---|---|---|---|---|---|---|")
     for dtype in ("f16", *QUANTS):
         path = models / f"mt-sidon-{dtype}.gguf"
         if dtype != "f16":
             run(tool("crispasr-quantize"), f16, path, dtype, log=OUT / f"quantize-{dtype}.log")
-        for case in ("talk", "overlap"):
-            r = run(tool("crispasr-diff"), "mtsidon", path, OUT / f"mtsidon-ref-{case}.gguf", files[case], env=env,
-                    check=False, log=OUT / f"diff-{dtype}-{case}.log")
-            if r.returncode:
-                failed.append(f"diff {dtype} {case}")
-        for case, wav in files.items():
-            stems = OUT / "tracks" / dtype
-            stems.mkdir(parents=True, exist_ok=True)
-            t = time.time()
-            r = run(tool("crispasr"), "--separate", "--backend", "mtsidon", "-m", path, "--diarize-model", diar_gguf,
-                    "-f", wav, "--sep-output-dir", stems, env=env, check=False, log=OUT / f"cli-{dtype}-{case}.log")
-            seconds = time.time() - t
-            want = np.load(OUT / f"{case}.npy")
-            got = sorted(stems.glob(f"{case}_speaker*.wav"))
-            scores = [sisdr(sf.read(p, dtype="float32")[0], ref) for p, ref in zip(got, want)]
-            say(f"| {dtype} | {path.stat().st_size / 1e6:.0f} | {case} | {len(got)} ({len(want)}) | "
-                f"{', '.join(f'{s:.1f}' for s in scores)} | {seconds:.0f} |")
-            if r.returncode or len(got) != len(want):
-                failed.append(f"cli {dtype} {case}")
+        for device in (("cuda", "cpu") if CUDA else ("cpu",)):
+            gpu = device == "cuda"
+            for case in ("talk", "overlap"):
+                r = run(tool("crispasr-diff"), "mtsidon", path, OUT / f"mtsidon-ref-{case}.gguf", files[case],
+                        env={**env, **({"CRISPASR_DIFF_GPU": "1"} if gpu else {})}, check=False,
+                        log=OUT / f"diff-{dtype}-{device}-{case}.log")
+                if r.returncode:
+                    failed.append(f"diff {dtype} {device} {case}")
+            for case, wav in files.items():
+                stems = OUT / "tracks" / f"{dtype}-{device}"
+                stems.mkdir(parents=True, exist_ok=True)
+                t = time.time()
+                r = run(tool("crispasr"), "--separate", "--backend", "mtsidon", "-m", path, "--diarize-model",
+                        diar_gguf, "-f", wav, "--sep-output-dir", stems, *([] if gpu else ["--no-gpu"]), env=env,
+                        check=False, log=OUT / f"cli-{dtype}-{device}-{case}.log")
+                seconds = time.time() - t
+                want = np.load(OUT / f"{case}.npy")
+                got = sorted(stems.glob(f"{case}_speaker*.wav"))
+                scores = [sisdr(sf.read(p, dtype="float32")[0], ref) for p, ref in zip(got, want)]
+                say(f"| {dtype} | {path.stat().st_size / 1e6:.0f} | {device} | {case} | {len(got)} ({len(want)}) | "
+                    f"{', '.join(f'{s:.1f}' for s in scores)} | {seconds:.0f} |")
+                if r.returncode or len(got) != len(want):
+                    failed.append(f"cli {dtype} {device} {case}")
     for case, wav in files.items():
         shutil.copy(wav, OUT / f"input-{case}.wav")
     run("sh", "-c", f"cd {models} && sha256sum *.gguf", log=OUT / "sha256.txt")
