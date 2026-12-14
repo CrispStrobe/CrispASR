@@ -118,6 +118,9 @@ struct glint_aac_config {
 
 // Library version as (major << 16) | (minor << 8) | patch.
 int            glint_version(void);
+// 0 for a library built with GLINT_AAC=OFF: every glint_aac_* function then
+// fails, and the whole-file functions refuse AAC. The ABI is the same.
+int            glint_has_aac(void);
 
 glint_aac_t    glint_aac_create(const struct glint_aac_config* cfg);
 int            glint_aac_samples_per_frame(glint_aac_t enc);
