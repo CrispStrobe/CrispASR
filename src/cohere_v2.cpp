@@ -41,6 +41,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -188,6 +189,7 @@ struct cohere_v2_context {
     core_context_bias::Trie hotword_trie;
     float hotword_boost = 2.0f;
     float frequency_penalty = 0.0f; // greedy: subtracted per earlier occurrence in the chunk; 0 = off
+    int chunk_s = 0;                // caller's chunk length; 0 = the model's
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -2557,6 +2559,53 @@ bool retry_repetitive_decode(cohere_v2_context* c, const float* enc, int T_enc, 
     return true;
 }
 
+// One decoded stretch of audio, samples [a, b).
+struct chunk_state {
+    int a = 0, b = 0, T = 0, T_enc = 0;
+    std::vector<float> mel, enc, h_ctc, h_wb; // h_*: the timestamp heads' logits (CTC, word boundary)
+    std::vector<int32_t> ids;
+    std::vector<float> lp;
+    double mel_ms = 0, enc_ms = 0, dec_ms = 0;
+    bool looping = false;
+};
+
+// For a chunk that loops with beam 5 as well (#674): the decoder loses count in a long run of a repeated word and
+// never reaches the speech after it. Cut the chunk at the quietest 100 ms of its middle half and decode both parts
+// on their own, cutting again while a part loops and is at least 2 s long. Parts come out in time order and their
+// spectrogram frames add up to the chunk's, so word times stay exact.
+// `decode` runs the encoder, the decoder and the beam-5 retry on [a, b); false = it failed.
+bool decode_in_parts(const float* s, int a, int b, int sr, int hop, const std::function<bool(chunk_state&)>& decode,
+                     std::vector<chunk_state>& out) {
+    const int n = b - a, win = sr / 10, step = win / 4;
+    int cut = a + n / 2;
+    double best = INFINITY;
+    for (int i = a + n / 4; i + win <= a + n - n / 4; i += step) {
+        double e = 0.0;
+        for (int k = 0; k < win; k++)
+            e += (double)s[i + k] * s[i + k];
+        if (e < best) {
+            best = e;
+            cut = i + win / 2;
+        }
+    }
+    cut = a + (cut - a) / hop * hop;
+    for (const auto& part : {std::make_pair(a, cut), std::make_pair(cut, b)}) {
+        chunk_state st;
+        st.a = part.first;
+        st.b = part.second;
+        if (!decode(st))
+            return false;
+        st.looping = excessive_repetition(st.ids);
+        if (st.looping && st.b - st.a >= 2 * sr) {
+            if (!decode_in_parts(s, st.a, st.b, sr, hop, decode, out))
+                return false;
+        } else {
+            out.push_back(std::move(st));
+        }
+    }
+    return true;
+}
+
 // _place_word_boundaries: starts/ends on the spectrogram frames, start_1 < end_1 <=
 // start_2 < ..., each word >= min_dur frames, each boundary within `window` of its
 // anchor, maximizing the summed log-sigmoid scores minus penalty * distance.
@@ -2872,6 +2921,11 @@ extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_si
     c->params.beam_size = beam_size > 1 ? beam_size : 1;
 }
 
+extern "C" void cohere_v2_set_chunk_seconds(struct cohere_v2_context* c, int seconds) {
+    if (c)
+        c->chunk_s = std::max(0, seconds);
+}
+
 extern "C" void cohere_v2_set_frequency_penalty(struct cohere_v2_context* c, float penalty) {
     if (c)
         c->frequency_penalty = penalty > 0.0f ? penalty : 0.0f;
@@ -2990,17 +3044,31 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     auto ms = [](clk::time_point x, clk::time_point y) {
         return std::chrono::duration<double, std::milli>(y - x).count();
     };
-    const auto spans = chunks(samples, n, hp.sample_rate, hp.max_clip_s, hp.chunk_search_s);
+    const int clip_s = c->chunk_s > 0 ? std::min(c->chunk_s, hp.max_clip_s) : hp.max_clip_s;
+    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s);
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
         (c->batch > 1 && c->params.beam_size <= 1 && !c->flash && spans.size() > 1) ? (size_t)c->batch : 1;
-    struct chunk_state {
-        int a = 0, b = 0, T = 0, T_enc = 0;
-        std::vector<float> mel, enc, h_ctc, h_wb; // h_*: the timestamp heads' logits (CTC, word boundary)
-        std::vector<int32_t> ids;
-        std::vector<float> lp;
-        double mel_ms = 0, enc_ms = 0, dec_ms = 0;
+    auto encode = [&](chunk_state& st) {
+        const auto t0 = clk::now();
+        st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T);
+        const auto t1 = clk::now();
+        const bool ok = st.T > 0 && run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
+                                                want_words ? &st.h_ctc : nullptr, want_words ? &st.h_wb : nullptr);
+        st.mel_ms = ms(t0, t1);
+        st.enc_ms = ms(t1, clk::now());
+        return ok;
+    };
+    auto decode_part = [&](chunk_state& st) {
+        if (!encode(st))
+            return false;
+        const auto t0 = clk::now();
+        if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+            return false;
+        retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+        st.dec_ms = ms(t0, clk::now());
+        return true;
     };
     for (size_t g0 = 0; g0 < spans.size(); g0 += group) {
         const size_t g1 = std::min(spans.size(), g0 + group);
@@ -3009,16 +3077,10 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             auto& st = cs[k];
             st.a = spans[g0 + k].first;
             st.b = spans[g0 + k].second;
-            const auto t_mel = clk::now();
-            st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T);
-            const auto t_enc = clk::now();
-            if (st.T <= 0 || !run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
-                                          want_words ? &st.h_ctc : nullptr, want_words ? &st.h_wb : nullptr))
+            if (!encode(st))
                 return nullptr;
-            const auto t_dec = clk::now();
-            st.mel_ms = ms(t_mel, t_enc);
-            st.enc_ms = ms(t_enc, t_dec);
             if (group == 1) {
+                const auto t_dec = clk::now();
                 if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
                     return nullptr;
                 st.dec_ms = ms(t_dec, clk::now());
@@ -3049,20 +3111,41 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             for (auto& st : cs)
                 st.dec_ms = dt;
         }
+        std::vector<chunk_state> done;
         for (auto& st : cs) {
-            // Retry only pathological chunks, using the encoder output we
-            // already have. This also covers batched greedy output. Keep the
-            // original tokens/probabilities if the bounded retry fails or
-            // still loops; never truncate repetitions and call that recovery.
-            if (excessive_repetition(st.ids)) {
-                const auto retry_start = clk::now();
-                const bool recovered = retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
-                st.dec_ms += ms(retry_start, clk::now());
-                if (c->params.verbosity > 0)
-                    fprintf(stderr, "%s: repetitive decode at %.2f-%.2f s; %s\n", kTag, st.a / (double)hp.sample_rate,
-                            st.b / (double)hp.sample_rate,
-                            recovered ? "replaced by one beam-5 retry" : "retained original output; review this chunk");
+            // Retry only pathological chunks: first with beam 5 on the encoder
+            // output we already have (this also covers batched greedy output),
+            // then in parts. Never truncate repetitions and call that recovery.
+            if (!excessive_repetition(st.ids)) {
+                done.push_back(std::move(st));
+                continue;
             }
+            const double t0 = st.a / (double)hp.sample_rate, t1 = st.b / (double)hp.sample_rate;
+            const auto retry_start = clk::now();
+            const bool recovered = retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+            st.dec_ms += ms(retry_start, clk::now());
+            std::vector<chunk_state> parts;
+            if (recovered || !decode_in_parts(samples, st.a, st.b, hp.sample_rate, hp.hop, decode_part, parts)) {
+                st.looping = !recovered;
+                parts.clear();
+                parts.push_back(std::move(st));
+            }
+            if (c->params.verbosity > 0) {
+                if (recovered)
+                    fprintf(stderr, "%s: repetitive decode at %.2f-%.2f s; replaced by one beam-5 retry\n", kTag, t0,
+                            t1);
+                else if (parts.size() > 1)
+                    fprintf(stderr, "%s: repetitive decode at %.2f-%.2f s; decoded again in %zu parts\n", kTag, t0, t1,
+                            parts.size());
+            }
+            for (auto& p : parts) {
+                if (p.looping) // the text is wrong here: say so at every verbosity
+                    fprintf(stderr, "%s: warning: repetitive decode at %.2f-%.2f s not recovered; review this part\n",
+                            kTag, p.a / (double)hp.sample_rate, p.b / (double)hp.sample_rate);
+                done.push_back(std::move(p));
+            }
+        }
+        for (auto& st : done) {
             const auto t_ts = clk::now();
             const std::string t = detok(c->m, st.ids);
             if (c->params.verbosity > 1)
