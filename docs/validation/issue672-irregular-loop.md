@@ -46,10 +46,30 @@ the report was run on two of the cuts and ends in "t'as ta tablette, tu lis".
 
 - When beam 5 loops as well, the original tokens are kept and the log says so.
   That is most likely with Q4_K. Nothing is truncated.
-- F16 loops on 11 of 50 decodes: the reported "F16 does not" holds for one cut.
+- The report that F16 and transformers do not loop holds for single cuts only:
+  both do at other offsets (next section).
 - The failing set varies with the CPU: the same cuts gave other Q4_K loops on
   Intel and AMD runners.
 - Not tested: CUDA, Metal, the 2B model, other languages with a loop of this kind.
+
+## transformers loops too
+
+The same 50 decodes, greedy, without any retry, on CPU with transformers 5.27.1:
+
+| Engine | Loops | Same tokens as transformers fp32 |
+|---|---|---|
+| transformers, fp32 | 12 | - |
+| transformers, bf16 (the checkpoint's type) | 12 | 28 |
+| CrispASR F16 | 11 | 43 |
+| CrispASR Q8_0 | 14 | 28 |
+
+So the loop belongs to the model. Stage by stage against transformers fp32, with
+dither off, F16 agrees to rounding when given the same input: encoder output
+within 2e-5, projector within 4e-6, logits within 0.033. From our own mel the
+logits differ by up to 0.17, because the checkpoint's window and filterbank are
+rounded to bf16 and transformers computes them instead; that is a separate fix
+and does not cause the loops. Every F16 split from transformers happened where
+its two best tokens were less than 0.05 apart.
 
 ## Frequency penalty
 
@@ -64,4 +84,5 @@ penalized over the whole chunk. Beam 5 is the better choice.
 transformers decodes greedily to `max_length` 512 without a penalty.
 transcribe.cpp (`fcdf11c`) stops exact loops in other families, and documents
 that `cohere_v2` has no such stop. audio.cpp (`6358c44`) has an optional guard
-for exact loops and replays in Nemotron only. None handles an irregular loop.
+for exact loops and replays in Nemotron only. None handles an
+irregular loop.

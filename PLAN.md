@@ -2,8 +2,9 @@
 
 - `fix/cohere-v2-irregular-loop-672` (2026-12-14): the #668 beam-5 retry needed
   32 exact repeats and missed loops that never become periodic. It now also
-  fires on 128 tokens with at most 40 distinct ones. F16 loops too, so this is
-  not only a quantization problem. `--frequency-penalty` /
+  fires on 128 tokens with at most 40 distinct ones. transformers
+  loops as often (12 of 50 decodes, our F16 11), so this is the model and not
+  the port. `--frequency-penalty` /
   `set_frequency_penalty` now reach `cohere_v2`.
 - Nano on the reporter's clip cut at 25 offsets, two modes, three precisions:
   34 of 43 loops recovered (Q8_0 13/14, F16 10/11, Q4_K 11/18), no change to
