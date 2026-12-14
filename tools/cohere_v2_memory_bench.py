@@ -5,10 +5,16 @@ import csv
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import statistics
 import subprocess
 import sys
 import wave
+
+
+# The exact mel window (#677) moved scores by 0.0041 and word times by 0.02 s.
+MAX_SCORE_CHANGE = 0.02
+MAX_TIME_CHANGE = 0.0401  # four 10 ms frames
 
 
 def audio(path):
@@ -24,6 +30,31 @@ def audio(path):
 def require(condition, reason):
     if not condition:
         raise RuntimeError(reason)
+
+
+def calls(data):
+    """Per call: (text, token ids, words), then token scores and word times."""
+    for line in data.decode().splitlines():
+        text, n_tokens, n_words, *rest = shlex.split(line)
+        tokens, words = rest[:2 * int(n_tokens)], rest[2 * int(n_tokens):]
+        require(len(tokens) == 2 * int(n_tokens) and len(words) == 3 * int(n_words), "malformed output line")
+        yield ((text, tokens[::2], words[::3]), [float.fromhex(x) for x in tokens[1::2]],
+               [float.fromhex(x) for i, x in enumerate(words) if i % 3])
+
+
+def compare_to_base(base, head):
+    """Text, tokens and words must not change. Scores and times may move a little, for a PR that changes the
+    numerics on purpose; the result says whether they did."""
+    if base == head:
+        return "Base and head outputs matched exactly."
+    base, head = list(calls(base)), list(calls(head))
+    require([c[0] for c in base] == [c[0] for c in head], "head changed text, tokens or words")
+    score, time = (max((abs(x - y) for b, h in zip(base, head) for x, y in zip(b[k], h[k])), default=0.0)
+                   for k in (1, 2))
+    require(score <= MAX_SCORE_CHANGE, f"head changed a token score by {score:.4f}")
+    require(time <= MAX_TIME_CHANGE, f"head moved a word time by {time:.3f} s")
+    return (f"Base and head text, tokens and words matched. NOT bit-identical: token scores moved by up to "
+            f"{score:.4f}, word times by up to {time:.3f} s. Expected only if the PR changes the numerics.")
 
 
 def measure(args, name, settings):
@@ -91,10 +122,13 @@ def main():
         data, summary = measure(args, name, settings)
         summaries.append(summary)
         if name == "base":
-            reference = data
-        elif name in ("head", "trim"):
-            require(data == reference, f"{name} changed text, tokens, scores or timestamps")
-    summaries.extend(["", "Base, head and trim outputs matched exactly. "
+            base = data
+        elif name == "head":
+            head, verdict = data, compare_to_base(base, data)
+        elif name == "trim":
+            # Same build, so memory handling alone: no tolerance.
+            require(data == head, "trim changed text, tokens, scores or timestamps")
+    summaries.extend(["", f"{verdict} Head and trim outputs matched exactly. "
                       "Serial runs are measured separately. The 15 s limit changes chunk boundaries."])
     markdown = "\n".join(summaries) + "\n"
     (args.out / "summary.md").write_text(markdown)
