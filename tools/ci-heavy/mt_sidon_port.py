@@ -7,7 +7,7 @@ track. Uploads nothing; the GGUFs and reference archives are in the artifact.
 
   gh workflow run heavy-cpu.yml --ref <branch> -f script=tools/ci-heavy/mt_sidon_port.py \\
     -f pip="torch==2.8.0 torchaudio==2.8.0 transformers==4.56.1 lightning descript-audio-codec==1.0.0 scipy \\
-            safetensors huggingface_hub gguf soundfile omegaconf"
+            safetensors huggingface_hub gguf soundfile omegaconf hydra-core peft torchmetrics"
 
 On a CUDA machine, `--cuda` builds with CUDA and runs every check on both devices.
 """
