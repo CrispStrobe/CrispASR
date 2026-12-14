@@ -7730,6 +7730,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         const std::string src = lang_set ? lang : s->source_language;
         if (s->beam_size_explicit)
             cohere_v2_set_beam_size(s->cohere_v2_ctx, s->beam_size);
+        cohere_v2_set_frequency_penalty(s->cohere_v2_ctx, s->frequency_penalty);
         cohere_v2_result* cr = cohere_v2_transcribe_with_timestamps(
             s->cohere_v2_ctx, pcm, n_samples, src.empty() ? nullptr : src.c_str(),
             s->transcript_mode.empty() ? nullptr : s->transcript_mode.c_str(), s->word_timestamps);

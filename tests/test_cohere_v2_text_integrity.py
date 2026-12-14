@@ -7,6 +7,7 @@ It tests real grouping, normalization and detokenization, not ASR accuracy.
 import ctypes
 import os
 from pathlib import Path
+import random
 import subprocess
 import tempfile
 import unittest
@@ -32,6 +33,7 @@ class CohereV2TextIntegrity(unittest.TestCase):
 #include <unordered_map>
 #include <vector>
 #include "cohere_v2_hotwords.h"
+#include "core/asr_context_bias.h"
 #include "core/utf8.h"
 using cohere_v2_hotwords::kSpmWord;
 struct model {
@@ -54,6 +56,8 @@ struct model {
 struct cohere_v2_context {
     model m;
     struct { int beam_size = 1, max_new_tokens = 0; } params;
+    core_context_bias::Trie hotword_trie;
+    float hotword_boost = 2.0f, frequency_penalty = 0.0f;
     std::vector<int32_t> next_ids;
     bool fail = false;
     int calls = 0, used_beam = 0, used_limit = -1;
@@ -71,6 +75,7 @@ bool greedy(cohere_v2_context* c, const float*, int, const std::vector<int32_t>&
 }
 '''
         code += definition(source, 'bool retry_repetitive_decode(') + '\n'
+        code += definition(source, 'int pick_token(') + '\n'
         code += r'''
 static model fixture() {
     model m;
@@ -122,6 +127,19 @@ extern "C" const char* decode_bytes(const unsigned char* bytes, int n) {
 extern "C" bool needs_retry(const int32_t* ids, int n) {
     return excessive_repetition(std::vector<int32_t>(ids, ids + n));
 }
+// Greedy steps over constant logits: the pick and the per-token counts only.
+extern "C" void penalized_picks(float penalty, const float* logits, int V, int32_t* out, int steps) {
+    cohere_v2_context c;
+    c.frequency_penalty = penalty;
+    core_context_bias::MatchState hw;
+    std::vector<int> counts(penalty > 0.0f ? V : 0);
+    std::vector<float> scratch;
+    for (int i = 0; i < steps; ++i) {
+        out[i] = pick_token(&c, hw, counts, logits, V, scratch);
+        if (!counts.empty())
+            counts[out[i]]++;
+    }
+}
 extern "C" int retry_policy(int scenario, int beam, int* state) {
     cohere_v2_context c;
     c.m = fixture();
@@ -161,6 +179,9 @@ extern "C" int retry_policy(int scenario, int beam, int* state) {
         cls.lib.decode_bytes.restype = ctypes.c_char_p
         cls.lib.needs_retry.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.c_int]
         cls.lib.needs_retry.restype = ctypes.c_bool
+        cls.lib.penalized_picks.argtypes = [ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.c_int,
+                                            ctypes.POINTER(ctypes.c_int32), ctypes.c_int]
+        cls.lib.penalized_picks.restype = None
         cls.lib.retry_policy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
         cls.lib.retry_policy.restype = ctypes.c_int
 
@@ -227,6 +248,41 @@ extern "C" int retry_policy(int scenario, int beam, int* state) {
         for ids in ([1] + [10] * 183 + [2, 3], [1] + [11] * 505,
                     [1] + [20, 21] * 68 + [0xE5] * 177):
             self.assertTrue(self.retry(ids))
+
+    def test_issue_672_irregular_loop_triggers_retry(self):
+        # #672 never settles into a cycle: a few tokens in changing order, up
+        # to the token limit or ended by EOS. Speech before it is unaffected.
+        rng = random.Random(672)
+        speech = list(range(100, 400))
+        for distinct in (8, 33, 40):
+            loop = [rng.randrange(distinct) for _ in range(190)]
+            with self.subTest(distinct=distinct):
+                self.assertTrue(self.retry(speech + loop))
+                self.assertTrue(self.retry(speech + loop + speech[:50]))
+
+    def test_low_diversity_speech_does_not_trigger_retry(self):
+        # 48 distinct in 128 tokens is the least measured in natural speech
+        # (Japanese, #668); short repetitive passages stay below the window.
+        rng = random.Random(672)
+        cycle = list(range(48))
+        ids = []
+        for _ in range(8):
+            rng.shuffle(cycle)
+            ids += cycle
+        self.assertGreater(min(len(set(ids[i:i + 128])) for i in range(len(ids) - 127)), 40)
+        self.assertFalse(self.retry(ids))
+        self.assertFalse(self.retry([rng.randrange(20) for _ in range(100)] + list(range(100, 300))))
+
+    def picks(self, penalty, logits, steps):
+        out = (ctypes.c_int32 * steps)()
+        self.lib.penalized_picks(penalty, (ctypes.c_float * len(logits))(*logits), len(logits), out, steps)
+        return list(out)
+
+    def test_frequency_penalty_changes_greedy_picks(self):
+        logits = [1.0, .7, -5.0]
+        self.assertEqual(self.picks(0.0, logits, 4), [0, 0, 0, 0])
+        # 1.0, then 0.6 < 0.7, then 0.6 > 0.3, then 0.2 < 0.3
+        self.assertEqual(self.picks(0.4, logits, 4), [0, 1, 0, 1])
 
     def test_natural_repetitions_do_not_trigger_retry(self):
         for ids in ([], [1, 2, 3], [1] + [20, 21] * 10 + [2, 3],
