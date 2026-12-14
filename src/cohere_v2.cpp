@@ -187,6 +187,7 @@ struct cohere_v2_context {
     // own "^weight" to the token that completes it.
     core_context_bias::Trie hotword_trie;
     float hotword_boost = 2.0f;
+    float frequency_penalty = 0.0f; // greedy: subtracted per earlier occurrence in the chunk; 0 = off
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -1769,19 +1770,24 @@ float log_softmax_at(const std::vector<float>& l, int i) {
     return l[i] - mx - (float)std::log(s);
 }
 
-// The greedy pick from `logits` (V of them). With hotwords, the argmax of a biased copy (in `scratch`), so the
-// log-probabilities reported stay those of the model.
-int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& hw, const float* logits, int V,
-               std::vector<float>& scratch) {
-    if (c->hotword_trie.empty())
+// The greedy pick from `logits` (V of them). With hotwords or a frequency penalty, the argmax of an adjusted copy
+// (in `scratch`), so the log-probabilities reported stay those of the model. `counts`: how often each token was
+// generated so far in this chunk, empty without a penalty. EOS is never generated, so never penalized.
+int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& hw, const std::vector<int>& counts,
+               const float* logits, int V, std::vector<float>& scratch) {
+    if (c->hotword_trie.empty() && counts.empty())
         return (int)(std::max_element(logits, logits + V) - logits);
     scratch.assign(logits, logits + V);
+    for (size_t i = 0; i < counts.size(); i++)
+        scratch[i] -= c->frequency_penalty * (float)counts[i];
     // Not core_context_bias::apply_bias, which gives every step of a match the same bonus. Measured on a 74 min
     // French meeting with 29 domain terms (greedy, Nano q8_0): without hotwords 113 of them were written right;
     // apply_bias with 2 (and 2 more on the completing token, as Parakeet builds its trie) 120; 2 to start and 4
     // to continue 126, with 2 written where something else was said; apply_bias with 3 made the decoder loop
     // ("de choix de choix de choix ...").
-    core_context_bias::apply_bias_ar(c->hotword_trie, hw, scratch.data(), V, c->hotword_boost, 2.0f * c->hotword_boost);
+    if (!c->hotword_trie.empty())
+        core_context_bias::apply_bias_ar(c->hotword_trie, hw, scratch.data(), V, c->hotword_boost,
+                                         2.0f * c->hotword_boost);
     return (int)(std::max_element(scratch.begin(), scratch.end()) - scratch.begin());
 }
 
@@ -1893,14 +1899,17 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     int spec_slot = 1, spec_n_past = -1;
     // A biased pick can differ from the device's argmax: the K-step checks below then drop the block.
     core_context_bias::MatchState hw;
+    std::vector<int> counts(c->frequency_penalty > 0.0f ? (size_t)hp.vocab : 0);
     std::vector<float> scratch;
     for (int step = 0; step < limit; step++) {
         if (all_logits)
             all_logits->insert(all_logits->end(), logits.begin(), logits.end());
-        const int t = pick_token(c, hw, logits.data(), (int)logits.size(), scratch);
+        const int t = pick_token(c, hw, counts, logits.data(), (int)logits.size(), scratch);
         if (t == hp.eos)
             break;
         out.push_back(t);
+        if (!counts.empty())
+            counts[(size_t)t]++;
         core_context_bias::advance(c->hotword_trie, hw, t);
         if (logprobs)
             logprobs->push_back(log_softmax_at(logits, t));
@@ -2087,6 +2096,7 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
     std::vector<std::vector<int32_t>> dev;
     size_t pi = 0;
     std::vector<core_context_bias::MatchState> hws(B);
+    std::vector<std::vector<int>> counts(B, std::vector<int>(c->frequency_penalty > 0.0f ? (size_t)V : 0));
     std::vector<float> scratch;
     for (int step = 0; step < limit; step++) {
         ids.assign(B, hp.eos);
@@ -2095,12 +2105,14 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
             if (done[b])
                 continue;
             const std::vector<float> lb(logits.begin() + (size_t)b * V, logits.begin() + (size_t)(b + 1) * V);
-            const int t = pick_token(c, hws[b], lb.data(), V, scratch);
+            const int t = pick_token(c, hws[b], counts[b], lb.data(), V, scratch);
             if (t == hp.eos) {
                 done[b] = 1;
                 continue;
             }
             outs[b].push_back(t);
+            if (!counts[b].empty())
+                counts[b][(size_t)t]++;
             core_context_bias::advance(c->hotword_trie, hws[b], t);
             lps[b].push_back(log_softmax_at(lb, t));
             ids[b] = t;
@@ -2493,10 +2505,16 @@ std::vector<word_labels> map_to_ctc_labels(const model& m, const std::string& te
     return out;
 }
 
-// A retry trigger, never a text-deletion rule. Require 32 consecutive repeats
-// of a short token cycle, comfortably beyond ordinary repeated speech such as
-// the 9-10 occurrences of 来た in #668. Inspect the entire sequence: a loop may
-// end before EOS, so a tail-only test misses the reported 183-token あ run.
+// A retry trigger, never a text-deletion rule. Either of:
+//  - 32 consecutive repeats of a short token cycle, comfortably beyond ordinary
+//    repeated speech such as the 9-10 occurrences of 来た in #668;
+//  - 128 consecutive tokens drawn from at most 40 distinct ones. A loop need not
+//    be periodic: #672 ends in "c'est, c, cest, quand,, que,,,, je dis,,". On
+//    that clip cut at 25 offsets, 50 of 54 runaway decodes (F16, Q8_0, Q4_K) had
+//    <= 33 distinct; an hour of spontaneous French never had < 52, and the
+//    Japanese of #668 never < 48.
+// Inspect the entire sequence: a loop may end before EOS, so a tail-only test
+// misses the reported 183-token あ run.
 bool excessive_repetition(const std::vector<int32_t>& ids) {
     constexpr size_t min_repeats = 32;
     for (size_t period = 1; period <= 4; ++period) {
@@ -2506,6 +2524,18 @@ bool excessive_repetition(const std::vector<int32_t>& ids) {
             if (matching >= period * (min_repeats - 1))
                 return true;
         }
+    }
+    constexpr size_t window = 128, max_distinct = 40;
+    std::unordered_map<int32_t, int> in_window;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        ++in_window[ids[i]];
+        if (i >= window) {
+            const auto old = in_window.find(ids[i - window]);
+            if (--old->second == 0)
+                in_window.erase(old);
+        }
+        if (i + 1 >= window && in_window.size() <= max_distinct)
+            return true;
     }
     return false;
 }
@@ -2840,6 +2870,11 @@ extern "C" void cohere_v2_set_hotwords(struct cohere_v2_context* c, const char**
 
 extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_size) {
     c->params.beam_size = beam_size > 1 ? beam_size : 1;
+}
+
+extern "C" void cohere_v2_set_frequency_penalty(struct cohere_v2_context* c, float penalty) {
+    if (c)
+        c->frequency_penalty = penalty > 0.0f ? penalty : 0.0f;
 }
 
 extern "C" bool cohere_v2_is_supported_language(struct cohere_v2_context* c, const char* language) {

@@ -70,6 +70,9 @@ void cohere_v2_result_free(struct cohere_v2_result* r);
 char* cohere_v2_transcribe(struct cohere_v2_context* ctx, const float* samples, int n_samples, const char* language);
 
 void cohere_v2_set_beam_size(struct cohere_v2_context* ctx, int beam_size); // <= 1: greedy
+// Greedy decoding: subtract `penalty` from a token's logit for each time it was already generated in the chunk.
+// <= 0 (default): off. Beam search ignores it, including the beam-5 retry of a looping chunk.
+void cohere_v2_set_frequency_penalty(struct cohere_v2_context* ctx, float penalty);
 // Contextual biasing, with the same arguments as parakeet_set_hotwords: in greedy decoding `boost` (default 2)
 // is added to a starting token with at least two Unicode letters or numbers. Each continuation gets 2 * boost,
 // even after a weaker start. Each matching "word^weight" adds its weight once upon completion.
