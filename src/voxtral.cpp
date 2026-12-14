@@ -950,6 +950,19 @@ extern "C" voxtral_context* voxtral_init_from_file(const char* path, voxtral_con
     return ctx;
 }
 
+// Frees the KV cache and leaves the context with none, so the next
+// voxtral_kv_init allocates afresh.
+static void voxtral_kv_release(voxtral_context* ctx) {
+    if (ctx->kv_buf)
+        ggml_backend_buffer_free(ctx->kv_buf);
+    if (ctx->kv_ctx)
+        ggml_free(ctx->kv_ctx);
+    ctx->kv_buf = nullptr;
+    ctx->kv_ctx = nullptr;
+    ctx->kv_k = ctx->kv_v = nullptr;
+    ctx->kv_max_ctx = 0;
+}
+
 extern "C" void voxtral_free(voxtral_context* ctx) {
     if (!ctx)
         return;
@@ -963,10 +976,7 @@ extern "C" void voxtral_free(voxtral_context* ctx) {
         ggml_free(ctx->cached_enc_ctx);
     if (ctx->sched)
         ggml_backend_sched_free(ctx->sched);
-    if (ctx->kv_buf)
-        ggml_backend_buffer_free(ctx->kv_buf);
-    if (ctx->kv_ctx)
-        ggml_free(ctx->kv_ctx);
+    voxtral_kv_release(ctx);
     if (ctx->fused_buf)
         ggml_backend_buffer_free(ctx->fused_buf);
     if (ctx->fused_ctx)
@@ -1145,11 +1155,15 @@ static ggml_cgraph* voxtral_build_graph_embed(voxtral_context* ctx, int n_tokens
 extern "C" bool voxtral_kv_init(voxtral_context* ctx, int max_ctx) {
     if (!ctx || max_ctx <= 0)
         return false;
-    if (ctx->kv_k)
+    // Keep a cache that is large enough; regrow a smaller one, as funasr and
+    // mimo_asr do. A session that first transcribes a short clip and then a
+    // long one would otherwise decode past the end of the first cache.
+    if (ctx->kv_k && ctx->kv_max_ctx >= max_ctx)
         return true;
     // Cached step graphs hold views into kv_k/kv_v; drop them before the
-    // buffers below are (re)allocated.
+    // buffers are freed and reallocated.
     ctx->step_cache.clear();
+    voxtral_kv_release(ctx);
     // Opt-in until measured on voxtral's geometry. core/step_graph_cache.h
     // explains why the funasr-measured width of 16 is not transferable.
     ctx->step_cache.enabled = false;
@@ -1181,6 +1195,7 @@ extern "C" bool voxtral_kv_init(voxtral_context* ctx, int max_ctx) {
     ctx->kv_buf = ggml_backend_alloc_buffer(kv_backend, kb + vb);
     if (!ctx->kv_buf) {
         fprintf(stderr, "voxtral: kv alloc failed\n");
+        voxtral_kv_release(ctx); // no half-built cache for the next call to reuse
         return false;
     }
     char* base = (char*)ggml_backend_buffer_get_base(ctx->kv_buf);
