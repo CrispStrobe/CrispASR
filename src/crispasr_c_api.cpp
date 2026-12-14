@@ -2053,7 +2053,7 @@ struct crispasr_session {
     // autochunk_enabled: -1 = unset (use CRISPASR_SESSION_AUTOCHUNK or default true),
     //                     0 = explicitly disabled,
     //                     1 = explicitly enabled.
-    // autochunk_seconds:  0 = unset (use CRISPASR_SESSION_CHUNK_SECONDS or default 30),
+    // autochunk_seconds:  0 = unset (use CRISPASR_SESSION_CHUNK_SECONDS or the backend default),
     //                    >0 = explicit chunk window in seconds.
     int autochunk_enabled = -1;
     int autochunk_seconds = 0;
@@ -5680,25 +5680,44 @@ template <typename Ctx>
 static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamilyOps<Ctx>& ops, const float* pcm,
                                                    int n_samples, const std::string& language,
                                                    const std::string& ask = std::string(), int beam_size = 1,
-                                                   float temperature = 0.0f, uint64_t seed = 0) {
+                                                   float temperature = 0.0f, uint64_t seed = 0, int max_new = 512) {
     auto* r = new crispasr_session_result();
     r->segments.reserve(1);
 
-    // 1. Mel spectrogram.
-    int n_mels = 0, T_mel = 0;
-    float* mel = ops.compute_mel(ctx, pcm, n_samples, &n_mels, &T_mel);
-    if (!mel) {
-        delete r;
-        return nullptr;
-    }
-
-    // 2. Audio encoder.
-    int N_enc = 0, enc_dim = 0;
-    float* audio_embeds = ops.run_encoder(ctx, mel, n_mels, T_mel, &N_enc, &enc_dim);
-    std::free(mel);
-    if (!audio_embeds) {
-        delete r;
-        return nullptr;
+    // 1.+2. Mel spectrogram and audio encoder, one 30 s window at a time (the
+    // encoder takes 3000 mel frames). The windows' embeddings are concatenated
+    // into one audio run that the LLM decodes in one context, as the CLI's
+    // crispasr_run_voxtral_style_pipeline_streamed does. Up to 30 s (and for
+    // an empty buffer) this is the single call it was before.
+    constexpr int kWindowSamples = 30 * 16000;
+    const int n_windows = std::max(1, (n_samples + kWindowSamples - 1) / kWindowSamples);
+    std::vector<float> audio_embeds;
+    int N_enc = 0, enc_dim = 0, n_per_window = 0;
+    for (int w = 0; w < n_windows; w++) {
+        const int start = w * kWindowSamples;
+        const int len = std::min(kWindowSamples, n_samples - start);
+        int n_mels = 0, T_mel = 0;
+        float* mel = ops.compute_mel(ctx, pcm + start, len, &n_mels, &T_mel);
+        if (!mel) {
+            delete r;
+            return nullptr;
+        }
+        int n_win = 0, dim = 0;
+        float* emb = ops.run_encoder(ctx, mel, n_mels, T_mel, &n_win, &dim);
+        std::free(mel);
+        if (!emb || (w > 0 && (dim != enc_dim || n_win != n_per_window))) {
+            std::free(emb);
+            delete r;
+            return nullptr;
+        }
+        if (w == 0) {
+            n_per_window = n_win;
+            audio_embeds.reserve((size_t)n_windows * (size_t)n_win * (size_t)dim);
+        }
+        enc_dim = dim;
+        N_enc += n_win;
+        audio_embeds.insert(audio_embeds.end(), emb, emb + (size_t)n_win * (size_t)dim);
+        std::free(emb);
     }
 
     // 3. Tokenize prefix + build audio-pad run + tokenize suffix.
@@ -5723,7 +5742,6 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
             std::free(pref_ids);
         if (suf_ids)
             std::free(suf_ids);
-        std::free(audio_embeds);
         delete r;
         return nullptr;
     }
@@ -5733,7 +5751,6 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
     std::free(pref_ids);
     if (!pref_embeds) {
         std::free(suf_ids);
-        std::free(audio_embeds);
         delete r;
         return nullptr;
     }
@@ -5743,7 +5760,6 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
     std::free(suf_ids);
     if (!suf_embeds) {
         std::free(pref_embeds);
-        std::free(audio_embeds);
         delete r;
         return nullptr;
     }
@@ -5753,17 +5769,25 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
     const int total_tokens = n_pref + N_enc + n_suf;
     std::vector<float> spliced((size_t)total_tokens * (size_t)enc_dim);
     std::memcpy(spliced.data(), pref_embeds, (size_t)n_pref * (size_t)enc_dim * sizeof(float));
-    std::memcpy(spliced.data() + (size_t)n_pref * (size_t)enc_dim, audio_embeds,
+    std::memcpy(spliced.data() + (size_t)n_pref * (size_t)enc_dim, audio_embeds.data(),
                 (size_t)N_enc * (size_t)enc_dim * sizeof(float));
     std::memcpy(spliced.data() + (size_t)(n_pref + N_enc) * (size_t)enc_dim, suf_embeds,
                 (size_t)n_suf * (size_t)enc_dim * sizeof(float));
     std::free(pref_embeds);
-    std::free(audio_embeds);
     std::free(suf_embeds);
 
-    // 7. KV-cache prefill. Allow enough room for ~512 new tokens.
-    constexpr int kMaxNewTokens = 512;
-    if (!ops.kv_init(ctx, total_tokens + kMaxNewTokens + 16)) {
+    // 7. KV-cache prefill, with room for the decode budget `max_new`. Voxtral's
+    // LLM has a 32k-token context; refuse rather than run past it (about
+    // 25 min of audio in one call, reachable only with auto-chunking off).
+    constexpr int kVoxtralContext = 32768;
+    if (total_tokens + max_new + 16 > kVoxtralContext) {
+        fprintf(stderr,
+                "crispasr: voxtral: %d prompt + %d decode tokens exceed the %d-token context; enable auto-chunking\n",
+                total_tokens, max_new, kVoxtralContext);
+        delete r;
+        return nullptr;
+    }
+    if (!ops.kv_init(ctx, total_tokens + max_new + 16)) {
         delete r;
         return nullptr;
     }
@@ -5821,7 +5845,7 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
             return lg;
         };
         core_beam_decode::Config bcfg;
-        bcfg.max_new_tokens = kMaxNewTokens;
+        bcfg.max_new_tokens = max_new;
         bcfg.eos_id = ops.eos_id;
         bcfg.vocab_size = out_vocab;
         bcfg.beam_size = beam_size;
@@ -5840,7 +5864,7 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
         // once outside the loop so a fixed seed reproduces the whole sequence;
         // re-seeding per step would make every step draw from the same state.
         std::mt19937_64 rng(seed != 0 ? seed : (uint64_t)std::random_device{}());
-        for (int step = 0; step < kMaxNewTokens; ++step) {
+        for (int step = 0; step < max_new; ++step) {
             const float* last = logits + (size_t)(out_n_tok - 1) * (size_t)out_vocab;
             int best = core_greedy_decode::argmax(last, out_vocab);
             if (temperature > 0.0f)
@@ -5871,12 +5895,16 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
             std::free(logits);
     }
 
+    // One context over minutes of audio can fall into an n-gram loop; collapse
+    // it as the granite adapter and the auto-chunk merge do (#218).
     crispasr_session_seg seg;
-    seg.text = std::move(generated);
+    seg.text = core_ngram::fix_loops(generated);
     seg.t0 = 0;
     seg.t1 = (int64_t)((double)n_samples * 100.0 / 16000.0);
     seg.words = emit_words_from_tokens(toks);
     seg.tokens = std::move(toks);
+    filter_words_by_ngram_collapse(seg.words);
+    filter_tokens_by_ngram_collapse(seg.tokens);
     r->segments.push_back(std::move(seg));
     return r;
 }
@@ -5919,9 +5947,10 @@ static void session_apply_max_new_tokens(crispasr_session* s, int n);
 // grids can't be merged meaningfully); and audio at/under the window. Gate:
 // CRISPASR_SESSION_AUTOCHUNK=0 disables (default on — it fixes a degradation and
 // matches the CLI); CRISPASR_SESSION_CHUNK_SECONDS overrides the window. The
-// default window is a flat 30 s for every backend; CRISPASR_SESSION_PERBACKEND_CHUNK=1
-// opts into per-backend windows (F4: moonshine 20 s) — kept gated because it needs
-// more A/B (regressed the one long clip measured; see session_default_chunk_seconds).
+// default window is 30 s for every backend but voxtral (see session_default_chunk_seconds);
+// CRISPASR_SESSION_PERBACKEND_CHUNK=1 opts into per-backend windows (F4:
+// moonshine 20 s) — kept gated because it needs more A/B (regressed the one
+// long clip measured; see session_default_chunk_seconds).
 static crispasr_session_result* transcribe_autochunk(crispasr_session* s, const float* pcm, int n_samples,
                                                      const char* language) {
     const int SR = 16000;
@@ -8040,8 +8069,14 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         ops.token_text = &voxtral_token_text;
         ops.audio_pad_id = 24; // Tekken <audio_pad>
         ops.eos_id = 2;        // Tekken </s>
+        // Decode budget as in the CLI's streamed pipeline, ~8 tokens/s and at
+        // least 512, unless set_max_new_tokens_per_second chose others;
+        // set_max_new_tokens caps it.
+        const int max_new = core_session::compute_piece_max_tokens(
+            s->max_new_tokens_per_second > 0.0f ? s->max_new_tokens_per_second : 8.0f,
+            s->max_new_tokens_min > 0 ? s->max_new_tokens_min : 512, n_samples, 16000, s->max_new_tokens);
         auto* vr = run_voxtral_family(s->voxtral_ctx, ops, pcm, n_samples, lang, s->ask, s->beam_size, s->temperature,
-                                      s->seed);
+                                      s->seed, max_new);
         // Fire per-token callbacks from the voxtral result words.
         if (vr && s->token_cb) {
             int tok_idx = 0;

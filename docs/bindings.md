@@ -172,7 +172,11 @@ session tokens or other metadata; see the source audit linked above.
 > moonshine) don't degrade or hang on a single long pass. Disable with
 > `CRISPASR_SESSION_AUTOCHUNK=0`; window via `CRISPASR_SESSION_CHUNK_SECONDS`.
 > `transcribe_chunked` remains the explicit, tunable long-form control (and
-> parakeet has its own internal long-audio handling either way).
+> parakeet has its own internal long-audio handling either way). Voxtral's
+> window is 120 s: like the CLI, it encodes 30 s windows and decodes each piece
+> in one LLM context, so a piece comes back as one segment. Its decode budget
+> grows with the audio (`set_max_new_tokens_per_second` sets it,
+> `set_max_new_tokens` caps it).
 >
 > **Chunked long-form + progress (issue #208).** `transcribe_chunked` forces
 > the Parakeet backend through its bounded long-form path (inert on other

@@ -621,7 +621,7 @@ CRISPASR_API int crispasr_session_set_tts_cfg_scale(struct crispasr_session* s, 
 CRISPASR_API int crispasr_session_set_max_new_tokens(struct crispasr_session* s, int n);
 // Auto-chunking controls for long audio (issue #574).
 // enabled: 1 = enable, 0 = disable, < 0 = reset to default / env var.
-// chunk_seconds: > 0 sets chunk window in seconds; <= 0 resets to default (30 s).
+// chunk_seconds: > 0 sets chunk window in seconds; <= 0 resets to default (30 s; voxtral 120 s).
 CRISPASR_API int crispasr_session_set_autochunk(struct crispasr_session* s, int enabled, int chunk_seconds);
 // Piece-proportional token budget for chunked audio (issue #574).
 // rate > 0: each piece gets max(minimum, round(rate * piece_duration_seconds)).

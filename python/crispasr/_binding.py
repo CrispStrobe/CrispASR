@@ -2702,7 +2702,7 @@ class Session(SessionExtras):
         """Control session-level auto-chunking for long audio (> 30 s).
 
         When enabled (the default), long audio is sliced at quiet points into chunks
-        of up to `chunk_seconds` (default 30 s) before transcribing.
+        of up to `chunk_seconds` (default 30 s; 120 s for voxtral) before transcribing.
         Pass ``enabled=False`` to disable auto-chunking and pass audio to the model whole.
         Pass ``chunk_seconds > 0`` to customize the chunk window.
         """

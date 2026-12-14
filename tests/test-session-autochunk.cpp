@@ -51,13 +51,24 @@ TEST_CASE("degenerate inputs are safe", "[unit][session-autochunk]") {
 }
 
 // F4: per-backend default auto-chunk window (opt-in via CRISPASR_SESSION_PERBACKEND_CHUNK).
-TEST_CASE("per-backend window off (default): flat 30 s for every backend", "[unit][session-autochunk]") {
+TEST_CASE("per-backend window off (default): 30 s for every backend but voxtral", "[unit][session-autochunk]") {
     using core_session::session_default_chunk_seconds;
     REQUIRE(session_default_chunk_seconds("moonshine", false) == 30);
     REQUIRE(session_default_chunk_seconds("moonshine-streaming", false) == 30);
     REQUIRE(session_default_chunk_seconds("whisper", false) == 30);
     REQUIRE(session_default_chunk_seconds("qwen3", false) == 30);
     REQUIRE(session_default_chunk_seconds("", false) == 30);
+}
+
+TEST_CASE("voxtral keeps 120 s windows: it decodes its 30 s encoder windows in one context",
+          "[unit][session-autochunk]") {
+    using core_session::session_default_chunk_seconds;
+    REQUIRE(session_default_chunk_seconds("voxtral", false) == 120);
+    REQUIRE(session_default_chunk_seconds("voxtral", true) == 120);
+    // The realtime model is a different backend with its own streaming path.
+    REQUIRE(session_default_chunk_seconds("voxtral4b", false) == 30);
+    REQUIRE_FALSE(ac(true, "voxtral", 100, 120, false, false)); // under 2 min: one pass
+    REQUIRE(ac(true, "voxtral", 300, 120, false, false));       // 5 min: sliced
 }
 
 TEST_CASE("per-backend window on: short-segment models chunk smaller", "[unit][session-autochunk]") {
