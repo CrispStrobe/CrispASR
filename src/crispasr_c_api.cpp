@@ -5727,11 +5727,17 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
     // audio-LLM answers free-form ("Summarize the speaker's tone",
     // "What did they say about Z"). Without it: the historical
     // `[/INST]lang:<X>[TRANSCRIBE]` template that asks for a verbatim
-    // transcript in the target language.
+    // transcript in the target language. "auto" leaves the lang: marker
+    // out, which is the model's own request for detecting the language
+    // (mistral_common's TranscriptionRequest without a language).
     const char* prefix = "<s>[INST][BEGIN_AUDIO]";
-    const std::string suffix =
-        !ask.empty() ? std::string("[/INST]") + ask
-                     : std::string("[/INST]lang:") + (language.empty() ? "en" : language) + "[TRANSCRIBE]";
+    std::string suffix = "[/INST]";
+    if (!ask.empty())
+        suffix += ask;
+    else if (language == "auto")
+        suffix += "[TRANSCRIBE]";
+    else
+        suffix += "lang:" + (language.empty() ? std::string("en") : language) + "[TRANSCRIBE]";
 
     int n_pref = 0;
     int32_t* pref_ids = ops.tokenize(ctx, prefix, &n_pref);
@@ -8069,14 +8075,15 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         ops.token_text = &voxtral_token_text;
         ops.audio_pad_id = 24; // Tekken <audio_pad>
         ops.eos_id = 2;        // Tekken </s>
+        const std::string eff_lang = lang_set ? lang : (s->source_language.empty() ? "en" : s->source_language);
         // Decode budget as in the CLI's streamed pipeline, ~8 tokens/s and at
         // least 512, unless set_max_new_tokens_per_second chose others;
         // set_max_new_tokens caps it.
         const int max_new = core_session::compute_piece_max_tokens(
             s->max_new_tokens_per_second > 0.0f ? s->max_new_tokens_per_second : 8.0f,
             s->max_new_tokens_min > 0 ? s->max_new_tokens_min : 512, n_samples, 16000, s->max_new_tokens);
-        auto* vr = run_voxtral_family(s->voxtral_ctx, ops, pcm, n_samples, lang, s->ask, s->beam_size, s->temperature,
-                                      s->seed, max_new);
+        auto* vr = run_voxtral_family(s->voxtral_ctx, ops, pcm, n_samples, eff_lang, s->ask, s->beam_size,
+                                      s->temperature, s->seed, max_new);
         // Fire per-token callbacks from the voxtral result words.
         if (vr && s->token_cb) {
             int tok_idx = 0;
