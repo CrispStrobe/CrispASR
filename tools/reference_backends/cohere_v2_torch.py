@@ -73,18 +73,28 @@ def apply_rope(x, cos, sin):  # x: [H, T, D], NEOX / rotate_half convention
 # ---------------------------------------------------------------------------
 
 
+def slaney_fb(sr, n_fft, n_mels):  # [n_mels, n_freqs], as transformers.audio_utils.mel_filter_bank
+    step = np.log(6.4) / 27
+    mels = np.linspace(0.0, 15 + np.log(sr / 2 / 1000) / step, n_mels + 2)
+    hz = np.where(mels >= 15, 1000 * np.exp(step * (mels - 15)), mels * 200 / 3)
+    f, d = np.linspace(0, sr / 2, n_fft // 2 + 1), np.diff(hz)
+    up, down = (f - hz[:-2, None]) / d[:-1, None], (hz[2:, None] - f) / d[1:, None]
+    return torch.from_numpy((np.maximum(0, np.minimum(up, down)) * (2 / (hz[2:] - hz[:-2]))[:, None]).astype(np.float32))
+
+
 def log_mel(audio, W, fe):
     x = torch.from_numpy(audio.astype(np.float32))
     n = x.shape[0]
     x = torch.cat([x[:1], x[1:] - fe["preemphasis"] * x[:-1]])
-    win = W("preprocessor.featurizer.window")
     n_fft, hop, wl = fe["n_fft"], fe["hop_length"], fe["win_length"]
+    # Computed, as transformers does: the checkpoint's window and filterbank are rounded to bf16.
+    win = torch.hann_window(wl, periodic=False)
     pad = (n_fft - wl) // 2
     window = F.pad(win, (pad, n_fft - wl - pad))
     spec = torch.stft(x, n_fft, hop_length=hop, win_length=n_fft, window=window, center=True,
                       pad_mode="constant", return_complex=True)
     power = spec.abs().pow(2)  # [n_freqs, T]
-    fb = W("preprocessor.featurizer.fb")[0]  # [n_mels, n_freqs]
+    fb = slaney_fb(fe.get("sampling_rate", 16000), n_fft, fe.get("feature_size", 128))
     mel = torch.log(fb @ power + 2.0 ** -24)
     # n // hop + 1 STFT frames, of which the feature extractor treats n // hop as valid
     # (attention mask, normalization statistics); the masked last frame acts as padding.

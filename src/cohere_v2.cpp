@@ -410,6 +410,8 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
 
     m.mel_fb = to_f32(req(m, "fe.mel_fb"));
     m.window = to_f32(req(m, "fe.window"));
+    // The checkpoint holds both rounded to bf16; transformers computes them, so use the exact values too.
+    core_mel::restore_rounded_frontend(m.window, m.mel_fb, m.hp.sample_rate, m.hp.n_fft, m.hp.n_mels);
     for (int i : {0, 2, 3, 5, 6}) {
         m.pre_w[i] = req(m, "enc.pre.conv." + std::to_string(i) + ".weight");
         m.pre_b[i] = req(m, "enc.pre.conv." + std::to_string(i) + ".bias");

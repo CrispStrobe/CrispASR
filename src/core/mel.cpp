@@ -637,4 +637,22 @@ std::vector<float> build_slaney_fb(int sr, int n_fft, int n_mels, float fmin, fl
     return fb;
 }
 
+int restore_rounded_frontend(std::vector<float>& window, std::vector<float>& mel_fb, int sr, int n_fft, int n_mels) {
+    // bf16 keeps 8 significant bits: at most 2^-8 relative when truncated. The margin covers our own float32 error.
+    auto restore = [](std::vector<float>& have, const std::vector<float>& exact) {
+        if (have.empty() || have.size() != exact.size())
+            return 0;
+        const float peak = *std::max_element(exact.begin(), exact.end());
+        for (size_t i = 0; i < have.size(); i++)
+            if (!(std::fabs(have[i] - exact[i]) <= exact[i] / 250.0f + 1e-5f * peak))
+                return 0;
+        have = exact;
+        return 1;
+    };
+    std::vector<float> hann(window.size());
+    for (size_t i = 0; i < hann.size() && hann.size() > 1; i++)
+        hann[i] = (float)(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * (double)i / (double)(hann.size() - 1)));
+    return restore(window, hann) + restore(mel_fb, build_slaney_fb(sr, n_fft, n_mels, 0.0f, (float)sr * 0.5f));
+}
+
 } // namespace core_mel

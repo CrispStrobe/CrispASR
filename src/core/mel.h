@@ -264,4 +264,10 @@ std::vector<float> build_htk_fb(int sr, int n_fft, int n_mels, float fmin, float
 std::vector<float> build_slaney_fb(int sr, int n_fft, int n_mels, float fmin, float fmax,
                                    FbLayout layout = FbLayout::MelsFreqs);
 
+// Some checkpoints store their symmetric Hann window and Slaney filterbank rounded to bf16, while the reference
+// implementation computes both at full precision. The rounded window leaks loud low bands into near-silent high ones.
+// Replaces each buffer by the exact values when it equals them up to that rounding; anything else is left unchanged.
+// mel_fb is [n_mels, n_freqs]. Returns how many of the two were replaced.
+int restore_rounded_frontend(std::vector<float>& window, std::vector<float>& mel_fb, int sr, int n_fft, int n_mels);
+
 } // namespace core_mel
