@@ -1,3 +1,17 @@
+### Cohere v2 irregular decoder loops (#672)
+
+- `fix/cohere-v2-irregular-loop-672` (2026-12-14): the #668 beam-5 retry needed
+  32 exact repeats and missed loops that never become periodic. It now also
+  fires on 128 tokens with at most 40 distinct ones. F16 loops too, so this is
+  not only a quantization problem. `--frequency-penalty` /
+  `set_frequency_penalty` now reach `cohere_v2`.
+- Nano on the reporter's clip cut at 25 offsets, two modes, three precisions:
+  34 of 43 loops recovered (Q8_0 13/14, F16 10/11, Q4_K 11/18), no change to
+  the 107 other decodes and no retry in an hour of meeting audio.
+  [Measurements and limits](docs/validation/issue672-irregular-loop.md).
+- Open: chunks where beam 5 loops as well keep the original text (mostly Q4_K);
+  CUDA/Metal and the 2B model were not replayed.
+
 ### Japanese song subtitle follow-up (#667)
 
 - Implemented in `fix/cohere-japanese-song-667` on 2026-12-13 after reading the
