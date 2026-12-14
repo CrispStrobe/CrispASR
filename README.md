@@ -452,6 +452,10 @@ for the per-task flags and output formats.
   into `<input>_voice.wav` plus the removed `<input>_background.wav`. Offline
   and realtime (causal, 20 ms look-ahead) checkpoints; also served by
   `--separate-model` on `/v1/audio/separation` and `Session.separate()`.
+- **Speaker separation** (`--separate --backend mtsidon`) — SaruLab
+  [**MT-Sidon**](docs/mt-sidon.md): one restored 24 kHz track per speaker of a
+  conversation, up to four speakers found automatically (weights CC-BY-NC-4.0,
+  non-commercial use only).
 - **Piano transcription** (`--backend piano-transcription`) — piano audio →
   note events (88 keys @ 100 fps, ByteDance/Kong CRNN; F16 GGUF ≈ 77 MB).
 - **Polyphonic note events** (`--backend basic-pitch`) — Spotify Basic Pitch,

@@ -1730,7 +1730,7 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.require_word_timestamps ? "true" : "false", params.require_punctuation ? "true" : "false");
     fprintf(out,
             "             --separate                  [%-7s] source separation task; writes <input>_<stem>.wav "
-            "(mel-band-roformer / htdemucs, arch auto-detected)\n",
+            "(mel-band-roformer / htdemucs / mtsidon for one track per speaker, arch auto-detected)\n",
             params.separate ? "true" : "false");
     fprintf(out, "             --stems LIST                [%-7s] comma-separated stems to write (default all)\n",
             params.stems.empty() ? "all" : params.stems.c_str());

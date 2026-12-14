@@ -272,7 +272,7 @@ never for routing). `docs/source-separation-surface.md` settled this design;
 everything below follows it.
 
 - **Source separation** (`htdemucs`, `mel-band-roformer`, `mini-bs-roformer`, `scnet`,
-  `voice-isolator`) — one mixed input
+  `voice-isolator`, `mtsidon`) — one mixed input
   → N named stems of the *user's own* audio. `CAP_SEPARATE` (bit 22),
   `--separate`, `src/core/separation_io.h`, `crispasr_separate_cli.{h,cpp}`.
   Output is one WAV per stem at the model's native rate, with **no
@@ -1266,6 +1266,19 @@ the input spectrum. STFT/iSTFT and the correction stay F32 on the host; each
 block is its own ggml graph so peak memory is one block's activations.
 Offline rendering follows upstream `enhance()` (8 s windows, 2 s linear
 crossfade, last window reaching back). See [the model guide](voice-isolator.md).
+
+### mtsidon
+
+SaruLab MT-Sidon (weights CC-BY-NC-4.0) restores every speaker of a
+conversation into a separate 24 kHz track. `src/mt_sidon.{h,cpp}` runs
+`nemotron3-diar` for the speaker activities and then, per speaker, the graphs of
+the [sidon](#sidon) runtime: the w2v-BERT encoder with 24 layers and two
+activity-gated speaker kernels at its input, a readout to 32 standardized
+latents per 20 ms, and the DAC decoder with four blocks (24 kHz, 480 samples per
+frame). Speaker selection, the 30 s window plan and the latent join for long
+recordings are model-free in `src/core/mt_sidon_plan.h`. Unlike Sidon's, the
+filter bank sees the waveform in [-1, 1] and normalizes with 1e-5. See
+[the model guide](mt-sidon.md).
 
 ### piano-transcription
 

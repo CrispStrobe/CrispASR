@@ -3494,12 +3494,14 @@ class Session(SessionExtras):
         stem names (``"drums"``, ``"bass"``, ``"other"``, ``"vocals"``)
         to stereo interleaved float32 numpy arrays.
 
-        Works with ``htdemucs``, ``mel-band-roformer``, ``mini-bs-roformer``, ``scnet`` and
-        ``voice-isolator``.
+        Works with ``htdemucs``, ``mel-band-roformer``, ``mini-bs-roformer``, ``scnet``,
+        ``voice-isolator`` and ``mtsidon``.
         Mini BS RoFormer returns ``bass``, ``drums``, ``other``, ``vocals`` in
         that order. ``voice-isolator`` (Inworld Voice Isolator, 48000 Hz) mixes
         the input to mono and returns ``voice`` and ``background``
         (= input - voice), each duplicated to stereo interleaved (L = R).
+        ``mtsidon`` (MT-Sidon, 24000 Hz) returns one such track per speaker,
+        ``speaker1``, ``speaker2``, ... in order of arrival.
         Arrays own their storage and survive subsequent calls.
         """
         lib = self._lib
