@@ -25,10 +25,12 @@ class CohereV2TextIntegrity(unittest.TestCase):
         path = Path(cls.tmp.name)
         code = r'''
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -76,6 +78,8 @@ bool greedy(cohere_v2_context* c, const float*, int, const std::vector<int32_t>&
 '''
         code += definition(source, 'bool retry_repetitive_decode(') + '\n'
         code += definition(source, 'int pick_token(') + '\n'
+        code += definition(source, 'struct chunk_state {') + ';\n'
+        code += definition(source, 'bool decode_in_parts(') + '\n'
         code += r'''
 static model fixture() {
     model m;
@@ -140,6 +144,20 @@ extern "C" void penalized_picks(float penalty, const float* logits, int V, int32
             counts[out[i]]++;
     }
 }
+// A decoder that loops on any span holding sample `bad` and longer than `max_ok`; spans go to out as a, b, looping.
+extern "C" int split_loop(const float* pcm, int a, int b, int bad, int max_ok, int fail_call, int* out, int* calls) {
+    std::vector<chunk_state> parts;
+    *calls = 0;
+    const bool ok = decode_in_parts(pcm, a, b, 16000, 160, [&](chunk_state& st) {
+        if (++*calls == fail_call) return false;
+        const bool loops = st.a <= bad && bad < st.b && st.b - st.a > max_ok;
+        st.ids.assign(loops ? 200 : 5, 1);
+        return true;
+    }, parts);
+    if (!ok) return -1;
+    for (const auto& p : parts) { *out++ = p.a; *out++ = p.b; *out++ = p.looping; }
+    return (int)parts.size();
+}
 extern "C" int retry_policy(int scenario, int beam, int* state) {
     cohere_v2_context c;
     c.m = fixture();
@@ -182,6 +200,9 @@ extern "C" int retry_policy(int scenario, int beam, int* state) {
         cls.lib.penalized_picks.argtypes = [ctypes.c_float, ctypes.POINTER(ctypes.c_float), ctypes.c_int,
                                             ctypes.POINTER(ctypes.c_int32), ctypes.c_int]
         cls.lib.penalized_picks.restype = None
+        cls.lib.split_loop.argtypes = [ctypes.POINTER(ctypes.c_float)] + [ctypes.c_int] * 5 + \
+            [ctypes.POINTER(ctypes.c_int)] * 2
+        cls.lib.split_loop.restype = ctypes.c_int
         cls.lib.retry_policy.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
         cls.lib.retry_policy.restype = ctypes.c_int
 
@@ -302,6 +323,45 @@ extern "C" int retry_policy(int scenario, int beam, int* state) {
                 state = (ctypes.c_int * 6)()
                 self.assertEqual(self.lib.retry_policy(scenario, 2, state), 0)
                 self.assertEqual(list(state), [2, 1, 5, 200, 1, 0])
+
+    def split(self, a, b, bad, max_ok, quiet=None, fail_call=0):
+        pcm = [.5] * b
+        if quiet is not None:
+            pcm[quiet:quiet + 1600] = [0.] * 1600
+        out, calls = (ctypes.c_int * 300)(), ctypes.c_int()
+        n = self.lib.split_loop((ctypes.c_float * b)(*pcm), a, b, bad, max_ok, fail_call, out, ctypes.byref(calls))
+        return [tuple(out[3 * i:3 * i + 3]) for i in range(max(n, 0))], calls.value, n
+
+    def test_issue_674_looping_chunk_is_cut_at_the_quietest_point(self):
+        a, b = 1000, 1000 + 34 * 16000
+        parts, calls, _ = self.split(a, b, bad=a + 5, max_ok=20 * 16000, quiet=a + 12 * 16000)
+        self.assertEqual(calls, 2)
+        self.assertEqual([p[2] for p in parts], [0, 0])
+        cut = parts[0][1]
+        self.assertTrue(a + 12 * 16000 <= cut <= a + 12 * 16000 + 1600, cut)
+
+    def test_issue_674_parts_cover_the_chunk_on_whole_frames(self):
+        a, b = 77, 77 + 34 * 16000 + 93
+        parts, _, _ = self.split(a, b, bad=a + 14 * 16000, max_ok=3 * 16000)
+        self.assertGreater(len(parts), 2)
+        self.assertEqual((parts[0][0], parts[-1][1]), (a, b))
+        for left, right in zip(parts, parts[1:]):
+            self.assertEqual(left[1], right[0])
+            self.assertEqual((left[1] - left[0]) % 160, 0)
+        self.assertEqual(sum((q - p) // 160 for p, q, _ in parts), (b - a) // 160)
+        self.assertFalse(any(p[2] for p in parts))
+
+    def test_issue_674_unrecoverable_part_is_bounded_and_reported(self):
+        b = 34 * 16000
+        parts, calls, _ = self.split(0, b, bad=b // 2 + 5, max_ok=0)
+        looping = [p for p in parts if p[2]]
+        self.assertEqual(len(looping), 1)
+        self.assertLess(looping[0][1] - looping[0][0], 2 * 16000)
+        self.assertLess(calls, 30)
+
+    def test_issue_674_decoder_failure_is_not_a_recovery(self):
+        for call in (1, 2, 3):
+            self.assertEqual(self.split(0, 34 * 16000, bad=5, max_ok=16000, fail_call=call)[2], -1)
 
     def test_normal_output_and_already_wide_beams_are_not_redecoded(self):
         for scenario, beam in ((4, 1), (0, 5), (0, 8)):

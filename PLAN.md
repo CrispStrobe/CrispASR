@@ -8,6 +8,15 @@
   split at near-ties. [Measurements](docs/validation/cohere-frontend-parity.md).
 - Open: CUDA/Metal and the Arabic v1 model were not replayed.
 
+### Cohere v2 loops that beam 5 does not fix (#674)
+
+- `fix/cohere-v2-split-loops-674` (2026-12-14): a chunk that also loops with
+  beam 5 is cut at its quietest point and decoded in parts. No loop left in 64
+  runs of the reporter's clip (2B and Nano) nor in the 43 looping decodes of
+  #672. transformers loops on the same windows.
+  [Measurements and limits](docs/validation/issue674-loops-beyond-beam5.md).
+- `--chunk-seconds` now reaches `cohere_v2`. Open: CUDA/Metal not replayed.
+
 ### Cohere v2 irregular decoder loops (#672)
 
 - `fix/cohere-v2-irregular-loop-672` (2026-12-14): the #668 beam-5 retry needed
@@ -20,8 +29,7 @@
   34 of 43 loops recovered (Q8_0 13/14, F16 10/11, Q4_K 11/18), no change to
   the 107 other decodes and no retry in an hour of meeting audio.
   [Measurements and limits](docs/validation/issue672-irregular-loop.md).
-- Open: chunks where beam 5 loops as well keep the original text (mostly Q4_K);
-  CUDA/Metal and the 2B model were not replayed.
+- Chunks where beam 5 loops as well: see #674 above. Open: CUDA/Metal.
 
 ### Japanese song subtitle follow-up (#667)
 

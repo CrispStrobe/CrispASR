@@ -44,8 +44,8 @@ the report was run on two of the cuts and ends in "t'as ta tablette, tu lis".
 
 ## Limits
 
-- When beam 5 loops as well, the original tokens are kept and the log says so.
-  That is most likely with Q4_K. Nothing is truncated.
+- When beam 5 loops as well, the original tokens were kept. Since #674 the chunk
+  is decoded in parts instead, which [recovers all of them](issue674-loops-beyond-beam5.md).
 - The report that F16 and transformers do not loop holds for single cuts only:
   both do at other offsets (next section).
 - The failing set varies with the CPU: the same cuts gave other Q4_K loops on
