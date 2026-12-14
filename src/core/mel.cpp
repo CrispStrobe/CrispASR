@@ -638,7 +638,7 @@ std::vector<float> build_slaney_fb(int sr, int n_fft, int n_mels, float fmin, fl
 }
 
 int restore_rounded_frontend(std::vector<float>& window, std::vector<float>& mel_fb, int sr, int n_fft, int n_mels) {
-    // bf16 keeps 8 significant bits: at most 2^-8 relative when truncated. The margin covers our own float32 error.
+    // bf16 keeps 8 significant bits: rounded to nearest, at most 2^-8 relative. The margin covers our own float32 error.
     auto restore = [](std::vector<float>& have, const std::vector<float>& exact) {
         if (have.empty() || have.size() != exact.size())
             return 0;

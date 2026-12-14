@@ -200,7 +200,7 @@ TEST_CASE("core_mel restores a window and filterbank stored as bf16", "[mel][uni
         for (float& x : v) {
             uint32_t bits;
             std::memcpy(&bits, &x, sizeof(bits));
-            bits &= 0xffff0000u;
+            bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u; // to nearest, ties to even
             std::memcpy(&x, &bits, sizeof(bits));
         }
         return v;
