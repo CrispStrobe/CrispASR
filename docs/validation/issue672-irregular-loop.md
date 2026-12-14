@@ -16,7 +16,7 @@ Control: 15 minutes (600-1500 s) of four recordings of the same split, verbatim.
 
 ## Detection
 
-Before the fix, 54 of 300 greedy and beam-5 decodes ran on past the speech.
+Before the fix, 54 of 312 greedy and beam-5 decodes (these and a first cut) ran on past the speech.
 Lowest number of distinct tokens in any 128 consecutive ones:
 
 | Output | Distinct in 128 |
