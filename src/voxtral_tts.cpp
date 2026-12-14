@@ -251,6 +251,7 @@ struct voxtral_tts_context {
     ggml_backend_buffer_t kv_buf = nullptr;
     ggml_tensor* kv_k = nullptr; // (head_dim, max_ctx, n_kv, n_layers)
     ggml_tensor* kv_v = nullptr;
+    int kv_max_ctx = 0;
     int kv_used = 0;
 
     // Voice name list (for list_voices API)
@@ -770,9 +771,23 @@ extern "C" voxtral_tts_context* voxtral_tts_init_from_file(const char* path_mode
 // KV cache
 // ---------------------------------------------------------------------------
 
+// Frees the KV cache; the next voxtral_tts_kv_init allocates afresh.
+static void voxtral_tts_kv_release(voxtral_tts_context* ctx) {
+    if (ctx->kv_buf)
+        ggml_backend_buffer_free(ctx->kv_buf);
+    if (ctx->kv_ctx)
+        ggml_free(ctx->kv_ctx);
+    ctx->kv_buf = nullptr;
+    ctx->kv_ctx = nullptr;
+    ctx->kv_k = ctx->kv_v = nullptr;
+    ctx->kv_max_ctx = 0;
+}
+
 static bool voxtral_tts_kv_init(voxtral_tts_context* ctx, int max_ctx) {
-    if (ctx->kv_k)
+    // Reuse a cache that is large enough, else regrow: callers size it per call.
+    if (ctx->kv_k && ctx->kv_max_ctx >= max_ctx)
         return true;
+    voxtral_tts_kv_release(ctx);
     const auto& hp = ctx->hp;
     ggml_init_params ip = {2 * ggml_tensor_overhead(), nullptr, true};
     ctx->kv_ctx = ggml_init(ip);
@@ -783,9 +798,11 @@ static bool voxtral_tts_kv_init(voxtral_tts_context* ctx, int max_ctx) {
     ctx->kv_buf = ggml_backend_alloc_ctx_tensors(ctx->kv_ctx, kv_be);
     if (!ctx->kv_buf) {
         fprintf(stderr, "voxtral_tts: kv cache alloc failed (max_ctx=%d)\n", max_ctx);
+        voxtral_tts_kv_release(ctx); // no kv_k/kv_v without memory behind them
         return false;
     }
     ggml_backend_buffer_clear(ctx->kv_buf, 0);
+    ctx->kv_max_ctx = max_ctx;
     if (ctx->verbosity >= 1) {
         size_t total = ggml_nbytes(ctx->kv_k) + ggml_nbytes(ctx->kv_v);
         fprintf(stderr, "voxtral_tts: kv cache %.0f MiB (max_ctx=%d)\n", total / 1048576.0, max_ctx);
@@ -1662,8 +1679,9 @@ extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* t
     // Step 4: KV cache + LLM prefill, then feed one AUDIO token (24) to obtain the
     // frame-0 conditioning hidden state (matching the reference AR loop: after
     // prefill the first decode step embeds the AUDIO placeholder). max_ctx budgets
-    // the prompt plus up to 2048 generated audio frames (~164 s at 12.5 Hz).
-    if (!voxtral_tts_kv_init(ctx, T_prompt + 2048))
+    // the prompt, that token and every frame the loop below may generate.
+    const int max_frames = 2000; // ~160 s at 12.5 Hz
+    if (!voxtral_tts_kv_init(ctx, T_prompt + 1 + max_frames))
         return nullptr;
     voxtral_tts_kv_reset(ctx);
 
@@ -1688,7 +1706,6 @@ extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* t
     // Step 5: Autoregressive audio-code generation.
     //   frame: acoustic_forward(h) → 37 codes; stop at [END]; else embed codes
     //   back (audio_embd sum) → next LLM input → hidden for the next frame.
-    const int max_frames = 2000; // ~160 s at 12.5 Hz
     std::vector<int> all_codes;
     std::vector<float> h = h0;
     int n_past = T_prompt + 1;
@@ -1810,10 +1827,7 @@ extern "C" void voxtral_tts_free(voxtral_tts_context* ctx) {
         ggml_free(ctx->fm_ctx);
     if (ctx->sched)
         ggml_backend_sched_free(ctx->sched);
-    if (ctx->kv_buf)
-        ggml_backend_buffer_free(ctx->kv_buf);
-    if (ctx->kv_ctx)
-        ggml_free(ctx->kv_ctx);
+    voxtral_tts_kv_release(ctx);
     if (ctx->buf)
         core_gguf::release_weight_buffer(ctx->buf);
     if (ctx->ctx_w)
