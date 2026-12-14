@@ -1,3 +1,13 @@
+### Cohere v1 and v2 front end against transformers
+
+- `fix/cohere-v2-exact-frontend` (2026-12-14): the GGUFs hold the checkpoint's
+  bf16-rounded window and filterbank; both runtimes now restore the exact values
+  at load, so published files stay valid. v1 also fed the masked last mel frame.
+- v1, 24 French clips: token-identical to transformers 24/24 in F16 and Q8_0
+  (15 and 16 with the extra frame). v2 Nano F16: 48 of 50, was 44; the other two
+  split at near-ties. [Measurements](docs/validation/cohere-frontend-parity.md).
+- Open: CUDA/Metal and the Arabic v1 model were not replayed.
+
 ### Cohere v2 irregular decoder loops (#672)
 
 - `fix/cohere-v2-irregular-loop-672` (2026-12-14): the #668 beam-5 retry needed
