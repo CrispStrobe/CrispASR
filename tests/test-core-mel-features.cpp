@@ -8,6 +8,8 @@
 #include "core/mel.h"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -20,8 +22,7 @@ std::vector<float> generate_synthetic_audio(int n_samples, int sample_rate = 160
     std::vector<float> audio((size_t)n_samples);
     for (int i = 0; i < n_samples; i++) {
         const double t = (double)i / sample_rate;
-        audio[(size_t)i] = 0.6f * std::sin(2.0 * M_PI * 300.0 * t) +
-                           0.3f * std::sin(2.0 * M_PI * 1200.0 * t) +
+        audio[(size_t)i] = 0.6f * std::sin(2.0 * M_PI * 300.0 * t) + 0.3f * std::sin(2.0 * M_PI * 1200.0 * t) +
                            0.1f * std::sin(2.0 * M_PI * 3400.0 * t);
     }
     return audio;
@@ -190,4 +191,36 @@ TEST_CASE("core_mel GlobalClipMax normalization bit-exact parity", "[mel][unit]"
         }
     }
     REQUIRE(diff_count == 0);
+}
+
+TEST_CASE("core_mel restores a window and filterbank stored as bf16", "[mel][unit]") {
+    const int sr = 16000, n_fft = 512, n_mels = 128;
+    auto bf16 = [](std::vector<float> v) {
+        for (float& x : v) {
+            uint32_t bits;
+            std::memcpy(&bits, &x, sizeof(bits));
+            bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u; // to nearest, ties to even
+            std::memcpy(&x, &bits, sizeof(bits));
+        }
+        return v;
+    };
+    const auto win = generate_window(400);
+    const auto fb = core_mel::build_slaney_fb(sr, n_fft, n_mels, 0.0f, 8000.0f);
+
+    auto w = bf16(win), f = bf16(fb);
+    REQUIRE(w != win);
+    REQUIRE(core_mel::restore_rounded_frontend(w, f, sr, n_fft, n_mels) == 2);
+    REQUIRE(f == fb);
+    for (size_t i = 0; i < w.size(); i++)
+        REQUIRE(std::fabs(w[i] - win[i]) < 1e-6f);
+
+    // A different window (periodic Hann) or filterbank (HTK) is the model's own choice: untouched.
+    std::vector<float> periodic(400);
+    for (int i = 0; i < 400; i++)
+        periodic[(size_t)i] = 0.5f - 0.5f * std::cos(2.0f * (float)M_PI * (float)i / 400.0f);
+    auto w2 = periodic, f2 = core_mel::build_htk_fb(sr, n_fft, n_mels, 0.0f, 8000.0f);
+    const auto htk = f2;
+    REQUIRE(core_mel::restore_rounded_frontend(w2, f2, sr, n_fft, n_mels) == 0);
+    REQUIRE(w2 == periodic);
+    REQUIRE(f2 == htk);
 }

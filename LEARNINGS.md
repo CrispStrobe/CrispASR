@@ -3950,6 +3950,22 @@ final frame, matching NeMo's `feat_len`.
 Signature: mel cos_min ≈ 0.94 but cos_mean ≈ 0.999; exactly one
 frame dominates `max_abs`; the worst frame is always the last.
 
+### A checkpoint's stored window and filterbank may be rounded
+
+Cohere Transcribe 1 and 2 ship `preprocessor.featurizer.window` and `.fb`
+rounded to bf16, and the GGUFs copy them. transformers ignores both and computes
+them. The rounded window leaks loud bands into near-silent ones: single mel
+values were off by up to 0.7 standard deviations while the mean cosine stayed at
+0.9999. `core_mel::restore_rounded_frontend` swaps in the exact values at load.
+
+The parity harness missed it because its reference loaded the same rounded
+tensors. Compare with the released implementation, not with a rewrite that shares
+our inputs.
+
+Cohere v1 also regressed on `drop_last_frame` (section above): it was set to
+false to reach the reference's 139 encoder frames on an 11 s clip. The 139th is
+masked padding. Compare valid lengths (the attention mask), not tensor shapes.
+
 ### Dither must be disabled for deterministic reference dumps
 
 NeMo's default `dither: 1e-5` adds per-sample Gaussian noise. Tiny

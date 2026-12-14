@@ -1557,13 +1557,11 @@ static std::vector<float> cohere_compute_features(const cohere_hparams& hp, cons
     p.layout = core_mel::Layout::TimeMels;
     p.log_eps = (float)(1.0 / (1 << 24));
     p.center_pad = true;
-    // NeMo FilterbankFeatures returns feat_len = floor(n_samples/hop) + 1 (the
-    // centered first frame adds one). Dropping the last frame made T_mel one
-    // short, which flips T_enc down by one whenever floor(n/hop) is a multiple
-    // of the 8x subsampling (e.g. an 11 s clip -> 138 vs the reference's 139).
-    // Verified against the transformers reference mel (128, 1105) for an
-    // 11.04 s clip.
-    p.drop_last_frame = false;
+    // The STFT gives n / hop + 1 frames, but the feature extractor's valid length (attention mask and
+    // normalization statistics) is n / hop: transformers returns the last frame as masked padding, which neither
+    // its encoder nor its cross-attention sees. Feeding it here spoiled the last encoder frames (cosine 0.18).
+    // An 11.04 s clip therefore has 138 valid encoder frames; the 139th in the reference output is padding.
+    p.drop_last_frame = true;
 
     auto mel =
         core_mel::compute(pe.data(), n_samples, fe_window_data, win, fe_mel_fb_data, n_freqs, cohere_fft_r2c, p, T_out);
@@ -2160,6 +2158,14 @@ static std::vector<float> ct_get_f32(const ggml_tensor* t) {
     return core_cpu::to_f32(t); // F32/F16/quantized-safe
 }
 
+// Mel filterbank and STFT window. The checkpoint holds both rounded to bf16; transformers computes them, so use the
+// exact values too.
+static void cohere_load_frontend(const cohere_model& m, std::vector<float>& mel_fb, std::vector<float>& window) {
+    mel_fb = ct_get_f32(m.fe_mel_fb);
+    window = ct_get_f32(m.fe_window);
+    core_mel::restore_rounded_frontend(window, mel_fb, m.hparams.sample_rate, m.hparams.n_fft, m.hparams.n_mels);
+}
+
 // ---------------------------------------------------------------------------
 // BatchNorm folding — called once after model load.
 //
@@ -2386,8 +2392,8 @@ struct cohere_result* cohere_transcribe_ex(struct cohere_context* ctx, const flo
 
     // --- Feature extraction (single chunk ≤ 30s) ---
     cohere_bench_stage _b_total("total");
-    auto mel_fb = ct_get_f32(ctx->model.fe_mel_fb);
-    auto window = ct_get_f32(ctx->model.fe_window);
+    std::vector<float> mel_fb, window;
+    cohere_load_frontend(ctx->model, mel_fb, window);
 
     // --- Feature extraction + Encoder ---
     // For audio > 30s: process in 30s chunks to cap O(T²) attention cost.
@@ -3510,8 +3516,8 @@ float* cohere_compute_mel(struct cohere_context* ctx, const float* samples, int 
 
     // Pull the mel filterbank + STFT window out of GGUF on the CPU side
     // (same path cohere_transcribe_ex uses inside its chunk loop).
-    auto mel_fb = ct_get_f32(ctx->model.fe_mel_fb);
-    auto window = ct_get_f32(ctx->model.fe_window);
+    std::vector<float> mel_fb, window;
+    cohere_load_frontend(ctx->model, mel_fb, window);
 
     int T_mel = 0;
     auto mel = cohere_compute_features(hp, mel_fb.data(), window.data(), samples, n_samples, T_mel);
