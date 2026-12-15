@@ -75,9 +75,11 @@ permissions:
   contents: read
   actions: read  # timing-only scripts may download an already-tested build
 
-# One run per script at a time; a second dispatch queues instead of racing.
+# One run per script and ref at a time; a second dispatch on the same branch queues instead of racing. The ref
+# keeps callers apart: GitHub holds only ONE pending run per group and cancels the older one, so without it a PR
+# that calls this workflow (ctc-character-alignment, moonshine-onnx, ...) cancelled another PR's queued job.
 concurrency:
-  group: heavy-cpu-${{ inputs.script == 'tools/ci-heavy/index_echo_validate.py' && inputs.validation_group || format('{0} {1}', inputs.script, inputs.args) }}
+  group: heavy-cpu-${{ inputs.script == 'tools/ci-heavy/index_echo_validate.py' && inputs.validation_group || format('{0} {1} {2}', inputs.script, inputs.args, github.ref) }}
   cancel-in-progress: false
 
 jobs:
