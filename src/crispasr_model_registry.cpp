@@ -105,11 +105,12 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/Sidon-GGUF/resolve/main/sidon-v0.1-q8_0.gguf", "~335 MB", nullptr, nullptr},
     // MT-Sidon (SaruLab, #675): per-speaker separation + restoration (--separate).
     // Q8_0 passed every stage diff and gave Whisper transcripts identical to the
-    // PyTorch reference on CPU and CUDA (Colab L4); its bytes equal that run's
-    // (sha256 93961a0d...). Q4_K failed the predictor diff and is not published.
+    // PyTorch reference on CPU and CUDA (Colab L4). The published bytes equal
+    // heavy-cpu run 49462436968's (sha256 55417464...). Q4_K failed the
+    // predictor diff and is not published.
     // Companion: NVIDIA's Nemotron-3-Diarization GGUF (OpenMDW-1.1), which says
     // who speaks when. CC-BY-NC-4.0 weights: NON-COMMERCIAL use only.
-    {"mtsidon", "mt-sidon-q8_0.gguf", "https://huggingface.co/cstr/MT-Sidon-GGUF/resolve/main/mt-sidon-q8_0.gguf",
+    {"mtsidon", "mt-sidon-q8_0.gguf", "https://huggingface.co/cstr/MT-Sidon-GGUF/resolve/1d4b0199b739201231ce5c099061bba22e3b2c37/mt-sidon-q8_0.gguf",
      "~782 MB", "Nemotron-3-Diarization.q8_0.gguf",
      "https://huggingface.co/nvidia/Nemotron-3-Diarization/resolve/52a432672732425e4c19765b9fec9b5810e6f4ba/"
      "Nemotron-3-Diarization.q8_0.gguf",
