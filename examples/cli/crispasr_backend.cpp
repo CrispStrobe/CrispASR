@@ -190,11 +190,11 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "mega_asr" || name == "megaasr" || name == "raon-speech" || name == "raon-speech-9b" ||
         name == "raon_speech" || name == "rumble-2-flash" || name == "rumble2" || name == "rumble" ||
         name == "confucius4-r2t2" || name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
-        name == "oruk-fourier" || name == "oruk")
-        return crispasr_make_qwen3_backend(name == "qwen3" || name == "qwen3-1.7b" || name == "qwen3_1.7b" ||
-                                           name == "qwen3_17b" || name == "confucius4-r2t2" ||
-                                           name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
-                                           name == "oruk-fourier" || name == "oruk");
+        name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" || name == "odesa")
+        return crispasr_make_qwen3_backend(
+            name == "qwen3" || name == "qwen3-1.7b" || name == "qwen3_1.7b" || name == "qwen3_17b" ||
+            name == "confucius4-r2t2" || name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
+            name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" || name == "odesa");
     if (name == "fastconformer-ctc" || name == "fastconformer_ctc" || name == "canary-ctc" || name == "canary_ctc")
         return crispasr_make_fastconformer_ctc_backend();
     if (name == "wav2vec2" || name == "hubert" || name == "data2vec")
@@ -884,6 +884,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "qwen3"; // #602 Reson8 Rumble-2-Flash (Qwen3-ASR fine-tune)
     if (contains_ci("oruk-fourier") || contains_ci("oruk_fourier"))
         return "qwen3"; // #623 oruk Fourier-2B (Qwen3-ASR-1.7B fine-tune)
+    if (contains_ci("odesa"))
+        return "qwen3"; // SperoAI Odesa-1 Mini (Qwen3-ASR-1.7B English fine-tune)
     if (contains_ci("f5-tts") || contains_ci("f5tts") || contains_ci("F5TTS") || contains_ci("raon"))
         return "f5-tts"; // #387 Raon-OpenTTS rides the f5-tts runtime
     if (contains_ci("pocket-tts") || contains_ci("pocket_tts") || contains_ci("pockettts"))

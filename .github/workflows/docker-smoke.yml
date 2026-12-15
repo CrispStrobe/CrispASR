@@ -2,6 +2,7 @@ name: Docker Smoke
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ".devops/**"
       - "docker-compose*.yml"
@@ -43,6 +44,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   smoke:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
 
     steps:
@@ -107,6 +109,7 @@ jobs:
         run: docker compose down -v
 
   hf-space-build:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
 
     steps:

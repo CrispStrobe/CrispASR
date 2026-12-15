@@ -118,6 +118,13 @@ target_include_directories(test-index-echo-batch PRIVATE ${PROJECT_SOURCE_DIR}/s
 target_link_libraries(test-index-echo-batch PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
 catch_discover_tests(test-index-echo-batch PROPERTIES LABELS "unit;index-echo")
 
+# core_backend::sched_results_valid (#683): detects a Metal failure reported as
+# success. On a CPU-only scheduler it must pass without probing anything.
+add_executable(test-backend-status test-backend-status.cpp)
+target_include_directories(test-backend-status PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-backend-status PRIVATE Catch2::Catch2WithMain ggml ggml-cpu)
+catch_discover_tests(test-backend-status PROPERTIES LABELS "unit;backend-status")
+
 # Runtime-owned (llama) scheduler access to the shared activation collector.
 add_executable(test-imatrix-callback
     test-imatrix-callback.cpp
@@ -3779,6 +3786,22 @@ target_link_libraries(test-lcs-dedup-driver PRIVATE
 catch_discover_tests(test-lcs-dedup-driver
     TEST_SPEC "[lcs-dedup]"
     PROPERTIES LABELS "unit;lcs;lcs-dedup"
+)
+
+# ─── test-loop-guard — Catch2 unit tests for core_loop_guard::Guard, which
+# stops a decoder's repetition loop while it is decoded.
+add_executable(test-loop-guard
+    test-loop-guard.cpp
+)
+target_include_directories(test-loop-guard PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-loop-guard PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-loop-guard
+    TEST_SPEC "[loop-guard]"
+    PROPERTIES LABELS "unit;loop-guard"
 )
 
 # ─── test-ngram-loop-fix — Catch2 unit tests for core_ngram::fix_loops, the

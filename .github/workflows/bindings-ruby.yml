@@ -25,7 +25,7 @@ on:
       - 'tools/sync_ruby_context_guards.py'
       - '.github/workflows/bindings-ruby.yml'
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'bindings/ruby/**'
       - 'src/**'
@@ -49,6 +49,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   ubuntu-22:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     defaults:
       run:

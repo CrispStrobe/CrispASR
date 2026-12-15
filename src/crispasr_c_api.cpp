@@ -87,6 +87,7 @@
 #include "core/greedy_decode.h"       // Shared autoregressive greedy decode helper
 #include "core/lang_names.h"          // Shared ISO-639-1 → English language-name map
 #include "core/tts_lang.h"            // Chatterbox cross-lingual clone predicate
+#include "core/loop_guard.h"          // core_loop_guard::Guard: a decoder loop caught while it is decoded
 #include "core/ngram_loop_fix.h"      // core_ngram::fix_loops (issue #218, mirrors CLI adapters)
 #include "core/crispasr_c2pa.h"       // C2PA Content Credentials signing (shared with CLI; #260)
 #include "core/crispasr_wav_writer.h" // WAV container + AI-provenance INFO tag (interop floor)
@@ -2635,6 +2636,10 @@ struct crispasr_session_result {
     std::vector<float> logits;
     int n_logit_vocab = 0;
     int n_logit_frames = 0;
+    // The decoder fell into a repetition loop that the loop guard could not
+    // repair, so decoding stopped early and the text misses the speech after
+    // the loop. transcribe_autochunk decodes such a piece again in halves.
+    bool looped = false;
 };
 
 // #533: finalize assembled strings before publishing callbacks or results.
@@ -2818,6 +2823,17 @@ static void _fire_token_callbacks(crispasr_session* s, const std::vector<ca_toke
     for (int i = 0; i < (int)toks.size(); ++i) {
         s->token_cb(toks[i].text.c_str(), i, s->token_ud);
     }
+}
+
+// Fire the session's per-token callback for each word of `r`, for backends
+// that report words rather than tokens.
+static void _fire_word_callbacks(crispasr_session* s, const crispasr_session_result* r) {
+    if (!s || !r || !s->token_cb)
+        return;
+    int tok_idx = 0;
+    for (const auto& seg : r->segments)
+        for (const auto& w : seg.words)
+            s->token_cb(w.text.c_str(), tok_idx++, s->token_ud);
 }
 
 // Thin alias — delegates to core_bpe::token_bytes_to_utf8() (§175 DRY).
@@ -5870,8 +5886,16 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
         // once outside the loop so a fixed seed reproduces the whole sequence;
         // re-seeding per step would make every step draw from the same state.
         std::mt19937_64 rng(seed != 0 ? seed : (uint64_t)std::random_device{}());
-        for (int step = 0; step < max_new; ++step) {
-            const float* last = logits + (size_t)(out_n_tok - 1) * (size_t)out_vocab;
+        // The loop guard bans the token that would continue a repetition loop
+        // and stops the decode once that fails (core/loop_guard.h); a decode
+        // without a loop is byte-identical. CRISPASR_LOOP_GUARD_OFF=1 turns it off.
+        const bool guard_on = !crispasr_env::truthy("CRISPASR_LOOP_GUARD_OFF");
+        core_loop_guard::Guard guard;
+        int step = 0;
+        for (; step < max_new; ++step) {
+            float* last = logits + (size_t)(out_n_tok - 1) * (size_t)out_vocab;
+            if (guard.ban >= 0)
+                last[guard.ban] = -INFINITY;
             int best = core_greedy_decode::argmax(last, out_vocab);
             if (temperature > 0.0f)
                 best = core_greedy_decode::sample_temp(last, out_vocab, temperature, rng);
@@ -5882,9 +5906,12 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
             std::free(logits);
             logits = nullptr;
 
+            if (guard_on && !guard.accept(best, ops.eos_id)) {
+                r->looped = true;
+                break;
+            }
             if (best == ops.eos_id)
                 break;
-
             decode_piece(best, picked_p, generated, toks);
 
             int32_t next_id = best;
@@ -5899,6 +5926,13 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
         }
         if (logits)
             std::free(logits);
+        // A loop the guard broke that still ran to the cap has not been
+        // repaired either.
+        if (step == max_new && guard.kicks > 0)
+            r->looped = true;
+        if (r->looped)
+            fprintf(stderr, "crispasr: voxtral: repetition loop in %.1f s of audio, stopped after %zu tokens\n",
+                    n_samples / 16000.0, toks.size());
     }
 
     // One context over minutes of audio can fall into an n-gram loop; collapse
@@ -5937,6 +5971,63 @@ static std::string ca_iso_to_english_lang(const std::string& code) {
 static crispasr_session_result* transcribe_single(crispasr_session* s, const float* pcm, int n_samples,
                                                   const char* language);
 static void session_apply_max_new_tokens(crispasr_session* s, int n);
+
+// Moves a segment's times, and those of its words and tokens, by off_cs.
+static void shift_segment(crispasr_session_seg& seg, int64_t off_cs) {
+    seg.t0 += off_cs;
+    seg.t1 += off_cs;
+    for (auto& w : seg.words) {
+        if (w.t0 >= 0)
+            w.t0 += off_cs;
+        if (w.t1 >= 0)
+            w.t1 += off_cs;
+    }
+    for (auto& t : seg.tokens) {
+        if (t.t0 >= 0)
+            t.t0 += off_cs;
+        if (t.t1 >= 0)
+            t.t1 += off_cs;
+    }
+}
+
+// transcribe_single, but with `split` a piece whose decode stopped in a
+// repetition loop (result->looped) is decoded again in two halves, cut at the
+// quietest 100 ms of its middle third, and a half of 20 s or more that loops
+// again is halved in turn. A loop is a long-context effect: the 346 s window
+// that loops in one voxtral context decodes cleanly in 120 s pieces. Should
+// the halves fail, the looped text is kept rather than nothing. A looped
+// result's token callbacks are held back by transcribe_single and fired here,
+// once, for the text that is kept.
+static crispasr_session_result* transcribe_piece(crispasr_session* s, const float* pcm, int n_samples,
+                                                 const char* language, bool split) {
+    constexpr int SR = 16000, kMinSplit = 20 * SR;
+    crispasr_session_result* r = transcribe_single(s, pcm, n_samples, language);
+    if (!r || !r->looped)
+        return r;
+    if (split && n_samples >= kMinSplit) {
+        const size_t cut =
+            audio_chunking::find_energy_min_split(pcm, (size_t)n_samples / 3, 2 * (size_t)n_samples / 3, SR / 10);
+        fprintf(stderr, "crispasr: decoding %.1f s again as %.1f + %.1f s\n", n_samples / (double)SR, cut / (double)SR,
+                (n_samples - cut) / (double)SR);
+        const auto token_cb = s->token_cb;
+        s->token_cb = nullptr; // the halves' words go out below, with the merged result
+        crispasr_session_result* head = transcribe_piece(s, pcm, (int)cut, language, true);
+        crispasr_session_result* tail = transcribe_piece(s, pcm + cut, n_samples - (int)cut, language, true);
+        s->token_cb = token_cb;
+        if (head && tail) {
+            for (auto& seg : tail->segments) {
+                shift_segment(seg, (int64_t)((double)cut / SR * 100.0));
+                head->segments.push_back(std::move(seg));
+            }
+            head->looped = head->looped || tail->looped;
+            std::swap(r, head);
+        }
+        delete head;
+        delete tail;
+    }
+    _fire_word_callbacks(s, r);
+    return r;
+}
 
 // Long-audio auto-chunking for the session API (fix/session-long-audio).
 //
@@ -5984,11 +6075,11 @@ static crispasr_session_result* transcribe_autochunk(crispasr_session* s, const 
             session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(s->max_new_tokens_per_second,
                                                                                    s->max_new_tokens_min, n_samples, SR,
                                                                                    saved_tokens));
-            crispasr_session_result* r = transcribe_single(s, pcm, n_samples, language);
+            crispasr_session_result* r = transcribe_piece(s, pcm, n_samples, language, enabled);
             session_apply_max_new_tokens(s, saved_tokens);
             return r;
         }
-        return transcribe_single(s, pcm, n_samples, language);
+        return transcribe_piece(s, pcm, n_samples, language, enabled);
     }
 
     auto ranges =
@@ -6003,11 +6094,11 @@ static crispasr_session_result* transcribe_autochunk(crispasr_session* s, const 
             session_apply_max_new_tokens(s, core_session::compute_piece_max_tokens(s->max_new_tokens_per_second,
                                                                                    s->max_new_tokens_min, n_samples, SR,
                                                                                    saved_tokens));
-            crispasr_session_result* r = transcribe_single(s, pcm, n_samples, language);
+            crispasr_session_result* r = transcribe_piece(s, pcm, n_samples, language, true);
             session_apply_max_new_tokens(s, saved_tokens);
             return r;
         }
-        return transcribe_single(s, pcm, n_samples, language);
+        return transcribe_piece(s, pcm, n_samples, language, true);
     }
     if (ranges.empty()) // every slice was digital silence: nothing to transcribe
         return new crispasr_session_result();
@@ -6021,7 +6112,7 @@ static crispasr_session_result* transcribe_autochunk(crispasr_session* s, const 
                                                                                    s->max_new_tokens_min, (int)(e - b),
                                                                                    SR, saved_tokens));
         }
-        crispasr_session_result* part = transcribe_single(s, pcm + b, (int)(e - b), language);
+        crispasr_session_result* part = transcribe_piece(s, pcm + b, (int)(e - b), language, true);
         if (s->max_new_tokens_per_second > 0.0f) {
             session_apply_max_new_tokens(s, saved_tokens);
         }
@@ -6031,20 +6122,7 @@ static crispasr_session_result* transcribe_autochunk(crispasr_session* s, const 
             merged->backend = part->backend;
         const int64_t off_cs = (int64_t)((double)b / SR * 100.0);
         for (auto& seg : part->segments) {
-            seg.t0 += off_cs;
-            seg.t1 += off_cs;
-            for (auto& w : seg.words) {
-                if (w.t0 >= 0)
-                    w.t0 += off_cs;
-                if (w.t1 >= 0)
-                    w.t1 += off_cs;
-            }
-            for (auto& t : seg.tokens) {
-                if (t.t0 >= 0)
-                    t.t0 += off_cs;
-                if (t.t1 >= 0)
-                    t.t1 += off_cs;
-            }
+            shift_segment(seg, off_cs);
             filter_tokens_by_ngram_collapse(seg.tokens);
             // Chunked long audio can send a short-segment model (moonshine) into
             // an n-gram repetition loop on a hard slice ("I'm sorry, I'm sorry,
@@ -8084,13 +8162,11 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             s->max_new_tokens_min > 0 ? s->max_new_tokens_min : 512, n_samples, 16000, s->max_new_tokens);
         auto* vr = run_voxtral_family(s->voxtral_ctx, ops, pcm, n_samples, eff_lang, s->ask, s->beam_size,
                                       s->temperature, s->seed, max_new);
-        // Fire per-token callbacks from the voxtral result words.
-        if (vr && s->token_cb) {
-            int tok_idx = 0;
-            for (const auto& seg : vr->segments)
-                for (const auto& w : seg.words)
-                    s->token_cb(w.text.c_str(), tok_idx++, s->token_ud);
-        }
+        // Fire per-token callbacks from the voxtral result words. A looped
+        // result may be decoded again: transcribe_piece fires its callbacks
+        // once it keeps it.
+        if (vr && !vr->looped)
+            _fire_word_callbacks(s, vr);
         return vr;
     }
 #endif

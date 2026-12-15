@@ -10,6 +10,7 @@ on:
       - tests/CMakeLists.txt
       - .github/workflows/metal-cache-test.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ggml
       - tests/test-metal-pipeline-cache.mm
@@ -24,6 +25,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   compile-and-test:
+    if: github.event.pull_request.draft != true
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:

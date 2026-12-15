@@ -311,6 +311,13 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/oruk-fourier-2b-GGUF/resolve/cf9298143655d4e1f78adcb9c4434de79d4d3f80/oruk-fourier-2b-q4_k.gguf",
      "~1.6 GB", nullptr, nullptr, nullptr,
      "CC-BY-NC-4.0 — NON-COMMERCIAL use only (oruk/oruk-fourier-2b, https://huggingface.co/oruk/oruk-fourier-2b)"},
+    // odesa-1-mini — SperoAI/odesa-1-mini (PatientDesk AI / Spero Voice Lab,
+    // Apache-2.0), an English fine-tune of Qwen3-ASR-1.7B with the base config,
+    // tokenizer and chat template; standard qwen3 runtime. F16 matches the
+    // original qwen_asr package at every stage (tools/ci-heavy/odesa_publish.py).
+    {"odesa-1-mini", "odesa-1-mini-q4_k.gguf",
+     "https://huggingface.co/cstr/odesa-1-mini-GGUF/resolve/c1d3f840e813a253caa0a31bd4eb1cd5c89b2547/odesa-1-mini-q4_k.gguf", "~1.6 GB",
+     nullptr, nullptr},
     // Qwen3-ASR-1.7B fine-tuned for Japanese anime/galgame speech (Apache-2.0).
     // Same architecture as qwen3-1.7b; uses the standard qwen3 backend.
     {"qwen3-ja-anime", "qwen3-asr-1.7b-ja-anime-q4_k.gguf",

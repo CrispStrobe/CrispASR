@@ -15,6 +15,7 @@ on:
       - 'src/piper_tts.h'
       - 'tests/test-dry-run-resolve.sh'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/piper-windows-live.yml'
       - 'examples/cli/crispasr_model_mgr_cli.cpp'
@@ -37,6 +38,7 @@ jobs:
   # that touched CMakeLists.txt no longer queues one heavy run per branch.
   # main, pull requests and manual dispatch always run. See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -58,7 +60,7 @@ jobs:
 
   cori-cli-and-server:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     timeout-minutes: 90
     steps:

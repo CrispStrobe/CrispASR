@@ -2,6 +2,7 @@ name: Cohere v2 memory replay
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - src/cohere_v2.cpp
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   replay:
+    if: github.event.pull_request.draft != true
     name: ${{ matrix.size }} Q8_0 CPU
     runs-on: ubuntu-24.04
     timeout-minutes: 35

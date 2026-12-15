@@ -2,6 +2,8 @@ name: RE-USE model-free research controls
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+    tags: ['**']
     paths:
       - '.github/workflows/reuse-research.yml'
       - 'cmake/CrispasrReuse*.cmake'
@@ -15,6 +17,7 @@ on:
       - 'tests/test_reuse*'
       - 'tests/fixtures/reuse*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/reuse-research.yml'
       - 'cmake/CrispasrReuse*.cmake'
@@ -35,6 +38,7 @@ concurrency:
 
 jobs:
   research:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
