@@ -1285,6 +1285,9 @@ jobs:
   build-macos-x86_64:
     if: ${{ !inputs.only || inputs.only == 'build-macos-x86_64' || inputs.only == 'build-macos-cli' }}
     runs-on: macos-15-intel
+    # A normal run takes ~25 min. Without a cap, a hung step holds the release
+    # (and the PyPI wheels, which wait for it) for the 6 h default.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -1299,8 +1302,22 @@ jobs:
           submodules: recursive
           ref: ${{ inputs.tag || github.sha }}
 
+      # `brew install ninja ccache` hung for hours on macos-15-intel in the
+      # v0.8.60 release (twice). Ninja comes from its own release instead, and
+      # ccache, which a fresh release runner gains nothing from, becomes a
+      # pass-through when missing so configure-macos-intel.sh keeps its launcher.
       - name: Install build tools
-        run: brew install ninja ccache
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ninja.zip" \
+            https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-mac.zip
+          sudo unzip -o -q -d /usr/local/bin "$RUNNER_TEMP/ninja.zip"
+          ninja --version
+          if ! command -v ccache >/dev/null; then
+            printf '#!/bin/sh\nexec "$@"\n' | sudo tee /usr/local/bin/ccache >/dev/null
+            sudo chmod +x /usr/local/bin/ccache
+          fi
 
       # CMake's optional fetch can disable signing on a transient HTTP error.
       # Release archives require this sidecar: retry and fail before compiling.
