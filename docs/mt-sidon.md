@@ -66,3 +66,22 @@ crispasr-diff mtsidon mt-sidon-q8_0.gguf mtsidon-ref-talk.gguf -
 
 `tools/ci-heavy/mt_sidon_port.py` runs all of this and compares the tracks with
 upstream's own Python code.
+
+## Validation
+
+Run on an NVIDIA L4 (CUDA 13.0) and on its CPU, against upstream's Python code
+at the same revision. There are three test recordings: two speakers taking turns,
+two speakers overlapping, and three speakers over 147 s.
+
+| GGUF | Size | Stage diff | SI-SDR vs upstream | Whisper transcripts |
+|---|---|---|---|---|
+| F16 | 1.26 GB | all stages pass, cosine ≥ 0.99997 | 28–47 dB | identical |
+| Q8_0 | 782 MB | all stages pass, predictor latents cosine ≥ 0.996 | 14–18 dB | identical, mel within 0.2–0.5 dB |
+| Q4_K | 526 MB | predictor latents fail (cosine 0.971) | −10 to 6 dB | mostly identical, mel 1–3.7 dB off |
+
+- CUDA and CPU give the same numbers. 147 s took about 120 s on the L4 and
+  11 minutes on 12 CPU cores.
+- Q8_0 is the default download. Q4_K is not published.
+- The waveform decoder matched at every precision. The loss is in the predictor.
+- One speaker in the turn-taking recording is nearly silent even upstream. Its
+  track reaches only 12 dB at any precision.
