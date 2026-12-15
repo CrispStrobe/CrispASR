@@ -36,6 +36,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/crispasr_env.h"
+#include "core/dac_decoder.h"
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -1512,8 +1513,9 @@ static ggml_tensor* vtts_codec_causal_conv(ggml_context* ctx0, ggml_tensor* x, g
     return y;
 }
 
-// Full codec decode → interleaved PCM (T_final × 240 samples). Runs as one graph.
-static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std::vector<int>& codes, int n_frames) {
+// Codec decode of n_frames as one graph → interleaved PCM (T_final × 240 samples).
+static std::vector<float> vtts_codec_decode_graph(voxtral_tts_context* ctx, const std::vector<int>& codes,
+                                                  int n_frames) {
     const auto& hp = ctx->hp;
     const auto& m = ctx->model;
     const int D = hp.codec_dim;
@@ -1589,6 +1591,31 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
     ggml_backend_tensor_get(pcm_t, pcm.data(), 0, (size_t)n_samples * sizeof(float));
     ggml_free(ctx0);
     return pcm;
+}
+
+// Frames per codec graph (20.5 s). Each stage's attention bias is (T, T, heads) with T up to 8 × frames,
+// so one graph over 2000 frames (160 s) needs 8.2 GB for the last stage's bias alone.
+static constexpr int VTTS_CODEC_PIECE_FRAMES = 256;
+
+// Codec decode in pieces, each with the frames around it that reach its samples (#683). How far back a frame
+// reaches: every convolution across its kernel and every layer across its window, each at its stage's rate.
+// 18 frames for the released codec.
+static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std::vector<int>& codes, int n_frames) {
+    const auto& hp = ctx->hp;
+    double reach = 0;
+    int rate = 1;
+    for (int s = 0; s < 4; s++) {
+        rate *= hp.codec_conv_strides[s];
+        reach += (double)(hp.codec_conv_kernels[s] - 1 + hp.codec_tfm_lengths[s] * (VTTS_CODEC_WINDOWS[s] - 1)) / rate;
+    }
+    const ggml_tensor* out = ctx->model.codec_output.weight; // (K, Cin, samples per position)
+    reach += (double)(out->ne[0] - 1) / rate;
+    const size_t stride = 1 + VTTS_ACOUSTIC_DIM;
+    return core_dac::decode_overlap_save(
+        n_frames, rate * (int)out->ne[2], VTTS_CODEC_PIECE_FRAMES, (int)std::ceil(reach), [&](int start, int n) {
+            std::vector<int> piece(codes.begin() + start * stride, codes.begin() + (start + n) * stride);
+            return vtts_codec_decode_graph(ctx, piece, n);
+        });
 }
 
 // ---------------------------------------------------------------------------
