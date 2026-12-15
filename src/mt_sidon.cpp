@@ -91,6 +91,37 @@ bool separate_single(mt_sidon_context* ctx, const std::vector<float>& wave, int 
         speakers = plan::most_active(act, T, 1);
     log_speakers(ctx, speakers);
     out.n_samples = (int)wave.size();
+    const int dim = sidon_latent_dim(ctx->sidon);
+    if (ctx->params.batch_speakers && speakers.size() > 1) {
+        const int K = (int)speakers.size();
+        std::vector<float> target((size_t)K * T), background((size_t)K * T);
+        for (int k = 0; k < K; ++k) {
+            std::copy_n(speakers[(size_t)k].target.data(), T, target.data() + (size_t)k * T);
+            std::copy_n(speakers[(size_t)k].background.data(), T, background.data() + (size_t)k * T);
+        }
+        const std::vector<float> all =
+            sidon_mt_latents_batch(ctx->sidon, feats, T, target.data(), background.data(), K);
+        if (all.size() == (size_t)K * T * dim) {
+            std::vector<std::vector<float>> waves;
+            waves.reserve((size_t)K);
+            for (int k = 0; k < K; ++k) {
+                const auto lo = all.begin() + (std::ptrdiff_t)k * T * dim;
+                const std::vector<float> z(lo, lo + (std::ptrdiff_t)T * dim);
+                std::vector<float> pcm = sidon_mt_decode(ctx->sidon, z, T);
+                if (pcm.empty())
+                    return false;
+                pcm.resize(wave.size(), 0.0f);
+                waves.push_back(std::move(pcm));
+            }
+            for (auto& pcm : waves)
+                out.waves.push_back(std::move(pcm));
+            return true;
+        }
+        // Allocation / compute failure in the batched graph: keep going with
+        // the low-memory per-speaker path instead of failing the file.
+        if (ctx->params.verbosity >= 1)
+            std::fprintf(stderr, "mtsidon: batched speaker pass failed — retrying per speaker\n");
+    }
     for (const plan::Speaker& s : speakers) {
         const std::vector<float> z = sidon_mt_latents(ctx->sidon, feats, T, s.target.data(), s.background.data());
         std::vector<float> pcm = z.empty() ? std::vector<float>() : sidon_mt_decode(ctx->sidon, z, T);
@@ -139,14 +170,44 @@ bool separate_windows(mt_sidon_context* ctx, const std::vector<float>& input, in
             return false;
         const int p0 = std::min(probs.t, w.start * 2), p1 = std::min(probs.t, p0 + window * 2);
         const plan::Activity local = plan::at_frames(probs.p.data() + (size_t)p0 * probs.n_spk, p1 - p0, probs.n_spk);
-        for (const plan::Speaker& s : plan::detected(local, w.frames)) {
+        std::vector<plan::Speaker> active;
+        for (plan::Speaker& s : plan::detected(local, w.frames)) {
             if (!allowed[(size_t)s.channel])
                 continue;
-            std::vector<float> z = sidon_mt_latents(ctx->sidon, feats, w.frames, s.target.data(), s.background.data());
-            if (z.empty())
-                return false;
-            w.channels.push_back(s.channel);
-            w.latents.push_back(std::move(z));
+            active.push_back(std::move(s));
+        }
+        bool resolved = false;
+        if (ctx->params.batch_speakers && active.size() > 1) {
+            const int K = (int)active.size();
+            const int dim = sidon_latent_dim(ctx->sidon);
+            std::vector<float> target((size_t)K * w.frames), background((size_t)K * w.frames);
+            for (int k = 0; k < K; ++k) {
+                std::copy_n(active[(size_t)k].target.data(), w.frames, target.data() + (size_t)k * w.frames);
+                std::copy_n(active[(size_t)k].background.data(), w.frames,
+                            background.data() + (size_t)k * w.frames);
+            }
+            const std::vector<float> all =
+                sidon_mt_latents_batch(ctx->sidon, feats, w.frames, target.data(), background.data(), K);
+            if (all.size() == (size_t)K * w.frames * dim) {
+                for (int k = 0; k < K; ++k) {
+                    const auto lo = all.begin() + (std::ptrdiff_t)k * w.frames * dim;
+                    w.channels.push_back(active[(size_t)k].channel);
+                    w.latents.emplace_back(lo, lo + (std::ptrdiff_t)w.frames * dim);
+                }
+                resolved = true;
+            } else if (ctx->params.verbosity >= 1) {
+                std::fprintf(stderr, "mtsidon: batched window pass failed — retrying per speaker\n");
+            }
+        }
+        if (!resolved) {
+            for (const plan::Speaker& s : active) {
+                std::vector<float> z =
+                    sidon_mt_latents(ctx->sidon, feats, w.frames, s.target.data(), s.background.data());
+                if (z.empty())
+                    return false;
+                w.channels.push_back(s.channel);
+                w.latents.push_back(std::move(z));
+            }
         }
         if (ctx->params.verbosity >= 1)
             std::fprintf(stderr, "mtsidon: window %zu/%zu at %.1f s: %zu speaker(s)\n", k + 1, starts.size(),
@@ -204,6 +265,7 @@ struct mt_sidon_params mt_sidon_default_params(void) {
     p.gpu_device = 0;
     p.verbosity = 1;
     p.diarizer_path = nullptr;
+    p.batch_speakers = false;
     return p;
 }
 
@@ -225,6 +287,8 @@ struct mt_sidon_context* mt_sidon_init_from_file(const char* path, struct mt_sid
     auto* ctx = new mt_sidon_context;
     ctx->params = params;
     ctx->params.diarizer_path = nullptr; // not owned
+    if (const char* e = std::getenv("CRISPASR_MTSIDON_BATCH_SPEAKERS"); e && e[0])
+        ctx->params.batch_speakers = std::atoi(e) != 0;
     if (params.use_gpu)
         crispasr_set_gpu_device_pref(params.gpu_device);
 

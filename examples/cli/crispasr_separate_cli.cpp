@@ -147,6 +147,7 @@ int crispasr_run_separate(const whisper_params& params) {
             mp.gpu_device = params.gpu_device;
             mp.verbosity = params.no_prints ? 0 : 1;
             mp.diarizer_path = diarizer.c_str();
+            mp.batch_speakers = params.mtsidon_batch_speakers;
             auto* ctx = mt_sidon_init_from_file(model.c_str(), mp);
             if (!ctx) {
                 rc = 2;

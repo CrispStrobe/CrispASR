@@ -27,6 +27,10 @@ struct mt_sidon_params {
     // Nemotron-3-Diarization GGUF. NULL/empty: $CRISPASR_MTSIDON_DIARIZER, else
     // Nemotron-3-Diarization.q8_0.gguf next to the model.
     const char* diarizer_path;
+    // Opt-in (equal to the old Python Sidon serial_speakers=false): restore all
+    // speakers of a pass in one batched predictor graph instead of one pass per
+    // speaker. Faster on multi-speaker audio, uses K x activation VRAM.
+    bool batch_speakers;
 };
 
 struct mt_sidon_result {
