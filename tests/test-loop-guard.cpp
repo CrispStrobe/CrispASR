@@ -93,3 +93,69 @@ TEST_CASE("loop guard: a loop that keeps coming back makes it give up", "[loop-g
     REQUIRE(stopped);
     REQUIRE(g.kicks == Guard::kMaxKicks + 1);
 }
+
+// Feeds `cycle` repeatedly; returns how many tokens went in before the first ban
+// (0 if none came within `limit` tokens).
+static int tokens_until_ban(Guard& g, const std::vector<int32_t>& cycle, int limit) {
+    for (int i = 0; i < limit; i++) {
+        REQUIRE(g.accept(cycle[(size_t)i % cycle.size()], kEos));
+        if (g.ban >= 0)
+            return i + 1;
+    }
+    return 0;
+}
+
+static std::vector<int32_t> cycle_of(int period, int32_t from = 100) {
+    std::vector<int32_t> c;
+    for (int i = 0; i < period; i++)
+        c.push_back(from + i);
+    return c;
+}
+
+TEST_CASE("loop guard: the window must be full and fully periodic", "[loop-guard]") {
+    // One token repeated: no ban at 191 tokens, a ban at exactly the 192nd.
+    Guard g;
+    REQUIRE(tokens_until_ban(g, {42}, 1000) == Guard::kWindow);
+    REQUIRE(g.ban == 42);
+
+    // A cycle that starts after clean text is caught only once its own
+    // repeats fill the whole window, not as soon as they start.
+    Guard h;
+    REQUIRE(feed_until_ban(h, clean(500)) == 0);
+    REQUIRE(tokens_until_ban(h, {5, 6, 7}, 1000) == Guard::kWindow);
+}
+
+TEST_CASE("loop guard: cycles up to kMaxPeriod tokens are caught, longer ones are not", "[loop-guard]") {
+    for (int period : {1, 2, 7, Guard::kMaxPeriod}) {
+        INFO("period " << period);
+        Guard g;
+        const auto c = cycle_of(period);
+        const int n = tokens_until_ban(g, c, 2000);
+        REQUIRE(n == Guard::kWindow);
+        // The banned token is the one the cycle would continue with.
+        REQUIRE(g.ban == c[(size_t)n % c.size()]);
+    }
+    Guard g;
+    REQUIRE(tokens_until_ban(g, cycle_of(Guard::kMaxPeriod + 1), 2000) == 0);
+    REQUIRE(g.kicks == 0);
+}
+
+TEST_CASE("loop guard: one differing token inside the window keeps it quiet", "[loop-guard]") {
+    // 64 repeats of a 3-token word with one token changed in the middle: a
+    // near-loop that real speech can produce must not be cut.
+    std::vector<int32_t> seq = loop({5, 6, 7}, 64);
+    seq[100] = 8;
+    Guard g;
+    REQUIRE(feed_until_ban(g, seq) == 0);
+}
+
+TEST_CASE("loop guard: a loop after a long clean stretch is still found", "[loop-guard]") {
+    // The tail is trimmed in batches; detection must not depend on where a
+    // trim happened.
+    for (int lead : {Guard::kWindow - 1, Guard::kWindow, 2 * Guard::kWindow - 1, 2 * Guard::kWindow, 5000}) {
+        INFO("lead " << lead);
+        Guard g;
+        REQUIRE(feed_until_ban(g, clean(lead)) == 0);
+        REQUIRE(tokens_until_ban(g, {5, 6, 7}, 1000) == Guard::kWindow);
+    }
+}
