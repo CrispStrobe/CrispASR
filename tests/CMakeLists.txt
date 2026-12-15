@@ -3781,6 +3781,22 @@ catch_discover_tests(test-lcs-dedup-driver
     PROPERTIES LABELS "unit;lcs;lcs-dedup"
 )
 
+# ─── test-loop-guard — Catch2 unit tests for core_loop_guard::Guard, which
+# stops a decoder's repetition loop while it is decoded.
+add_executable(test-loop-guard
+    test-loop-guard.cpp
+)
+target_include_directories(test-loop-guard PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-loop-guard PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-loop-guard
+    TEST_SPEC "[loop-guard]"
+    PROPERTIES LABELS "unit;loop-guard"
+)
+
 # ─── test-ngram-loop-fix — Catch2 unit tests for core_ngram::fix_loops, the
 # shared greedy-n-gram-loop collapse used by higgs-audio-v3-stt and
 # moss-transcribe to clean degenerate repeated-phrase output (issue #218).
