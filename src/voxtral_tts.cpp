@@ -222,6 +222,7 @@ struct voxtral_tts_model {
 // ---------------------------------------------------------------------------
 
 struct voxtral_tts_context {
+    std::string last_error; // why the last synthesize returned NULL (voxtral_tts_last_error)
     voxtral_tts_hparams hp;
     voxtral_tts_model model;
     voxtral_tts_vocab vocab;
@@ -1593,6 +1594,9 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
     // read above, which leaves the buffer's old contents in pcm (#683).
     if (!core_backend::sched_results_valid(ctx->sched)) {
         fprintf(stderr, "voxtral_tts: codec decode failed on the GPU (%d frames); the output is not valid\n", n_frames);
+        ctx->last_error = "the codec decode failed on the GPU (" + std::to_string(n_frames) +
+                          " frames), most likely out of memory; the GPU backend stays unusable until the session "
+                          "is recreated";
         return {};
     }
     return pcm;
@@ -1602,11 +1606,24 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
 // Synthesize (LLM AR + FM ODE + codec decode)
 // ---------------------------------------------------------------------------
 
+extern "C" const char* voxtral_tts_last_error(voxtral_tts_context* ctx) {
+    return ctx && !ctx->last_error.empty() ? ctx->last_error.c_str() : nullptr;
+}
+
 extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* text, const char* voice,
                                          int* out_n_samples) {
     if (!ctx || !text || !out_n_samples)
         return nullptr;
     *out_n_samples = 0;
+    ctx->last_error.clear();
+    // A Metal command buffer that failed (e.g. out of memory) leaves the backend refusing every later graph
+    // (#683). Say so up front instead of failing somewhere later with a misleading reason.
+    if (ctx->sched && !core_backend::sched_results_valid(ctx->sched)) {
+        ctx->last_error = "the GPU backend is in an error state after an earlier failure (most likely out of "
+                          "memory); recreate the session to recover";
+        fprintf(stderr, "voxtral_tts: %s\n", ctx->last_error.c_str());
+        return nullptr;
+    }
 
     const auto& m = ctx->model;
 

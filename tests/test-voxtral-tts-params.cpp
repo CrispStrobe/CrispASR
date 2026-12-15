@@ -40,3 +40,8 @@ TEST_CASE("voxtral_tts_set_seed / pcm_free: NULL ctx tolerated", "[unit][voxtral
     voxtral_tts_pcm_free(nullptr);
     SUCCEED("NULL-guarded APIs tolerated a NULL ctx.");
 }
+
+TEST_CASE("voxtral_tts_last_error: NULL ctx gives no reason", "[unit][voxtral-tts]") {
+    // #683: the session reads this to name a GPU failure instead of blaming the GGUF.
+    REQUIRE(voxtral_tts_last_error(nullptr) == nullptr);
+}
