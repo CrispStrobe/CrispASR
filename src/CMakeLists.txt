@@ -613,6 +613,12 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(crispasr-lib PUBLIC ggml Threads::Threads audioseal crispasr-core snac ${CMAKE_DL_LIBS})
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_SHARED_LIBS AND GGML_BACKEND_DL)
+    # Backend modules are loaded through the ggml registry. Reject direct
+    # references to module symbols when linking libcrispasr.
+    target_link_options(crispasr-lib PRIVATE "LINKER:-z,defs")
+endif()
+
 # glint — in-tree clean-room codec suite. crispasr_audio.cpp uses its AAC-LC
 # decoder for cross-platform raw-ADTS (.aac) input (glint target is defined
 # later via add_subdirectory(glint); CMake resolves the link at generate time).
