@@ -1312,6 +1312,18 @@
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
     },
     {
+      "name": "odesa-1-mini-q4_k",
+      "backend_id": "qwen3",
+      "gguf": {"repo": "cstr/odesa-1-mini-GGUF", "revision": "c1d3f840e813a253caa0a31bd4eb1cd5c89b2547", "file": "odesa-1-mini-q4_k.gguf", "approx_size_mb": 1607},
+      "skip_diff": true,
+      "cli_extra_args": ["--backend", "qwen3"],
+      "_validation_note": "SperoAI/odesa-1-mini (PatientDesk AI / Spero Voice Lab, Qwen3-ASR-1.7B English fine-tune). tools/ci-heavy/odesa_publish.py (heavy-cpu run 49468541902): F16 cos 1.000000 at every stage on jfk + multispeaker vs fp32 qwen_asr; f16/q8_0/q4_k jfk transcripts equal qwen_asr with auto-detect and -l en.",
+      "sample": "samples/jfk.wav",
+      "expected_transcript": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "expected_transcript_source": "Human transcript of samples/jfk.wav (JFK inaugural address), not a model capture.",
+      "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
+    },
+    {
       "name": "qwen3-asr-1.7b-ja-anime-q4_k",
       "backend_id": "qwen3",
       "gguf": {"repo": "cstr/qwen3-asr-1.7b-ja-anime-GGUF", "revision": "1906c1f812b598d5e9dae091c79656d73b41ec28", "file": "qwen3-asr-1.7b-ja-anime-q4_k.gguf", "approx_size_mb": 1491},
