@@ -10,6 +10,10 @@ track. Uploads nothing; the GGUFs and reference archives are in the artifact.
             safetensors huggingface_hub gguf soundfile omegaconf hydra-core peft torchmetrics"
 
 On a CUDA machine, `--cuda` builds with CUDA and runs every check on both devices.
+
+`--recipes` instead measures mixed-precision Q4_K recipes (crispasr-quantize --tensor-type rules) on the two
+short recordings, to find what has to stay at higher precision: uniform Q4_K fails the predictor latents (cosine
+0.971, SI-SDR -10 to 6 dB) while Q8_0 passes.
 """
 
 from __future__ import annotations
@@ -33,6 +37,24 @@ DIARIZER_REVISION = "52a432672732425e4c19765b9fec9b5810e6f4ba"
 QUANTS = ("q8_0", "q4_k")
 SR = 24000
 CUDA = "--cuda" in sys.argv  # also build with CUDA and run every check on the GPU
+RECIPES_MODE = "--recipes" in sys.argv
+
+# name -> (base type, [--tensor-type rules, first match wins]). The quantizer already keeps the relative-position
+# table, the feature projection and readout.head.2 at source precision for this arch.
+_IO = [r"^(kernels|readout)\..*=q8_0", r"\.depthwise_conv\..*=q8_0"]
+_EDGE = r"^predictor\.layers\.({first}|{last})\..*=q8_0"
+_ATTN = r"\.self_attn\..*=q8_0"
+_FFN = r"\.ffn[12]\..*"
+RECIPES = {
+    "q4_k": ("q4_k", []),
+    "q4k-io": ("q4_k", [*_IO, _EDGE]),
+    "q4k-io-attn": ("q4_k", [*_IO, _EDGE, _ATTN]),
+    "q8-ffn-q4k": ("q8_0", [_FFN + "=q4_k"]),
+    "q8-ffn-q6k": ("q8_0", [_FFN + "=q6_k"]),
+    "q6_k": ("q6_k", []),
+    "q5_k": ("q5_k", []),
+    "q8_0": ("q8_0", []),
+}
 summary: list[str] = []
 
 
@@ -144,6 +166,8 @@ def main() -> int:
     audio = work / "audio"
     audio.mkdir(exist_ok=True)
     files = make_audio(audio)
+    if RECIPES_MODE:  # the 147 s recording costs ~30 min per model on CPU; the short two show the effect
+        files.pop("long")
     (work / "files.json").write_text(json.dumps({k: str(v) for k, v in files.items()}))
     run(sys.executable, __file__, "--reference", work / "files.json", model_dir, OUT, env=env, log=OUT / "reference.log")
 
@@ -161,10 +185,18 @@ def main() -> int:
         return hits[0]
 
     failed = []
+    import gguf
+
+    n_layers = int(gguf.GGUFReader(f16).fields["mtsidon.predictor.layers"].parts[-1][0])
+    edges = {"first": "0|1", "last": f"{n_layers - 2}|{n_layers - 1}"}
     say("| model | MB | device | case | speakers (ref) | SI-SDR vs upstream, dB | s |\n|---|---|---|---|---|---|---|")
-    for dtype in ("f16", *QUANTS):
+    for dtype in (RECIPES if RECIPES_MODE else ("f16", *QUANTS)):
         path = models / f"mt-sidon-{dtype}.gguf"
-        if dtype != "f16":
+        if RECIPES_MODE:
+            base, rules = RECIPES[dtype]
+            args = [a for r in rules for a in ("--tensor-type", r.format(**edges))]
+            run(tool("crispasr-quantize"), f16, path, base, *args, log=OUT / f"quantize-{dtype}.log")
+        elif dtype != "f16":
             run(tool("crispasr-quantize"), f16, path, dtype, log=OUT / f"quantize-{dtype}.log")
         for device in (("cuda", "cpu") if CUDA else ("cpu",)):
             gpu = device == "cuda"
