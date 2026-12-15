@@ -51,7 +51,8 @@ class SessionMetadataTest(unittest.TestCase):
         code += definition((ROOT / 'src/parakeet.cpp').read_text(), 'static bool parakeet_group_words(') + '\n'
         for marker in ('static std::vector<crispasr_session_seg::word> emit_words_from_tokens(',
                        'static void filter_words_by_ngram_collapse(',
-                       'static void filter_tokens_by_ngram_collapse('):
+                       'static void filter_tokens_by_ngram_collapse(',
+                       'static void shift_segment('):
             code += definition(source, marker) + '\n'
         code += '''
 static int cache_frees = 0;
