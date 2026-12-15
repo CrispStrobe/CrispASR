@@ -118,6 +118,13 @@ target_include_directories(test-index-echo-batch PRIVATE ${PROJECT_SOURCE_DIR}/s
 target_link_libraries(test-index-echo-batch PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
 catch_discover_tests(test-index-echo-batch PROPERTIES LABELS "unit;index-echo")
 
+# core_backend::sched_results_valid (#683): detects a Metal failure reported as
+# success. On a CPU-only scheduler it must pass without probing anything.
+add_executable(test-backend-status test-backend-status.cpp)
+target_include_directories(test-backend-status PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-backend-status PRIVATE Catch2::Catch2WithMain ggml ggml-cpu)
+catch_discover_tests(test-backend-status PROPERTIES LABELS "unit;backend-status")
+
 # Runtime-owned (llama) scheduler access to the shared activation collector.
 add_executable(test-imatrix-callback
     test-imatrix-callback.cpp

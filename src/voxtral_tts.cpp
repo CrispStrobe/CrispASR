@@ -31,6 +31,7 @@
 #include "voxtral_tekken_vocab.h" // #338 active-vocabulary bound
 
 #include "core/attention.h"
+#include "core/backend_status.h"
 #include "core/conv.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -1588,6 +1589,12 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
     std::vector<float> pcm(n_samples);
     ggml_backend_tensor_get(pcm_t, pcm.data(), 0, (size_t)n_samples * sizeof(float));
     ggml_free(ctx0);
+    // On Metal a failed command buffer (e.g. out of memory) surfaces only in the
+    // read above, which leaves the buffer's old contents in pcm (#683).
+    if (!core_backend::sched_results_valid(ctx->sched)) {
+        fprintf(stderr, "voxtral_tts: codec decode failed on the GPU (%d frames); the output is not valid\n", n_frames);
+        return {};
+    }
     return pcm;
 }
 
