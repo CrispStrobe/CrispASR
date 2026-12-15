@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.8.60
+
+* **Cohere Transcribe 2:** recovers from irregular repetition loops, honours the frequency penalty and chunk length, and no longer lets single-letter hotword starts capitalise ordinary words.
+* **Cohere Transcribe 1 and 2:** the audio front end matches transformers; existing models need no new download.
+* **Fixes:** VoxCPM2 voice cloning on discrete GPUs; Whisper device selection with several GPUs.
+
 ## 0.8.59
 
 * **Recognition:** 14 LLM-based recognizers (Voxtral, Qwen3-ASR, Canary-Qwen, GLM-ASR, MiMo-ASR, MOSS and others) decode faster on CUDA, Metal and Apple CPU with identical output.

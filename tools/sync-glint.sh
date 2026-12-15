@@ -57,6 +57,13 @@ m = re.search(r'set\(GLINT_SOURCES\n(.*?)\n\)', os.environ["UPSTREAM_CMAKE"], re
 if not m:
     sys.exit("sync-glint: GLINT_SOURCES block not found in upstream CMakeLists.txt")
 sources = m.group(1)
+# AAC is optional upstream (GLINT_AAC, default ON) and listed separately.
+# CrispASR encodes and decodes AAC, so it always takes those files.
+m = re.search(r'if\(GLINT_AAC\)\s*list\(APPEND GLINT_SOURCES\n(.*?)\n\s*\)', os.environ["UPSTREAM_CMAKE"], re.S)
+if m:
+    sources += "".join(f"\n    {line.strip()}" for line in m.group(1).splitlines())
+if "src/aac_decoder.cpp" not in sources:
+    sys.exit("sync-glint: upstream's source list has no AAC decoder; has its CMakeLists.txt changed?")
 for line in sources.splitlines():
     path = line.strip()
     if path and not os.path.exists(os.path.join(root, "glint", path)):

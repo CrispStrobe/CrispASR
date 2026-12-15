@@ -10,7 +10,9 @@
 #include <cstring>
 #include <vector>
 
+#ifndef GLINT_NO_AAC
 #include "aac_decoder.hpp"
+#endif
 #include "flac_decoder.hpp"
 #include "glint/glint.h"
 #include "mp3_decoder.hpp"
@@ -163,6 +165,7 @@ bool decode_mp3(const uint8_t* d, size_t n, std::vector<float>& out,
     return ch > 0;
 }
 
+#ifndef GLINT_NO_AAC
 bool decode_aac(const uint8_t* d, size_t n, std::vector<float>& out,
                 int& sr, int& ch) {
     glint::aac::AacDecoder dec;
@@ -187,6 +190,7 @@ bool decode_aac(const uint8_t* d, size_t n, std::vector<float>& out,
     }
     return ch > 0;
 }
+#endif
 
 // Decode Ogg-Opus (mono/stereo via OpusDecoder, surround via the family-1
 // multistream decoder) at the native 48 kHz, applying the edit list.
@@ -293,7 +297,9 @@ bool decode_native(const uint8_t* data, size_t len, std::vector<float>& out,
                    int& sr, int& ch) {
     switch (detect(data, len)) {
     case Fmt::Mp3: return decode_mp3(data, len, out, sr, ch);
+#ifndef GLINT_NO_AAC
     case Fmt::Aac: return decode_aac(data, len, out, sr, ch);
+#endif
     case Fmt::Opus: return decode_opus(data, len, out, sr, ch);
     case Fmt::Vorbis: return decode_vorbis(data, len, out, sr, ch);
     case Fmt::Flac: return decode_flac(data, len, out, sr, ch);

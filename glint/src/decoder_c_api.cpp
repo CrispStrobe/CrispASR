@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <new>
 
+#ifndef GLINT_NO_AAC
 #include "aac_decoder.hpp"
+#endif
 #include "glint/glint.h"
 #include "mp3_decoder.hpp"
 #include "resample.hpp"
@@ -16,9 +18,11 @@
 struct glint_mp3_dec_context {
     glint::mp3::Mp3Decoder dec;
 };
+#ifndef GLINT_NO_AAC
 struct glint_aac_dec_context {
     glint::aac::AacDecoder dec;
 };
+#endif
 
 static void copy_info(const glint::mp3::Mp3FrameInfo& s,
                       glint_dec_frame_info* d) {
@@ -27,6 +31,7 @@ static void copy_info(const glint::mp3::Mp3FrameInfo& s,
     d->samples = s.samples;
     d->frame_bytes = s.frame_bytes;
 }
+#ifndef GLINT_NO_AAC
 static void copy_info(const glint::aac::AacFrameInfo& s,
                       glint_dec_frame_info* d) {
     d->sample_rate = s.sample_rate;
@@ -34,6 +39,7 @@ static void copy_info(const glint::aac::AacFrameInfo& s,
     d->samples = s.samples;
     d->frame_bytes = s.frame_bytes;
 }
+#endif
 
 extern "C" {
 
@@ -45,6 +51,9 @@ int glint_mp3_frame_info(const uint8_t* data, int len,
     return 0;
 }
 
+#ifndef GLINT_NO_AAC
+int glint_has_aac(void) { return 1; }
+
 int glint_aac_frame_info(const uint8_t* data, int len,
                          glint_dec_frame_info* info) {
     glint::aac::AacFrameInfo fi;
@@ -52,6 +61,7 @@ int glint_aac_frame_info(const uint8_t* data, int len,
     if (info) copy_info(fi, info);
     return 0;
 }
+#endif
 
 glint_mp3_dec_t glint_mp3_dec_create(void) {
     auto* c = new (std::nothrow) glint_mp3_dec_context();
@@ -70,6 +80,7 @@ int glint_mp3_decode(glint_mp3_dec_t dec, const uint8_t* data, int len,
 
 void glint_mp3_dec_destroy(glint_mp3_dec_t dec) { delete dec; }
 
+#ifndef GLINT_NO_AAC
 glint_aac_dec_t glint_aac_dec_create(void) {
     auto* c = new (std::nothrow) glint_aac_dec_context();
     if (c) c->dec.init();
@@ -86,6 +97,7 @@ int glint_aac_decode(glint_aac_dec_t dec, const uint8_t* data, int len,
 }
 
 void glint_aac_dec_destroy(glint_aac_dec_t dec) { delete dec; }
+#endif
 
 float* glint_resample(const float* in, int in_frames, int channels,
                       int sr_in, int sr_out, int* out_frames) {

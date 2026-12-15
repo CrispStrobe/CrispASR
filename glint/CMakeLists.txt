@@ -22,11 +22,6 @@ add_library(glint STATIC
     src/psycho.cpp
     src/encoder.cpp
     src/env.cpp
-    src/aac_mdct.cpp
-    src/aac_coder.cpp
-    src/aac_psy.cpp
-    src/aac_tns.cpp
-    src/aac_encoder.cpp
     src/opus_ec.cpp
     src/opus_laplace.cpp
     src/opus_cwrs.cpp
@@ -38,7 +33,6 @@ add_library(glint STATIC
     src/opus_ms_decoder.cpp
     src/opus_c_api.cpp
     src/mp3_decoder.cpp
-    src/aac_decoder.cpp
     src/flac_decoder.cpp
     src/decoder_c_api.cpp
     src/decode_audio_c_api.cpp
@@ -63,6 +57,12 @@ add_library(glint STATIC
     src/opus_silk_stereo.cpp
     src/opus_silk_resampler.cpp
     src/opus_silk_decoder.cpp
+    src/aac_mdct.cpp
+    src/aac_coder.cpp
+    src/aac_psy.cpp
+    src/aac_tns.cpp
+    src/aac_encoder.cpp
+    src/aac_decoder.cpp
 )
 
 target_include_directories(glint
