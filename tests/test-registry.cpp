@@ -784,9 +784,10 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         crispasr_registry_get_at(i, e);
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
-        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime") {
-            // Only F16 (nemotron) / F16+Q8_0 (realtime voice isolator) are
-            // qualified; manufacturing a Q4 download is rejected.
+        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon") {
+            // Only F16 (nemotron) / F16+Q8_0 (realtime voice isolator, MT-Sidon:
+            // its Q4_K fails the predictor-latent parity) are qualified;
+            // manufacturing a Q4 download is rejected.
             REQUIRE_FALSE(found);
             continue;
         }
