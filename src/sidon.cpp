@@ -551,12 +551,12 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
     ggml_tensor* cur = predictor_norm(ctx, c, in, m.feature_norm_w, m.feature_norm_b, m.hp.eps);
     cur = linear(c, m.feature_proj_w, cur, m.feature_proj_b);
     if (m.hp.multi_speaker) {
-        ggml_tensor* target = S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S)
-                                    : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
+        ggml_tensor* target =
+            S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S) : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
         ggml_set_name(target, "sidon_target_activity");
         ggml_set_input(target);
-        ggml_tensor* background = S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S)
-                                        : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
+        ggml_tensor* background =
+            S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S) : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
         ggml_set_name(background, "sidon_background_activity");
         ggml_set_input(background);
         // The background kernel reads the frames the target kernel updated.
@@ -660,9 +660,8 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
                 dist_w = ggml_get_rows(c, dist_w, bucket_ids);
             ggml_tensor* bucket_logits = ggml_mul_mat(c, dist_w, Q); // [bucket, query, head, speaker]
             bucket_logits = ggml_reshape_4d(c, bucket_logits, 1, bucket_logits->ne[0], T, H * S);
-            ggml_tensor* idx = ctx->rpe_mode == sidon_rpe_mode::bucket_direct
-                                   ? rel_idx
-                                   : ggml_repeat_4d(c, rel_idx, T, T, H * S, 1);
+            ggml_tensor* idx =
+                ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? rel_idx : ggml_repeat_4d(c, rel_idx, T, T, H * S, 1);
             bias = ggml_reshape_4d(c, ggml_get_rows(c, bucket_logits, idx), T, T, H, S);
         }
         scores = ggml_soft_max_ext(c, ggml_add(c, scores, bias), nullptr, scale, 0.0f);
@@ -1058,8 +1057,7 @@ static void set_predictor_inputs(sidon_context* ctx, const std::vector<float>& f
         return;
     }
     if (n_speakers <= 1) {
-        ggml_backend_tensor_set(ctx->predictor_input, feats.data() + offset_floats, 0,
-                                frame_floats * sizeof(float));
+        ggml_backend_tensor_set(ctx->predictor_input, feats.data() + offset_floats, 0, frame_floats * sizeof(float));
     } else {
         // Batched MT-Sidon: every speaker sees the same features, repeated on
         // the speaker batch axis (ne2).
@@ -1072,8 +1070,7 @@ static void set_predictor_inputs(sidon_context* ctx, const std::vector<float>& f
     }
     const int n_heads = ctx->model.hp.heads;
     const size_t plane = (size_t)T * T;
-    const size_t n_planes = ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? (size_t)ctx->relative_indices->ne[2]
-                                                                           : 1;
+    const size_t n_planes = ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? (size_t)ctx->relative_indices->ne[2] : 1;
     std::vector<int32_t> indices(plane * n_planes);
     for (int q = 0; q < T; ++q)
         for (int k = 0; k < T; ++k)
@@ -1693,8 +1690,7 @@ std::vector<float> sidon_mt_latents_batch(sidon_context* ctx, const std::vector<
     }
     set_predictor_inputs(ctx, features, T);
     ggml_backend_tensor_set(ctx->target_activity, target, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
-    ggml_backend_tensor_set(ctx->background_activity, background, 0,
-                            (size_t)T * (size_t)n_speakers * sizeof(float));
+    ggml_backend_tensor_set(ctx->background_activity, background, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
     core_quant_bcast::audit(ctx->predictor_graph, "mtsidon");
     if (ggml_backend_sched_graph_compute(ctx->predictor_sched, ctx->predictor_graph) != GGML_STATUS_SUCCESS) {
         std::fprintf(stderr, "sidon: MT-Sidon encoder compute failed\n");

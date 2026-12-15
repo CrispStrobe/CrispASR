@@ -183,8 +183,7 @@ bool separate_windows(mt_sidon_context* ctx, const std::vector<float>& input, in
             std::vector<float> target((size_t)K * w.frames), background((size_t)K * w.frames);
             for (int k = 0; k < K; ++k) {
                 std::copy_n(active[(size_t)k].target.data(), w.frames, target.data() + (size_t)k * w.frames);
-                std::copy_n(active[(size_t)k].background.data(), w.frames,
-                            background.data() + (size_t)k * w.frames);
+                std::copy_n(active[(size_t)k].background.data(), w.frames, background.data() + (size_t)k * w.frames);
             }
             const std::vector<float> all =
                 sidon_mt_latents_batch(ctx->sidon, feats, w.frames, target.data(), background.data(), K);
