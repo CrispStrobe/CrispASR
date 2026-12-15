@@ -6454,6 +6454,11 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-cohere-v2-retry-failures PROPERTIES LABELS "unit;cohere_v2;issue-664;issue-668" TIMEOUT 120)
+    add_test(NAME test-cohere-v2-request-hotwords
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_request_hotwords.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-request-hotwords PROPERTIES LABELS "unit;cohere_v2;server" TIMEOUT 120)
     add_test(NAME test-issue668-qwen-alignment
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue668_qwen_alignment.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
