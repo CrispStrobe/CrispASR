@@ -137,6 +137,12 @@ struct Params {
     // of the per-audio max. Ignored for other normalization modes.
     float fixed_max = 1.5f;
 
+    // For Normalization::GlobalClipMax: take the clip ceiling from this
+    // percentile of the real (unpadded) frames instead of their maximum, so a
+    // short loud transient no longer raises the floor for the whole input.
+    // Values outside (0, 100) mean the maximum (the default).
+    float clip_percentile = 100.0f;
+
     // Apply symmetric padding of n_fft/2 samples before/after the input
     // (matches torchaudio / NeMo center=True). Set false if the caller has
     // already padded the input.

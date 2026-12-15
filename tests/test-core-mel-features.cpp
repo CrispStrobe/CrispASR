@@ -7,6 +7,7 @@
 #include "core/fft.h"
 #include "core/mel.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -191,6 +192,55 @@ TEST_CASE("core_mel GlobalClipMax normalization bit-exact parity", "[mel][unit]"
         }
     }
     REQUIRE(diff_count == 0);
+}
+
+TEST_CASE("core_mel GlobalClipMax takes the clip ceiling from clip_percentile over the real frames", "[mel][unit]") {
+    const int sr = 16000, n_fft = 512, n_mels = 128, n_freqs = n_fft / 2 + 1; // radix-2 FFT
+    auto audio = generate_synthetic_audio(sr * 4, sr);
+    for (float& x : audio)
+        x *= 0.05f;
+    for (int i = 0; i < 0.05 * sr; i++) // a 50 ms full-scale click, 26 dB over the signal
+        audio[(size_t)(2 * sr + i)] = (i % 2) ? 1.0f : -1.0f;
+    const auto win = generate_window(n_fft);
+    const auto fb = core_mel::build_slaney_fb(sr, n_fft, n_mels, 0.0f, 8000.0f, core_mel::FbLayout::MelsFreqs);
+
+    core_mel::Params p;
+    p.n_fft = n_fft;
+    p.hop_length = 160;
+    p.win_length = n_fft;
+    p.n_mels = n_mels;
+    p.log_base = core_mel::LogBase::Log10;
+    p.log_guard = core_mel::LogGuard::MaxClip;
+    p.log_eps = 1e-10f;
+    p.layout = core_mel::Layout::TimeMels;
+    p.norm = core_mel::Normalization::None;
+    int T = 0;
+    const auto raw =
+        core_mel::compute(audio.data(), (int)audio.size(), win.data(), n_fft, fb.data(), n_freqs, test_fft_r2c, p, T);
+    REQUIRE(T > 0);
+
+    // numpy.percentile(raw, 99), linear interpolation.
+    std::vector<float> sorted(raw);
+    std::sort(sorted.begin(), sorted.end());
+    const double pos = 0.99 * (double)(sorted.size() - 1);
+    const size_t lo = (size_t)pos;
+    const float pct = sorted[lo] + (float)(pos - (double)lo) * (sorted[lo + 1] - sorted[lo]);
+    REQUIRE(pct < sorted.back() - 1.0f); // the click lifts the maximum, not the percentile
+
+    // Padded to twice the length: the padding must not move the percentile.
+    p.norm = core_mel::Normalization::GlobalClipMax;
+    p.clip_percentile = 99.0f;
+    p.pad_to_T = 2 * T;
+    int T_pad = 0;
+    const auto mel =
+        core_mel::compute(audio.data(), (int)audio.size(), win.data(), n_fft, fb.data(), n_freqs, test_fft_r2c, p, T_pad);
+    REQUIRE(T_pad == 2 * T);
+    const float floor_v = pct - 8.0f;
+    float max_diff = 0.0f;
+    for (size_t i = 0; i < raw.size(); i++)
+        max_diff = std::max(max_diff, std::fabs(mel[i] - (std::max(raw[i], floor_v) + 4.0f) / 4.0f));
+    REQUIRE(max_diff < 1e-6f);
+    REQUIRE_THAT(mel.back(), Catch::Matchers::WithinAbs((floor_v + 4.0f) / 4.0f, 1e-6));
 }
 
 TEST_CASE("core_mel restores a window and filterbank stored as bf16", "[mel][unit]") {

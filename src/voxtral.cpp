@@ -555,6 +555,14 @@ extern "C" float* voxtral_compute_mel(voxtral_context* ctx, const float* samples
     p.center_pad = true;
     p.drop_last_frame = true; // Whisper convention
     p.pad_to_T = T_out;
+    if (const char* e = crispasr_env::get("CRISPASR_VOXTRAL_MEL_CLIP_PERCENTILE")) {
+        char* end = nullptr;
+        const float pct = std::strtof(e, &end);
+        if (end != e && *end == '\0' && pct > 0.0f && pct < 100.0f)
+            p.clip_percentile = pct;
+        else
+            fprintf(stderr, "voxtral: ignoring CRISPASR_VOXTRAL_MEL_CLIP_PERCENTILE='%s' (want 0 < p < 100)\n", e);
+    }
 
     int T_ret = 0;
     auto mel =
