@@ -575,6 +575,15 @@ extern "C" voxtral_tts_context* voxtral_tts_init_from_file(const char* path_mode
 
     core_gguf::free_metadata(gctx);
 
+    // The codec's ALiBi slopes come from ggml_soft_max_ext (vtts_codec_tfm_layer),
+    // which matches them only for a power-of-two head count.
+    const int cnh = (int)hp.codec_n_heads;
+    if (cnh <= 0 || (cnh & (cnh - 1)) != 0) {
+        fprintf(stderr, "voxtral_tts: codec.n_heads = %d, needs a power of two\n", cnh);
+        delete ctx;
+        return nullptr;
+    }
+
     // Load weights
     ggml_backend_t be = core_cpu_backend::init();
     ctx->backend_cpu = be;
@@ -1447,24 +1456,21 @@ static std::vector<float> vtts_codec_embed(voxtral_tts_context* ctx, const std::
     return emb;
 }
 
-// ALiBi + causal + sliding-window bias for one stage, laid out for a ggml scores
-// tensor (n_kv=T, n_q=T, heads): flat = h*T*T + i*T + j (i=query, j=key).
-static std::vector<float> vtts_codec_alibi_bias(int T, int window, int n_heads) {
-    std::vector<float> bias((size_t)n_heads * T * T);
-    for (int h = 0; h < n_heads; h++) {
-        float slope = std::pow(2.0f, -(float)(h + 1)); // 2^-(h+1)
-        for (int i = 0; i < T; i++)
-            for (int j = 0; j < T; j++)
-                bias[(size_t)h * T * T + (size_t)i * T + j] =
-                    (j <= i && j > i - window) ? slope * (float)(j - i) : -INFINITY;
-    }
-    return bias;
+// Causal + sliding-window mask for one stage, laid out for a ggml scores tensor
+// (n_kv=T, n_q=T): flat = i*T + j (i=query, j=key). Inside the window it holds
+// j - i, which ggml_soft_max_ext scales by each head's ALiBi slope.
+static std::vector<float> vtts_codec_window_mask(int T, int window) {
+    std::vector<float> mask((size_t)T * T);
+    for (int i = 0; i < T; i++)
+        for (int j = 0; j < T; j++)
+            mask[(size_t)i * T + j] = (j <= i && j > i - window) ? (float)(j - i) : -INFINITY;
+    return mask;
 }
 
 // One codec transformer layer (ALiBi attention + QK-norm + layer_scale + SwiGLU).
-// x is (D, T); bias is the precomputed (T, T, heads) ALiBi/window tensor.
+// x is (D, T); mask is the stage's (T, T) window mask from vtts_codec_window_mask.
 static ggml_tensor* vtts_codec_tfm_layer(ggml_context* ctx0, ggml_tensor* x, const voxtral_tts_codec_tfm_layer& l,
-                                         ggml_tensor* bias, const voxtral_tts_hparams& hp) {
+                                         ggml_tensor* mask, const voxtral_tts_hparams& hp) {
     const int D = hp.codec_dim, nh = hp.codec_n_heads, hd = hp.codec_head_dim;
     const int T = (int)x->ne[1];
     const float scale = 1.0f / std::sqrt((float)hd);
@@ -1482,9 +1488,9 @@ static ggml_tensor* vtts_codec_tfm_layer(ggml_context* ctx0, ggml_tensor* x, con
     K = ggml_cont(ctx0, ggml_permute(ctx0, ggml_reshape_3d(ctx0, K, hd, nh, T), 0, 2, 1, 3));
     ggml_tensor* V3 = ggml_reshape_3d(ctx0, V, hd, nh, T);
     ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q); // (T,T,nh)
-    scores = ggml_scale(ctx0, scores, scale);
-    scores = ggml_add(ctx0, scores, bias); // ALiBi + causal + window
-    scores = ggml_soft_max(ctx0, scores);
+    // ALiBi + causal + window. With max_bias = nh and nh a power of two (checked
+    // at load), ggml's slope for head h is 2^-(h+1), the codec's.
+    scores = ggml_soft_max_ext(ctx0, scores, mask, scale, (float)nh);
     V3 = ggml_cont(ctx0, ggml_permute(ctx0, V3, 0, 2, 1, 3)); // (hd,T,nh)
     V3 = ggml_cont(ctx0, ggml_permute(ctx0, V3, 1, 0, 2, 3)); // (T,hd,nh)
     ggml_tensor* attn = ggml_mul_mat(ctx0, V3, scores);       // (hd,T,nh)
@@ -1516,9 +1522,7 @@ static ggml_tensor* vtts_codec_causal_conv(ggml_context* ctx0, ggml_tensor* x, g
 static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std::vector<int>& codes, int n_frames) {
     const auto& hp = ctx->hp;
     const auto& m = ctx->model;
-    const int D = hp.codec_dim;
     const int Dc = hp.codec_semantic_dim + VTTS_ACOUSTIC_DIM; // 292
-    const int nh = hp.codec_n_heads;
 
     if (ctx->semantic_cb_host.empty()) {
         fprintf(stderr, "voxtral_tts: codec needs semantic_cb (GGUF tensor or CRISPASR_VOXTRAL_TTS_SEMANTIC_CB)\n");
@@ -1530,9 +1534,6 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
     Ts[0] = n_frames;
     for (int s = 1; s < 4; s++)
         Ts[s] = Ts[s - 1] * hp.codec_conv_strides[s]; // strides {1,2,2,2}
-    std::vector<std::vector<float>> biases(4);
-    for (int s = 0; s < 4; s++)
-        biases[s] = vtts_codec_alibi_bias(Ts[s], VTTS_CODEC_WINDOWS[s], nh);
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
@@ -1541,11 +1542,11 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
     ggml_tensor* emb_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_frames, Dc); // (T,292)
     ggml_set_name(emb_in, "emb");
     ggml_set_input(emb_in);
-    ggml_tensor* bias_in[4];
+    ggml_tensor* mask_in[4];
     for (int s = 0; s < 4; s++) {
-        bias_in[s] = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, Ts[s], Ts[s], nh);
-        ggml_set_name(bias_in[s], ("bias" + std::to_string(s)).c_str());
-        ggml_set_input(bias_in[s]);
+        mask_in[s] = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, Ts[s], Ts[s]);
+        ggml_set_name(mask_in[s], ("mask" + std::to_string(s)).c_str());
+        ggml_set_input(mask_in[s]);
     }
 
     // Input conv (292→1024, k3) → (1024, T)
@@ -1554,7 +1555,7 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
 
     for (int stage = 0; stage < 4; stage++) {
         for (int li = 0; li < hp.codec_tfm_lengths[stage]; li++)
-            x = vtts_codec_tfm_layer(ctx0, x, m.codec_tfm_blocks[stage][li], bias_in[stage], hp);
+            x = vtts_codec_tfm_layer(ctx0, x, m.codec_tfm_blocks[stage][li], mask_in[stage], hp);
         if (stage < 3) {
             // Causal ConvTranspose1d (1024→1024, k4, s2): crop trailing K-stride=2.
             auto& c = m.codec_convs[stage + 1];
@@ -1577,8 +1578,10 @@ static std::vector<float> vtts_codec_decode(voxtral_tts_context* ctx, const std:
         return {};
     }
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "emb"), emb.data(), 0, emb.size() * sizeof(float));
-    for (int s = 0; s < 4; s++)
-        ggml_backend_tensor_set(bias_in[s], biases[s].data(), 0, biases[s].size() * sizeof(float));
+    for (int s = 0; s < 4; s++) {
+        const std::vector<float> mask = vtts_codec_window_mask(Ts[s], VTTS_CODEC_WINDOWS[s]);
+        ggml_backend_tensor_set(mask_in[s], mask.data(), 0, mask.size() * sizeof(float));
+    }
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         ggml_free(ctx0);
         return {};
