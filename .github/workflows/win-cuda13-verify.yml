@@ -30,6 +30,7 @@ on:
       - 'examples/cli/CMakeLists.txt'
       - 'examples/cli/crispasr_diagnostics.cpp'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/win-cuda13-verify.yml'
       - '.github/workflows/release.yml'
@@ -48,6 +49,7 @@ jobs:
   # that touched CMakeLists.txt no longer queues one heavy run per branch.
   # main, pull requests and manual dispatch always run. See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -69,7 +71,7 @@ jobs:
 
   win-cuda13-verify:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v6

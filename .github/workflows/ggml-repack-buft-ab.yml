@@ -45,6 +45,7 @@ on:
       - examples/cli/crispasr_repack_probe.cpp
       - src/core/gguf_loader.cpp
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/ggml-repack-buft-ab.yml
       - examples/cli/crispasr_repack_probe.cpp
@@ -61,6 +62,7 @@ jobs:
   # that touched CMakeLists.txt no longer queues one heavy run per branch.
   # main, pull requests and manual dispatch always run. See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -82,7 +84,7 @@ jobs:
 
   ab:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:
@@ -249,7 +251,7 @@ jobs:
   # ===========================================================================
   end-to-end:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true' && (inputs.end_to_end)
+    if: "${{ (needs.scope.outputs.relevant == 'true' && (inputs.end_to_end)) && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:

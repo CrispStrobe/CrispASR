@@ -18,6 +18,7 @@ on:
       - docs/windows-illegal-instruction-dumps.md
       - .github/workflows/win-dump-doc-verify.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - docs/windows-illegal-instruction-dumps.md
       - .github/workflows/win-dump-doc-verify.yml
@@ -33,6 +34,7 @@ jobs:
   # that touched CMakeLists.txt no longer queues one heavy run per branch.
   # main, pull requests and manual dispatch always run. See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -54,7 +56,7 @@ jobs:
 
   win-dump-doc-verify:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     timeout-minutes: 30
     steps:

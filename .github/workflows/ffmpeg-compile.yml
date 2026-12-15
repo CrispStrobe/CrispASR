@@ -16,7 +16,7 @@ on:
       - 'src/core/crispasr_env.h'
       - '.github/workflows/ffmpeg-compile.yml'
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'examples/ffmpeg-transcode.cpp'
       - 'src/core/crispasr_env.h'
@@ -27,6 +27,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   gcc-syntax:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6

@@ -51,6 +51,7 @@ on:
   # only the backends the change can affect (tools/regression_select.py; shared
   # code selects a small core set). Docs-only changes do not trigger it.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'tests/regression/**'
       - 'tests/test_python_diarize_turns.py'
@@ -123,6 +124,7 @@ jobs:
   # binary, no model, no network — so the per-backend matrix below
   # never even spawns if the manifest is malformed.
   smoke:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -136,6 +138,7 @@ jobs:
   # invariants and other source-level assertions that don't require a
   # built binary or a model download. Runs in <10 s.
   unit-tests:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -203,6 +206,7 @@ jobs:
   # tests/regression/nightly_matrix.json; push/PR = the subset the changed
   # files can affect (empty -> the regression job is skipped).
   select:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -271,7 +275,7 @@ jobs:
   # API calls for N backends.
   preflight:
     # Granite-only replay checks its own immutable model/reference inputs.
-    if: inputs.granite5_only != true
+    if: "${{ (inputs.granite5_only != true) && github.event.pull_request.draft != true }}"
     needs: [smoke, unit-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -310,7 +314,7 @@ jobs:
   # full-sweep job (`tools/test-all-backends.py` on a Kaggle kernel) instead.
   granite5:
     needs: [smoke, unit-tests, select]
-    if: needs.select.outputs.granite5 == 'true'
+    if: "${{ (needs.select.outputs.granite5 == 'true') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -360,7 +364,7 @@ jobs:
     # Preflight still runs and reports on its own; each backend job fails on
     # its own download if an artifact is really gone.
     needs: [smoke, unit-tests, select]
-    if: needs.select.outputs.matrix != '[]' && needs.select.outputs.matrix != ''
+    if: "${{ (needs.select.outputs.matrix != '[]' && needs.select.outputs.matrix != '') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:

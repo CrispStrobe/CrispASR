@@ -25,7 +25,7 @@ on:
       - 'src/crispasr_c_api.cpp'
       - '.github/workflows/bindings-csharp.yml'
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'bindings/csharp/**'
       - 'include/crispasr_session.h'
@@ -46,6 +46,7 @@ env:
 
 jobs:
   ubuntu:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -118,6 +119,7 @@ jobs:
   # layout: native DLL + its ggml siblings in the test output directory,
   # alongside the managed assembly.
   windows:
+    if: github.event.pull_request.draft != true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6

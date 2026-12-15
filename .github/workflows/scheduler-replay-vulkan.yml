@@ -10,6 +10,7 @@ on:
       - tools/ci-heavy/scheduler-replay/**
       - .github/workflows/scheduler-replay-vulkan.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - ggml
       - tests/test-ggml-scheduler-replay.cpp
@@ -26,6 +27,7 @@ permissions:
 
 jobs:
   lavapipe:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
