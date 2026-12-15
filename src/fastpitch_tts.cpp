@@ -949,10 +949,13 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
             durations[i] = di;
         }
 
-        // Apply pitch shift
+        // Apply pitch shift. The predictor works in normalized pitch,
+        // (f0 - pitch_mean) / pitch_std, so a shift given in Hz is divided by
+        // pitch_std; adding it raw moved +50 Hz by 50 standard deviations.
         if (ctx->params.pitch_shift != 0.0f) {
+            const float shift = ctx->pitch_std > 0.0f ? ctx->params.pitch_shift / ctx->pitch_std : 0.0f;
             for (int i = 0; i < T_text; i++) {
-                pitch_data[i] += ctx->params.pitch_shift;
+                pitch_data[i] += shift;
             }
         }
 
