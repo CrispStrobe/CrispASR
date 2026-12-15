@@ -368,7 +368,7 @@
 - [Current maintenance handoff](docs/maintenance-handoff.md) and
   [release readiness](docs/validation/release-readiness-20261202.md) reconcile
   all 14 open issues and the sole open PR against actual source/comments.
-  [Draft v0.8.56 notes](RELEASE_NOTES_v0.8.56.md) are ready; VERSION remains
+  [v0.8.56 notes](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.56) are ready; VERSION remains
   0.8.55. No bump/tag/publication or issue closure.
 - [PR #616 direction](docs/validation/compact-redux-integration-direction.md):
   prefer the existing ggml fork, format/CPU first and separate accelerators;
