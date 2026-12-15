@@ -29,6 +29,7 @@ on:
       - '!LICENSE'
       - '!AUTHORS'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - '**'
@@ -49,6 +50,7 @@ jobs:
   # Path gate for the expensive legs below. Fail-open: dispatch, a new or
   # force-pushed base, or any error answers native=true.
   changes:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -130,7 +132,7 @@ jobs:
   # block out and links clean either way.
   linux-backend-dl:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -184,6 +186,7 @@ jobs:
   # Linux x86_64 (CPU)
   # ====================================================================
   linux-x86_64:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -245,6 +248,7 @@ jobs:
   # so it adds no wall-clock to the critical path, and a unit failure is
   # attributable at a glance instead of buried in a build log.
   linux-unit:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -439,7 +443,7 @@ jobs:
   # matrix is the whole guard.
   linux-amr-fetch:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -487,7 +491,7 @@ jobs:
   # configure step asserts the gate actually turned ON.
   linux-opus-fetch:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -527,7 +531,7 @@ jobs:
   # lane later if desired.)
   linux-asan-audio:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -565,7 +569,7 @@ jobs:
   # regression gate, not a fuzzing campaign; run it longer out of band for depth.
   linux-fuzz-smoke:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -645,7 +649,7 @@ jobs:
   # ====================================================================
   linux-vulkan:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -677,7 +681,7 @@ jobs:
   # ====================================================================
   macos:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -698,7 +702,7 @@ jobs:
   # ====================================================================
   windows:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -790,7 +794,7 @@ jobs:
   # ====================================================================
   ios:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -815,7 +819,7 @@ jobs:
   # ====================================================================
   android:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

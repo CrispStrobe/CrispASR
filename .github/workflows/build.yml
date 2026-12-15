@@ -23,7 +23,7 @@ on:
       - '.github/workflows/build.yml'
 
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'ggml'
       - 'ggml/**'
@@ -65,6 +65,7 @@ env:
 
 jobs:
   determine-tag:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       tag_name: ${{ steps.tag.outputs.name }}
@@ -122,8 +123,7 @@ jobs:
 
 
   ubuntu-22:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -143,8 +143,7 @@ jobs:
           cmake --build build --config Release -j $(nproc)
 
   ubuntu-22-arm64:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -164,8 +163,7 @@ jobs:
           cmake --build build --config Release -j $(nproc)
 
   macOS-latest:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: macOS-latest
 
     strategy:
@@ -223,8 +221,7 @@ jobs:
 #            cmake --build build --config Release
 
   ubuntu-22-gcc:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
@@ -254,8 +251,7 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-gcc-arm64:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04-arm
 
     strategy:
@@ -285,9 +281,7 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-clang:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
-
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:
@@ -331,8 +325,7 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-gcc-sanitized:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
@@ -376,8 +369,7 @@ jobs:
             ctest -L "gh|unit" -E live --output-on-failure --timeout 300'
 
   windows-msys2:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
 
     strategy:
@@ -424,8 +416,7 @@ jobs:
             cmake --build build --config ${{ matrix.build }} -j $(nproc)
 
   windows:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
     needs: determine-tag
 
@@ -524,8 +515,7 @@ jobs:
           path: crispasr-bin-${{ matrix.arch }}.zip
 
   windows-blas:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
 
     strategy:
@@ -616,8 +606,7 @@ jobs:
           path: crispasr-blas-bin-${{ matrix.arch }}.zip
 
   windows-cublas:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     needs: determine-tag
     strategy:
@@ -837,8 +826,7 @@ jobs:
           path: crispasr-cublas-${{ matrix.cuda-toolkit }}-bin-${{ matrix.arch }}.zip
 
   emscripten:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
@@ -865,6 +853,7 @@ jobs:
           make
 
   ios-xcode-build:
+    if: github.event.pull_request.draft != true
     runs-on: macos-latest
     needs: determine-tag
 
@@ -935,8 +924,7 @@ jobs:
           fail_on_unmatched_files: true
 
   android:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -967,6 +955,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
   android_java:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
 
     steps:
@@ -994,8 +983,7 @@ jobs:
           ./gradlew assembleRelease
 
   bindings-java:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     needs: ['windows']
     runs-on: windows-latest
     steps:
@@ -1097,8 +1085,7 @@ jobs:
 #          PGP_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
   quantize:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -1115,8 +1102,7 @@ jobs:
           ./build/bin/crispasr-legacy-quantize models/ggml-tiny.en.bin models/ggml-tiny.en-q4_0.bin q4_0
 
   release:
-    if: ${{ github.event.inputs.create_release == 'true' || github.event.inputs.pre_release_tag != '' || startsWith(github.ref, 'refs/tags/v') }}
-
+    if: "${{ (github.event.inputs.create_release == 'true' || github.event.inputs.pre_release_tag != '' || startsWith(github.ref, 'refs/tags/v')) && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
 
     needs:
@@ -1184,10 +1170,7 @@ jobs:
             }
 
   coreml-base-en:
-    if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-            github.event.inputs.create_release == 'true' ||
-            github.event.inputs.pre_release_tag != '' ||
-            startsWith(github.ref, 'refs/tags/v') }}
+    if: "${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event.inputs.create_release == 'true' || github.event.inputs.pre_release_tag != '' || startsWith(github.ref, 'refs/tags/v')) && github.event.pull_request.draft != true }}"
     runs-on: macos-latest
     needs: determine-tag
 
@@ -1215,8 +1198,7 @@ jobs:
           ./models/generate-coreml-model.sh ${{ env.MODEL_NAME }}
 
   vad:
-    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' ||
-            github.event.inputs.run_type == 'full-ci' }}
+    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
 
     steps:
@@ -1252,6 +1234,7 @@ jobs:
 # ---------------------------------------------------------------------------
 
   ggml-ci-x64-cpu-low-perf:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
 
     steps:
@@ -1285,6 +1268,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_AVX512=1 GG_BUILD_LOW_PERF=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-low-perf:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -1325,6 +1309,7 @@ jobs:
   # GG_BUILD_NO_AVX512=1 (added in ci/run.sh) pins an AVX2 + FMA baseline
   # every x86_64 runner can execute.
   ggml-ci-x64-cpu-high-perf:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
 
     steps:
@@ -1358,6 +1343,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_AVX512=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-high-perf:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -1391,6 +1377,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_SVE=1 GG_BUILD_NO_BF16=1 GG_BUILD_EXTRA_TESTS_0=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-high-perf-sve:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04-arm
 
     steps:

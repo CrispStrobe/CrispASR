@@ -3,6 +3,7 @@ name: CANN composed graph preparation
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tools/ci-heavy/cann-composed/**
       - .github/workflows/cann-composed.yml
@@ -16,6 +17,7 @@ concurrency:
 
 jobs:
   cpu-control:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -45,6 +47,7 @@ jobs:
           if-no-files-found: error
 
   sdk-compile:
+    if: github.event.pull_request.draft != true
     needs: cpu-control
     strategy:
       fail-fast: false

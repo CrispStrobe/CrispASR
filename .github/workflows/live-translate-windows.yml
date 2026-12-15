@@ -17,6 +17,7 @@ on:
       - 'src/m2m100.cpp'
       - 'src/core/marian_tokenizer.h'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/live-translate-windows.yml'
       - 'tests/live-translate-smoke.py'
@@ -35,6 +36,7 @@ jobs:
   # Cheap gate: on a branch push, run the heavy job only when the BRANCH ITSELF
   # changes a watched path (vs its merge-base with main). See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -56,7 +58,7 @@ jobs:
 
   stream-en-de:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     timeout-minutes: 90
     steps:

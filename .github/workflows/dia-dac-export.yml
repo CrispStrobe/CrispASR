@@ -12,6 +12,7 @@ on:
       - '.github/workflows/dia-dac-export.yml'
       - '.github/workflows/heavy-cpu.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'models/convert-dia-dac-to-gguf.py'
       - 'tools/dia_dac_export.py'
@@ -33,6 +34,7 @@ permissions:
 
 jobs:
   original-export:
+    if: github.event.pull_request.draft != true
     uses: ./.github/workflows/heavy-cpu.yml
     with:
       script: tools/ci-heavy/dia_dac_converter_validate.py

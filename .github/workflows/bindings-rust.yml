@@ -26,6 +26,7 @@ on:
       - tools/check-backend-wiring.py
       - .github/workflows/bindings-rust.yml
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crispasr/**
       - crispasr-sys/**
@@ -45,6 +46,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   ubuntu-22:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6

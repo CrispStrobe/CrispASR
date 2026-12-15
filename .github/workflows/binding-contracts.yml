@@ -16,6 +16,7 @@ on:
       - 'include/crispasr*.h'
       - '.github/workflows/binding-contracts.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'crispasr/**'
       - 'crispasr-sys/**'
@@ -38,6 +39,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   contract:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:

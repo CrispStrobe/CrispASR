@@ -33,6 +33,7 @@ on:
       - tests/basic-pitch-conv-ab.cpp
       - tests/test-basic-pitch-conv.cpp
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/basic-pitch-conv-ab.yml
       - src/core/basic_pitch_conv.h
@@ -51,6 +52,7 @@ jobs:
   # that touched CMakeLists.txt no longer queues one heavy run per branch.
   # main, pull requests and manual dispatch always run. See the script's header.
   scope:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -72,7 +74,7 @@ jobs:
 
   ab:
     needs: scope
-    if: needs.scope.outputs.relevant == 'true'
+    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:
