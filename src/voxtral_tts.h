@@ -44,6 +44,11 @@ void voxtral_tts_set_seed(struct voxtral_tts_context* ctx, uint64_t seed);
 // Returns malloc'd float array; caller frees with voxtral_tts_pcm_free().
 float* voxtral_tts_synthesize(struct voxtral_tts_context* ctx, const char* text, const char* voice, int* out_n_samples);
 
+// Why the last voxtral_tts_synthesize() on this context returned NULL, when it knows: a GPU failure such as running
+// out of memory, which leaves the backend unusable until the context is recreated (#683). NULL when it gave no
+// reason. Owned by the context; valid until the next call on it.
+const char* voxtral_tts_last_error(struct voxtral_tts_context* ctx);
+
 void voxtral_tts_pcm_free(float* pcm);
 
 // Output sample rate (always 24000).

@@ -11374,7 +11374,10 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
     if (s->voxtral_tts_ctx) {
         const char* voice = s->voxtral_tts_voice.empty() ? nullptr : s->voxtral_tts_voice.c_str();
         float* pcm = voxtral_tts_synthesize(s->voxtral_tts_ctx, text, voice, out_n_samples);
-        if (!pcm && s->last_synth_error.empty()) {
+        if (!pcm && s->last_synth_error.empty() && voxtral_tts_last_error(s->voxtral_tts_ctx)) {
+            s->last_synth_error =
+                std::string("voxtral-tts synthesis failed — ") + voxtral_tts_last_error(s->voxtral_tts_ctx);
+        } else if (!pcm && s->last_synth_error.empty()) {
             s->last_synth_error = "voxtral-tts synthesis failed — the GGUF may be missing "
                                   "codec.semantic_cb.weight (re-download or set "
                                   "CRISPASR_VOXTRAL_TTS_SEMANTIC_CB)";
