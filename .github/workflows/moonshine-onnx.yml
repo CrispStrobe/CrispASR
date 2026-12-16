@@ -58,6 +58,6 @@ jobs:
     uses: ./.github/workflows/heavy-cpu.yml
     with:
       script: tools/ci-heavy/pr515_acceptance.py
-      pip: numpy gguf huggingface_hub onnxruntime==1.30.0 tokenizers
+      pip: numpy gguf huggingface_hub onnxruntime==1.30.0 tokenizers==0.23.3
       timeout_minutes: '120'
     secrets: inherit
