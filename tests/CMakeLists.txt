@@ -101,6 +101,14 @@ target_include_directories(test-realtime-turn-buffer PRIVATE ${PROJECT_SOURCE_DI
 target_link_libraries(test-realtime-turn-buffer PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(test-realtime-turn-buffer PROPERTIES LABELS "unit;realtime")
 
+add_executable(test-ws-auth test-ws-auth.cpp)
+target_include_directories(test-ws-auth PRIVATE ${PROJECT_SOURCE_DIR}/examples/server)
+target_link_libraries(test-ws-auth PRIVATE Catch2::Catch2WithMain)
+if (WIN32)
+    target_link_libraries(test-ws-auth PRIVATE ws2_32)
+endif()
+catch_discover_tests(test-ws-auth PROPERTIES LABELS "unit;realtime;ws")
+
 add_executable(test-index-echo-live test_index_echo_live.cpp)
 target_include_directories(test-index-echo-live PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-index-echo-live PRIVATE Catch2::Catch2WithMain index_echo crispasr-lib)

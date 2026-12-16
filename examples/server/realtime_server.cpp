@@ -1,4 +1,6 @@
 #include "realtime_server.h"
+#include "ws_auth.h"
+#include "ws_bind.h"
 #include "core/realtime_turn_buffer.h"
 #include "core/crispasr_env.h"
 #include "crispasr_vad.h"
@@ -38,6 +40,7 @@ typedef int socket_t;
 static std::atomic<bool> g_rt_running{false};
 static std::thread g_rt_thread;
 static socket_t g_rt_listen_fd = INVALID_SOCKET;
+static std::vector<std::string> g_rt_api_keys;
 
 // SHA-1 for WebSocket handshake (minimal, RFC 3174 compliant)
 namespace {
@@ -479,11 +482,12 @@ struct rt_session {
     }
 };
 
-static void rt_handle_connection(rt_session* sess) {
+static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, std::mutex* model_mutex,
+                                 whisper_params base_params) {
     char req_buf[8192];
     int req_len = 0;
     while (req_len < (int)sizeof(req_buf) - 1) {
-        int n = recv(sess->client_fd, req_buf + req_len, sizeof(req_buf) - 1 - req_len, 0);
+        int n = recv(client_fd, req_buf + req_len, sizeof(req_buf) - 1 - req_len, 0);
         if (n <= 0)
             break;
         req_len += n;
@@ -492,44 +496,46 @@ static void rt_handle_connection(rt_session* sess) {
             break;
     }
     if (req_len <= 0) {
-        CLOSE_SOCKET(sess->client_fd);
-        delete sess;
+        CLOSE_SOCKET(client_fd);
         return;
     }
     req_buf[req_len] = '\0';
 
     std::string req(req_buf);
-    std::string ws_key;
-    std::string req_lower = req;
-    std::transform(req_lower.begin(), req_lower.end(), req_lower.begin(),
-                   [](unsigned char c) { return (char)std::tolower(c); });
-    const std::string key_header = "\r\nsec-websocket-key:";
-    auto pos = req_lower.find(key_header);
-    if (pos != std::string::npos) {
-        auto start = req.find_first_not_of(" \t", pos + key_header.size());
-        auto end = req.find("\r\n", start);
-        if (start != std::string::npos && end != std::string::npos)
-            ws_key = req.substr(start, end - start);
-    }
-    if (ws_key.empty()) {
-        const char* bad = "HTTP/1.1 400 Bad Request\r\n\r\n";
-        send_all(sess->client_fd, bad, strlen(bad));
-        CLOSE_SOCKET(sess->client_fd);
-        delete sess;
+    if (!ws_auth::is_authorized(req, g_rt_api_keys)) {
+        const std::string unauth = ws_auth::unauthorized_response();
+        send_all(client_fd, unauth.data(), unauth.size());
+        CLOSE_SOCKET(client_fd);
         return;
     }
+
+    const std::string ws_key = ws_auth::extract_header_value(req, "sec-websocket-key");
+    if (ws_key.empty()) {
+        const char* bad = "HTTP/1.1 400 Bad Request\r\n\r\n";
+        send_all(client_fd, bad, strlen(bad));
+        CLOSE_SOCKET(client_fd);
+        return;
+    }
+
+    bool has_realtime_proto = false;
+    (void)ws_auth::extract_subprotocol_api_key(req, &has_realtime_proto);
 
     std::string accept = ws_accept_key(ws_key);
     std::string resp = "HTTP/1.1 101 Switching Protocols\r\n"
                        "Upgrade: websocket\r\n"
                        "Connection: Upgrade\r\n"
                        "Sec-WebSocket-Accept: " +
-                       accept + "\r\n\r\n";
-    if (!send_all(sess->client_fd, resp.data(), resp.size())) {
-        CLOSE_SOCKET(sess->client_fd);
-        delete sess;
+                       accept + "\r\n";
+    if (has_realtime_proto)
+        resp += "Sec-WebSocket-Protocol: realtime\r\n";
+    resp += "\r\n";
+    if (!send_all(client_fd, resp.data(), resp.size())) {
+        CLOSE_SOCKET(client_fd);
         return;
     }
+
+    // Only allocate the backend realtime session after auth and handshake succeed.
+    auto* sess = new rt_session(client_fd, backend, model_mutex, std::move(base_params));
 
     nlohmann::json created;
     created["type"] = "session.created";
@@ -597,19 +603,18 @@ static void rt_listener_thread(CrispasrBackend* backend, std::mutex* model_mutex
         struct timeval tv = {1, 0};
         if (select((int)g_rt_listen_fd + 1, &rfds, nullptr, nullptr, &tv) <= 0)
             continue;
-        struct sockaddr_in addr;
+        struct sockaddr_storage addr;
         socklen_t addr_len = sizeof(addr);
         socket_t client = accept(g_rt_listen_fd, (struct sockaddr*)&addr, &addr_len);
         if (client == INVALID_SOCKET) {
             continue;
         }
-        auto* sess = new rt_session(client, backend, model_mutex, base_params);
-        std::thread(rt_handle_connection, sess).detach();
+        std::thread(rt_handle_connection, client, backend, model_mutex, base_params).detach();
     }
 }
 
 int realtime_server_start(CrispasrBackend* backend, std::mutex& model_mutex, const whisper_params& base_params,
-                          int port) {
+                          int port, const std::string& host, const std::vector<std::string>& api_keys) {
     if (g_rt_running.load())
         return 0;
 #ifdef _WIN32
@@ -617,34 +622,19 @@ int realtime_server_start(CrispasrBackend* backend, std::mutex& model_mutex, con
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
 
-    g_rt_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (g_rt_listen_fd == INVALID_SOCKET)
-        return -1;
-
-    int opt = 1;
-    setsockopt(g_rt_listen_fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
-
-    struct sockaddr_in addr = {};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
-    addr.sin_port = htons((uint16_t)port);
-
-    if (bind(g_rt_listen_fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
-        CLOSE_SOCKET(g_rt_listen_fd);
-        g_rt_listen_fd = INVALID_SOCKET;
-        return -1;
-    }
-
-    if (listen(g_rt_listen_fd, 4) < 0) {
-        CLOSE_SOCKET(g_rt_listen_fd);
-        g_rt_listen_fd = INVALID_SOCKET;
+    g_rt_api_keys = api_keys;
+    std::string bind_host;
+    g_rt_listen_fd = ws_bind::listen_tcp(host.c_str(), port, &bind_host);
+    if (g_rt_listen_fd == INVALID_SOCKET) {
+        fprintf(stderr, "realtime: bind(%s:%d) failed (errno=%d)\n", bind_host.c_str(), port, SOCKET_ERRNO);
+        g_rt_api_keys.clear();
         return -1;
     }
 
     g_rt_running.store(true);
     g_rt_thread = std::thread(rt_listener_thread, backend, &model_mutex, base_params);
 
-    fprintf(stderr, "realtime: vLLM Realtime WebSocket listening on ws://0.0.0.0:%d/v1/realtime\n", port);
+    fprintf(stderr, "realtime: vLLM Realtime WebSocket listening on ws://%s:%d/v1/realtime\n", bind_host.c_str(), port);
     return 0;
 }
 
@@ -658,4 +648,5 @@ void realtime_server_stop() {
         CLOSE_SOCKET(g_rt_listen_fd);
         g_rt_listen_fd = INVALID_SOCKET;
     }
+    g_rt_api_keys.clear();
 }
