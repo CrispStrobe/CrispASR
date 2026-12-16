@@ -576,6 +576,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         // >0 pins the speaker count for --diarize-method foxnose, skipping
         // automatic estimation entirely.
         params.diarize_num_speakers = std::stoi(ARGV_NEXT);
+    } else if (arg == "--mtsidon-batch-speakers") {
+        params.mtsidon_batch_speakers = true;
     } else if (arg == "--cache-dir") {
         params.cache_dir = ARGV_NEXT;
     } else if (arg == "--alt") {
@@ -1634,6 +1636,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.chat_n_gpu_layers);
     fprintf(out, "             --separate-model PATH    server: enable POST /v1/audio/separation backed by "
                  "this GGUF (htdemucs or mel-band-roformer; independent of --model)\n");
+    fprintf(out,
+            "             --mtsidon-batch-speakers [%-7s] MT-Sidon: restore all speakers in one batched "
+            "pass (faster, K x activation VRAM; env CRISPASR_MTSIDON_BATCH_SPEAKERS=1)\n",
+            params.mtsidon_batch_speakers ? "on" : "off");
     fprintf(out,
             "             --tts-steps N            [%-7d] diffusion/ODE steps (vibevoice 10-20; irodori 40; "
             "chatterbox/f5/tada)\n",

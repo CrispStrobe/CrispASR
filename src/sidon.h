@@ -39,5 +39,12 @@ std::vector<float> sidon_mt_features(sidon_context* ctx, const float* pcm_16k, i
 // in [0, 1]. Returns standardized latents [T][latent_dim], empty on failure.
 std::vector<float> sidon_mt_latents(sidon_context* ctx, const std::vector<float>& features, int T, const float* target,
                                     const float* background);
+// Batched variant: compute K speakers' latents in one predictor pass. `target`
+// and `background` are K consecutive [T] activity arrays. Returns K consecutive
+// [T][latent_dim] latent blocks (speaker k at k*T*latent_dim), empty on failure.
+// Requesting K speakers expands activations by K (the old Python
+// serial_speakers=false path); callers opt in.
+std::vector<float> sidon_mt_latents_batch(sidon_context* ctx, const std::vector<float>& features, int T,
+                                          const float* target, const float* background, int n_speakers);
 // Standardized latents [T][latent_dim] -> about T * 480 samples at 24 kHz.
 std::vector<float> sidon_mt_decode(sidon_context* ctx, const std::vector<float>& latents, int T);
