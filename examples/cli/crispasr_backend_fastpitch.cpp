@@ -46,6 +46,7 @@ public:
             }
         }
         fp.pace = (p.tts_speed > 0.0f) ? (1.0f / p.tts_speed) : 1.0f;
+        fp.pitch_shift = p.tts_pitch_shift;
 
         ctx_ = fastpitch_tts_init_from_file(p.model.c_str(), fp);
         if (!ctx_) {
@@ -64,6 +65,7 @@ public:
         if (p.tts_speed > 0.0f) {
             fastpitch_tts_set_pace(ctx_, 1.0f / p.tts_speed);
         }
+        fastpitch_tts_set_pitch_shift(ctx_, p.tts_pitch_shift);
         if (!p.tts_voice.empty()) {
             char* end = nullptr;
             long sid = strtol(p.tts_voice.c_str(), &end, 10);

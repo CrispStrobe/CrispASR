@@ -616,6 +616,10 @@ struct whisper_params {
     // this; only the server route reads it.
     float tts_speed = 1.0f;
 
+    // --tts-pitch-shift: additive F0 offset in Hz for backends that predict
+    // pitch explicitly (fastpitch). 0 = model pitch unchanged.
+    float tts_pitch_shift = 0.0f;
+
     // Opt-in Qwen3-TTS capture correlation and source-text pairing. These
     // fields are populated only when CRISPASR_QWEN3_TTS_CAPTURE_DIR is enabled.
     std::string tts_capture_request_id;
