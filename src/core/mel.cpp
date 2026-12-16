@@ -470,9 +470,20 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
     }
     case Normalization::GlobalClipMax: {
         float mx = -1e30f;
-        for (size_t i = 0; i < mel_tn.size(); i++)
-            if (mel_tn[i] > mx)
-                mx = mel_tn[i];
+        if (p.clip_percentile > 0.0f && p.clip_percentile < 100.0f) {
+            // Linear interpolation between the closest ranks, as numpy.percentile.
+            std::vector<float> v(mel_tn.begin(), mel_tn.begin() + (size_t)T * nmels);
+            const double pos = (double)p.clip_percentile / 100.0 * (double)(v.size() - 1);
+            const size_t lo = (size_t)pos;
+            std::nth_element(v.begin(), v.begin() + lo, v.end());
+            mx = v[lo];
+            if (lo + 1 < v.size())
+                mx += (float)(pos - (double)lo) * (*std::min_element(v.begin() + lo + 1, v.end()) - v[lo]);
+        } else {
+            for (size_t i = 0; i < mel_tn.size(); i++)
+                if (mel_tn[i] > mx)
+                    mx = mel_tn[i];
+        }
         const float floor_v = mx - 8.0f;
         for (size_t i = 0; i < mel_tn.size(); i++) {
             float v = mel_tn[i];

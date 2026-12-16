@@ -1693,6 +1693,11 @@ end-to-end cosine cannot do.
 
 - `CRISPASR_VOXTRAL_BENCH`
 - `CRISPASR_VOXTRAL_FUSED_QKV`
+- `CRISPASR_VOXTRAL_MEL_CLIP_PERCENTILE` — clip the log-mel at this
+  percentile of the window minus 8 instead of its maximum minus 8 (e.g. `99`),
+  so a short loud transient no longer raises the floor for the whole 30-s
+  window. Unset (default) keeps the maximum. It also changes what
+  `crispasr-diff` compares against the reference mel.
 - `CRISPASR_VOXTRAL_STEP_CACHE` — `1` enables the bucketed per-step decode
   graph cache (cached graph per Lk bucket, driven through gallocr instead of
   the scheduler). Bit-identical to the default per-call path: bucket padding
