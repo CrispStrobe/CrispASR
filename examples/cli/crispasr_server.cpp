@@ -4330,18 +4330,25 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
     }
     if (params.server_ws_port >= 0) {
         const int ws_port = params.server_ws_port == 0 ? port + 1 : params.server_ws_port;
-        if (ws_stream_start(params.model.c_str(), ws_port, params.n_threads) == 0) {
+        std::vector<const char*> ws_key_ptrs;
+        ws_key_ptrs.reserve(api_keys.size());
+        for (const std::string& k : api_keys)
+            ws_key_ptrs.push_back(k.c_str());
+        if (ws_stream_start_ex(params.model.c_str(), host.c_str(), ws_port, params.n_threads,
+                               ws_key_ptrs.empty() ? nullptr : ws_key_ptrs.data(),
+                               static_cast<int>(ws_key_ptrs.size())) == 0) {
             ws_started = true;
             fprintf(stderr, "  WS   ws://%s:%d                 — real-time streaming ASR (binary PCM in, JSON out)\n",
                     host.c_str(), ws_port);
         } else {
-            fprintf(stderr, "crispasr-server: warning: failed to start WebSocket streaming on port %d\n", ws_port);
+            fprintf(stderr, "crispasr-server: warning: failed to start WebSocket streaming on %s:%d\n", host.c_str(),
+                    ws_port);
         }
         const int rt_port = ws_port + 1; // vLLM Realtime API on ws_port + 1
         whisper_params realtime_params = params;
         if (params.vad || !params.vad_model.empty())
             realtime_params.vad_model = crispasr_resolve_vad_model(params);
-        if (realtime_server_start(backend.get(), model_mutex, realtime_params, rt_port) == 0) {
+        if (realtime_server_start(backend.get(), model_mutex, realtime_params, rt_port, host, api_keys) == 0) {
             rt_started = true;
             fprintf(stderr, "  WS   ws://%s:%d/v1/realtime     — vLLM Realtime API (JSON WebSocket)\n", host.c_str(),
                     rt_port);
@@ -4349,7 +4356,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                 fprintf(stderr, "crispasr-server: warning: realtime VAD requested but its model could not be resolved; "
                                 "/v1/realtime will require client commits\n");
         } else {
-            fprintf(stderr, "crispasr-server: warning: failed to start vLLM Realtime API on port %d\n", rt_port);
+            fprintf(stderr, "crispasr-server: warning: failed to start vLLM Realtime API on %s:%d\n", host.c_str(),
+                    rt_port);
         }
     }
     fprintf(stderr, "\n");

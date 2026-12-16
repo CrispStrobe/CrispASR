@@ -782,8 +782,13 @@ key when keys are configured (only `/health` is public).
 ## Real-time streaming (WebSocket)
 
 Pass `--ws-port N` to expose a real-time streaming-ASR WebSocket alongside the
-HTTP server (`-1` = off, the default; `0` = HTTP port + 1; `N` = port N). This
-is the server analogue of the CLI `--stream` path.
+HTTP server (`-1` = off, the default; `0` = HTTP port + 1; `N` = port N). Both
+WebSocket listeners bind the same `--host` address as the HTTP server (default
+`127.0.0.1`) and enforce `--api-keys` / `CRISPASR_API_KEYS` when configured
+(accepting `Authorization: Bearer <key>`, `X-API-Key: <key>`, `?api_key=<key>`,
+or `Sec-WebSocket-Protocol: openai-insecure-api-key.<key>`, and returning HTTP
+`401 Unauthorized` before upgrading otherwise). This is the server analogue of
+the CLI `--stream` path.
 
 ```bash
 crispasr --server -m ggml-base.en.bin --backend whisper --ws-port 0

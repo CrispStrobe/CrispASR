@@ -23,17 +23,24 @@ struct CrispasrStream;
 struct CrispasrSession* crispasr_session_open(const char* model_path, int n_threads);
 void crispasr_session_close(struct CrispasrSession* s);
 int crispasr_session_stream_kind(struct CrispasrSession* s);
-struct CrispasrStream* crispasr_session_stream_open(struct CrispasrSession* s, int n_threads,
-                                                     int step_ms, int length_ms, int keep_ms,
-                                                     const char* language, int translate);
+struct CrispasrStream* crispasr_session_stream_open(struct CrispasrSession* s, int n_threads, int step_ms,
+                                                    int length_ms, int keep_ms, const char* language, int translate);
 int crispasr_stream_feed(struct CrispasrStream* s, const float* pcm, int n_samples);
-int crispasr_stream_get_text(struct CrispasrStream* s, char* out_text, int out_cap,
-                              double* out_t0_s, double* out_t1_s, long long* out_counter);
+int crispasr_stream_get_text(struct CrispasrStream* s, char* out_text, int out_cap, double* out_t0_s, double* out_t1_s,
+                             long long* out_counter);
 int crispasr_stream_flush(struct CrispasrStream* s);
 void crispasr_stream_close(struct CrispasrStream* s);
 
-// Start the WebSocket listener thread on `port`. `model_path` is used
-// to create per-connection crispasr sessions. Returns 0 on success.
+// Start the WebSocket listener thread on `port` bound to `host` (default
+// "127.0.0.1" when NULL/empty). When `n_api_keys > 0`, upgrade requests must
+// present a matching key via Authorization: Bearer, X-API-Key, ?api_key=, or
+// Sec-WebSocket-Protocol (openai-insecure-api-key.<key>). Returns 0 on success.
+int ws_stream_start_ex(const char* model_path, const char* host, int port, int n_threads, const char* const* api_keys,
+                       int n_api_keys);
+
+// Start the WebSocket listener thread on `127.0.0.1:port` with no API-key
+// enforcement. `model_path` is used to create per-connection crispasr sessions.
+// Returns 0 on success.
 int ws_stream_start(const char* model_path, int port, int n_threads);
 
 // Stop the listener and join the thread. Safe to call multiple times.

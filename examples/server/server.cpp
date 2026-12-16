@@ -1269,7 +1269,8 @@ int main(int argc, char** argv) {
     // WebSocket streaming server (PLAN #11)
     int ws_port_actual = sparams.ws_port == 0 ? sparams.port + 1 : sparams.ws_port;
     if (ws_port_actual > 0) {
-        if (ws_stream_start(params.model.c_str(), ws_port_actual, params.n_threads) == 0) {
+        if (ws_stream_start_ex(params.model.c_str(), sparams.hostname.c_str(), ws_port_actual, params.n_threads,
+                               nullptr, 0) == 0) {
             printf("WebSocket streaming at ws://%s:%d\n", sparams.hostname.c_str(), ws_port_actual);
         }
     }
