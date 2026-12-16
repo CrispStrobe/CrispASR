@@ -216,6 +216,7 @@ TEST_CASE("registry: non-permissive supported weights carry policy metadata", "[
         {"omnivoice", "omnivoice-terms", true},
         {"supertonic", "OpenRAIL-M", true},
         {"oruk-fourier-2b", "CC-BY-NC-4.0", true},
+        {"mtsidon", "CC-BY-NC-4.0", true},
     };
     for (const auto& c : cases) {
         CrispasrRegistryEntry e;
@@ -341,6 +342,24 @@ TEST_CASE("registry: odesa-1-mini is permissive and pinned", "[unit][registry]")
     const std::string rev = url.substr(at + 9, url.find('/', at + 9) - (at + 9));
     REQUIRE(rev.size() == 40);
     REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
+}
+
+TEST_CASE("registry: mtsidon brings its diarizer, both pinned", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("mtsidon", e));
+    REQUIRE(e.filename == "mt-sidon-q8_0.gguf");
+    REQUIRE(e.companion_filename == "Nemotron-3-Diarization.q8_0.gguf");
+    for (const std::string& url : {e.url, e.companion_url}) {
+        INFO(url);
+        REQUIRE(url.find("/resolve/main/") == std::string::npos);
+        const auto at = url.find("/resolve/");
+        REQUIRE(at != std::string::npos);
+        REQUIRE(url.find('/', at + 9) - (at + 9) == 40);
+    }
+    CrispasrRegistryBundle bundle;
+    REQUIRE(crispasr_registry_default_bundle("mtsidon", bundle));
+    REQUIRE(bundle.requires_license_acceptance);
+    REQUIRE(bundle.artifacts.size() == 2);
 }
 
 TEST_CASE("registry: default bundle rejects unknown backends", "[unit][registry]") {
@@ -765,9 +784,10 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         crispasr_registry_get_at(i, e);
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
-        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime") {
-            // Only F16 (nemotron) / F16+Q8_0 (realtime voice isolator) are
-            // qualified; manufacturing a Q4 download is rejected.
+        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon") {
+            // Only F16 (nemotron) / F16+Q8_0 (realtime voice isolator, MT-Sidon:
+            // its Q4_K fails the predictor-latent parity) are qualified;
+            // manufacturing a Q4 download is rejected.
             REQUIRE_FALSE(found);
             continue;
         }

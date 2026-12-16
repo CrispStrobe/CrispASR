@@ -37,6 +37,8 @@ int nemotron3_diar_n_speakers(struct nemotron3_diar_context* ctx);
 // "low_latency" (1.04 s), "very_low_latency" (0.64 s) or "ultra_low_latency"
 // (0.32 s). A streaming preset reproduces the model card's chunk-by-chunk
 // session over the whole recording, speaker cache sized by streaming_config.
+// "single_pass" scores the whole recording in one forward without the cache
+// (for recordings of at most a few minutes; MT-Sidon uses it).
 // Returns 0, or -1 for an unknown mode.
 int nemotron3_diar_set_mode(struct nemotron3_diar_context* ctx, const char* mode);
 

@@ -651,6 +651,7 @@ curl http://localhost:8080/v1/audio/separation \
 |---|---|---|
 | `file` | (required) | Audio file upload (multipart). Decoded to stereo at the model's native rate (44100 Hz). |
 | `stems` | `all` | Comma-separated stem subset to return (e.g. `vocals,drums`). |
+| `speakers` | all found | [`mtsidon`](mt-sidon.md) only: restore this many of the most active speakers (1 to 8). |
 
 Response is `multipart/mixed` with one `audio/wav` part per selected stem
 (stereo 16-bit PCM). Each part carries
@@ -658,8 +659,8 @@ Response is `multipart/mixed` with one `audio/wav` part per selected stem
 tag — the audio is the user's own.
 
 Returns `503` when `--separate-model` is not configured, `400` for
-missing/invalid audio or a `stems` filter matching nothing, `500` on
-backend failure.
+missing/invalid audio or a `stems` filter matching nothing, `422` when
+`mtsidon` finds no speaker, `500` on backend failure.
 
 ## Translation endpoint
 

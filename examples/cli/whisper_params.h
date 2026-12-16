@@ -135,6 +135,9 @@ struct whisper_params {
     bool separate = false;
     std::string stems;          // comma-separated stem subset; empty/"all" = every stem
     std::string sep_output_dir; // output dir for stems; empty = alongside input
+    // MT-Sidon only: restore all speakers in one batched predictor pass
+    // (old Python Sidon serial_speakers=false; faster, K x activation VRAM).
+    bool mtsidon_batch_speakers = false;
 
     // Pitch (F0) estimation. --pitch routes to the pitch dispatcher
     // (crispasr_pitch_cli) BEFORE any transcribe backend is built; the model

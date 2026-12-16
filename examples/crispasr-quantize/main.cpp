@@ -919,7 +919,11 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // fallback to legacy Q4_0 — the crudest 4-bit type, not a k-quant — which is
     // the worst place in this model to spend precision. Keeping both at source
     // precision costs ~235 KB on a 251 MB q4_k file (0.09 %).
-    const bool is_sidon = (arch == "sidon");
+    //
+    // MT-Sidon (arch "mtsidon", #675) shares the encoder and the decoder. Its
+    // latent output head (readout.head.2, 1280 x 32) also stays: 32 values per
+    // frame are everything the decoder sees, and the tensor is 80 KB.
+    const bool is_sidon = (arch == "sidon" || arch == "mtsidon");
     if (is_sidon) {
         printf("%s: sidon — keeping the relative-position distance_embedding and the feature "
                "projection at source precision (they are not 256-aligned and would fall back to Q4_0)\n",
@@ -1161,7 +1165,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             // Sidon: relative-position lookup table + the input feature
             // projection stay at source precision (see the is_sidon note above).
             !(is_sidon && (sname.find("self_attn.distance_embedding.") != std::string::npos ||
-                           sname.find("feature_projection.projection.") != std::string::npos)) &&
+                           sname.find("feature_projection.projection.") != std::string::npos ||
+                           sname == "readout.head.2.weight")) &&
             !(is_higgs && (sname == "token_embd.weight" || sname == "output.weight")) &&
             !(is_miotts && sname.find("codec.") == 0) &&
             !(is_arktts &&

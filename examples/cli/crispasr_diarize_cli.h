@@ -184,3 +184,7 @@ int crispasr_identify_speaker_clusters(std::vector<crispasr_segment>& segs, cons
 bool crispasr_identify_single_speaker(std::vector<crispasr_segment>& segs, const float* full_audio, int n_samples,
                                       CrispasrSpeakerEmbedder* embedder, const struct speaker_db* db, float threshold,
                                       bool no_prints);
+
+/// The Nemotron-3-Diarization GGUF MT-Sidon needs (#675): --diarize-model, else
+/// the file next to `model_path`, else NVIDIA's q8_0 GGUF, downloaded once.
+std::string crispasr_resolve_mt_sidon_diarizer(const whisper_params& params, const std::string& model_path);

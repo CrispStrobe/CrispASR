@@ -123,6 +123,7 @@ static const std::vector<std::pair<std::string, std::string>>& converter_archs()
         {"mel-band-roformer", "mel-band-roformer"},
         {"mini-bs-roformer", "mini-bs-roformer"},
         {"voice-isolator", "voice-isolator"},
+        {"mtsidon", "mtsidon"},
         {"scnet", "scnet"},
         {"crepe", "crepe"},
         {"btc", "btc-chords"},
@@ -277,6 +278,7 @@ TEST_CASE("every emitted backend name is a name a surface can open", "[unit][arc
         "mel-band-roformer",
         "mini-bs-roformer",
         "voice-isolator",
+        "mtsidon",
         "scnet",
         "crepe",
         "btc-chords",
@@ -389,6 +391,7 @@ TEST_CASE("crispasr_detect_backend_from_gguf reads the shared table", "[unit][ar
         {"mini-bs-roformer", "mini-bs-roformer"},
         {"scnet", "scnet"},
         {"voice-isolator", "voice-isolator"},
+        {"mtsidon", "mtsidon"},
         {"reuse", ""}, // RE-USE is research-only; never auto-open it as a product backend.
         {"mini_bs_roformer", ""},
         {"mini-bs-roformer-v2.5", ""},

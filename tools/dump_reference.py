@@ -406,6 +406,10 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # HiDolen V2.5 shared-decoder four-stem model; use its pinned original blueprint.
     "mini-bs-roformer": "reference_backends.mini_bs_roformer",
     "voice-isolator": "reference_backends.voice_isolator",
+    # MT-Sidon (#675): multi-speaker separation. model_dir = release directory;
+    # MT_SIDON_SRC = src of github.com/sarulab-speech/Sidon, MT_SIDON_DIARIZER =
+    # Nemotron-3-Diarization.nemo. Audio arg = a conversation.
+    "mtsidon": "reference_backends.mt_sidon",
     # MioCodec v2 (§249): neural audio codec. model_dir = HF repo ID
     # ("Aratako/MioCodec-25Hz-44.1kHz-v2") or local snapshot dir.
     # Audio arg = mono WAV at 44100 Hz. Captures decode path intermediates

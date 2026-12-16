@@ -6639,6 +6639,13 @@ catch_discover_tests(test-core-gap-fill-policy
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
 
+# ─── test-mt-sidon-plan — MT-Sidon speaker selection and latent join (#675, hermetic, unit)
+add_executable(test-mt-sidon-plan test-mt-sidon-plan.cpp)
+target_include_directories(test-mt-sidon-plan PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-mt-sidon-plan PRIVATE Catch2::Catch2WithMain)
+target_compile_features(test-mt-sidon-plan PRIVATE cxx_std_17)
+catch_discover_tests(test-mt-sidon-plan PROPERTIES LABELS "unit")
+
 # ─── test-arch-backend-map — general.architecture → backend table (hermetic, unit)
 # Guards issue #335: the C ABI and the CLI each had their own copy of this map
 # and they drifted, so Session::open() could not open models the CLI could.

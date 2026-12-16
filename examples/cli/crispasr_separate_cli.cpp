@@ -2,7 +2,8 @@
 
 #include "crispasr_separate_cli.h"
 
-#include "common-crispasr.h" // read_audio_data
+#include "common-crispasr.h"      // read_audio_data
+#include "crispasr_diarize_cli.h" // crispasr_resolve_mt_sidon_diarizer
 #include "crispasr_model_mgr_cli.h"
 #include "whisper_params.h"
 
@@ -11,6 +12,7 @@
 #include "htdemucs.h"
 #include "mel_band_roformer.h"
 #include "mini_bs_roformer.h"
+#include "mt_sidon.h"
 #include "scnet.h"
 #include "voice_isolator.h"
 
@@ -78,7 +80,7 @@ int crispasr_run_separate(const whisper_params& params) {
         crispasr_resolve_model_cli(params.model, backend_key, params.no_prints, params.cache_dir, params.auto_download);
     if (model.empty()) {
         fprintf(stderr, "crispasr: --separate: could not resolve a model (pass -m <gguf> or "
-                        "--backend htdemucs|mel-band-roformer with --auto-download)\n");
+                        "--backend htdemucs|mel-band-roformer|mtsidon with --auto-download)\n");
         return 2;
     }
 
@@ -133,6 +135,50 @@ int crispasr_run_separate(const whisper_params& params) {
                 rc = 1;
             voice_isolator_result_free(r);
             voice_isolator_free(ctx);
+
+        } else if (arch == "mtsidon") {
+            // MT-Sidon (#675): one mono 24 kHz track per speaker, the speakers
+            // found by Nemotron-3-Diarization (--diarize-model, fetched by
+            // default). --diarize-num-speakers N restores the N most active.
+            const std::string diarizer = crispasr_resolve_mt_sidon_diarizer(params, model);
+            auto mp = mt_sidon_default_params();
+            mp.use_gpu = params.use_gpu;
+            mp.n_threads = params.n_threads;
+            mp.gpu_device = params.gpu_device;
+            mp.verbosity = params.no_prints ? 0 : 1;
+            mp.diarizer_path = diarizer.c_str();
+            mp.batch_speakers = params.mtsidon_batch_speakers;
+            auto* ctx = mt_sidon_init_from_file(model.c_str(), mp);
+            if (!ctx) {
+                rc = 2;
+                break;
+            }
+            if (!read_audio_data(fname, mono, stereo, /*stereo=*/false, mt_sidon_sample_rate(ctx))) {
+                fprintf(stderr, "crispasr: error: cannot read '%s'\n", fname.c_str());
+                mt_sidon_free(ctx);
+                rc = 20;
+                continue;
+            }
+            auto* r = mt_sidon_separate(ctx, mono.data(), (int)mono.size(), 1, params.diarize_num_speakers);
+            if (!r) {
+                fprintf(stderr, "crispasr: --separate failed on '%s'\n", fname.c_str());
+                mt_sidon_free(ctx);
+                rc = 1;
+                continue;
+            }
+            crispasr_separation_view v;
+            v.n_sources = r->n_sources;
+            v.n_channels = r->n_channels;
+            v.n_frames = r->n_samples;
+            v.sample_rate = r->sample_rate;
+            v.sources = r->sources;
+            v.source_names = r->source_names;
+            if (r->n_sources == 0)
+                fprintf(stderr, "crispasr: --separate: no speaker found in '%s'\n", fname.c_str());
+            if (write_stems(v, fname, params) == 0)
+                rc = 1;
+            mt_sidon_result_free(r);
+            mt_sidon_free(ctx);
 
         } else if (arch == "scnet") {
             auto mp = scnet_default_params();
@@ -296,7 +342,7 @@ int crispasr_run_separate(const whisper_params& params) {
         } else {
             fprintf(stderr,
                     "crispasr: --separate: '%s' is not a separation model (arch='%s'). "
-                    "Expected scnet, mini-bs-roformer, mel-band-roformer, htdemucs or voice-isolator.\n",
+                    "Expected scnet, mini-bs-roformer, mel-band-roformer, htdemucs, voice-isolator or mtsidon.\n",
                     model.c_str(), arch.c_str());
             return 2;
         }

@@ -46,6 +46,7 @@
 #include "htdemucs.h"
 #include "mel_band_roformer.h"
 #include "mini_bs_roformer.h"
+#include "mt_sidon.h"
 #include "voice_isolator.h"
 #include "scnet.h"
 #include "btc_chords.h"
@@ -1914,6 +1915,11 @@ int main(int argc, char** argv) {
         // (upstream kaiser_best resample of the harness audio); audio_path is unused.
         (void)audio_path;
         return voice_isolator_diff(model_path.c_str(), ref_path.c_str(), /*verbosity=*/1);
+    }
+    if (backend_name == "mtsidon" || backend_name == "mt-sidon") {
+        // Self-contained like voice-isolator: the archive carries its 24 kHz input.
+        (void)audio_path;
+        return mt_sidon_diff(model_path.c_str(), ref_path.c_str(), /*verbosity=*/1);
     }
     if (backend_name == "mini-bs-roformer" || backend_name == "mini_bs_roformer" ||
         backend_name == "mini-bs-roformer-v2.5") {

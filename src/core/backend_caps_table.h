@@ -139,6 +139,7 @@ static const BackendCaps k_backend_caps[] = {
     {"moss-tts", 206080u, "temperature,flash-attn,auto-download,tts,voice-cloning"},
     {"moss-tts-local", 206080u, "temperature,flash-attn,auto-download,tts,voice-cloning"},
     {"mt3", 134225921u, "timestamps-native,auto-download,piano"},
+    {"mtsidon", 5251072u, "auto-download,separate"},
     {"nemotron", 9185101u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-native,"
      "auto-download,streaming"},

@@ -420,6 +420,10 @@
 #include "mini_bs_roformer.h"
 #define CA_HAVE_MINI_BS_ROFORMER 1
 #endif
+#if __has_include("mt_sidon.h")
+#include "mt_sidon.h"
+#define CA_HAVE_MT_SIDON 1
+#endif
 #if __has_include("voice_isolator.h")
 #include "voice_isolator.h"
 #define CA_HAVE_VOICE_ISOLATOR 1
@@ -2401,6 +2405,12 @@ struct crispasr_session {
     std::vector<std::vector<float>> vi_stems;
     int vi_n_samples = 0;
 #endif
+#ifdef CA_HAVE_MT_SIDON
+    // #675: mono stems duplicated to L=R, like the voice isolator's.
+    mt_sidon_context* mts_ctx = nullptr;
+    std::vector<std::vector<float>> mts_stems;
+    int mts_n_samples = 0;
+#endif
 #ifdef CA_HAVE_HTDEMUCS
     htdemucs_context* htdemucs_ctx = nullptr;
     htdemucs_result* htdemucs_last_result = nullptr;
@@ -3672,6 +3682,22 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         vp.gpu_device = crispasr_gpu_device_pref_storage();
         s->vi_ctx = voice_isolator_init_from_file(model_path, vp);
         if (!s->vi_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
+#ifdef CA_HAVE_MT_SIDON
+    if (s->backend == "mtsidon" || s->backend == "mt-sidon" || s->backend == "mt_sidon") {
+        // The Nemotron-3-Diarization GGUF is looked up next to the model.
+        s->backend = "mtsidon";
+        auto mp = mt_sidon_default_params();
+        mp.n_threads = s->n_threads;
+        mp.use_gpu = g_open_use_gpu_tls;
+        mp.gpu_device = crispasr_gpu_device_pref_storage();
+        s->mts_ctx = mt_sidon_init_from_file(model_path, mp);
+        if (!s->mts_ctx) {
             delete s;
             return nullptr;
         }
@@ -5483,6 +5509,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_VOICE_ISOLATOR
     list += ",voice-isolator";
+#endif
+#ifdef CA_HAVE_MT_SIDON
+    list += ",mtsidon";
 #endif
 #ifdef CA_HAVE_CREPE
     list += ",crepe";
@@ -12652,6 +12681,24 @@ CA_EXPORT int crispasr_session_separate(crispasr_session* s, const float* pcm_st
         return n;
     }
 #endif
+#ifdef CA_HAVE_MT_SIDON
+    if (s->mts_ctx) {
+        // 0 stems is a valid outcome here: nobody speaks in the recording.
+        s->mts_stems.clear();
+        s->mts_n_samples = 0;
+        mt_sidon_result* r = mt_sidon_separate(s->mts_ctx, pcm_stereo, n_samples, /*in_channels=*/2, /*n_speakers=*/0);
+        if (!r)
+            return -1;
+        s->mts_stems.assign((size_t)r->n_sources, std::vector<float>((size_t)r->n_samples * 2));
+        for (int k = 0; k < r->n_sources; k++)
+            for (int i = 0; i < r->n_samples; i++)
+                s->mts_stems[k][2 * (size_t)i] = s->mts_stems[k][2 * (size_t)i + 1] = r->sources[k][i];
+        s->mts_n_samples = r->n_samples;
+        const int n = r->n_sources;
+        mt_sidon_result_free(r);
+        return n;
+    }
+#endif
     return -1;
 }
 
@@ -12678,6 +12725,10 @@ CA_EXPORT int crispasr_session_separate_n_stems(crispasr_session* s) {
     if (!s->vi_stems.empty())
         return (int)s->vi_stems.size();
 #endif
+#ifdef CA_HAVE_MT_SIDON
+    if (!s->mts_stems.empty())
+        return (int)s->mts_stems.size();
+#endif
     return 0;
 }
 
@@ -12703,6 +12754,10 @@ CA_EXPORT const char* crispasr_session_separate_stem_name(crispasr_session* s, i
 #ifdef CA_HAVE_VOICE_ISOLATOR
     if (s->vi_ctx && stem_idx >= 0 && stem_idx < (int)s->vi_stems.size())
         return voice_isolator_source_name(s->vi_ctx, stem_idx);
+#endif
+#ifdef CA_HAVE_MT_SIDON
+    if (stem_idx >= 0 && stem_idx < (int)s->mts_stems.size())
+        return mt_sidon_source_name(stem_idx);
 #endif
     return nullptr;
 }
@@ -12745,6 +12800,13 @@ CA_EXPORT const float* crispasr_session_separate_stem(crispasr_session* s, int s
         return s->vi_stems[stem_idx].data();
     }
 #endif
+#ifdef CA_HAVE_MT_SIDON
+    if (stem_idx >= 0 && stem_idx < (int)s->mts_stems.size()) {
+        if (out_n_samples)
+            *out_n_samples = s->mts_n_samples;
+        return s->mts_stems[stem_idx].data();
+    }
+#endif
     if (out_n_samples)
         *out_n_samples = 0;
     return nullptr;
@@ -12772,6 +12834,10 @@ CA_EXPORT int crispasr_session_separate_sample_rate(crispasr_session* s) {
 #ifdef CA_HAVE_VOICE_ISOLATOR
     if (s->vi_ctx)
         return voice_isolator_sample_rate(s->vi_ctx);
+#endif
+#ifdef CA_HAVE_MT_SIDON
+    if (s->mts_ctx)
+        return mt_sidon_sample_rate(s->mts_ctx);
 #endif
     return 0;
 }
@@ -13677,6 +13743,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_VOICE_ISOLATOR
     if (s->vi_ctx)
         voice_isolator_free(s->vi_ctx);
+#endif
+#ifdef CA_HAVE_MT_SIDON
+    if (s->mts_ctx)
+        mt_sidon_free(s->mts_ctx);
 #endif
 #ifdef CA_HAVE_RVC_SVC
     if (s->rvc_last)

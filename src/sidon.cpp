@@ -45,6 +45,11 @@ struct sidon_hparams {
     // decoder) — serves feature extraction for other backends
     // (confucius4-tts uses layer-17 hidden states as speaker conditioning).
     bool encoder_only = false;
+    // MT-Sidon GGUF (arch "mtsidon", #675): the encoder is conditioned on one
+    // speaker's activity and predicts latent_dim SSL-VAE latents per frame,
+    // which a 24 kHz DAC decoder renders.
+    bool multi_speaker = false;
+    int latent_dim = 0;
 };
 
 struct sidon_ffn {
@@ -68,6 +73,12 @@ struct sidon_layer {
     ggml_tensor *final_norm_w = nullptr, *final_norm_b = nullptr;
 };
 
+// MT-Sidon speaker kernel: Linear -> ReLU -> Linear on activity-masked frames.
+struct sidon_kernel {
+    ggml_tensor *in_w = nullptr, *in_b = nullptr;
+    ggml_tensor *out_w = nullptr, *out_b = nullptr;
+};
+
 struct sidon_model {
     sidon_hparams hp;
     bool valid = true;
@@ -75,7 +86,16 @@ struct sidon_model {
     ggml_tensor *feature_proj_w = nullptr, *feature_proj_b = nullptr;
     ggml_tensor *frontend_window = nullptr, *frontend_mels = nullptr;
     std::vector<sidon_layer> layers;
+    sidon_kernel kernel_target, kernel_background;
+    ggml_tensor *readout_proj_w = nullptr, *readout_proj_b = nullptr;
+    ggml_tensor *readout_in_w = nullptr, *readout_in_b = nullptr;
+    ggml_tensor *readout_out_w = nullptr, *readout_out_b = nullptr;
+    std::vector<float> latent_mean, latent_std, latent_silence;
     core_dac::DacWeights dac;
+    // Pre-permuted ConvTranspose1d weights for the decomposed GEMM + col2im
+    // decoder path (much faster than ggml's scalar conv_transpose_1d kernel).
+    ggml_context* dac_perm_ctx = nullptr;
+    ggml_backend_buffer_t dac_perm_buf = nullptr;
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr, buf_cpu = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
@@ -146,6 +166,7 @@ struct sidon_context {
     ggml_cgraph *predictor_graph = nullptr, *decoder_graph = nullptr;
     ggml_tensor *predictor_input = nullptr, *relative_indices = nullptr;
     ggml_tensor *predictor_output = nullptr, *decoder_input = nullptr, *decoder_output = nullptr;
+    ggml_tensor *target_activity = nullptr, *background_activity = nullptr; // MT-Sidon only
 };
 
 // One-sided receptive field of the DAC decoder, expressed in LATENT frames.
@@ -196,40 +217,49 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend)
     if (!gctx)
         return false;
     const std::string architecture = core_gguf::kv_str(gctx, "general.architecture", "");
-    m.hp.layers = (int)core_gguf::kv_u32(gctx, "sidon.predictor.layers", m.hp.layers);
-    m.hp.hidden = (int)core_gguf::kv_u32(gctx, "sidon.hidden_size", m.hp.hidden);
-    m.hp.intermediate = (int)core_gguf::kv_u32(gctx, "sidon.intermediate_size", m.hp.intermediate);
-    m.hp.heads = (int)core_gguf::kv_u32(gctx, "sidon.attention_heads", m.hp.heads);
-    m.hp.conv_kernel = (int)core_gguf::kv_u32(gctx, "sidon.conv_kernel", m.hp.conv_kernel);
-    m.hp.rel_left = (int)core_gguf::kv_u32(gctx, "sidon.relative_left", m.hp.rel_left);
-    m.hp.rel_right = (int)core_gguf::kv_u32(gctx, "sidon.relative_right", m.hp.rel_right);
-    m.hp.feature_dim = (int)core_gguf::kv_u32(gctx, "sidon.feature_dim", m.hp.feature_dim);
-    m.hp.mel_bins = (int)core_gguf::kv_u32(gctx, "sidon.mel_bins", m.hp.mel_bins);
-    m.hp.input_rate = (int)core_gguf::kv_u32(gctx, "sidon.input_sample_rate", m.hp.input_rate);
-    m.hp.output_rate = (int)core_gguf::kv_u32(gctx, "sidon.output_sample_rate", m.hp.output_rate);
-    m.hp.eps = core_gguf::kv_f32(gctx, "sidon.layer_norm_eps", m.hp.eps);
-    m.hp.encoder_only = core_gguf::kv_u32(gctx, "sidon.encoder_only", 0) != 0;
-    const int decoder_blocks = (int)core_gguf::kv_u32(gctx, "sidon.decoder_blocks", 5);
-    const int decoder_hop = (int)core_gguf::kv_u32(gctx, "sidon.decoder_hop", 960);
+    m.hp.multi_speaker = architecture == "mtsidon";
+    const auto key = [&](const char* name) { return (m.hp.multi_speaker ? "mtsidon." : "sidon.") + std::string(name); };
+    m.hp.layers = (int)core_gguf::kv_u32(gctx, key("predictor.layers").c_str(), m.hp.layers);
+    m.hp.hidden = (int)core_gguf::kv_u32(gctx, key("hidden_size").c_str(), m.hp.hidden);
+    m.hp.intermediate = (int)core_gguf::kv_u32(gctx, key("intermediate_size").c_str(), m.hp.intermediate);
+    m.hp.heads = (int)core_gguf::kv_u32(gctx, key("attention_heads").c_str(), m.hp.heads);
+    m.hp.conv_kernel = (int)core_gguf::kv_u32(gctx, key("conv_kernel").c_str(), m.hp.conv_kernel);
+    m.hp.rel_left = (int)core_gguf::kv_u32(gctx, key("relative_left").c_str(), m.hp.rel_left);
+    m.hp.rel_right = (int)core_gguf::kv_u32(gctx, key("relative_right").c_str(), m.hp.rel_right);
+    m.hp.feature_dim = (int)core_gguf::kv_u32(gctx, key("feature_dim").c_str(), m.hp.feature_dim);
+    m.hp.mel_bins = (int)core_gguf::kv_u32(gctx, key("mel_bins").c_str(), m.hp.mel_bins);
+    m.hp.input_rate = (int)core_gguf::kv_u32(gctx, key("input_sample_rate").c_str(), m.hp.input_rate);
+    m.hp.output_rate = (int)core_gguf::kv_u32(gctx, key("output_sample_rate").c_str(), m.hp.output_rate);
+    m.hp.eps = core_gguf::kv_f32(gctx, key("layer_norm_eps").c_str(), m.hp.eps);
+    m.hp.encoder_only = core_gguf::kv_u32(gctx, key("encoder_only").c_str(), 0) != 0;
+    m.hp.latent_dim = m.hp.multi_speaker ? (int)core_gguf::kv_u32(gctx, key("latent_dim").c_str(), 32) : 0;
+    // Sidon renders 48 kHz (x960), MT-Sidon 24 kHz (x480): the same decoder
+    // without the last x2 block.
+    const int expected_blocks = m.hp.multi_speaker ? 4 : 5;
+    const int expected_hop = m.hp.multi_speaker ? 480 : 960;
+    const int expected_output_rate = m.hp.multi_speaker ? 24000 : 48000;
+    const int decoder_blocks = (int)core_gguf::kv_u32(gctx, key("decoder_blocks").c_str(), (uint32_t)expected_blocks);
+    const int decoder_hop = (int)core_gguf::kv_u32(gctx, key("decoder_hop").c_str(), (uint32_t)expected_hop);
     const int expected_rates[5] = {8, 5, 4, 3, 2};
     int decoder_rates[5] = {8, 5, 4, 3, 2};
     bool decoder_rates_valid = true;
-    for (int i = 0; i < 5; ++i) {
-        const std::string key = "sidon.decoder_rate." + std::to_string(i);
-        const uint32_t rate = core_gguf::kv_u32(gctx, key.c_str(), (uint32_t)decoder_rates[i]);
+    for (int i = 0; i < expected_blocks; ++i) {
+        const std::string rate_key = key("decoder_rate.") + std::to_string(i);
+        const uint32_t rate = core_gguf::kv_u32(gctx, rate_key.c_str(), (uint32_t)decoder_rates[i]);
         decoder_rates_valid = decoder_rates_valid && rate == (uint32_t)expected_rates[i];
         decoder_rates[i] = (int)rate;
     }
     core_gguf::free_metadata(gctx);
 
-    if (architecture != "sidon" || m.hp.layers <= 0 || m.hp.layers > 64 || m.hp.hidden <= 0 || m.hp.hidden > 16384 ||
-        m.hp.intermediate <= 0 || m.hp.intermediate > 131072 || m.hp.heads <= 0 || m.hp.heads > 256 ||
-        m.hp.hidden % m.hp.heads != 0 || m.hp.conv_kernel <= 0 || m.hp.conv_kernel > 1024 ||
+    if ((architecture != "sidon" && !m.hp.multi_speaker) || m.hp.layers <= 0 || m.hp.layers > 64 || m.hp.hidden <= 0 ||
+        m.hp.hidden > 16384 || m.hp.intermediate <= 0 || m.hp.intermediate > 131072 || m.hp.heads <= 0 ||
+        m.hp.heads > 256 || m.hp.hidden % m.hp.heads != 0 || m.hp.conv_kernel <= 0 || m.hp.conv_kernel > 1024 ||
         m.hp.conv_kernel % 2 == 0 || m.hp.rel_left < 0 || m.hp.rel_left > 4096 || m.hp.rel_right < 0 ||
         m.hp.rel_right > 4096 || m.hp.mel_bins <= 0 || m.hp.mel_bins > 1024 || m.hp.feature_dim != 2 * m.hp.mel_bins ||
         !std::isfinite(m.hp.eps) || m.hp.eps <= 0.0f || m.hp.eps > 1.0f || m.hp.input_rate != 16000 ||
-        (!m.hp.encoder_only &&
-         (m.hp.output_rate != 48000 || decoder_blocks != 5 || decoder_hop != 960 || !decoder_rates_valid))) {
+        (!m.hp.encoder_only && (m.hp.output_rate != expected_output_rate || decoder_blocks != expected_blocks ||
+                                decoder_hop != expected_hop || !decoder_rates_valid)) ||
+        (m.hp.multi_speaker && (m.hp.encoder_only || m.hp.latent_dim <= 0 || m.hp.latent_dim > 1024))) {
         std::fprintf(stderr, "sidon: unsupported or invalid GGUF metadata\n");
         return false;
     }
@@ -296,7 +326,7 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend)
 
     auto& d = m.dac;
     d.config.n_codebooks = 0;
-    d.config.hidden_size = m.hp.hidden;
+    d.config.hidden_size = m.hp.multi_speaker ? m.hp.latent_dim : m.hp.hidden;
     d.config.decoder_hidden_size = 1536;
     d.config.sample_rate = m.hp.output_rate;
     d.config.hop_length = decoder_hop;
@@ -323,12 +353,66 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend)
             u.conv1_b = req(m, q + "3.bias");
         }
     }
-    d.out_snake_alpha = req(m, "decoder.model.6.alpha");
-    d.out_conv_w = req(m, "decoder.model.7.weight");
-    d.out_conv_b = req(m, "decoder.model.7.bias");
+    const std::string out_snake = "decoder.model." + std::to_string(decoder_blocks + 1);
+    const std::string out_conv = "decoder.model." + std::to_string(decoder_blocks + 2);
+    d.out_snake_alpha = req(m, out_snake + ".alpha");
+    d.out_conv_w = req(m, out_conv + ".weight");
+    d.out_conv_b = req(m, out_conv + ".bias");
+
+    if (m.hp.multi_speaker) {
+        const auto kernel = [&](sidon_kernel& k, const char* name) {
+            const std::string p = std::string("kernels.") + name + ".";
+            k.in_w = req(m, p + "0.weight");
+            k.in_b = req(m, p + "0.bias");
+            k.out_w = req(m, p + "3.weight");
+            k.out_b = req(m, p + "3.bias");
+        };
+        kernel(m.kernel_target, "target");
+        kernel(m.kernel_background, "background");
+        m.readout_proj_w = req(m, "readout.projection.weight");
+        m.readout_proj_b = req(m, "readout.projection.bias");
+        m.readout_in_w = req(m, "readout.head.0.weight");
+        m.readout_in_b = req(m, "readout.head.0.bias");
+        m.readout_out_w = req(m, "readout.head.2.weight");
+        m.readout_out_b = req(m, "readout.head.2.bias");
+        ggml_tensor* mean = req(m, "latent.mean");
+        ggml_tensor* std_dev = req(m, "latent.std");
+        ggml_tensor* silence = req(m, "latent.silence");
+        if (!m.valid)
+            return false;
+        m.latent_mean = core_cpu::to_f32(mean);
+        m.latent_std = core_cpu::to_f32(std_dev);
+        m.latent_silence = core_cpu::to_f32(silence);
+        const size_t want = (size_t)m.hp.latent_dim;
+        if (m.latent_mean.size() != want || m.latent_std.size() != want || m.latent_silence.size() != want) {
+            std::fprintf(stderr, "sidon: latent statistics do not have %zu values\n", want);
+            return false;
+        }
+    }
 
     if (!m.valid)
         return false;
+    // Decomposed ConvTranspose1d path: permute the transposed-conv kernels to
+    // [IC, K*OC] so convt1d_decomp runs a GEMM + col2im_1d instead of the naive
+    // per-output scalar conv_transpose_1d CUDA kernel.
+    {
+        std::vector<ggml_tensor*> srcs;
+        std::vector<ggml_tensor**> dsts;
+        for (int i = 0; i < decoder_blocks; ++i) {
+            if (!d.blocks[i].up_w)
+                continue;
+            srcs.push_back(d.blocks[i].up_w);
+            dsts.push_back(&d.blocks[i].up_w_perm);
+        }
+        if (!srcs.empty()) {
+            if (!core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), (int)srcs.size(), backend,
+                                                           &m.dac_perm_ctx, &m.dac_perm_buf)) {
+                std::fprintf(stderr, "sidon: DAC ConvTranspose1d weight permutation failed — using direct path\n");
+                m.dac_perm_ctx = nullptr;
+                m.dac_perm_buf = nullptr;
+            }
+        }
+    }
     m.window = core_cpu::to_f32(m.frontend_window);
     m.mel_filters = core_cpu::to_f32(m.frontend_mels);
     return !m.window.empty() && !m.mel_filters.empty();
@@ -343,22 +427,27 @@ static std::vector<float> make_features(const sidon_model& m, const float* pcm, 
         return {};
     }
     const int raw_T = 1 + (n - win) / hop;
+    // MT-Sidon's front end (sidon.dialoguesidon2.audio) leaves the waveform in
+    // [-1, 1] and normalizes with 1e-5. Without the int16 scale the log floor
+    // reaches quiet frames, so it is not an equivalent convention.
+    const double sample_scale = m.hp.multi_speaker ? 1.0 : 32768.0;
+    const double var_floor = m.hp.multi_speaker ? 1e-5 : 1e-7;
     std::vector<float> raw((size_t)raw_T * M), re(nfft), im(nfft);
     for (int t = 0; t < raw_T; ++t) {
         const float* s = pcm + (size_t)t * hop;
         double mean = 0.0;
         for (int i = 0; i < win; ++i)
-            mean += s[i] * 32768.0;
+            mean += s[i] * sample_scale;
         mean /= win;
         std::fill(re.begin(), re.end(), 0.0f);
         std::fill(im.begin(), im.end(), 0.0f);
-        float prev = (float)(s[0] * 32768.0 - mean);
+        float prev = (float)(s[0] * sample_scale - mean);
         // transformers.audio_utils.spectrogram applies the first-sample
         // pre-emphasis as x[0] *= (1 - coefficient), rather than leaving it
         // unchanged as Kaldi's older in-place loop does.
         re[0] = (1.0f - 0.97f) * prev * m.window[0];
         for (int i = 1; i < win; ++i) {
-            const float cur = (float)(s[i] * 32768.0 - mean);
+            const float cur = (float)(s[i] * sample_scale - mean);
             re[i] = (cur - 0.97f * prev) * m.window[(size_t)i];
             prev = cur;
         }
@@ -384,7 +473,7 @@ static std::vector<float> make_features(const sidon_model& m, const float* pcm, 
             ss += z * z;
         }
         const double var = raw_T > 1 ? ss / (raw_T - 1) : 0.0;
-        const float inv = (float)(1.0 / std::sqrt(var + 1e-7));
+        const float inv = (float)(1.0 / std::sqrt(var + var_floor));
         for (int t = 0; t < raw_T; ++t)
             raw[(size_t)t * M + mel] = (raw[(size_t)t * M + mel] - (float)mean) * inv;
     }
@@ -420,11 +509,19 @@ static ggml_tensor* ffn(sidon_context* ctx, ggml_context* c, ggml_tensor* x, con
     return ggml_add(c, x, ggml_scale(c, y, 0.5f));
 }
 
-static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, int T) {
+// x + K(x * activity), activity [1, T] broadcast over the channels.
+static ggml_tensor* speaker_kernel(ggml_context* c, ggml_tensor* x, ggml_tensor* activity, const sidon_kernel& k) {
+    ggml_tensor* y = ggml_relu(c, linear(c, k.in_w, ggml_mul(c, x, activity), k.in_b));
+    return ggml_add(c, x, linear(c, k.out_w, y, k.out_b));
+}
+
+static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, int T, int n_speakers = 1) {
     auto& m = ctx->model;
     const int D = m.hp.hidden, H = m.hp.heads, hd = D / H, Kc = m.hp.conv_kernel;
+    const int S = std::max(1, n_speakers); // speaker batch size (MT-Sidon only)
     ggml_cgraph* gf = ggml_new_graph_custom(c, 32768, false);
-    ggml_tensor* in = ggml_new_tensor_2d(c, GGML_TYPE_F32, m.hp.feature_dim, T);
+    ggml_tensor* in = S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, m.hp.feature_dim, T, S)
+                            : ggml_new_tensor_2d(c, GGML_TYPE_F32, m.hp.feature_dim, T);
     ggml_set_name(in, "sidon_features");
     ggml_set_input(in);
     // Relative-position index layout depends on the RPE formulation (see
@@ -440,7 +537,7 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
         rel_idx = ggml_new_tensor_2d(c, GGML_TYPE_I32, T, T);
         break;
     case sidon_rpe_mode::bucket_direct:
-        rel_idx = ggml_new_tensor_3d(c, GGML_TYPE_I32, T, T, H);
+        rel_idx = ggml_new_tensor_3d(c, GGML_TYPE_I32, T, T, (int64_t)H * S);
         break;
     }
     ggml_set_name(rel_idx, "sidon_rel_indices");
@@ -453,6 +550,19 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
 
     ggml_tensor* cur = predictor_norm(ctx, c, in, m.feature_norm_w, m.feature_norm_b, m.hp.eps);
     cur = linear(c, m.feature_proj_w, cur, m.feature_proj_b);
+    if (m.hp.multi_speaker) {
+        ggml_tensor* target =
+            S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S) : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
+        ggml_set_name(target, "sidon_target_activity");
+        ggml_set_input(target);
+        ggml_tensor* background =
+            S > 1 ? ggml_new_tensor_3d(c, GGML_TYPE_F32, 1, T, S) : ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, T);
+        ggml_set_name(background, "sidon_background_activity");
+        ggml_set_input(background);
+        // The background kernel reads the frames the target kernel updated.
+        cur = speaker_kernel(c, cur, target, m.kernel_target);
+        cur = speaker_kernel(c, cur, background, m.kernel_background);
+    }
     const float scale = 1.0f / std::sqrt((float)hd);
     for (int il = 0; il < m.hp.layers; ++il) {
         const auto& l = m.layers[(size_t)il];
@@ -462,94 +572,125 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
         ggml_tensor* Q = linear(c, l.q_w, x, l.q_b);
         ggml_tensor* K = linear(c, l.k_w, x, l.k_b);
         ggml_tensor* V = linear(c, l.v_w, x, l.v_b);
-        Q = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, Q, hd, H, T), 0, 2, 1, 3));
-        K = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, K, hd, H, T), 0, 2, 1, 3));
-        V = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, V, hd, H, T), 0, 2, 1, 3));
+        if (S == 1) {
+            Q = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, Q, hd, H, T), 0, 2, 1, 3));
+            K = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, K, hd, H, T), 0, 2, 1, 3));
+            V = ggml_cont(c, ggml_permute(c, ggml_reshape_3d(c, V, hd, H, T), 0, 2, 1, 3));
+        } else {
+            Q = ggml_cont(c, ggml_permute(c, ggml_reshape_4d(c, Q, hd, H, T, S), 0, 2, 1, 3));
+            K = ggml_cont(c, ggml_permute(c, ggml_reshape_4d(c, K, hd, H, T, S), 0, 2, 1, 3));
+            V = ggml_cont(c, ggml_permute(c, ggml_reshape_4d(c, V, hd, H, T, S), 0, 2, 1, 3));
+        }
         ggml_tensor* scores = ggml_mul_mat(c, K, Q);
 
         // Relative-position bias. All three formulations compute the same
-        // quantity: bias[key, query, head] = dot(distance_w[:, bucket(key,
-        // query)], Q[:, query, head]).
+        // quantity: bias[key, query, head, speaker] =
+        // dot(distance_w[:, bucket(key, query)], Q[:, query, head, speaker]).
         ggml_tensor* bias = nullptr;
-        if (ctx->rpe_mode == sidon_rpe_mode::expand) {
-            // Materialise the distance table per (key, query) first. Costs
-            // 4*head_dim*T^2 bytes and repeats the same dot product for every
-            // key that falls in the same clipped bucket.
+        if (S == 1) {
+            if (ctx->rpe_mode == sidon_rpe_mode::expand) {
+                // Materialise the distance table per (key, query) first. Costs
+                // 4*head_dim*T^2 bytes and repeats the same dot product for every
+                // key that falls in the same clipped bucket.
+                ggml_tensor* rpe = ggml_get_rows(c, l.distance_w, rel_idx);
+                rpe = ggml_reshape_4d(c, rpe, hd, T, T, 1);
+                ggml_tensor* q4 = ggml_reshape_4d(c, Q, hd, 1, T, H);
+                if (ctx->predictor_vulkan) {
+                    // Vulkan MUL_MAT requires equal ne[3] batch dimensions and does
+                    // not implement rpe[..., 1] broadcasting over H heads.  Fold
+                    // (T,H) into ne[2] instead, with heads as the inner batch because
+                    // GGML maps repeated ne[2] batches with i02 = i12/H.  This avoids
+                    // materialising an H-times-larger positional tensor.
+                    ggml_tensor* q_th = ggml_cont(c, ggml_permute(c, q4, 0, 1, 3, 2));
+                    ggml_tensor* q_flat = ggml_reshape_3d(c, q_th, hd, 1, (int64_t)T * H);
+                    ggml_tensor* bias_ht = ggml_reshape_3d(c, ggml_mul_mat(c, rpe, q_flat), T, H, T);
+                    bias = ggml_cont(c, ggml_permute(c, bias_ht, 0, 2, 1, 3));
+                } else {
+                    bias = ggml_reshape_3d(c, ggml_mul_mat(c, rpe, q4), T, T, H);
+                }
+            } else {
+                // The distance table has n_buckets rows, and n_buckets << T. Take
+                // the query/table dot products once per (bucket, query, head) —
+                // a [n_buckets, T, H] tensor — then gather the bucket each key
+                // selects. Never materialises the [head_dim, T, T] expansion.
+                //
+                // distance_w must NOT stay quantized here (issue #416). This is the
+                // only mul_mat in the model whose src0 is a quantized weight AND is
+                // broadcast (ne2=1) across the H attention heads. On a Vulkan device
+                // advertising integer dot product, ggml routes quantized src0 through
+                // the MMQ/Q8_1 path (`quantize_y` in ggml-vulkan.cpp), and that
+                // combination produced an all-zero predictor output -> a full-length
+                // file of silence, while the f16 model (never quantized, never on
+                // that path) was fine. A device WITHOUT integer dot product takes the
+                // dequant-to-F16 fallback and is unaffected, which is why software
+                // Vulkan (lavapipe, `int dot: 0`) could not reproduce it.
+                //
+                // Dequantizing costs nothing worth measuring: the table is 73x64, so
+                // ~9 KB per layer, and it is gathered once per graph rather than per
+                // frame. Use get_rows, not ggml_cast: get_rows works for every quant
+                // type and returns F32, while ggml_cast on a k-quant aborts on Metal
+                // (no k-quant CPY kernel).
+                //
+                // CRISPASR_SIDON_QUANT_RPE=1 restores the quantized multiply as a
+                // bisection gate for when the Vulkan MMQ path is fixed upstream.
+                ggml_tensor* dist_w = l.distance_w;
+                if (ggml_is_quantized(dist_w->type) && !ctx->quant_rpe)
+                    dist_w = ggml_get_rows(c, dist_w, bucket_ids);       // [hd, n_buckets] F32
+                ggml_tensor* bucket_logits = ggml_mul_mat(c, dist_w, Q); // [bucket, query, head]
+                bucket_logits = ggml_reshape_4d(c, bucket_logits, 1, bucket_logits->ne[0], T, H);
+                // ggml_get_rows batches on (ne2, ne3), so the index must carry the
+                // head dimension. bucket_direct supplies it as a plain input (the
+                // host fill is a memcpy per head); bucket materialises it with an
+                // in-graph REPEAT, which costs an extra 4*H*T^2-byte I32 tensor per
+                // layer and, having no Metal I32 kernel, lands on the CPU backend.
+                ggml_tensor* idx =
+                    ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? rel_idx : ggml_repeat_4d(c, rel_idx, T, T, H, 1);
+                bias = ggml_reshape_3d(c, ggml_get_rows(c, bucket_logits, idx), T, T, H);
+            }
+        } else if (ctx->rpe_mode == sidon_rpe_mode::expand) {
             ggml_tensor* rpe = ggml_get_rows(c, l.distance_w, rel_idx);
             rpe = ggml_reshape_4d(c, rpe, hd, T, T, 1);
-            ggml_tensor* q4 = ggml_reshape_4d(c, Q, hd, 1, T, H);
-            if (ctx->predictor_vulkan) {
-                // Vulkan MUL_MAT requires equal ne[3] batch dimensions and does
-                // not implement rpe[..., 1] broadcasting over H heads.  Fold
-                // (T,H) into ne[2] instead, with heads as the inner batch because
-                // GGML maps repeated ne[2] batches with i02 = i12/H.  This avoids
-                // materialising an H-times-larger positional tensor.
-                ggml_tensor* q_th = ggml_cont(c, ggml_permute(c, q4, 0, 1, 3, 2));
-                ggml_tensor* q_flat = ggml_reshape_3d(c, q_th, hd, 1, (int64_t)T * H);
-                ggml_tensor* bias_ht = ggml_reshape_3d(c, ggml_mul_mat(c, rpe, q_flat), T, H, T);
-                bias = ggml_cont(c, ggml_permute(c, bias_ht, 0, 2, 1, 3));
-            } else {
-                bias = ggml_reshape_3d(c, ggml_mul_mat(c, rpe, q4), T, T, H);
-            }
+            // Q is [hd, T, H, S]; the same memory order reads as
+            // [hd, 1, T, H*S] (head + speaker collapsed on the batch axis).
+            ggml_tensor* q4 = ggml_reshape_4d(c, Q, hd, 1, T, H * S);
+            bias = ggml_reshape_4d(c, ggml_mul_mat(c, rpe, q4), T, T, H, S);
         } else {
-            // The distance table has n_buckets rows, and n_buckets << T. Take
-            // the query/table dot products once per (bucket, query, head) —
-            // a [n_buckets, T, H] tensor — then gather the bucket each key
-            // selects. Never materialises the [head_dim, T, T] expansion.
-            //
-            // distance_w must NOT stay quantized here (issue #416). This is the
-            // only mul_mat in the model whose src0 is a quantized weight AND is
-            // broadcast (ne2=1) across the H attention heads. On a Vulkan device
-            // advertising integer dot product, ggml routes quantized src0 through
-            // the MMQ/Q8_1 path (`quantize_y` in ggml-vulkan.cpp), and that
-            // combination produced an all-zero predictor output -> a full-length
-            // file of silence, while the f16 model (never quantized, never on
-            // that path) was fine. A device WITHOUT integer dot product takes the
-            // dequant-to-F16 fallback and is unaffected, which is why software
-            // Vulkan (lavapipe, `int dot: 0`) could not reproduce it.
-            //
-            // Dequantizing costs nothing worth measuring: the table is 73x64, so
-            // ~9 KB per layer, and it is gathered once per graph rather than per
-            // frame. Use get_rows, not ggml_cast: get_rows works for every quant
-            // type and returns F32, while ggml_cast on a k-quant aborts on Metal
-            // (no k-quant CPY kernel).
-            //
-            // CRISPASR_SIDON_QUANT_RPE=1 restores the quantized multiply as a
-            // bisection gate for when the Vulkan MMQ path is fixed upstream.
             ggml_tensor* dist_w = l.distance_w;
             if (ggml_is_quantized(dist_w->type) && !ctx->quant_rpe)
-                dist_w = ggml_get_rows(c, dist_w, bucket_ids);       // [hd, n_buckets] F32
-            ggml_tensor* bucket_logits = ggml_mul_mat(c, dist_w, Q); // [bucket, query, head]
-            bucket_logits = ggml_reshape_4d(c, bucket_logits, 1, bucket_logits->ne[0], T, H);
-            // ggml_get_rows batches on (ne2, ne3), so the index must carry the
-            // head dimension. bucket_direct supplies it as a plain input (the
-            // host fill is a memcpy per head); bucket materialises it with an
-            // in-graph REPEAT, which costs an extra 4*H*T^2-byte I32 tensor per
-            // layer and, having no Metal I32 kernel, lands on the CPU backend.
+                dist_w = ggml_get_rows(c, dist_w, bucket_ids);
+            ggml_tensor* bucket_logits = ggml_mul_mat(c, dist_w, Q); // [bucket, query, head, speaker]
+            bucket_logits = ggml_reshape_4d(c, bucket_logits, 1, bucket_logits->ne[0], T, H * S);
             ggml_tensor* idx =
-                ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? rel_idx : ggml_repeat_4d(c, rel_idx, T, T, H, 1);
-            bias = ggml_reshape_3d(c, ggml_get_rows(c, bucket_logits, idx), T, T, H);
+                ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? rel_idx : ggml_repeat_4d(c, rel_idx, T, T, H * S, 1);
+            bias = ggml_reshape_4d(c, ggml_get_rows(c, bucket_logits, idx), T, T, H, S);
         }
         scores = ggml_soft_max_ext(c, ggml_add(c, scores, bias), nullptr, scale, 0.0f);
         ggml_tensor* vt = ggml_cont(c, ggml_permute(c, V, 1, 0, 2, 3));
         x = ggml_mul_mat(c, vt, scores);
         x = ggml_cont(c, ggml_permute(c, x, 0, 2, 1, 3));
-        x = ggml_reshape_2d(c, x, D, T);
+        x = S == 1 ? ggml_reshape_2d(c, x, D, T) : ggml_reshape_3d(c, x, D, T, S);
         cur = ggml_add(c, cur, linear(c, l.attn_out_w, x, l.attn_out_b));
 
         ggml_tensor* residual = cur;
         x = predictor_norm(ctx, c, cur, l.conv_norm_w, l.conv_norm_b, m.hp.eps);
         x = ggml_siglu_swapped(c, linear(c, ggml_reshape_2d(c, l.conv_pw1_w, D, 2 * D), x, nullptr));
         ggml_tensor* dw = ggml_reshape_4d(c, ggml_cast(c, l.conv_dw_w, GGML_TYPE_F32), Kc, 1, 1, D);
-        x = ggml_reshape_4d(c, ggml_cont(c, ggml_transpose(c, x)), T, 1, D, 1);
+        // [D, T, S] -> [T, 1, D, S] for the depthwise conv (batch axis = speaker).
+        x = ggml_reshape_4d(c, ggml_cont(c, ggml_transpose(c, x)), T, 1, D, S);
         x = ggml_conv_2d_dw_direct(c, dw, x, 1, 1, Kc - 1, 0, 1, 1);
-        x = ggml_cont(c, ggml_view_4d(c, x, T, 1, D, 1, x->nb[1], x->nb[2], x->nb[3], 0));
-        x = ggml_reshape_2d(c, ggml_cont(c, ggml_permute(c, x, 1, 2, 0, 3)), D, T);
+        x = ggml_cont(c, ggml_view_4d(c, x, T, 1, D, S, x->nb[1], x->nb[2], x->nb[3], 0));
+        x = ggml_cont(c, ggml_permute(c, x, 1, 2, 0, 3));
+        x = S == 1 ? ggml_reshape_2d(c, x, D, T) : ggml_reshape_3d(c, x, D, T, S);
         x = ggml_silu(c, predictor_norm(ctx, c, x, l.conv_dw_norm_w, l.conv_dw_norm_b, m.hp.eps));
         x = linear(c, ggml_reshape_2d(c, l.conv_pw2_w, D, D), x, nullptr);
         cur = ggml_add(c, residual, x);
         cur = ffn(ctx, c, cur, l.ffn2, m.hp.eps);
         cur = predictor_norm(ctx, c, cur, l.final_norm_w, l.final_norm_b, m.hp.eps);
+    }
+    if (m.hp.multi_speaker) {
+        cur = linear(c, m.readout_proj_w, cur, m.readout_proj_b);
+        cur = ggml_gelu_erf(c, linear(c, m.readout_in_w, cur, m.readout_in_b));
+        cur = linear(c, m.readout_out_w, cur, m.readout_out_b);
     }
     ggml_set_name(cur, "sidon_predictor_output");
     ggml_set_output(cur);
@@ -559,7 +700,7 @@ static ggml_cgraph* build_predictor_graph(sidon_context* ctx, ggml_context* c, i
 
 static ggml_cgraph* build_decoder_graph(sidon_context* ctx, ggml_context* c, int T) {
     ggml_cgraph* gf = ggml_new_graph_custom(c, 32768, false);
-    ggml_tensor* in = ggml_new_tensor_2d(c, GGML_TYPE_F32, ctx->model.hp.hidden, T);
+    ggml_tensor* in = ggml_new_tensor_2d(c, GGML_TYPE_F32, ctx->model.dac.config.hidden_size, T);
     ggml_set_name(in, "sidon_decoder_features");
     ggml_set_input(in);
     core_dac::build_decode_features_graph(c, ctx->model.dac, in, gf, &ctx->decoder_fc);
@@ -633,6 +774,8 @@ static void clear_predictor_graph(sidon_context* ctx) {
     ctx->predictor_input = nullptr;
     ctx->relative_indices = nullptr;
     ctx->predictor_output = nullptr;
+    ctx->target_activity = nullptr;
+    ctx->background_activity = nullptr;
 }
 
 static void clear_decoder_graph(sidon_context* ctx) {
@@ -722,7 +865,7 @@ static int report_unsupported_vulkan_ops(sidon_context* ctx, ggml_backend_t back
     return unsupported;
 }
 
-static bool prepare_predictor_graph(sidon_context* ctx, int T) {
+static bool prepare_predictor_graph(sidon_context* ctx, int T, int n_speakers = 1) {
     clear_graphs(ctx);
     if (!ctx->predictor_sched)
         ctx->predictor_sched = make_stage_scheduler(ctx->backend, ctx->backend_cpu);
@@ -750,7 +893,7 @@ static bool prepare_predictor_graph(sidon_context* ctx, int T) {
         ctx->rpe_mode = resolve_rpe_mode(T, hd, H, is_gpu, ctx->params.verbosity);
     }
 
-    ctx->predictor_graph = build_predictor_graph(ctx, ctx->predictor_ctx, T);
+    ctx->predictor_graph = build_predictor_graph(ctx, ctx->predictor_ctx, T, n_speakers);
     if (ctx->predictor_vulkan)
         report_unsupported_vulkan_ops(ctx, ctx->backend, ctx->predictor_graph, "predictor");
     if (!ggml_backend_sched_alloc_graph(ctx->predictor_sched, ctx->predictor_graph)) {
@@ -764,7 +907,12 @@ static bool prepare_predictor_graph(sidon_context* ctx, int T) {
     ctx->relative_indices = ggml_graph_get_tensor(ctx->predictor_graph, "sidon_rel_indices");
     ctx->bucket_ids = ggml_graph_get_tensor(ctx->predictor_graph, "sidon_bucket_ids");
     ctx->predictor_output = ggml_graph_get_tensor(ctx->predictor_graph, "sidon_predictor_output");
-    if (!ctx->predictor_input || !ctx->relative_indices || !ctx->predictor_output) {
+    if (ctx->model.hp.multi_speaker) {
+        ctx->target_activity = ggml_graph_get_tensor(ctx->predictor_graph, "sidon_target_activity");
+        ctx->background_activity = ggml_graph_get_tensor(ctx->predictor_graph, "sidon_background_activity");
+    }
+    if (!ctx->predictor_input || !ctx->relative_indices || !ctx->predictor_output ||
+        (ctx->model.hp.multi_speaker && (!ctx->target_activity || !ctx->background_activity))) {
         std::fprintf(stderr, "sidon: predictor graph is missing a required tensor\n");
         clear_graphs(ctx);
         return false;
@@ -853,7 +1001,8 @@ sidon_context* sidon_init_from_file(const char* path, sidon_context_params param
         return nullptr;
     }
     if (params.verbosity)
-        std::fprintf(stderr, "sidon: loaded %s (%d predictor layers, 48 kHz DAC)\n", path, ctx->model.hp.layers);
+        std::fprintf(stderr, "sidon: loaded %s (%d predictor layers, %d kHz DAC)\n", path, ctx->model.hp.layers,
+                     ctx->model.hp.output_rate / 1000);
     return ctx;
 }
 
@@ -866,6 +1015,12 @@ void sidon_free(sidon_context* ctx) {
     if (ctx->decoder_sched)
         ggml_backend_sched_free(ctx->decoder_sched);
     ctx->decoder_fc.free();
+    if (ctx->model.dac_perm_buf)
+        ggml_backend_buffer_free(ctx->model.dac_perm_buf);
+    if (ctx->model.dac_perm_ctx)
+        ggml_free(ctx->model.dac_perm_ctx);
+    ctx->model.dac_perm_buf = nullptr;
+    ctx->model.dac_perm_ctx = nullptr;
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_cpu)
@@ -893,18 +1048,29 @@ void sidon_free(sidon_context* ctx) {
 // At frame_offset 0 with T == the full frame count this writes feats.size()
 // floats from feats.data(), which is byte-for-byte the previous behaviour.
 static void set_predictor_inputs(sidon_context* ctx, const std::vector<float>& feats, int T, int frame_offset = 0) {
-    const size_t need = (size_t)ggml_nelements(ctx->predictor_input);
-    const size_t feat_dim = T > 0 ? need / (size_t)T : 0;
-    const size_t offset_floats = (size_t)frame_offset * feat_dim;
-    if (offset_floats + need > feats.size()) {
+    const size_t frame_floats = (size_t)T * (size_t)ctx->predictor_input->ne[0];
+    const int n_speakers = (int)ctx->predictor_input->ne[2];
+    const size_t offset_floats = (size_t)frame_offset * (size_t)ctx->predictor_input->ne[0];
+    if (offset_floats + frame_floats > feats.size()) {
         std::fprintf(stderr, "sidon: predictor window [%d,+%d) exceeds the %zu-float feature buffer\n", frame_offset, T,
                      feats.size());
         return;
     }
-    ggml_backend_tensor_set(ctx->predictor_input, feats.data() + offset_floats, 0, need * sizeof(float));
+    if (n_speakers <= 1) {
+        ggml_backend_tensor_set(ctx->predictor_input, feats.data() + offset_floats, 0, frame_floats * sizeof(float));
+    } else {
+        // Batched MT-Sidon: every speaker sees the same features, repeated on
+        // the speaker batch axis (ne2).
+        std::vector<float> repeated;
+        repeated.reserve(frame_floats * (size_t)n_speakers);
+        for (int k = 0; k < n_speakers; ++k)
+            repeated.insert(repeated.end(), feats.begin() + (std::ptrdiff_t)offset_floats,
+                            feats.begin() + (std::ptrdiff_t)(offset_floats + frame_floats));
+        ggml_backend_tensor_set(ctx->predictor_input, repeated.data(), 0, repeated.size() * sizeof(float));
+    }
     const int n_heads = ctx->model.hp.heads;
     const size_t plane = (size_t)T * T;
-    const size_t n_planes = ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? (size_t)n_heads : 1;
+    const size_t n_planes = ctx->rpe_mode == sidon_rpe_mode::bucket_direct ? (size_t)ctx->relative_indices->ne[2] : 1;
     std::vector<int32_t> indices(plane * n_planes);
     for (int q = 0; q < T; ++q)
         for (int k = 0; k < T; ++k)
@@ -934,7 +1100,7 @@ static void set_predictor_inputs(sidon_context* ctx, const std::vector<float>& f
 std::vector<float> sidon_extract_hidden(sidon_context* ctx, const float* pcm_16k, int n_samples, int* n_frames_out) {
     if (n_frames_out)
         *n_frames_out = 0;
-    if (!ctx || !pcm_16k || n_samples < 400)
+    if (!ctx || !pcm_16k || n_samples < 400 || ctx->model.hp.multi_speaker)
         return {};
     int T = 0;
     std::vector<float> feats = make_features(ctx->model, pcm_16k, n_samples, T);
@@ -1048,6 +1214,93 @@ static int sidon_resolve_max_frames() {
     return max_frames;
 }
 
+// features [T][dac input width] -> PCM at the model's output rate. Empty on
+// failure; the caller releases the decoder workspace.
+static std::vector<float> decode_features(sidon_context* ctx, const std::vector<float>& features, int T) {
+    // DAC is fully convolutional, so a bounded core plus the decoder's latent
+    // receptive field reconstructs exactly the samples that core owns. Decode
+    // core-sized pieces with context on both sides and crop the overlap away.
+    // This bounds ggml_conv_1d's explicit IM2COL workspace independently of
+    // utterance length: at T≈2825 the whole-utterance graph reserves ~4.5 GiB
+    // against ~0.44 GiB chunked, a 10x reduction.
+    //
+    // decoder_context_frames is derived, not tuned: see dac_receptive_frames().
+    //
+    // The knob is the MAXIMUM core size (a workspace budget: the decoder graph
+    // costs roughly 1.6 MiB per window frame). 0 means "one graph for the whole
+    // utterance", which is what the parity test uses.
+    int max_core_frames = 512;
+    if (const char* e = getenv("CRISPASR_SIDON_DECODER_CHUNK_FRAMES"); e && e[0]) {
+        const int v = atoi(e);
+        max_core_frames = v > 0 ? v : T;
+    }
+    const int decoder_context_frames = dac_receptive_frames(ctx->model.dac);
+    const int decoder_hop = ctx->model.dac.config.hop_length;
+    const int width = ctx->model.dac.config.hidden_size;
+
+    // Split into the FEWEST chunks that respect the budget, then spread the
+    // cores evenly over them. Even cores matter: with a fixed core size, a T
+    // just past a multiple of the core leaves a final window that is nearly all
+    // context and almost no payload — at T=625 / core=256 that decoded 840
+    // frames' worth of graph for 625 frames of audio (+34%). Balancing gives
+    // ceil(625/512)=2 chunks of 313 (+7.8%).
+    const int n_chunks = (T + max_core_frames - 1) / max_core_frames;
+    const int core_frames = (T + n_chunks - 1) / n_chunks;
+
+    // Every chunk uses the SAME window length, so at the edges the window slides
+    // inward rather than shrinking. The cropped core is identical either way.
+    //
+    // The graph is rebuilt per chunk on purpose. Building it once and reusing it
+    // across chunks looks like an obvious win and is NOT correct here: the
+    // scheduler hands the decoder input buffer to a later intermediate as
+    // scratch, so from the second chunk on the decode runs on clobbered input.
+    // Measured on samples/jfk.wav that cost max|diff| 0.476 vs the
+    // whole-utterance decode and dropped spectral correlation to the source from
+    // 0.928 to 0.795 — and it bought nothing: with balanced cores the rebuild is
+    // free (DAC 42234 ms rebuilding vs 42253 ms reusing). Do not "optimize" this
+    // back without a bit-exactness check against CRISPASR_SIDON_DECODER_CHUNK_FRAMES=0.
+    const int window_frames = std::min(T, core_frames + 2 * decoder_context_frames);
+
+    std::vector<float> pcm;
+    pcm.reserve((size_t)T * decoder_hop);
+    std::vector<float> chunk_pcm;
+    for (int core_start = 0; core_start < T; core_start += core_frames) {
+        const int core_end = std::min(T, core_start + core_frames);
+        int chunk_start = std::max(0, core_start - decoder_context_frames);
+        if (chunk_start + window_frames > T)
+            chunk_start = T - window_frames;
+        const int chunk_frames = window_frames;
+        if (!prepare_decoder_graph(ctx, chunk_frames)) {
+            return {};
+        }
+        const float* chunk_features = features.data() + (size_t)chunk_start * width;
+        ggml_backend_tensor_set(ctx->decoder_input, chunk_features, 0, (size_t)chunk_frames * width * sizeof(float));
+        core_quant_bcast::audit(ctx->decoder_graph, "sidon");
+        if (ggml_backend_sched_graph_compute(ctx->decoder_sched, ctx->decoder_graph) != GGML_STATUS_SUCCESS) {
+            std::fprintf(stderr, "sidon: decoder graph compute failed\n");
+            return {};
+        }
+        ggml_backend_sched_synchronize(ctx->decoder_sched);
+
+        chunk_pcm.resize((size_t)ggml_nelements(ctx->decoder_output));
+        ggml_backend_tensor_get(ctx->decoder_output, chunk_pcm.data(), 0, chunk_pcm.size() * sizeof(float));
+        // Crop to the samples this CORE owns. Keyed on core_end, not chunk_end:
+        // once the window starts sliding inward several consecutive chunks share
+        // chunk_end == T, and only the final core may run to the buffer end.
+        const size_t crop_begin = (size_t)(core_start - chunk_start) * decoder_hop;
+        const size_t crop_end =
+            core_end == T ? chunk_pcm.size() : crop_begin + (size_t)(core_end - core_start) * decoder_hop;
+        if (crop_begin > crop_end || crop_end > chunk_pcm.size()) {
+            std::fprintf(stderr, "sidon: invalid decoder chunk crop [%zu,%zu) of %zu\n", crop_begin, crop_end,
+                         chunk_pcm.size());
+            return {};
+        }
+        pcm.insert(pcm.end(), chunk_pcm.begin() + (std::ptrdiff_t)crop_begin,
+                   chunk_pcm.begin() + (std::ptrdiff_t)crop_end);
+    }
+    return pcm;
+}
+
 // One EXACT pass. No windowing, no approximation: this is the faithful
 // forward, and the only thing that changed is its name. sidon_restore()
 // below decides whether to call it once or once per chunk.
@@ -1056,6 +1309,10 @@ static std::vector<float> sidon_restore_exact(sidon_context* ctx, const float* s
         return {};
     if (ctx->model.hp.encoder_only) {
         std::fprintf(stderr, "sidon: encoder-only GGUF has no DAC decoder; restoration unavailable\n");
+        return {};
+    }
+    if (ctx->model.hp.multi_speaker) {
+        std::fprintf(stderr, "sidon: this is an MT-Sidon model; run it with --separate\n");
         return {};
     }
     using clock = std::chrono::steady_clock;
@@ -1156,7 +1413,6 @@ static std::vector<float> sidon_restore_exact(sidon_context* ctx, const float* s
 
     const auto frontend_done = clock::now();
 
-    const int pred_hidden = ctx->model.hp.hidden;
     std::vector<float> predictor_features;
     std::chrono::steady_clock::time_point graph_done, predictor_start, predictor_done;
 
@@ -1210,91 +1466,12 @@ static std::vector<float> sidon_restore_exact(sidon_context* ctx, const float* s
     }
     const auto handoff_done = clock::now();
 
-    // DAC is fully convolutional, so a bounded core plus the decoder's latent
-    // receptive field reconstructs exactly the samples that core owns. Decode
-    // core-sized pieces with context on both sides and crop the overlap away.
-    // This bounds ggml_conv_1d's explicit IM2COL workspace independently of
-    // utterance length: at T≈2825 the whole-utterance graph reserves ~4.5 GiB
-    // against ~0.44 GiB chunked, a 10x reduction.
-    //
-    // decoder_context_frames is derived, not tuned: see dac_receptive_frames().
-    //
-    // The knob is the MAXIMUM core size (a workspace budget: the decoder graph
-    // costs roughly 1.6 MiB per window frame). 0 means "one graph for the whole
-    // utterance", which is what the parity test uses.
-    int max_core_frames = 512;
-    if (const char* e = getenv("CRISPASR_SIDON_DECODER_CHUNK_FRAMES"); e && e[0]) {
-        const int v = atoi(e);
-        max_core_frames = v > 0 ? v : T;
+    std::vector<float> pcm = decode_features(ctx, predictor_features, T);
+    if (pcm.empty()) {
+        release_decoder_workspace(ctx);
+        return {};
     }
-    const int decoder_context_frames = dac_receptive_frames(ctx->model.dac);
     const int decoder_hop = ctx->model.dac.config.hop_length;
-    const int hidden = ctx->model.hp.hidden;
-
-    // Split into the FEWEST chunks that respect the budget, then spread the
-    // cores evenly over them. Even cores matter: with a fixed core size, a T
-    // just past a multiple of the core leaves a final window that is nearly all
-    // context and almost no payload — at T=625 / core=256 that decoded 840
-    // frames' worth of graph for 625 frames of audio (+34%). Balancing gives
-    // ceil(625/512)=2 chunks of 313 (+7.8%).
-    const int n_chunks = (T + max_core_frames - 1) / max_core_frames;
-    const int core_frames = (T + n_chunks - 1) / n_chunks;
-
-    // Every chunk uses the SAME window length, so at the edges the window slides
-    // inward rather than shrinking. The cropped core is identical either way.
-    //
-    // The graph is rebuilt per chunk on purpose. Building it once and reusing it
-    // across chunks looks like an obvious win and is NOT correct here: the
-    // scheduler hands the decoder input buffer to a later intermediate as
-    // scratch, so from the second chunk on the decode runs on clobbered input.
-    // Measured on samples/jfk.wav that cost max|diff| 0.476 vs the
-    // whole-utterance decode and dropped spectral correlation to the source from
-    // 0.928 to 0.795 — and it bought nothing: with balanced cores the rebuild is
-    // free (DAC 42234 ms rebuilding vs 42253 ms reusing). Do not "optimize" this
-    // back without a bit-exactness check against CRISPASR_SIDON_DECODER_CHUNK_FRAMES=0.
-    const int window_frames = std::min(T, core_frames + 2 * decoder_context_frames);
-
-    std::vector<float> pcm;
-    pcm.reserve((size_t)T * decoder_hop);
-    std::vector<float> chunk_pcm;
-    for (int core_start = 0; core_start < T; core_start += core_frames) {
-        const int core_end = std::min(T, core_start + core_frames);
-        int chunk_start = std::max(0, core_start - decoder_context_frames);
-        if (chunk_start + window_frames > T)
-            chunk_start = T - window_frames;
-        const int chunk_frames = window_frames;
-        const int chunk_end = chunk_start + chunk_frames;
-        if (!prepare_decoder_graph(ctx, chunk_frames)) {
-            release_decoder_workspace(ctx);
-            return {};
-        }
-        const float* chunk_features = predictor_features.data() + (size_t)chunk_start * hidden;
-        ggml_backend_tensor_set(ctx->decoder_input, chunk_features, 0, (size_t)chunk_frames * hidden * sizeof(float));
-        core_quant_bcast::audit(ctx->decoder_graph, "sidon");
-        if (ggml_backend_sched_graph_compute(ctx->decoder_sched, ctx->decoder_graph) != GGML_STATUS_SUCCESS) {
-            std::fprintf(stderr, "sidon: decoder graph compute failed\n");
-            release_decoder_workspace(ctx);
-            return {};
-        }
-        ggml_backend_sched_synchronize(ctx->decoder_sched);
-
-        chunk_pcm.resize((size_t)ggml_nelements(ctx->decoder_output));
-        ggml_backend_tensor_get(ctx->decoder_output, chunk_pcm.data(), 0, chunk_pcm.size() * sizeof(float));
-        // Crop to the samples this CORE owns. Keyed on core_end, not chunk_end:
-        // once the window starts sliding inward several consecutive chunks share
-        // chunk_end == T, and only the final core may run to the buffer end.
-        const size_t crop_begin = (size_t)(core_start - chunk_start) * decoder_hop;
-        const size_t crop_end =
-            core_end == T ? chunk_pcm.size() : crop_begin + (size_t)(core_end - core_start) * decoder_hop;
-        if (crop_begin > crop_end || crop_end > chunk_pcm.size()) {
-            std::fprintf(stderr, "sidon: invalid decoder chunk crop [%zu,%zu) of %zu\n", crop_begin, crop_end,
-                         chunk_pcm.size());
-            release_decoder_workspace(ctx);
-            return {};
-        }
-        pcm.insert(pcm.end(), chunk_pcm.begin() + (std::ptrdiff_t)crop_begin,
-                   chunk_pcm.begin() + (std::ptrdiff_t)crop_end);
-    }
     const auto decoder_done = clock::now();
 
     // Crop the padding back off. The leading pad is a whole predictor frame, so
@@ -1458,4 +1635,87 @@ std::vector<float> sidon_restore(sidon_context* ctx, const float* samples, int n
         out.insert(out.end(), piece.begin() + (long)crop_lead, piece.end() - (long)crop_tail);
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// MT-Sidon building blocks (#675). Speaker selection, windowing and joining
+// live in mt_sidon.cpp; here is only what needs the graphs.
+// ---------------------------------------------------------------------------
+
+bool sidon_is_multi_speaker(const sidon_context* ctx) {
+    return ctx && ctx->model.hp.multi_speaker;
+}
+
+int sidon_latent_dim(const sidon_context* ctx) {
+    return ctx ? ctx->model.hp.latent_dim : 0;
+}
+
+int sidon_max_frames() {
+    return sidon_resolve_max_frames();
+}
+
+const std::vector<float>& sidon_silence_latent(const sidon_context* ctx) {
+    return ctx->model.latent_silence;
+}
+
+std::vector<float> sidon_mt_features(sidon_context* ctx, const float* pcm_16k, int n_samples, int* n_frames_out) {
+    if (n_frames_out)
+        *n_frames_out = 0;
+    if (!sidon_is_multi_speaker(ctx) || !pcm_16k || n_samples <= 0)
+        return {};
+    // 160 zeros on each side, and at least two filter-bank frames.
+    const int pad = sidon_frontend_hop;
+    std::vector<float> padded((size_t)pad + n_samples + pad + std::max(0, 320 - n_samples), 0.0f);
+    std::copy(pcm_16k, pcm_16k + n_samples, padded.begin() + pad);
+    int T = 0;
+    std::vector<float> feats = make_features(ctx->model, padded.data(), (int)padded.size(), T);
+    if (n_frames_out)
+        *n_frames_out = T;
+    return feats;
+}
+
+std::vector<float> sidon_mt_latents(sidon_context* ctx, const std::vector<float>& features, int T, const float* target,
+                                    const float* background) {
+    return sidon_mt_latents_batch(ctx, features, T, target, background, 1);
+}
+
+std::vector<float> sidon_mt_latents_batch(sidon_context* ctx, const std::vector<float>& features, int T,
+                                          const float* target, const float* background, int n_speakers) {
+    if (!sidon_is_multi_speaker(ctx) || T <= 0 || !target || !background || n_speakers <= 0 ||
+        features.size() != (size_t)T * ctx->model.hp.feature_dim)
+        return {};
+    if (!prepare_predictor_graph(ctx, T, n_speakers)) {
+        release_predictor_workspace(ctx);
+        return {};
+    }
+    set_predictor_inputs(ctx, features, T);
+    ggml_backend_tensor_set(ctx->target_activity, target, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
+    ggml_backend_tensor_set(ctx->background_activity, background, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
+    core_quant_bcast::audit(ctx->predictor_graph, "mtsidon");
+    if (ggml_backend_sched_graph_compute(ctx->predictor_sched, ctx->predictor_graph) != GGML_STATUS_SUCCESS) {
+        std::fprintf(stderr, "sidon: MT-Sidon encoder compute failed\n");
+        release_predictor_workspace(ctx);
+        return {};
+    }
+    ggml_backend_sched_synchronize(ctx->predictor_sched);
+    std::vector<float> latents((size_t)ggml_nelements(ctx->predictor_output));
+    ggml_backend_tensor_get(ctx->predictor_output, latents.data(), 0, latents.size() * sizeof(float));
+    release_predictor_workspace(ctx);
+    warn_if_degenerate(scan_signal(latents), latents.size(), "the MT-Sidon encoder", "the speaker track");
+    return latents;
+}
+
+std::vector<float> sidon_mt_decode(sidon_context* ctx, const std::vector<float>& latents, int T) {
+    if (!sidon_is_multi_speaker(ctx) || T <= 0)
+        return {};
+    const size_t dim = (size_t)ctx->model.hp.latent_dim;
+    if (latents.size() != (size_t)T * dim)
+        return {};
+    std::vector<float> raw(latents.size());
+    for (size_t t = 0; t < (size_t)T; ++t)
+        for (size_t d = 0; d < dim; ++d)
+            raw[t * dim + d] = latents[t * dim + d] * ctx->model.latent_std[d] + ctx->model.latent_mean[d];
+    std::vector<float> pcm = decode_features(ctx, raw, T);
+    release_decoder_workspace(ctx);
+    return pcm;
 }

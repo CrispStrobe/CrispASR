@@ -55,6 +55,7 @@
 #include "htdemucs.h"           // §381: htdemucs separation backend
 #include "mel_band_roformer.h"  // §381: mel-band-roformer separation backend
 #include "mini_bs_roformer.h"
+#include "mt_sidon.h"
 #include "voice_isolator.h"
 #include "scnet.h"
 #include "crispasr_chat.h"             // /v1/chat/completions
@@ -1654,7 +1655,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
     // mel-band-roformer), and holds it resident. A std::mutex serialises
     // concurrent requests. Mirrors the --chat-model precedent.
     // -----------------------------------------------------------------------
-    enum class SepArch { NONE, HTDEMUCS, MEL_BAND_ROFORMER, MINI_BS_ROFORMER, SCNET, VOICE_ISOLATOR };
+    enum class SepArch { NONE, HTDEMUCS, MEL_BAND_ROFORMER, MINI_BS_ROFORMER, SCNET, VOICE_ISOLATOR, MT_SIDON };
     struct SepCtx {
         SepArch arch = SepArch::NONE;
         htdemucs_context* htd_ctx = nullptr;
@@ -1662,6 +1663,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         mini_bs_roformer_context* mini_bsr_ctx = nullptr;
         scnet_context* scnet_ctx = nullptr;
         voice_isolator_context* vi_ctx = nullptr;
+        mt_sidon_context* mts_ctx = nullptr;
         std::mutex mtx;
         int sample_rate = 0;
 
@@ -1676,6 +1678,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                 return scnet_n_sources(scnet_ctx);
             if (arch == SepArch::VOICE_ISOLATOR && vi_ctx)
                 return voice_isolator_n_sources(vi_ctx);
+            if (arch == SepArch::MT_SIDON && mts_ctx) // an upper bound: the count depends on the recording
+                return mt_sidon_max_speakers(mts_ctx);
             return 0;
         }
         const char* source_name(int i) const {
@@ -1689,6 +1693,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                 return scnet_source_name(scnet_ctx, i);
             if (arch == SepArch::VOICE_ISOLATOR && vi_ctx)
                 return voice_isolator_source_name(vi_ctx, i);
+            if (arch == SepArch::MT_SIDON && mt_sidon_source_name(i))
+                return mt_sidon_source_name(i);
             return "";
         }
     };
@@ -1780,10 +1786,27 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             sep_ctx->sample_rate = voice_isolator_sample_rate(sep_ctx->vi_ctx);
             fprintf(stderr, "crispasr-server: separation model loaded — voice-isolator (%d Hz, %d stems, mono)\n",
                     sep_ctx->sample_rate, sep_ctx->n_sources());
+        } else if (sep_arch == "mtsidon") {
+            const std::string diarizer = crispasr_resolve_mt_sidon_diarizer(params, sep_resolved);
+            auto mp = mt_sidon_default_params();
+            mp.use_gpu = params.use_gpu;
+            mp.n_threads = params.n_threads;
+            mp.gpu_device = params.gpu_device;
+            mp.diarizer_path = diarizer.c_str();
+            mp.batch_speakers = params.mtsidon_batch_speakers;
+            sep_ctx->mts_ctx = mt_sidon_init_from_file(sep_resolved.c_str(), mp);
+            if (!sep_ctx->mts_ctx) {
+                fprintf(stderr, "crispasr-server: failed to load mtsidon from '%s'\n", sep_resolved.c_str());
+                return 1;
+            }
+            sep_ctx->arch = SepArch::MT_SIDON;
+            sep_ctx->sample_rate = mt_sidon_sample_rate(sep_ctx->mts_ctx);
+            fprintf(stderr, "crispasr-server: separation model loaded — mtsidon (%d Hz, one mono stem per speaker)\n",
+                    sep_ctx->sample_rate);
         } else {
             fprintf(stderr,
                     "crispasr-server: --separate-model: unsupported arch '%s' "
-                    "(expected htdemucs, mel-band-roformer, mini-bs-roformer, scnet or voice-isolator)\n",
+                    "(expected htdemucs, mel-band-roformer, mini-bs-roformer, scnet, voice-isolator or mtsidon)\n",
                     sep_arch.c_str());
             return 1;
         }
@@ -1809,6 +1832,18 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
 
         const auto audio_file = req_part(req, "file");
         const std::string stems_csv = form_string(req, "stems", "");
+        // mtsidon only: restore this many of the most active speakers (0: everyone found).
+        int sep_speakers = 0;
+        if (const std::string v = form_string(req, "speakers", ""); !v.empty()) {
+            const int limit = sep_ctx->arch == SepArch::MT_SIDON ? mt_sidon_max_speakers(sep_ctx->mts_ctx) : 0;
+            sep_speakers = v.size() == 1 && v[0] >= '1' && v[0] <= '9' ? v[0] - '0' : -1;
+            if (sep_speakers < 1 || sep_speakers > limit) {
+                json_error(res, 400,
+                           limit > 0 ? "'speakers' must be 1 to " + std::to_string(limit)
+                                     : std::string("'speakers' needs an mtsidon separation model"));
+                return;
+            }
+        }
         fprintf(stderr, "crispasr-server: /v1/audio/separation received '%s' (%zu bytes, stems='%s')\n",
                 log_sanitize(audio_file.filename).c_str(), audio_file.content.size(), log_sanitize(stems_csv).c_str());
 
@@ -1894,6 +1929,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         mini_bs_roformer_result* mini_bsr_r = nullptr;
         scnet_result* scnet_r = nullptr;
         voice_isolator_result* vi_r = nullptr;
+        mt_sidon_result* mts_r = nullptr;
         {
             std::lock_guard<std::mutex> lock(sep_ctx->mtx);
             if (sep_ctx->arch == SepArch::HTDEMUCS) {
@@ -1957,6 +1993,23 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                 view.sample_rate = vi_r->sample_rate;
                 view.sources = vi_r->sources;
                 view.source_names = vi_r->source_names;
+            } else if (sep_ctx->arch == SepArch::MT_SIDON) {
+                mts_r = mt_sidon_separate(sep_ctx->mts_ctx, pcm.data(), n_frames, n_channels, sep_speakers);
+                if (!mts_r) {
+                    json_error(res, 500, "separation failed");
+                    return;
+                }
+                if (mts_r->n_sources == 0) {
+                    mt_sidon_result_free(mts_r);
+                    json_error(res, 422, "no speaker found in the recording");
+                    return;
+                }
+                view.n_sources = mts_r->n_sources;
+                view.n_channels = mts_r->n_channels;
+                view.n_frames = mts_r->n_samples;
+                view.sample_rate = mts_r->sample_rate;
+                view.sources = mts_r->sources;
+                view.source_names = mts_r->source_names;
             }
         }
 
@@ -1992,6 +2045,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             scnet_result_free(scnet_r);
         if (vi_r)
             voice_isolator_result_free(vi_r);
+        if (mts_r)
+            mt_sidon_result_free(mts_r);
 
         if (n_parts == 0) {
             json_error(res, 400, "no stems matched the selection");
@@ -4248,6 +4303,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                                 : sep_ctx->arch == SepArch::MINI_BS_ROFORMER ? "mini-bs-roformer"
                                 : sep_ctx->arch == SepArch::SCNET            ? "scnet"
                                 : sep_ctx->arch == SepArch::VOICE_ISOLATOR   ? "voice-isolator"
+                                : sep_ctx->arch == SepArch::MT_SIDON         ? "mtsidon"
                                                                              : "mel-band-roformer";
         fprintf(stderr, "  POST /v1/audio/separation         — source separation (%s, %d stems)\n", arch_name,
                 sep_ctx->n_sources());
@@ -4321,6 +4377,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             scnet_free(sep_ctx->scnet_ctx);
         if (sep_ctx->vi_ctx)
             voice_isolator_free(sep_ctx->vi_ctx);
+        if (sep_ctx->mts_ctx)
+            mt_sidon_free(sep_ctx->mts_ctx);
         sep_ctx.reset();
     }
 

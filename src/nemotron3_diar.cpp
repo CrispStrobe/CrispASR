@@ -118,7 +118,8 @@ struct n3d_hparams {
 struct nemotron3_diar_context {
     nemotron3_diar_params params{};
     n3d_hparams hp;
-    int mode = -1; // -1 offline, else index into hp.s_modes
+    int mode = -1;            // -1 offline, else index into hp.s_modes
+    bool single_pass = false; // offline only: one chunk for the whole recording
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     ggml_backend_sched_t sched = nullptr;
     core_gguf::WeightLoad wl;
@@ -768,8 +769,14 @@ extern "C" int nemotron3_diar_set_mode(nemotron3_diar_context* c, const char* mo
     if (!c || !mode)
         return -1;
     static const char* k_modes[3] = {"low_latency", "very_low_latency", "ultra_low_latency"};
+    c->single_pass = false;
     if (!std::strcmp(mode, "offline")) {
         c->mode = -1;
+        return 0;
+    }
+    if (!std::strcmp(mode, "single_pass")) {
+        c->mode = -1;
+        c->single_pass = true;
         return 0;
     }
     for (int m = 0; m < 3; m++) {
@@ -1129,8 +1136,9 @@ extern "C" float* nemotron3_diar_probs_stages(nemotron3_diar_context* c, const f
 
     // ---- offline chunk loop with the speaker cache
     std::vector<n3d_chunk> plan;
-    for (int start = 0; start < Ne; start += hp.chunk_len)
-        plan.push_back({start, std::min(hp.chunk_len, Ne - start), hp.chunk_rc});
+    const int chunk_len = c->single_pass ? Ne : hp.chunk_len;
+    for (int start = 0; start < Ne; start += chunk_len)
+        plan.push_back({start, std::min(chunk_len, Ne - start), hp.chunk_rc});
     SpeakerCache cache;
     cache.init(hp, hp.fifo_len, hp.update_period);
     std::vector<float> all_logits;
@@ -1151,7 +1159,8 @@ extern "C" float* nemotron3_diar_probs_stages(nemotron3_diar_context* c, const f
         mask.insert(mask.end(), emask.begin() + start, emask.begin() + take_end);
         if (!run_chunk(c, x_rows, N, mask, lg))
             return nullptr;
-        cache.update(x_rows, N, lg, n_chunk, mask, c->sil_host);
+        if (!c->single_pass) // one chunk: nothing reads the cache afterwards
+            cache.update(x_rows, N, lg, n_chunk, mask, c->sil_host);
         all_logits.insert(all_logits.end(), lg.begin() + (size_t)cached * F * S,
                           lg.begin() + (size_t)(cached + n_chunk) * F * S);
         n_chunks++;
