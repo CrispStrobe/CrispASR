@@ -26,6 +26,11 @@ curl -F file=@meeting.wav -F speakers=2 http://localhost:8080/v1/audio/separatio
 - Speakers are numbered in order of arrival. By default everyone with more than
   one second of speech is restored, at most four. `--diarize-num-speakers N`
   restores the N most active ones instead, at most eight.
+- `--mtsidon-match-input-level` (alias `--match-input-level`, env
+  `CRISPASR_MTSIDON_MATCH_INPUT_LEVEL=1`) scales all restored tracks of a
+  recording by one shared gain so, summed, they have the raw input mixture's
+  RMS level (upstream Sidon PR #26). Relative speaker balance is preserved;
+  the default leaves the model's output level unchanged.
 - The diarizer GGUF is taken from `--diarize-model`, else from the model's
   folder, else downloaded once.
 - The Session API (`separate()` in the bindings) takes 24 kHz audio, returns the

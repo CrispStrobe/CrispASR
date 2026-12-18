@@ -72,6 +72,39 @@ TEST_CASE("mtsidon: windows cover the recording and the last one is moved back",
     REQUIRE(plan::plan_windows(3700, 1500, 1500) == std::vector<int>{0, 1500, 2200});
 }
 
+TEST_CASE("mtsidon: match_mixture_level scales summed tracks to the raw mixture RMS", "[unit][mtsidon]") {
+    std::vector<float> reference(480, 0.04f);
+    std::vector<std::vector<float>> tracks = {
+        std::vector<float>(480, 0.01f),
+        std::vector<float>(480, 0.02f),
+    };
+    auto matched = tracks;
+    plan::match_mixture_level(matched, reference);
+    double sum_sq = 0.0;
+    for (size_t i = 0; i < 480; i++) {
+        const double s = (double)matched[0][i] + (double)matched[1][i];
+        sum_sq += s * s;
+    }
+    const double sum_rms = std::sqrt(sum_sq / 480.0);
+    REQUIRE(std::fabs(sum_rms - 0.04) < 1e-6);
+    REQUIRE(std::fabs(matched[0][0] - 0.01f * (4.0f / 3.0f)) < 1e-6f);
+    REQUIRE(std::fabs(matched[0][0] / tracks[0][0] - matched[1][0] / tracks[1][0]) < 1e-5f);
+
+    auto zeros = std::vector<std::vector<float>>{
+        std::vector<float>(480, 0.0f),
+        std::vector<float>(480, 0.0f),
+    };
+    const auto zeros_before = zeros;
+    plan::match_mixture_level(zeros, reference);
+    REQUIRE(zeros == zeros_before);
+    auto unchanged = tracks;
+    plan::match_mixture_level(unchanged, std::vector<float>{});
+    REQUIRE(unchanged == tracks);
+    auto silent_ref = tracks;
+    plan::match_mixture_level(silent_ref, std::vector<float>(480, 0.0f));
+    REQUIRE(silent_ref == tracks);
+}
+
 TEST_CASE("mtsidon: joined latents split overlaps and fill gaps with silence", "[unit][mtsidon]") {
     const auto window = [](int start, int channel, float value) {
         plan::Window w;
