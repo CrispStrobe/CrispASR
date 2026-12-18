@@ -1324,6 +1324,18 @@
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
     },
     {
+      "name": "thewhisper-large-v3-turbo-q4_k",
+      "backend_id": "whisper",
+      "gguf": {"repo": "cstr/thewhisper-large-v3-turbo-GGML", "revision": "6ca65424f45f7b73365e2808cfa74d7d62cc3be8", "file": "thewhisper-large-v3-turbo-q4_k.bin", "approx_size_mb": 474},
+      "skip_diff": true,
+      "cli_extra_args": ["--backend", "thewhisper", "-l", "en"],
+      "_validation_note": "TheStageAI/thewhisper-large-v3-turbo (CC-BY-4.0, Whisper large-v3-turbo). tools/ci-heavy/thewhisper_publish.py (heavy-cpu run 50306463311): F16/Q8_0/Q4_K JFK WER 0.000, logits cos 0.999995/0.999988/0.999466, C ABI Session Q4_K WER 0.000.",
+      "sample": "samples/jfk.wav",
+      "expected_transcript": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "expected_transcript_source": "Human transcript of samples/jfk.wav (JFK inaugural address), not a model capture.",
+      "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
+    },
+    {
       "name": "qwen3-asr-1.7b-ja-anime-q4_k",
       "backend_id": "qwen3",
       "gguf": {"repo": "cstr/qwen3-asr-1.7b-ja-anime-GGUF", "revision": "1906c1f812b598d5e9dae091c79656d73b41ec28", "file": "qwen3-asr-1.7b-ja-anime-q4_k.gguf", "approx_size_mb": 1491},

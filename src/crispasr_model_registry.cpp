@@ -59,6 +59,13 @@ constexpr Entry k_registry[] = {
     // constrained-decoding grammar. Apache-2.0 (base Trelis/tiron).
     {"tiron", "tiron-q4_k.bin",
      "https://huggingface.co/cstr/tiron-GGML/resolve/main/tiron-q4_k.bin", "~889 MB", nullptr, nullptr},
+    // TheWhisper Large v3 Turbo (#623): TheStageAI/thewhisper-large-v3-turbo
+    // (CC-BY-4.0, revision 27cace36991425c1836e6c5bc7ed1010a313c74e). Standard
+    // Whisper large-v3-turbo architecture (32L enc, 4L dec, 128 mels) on the
+    // whisper runtime (tools/ci-heavy/thewhisper_publish.py, run 50306463311).
+    {"thewhisper", "thewhisper-large-v3-turbo-q4_k.bin",
+     "https://huggingface.co/cstr/thewhisper-large-v3-turbo-GGML/resolve/6ca65424f45f7b73365e2808cfa74d7d62cc3be8/thewhisper-large-v3-turbo-q4_k.bin",
+     "~474 MB", nullptr, nullptr},
     // AudioSeal (Meta FAIR) — optional NEURAL watermark model (MIT code + weights).
     // Not a transcription/TTS backend: resolved by the name "audioseal" when the
     // user passes `--watermark-model auto`. CrispASR's built-in zero-dependency
