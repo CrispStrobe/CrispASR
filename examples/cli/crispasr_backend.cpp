@@ -142,9 +142,11 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
     const std::string name = core_backend::canonical_runtime_name(requested_name);
     // "tiron" (#295) is a Whisper large-v3 checkpoint with inline <|speakerN|>
     // markers — it runs on the whisper backend, which auto-detects the speaker
-    // vocab and enables the tiron constrained-decoding grammar. The alias only
-    // affects the model-registry lookup + CLI dispatch.
-    if (name == "whisper" || name == "tiron")
+    // vocab and enables the tiron constrained-decoding grammar. "thewhisper"
+    // (#623, TheStageAI/thewhisper-large-v3-turbo) is a standard Whisper
+    // large-v3-turbo checkpoint (CC-BY-4.0) on the same whisper backend.
+    if (name == "whisper" || name == "tiron" || name == "thewhisper" || name == "thewhisper-large-v3-turbo" ||
+        name == "thewhisper_large_v3_turbo")
         return crispasr_make_whisper_backend();
     if (name == "gigaam" || name == "gigaam-v3" || name == "gigaam3" || name == "gigaam-v4" || name == "gigaam4" ||
         name == "gigaam-multilingual-v2" || name == "gigaam-mlv2")
@@ -892,6 +894,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "qwen3"; // #623 oruk Fourier-2B (Qwen3-ASR-1.7B fine-tune)
     if (contains_ci("odesa"))
         return "qwen3"; // SperoAI Odesa-1 Mini (Qwen3-ASR-1.7B English fine-tune)
+    if (contains_ci("thewhisper"))
+        return "whisper"; // #623 TheStageAI/thewhisper-large-v3-turbo (Whisper large-v3-turbo)
     if (contains_ci("f5-tts") || contains_ci("f5tts") || contains_ci("F5TTS") || contains_ci("raon"))
         return "f5-tts"; // #387 Raon-OpenTTS rides the f5-tts runtime
     if (contains_ci("pocket-tts") || contains_ci("pocket_tts") || contains_ci("pockettts"))

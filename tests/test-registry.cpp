@@ -344,6 +344,26 @@ TEST_CASE("registry: odesa-1-mini is permissive and pinned", "[unit][registry]")
     REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
 }
 
+TEST_CASE("registry: thewhisper is permissive and pinned", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("thewhisper", e));
+    REQUIRE(e.filename == "thewhisper-large-v3-turbo-q4_k.bin");
+
+    // CC-BY-4.0: -m auto must not ask for a licence acceptance.
+    CrispasrRegistryBundle bundle;
+    REQUIRE(crispasr_registry_default_bundle("thewhisper", bundle));
+    REQUIRE_FALSE(bundle.requires_license_acceptance);
+
+    // Pinned to the published revision, never a moving branch.
+    const std::string url = e.url;
+    REQUIRE(url.find("https://huggingface.co/cstr/thewhisper-large-v3-turbo-GGML/resolve/") == 0);
+    REQUIRE(url.find("/resolve/main/") == std::string::npos);
+    const auto at = url.find("/resolve/");
+    const std::string rev = url.substr(at + 9, url.find('/', at + 9) - (at + 9));
+    REQUIRE(rev.size() == 40);
+    REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
+}
+
 TEST_CASE("registry: mtsidon brings its diarizer, both pinned", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("mtsidon", e));
