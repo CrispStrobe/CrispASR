@@ -180,6 +180,36 @@ inline std::vector<float> join(const std::vector<Window>& windows, int channel, 
     return z;
 }
 
+// Scale all tracks of one recording by one shared gain so their sum has the
+// RMS level of the raw input mixture (upstream --match-input-level).
+inline void match_mixture_level(std::vector<std::vector<float>>& tracks,
+                                const std::vector<float>& mixture) {
+    if (tracks.empty() || mixture.empty() || tracks[0].empty())
+        return;
+    const size_t length = std::min(tracks[0].size(), mixture.size());
+    if (length == 0)
+        return;
+    double sum_sq = 0.0;
+    for (size_t i = 0; i < length; i++) {
+        double s = 0.0;
+        for (const auto& track : tracks)
+            s += track[i];
+        sum_sq += s * s;
+    }
+    double ref_sq = 0.0;
+    for (size_t i = 0; i < length; i++)
+        ref_sq += (double)mixture[i] * (double)mixture[i];
+    const double out_rms = std::sqrt(sum_sq / (double)length);
+    const double reference_rms = std::sqrt(ref_sq / (double)length);
+    if (!std::isfinite(out_rms) || !std::isfinite(reference_rms) || out_rms <= 0.0 ||
+        reference_rms <= 0.0)
+        return;
+    const float gain = (float)(reference_rms / out_rms);
+    for (auto& track : tracks)
+        for (float& v : track)
+            v *= gain;
+}
+
 // Peak to 0.9, as upstream's prepare(); silence stays as it is.
 inline void scale_peak(std::vector<float>& x) {
     float peak = 0.0f;

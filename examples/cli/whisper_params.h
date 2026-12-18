@@ -138,6 +138,9 @@ struct whisper_params {
     // MT-Sidon only: restore all speakers in one batched predictor pass
     // (old Python Sidon serial_speakers=false; faster, K x activation VRAM).
     bool mtsidon_batch_speakers = false;
+    // MT-Sidon only: scale restored tracks together so they sum to the raw
+    // input mixture's RMS level (upstream Sidon PR #26).
+    bool mtsidon_match_input_level = false;
 
     // Pitch (F0) estimation. --pitch routes to the pitch dispatcher
     // (crispasr_pitch_cli) BEFORE any transcribe backend is built; the model
