@@ -255,7 +255,7 @@ def main() -> int:
                 ("auto", None, ref["text_auto"]),
                 ("en", "en", ref["text_en"]),
             ):
-                cmd = [binp("crispasr"), "--backend", "thewhisper", "-m", bins[q], "-f", ROOT / sample, "-nt", "-np"]
+                cmd = [binp("crispasr"), "--backend", "thewhisper", "-m", bins[q], "-f", ROOT / sample, "-nt", "-np", "-d", "30000"]
                 if lang:
                     cmd += ["-l", lang]
                 t = run(cmd, OUT / f"cli-{name}-{mode}-{q}.log", check=False, merge=False)
