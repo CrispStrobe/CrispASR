@@ -3469,10 +3469,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(test-model-cpu-threads PRIVATE
         ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
     target_link_libraries(test-model-cpu-threads PRIVATE
-        Catch2::Catch2WithMain nemotron paraformer dia-tts)
+        Catch2::Catch2WithMain nemotron paraformer dia-tts cohere_v2)
     target_link_options(test-model-cpu-threads PRIVATE "LINKER:--wrap=ggml_backend_free")
     catch_discover_tests(test-model-cpu-threads
         TEST_SPEC "[issue-486]" PROPERTIES LABELS "unit;model-threads;issue-486")
+    catch_discover_tests(test-model-cpu-threads
+        TEST_SPEC "[cohere_v2]" TEST_LIST cohere_v2_thread_tests PROPERTIES LABELS "unit;model-threads;cohere_v2")
 endif()
 
 # ─── test-cpu-backend-shim — #355 CPU-backend access shim

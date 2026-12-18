@@ -1,7 +1,9 @@
 // #486: execute a graph on the CPU handle owned by each model, rather than
 // checking that a setter was called. The linker hook observes that handle just
 // before destruction; it forwards to the real free after the worker probe.
+#include "cohere_v2.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/gpu_backend_pref.h"
 #include "dia_tts.h"
 #include "nemotron.h"
 #include "paraformer.h"
@@ -54,14 +56,17 @@ Observation probe(ggml_backend_t backend) {
     return result;
 }
 
-void check_observation(int expected) {
-    REQUIRE(observations.size() == 1);
-    const auto& result = observations.front();
+void check_workers(const Observation& result, int expected) {
     INFO("expected " << expected << " workers, observed " << result.workers << " and " << result.calls << " calls");
     REQUIRE(result.status == GGML_STATUS_SUCCESS);
     REQUIRE(result.arithmetic);
     REQUIRE(result.workers == expected);
     REQUIRE(result.calls == expected);
+}
+
+void check_observation(int expected) {
+    REQUIRE(observations.size() == 1);
+    check_workers(observations.front(), expected);
 }
 
 // Tiny loadable contexts exercise initialization and Dia's runtime setter
@@ -108,6 +113,23 @@ extern "C" void __wrap_ggml_backend_free(ggml_backend_t backend) {
     if (observe && core_cpu_backend::is_cpu(backend))
         observations.push_back(probe(backend));
     __real_ggml_backend_free(backend);
+}
+
+TEST_CASE("cohere_v2 CPU graph honors requested threads", "[unit][cohere_v2]") {
+    auto params = cohere_v2_context_default_params();
+    params.use_gpu = GENERATE(true, false);
+    params.n_threads = GENERATE(1, 3, 8, 0, -2);
+    CAPTURE(params.use_gpu, params.n_threads);
+    Capture capture;
+    // Make the selector return a CPU even on hosts with a GPU.
+    const auto pref = crispasr_get_gpu_backend_pref();
+    crispasr_set_gpu_backend_pref("cpu");
+    auto* ctx = cohere_v2_init_from_file("thread-count-missing-model.gguf", params);
+    crispasr_set_gpu_backend_pref(pref.c_str());
+    REQUIRE(ctx == nullptr);
+    // Selection may discard a spare CPU. cohere_v2_free releases the primary last.
+    REQUIRE_FALSE(observations.empty());
+    check_workers(observations.back(), params.n_threads > 0 ? params.n_threads : 4);
 }
 
 TEST_CASE("nemotron CPU graph honors requested threads", "[unit][model-threads][issue-486]") {
