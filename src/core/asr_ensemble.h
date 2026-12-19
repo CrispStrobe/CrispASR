@@ -94,6 +94,17 @@ struct RoverOptions {
     // hypothesis 0. Makes ROVER resilient when model 0 hallucinates.
     bool use_medoid_pivot = true;
     TokenizerMode tokenizer_mode = TokenizerMode::Auto;
+    // ENS03: Optional per-model vote weight multipliers (e.g. Bayes posteriors
+    // from cross-model teacher-forced NLL rescoring). Empty = uniform 1.0.
+    std::vector<float> model_weights;
+};
+
+struct HypothesisScoreMatrix {
+    // nll[scorer_idx][hyp_idx]: length-calibrated mean NLL (-log P / L).
+    // Values < 0 or NaN indicate unavailable scores.
+    std::vector<std::vector<double>> nll;
+    // Optional per-scorer weights (defaults to 1.0 for each scorer).
+    std::vector<double> scorer_weights;
 };
 
 struct RoverResult {
@@ -102,7 +113,8 @@ struct RoverResult {
     std::vector<ConfusionSlot> slots;
     std::vector<PairwiseAgreement> pairwise;
     double mean_agreement_rate = 1.0;
-    size_t pivot_index = 0; // model index used as alignment pivot
+    size_t pivot_index = 0;               // model index used as alignment pivot
+    std::vector<double> model_posteriors; // populated when model_weights/rescoring is used
 };
 
 struct CascadeInfo {
@@ -424,6 +436,85 @@ inline size_t select_medoid_pivot(const std::vector<std::vector<std::string>>& n
     return best_idx;
 }
 
+// Compute normalized Bayes posterior weights over hypotheses from a
+// cross-model teacher-forced NLL score matrix (ENS03).
+// Each valid scorer (finite non-negative NLL for every hypothesis) is shifted
+// by its per-utterance minimum NLL so heterogeneous vocabularies/scales align
+// cleanly, then aggregated with `scorer_weights` and mapped via softmax(-E / T).
+// Returns uniform weights (1/H) when no valid scorer is available.
+inline std::vector<double> compute_bayes_posteriors(const HypothesisScoreMatrix& scores, double temperature = 1.0) {
+    size_t n_hyps = 0;
+    for (const auto& row : scores.nll) {
+        if (row.size() > n_hyps)
+            n_hyps = row.size();
+    }
+    if (n_hyps == 0)
+        return {};
+
+    std::vector<double> energy(n_hyps, 0.0);
+    double total_scorer_weight = 0.0;
+
+    for (size_t s = 0; s < scores.nll.size(); ++s) {
+        const auto& row = scores.nll[s];
+        if (row.size() != n_hyps)
+            continue;
+        const double sw =
+            (s < scores.scorer_weights.size() && scores.scorer_weights[s] > 0.0) ? scores.scorer_weights[s] : 1.0;
+        bool valid = true;
+        double min_nll = std::numeric_limits<double>::infinity();
+        for (size_t h = 0; h < n_hyps; ++h) {
+            if (std::isnan(row[h]) || std::isinf(row[h]) || row[h] < 0.0) {
+                valid = false;
+                break;
+            }
+            if (row[h] < min_nll)
+                min_nll = row[h];
+        }
+        if (!valid)
+            continue;
+        for (size_t h = 0; h < n_hyps; ++h)
+            energy[h] += sw * (row[h] - min_nll);
+        total_scorer_weight += sw;
+    }
+
+    if (total_scorer_weight <= 0.0)
+        return std::vector<double>(n_hyps, 1.0 / (double)n_hyps);
+
+    const double temp = std::max(1e-3, std::isnan(temperature) ? 1.0 : temperature);
+    double min_e = std::numeric_limits<double>::infinity();
+    for (size_t h = 0; h < n_hyps; ++h) {
+        energy[h] /= total_scorer_weight;
+        if (energy[h] < min_e)
+            min_e = energy[h];
+    }
+
+    std::vector<double> post(n_hyps, 0.0);
+    double sum_p = 0.0;
+    for (size_t h = 0; h < n_hyps; ++h) {
+        const double z = -(energy[h] - min_e) / temp;
+        post[h] = std::exp(std::max(-60.0, z));
+        sum_p += post[h];
+    }
+    if (sum_p <= 0.0 || std::isnan(sum_p))
+        return std::vector<double>(n_hyps, 1.0 / (double)n_hyps);
+    for (size_t h = 0; h < n_hyps; ++h)
+        post[h] /= sum_p;
+    return post;
+}
+
+// Return the index of the highest-posterior hypothesis (deterministic lowest-index tie-break).
+inline size_t select_best_by_posterior(const std::vector<double>& posteriors) {
+    size_t best = 0;
+    double best_p = -1.0;
+    for (size_t i = 0; i < posteriors.size(); ++i) {
+        if (posteriors[i] > best_p + 1e-12) {
+            best_p = posteriors[i];
+            best = i;
+        }
+    }
+    return best;
+}
+
 inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypotheses, const RoverOptions& opts = {}) {
     RoverResult result;
     const size_t n_models = hypotheses.size();
@@ -603,6 +694,12 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
 
     // 3. Vote per slot.
     const float alpha = std::max(0.0f, std::min(1.0f, opts.alpha));
+    const bool have_model_weights = (opts.model_weights.size() == n_models);
+    if (have_model_weights) {
+        result.model_posteriors.resize(n_models);
+        for (size_t m = 0; m < n_models; ++m)
+            result.model_posteriors[m] = (double)std::max(0.0f, opts.model_weights[m]);
+    }
     result.slots.reserve(net.size());
 
     for (const auto& nslot : net) {
@@ -625,13 +722,14 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
         float null_score = 0.0f;
 
         for (size_t m = 0; m < n_models; ++m) {
+            const float mw = have_model_weights ? std::max(0.0f, opts.model_weights[m]) : 1.0f;
             const auto& e = nslot.entries[m];
             if (e.present) {
                 ++non_null_votes;
                 cslot.candidates[m] = e.word.text;
                 cslot.confidences[m] = e.word.prob;
                 const float conf = clamp_prob(e.word.prob, opts.default_confidence);
-                const float w = (1.0f - alpha) + alpha * conf;
+                const float w = mw * ((1.0f - alpha) + alpha * conf);
                 auto& b = buckets[e.norm];
                 b.score += w;
                 b.count += 1;
@@ -652,7 +750,7 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
                 ++null_votes;
                 cslot.candidates[m] = "";
                 cslot.confidences[m] = -1.0f;
-                null_score += (1.0f - alpha) + alpha * opts.null_confidence;
+                null_score += mw * ((1.0f - alpha) + alpha * opts.null_confidence);
             }
         }
 
@@ -875,6 +973,15 @@ inline std::string build_comparison_json(const std::vector<EnsembleHypothesis>& 
 
     out += "{\n";
     out += "  \"pivot_index\": " + std::to_string(result.pivot_index) + ",\n";
+    if (!result.model_posteriors.empty()) {
+        out += "  \"model_posteriors\": [";
+        for (size_t i = 0; i < result.model_posteriors.size(); ++i) {
+            out += format_fixed4(result.model_posteriors[i]);
+            if (i + 1 < result.model_posteriors.size())
+                out += ", ";
+        }
+        out += "],\n";
+    }
     if (cascade != nullptr) {
         out += "  \"cascade\": {\n";
         out += "    \"enabled\": " + std::string(cascade->enabled ? "true" : "false") + ",\n";

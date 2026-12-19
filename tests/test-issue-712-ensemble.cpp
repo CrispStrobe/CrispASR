@@ -357,3 +357,45 @@ TEST_CASE("ENS02: SNR estimator monotonicity, clean-speech gate bypass, and obse
     for (size_t i = 0; i < inplace.size(); ++i)
         CHECK(std::fabs(inplace[i] - enh[i]) < 1e-6f);
 }
+
+TEST_CASE("ENS03: Bayes-MBR NLL posterior calibration and posterior-weighted ROVER", "[unit][issue-712]") {
+    // Two heterogeneous scorers with different absolute NLL offsets (e.g. different vocab sizes),
+    // both agreeing that hypothesis 1 has lower NLL than hypothesis 0.
+    HypothesisScoreMatrix mat;
+    mat.nll = {
+        {1.80, 0.80}, // scorer 0: hyp 1 is 1.0 nat better
+        {4.50, 3.50}, // scorer 1: hyp 1 is 1.0 nat better (different baseline scale)
+        {-1.0, -1.0}, // scorer 2: unavailable -> ignored cleanly
+    };
+    const auto post = compute_bayes_posteriors(mat, 1.0);
+    REQUIRE(post.size() == 2);
+    CHECK(std::fabs((post[0] + post[1]) - 1.0) < 1e-9);
+    CHECK(select_best_by_posterior(post) == 1);
+    // Difference is 1.0 nat -> exp(-1) / (1 + exp(-1)) ~= 0.2689 vs 0.7311
+    CHECK(std::fabs(post[1] - 0.7310585786) < 1e-5);
+
+    // Lower temperature sharpens the posterior.
+    const auto sharp = compute_bayes_posteriors(mat, 0.25);
+    CHECK(sharp[1] > post[1]);
+
+    // Empty / all-invalid score matrix falls back to uniform posteriors.
+    HypothesisScoreMatrix empty_mat;
+    empty_mat.nll = {{-1.0, -1.0}};
+    const auto unif = compute_bayes_posteriors(empty_mat, 1.0);
+    REQUIRE(unif.size() == 2);
+    CHECK(std::fabs(unif[0] - 0.5) < 1e-9);
+    CHECK(std::fabs(unif[1] - 0.5) < 1e-9);
+
+    // Posterior-weighted ROVER breaks a 1-vs-1 tie in favor of the higher-posterior model (model 1).
+    std::vector<EnsembleHypothesis> hyps = {
+        {"m0", "wreck a nice beach", {}},
+        {"m1", "recognize speech", {}},
+    };
+    RoverOptions ropts;
+    ropts.model_weights = {(float)post[0], (float)post[1]};
+    const auto r = rover_combine(hyps, ropts);
+    CHECK(r.consensus_text == "recognize speech");
+    REQUIRE(r.model_posteriors.size() == 2);
+    const std::string json = build_comparison_json(hyps, r);
+    CHECK(json.find("\"model_posteriors\": [") != std::string::npos);
+}

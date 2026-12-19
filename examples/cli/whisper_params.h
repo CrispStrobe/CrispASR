@@ -783,6 +783,10 @@ struct whisper_params {
     std::string ensemble_pivot = "medoid";
     // ROVER tokenization mode: "auto" (default), "whitespace", or "char".
     std::string ensemble_tokenizer = "auto";
+    // ENS03: Cross-model teacher-forced NLL rescoring (Bayes-MBR) on
+    // disagreeing hypotheses for backends implementing score_hypotheses().
+    bool ensemble_rescore = false;
+    double ensemble_rescore_temp = 1.0;
 
     // ENS02: Optional SNR-gated RNNoise speech enhancement with observation
     // adding (`(1 - denoise_mix) * orig + denoise_mix * enhanced`).

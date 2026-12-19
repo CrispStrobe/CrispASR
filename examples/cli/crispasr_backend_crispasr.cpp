@@ -256,6 +256,96 @@ public:
         return out;
     }
 
+    // ENS03: Single-window (<= 30 s) batched teacher-forced mean NLL scoring.
+    // Encodes audio once, then evaluates each candidate transcript in a single
+    // parallel `whisper_decode` pass and returns `-log P(y | x) / (L + 1)`.
+    std::vector<double> score_hypotheses(const float* samples, int n_samples, const std::vector<std::string>& texts,
+                                         const whisper_params& p) override {
+        if (!ctx_ || !samples || n_samples <= 0 || texts.empty() || n_samples > 30 * 16000)
+            return {};
+
+        if (whisper_pcm_to_mel(ctx_, samples, n_samples, p.n_threads) != 0)
+            return {};
+        if (whisper_encode(ctx_, 0, p.n_threads) != 0)
+            return {};
+
+        const int n_vocab = whisper_n_vocab(ctx_);
+        const int max_ctx = whisper_n_text_ctx(ctx_);
+        if (n_vocab <= 0 || max_ctx <= 8)
+            return {};
+
+        std::vector<whisper_token> prompt;
+        const whisper_token tok_sot = whisper_token_sot(ctx_);
+        const whisper_token tok_eot = whisper_token_eot(ctx_);
+        prompt.push_back(tok_sot);
+        if (whisper_is_multilingual(ctx_)) {
+            const char* lang = (!p.language.empty() && p.language != "auto") ? p.language.c_str() : "en";
+            int lid = whisper_lang_id(lang);
+            if (lid < 0)
+                lid = whisper_lang_id("en");
+            if (lid >= 0)
+                prompt.push_back(tok_sot + 1 + lid);
+            prompt.push_back(p.translate ? whisper_token_translate(ctx_) : whisper_token_transcribe(ctx_));
+        }
+        prompt.push_back(whisper_token_not(ctx_));
+        const size_t n_prompt = prompt.size();
+
+        std::vector<double> out(texts.size(), -1.0);
+        for (size_t hi = 0; hi < texts.size(); ++hi) {
+            const int n_needed = -whisper_tokenize(ctx_, texts[hi].c_str(), nullptr, 0);
+            if (n_needed < 0)
+                continue;
+            const size_t max_text = (size_t)max_ctx > n_prompt + 1 ? (size_t)max_ctx - n_prompt - 1 : 0;
+            if ((size_t)n_needed > max_text)
+                continue;
+
+            std::vector<whisper_token> seq = prompt;
+            if (n_needed > 0) {
+                seq.resize(n_prompt + (size_t)n_needed);
+                const int n_tok = whisper_tokenize(ctx_, texts[hi].c_str(), seq.data() + n_prompt, n_needed);
+                if (n_tok < 0)
+                    continue;
+                seq.resize(n_prompt + (size_t)n_tok);
+            }
+
+            if (whisper_decode(ctx_, seq.data(), (int)seq.size(), 0, p.n_threads) != 0)
+                continue;
+            const float* logits = whisper_get_logits(ctx_);
+            if (!logits)
+                continue;
+
+            const size_t n_text = seq.size() - n_prompt;
+            double sum_nll = 0.0;
+            bool ok = true;
+            for (size_t i = 0; i <= n_text; ++i) {
+                const whisper_token target = (i < n_text) ? seq[n_prompt + i] : tok_eot;
+                if (target < 0 || target >= n_vocab) {
+                    ok = false;
+                    break;
+                }
+                const float* row = logits + (n_prompt - 1 + i) * (size_t)n_vocab;
+                float max_v = row[0];
+                for (int v = 1; v < n_vocab; ++v) {
+                    if (row[v] > max_v)
+                        max_v = row[v];
+                }
+                double sum_exp = 0.0;
+                for (int v = 0; v < n_vocab; ++v)
+                    sum_exp += std::exp((double)(row[v] - max_v));
+                const double log_z = (double)max_v + std::log(sum_exp);
+                const double nll = -(double)row[target] + log_z;
+                if (std::isnan(nll) || std::isinf(nll)) {
+                    ok = false;
+                    break;
+                }
+                sum_nll += std::max(0.0, nll);
+            }
+            if (ok)
+                out[hi] = sum_nll / (double)(n_text + 1);
+        }
+        return out;
+    }
+
     // No stereo override here — diarize is now a generic
     // dispatcher-level post-step (crispasr_diarize.cpp). The whisper
     // wrapper just transcribes mono and lets the dispatcher label
