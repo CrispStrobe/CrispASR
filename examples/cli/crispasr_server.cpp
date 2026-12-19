@@ -43,6 +43,7 @@
 #include "fireredpunc.h"                 // server-mode punctuation restoration (--punc-model)
 #include "pcs.h"                         // PCS (punctuation + caps + segmentation) model
 #include "crispasr_cache.h"              // ensure_cached_file() for resolving the punc model
+#include "crispasr_suitability.h"        // CRVS01 versioned suitability contract
 #include "crispasr_punc_loader.h"        // shared --punc-model alias resolution (CLI parity)
 #include "crispasr_truecase_loader.h"    // shared --truecase-model resolution + apply (CLI parity)
 #include "crispasr_phonemes_policy.h"    // #316
@@ -2692,6 +2693,29 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         js << "\"backend\": \"" << crispasr_json_escape(backend_name) << "\"";
         js << "}]}";
         res.set_content(js.str(), "application/json");
+    });
+
+    // -----------------------------------------------------------------------
+    // GET /v1/suitability — CRVS01 versioned engine & bundle suitability contract
+    // -----------------------------------------------------------------------
+    svr.Get("/v1/suitability", [&](const Request& req, Response& res) {
+        if (!require_auth(req, res))
+            return;
+        const std::string q_backend = req.has_param("backend") ? req.get_param_value("backend") : "";
+        const std::string q_license = req.has_param("accept_license") ? req.get_param_value("accept_license") : "";
+        std::string payload;
+        if (!q_backend.empty()) {
+            CrispasrSuitabilityRequest sreq;
+            sreq.accepted_license = q_license;
+            if (req.has_param("quant"))
+                sreq.preferred_quant = req.get_param_value("quant");
+            if (req.has_param("output_format"))
+                sreq.output_format = req.get_param_value("output_format");
+            payload = crispasr_suitability_one_json(q_backend, sreq);
+        } else {
+            payload = crispasr_suitability_all_json("", q_license);
+        }
+        res.set_content(payload, "application/json");
     });
 
     // -----------------------------------------------------------------------

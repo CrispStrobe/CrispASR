@@ -20,6 +20,7 @@
 #include "core/win_compat.h"       // setenv/unsetenv shims for MSVC
 #include "crispasr_model_mgr_cli.h"
 #include "crispasr_model_registry.h"
+#include "crispasr_suitability.h"
 #include "crispasr_output.h"   // crispasr_make_disp_segments — split-on-punct (#29)
 #include "crispasr_server.h"   // crispasr_run_server()
 #include "crispasr_vad_cli.h"  // crispasr_resolve_vad_model — auto-DL silero (#33)
@@ -915,6 +916,15 @@ static bool whisper_params_parse_arg_streaming_tts2(int argc, char** argv, int& 
     } else if (arg == "--list-backends-json") {
         crispasr_print_backend_matrix_json();
         exit(0);
+    } else if (arg == "--suitability-json") {
+        CrispasrSuitabilityRequest req;
+        req.cache_dir_override = params.cache_dir;
+        req.accepted_license = params.accept_license;
+        const std::string out = params.backend.empty()
+                                    ? crispasr_suitability_all_json(req.cache_dir_override, req.accepted_license)
+                                    : crispasr_suitability_one_json(params.backend, req);
+        printf("%s\n", out.c_str());
+        exit(0);
     } else if (arg == "--vad") {
         params.vad = true;
     } else if (arg == "-vm" || arg == "--vad-model") {
@@ -1256,6 +1266,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.backend.c_str());
     fprintf(out, "  --list-backends                   list backends compiled into this binary and exit\n");
     fprintf(out, "  --list-backends-json              same as --list-backends but JSON-formatted, for tooling\n");
+    fprintf(out,
+            "  --suitability-json                versioned suitability/readiness contract (crispasr.suitability.v1)\n");
     fprintf(out, "  -sl LANG,  --source-lang LANG     [%-7s] source language (canary AST; TTS: the\n",
             params.source_lang.c_str());
     fprintf(out, "                                              language a --voice clone reference is spoken in)\n");

@@ -399,6 +399,23 @@ CRISPASR_SESSION_API int crispasr_registry_list_backends_abi(char* out_csv, int3
 //                                   to guess and a truncation can never pass as data.
 CRISPASR_SESSION_API int crispasr_backend_caps_abi(const char* backend, char* out_csv, int32_t out_cap);
 CRISPASR_SESSION_API int crispasr_backend_caps_list_abi(char* out_buf, int32_t out_cap);
+
+// CRVS01: Versioned engine and model-bundle suitability contract (`crispasr.suitability.v1`).
+// Evaluates static declarations and local cache readiness without loading models,
+// downloading, creating GPU contexts, or leaking local filesystem paths.
+//   backend == NULL or "" -> all backends; otherwise one backend (canonical or alias).
+//   cache_dir == NULL or "" -> default CrispASR cache dir.
+//   accepted_license == NULL or "" -> falls back to CRISPASR_ACCEPT_LICENSE env var.
+//   Call with (out_json == NULL || out_cap <= 0) to SIZE it: returns negative required bytes.
+//   On success returns >= 0 byte length written (excluding NUL).
+CRISPASR_SESSION_API int crispasr_suitability_json_abi(const char* backend, const char* cache_dir,
+                                                       const char* accepted_license, char* out_json, int32_t out_cap);
+// Same contract with a JSON request object for request-level control/format preflight
+// (e.g. `{"voice_cloning":true,"tts_speed":1.2,"steps":8,"output_format":"wav"}`).
+// Returns -4 if request_json is malformed.
+CRISPASR_SESSION_API int crispasr_suitability_check_abi(const char* backend, const char* request_json,
+                                                        const char* cache_dir, const char* accepted_license,
+                                                        char* out_json, int32_t out_cap);
 typedef enum crispasr_registry_artifact_kind {
     CRISPASR_REGISTRY_ARTIFACT_PRIMARY = 0,
     CRISPASR_REGISTRY_ARTIFACT_COMPANION = 1,
