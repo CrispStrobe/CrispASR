@@ -201,7 +201,11 @@ int inspect_local_asset(const std::string& cache_dir, const std::string& filenam
         return 0;
     const std::string full = cache_dir + "/" + basename_only(filename);
     struct stat st {};
+#ifdef _WIN32
+    if (stat(full.c_str(), &st) != 0 || (st.st_mode & _S_IFREG) == 0)
+#else
     if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+#endif
         return 0;
     out_size = (int64_t)st.st_size;
     if (out_size <= 0)
