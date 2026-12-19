@@ -407,9 +407,96 @@ static void append_cjk_display_segments(const crispasr_segment& seg, int max_len
     auto ascii_word = [](uint32_t cp) {
         return (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
     };
+    auto is_kanji = [](uint32_t cp) {
+        return (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x3134F);
+    };
+    auto is_hiragana = [](uint32_t cp) { return cp >= 0x3040 && cp <= 0x309F; };
+    auto is_katakana = [](uint32_t cp) { return cp >= 0x30A0 && cp <= 0x30FF; };
     auto closing_mark = [](uint32_t cp) {
         return cp == ')' || cp == ']' || cp == '}' || cp == '"' || cp == '\'' || cp == 0x300D || cp == 0x300F ||
                cp == 0x3011 || cp == 0x300B || cp == 0x201D || cp == 0x2019;
+    };
+    // When a cue hits the 8 s duration cap (or implicit char limit), snap the
+    // split point slightly earlier to a natural boundary so CJK words are not
+    // hard-split mid-word (e.g. kanji stem / okurigana "選 / べないまま", #667).
+    auto pick_earlier_split = [&](size_t cur_end) -> size_t {
+        if (cur_end <= start + 1)
+            return cur_end;
+        const size_t span = cur_end - start;
+        const size_t min_k = start + std::max<size_t>(1, span / 3);
+        auto valid_prefix = [&](size_t k) {
+            if (k <= start || k > cur_end)
+                return false;
+            if (closing_mark(units[k].cp) || is_sentence_end_at(mapped.text, units[k].begin) > 0 ||
+                is_clause_break_at(mapped.text, units[k].begin) > 0)
+                return false;
+            int64_t prefix_t0 = -1, prefix_t1 = -1;
+            for (size_t j = start; j < k; ++j) {
+                if (units[j].speech) {
+                    if (prefix_t0 < 0)
+                        prefix_t0 = units[j].t0;
+                    prefix_t1 = units[j].t1;
+                }
+            }
+            return prefix_t0 >= 0 && prefix_t1 > prefix_t0;
+        };
+        auto inside_token = [&](size_t k) {
+            return units[k - 1].word_index >= 0 && units[k - 1].word_index == units[k].word_index;
+        };
+        auto splits_okurigana = [&](size_t k) {
+            // Avoid splitting a Japanese verb/adjective between its kanji stem
+            // and trailing hiragana inflection (e.g. 選|べないまま, 忘|れてく).
+            return is_kanji(units[k - 1].cp) && is_hiragana(units[k].cp);
+        };
+        auto splits_ascii = [&](size_t k) { return ascii_word(units[k - 1].cp) && ascii_word(units[k].cp); };
+
+        // 1. Prefer the latest clause break or whitespace in [min_k, cur_end].
+        for (size_t k = cur_end; k > min_k; --k) {
+            if (!valid_prefix(k))
+                continue;
+            const auto& prev = units[k - 1];
+            if (is_clause_break_at(mapped.text, prev.begin) > 0 || core_transcript::whitespace(prev.cp))
+                return k;
+        }
+        // 2. Prefer the largest inter-unit timing pause (>= 150 ms) in [min_k, cur_end]
+        //    that does not cut inside an ASCII word, aligned token, or kanji+okurigana.
+        size_t best_gap_k = 0;
+        int64_t best_gap_cs = 14; // require >= 15 cs (150 ms)
+        for (size_t k = cur_end; k > min_k; --k) {
+            if (!valid_prefix(k) || splits_ascii(k) || inside_token(k) || splits_okurigana(k))
+                continue;
+            if (units[k - 1].speech && units[k].speech) {
+                const int64_t gap = units[k].t0 - units[k - 1].t1;
+                if (gap > best_gap_cs) {
+                    best_gap_cs = gap;
+                    best_gap_k = k;
+                }
+            }
+        }
+        if (best_gap_k > 0)
+            return best_gap_k;
+
+        // 3. Snap to the latest aligned token boundary (outside okurigana / ASCII word)
+        //    or, for character-level tokens, a clean script boundary (e.g. kana -> kanji).
+        for (size_t k = cur_end; k > min_k; --k) {
+            if (!valid_prefix(k) || splits_ascii(k) || splits_okurigana(k))
+                continue;
+            const bool token_edge = units[k - 1].word_index >= 0 && units[k].word_index >= 0 &&
+                                    units[k - 1].word_index != units[k].word_index;
+            const bool script_edge =
+                (is_hiragana(units[k - 1].cp) && (is_kanji(units[k].cp) || is_katakana(units[k].cp))) ||
+                (is_katakana(units[k - 1].cp) && (is_kanji(units[k].cp) || is_hiragana(units[k].cp)));
+            if ((token_edge && !inside_token(k) && (k < cur_end || script_edge)) || script_edge)
+                return k;
+        }
+        // 4. Last resort before raw cur_end: step back off an okurigana/token split if possible.
+        if (splits_okurigana(cur_end) || inside_token(cur_end)) {
+            for (size_t k = cur_end - 1; k > min_k; --k) {
+                if (valid_prefix(k) && !splits_ascii(k) && !splits_okurigana(k) && !inside_token(k))
+                    return k;
+            }
+        }
+        return cur_end;
     };
     bool sentence_pending = false;
     for (size_t i = 0; i < units.size(); ++i) {
@@ -418,10 +505,32 @@ static void append_cjk_display_segments(const crispasr_segment& seg, int max_len
         const bool overflow = limit > 0 && chars >= limit &&
                               (!inside_ascii_word || max_len > 1 || chars >= 2 * limit) &&
                               !core_unicode::is_punct_p(u.cp) && !core_transcript::whitespace(u.cp);
-        const bool time_break =
-            timed_bounds && u.speech && first_speech >= 0 && (u.t1 - first_speech > 800 || u.t0 - last_speech >= 100);
+        const bool duration_break = timed_bounds && u.speech && first_speech >= 0 && (u.t1 - first_speech > 800);
+        const bool gap_break = timed_bounds && u.speech && first_speech >= 0 && (u.t0 - last_speech >= 100);
+        const bool time_break = duration_break || gap_break;
         if (i > start && (overflow || (time_break && !inside_ascii_word))) {
-            flush(i);
+            size_t split_at = i;
+            // On a duration cap (or default CJK 42-char cap without explicit -ml),
+            // try snapping slightly earlier to a punctuation/pause/word boundary (#667).
+            if (!gap_break && (duration_break || (overflow && max_len <= 0)))
+                split_at = pick_earlier_split(i);
+            const size_t prev_start = start;
+            flush(split_at);
+            if (start == prev_start && split_at < i)
+                flush(i);
+            if (start > prev_start && start < i) {
+                // Recompute cue state for the carried-over [start, i) suffix.
+                chars = 0;
+                first_speech = last_speech = -1;
+                for (size_t j = start; j < i; ++j) {
+                    ++chars;
+                    if (units[j].speech) {
+                        if (first_speech < 0)
+                            first_speech = units[j].t0;
+                        last_speech = units[j].t1;
+                    }
+                }
+            }
             sentence_pending = false;
         }
         ++chars;

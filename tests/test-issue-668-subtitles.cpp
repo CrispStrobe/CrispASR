@@ -205,3 +205,75 @@ TEST_CASE("#668 malformed decoder bytes are replaced consistently in subtitles a
     CHECK(characters(srt_text) > 0);
     CHECK(characters(vtt_text) > 0);
 }
+
+TEST_CASE("#667 duration-capped Japanese cues snap earlier to avoid mid-word splits",
+          "[unit][output][issue-668][issue-667]") {
+    // 1. Clause break before the 8 s cap: prefer splitting after "、" rather than mid-word.
+    {
+        crispasr_segment seg;
+        seg.text = "今日も雨の街を歩き続けて、選べないまま夜が更けていく";
+        seg.t0 = 0;
+        seg.t1 = 1000;
+        // Character-level timestamps spanning 0..950 cs (hits 800 cs inside "選べないまま").
+        int64_t t = 0;
+        for (size_t pos = 0; pos < seg.text.size();) {
+            const size_t n = core_transcript::utf8_sequence_length(seg.text, pos);
+            const std::string ch = seg.text.substr(pos, n);
+            if (ch != "、")
+                seg.words.push_back({ch, t, t + 38});
+            t += 38;
+            pos += n;
+        }
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        REQUIRE(cues.size() == 2);
+        CHECK(joined(cues) == seg.text);
+        CHECK(cues[0].text == "今日も雨の街を歩き続けて、");
+        CHECK(cues[1].text == "選べないまま夜が更けていく");
+        for (const auto& cue : cues)
+            CHECK(cue.t1 - cue.t0 <= 800);
+    }
+
+    // 2. Inter-word pause (>= 150 ms) before the 8 s cap: snap to the pause rather than splitting "忘れてく".
+    {
+        crispasr_segment seg;
+        seg.text = "あの日の約束をずっと胸に抱えて忘れてく";
+        seg.t0 = 0;
+        seg.t1 = 1000;
+        const std::vector<std::pair<std::string, std::pair<int64_t, int64_t>>> timed = {
+            {"あの", {0, 90}},    {"日の", {95, 190}},    {"約束を", {195, 330}},   {"ずっと", {335, 450}},
+            {"胸に", {455, 560}}, {"抱えて", {565, 670}}, {"忘れてく", {705, 860}},
+        };
+        for (const auto& item : timed)
+            seg.words.push_back({item.first, item.second.first, item.second.second});
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        REQUIRE(cues.size() == 2);
+        CHECK(joined(cues) == seg.text);
+        CHECK(cues[0].text == "あの日の約束をずっと胸に抱えて");
+        CHECK(cues[1].text == "忘れてく");
+        for (const auto& cue : cues)
+            CHECK(cue.t1 - cue.t0 <= 800);
+    }
+
+    // 3. No punctuation or pause: still avoid splitting kanji stem + hiragana okurigana ("選 / べないまま").
+    {
+        crispasr_segment seg;
+        seg.text = "あいうえおかきくけこさしすせそ選べないまま";
+        seg.t0 = 0;
+        seg.t1 = 1000;
+        // 20 chars × 50 cs = 1000 cs; char 16 ("べ") crosses 800 cs right after kanji "選".
+        int64_t t = 0;
+        for (size_t pos = 0; pos < seg.text.size();) {
+            const size_t n = core_transcript::utf8_sequence_length(seg.text, pos);
+            seg.words.push_back({seg.text.substr(pos, n), t, t + 50});
+            t += 50;
+            pos += n;
+        }
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        REQUIRE(cues.size() == 2);
+        CHECK(joined(cues) == seg.text);
+        CHECK(cues[0].text == "あいうえおかきくけこさしすせそ");
+        CHECK(cues[1].text == "選べないまま");
+        for (const auto& cue : cues)
+            CHECK(cue.t1 - cue.t0 <= 800);
+    }
+}
