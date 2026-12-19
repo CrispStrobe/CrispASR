@@ -20,6 +20,15 @@
   - `IndexTeam/IndexTTS-2`: Upgrade over existing `IndexTTS-1.5` (duration/prosody control) — **only** under the EU AI Act guardrail above (no audio-based emotion recognition/extraction).
   - Explicitly deprioritized: `coqui/XTTS-v2` (older 2023 architecture, CPML non-commercial license), `facebook/seamless-streaming` (S2ST/MT, CC-BY-NC-4.0).
 
+### Experiment — isolated `burn-gguf` single-lane benchmark (2026-12-19)
+
+- **Scope**: Strictly isolated, non-shipping R&D spike evaluating `boondocklabs/burn-gguf` (Burn + CubeCL packed-GGUF inference & LoRA training) against our `ggml` runtime on **one easy, pure-transformer AR lane** that matches `burn-gguf`'s existing Llama/Qwen3 GGUF loaders (e.g., `Orpheus` Llama AR token generation or `Qwen3-TTS` / `Qwen3-ASR` AR backbone). No changes to `libcrispasr`, C ABI, or shipping `ggml` backends.
+- **What to measure** (Linux CUDA + macOS Metal/Vulkan, plus optional macOS `ane` probe):
+  - Numerical parity vs `ggml` (first-token logits cosine/max-abs + greedy token IDs on the same `Q4_K`/`Q8_0` GGUF).
+  - Prefill/decode throughput, VRAM/RSS, binary size, and Rust/CubeCL compile time.
+  - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
+- **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
+
 ### Cohere v2 word timestamps on short chunks
 
 - `fix/cohere-v2-ctc-timestamps` (2026-12-18) splits CTC frames only when
