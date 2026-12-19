@@ -434,6 +434,10 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.force_aligner = true;
     } else if (arg == "--no-auto-aligner") {
         params.no_auto_aligner = true;
+    } else if (arg == "--ensemble-models") {
+        params.ensemble_models = ARGV_NEXT;
+    } else if (arg == "--ensemble-compare-json") {
+        params.ensemble_compare_json = ARGV_NEXT;
     } else if (arg == "-n" || arg == "--max-new-tokens") {
         params.max_new_tokens = std::stoi(ARGV_NEXT);
         params.max_new_tokens_explicit = true;
@@ -1282,6 +1286,14 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --no-auto-aligner      [%-7s] for --backend canary, skip the implicit "
             "`-am auto --force-aligner` default (SubtitleEdit #10775)\n",
             params.no_auto_aligner ? "true" : "false");
+    fprintf(out,
+            "             --ensemble-models LIST [%-7s] sequential multi-model ROVER ensemble "
+            "(comma-separated `model` or `backend:model` specs, issue #712)\n",
+            params.ensemble_models.c_str());
+    fprintf(out,
+            "             --ensemble-compare-json PATH [%-7s] write deterministic ROVER comparison JSON "
+            "(per-model transcripts, agreement, confusion slots)\n",
+            params.ensemble_compare_json.c_str());
     fprintf(out,
             "             --return-logits         [%-7s] write dense CTC logits as a sidecar "
             ".ctc-logits.json when supported\n",
@@ -2883,6 +2895,13 @@ int main(int argc, char** argv) {
             params.backend = "whisper"; // any backend, enrollment exits before init
         const int rc = crispasr_run_backend(params);
         return rc;
+    }
+
+    // Issue #712: sequential multi-model ROVER ensemble runs inside
+    // crispasr_run_backend() so single-model CLI paths remain 100% unchanged
+    // when --ensemble-models is not set.
+    if (!params.ensemble_models.empty()) {
+        return crispasr_run_backend(params);
     }
 
     // Issue #227: --vad-export is a standalone verb that only needs audio +

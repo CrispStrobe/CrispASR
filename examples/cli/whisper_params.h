@@ -764,4 +764,14 @@ struct whisper_params {
     // GGUF arch auto-detected (htdemucs / mel-band-roformer). When empty,
     // /v1/audio/separation returns 503 with `separation_disabled`.
     std::string separate_model;
+
+    // Issue #712: sequential multi-model ASR ensemble (ROVER voting).
+    // Comma-separated list of model specs (`path` or `backend:path`). Models
+    // run sequentially on the same audio so peak RAM/VRAM stays bounded to one
+    // model at a time. When empty, existing single-model paths are unchanged.
+    std::string ensemble_models;
+    // Optional output path for deterministic side-by-side comparison JSON
+    // (per-model transcripts, pairwise agreement, confusion-network slots,
+    // and final ROVER consensus).
+    std::string ensemble_compare_json;
 };

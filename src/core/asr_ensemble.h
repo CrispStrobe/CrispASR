@@ -1,0 +1,1085 @@
+// core/asr_ensemble.h — header-only multi-model ASR ensemble (ROVER) and
+// speaker-turn transfer utilities (issue #712).
+//
+// Two composable capabilities with zero external dependencies beyond C++17 and
+// core/utf8.h + core/unicode_punct.h:
+//
+//   1. ROVER word-level alignment & voting (`rover_combine`) + deterministic
+//      comparison JSON (`build_comparison_json`):
+//      Aligns 2+ ASR hypothesis word streams into a confusion network via
+//      deterministic Levenshtein DP anchored on the primary hypothesis, votes
+//      per slot with confidence-weighted majority (deterministic tie-break
+//      favoring the primary hypothesis; skips non-majority insertions), and
+//      enforces monotonic word timestamps.
+//
+//   2. Segment/speaker timing transfer (`transfer_speaker_turns`):
+//      Transfers speaker labels and turn boundaries from a diarizing reference
+//      model (e.g. MOSS-Transcribe-Diarize `[start-end] S1: ...`) onto another
+//      ASR model's segments by maximum time overlap (or monotonic text-anchor
+//      projection when target segments lack fine timestamps), preserving target
+//      ASR text verbatim and never fabricating word-level timestamps.
+
+#pragma once
+
+#include "unicode_punct.h"
+#include "utf8.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace core_ensemble {
+
+// ---------------------------------------------------------------------------
+// Data types
+// ---------------------------------------------------------------------------
+
+struct EnsembleWord {
+    std::string text;
+    int64_t t0 = -1;    // centiseconds; -1 if unavailable
+    int64_t t1 = -1;    // centiseconds; -1 if unavailable
+    float prob = -1.0f; // confidence in [0, 1]; -1 if unavailable
+};
+
+struct EnsembleHypothesis {
+    std::string model;
+    std::string text;
+    std::vector<EnsembleWord> words; // optional; auto-tokenized from `text` if empty
+};
+
+struct ConfusionSlot {
+    std::vector<std::string> candidates; // one per model; "" denotes NULL / epsilon
+    std::vector<float> confidences;      // one per model; -1 if NULL or unavailable
+    std::string winner;                  // "" when NULL wins (slot skipped in consensus)
+    float score = 0.0f;
+    int64_t t0 = -1;
+    int64_t t1 = -1;
+    bool agreed = false; // true when every model has the same normalized token
+};
+
+struct PairwiseAgreement {
+    size_t model_a = 0;
+    size_t model_b = 0;
+    size_t matched_words = 0;
+    size_t total_slots = 0;
+    double agreement_rate = 1.0;
+};
+
+struct RoverOptions {
+    // Weight on confidence in [0, 1]. Each vote contributes:
+    //   (1 - alpha) + alpha * conf
+    // With alpha = 0.5: a 2-of-3 majority always beats a single 1.0-confidence
+    // voter, while in a 1-vs-1 tie the higher-confidence model wins (and equal
+    // confidence deterministically favors the primary hypothesis).
+    float alpha = 0.5f;
+    float default_confidence = 0.5f; // used when word.prob < 0
+    float null_confidence = 0.3f;    // confidence weight for NULL votes
+    bool preserve_primary_casing = true;
+};
+
+struct RoverResult {
+    std::string consensus_text;
+    std::vector<EnsembleWord> consensus_words;
+    std::vector<ConfusionSlot> slots;
+    std::vector<PairwiseAgreement> pairwise;
+    double mean_agreement_rate = 1.0;
+};
+
+struct SpeakerTurn {
+    int64_t t0 = 0; // centiseconds
+    int64_t t1 = 0; // centiseconds
+    std::string speaker;
+    std::string text; // optional reference text (e.g. from MOSS-Transcribe-Diarize)
+};
+
+struct TargetSegment {
+    int64_t t0 = -1; // centiseconds; -1 when untimed
+    int64_t t1 = -1; // centiseconds; -1 when untimed
+    std::string text;
+    std::string speaker; // output: transferred speaker label (empty if unmatched)
+};
+
+struct TransferOptions {
+    int64_t min_overlap_cs = 1; // minimum overlap (1 cs = 10 ms) to assign speaker
+};
+
+// ---------------------------------------------------------------------------
+// UTF-8, CJK-aware tokenization & normalization
+// ---------------------------------------------------------------------------
+
+inline uint32_t decode_codepoint(const std::string& s, size_t i, size_t n) {
+    uint32_t cp = (unsigned char)s[i] & (n == 1 ? 0x7Fu : n == 2 ? 0x1Fu : n == 3 ? 0x0Fu : 0x07u);
+    for (size_t j = 1; j < n; ++j)
+        cp = (cp << 6) | ((unsigned char)s[i + j] & 0x3Fu);
+    return cp;
+}
+
+inline void append_utf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back((char)cp);
+    } else if (cp < 0x800) {
+        out.push_back((char)(0xC0u | (cp >> 6)));
+        out.push_back((char)(0x80u | (cp & 0x3Fu)));
+    } else if (cp < 0x10000) {
+        out.push_back((char)(0xE0u | (cp >> 12)));
+        out.push_back((char)(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back((char)(0x80u | (cp & 0x3Fu)));
+    } else {
+        out.push_back((char)(0xF0u | (cp >> 18)));
+        out.push_back((char)(0x80u | ((cp >> 12) & 0x3Fu)));
+        out.push_back((char)(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back((char)(0x80u | (cp & 0x3Fu)));
+    }
+}
+
+inline bool is_whitespace_cp(uint32_t cp) {
+    return cp <= 0x20 || cp == 0x7F || cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 ||
+           cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
+}
+
+inline bool is_cjk_cp(uint32_t cp) {
+    return (cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+           (cp >= 0xFF66 && cp <= 0xFF9D) || (cp >= 0x20000 && cp <= 0x3134F);
+}
+
+inline std::string sanitize_utf8(const std::string& text) {
+    std::string out = text;
+    core_utf8::replace_invalid(out);
+    return out;
+}
+
+inline std::string trim_whitespace(const std::string& text) {
+    const std::string clean = sanitize_utf8(text);
+    size_t start = 0;
+    while (start < clean.size()) {
+        const size_t n = core_utf8::sequence_length(clean, start);
+        if (n == 0)
+            break;
+        if (!is_whitespace_cp(decode_codepoint(clean, start, n)))
+            break;
+        start += n;
+    }
+    size_t end = clean.size();
+    while (end > start) {
+        size_t pos = end - 1;
+        while (pos > start && ((unsigned char)clean[pos] & 0xC0) == 0x80)
+            --pos;
+        const size_t n = core_utf8::sequence_length(clean, pos);
+        if (n == 0 || pos + n != end)
+            break;
+        if (!is_whitespace_cp(decode_codepoint(clean, pos, n)))
+            break;
+        end = pos;
+    }
+    return clean.substr(start, end - start);
+}
+
+// Tokenize a transcript string into word units. Unspaced CJK characters are
+// emitted individually so Chinese/Japanese hypotheses align cleanly in ROVER.
+inline std::vector<EnsembleWord> tokenize_text(const std::string& text) {
+    const std::string clean = sanitize_utf8(text);
+    std::vector<EnsembleWord> words;
+    std::string cur;
+
+    auto flush = [&]() {
+        if (!cur.empty()) {
+            EnsembleWord w;
+            w.text = cur;
+            words.push_back(std::move(w));
+            cur.clear();
+        }
+    };
+
+    for (size_t i = 0; i < clean.size();) {
+        const size_t n = core_utf8::sequence_length(clean, i);
+        if (n == 0) {
+            ++i;
+            continue;
+        }
+        const uint32_t cp = decode_codepoint(clean, i, n);
+        if (is_whitespace_cp(cp)) {
+            flush();
+        } else if (is_cjk_cp(cp)) {
+            flush();
+            EnsembleWord w;
+            w.text = clean.substr(i, n);
+            words.push_back(std::move(w));
+        } else {
+            cur.append(clean, i, n);
+        }
+        i += n;
+    }
+    flush();
+    return words;
+}
+
+// Normalize a token for alignment & voting equality:
+//   - full-width ASCII -> ASCII
+//   - ASCII uppercase -> lowercase
+//   - strip leading/trailing Unicode punctuation
+// Falls back to the trimmed surface form if the token is purely punctuation.
+inline std::string normalize_token(const std::string& token) {
+    const std::string trimmed = trim_whitespace(token);
+    if (trimmed.empty())
+        return "";
+
+    std::vector<uint32_t> cps;
+    for (size_t i = 0; i < trimmed.size();) {
+        const size_t n = core_utf8::sequence_length(trimmed, i);
+        if (n == 0) {
+            ++i;
+            continue;
+        }
+        uint32_t cp = decode_codepoint(trimmed, i, n);
+        if (cp >= 0xFF01 && cp <= 0xFF5E)
+            cp -= 0xFEE0;
+        if (cp >= 'A' && cp <= 'Z')
+            cp += 'a' - 'A';
+        cps.push_back(cp);
+        i += n;
+    }
+
+    size_t lo = 0;
+    size_t hi = cps.size();
+    while (lo < hi && core_unicode::is_punct_p(cps[lo]))
+        ++lo;
+    while (hi > lo && core_unicode::is_punct_p(cps[hi - 1]))
+        --hi;
+
+    if (lo == hi)
+        return trimmed;
+
+    std::string out;
+    for (size_t k = lo; k < hi; ++k)
+        append_utf8(out, cps[k]);
+    return out;
+}
+
+inline bool starts_with_cjk(const std::string& s) {
+    if (s.empty())
+        return false;
+    const size_t n = core_utf8::sequence_length(s, 0);
+    return n > 0 && is_cjk_cp(decode_codepoint(s, 0, n));
+}
+
+inline bool ends_with_cjk(const std::string& s) {
+    if (s.empty())
+        return false;
+    size_t pos = s.size() - 1;
+    while (pos > 0 && ((unsigned char)s[pos] & 0xC0) == 0x80)
+        --pos;
+    const size_t n = core_utf8::sequence_length(s, pos);
+    return n > 0 && is_cjk_cp(decode_codepoint(s, pos, n));
+}
+
+// Join consensus words into a readable transcript string, omitting spaces
+// between adjacent CJK tokens while keeping spaces for Latin/mixed scripts.
+inline std::string join_words(const std::vector<EnsembleWord>& words) {
+    std::string out;
+    for (const auto& w : words) {
+        const std::string t = trim_whitespace(w.text);
+        if (t.empty())
+            continue;
+        if (!out.empty() && !(ends_with_cjk(out) && starts_with_cjk(t)))
+            out.push_back(' ');
+        out += t;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// ROVER word-level alignment & voting
+// ---------------------------------------------------------------------------
+
+inline float clamp_prob(float p, float fallback) {
+    if (p < 0.0f || std::isnan(p))
+        return fallback;
+    if (p > 1.0f)
+        return 1.0f;
+    return p;
+}
+
+inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypotheses, const RoverOptions& opts = {}) {
+    RoverResult result;
+    const size_t n_models = hypotheses.size();
+    if (n_models == 0)
+        return result;
+
+    // 1. Extract word streams (auto-tokenizing from text when words are empty).
+    std::vector<std::vector<EnsembleWord>> streams(n_models);
+    std::vector<std::vector<std::string>> norm_streams(n_models);
+    for (size_t m = 0; m < n_models; ++m) {
+        if (!hypotheses[m].words.empty()) {
+            for (const auto& w : hypotheses[m].words) {
+                const std::string t = trim_whitespace(w.text);
+                if (t.empty())
+                    continue;
+                EnsembleWord cw = w;
+                cw.text = t;
+                streams[m].push_back(std::move(cw));
+            }
+        } else {
+            streams[m] = tokenize_text(hypotheses[m].text);
+        }
+        norm_streams[m].reserve(streams[m].size());
+        for (const auto& w : streams[m])
+            norm_streams[m].push_back(normalize_token(w.text));
+    }
+
+    // Internal confusion-network slot during progressive alignment.
+    struct NetEntry {
+        bool present = false;
+        EnsembleWord word;
+        std::string norm;
+    };
+    struct NetSlot {
+        std::vector<NetEntry> entries; // size == aligned models so far
+    };
+
+    // Initialize confusion network from the primary hypothesis (model 0).
+    std::vector<NetSlot> net;
+    net.reserve(streams[0].size());
+    for (size_t i = 0; i < streams[0].size(); ++i) {
+        NetSlot slot;
+        NetEntry e;
+        e.present = true;
+        e.word = streams[0][i];
+        e.norm = norm_streams[0][i];
+        slot.entries.push_back(std::move(e));
+        net.push_back(std::move(slot));
+    }
+
+    // 2. Progressively align each subsequent hypothesis onto the confusion network
+    //    via deterministic Levenshtein DP.
+    for (size_t m = 1; m < n_models; ++m) {
+        const size_t R = net.size();
+        const size_t C = streams[m].size();
+
+        auto slot_matches = [&](size_t r, size_t c) -> bool {
+            const std::string& target = norm_streams[m][c];
+            for (const auto& e : net[r].entries) {
+                if (e.present && e.norm == target)
+                    return true;
+            }
+            return false;
+        };
+
+        // DP cost table (R+1) x (C+1) and backpointers:
+        //   0 = diag (match/sub), 1 = up (deletion in model m), 2 = left (insertion in model m)
+        const size_t stride = C + 1;
+        std::vector<int> dp((R + 1) * stride, 0);
+        std::vector<uint8_t> bp((R + 1) * stride, 0);
+
+        for (size_t r = 1; r <= R; ++r) {
+            dp[r * stride] = (int)r;
+            bp[r * stride] = 1;
+        }
+        for (size_t c = 1; c <= C; ++c) {
+            dp[c] = (int)c;
+            bp[c] = 2;
+        }
+
+        for (size_t r = 1; r <= R; ++r) {
+            for (size_t c = 1; c <= C; ++c) {
+                const int sub_cost = dp[(r - 1) * stride + (c - 1)] + (slot_matches(r - 1, c - 1) ? 0 : 1);
+                const int del_cost = dp[(r - 1) * stride + c] + 1;
+                const int ins_cost = dp[r * stride + (c - 1)] + 1;
+
+                // Deterministic tie-break: diagonal (match/sub) < deletion < insertion.
+                int best = sub_cost;
+                uint8_t dir = 0;
+                if (del_cost < best) {
+                    best = del_cost;
+                    dir = 1;
+                }
+                if (ins_cost < best) {
+                    best = ins_cost;
+                    dir = 2;
+                }
+                dp[r * stride + c] = best;
+                bp[r * stride + c] = dir;
+            }
+        }
+
+        // Backtrack alignment path.
+        struct Step {
+            uint8_t dir; // 0 = diag, 1 = del, 2 = ins
+            size_t r;
+            size_t c;
+        };
+        std::vector<Step> path;
+        path.reserve(R + C);
+        size_t r = R;
+        size_t c = C;
+        while (r > 0 || c > 0) {
+            const uint8_t dir = bp[r * stride + c];
+            if (dir == 0) {
+                path.push_back({0, r - 1, c - 1});
+                --r;
+                --c;
+            } else if (dir == 1) {
+                path.push_back({1, r - 1, c});
+                --r;
+            } else {
+                path.push_back({2, r, c - 1});
+                --c;
+            }
+        }
+        std::reverse(path.begin(), path.end());
+
+        // Rebuild network with model m appended.
+        std::vector<NetSlot> next_net;
+        next_net.reserve(path.size());
+        for (const auto& step : path) {
+            if (step.dir == 0) {
+                NetSlot slot = std::move(net[step.r]);
+                NetEntry e;
+                e.present = true;
+                e.word = streams[m][step.c];
+                e.norm = norm_streams[m][step.c];
+                slot.entries.push_back(std::move(e));
+                next_net.push_back(std::move(slot));
+            } else if (step.dir == 1) {
+                NetSlot slot = std::move(net[step.r]);
+                slot.entries.push_back(NetEntry{});
+                next_net.push_back(std::move(slot));
+            } else {
+                NetSlot slot;
+                slot.entries.resize(m); // models 0..m-1 have NULL here
+                NetEntry e;
+                e.present = true;
+                e.word = streams[m][step.c];
+                e.norm = norm_streams[m][step.c];
+                slot.entries.push_back(std::move(e));
+                next_net.push_back(std::move(slot));
+            }
+        }
+        net.swap(next_net);
+    }
+
+    // 3. Vote per slot.
+    const float alpha = std::max(0.0f, std::min(1.0f, opts.alpha));
+    result.slots.reserve(net.size());
+
+    for (const auto& nslot : net) {
+        ConfusionSlot cslot;
+        cslot.candidates.resize(n_models);
+        cslot.confidences.resize(n_models, -1.0f);
+
+        struct VoteBucket {
+            float score = 0.0f;
+            size_t count = 0;
+            size_t first_model = std::numeric_limits<size_t>::max();
+            bool primary_voted = false;
+            std::string surface;
+            float best_surface_conf = -2.0f;
+        };
+        // Ordered map for 100% deterministic iteration.
+        std::map<std::string, VoteBucket> buckets;
+        size_t non_null_votes = 0;
+        size_t null_votes = 0;
+        float null_score = 0.0f;
+
+        for (size_t m = 0; m < n_models; ++m) {
+            const auto& e = nslot.entries[m];
+            if (e.present) {
+                ++non_null_votes;
+                cslot.candidates[m] = e.word.text;
+                cslot.confidences[m] = e.word.prob;
+                const float conf = clamp_prob(e.word.prob, opts.default_confidence);
+                const float w = (1.0f - alpha) + alpha * conf;
+                auto& b = buckets[e.norm];
+                b.score += w;
+                b.count += 1;
+                if (m < b.first_model)
+                    b.first_model = m;
+                if (m == 0) {
+                    b.primary_voted = true;
+                    if (opts.preserve_primary_casing) {
+                        b.surface = e.word.text;
+                        b.best_surface_conf = 2.0f; // pin primary surface form
+                    }
+                }
+                if (conf > b.best_surface_conf) {
+                    b.best_surface_conf = conf;
+                    b.surface = e.word.text;
+                }
+            } else {
+                ++null_votes;
+                cslot.candidates[m] = "";
+                cslot.confidences[m] = -1.0f;
+                null_score += (1.0f - alpha) + alpha * opts.null_confidence;
+            }
+        }
+
+        // Check full agreement across all models.
+        cslot.agreed = (null_votes == 0 && buckets.size() == 1);
+
+        // Pick best non-null bucket with deterministic tie-breaking:
+        //   1. higher score (within 1e-6 tolerance)
+        //   2. primary hypothesis voted for it
+        //   3. higher vote count
+        //   4. lower first_model index
+        std::string best_norm;
+        const VoteBucket* best_bucket = nullptr;
+        for (const auto& kv : buckets) {
+            const auto& cand = kv.second;
+            if (!best_bucket) {
+                best_norm = kv.first;
+                best_bucket = &cand;
+                continue;
+            }
+            const float diff = cand.score - best_bucket->score;
+            bool better = false;
+            if (diff > 1e-6f) {
+                better = true;
+            } else if (std::fabs(diff) <= 1e-6f) {
+                if (cand.primary_voted != best_bucket->primary_voted)
+                    better = cand.primary_voted;
+                else if (cand.count != best_bucket->count)
+                    better = cand.count > best_bucket->count;
+                else
+                    better = cand.first_model < best_bucket->first_model;
+            }
+            if (better) {
+                best_norm = kv.first;
+                best_bucket = &cand;
+            }
+        }
+
+        // Determine whether NULL wins:
+        //   - If primary is NULL (an insertion by secondary model(s)), skip
+        //     unless a strict majority of models (> M/2) agree on a non-null word.
+        //   - Otherwise, NULL wins if its score strictly beats best_bucket, or
+        //     ties when primary voted NULL.
+        const bool primary_is_null = !nslot.entries[0].present;
+        bool null_wins = (!best_bucket);
+        if (!null_wins && primary_is_null && non_null_votes * 2 <= n_models) {
+            null_wins = true;
+        }
+        if (!null_wins && null_votes > 0) {
+            const float diff = null_score - best_bucket->score;
+            if (diff > 1e-6f) {
+                null_wins = true;
+            } else if (std::fabs(diff) <= 1e-6f && primary_is_null) {
+                null_wins = true;
+            }
+        }
+
+        if (null_wins) {
+            cslot.winner = "";
+            cslot.score = null_score;
+        } else {
+            cslot.winner = best_bucket->surface;
+            cslot.score = best_bucket->score;
+
+            // Compute consensus word timestamp & confidence from agreeing voters.
+            int64_t sum_t0 = 0;
+            int64_t sum_t1 = 0;
+            size_t n_timed = 0;
+            float sum_prob = 0.0f;
+            size_t n_prob = 0;
+            for (size_t m = 0; m < n_models; ++m) {
+                const auto& e = nslot.entries[m];
+                if (e.present && e.norm == best_norm) {
+                    if (e.word.t0 >= 0 && e.word.t1 >= e.word.t0) {
+                        sum_t0 += e.word.t0;
+                        sum_t1 += e.word.t1;
+                        ++n_timed;
+                    }
+                    if (e.word.prob >= 0.0f && !std::isnan(e.word.prob)) {
+                        sum_prob += std::min(1.0f, e.word.prob);
+                        ++n_prob;
+                    }
+                }
+            }
+            // Fallback to any timed model in the slot if agreeing voters lacked timestamps.
+            if (n_timed == 0) {
+                for (size_t m = 0; m < n_models; ++m) {
+                    const auto& e = nslot.entries[m];
+                    if (e.present && e.word.t0 >= 0 && e.word.t1 >= e.word.t0) {
+                        sum_t0 += e.word.t0;
+                        sum_t1 += e.word.t1;
+                        ++n_timed;
+                    }
+                }
+            }
+
+            EnsembleWord cw;
+            cw.text = cslot.winner;
+            if (n_timed > 0) {
+                cw.t0 = sum_t0 / (int64_t)n_timed;
+                cw.t1 = std::max(cw.t0, sum_t1 / (int64_t)n_timed);
+            }
+            if (n_prob > 0)
+                cw.prob = sum_prob / (float)n_prob;
+
+            cslot.t0 = cw.t0;
+            cslot.t1 = cw.t1;
+            result.consensus_words.push_back(std::move(cw));
+        }
+        result.slots.push_back(std::move(cslot));
+    }
+
+    // 4. Enforce monotonic timestamps on consensus_words (and mirror to slots).
+    int64_t prev_end = 0;
+    bool have_prev = false;
+    size_t cw_idx = 0;
+    for (auto& slot : result.slots) {
+        if (slot.winner.empty())
+            continue;
+        auto& w = result.consensus_words[cw_idx++];
+        if (w.t0 >= 0) {
+            if (have_prev && w.t0 < prev_end)
+                w.t0 = prev_end;
+            if (w.t1 < w.t0)
+                w.t1 = w.t0;
+            prev_end = w.t1;
+            have_prev = true;
+            slot.t0 = w.t0;
+            slot.t1 = w.t1;
+        }
+    }
+
+    result.consensus_text = join_words(result.consensus_words);
+
+    // 5. Pairwise word-agreement rates over the confusion network.
+    if (n_models >= 2) {
+        double sum_rates = 0.0;
+        for (size_t a = 0; a < n_models; ++a) {
+            for (size_t b = a + 1; b < n_models; ++b) {
+                PairwiseAgreement pa;
+                pa.model_a = a;
+                pa.model_b = b;
+                for (const auto& nslot : net) {
+                    const auto& ea = nslot.entries[a];
+                    const auto& eb = nslot.entries[b];
+                    if (!ea.present && !eb.present)
+                        continue;
+                    ++pa.total_slots;
+                    if (ea.present && eb.present && ea.norm == eb.norm)
+                        ++pa.matched_words;
+                }
+                pa.agreement_rate = pa.total_slots > 0 ? (double)pa.matched_words / (double)pa.total_slots : 1.0;
+                sum_rates += pa.agreement_rate;
+                result.pairwise.push_back(pa);
+            }
+        }
+        result.mean_agreement_rate = result.pairwise.empty() ? 1.0 : sum_rates / (double)result.pairwise.size();
+    }
+
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic comparison JSON builder
+// ---------------------------------------------------------------------------
+
+inline std::string json_escape(const std::string& raw) {
+    const std::string s = sanitize_utf8(raw);
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"':
+            out += "\\\"";
+            break;
+        case '\\':
+            out += "\\\\";
+            break;
+        case '\b':
+            out += "\\b";
+            break;
+        case '\f':
+            out += "\\f";
+            break;
+        case '\n':
+            out += "\\n";
+            break;
+        case '\r':
+            out += "\\r";
+            break;
+        case '\t':
+            out += "\\t";
+            break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", (unsigned)c);
+                out += buf;
+            } else {
+                out.push_back((char)c);
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+inline std::string format_fixed4(double v) {
+    if (std::isnan(v) || std::isinf(v))
+        return "0.0000";
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.4f", v);
+    return buf;
+}
+
+inline std::string build_comparison_json(const std::vector<EnsembleHypothesis>& hypotheses, const RoverResult& result) {
+    std::string out;
+    out.reserve(1024 + result.slots.size() * 96);
+
+    out += "{\n";
+
+    // models
+    out += "  \"models\": [\n";
+    for (size_t i = 0; i < hypotheses.size(); ++i) {
+        const size_t wc =
+            hypotheses[i].words.empty() ? tokenize_text(hypotheses[i].text).size() : hypotheses[i].words.size();
+        out += "    {\"index\": " + std::to_string(i) + ", \"model\": \"" + json_escape(hypotheses[i].model) +
+               "\", \"text\": \"" + json_escape(hypotheses[i].text) + "\", \"word_count\": " + std::to_string(wc) + "}";
+        if (i + 1 < hypotheses.size())
+            out += ",";
+        out += "\n";
+    }
+    out += "  ],\n";
+
+    // pairwise_agreement
+    out += "  \"pairwise_agreement\": [\n";
+    for (size_t i = 0; i < result.pairwise.size(); ++i) {
+        const auto& p = result.pairwise[i];
+        const std::string ma = p.model_a < hypotheses.size() ? hypotheses[p.model_a].model : "";
+        const std::string mb = p.model_b < hypotheses.size() ? hypotheses[p.model_b].model : "";
+        out += "    {\"model_a\": \"" + json_escape(ma) + "\", \"model_b\": \"" + json_escape(mb) +
+               "\", \"matched_words\": " + std::to_string(p.matched_words) +
+               ", \"total_slots\": " + std::to_string(p.total_slots) +
+               ", \"agreement_rate\": " + format_fixed4(p.agreement_rate) + "}";
+        if (i + 1 < result.pairwise.size())
+            out += ",";
+        out += "\n";
+    }
+    out += "  ],\n";
+    out += "  \"mean_agreement_rate\": " + format_fixed4(result.mean_agreement_rate) + ",\n";
+
+    // consensus
+    out += "  \"consensus\": {\n";
+    out += "    \"text\": \"" + json_escape(result.consensus_text) + "\",\n";
+    out += "    \"words\": [\n";
+    for (size_t i = 0; i < result.consensus_words.size(); ++i) {
+        const auto& w = result.consensus_words[i];
+        out += "      {\"text\": \"" + json_escape(w.text) + "\", \"t0_cs\": " + std::to_string(w.t0) +
+               ", \"t1_cs\": " + std::to_string(w.t1) + ", \"prob\": " + format_fixed4(w.prob) + "}";
+        if (i + 1 < result.consensus_words.size())
+            out += ",";
+        out += "\n";
+    }
+    out += "    ]\n";
+    out += "  },\n";
+
+    // confusion-network slots
+    out += "  \"slots\": [\n";
+    for (size_t s = 0; s < result.slots.size(); ++s) {
+        const auto& slot = result.slots[s];
+        out += "    {\"index\": " + std::to_string(s) + ", \"candidates\": [";
+        for (size_t m = 0; m < slot.candidates.size(); ++m) {
+            out += "\"" + json_escape(slot.candidates[m]) + "\"";
+            if (m + 1 < slot.candidates.size())
+                out += ", ";
+        }
+        out += "], \"winner\": \"" + json_escape(slot.winner) + "\", \"agreed\": " + (slot.agreed ? "true" : "false") +
+               ", \"t0_cs\": " + std::to_string(slot.t0) + ", \"t1_cs\": " + std::to_string(slot.t1) + "}";
+        if (s + 1 < result.slots.size())
+            out += ",";
+        out += "\n";
+    }
+    out += "  ]\n";
+
+    out += "}\n";
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Segment / speaker timing transfer (Issue #712 Part 1)
+// ---------------------------------------------------------------------------
+
+// Parse a timestamp token ("MM:SS.ss", "HH:MM:SS.ss", or "SS.ss") into
+// centiseconds, or -1 if invalid.
+inline int64_t parse_timestamp_cs(const std::string& raw) {
+    const std::string s = trim_whitespace(raw);
+    if (s.empty())
+        return -1;
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= s.size()) {
+        const size_t colon = s.find(':', start);
+        if (colon == std::string::npos) {
+            parts.push_back(s.substr(start));
+            break;
+        }
+        parts.push_back(s.substr(start, colon - start));
+        start = colon + 1;
+    }
+    if (parts.empty() || parts.size() > 3)
+        return -1;
+
+    auto parse_double = [](const std::string& p, double& out) -> bool {
+        if (p.empty())
+            return false;
+        char* end = nullptr;
+        out = std::strtod(p.c_str(), &end);
+        return end != p.c_str() && *end == '\0' && std::isfinite(out) && out >= 0.0;
+    };
+
+    double sec = 0.0;
+    if (parts.size() == 1) {
+        if (!parse_double(parts[0], sec))
+            return -1;
+    } else if (parts.size() == 2) {
+        double m = 0.0, s_val = 0.0;
+        if (!parse_double(parts[0], m) || !parse_double(parts[1], s_val))
+            return -1;
+        sec = m * 60.0 + s_val;
+    } else {
+        double h = 0.0, m = 0.0, s_val = 0.0;
+        if (!parse_double(parts[0], h) || !parse_double(parts[1], m) || !parse_double(parts[2], s_val))
+            return -1;
+        sec = h * 3600.0 + m * 60.0 + s_val;
+    }
+    return (int64_t)std::llround(sec * 100.0);
+}
+
+// Parse MOSS-Transcribe-Diarize style lines:
+//   "[00:00.00-00:03.50] S1: Hello there"
+//   "[0.00-3.50] S2: Hi!"
+inline std::vector<SpeakerTurn> parse_moss_diarize_turns(const std::string& transcript) {
+    std::vector<SpeakerTurn> turns;
+    size_t pos = 0;
+    while (pos < transcript.size()) {
+        size_t eol = transcript.find('\n', pos);
+        if (eol == std::string::npos)
+            eol = transcript.size();
+        const std::string line = trim_whitespace(transcript.substr(pos, eol - pos));
+        pos = eol + 1;
+        if (line.empty() || line[0] != '[')
+            continue;
+        const size_t rb = line.find(']');
+        if (rb == std::string::npos)
+            continue;
+        const std::string span = line.substr(1, rb - 1);
+        const size_t dash = span.find('-');
+        if (dash == std::string::npos)
+            continue;
+        const int64_t t0 = parse_timestamp_cs(span.substr(0, dash));
+        const int64_t t1 = parse_timestamp_cs(span.substr(dash + 1));
+        if (t0 < 0 || t1 <= t0)
+            continue;
+        const std::string rest = trim_whitespace(line.substr(rb + 1));
+        const size_t colon = rest.find(':');
+        if (colon == std::string::npos)
+            continue;
+        SpeakerTurn turn;
+        turn.t0 = t0;
+        turn.t1 = t1;
+        turn.speaker = trim_whitespace(rest.substr(0, colon));
+        turn.text = trim_whitespace(rest.substr(colon + 1));
+        if (!turn.speaker.empty())
+            turns.push_back(std::move(turn));
+    }
+    return turns;
+}
+
+inline size_t token_overlap_score(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    if (a.empty() || b.empty())
+        return 0;
+    // Count multiset intersection deterministically via sorted copies.
+    std::vector<std::string> sa = a;
+    std::vector<std::string> sb = b;
+    std::sort(sa.begin(), sa.end());
+    std::sort(sb.begin(), sb.end());
+    size_t i = 0, j = 0, hits = 0;
+    while (i < sa.size() && j < sb.size()) {
+        if (sa[i] == sb[j]) {
+            ++hits;
+            ++i;
+            ++j;
+        } else if (sa[i] < sb[j]) {
+            ++i;
+        } else {
+            ++j;
+        }
+    }
+    return hits;
+}
+
+// Transfer speaker labels and turn boundaries from reference_turns (e.g. from
+// MOSS-Transcribe-Diarize) onto target_segments (from another ASR model):
+//   - Timed target segments (t0 >= 0 && t1 > t0): assign the speaker of the
+//     reference turn with maximum time overlap (>= min_overlap_cs). Unmatched
+//     silence keeps an empty speaker label.
+//   - Untimed target segments (t0 < 0 || t1 <= t0): project monotonically onto
+//     reference turns via normalized text-anchor overlap (falling back to
+//     monotonic proportional turn mapping when no text overlap exists),
+//     transferring both speaker label and turn boundaries [t0, t1].
+//   - Target ASR text is always preserved verbatim; word-level timestamps are
+//     never fabricated.
+//   - Output segment timestamps are guaranteed monotonic (t0 <= t1 and
+//     out[i].t0 >= out[i-1].t0 for all timed segments).
+inline std::vector<TargetSegment> transfer_speaker_turns(const std::vector<SpeakerTurn>& reference_turns,
+                                                         const std::vector<TargetSegment>& target_segments,
+                                                         const TransferOptions& opts = {}) {
+    std::vector<TargetSegment> out = target_segments;
+    for (auto& seg : out)
+        seg.speaker.clear();
+
+    // Filter and sort valid reference turns chronologically.
+    std::vector<SpeakerTurn> turns;
+    turns.reserve(reference_turns.size());
+    for (const auto& t : reference_turns) {
+        if (t.t0 >= 0 && t.t1 > t.t0 && !t.speaker.empty())
+            turns.push_back(t);
+    }
+    std::stable_sort(turns.begin(), turns.end(), [](const SpeakerTurn& a, const SpeakerTurn& b) {
+        return a.t0 != b.t0 ? a.t0 < b.t0 : a.t1 < b.t1;
+    });
+
+    if (turns.empty() || out.empty())
+        return out;
+
+    // Pre-tokenize reference turn text for untimed monotonic text-anchor projection.
+    std::vector<std::vector<std::string>> turn_tokens(turns.size());
+    for (size_t i = 0; i < turns.size(); ++i) {
+        const auto ws = tokenize_text(turns[i].text);
+        turn_tokens[i].reserve(ws.size());
+        for (const auto& w : ws) {
+            const std::string nt = normalize_token(w.text);
+            if (!nt.empty())
+                turn_tokens[i].push_back(nt);
+        }
+    }
+
+    size_t untimed_total = 0;
+    for (const auto& seg : out) {
+        if (seg.t0 < 0 || seg.t1 <= seg.t0)
+            ++untimed_total;
+    }
+
+    size_t cursor_turn = 0;
+    size_t untimed_seen = 0;
+    int64_t prev_t0 = 0;
+    bool have_prev_t0 = false;
+
+    for (auto& seg : out) {
+        const bool is_timed = (seg.t0 >= 0 && seg.t1 > seg.t0);
+        if (is_timed) {
+            int64_t best_ov = 0;
+            size_t best_idx = std::string::npos;
+            for (size_t ti = 0; ti < turns.size(); ++ti) {
+                const int64_t lo = std::max(seg.t0, turns[ti].t0);
+                const int64_t hi = std::min(seg.t1, turns[ti].t1);
+                const int64_t ov = hi - lo;
+                if (ov > best_ov) {
+                    best_ov = ov;
+                    best_idx = ti;
+                }
+            }
+            if (best_idx != std::string::npos && best_ov >= opts.min_overlap_cs) {
+                seg.speaker = turns[best_idx].speaker;
+                if (best_idx > cursor_turn)
+                    cursor_turn = best_idx;
+            }
+        } else {
+            // Untimed segment: monotonic text-anchor projection first, then
+            // proportional turn index fallback.
+            const auto ws = tokenize_text(seg.text);
+            std::vector<std::string> seg_tokens;
+            seg_tokens.reserve(ws.size());
+            for (const auto& w : ws) {
+                const std::string nt = normalize_token(w.text);
+                if (!nt.empty())
+                    seg_tokens.push_back(nt);
+            }
+
+            size_t best_idx = std::string::npos;
+            size_t best_hits = 0;
+            if (!seg_tokens.empty()) {
+                for (size_t ti = cursor_turn; ti < turns.size(); ++ti) {
+                    const size_t hits = token_overlap_score(seg_tokens, turn_tokens[ti]);
+                    if (hits > best_hits) {
+                        best_hits = hits;
+                        best_idx = ti;
+                    }
+                }
+            }
+            if (best_idx == std::string::npos) {
+                const size_t prop = untimed_total > 0 ? (untimed_seen * turns.size()) / untimed_total : cursor_turn;
+                best_idx = std::min(turns.size() - 1, std::max(cursor_turn, prop));
+            }
+            seg.speaker = turns[best_idx].speaker;
+            seg.t0 = turns[best_idx].t0;
+            seg.t1 = turns[best_idx].t1;
+            cursor_turn = best_idx;
+            ++untimed_seen;
+        }
+
+        // Preserve monotonic segment start timestamps.
+        if (seg.t0 >= 0) {
+            if (have_prev_t0 && seg.t0 < prev_t0)
+                seg.t0 = prev_t0;
+            if (seg.t1 < seg.t0)
+                seg.t1 = seg.t0;
+            prev_t0 = seg.t0;
+            have_prev_t0 = true;
+        }
+    }
+
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// CLI helper: parse comma-separated `--ensemble-models` specs
+// ---------------------------------------------------------------------------
+
+struct ModelSpec {
+    std::string backend; // empty = auto-detect from GGUF or use default
+    std::string model;
+};
+
+// Parse `<spec1,spec2,...>` where each spec is either `<model_path>` or
+// `<backend>:<model_path>` (carefully preserving Windows drive letters like
+// `C:\models\foo.gguf` where the prefix before `:` is only 1 character).
+inline std::vector<ModelSpec> parse_ensemble_model_specs(const std::string& csv) {
+    std::vector<ModelSpec> specs;
+    size_t start = 0;
+    while (start <= csv.size()) {
+        const size_t comma = csv.find(',', start);
+        const std::string raw =
+            trim_whitespace(comma == std::string::npos ? csv.substr(start) : csv.substr(start, comma - start));
+        if (!raw.empty()) {
+            ModelSpec spec;
+            const size_t colon = raw.find(':');
+            // Treat `prefix:rest` as `backend:model` only when prefix has >= 2
+            // chars and contains no path separator (so Windows `C:\...` and
+            // paths with colons in later directories stay intact).
+            if (colon != std::string::npos && colon >= 2 && raw.find('/') > colon && raw.find('\\') > colon) {
+                spec.backend = trim_whitespace(raw.substr(0, colon));
+                spec.model = trim_whitespace(raw.substr(colon + 1));
+            } else {
+                spec.model = raw;
+            }
+            if (!spec.model.empty())
+                specs.push_back(std::move(spec));
+        }
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return specs;
+}
+
+} // namespace core_ensemble
