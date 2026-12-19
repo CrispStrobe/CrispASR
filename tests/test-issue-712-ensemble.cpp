@@ -399,3 +399,34 @@ TEST_CASE("ENS03: Bayes-MBR NLL posterior calibration and posterior-weighted ROV
     const std::string json = build_comparison_json(hyps, r);
     CHECK(json.find("\"model_posteriors\": [") != std::string::npos);
 }
+
+TEST_CASE("ENS04: constrained span-level GER extracts spans, constrains choices, and rejects hallucinations",
+          "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> hyps = {
+        {"m0", "we use crisp a s r for local speech", {}},
+        {"m1", "we use crispasr for local speech", {}},
+    };
+    const auto rover = rover_combine(hyps);
+    const auto spans = extract_disagreement_spans(rover, 2);
+    REQUIRE(spans.size() == 1);
+    CHECK(spans[0].left_context == "we use");
+    CHECK(spans[0].right_context == "for local");
+    REQUIRE(spans[0].candidates.size() >= 2);
+
+    const auto glossary = parse_glossary_csv("CrispASR, ggml");
+    REQUIRE(glossary.size() == 2);
+    const std::string prompt = build_span_ger_prompt(spans[0], glossary);
+    CHECK(prompt.find("we use [???] for local") != std::string::npos);
+    CHECK(prompt.find("Glossary: CrispASR, ggml") != std::string::npos);
+
+    // Valid index choice selects candidate 1.
+    CHECK(parse_span_ger_choice("[1]", spans[0], glossary) == spans[0].candidates[1]);
+    // Exact glossary term is accepted when supplied.
+    CHECK(parse_span_ger_choice("CrispASR", spans[0], glossary) == "CrispASR");
+    // Hallucinated out-of-set text is strictly rejected -> falls back to rover_default.
+    CHECK(parse_span_ger_choice("totally invented hallucination xyz", spans[0], glossary) == spans[0].rover_default);
+
+    // Apply override preserves agreed words verbatim and updates only the disagreeing span.
+    const auto updated = apply_span_ger_overrides(rover, spans, {"CrispASR"});
+    CHECK(updated.consensus_text == "we use CrispASR for local speech");
+}
