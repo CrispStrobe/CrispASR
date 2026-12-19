@@ -2705,28 +2705,48 @@ bool align_words(cohere_v2_context* c, const std::string& text, const std::strin
         return true;
     const int frames = (T_mel + 7) / 8; // ceil(spectrogram frames / subsampling)
     const int T = std::min(frames, T_enc);
+    // CTC needs a blank between equal labels, including across words. Like the
+    // reference processor, split each frame in two only if the target needs it.
+    size_t required = labels.size();
+    for (size_t i = 1; i < labels.size(); ++i)
+        required += labels[i] == labels[i - 1];
+    if (T <= 0 || required > 2 * (size_t)T) {
+        error = "CTC alignment needs " + std::to_string(required) + " steps for " + std::to_string(T) + " frames";
+        return false;
+    }
+    const bool split = required > (size_t)T;
     const auto& logits = ctc_logits; // (V, T_enc), computed in the encoder graph
     const int V = (int)m.ctc_w->ne[1];
-    auto spans = ctc_forced_align_labels(logits.data(), T, V, labels, m.ctc_blank);
+    auto spans = ctc_forced_align_labels(logits.data(), T, V, labels, m.ctc_blank, split);
     if (spans.empty()) {
         error =
             "CTC alignment failed (" + std::to_string(T) + " frames for " + std::to_string(labels.size()) + " labels)";
         return false;
     }
-    const double hop_s = (double)hp.hop / hp.sample_rate, frame_s = 8 * hop_s, dur = T_mel * hop_s;
-    std::vector<std::pair<std::string, std::pair<int, int>>> wspans;
+    const double hop_s = (double)hp.hop / hp.sample_rate;
+    const int step = split ? 4 : 8; // spectrogram frames per CTC step
+    std::vector<std::pair<double, double>> anchors;
+    anchors.reserve(words.size());
     size_t li = 0;
-    for (auto& w : words) {
-        if (w.labels.empty())
-            continue;
-        wspans.push_back({w.word, {spans[li].start, spans[li + w.labels.size() - 1].end}});
+    for (const auto& w : words) {
+        const int start = spans[li].start;
         li += w.labels.size();
+        anchors.emplace_back(start * step, spans[li - 1].end * step);
     }
-    if (!boundary_mode) {
-        for (auto& [w, s] : wspans)
-            out.push_back({w, s.first * frame_s, std::min(s.second * frame_s, dur)});
+    auto use_ctc = [&]() {
+        // The last half of a padded encoder frame can start past the audio.
+        if (anchors.back().first >= T_mel) {
+            error = "last CTC word starts in padding";
+            return false;
+        }
+        for (size_t i = 0; i < words.size(); ++i) {
+            const auto& [start, end] = anchors[i];
+            out.push_back({words[i].word, start * hop_s, std::min(end, (double)T_mel) * hop_s});
+        }
         return true;
-    }
+    };
+    if (!boundary_mode)
+        return use_ctc();
     (void)mel; // the boundary head's mel input was consumed in the encoder graph
     // log-sigmoid scores, plus a position past the last frame (repeating its scores) where the last word can end
     std::vector<double> ss(T_mel + 1), es(T_mel + 1);
@@ -2737,16 +2757,13 @@ bool align_words(cohere_v2_context* c, const std::string& text, const std::strin
     }
     ss[T_mel] = ss[T_mel - 1];
     es[T_mel] = es[T_mel - 1];
-    std::vector<std::pair<double, double>> anchors;
-    for (auto& [w, s] : wspans)
-        anchors.emplace_back(s.first * 8.0, s.second * 8.0);
     std::vector<std::pair<int, int>> bounds;
     if (!place_boundaries(ss, es, anchors, hp.wb_window, hp.wb_penalty, hp.wb_min_dur, bounds)) {
-        error = "infeasible word boundary placement";
-        return false;
+        error = "infeasible word boundary placement, using CTC times";
+        return use_ctc();
     }
-    for (size_t i = 0; i < wspans.size(); i++)
-        out.push_back({wspans[i].first, bounds[i].first * hop_s, bounds[i].second * hop_s});
+    for (size_t i = 0; i < words.size(); i++)
+        out.push_back({words[i].word, bounds[i].first * hop_s, bounds[i].second * hop_s});
     return true;
 }
 
@@ -3166,9 +3183,9 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                                 c->params.timestamp_mode != COHERE_V2_TIMESTAMPS_CTC, cw, err)) {
                     for (auto& w : cw)
                         words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
-                } else {
-                    align_error += (align_error.empty() ? "" : " ") + err;
                 }
+                if (!err.empty())
+                    align_error += (align_error.empty() ? "" : " ") + err;
             }
             if (bench) {
                 fprintf(stderr,

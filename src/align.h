@@ -71,8 +71,8 @@ struct ctc_label_span {
  *
  * @param logits  Raw CTC logits [T x V] row-major (log-softmax applied internally).
  * @param labels  Label ids (no blanks); adjacent repeats need a blank frame between them.
- * @return One span per label, in order; empty if there is no complete CTC path
- *         (e.g. fewer frames than labels plus adjacent repeats).
+ * @param split_frames  Score each frame twice and return spans in half-frame steps.
+ * @return One span per label, in order, or empty if there is no complete CTC path.
  */
 std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, int V, const std::vector<int>& labels,
-                                                    int blank_id);
+                                                    int blank_id, bool split_frames = false);
