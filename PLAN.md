@@ -1,3 +1,58 @@
+### Cleanroom multi-paradigm ASR ensemble roadmap (#712 follow-up, 2026-12-19)
+
+- **Cleanroom boundary**: Independently engineered in C++/ggml from public ASR literature
+  (Fiscus ROVER / Medoid-Pivot Word Confusion Networks, Minimum Bayes Risk fusion,
+  agreement-gated cascades, observation-adding speech enhancement, teacher-forced NLL
+  cross-scoring, constrained span-level GER, and reference-free reverse TTS acoustic
+  grounding). No code, prompts, schemas, or weights transplanted from any third-party
+  ensemble repo (`AISpeech/aispeech-ASR-pro-1212-hf`, `ishiki-labs/ishiki-asr-1.0`, etc.).
+- **Foundation**: PR #720 (`src/core/asr_ensemble.h`: ROVER DP alignment, confidence-weighted
+  voting, comparison JSON, MOSS-Transcribe-Diarize speaker-turn transfer).
+
+- [ ] **ENS01 (P1; CLAIMED on `feat/ensemble-medoid-cascade`) — Medoid-Pivot WCN, CJK/Unicode ROVER, and 2-Model Agreement-Gated Cascade.**
+  Upgrade `src/core/asr_ensemble.h` and CLI (`--ensemble-models`, `--ensemble-cascade`,
+  `--ensemble-agree-threshold`, `--ensemble-tokenizer`) so:
+  1. Pivot selection chooses the **medoid hypothesis** (minimum sum of normalized edit
+     distances to all other hypotheses) instead of blindly anchoring on hypothesis 0,
+     making ROVER order-invariant and resilient when model #1 hallucinates.
+  2. Tokenization supports Unicode-aware CJK/script splitting (character-level for CJK
+     ideographs/kana/hangul, word-level for space-delimited scripts) so ROVER consensus
+     works cleanly on ZH/JA/KO and mixed-script transcripts.
+  3. `--ensemble-cascade` runs the first two (ideally heterogeneous-paradigm) models and
+     **early-exits** without loading/running models 3..N whenever Stage-1 normalized
+     agreement meets `--ensemble-agree-threshold` (default `1.0`, exact normalized match),
+     recording `cascade_early_exit`, `stage1_agreement`, and `models_executed` in the
+     comparison JSON.
+  **DoD:** deterministic unit tests covering medoid pivot stability under hypothesis
+  permutation, CJK + mixed-script ROVER alignment/voting, cascade early-exit vs escalation
+  telemetry, and CLI flag parsing (`-Wall -Wextra -Werror`, `clang-format` clean).
+
+- [ ] **ENS02 (P1; CLAIMED on `feat/ensemble-medoid-cascade`) — SNR-Gated Speech Enhancement with Observation Adding (`--denoise-mix`, `--denoise-snr-gate`).**
+  Add a zero-overhead frame-energy SNR estimator (`src/core/audio_snr.h` or `crispasr_audio`)
+  and dry/wet observation-adding mixer so `--denoise` / neural enhancement can be gated by
+  estimated SNR (`--denoise-snr-gate <dB>`, skipping enhancement with `0.00s` overhead on
+  clean audio) and blended with the original signal (`--denoise-mix <0..1>`, e.g. `0.5`
+  observation adding to suppress denoiser distortion on ASR).
+  **DoD:** deterministic unit tests on synthetic clean vs noisy waveforms verifying SNR
+  estimation monotonicity, clean-speech bypass, exact dry/wet blending math, and CLI flag
+  wiring.
+
+- [ ] **ENS03 (P2; OPEN) — Cross-Model Teacher-Forced NLL Rescoring (Bayes-MBR).**
+  Expose an optional `score_hypothesis(audio, text) -> mean_nll` hook on autoregressive ASR
+  backends (Whisper, Qwen3-ASR, Granite-Speech, Cohere-Transcribe) so disagreeing ensemble
+  candidates can be cross-scored in a single parallel prefill pass and fused via
+  length-calibrated posterior weights inside the Medoid-Pivot WCN.
+
+- [ ] **ENS04 (P2; OPEN) — Constrained Span-Level Generative Error Correction (GER).**
+  Reuse CrispASR's `llama` / Audio-LLM path to arbitrate *only* the disagreeing confusion-network
+  slots (with local context and optional user glossary/hotwords) rather than unconstrained
+  full-transcript rewriting, preventing semantic over-correction and hallucination.
+
+- [ ] **ENS05 (P3; OPEN, R&D) — Reference-Free Reverse Acoustic Grounding (TTS Verification).**
+  Leverage CrispASR's native TTS/audio-LM backends (e.g. CosyVoice / Qwen3-TTS) to compute
+  reverse acoustic likelihood $-\log P_{\text{TTS}}(x_{\text{tok}} \mid y)$ on disagreeing
+  ASR hypotheses as a local, reference-free acoustic verifier in C++/ggml.
+
 ### TTS roadmap — candidate backends & EU AI Act low-risk guardrail (2026-12-19)
 
 - **EU AI Act low-risk guardrail (mandatory for all TTS/audio work)**:
