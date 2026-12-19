@@ -1,3 +1,25 @@
+### TTS roadmap — candidate backends & EU AI Act low-risk guardrail (2026-12-19)
+
+- **EU AI Act low-risk guardrail (mandatory for all TTS/audio work)**:
+  - CrispASR must remain strictly low-risk general-purpose speech synthesis/recognition.
+  - **Do NOT implement, expose, or enable emotion recognition, affect classification, or biometric emotional-state inference** from input or reference audio (EU AI Act Art. 5(1)(f) / Annex III prohibited & high-risk scope).
+  - Any expressive/prosody/style conditioning must remain **strictly explicit, user-supplied text/style prompts or acoustic controls for speech generation**, never inferred from a speaker's voice and never exposed as an emotion-detection API or output label.
+  - If an upstream model bundles an emotion-classification or reference-audio emotion-extractor sub-module (e.g., IndexTTS-2), omit/disable that sub-module and expose only neutral/explicit acoustic or duration controls — or defer the model if its architecture cannot cleanly separate synthesis from emotion inference.
+
+- **Tier 1 — High-impact missing TTS backends** (20 of top 28 HF TTS labs are already supported):
+  - `fishaudio/s2-pro`: Dual-AR transformer + FireflyGAN/DAC vocoder, multilingual zero-shot cloning & explicit user-prompted style tags (top-priority gap).
+  - `gradium/phonon-31m-en`: Ultra-compact 31M real-time English TTS (distinct from `phonon2` ASR); high value for CPU/mobile/WASM.
+  - `neuphonic/neutts-air`: 0.5B Qwen2-based on-device voice-cloning TTS + NeuCodec; designed for fast CPU/GGUF inference.
+  - `bosonai/higgs-tts-3-4b`: Boson AI multi-speaker/expressive TTS (companion to existing `higgs-stt`).
+
+- **Tier 2 — Low-effort additions reusing existing backends**:
+  - `ai4bharat/indic-parler-tts`: 21 Indian languages on the existing `parler-tts` architecture (converter/tokenizer/registry verification).
+  - `maya-research/maya1`: 3B Llama AR + SNAC 24 kHz codec (reuses `orpheus` / `orpheus_snac.h` patterns).
+
+- **Tier 3 — Conditional / lower priority**:
+  - `IndexTeam/IndexTTS-2`: Upgrade over existing `IndexTTS-1.5` (duration/prosody control) — **only** under the EU AI Act guardrail above (no audio-based emotion recognition/extraction).
+  - Explicitly deprioritized: `coqui/XTTS-v2` (older 2023 architecture, CPML non-commercial license), `facebook/seamless-streaming` (S2ST/MT, CC-BY-NC-4.0).
+
 ### Cohere v2 word timestamps on short chunks
 
 - `fix/cohere-v2-ctc-timestamps` (2026-12-18) splits CTC frames only when
