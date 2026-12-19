@@ -2662,39 +2662,6 @@ static std::string crispasr_stream_common_speaker(const std::vector<crispasr_seg
     return spk;
 }
 
-int crispasr_run_lid_only(const whisper_params& params) {
-    if (params.fname_inp.empty()) {
-        fprintf(stderr, "crispasr: error: --detect-language requires audio input\n");
-        return 2;
-    }
-    if (params.lid_backend == "off" || params.lid_backend == "none" || params.lid_backend == "probe" ||
-        params.lid_backend == "self") {
-        fprintf(stderr, "crispasr: error: standalone --detect-language requires an external LID backend\n");
-        return 2;
-    }
-
-    int rc = 0;
-    for (const std::string& path : params.fname_inp) {
-        std::vector<float> samples;
-        std::vector<std::vector<float>> stereo;
-        if (!read_audio_data(path, samples, stereo, false) || samples.empty()) {
-            fprintf(stderr, "crispasr: error: failed to read audio '%s'\n", path.c_str());
-            rc = 20;
-            continue;
-        }
-        crispasr_lid_result lid;
-        if (!crispasr_detect_language_cli(samples.data(), (int)samples.size(), params, lid) || lid.lang_code.empty()) {
-            fprintf(stderr, "crispasr: error: language detection failed for '%s'\n", path.c_str());
-            rc = 21;
-            continue;
-        }
-        fprintf(stdout, "lang=%s\tconfidence=%.6f\tsource=%s\tfile=%s\n", lid.lang_code.c_str(), lid.confidence,
-                lid.source.c_str(), path.c_str());
-    }
-    crispasr_lid_free_cache();
-    return rc;
-}
-
 // Issue #712: sequential multi-model ASR ensemble (ROVER voting).
 // Runs each model spec one at a time on the same audio so peak RAM/VRAM stays
 // bounded to a single loaded model, combines hypotheses via ROVER, optionally
@@ -2874,6 +2841,39 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                                 params.language, params.output_jsn_full, nullptr);
     }
 
+    return rc;
+}
+
+int crispasr_run_lid_only(const whisper_params& params) {
+    if (params.fname_inp.empty()) {
+        fprintf(stderr, "crispasr: error: --detect-language requires audio input\n");
+        return 2;
+    }
+    if (params.lid_backend == "off" || params.lid_backend == "none" || params.lid_backend == "probe" ||
+        params.lid_backend == "self") {
+        fprintf(stderr, "crispasr: error: standalone --detect-language requires an external LID backend\n");
+        return 2;
+    }
+
+    int rc = 0;
+    for (const std::string& path : params.fname_inp) {
+        std::vector<float> samples;
+        std::vector<std::vector<float>> stereo;
+        if (!read_audio_data(path, samples, stereo, false) || samples.empty()) {
+            fprintf(stderr, "crispasr: error: failed to read audio '%s'\n", path.c_str());
+            rc = 20;
+            continue;
+        }
+        crispasr_lid_result lid;
+        if (!crispasr_detect_language_cli(samples.data(), (int)samples.size(), params, lid) || lid.lang_code.empty()) {
+            fprintf(stderr, "crispasr: error: language detection failed for '%s'\n", path.c_str());
+            rc = 21;
+            continue;
+        }
+        fprintf(stdout, "lang=%s\tconfidence=%.6f\tsource=%s\tfile=%s\n", lid.lang_code.c_str(), lid.confidence,
+                lid.source.c_str(), path.c_str());
+    }
+    crispasr_lid_free_cache();
     return rc;
 }
 
