@@ -22,6 +22,7 @@
 #include "core/gpu_backend_pref.h"
 #include "core/dither.h"
 #include "core/mel.h"
+#include "core/parallel_for.h"
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
@@ -36,12 +37,16 @@
 #include "gguf.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -119,8 +124,12 @@ struct model {
 } // namespace
 
 struct cohere_v2_context {
-    cohere_v2_context_params params;
-    model m;
+    // Batch workers borrow the caller's loaded weights until the dispatch joins.
+    explicit cohere_v2_context(model* shared = nullptr) : m(shared ? *shared : owned) {}
+    cohere_v2_context_params params{};
+    model owned;
+    model& m;
+    int batch_workers = 1;
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     // CPU only, CRISPASR_COHERE_V2_CPU_BLAS=1: the encoder's F16/F32-weight matmuls go to ggml's BLAS backend
     // (Accelerate / OpenBLAS); everything else stays on the CPU backend.
@@ -604,6 +613,16 @@ bool ensure_sched(cohere_v2_context* c) {
     return c->sched != nullptr;
 }
 
+// The pinned ggml allocator updates process-wide trace counters even when tracing
+// is off. Serialize allocation between batch workers, never graph execution.
+bool allocate_graph(cohere_v2_context* c, ggml_backend_sched_t sched, ggml_cgraph* gf) {
+    if (c->batch_workers == 1)
+        return ggml_backend_sched_alloc_graph(sched, gf);
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    return ggml_backend_sched_alloc_graph(sched, gf);
+}
+
 bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
     if (!ensure_sched(c))
         return false;
@@ -622,7 +641,7 @@ bool compute(cohere_v2_context* c, ggml_cgraph* gf, const char* what) {
             ggml_backend_sched_set_tensor_backend(
                 c->sched, n, wide && ggml_backend_supports_op(c->backend_blas, n) ? c->backend_blas : c->backend_cpu);
         }
-    if (!ggml_backend_sched_alloc_graph(c->sched, gf)) {
+    if (!allocate_graph(c, c->sched, gf)) {
         // A failed split can leave source rewrites pending. Discard the scheduler
         // before another graph overwrites this one's arena.
         ggml_backend_sched_free(c->sched);
@@ -648,7 +667,7 @@ void get(ggml_cgraph* gf, const char* name, float* dst, size_t n) {
 
 // ---- front end ---------------------------------------------------------------
 
-std::vector<float> compute_mel(const model& m, const float* samples, int n, int& T) {
+std::vector<float> compute_mel(const model& m, const float* samples, int n, int& T, int n_threads = 0) {
     const auto& hp = m.hp;
     // Dither as in the checkpoint's feature extractor: N(0, dither^2) noise on every sample, seeded by the chunk's
     // length so it is deterministic. Without it digital silence (all zeros) makes every mel bin the same constant,
@@ -671,6 +690,7 @@ std::vector<float> compute_mel(const model& m, const float* samples, int n, int&
     for (int i = 1; i < n; i++)
         pe[i] = samples[i] - hp.preemph * samples[i - 1];
     core_mel::Params p;
+    p.n_threads = n_threads;
     p.n_fft = hp.n_fft;
     p.hop_length = hp.hop;
     p.win_length = hp.win;
@@ -1185,6 +1205,8 @@ bool fuse_decoder_weights(cohere_v2_context* c, bool qkv, bool gate_up) {
         for (auto* t : gr)
             rows += t->ne[1];
         out.push_back(ggml_new_tensor_2d(c->fuse_ctx, gr[0]->type, gr[0]->ne[0], rows));
+        // ggml names unnamed leaves on first graph construction, possibly on several workers.
+        ggml_format_name(out.back(), "fused_%zu", out.size());
     }
     c->fuse_buf = ggml_backend_alloc_ctx_tensors(c->fuse_ctx, c->backend);
     if (!c->fuse_buf)
@@ -1299,7 +1321,7 @@ bool decoder_step_cached(cohere_v2_context* c, int32_t tok, int n_past, std::vec
         dc.gf = ggml_new_graph_custom(dc.g, kGraphNodes, false);
         build_decoder(c, dc.g, dc.gf, 1, n_past, lk);
         ggml_backend_sched_reset(dc.sched);
-        if (!ggml_backend_sched_alloc_graph(dc.sched, dc.gf)) {
+        if (!allocate_graph(c, dc.sched, dc.gf)) {
             ggml_backend_sched_free(dc.sched);
             dc.sched = nullptr;
             fprintf(stderr, "%s: cached decoder graph alloc failed\n", kTag);
@@ -2551,9 +2573,13 @@ bool retry_repetitive_decode(cohere_v2_context* c, const float* enc, int T_enc, 
         return false;
     std::vector<int32_t> retry_ids;
     std::vector<float> retry_lp;
+    struct restore_beam {
+        int& beam;
+        int saved;
+        ~restore_beam() { beam = saved; }
+    } restore{c->params.beam_size, requested_beam};
     c->params.beam_size = 5;
     const bool ok = greedy(c, enc, T_enc, prompt, c->params.max_new_tokens, retry_ids, &retry_lp, nullptr);
-    c->params.beam_size = requested_beam;
     if (!ok || retry_ids.empty() || excessive_repetition(retry_ids) || detok(c->m, retry_ids).empty())
         return false;
     ids.swap(retry_ids);
@@ -2757,6 +2783,93 @@ template <typename T> T* dup_vec(const std::vector<T>& v) {
     return r;
 }
 
+// Retain only the transcript and timing data, never the encoder output of past batches.
+struct decoded_piece {
+    int frames;
+    std::string text;
+    std::vector<int32_t> ids;
+    std::vector<float> lp;
+    std::vector<word_time> words;
+    std::string align_error;
+};
+
+cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vector<decoded_piece>>& batches,
+                                  const std::string& lang, bool want_words) {
+    std::vector<int32_t> all_ids;
+    std::vector<float> all_lp;
+    std::vector<std::string> texts;
+    std::vector<word_time> words;
+    std::string align_error;
+    double offset_s = 0.0;
+    for (const auto& batch : batches) {
+        for (const auto& st : batch) {
+            if (!st.text.empty())
+                texts.push_back(st.text);
+            for (const auto& w : st.words)
+                words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
+            if (!st.align_error.empty())
+                align_error += (align_error.empty() ? "" : " ") + st.align_error;
+            // Use spectrogram length even for silence and failed alignment.
+            offset_s += st.frames * (double)hp.hop / hp.sample_rate;
+            all_ids.insert(all_ids.end(), st.ids.begin(), st.ids.end());
+            all_lp.insert(all_lp.end(), st.lp.begin(), st.lp.end());
+        }
+    }
+    std::string joined;
+    for (auto& t : texts)
+        joined += t;
+    const std::string sep = no_space_language(lang, joined) ? "" : " ";
+    std::string text;
+    for (size_t i = 0; i < texts.size(); i++)
+        text += (i ? sep : "") + texts[i];
+    auto* r = (cohere_v2_result*)calloc(1, sizeof(cohere_v2_result));
+    r->text = strdup(text.c_str());
+    snprintf(r->language, sizeof(r->language), "%s", lang.c_str());
+    r->n_tokens = (int)all_ids.size();
+    r->tokens = dup_vec(all_ids);
+    r->token_logprobs = dup_vec(all_lp);
+    if (want_words) {
+        r->n_words = (int)words.size();
+        r->words = (cohere_v2_word*)calloc(std::max<size_t>(1, words.size()), sizeof(cohere_v2_word));
+        for (size_t i = 0; i < words.size(); i++) {
+            r->words[i].text = strdup(words[i].word.c_str());
+            // whole 10 ms frames: rounding only removes float noise
+            r->words[i].t0 = (float)(std::round(words[i].t0 * 100.0) / 100.0);
+            r->words[i].t1 = (float)(std::round(words[i].t1 * 100.0) / 100.0);
+        }
+        if (!align_error.empty())
+            r->align_error = strdup(align_error.c_str());
+    }
+    return r;
+}
+
+using batch_worker = std::unique_ptr<cohere_v2_context, decltype(&cohere_v2_free)>;
+
+batch_worker make_batch_worker(cohere_v2_context* src, int threads) {
+    batch_worker w(new cohere_v2_context(&src->m), cohere_v2_free);
+    w->params = src->params;
+    w->batch_workers = src->batch_workers;
+    w->backend = w->backend_cpu = core_cpu_backend::init();
+    if (!w->backend)
+        return batch_worker(nullptr, cohere_v2_free);
+    core_cpu_backend::set_n_threads(w->backend, threads);
+    w->compute_meta.resize(src->compute_meta.size());
+    w->direct_conv = src->direct_conv;
+    w->enc_flash = src->enc_flash;
+    w->fused_glu = src->fused_glu;
+    w->gqa_broadcast = src->gqa_broadcast;
+    w->batch_beam = src->batch_beam;
+    w->cross_f16 = src->cross_f16;
+    w->graph_cache = src->graph_cache;
+    w->step_cache.enabled = src->step_cache.enabled;
+    w->kstep_batch = src->kstep_batch;
+    w->view_kv = src->view_kv;
+    w->hotword_trie = src->hotword_trie;
+    w->hotword_boost = src->hotword_boost;
+    w->frequency_penalty = src->frequency_penalty;
+    return w;
+}
+
 } // namespace
 
 extern "C" struct cohere_v2_context_params cohere_v2_context_default_params(void) {
@@ -2892,12 +3005,12 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         ggml_backend_buffer_free(c->kcarry_buf);
     if (c->kcarry_ctx)
         ggml_free(c->kcarry_ctx);
-    if (c->m.buf)
-        core_gguf::release_weight_buffer(c->m.buf);
-    if (c->m.buf_cpu)
-        core_gguf::release_weight_buffer(c->m.buf_cpu);
-    if (c->m.ctx)
-        ggml_free(c->m.ctx);
+    if (c->owned.buf)
+        core_gguf::release_weight_buffer(c->owned.buf);
+    if (c->owned.buf_cpu)
+        core_gguf::release_weight_buffer(c->owned.buf_cpu);
+    if (c->owned.ctx)
+        ggml_free(c->owned.ctx);
     if (c->backend_blas)
         ggml_backend_free(c->backend_blas);
     if (c->backend_cpu && c->backend_cpu != c->backend)
@@ -2926,6 +3039,11 @@ extern "C" void cohere_v2_set_beam_size(struct cohere_v2_context* c, int beam_si
 extern "C" void cohere_v2_set_chunk_seconds(struct cohere_v2_context* c, int seconds) {
     if (c)
         c->chunk_s = std::max(0, seconds);
+}
+
+extern "C" void cohere_v2_set_batch_workers(struct cohere_v2_context* c, int workers) {
+    if (c)
+        c->batch_workers = std::max(1, workers);
 }
 
 extern "C" void cohere_v2_set_frequency_penalty(struct cohere_v2_context* c, float penalty) {
@@ -3021,58 +3139,72 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_ex(struct cohere_v2_con
     return cohere_v2_transcribe_with_timestamps(c, samples, n, language, mode, true);
 }
 
-extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct cohere_v2_context* c,
+extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct cohere_v2_context* ctx,
                                                                          const float* samples, int n,
                                                                          const char* language, const char* mode,
-                                                                         bool word_timestamps) {
-    transcription_workspace workspace{c};
-    const auto& hp = c->m.hp;
+                                                                         bool word_timestamps) try {
+    transcription_workspace workspace{ctx};
+    const auto& hp = ctx->m.hp;
     std::vector<int32_t> prompt;
-    if (!build_prompt(c->m, language, mode, prompt)) {
+    if (!build_prompt(ctx->m, language, mode, prompt)) {
         fprintf(stderr, "%s: unsupported language '%s' or mode '%s'\n", kTag, language ? language : "",
                 mode ? mode : "");
         return nullptr;
     }
-    std::vector<int32_t> all_ids;
-    std::vector<float> all_lp;
-    std::vector<std::string> texts;
-    std::vector<word_time> words;
-    std::string align_error;
-    const bool want_words = c->params.word_timestamps && word_timestamps;
+    const bool want_words = ctx->params.word_timestamps && word_timestamps;
     const std::string lang = (language && *language) ? language : "auto";
-    double offset_s = 0.0;
     using clk = std::chrono::steady_clock;
     static const bool bench = std::getenv("CRISPASR_COHERE_V2_BENCH") != nullptr;
     auto ms = [](clk::time_point x, clk::time_point y) {
         return std::chrono::duration<double, std::milli>(y - x).count();
     };
-    const int clip_s = c->chunk_s > 0 ? std::min(c->chunk_s, hp.max_clip_s) : hp.max_clip_s;
+    const int clip_s = ctx->chunk_s > 0 ? std::min(ctx->chunk_s, hp.max_clip_s) : hp.max_clip_s;
     const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s);
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
-        (c->batch > 1 && c->params.beam_size <= 1 && !c->flash && spans.size() > 1) ? (size_t)c->batch : 1;
-    auto encode = [&](chunk_state& st) {
-        const auto t0 = clk::now();
-        st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T);
-        const auto t1 = clk::now();
-        const bool ok = st.T > 0 && run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
-                                                want_words ? &st.h_ctc : nullptr, want_words ? &st.h_wb : nullptr);
-        st.mel_ms = ms(t0, t1);
-        st.enc_ms = ms(t1, clk::now());
-        return ok;
-    };
-    auto decode_part = [&](chunk_state& st) {
-        if (!encode(st))
-            return false;
-        const auto t0 = clk::now();
-        if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
-            return false;
-        retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
-        st.dec_ms = ms(t0, clk::now());
-        return true;
-    };
-    for (size_t g0 = 0; g0 < spans.size(); g0 += group) {
+        (ctx->batch > 1 && ctx->params.beam_size <= 1 && !ctx->flash && spans.size() > 1) ? (size_t)ctx->batch : 1;
+    const int n_batches = (int)((spans.size() + group - 1) / group);
+    int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
+    // Step-cache and single-sequence K-step allocate directly, outside allocate_graph.
+    if (workers > 1 &&
+        (ctx->backend != ctx->backend_cpu || ctx->backend_blas || ctx->step_cache.enabled || ctx->kstep > 1)) {
+        fprintf(stderr, "%s: parallel batches require CPU without BLAS, STEP_CACHE or KSTEP; using one worker\n", kTag);
+        workers = 1;
+    }
+    const int threads = ctx->params.n_threads > 0 ? ctx->params.n_threads : 4;
+    std::vector<batch_worker> extra;
+    for (int i = 1; i < workers; ++i) {
+        extra.push_back(make_batch_worker(ctx, threads));
+        if (!extra.back()) {
+            fprintf(stderr, "%s: failed to initialize batch worker; using one worker\n", kTag);
+            extra.clear();
+            workers = 1;
+            break;
+        }
+    }
+    const int mel_threads = workers > 1 ? threads : 0;
+    auto run_batch = [&](cohere_v2_context* c, size_t g0, std::vector<decoded_piece>& result) {
+        auto encode = [&](chunk_state& st) {
+            const auto t0 = clk::now();
+            st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T, mel_threads);
+            const auto t1 = clk::now();
+            const bool ok = st.T > 0 && run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
+                                                    want_words ? &st.h_ctc : nullptr, want_words ? &st.h_wb : nullptr);
+            st.mel_ms = ms(t0, t1);
+            st.enc_ms = ms(t1, clk::now());
+            return ok;
+        };
+        auto decode_part = [&](chunk_state& st) {
+            if (!encode(st))
+                return false;
+            const auto t0 = clk::now();
+            if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+                return false;
+            retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+            st.dec_ms = ms(t0, clk::now());
+            return true;
+        };
         const size_t g1 = std::min(spans.size(), g0 + group);
         std::vector<chunk_state> cs(g1 - g0);
         for (size_t k = 0; k < cs.size(); k++) {
@@ -3080,11 +3212,11 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             st.a = spans[g0 + k].first;
             st.b = spans[g0 + k].second;
             if (!encode(st))
-                return nullptr;
+                return false;
             if (group == 1) {
                 const auto t_dec = clk::now();
                 if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
-                    return nullptr;
+                    return false;
                 st.dec_ms = ms(t_dec, clk::now());
             }
         }
@@ -3100,10 +3232,10 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             const auto t_dec = clk::now();
             if (cs.size() == 1) { // a lone last chunk: the single-sequence path
                 if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr))
-                    return nullptr;
+                    return false;
             } else {
                 if (!greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps))
-                    return nullptr;
+                    return false;
                 for (size_t k = 0; k < cs.size(); k++) {
                     cs[k].ids = std::move(outs[k]);
                     cs[k].lp = std::move(lps[k]);
@@ -3149,24 +3281,18 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         }
         for (auto& st : done) {
             const auto t_ts = clk::now();
-            const std::string t = detok(c->m, st.ids);
+            result.emplace_back();
+            auto& piece = result.back();
+            piece.frames = st.T;
+            piece.text = detok(c->m, st.ids);
+            const auto& t = piece.text;
             if (c->params.verbosity > 1)
                 fprintf(stderr, "%s: chunk %.2f-%.2f s, %d frames, %zu tokens: %s\n", kTag,
                         st.a / (double)hp.sample_rate, st.b / (double)hp.sample_rate, st.T_enc, st.ids.size(),
                         t.c_str());
-            if (!t.empty())
-                texts.push_back(t);
-            if (want_words && !t.empty()) {
-                std::vector<word_time> cw;
-                std::string err;
-                if (align_words(c, t, lang, st.mel.data(), st.T, st.h_ctc, st.h_wb, st.T_enc,
-                                c->params.timestamp_mode != COHERE_V2_TIMESTAMPS_CTC, cw, err)) {
-                    for (auto& w : cw)
-                        words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
-                } else {
-                    align_error += (align_error.empty() ? "" : " ") + err;
-                }
-            }
+            if (want_words && !t.empty())
+                align_words(c, t, lang, st.mel.data(), st.T, st.h_ctc, st.h_wb, st.T_enc,
+                            c->params.timestamp_mode != COHERE_V2_TIMESTAMPS_CTC, piece.words, piece.align_error);
             if (bench) {
                 fprintf(stderr,
                         "%s: bench %.2f s audio: mel %.0f ms, encoder %.0f ms, decode %.0f ms (%zu tokens, %.1f "
@@ -3186,38 +3312,31 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                             c->kstep_runs, c->kstep_used);
                 c->kstep_runs = c->kstep_used = 0;
             }
-            // the processor offsets each chunk by its spectrogram length
-            offset_s += st.T * (double)hp.hop / hp.sample_rate;
-            all_ids.insert(all_ids.end(), st.ids.begin(), st.ids.end());
-            all_lp.insert(all_lp.end(), st.lp.begin(), st.lp.end());
+            piece.ids = std::move(st.ids);
+            piece.lp = std::move(st.lp);
         }
-    }
-    std::string joined;
-    for (auto& t : texts)
-        joined += t;
-    const std::string sep = no_space_language(lang, joined) ? "" : " ";
-    std::string text;
-    for (size_t i = 0; i < texts.size(); i++)
-        text += (i ? sep : "") + texts[i];
-    auto* r = (cohere_v2_result*)calloc(1, sizeof(cohere_v2_result));
-    r->text = strdup(text.c_str());
-    snprintf(r->language, sizeof(r->language), "%s", (language && *language) ? language : "auto");
-    r->n_tokens = (int)all_ids.size();
-    r->tokens = dup_vec(all_ids);
-    r->token_logprobs = dup_vec(all_lp);
-    if (want_words) {
-        r->n_words = (int)words.size();
-        r->words = (cohere_v2_word*)calloc(std::max<size_t>(1, words.size()), sizeof(cohere_v2_word));
-        for (size_t i = 0; i < words.size(); i++) {
-            r->words[i].text = strdup(words[i].word.c_str());
-            // whole 10 ms frames: rounding only removes float noise
-            r->words[i].t0 = (float)(std::round(words[i].t0 * 100.0) / 100.0);
-            r->words[i].t1 = (float)(std::round(words[i].t1 * 100.0) / 100.0);
+        return true;
+    };
+
+    std::vector<std::vector<decoded_piece>> batches(n_batches);
+    std::atomic<bool> failed{false};
+    core_parallel::for_each_task(n_batches, workers, [&](int i, int slot) {
+        auto* worker = slot ? extra[slot - 1].get() : ctx;
+        try {
+            if (!failed.load() && !run_batch(worker, i * group, batches[i]))
+                failed.store(true);
+        } catch (const std::exception& e) {
+            failed.store(true);
+            fprintf(stderr, "%s: batch failed: %s\n", kTag, e.what());
+            free_workspace(worker);
         }
-        if (!align_error.empty())
-            r->align_error = strdup(align_error.c_str());
-    }
-    return r;
+    });
+    if (failed.load())
+        return nullptr;
+    return assemble_result(hp, batches, lang, want_words);
+} catch (const std::exception& e) {
+    fprintf(stderr, "%s: transcription failed: %s\n", kTag, e.what());
+    return nullptr;
 }
 
 extern "C" void cohere_v2_result_free(struct cohere_v2_result* r) {

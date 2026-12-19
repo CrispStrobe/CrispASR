@@ -32,6 +32,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_cohere_v2_backend();
 
 struct cohere_v2_context {};
 static cohere_v2_context the_ctx;
+static int workers = 0;
 static std::vector<std::vector<std::string>> lists; // one per cohere_v2_set_hotwords call
 static std::vector<float> boosts;
 
@@ -51,6 +52,7 @@ void cohere_v2_set_hotwords(cohere_v2_context*, const char** words, int n, float
 }
 void cohere_v2_set_frequency_penalty(cohere_v2_context*, float) {}
 void cohere_v2_set_chunk_seconds(cohere_v2_context*, int) {}
+void cohere_v2_set_batch_workers(cohere_v2_context*, int n) { workers = n; }
 cohere_v2_result* cohere_v2_transcribe_with_timestamps(cohere_v2_context*, const float*, int, const char*,
                                                        const char*, bool) {
     return nullptr;
@@ -58,7 +60,6 @@ cohere_v2_result* cohere_v2_transcribe_with_timestamps(cohere_v2_context*, const
 void cohere_v2_result_free(cohere_v2_result*) {}
 const char* cohere_v2_token_text(cohere_v2_context*, int) { return ""; }
 }
-bool crispasr_backend_should_use_gpu(const whisper_params&) { return false; }
 
 static void require(bool ok, const char* what) {
     if (!ok) {
@@ -80,6 +81,38 @@ int main() {
     whisper_params startup;
     startup.model = "stub.gguf";
     startup.no_prints = true;
+
+    // Only an offline CPU file can spend the processor budget on native batches.
+    {
+        auto b = crispasr_make_cohere_v2_backend();
+        auto p = startup;
+        p.fname_inp = {"one.wav"};
+        p.use_gpu = false;
+        p.n_processors = 2;
+        require(b->init(p), "CPU init");
+        require(b->capabilities() & CAP_PARALLEL_PROCESSORS, "processor capability");
+        transcribe(*b, p);
+        require(workers == 2, "two CPU batch workers");
+        auto serial = [&](whisper_params q) {
+            workers = 0;
+            transcribe(*b, q);
+            require(workers == 1, "no nested workers");
+        };
+        for (auto flag : {&whisper_params::vad, &whisper_params::stream, &whisper_params::mic,
+                          &whisper_params::server, &whisper_params::use_gpu}) {
+            auto q = p;
+            q.*flag = true;
+            serial(q);
+        }
+        auto q = p;
+        q.vad_model = "vad.gguf";
+        serial(q);
+        q = p;
+        q.vad_import_file = "slices.json";
+        serial(q);
+        p.fname_inp.push_back("two.wav");
+        serial(p);
+    }
 
     // No startup list: a plain request decodes with none, a request's own list applies
     // to it alone, and the next plain request clears it again.

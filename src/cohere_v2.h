@@ -76,6 +76,8 @@ void cohere_v2_set_beam_size(struct cohere_v2_context* ctx, int beam_size); // <
 void cohere_v2_set_frequency_penalty(struct cohere_v2_context* ctx, float penalty);
 // Longest chunk the model decodes at once, in seconds; 0 (default) = the model's maximum (35), which is also the cap.
 void cohere_v2_set_chunk_seconds(struct cohere_v2_context* ctx, int seconds);
+// Maximum simultaneous native greedy batches on CPU. Default 1. Each worker uses n_threads.
+void cohere_v2_set_batch_workers(struct cohere_v2_context* ctx, int workers);
 // Contextual biasing, with the same arguments as parakeet_set_hotwords: in greedy decoding `boost` (default 2)
 // is added to a starting token with at least two Unicode letters or numbers. Each continuation gets 2 * boost,
 // even after a weaker start. Each matching "word^weight" adds its weight once upon completion.

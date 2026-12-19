@@ -36,7 +36,7 @@ public:
 
     uint32_t capabilities() const override {
         return CAP_TIMESTAMPS_NATIVE | CAP_WORD_TIMESTAMPS | CAP_LANGUAGE_DETECT | CAP_TOKEN_CONFIDENCE |
-               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_BEAM_SEARCH;
+               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_BEAM_SEARCH | CAP_PARALLEL_PROCESSORS;
     }
 
     bool init(const whisper_params& p) override {
@@ -77,6 +77,11 @@ public:
         apply_hotwords(params); // per request in server mode
         cohere_v2_set_frequency_penalty(ctx_, params.frequency_penalty);
         cohere_v2_set_chunk_seconds(ctx_, params.chunk_seconds_explicit ? params.chunk_seconds : 0);
+        // File and VAD dispatch already spend the processor budget on separate instances.
+        const bool single_file = params.fname_inp.size() == 1 && !params.stream && !params.mic && !params.server &&
+                                 !params.vad && params.vad_model.empty() && params.vad_import_file.empty();
+        cohere_v2_set_batch_workers(ctx_,
+                                    single_file && !crispasr_backend_should_use_gpu(params) ? params.n_processors : 1);
         const char* mode = params.transcript_mode.empty() ? nullptr : params.transcript_mode.c_str();
         cohere_v2_result* r =
             cohere_v2_transcribe_with_timestamps(ctx_, samples, n_samples, lang, mode, wants_word_timestamps(params));

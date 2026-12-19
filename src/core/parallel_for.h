@@ -97,6 +97,16 @@ inline int resolve_threads_for_work(int n_items, int n_threads, uint64_t work_pe
     return (int)std::min<uint64_t>((uint64_t)budget, useful);
 }
 
+// A later thread launch or the caller's own work can throw after a worker
+// has started. Join before unwinding destroys a joinable std::thread.
+struct join_on_exit {
+    std::vector<std::thread>& pool;
+    ~join_on_exit() {
+        for (auto& t : pool)
+            t.join();
+    }
+};
+
 // fn(begin, end) over contiguous blocks partitioning [0, n_items).
 template <typename F> void for_each_chunk(int n_items, int n_threads, F&& fn) {
     if (n_items <= 0)
@@ -108,6 +118,7 @@ template <typename F> void for_each_chunk(int n_items, int n_threads, F&& fn) {
     }
     const int chunk = n_items / nt + (n_items % nt != 0);
     std::vector<std::thread> pool;
+    join_on_exit join{pool};
     pool.reserve((size_t)nt - 1);
     for (int t = 1; t < nt; t++) {
         const int64_t start = (int64_t)t * chunk;
@@ -118,8 +129,6 @@ template <typename F> void for_each_chunk(int n_items, int n_threads, F&& fn) {
         pool.emplace_back([&fn, a, b]() { fn(a, b); });
     }
     fn(0, std::min(n_items, chunk)); // calling thread takes the first block
-    for (auto& t : pool)
-        t.join();
 }
 
 // Work-aware variant for CPU kernels. Reuse an OpenMP team when available;
@@ -169,12 +178,16 @@ template <typename F> void for_each_task(int n_tasks, int n_threads, F&& fn) {
         }
     };
     std::vector<std::thread> pool;
+    join_on_exit join{pool};
     pool.reserve((size_t)nt - 1);
-    for (int t = 1; t < nt; t++)
-        pool.emplace_back(run, t);
-    run(0); // calling thread is slot 0
-    for (auto& t : pool)
-        t.join();
+    try {
+        for (int t = 1; t < nt; t++)
+            pool.emplace_back(run, t);
+        run(0); // calling thread is slot 0
+    } catch (...) {
+        next.store(n_tasks); // stop handing out work before joining
+        throw;
+    }
 }
 
 } // namespace core_parallel

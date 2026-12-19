@@ -14,10 +14,22 @@
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
 using namespace core_parallel;
+
+TEST_CASE("for_each_chunk joins started workers when the caller fails", "[parallel]") {
+    std::atomic<bool> finished{false};
+    auto fn = [&](int begin, int) {
+        if (begin == 0)
+            throw std::runtime_error("caller failure");
+        finished = true;
+    };
+    REQUIRE_THROWS_AS(for_each_chunk(2, 2, fn), std::runtime_error);
+    CHECK(finished.load());
+}
 
 TEST_CASE("for_each_chunk covers every item exactly once", "[parallel]") {
     for (int n : {1, 2, 3, 7, 8, 9, 64, 1000}) {
