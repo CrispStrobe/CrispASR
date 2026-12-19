@@ -2,9 +2,11 @@
 // comparison JSON) and speaker-turn timing transfer (MOSS-Transcribe-Diarize
 // turns projected onto another ASR model's segments).
 #include "core/asr_ensemble.h"
+#include "core/audio_snr.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -210,4 +212,148 @@ TEST_CASE("parse_ensemble_model_specs handles bare paths, backend prefixes, and 
     CHECK(specs[1].model == "auto");
     CHECK(specs[2].backend.empty());
     CHECK(specs[2].model == "C:\\models\\m.gguf");
+}
+
+TEST_CASE("ENS01: medoid-pivot WCN is resilient to outlier model 0 and invariant across permutations",
+          "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> base = {
+        {"outlier", "um uh completely hallucinated garbage transcript", {}},
+        {"parakeet", "the quick brown fox jumps", {}},
+        {"cohere", "the quick brown fox jumps", {}},
+    };
+
+    RoverOptions opts;
+    opts.use_medoid_pivot = true;
+    const auto r = rover_combine(base, opts);
+    CHECK(r.pivot_index == 1);
+    CHECK(r.consensus_text == "the quick brown fox jumps");
+
+    // All 6 permutations of the 3 hypotheses must yield the identical consensus.
+    std::vector<size_t> perm = {0, 1, 2};
+    do {
+        std::vector<EnsembleHypothesis> shuffled = {base[perm[0]], base[perm[1]], base[perm[2]]};
+        const auto sr = rover_combine(shuffled, opts);
+        CHECK(sr.consensus_text == "the quick brown fox jumps");
+    } while (std::next_permutation(perm.begin(), perm.end()));
+}
+
+TEST_CASE("ENS01: CJK, mixed-script, and explicit tokenizer modes align cleanly", "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> cjk = {
+        {"m1", "今天天气很好", {}},
+        {"m2", "今天天気很好", {}},
+        {"m3", "今天天气很好", {}},
+    };
+    const auto r = rover_combine(cjk);
+    CHECK(r.consensus_text == "今天天气很好");
+    CHECK(r.slots.size() == 6);
+
+    // Explicit Char tokenizer splits Latin text per character.
+    const auto char_toks = tokenize_text("hi ok", TokenizerMode::Char);
+    REQUIRE(char_toks.size() == 4);
+    CHECK(char_toks[0].text == "h");
+    CHECK(char_toks[1].text == "i");
+    CHECK(char_toks[2].text == "o");
+    CHECK(char_toks[3].text == "k");
+
+    // Explicit Whitespace tokenizer keeps unspaced CJK as a single token.
+    const auto ws_toks = tokenize_text("今天天气很好", TokenizerMode::Whitespace);
+    REQUIRE(ws_toks.size() == 1);
+    CHECK(ws_toks[0].text == "今天天气很好");
+}
+
+TEST_CASE("ENS01: 2-model agreement-gated cascade and comparison JSON telemetry", "[unit][issue-712]") {
+    EnsembleHypothesis h1{"parakeet", "Hello, world!", {}};
+    EnsembleHypothesis h2{"whisper", "hello world", {}};
+    EnsembleHypothesis h3{"cohere", "hello earth", {}};
+
+    double agree = 0.0;
+    CHECK(should_cascade_early_exit(h1, h2, 1.0, &agree));
+    CHECK(agree == 1.0);
+
+    double agree_partial = 0.0;
+    CHECK_FALSE(should_cascade_early_exit(h1, h3, 1.0, &agree_partial));
+    CHECK(agree_partial == 0.5);
+    CHECK(should_cascade_early_exit(h1, h3, 0.5, &agree_partial));
+
+    CascadeInfo ci;
+    ci.enabled = true;
+    ci.early_exit = true;
+    ci.agree_threshold = 1.0;
+    ci.stage1_agreement = agree;
+    ci.models_configured = 3;
+    ci.models_executed = 2;
+
+    const std::vector<EnsembleHypothesis> hyps = {h1, h2};
+    const auto rover = rover_combine(hyps);
+    const std::string json = build_comparison_json(hyps, rover, &ci);
+    CHECK(json.find("\"pivot_index\": 0") != std::string::npos);
+    CHECK(json.find("\"cascade\": {") != std::string::npos);
+    CHECK(json.find("\"early_exit\": true") != std::string::npos);
+    CHECK(json.find("\"models_configured\": 3") != std::string::npos);
+    CHECK(json.find("\"models_executed\": 2") != std::string::npos);
+}
+
+TEST_CASE("ENS02: SNR estimator monotonicity, clean-speech gate bypass, and observation adding", "[unit][issue-712]") {
+    constexpr int kRate = 16000;
+    constexpr size_t kSamples = kRate * 2; // 2 seconds
+
+    // Synthesize bursty speech-like signal (active 0.4s..1.4s, quiet elsewhere)
+    // with two different stationary noise floors.
+    auto make_signal = [&](float noise_amp) {
+        std::vector<float> buf(kSamples, 0.0f);
+        uint32_t rng = 0x12345678u;
+        for (size_t i = 0; i < kSamples; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            const float u = ((float)(rng >> 8) / 8388608.0f) - 1.0f; // [-1, 1]
+            float s = noise_amp * u;
+            if (i >= (size_t)(0.4 * kRate) && i < (size_t)(1.4 * kRate)) {
+                const float t = (float)i / (float)kRate;
+                s += 0.35f * std::sin(2.0f * 3.14159265f * 440.0f * t);
+            }
+            buf[i] = s;
+        }
+        return buf;
+    };
+
+    const auto clean = make_signal(0.002f); // very low noise floor
+    const auto noisy = make_signal(0.15f);  // heavy noise floor
+
+    const auto est_clean = core_audio_snr::estimate_speech_snr_db(clean.data(), clean.size(), kRate);
+    const auto est_noisy = core_audio_snr::estimate_speech_snr_db(noisy.data(), noisy.size(), kRate);
+    REQUIRE(est_clean.valid);
+    REQUIRE(est_noisy.valid);
+    CHECK(est_clean.snr_db > est_noisy.snr_db + 10.0f);
+
+    // Gate at 10 dB: clean speech bypasses, noisy speech triggers denoise.
+    const auto dec_clean = core_audio_snr::evaluate_denoise_gate(clean.data(), clean.size(), kRate, 10.0f, 0.5f);
+    const auto dec_noisy = core_audio_snr::evaluate_denoise_gate(noisy.data(), noisy.size(), kRate, 10.0f, 0.5f);
+    CHECK_FALSE(dec_clean.should_denoise);
+    CHECK(dec_noisy.should_denoise);
+
+    // Disabled gate (<= -100 dB) always denoises; mix == 0 always bypasses.
+    const auto dec_always = core_audio_snr::evaluate_denoise_gate(clean.data(), clean.size(), kRate, -1000.0f, 0.5f);
+    const auto dec_zero_mix = core_audio_snr::evaluate_denoise_gate(noisy.data(), noisy.size(), kRate, 10.0f, 0.0f);
+    CHECK(dec_always.should_denoise);
+    CHECK_FALSE(dec_zero_mix.should_denoise);
+
+    // Digital silence -> invalid SNR.
+    std::vector<float> silence(kSamples, 0.0f);
+    const auto est_sil = core_audio_snr::estimate_speech_snr_db(silence.data(), silence.size(), kRate);
+    CHECK_FALSE(est_sil.valid);
+
+    // Observation-adding dry/wet blend math (including in-place & clamping).
+    std::vector<float> orig = {1.0f, -1.0f, 0.4f, 0.0f};
+    std::vector<float> enh = {0.0f, 1.0f, 0.8f, 0.2f};
+    std::vector<float> out(4, 0.0f);
+    core_audio_snr::mix_observation_adding(orig.data(), enh.data(), out.data(), out.size(), 0.5f);
+    CHECK(std::fabs(out[0] - 0.5f) < 1e-6f);
+    CHECK(std::fabs(out[1] - 0.0f) < 1e-6f);
+    CHECK(std::fabs(out[2] - 0.6f) < 1e-6f);
+    CHECK(std::fabs(out[3] - 0.1f) < 1e-6f);
+
+    // In-place with out-of-range mix > 1.0 clamps to 1.0 (full enhanced).
+    std::vector<float> inplace = orig;
+    core_audio_snr::mix_observation_adding(inplace.data(), enh.data(), inplace.data(), inplace.size(), 2.5f);
+    for (size_t i = 0; i < inplace.size(); ++i)
+        CHECK(std::fabs(inplace[i] - enh[i]) < 1e-6f);
 }

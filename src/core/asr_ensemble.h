@@ -72,16 +72,28 @@ struct PairwiseAgreement {
     double agreement_rate = 1.0;
 };
 
+enum class TokenizerMode {
+    Auto = 0,       // word-level for space-delimited scripts, char-level for CJK
+    Whitespace = 1, // split strictly on whitespace
+    Char = 2,       // split every non-whitespace Unicode codepoint individually
+};
+
 struct RoverOptions {
     // Weight on confidence in [0, 1]. Each vote contributes:
     //   (1 - alpha) + alpha * conf
     // With alpha = 0.5: a 2-of-3 majority always beats a single 1.0-confidence
     // voter, while in a 1-vs-1 tie the higher-confidence model wins (and equal
-    // confidence deterministically favors the primary hypothesis).
+    // confidence deterministically favors the pivot hypothesis).
     float alpha = 0.5f;
     float default_confidence = 0.5f; // used when word.prob < 0
     float null_confidence = 0.3f;    // confidence weight for NULL votes
     bool preserve_primary_casing = true;
+    // ENS01: When true and >= 3 hypotheses are supplied, select the medoid
+    // hypothesis (minimum sum of normalized edit distances to all others) as
+    // the confusion-network alignment pivot instead of blindly anchoring on
+    // hypothesis 0. Makes ROVER resilient when model 0 hallucinates.
+    bool use_medoid_pivot = true;
+    TokenizerMode tokenizer_mode = TokenizerMode::Auto;
 };
 
 struct RoverResult {
@@ -90,6 +102,16 @@ struct RoverResult {
     std::vector<ConfusionSlot> slots;
     std::vector<PairwiseAgreement> pairwise;
     double mean_agreement_rate = 1.0;
+    size_t pivot_index = 0; // model index used as alignment pivot
+};
+
+struct CascadeInfo {
+    bool enabled = false;
+    bool early_exit = false;
+    double agree_threshold = 1.0;
+    double stage1_agreement = 1.0;
+    size_t models_configured = 0;
+    size_t models_executed = 0;
 };
 
 struct SpeakerTurn {
@@ -181,9 +203,12 @@ inline std::string trim_whitespace(const std::string& text) {
     return clean.substr(start, end - start);
 }
 
-// Tokenize a transcript string into word units. Unspaced CJK characters are
-// emitted individually so Chinese/Japanese hypotheses align cleanly in ROVER.
-inline std::vector<EnsembleWord> tokenize_text(const std::string& text) {
+// Tokenize a transcript string into units according to `mode`:
+//   - Auto: unspaced CJK characters are emitted individually while space-delimited
+//     scripts stay word-level so Chinese/Japanese/mixed hypotheses align cleanly.
+//   - Whitespace: split strictly on Unicode whitespace.
+//   - Char: emit every non-whitespace Unicode codepoint individually.
+inline std::vector<EnsembleWord> tokenize_text(const std::string& text, TokenizerMode mode = TokenizerMode::Auto) {
     const std::string clean = sanitize_utf8(text);
     std::vector<EnsembleWord> words;
     std::string cur;
@@ -206,7 +231,7 @@ inline std::vector<EnsembleWord> tokenize_text(const std::string& text) {
         const uint32_t cp = decode_codepoint(clean, i, n);
         if (is_whitespace_cp(cp)) {
             flush();
-        } else if (is_cjk_cp(cp)) {
+        } else if (mode == TokenizerMode::Char || (mode == TokenizerMode::Auto && is_cjk_cp(cp))) {
             flush();
             EnsembleWord w;
             w.text = clean.substr(i, n);
@@ -306,17 +331,111 @@ inline float clamp_prob(float p, float fallback) {
     return p;
 }
 
+// Compute Levenshtein edit distance between two normalized token sequences.
+inline size_t edit_distance_tokens(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+    const size_t n = a.size();
+    const size_t m = b.size();
+    if (n == 0)
+        return m;
+    if (m == 0)
+        return n;
+    std::vector<size_t> prev(m + 1), cur(m + 1);
+    for (size_t j = 0; j <= m; ++j)
+        prev[j] = j;
+    for (size_t i = 1; i <= n; ++i) {
+        cur[0] = i;
+        for (size_t j = 1; j <= m; ++j) {
+            const size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        prev.swap(cur);
+    }
+    return prev[m];
+}
+
+// Normalized agreement rate in [0, 1] between two hypotheses:
+//   1.0 - edit_distance(norm_a, norm_b) / max(len_a, len_b)
+// Returns 1.0 when both hypotheses are empty.
+inline double normalized_agreement_rate(const EnsembleHypothesis& a, const EnsembleHypothesis& b,
+                                        TokenizerMode mode = TokenizerMode::Auto) {
+    auto extract_norm = [mode](const EnsembleHypothesis& h) {
+        std::vector<std::string> out;
+        if (!h.words.empty() && mode == TokenizerMode::Auto) {
+            out.reserve(h.words.size());
+            for (const auto& w : h.words) {
+                const std::string t = normalize_token(w.text);
+                if (!t.empty())
+                    out.push_back(t);
+            }
+        } else {
+            const auto toks = tokenize_text(h.text, mode);
+            out.reserve(toks.size());
+            for (const auto& w : toks) {
+                const std::string t = normalize_token(w.text);
+                if (!t.empty())
+                    out.push_back(t);
+            }
+        }
+        return out;
+    };
+    const auto na = extract_norm(a);
+    const auto nb = extract_norm(b);
+    const size_t denom = std::max(na.size(), nb.size());
+    if (denom == 0)
+        return 1.0;
+    const size_t dist = edit_distance_tokens(na, nb);
+    const double rate = 1.0 - (double)dist / (double)denom;
+    return rate < 0.0 ? 0.0 : rate;
+}
+
+// Stage-1 agreement gate for 2-model cascade early exit.
+inline bool should_cascade_early_exit(const EnsembleHypothesis& a, const EnsembleHypothesis& b, double threshold = 1.0,
+                                      double* out_agreement = nullptr, TokenizerMode mode = TokenizerMode::Auto) {
+    const double clamped_thr = std::max(0.0, std::min(1.0, threshold));
+    const double agree = normalized_agreement_rate(a, b, mode);
+    if (out_agreement)
+        *out_agreement = agree;
+    return agree + 1e-9 >= clamped_thr;
+}
+
+// Select the medoid hypothesis index: the model minimizing the sum of
+// normalized edit distances to all other models (deterministic lowest-index
+// tie-break; returns 0 for < 3 models).
+inline size_t select_medoid_pivot(const std::vector<std::vector<std::string>>& norm_streams) {
+    const size_t n = norm_streams.size();
+    if (n < 3)
+        return 0;
+    size_t best_idx = 0;
+    double best_sum = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < n; ++i) {
+        double sum = 0.0;
+        for (size_t j = 0; j < n; ++j) {
+            if (i == j)
+                continue;
+            const size_t denom = std::max(norm_streams[i].size(), norm_streams[j].size());
+            if (denom > 0)
+                sum += (double)edit_distance_tokens(norm_streams[i], norm_streams[j]) / (double)denom;
+        }
+        if (sum + 1e-9 < best_sum) {
+            best_sum = sum;
+            best_idx = i;
+        }
+    }
+    return best_idx;
+}
+
 inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypotheses, const RoverOptions& opts = {}) {
     RoverResult result;
     const size_t n_models = hypotheses.size();
     if (n_models == 0)
         return result;
 
-    // 1. Extract word streams (auto-tokenizing from text when words are empty).
+    // 1. Extract word streams (auto-tokenizing from text when words are empty
+    //    or when an explicit non-Auto tokenizer mode is requested).
     std::vector<std::vector<EnsembleWord>> streams(n_models);
     std::vector<std::vector<std::string>> norm_streams(n_models);
     for (size_t m = 0; m < n_models; ++m) {
-        if (!hypotheses[m].words.empty()) {
+        if (!hypotheses[m].words.empty() && opts.tokenizer_mode == TokenizerMode::Auto) {
             for (const auto& w : hypotheses[m].words) {
                 const std::string t = trim_whitespace(w.text);
                 if (t.empty())
@@ -326,39 +445,57 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
                 streams[m].push_back(std::move(cw));
             }
         } else {
-            streams[m] = tokenize_text(hypotheses[m].text);
+            streams[m] = tokenize_text(hypotheses[m].text, opts.tokenizer_mode);
         }
         norm_streams[m].reserve(streams[m].size());
         for (const auto& w : streams[m])
             norm_streams[m].push_back(normalize_token(w.text));
     }
 
+    // Select alignment pivot: medoid hypothesis (when enabled and >= 3 models)
+    // or primary hypothesis 0.
+    const size_t pivot = (opts.use_medoid_pivot && n_models >= 3) ? select_medoid_pivot(norm_streams) : 0;
+    result.pivot_index = pivot;
+
+    // Build alignment order starting with `pivot`, followed by remaining models
+    // in ascending original index order.
+    std::vector<size_t> align_order;
+    align_order.reserve(n_models);
+    align_order.push_back(pivot);
+    for (size_t m = 0; m < n_models; ++m) {
+        if (m != pivot)
+            align_order.push_back(m);
+    }
+
     // Internal confusion-network slot during progressive alignment.
+    // Entries are always indexed by original model index [0..n_models-1].
     struct NetEntry {
         bool present = false;
         EnsembleWord word;
         std::string norm;
     };
     struct NetSlot {
-        std::vector<NetEntry> entries; // size == aligned models so far
+        std::vector<NetEntry> entries; // fixed size == n_models
     };
 
-    // Initialize confusion network from the primary hypothesis (model 0).
+    // Initialize confusion network from the chosen pivot hypothesis.
     std::vector<NetSlot> net;
-    net.reserve(streams[0].size());
-    for (size_t i = 0; i < streams[0].size(); ++i) {
+    net.reserve(streams[pivot].size());
+    for (size_t i = 0; i < streams[pivot].size(); ++i) {
         NetSlot slot;
+        slot.entries.resize(n_models);
         NetEntry e;
         e.present = true;
-        e.word = streams[0][i];
-        e.norm = norm_streams[0][i];
-        slot.entries.push_back(std::move(e));
+        e.word = streams[pivot][i];
+        e.norm = norm_streams[pivot][i];
+        slot.entries[pivot] = std::move(e);
         net.push_back(std::move(slot));
     }
 
-    // 2. Progressively align each subsequent hypothesis onto the confusion network
+    // 2. Progressively align each remaining hypothesis onto the confusion network
     //    via deterministic Levenshtein DP.
-    for (size_t m = 1; m < n_models; ++m) {
+    for (size_t step_idx = 1; step_idx < n_models; ++step_idx) {
+        const size_t m = align_order[step_idx];
         const size_t R = net.size();
         const size_t C = streams[m].size();
 
@@ -434,7 +571,7 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
         }
         std::reverse(path.begin(), path.end());
 
-        // Rebuild network with model m appended.
+        // Rebuild network with model m populated at its original index `m`.
         std::vector<NetSlot> next_net;
         next_net.reserve(path.size());
         for (const auto& step : path) {
@@ -444,20 +581,20 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
                 e.present = true;
                 e.word = streams[m][step.c];
                 e.norm = norm_streams[m][step.c];
-                slot.entries.push_back(std::move(e));
+                slot.entries[m] = std::move(e);
                 next_net.push_back(std::move(slot));
             } else if (step.dir == 1) {
                 NetSlot slot = std::move(net[step.r]);
-                slot.entries.push_back(NetEntry{});
+                slot.entries[m] = NetEntry{};
                 next_net.push_back(std::move(slot));
             } else {
                 NetSlot slot;
-                slot.entries.resize(m); // models 0..m-1 have NULL here
+                slot.entries.resize(n_models); // all other models have NULL here
                 NetEntry e;
                 e.present = true;
                 e.word = streams[m][step.c];
                 e.norm = norm_streams[m][step.c];
-                slot.entries.push_back(std::move(e));
+                slot.entries[m] = std::move(e);
                 next_net.push_back(std::move(slot));
             }
         }
@@ -477,7 +614,7 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
             float score = 0.0f;
             size_t count = 0;
             size_t first_model = std::numeric_limits<size_t>::max();
-            bool primary_voted = false;
+            bool pivot_voted = false;
             std::string surface;
             float best_surface_conf = -2.0f;
         };
@@ -500,11 +637,11 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
                 b.count += 1;
                 if (m < b.first_model)
                     b.first_model = m;
-                if (m == 0) {
-                    b.primary_voted = true;
+                if (m == pivot) {
+                    b.pivot_voted = true;
                     if (opts.preserve_primary_casing) {
                         b.surface = e.word.text;
-                        b.best_surface_conf = 2.0f; // pin primary surface form
+                        b.best_surface_conf = 2.0f; // pin pivot surface form
                     }
                 }
                 if (conf > b.best_surface_conf) {
@@ -524,7 +661,7 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
 
         // Pick best non-null bucket with deterministic tie-breaking:
         //   1. higher score (within 1e-6 tolerance)
-        //   2. primary hypothesis voted for it
+        //   2. pivot hypothesis voted for it
         //   3. higher vote count
         //   4. lower first_model index
         std::string best_norm;
@@ -541,8 +678,8 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
             if (diff > 1e-6f) {
                 better = true;
             } else if (std::fabs(diff) <= 1e-6f) {
-                if (cand.primary_voted != best_bucket->primary_voted)
-                    better = cand.primary_voted;
+                if (cand.pivot_voted != best_bucket->pivot_voted)
+                    better = cand.pivot_voted;
                 else if (cand.count != best_bucket->count)
                     better = cand.count > best_bucket->count;
                 else
@@ -555,20 +692,20 @@ inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypothes
         }
 
         // Determine whether NULL wins:
-        //   - If primary is NULL (an insertion by secondary model(s)), skip
+        //   - If pivot is NULL (an insertion by non-pivot model(s)), skip
         //     unless a strict majority of models (> M/2) agree on a non-null word.
         //   - Otherwise, NULL wins if its score strictly beats best_bucket, or
-        //     ties when primary voted NULL.
-        const bool primary_is_null = !nslot.entries[0].present;
+        //     ties when pivot voted NULL.
+        const bool pivot_is_null = !nslot.entries[pivot].present;
         bool null_wins = (!best_bucket);
-        if (!null_wins && primary_is_null && non_null_votes * 2 <= n_models) {
+        if (!null_wins && pivot_is_null && non_null_votes * 2 <= n_models) {
             null_wins = true;
         }
         if (!null_wins && null_votes > 0) {
             const float diff = null_score - best_bucket->score;
             if (diff > 1e-6f) {
                 null_wins = true;
-            } else if (std::fabs(diff) <= 1e-6f && primary_is_null) {
+            } else if (std::fabs(diff) <= 1e-6f && pivot_is_null) {
                 null_wins = true;
             }
         }
@@ -731,11 +868,23 @@ inline std::string format_fixed4(double v) {
     return buf;
 }
 
-inline std::string build_comparison_json(const std::vector<EnsembleHypothesis>& hypotheses, const RoverResult& result) {
+inline std::string build_comparison_json(const std::vector<EnsembleHypothesis>& hypotheses, const RoverResult& result,
+                                         const CascadeInfo* cascade = nullptr) {
     std::string out;
     out.reserve(1024 + result.slots.size() * 96);
 
     out += "{\n";
+    out += "  \"pivot_index\": " + std::to_string(result.pivot_index) + ",\n";
+    if (cascade != nullptr) {
+        out += "  \"cascade\": {\n";
+        out += "    \"enabled\": " + std::string(cascade->enabled ? "true" : "false") + ",\n";
+        out += "    \"early_exit\": " + std::string(cascade->early_exit ? "true" : "false") + ",\n";
+        out += "    \"agree_threshold\": " + format_fixed4(cascade->agree_threshold) + ",\n";
+        out += "    \"stage1_agreement\": " + format_fixed4(cascade->stage1_agreement) + ",\n";
+        out += "    \"models_configured\": " + std::to_string(cascade->models_configured) + ",\n";
+        out += "    \"models_executed\": " + std::to_string(cascade->models_executed) + "\n";
+        out += "  },\n";
+    }
 
     // models
     out += "  \"models\": [\n";

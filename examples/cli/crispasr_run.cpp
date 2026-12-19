@@ -10,6 +10,8 @@
 #include "core/align_json.h"
 #include "core/anchored_alignment.h"
 #include "core/asr_ensemble.h"
+#include "core/audio_snr.h"
+#include "crispasr_enhance.h"
 #include "core/lid_probe.h"
 #include "core/parakeet_gguf.h"
 #include "crispasr_backend.h"
@@ -1134,6 +1136,26 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
     if (!read_audio_data(fname_inp, samples, stereo, want_stereo, native_rate)) {
         fprintf(stderr, "crispasr: error: failed to read audio '%s'\n", fname_inp.c_str());
         return 20;
+    }
+    if (params.denoise && !samples.empty() && native_rate == 16000) {
+        const auto dec = core_audio_snr::evaluate_denoise_gate(samples.data(), samples.size(), native_rate,
+                                                               params.denoise_snr_gate, params.denoise_mix);
+        if (dec.should_denoise) {
+            std::vector<float> enhanced(samples.size(), 0.0f);
+            CrispasrEnhanceOptions eopts;
+            eopts.verbose = !params.no_prints;
+            if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(), samples.size(),
+                                                       dec.mix);
+                if (!params.no_prints) {
+                    fprintf(stderr, "crispasr: applied RNNoise enhancement (mix=%.2f, snr=%.1f dB)\n", dec.mix,
+                            dec.estimated_snr_db);
+                }
+            }
+        } else if (!params.no_prints && dec.snr_valid) {
+            fprintf(stderr, "crispasr: skipped --denoise (estimated SNR %.1f dB >= gate %.1f dB)\n",
+                    dec.estimated_snr_db, params.denoise_snr_gate);
+        }
     }
 
     // #91: --offset-t MS / --duration MS — restrict processing to a time
@@ -2693,6 +2715,20 @@ static int crispasr_run_ensemble(const whisper_params& params) {
         std::vector<core_ensemble::EnsembleHypothesis> hyps;
         hyps.reserve(specs.size());
 
+        core_ensemble::RoverOptions rover_opts;
+        rover_opts.use_medoid_pivot = (params.ensemble_pivot != "primary");
+        if (params.ensemble_tokenizer == "whitespace")
+            rover_opts.tokenizer_mode = core_ensemble::TokenizerMode::Whitespace;
+        else if (params.ensemble_tokenizer == "char")
+            rover_opts.tokenizer_mode = core_ensemble::TokenizerMode::Char;
+        else
+            rover_opts.tokenizer_mode = core_ensemble::TokenizerMode::Auto;
+
+        core_ensemble::CascadeInfo cascade_info;
+        cascade_info.enabled = params.ensemble_cascade && specs.size() > 2;
+        cascade_info.agree_threshold = params.ensemble_agree_threshold;
+        cascade_info.models_configured = specs.size();
+
         for (size_t mi = 0; mi < specs.size(); ++mi) {
             whisper_params mparams = params;
             mparams.ensemble_models.clear();
@@ -2742,6 +2778,20 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                 t_offset_cs = (int64_t)std::llround((double)win.start * 100.0 / (double)native_rate);
             }
 
+            if (params.denoise && !samples.empty() && native_rate == 16000) {
+                const auto dec = core_audio_snr::evaluate_denoise_gate(samples.data(), samples.size(), native_rate,
+                                                                       params.denoise_snr_gate, params.denoise_mix);
+                if (dec.should_denoise) {
+                    std::vector<float> enhanced(samples.size(), 0.0f);
+                    CrispasrEnhanceOptions eopts;
+                    eopts.verbose = !params.no_prints;
+                    if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                        core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
+                                                               samples.size(), dec.mix);
+                    }
+                }
+            }
+
             std::vector<crispasr_segment> segs;
             if (!samples.empty() && !(win.active && win.past_end)) {
                 segs = be->transcribe(samples.data(), (int)samples.size(), t_offset_cs, mparams);
@@ -2767,7 +2817,7 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                         hyp.words.push_back(std::move(ew));
                     }
                 } else if (!s.text.empty()) {
-                    auto toks = core_ensemble::tokenize_text(s.text);
+                    auto toks = core_ensemble::tokenize_text(s.text, rover_opts.tokenizer_mode);
                     for (auto& ew : toks) {
                         ew.t0 = s.t0;
                         ew.t1 = s.t1;
@@ -2776,16 +2826,36 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                 }
             }
             hyps.push_back(std::move(hyp));
-        }
 
-        const auto rover = core_ensemble::rover_combine(hyps);
+            // ENS01: Stage-1 agreement-gated cascade early exit after model 2.
+            if (cascade_info.enabled && mi == 1) {
+                double stage1_agree = 1.0;
+                if (core_ensemble::should_cascade_early_exit(hyps[0], hyps[1], cascade_info.agree_threshold,
+                                                             &stage1_agree, rover_opts.tokenizer_mode)) {
+                    cascade_info.early_exit = true;
+                    cascade_info.stage1_agreement = stage1_agree;
+                    if (!params.no_prints) {
+                        fprintf(stderr,
+                                "crispasr[ensemble]: Stage-1 agreement %.1f%% >= %.1f%% — early-exiting "
+                                "(skipping %zu remaining model(s))\n",
+                                stage1_agree * 100.0, cascade_info.agree_threshold * 100.0, specs.size() - 2);
+                    }
+                    break;
+                }
+                cascade_info.stage1_agreement = stage1_agree;
+            }
+        }
+        cascade_info.models_executed = hyps.size();
+
+        const auto rover = core_ensemble::rover_combine(hyps, rover_opts);
 
         if (!params.ensemble_compare_json.empty()) {
             std::string cmp_path = params.ensemble_compare_json;
             if (params.fname_inp.size() > 1) {
                 cmp_path += "." + std::to_string(fi) + ".json";
             }
-            const std::string json_str = core_ensemble::build_comparison_json(hyps, rover);
+            const std::string json_str =
+                core_ensemble::build_comparison_json(hyps, rover, params.ensemble_cascade ? &cascade_info : nullptr);
             std::ofstream ofs(cmp_path, std::ios::binary);
             if (!ofs) {
                 fprintf(stderr, "crispasr[ensemble]: error: failed to write comparison JSON '%s'\n", cmp_path.c_str());
@@ -6299,6 +6369,26 @@ int crispasr_run_backend(const whisper_params& params_in) {
                     fname_inp.c_str());
             rc = 20;
             continue;
+        }
+        if (params.denoise && !samples.empty()) {
+            const auto dec = core_audio_snr::evaluate_denoise_gate(samples.data(), samples.size(), 16000,
+                                                                   params.denoise_snr_gate, params.denoise_mix);
+            if (dec.should_denoise) {
+                std::vector<float> enhanced(samples.size(), 0.0f);
+                CrispasrEnhanceOptions eopts;
+                eopts.verbose = !params.no_prints;
+                if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                    core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
+                                                           samples.size(), dec.mix);
+                    if (!params.no_prints) {
+                        fprintf(stderr, "crispasr: applied RNNoise enhancement (mix=%.2f, snr=%.1f dB)\n", dec.mix,
+                                dec.estimated_snr_db);
+                    }
+                }
+            } else if (!params.no_prints && dec.snr_valid) {
+                fprintf(stderr, "crispasr: skipped --denoise (estimated SNR %.1f dB >= gate %.1f dB)\n",
+                        dec.estimated_snr_db, params.denoise_snr_gate);
+            }
         }
         bool have_stereo = want_stereo &&
             stereo.size() == 2 &&

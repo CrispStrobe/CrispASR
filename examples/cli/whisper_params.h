@@ -774,4 +774,19 @@ struct whisper_params {
     // (per-model transcripts, pairwise agreement, confusion-network slots,
     // and final ROVER consensus).
     std::string ensemble_compare_json;
+    // ENS01: Agreement-gated 2-model cascade early exit. When true and >= 3
+    // models are configured, stop after model 2 if Stage-1 normalized
+    // agreement >= ensemble_agree_threshold (never loading models 3..N).
+    bool ensemble_cascade = false;
+    double ensemble_agree_threshold = 1.0;
+    // Alignment pivot strategy: "medoid" (default) or "primary".
+    std::string ensemble_pivot = "medoid";
+    // ROVER tokenization mode: "auto" (default), "whitespace", or "char".
+    std::string ensemble_tokenizer = "auto";
+
+    // ENS02: Optional SNR-gated RNNoise speech enhancement with observation
+    // adding (`(1 - denoise_mix) * orig + denoise_mix * enhanced`).
+    bool denoise = false;
+    float denoise_mix = 0.5f;          // 0.5 = observation adding; 1.0 = full wet
+    float denoise_snr_gate = -1000.0f; // <= -100 disables gate; e.g. 8.0 dB bypasses clean speech
 };
