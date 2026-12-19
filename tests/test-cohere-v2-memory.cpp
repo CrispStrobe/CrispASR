@@ -4,15 +4,24 @@
 #include "ggml-alloc.h"
 #include "core/ggml_cpu_backend.h"
 #include "../src/core/attention.h" // keep the hooks below out of shared beam-search helpers
+#include <atomic>
+#include <new>
 
-static bool fail_next = false;
-static int live_kv_buffers = 0;
+static std::atomic<bool> fail_next{false};
+static std::atomic<bool> throw_next{false};
+static std::atomic<int> live_kv_buffers{0};
+static int released_backends = 0;
+
+static void test_backend_free(ggml_backend_t backend) {
+    ++released_backends;
+    ggml_backend_free(backend);
+}
 
 static ggml_backend_buffer_t test_alloc(ggml_context* ctx, ggml_backend_t backend) {
-    if (fail_next) {
-        fail_next = false;
+    if (throw_next.exchange(false))
+        throw std::bad_alloc();
+    if (fail_next.exchange(false))
         return nullptr;
-    }
     auto buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
     if (buf)
         ++live_kv_buffers;
@@ -27,7 +36,9 @@ static void test_free(ggml_backend_buffer_t buf) {
 
 #define ggml_backend_alloc_ctx_tensors test_alloc
 #define ggml_backend_buffer_free test_free
+#define ggml_backend_free test_backend_free
 #include "../src/cohere_v2.cpp"
+#undef ggml_backend_free
 #undef ggml_backend_buffer_free
 #undef ggml_backend_alloc_ctx_tensors
 
@@ -147,8 +158,27 @@ static cohere_v2_context* fixture() {
     return c;
 }
 
+static void check_batch_order() {
+    // Later batch finishes first. Silence and untimed speech still move the clock.
+    std::vector<std::vector<decoded_piece>> batches(2);
+    batches[1] = {{25, "last", {3}, {-0.5f}, {{"last", 0.02, 0.12}}, ""}};
+    batches[0] = {{10, "first", {1}, {-0.25f}, {}, "missing"},
+                  {15, "", {}, {}, {}, ""},
+                  {30, "middle", {2}, {-1.f}, {}, "unaligned"}};
+    auto* r = assemble_result(hparams{}, batches, "en", true);
+    GGML_ASSERT(r && std::string(r->text) == "first middle last");
+    GGML_ASSERT(r->n_tokens == 3 && r->tokens[0] == 1 && r->tokens[2] == 3 && r->token_logprobs[2] == -0.5f);
+    GGML_ASSERT(r->n_words == 1 && r->words[0].t0 == 0.57f && r->words[0].t1 == 0.67f);
+    GGML_ASSERT(r->align_error && std::string(r->align_error) == "missing unaligned");
+    cohere_v2_result_free(r);
+    r = assemble_result(hparams{}, batches, "ja", false);
+    GGML_ASSERT(r && std::string(r->text) == "firstmiddlelast" && !r->words && !r->align_error);
+    cohere_v2_result_free(r);
+}
+
 int main() {
     check_chunks();
+    check_batch_order();
     check_word_timestamps();
     auto* c = fixture();
     const int sr = c->m.hp.sample_rate;
@@ -180,7 +210,46 @@ int main() {
     fail_next = true; // batch allocation
     run_clip(2 * sr, 0);
     run_clip(sr + sr / 2, 4); // batch only
-    run_clip(2 * sr, 6); // two half-second chunks in a batch, one single-chunk tail
+    run_clip(2 * sr, 6);      // two half-second chunks in a batch, one single-chunk tail
+    cohere_v2_set_batch_workers(c, 4);
+    run_clip(sr + sr / 2, 4);
+    GGML_ASSERT(released_backends == 0);
+    run_clip(2 * sr, 6);
+    GGML_ASSERT(released_backends == 1); // only two groups, including the caller
+    fail_next = true;
+    run_clip(2 * sr, 0); // no partial result on a worker error
+    run_clip(2 * sr, 6);
+    c->step_cache.enabled = true;
+    run_clip(2 * sr, 6); // direct gallocr paths stay serial
+    c->step_cache.enabled = false;
+    cohere_v2_set_batch_workers(c, 0);
+    run_clip(2 * sr, 6);
+    GGML_ASSERT(released_backends == 3);
+    {
+        std::vector<int32_t> ids(183, 0);
+        std::vector<float> lp;
+        throw_next = true;
+        try {
+            retry_repetitive_decode(c, nullptr, 1, {1}, ids, lp);
+            GGML_ABORT("expected retry allocation failure");
+        } catch (const std::bad_alloc&) {
+            GGML_ASSERT(c->params.beam_size == 1);
+        }
+        free_kv(c);
+    }
+    cohere_v2_set_batch_workers(c, 2);
+    throw_next = true;
+    run_clip(2 * sr, 0);
+    GGML_ASSERT(!throw_next);
+    run_clip(2 * sr, 6);
+    cohere_v2_set_batch_workers(c, 1);
+    {
+        // A one-chunk tail must not silently switch to the persistent decoder.
+        auto worker = make_batch_worker(c, 1);
+        auto* tail = cohere_v2_transcribe_ex(worker.get(), silence.data(), sr, nullptr, nullptr);
+        GGML_ASSERT(tail && worker->step_cache.n_builds == 0);
+        cohere_v2_result_free(tail);
+    }
     c->step_cache.enabled = true;
     run_clip(sr, 2);
     GGML_ASSERT(c->step_cache.n_builds > 0);

@@ -1518,8 +1518,19 @@ redrawn below, dimmed), `[de] …` / `[en] …` lines when piped, and
 | Flag | Meaning |
 |---|---|
 | `-t N`, `--threads N` | Threads per inference call (default `min(4, nproc)`) |
-| `-p N`, `--processors N` | Run N parallel decoder states (whisper only — uses `whisper_full_parallel`) |
+| `-p N`, `--processors N` | Number of processors (default 1). Whisper uses `whisper_full_parallel`. Cohere Transcribe 2 and Nano can process native batches in parallel on CPU. |
 | `--no-gpu` / `--device N` | Disable GPU or pin to GPU N |
+
+For one long Cohere Transcribe 2 file, try `-ng -p 2 -t 16` for two workers
+with 16 threads each. They share model weights but need separate workspaces.
+Measure on your CPU with the same total thread budget. For output comparisons,
+keep `-t` fixed per worker, as changing it can affect decoding.
+
+This applies to offline greedy decoding on an explicitly selected CPU. It keeps
+the model's chunk boundaries and batch size (`CRISPASR_COHERE_V2_BATCH`,
+default 8), using at most one worker per batch. Multiple files and VAD keep
+their existing scheduling. A single batch, disabled batching, decoder flash
+attention, the BLAS backend, step cache and single-sequence K-step stay serial.
 
 ## Whisper-only flags
 

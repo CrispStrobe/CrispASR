@@ -44,8 +44,9 @@ static const BackendCaps k_backend_caps[] = {
     {"cohere", 28493u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},
-    {"cohere_v2", 1311261u,
-     "timestamps-native,word-timestamps,token-confidence,language-detect,beam-search,punctuation-native"},
+    {"cohere_v2", 1327645u,
+     "timestamps-native,word-timestamps,token-confidence,language-detect,beam-search,punctuation-native,parallel-"
+     "processors"},
     {"confucius4-tts", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts-rl", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
