@@ -22,7 +22,7 @@ struct cohere_v2_context;
 
 enum cohere_v2_timestamp_mode {
     COHERE_V2_TIMESTAMPS_BOUNDARY = 0, // CTC anchors refined by the word boundary head, 10 ms
-    COHERE_V2_TIMESTAMPS_CTC = 1,      // the word timestamp (CTC) head alone, 80 ms frames
+    COHERE_V2_TIMESTAMPS_CTC = 1,      // CTC alone, 80 ms steps (40 ms for dense transcripts)
 };
 
 struct cohere_v2_context_params {
@@ -51,7 +51,7 @@ struct cohere_v2_result {
     // kept whole; punctuation without a CTC label is attached to a timed neighbor.
     int n_words;
     struct cohere_v2_word* words;
-    char* align_error; // NULL, or why words are missing / timestamps failed
+    char* align_error; // NULL, or why a chunk has missing timestamps or kept CTC times after refinement failed
 };
 
 struct cohere_v2_context_params cohere_v2_context_default_params(void);

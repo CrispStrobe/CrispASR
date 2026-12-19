@@ -443,10 +443,12 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   RMSNorm, tied output head. Prompt `▁ <|startofcontext|> <|startoftranscript|> <|pnc|>
   <|verbatim|clean|> <|lang|unklang|>`; greedy by default, `-bs N` beam search.
 - **Word timestamps:** the CTC head (encoder block 8, vocabulary derived from the
-  tokenizer and stored in the GGUF) is force-aligned on the 80 ms frames
-  (`ctc_forced_align_labels`, `src/align.cpp`); the word boundary head (block 18 / 24 +
-  log-mel, dilated GroupNorm/GELU convs) places each word's start and end on the 10 ms
-  frames around those anchors. `CRISPASR_COHERE_V2_TIMESTAMPS=ctc` uses the CTC times.
+  tokenizer and stored in the GGUF) is force-aligned on 80 ms frames. If the labels
+  and blanks between adjacent repeats need more frames, `ctc_forced_align_labels`
+  scores each frame in two 40 ms steps. The word boundary head (block 18 / 24 +
+  log-mel, dilated GroupNorm/GELU convs) refines the anchors on a 10 ms grid.
+  Infeasible refinement keeps valid CTC times and reports a warning in `align_error`.
+  `CRISPASR_COHERE_V2_TIMESTAMPS=ctc` uses the CTC times directly.
 - **Long audio:** split like the upstream feature extractor — no overlap, each chunk
   <= 35 s ends at the quietest 100 ms window of its last 5 s; chunk times are offset by
   the chunk's valid spectrogram length.

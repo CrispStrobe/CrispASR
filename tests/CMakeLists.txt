@@ -109,6 +109,16 @@ if (WIN32)
 endif()
 catch_discover_tests(test-ws-auth PROPERTIES LABELS "unit;realtime;ws")
 
+add_executable(test-tts-quality test-tts-quality.cpp)
+target_include_directories(test-tts-quality PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-tts-quality PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-tts-quality PROPERTIES LABELS "unit;tts;vt02")
+
+add_executable(test-tts-verified test-tts-verified.cpp)
+target_include_directories(test-tts-verified PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-tts-verified PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-tts-verified PROPERTIES LABELS "unit;tts;vt03")
+
 add_executable(test-index-echo-live test_index_echo_live.cpp)
 target_include_directories(test-index-echo-live PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-index-echo-live PRIVATE Catch2::Catch2WithMain index_echo crispasr-lib)
@@ -3464,10 +3474,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_include_directories(test-model-cpu-threads PRIVATE
         ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
     target_link_libraries(test-model-cpu-threads PRIVATE
-        Catch2::Catch2WithMain nemotron paraformer dia-tts)
+        Catch2::Catch2WithMain nemotron paraformer dia-tts cohere_v2)
     target_link_options(test-model-cpu-threads PRIVATE "LINKER:--wrap=ggml_backend_free")
     catch_discover_tests(test-model-cpu-threads
         TEST_SPEC "[issue-486]" PROPERTIES LABELS "unit;model-threads;issue-486")
+    catch_discover_tests(test-model-cpu-threads
+        TEST_SPEC "[cohere_v2]" TEST_LIST cohere_v2_thread_tests PROPERTIES LABELS "unit;model-threads;cohere_v2")
 endif()
 
 # ─── test-cpu-backend-shim — #355 CPU-backend access shim

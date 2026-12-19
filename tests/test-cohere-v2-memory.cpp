@@ -67,6 +67,40 @@ static void check_chunks() {
     }
 }
 
+static void check_word_timestamps() {
+    cohere_v2_context c{};
+    ggml_tensor head{};
+    head.ne[1] = 3;
+    c.m.ctc_w = &head;
+    c.m.vocab = {kSpmWord, "a", "b"};
+    c.m.spm_tok2id = {{kSpmWord, 0}, {"a", 1}, {"b", 2}};
+    c.m.ctc_vocab = {{"a", 0}, {"b", 1}};
+    c.m.ctc_blank = 2;
+    std::vector<word_time> words;
+    std::string error;
+    auto align = [&](const char* text, int mel, bool refine) {
+        const int frames = (mel + 7) / 8;
+        error.clear();
+        return align_words(&c, text, "en", nullptr, mel, std::vector<float>(3 * frames), std::vector<float>(2 * mel),
+                           frames, refine, words, error);
+    };
+
+    // The repeated label needs a blank even across a word boundary.
+    GGML_ASSERT(align("a a", 16, false) && words.size() == 2 && words[1].t0 == 0.08);
+    GGML_ASSERT(align("a a", 24, false) && words.size() == 2 && words[1].t0 == 0.16);
+    GGML_ASSERT(align("a a", 16, true) && error.empty() && words.size() == 2 && words[0].t1 == 0.06);
+    GGML_ASSERT(!align("a a a", 16, false) && words.empty() && !error.empty());
+
+    // Two 60 ms minimum durations cannot fit. Keep CTC times up to the last valid frame.
+    GGML_ASSERT(align("a b", 8, false) && words.size() == 2 && words[0].t1 == 0.04 && words[1].t1 == 0.08);
+    GGML_ASSERT(align("a b", 7, true) && words.size() == 2 && !error.empty());
+    GGML_ASSERT(words[1].t0 == 0.04 && words[1].t1 == 0.07);
+    GGML_ASSERT(align("a b", 9, true) && words.size() == 2 && !error.empty());
+    GGML_ASSERT(words[1].t0 == 0.08 && words[1].t1 == 0.09);
+    for (bool refine : {false, true})
+        GGML_ASSERT(!align("a b", 4, refine) && words.empty() && !error.empty());
+}
+
 // Zero weights give deterministic token 0 on every step. Use the subsampler,
 // one encoder and decoder layer and a tiny vocabulary. Share equal-shaped weights.
 static cohere_v2_context* fixture() {
@@ -145,6 +179,7 @@ static void check_batch_order() {
 int main() {
     check_chunks();
     check_batch_order();
+    check_word_timestamps();
     auto* c = fixture();
     const int sr = c->m.hp.sample_rate;
     const std::vector<float> silence(2 * sr);

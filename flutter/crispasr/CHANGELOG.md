@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.8.61
+
+* **New models:** MT-Sidon multi-speaker separation (`--separate --backend mtsidon`, with optional batched speakers and decomposed DAC decode), TheWhisper Large v3 Turbo (`--backend thewhisper -m auto`), and Odesa-1 Mini (`--backend odesa-1-mini -m auto`).
+* **Server security:** `--ws-port` and `/v1/realtime` WebSocket listeners now bind `--host` (default `127.0.0.1`) and enforce `--api-keys` / `CRISPASR_API_KEYS` (#699).
+* **Voxtral & Voxtral TTS:** piecewise 256-frame codec decoding, single window mask with `ggml_soft_max_ext` ALiBi slopes, clearer GPU failure reporting, growing KV cache, and opt-in percentile mel clip ceiling.
+* **CLI & server:** per-request `hotwords` and CPU-fallback thread count for Cohere Transcribe 2 (#689, #706); optional input-level matching for MT-Sidon (#702); `--tts-pitch-shift HZ` for FastPitch.
+
 ## 0.8.60
 
 * **Cohere Transcribe 2:** recovers from irregular repetition loops, honours the frequency penalty and chunk length, and no longer lets single-letter hotword starts capitalise ordinary words.

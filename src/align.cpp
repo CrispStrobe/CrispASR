@@ -679,10 +679,13 @@ std::vector<ctc_word_stamp> ctc_forced_align(const float* logits, int T, int V, 
 }
 
 std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, int V, const std::vector<int>& labels,
-                                                    int blank_id) {
+                                                    int blank_id, bool split_frames) {
     const int N = (int)labels.size();
     if (!logits || T <= 0 || V <= 0 || N == 0 || blank_id < 0 || blank_id >= V)
         return {};
+    if (split_frames && T > INT_MAX / 2)
+        return {};
+    const int steps = split_frames ? 2 * T : T;
     for (int l : labels)
         if (l < 0 || l >= V || l == blank_id)
             return {};
@@ -722,12 +725,12 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, 
     // earlier choice (stay, then j-1), as in ctc_forced_align().
     const double NEG = -1e300;
     std::vector<double> a(S, NEG), an(S);
-    std::vector<int8_t> back((size_t)T * S, 0);
+    std::vector<int8_t> back((size_t)steps * S, 0);
     a[0] = lp[seqc[0]];
     if (S > 1)
         a[1] = lp[seqc[1]];
-    for (int t = 1; t < T; t++) {
-        const double* l = lp.data() + (size_t)t * C;
+    for (int t = 1; t < steps; t++) {
+        const double* l = lp.data() + (size_t)(split_frames ? t / 2 : t) * C;
         std::fill(an.begin(), an.end(), NEG);
         for (int j = 0; j < S; j++) {
             double best = a[j];
@@ -750,15 +753,15 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, 
     int j = (S >= 2 && a[S - 2] > a[S - 1]) ? S - 2 : S - 1;
     if (a[j] <= NEG / 2)
         return {};
-    std::vector<int> path(T);
-    for (int t = T - 1; t >= 0; t--) {
+    std::vector<int> path(steps);
+    for (int t = steps - 1; t >= 0; t--) {
         path[t] = j;
         if (t > 0)
             j -= back[(size_t)t * S + j];
     }
     std::vector<ctc_label_span> spans;
     int prev = -1;
-    for (int t = 0; t < T; t++) {
+    for (int t = 0; t < steps; t++) {
         const int s = path[t];
         if (seq[s] == blank_id) {
             prev = -1;
