@@ -1,3 +1,10 @@
+### Cohere v2 word timestamps on short chunks
+
+- `fix/cohere-v2-ctc-timestamps` (2026-12-18) splits CTC frames only when
+  labels and repeats need more steps. Nano Q8_0 on CPU recovered word times
+  on four sped-up versions of `samples/paraformer_zh.wav` in both timestamp
+  modes. All 38 single-clip controls kept identical times.
+
 ### NOW — explicitly requested single Kaggle CUDA v3 retry
 
 - Existing ASR owner. User requested one more GPU attempt after version2

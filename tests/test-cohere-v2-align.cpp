@@ -46,6 +46,20 @@ TEST_CASE("adjacent repeats need a blank between them", "[unit][cohere_v2-align]
     CHECK(ctc_forced_align_labels(l2.data(), 2, V, {3, 3}, BLANK).empty());
 }
 
+TEST_CASE("split frames give the same spans as repeated logits", "[unit][cohere_v2-align]") {
+    const auto logits = frames({1, BLANK, 3});
+    const auto doubled = frames({1, 1, BLANK, BLANK, 3, 3});
+    const std::vector<int> labels{1, 2, 2, 3};
+    const auto expected = ctc_forced_align_labels(doubled.data(), 6, V, labels, BLANK);
+    const auto actual = ctc_forced_align_labels(logits.data(), 3, V, labels, BLANK, true);
+    REQUIRE(expected.size() == labels.size());
+    REQUIRE(actual.size() == labels.size());
+    for (size_t i = 0; i < labels.size(); ++i) {
+        CHECK(actual[i].start == expected[i].start);
+        CHECK(actual[i].end == expected[i].end);
+    }
+}
+
 TEST_CASE("invalid input yields no spans", "[unit][cohere_v2-align]") {
     auto l = frames({1, 2, 3});
     CHECK(ctc_forced_align_labels(l.data(), 3, V, {}, BLANK).empty());
