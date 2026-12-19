@@ -20,6 +20,179 @@
   - `IndexTeam/IndexTTS-2`: Upgrade over existing `IndexTTS-1.5` (duration/prosody control) — **only** under the EU AI Act guardrail above (no audio-based emotion recognition/extraction).
   - Explicitly deprioritized: `coqui/XTTS-v2` (older 2023 architecture, CPML non-commercial license), `facebook/seamless-streaming` (S2ST/MT, CC-BY-NC-4.0).
 
+### VoiceStudio feature survey — independent native speech-service roadmap (2026-12-19)
+
+- Status: **OPEN**, unclaimed; documentation-only follow-up, not a release blocker or a
+  claim of implemented/qualified functionality. Claim one task at a time; preserve the
+  existing active validation lanes and admission limits. Coordinate the client-facing
+  contracts with [CrisperWeaver](https://github.com/CrispStrobe/CrisperWeaver/blob/main/PLAN.md).
+- Research boundary: product/behavior review of VoiceStudio at commit
+  `24370011211af4dd5b58e3844cb4da656849c999`: [README (AGPL-3.0)](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/README.md),
+  [speech service](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/speech-platform.md), [engine guide](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/engines/README.md),
+  [performance guide](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/performance.md), [model inventory](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/licensing/model-inventory.md),
+  [audio quality](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/audio-quality.md), [dubbing](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/electron-dubbing.md),
+  [transcription](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/electron-transcriptions.md), [dictation](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/features/dictation.md),
+  [activity](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/api-activity.md), [agent integration](https://github.com/debpalash/VoiceStudio/blob/24370011211af4dd5b58e3844cb4da656849c999/docs/mcp.md). These are
+  **documented capabilities**, not independently executed or compared benchmarks.
+  No VoiceStudio source, pseudocode, API schema, prompts, tables, fixtures, installers,
+  screenshots, UI assets, models, reference voices, tests or code may be transplanted.
+  The implementation team should work from these independently written functional
+  requirements, our own runtime/contracts and separately verified original upstream
+  permissive sources; record that provenance in each change. Review licenses of code,
+  transitives, weights, codec/tokenizer, training/demo assets and voice rights separately
+  at exact revisions; no AGPL/GPL/NC or unverified artifact in the production path.
+  Keep restricted/optional research strictly segregated under existing policy. Default
+  OmniVoice weights, for example, are NC in the current inventory; do not make those
+  a newly automatic or commercial-safe default. No new emotion recognition, biometric
+  identification, or inferred speaker affect. Preserve all existing consent, disclosure,
+  watermarking and content-credential safeguards under the EU AI Act guardrail above.
+- Strategic delta: VoiceStudio presents a product around multiple engines and isolated
+  runtimes. CrispASR already provides a much broader native C++/ggml speech engine,
+  auto-resolution, ASR/TTS/translation/diarization/alignment/separation, a C ABI, bindings,
+  streaming, and OpenAI-style HTTP. Do **not** rebuild its Python/Electron engine stack.
+  The opportunity is to make the existing primitives genuinely discoverable, predictable,
+  and composable for a local studio. Keep editor/project/queue/shortcut/clipboard/media
+  UX in CrisperWeaver; use CrispASR for measured, portable native contracts.
+
+- [ ] **CRVS01 (P0) — Versioned engine and model-bundle suitability contract.**
+  Build on `--list-backends-json`, the generated feature matrix, registry lookup/default
+  bundle APIs, `--dry-run-resolve`, and existing HTTP model enumeration (not a parallel
+  registry). Separate static declarations from local readiness: actual installed/missing
+  assets, quantization, expected bundle bytes, verified license/revision state, supported
+  languages, real timestamp/streaming kinds, supported speech modes and request-level
+  controls/ranges, native sample rate/format, companion files and reference clip constraints.
+  Discover without loading a model, downloading, creating GPU contexts, or leaking local
+  paths. Distinguish unsupported, unverified, temporarily unavailable and ready; unknown
+  values must not be interpreted as zero/no limits. One versioned representation across
+  CLI, C ABI/Dart and HTTP, with a compatibility mapping for older clients.
+  **DoD:** deterministic schema snapshots; parity with registry/capability flags for
+  Whisper/Parakeet, Kokoro, Qwen3-TTS and a restricted multi-file model; malformed bundle,
+  missing companion, unsupported step/voice/output control and unknown metadata cases;
+  explicit prior license acceptance required for restricted models, no silent network
+  call or restricted default. Generated docs and a CrisperWeaver discovery contract signed
+  off before changing any automatic recommendation.
+
+- [ ] **CRVS02 (P1; after CRVS01) — Runtime/device truth and resource telemetry.**
+  Keep capture at the client edge and reuse existing native sessions and server worker pool.
+  Audit `/health`, backend enumeration, `/progress` (currently one shared slot with multiple
+  workers), current cancellation/residency and selected GPU/offload diagnostics. Expose bounded
+  request/session-specific progress and phase durations (load, input/preprocess, inference,
+  postprocess, finalize); report selected vs actually executed device/CPU fallback, measured
+  memory where available, model residency, and cancellation/failure reasons. Distinguish
+  estimates from measurements; optional local-only performance history keyed by model hash,
+  quant, settings, hardware and build, no audio/text/references, secret or file paths retained.
+  Explicitly support release of idle resident resources only when safe; no auto-switch to
+  larger model, remote inference or CPU fallback after failure without a documented policy.
+  **DoD:** fake worker tests cover overlapping requests, isolation, warm/cold timing,
+  unavailable device, intentional fallback, cancellation/late result, unload during work,
+  bounded retention and privacy; two-worker HTTP test distinguishes per-request progress
+  and keeps worker reuse correct. One pinned native CPU and one actual Metal run
+  measure cold/warm startup, RTF, peak RSS and first/final event latency; record actual
+  GPU compute witness before labeling accelerated. CUDA/Vulkan/ROCm stay unqualified until
+  measured. Reuse existing [benchmark discipline](docs/benchmarking.md), not an unbounded
+  matrix or extra provider queue.
+
+- [ ] **CRVS03 (P0; independently scoped, feeds CRVS01) — Honest timing and dictation result contracts.**
+  Audit existing word/segment/character alignment, reusable VAD boundaries, native timestamp
+  modes, `--stream-json`/C ABI streams and postprocessing against consumer needs. Expose the
+  actual timing origin (native alignment, qualified external aligner, approximate/unknown
+  or absent) and word/segment support with clear validation state. Preserve source-coordinate
+  monotonic sample/time offsets across clips, VAD and resumed chunks; never promote an
+  inferred whole-clip interval into validated word/segment timing. A timed export can
+  reject unsupported/invalid intervals while plain text remains available. Keep raw ASR
+  text and timestamps separately from normalized/corrected text and any translated cue;
+  distinguish engine hotword/context biasing from optional deterministic postprocessing,
+  and distinguish draft updates from committed final utterances/whole-stream summaries.
+  Provide stable stream/session IDs, ordinal/final status and bounded checkpoints or
+  continuation metadata where native decoding supports it; no implicit cloud fallback or
+  model download for a silent decode. App owns vocabulary storage, edits and target insertion.
+  **DoD:** golden controls for missing/out-of-range/overlapping/duplicate timings,
+  resampling and VAD offsets, clipped/restarted segment boundaries, repeated words,
+  repeated final events and late messages; no timed export from fictitious timestamps;
+  test alignment and no-timestamps native modes separately. Pin real short EN/DE controls
+  with speech/no-speech and repeated utterances and report timestamp accuracy separately
+  from text/latency; C ABI, Dart, CLI, HTTP and WebSocket retain backward compatibility.
+  Locale punctuation/correction must not mutate raw reference-transcript results or apply
+  private vocabulary to remote requests automatically.
+
+- [ ] **CRVS04 (P1; after CRVS01, CRVS03) — Reusable cue-duration and reference-quality primitives.**
+  Studio workflows need a bounded input reference window and transcript from the *same*
+  span, and need to know whether a synthesized cue can fit its allotted duration. Reuse
+  existing VAD, native audio DSP, alignment, reference-conditioning cache and TTS
+  controls. Build an engine-independent analysis contract for clear speech intervals,
+  silence/clipping/invalid samples and speech coverage (advisory, no emotion, identity,
+  inferred speaker traits or voice similarity scoring in this lane), and reference limits
+  per model. Never trim a reference without an explicit returned span and invalidate
+  text that matched a different span; require existing rights before reference conditioning.
+  Report measured cue duration, requested window, signed duration error, actual rate and
+  overflow/fit status. Only offer bounded, explicitly chosen speed/duration control where
+  the backend supports it; no silent truncation/stretching or fake successful cue.
+  Delegate timeline assembly, per-cue versions and retries to the client or VT03's already
+  planned bounded verifier; share VT02/VT05 signal checks and cache isolation instead of
+  duplicating scoring/join logic.
+  **DoD:** synthetic audio cases for silence, clipped/non-finite signal, short/overlong
+  refs, window/transcript mismatch, zero/overflow durations and canceled attempts; no
+  reference/consent leakage, no modification of existing source media; pinned rights-cleared
+  short EN/DE synthesis on two capable native backends with measured duration, timing error,
+  intelligibility and signal receipts. Unsupported duration control returns an honest
+  capability/status result; no generic guarantee of naturalness or perfect lip sync.
+
+- [ ] **CRVS05 (P1; after CRVS01, coordinate VT05) — Edit-ready sample-format path.**
+  Existing native float samples and HTTP raw `f32` output are the starting point; current
+  documented RIFF WAV response is PCM16. Audit CLI, server, streaming and C ABI/Dart
+  transport/output bottlenecks and add opt-in 24-bit PCM RIFF and 32-bit IEEE float WAV
+  when genuinely supported. Keep precision, sample rate/channel layout, model quantization,
+  model sampling effort and DSP mastering independent. Quantization/processing must not
+  pretend to restore information lost earlier. Provide exact actual format and bounded
+  byte-count estimate, optional deterministic peak/clipping/silence/finite-sample diagnostics,
+  no content logging, and leave existing output defaults unchanged. Preserve provenance
+  marking when exporting: apply current marking/verification policy to final delivered
+  audio, never bypass clone authorization, disclaimer or watermark by switching precision.
+  **DoD:** byte/RIFF parser controls for 16/24-bit and float, signed extremes, sample-rate
+  and channel preservation, partial write/cancel/final length/overflow, matching saved
+  bytes and reported metadata, valid legacy output and independent decoder round-trip;
+  actual native synthesis verifies optional precisions and final provenance. Report
+  precision ceiling if a backend only produces lower precision. Streaming preview format
+  stays distinct and cannot promise a high-precision final without proof.
+
+- [ ] **CRVS06 (P2; after CRVS01–03) — Native local-service and agent integration contract.**
+  Add a small optional, independent MCP adapter only after auditing existing first-party
+  integration surfaces; prefer composition over new dependencies. Reuse current HTTP file
+  transcription, C/session/WS streaming, TTS, translation, health and discovery. An external
+  editor/agent owns capture and output delivery; a remote engine must never activate the
+  client's microphone, clipboard or keyboard. Offer explicit file transcription, text
+  synthesis and optionally translation tools with model/license/capability preflight,
+  cancellation, bounded payloads and truthful results; preserve existing OpenAI-compatible
+  routes. Use public MCP protocol documentation (implement or choose permissive dependency),
+  not VoiceStudio's tooling/interface definitions. Keep service loopback-first, no
+  credential/path/content logging, require explicit opt-in for remote service with
+  authentication and protected transport, no automatic cloud delegation. Any cloned-voice
+  operation continues to require the existing consent/provenance checks; no privileged
+  file access inferred from agent calls.
+  **DoD:** standalone client contract tests for discovery, file/stream final reconciliation,
+  missing model/unsupported flags, rejected untrusted remote request and cancellation;
+  exercise one local native real ASR/TTS pair and record cold/warm timings. Demonstrate
+  existing CLI/C ABI/HTTP/WS clients still work and the default binary remains native with
+  no new Python/LGPL/GPL/AGPL/NC runtime dependency. CrisperWeaver keeps project/history,
+  editor integration, file picking and microphone authorization.
+
+- [ ] **CRVS07 (P2; standalone desk audit) — Gap-only upstream model shortlist.**
+  The comparator catalog already overlaps our OmniVoice, CosyVoice3, Supertonic,
+  MOSS v1.5, dots, Confucius4, VoxCPM2 and broad ASR families. Check actual registry
+  and in-flight work before filing any port. Triage tiny fixed-voice KittenTTS,
+  unrepresented Ming-TTS and GPT-SoVITS candidates, and optionally MOSS-SoundEffect
+  as a separate non-speech lane; treat IndexTTS updates as part of the existing TTS
+  roadmap and its explicit no-emotion-inference guardrail, not a duplicate task.
+  Names here are leads only, **not** license, availability or compatibility approvals.
+  **DoD:** use original upstream papers/config/model cards and independently reviewed
+  license texts (no comparator wrappers or conversion recipes); tabulate exact
+  checkpoint/code/tokenizer/codec/voice rights, existing native implementation, expected
+  footprint, platform, use-case and parity fixture feasibility. Reject restricted or
+  unverified production candidates; propose at most one scoped native GGUF port with
+  pinned F16 oracle, then separately approved quantization/real runtime qualification.
+  No automatic downloads, model registration, broad backend sweep or new dependency
+  before that gate.
+
 ### Experiment — isolated `burn-gguf` single-lane benchmark (2026-12-19)
 
 - **Scope**: Strictly isolated, non-shipping R&D spike evaluating `boondocklabs/burn-gguf` (Burn + CubeCL packed-GGUF inference & LoRA training) against our `ggml` runtime on **one easy, pure-transformer AR lane** that matches `burn-gguf`'s existing Llama/Qwen3 GGUF loaders (e.g., `Orpheus` Llama AR token generation or `Qwen3-TTS` / `Qwen3-ASR` AR backbone). No changes to `libcrispasr`, C ABI, or shipping `ggml` backends.
