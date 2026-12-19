@@ -54,7 +54,7 @@
   and composable for a local studio. Keep editor/project/queue/shortcut/clipboard/media
   UX in CrisperWeaver; use CrispASR for measured, portable native contracts.
 
-- [ ] **CRVS01 (P0) — Versioned engine and model-bundle suitability contract.**
+- [ ] **CRVS01 (P0) — Versioned engine and model-bundle suitability contract.** *(CLAIMED 2026-12-19, branch `feat/crvs01-suitability-contract`)*
   Build on `--list-backends-json`, the generated feature matrix, registry lookup/default
   bundle APIs, `--dry-run-resolve`, and existing HTTP model enumeration (not a parallel
   registry). Separate static declarations from local readiness: actual installed/missing
