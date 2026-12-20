@@ -360,6 +360,8 @@ def parse_phonon_config_json(cfg: dict, hparams: dict, flow_head: dict, mimi: di
         hparams['lut_dim'] = int(fl.get('lut_dim', hparams['lut_dim']))
         flow_head['flow_dim'] = int(fl.get('flow_dim', flow_head['flow_dim']))
         flow_head['flow_depth'] = int(fl.get('flow_depth', flow_head['flow_depth']))
+        if fl.get('time_rms_norm') == 'rms':
+            hparams['time_rms_norm_uncentered'] = 1
     if 'eos_threshold' in cfg:
         hparams['eos_threshold'] = float(cfg['eos_threshold'])
     if 'lsd_decode_steps' in cfg:
