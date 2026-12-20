@@ -11,6 +11,7 @@
 #include "core/anchored_alignment.h"
 #include "core/asr_ensemble.h"
 #include "core/audio_snr.h"
+#include "crispasr_chat.h"
 #include "crispasr_enhance.h"
 #include "core/lid_probe.h"
 #include "core/parakeet_gguf.h"
@@ -2847,7 +2848,115 @@ static int crispasr_run_ensemble(const whisper_params& params) {
         }
         cascade_info.models_executed = hyps.size();
 
-        const auto rover = core_ensemble::rover_combine(hyps, rover_opts);
+        auto rover = core_ensemble::rover_combine(hyps, rover_opts);
+
+        // ENS03: Cross-model teacher-forced NLL rescoring (Bayes-MBR) when
+        // requested and models disagree. Keeps peak memory bounded to 1 model.
+        if (params.ensemble_rescore && hyps.size() >= 2 && rover.mean_agreement_rate < 1.0 - 1e-6) {
+            std::vector<std::string> cand_texts;
+            cand_texts.reserve(hyps.size());
+            for (const auto& h : hyps)
+                cand_texts.push_back(h.text);
+
+            core_ensemble::HypothesisScoreMatrix score_mat;
+            for (size_t mi = 0; mi < hyps.size(); ++mi) {
+                whisper_params mparams = params;
+                mparams.ensemble_models.clear();
+                mparams.ensemble_compare_json.clear();
+                mparams.model = specs[mi].model;
+                mparams.backend = specs[mi].backend;
+                std::string bname = mparams.backend;
+                if (bname.empty()) {
+                    bname = crispasr_detect_backend_from_gguf(mparams.model);
+                    if (bname.empty())
+                        bname = !params.backend.empty() ? params.backend : "whisper";
+                    mparams.backend = bname;
+                }
+                std::unique_ptr<CrispasrBackend> be = crispasr_create_backend(bname);
+                if (!be || !be->init(mparams))
+                    continue;
+
+                std::vector<float> samples;
+                std::vector<std::vector<float>> stereo;
+                const int native_rate = be->input_sample_rate();
+                if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
+                    const auto win = core_audio_window::compute((int64_t)samples.size(), mparams.offset_t_ms,
+                                                                mparams.duration_ms, native_rate);
+                    if (win.active && !win.past_end)
+                        core_audio_window::trim(samples, win);
+                    if (!samples.empty() && !(win.active && win.past_end)) {
+                        auto row = be->score_hypotheses(samples.data(), (int)samples.size(), cand_texts, mparams);
+                        if (row.size() == cand_texts.size())
+                            score_mat.nll.push_back(std::move(row));
+                    }
+                }
+                be->shutdown();
+            }
+
+            if (!score_mat.nll.empty()) {
+                const auto posteriors =
+                    core_ensemble::compute_bayes_posteriors(score_mat, params.ensemble_rescore_temp);
+                if (posteriors.size() == hyps.size()) {
+                    rover_opts.model_weights.resize(posteriors.size());
+                    for (size_t i = 0; i < posteriors.size(); ++i)
+                        rover_opts.model_weights[i] = (float)posteriors[i];
+                    rover = core_ensemble::rover_combine(hyps, rover_opts);
+                    if (!params.no_prints) {
+                        fprintf(stderr, "crispasr[ensemble]: Bayes-MBR rescored with %zu scorer(s) (best hyp #%zu)\n",
+                                score_mat.nll.size(), core_ensemble::select_best_by_posterior(posteriors));
+                    }
+                }
+            }
+        }
+
+        // ENS04: Constrained span-level GER via local crispasr_chat LLM.
+        // Only arbitrates disagreeing spans; strictly rejects out-of-set output.
+        if (!params.ensemble_ger_model.empty()) {
+            const auto spans = core_ensemble::extract_disagreement_spans(rover, 3);
+            if (!spans.empty()) {
+                const auto glossary = core_ensemble::parse_glossary_csv(params.ensemble_ger_glossary);
+                crispasr_chat_open_params op;
+                crispasr_chat_open_params_default(&op);
+                op.n_ctx = 1024;
+                if (params.n_threads > 0) {
+                    op.n_threads = params.n_threads;
+                    op.n_threads_batch = params.n_threads;
+                }
+                crispasr_chat_error cerr{};
+                crispasr_chat_session_t chat = crispasr_chat_open(params.ensemble_ger_model.c_str(), &op, &cerr);
+                if (!chat) {
+                    fprintf(stderr, "crispasr[ensemble]: warning: failed to open GER model '%s': %s\n",
+                            params.ensemble_ger_model.c_str(), cerr.message);
+                } else {
+                    crispasr_chat_generate_params gp;
+                    crispasr_chat_generate_params_default(&gp);
+                    gp.max_tokens = 16;
+                    gp.temperature = 0.0f;
+                    gp.seed = 42;
+
+                    std::vector<std::string> chosen;
+                    chosen.reserve(spans.size());
+                    for (const auto& sp : spans) {
+                        const std::string prompt = core_ensemble::build_span_ger_prompt(sp, glossary);
+                        crispasr_chat_message msg{};
+                        msg.role = "user";
+                        msg.content = prompt.c_str();
+                        crispasr_chat_error gerr{};
+                        char* raw = crispasr_chat_generate(chat, &msg, 1, &gp, &gerr);
+                        std::string reply = raw ? std::string(raw) : std::string{};
+                        if (raw)
+                            crispasr_chat_string_free(raw);
+                        chosen.push_back(core_ensemble::parse_span_ger_choice(reply, sp, glossary));
+                    }
+                    crispasr_chat_close(chat);
+                    rover = core_ensemble::apply_span_ger_overrides(rover, spans, chosen, rover_opts.tokenizer_mode);
+                    if (!params.no_prints) {
+                        fprintf(stderr, "crispasr[ensemble]: constrained span GER arbitrated %zu span(s)\n",
+                                spans.size());
+                    }
+                }
+            }
+        }
 
         if (!params.ensemble_compare_json.empty()) {
             std::string cmp_path = params.ensemble_compare_json;

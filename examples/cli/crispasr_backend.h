@@ -192,6 +192,16 @@ public:
     // until the next transcribe() / shutdown().
     virtual const crispasr_ctc_logits* last_ctc_logits() const { return nullptr; }
 
+    // ENS03: Optional length-calibrated teacher-forced mean NLL scoring of
+    // candidate transcripts given audio (`-log P(y | x) / L`). Encodes the audio
+    // once and returns one mean NLL per candidate (or empty / negative entries
+    // when unsupported). Used by `--ensemble-rescore` for Bayes-MBR fusion.
+    virtual std::vector<double> score_hypotheses(const float* /*samples*/, int /*n_samples*/,
+                                                 const std::vector<std::string>& /*texts*/,
+                                                 const whisper_params& /*params*/) {
+        return {};
+    }
+
     // ---- Optional split transcribe (encode ∥ decode pipelining) ----
     //
     // Encoder-decoder backends typically run the encoder on the GPU and the

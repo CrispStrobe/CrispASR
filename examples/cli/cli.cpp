@@ -457,6 +457,14 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
             return false;
         }
         params.ensemble_tokenizer = std::move(v);
+    } else if (arg == "--ensemble-rescore") {
+        params.ensemble_rescore = true;
+    } else if (arg == "--ensemble-rescore-temp") {
+        params.ensemble_rescore_temp = std::stod(ARGV_NEXT);
+    } else if (arg == "--ensemble-ger-model") {
+        params.ensemble_ger_model = ARGV_NEXT;
+    } else if (arg == "--ensemble-ger-glossary") {
+        params.ensemble_ger_glossary = ARGV_NEXT;
     } else if (arg == "--denoise") {
         params.denoise = true;
     } else if (arg == "--denoise-mix") {
@@ -1331,6 +1339,20 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.ensemble_pivot.c_str());
     fprintf(out, "             --ensemble-tokenizer M [%-7s] ROVER tokenization: auto|whitespace|char\n",
             params.ensemble_tokenizer.c_str());
+    fprintf(out,
+            "             --ensemble-rescore     [%-7s] cross-score disagreeing hypotheses via teacher-forced "
+            "NLL (Bayes-MBR)\n",
+            params.ensemble_rescore ? "true" : "false");
+    fprintf(out, "             --ensemble-rescore-temp F [%-6.2f] softmax temperature for --ensemble-rescore\n",
+            params.ensemble_rescore_temp);
+    fprintf(out,
+            "             --ensemble-ger-model PATH [%-5s] local LLM GGUF for constrained span-level GER on "
+            "disagreeing ensemble spans\n",
+            params.ensemble_ger_model.c_str());
+    fprintf(out,
+            "             --ensemble-ger-glossary CSV [%-3s] comma-separated domain terms/hotwords for "
+            "--ensemble-ger-model\n",
+            params.ensemble_ger_glossary.c_str());
     fprintf(out,
             "             --denoise              [%-7s] apply built-in RNNoise enhancement before ASR "
             "(16 kHz mono)\n",
