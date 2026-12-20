@@ -78,6 +78,7 @@
 #include "crispasr_watermark_dispatch.h"
 #include "crispasr_watermark_stats.h"
 #include "core/crispasr_wav_writer.h"
+#include "core/crispasr_wav_format.h"
 #include "core/segment_hygiene.h" // PLAN.md §W2/§W5/§W6 opt-in segment cleanup
 #include "crispasr_mp3_writer.h"  // MP3 output via in-tree glint encoder
 #include "crispasr_aac_writer.h"  // AAC-LC (ADTS) output via in-tree glint encoder
@@ -401,7 +402,8 @@ static int crispasr_check_marking_attestation(const whisper_params& params) {
 // (caller's exit code).
 static int crispasr_write_synth_audio(const std::string& out_path, const float* pcm, int n_samples, int sample_rate,
                                       const std::string& c2pa_cert, const std::string& c2pa_key,
-                                      const std::string& cache_dir = "", bool sign_c2pa = true) {
+                                      const std::string& cache_dir = "", bool sign_c2pa = true,
+                                      const std::string& wav_format = "pcm16") {
     auto has_ext = [&](const char* lo, const char* up) {
         return out_path.size() >= 4 &&
                (out_path.compare(out_path.size() - 4, 4, lo) == 0 || out_path.compare(out_path.size() - 4, 4, up) == 0);
@@ -480,7 +482,20 @@ static int crispasr_write_synth_audio(const std::string& out_path, const float* 
             return 16;
         }
     } else {
-        blob = crispasr_make_wav_int16(pcm, n_samples, sample_rate);
+        core_wav_fmt::WavSampleFormat wav_fmt = core_wav_fmt::WavSampleFormat::Pcm16;
+        if (core_wav_fmt::parse_wav_format(wav_format, wav_fmt) && wav_fmt != core_wav_fmt::WavSampleFormat::Pcm16) {
+            const auto bytes =
+                core_wav_fmt::encode_wav_bytes(pcm, (size_t)std::max(0, n_samples), (uint32_t)std::max(0, sample_rate),
+                                               1, wav_fmt, /*strict_finite=*/false);
+            if (bytes.empty()) {
+                fprintf(stderr, "crispasr: error: %s WAV encoding failed for '%s'\n",
+                        core_wav_fmt::wav_format_name(wav_fmt), path.c_str());
+                return 16;
+            }
+            blob.assign((const char*)bytes.data(), bytes.size());
+        } else {
+            blob = crispasr_make_wav_int16(pcm, n_samples, sample_rate);
+        }
     }
 
     // C2PA Content Credentials signing. Effective signer creds are the
@@ -4647,8 +4662,9 @@ int crispasr_run_backend(const whisper_params& params_in) {
 
         // Write output audio (backend-native sample rate, mono) — WAV by
         // default, MP3/AAC when --tts-output ends in .mp3/.aac.
-        if (int rc = crispasr_write_synth_audio(out_path, audio.data(), (int)audio.size(), sr_in, params.c2pa_cert,
-                                                params.c2pa_key, params.cache_dir, !params.tts_no_c2pa))
+        if (int rc =
+                crispasr_write_synth_audio(out_path, audio.data(), (int)audio.size(), sr_in, params.c2pa_cert,
+                                           params.c2pa_key, params.cache_dir, !params.tts_no_c2pa, params.wav_format))
             return rc;
 
         // Post-embed watermark verification: re-detect on the in-memory
@@ -4787,8 +4803,9 @@ int crispasr_run_backend(const whisper_params& params_in) {
 
         // Write output audio — WAV by default, MP3/AAC when --s2s-output
         // ends in .mp3/.aac.
-        if (int rc = crispasr_write_synth_audio(out_path, audio.data(), (int)audio.size(), sr_out, params.c2pa_cert,
-                                                params.c2pa_key, params.cache_dir, !params.tts_no_c2pa))
+        if (int rc =
+                crispasr_write_synth_audio(out_path, audio.data(), (int)audio.size(), sr_out, params.c2pa_cert,
+                                           params.c2pa_key, params.cache_dir, !params.tts_no_c2pa, params.wav_format))
             return rc;
 
         if (!params.no_prints)
