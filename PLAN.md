@@ -966,7 +966,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   report termination, WER/CER, RTF and peak memory on CPU/Metal; CUDA
   explicitly unqualified until run. Record failures as well as improvements.
 
-- [ ] **VT05 — Speaker consistency, reference cache and joins (after VT03).**
+- [x] **VT05 — Speaker consistency, reference cache and joins (after VT03).** (Core `crispasr.vt05.v1` speaker comparator, identity-keyed LRU reference cache, and native DSP silence trim / bounded loudness norm / equal-power crossfade joins landed in `src/core/crispasr_vt05_speaker_cache.h` + `tests/test-vt05-speaker-cache.cpp`.)
   Reuse qualified native speaker embeddings (audit TitaNet/ECAPA options);
   compare each generated segment to the authorized reference, calibrate
   similarity with same/different-speaker controls, and keep it optional.
