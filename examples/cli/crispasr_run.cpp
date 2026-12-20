@@ -1437,7 +1437,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
     // transcribe + overlap-save trim + LCS merge. When the user forces
     // --chunk-seconds on such a backend, hand it the whole clip and let its
     // internal chunker honour the requested size (see the header for the gate).
-    if (crispasr_chunk_context::backend_self_chunks_on_explicit((backend.capabilities() & CAP_INTERNAL_CHUNKING) != 0,
+    if (crispasr_chunk_context::backend_self_chunks_on_explicit(backend.honors_explicit_chunk_seconds(),
                                                                 params.chunk_seconds_explicit, params.chunk_seconds)) {
         effective_chunk_seconds = 0;
     }
