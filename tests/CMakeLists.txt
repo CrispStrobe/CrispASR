@@ -3609,6 +3609,20 @@ target_link_libraries(test-crvs03-timing-contract PRIVATE Catch2::Catch2WithMain
 catch_discover_tests(test-crvs03-timing-contract
     TEST_SPEC "[unit][crvs03]"
     PROPERTIES LABELS "unit;crvs03"
+)
+
+# CRVS04 + CRVS05: Cue-duration/reference-quality primitives and edit-ready WAV sample formats.
+add_executable(test-crvs04-crvs05
+    test-crvs04-crvs05.cpp
+)
+target_include_directories(test-crvs04-crvs05 PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs04-crvs05 PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs04-crvs05
+    TEST_SPEC "[unit][crvs04],[unit][crvs05]"
+    PROPERTIES LABELS "unit;crvs04;crvs05"
+)
 
 # CRVS02: Runtime/device truth and per-request resource telemetry.
 add_executable(test-crvs02-telemetry

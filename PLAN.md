@@ -170,7 +170,7 @@
   Locale punctuation/correction must not mutate raw reference-transcript results or apply
   private vocabulary to remote requests automatically.
 
-- [ ] **CRVS04 (P1; after CRVS01, CRVS03) — Reusable cue-duration and reference-quality primitives.**
+- [x] **CRVS04 (P1; after CRVS01, CRVS03) — Reusable cue-duration and reference-quality primitives.** (Core `crispasr.cue_ref.v1` header `src/core/crispasr_cue_ref_quality.h` + Catch2 suite `tests/test-crvs04-crvs05.cpp` landed.)
   Studio workflows need a bounded input reference window and transcript from the *same*
   span, and need to know whether a synthesized cue can fit its allotted duration. Reuse
   existing VAD, native audio DSP, alignment, reference-conditioning cache and TTS
@@ -192,7 +192,7 @@
   intelligibility and signal receipts. Unsupported duration control returns an honest
   capability/status result; no generic guarantee of naturalness or perfect lip sync.
 
-- [ ] **CRVS05 (P1; after CRVS01, coordinate VT05) — Edit-ready sample-format path.**
+- [x] **CRVS05 (P1; after CRVS01, coordinate VT05) — Edit-ready sample-format path.** (Core `src/core/crispasr_wav_format.h` + CLI `--wav-format <pcm16|pcm24|f32>` preserving `pcm16` default + Catch2 suite `tests/test-crvs04-crvs05.cpp` landed.)
   Existing native float samples and HTTP raw `f32` output are the starting point; current
   documented RIFF WAV response is PCM16. Audit CLI, server, streaming and C ABI/Dart
   transport/output bottlenecks and add opt-in 24-bit PCM RIFF and 32-bit IEEE float WAV

@@ -13,6 +13,7 @@
 #include "crispasr_stream_punc.h"      // streaming punctuation mode helpers (#112)
 #include "crispasr_cache.h"            // crispasr_cache::ensure_cached_file (for --hf-repo, #128)
 #include "core/asr_sensitivity.h"      // --sensitivity presets (PLAN.md §W7)
+#include "core/crispasr_wav_format.h"  // --wav-format validation (CRVS05)
 #include "core/parakeet_gguf.h"
 #include "core/cli_gpu_pref.h"
 #include "core/ggml_cpu_backend.h" // CPU-backend probe — fail fast when no module loads (#405)
@@ -685,6 +686,14 @@ static bool whisper_params_parse_arg_streaming_tts(int argc, char** argv, int& i
         params.tts_text = ARGV_NEXT;
     } else if (arg == "--tts-output") {
         params.tts_output = ARGV_NEXT;
+    } else if (arg == "--wav-format") {
+        const std::string val = ARGV_NEXT;
+        core_wav_fmt::WavSampleFormat parsed = core_wav_fmt::WavSampleFormat::Pcm16;
+        if (!core_wav_fmt::parse_wav_format(val, parsed)) {
+            fprintf(stderr, "error: invalid --wav-format '%s' (expected pcm16, pcm24, or f32)\n", val.c_str());
+            return false;
+        }
+        params.wav_format = core_wav_fmt::wav_format_name(parsed);
     } else if (arg == "--tts-stream") {
         params.tts_stream = true;
     } else if (arg == "--voice") {
@@ -1656,6 +1665,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --tts-output FNAME      [%-7s] output path: .wav, .mp3, .m4a, .mp4, .aac, .opus (default: "
             "tts_output.wav)\n",
             params.tts_output.c_str());
+    fprintf(out, "             --wav-format FMT        [%-7s] WAV sample format: pcm16 (default), pcm24, or f32\n",
+            params.wav_format.c_str());
     fprintf(out, "             --tts-stream            stream s16le mono PCM to stdout per sentence (pipe to a "
                  "player); logs stay on stderr\n");
     fprintf(out,
