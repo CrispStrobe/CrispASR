@@ -3663,6 +3663,22 @@ catch_discover_tests(test-acestep-oobleck-vae
     PROPERTIES LABELS "unit;acestep-vae"
 )
 
+# ACE-Step 1.5 Turbo ggml VAE end-to-end licence gate & numerical parity test.
+add_executable(test-acestep-ggml-parity
+    test-acestep-ggml-parity.cpp
+)
+target_include_directories(test-acestep-ggml-parity PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-acestep-ggml-parity PRIVATE
+    acestep_vae
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-acestep-ggml-parity
+    TEST_SPEC "[unit][acestep-vae]"
+    PROPERTIES LABELS "unit;acestep-vae"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
