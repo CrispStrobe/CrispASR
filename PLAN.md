@@ -1,3 +1,67 @@
+### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
+
+**Decision and scope (user, 2026-12-20).** CrispASR/CrispAudio must not depend
+on non-commercial, research-only or OpenRAIL-style model weights. The product is
+currently free, but the licence position must remain valid if a later release
+adds optional revenue such as "buy me a coffee" or paid distribution. This is a
+hard licence gate, not a temporary evaluation preference.
+
+- **Ownership.** CrispAudio owns the procedural sound-bed/DSP/music-theory
+  engine and curated video-soundtrack presets implemented on 2026-12-20
+  (`CrispAudio docs/SOUND_BEDS.md`). Those are deterministic sound-design
+  recipes, not model inference. CrispASR is the home for future optional
+  model-based permissive audio generation and its ggml/C++ graphs. CometBeat
+  remains the broader song-composition environment.
+- **No vendored third-party runtime.** Do not import or vendor `audio.cpp` as
+  a dependency or source drop. Implement selected model families in CrispASR's
+  own C++/ggml graph layer where they are portable to ggml. MIT/Apache-2.0
+  code may be studied as a reference only with attribution/notices preserved
+  where required; no Python/PyTorch runtime becomes a product dependency.
+- **No non-commercial weights.** Do not ship, download from our model registry,
+  or promote weights under CC-BY-NC, OpenRAIL-M, "research only", or
+  conditionally restricted community licences. Even the output-facing terms of
+  those releases are not sufficient. Deferred examples: AudioCraft/MusicGen
+  weights (CC-BY-NC-4.0 despite MIT code), YuE2 (CC-BY-NC-4.0 despite
+  Apache-2.0 code), Riffusion-hobby weights (CreativeML OpenRAIL-M/research
+  intent), and every `audio.cpp` model marked non-commercial or unclear.
+- **Candidates awaiting explicit qualification.** ACE-Step 1.5 is MIT for code
+  and model card/weights and is commercially usable; its ggml architecture is
+  a future CrispASR candidate, but model sizes are desktop-class (multi-GB),
+  and any implementation must be our own, not `audio.cpp`. Magenta RealTime
+  2/3 weights are reported CC-BY-4.0 (code Apache-2.0) with attribution and
+  upstream terms; verify the official model-card terms before publishing a
+  port. Magenta.js and the archived `magenta/magenta` code are Apache-2.0;
+  each candidate checkpoint/dataset must be checked before use — do not assume
+  the code licence covers weights. Amphion and Muzic are MIT research codebases
+  with mixed/individual checkpoint and dataset terms; only a separately
+  qualified permissive checkpoint is eligible.
+- **Deferred / do-not-integrate.** AudioCraft, YuE, Riffusion-hobby, and any
+  NC/OpenRAIL model stay out of defaults and the model registry. `ace-step-ui`
+  has no reliable repository licence file (ignore its badge); use only the
+  upstream ACE-Step code terms if studying that stack. `audio.cpp` is not the
+  implementation path.
+
+**Implementation order (future, not this session):**
+
+1. Add a licence metadata gate to the model registry/CLI/server that refuses
+   non-commercial/unknown weights before download or execution, records
+   attribution/notices, and distinguishes bundled versus user-selected models.
+2. Port one commercially clean ggml graph in our own CrispASR code after a
+   measured model-size/quality/licence review; evaluate a small Magenta
+   RealTime 2 variant and ACE-Step 1.5 Turbo as separate desktop-only optional
+   models. Do not bundle weights; require explicit model download/acceptance.
+3. Expose the optional backend through CLI/C ABI/server with declared lengths,
+   deterministic seeds, cancellation, bounded memory and generated-audio
+   provenance/marking policy. Keep TTS/ASR and music generation licences
+   independently gated.
+4. Qualify against reference implementations (when their licences allow
+   test-only use), real CPU/Metal runs, and failure/resource limits; no claim
+   from synthetic-only fixtures. Only models with commercial-use permission
+   and complete notices enter the registry.
+
+This section records policy and future work only; no model code is added to
+CrispASR in the procedural-engine session.
+
 ### Cleanroom multi-paradigm ASR ensemble roadmap (#712 follow-up, 2026-12-19)
 
 - **Cleanroom boundary**: Independently engineered in C++/ggml from public ASR literature
