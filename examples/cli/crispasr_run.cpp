@@ -11,6 +11,7 @@
 #include "core/anchored_alignment.h"
 #include "core/asr_ensemble.h"
 #include "core/audio_snr.h"
+#include "core/crispasr_timing_contract.h"
 #include "crispasr_chat.h"
 #include "crispasr_enhance.h"
 #include "core/lid_probe.h"
@@ -1797,9 +1798,60 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             return rc;
         if (params.output_txt)
             crispasr_write_txt(out_path(".txt"), disp);
-        if (params.output_srt)
+
+        bool allow_timed_export = true;
+        if (params.strict_timed_export || !params.timing_contract_json.empty()) {
+            core_timing::DictationResult dres;
+            for (const auto& s : all_segs) {
+                if (!dres.raw_text.empty() && !s.text.empty())
+                    dres.raw_text.push_back(' ');
+                dres.raw_text += s.text;
+                core_timing::TimedSegment ts;
+                ts.text = s.text;
+                ts.t0_cs = params.no_timestamps ? -1 : s.t0;
+                ts.t1_cs = params.no_timestamps ? -1 : s.t1;
+                for (const auto& w : s.words) {
+                    ts.words.push_back({w.text, params.no_timestamps ? -1 : w.t0, params.no_timestamps ? -1 : w.t1});
+                }
+                dres.raw_segments.push_back(std::move(ts));
+            }
+            const bool used_aligner = !aligner_load_failed && (!params.aligner_model.empty() || params.force_aligner);
+            const bool has_native_ts = (backend.capabilities() & CAP_TIMESTAMPS_NATIVE) != 0;
+            core_timing::TimingOrigin seg_origin = core_timing::TimingOrigin::Absent;
+            core_timing::TimingOrigin word_origin = core_timing::TimingOrigin::Absent;
+            if (!params.no_timestamps) {
+                if (used_aligner) {
+                    seg_origin = core_timing::TimingOrigin::ExternalAligner;
+                    word_origin = core_timing::TimingOrigin::ExternalAligner;
+                } else if (has_native_ts) {
+                    seg_origin = core_timing::TimingOrigin::Native;
+                    word_origin = (backend.capabilities() & CAP_WORD_TIMESTAMPS) ? core_timing::TimingOrigin::Native
+                                                                                 : core_timing::TimingOrigin::Absent;
+                } else {
+                    seg_origin = core_timing::TimingOrigin::InferredWholeClip;
+                }
+            }
+            core_timing::TimingValidationOptions topts;
+            topts.source_duration_cs = (int64_t)std::llround((double)samples.size() * 100.0 / (double)native_rate);
+            dres.timing = core_timing::validate_timing_contract(dres.raw_segments, seg_origin, word_origin, topts);
+            if (!params.timing_contract_json.empty()) {
+                const std::string tjson = core_timing::build_timing_contract_json(dres);
+                std::ofstream tofs(params.timing_contract_json, std::ios::binary);
+                if (tofs)
+                    tofs.write(tjson.data(), (std::streamsize)tjson.size());
+            }
+            if (params.strict_timed_export && !dres.timing.timed_export_allowed) {
+                allow_timed_export = false;
+                fprintf(stderr,
+                        "crispasr[crvs03]: --strict-timed-export blocked SRT/VTT export (origin=%s, state=%s); "
+                        "plain text remains available\n",
+                        core_timing::timing_origin_str(dres.timing.segment_origin),
+                        core_timing::timing_state_str(dres.timing.state));
+            }
+        }
+        if (params.output_srt && allow_timed_export)
             crispasr_write_srt(out_path(".srt"), disp);
-        if (params.output_vtt)
+        if (params.output_vtt && allow_timed_export)
             crispasr_write_vtt(out_path(".vtt"), disp);
         if (params.output_csv)
             crispasr_write_csv(out_path(".csv"), disp);
