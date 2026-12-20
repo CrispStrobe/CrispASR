@@ -3598,6 +3598,19 @@ catch_discover_tests(test-issue-712-ensemble
     PROPERTIES LABELS "unit;issue-712"
 )
 
+# CRVS03: Honest timing and dictation result contracts (crispasr.timing.v1).
+add_executable(test-crvs03-timing-contract
+    test-crvs03-timing-contract.cpp
+)
+target_include_directories(test-crvs03-timing-contract PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs03-timing-contract PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs03-timing-contract
+    TEST_SPEC "[unit][crvs03]"
+    PROPERTIES LABELS "unit;crvs03"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp

@@ -472,6 +472,10 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.denoise_mix = std::stof(ARGV_NEXT);
     } else if (arg == "--denoise-snr-gate") {
         params.denoise_snr_gate = std::stof(ARGV_NEXT);
+    } else if (arg == "--strict-timed-export") {
+        params.strict_timed_export = true;
+    } else if (arg == "--timing-contract-json") {
+        params.timing_contract_json = ARGV_NEXT;
     } else if (arg == "-n" || arg == "--max-new-tokens") {
         params.max_new_tokens = std::stoi(ARGV_NEXT);
         params.max_new_tokens_explicit = true;
@@ -1377,6 +1381,12 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --denoise-snr-gate dB  [%-7.1f] skip --denoise when estimated SNR >= dB "
             "(<= -100 always runs)\n",
             params.denoise_snr_gate);
+    fprintf(out,
+            "             --strict-timed-export  [%-7s] CRVS03: reject SRT/VTT export when timestamps are "
+            "absent/fictitious/invalid (plain text still emitted)\n",
+            params.strict_timed_export ? "true" : "false");
+    fprintf(out, "             --timing-contract-json PATH [%-4s] CRVS03: write crispasr.timing.v1 contract JSON\n",
+            params.timing_contract_json.c_str());
     fprintf(out,
             "             --return-logits         [%-7s] write dense CTC logits as a sidecar "
             ".ctc-logits.json when supported\n",

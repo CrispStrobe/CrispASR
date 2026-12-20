@@ -147,7 +147,7 @@
   measured. Reuse existing [benchmark discipline](docs/benchmarking.md), not an unbounded
   matrix or extra provider queue.
 
-- [ ] **CRVS03 (P0; independently scoped, feeds CRVS01) — Honest timing and dictation result contracts.**
+- [x] **CRVS03 (P0; DONE on `feat/crvs03-timing-contract`) — Honest timing and dictation result contracts.**
   Audit existing word/segment/character alignment, reusable VAD boundaries, native timestamp
   modes, `--stream-json`/C ABI streams and postprocessing against consumer needs. Expose the
   actual timing origin (native alignment, qualified external aligner, approximate/unknown

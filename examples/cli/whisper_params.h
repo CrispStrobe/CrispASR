@@ -797,4 +797,10 @@ struct whisper_params {
     bool denoise = false;
     float denoise_mix = 0.5f;          // 0.5 = observation adding; 1.0 = full wet
     float denoise_snr_gate = -1000.0f; // <= -100 disables gate; e.g. 8.0 dB bypasses clean speech
+
+    // CRVS03: Honest timing and dictation result contract (`crispasr.timing.v1`).
+    // When `strict_timed_export` is true, refuse to write .srt/.vtt from absent
+    // or inferred whole-clip timestamps while keeping plain text available.
+    bool strict_timed_export = false;
+    std::string timing_contract_json;
 };
