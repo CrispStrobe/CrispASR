@@ -3637,6 +3637,19 @@ catch_discover_tests(test-permissive-license-policy
     PROPERTIES LABELS "unit;license-policy"
 )
 
+# Generative-audio runtime contract (declared lengths, seeds, memory, cancellation, provenance).
+add_executable(test-gen-audio-contract
+    test-gen-audio-contract.cpp
+)
+target_include_directories(test-gen-audio-contract PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-gen-audio-contract PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-gen-audio-contract
+    TEST_SPEC "[unit][gen-audio]"
+    PROPERTIES LABELS "unit;gen-audio"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
