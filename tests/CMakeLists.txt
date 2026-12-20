@@ -3609,6 +3609,46 @@ target_link_libraries(test-crvs03-timing-contract PRIVATE Catch2::Catch2WithMain
 catch_discover_tests(test-crvs03-timing-contract
     TEST_SPEC "[unit][crvs03]"
     PROPERTIES LABELS "unit;crvs03"
+)
+
+# CRVS04 + CRVS05: Cue-duration/reference-quality primitives and edit-ready WAV sample formats.
+add_executable(test-crvs04-crvs05
+    test-crvs04-crvs05.cpp
+)
+target_include_directories(test-crvs04-crvs05 PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs04-crvs05 PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs04-crvs05
+    TEST_SPEC "[unit][crvs04],[unit][crvs05]"
+    PROPERTIES LABELS "unit;crvs04;crvs05"
+)
+
+# CRVS06: Native local-service and agent integration contract (crispasr.mcp.v1).
+add_executable(test-crvs06-mcp-contract
+    test-crvs06-mcp-contract.cpp
+)
+target_include_directories(test-crvs06-mcp-contract PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs06-mcp-contract PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs06-mcp-contract
+    TEST_SPEC "[unit][crvs06]"
+    PROPERTIES LABELS "unit;crvs06"
+)
+
+# VT02 + VT03: Native TTS quality scorer and bounded verified synthesis/retries.
+add_executable(test-vt02-vt03-verified-tts
+    test-vt02-vt03-verified-tts.cpp
+)
+target_include_directories(test-vt02-vt03-verified-tts PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-vt02-vt03-verified-tts PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-vt02-vt03-verified-tts
+    TEST_SPEC "[unit][vt02],[unit][vt03]"
+    PROPERTIES LABELS "unit;vt02;vt03"
+)
 
 # CRVS02: Runtime/device truth and per-request resource telemetry.
 add_executable(test-crvs02-telemetry
