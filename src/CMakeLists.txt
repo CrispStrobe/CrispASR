@@ -2016,6 +2016,13 @@ endif()
 # audioseal — Meta AudioSeal watermark generator + detector (MIT, ~5M params)
 # ---------------------------------------------------------------------------
 add_library(audioseal STATIC audioseal.h audioseal.cpp)
+
+# acestep_vae — ACE-Step 1.5 Turbo AutoencoderOobleck 1D Stereo Audio VAE (MIT)
+add_library(acestep_vae STATIC acestep_vae.h acestep_vae.cpp)
+set_target_properties(acestep_vae PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(acestep_vae PUBLIC .)
+target_compile_features(acestep_vae PUBLIC cxx_std_17)
+target_link_libraries(acestep_vae PUBLIC crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
 set_target_properties(audioseal PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(audioseal PUBLIC .)
 target_compile_features   (audioseal PUBLIC cxx_std_17)
