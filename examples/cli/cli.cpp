@@ -438,6 +438,39 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.ensemble_models = ARGV_NEXT;
     } else if (arg == "--ensemble-compare-json") {
         params.ensemble_compare_json = ARGV_NEXT;
+    } else if (arg == "--ensemble-cascade") {
+        params.ensemble_cascade = true;
+    } else if (arg == "--ensemble-agree-threshold") {
+        params.ensemble_agree_threshold = std::stod(ARGV_NEXT);
+    } else if (arg == "--ensemble-pivot") {
+        std::string v = ARGV_NEXT;
+        if (v != "medoid" && v != "primary") {
+            fprintf(stderr, "crispasr: --ensemble-pivot must be one of {medoid|primary} (got '%s')\n", v.c_str());
+            return false;
+        }
+        params.ensemble_pivot = std::move(v);
+    } else if (arg == "--ensemble-tokenizer") {
+        std::string v = ARGV_NEXT;
+        if (v != "auto" && v != "whitespace" && v != "char") {
+            fprintf(stderr, "crispasr: --ensemble-tokenizer must be one of {auto|whitespace|char} (got '%s')\n",
+                    v.c_str());
+            return false;
+        }
+        params.ensemble_tokenizer = std::move(v);
+    } else if (arg == "--ensemble-rescore") {
+        params.ensemble_rescore = true;
+    } else if (arg == "--ensemble-rescore-temp") {
+        params.ensemble_rescore_temp = std::stod(ARGV_NEXT);
+    } else if (arg == "--ensemble-ger-model") {
+        params.ensemble_ger_model = ARGV_NEXT;
+    } else if (arg == "--ensemble-ger-glossary") {
+        params.ensemble_ger_glossary = ARGV_NEXT;
+    } else if (arg == "--denoise") {
+        params.denoise = true;
+    } else if (arg == "--denoise-mix") {
+        params.denoise_mix = std::stof(ARGV_NEXT);
+    } else if (arg == "--denoise-snr-gate") {
+        params.denoise_snr_gate = std::stof(ARGV_NEXT);
     } else if (arg == "-n" || arg == "--max-new-tokens") {
         params.max_new_tokens = std::stoi(ARGV_NEXT);
         params.max_new_tokens_explicit = true;
@@ -1294,6 +1327,44 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --ensemble-compare-json PATH [%-7s] write deterministic ROVER comparison JSON "
             "(per-model transcripts, agreement, confusion slots)\n",
             params.ensemble_compare_json.c_str());
+    fprintf(out,
+            "             --ensemble-cascade     [%-7s] early-exit after Stage-1 (first 2 models) when "
+            "normalized agreement >= --ensemble-agree-threshold\n",
+            params.ensemble_cascade ? "true" : "false");
+    fprintf(out,
+            "             --ensemble-agree-threshold F [%-7.2f] Stage-1 agreement threshold in [0,1] for "
+            "--ensemble-cascade\n",
+            params.ensemble_agree_threshold);
+    fprintf(out, "             --ensemble-pivot MODE  [%-7s] ROVER pivot selection: medoid|primary\n",
+            params.ensemble_pivot.c_str());
+    fprintf(out, "             --ensemble-tokenizer M [%-7s] ROVER tokenization: auto|whitespace|char\n",
+            params.ensemble_tokenizer.c_str());
+    fprintf(out,
+            "             --ensemble-rescore     [%-7s] cross-score disagreeing hypotheses via teacher-forced "
+            "NLL (Bayes-MBR)\n",
+            params.ensemble_rescore ? "true" : "false");
+    fprintf(out, "             --ensemble-rescore-temp F [%-6.2f] softmax temperature for --ensemble-rescore\n",
+            params.ensemble_rescore_temp);
+    fprintf(out,
+            "             --ensemble-ger-model PATH [%-5s] local LLM GGUF for constrained span-level GER on "
+            "disagreeing ensemble spans\n",
+            params.ensemble_ger_model.c_str());
+    fprintf(out,
+            "             --ensemble-ger-glossary CSV [%-3s] comma-separated domain terms/hotwords for "
+            "--ensemble-ger-model\n",
+            params.ensemble_ger_glossary.c_str());
+    fprintf(out,
+            "             --denoise              [%-7s] apply built-in RNNoise enhancement before ASR "
+            "(16 kHz mono)\n",
+            params.denoise ? "true" : "false");
+    fprintf(out,
+            "             --denoise-mix F        [%-7.2f] dry/wet observation-adding ratio in [0,1] "
+            "(0.5 = 50/50 blend, 1.0 = full wet)\n",
+            params.denoise_mix);
+    fprintf(out,
+            "             --denoise-snr-gate dB  [%-7.1f] skip --denoise when estimated SNR >= dB "
+            "(<= -100 always runs)\n",
+            params.denoise_snr_gate);
     fprintf(out,
             "             --return-logits         [%-7s] write dense CTC logits as a sidecar "
             ".ctc-logits.json when supported\n",

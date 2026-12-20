@@ -2,9 +2,11 @@
 // comparison JSON) and speaker-turn timing transfer (MOSS-Transcribe-Diarize
 // turns projected onto another ASR model's segments).
 #include "core/asr_ensemble.h"
+#include "core/audio_snr.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -210,4 +212,221 @@ TEST_CASE("parse_ensemble_model_specs handles bare paths, backend prefixes, and 
     CHECK(specs[1].model == "auto");
     CHECK(specs[2].backend.empty());
     CHECK(specs[2].model == "C:\\models\\m.gguf");
+}
+
+TEST_CASE("ENS01: medoid-pivot WCN is resilient to outlier model 0 and invariant across permutations",
+          "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> base = {
+        {"outlier", "um uh completely hallucinated garbage transcript", {}},
+        {"parakeet", "the quick brown fox jumps", {}},
+        {"cohere", "the quick brown fox jumps", {}},
+    };
+
+    RoverOptions opts;
+    opts.use_medoid_pivot = true;
+    const auto r = rover_combine(base, opts);
+    CHECK(r.pivot_index == 1);
+    CHECK(r.consensus_text == "the quick brown fox jumps");
+
+    // All 6 permutations of the 3 hypotheses must yield the identical consensus.
+    std::vector<size_t> perm = {0, 1, 2};
+    do {
+        std::vector<EnsembleHypothesis> shuffled = {base[perm[0]], base[perm[1]], base[perm[2]]};
+        const auto sr = rover_combine(shuffled, opts);
+        CHECK(sr.consensus_text == "the quick brown fox jumps");
+    } while (std::next_permutation(perm.begin(), perm.end()));
+}
+
+TEST_CASE("ENS01: CJK, mixed-script, and explicit tokenizer modes align cleanly", "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> cjk = {
+        {"m1", "今天天气很好", {}},
+        {"m2", "今天天気很好", {}},
+        {"m3", "今天天气很好", {}},
+    };
+    const auto r = rover_combine(cjk);
+    CHECK(r.consensus_text == "今天天气很好");
+    CHECK(r.slots.size() == 6);
+
+    // Explicit Char tokenizer splits Latin text per character.
+    const auto char_toks = tokenize_text("hi ok", TokenizerMode::Char);
+    REQUIRE(char_toks.size() == 4);
+    CHECK(char_toks[0].text == "h");
+    CHECK(char_toks[1].text == "i");
+    CHECK(char_toks[2].text == "o");
+    CHECK(char_toks[3].text == "k");
+
+    // Explicit Whitespace tokenizer keeps unspaced CJK as a single token.
+    const auto ws_toks = tokenize_text("今天天气很好", TokenizerMode::Whitespace);
+    REQUIRE(ws_toks.size() == 1);
+    CHECK(ws_toks[0].text == "今天天气很好");
+}
+
+TEST_CASE("ENS01: 2-model agreement-gated cascade and comparison JSON telemetry", "[unit][issue-712]") {
+    EnsembleHypothesis h1{"parakeet", "Hello, world!", {}};
+    EnsembleHypothesis h2{"whisper", "hello world", {}};
+    EnsembleHypothesis h3{"cohere", "hello earth", {}};
+
+    double agree = 0.0;
+    CHECK(should_cascade_early_exit(h1, h2, 1.0, &agree));
+    CHECK(agree == 1.0);
+
+    double agree_partial = 0.0;
+    CHECK_FALSE(should_cascade_early_exit(h1, h3, 1.0, &agree_partial));
+    CHECK(agree_partial == 0.5);
+    CHECK(should_cascade_early_exit(h1, h3, 0.5, &agree_partial));
+
+    CascadeInfo ci;
+    ci.enabled = true;
+    ci.early_exit = true;
+    ci.agree_threshold = 1.0;
+    ci.stage1_agreement = agree;
+    ci.models_configured = 3;
+    ci.models_executed = 2;
+
+    const std::vector<EnsembleHypothesis> hyps = {h1, h2};
+    const auto rover = rover_combine(hyps);
+    const std::string json = build_comparison_json(hyps, rover, &ci);
+    CHECK(json.find("\"pivot_index\": 0") != std::string::npos);
+    CHECK(json.find("\"cascade\": {") != std::string::npos);
+    CHECK(json.find("\"early_exit\": true") != std::string::npos);
+    CHECK(json.find("\"models_configured\": 3") != std::string::npos);
+    CHECK(json.find("\"models_executed\": 2") != std::string::npos);
+}
+
+TEST_CASE("ENS02: SNR estimator monotonicity, clean-speech gate bypass, and observation adding", "[unit][issue-712]") {
+    constexpr int kRate = 16000;
+    constexpr size_t kSamples = kRate * 2; // 2 seconds
+
+    // Synthesize bursty speech-like signal (active 0.4s..1.4s, quiet elsewhere)
+    // with two different stationary noise floors.
+    auto make_signal = [&](float noise_amp) {
+        std::vector<float> buf(kSamples, 0.0f);
+        uint32_t rng = 0x12345678u;
+        for (size_t i = 0; i < kSamples; ++i) {
+            rng = rng * 1664525u + 1013904223u;
+            const float u = ((float)(rng >> 8) / 8388608.0f) - 1.0f; // [-1, 1]
+            float s = noise_amp * u;
+            if (i >= (size_t)(0.4 * kRate) && i < (size_t)(1.4 * kRate)) {
+                const float t = (float)i / (float)kRate;
+                s += 0.35f * std::sin(2.0f * 3.14159265f * 440.0f * t);
+            }
+            buf[i] = s;
+        }
+        return buf;
+    };
+
+    const auto clean = make_signal(0.002f); // very low noise floor
+    const auto noisy = make_signal(0.15f);  // heavy noise floor
+
+    const auto est_clean = core_audio_snr::estimate_speech_snr_db(clean.data(), clean.size(), kRate);
+    const auto est_noisy = core_audio_snr::estimate_speech_snr_db(noisy.data(), noisy.size(), kRate);
+    REQUIRE(est_clean.valid);
+    REQUIRE(est_noisy.valid);
+    CHECK(est_clean.snr_db > est_noisy.snr_db + 10.0f);
+
+    // Gate at 10 dB: clean speech bypasses, noisy speech triggers denoise.
+    const auto dec_clean = core_audio_snr::evaluate_denoise_gate(clean.data(), clean.size(), kRate, 10.0f, 0.5f);
+    const auto dec_noisy = core_audio_snr::evaluate_denoise_gate(noisy.data(), noisy.size(), kRate, 10.0f, 0.5f);
+    CHECK_FALSE(dec_clean.should_denoise);
+    CHECK(dec_noisy.should_denoise);
+
+    // Disabled gate (<= -100 dB) always denoises; mix == 0 always bypasses.
+    const auto dec_always = core_audio_snr::evaluate_denoise_gate(clean.data(), clean.size(), kRate, -1000.0f, 0.5f);
+    const auto dec_zero_mix = core_audio_snr::evaluate_denoise_gate(noisy.data(), noisy.size(), kRate, 10.0f, 0.0f);
+    CHECK(dec_always.should_denoise);
+    CHECK_FALSE(dec_zero_mix.should_denoise);
+
+    // Digital silence -> invalid SNR.
+    std::vector<float> silence(kSamples, 0.0f);
+    const auto est_sil = core_audio_snr::estimate_speech_snr_db(silence.data(), silence.size(), kRate);
+    CHECK_FALSE(est_sil.valid);
+
+    // Observation-adding dry/wet blend math (including in-place & clamping).
+    std::vector<float> orig = {1.0f, -1.0f, 0.4f, 0.0f};
+    std::vector<float> enh = {0.0f, 1.0f, 0.8f, 0.2f};
+    std::vector<float> out(4, 0.0f);
+    core_audio_snr::mix_observation_adding(orig.data(), enh.data(), out.data(), out.size(), 0.5f);
+    CHECK(std::fabs(out[0] - 0.5f) < 1e-6f);
+    CHECK(std::fabs(out[1] - 0.0f) < 1e-6f);
+    CHECK(std::fabs(out[2] - 0.6f) < 1e-6f);
+    CHECK(std::fabs(out[3] - 0.1f) < 1e-6f);
+
+    // In-place with out-of-range mix > 1.0 clamps to 1.0 (full enhanced).
+    std::vector<float> inplace = orig;
+    core_audio_snr::mix_observation_adding(inplace.data(), enh.data(), inplace.data(), inplace.size(), 2.5f);
+    for (size_t i = 0; i < inplace.size(); ++i)
+        CHECK(std::fabs(inplace[i] - enh[i]) < 1e-6f);
+}
+
+TEST_CASE("ENS03: Bayes-MBR NLL posterior calibration and posterior-weighted ROVER", "[unit][issue-712]") {
+    // Two heterogeneous scorers with different absolute NLL offsets (e.g. different vocab sizes),
+    // both agreeing that hypothesis 1 has lower NLL than hypothesis 0.
+    HypothesisScoreMatrix mat;
+    mat.nll = {
+        {1.80, 0.80}, // scorer 0: hyp 1 is 1.0 nat better
+        {4.50, 3.50}, // scorer 1: hyp 1 is 1.0 nat better (different baseline scale)
+        {-1.0, -1.0}, // scorer 2: unavailable -> ignored cleanly
+    };
+    const auto post = compute_bayes_posteriors(mat, 1.0);
+    REQUIRE(post.size() == 2);
+    CHECK(std::fabs((post[0] + post[1]) - 1.0) < 1e-9);
+    CHECK(select_best_by_posterior(post) == 1);
+    // Difference is 1.0 nat -> exp(-1) / (1 + exp(-1)) ~= 0.2689 vs 0.7311
+    CHECK(std::fabs(post[1] - 0.7310585786) < 1e-5);
+
+    // Lower temperature sharpens the posterior.
+    const auto sharp = compute_bayes_posteriors(mat, 0.25);
+    CHECK(sharp[1] > post[1]);
+
+    // Empty / all-invalid score matrix falls back to uniform posteriors.
+    HypothesisScoreMatrix empty_mat;
+    empty_mat.nll = {{-1.0, -1.0}};
+    const auto unif = compute_bayes_posteriors(empty_mat, 1.0);
+    REQUIRE(unif.size() == 2);
+    CHECK(std::fabs(unif[0] - 0.5) < 1e-9);
+    CHECK(std::fabs(unif[1] - 0.5) < 1e-9);
+
+    // Posterior-weighted ROVER breaks a 1-vs-1 tie in favor of the higher-posterior model (model 1).
+    std::vector<EnsembleHypothesis> hyps = {
+        {"m0", "wreck a nice beach", {}},
+        {"m1", "recognize speech", {}},
+    };
+    RoverOptions ropts;
+    ropts.model_weights = {(float)post[0], (float)post[1]};
+    const auto r = rover_combine(hyps, ropts);
+    CHECK(r.consensus_text == "recognize speech");
+    REQUIRE(r.model_posteriors.size() == 2);
+    const std::string json = build_comparison_json(hyps, r);
+    CHECK(json.find("\"model_posteriors\": [") != std::string::npos);
+}
+
+TEST_CASE("ENS04: constrained span-level GER extracts spans, constrains choices, and rejects hallucinations",
+          "[unit][issue-712]") {
+    std::vector<EnsembleHypothesis> hyps = {
+        {"m0", "we use crisp a s r for local speech", {}},
+        {"m1", "we use crispasr for local speech", {}},
+    };
+    const auto rover = rover_combine(hyps);
+    const auto spans = extract_disagreement_spans(rover, 2);
+    REQUIRE(spans.size() == 1);
+    CHECK(spans[0].left_context == "we use");
+    CHECK(spans[0].right_context == "for local");
+    REQUIRE(spans[0].candidates.size() >= 2);
+
+    const auto glossary = parse_glossary_csv("CrispASR, ggml");
+    REQUIRE(glossary.size() == 2);
+    const std::string prompt = build_span_ger_prompt(spans[0], glossary);
+    CHECK(prompt.find("we use [???] for local") != std::string::npos);
+    CHECK(prompt.find("Glossary: CrispASR, ggml") != std::string::npos);
+
+    // Valid index choice selects candidate 1.
+    CHECK(parse_span_ger_choice("[1]", spans[0], glossary) == spans[0].candidates[1]);
+    // Exact glossary term is accepted when supplied.
+    CHECK(parse_span_ger_choice("CrispASR", spans[0], glossary) == "CrispASR");
+    // Hallucinated out-of-set text is strictly rejected -> falls back to rover_default.
+    CHECK(parse_span_ger_choice("totally invented hallucination xyz", spans[0], glossary) == spans[0].rover_default);
+
+    // Apply override preserves agreed words verbatim and updates only the disagreeing span.
+    const auto updated = apply_span_ger_overrides(rover, spans, {"CrispASR"});
+    CHECK(updated.consensus_text == "we use CrispASR for local speech");
 }
