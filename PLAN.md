@@ -9,7 +9,7 @@
 - **Foundation**: PR #720 (`src/core/asr_ensemble.h`: ROVER DP alignment, confidence-weighted
   voting, comparison JSON, MOSS-Transcribe-Diarize speaker-turn transfer).
 
-- [ ] **ENS01 (P1; CLAIMED on `feat/ensemble-medoid-cascade`) — Medoid-Pivot WCN, CJK/Unicode ROVER, and 2-Model Agreement-Gated Cascade.**
+- [x] **ENS01 (P1; DONE in PR #722 / #720) — Medoid-Pivot WCN, CJK/Unicode ROVER, and 2-Model Agreement-Gated Cascade.**
   Upgrade `src/core/asr_ensemble.h` and CLI (`--ensemble-models`, `--ensemble-cascade`,
   `--ensemble-agree-threshold`, `--ensemble-tokenizer`) so:
   1. Pivot selection chooses the **medoid hypothesis** (minimum sum of normalized edit
@@ -27,7 +27,7 @@
   permutation, CJK + mixed-script ROVER alignment/voting, cascade early-exit vs escalation
   telemetry, and CLI flag parsing (`-Wall -Wextra -Werror`, `clang-format` clean).
 
-- [ ] **ENS02 (P1; CLAIMED on `feat/ensemble-medoid-cascade`) — SNR-Gated Speech Enhancement with Observation Adding (`--denoise-mix`, `--denoise-snr-gate`).**
+- [x] **ENS02 (P1; DONE in PR #722 / #720) — SNR-Gated Speech Enhancement with Observation Adding (`--denoise-mix`, `--denoise-snr-gate`).**
   Add a zero-overhead frame-energy SNR estimator (`src/core/audio_snr.h` or `crispasr_audio`)
   and dry/wet observation-adding mixer so `--denoise` / neural enhancement can be gated by
   estimated SNR (`--denoise-snr-gate <dB>`, skipping enhancement with `0.00s` overhead on
@@ -37,13 +37,13 @@
   estimation monotonicity, clean-speech bypass, exact dry/wet blending math, and CLI flag
   wiring.
 
-- [ ] **ENS03 (P2; OPEN) — Cross-Model Teacher-Forced NLL Rescoring (Bayes-MBR).**
+- [x] **ENS03 (P2; DONE in PR #723 / #720) — Cross-Model Teacher-Forced NLL Rescoring (Bayes-MBR).**
   Expose an optional `score_hypothesis(audio, text) -> mean_nll` hook on autoregressive ASR
   backends (Whisper, Qwen3-ASR, Granite-Speech, Cohere-Transcribe) so disagreeing ensemble
   candidates can be cross-scored in a single parallel prefill pass and fused via
   length-calibrated posterior weights inside the Medoid-Pivot WCN.
 
-- [ ] **ENS04 (P2; OPEN) — Constrained Span-Level Generative Error Correction (GER).**
+- [x] **ENS04 (P2; DONE in PR #724 / #720) — Constrained Span-Level Generative Error Correction (GER).**
   Reuse CrispASR's `llama` / Audio-LLM path to arbitrate *only* the disagreeing confusion-network
   slots (with local context and optional user glossary/hotwords) rather than unconstrained
   full-transcript rewriting, preventing semantic over-correction and hallucination.
