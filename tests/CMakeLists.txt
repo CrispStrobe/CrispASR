@@ -3585,6 +3585,19 @@ catch_discover_tests(test-issue-668-subtitles
     PROPERTIES LABELS "unit;output;issue-668"
 )
 
+# Multi-model ROVER ensemble & MOSS-Transcribe-Diarize speaker-turn transfer (#712).
+add_executable(test-issue-712-ensemble
+    test-issue-712-ensemble.cpp
+)
+target_include_directories(test-issue-712-ensemble PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-issue-712-ensemble PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-issue-712-ensemble
+    TEST_SPEC "[unit][issue-712]"
+    PROPERTIES LABELS "unit;issue-712"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
