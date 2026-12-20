@@ -2900,60 +2900,98 @@ static int crispasr_run_ensemble(const whisper_params& params) {
 
         auto rover = core_ensemble::rover_combine(hyps, rover_opts);
 
-        // ENS03: Cross-model teacher-forced NLL rescoring (Bayes-MBR) when
-        // requested and models disagree. Keeps peak memory bounded to 1 model.
-        if (params.ensemble_rescore && hyps.size() >= 2 && rover.mean_agreement_rate < 1.0 - 1e-6) {
+        // ENS03 + ENS05: Cross-model teacher-forced NLL rescoring (Bayes-MBR)
+        // and optional reverse acoustic grounding (Bayes-READ) when requested
+        // and models disagree. Keeps peak memory bounded to 1 model.
+        if ((params.ensemble_rescore || !params.ensemble_reverse_model.empty()) && hyps.size() >= 2 &&
+            rover.mean_agreement_rate < 1.0 - 1e-6) {
             std::vector<std::string> cand_texts;
             cand_texts.reserve(hyps.size());
             for (const auto& h : hyps)
                 cand_texts.push_back(h.text);
 
-            core_ensemble::HypothesisScoreMatrix score_mat;
-            for (size_t mi = 0; mi < hyps.size(); ++mi) {
-                whisper_params mparams = params;
-                mparams.ensemble_models.clear();
-                mparams.ensemble_compare_json.clear();
-                mparams.model = specs[mi].model;
-                mparams.backend = specs[mi].backend;
-                std::string bname = mparams.backend;
-                if (bname.empty()) {
-                    bname = crispasr_detect_backend_from_gguf(mparams.model);
-                    if (bname.empty())
-                        bname = !params.backend.empty() ? params.backend : "whisper";
-                    mparams.backend = bname;
-                }
-                std::unique_ptr<CrispasrBackend> be = crispasr_create_backend(bname);
-                if (!be || !be->init(mparams))
-                    continue;
+            core_ensemble::BidirectionalScoreInputs bi_in;
+            bi_in.forward_weight = 1.0;
+            bi_in.reverse_weight = params.ensemble_reverse_weight;
 
-                std::vector<float> samples;
-                std::vector<std::vector<float>> stereo;
-                const int native_rate = be->input_sample_rate();
-                if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
-                    const auto win = core_audio_window::compute((int64_t)samples.size(), mparams.offset_t_ms,
-                                                                mparams.duration_ms, native_rate);
-                    if (win.active && !win.past_end)
-                        core_audio_window::trim(samples, win);
-                    if (!samples.empty() && !(win.active && win.past_end)) {
-                        auto row = be->score_hypotheses(samples.data(), (int)samples.size(), cand_texts, mparams);
-                        if (row.size() == cand_texts.size())
-                            score_mat.nll.push_back(std::move(row));
+            if (params.ensemble_rescore) {
+                for (size_t mi = 0; mi < hyps.size(); ++mi) {
+                    whisper_params mparams = params;
+                    mparams.ensemble_models.clear();
+                    mparams.ensemble_compare_json.clear();
+                    mparams.model = specs[mi].model;
+                    mparams.backend = specs[mi].backend;
+                    std::string bname = mparams.backend;
+                    if (bname.empty()) {
+                        bname = crispasr_detect_backend_from_gguf(mparams.model);
+                        if (bname.empty())
+                            bname = !params.backend.empty() ? params.backend : "whisper";
+                        mparams.backend = bname;
                     }
+                    std::unique_ptr<CrispasrBackend> be = crispasr_create_backend(bname);
+                    if (!be || !be->init(mparams))
+                        continue;
+
+                    std::vector<float> samples;
+                    std::vector<std::vector<float>> stereo;
+                    const int native_rate = be->input_sample_rate();
+                    if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
+                        const auto win = core_audio_window::compute((int64_t)samples.size(), mparams.offset_t_ms,
+                                                                    mparams.duration_ms, native_rate);
+                        if (win.active && !win.past_end)
+                            core_audio_window::trim(samples, win);
+                        if (!samples.empty() && !(win.active && win.past_end)) {
+                            auto row = be->score_hypotheses(samples.data(), (int)samples.size(), cand_texts, mparams);
+                            if (row.size() == cand_texts.size())
+                                bi_in.forward_nll.nll.push_back(std::move(row));
+                        }
+                    }
+                    be->shutdown();
                 }
-                be->shutdown();
             }
 
-            if (!score_mat.nll.empty()) {
+            if (!params.ensemble_reverse_model.empty()) {
+                const auto rspecs = core_ensemble::parse_ensemble_model_specs(params.ensemble_reverse_model);
+                for (const auto& rs : rspecs) {
+                    whisper_params rparams = params;
+                    rparams.ensemble_models.clear();
+                    rparams.model = rs.model;
+                    rparams.backend = rs.backend.empty() ? crispasr_detect_backend_from_gguf(rs.model) : rs.backend;
+                    std::unique_ptr<CrispasrBackend> rbe = crispasr_create_backend(rparams.backend);
+                    if (!rbe || !rbe->init(rparams))
+                        continue;
+                    std::vector<float> samples;
+                    std::vector<std::vector<float>> stereo;
+                    const int native_rate = rbe->input_sample_rate();
+                    if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
+                        const auto win = core_audio_window::compute((int64_t)samples.size(), rparams.offset_t_ms,
+                                                                    rparams.duration_ms, native_rate);
+                        if (win.active && !win.past_end)
+                            core_audio_window::trim(samples, win);
+                        if (!samples.empty() && !(win.active && win.past_end)) {
+                            auto row =
+                                rbe->score_reverse_acoustic(samples.data(), (int)samples.size(), cand_texts, rparams);
+                            if (row.size() == cand_texts.size())
+                                bi_in.reverse_nll.nll.push_back(std::move(row));
+                        }
+                    }
+                    rbe->shutdown();
+                }
+            }
+
+            if (!bi_in.forward_nll.nll.empty() || !bi_in.reverse_nll.nll.empty()) {
                 const auto posteriors =
-                    core_ensemble::compute_bayes_posteriors(score_mat, params.ensemble_rescore_temp);
+                    core_ensemble::compute_bidirectional_posteriors(bi_in, params.ensemble_rescore_temp);
                 if (posteriors.size() == hyps.size()) {
                     rover_opts.model_weights.resize(posteriors.size());
                     for (size_t i = 0; i < posteriors.size(); ++i)
                         rover_opts.model_weights[i] = (float)posteriors[i];
                     rover = core_ensemble::rover_combine(hyps, rover_opts);
                     if (!params.no_prints) {
-                        fprintf(stderr, "crispasr[ensemble]: Bayes-MBR rescored with %zu scorer(s) (best hyp #%zu)\n",
-                                score_mat.nll.size(), core_ensemble::select_best_by_posterior(posteriors));
+                        fprintf(stderr,
+                                "crispasr[ensemble]: bidirectional rescored (fwd=%zu, rev=%zu, best hyp #%zu)\n",
+                                bi_in.forward_nll.nll.size(), bi_in.reverse_nll.nll.size(),
+                                core_ensemble::select_best_by_posterior(posteriors));
                     }
                 }
             }
