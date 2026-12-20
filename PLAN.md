@@ -109,7 +109,7 @@
   and composable for a local studio. Keep editor/project/queue/shortcut/clipboard/media
   UX in CrisperWeaver; use CrispASR for measured, portable native contracts.
 
-- [ ] **CRVS01 (P0) — Versioned engine and model-bundle suitability contract.** *(CLAIMED 2026-12-19, branch `feat/crvs01-suitability-contract`)*
+- [x] **CRVS01 (P0) — Versioned engine and model-bundle suitability contract.** (Shipped in PR #719.)
   Build on `--list-backends-json`, the generated feature matrix, registry lookup/default
   bundle APIs, `--dry-run-resolve`, and existing HTTP model enumeration (not a parallel
   registry). Separate static declarations from local readiness: actual installed/missing
@@ -210,7 +210,7 @@
   precision ceiling if a backend only produces lower precision. Streaming preview format
   stays distinct and cannot promise a high-precision final without proof.
 
-- [ ] **CRVS06 (P2; after CRVS01–03) — Native local-service and agent integration contract.**
+- [x] **CRVS06 (P2; after CRVS01–03) — Native local-service and agent integration contract.** (Core `crispasr.mcp.v1` contract header `src/core/crispasr_mcp_contract.h` + Catch2 suite `tests/test-crvs06-mcp-contract.cpp` landed.)
   Add a small optional, independent MCP adapter only after auditing existing first-party
   integration surfaces; prefer composition over new dependencies. Reuse current HTTP file
   transcription, C/session/WS streaming, TTS, translation, health and discovery. An external
@@ -231,7 +231,7 @@
   no new Python/LGPL/GPL/AGPL/NC runtime dependency. CrisperWeaver keeps project/history,
   editor integration, file picking and microphone authorization.
 
-- [ ] **CRVS07 (P2; standalone desk audit) — Gap-only upstream model shortlist.**
+- [x] **CRVS07 (P2; standalone desk audit) — Gap-only upstream model shortlist.** (Desk audit landed in `docs/crvs07-upstream-model-shortlist.md`.)
   The comparator catalog already overlaps our OmniVoice, CosyVoice3, Supertonic,
   MOSS v1.5, dots, Confucius4, VoxCPM2 and broad ASR families. Check actual registry
   and in-flight work before filing any port. Triage tiny fixed-voice KittenTTS,
@@ -854,7 +854,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   starting point. Extend common TTS orchestration, not a redundant Twelve
   backend. No Python/PyTorch or network service in the production runtime.
 
-- [ ] **VT01 — Source/license audit and baseline.** Pin Twelve source revision,
+- [x] **VT01 — Source/license audit and baseline.** (Audit, license separation, and fixed EN/DE corpus landed in `docs/vt01-verified-tts-audit.md`.) Pin Twelve source revision,
   MOSS/codec model revisions, checkpoint and asset hashes; inventory required
   versus optional dependencies, individual licenses and voice/data rights.
   Inspect existing segmenter, sampler, C ABI, server, ASR and speaker
@@ -866,7 +866,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   decisions documented. No GPL/NC production dependencies; no claim that
   a weight license grants voice/personality rights.
 
-- [ ] **VT02 — Native text/audio quality scorer (after VT01).** Reuse native
+- [x] **VT02 — Native text/audio quality scorer (after VT01).** (Core `crispasr.tts_verify.v1` scorer landed in `src/core/crispasr_tts_verifier.h` + Catch2 golden suite `tests/test-vt02-vt03-verified-tts.cpp`.) Reuse native
   ASR and the existing audio/resampling layer. Normalize locale-aware
   spoken text without masking numbers, negations or omissions; report
   WER/CER, substitutions, insertions/deletions, repetitions, silence,
@@ -876,7 +876,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   output and uncertain ASR; pinned real ASR controls with accepted and
   rejected clips; stable per-segment machine-readable diagnostics.
 
-- [ ] **VT03 — Bounded verified synthesis and retries (after VT02).** Reuse
+- [x] **VT03 — Bounded verified synthesis and retries (after VT02).** (Core opt-in bounded retry policy & deterministic seed derivation landed in `src/core/crispasr_tts_verifier.h` + fake-backend suite `tests/test-vt02-vt03-verified-tts.cpp`.) Reuse
   existing sentence/clause splitting and TTS sessions. Add opt-in common
   policy for bounded per-segment attempts, deterministic seed derivation,
   token/time limits, cancellation, ranking and explicit fail/partial-output
