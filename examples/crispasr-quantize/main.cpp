@@ -339,6 +339,20 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // kept at original precision. Previously this backend was skipped
     // entirely because read_tensor_f32 couldn't dequantize — that's fixed.
     const bool is_f5tts = (arch.find("f5-tts") != std::string::npos || arch.find("f5tts") != std::string::npos);
+    // ACE-Step 1.5 Turbo DiT (arch "acestep-dit", MIT):
+    // Measured per-tensor outlier scan on ACE-Step/Ace-Step1.5 (2.39B):
+    //   - decoder.time_embed*.linear_2 / time_proj have 27-123.5x outliers and
+    //     modulate all 24 layers via AdaLN-Zero; quantizing them drops Q8_0
+    //     cosine from 0.99999 to 0.967 and uniform Q4_K to 0.805.
+    //   - Keep time_embed*, condition_embedder, proj_in, proj_out at source
+    //     precision (F16/F32), matching F5-TTS & ComfyUI-GGUF DiT rules.
+    //   - For sub-8-bit quants (Q4_K, etc.), promote entry/exit layers
+    //     (layers.0, layers.23) to Q8_0 and outlier-heavy projections
+    //     (cross_attn.o_proj 69.3x, self_attn.v_proj, mlp.down_proj 48x) to Q6_K.
+    // Set CRISPASR_ACESTEP_QUANT_ALL=1 to bypass for controlled A/B sweeps.
+    const bool is_acestep_dit = (arch == "acestep-dit");
+    const char* env_acestep_all = std::getenv("CRISPASR_ACESTEP_QUANT_ALL");
+    const bool acestep_quant_all = is_acestep_dit && env_acestep_all && *env_acestep_all && *env_acestep_all != '0';
     // The granite-speech 4.1 family ("granite_speech" base + plus, "granite_nle"
     // for the non-autoregressive variant) all share the same 16-layer Conformer
     // encoder + Q-Former projector + Granite-1B LLM, so the same quantization
@@ -1095,6 +1109,10 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                sname == "cosyvoice3.flow.input_embd.w" || sname == "cosyvoice3.flow.spk_affine.w" ||
                sname == "cosyvoice3.s3tok.fsq.proj.w")) &&
             !is_f5tts &&
+            !(is_acestep_dit && !acestep_quant_all &&
+              (sname.find("decoder.time_embed.") == 0 || sname.find("decoder.time_embed_r.") == 0 ||
+               sname.find("decoder.condition_embedder.") == 0 || sname.find("decoder.proj_in.") == 0 ||
+               sname.find("decoder.proj_out.") == 0)) &&
             !(is_fireredtts3 &&
               (sname.find("frt.dit") == 0 || sname.find("frt.penc.") == 0 || sname.find("frt.spk_proj_") == 0 ||
                sname.find("frt.stop_head.") == 0 || sname.find("frt.llm.tok_emb.") == 0 ||
@@ -1302,6 +1320,24 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
              sname == "decoder.2.1.convtrs.1.weight" || sname == "decoder.2.1.convtrs.2.weight");
         if (scnet_reconstruction_f16)
             target_types[i] = GGML_TYPE_F16;
+
+        // ACE-Step 1.5 Turbo DiT sub-8-bit mixed precision (Q4_K_M-style):
+        // protect entry/exit layers at Q8_0 and outlier-heavy projections at Q6_K.
+        if (is_acestep_dit && !acestep_quant_all && should_quantize && ggml_is_quantized(target_types[i]) &&
+            target_types[i] != GGML_TYPE_Q8_0) {
+            const bool is_entry_exit = (sname.find("decoder.layers.0.") == 0 || sname.find("decoder.layers.23.") == 0);
+            const bool is_sensitive_proj = (sname.find(".cross_attn.o_proj.weight") != std::string::npos ||
+                                            sname.find(".self_attn.v_proj.weight") != std::string::npos ||
+                                            sname.find(".mlp.down_proj.weight") != std::string::npos);
+            if (is_entry_exit) {
+                target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+            } else if (is_sensitive_proj && target_types[i] != GGML_TYPE_Q6_K) {
+                if (ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
+                    target_types[i] = GGML_TYPE_Q6_K;
+                else if (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0)
+                    target_types[i] = GGML_TYPE_Q8_0;
+            }
+        }
 
         // Qwen3-ASR audio-tower Q8_0 floor (see is_qwen3_asr note above).
         // Applies only when the chosen type is a sub-8-bit quant; Q8_0 and
