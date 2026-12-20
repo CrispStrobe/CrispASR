@@ -1338,4 +1338,275 @@ inline std::vector<ModelSpec> parse_ensemble_model_specs(const std::string& csv)
     return specs;
 }
 
+// ---------------------------------------------------------------------------
+// ENS04: Constrained Span-Level Generative Error Correction (GER)
+// ---------------------------------------------------------------------------
+// Arbitrates ONLY contiguous disagreeing confusion-network spans (with local
+// context and optional user glossary/hotwords) rather than unconstrained
+// full-transcript rewriting. Output parsing is strictly constrained to the
+// candidate set (plus optional glossary), falling back to the ROVER winner on
+// any out-of-set/hallucinated reply.
+
+struct DisagreementSpan {
+    size_t slot_begin = 0; // inclusive index in RoverResult::slots
+    size_t slot_end = 0;   // exclusive index in RoverResult::slots
+    std::string left_context;
+    std::string right_context;
+    std::vector<std::string> candidates; // deduplicated candidate span strings
+    std::string rover_default;           // ROVER winner text for this span
+};
+
+inline std::vector<std::string> parse_glossary_csv(const std::string& csv) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= csv.size()) {
+        size_t comma = csv.find(',', start);
+        const std::string item =
+            trim_whitespace(comma == std::string::npos ? csv.substr(start) : csv.substr(start, comma - start));
+        if (!item.empty())
+            out.push_back(item);
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+inline std::string normalize_phrase(const std::string& phrase) {
+    const auto toks = tokenize_text(phrase);
+    std::string out;
+    for (const auto& t : toks) {
+        const std::string n = normalize_token(t.text);
+        if (n.empty())
+            continue;
+        if (!out.empty())
+            out.push_back(' ');
+        out += n;
+    }
+    return out;
+}
+
+inline std::vector<DisagreementSpan> extract_disagreement_spans(const RoverResult& rover, size_t context_words = 3) {
+    std::vector<DisagreementSpan> spans;
+    const size_t n_slots = rover.slots.size();
+    size_t i = 0;
+    while (i < n_slots) {
+        if (rover.slots[i].agreed) {
+            ++i;
+            continue;
+        }
+        const size_t begin = i;
+        while (i < n_slots && !rover.slots[i].agreed)
+            ++i;
+        const size_t end = i;
+
+        DisagreementSpan sp;
+        sp.slot_begin = begin;
+        sp.slot_end = end;
+
+        // Collect up to `context_words` non-empty consensus winners on each side.
+        std::vector<EnsembleWord> left_w;
+        for (size_t k = begin; k > 0 && left_w.size() < context_words; --k) {
+            if (!rover.slots[k - 1].winner.empty()) {
+                EnsembleWord ew;
+                ew.text = rover.slots[k - 1].winner;
+                left_w.push_back(std::move(ew));
+            }
+        }
+        std::reverse(left_w.begin(), left_w.end());
+        sp.left_context = join_words(left_w);
+
+        std::vector<EnsembleWord> right_w;
+        for (size_t k = end; k < n_slots && right_w.size() < context_words; ++k) {
+            if (!rover.slots[k].winner.empty()) {
+                EnsembleWord ew;
+                ew.text = rover.slots[k].winner;
+                right_w.push_back(std::move(ew));
+            }
+        }
+        sp.right_context = join_words(right_w);
+
+        // ROVER default text for this span.
+        std::vector<EnsembleWord> def_w;
+        for (size_t k = begin; k < end; ++k) {
+            if (!rover.slots[k].winner.empty()) {
+                EnsembleWord ew;
+                ew.text = rover.slots[k].winner;
+                def_w.push_back(std::move(ew));
+            }
+        }
+        sp.rover_default = join_words(def_w);
+
+        // Build deduplicated candidate list across models (putting rover_default first if non-empty).
+        std::vector<std::string> seen_norms;
+        auto push_cand = [&](const std::string& text) {
+            const std::string t = trim_whitespace(text);
+            const std::string n = normalize_phrase(t);
+            if (std::find(seen_norms.begin(), seen_norms.end(), n) != seen_norms.end())
+                return;
+            seen_norms.push_back(n);
+            sp.candidates.push_back(t);
+        };
+
+        if (!sp.rover_default.empty())
+            push_cand(sp.rover_default);
+
+        const size_t n_models = rover.slots[begin].candidates.size();
+        for (size_t m = 0; m < n_models; ++m) {
+            std::vector<EnsembleWord> mw;
+            for (size_t k = begin; k < end; ++k) {
+                if (m < rover.slots[k].candidates.size() && !rover.slots[k].candidates[m].empty()) {
+                    EnsembleWord ew;
+                    ew.text = rover.slots[k].candidates[m];
+                    mw.push_back(std::move(ew));
+                }
+            }
+            push_cand(join_words(mw));
+        }
+
+        if (sp.candidates.size() >= 2)
+            spans.push_back(std::move(sp));
+    }
+    return spans;
+}
+
+inline std::string build_span_ger_prompt(const DisagreementSpan& span, const std::vector<std::string>& glossary = {}) {
+    std::string out;
+    out += "Select the most accurate ASR candidate for the bracketed span.\n";
+    out += "Context: ";
+    if (!span.left_context.empty())
+        out += span.left_context + " ";
+    out += "[???]";
+    if (!span.right_context.empty())
+        out += " " + span.right_context;
+    out += "\nCandidates:\n";
+    for (size_t i = 0; i < span.candidates.size(); ++i) {
+        out += "[" + std::to_string(i) + "] " + (span.candidates[i].empty() ? "<omit>" : span.candidates[i]) + "\n";
+    }
+    if (!glossary.empty()) {
+        out += "Glossary: ";
+        for (size_t i = 0; i < glossary.size(); ++i) {
+            if (i > 0)
+                out += ", ";
+            out += glossary[i];
+        }
+        out += "\n";
+    }
+    out += "Reply with ONLY the candidate index number";
+    if (!glossary.empty())
+        out += " or an exact Glossary term";
+    out += ".";
+    return out;
+}
+
+// Strictly constrained parser for span GER output:
+// accepts ONLY a valid candidate index `0..K-1`, an exact normalized match to
+// one of `span.candidates`, or an exact normalized match to `glossary`.
+// Any hallucinated or out-of-set output falls back to `span.rover_default`.
+inline std::string parse_span_ger_choice(const std::string& llm_output, const DisagreementSpan& span,
+                                         const std::vector<std::string>& glossary = {}) {
+    const std::string raw = trim_whitespace(llm_output);
+    if (raw.empty() || span.candidates.empty())
+        return span.rover_default;
+
+    // 1. Leading index syntax: "1", "[1]", "1.", "Option 1"
+    size_t pos = 0;
+    while (pos < raw.size() && (raw[pos] == '[' || raw[pos] == '(' || raw[pos] == ' '))
+        ++pos;
+    if (pos < raw.size() && raw[pos] >= '0' && raw[pos] <= '9') {
+        size_t idx = 0;
+        size_t p = pos;
+        while (p < raw.size() && raw[p] >= '0' && raw[p] <= '9') {
+            idx = idx * 10 + (size_t)(raw[p] - '0');
+            if (idx >= span.candidates.size())
+                break;
+            ++p;
+        }
+        // Accept if followed by end, closing bracket, punctuation, or whitespace.
+        const bool clean_end = (p == raw.size() || raw[p] == ']' || raw[p] == ')' || raw[p] == '.' || raw[p] == ':' ||
+                                raw[p] == '\n' || raw[p] == ' ');
+        if (clean_end && idx < span.candidates.size())
+            return span.candidates[idx];
+    }
+
+    // 2. Exact normalized match against user-supplied glossary (enforces
+    //    canonical glossary spelling/casing over raw ASR candidate casing).
+    const std::string norm_out = normalize_phrase(raw);
+    for (const auto& g : glossary) {
+        if (!g.empty() && normalize_phrase(g) == norm_out)
+            return g;
+    }
+
+    // 3. Exact normalized match against allowed candidates.
+    for (const auto& c : span.candidates) {
+        if (!c.empty() && normalize_phrase(c) == norm_out)
+            return c;
+    }
+
+    // 4. Reject out-of-set / hallucinated text.
+    return span.rover_default;
+}
+
+inline RoverResult apply_span_ger_overrides(const RoverResult& rover, const std::vector<DisagreementSpan>& spans,
+                                            const std::vector<std::string>& chosen_texts,
+                                            TokenizerMode tok_mode = TokenizerMode::Auto) {
+    RoverResult out = rover;
+    if (spans.empty() || spans.size() != chosen_texts.size())
+        return out;
+
+    out.consensus_words.clear();
+    size_t span_idx = 0;
+    size_t s = 0;
+    while (s < out.slots.size()) {
+        if (span_idx < spans.size() && s == spans[span_idx].slot_begin) {
+            const size_t begin = spans[span_idx].slot_begin;
+            const size_t end = std::min(out.slots.size(), spans[span_idx].slot_end);
+            int64_t span_t0 = -1;
+            int64_t span_t1 = -1;
+            for (size_t k = begin; k < end; ++k) {
+                if (out.slots[k].t0 >= 0) {
+                    if (span_t0 < 0)
+                        span_t0 = out.slots[k].t0;
+                    span_t1 = std::max(span_t1, out.slots[k].t1);
+                }
+            }
+            const auto toks = tokenize_text(chosen_texts[span_idx], tok_mode);
+            for (auto w : toks) {
+                if (span_t0 >= 0) {
+                    w.t0 = span_t0;
+                    w.t1 = std::max(span_t0, span_t1);
+                }
+                out.consensus_words.push_back(std::move(w));
+            }
+            s = end;
+            ++span_idx;
+        } else {
+            if (!out.slots[s].winner.empty()) {
+                EnsembleWord ew;
+                ew.text = out.slots[s].winner;
+                ew.t0 = out.slots[s].t0;
+                ew.t1 = out.slots[s].t1;
+                out.consensus_words.push_back(std::move(ew));
+            }
+            ++s;
+        }
+    }
+
+    // Preserve monotonic timestamps.
+    int64_t prev_end = 0;
+    bool have_prev = false;
+    for (auto& w : out.consensus_words) {
+        if (w.t0 >= 0) {
+            if (have_prev && w.t0 < prev_end)
+                w.t0 = prev_end;
+            if (w.t1 < w.t0)
+                w.t1 = w.t0;
+            prev_end = w.t1;
+            have_prev = true;
+        }
+    }
+    out.consensus_text = join_words(out.consensus_words);
+    return out;
+}
+
 } // namespace core_ensemble
