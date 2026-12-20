@@ -4348,7 +4348,8 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
 #ifdef CA_HAVE_POCKET
     if (s->backend == "pocket-tts" || s->backend == "pocket_tts" || s->backend == "pocket" ||
         s->backend == "pocket-tts-de" || s->backend == "pocket-tts-es" || s->backend == "pocket-tts-it" ||
-        s->backend == "pocket-tts-pt" || s->backend == "pocket-tts-fr") {
+        s->backend == "pocket-tts-pt" || s->backend == "pocket-tts-fr" || s->backend == "phonon-31m-en" ||
+        s->backend == "phonon-tts") {
         s->backend = "pocket-tts";
         pocket_tts_context_params p = pocket_tts_context_default_params();
         p.n_threads = s->n_threads;
