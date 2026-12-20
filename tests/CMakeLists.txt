@@ -3650,6 +3650,19 @@ catch_discover_tests(test-gen-audio-contract
     PROPERTIES LABELS "unit;gen-audio"
 )
 
+# ACE-Step 1.5 Turbo AutoencoderOobleck 1D Audio VAE decoder primitives.
+add_executable(test-acestep-oobleck-vae
+    test-acestep-oobleck-vae.cpp
+)
+target_include_directories(test-acestep-oobleck-vae PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-acestep-oobleck-vae PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-acestep-oobleck-vae
+    TEST_SPEC "[unit][acestep-vae]"
+    PROPERTIES LABELS "unit;acestep-vae"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
