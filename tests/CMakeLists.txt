@@ -3609,6 +3609,18 @@ target_link_libraries(test-crvs03-timing-contract PRIVATE Catch2::Catch2WithMain
 catch_discover_tests(test-crvs03-timing-contract
     TEST_SPEC "[unit][crvs03]"
     PROPERTIES LABELS "unit;crvs03"
+
+# CRVS02: Runtime/device truth and per-request resource telemetry.
+add_executable(test-crvs02-telemetry
+    test-crvs02-telemetry.cpp
+)
+target_include_directories(test-crvs02-telemetry PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs02-telemetry PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs02-telemetry
+    TEST_SPEC "[unit][crvs02]"
+    PROPERTIES LABELS "unit;crvs02"
 )
 
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
