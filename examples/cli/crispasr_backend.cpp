@@ -284,7 +284,7 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "pocket-tts-de" || name == "pocket-tts-german" || name == "pocket-tts-es" ||
         name == "pocket-tts-spanish" || name == "pocket-tts-it" || name == "pocket-tts-italian" ||
         name == "pocket-tts-pt" || name == "pocket-tts-portuguese" || name == "pocket-tts-fr" ||
-        name == "pocket-tts-french")
+        name == "pocket-tts-french" || name == "phonon-31m-en" || name == "phonon-tts")
         return crispasr_make_pocket_tts_backend();
     if (name == "fastpitch" || name == "fastpitch-tts" || name == "fastpitch_tts")
         return crispasr_make_fastpitch_backend();

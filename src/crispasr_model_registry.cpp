@@ -1382,6 +1382,11 @@ constexpr Entry k_registry[] = {
     {"pocket-tts-fr", "pocket-tts-french_24l-q8_0.gguf",
      "https://huggingface.co/cstr/pocket-tts-GGUF/resolve/main/pocket-tts-french_24l-q8_0.gguf",
      "~365 MB"},
+    // Gradium Phonon-31M-EN: 31M real-time English TTS on the Pocket-TTS + Mimi
+    // 24 kHz architecture (Apache-2.0, single GGUF with embedded default voice).
+    {"phonon-31m-en", "phonon-31m-en-f16.gguf",
+     "https://huggingface.co/cstr/phonon-31m-en-GGUF/resolve/main/phonon-31m-en-f16.gguf",
+     "~83 MB"},
     // IndexTTS-1.5: GPT-2 AR mel-code generator + BigVGAN vocoder.
     // Voice cloning via Conformer+Perceiver conditioning on reference audio.
     // Two-file setup: GPT (mel codes) + BigVGAN (vocoder). Q8_0 recommended
