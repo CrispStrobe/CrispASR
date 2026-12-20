@@ -3060,6 +3060,8 @@ struct pocket_tts_context* pocket_tts_init_from_file(const char* path_model, str
         if (ne0 == (int64_t)ctx->model.flow_lm_hp.d_model && ne1 > 0) {
             const float* dv = tensor_f32_data(ctx->model.default_voice);
             ctx->voice_conditioning.assign(dv, dv + (size_t)(ne0 * ne1));
+            ctx->has_voice_state = true;
+            ctx->n_voice_frames = (int)ne1;
             if (ctx->verbosity >= 1) {
                 fprintf(stderr, "pocket_tts: preloaded embedded default voice (%lld frames)\n", (long long)ne1);
             }

@@ -591,7 +591,10 @@ def convert(args):
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     vc_suffix = '' if args.voice_cloning else '-novc'
-    output_path = out_dir / f'pocket-tts-{lang}{vc_suffix}-f16.gguf'
+    if phonon_cfg is not None:
+        output_path = out_dir / f'phonon-31m-{lang}-f16.gguf'
+    else:
+        output_path = out_dir / f'pocket-tts-{lang}{vc_suffix}-f16.gguf'
 
     print(f"\n=== Writing Pocket TTS GGUF: {output_path} ===", file=sys.stderr)
 
