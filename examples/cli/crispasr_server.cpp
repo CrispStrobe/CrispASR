@@ -39,10 +39,11 @@
 #include "crispasr_cpu_isa.h" // #261: CPU instruction-set self-check (soft-degrade VAD/diarize)
 #include "crispasr_aligner_cli.h"
 #include "whisper_params.h"
-#include "crispasr_strict.h"             // #311: shared strict-pipeline requirements (parity with the CLI)
-#include "fireredpunc.h"                 // server-mode punctuation restoration (--punc-model)
-#include "pcs.h"                         // PCS (punctuation + caps + segmentation) model
-#include "crispasr_cache.h"              // ensure_cached_file() for resolving the punc model
+#include "crispasr_strict.h" // #311: shared strict-pipeline requirements (parity with the CLI)
+#include "fireredpunc.h"     // server-mode punctuation restoration (--punc-model)
+#include "pcs.h"             // PCS (punctuation + caps + segmentation) model
+#include "crispasr_cache.h"  // ensure_cached_file() for resolving the punc model
+#include "core/crispasr_runtime_telemetry.h"
 #include "crispasr_suitability.h"        // CRVS01 versioned suitability contract
 #include "crispasr_punc_loader.h"        // shared --punc-model alias resolution (CLI parity)
 #include "crispasr_truecase_loader.h"    // shared --truecase-model resolution + apply (CLI parity)
@@ -2648,17 +2649,35 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
     });
 
     // -----------------------------------------------------------------------
-    // GET /progress (#408) — poll the active transcription job:
-    // {"busy": bool, "progress": -1..100}, -1 = idle. Auth-gated like the
-    // other introspection routes; /health stays the public liveness probe.
+    // GET /progress (#408) & CRVS02 per-request telemetry:
+    //   GET /progress                -> backward-compatible {"busy", "progress", "active_requests"}
+    //   GET /progress?request_id=ID  -> isolated per-request snapshot JSON (404 if unknown)
+    //   GET /v1/telemetry            -> crispasr.telemetry.v1 runtime/device telemetry
     // -----------------------------------------------------------------------
+    static core_telemetry::RequestTelemetryRegistry g_telemetry_registry(64);
     svr.Get("/progress", [&](const Request& req, Response& res) {
         if (!require_auth(req, res))
             return;
-        char buf[96];
-        snprintf(buf, sizeof(buf), "{\"busy\": %s, \"progress\": %d}", g_server_active.load() > 0 ? "true" : "false",
-                 g_server_progress.load());
+        if (req.has_param("request_id")) {
+            core_telemetry::RequestSnapshot snap;
+            if (!g_telemetry_registry.get_request(req.get_param_value("request_id"), snap)) {
+                res.status = 404;
+                res.set_content("{\"error\": \"unknown_request_id\"}", "application/json");
+                return;
+            }
+            res.set_content(core_telemetry::build_request_snapshot_json(snap), "application/json");
+            return;
+        }
+        char buf[160];
+        snprintf(buf, sizeof(buf), "{\"busy\": %s, \"progress\": %d, \"active_requests\": %d}",
+                 g_server_active.load() > 0 ? "true" : "false", g_server_progress.load(), g_server_active.load());
         res.set_content(buf, "application/json");
+    });
+
+    svr.Get("/v1/telemetry", [&](const Request& req, Response& res) {
+        if (!require_auth(req, res))
+            return;
+        res.set_content(core_telemetry::build_telemetry_json(g_telemetry_registry), "application/json");
     });
 
     // -----------------------------------------------------------------------

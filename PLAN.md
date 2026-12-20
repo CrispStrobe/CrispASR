@@ -127,7 +127,7 @@
   call or restricted default. Generated docs and a CrisperWeaver discovery contract signed
   off before changing any automatic recommendation.
 
-- [ ] **CRVS02 (P1; after CRVS01) — Runtime/device truth and resource telemetry.**
+- [x] **CRVS02 (P1; DONE on `feat/crvs02-runtime-telemetry`) — Runtime/device truth and resource telemetry.**
   Keep capture at the client edge and reuse existing native sessions and server worker pool.
   Audit `/health`, backend enumeration, `/progress` (currently one shared slot with multiple
   workers), current cancellation/residency and selected GPU/offload diagnostics. Expose bounded
