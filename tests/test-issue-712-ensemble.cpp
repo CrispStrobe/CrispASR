@@ -430,3 +430,39 @@ TEST_CASE("ENS04: constrained span-level GER extracts spans, constrains choices,
     const auto updated = apply_span_ger_overrides(rover, spans, {"CrispASR"});
     CHECK(updated.consensus_text == "we use CrispASR for local speech");
 }
+
+TEST_CASE("ENS05: bidirectional Bayes-READ fusion and duration-discrepancy guard", "[unit][issue-712]") {
+    // Forward ASR is tied between homophones, while multi-manifold reverse
+    // acoustic discrepancy (e.g. orig + enhanced) clearly favors hypothesis 1.
+    BidirectionalScoreInputs bi;
+    bi.forward_nll.nll = {{1.20, 1.20}};
+    bi.reverse_nll.nll = {
+        {3.10, 2.10}, // orig audio manifold
+        {2.90, 1.90}, // enhanced audio manifold
+    };
+    bi.reverse_nll.scorer_weights = {0.35, 0.65};
+    bi.forward_weight = 1.0;
+    bi.reverse_weight = 1.0;
+
+    const auto post = compute_bidirectional_posteriors(bi, 1.0);
+    REQUIRE(post.size() == 2);
+    CHECK(std::fabs((post[0] + post[1]) - 1.0) < 1e-9);
+    CHECK(select_best_by_posterior(post) == 1);
+    CHECK(post[1] > 0.60);
+
+    // Reverse-only fallback works when forward_nll is empty.
+    BidirectionalScoreInputs rev_only;
+    rev_only.reverse_nll = bi.reverse_nll;
+    const auto post_rev = compute_bidirectional_posteriors(rev_only, 1.0);
+    REQUIRE(post_rev.size() == 2);
+    CHECK(select_best_by_posterior(post_rev) == 1);
+
+    // Reference-free speaking-rate discrepancy catches hallucination loops.
+    std::vector<EnsembleHypothesis> hyps = {
+        {"good", "hello world today", {}},                                                       // ~15 chars (~1.1s)
+        {"loop", "hello world hello world hello world hello world hello world hello world", {}}, // ~65 chars (~4.6s)
+    };
+    const auto disc = compute_acoustic_duration_discrepancy(hyps, 1.2);
+    REQUIRE(disc.size() == 2);
+    CHECK(disc[0] < disc[1]);
+}

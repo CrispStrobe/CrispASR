@@ -515,6 +515,124 @@ inline size_t select_best_by_posterior(const std::vector<double>& posteriors) {
     return best;
 }
 
+// ---------------------------------------------------------------------------
+// ENS05: Bidirectional Reverse Acoustic Grounding (Bayes-READ fusion)
+// ---------------------------------------------------------------------------
+// Combines forward ASR NLLs (`-log P_ASR(y | x) / L`) with reference-free
+// reverse acoustic-discrepancy NLLs (`-log P_TTS(x_tok | y) / T`, supporting
+// single- or multi-manifold weighted audio references via `scorer_weights`).
+struct BidirectionalScoreInputs {
+    HypothesisScoreMatrix forward_nll;
+    HypothesisScoreMatrix reverse_nll;
+    double forward_weight = 1.0;
+    double reverse_weight = 1.0;
+};
+
+inline bool aggregate_normalized_energy(const HypothesisScoreMatrix& scores, size_t n_hyps,
+                                        std::vector<double>& out_energy) {
+    out_energy.assign(n_hyps, 0.0);
+    double total_w = 0.0;
+    for (size_t s = 0; s < scores.nll.size(); ++s) {
+        const auto& row = scores.nll[s];
+        if (row.size() != n_hyps)
+            continue;
+        const double sw =
+            (s < scores.scorer_weights.size() && scores.scorer_weights[s] > 0.0) ? scores.scorer_weights[s] : 1.0;
+        bool valid = true;
+        double min_nll = std::numeric_limits<double>::infinity();
+        for (size_t h = 0; h < n_hyps; ++h) {
+            if (std::isnan(row[h]) || std::isinf(row[h]) || row[h] < 0.0) {
+                valid = false;
+                break;
+            }
+            if (row[h] < min_nll)
+                min_nll = row[h];
+        }
+        if (!valid)
+            continue;
+        for (size_t h = 0; h < n_hyps; ++h)
+            out_energy[h] += sw * (row[h] - min_nll);
+        total_w += sw;
+    }
+    if (total_w <= 0.0)
+        return false;
+    for (size_t h = 0; h < n_hyps; ++h)
+        out_energy[h] /= total_w;
+    return true;
+}
+
+inline std::vector<double> compute_bidirectional_posteriors(const BidirectionalScoreInputs& in,
+                                                            double temperature = 1.0) {
+    size_t n_hyps = 0;
+    for (const auto& r : in.forward_nll.nll)
+        n_hyps = std::max(n_hyps, r.size());
+    for (const auto& r : in.reverse_nll.nll)
+        n_hyps = std::max(n_hyps, r.size());
+    if (n_hyps == 0)
+        return {};
+
+    std::vector<double> e_fwd, e_rev;
+    const bool have_fwd = (in.forward_weight > 0.0) && aggregate_normalized_energy(in.forward_nll, n_hyps, e_fwd);
+    const bool have_rev = (in.reverse_weight > 0.0) && aggregate_normalized_energy(in.reverse_nll, n_hyps, e_rev);
+    if (!have_fwd && !have_rev)
+        return std::vector<double>(n_hyps, 1.0 / (double)n_hyps);
+
+    std::vector<double> combined(n_hyps, 0.0);
+    const double w_sum = (have_fwd ? in.forward_weight : 0.0) + (have_rev ? in.reverse_weight : 0.0);
+    double min_e = std::numeric_limits<double>::infinity();
+    for (size_t h = 0; h < n_hyps; ++h) {
+        double e = 0.0;
+        if (have_fwd)
+            e += in.forward_weight * e_fwd[h];
+        if (have_rev)
+            e += in.reverse_weight * e_rev[h];
+        combined[h] = e / w_sum;
+        if (combined[h] < min_e)
+            min_e = combined[h];
+    }
+
+    const double temp = std::max(1e-3, std::isnan(temperature) ? 1.0 : temperature);
+    std::vector<double> post(n_hyps, 0.0);
+    double sum_p = 0.0;
+    for (size_t h = 0; h < n_hyps; ++h) {
+        post[h] = std::exp(std::max(-60.0, -(combined[h] - min_e) / temp));
+        sum_p += post[h];
+    }
+    if (sum_p <= 0.0 || std::isnan(sum_p))
+        return std::vector<double>(n_hyps, 1.0 / (double)n_hyps);
+    for (size_t h = 0; h < n_hyps; ++h)
+        post[h] /= sum_p;
+    return post;
+}
+
+// Lightweight reference-free speaking-rate / duration discrepancy fallback
+// (penalizes hallucination loops or empty drops relative to audio duration).
+inline std::vector<double> compute_acoustic_duration_discrepancy(const std::vector<EnsembleHypothesis>& hyps,
+                                                                 double audio_duration_s,
+                                                                 double target_chars_per_sec = 14.0) {
+    std::vector<double> disc(hyps.size(), 0.0);
+    if (audio_duration_s <= 0.05 || target_chars_per_sec <= 0.0)
+        return disc;
+    const double denom = std::max(0.5, audio_duration_s);
+    for (size_t i = 0; i < hyps.size(); ++i) {
+        size_t non_space_chars = 0;
+        const std::string clean = sanitize_utf8(hyps[i].text);
+        for (size_t p = 0; p < clean.size();) {
+            const size_t n = core_utf8::sequence_length(clean, p);
+            if (n == 0) {
+                ++p;
+                continue;
+            }
+            if (!is_whitespace_cp(decode_codepoint(clean, p, n)))
+                ++non_space_chars;
+            p += n;
+        }
+        const double expected_s = (double)non_space_chars / target_chars_per_sec;
+        disc[i] = std::fabs(expected_s - audio_duration_s) / denom;
+    }
+    return disc;
+}
+
 inline RoverResult rover_combine(const std::vector<EnsembleHypothesis>& hypotheses, const RoverOptions& opts = {}) {
     RoverResult result;
     const size_t n_models = hypotheses.size();

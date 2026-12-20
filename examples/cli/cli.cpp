@@ -466,12 +466,20 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.ensemble_ger_model = ARGV_NEXT;
     } else if (arg == "--ensemble-ger-glossary") {
         params.ensemble_ger_glossary = ARGV_NEXT;
+    } else if (arg == "--ensemble-reverse-model") {
+        params.ensemble_reverse_model = ARGV_NEXT;
+    } else if (arg == "--ensemble-reverse-weight") {
+        params.ensemble_reverse_weight = std::stod(ARGV_NEXT);
     } else if (arg == "--denoise") {
         params.denoise = true;
     } else if (arg == "--denoise-mix") {
         params.denoise_mix = std::stof(ARGV_NEXT);
     } else if (arg == "--denoise-snr-gate") {
         params.denoise_snr_gate = std::stof(ARGV_NEXT);
+    } else if (arg == "--strict-timed-export") {
+        params.strict_timed_export = true;
+    } else if (arg == "--timing-contract-json") {
+        params.timing_contract_json = ARGV_NEXT;
     } else if (arg == "-n" || arg == "--max-new-tokens") {
         params.max_new_tokens = std::stoi(ARGV_NEXT);
         params.max_new_tokens_explicit = true;
@@ -1366,6 +1374,12 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "--ensemble-ger-model\n",
             params.ensemble_ger_glossary.c_str());
     fprintf(out,
+            "             --ensemble-reverse-model SPEC [%-1s] ENS05: reverse acoustic verifier backend:model "
+            "for bidirectional Bayes-READ fusion\n",
+            params.ensemble_reverse_model.c_str());
+    fprintf(out, "             --ensemble-reverse-weight F [%-4.2f] relative weight on reverse acoustic discrepancy\n",
+            params.ensemble_reverse_weight);
+    fprintf(out,
             "             --denoise              [%-7s] apply built-in RNNoise enhancement before ASR "
             "(16 kHz mono)\n",
             params.denoise ? "true" : "false");
@@ -1377,6 +1391,12 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --denoise-snr-gate dB  [%-7.1f] skip --denoise when estimated SNR >= dB "
             "(<= -100 always runs)\n",
             params.denoise_snr_gate);
+    fprintf(out,
+            "             --strict-timed-export  [%-7s] CRVS03: reject SRT/VTT export when timestamps are "
+            "absent/fictitious/invalid (plain text still emitted)\n",
+            params.strict_timed_export ? "true" : "false");
+    fprintf(out, "             --timing-contract-json PATH [%-4s] CRVS03: write crispasr.timing.v1 contract JSON\n",
+            params.timing_contract_json.c_str());
     fprintf(out,
             "             --return-logits         [%-7s] write dense CTC logits as a sidecar "
             ".ctc-logits.json when supported\n",

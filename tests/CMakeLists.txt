@@ -3598,6 +3598,18 @@ catch_discover_tests(test-issue-712-ensemble
     PROPERTIES LABELS "unit;issue-712"
 )
 
+# CRVS03: Honest timing and dictation result contracts (crispasr.timing.v1).
+add_executable(test-crvs03-timing-contract
+    test-crvs03-timing-contract.cpp
+)
+target_include_directories(test-crvs03-timing-contract PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-crvs03-timing-contract PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-crvs03-timing-contract
+    TEST_SPEC "[unit][crvs03]"
+    PROPERTIES LABELS "unit;crvs03"
+
 # CRVS02: Runtime/device truth and per-request resource telemetry.
 add_executable(test-crvs02-telemetry
     test-crvs02-telemetry.cpp
@@ -6512,6 +6524,10 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check-python-api-coverage.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-python-api-coverage PROPERTIES LABELS "unit;bindings" TIMEOUT 30)
+    add_test(NAME test-phonon-tts-converter
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_phonon_tts_converter.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-phonon-tts-converter PROPERTIES LABELS "unit;tts;pocket-tts" TIMEOUT 30)
     add_test(NAME test-session-utf8
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_session_utf8.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

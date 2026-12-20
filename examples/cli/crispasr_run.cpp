@@ -11,8 +11,9 @@
 #include "core/anchored_alignment.h"
 #include "core/asr_ensemble.h"
 #include "core/audio_snr.h"
+#include "core/crispasr_timing_contract.h"
 #include "crispasr_chat.h"
-#include "crispasr_enhance.h"
+#include "crispasr_session.h"
 #include "core/lid_probe.h"
 #include "core/parakeet_gguf.h"
 #include "crispasr_backend.h"
@@ -1143,9 +1144,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
                                                                params.denoise_snr_gate, params.denoise_mix);
         if (dec.should_denoise) {
             std::vector<float> enhanced(samples.size(), 0.0f);
-            CrispasrEnhanceOptions eopts;
-            eopts.verbose = !params.no_prints;
-            if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+            if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                               (int32_t)enhanced.size()) > 0) {
                 core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(), samples.size(),
                                                        dec.mix);
                 if (!params.no_prints) {
@@ -1797,9 +1797,60 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             return rc;
         if (params.output_txt)
             crispasr_write_txt(out_path(".txt"), disp);
-        if (params.output_srt)
+
+        bool allow_timed_export = true;
+        if (params.strict_timed_export || !params.timing_contract_json.empty()) {
+            core_timing::DictationResult dres;
+            for (const auto& s : all_segs) {
+                if (!dres.raw_text.empty() && !s.text.empty())
+                    dres.raw_text.push_back(' ');
+                dres.raw_text += s.text;
+                core_timing::TimedSegment ts;
+                ts.text = s.text;
+                ts.t0_cs = params.no_timestamps ? -1 : s.t0;
+                ts.t1_cs = params.no_timestamps ? -1 : s.t1;
+                for (const auto& w : s.words) {
+                    ts.words.push_back({w.text, params.no_timestamps ? -1 : w.t0, params.no_timestamps ? -1 : w.t1});
+                }
+                dres.raw_segments.push_back(std::move(ts));
+            }
+            const bool used_aligner = !aligner_load_failed && (!params.aligner_model.empty() || params.force_aligner);
+            const bool has_native_ts = (backend.capabilities() & CAP_TIMESTAMPS_NATIVE) != 0;
+            core_timing::TimingOrigin seg_origin = core_timing::TimingOrigin::Absent;
+            core_timing::TimingOrigin word_origin = core_timing::TimingOrigin::Absent;
+            if (!params.no_timestamps) {
+                if (used_aligner) {
+                    seg_origin = core_timing::TimingOrigin::ExternalAligner;
+                    word_origin = core_timing::TimingOrigin::ExternalAligner;
+                } else if (has_native_ts) {
+                    seg_origin = core_timing::TimingOrigin::Native;
+                    word_origin = (backend.capabilities() & CAP_WORD_TIMESTAMPS) ? core_timing::TimingOrigin::Native
+                                                                                 : core_timing::TimingOrigin::Absent;
+                } else {
+                    seg_origin = core_timing::TimingOrigin::InferredWholeClip;
+                }
+            }
+            core_timing::TimingValidationOptions topts;
+            topts.source_duration_cs = (int64_t)std::llround((double)samples.size() * 100.0 / (double)native_rate);
+            dres.timing = core_timing::validate_timing_contract(dres.raw_segments, seg_origin, word_origin, topts);
+            if (!params.timing_contract_json.empty()) {
+                const std::string tjson = core_timing::build_timing_contract_json(dres);
+                std::ofstream tofs(params.timing_contract_json, std::ios::binary);
+                if (tofs)
+                    tofs.write(tjson.data(), (std::streamsize)tjson.size());
+            }
+            if (params.strict_timed_export && !dres.timing.timed_export_allowed) {
+                allow_timed_export = false;
+                fprintf(stderr,
+                        "crispasr[crvs03]: --strict-timed-export blocked SRT/VTT export (origin=%s, state=%s); "
+                        "plain text remains available\n",
+                        core_timing::timing_origin_str(dres.timing.segment_origin),
+                        core_timing::timing_state_str(dres.timing.state));
+            }
+        }
+        if (params.output_srt && allow_timed_export)
             crispasr_write_srt(out_path(".srt"), disp);
-        if (params.output_vtt)
+        if (params.output_vtt && allow_timed_export)
             crispasr_write_vtt(out_path(".vtt"), disp);
         if (params.output_csv)
             crispasr_write_csv(out_path(".csv"), disp);
@@ -2784,9 +2835,8 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                                                                        params.denoise_snr_gate, params.denoise_mix);
                 if (dec.should_denoise) {
                     std::vector<float> enhanced(samples.size(), 0.0f);
-                    CrispasrEnhanceOptions eopts;
-                    eopts.verbose = !params.no_prints;
-                    if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                    if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                                       (int32_t)enhanced.size()) > 0) {
                         core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
                                                                samples.size(), dec.mix);
                     }
@@ -2850,60 +2900,98 @@ static int crispasr_run_ensemble(const whisper_params& params) {
 
         auto rover = core_ensemble::rover_combine(hyps, rover_opts);
 
-        // ENS03: Cross-model teacher-forced NLL rescoring (Bayes-MBR) when
-        // requested and models disagree. Keeps peak memory bounded to 1 model.
-        if (params.ensemble_rescore && hyps.size() >= 2 && rover.mean_agreement_rate < 1.0 - 1e-6) {
+        // ENS03 + ENS05: Cross-model teacher-forced NLL rescoring (Bayes-MBR)
+        // and optional reverse acoustic grounding (Bayes-READ) when requested
+        // and models disagree. Keeps peak memory bounded to 1 model.
+        if ((params.ensemble_rescore || !params.ensemble_reverse_model.empty()) && hyps.size() >= 2 &&
+            rover.mean_agreement_rate < 1.0 - 1e-6) {
             std::vector<std::string> cand_texts;
             cand_texts.reserve(hyps.size());
             for (const auto& h : hyps)
                 cand_texts.push_back(h.text);
 
-            core_ensemble::HypothesisScoreMatrix score_mat;
-            for (size_t mi = 0; mi < hyps.size(); ++mi) {
-                whisper_params mparams = params;
-                mparams.ensemble_models.clear();
-                mparams.ensemble_compare_json.clear();
-                mparams.model = specs[mi].model;
-                mparams.backend = specs[mi].backend;
-                std::string bname = mparams.backend;
-                if (bname.empty()) {
-                    bname = crispasr_detect_backend_from_gguf(mparams.model);
-                    if (bname.empty())
-                        bname = !params.backend.empty() ? params.backend : "whisper";
-                    mparams.backend = bname;
-                }
-                std::unique_ptr<CrispasrBackend> be = crispasr_create_backend(bname);
-                if (!be || !be->init(mparams))
-                    continue;
+            core_ensemble::BidirectionalScoreInputs bi_in;
+            bi_in.forward_weight = 1.0;
+            bi_in.reverse_weight = params.ensemble_reverse_weight;
 
-                std::vector<float> samples;
-                std::vector<std::vector<float>> stereo;
-                const int native_rate = be->input_sample_rate();
-                if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
-                    const auto win = core_audio_window::compute((int64_t)samples.size(), mparams.offset_t_ms,
-                                                                mparams.duration_ms, native_rate);
-                    if (win.active && !win.past_end)
-                        core_audio_window::trim(samples, win);
-                    if (!samples.empty() && !(win.active && win.past_end)) {
-                        auto row = be->score_hypotheses(samples.data(), (int)samples.size(), cand_texts, mparams);
-                        if (row.size() == cand_texts.size())
-                            score_mat.nll.push_back(std::move(row));
+            if (params.ensemble_rescore) {
+                for (size_t mi = 0; mi < hyps.size(); ++mi) {
+                    whisper_params mparams = params;
+                    mparams.ensemble_models.clear();
+                    mparams.ensemble_compare_json.clear();
+                    mparams.model = specs[mi].model;
+                    mparams.backend = specs[mi].backend;
+                    std::string bname = mparams.backend;
+                    if (bname.empty()) {
+                        bname = crispasr_detect_backend_from_gguf(mparams.model);
+                        if (bname.empty())
+                            bname = !params.backend.empty() ? params.backend : "whisper";
+                        mparams.backend = bname;
                     }
+                    std::unique_ptr<CrispasrBackend> be = crispasr_create_backend(bname);
+                    if (!be || !be->init(mparams))
+                        continue;
+
+                    std::vector<float> samples;
+                    std::vector<std::vector<float>> stereo;
+                    const int native_rate = be->input_sample_rate();
+                    if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
+                        const auto win = core_audio_window::compute((int64_t)samples.size(), mparams.offset_t_ms,
+                                                                    mparams.duration_ms, native_rate);
+                        if (win.active && !win.past_end)
+                            core_audio_window::trim(samples, win);
+                        if (!samples.empty() && !(win.active && win.past_end)) {
+                            auto row = be->score_hypotheses(samples.data(), (int)samples.size(), cand_texts, mparams);
+                            if (row.size() == cand_texts.size())
+                                bi_in.forward_nll.nll.push_back(std::move(row));
+                        }
+                    }
+                    be->shutdown();
                 }
-                be->shutdown();
             }
 
-            if (!score_mat.nll.empty()) {
+            if (!params.ensemble_reverse_model.empty()) {
+                const auto rspecs = core_ensemble::parse_ensemble_model_specs(params.ensemble_reverse_model);
+                for (const auto& rs : rspecs) {
+                    whisper_params rparams = params;
+                    rparams.ensemble_models.clear();
+                    rparams.model = rs.model;
+                    rparams.backend = rs.backend.empty() ? crispasr_detect_backend_from_gguf(rs.model) : rs.backend;
+                    std::unique_ptr<CrispasrBackend> rbe = crispasr_create_backend(rparams.backend);
+                    if (!rbe || !rbe->init(rparams))
+                        continue;
+                    std::vector<float> samples;
+                    std::vector<std::vector<float>> stereo;
+                    const int native_rate = rbe->input_sample_rate();
+                    if (read_audio_data(fname_inp, samples, stereo, false, native_rate)) {
+                        const auto win = core_audio_window::compute((int64_t)samples.size(), rparams.offset_t_ms,
+                                                                    rparams.duration_ms, native_rate);
+                        if (win.active && !win.past_end)
+                            core_audio_window::trim(samples, win);
+                        if (!samples.empty() && !(win.active && win.past_end)) {
+                            auto row =
+                                rbe->score_reverse_acoustic(samples.data(), (int)samples.size(), cand_texts, rparams);
+                            if (row.size() == cand_texts.size())
+                                bi_in.reverse_nll.nll.push_back(std::move(row));
+                        }
+                    }
+                    rbe->shutdown();
+                }
+            }
+
+            if (!bi_in.forward_nll.nll.empty() || !bi_in.reverse_nll.nll.empty()) {
                 const auto posteriors =
-                    core_ensemble::compute_bayes_posteriors(score_mat, params.ensemble_rescore_temp);
+                    core_ensemble::compute_bidirectional_posteriors(bi_in, params.ensemble_rescore_temp);
                 if (posteriors.size() == hyps.size()) {
                     rover_opts.model_weights.resize(posteriors.size());
                     for (size_t i = 0; i < posteriors.size(); ++i)
                         rover_opts.model_weights[i] = (float)posteriors[i];
                     rover = core_ensemble::rover_combine(hyps, rover_opts);
                     if (!params.no_prints) {
-                        fprintf(stderr, "crispasr[ensemble]: Bayes-MBR rescored with %zu scorer(s) (best hyp #%zu)\n",
-                                score_mat.nll.size(), core_ensemble::select_best_by_posterior(posteriors));
+                        fprintf(stderr,
+                                "crispasr[ensemble]: bidirectional rescored (fwd=%zu, rev=%zu, best hyp #%zu)\n",
+                                bi_in.forward_nll.nll.size(), bi_in.reverse_nll.nll.size(),
+                                core_ensemble::select_best_by_posterior(posteriors));
                     }
                 }
             }
@@ -6484,9 +6572,8 @@ int crispasr_run_backend(const whisper_params& params_in) {
                                                                    params.denoise_snr_gate, params.denoise_mix);
             if (dec.should_denoise) {
                 std::vector<float> enhanced(samples.size(), 0.0f);
-                CrispasrEnhanceOptions eopts;
-                eopts.verbose = !params.no_prints;
-                if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                                   (int32_t)enhanced.size()) > 0) {
                     core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
                                                            samples.size(), dec.mix);
                     if (!params.no_prints) {

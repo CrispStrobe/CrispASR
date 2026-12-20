@@ -102,6 +102,10 @@ struct pocket_tts_flow_lm_hp {
     uint32_t n_bins = 4000; // vocab size
     uint32_t lut_dim = 1024;
     uint32_t insert_bos_before_voice = 1;
+    // Optional model-level defaults (e.g. Gradium Phonon-31M sets eos_threshold=4.0, lsd_decode_steps=1).
+    float eos_threshold = -1e9f;
+    uint32_t lsd_decode_steps = 0;
+    uint32_t time_rms_norm_uncentered = 0; // 0 = centred var/(n-1) (Pocket-TTS), 1 = uncentred mean(x^2) (Phonon)
 
     uint32_t head_dim() const { return d_model / num_heads; }
     uint32_t ff_dim() const { return d_model * hidden_scale; }
@@ -281,6 +285,9 @@ struct pocket_tts_model {
 
     // Speaker projection (voice cloning)
     ggml_tensor* speaker_proj = nullptr; // (d_model, inner_dim)
+    // Optional Gradium Phonon additive conditioner sum bias (d_model,) and embedded default voice (d_model, n_frames).
+    ggml_tensor* cond_sum_bias = nullptr;
+    ggml_tensor* default_voice = nullptr;
 
     std::vector<pocket_tts_transformer_layer> backbone_layers;
     pocket_tts_flow_net flow_net;
@@ -402,6 +409,10 @@ static bool load_hparams(struct gguf_context* meta, pocket_tts_model& m) {
     h.lut_dim = gguf_get_u32(meta, "pocket_tts.flow_lm.lut_dim", h.lut_dim);
     h.insert_bos_before_voice =
         gguf_get_u32(meta, "pocket_tts.flow_lm.insert_bos_before_voice", h.insert_bos_before_voice);
+    h.eos_threshold = gguf_get_f32(meta, "pocket_tts.flow_lm.eos_threshold", h.eos_threshold);
+    h.lsd_decode_steps = gguf_get_u32(meta, "pocket_tts.flow_lm.lsd_decode_steps", h.lsd_decode_steps);
+    h.time_rms_norm_uncentered =
+        gguf_get_u32(meta, "pocket_tts.flow_lm.time_rms_norm_uncentered", h.time_rms_norm_uncentered);
 
     auto& fh = m.flow_head_hp;
     fh.flow_dim = gguf_get_u32(meta, "pocket_tts.flow_head.flow_dim", fh.flow_dim);
@@ -486,6 +497,8 @@ static bool load_flow_lm_tensors(const TensorMap& tensors, pocket_tts_model& m) 
     m.emb_std = try_get_tensor(tensors, "flow_lm.emb_std");
     m.emb_mean = try_get_tensor(tensors, "flow_lm.emb_mean");
     m.speaker_proj = try_get_tensor(tensors, "flow_lm.speaker_proj.weight");
+    m.cond_sum_bias = try_get_tensor(tensors, "flow_lm.cond_sum_bias");
+    m.default_voice = try_get_tensor(tensors, "flow_lm.default_voice");
 
     // Backbone transformer layers
     m.backbone_layers.resize(h.num_layers);
@@ -909,7 +922,18 @@ static void layer_norm(float* out, const float* x, int dim, const float* w, cons
 // Pocket-tts "RMSNorm": x * alpha / sqrt(var(x) + eps).
 // NOTE: despite the name, this uses variance (mean-subtracted), NOT mean(x²),
 // matching the reference _rms_norm which calls torch.var(dim=-1, correction=1).
-static void rms_norm(float* out, const float* x, const float* alpha, int dim, float eps = 1e-5f) {
+static void rms_norm(float* out, const float* x, const float* alpha, int dim, float eps = 1e-5f,
+                     bool uncentered = false) {
+    if (uncentered) {
+        float ms = 0.0f;
+        for (int i = 0; i < dim; i++)
+            ms += x[i] * x[i];
+        ms /= (float)dim;
+        float inv_rms = 1.0f / std::sqrt(ms + eps);
+        for (int i = 0; i < dim; i++)
+            out[i] = x[i] * inv_rms * alpha[i];
+        return;
+    }
     float mean = 0.0f;
     for (int i = 0; i < dim; i++)
         mean += x[i];
@@ -1390,7 +1414,7 @@ static void backbone_step(pocket_tts_context* pctx, const float* x_in, float* ou
 // Compute timestep embedding for a single scalar t using learned MLP.
 // freqs: (half_dim,), linear1: (flow_dim, freq_embed_size), etc.
 static void compute_timestep_emb(float* out, float t_val, const pocket_tts_flow_net::timestep_embedder& te,
-                                 int freq_embed_size, int flow_dim) {
+                                 int freq_embed_size, int flow_dim, bool uncentered_rms = false) {
     int half = freq_embed_size / 2;
     const float* freqs = tensor_f32_data(te.freqs);
 
@@ -1408,7 +1432,7 @@ static void compute_timestep_emb(float* out, float t_val, const pocket_tts_flow_
     for (int i = 0; i < flow_dim; i++)
         h1[i] = silu_f(h1[i]);
     linear_f32(h2.data(), h1.data(), te.linear2_w, te.linear2_b, flow_dim, flow_dim);
-    rms_norm(out, h2.data(), tensor_f32_data(te.rms_alpha), flow_dim);
+    rms_norm(out, h2.data(), tensor_f32_data(te.rms_alpha), flow_dim, 1e-5f, uncentered_rms);
 }
 
 // Single evaluation of the flow network: given conditioning c, timesteps s and t,
@@ -1431,9 +1455,10 @@ static void flow_net_eval(pocket_tts_context* pctx, const float* cond, // (d_mod
     linear_f32(x.data(), x_in, fn.input_proj, fn.input_proj_b, FD, LD);
 
     // 2. Timestep embeddings
+    const bool uncentered_rms = (pctx->model.flow_lm_hp.time_rms_norm_uncentered != 0);
     std::vector<float> te0(FD), te1(FD);
-    compute_timestep_emb(te0.data(), s_val, fn.time_embeds[0], FES, FD);
-    compute_timestep_emb(te1.data(), t_val, fn.time_embeds[1], FES, FD);
+    compute_timestep_emb(te0.data(), s_val, fn.time_embeds[0], FES, FD, uncentered_rms);
+    compute_timestep_emb(te1.data(), t_val, fn.time_embeds[1], FES, FD, uncentered_rms);
 
     // Average the two timestep embeddings
     std::vector<float> t_combined(FD);
@@ -3020,6 +3045,29 @@ struct pocket_tts_context* pocket_tts_init_from_file(const char* path_model, str
         return nullptr;
     }
 
+    // Apply model-level FlowLM defaults when caller kept generic defaults.
+    if (ctx->model.flow_lm_hp.eos_threshold > -1e8f && std::fabs(params.eos_threshold - 0.5f) < 1e-6f) {
+        ctx->params.eos_threshold = ctx->model.flow_lm_hp.eos_threshold;
+    }
+    if (ctx->model.flow_lm_hp.lsd_decode_steps > 0 && params.lsd_decode_steps == 1) {
+        ctx->params.lsd_decode_steps = (int)ctx->model.flow_lm_hp.lsd_decode_steps;
+    }
+
+    // Preload embedded default voice conditioning (e.g. Gradium Phonon-31M) if present.
+    if (ctx->model.default_voice != nullptr) {
+        const int64_t ne0 = ctx->model.default_voice->ne[0];
+        const int64_t ne1 = ctx->model.default_voice->ne[1];
+        if (ne0 == (int64_t)ctx->model.flow_lm_hp.d_model && ne1 > 0) {
+            const float* dv = tensor_f32_data(ctx->model.default_voice);
+            ctx->voice_conditioning.assign(dv, dv + (size_t)(ne0 * ne1));
+            ctx->has_voice_state = true;
+            ctx->n_voice_frames = (int)ne1;
+            if (ctx->verbosity >= 1) {
+                fprintf(stderr, "pocket_tts: preloaded embedded default voice (%lld frames)\n", (long long)ne1);
+            }
+        }
+    }
+
     load_mimi_decoder_tensors(wl.tensors, ctx->model);
     load_mimi_encoder_tensors(wl.tensors, ctx->model);
 
@@ -3288,6 +3336,11 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
     std::vector<float> bos_proj(D);
     const float* bos_data = tensor_f32_data(m.bos_emb);
     linear_f32(bos_proj.data(), bos_data, m.input_linear, nullptr, D, LD);
+    const float* cond_bias = m.cond_sum_bias ? tensor_f32_data(m.cond_sum_bias) : nullptr;
+    if (cond_bias) {
+        for (int i = 0; i < D; ++i)
+            bos_proj[i] += cond_bias[i];
+    }
 
     // First AR step uses BOS embedding
     std::vector<float> prev_input(D);
@@ -3388,6 +3441,10 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
 
         // Project latent back to d_model for next step input
         linear_f32(prev_input.data(), latent.data(), m.input_linear, nullptr, D, LD);
+        if (cond_bias) {
+            for (int i = 0; i < D; ++i)
+                prev_input[i] += cond_bias[i];
+        }
 
         if (ctx->verbosity >= 2 && (frame + 1) % 50 == 0)
             fprintf(stderr, "pocket_tts: generated %d frames\n", frame + 1);

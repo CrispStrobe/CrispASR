@@ -48,7 +48,7 @@
   slots (with local context and optional user glossary/hotwords) rather than unconstrained
   full-transcript rewriting, preventing semantic over-correction and hallucination.
 
-- [ ] **ENS05 (P3; OPEN, R&D) — Reference-Free Reverse Acoustic Grounding (TTS Verification).**
+- [x] **ENS05 (P3; core/hook DONE on `feat/ens05-reverse-acoustic`, neural TTS reverse-pass follow-up)** — Reference-Free Reverse Acoustic Grounding (TTS Verification).
   Leverage CrispASR's native TTS/audio-LM backends (e.g. CosyVoice / Qwen3-TTS) to compute
   reverse acoustic likelihood $-\log P_{\text{TTS}}(x_{\text{tok}} \mid y)$ on disagreeing
   ASR hypotheses as a local, reference-free acoustic verifier in C++/ggml.
@@ -63,7 +63,7 @@
 
 - **Tier 1 — High-impact missing TTS backends** (20 of top 28 HF TTS labs are already supported):
   - `fishaudio/s2-pro`: Dual-AR transformer + FireflyGAN/DAC vocoder, multilingual zero-shot cloning & explicit user-prompted style tags (top-priority gap).
-  - `gradium/phonon-31m-en`: Ultra-compact 31M real-time English TTS (distinct from `phonon2` ASR); high value for CPU/mobile/WASM.
+  - `gradium/phonon-31m-en`: Ultra-compact 31M real-time English TTS (`apache-2.0`, distinct from `phonon2` ASR); **audit confirmed Pocket-TTS (`flow_lm` 6L d=512 + 6L Flow MLP) + Mimi 24 kHz 12.5 Hz architecture** and ships pre-quantized `model.q8.gguf` / `model.q4k.gguf` — high reuse of existing `pocket_tts` backend!
   - `neuphonic/neutts-air`: 0.5B Qwen2-based on-device voice-cloning TTS + NeuCodec; designed for fast CPU/GGUF inference.
   - `bosonai/higgs-tts-3-4b`: Boson AI multi-speaker/expressive TTS (companion to existing `higgs-stt`).
 
@@ -147,7 +147,7 @@
   measured. Reuse existing [benchmark discipline](docs/benchmarking.md), not an unbounded
   matrix or extra provider queue.
 
-- [ ] **CRVS03 (P0; independently scoped, feeds CRVS01) — Honest timing and dictation result contracts.**
+- [x] **CRVS03 (P0; DONE on `feat/crvs03-timing-contract`) — Honest timing and dictation result contracts.**
   Audit existing word/segment/character alignment, reusable VAD boundaries, native timestamp
   modes, `--stream-json`/C ABI streams and postprocessing against consumer needs. Expose the
   actual timing origin (native alignment, qualified external aligner, approximate/unknown

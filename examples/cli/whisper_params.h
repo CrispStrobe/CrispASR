@@ -791,10 +791,20 @@ struct whisper_params {
     // Arbitrates only disagreeing confusion-network spans; rejects out-of-set hallucinations.
     std::string ensemble_ger_model;
     std::string ensemble_ger_glossary;
+    // ENS05: Optional reverse acoustic verifier model spec (`backend:path`) and
+    // relative weight for bidirectional Bayes-READ fusion.
+    std::string ensemble_reverse_model;
+    double ensemble_reverse_weight = 1.0;
 
     // ENS02: Optional SNR-gated RNNoise speech enhancement with observation
     // adding (`(1 - denoise_mix) * orig + denoise_mix * enhanced`).
     bool denoise = false;
     float denoise_mix = 0.5f;          // 0.5 = observation adding; 1.0 = full wet
     float denoise_snr_gate = -1000.0f; // <= -100 disables gate; e.g. 8.0 dB bypasses clean speech
+
+    // CRVS03: Honest timing and dictation result contract (`crispasr.timing.v1`).
+    // When `strict_timed_export` is true, refuse to write .srt/.vtt from absent
+    // or inferred whole-clip timestamps while keeping plain text available.
+    bool strict_timed_export = false;
+    std::string timing_contract_json;
 };
