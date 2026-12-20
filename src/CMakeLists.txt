@@ -164,6 +164,7 @@ add_library(crispasr-lib
             # CLI keeps the TTY prompting shim; the library does the
             # non-interactive resolve.
             crispasr_model_registry.cpp
+            crispasr_suitability.cpp
             # Pluggable speaker-embedding interface + concrete adapters
             # (TitaNet, IndexTTS-ECAPA) and agglomerative cosine
             # clustering, shared between the CLI's --diarize-embedder

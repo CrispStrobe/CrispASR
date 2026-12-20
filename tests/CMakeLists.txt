@@ -4384,6 +4384,27 @@ catch_discover_tests(test-registry
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-crvs01-suitability — Catch2 unit tests for CRVS01 suitability contract
+add_executable(test-crvs01-suitability test-crvs01-suitability.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_suitability.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_model_registry.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_cache.cpp
+)
+target_include_directories(test-crvs01-suitability PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/examples
+)
+target_link_libraries(test-crvs01-suitability PRIVATE
+    Catch2::Catch2WithMain
+)
+if(WIN32)
+    target_link_libraries(test-crvs01-suitability PRIVATE winhttp)
+endif()
+catch_discover_tests(test-crvs01-suitability
+    TEST_SPEC "[crvs01]"
+    PROPERTIES LABELS "unit;crvs01"
+)
+
 # Pin the public default-bundle ABI against the same registry used by the
 # shipped shared library. No network or model files are required.
 add_executable(test-registry-c-abi test-registry-c-abi.cpp)

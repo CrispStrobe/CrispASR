@@ -981,6 +981,79 @@ def list_known_models(*, lib_path: Optional[str] = None) -> list:
     return [s for s in csv.split(",") if s]
 
 
+def suitability_json(
+    backend: Optional[str] = None,
+    *,
+    cache_dir: Optional[str] = None,
+    accepted_license: Optional[str] = None,
+    lib_path: Optional[str] = None,
+) -> str:
+    """Return the versioned CRVS01 engine/model suitability JSON (`crispasr.suitability.v1`)."""
+    lib = ctypes.CDLL(lib_path or _find_lib())
+    if not hasattr(lib, "crispasr_suitability_json_abi"):
+        raise RuntimeError("crispasr_suitability_json_abi not in loaded library — rebuild CrispASR.")
+    fn = lib.crispasr_suitability_json_abi
+    fn.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_int32,
+    ]
+    fn.restype = ctypes.c_int
+    b_backend = backend.encode("utf-8") if backend else None
+    b_cache = cache_dir.encode("utf-8") if cache_dir else None
+    b_lic = accepted_license.encode("utf-8") if accepted_license else None
+    needed = fn(b_backend, b_cache, b_lic, None, 0)
+    if needed >= 0:
+        return ""
+    cap = -needed + 1
+    buf = ctypes.create_string_buffer(cap)
+    written = fn(b_backend, b_cache, b_lic, buf, cap)
+    if written < 0:
+        raise RuntimeError(f"crispasr_suitability_json_abi failed (rc={written}).")
+    return buf.raw[:written].decode("utf-8")
+
+
+def suitability_check(
+    backend: Optional[str],
+    request_json: str,
+    *,
+    cache_dir: Optional[str] = None,
+    accepted_license: Optional[str] = None,
+    lib_path: Optional[str] = None,
+) -> str:
+    """Evaluate a CRVS01 request-level suitability preflight check and return JSON."""
+    lib = ctypes.CDLL(lib_path or _find_lib())
+    if not hasattr(lib, "crispasr_suitability_check_abi"):
+        raise RuntimeError("crispasr_suitability_check_abi not in loaded library — rebuild CrispASR.")
+    fn = lib.crispasr_suitability_check_abi
+    fn.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_int32,
+    ]
+    fn.restype = ctypes.c_int
+    b_backend = backend.encode("utf-8") if backend else None
+    b_req = request_json.encode("utf-8") if request_json is not None else None
+    b_cache = cache_dir.encode("utf-8") if cache_dir else None
+    b_lic = accepted_license.encode("utf-8") if accepted_license else None
+    needed = fn(b_backend, b_req, b_cache, b_lic, None, 0)
+    if needed == -4:
+        raise ValueError("malformed suitability request_json")
+    if needed >= 0:
+        return ""
+    cap = -needed + 1
+    buf = ctypes.create_string_buffer(cap)
+    written = fn(b_backend, b_req, b_cache, b_lic, buf, cap)
+    if written < 0:
+        raise RuntimeError(f"crispasr_suitability_check_abi failed (rc={written}).")
+    return buf.raw[:written].decode("utf-8")
+
+
 def _registry_call(sym: str, key: str, lib_path: Optional[str]) -> Optional[RegistryEntry]:
     if not key:
         return None

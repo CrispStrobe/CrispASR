@@ -82,6 +82,7 @@
 #include "crispasr_cache.h"           // HF download + filesystem cache (shared with CLI)
 #include "core/silero_context.h"      // crispasr_silero_enable_context (hikari)
 #include "crispasr_model_registry.h"  // Known-model lookup (shared with CLI)
+#include "crispasr_suitability.h"     // CRVS01 versioned suitability contract
 #include "crispasr_punc_model.h"      // shared --punc-model alias resolution (CLI/server/C-ABI parity)
 #include "core/beam_decode.h"         // Shared autoregressive beam-search decode helper
 #include "core/greedy_decode.h"       // Shared autoregressive greedy decode helper
@@ -9837,6 +9838,47 @@ CA_EXPORT int crispasr_backend_caps_list_abi(char* out_buf, int32_t out_cap) {
     std::memcpy(out_buf, acc.data(), acc.size());
     out_buf[acc.size()] = '\0';
     return (int)acc.size();
+}
+
+CA_EXPORT int crispasr_suitability_json_abi(const char* backend, const char* cache_dir, const char* accepted_license,
+                                            char* out_json, int32_t out_cap) {
+    const std::string cdir = cache_dir ? cache_dir : "";
+    const std::string lic = accepted_license ? accepted_license : "";
+    std::string json;
+    if (backend && *backend) {
+        CrispasrSuitabilityRequest req;
+        req.cache_dir_override = cdir;
+        req.accepted_license = lic;
+        json = crispasr_suitability_one_json(backend, req);
+    } else {
+        json = crispasr_suitability_all_json(cdir, lic);
+    }
+    const bool probe = (out_json == nullptr || out_cap <= 0);
+    if (probe || (int)json.size() + 1 > out_cap)
+        return -(int)(json.size() + 1);
+    std::memcpy(out_json, json.data(), json.size());
+    out_json[json.size()] = '\0';
+    return (int)json.size();
+}
+
+CA_EXPORT int crispasr_suitability_check_abi(const char* backend, const char* request_json, const char* cache_dir,
+                                             const char* accepted_license, char* out_json, int32_t out_cap) {
+    if (!backend || !*backend)
+        return -1;
+    CrispasrSuitabilityRequest req;
+    if (request_json && *request_json) {
+        if (!crispasr_suitability_parse_request_json(request_json, req))
+            return -4;
+    }
+    req.cache_dir_override = cache_dir ? cache_dir : "";
+    req.accepted_license = accepted_license ? accepted_license : "";
+    const std::string json = crispasr_suitability_one_json(backend, req);
+    const bool probe = (out_json == nullptr || out_cap <= 0);
+    if (probe || (int)json.size() + 1 > out_cap)
+        return -(int)(json.size() + 1);
+    std::memcpy(out_json, json.data(), json.size());
+    out_json[json.size()] = '\0';
+    return (int)json.size();
 }
 
 CA_EXPORT int crispasr_registry_default_bundle_info_abi(const char* backend, char* out_backend, int32_t backend_cap,
