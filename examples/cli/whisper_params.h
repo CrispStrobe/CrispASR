@@ -791,6 +791,10 @@ struct whisper_params {
     // Arbitrates only disagreeing confusion-network spans; rejects out-of-set hallucinations.
     std::string ensemble_ger_model;
     std::string ensemble_ger_glossary;
+    // ENS05: Optional reverse acoustic verifier model spec (`backend:path`) and
+    // relative weight for bidirectional Bayes-READ fusion.
+    std::string ensemble_reverse_model;
+    double ensemble_reverse_weight = 1.0;
 
     // ENS02: Optional SNR-gated RNNoise speech enhancement with observation
     // adding (`(1 - denoise_mix) * orig + denoise_mix * enhanced`).

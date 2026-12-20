@@ -466,6 +466,10 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.ensemble_ger_model = ARGV_NEXT;
     } else if (arg == "--ensemble-ger-glossary") {
         params.ensemble_ger_glossary = ARGV_NEXT;
+    } else if (arg == "--ensemble-reverse-model") {
+        params.ensemble_reverse_model = ARGV_NEXT;
+    } else if (arg == "--ensemble-reverse-weight") {
+        params.ensemble_reverse_weight = std::stod(ARGV_NEXT);
     } else if (arg == "--denoise") {
         params.denoise = true;
     } else if (arg == "--denoise-mix") {
@@ -1365,6 +1369,12 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --ensemble-ger-glossary CSV [%-3s] comma-separated domain terms/hotwords for "
             "--ensemble-ger-model\n",
             params.ensemble_ger_glossary.c_str());
+    fprintf(out,
+            "             --ensemble-reverse-model SPEC [%-1s] ENS05: reverse acoustic verifier backend:model "
+            "for bidirectional Bayes-READ fusion\n",
+            params.ensemble_reverse_model.c_str());
+    fprintf(out, "             --ensemble-reverse-weight F [%-4.2f] relative weight on reverse acoustic discrepancy\n",
+            params.ensemble_reverse_weight);
     fprintf(out,
             "             --denoise              [%-7s] apply built-in RNNoise enhancement before ASR "
             "(16 kHz mono)\n",

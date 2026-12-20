@@ -202,6 +202,16 @@ public:
         return {};
     }
 
+    // ENS05: Optional reference-free reverse acoustic-discrepancy scoring
+    // (`-log P_TTS(x_tok | y) / T`) for TTS / audio-LM backends (e.g. CosyVoice3,
+    // Qwen3-TTS). Returns one discrepancy score per candidate, or empty when
+    // unsupported.
+    virtual std::vector<double> score_reverse_acoustic(const float* /*samples*/, int /*n_samples*/,
+                                                       const std::vector<std::string>& /*texts*/,
+                                                       const whisper_params& /*params*/) {
+        return {};
+    }
+
     // ---- Optional split transcribe (encode ∥ decode pipelining) ----
     //
     // Encoder-decoder backends typically run the encoder on the GPU and the
