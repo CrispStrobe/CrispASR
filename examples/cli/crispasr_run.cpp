@@ -12,7 +12,7 @@
 #include "core/asr_ensemble.h"
 #include "core/audio_snr.h"
 #include "crispasr_chat.h"
-#include "crispasr_enhance.h"
+#include "crispasr_session.h"
 #include "core/lid_probe.h"
 #include "core/parakeet_gguf.h"
 #include "crispasr_backend.h"
@@ -1143,9 +1143,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
                                                                params.denoise_snr_gate, params.denoise_mix);
         if (dec.should_denoise) {
             std::vector<float> enhanced(samples.size(), 0.0f);
-            CrispasrEnhanceOptions eopts;
-            eopts.verbose = !params.no_prints;
-            if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+            if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                               (int32_t)enhanced.size()) > 0) {
                 core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(), samples.size(),
                                                        dec.mix);
                 if (!params.no_prints) {
@@ -2784,9 +2783,8 @@ static int crispasr_run_ensemble(const whisper_params& params) {
                                                                        params.denoise_snr_gate, params.denoise_mix);
                 if (dec.should_denoise) {
                     std::vector<float> enhanced(samples.size(), 0.0f);
-                    CrispasrEnhanceOptions eopts;
-                    eopts.verbose = !params.no_prints;
-                    if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                    if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                                       (int32_t)enhanced.size()) > 0) {
                         core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
                                                                samples.size(), dec.mix);
                     }
@@ -6484,9 +6482,8 @@ int crispasr_run_backend(const whisper_params& params_in) {
                                                                    params.denoise_snr_gate, params.denoise_mix);
             if (dec.should_denoise) {
                 std::vector<float> enhanced(samples.size(), 0.0f);
-                CrispasrEnhanceOptions eopts;
-                eopts.verbose = !params.no_prints;
-                if (crispasr_enhance_audio(samples.data(), (int)samples.size(), enhanced.data(), eopts)) {
+                if (crispasr_enhance_audio_rnnoise(samples.data(), (int32_t)samples.size(), enhanced.data(),
+                                                   (int32_t)enhanced.size()) > 0) {
                     core_audio_snr::mix_observation_adding(samples.data(), enhanced.data(), samples.data(),
                                                            samples.size(), dec.mix);
                     if (!params.no_prints) {
