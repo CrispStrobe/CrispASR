@@ -39,6 +39,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -297,6 +299,10 @@ def remap_flow_lm_from_original(key: str) -> str:
         return '__skip__'
     if key.startswith('condition_provider.conditioners.speaker_wavs.learnt_padding'):
         return '__skip__'
+    if key.startswith('condition_provider.conditioners.num_speakers.'):
+        return '__skip__'
+    if key.startswith('condition_provider.conditioners.duration_delta.'):
+        return '__skip__'
     if key == 'num_ema_updates':
         return '__skip__'
     if key.startswith('flow.w_s_t.'):
@@ -304,6 +310,87 @@ def remap_flow_lm_from_original(key: str) -> str:
     # Remap .self_attn.in_proj_weight -> .self_attn.in_proj.weight
     new = key.replace('.self_attn.in_proj_weight', '.self_attn.in_proj.weight')
     return new
+
+
+def compute_phonon_cond_sum_bias(all_tensors: dict, cfg: dict) -> torch.Tensor | None:
+    """Precompute the default additive conditioner bias (num_speakers + duration_delta)
+    for Gradium Phonon-31M (`fuser.sum = ["num_speakers", "duration_delta"]`)."""
+    d_model = int(cfg.get('flow_lm', {}).get('d_model', 512))
+    bias = torch.zeros(d_model, dtype=torch.float32)
+    found = False
+
+    ns_emb_k = 'flow_lm.condition_provider.conditioners.num_speakers.embed.weight'
+    ns_proj_k = 'flow_lm.condition_provider.conditioners.num_speakers.output_proj.weight'
+    if ns_emb_k in all_tensors and ns_proj_k in all_tensors:
+        ns_idx = int(cfg.get('num_speakers', 1))
+        e = all_tensors[ns_emb_k].detach().float()[ns_idx]
+        w = all_tensors[ns_proj_k].detach().float()
+        bias = bias + (w @ e)
+        found = True
+
+    dd_proj_k = 'flow_lm.condition_provider.conditioners.duration_delta.output_proj.weight'
+    if dd_proj_k in all_tensors:
+        dd_val = float(cfg.get('duration_delta', 0.0))
+        scale = float(cfg.get('duration_delta_scale', 1000.0))
+        max_period = float(cfg.get('duration_delta_max_period', 10000.0))
+        dim = int(cfg.get('duration_delta_embedding_dim', 128))
+        half = dim // 2
+        freqs = torch.exp(-math.log(max_period) * torch.arange(0, half, dtype=torch.float32) / max(1, half))
+        args = (dd_val * scale) * freqs
+        sin_emb = torch.cat([torch.cos(args), torch.sin(args)], dim=0)
+        w = all_tensors[dd_proj_k].detach().float()
+        bias = bias + (w @ sin_emb)
+        found = True
+
+    return bias if found else None
+
+
+def parse_phonon_config_json(cfg: dict, hparams: dict, flow_head: dict, mimi: dict, seanet_ratios: list) -> None:
+    """Populate Pocket-TTS GGUF hparam dicts from a Gradium Phonon config.json."""
+    fl = cfg.get('flow_lm', {})
+    if fl:
+        hparams['d_model'] = int(fl.get('d_model', hparams['d_model']))
+        hparams['num_heads'] = int(fl.get('num_heads', hparams['num_heads']))
+        hparams['num_layers'] = int(fl.get('num_layers', hparams['num_layers']))
+        ff = int(fl.get('dim_feedforward', hparams['d_model'] * hparams['hidden_scale']))
+        hparams['hidden_scale'] = max(1, ff // max(1, hparams['d_model']))
+        hparams['max_period'] = int(fl.get('max_period', hparams['max_period']))
+        hparams['latent_dim'] = int(fl.get('ldim', hparams['latent_dim']))
+        hparams['n_bins'] = int(fl.get('n_bins', hparams['n_bins']))
+        hparams['lut_dim'] = int(fl.get('lut_dim', hparams['lut_dim']))
+        flow_head['flow_dim'] = int(fl.get('flow_dim', flow_head['flow_dim']))
+        flow_head['flow_depth'] = int(fl.get('flow_depth', flow_head['flow_depth']))
+    if 'eos_threshold' in cfg:
+        hparams['eos_threshold'] = float(cfg['eos_threshold'])
+    if 'lsd_decode_steps' in cfg:
+        hparams['lsd_decode_steps'] = int(cfg['lsd_decode_steps'])
+    mi = cfg.get('mimi', {})
+    if mi:
+        mimi['sample_rate'] = int(mi.get('sample_rate', mimi['sample_rate']))
+        mimi['inner_dim'] = int(mi.get('quantizer_dimension', mimi['inner_dim']))
+        mimi['outer_dim'] = int(mi.get('quantizer_output_dimension', mimi['outer_dim']))
+        mimi['channels'] = int(mi.get('channels', mimi['channels']))
+        fr = float(mi.get('frame_rate', 12.5))
+        mimi['frame_rate_num'] = int(round(fr * 2))
+        mimi['frame_rate_den'] = 2
+        mimi['seanet_dimension'] = int(mi.get('dimension', mimi['seanet_dimension']))
+        mimi['seanet_n_filters'] = int(mi.get('n_filters', mimi['seanet_n_filters']))
+        mimi['seanet_n_residual_layers'] = int(mi.get('n_residual_layers', mimi['seanet_n_residual_layers']))
+        mimi['seanet_kernel_size'] = int(mi.get('kernel_size', mimi['seanet_kernel_size']))
+        mimi['seanet_residual_kernel_size'] = int(mi.get('residual_kernel_size', mimi['seanet_residual_kernel_size']))
+        mimi['seanet_last_kernel_size'] = int(mi.get('last_kernel_size', mimi['seanet_last_kernel_size']))
+        mimi['seanet_dilation_base'] = int(mi.get('dilation_base', mimi['seanet_dilation_base']))
+        mimi['seanet_compress'] = int(mi.get('compress', mimi['seanet_compress']))
+        mimi['xfmr_d_model'] = int(mi.get('transformer_d_model', mimi['xfmr_d_model']))
+        mimi['xfmr_num_heads'] = int(mi.get('transformer_num_heads', mimi['xfmr_num_heads']))
+        mimi['xfmr_num_layers'] = int(mi.get('transformer_num_layers', mimi['xfmr_num_layers']))
+        mimi['xfmr_dim_feedforward'] = int(mi.get('transformer_dim_feedforward', mimi['xfmr_dim_feedforward']))
+        mimi['xfmr_context'] = int(mi.get('transformer_context', mimi['xfmr_context']))
+        mimi['xfmr_layer_scale_init'] = float(mi.get('transformer_layer_scale', mimi['xfmr_layer_scale_init']))
+        mimi['quant_in_dim'] = int(mi.get('quantizer_dimension', mimi['quant_in_dim']))
+        mimi['quant_out_dim'] = int(mi.get('quantizer_output_dimension', mimi['quant_out_dim']))
+        if 'ratios' in mi:
+            seanet_ratios[:] = [int(r) for r in mi['ratios']]
 
 
 def remap_mimi_from_original(key: str) -> str | None:
@@ -335,9 +422,22 @@ def convert(args):
         f"pocket_tts/config/{lang}.yaml",
         f"config/{lang}.yaml",
         f"{lang}.yaml",
+        "config.json",
+        "default-voice.safetensors",
         "model.safetensors",
         "tokenizer.model",
     ])
+
+    phonon_cfg = None
+    cfg_json_path = model_dir / "config.json"
+    if cfg_json_path.exists():
+        try:
+            cand_cfg = json.loads(cfg_json_path.read_text(encoding="utf-8"))
+            if cand_cfg.get("model_type") == "gradium_phonon_tts":
+                phonon_cfg = cand_cfg
+                print(f"Detected Gradium Phonon TTS config: {cfg_json_path}", file=sys.stderr)
+        except Exception:
+            pass
 
     # Find config YAML
     config_path = None
@@ -380,6 +480,9 @@ def convert(args):
     # metadata says six, silently discarding three quarters of the model.
     if config is None and lang == "french_24l":
         hparams["num_layers"] = 24
+
+    if phonon_cfg is not None:
+        parse_phonon_config_json(phonon_cfg, hparams, flow_head, mimi, seanet_ratios)
 
     if config:
         fl = config.get('flow_lm', {})
@@ -548,6 +651,8 @@ def convert(args):
         flow_lm_tensors = {}
         mimi_tensors = {}
         for key, tensor in all_tensors.items():
+            if key.startswith('mimi_speaker.'):
+                continue
             if key.startswith('mimi.'):
                 # This is Mimi (from combined model.safetensors)
                 mimi_key = key[len('mimi.'):]
@@ -565,6 +670,25 @@ def convert(args):
                 fl_key = remap_flow_lm_from_original(key)
                 if fl_key != '__skip__':
                     flow_lm_tensors[fl_key] = tensor
+
+        if phonon_cfg is not None:
+            cond_bias = compute_phonon_cond_sum_bias(all_tensors, phonon_cfg)
+            if cond_bias is not None:
+                writer.add_tensor('flow_lm.cond_sum_bias', to_f32(cond_bias), raw_dtype=GGMLQuantizationType.F32)
+            dv_path = model_dir / 'default-voice.safetensors'
+            if dv_path.exists():
+                with safe_open(str(dv_path), framework='pt') as dvf:
+                    if 'speaker_wavs' in dvf.keys():
+                        sv = dvf.get_tensor('speaker_wavs').detach().float()
+                        # [1, C, T] -> [T, C]
+                        if sv.ndim == 3:
+                            sv = sv[0].transpose(0, 1).contiguous()
+                        sp_k = 'flow_lm.condition_provider.conditioners.speaker_wavs.output_proj.weight'
+                        if sp_k in all_tensors:
+                            w_sp = all_tensors[sp_k].detach().float()
+                            sv = sv @ w_sp.t()
+                        writer.add_tensor('flow_lm.default_voice', to_f32(sv), raw_dtype=GGMLQuantizationType.F32)
+                        print(f"  Embedded default voice: {list(sv.shape)}", file=sys.stderr)
     else:
         # Separate files
         if flow_lm_path:

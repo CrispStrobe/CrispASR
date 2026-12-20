@@ -102,6 +102,9 @@ struct pocket_tts_flow_lm_hp {
     uint32_t n_bins = 4000; // vocab size
     uint32_t lut_dim = 1024;
     uint32_t insert_bos_before_voice = 1;
+    // Optional model-level defaults (e.g. Gradium Phonon-31M sets eos_threshold=4.0, lsd_decode_steps=1).
+    float eos_threshold = -1e9f;
+    uint32_t lsd_decode_steps = 0;
 
     uint32_t head_dim() const { return d_model / num_heads; }
     uint32_t ff_dim() const { return d_model * hidden_scale; }
@@ -281,6 +284,9 @@ struct pocket_tts_model {
 
     // Speaker projection (voice cloning)
     ggml_tensor* speaker_proj = nullptr; // (d_model, inner_dim)
+    // Optional Gradium Phonon additive conditioner sum bias (d_model,) and embedded default voice (d_model, n_frames).
+    ggml_tensor* cond_sum_bias = nullptr;
+    ggml_tensor* default_voice = nullptr;
 
     std::vector<pocket_tts_transformer_layer> backbone_layers;
     pocket_tts_flow_net flow_net;
@@ -402,6 +408,8 @@ static bool load_hparams(struct gguf_context* meta, pocket_tts_model& m) {
     h.lut_dim = gguf_get_u32(meta, "pocket_tts.flow_lm.lut_dim", h.lut_dim);
     h.insert_bos_before_voice =
         gguf_get_u32(meta, "pocket_tts.flow_lm.insert_bos_before_voice", h.insert_bos_before_voice);
+    h.eos_threshold = gguf_get_f32(meta, "pocket_tts.flow_lm.eos_threshold", h.eos_threshold);
+    h.lsd_decode_steps = gguf_get_u32(meta, "pocket_tts.flow_lm.lsd_decode_steps", h.lsd_decode_steps);
 
     auto& fh = m.flow_head_hp;
     fh.flow_dim = gguf_get_u32(meta, "pocket_tts.flow_head.flow_dim", fh.flow_dim);
@@ -486,6 +494,8 @@ static bool load_flow_lm_tensors(const TensorMap& tensors, pocket_tts_model& m) 
     m.emb_std = try_get_tensor(tensors, "flow_lm.emb_std");
     m.emb_mean = try_get_tensor(tensors, "flow_lm.emb_mean");
     m.speaker_proj = try_get_tensor(tensors, "flow_lm.speaker_proj.weight");
+    m.cond_sum_bias = try_get_tensor(tensors, "flow_lm.cond_sum_bias");
+    m.default_voice = try_get_tensor(tensors, "flow_lm.default_voice");
 
     // Backbone transformer layers
     m.backbone_layers.resize(h.num_layers);
@@ -1378,10 +1388,20 @@ static void backbone_forward_step(pocket_tts_context* pctx, const float* x_in, f
 // Dispatch: ggml or manual backbone forward step.
 // --no-gpu (use_gpu=false) forces legacy manual path; env var POCKET_MANUAL_BACKBONE=1 also works.
 static void backbone_step(pocket_tts_context* pctx, const float* x_in, float* out) {
+    const float* x_eff = x_in;
+    std::vector<float> x_biased;
+    if (pctx->model.cond_sum_bias != nullptr) {
+        const int D = (int)pctx->model.flow_lm_hp.d_model;
+        const float* bias = tensor_f32_data(pctx->model.cond_sum_bias);
+        x_biased.resize(D);
+        for (int i = 0; i < D; ++i)
+            x_biased[i] = x_in[i] + bias[i];
+        x_eff = x_biased.data();
+    }
     if (!pctx->params.use_gpu || crispasr_env::get("CRISPASR_POCKET_MANUAL_BACKBONE")) {
-        backbone_forward_step(pctx, x_in, out);
+        backbone_forward_step(pctx, x_eff, out);
     } else {
-        backbone_forward_step_ggml(pctx, x_in, out);
+        backbone_forward_step_ggml(pctx, x_eff, out);
     }
 }
 
@@ -3018,6 +3038,27 @@ struct pocket_tts_context* pocket_tts_init_from_file(const char* path_model, str
         fprintf(stderr, "pocket_tts: failed to load FlowLM tensors\n");
         delete ctx;
         return nullptr;
+    }
+
+    // Apply model-level FlowLM defaults when caller kept generic defaults.
+    if (ctx->model.flow_lm_hp.eos_threshold > -1e8f && std::fabs(params.eos_threshold - 0.5f) < 1e-6f) {
+        ctx->params.eos_threshold = ctx->model.flow_lm_hp.eos_threshold;
+    }
+    if (ctx->model.flow_lm_hp.lsd_decode_steps > 0 && params.lsd_decode_steps == 1) {
+        ctx->params.lsd_decode_steps = (int)ctx->model.flow_lm_hp.lsd_decode_steps;
+    }
+
+    // Preload embedded default voice conditioning (e.g. Gradium Phonon-31M) if present.
+    if (ctx->model.default_voice != nullptr) {
+        const int64_t ne0 = ctx->model.default_voice->ne[0];
+        const int64_t ne1 = ctx->model.default_voice->ne[1];
+        if (ne0 == (int64_t)ctx->model.flow_lm_hp.d_model && ne1 > 0) {
+            const float* dv = tensor_f32_data(ctx->model.default_voice);
+            ctx->voice_conditioning.assign(dv, dv + (size_t)(ne0 * ne1));
+            if (ctx->verbosity >= 1) {
+                fprintf(stderr, "pocket_tts: preloaded embedded default voice (%lld frames)\n", (long long)ne1);
+            }
+        }
     }
 
     load_mimi_decoder_tensors(wl.tensors, ctx->model);
