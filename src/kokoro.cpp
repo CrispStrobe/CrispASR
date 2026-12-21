@@ -289,13 +289,19 @@ std::vector<uint32_t> kv_u32_array(gguf_context* g, const char* key) {
 // names; load_weights already provides the full map).
 bool sanity_check_weights(const kokoro_context* c) {
     const char* must_have[] = {
-        "bert.embd.tok.weight",       "bert.embd_proj.weight",
-        "bert.attn_q.weight",         "bert.attn_q.bias",
-        "bert.ffn_up.weight",         "bert.pooler.weight",
-        "bert_proj.weight",           "bert_proj.bias",
-        "text_enc.embd.weight",       "text_enc.cnn.0.conv.weight",
-        "text_enc.lstm.weight_ih_l0", "text_enc.lstm.weight_ih_l0_reverse",
-        "pred.F0_proj.weight",        "pred.N_proj.weight",
+        "bert.embd.tok.weight",
+        "bert.embd_proj.weight",
+        "bert.attn_q.weight",
+        "bert.attn_q.bias",
+        "bert.ffn_up.weight",
+        "bert_proj.weight",
+        "bert_proj.bias",
+        "text_enc.embd.weight",
+        "text_enc.cnn.0.conv.weight",
+        "text_enc.lstm.weight_ih_l0",
+        "text_enc.lstm.weight_ih_l0_reverse",
+        "pred.F0_proj.weight",
+        "pred.N_proj.weight",
         "dec.gen.conv_post.weight",
     };
     bool ok = true;
@@ -558,7 +564,7 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     //   leaky:     (D, L)
     auto bias_1d = [&](ggml_tensor* b) { return ggml_reshape_3d(ctx0, b, 1, b->ne[0], 1); };
 
-    for (int il = 0; il < 3; il++) {
+    for (int il = 0; il < (int)c->hp.n_layer; il++) {
         char nm[64];
         std::snprintf(nm, sizeof(nm), "text_enc.cnn.%d.conv.weight", il);
         ggml_tensor* cw = require(c, nm);
@@ -1063,8 +1069,8 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     // Initial cat([bert_dur, s_broad], dim=0) → (D + Hsty, L) = (640, L)
     ggml_tensor* x = ggml_concat(ctx0, bert_dur, s_broad, /*dim=*/0);
 
-    // ---- 3× alternating bidir-LSTM + AdaLN + cat-with-style ----
-    for (int il = 0; il < 3; il++) {
+    // ---- n_layer × alternating bidir-LSTM + AdaLN + cat-with-style ----
+    for (int il = 0; il < (int)c->hp.n_layer; il++) {
         char buf[96];
         std::snprintf(buf, sizeof(buf), "pred.dur_enc.%d.lstm.weight_ih_l0", il);
         ggml_tensor* W_ih_f = require(c, buf);
