@@ -1272,7 +1272,8 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     // ---- Input ----
-    ggml_tensor* en = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, /*ne0=D+sty=*/640, T_frames);
+    const int Hsty = (int)hp.style_dim;
+    ggml_tensor* en = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, /*ne0=D+sty=*/D + Hsty, T_frames);
     ggml_set_name(en, "en");
     ggml_set_input(en);
 
@@ -1469,7 +1470,7 @@ static float* kokoro_run_f0n(kokoro_context* c, const int32_t* raw_ids, int n_ra
         return nullptr;
     }
 
-    const int D = 640;
+    const int D = (int)c->hp.hidden_dim + (int)c->hp.style_dim;
     const int L = n_dr;
     if (n_de != D * L) {
         fprintf(stderr, "kokoro: dur_enc/durations length mismatch %d vs %d*%d\n", n_de, D, L);
@@ -1569,8 +1570,8 @@ static ggml_cgraph* kokoro_build_graph_decoder_body(kokoro_context* c, int T_fra
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
 
     // ---- Inputs (asr, F0_curve, N_curve from upstream stages) ----
-    // asr ne=(512, T_frames) — duration-aligned text_enc_out
-    ggml_tensor* asr_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 512, T_frames);
+    // asr ne=(D, T_frames) — duration-aligned text_enc_out
+    ggml_tensor* asr_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, (int)c->hp.hidden_dim, T_frames);
     ggml_set_name(asr_in, "asr");
     ggml_set_input(asr_in);
     // F0_curve ne=(2*T_frames,) → unsqueeze to (1, 2*T_frames) before F0_conv
@@ -1721,7 +1722,8 @@ static float* kokoro_run_decoder_body(kokoro_context* c, const int32_t* raw_ids,
         dur_int[i] = (int)dr[i];
     std::free(dr);
     int T_frames = 0;
-    float* en = kokoro_align_repeat(de, 640, L, dur_int.data(), &T_frames);
+    const int D_en = (int)c->hp.hidden_dim + (int)c->hp.style_dim;
+    float* en = kokoro_align_repeat(de, D_en, L, dur_int.data(), &T_frames);
     std::free(de);
     if (!en)
         return nullptr;
@@ -1750,7 +1752,8 @@ static float* kokoro_run_decoder_body(kokoro_context* c, const int32_t* raw_ids,
         return nullptr;
     }
     int T_frames_asr = 0;
-    float* asr = kokoro_align_repeat(te, 512, L, dur_int.data(), &T_frames_asr);
+    const int D_asr = (int)c->hp.hidden_dim;
+    float* asr = kokoro_align_repeat(te, D_asr, L, dur_int.data(), &T_frames_asr);
     std::free(te);
     if (!asr || T_frames_asr != T_frames) {
         fprintf(stderr, "kokoro: T_frames mismatch (%d != %d)\n", T_frames_asr, T_frames);
@@ -1778,7 +1781,7 @@ static float* kokoro_run_decoder_body(kokoro_context* c, const int32_t* raw_ids,
         std::free(nc);
         return nullptr;
     }
-    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "asr"), asr, 0, (size_t)512 * T_frames * sizeof(float));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "asr"), asr, 0, (size_t)D_asr * T_frames * sizeof(float));
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "f0"), f0, 0, (size_t)2 * T_frames * sizeof(float));
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "n"), nc, 0, (size_t)2 * T_frames * sizeof(float));
     std::free(asr);
@@ -2310,7 +2313,8 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
     // Roughly 8*40 + 6*30 + 60 = 600 ops, comfortably within 32k.
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
-    ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 512, 2 * T_frames);
+    const int C_gen = (int)c->hp.istft_init_ch;
+    ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, C_gen, 2 * T_frames);
     ggml_set_name(x, "x_in");
     ggml_set_input(x);
 
@@ -2333,16 +2337,27 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
     ggml_tensor* cp_b = require(c, "dec.gen.conv_post.bias");
 
     const int dilations[3] = {1, 3, 5};
+    auto resblock_kernel = [&](const char* prefix, int fallback_k) -> int {
+        char nm[96];
+        std::snprintf(nm, sizeof(nm), "%s.convs1.0.weight", prefix);
+        auto it = c->tensors.find(nm);
+        ggml_tensor* w = (it != c->tensors.end()) ? it->second : nullptr;
+        return (w && w->ne[0] > 0) ? (int)w->ne[0] : fallback_k;
+    };
     kokoro_resblock1_w noise_res0, noise_res1;
-    kokoro_load_resblock1(c, noise_res0, "dec.gen.noise_res.0", /*K=*/7, dilations);
-    kokoro_load_resblock1(c, noise_res1, "dec.gen.noise_res.1", /*K=*/11, dilations);
-    kokoro_resblock1_w resblocks[6];
-    const int rb_K[3] = {3, 7, 11};
+    kokoro_load_resblock1(c, noise_res0, "dec.gen.noise_res.0", resblock_kernel("dec.gen.noise_res.0", 7), dilations);
+    kokoro_load_resblock1(c, noise_res1, "dec.gen.noise_res.1", resblock_kernel("dec.gen.noise_res.1", 11), dilations);
+    const int n_rb = c->hp.istft_resblock_kernel_sizes.empty() ? 3 : (int)c->hp.istft_resblock_kernel_sizes.size();
+    std::vector<kokoro_resblock1_w> resblocks((size_t)(2 * n_rb));
+    const int default_rb_K[3] = {3, 7, 11};
     for (int i = 0; i < 2; i++) {
-        for (int j = 0; j < 3; j++) {
+        for (int j = 0; j < n_rb; j++) {
             char prefix[64];
-            std::snprintf(prefix, sizeof(prefix), "dec.gen.resblocks.%d", i * 3 + j);
-            kokoro_load_resblock1(c, resblocks[i * 3 + j], prefix, rb_K[j], dilations);
+            std::snprintf(prefix, sizeof(prefix), "dec.gen.resblocks.%d", i * n_rb + j);
+            const int k = (j < (int)c->hp.istft_resblock_kernel_sizes.size())
+                              ? (int)c->hp.istft_resblock_kernel_sizes[(size_t)j]
+                              : default_rb_K[j % 3];
+            kokoro_load_resblock1(c, resblocks[(size_t)(i * n_rb + j)], prefix, resblock_kernel(prefix, k), dilations);
         }
     }
 
@@ -2383,13 +2398,13 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
 
         x = ggml_add(ctx0, x, x_source);
 
-        // Average of 3 resblocks at indices i*3+0, i*3+1, i*3+2.
+        // Average of n_rb resblocks at indices i*n_rb + 0..n_rb-1.
         ggml_tensor* xs = nullptr;
-        for (int j = 0; j < 3; j++) {
-            ggml_tensor* xj = kokoro_resblock1_forward(ctx0, x, style, resblocks[i * 3 + j]);
+        for (int j = 0; j < n_rb; j++) {
+            ggml_tensor* xj = kokoro_resblock1_forward(ctx0, x, style, resblocks[(size_t)(i * n_rb + j)]);
             xs = (xs == nullptr) ? xj : ggml_add(ctx0, xs, xj);
         }
-        x = ggml_scale(ctx0, xs, 1.0f / 3.0f);
+        x = ggml_scale(ctx0, xs, 1.0f / (float)n_rb);
     }
 
     // x = LeakyReLU(0.01)(x)  — default PyTorch slope, NOT 0.1.
@@ -2448,9 +2463,10 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
     float* x_in = kokoro_run_decoder_body(c, raw_ids, n_raw, "dec_decode_3_out", &n_x);
     if (!x_in)
         return nullptr;
-    const int two_T = n_x / 512;
-    if (two_T * 512 != n_x) {
-        fprintf(stderr, "kokoro: dec_decode_3_out size %d not divisible by 512\n", n_x);
+    const int C_gen = (int)c->hp.istft_init_ch;
+    const int two_T = n_x / C_gen;
+    if (two_T * C_gen != n_x) {
+        fprintf(stderr, "kokoro: dec_decode_3_out size %d not divisible by %d\n", n_x, C_gen);
         std::free(x_in);
         return nullptr;
     }
@@ -2512,7 +2528,7 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
         std::free(har);
         return nullptr;
     }
-    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "x_in"), x_in, 0, (size_t)512 * 2 * T_frames * sizeof(float));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "x_in"), x_in, 0, (size_t)C_gen * 2 * T_frames * sizeof(float));
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "har"), har, 0, (size_t)22 * T_har * sizeof(float));
     std::free(x_in);
     std::free(har);
