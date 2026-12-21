@@ -191,6 +191,51 @@ class TestAceStepConverter(unittest.TestCase):
             self.assertEqual(tensors["decoder.layers.0.scale_shift_table"][1], 0)
             self.assertEqual(tensors["decoder.layers.0.self_attn_norm.weight"][1], 0)
 
+    def test_text_encoder_conversion_writes_apache2_metadata_and_streams(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            text_dir = root / "Qwen3-Embedding-0.6B"
+            text_dir.mkdir()
+            (text_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "hidden_size": 1024,
+                        "intermediate_size": 3072,
+                        "num_hidden_layers": 28,
+                        "num_attention_heads": 16,
+                        "num_key_value_heads": 8,
+                        "head_dim": 128,
+                        "vocab_size": 151669,
+                        "rope_theta": 1000000,
+                        "rms_norm_eps": 1e-6,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            write_safetensors(
+                text_dir / "model.safetensors",
+                {
+                    "embed_tokens.weight": ("BF16", np.ones((16, 8), dtype=np.float32)),
+                    "layers.0.input_layernorm.weight": ("BF16", np.ones((8,), dtype=np.float32)),
+                    "layers.0.self_attn.q_proj.weight": ("BF16", np.ones((16, 8), dtype=np.float32)),
+                    "norm.weight": ("BF16", np.ones((8,), dtype=np.float32)),
+                },
+            )
+            out_gguf = root / "acestep-v15-text-f16.gguf"
+            n = self.mod.convert_text_encoder(root, out_gguf, "f16")
+            self.assertEqual(n, 4)
+
+            kvs, tensors = read_gguf_summary(out_gguf)
+            self.assertEqual(kvs["general.architecture"], "acestep-text")
+            self.assertEqual(kvs["general.license"], "Apache-2.0")
+            self.assertEqual(kvs["acestep.text.hidden_size"], 1024)
+            self.assertEqual(kvs["acestep.text.num_hidden_layers"], 28)
+            self.assertEqual(kvs["acestep.text.vocab_size"], 151669)
+            self.assertEqual(tensors["embed_tokens.weight"][1], 1)
+            self.assertEqual(tensors["layers.0.self_attn.q_proj.weight"][1], 1)
+            self.assertEqual(tensors["layers.0.input_layernorm.weight"][1], 0)
+            self.assertEqual(tensors["norm.weight"][1], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
