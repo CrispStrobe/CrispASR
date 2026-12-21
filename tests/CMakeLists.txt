@@ -3650,6 +3650,19 @@ catch_discover_tests(test-vt02-vt03-verified-tts
     PROPERTIES LABELS "unit;vt02;vt03"
 )
 
+# VT05: Speaker consistency comparator, reference conditioning cache, and DSP joins.
+add_executable(test-vt05-speaker-cache
+    test-vt05-speaker-cache.cpp
+)
+target_include_directories(test-vt05-speaker-cache PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-vt05-speaker-cache PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-vt05-speaker-cache
+    TEST_SPEC "[unit][vt05]"
+    PROPERTIES LABELS "unit;vt05"
+)
+
 # CRVS02: Runtime/device truth and per-request resource telemetry.
 add_executable(test-crvs02-telemetry
     test-crvs02-telemetry.cpp
