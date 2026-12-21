@@ -129,6 +129,7 @@ else()
     #   nfa-align     canary_ctc multilingual subword CTC aligner
     add_subdirectory(cohere-align)
     add_subdirectory(nfa-align)
+    add_subdirectory(acestep-music)
 
     # Differential test fixtures kept from the original per-model ports.
     # They load pre-dumped PyTorch tensors and diff against the ggml

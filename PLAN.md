@@ -50,14 +50,17 @@ hard licence gate, not a temporary evaluation preference.
    `crispasr_license_is_commercial_safe` + `CRISPASR_COMMERCIAL_ONLY=1` gate in
    `src/crispasr_model_registry.cpp`, Catch2 suite `tests/test-permissive-license-policy.cpp`,
    and Step 2 pre-port review in `docs/permissive-generative-audio-review.md`.)*
-2. Port one commercially clean ggml graph in our own CrispASR code after a
+2. [x] Port one commercially clean ggml graph in our own CrispASR code after a
    measured model-size/quality/licence review; evaluate a small Magenta
    RealTime 2 variant and ACE-Step 1.5 Turbo as separate desktop-only optional
    models. Do not bundle weights; require explicit model download/acceptance.
+   *(ACE-Step 1.5 Turbo MIT/Apache-2.0 stack landed: streaming converter `models/convert-acestep-to-gguf.py`,
+   `src/acestep_vae.{h,cpp}`, `src/acestep_dit.{h,cpp}` + condition encoder, `src/acestep_text.{h,cpp}`,
+   `examples/acestep-music`, and published F16 GGUFs at `cstr/ace-step-1.5-turbo-GGUF`.)*
 3. Expose the optional backend through CLI/C ABI/server with declared lengths,
    deterministic seeds, cancellation, bounded memory and generated-audio
    provenance/marking policy. Keep TTS/ASR and music generation licences
-   independently gated.
+   independently gated. *(Standalone `acestep-music` CLI landed behind `--accept-license`; C ABI/server exposure remains optional follow-up.)*
 4. Qualify against reference implementations (when their licences allow
    test-only use), real CPU/Metal runs, and failure/resource limits; no claim
    from synthetic-only fixtures. Only models with commercial-use permission
@@ -299,7 +302,7 @@ CrispASR in the procedural-engine session.
   no new Python/LGPL/GPL/AGPL/NC runtime dependency. CrisperWeaver keeps project/history,
   editor integration, file picking and microphone authorization.
 
-- [x] **CRVS07 (P2; standalone desk audit) — Gap-only upstream model shortlist.** (Desk audit landed in `docs/crvs07-upstream-model-shortlist.md`.)
+- [x] **CRVS07 (P2; standalone desk audit) — Gap-only upstream model shortlist.** (Desk audit landed in `docs/crvs07-upstream-model-shortlist.md`; single gated candidate **KittenTTS Nano 0.8** Apache-2.0 audited in `docs/crvs07-kittentts-nano-audit.md`, converted & natively verified in `src/kokoro.cpp`, published at `cstr/kitten-tts-nano-0.8-GGUF`, and registered in `src/crispasr_model_registry.cpp`.)
   The comparator catalog already overlaps our OmniVoice, CosyVoice3, Supertonic,
   MOSS v1.5, dots, Confucius4, VoxCPM2 and broad ASR families. Check actual registry
   and in-flight work before filing any port. Triage tiny fixed-voice KittenTTS,
