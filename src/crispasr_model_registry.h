@@ -63,6 +63,12 @@ bool crispasr_license_requires_acceptance(const std::string& license);
 /// Acceptance affirms eligibility and compliance; it grants no extra rights.
 bool crispasr_license_accepted(const std::string& license, const std::string& accepted);
 
+/// True when `license` explicitly designates a commercially-usable permissive
+/// or attribution licence (MIT, Apache-2.0, BSD, ISC, CC0-1.0, CC-BY-4.0/3.0).
+/// Fail-closed: empty, unknown, CC-BY-NC*, OpenRAIL-M, and research-only
+/// strings return false.
+bool crispasr_license_is_commercial_safe(const std::string& license);
+
 /// Download a CrispASR-managed auxiliary artifact after applying the same
 /// license gate and notice policy as registry models. `accepted_license` may
 /// be empty to use CRISPASR_ACCEPT_LICENSE.

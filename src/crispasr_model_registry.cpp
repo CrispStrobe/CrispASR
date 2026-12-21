@@ -1,6 +1,8 @@
 // crispasr_model_registry.cpp — implementation. See the header.
 
 #include "crispasr_model_registry.h"
+
+#include "core/crispasr_license_policy.h"
 #include "crispasr_cache.h"
 #include "core/backend_aliases.h"
 
@@ -2374,10 +2376,25 @@ static bool license_accepted(const std::string& lic, const std::string& accepted
     return false;
 }
 
+static bool commercial_only_env_enabled() {
+    const char* env = std::getenv("CRISPASR_COMMERCIAL_ONLY");
+    return env && env[0] != '\0' && std::string(env) != "0";
+}
+
 // Gate a restricted model BEFORE any bytes are fetched. Returns true to
 // proceed. On a TTY the user is shown the licence and prompted; otherwise the
 // download is refused with instructions. `allow_download` alone is NOT enough.
 static bool license_gate_allows_download(const CrispasrRegistryEntry& e, const std::string& accepted_license) {
+    if (commercial_only_env_enabled()) {
+        const auto cls = core_license::classify_license_spdx(e.license);
+        if (!core_license::is_commercial_safe(cls)) {
+            fprintf(stderr,
+                    "crispasr: refusing download of '%s' under CRISPASR_COMMERCIAL_ONLY=1 "
+                    "(licence '%s' is non-commercial, OpenRAIL/research, or unknown).\n",
+                    e.filename.c_str(), e.license.empty() ? "<unknown>" : e.license.c_str());
+            return false;
+        }
+    }
     if (e.license.empty() || !license_is_nc(e.license))
         return true;
     if (license_accepted(e.license, accepted_license))
@@ -2429,6 +2446,10 @@ bool crispasr_license_requires_acceptance(const std::string& license) {
 
 bool crispasr_license_accepted(const std::string& license, const std::string& accepted) {
     return license_accepted(license, accepted);
+}
+
+bool crispasr_license_is_commercial_safe(const std::string& license) {
+    return core_license::is_commercial_safe(core_license::classify_license_spdx(license));
 }
 
 std::string crispasr_managed_download(const std::string& filename, const std::string& url, const std::string& license,

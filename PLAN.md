@@ -43,9 +43,13 @@ hard licence gate, not a temporary evaluation preference.
 
 **Implementation order (future, not this session):**
 
-1. Add a licence metadata gate to the model registry/CLI/server that refuses
+1. [x] Add a licence metadata gate to the model registry/CLI/server that refuses
    non-commercial/unknown weights before download or execution, records
    attribution/notices, and distinguishes bundled versus user-selected models.
+   *(Step 1 core landed: `src/core/crispasr_license_policy.h` `crispasr.license_policy.v1`,
+   `crispasr_license_is_commercial_safe` + `CRISPASR_COMMERCIAL_ONLY=1` gate in
+   `src/crispasr_model_registry.cpp`, Catch2 suite `tests/test-permissive-license-policy.cpp`,
+   and Step 2 pre-port review in `docs/permissive-generative-audio-review.md`.)*
 2. Port one commercially clean ggml graph in our own CrispASR code after a
    measured model-size/quality/licence review; evaluate a small Magenta
    RealTime 2 variant and ACE-Step 1.5 Turbo as separate desktop-only optional

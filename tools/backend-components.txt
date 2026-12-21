@@ -52,3 +52,7 @@ granite_nle         # the runtime behind the granite NAR variant
 # --- Not speech models at all ---
 audioseal           # neural watermark embed/detect (provenance, not ASR/TTS)
 ma_sound            # miniaudio playback handle (src/miniaudio.h, --tts-play)
+
+# --- Permissive generative-audio sub-modules (gated on Step 4 qualification) ---
+acestep_vae         # ACE-Step 1.5 Turbo AutoencoderOobleck 1D stereo VAE (MIT)
+acestep_dit         # ACE-Step 1.5 Turbo 24-layer DiT (MIT)

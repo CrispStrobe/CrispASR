@@ -3663,6 +3663,61 @@ catch_discover_tests(test-crvs02-telemetry
     PROPERTIES LABELS "unit;crvs02"
 )
 
+# Permissive generative-audio & commercial-safe licence metadata gate.
+add_executable(test-permissive-license-policy
+    test-permissive-license-policy.cpp
+)
+target_include_directories(test-permissive-license-policy PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-permissive-license-policy PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-permissive-license-policy
+    TEST_SPEC "[unit][license-policy]"
+    PROPERTIES LABELS "unit;license-policy"
+)
+
+# Generative-audio runtime contract (declared lengths, seeds, memory, cancellation, provenance).
+add_executable(test-gen-audio-contract
+    test-gen-audio-contract.cpp
+)
+target_include_directories(test-gen-audio-contract PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-gen-audio-contract PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-gen-audio-contract
+    TEST_SPEC "[unit][gen-audio]"
+    PROPERTIES LABELS "unit;gen-audio"
+)
+
+# ACE-Step 1.5 Turbo AutoencoderOobleck 1D Audio VAE decoder primitives.
+add_executable(test-acestep-oobleck-vae
+    test-acestep-oobleck-vae.cpp
+)
+target_include_directories(test-acestep-oobleck-vae PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-acestep-oobleck-vae PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-acestep-oobleck-vae
+    TEST_SPEC "[unit][acestep-vae]"
+    PROPERTIES LABELS "unit;acestep-vae"
+)
+
+# ACE-Step 1.5 Turbo ggml VAE end-to-end licence gate & numerical parity test.
+add_executable(test-acestep-ggml-parity
+    test-acestep-ggml-parity.cpp
+)
+target_include_directories(test-acestep-ggml-parity PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-acestep-ggml-parity PRIVATE
+    acestep_vae
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-acestep-ggml-parity
+    TEST_SPEC "[unit][acestep-vae]"
+    PROPERTIES LABELS "unit;acestep-vae"
+)
+
 # ─── test-issue-465-hangul-spaces — Korean keeps word spaces in display segments (hermetic, unit)
 add_executable(test-issue-465-hangul-spaces
     test-issue-465-hangul-spaces.cpp
