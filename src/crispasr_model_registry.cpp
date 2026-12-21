@@ -1675,6 +1675,16 @@ constexpr Entry k_registry[] = {
      "kokoro-voice-af_heart.gguf",
      "https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/main/kokoro-voice-af_heart.gguf",
      "~4 MB"},
+    // KittenTTS Nano 0.8 (KittenML/kitten-tts-nano-0.8-fp32, Apache-2.0):
+    // compact 2-layer Kokoro/StyleTTS2 KModel (~27 MB F16) with 8 fixed English
+    // preset voices (`voices/kitten-voice-*.gguf`, 401 KB each).
+    {"kokoro", "kitten-tts-nano-0.8-f16.gguf",
+     "https://huggingface.co/cstr/kitten-tts-nano-0.8-GGUF/resolve/main/kitten-tts-nano-0.8-f16.gguf",
+     "~27 MB",
+     "kitten-voice-bella.gguf",
+     "https://huggingface.co/cstr/kitten-tts-nano-0.8-GGUF/resolve/main/voices/kitten-voice-bella.gguf",
+     "~401 KB",
+     "Apache-2.0 (KittenML/kitten-tts-nano-0.8-fp32)"},
 
     // Piper — rhasspy/piper VITS TTS. 250+ community voices, 30+ languages.
     // Default voice: en_US-lessac-medium (~30 MB F16).
