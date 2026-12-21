@@ -474,6 +474,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // hidden space and drive per-codebook sampling. (The transformer codec ships
     // as a separate F16 GGUF and is never quantized here.)
     const bool is_moss_tts = (arch.find("moss-tts") != std::string::npos || arch.find("moss_tts") != std::string::npos);
+    const bool is_moss_tts_local = (arch == "moss-tts-local" || arch == "moss_tts_local");
+    const bool moss_local_quant_all = (getenv("CRISPASR_MOSS_LOCAL_QUANT_ALL") != nullptr);
 
     // OmniVoice: Qwen3 backbone + audio_embeddings + audio_heads.
     // Keep audio_embd (8200×1024) and audio_output (8200×1024) at original
@@ -1330,6 +1332,27 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                                             sname.find(".self_attn.v_proj.weight") != std::string::npos ||
                                             sname.find(".mlp.down_proj.weight") != std::string::npos);
             if (is_entry_exit) {
+                target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+            } else if (is_sensitive_proj && target_types[i] != GGML_TYPE_Q6_K) {
+                if (ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
+                    target_types[i] = GGML_TYPE_Q6_K;
+                else if (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0)
+                    target_types[i] = GGML_TYPE_Q8_0;
+            }
+        }
+
+        // VT04 — MOSS-TTS-Local (4B, 36L Qwen3 + 1L depth transformer) sub-8-bit
+        // mixed-precision protection against Q4_K long-form stop-head runaway:
+        // keep entry/exit backbone layers feeding `local.*` + `moss.local_text_head`
+        // at Q8_0 and promote KV-value / FFN-down projections to Q6_K.
+        // Opt out for A/B comparison with CRISPASR_MOSS_LOCAL_QUANT_ALL=1.
+        if (is_moss_tts_local && !moss_local_quant_all && should_quantize && ggml_is_quantized(target_types[i]) &&
+            target_types[i] != GGML_TYPE_Q8_0) {
+            const bool is_boundary_blk =
+                (sname.find("llm.blk.0.") == 0 || sname.find("llm.blk.34.") == 0 || sname.find("llm.blk.35.") == 0);
+            const bool is_sensitive_proj = (sname.find(".attn.v.weight") != std::string::npos ||
+                                            sname.find(".ffn.down.weight") != std::string::npos);
+            if (is_boundary_blk) {
                 target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
             } else if (is_sensitive_proj && target_types[i] != GGML_TYPE_Q6_K) {
                 if (ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)
