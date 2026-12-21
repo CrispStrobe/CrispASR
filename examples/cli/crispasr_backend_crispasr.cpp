@@ -70,6 +70,12 @@ public:
                CAP_INTERNAL_CHUNKING;
     }
 
+    // #733: whisper_full uses a fixed 30 s seek loop and does not read
+    // params.chunk_seconds. Keep CAP_INTERNAL_CHUNKING so default runs stay
+    // byte-identical to legacy Whisper, but let explicit --chunk-seconds use
+    // the dispatcher's chunker.
+    bool honors_explicit_chunk_seconds() const override { return false; }
+
     bool init(const whisper_params& p) override {
         whisper_context_params cp = whisper_context_default_params();
         cp.use_gpu = p.use_gpu;
@@ -103,6 +109,7 @@ public:
         wp.n_threads = p.n_threads;
 
         wp.token_timestamps = true; // needed for the word vector below
+        wp.n_max_text_ctx = p.max_context >= 0 ? p.max_context : wp.n_max_text_ctx;
         wp.max_len = p.max_len;
         wp.split_on_word = p.split_on_word;
         wp.audio_ctx = p.audio_ctx;

@@ -168,6 +168,12 @@ public:
     // When true, server-side post-synthesis resampling is bypassed.
     virtual bool handles_tts_speed() const { return (capabilities() & CAP_TTS_SPEED) != 0; }
 
+    // True when a CAP_INTERNAL_CHUNKING backend honours an explicit
+    // --chunk-seconds override internally (e.g. Parakeet/Canary). Whisper's
+    // native 30 s seek loop ignores --chunk-seconds, so it overrides this to
+    // false to let the dispatcher slice explicit --chunk-seconds windows (#733).
+    virtual bool honors_explicit_chunk_seconds() const { return (capabilities() & CAP_INTERNAL_CHUNKING) != 0; }
+
     // Load the model and prepare internal state. Returns false on failure.
     // Params are passed by const-ref — backends should only read the fields
     // they care about.

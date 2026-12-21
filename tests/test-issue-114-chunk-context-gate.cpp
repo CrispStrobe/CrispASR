@@ -77,14 +77,26 @@ TEST_CASE("issue #257: internal-chunking backend without explicit --chunk-second
     REQUIRE_FALSE(backend_self_chunks_on_explicit(/*has_internal_chunking=*/true, /*explicit=*/true, 0));
 }
 
+TEST_CASE("issue #733: Whisper explicit --chunk-seconds delegates to dispatcher", "[unit][chunk-context][issue-733]") {
+    // Whisper sets CAP_INTERNAL_CHUNKING (so default runs stay on whisper_full's
+    // native 30 s seek loop) but overrides honors_explicit_chunk_seconds() to
+    // false because whisper_full does not read params.chunk_seconds. Passing
+    // honors_explicit_chunk_seconds() == false lets the dispatcher slice explicit
+    // --chunk-seconds 15 / 10 windows while Parakeet/Canary (true) still self-chunk.
+    REQUIRE_FALSE(backend_self_chunks_on_explicit(/*honors_explicit=*/false, /*explicit=*/true, 15));
+    REQUIRE_FALSE(backend_self_chunks_on_explicit(/*honors_explicit=*/false, /*explicit=*/true, 10));
+    REQUIRE(backend_self_chunks_on_explicit(/*honors_explicit=*/true, /*explicit=*/true, 15));
+}
+
 TEST_CASE("backend_allows_chunk_context: known offenders opt out, others do not",
           "[unit][chunk-context][backend-list]") {
     // Surfaced by tools/check-overlap-save-bug.sh A/B sweep.
-    REQUIRE_FALSE(backend_allows_chunk_context("canary-qwen"));    // #218: no word timestamps → seam dup; CAP_INTERNAL_CHUNKING makes external context redundant
+    REQUIRE_FALSE(backend_allows_chunk_context(
+        "canary-qwen")); // #218: no word timestamps → seam dup; CAP_INTERNAL_CHUNKING makes external context redundant
     REQUIRE_FALSE(backend_allows_chunk_context("cohere"));
     REQUIRE_FALSE(backend_allows_chunk_context("gemma4-e2b"));
     REQUIRE_FALSE(backend_allows_chunk_context("glm-asr"));
-    REQUIRE_FALSE(backend_allows_chunk_context("granite"));         // #205: [T:N] word-trim drops slices
+    REQUIRE_FALSE(backend_allows_chunk_context("granite")); // #205: [T:N] word-trim drops slices
     REQUIRE_FALSE(backend_allows_chunk_context("kyutai-stt"));
     REQUIRE_FALSE(backend_allows_chunk_context("moss-transcribe")); // #218: no timestamps → seam dup + worse loops
     REQUIRE_FALSE(backend_allows_chunk_context("qwen3"));
@@ -108,7 +120,7 @@ TEST_CASE("backend_allows_chunk_context: known offenders opt out, others do not"
     REQUIRE(backend_allows_chunk_context(nullptr));
 
     // Match is exact, not prefix/substring.
-    REQUIRE(backend_allows_chunk_context("canary-qwen-v2"));   // future variant, not blocked
+    REQUIRE(backend_allows_chunk_context("canary-qwen-v2")); // future variant, not blocked
     REQUIRE(backend_allows_chunk_context("cohere-v2"));
     REQUIRE(backend_allows_chunk_context("glm-asr-streaming"));
     REQUIRE(backend_allows_chunk_context("xglm-asr"));

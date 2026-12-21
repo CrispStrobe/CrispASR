@@ -697,7 +697,8 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
     // blob. Mirrors the CLI dispatcher (crispasr_run.cpp
     // backend_self_chunks_on_explicit + CAP_INTERNAL_CHUNKING gate). VAD still
     // provides silence-bounded slices when the caller requested it.
-    if ((backend->capabilities() & CAP_INTERNAL_CHUNKING) && !rp.vad) {
+    if ((backend->capabilities() & CAP_INTERNAL_CHUNKING) && !rp.vad &&
+        (!rp.chunk_seconds_explicit || backend->honors_explicit_chunk_seconds())) {
         effective_chunk_seconds = 0;
     }
     // #261: Silero/MarbleNet VAD runs on the CPU ggml backend inside slicing —
