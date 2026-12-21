@@ -35,6 +35,21 @@ int acestep_dit_hidden_size(const acestep_dit_ctx* ctx);
 int acestep_dit_num_layers(const acestep_dit_ctx* ctx);
 int acestep_dit_in_channels(const acestep_dit_ctx* ctx);
 int acestep_dit_acoustic_dim(const acestep_dit_ctx* ctx);
+int acestep_dit_text_hidden_dim(const acestep_dit_ctx* ctx);
+
+// Condition-encoder helpers (weights live inside `acestep-v15-dit-*.gguf` under `encoder.*`):
+// `acestep_dit_project_text` projects Qwen3-Embedding-0.6B hidden states [text_hidden_dim (1024), n_tokens]
+// into DiT conditioning states [hidden_size (2048), n_tokens].
+bool acestep_dit_has_text_projector(const acestep_dit_ctx* ctx);
+bool acestep_dit_project_text(acestep_dit_ctx* ctx, const float* text_hidden_sd, int n_tokens,
+                              std::vector<float>& cond_sd);
+
+// Bidirectional 8-layer lyric encoder (`encoder.lyric_encoder.*`) mapping
+// Qwen3-Embedding-0.6B lyric token states [text_hidden_dim (1024), n_tokens]
+// into DiT conditioning states [hidden_size (2048), n_tokens].
+bool acestep_dit_has_lyric_encoder(const acestep_dit_ctx* ctx);
+bool acestep_dit_encode_lyrics(acestep_dit_ctx* ctx, const float* lyric_hidden_sd, int n_tokens,
+                               std::vector<float>& cond_sd);
 
 // Single DiT velocity-prediction step:
 //   - `x_in_ct`:  concatenated noisy latent + context channels [in_channels, n_frames]

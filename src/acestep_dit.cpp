@@ -62,6 +62,15 @@ struct dit_block_layer {
     ggml_tensor* down_proj = nullptr;
 };
 
+struct enc_block_layer {
+    ggml_tensor* input_layernorm = nullptr;
+    attn_layer self_attn;
+    ggml_tensor* post_attention_layernorm = nullptr;
+    ggml_tensor* gate_proj = nullptr;
+    ggml_tensor* up_proj = nullptr;
+    ggml_tensor* down_proj = nullptr;
+};
+
 struct acestep_dit_hparams {
     bool is_turbo = true;
     int hidden_size = 2048;
@@ -72,6 +81,7 @@ struct acestep_dit_hparams {
     int head_dim = 128;
     int in_channels = 192;
     int audio_acoustic_hidden_dim = 64;
+    int text_hidden_dim = 1024;
     int patch_size = 2;
     int sliding_window = 128;
     float rope_theta = 1000000.0f;
@@ -102,6 +112,12 @@ struct acestep_dit_ctx {
     ggml_tensor* norm_out = nullptr;
     ggml_tensor* out_scale_shift_table = nullptr; // [2048, 2, 1]
     std::vector<dit_block_layer> layers;
+
+    // Optional AceStepConditionEncoder weights (`encoder.*`, present in full DiT GGUF)
+    linear_layer text_projector;
+    linear_layer lyric_embed;
+    ggml_tensor* lyric_norm = nullptr;
+    std::vector<enc_block_layer> lyric_layers;
 
     ~acestep_dit_ctx() {
         if (sched)
@@ -267,6 +283,7 @@ bool read_dit_metadata_and_check_license(acestep_dit_ctx* c, gguf_context* g, co
     c->hp.head_dim = get_u32("acestep.dit.head_dim", 128);
     c->hp.in_channels = get_u32("acestep.dit.in_channels", 192);
     c->hp.audio_acoustic_hidden_dim = get_u32("acestep.dit.audio_acoustic_hidden_dim", 64);
+    c->hp.text_hidden_dim = get_u32("acestep.dit.text_hidden_dim", 1024);
     c->hp.patch_size = get_u32("acestep.dit.patch_size", 2);
     c->hp.sliding_window = get_u32("acestep.dit.sliding_window", 128);
     c->hp.rope_theta = get_f32("acestep.dit.rope_theta", 1000000.0f);
@@ -329,6 +346,40 @@ bool bind_dit_tensors(acestep_dit_ctx* c) {
             !l.cross_attn.k_proj || !l.cross_attn.v_proj || !l.cross_attn.o_proj || !l.mlp_norm || !l.gate_proj ||
             !l.up_proj || !l.down_proj)
             return false;
+    }
+
+    // Optional condition-encoder weights (`encoder.*`) inside the same DiT GGUF.
+    c->text_projector.w = find_t(c, "encoder.text_projector.weight", false);
+    c->text_projector.b = find_t(c, "encoder.text_projector.bias", false);
+
+    c->lyric_embed.w = find_t(c, "encoder.lyric_encoder.embed_tokens.weight", false);
+    c->lyric_embed.b = find_t(c, "encoder.lyric_encoder.embed_tokens.bias", false);
+    c->lyric_norm = find_t(c, "encoder.lyric_encoder.norm.weight", false);
+    if (c->lyric_embed.w && c->lyric_norm) {
+        for (int i = 0; i < 64; ++i) {
+            const std::string p = "encoder.lyric_encoder.layers." + std::to_string(i) + ".";
+            ggml_tensor* in_ln = find_t(c, p + "input_layernorm.weight", false);
+            if (!in_ln)
+                break;
+            enc_block_layer l;
+            l.input_layernorm = in_ln;
+            l.self_attn.q_proj = find_t(c, p + "self_attn.q_proj.weight", false);
+            l.self_attn.k_proj = find_t(c, p + "self_attn.k_proj.weight", false);
+            l.self_attn.v_proj = find_t(c, p + "self_attn.v_proj.weight", false);
+            l.self_attn.o_proj = find_t(c, p + "self_attn.o_proj.weight", false);
+            l.self_attn.q_norm = find_t(c, p + "self_attn.q_norm.weight", false);
+            l.self_attn.k_norm = find_t(c, p + "self_attn.k_norm.weight", false);
+            l.post_attention_layernorm = find_t(c, p + "post_attention_layernorm.weight", false);
+            l.gate_proj = find_t(c, p + "mlp.gate_proj.weight", false);
+            l.up_proj = find_t(c, p + "mlp.up_proj.weight", false);
+            l.down_proj = find_t(c, p + "mlp.down_proj.weight", false);
+            if (!l.self_attn.q_proj || !l.self_attn.k_proj || !l.self_attn.v_proj || !l.self_attn.o_proj ||
+                !l.post_attention_layernorm || !l.gate_proj || !l.up_proj || !l.down_proj) {
+                c->lyric_layers.clear();
+                break;
+            }
+            c->lyric_layers.push_back(l);
+        }
     }
     return true;
 }
@@ -419,6 +470,143 @@ int acestep_dit_in_channels(const acestep_dit_ctx* ctx) {
 
 int acestep_dit_acoustic_dim(const acestep_dit_ctx* ctx) {
     return ctx ? ctx->hp.audio_acoustic_hidden_dim : 0;
+}
+
+int acestep_dit_text_hidden_dim(const acestep_dit_ctx* ctx) {
+    return ctx ? ctx->hp.text_hidden_dim : 0;
+}
+
+bool acestep_dit_has_text_projector(const acestep_dit_ctx* ctx) {
+    return ctx && ctx->text_projector.w != nullptr;
+}
+
+bool acestep_dit_project_text(acestep_dit_ctx* ctx, const float* text_hidden_sd, int n_tokens,
+                              std::vector<float>& cond_sd) {
+    if (!ctx || !ctx->text_projector.w || !text_hidden_sd || n_tokens <= 0)
+        return false;
+
+    if (ctx->sched)
+        ggml_backend_sched_reset(ctx->sched);
+
+    const size_t capacity = 256;
+    ctx->compute_meta.resize(capacity * ggml_tensor_overhead() + ggml_graph_overhead_custom(capacity, false));
+    ggml_init_params gparams{ctx->compute_meta.size(), ctx->compute_meta.data(), /*no_alloc=*/true};
+    ggml_context* gctx = ggml_init(gparams);
+    if (!gctx)
+        return false;
+
+    ggml_tensor* x_in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, ctx->hp.text_hidden_dim, n_tokens);
+    ggml_set_input(x_in);
+    ggml_tensor* out = build_linear(gctx, x_in, ctx->text_projector); // [hidden_size, n_tokens]
+    ggml_set_output(out);
+
+    ggml_cgraph* gf = ggml_new_graph_custom(gctx, capacity, false);
+    ggml_build_forward_expand(gf, out);
+
+    const size_t required = (size_t)ggml_graph_n_nodes(gf) + ctx->tensors.size() + 64;
+    if (!ctx->sched || ctx->sched_capacity < required) {
+        if (ctx->sched)
+            ggml_backend_sched_free(ctx->sched);
+        ggml_backend_t backends[2] = {ctx->backend, ctx->backend_cpu};
+        const int n_be = (ctx->backend != ctx->backend_cpu) ? 2 : 1;
+        ctx->sched_capacity = required + 256;
+        ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be, ctx->sched_capacity, false, false);
+    }
+    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
+        ggml_free(gctx);
+        return false;
+    }
+
+    if (ctx->backend_cpu)
+        ggml_backend_cpu_set_n_threads(ctx->backend_cpu, std::max(1, ctx->params.n_threads));
+
+    ggml_backend_tensor_set(x_in, text_hidden_sd, 0, ggml_nbytes(x_in));
+    const ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
+    if (st != GGML_STATUS_SUCCESS) {
+        ggml_free(gctx);
+        return false;
+    }
+
+    cond_sd.resize((size_t)ctx->hp.hidden_size * (size_t)n_tokens);
+    ggml_backend_tensor_get(out, cond_sd.data(), 0, ggml_nbytes(out));
+    ggml_free(gctx);
+    return true;
+}
+
+bool acestep_dit_has_lyric_encoder(const acestep_dit_ctx* ctx) {
+    return ctx && ctx->lyric_embed.w != nullptr && ctx->lyric_norm != nullptr && !ctx->lyric_layers.empty();
+}
+
+bool acestep_dit_encode_lyrics(acestep_dit_ctx* ctx, const float* lyric_hidden_sd, int n_tokens,
+                               std::vector<float>& cond_sd) {
+    if (!acestep_dit_has_lyric_encoder(ctx) || !lyric_hidden_sd || n_tokens <= 0)
+        return false;
+
+    if (ctx->sched)
+        ggml_backend_sched_reset(ctx->sched);
+
+    const size_t capacity = 2048;
+    ctx->compute_meta.resize(capacity * ggml_tensor_overhead() + ggml_graph_overhead_custom(capacity, false));
+    ggml_init_params gparams{ctx->compute_meta.size(), ctx->compute_meta.data(), /*no_alloc=*/true};
+    ggml_context* gctx = ggml_init(gparams);
+    if (!gctx)
+        return false;
+
+    ggml_tensor* x_in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, ctx->hp.text_hidden_dim, n_tokens);
+    ggml_tensor* pos = ggml_new_tensor_1d(gctx, GGML_TYPE_I32, n_tokens);
+    ggml_set_input(x_in);
+    ggml_set_input(pos);
+
+    ggml_tensor* h = build_linear(gctx, x_in, ctx->lyric_embed); // [hidden_size, n_tokens]
+    for (const auto& l : ctx->lyric_layers) {
+        ggml_tensor* h_sa = build_rmsnorm(gctx, h, l.input_layernorm, ctx->hp.rms_norm_eps);
+        ggml_tensor* sa_out = build_gqa_attention(gctx, h_sa, h_sa, l.self_attn, ctx->hp, pos, nullptr, true);
+        h = ggml_add(gctx, h, sa_out);
+
+        ggml_tensor* h_mlp = build_rmsnorm(gctx, h, l.post_attention_layernorm, ctx->hp.rms_norm_eps);
+        ggml_tensor* gate = ggml_silu(gctx, ggml_mul_mat(gctx, l.gate_proj, h_mlp));
+        ggml_tensor* up = ggml_mul_mat(gctx, l.up_proj, h_mlp);
+        h = ggml_add(gctx, h, ggml_mul_mat(gctx, l.down_proj, ggml_mul(gctx, gate, up)));
+    }
+    ggml_tensor* out = build_rmsnorm(gctx, h, ctx->lyric_norm, ctx->hp.rms_norm_eps);
+    ggml_set_output(out);
+
+    ggml_cgraph* gf = ggml_new_graph_custom(gctx, capacity, false);
+    ggml_build_forward_expand(gf, out);
+
+    const size_t required = (size_t)ggml_graph_n_nodes(gf) + ctx->tensors.size() + 64;
+    if (!ctx->sched || ctx->sched_capacity < required) {
+        if (ctx->sched)
+            ggml_backend_sched_free(ctx->sched);
+        ggml_backend_t backends[2] = {ctx->backend, ctx->backend_cpu};
+        const int n_be = (ctx->backend != ctx->backend_cpu) ? 2 : 1;
+        ctx->sched_capacity = required + 256;
+        ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be, ctx->sched_capacity, false, false);
+    }
+    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
+        ggml_free(gctx);
+        return false;
+    }
+
+    if (ctx->backend_cpu)
+        ggml_backend_cpu_set_n_threads(ctx->backend_cpu, std::max(1, ctx->params.n_threads));
+
+    ggml_backend_tensor_set(x_in, lyric_hidden_sd, 0, ggml_nbytes(x_in));
+    std::vector<int32_t> pos_buf((size_t)n_tokens);
+    for (int i = 0; i < n_tokens; ++i)
+        pos_buf[(size_t)i] = i;
+    ggml_backend_tensor_set(pos, pos_buf.data(), 0, ggml_nbytes(pos));
+
+    const ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
+    if (st != GGML_STATUS_SUCCESS) {
+        ggml_free(gctx);
+        return false;
+    }
+
+    cond_sd.resize((size_t)ctx->hp.hidden_size * (size_t)n_tokens);
+    ggml_backend_tensor_get(out, cond_sd.data(), 0, ggml_nbytes(out));
+    ggml_free(gctx);
+    return true;
 }
 
 bool acestep_dit_forward_step(acestep_dit_ctx* ctx, const float* x_in_ct, int n_frames, const float* cond_sd,
