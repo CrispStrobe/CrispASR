@@ -12,6 +12,9 @@
 #include "core/asr_ensemble.h"
 #include "core/audio_snr.h"
 #include "core/crispasr_timing_contract.h"
+#include "core/crispasr_tts_verifier.h"
+#include "core/crispasr_vt05_speaker_cache.h"
+#include "crispasr_tts_ref_text.h"
 #include "crispasr_chat.h"
 #include "crispasr_session.h"
 #include "core/lid_probe.h"
@@ -4591,15 +4594,89 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 crispasr_tts_plan_chunks_for_backend(params.tts_text, backend->name());
             std::vector<std::vector<float>> chunk_pcm;
             chunk_pcm.reserve(chunks_txt.size());
-            for (size_t ci = 0; ci < chunks_txt.size(); ci++) {
-                if (params.verbose && chunks_txt.size() > 1)
-                    fprintf(stderr, "crispasr[tts]: chunk %zu/%zu (%zu chars)\n", ci + 1, chunks_txt.size(),
-                            chunks_txt[ci].size());
-                std::vector<float> c = backend->synthesize(chunks_txt[ci], params);
-                if (!c.empty())
-                    chunk_pcm.push_back(std::move(c));
+            if (params.tts_verify) {
+                core_tts_verify::VerifiedSynthPolicy vpol;
+                vpol.enabled = true;
+                vpol.max_attempts = (size_t)std::max(1, params.tts_verify_attempts);
+                vpol.base_seed = params.seed ? params.seed : 42ull;
+                vpol.thresholds.max_wer = params.tts_verify_max_wer;
+                const std::string asr_name =
+                    params.tts_verify_asr.empty() ? std::string("whisper") : params.tts_verify_asr;
+
+                auto synth_fn = [&](const std::string& seg_txt, uint64_t seed) -> core_tts_verify::SynthCandidate {
+                    whisper_params seg_p = params;
+                    seg_p.seed = seed;
+                    core_tts_verify::SynthCandidate cand;
+                    cand.pcm = backend->synthesize(seg_txt, seg_p);
+                    cand.sample_rate = sr_in;
+                    cand.terminated_cleanly = !cand.pcm.empty();
+                    cand.ok = !cand.pcm.empty();
+                    return cand;
+                };
+
+                auto asr_fn = [&](const float* pcm, size_t n_samples, int sr) -> core_tts_verify::AsrVerifyOutput {
+                    core_tts_verify::AsrVerifyOutput out;
+                    if (!pcm || n_samples == 0 || sr <= 0)
+                        return out;
+                    std::vector<float> pcm_16k;
+                    if (sr == 16000) {
+                        pcm_16k.assign(pcm, pcm + n_samples);
+                    } else {
+                        const double ratio = 16000.0 / (double)sr;
+                        const size_t n_out = std::max<size_t>(1, (size_t)std::llround((double)n_samples * ratio));
+                        pcm_16k.resize(n_out);
+                        for (size_t k = 0; k < n_out; ++k) {
+                            const double src = (double)k / ratio;
+                            const size_t i0 = std::min(n_samples - 1, (size_t)src);
+                            const size_t i1 = std::min(n_samples - 1, i0 + 1);
+                            const float frac = (float)(src - (double)i0);
+                            pcm_16k[k] = pcm[i0] * (1.0f - frac) + pcm[i1] * frac;
+                        }
+                    }
+                    out.transcript = crispasr_ref_text::transcribe(pcm_16k, params, asr_name, "crispasr[tts-verify]");
+                    out.confidence = out.transcript.empty() ? 0.0 : 1.0;
+                    out.ok = true;
+                    return out;
+                };
+
+                for (size_t ci = 0; ci < chunks_txt.size(); ++ci) {
+                    const auto vres = core_tts_verify::run_verified_synthesis({chunks_txt[ci]}, vpol, synth_fn, asr_fn);
+                    const auto& seg =
+                        vres.segments.empty() ? core_tts_verify::SegmentVerifySummary{} : vres.segments[0];
+                    if (!params.no_prints) {
+                        fprintf(stderr,
+                                "crispasr[tts-verify]: chunk %zu/%zu %s (attempts=%zu, wer=%.2f, cer=%.2f, dur=%.2fs: "
+                                "%s)\n",
+                                ci + 1, chunks_txt.size(), seg.accepted ? "PASS" : "FAIL", seg.attempts_used,
+                                seg.final_report.wer, seg.final_report.cer, seg.final_report.audio.duration_s,
+                                seg.final_report.reason.c_str());
+                    }
+                    if (vres.status != core_tts_verify::VerifiedRunStatus::Success || vres.stitched_pcm.empty()) {
+                        fprintf(stderr, "crispasr: error: verified TTS failed on chunk %zu/%zu: %s\n", ci + 1,
+                                chunks_txt.size(), vres.reason.c_str());
+                        return 15;
+                    }
+                    chunk_pcm.push_back(std::move(vres.stitched_pcm));
+                }
+            } else {
+                for (size_t ci = 0; ci < chunks_txt.size(); ci++) {
+                    if (params.verbose && chunks_txt.size() > 1)
+                        fprintf(stderr, "crispasr[tts]: chunk %zu/%zu (%zu chars)\n", ci + 1, chunks_txt.size(),
+                                chunks_txt[ci].size());
+                    std::vector<float> c = backend->synthesize(chunks_txt[ci], params);
+                    if (!c.empty())
+                        chunk_pcm.push_back(std::move(c));
+                }
             }
-            audio = crispasr_tts_concat_with_silence(chunk_pcm, sr_in / 5);
+            if (params.tts_normalize_loudness) {
+                for (auto& seg : chunk_pcm)
+                    seg = core_vt05::normalize_loudness_bounded(seg);
+            }
+            if (params.tts_crossfade_ms > 0) {
+                audio = core_vt05::join_segments_crossfade(chunk_pcm, sr_in, params.tts_crossfade_ms, /*gap_ms=*/0);
+            } else {
+                audio = crispasr_tts_concat_with_silence(chunk_pcm, sr_in / 5);
+            }
         }
         if (audio.empty()) {
             fprintf(stderr, "crispasr: error: TTS synthesis failed\n");

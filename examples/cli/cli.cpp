@@ -887,6 +887,18 @@ static bool whisper_params_parse_arg_streaming_tts2(int argc, char** argv, int& 
 #define ARGV_NEXT (((i + 1) < argc) ? argv[++i] : requires_value_error(arg))
     if (arg == "--dry-run-resolve") {
         params.dry_run_resolve = true;
+    } else if (arg == "--tts-verify") {
+        params.tts_verify = true;
+    } else if (arg == "--tts-verify-attempts") {
+        params.tts_verify_attempts = std::max(1, std::min(10, std::stoi(ARGV_NEXT)));
+    } else if (arg == "--tts-verify-asr") {
+        params.tts_verify_asr = ARGV_NEXT;
+    } else if (arg == "--tts-verify-max-wer") {
+        params.tts_verify_max_wer = std::max(0.0, std::min(1.0, std::stod(ARGV_NEXT)));
+    } else if (arg == "--tts-crossfade-ms") {
+        params.tts_crossfade_ms = std::max(0, std::min(500, std::stoi(ARGV_NEXT)));
+    } else if (arg == "--tts-normalize-loudness") {
+        params.tts_normalize_loudness = true;
     } else if (arg == "--dry-run-ignore-cache") {
         params.dry_run_ignore_cache = true;
     } else if (arg == "--server") {
@@ -1667,6 +1679,22 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.tts_output.c_str());
     fprintf(out, "             --wav-format FMT        [%-7s] WAV sample format: pcm16 (default), pcm24, or f32\n",
             params.wav_format.c_str());
+    fprintf(
+        out,
+        "             --tts-verify            [%-7s] opt-in ASR-verified synthesis with bounded per-segment retries\n",
+        params.tts_verify ? "true" : "false");
+    fprintf(out,
+            "             --tts-verify-attempts N [%-7d] max attempts per segment when --tts-verify is set (1..10)\n",
+            params.tts_verify_attempts);
+    fprintf(out, "             --tts-verify-asr NAME   [%-7s] ASR backend used by --tts-verify (default: whisper)\n",
+            params.tts_verify_asr.empty() ? "whisper" : params.tts_verify_asr.c_str());
+    fprintf(out, "             --tts-verify-max-wer F  [%-7.2f] max WER threshold for --tts-verify acceptance\n",
+            params.tts_verify_max_wer);
+    fprintf(out,
+            "             --tts-crossfade-ms N    [%-7d] equal-power crossfade join between TTS chunks (0 = silence)\n",
+            params.tts_crossfade_ms);
+    fprintf(out, "             --tts-normalize-loudness[%-7s] bounded RMS loudness normalization on TTS chunks\n",
+            params.tts_normalize_loudness ? "true" : "false");
     fprintf(out, "             --tts-stream            stream s16le mono PCM to stdout per sentence (pipe to a "
                  "player); logs stay on stderr\n");
     fprintf(out,

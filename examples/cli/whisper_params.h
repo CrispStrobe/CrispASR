@@ -479,6 +479,15 @@ struct whisper_params {
     bool tts_trim_silence = false;
     int tts_pad_silence_ms = 0;
 
+    // VT02/VT03/VT05: opt-in ASR-verified TTS synthesis & native DSP post-processing.
+    // Default off so unverified-mode behaviour is byte-for-byte unchanged.
+    bool tts_verify = false;
+    int tts_verify_attempts = 3;
+    std::string tts_verify_asr; // ASR backend for verification (default: whisper)
+    double tts_verify_max_wer = 0.25;
+    int tts_crossfade_ms = 0;            // VT05 equal-power crossfade join (0 = legacy silence concat)
+    bool tts_normalize_loudness = false; // VT05 bounded RMS loudness normalization
+
     // --make-ref: create a TADA voice reference GGUF from --voice <audio.wav>
     // + --ref-text "transcript". Requires tada-encoder.gguf + tada-aligner-*.gguf.
     bool make_ref = false;
