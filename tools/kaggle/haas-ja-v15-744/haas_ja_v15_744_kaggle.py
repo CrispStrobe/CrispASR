@@ -11,7 +11,7 @@ Results: /kaggle/working/out (summary.md, result.json, logs).
 import os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "haas15-744-v1"
+SCRIPT_VERSION = "haas15-744-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/744-haas-ja-v1.5")
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 # Scratch on the largest local disk.

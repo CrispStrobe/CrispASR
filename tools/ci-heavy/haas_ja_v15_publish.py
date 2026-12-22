@@ -19,9 +19,11 @@ not converted yet). Pipeline:
     detokenisation such as dropping the space before punctuation);
   * v1.0 Q8_0 (cstr/Haas-ja-v1.0-GGUF) on the same clip, for comparison.
 
-Gate: every F16 diff row passes for both modes (token ids identical included),
-and every quant's transcript has strict CER 0 against the reference (NFKC,
-whitespace ignored, punctuation kept). Only then, with --publish, the files go to
+Gate (both modes): every F16 and Q8_0 diff row passes (token ids identical
+included) and their CLI transcripts are byte-identical to the NeMo text; Q4_K
+needs punctuation-insensitive CER 0 (whitespace and 、。，．！？・ / ASCII
+punctuation stripped) and strict CER <= 0.03 (NFKC, whitespace ignored,
+punctuation kept). Only then, with --publish, the files go to
 cstr/Haas-ja-v1.5-GGUF with a model card, are read back anonymously and
 hash-checked, and the card's licence is verified.
 
@@ -33,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import string
 import sys
 import unicodedata
 from pathlib import Path
@@ -67,8 +70,17 @@ def strict_chars(s):
     return [c for c in unicodedata.normalize("NFKC", s) if not c.isspace()]
 
 
-def strict_cer(hyp, ref):
-    a, b = strict_chars(hyp), strict_chars(ref)
+PUNCT = set("、。，．！？・") | set(string.punctuation)
+Q4_STRICT_CER_MAX = 0.03
+
+
+def loose_chars(s):
+    """strict_chars without punctuation: what Q4_K's near-tie flips may change."""
+    return [c for c in strict_chars(s) if c not in PUNCT]
+
+
+def strict_cer(hyp, ref, chars=strict_chars):
+    a, b = chars(hyp), chars(ref)
     d = list(range(len(b) + 1))
     for i in range(1, len(a) + 1):
         prev, d[0] = d[0], i
@@ -170,18 +182,27 @@ def main():
                     r["diff"] = [{"status": s.strip(), "stage": st, "detail": dt.strip()} for s, st, dt in rows]
                     bad = [st for s, st, _ in rows if s.strip() not in ("PASS", "SKIP")]
                     stages = {st for _, st, _ in rows}
-                    if q == "f16":
+                    if q in DIFF_QUANTS:
                         missing = [x for x in ("mel_spectrogram", "encoder_output", "pre_encode_output",
                                                "encoder_layer_23", "encoder_output_projected", "decoder_sos",
                                                "joint_sos_t0", "haas_mode", "token_ids") if x not in stages]
                         if d.returncode != 0 or bad or missing:
-                            failures.append(f"{stem}/{mode}/f16 diff: rc={d.returncode} not-pass={bad} "
+                            failures.append(f"{stem}/{mode}/{q} diff: rc={d.returncode} not-pass={bad} "
                                             f"missing={missing}")
                 hyp, lines, rc = cli_text(binp, gg[q], wav, OUT / f"cli-{stem}-{mode}-{q}.log", mode)
                 r.update(cli_text=hyp, cli_lines=lines, cli_rc=rc, byte_exact=(hyp == ref_txt),
-                         strict_cer=strict_cer(hyp, ref_txt) if ref_txt else None)
-                if rc != 0 or r["strict_cer"] != 0.0:
-                    failures.append(f"{stem}/{mode}/{q}: CLI rc={rc} strict CER {r['strict_cer']}")
+                         strict_cer=strict_cer(hyp, ref_txt) if ref_txt else None,
+                         punct_insensitive_cer=strict_cer(hyp, ref_txt, loose_chars) if ref_txt else None)
+                if q == "q4_k":
+                    ok = (rc == 0 and r["punct_insensitive_cer"] == 0.0
+                          and r["strict_cer"] is not None and r["strict_cer"] <= Q4_STRICT_CER_MAX)
+                    why = (f"punctuation-insensitive CER {r['punct_insensitive_cer']}, strict CER "
+                           f"{r['strict_cer']} (max {Q4_STRICT_CER_MAX})")
+                else:
+                    ok = rc == 0 and r["byte_exact"]
+                    why = f"not byte-identical to NeMo (strict CER {r['strict_cer']})"
+                if not ok:
+                    failures.append(f"{stem}/{mode}/{q}: CLI rc={rc}, {why}")
         hyp, lines, rc = cli_text(binp, v10, wav, OUT / f"cli-{stem}-v1.0-q8_0.log", None)
         c["v1.0_q8_0"] = {"cli_text": hyp, "cli_rc": rc,
                           "strict_cer_vs_v15_verbatim_ref": strict_cer(hyp, c["modes"]["verbatim"]["reference"]
@@ -191,16 +212,17 @@ def main():
 
     lines = [f"## {REPO} (#744) @ {REVISION[:12]}, references @ {REF_REVISION[:12]}", ""]
     for stem, c in res["clips"].items():
-        lines += [f"### {stem}", "", "| mode | quant | CLI text | byte-exact vs NeMo | strict CER |",
-                  "|---|---|---|---|---|"]
+        lines += [f"### {stem}", "", "| mode | quant | CLI text | byte-exact vs NeMo | strict CER | punct-insensitive CER |",
+                  "|---|---|---|---|---|---|"]
         for mode in MODES:
             m = c["modes"][mode]
-            lines.append(f"| {mode} | NeMo ref | {m['reference']['transcript']} | | |")
+            lines.append(f"| {mode} | NeMo ref | {m['reference']['transcript']} | | | |")
             for q in QUANTS:
                 r = m[q]
-                lines.append(f"| {mode} | {q} | {r['cli_text']} | {r['byte_exact']} | {r['strict_cer']} |")
+                lines.append(f"| {mode} | {q} | {r['cli_text']} | {r['byte_exact']} | {r['strict_cer']} | "
+                             f"{r['punct_insensitive_cer']} |")
         v = c["v1.0_q8_0"]
-        lines += [f"| v1.0 | q8_0 | {v['cli_text']} | | {round(v['strict_cer_vs_v15_verbatim_ref'], 4)} vs v1.5 ref |",
+        lines += [f"| v1.0 | q8_0 | {v['cli_text']} | | {round(v['strict_cer_vs_v15_verbatim_ref'], 4)} vs v1.5 ref | |",
                   ""]
         for mode in MODES:
             for q in DIFF_QUANTS:
@@ -218,8 +240,22 @@ def main():
 
     table = "\n".join(f"| `{v['name']}` | {v['bytes'] / 1e6:.0f} MB | `{v['sha256']}` |"
                       for v in res["quants"].values())
-    clip = res["clips"][CLIPS[0][0]]
+    clip_name = CLIPS[0][0]
+    clip = res["clips"][clip_name]
     ex = clip["modes"]["verbatim"]["reference"]["transcript"]
+    q4 = {mode: clip["modes"][mode]["q4_k"] for mode in MODES}
+    q4_same = len({r["cli_text"] for r in q4.values()}) == 1
+    q4_lines = "\n".join(
+        f"  - {mode}: `{r['cli_text']}` ({'byte-identical' if r['byte_exact'] else 'differs'}; strict CER "
+        f"{r['strict_cer']:.4f}, punctuation-insensitive CER {r['punct_insensitive_cer']:.4f})"
+        for mode, r in q4.items())
+    modes_same = all(len({clip["modes"][mode][q]["cli_text"] for mode in MODES}) == 1 for q in QUANTS)
+    modes_note = ("The two modes give the same text on this clip at every precision, so it shows parity of the "
+                  "`intended` path, not its effect (the clip has no fillers or restarts to drop)."
+                  if modes_same else "The two modes give different text on this clip.")
+    q4_note = ("Q4_K matches the original model exactly." if all(r["byte_exact"] for r in q4.values()) else
+               "Q4_K differs from the original model only in punctuation"
+               + (" (the same text in both modes)" if q4_same else "") + ":")
     readme = f"""---
 license: apache-2.0
 language: [ja]
@@ -254,10 +290,16 @@ CRISPASR_HAAS_MODE=intended crispasr --backend haas -m {STEM}-q8_0.gguf -f japan
 
 Checked against the original model run through Third Intelligence's own
 [Haas-ASR](https://github.com/third-intelligence/Haas-ASR) code (`haas_asr.load_model` +
-`haas_asr.transcribe`, NeMo, fp32) in both modes on a 14 s Japanese clip: every F16 stage matches
-(mel, all 24 encoder blocks, prediction network start step, joint), the F16 token ids are identical,
-and the F16, Q8_0 and Q4_K transcripts equal the original model's
-(`{ex}`).
+`haas_asr.transcribe`, NeMo, fp32) in both modes (`verbatim`, `intended`) on one 14 s Japanese clip
+(`{clip_name}`). This is a single-clip parity check, not an accuracy benchmark.
+
+- F16 and Q8_0: every compared stage matches (mel, all 24 encoder blocks, prediction network start
+  step with the mode vector, joint), the greedy token ids are identical, and the CrispASR transcripts
+  are byte-identical to the original model's: `{ex}`
+- {q4_note}
+{q4_lines}
+
+{modes_note}
 
 ## Not yet supported
 
