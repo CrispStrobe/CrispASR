@@ -236,17 +236,17 @@ constexpr Entry k_registry[] = {
     // rules); Q8_0 and F16 are also published. Sizes are pre-upload estimates.
     {"lfm3-audio", "lfm3-audio-2b-q4_k.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q4_k.gguf",
-     "~1.4 GB", nullptr, nullptr, nullptr,
+     "~1.26 GB", nullptr, nullptr, nullptr,
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     {"lfm3-audio", "lfm3-audio-2b-q8_0.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q8_0.gguf",
-     "~2.3 GB", nullptr, nullptr, nullptr,
+     "~2.12 GB", nullptr, nullptr, nullptr,
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     {"lfm3-audio", "lfm3-audio-2b-f16.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-f16.gguf",
-     "~4.2 GB", nullptr, nullptr, nullptr,
+     "~3.96 GB", nullptr, nullptr, nullptr,
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     // gpt-omni/mini-omni2: Whisper-small + Qwen2-0.5B multimodal (ASR+TTS+S2S).
