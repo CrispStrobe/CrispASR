@@ -5805,6 +5805,65 @@ int main(int argc, char** argv) {
             }
         }
 
+        // ──── Haas-ja-v1.5 (#744): output mode guard + full greedy token ids ────
+        // tools/dump_haas_reference.py --nemo records the mode it decoded in
+        // (crispasr.reference.mode) and the ids of upstream's own transcript
+        // (token_ids, haas_asr.transcribe / NeMo greedy_batch). The runtime's
+        // mode comes from CRISPASR_HAAS_MODE (applied at load): a mismatch would
+        // compare decoder_sos / tokens of two different decodes, so it fails.
+        {
+            const std::string ref_mode = ref.meta("mode");
+            if (!ref_mode.empty()) {
+                const char* em = std::getenv("CRISPASR_HAAS_MODE");
+                std::string run_mode = (em && *em) ? em : "verbatim";
+                if (run_mode == "default")
+                    run_mode = "verbatim";
+                if (run_mode != ref_mode) {
+                    printf("[FAIL] haas_mode               reference decoded '%s', CRISPASR_HAAS_MODE gives '%s'\n",
+                           ref_mode.c_str(), run_mode.c_str());
+                    n_fail++;
+                } else {
+                    printf("[PASS] haas_mode               %s\n", ref_mode.c_str());
+                    n_pass++;
+                }
+            }
+            if (ref.has("token_ids")) {
+                auto ids_pair = ref.get_f32("token_ids");
+                std::vector<int> want;
+                for (size_t i = 0; i < ids_pair.second; i++)
+                    want.push_back((int)ids_pair.first[i]);
+                if (want.size() == 1 && want[0] < 0)
+                    want.clear(); // the dumper's sentinel for an empty transcript
+                parakeet_result* res = parakeet_transcribe_ex(ctx, samples.data(), (int)samples.size(), 0);
+                if (!res) {
+                    printf("[ERR ] token_ids               parakeet_transcribe_ex failed\n");
+                    n_fail++;
+                } else {
+                    std::vector<int> mine;
+                    for (int i = 0; i < res->n_tokens; i++)
+                        mine.push_back(res->tokens[i].id);
+                    size_t first = 0;
+                    while (first < want.size() && first < mine.size() && want[first] == mine[first])
+                        first++;
+                    if (mine == want) {
+                        printf("[PASS] token_ids               %zu ids identical\n", want.size());
+                        n_pass++;
+                    } else {
+                        printf("[FAIL] token_ids               ref %zu ids, mine %zu, first difference at %zu "
+                               "(ref %d, mine %d)\n",
+                               want.size(), mine.size(), first, first < want.size() ? want[first] : -1,
+                               first < mine.size() ? mine[first] : -1);
+                        n_fail++;
+                    }
+                    const std::string ref_text = ref.meta("transcript");
+                    if (!ref_text.empty())
+                        printf("       reference text: %s\n       runtime text:   %s\n", ref_text.c_str(),
+                               res->text ? res->text : "");
+                    parakeet_result_free(res);
+                }
+            }
+        }
+
         // ──── Issue #114: per-slice diff mode ────
         //
         // The single-shot diff above feeds the whole audio to parakeet in one

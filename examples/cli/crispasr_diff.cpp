@@ -101,13 +101,20 @@ bool Ref::load(const std::string& path) {
         const int n = gguf_get_n_kv(gctx);
         for (int i = 0; i < n; i++) {
             const char* k = gguf_get_key(gctx, i);
-            if (!k || strncmp(k, "crispasr.ref.", 13) != 0)
+            // "crispasr.ref." is the dump_reference.py prefix; the standalone
+            // Haas dumper (tools/dump_haas_reference.py) writes "crispasr.reference.".
+            size_t skip = 0;
+            if (k && strncmp(k, "crispasr.ref.", 13) == 0)
+                skip = 13;
+            else if (k && strncmp(k, "crispasr.reference.", 19) == 0)
+                skip = 19;
+            if (!skip)
                 continue;
             if (gguf_get_kv_type(gctx, i) != GGUF_TYPE_STRING)
                 continue;
             const char* v = gguf_get_val_str(gctx, i);
-            if (v)
-                impl_->meta_strings[k + 13] = v;
+            if (v && !impl_->meta_strings.count(k + skip))
+                impl_->meta_strings[k + skip] = v;
         }
         core_gguf::free_metadata(gctx);
     }
