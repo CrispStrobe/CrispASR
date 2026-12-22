@@ -227,27 +227,58 @@ static void crispasr_replace_all(std::string& s, const std::string& from, const 
         s.replace(p, from.size(), to);
 }
 
+// --translate-context / --translate-glossary / --translate-style as PLaMo 3
+// Translate options (#745). `--translate-context @FILE` reads the context
+// from a file. False (with `error`) when a file cannot be read or parsed.
+static bool crispasr_plamo_options_from_params(const whisper_params& params, crispasr_plamo::options& opts,
+                                               std::string& error) {
+    auto read_file = [&error](const std::string& path, std::string& out) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) {
+            error = "cannot read '" + path + "'";
+            return false;
+        }
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        out = ss.str();
+        return true;
+    };
+    opts = crispasr_plamo::options();
+    if (params.translate_context.size() > 1 && params.translate_context[0] == '@') {
+        std::string content;
+        if (!read_file(params.translate_context.substr(1), content)) {
+            error = "--translate-context: " + error;
+            return false;
+        }
+        opts.context = crispasr_plamo::context_from_file(content);
+    } else {
+        opts.context = params.translate_context;
+    }
+    if (!params.translate_glossary.empty()) {
+        std::string content, perr;
+        if (!read_file(params.translate_glossary, content)) {
+            error = "--translate-glossary: " + error;
+            return false;
+        }
+        if (!crispasr_plamo::parse_glossary(content, opts.glossary, perr)) {
+            error = "--translate-glossary " + params.translate_glossary + ": " + perr;
+            return false;
+        }
+    }
+    opts.form = params.translate_style;
+    return true;
+}
+
 // A translation chat LLM (Hy-MT2, Index-Translate, …) as a live-translate
 // translate function. `holder` owns the session and must outlive the function.
 // `preset`: "hy-mt2", "index-translate", "plamo" (PLaMo 3 Translate), a
 // template with {src} {tgt} {text} ("\\n" = newline), or empty = by the
-// model's file name.
+// model's file name. `plamo_opts`: PLaMo 3 Translate's context / glossary /
+// style, put into every prompt; the other presets have no such fields.
 static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
     const std::string& model, const std::string& preset_in, const std::string& src, const std::string& tgt,
-    int n_threads, bool use_gpu, int n_ctx, int max_tokens, std::shared_ptr<crispasr_chat_session>& holder,
-    std::string& error) {
-    crispasr_chat_open_params op;
-    crispasr_chat_open_params_default(&op);
-    op.n_threads = n_threads;
-    op.n_ctx = n_ctx;
-    if (!use_gpu)
-        op.n_gpu_layers = 0;
-    crispasr_chat_error cerr{};
-    holder.reset(crispasr_chat_open(model.c_str(), &op, &cerr), &crispasr_chat_close);
-    if (!holder) {
-        error = cerr.message;
-        return {};
-    }
+    const crispasr_plamo::options& plamo_opts, int n_threads, bool use_gpu, int n_ctx, int max_tokens,
+    std::shared_ptr<crispasr_chat_session>& holder, std::string& error) {
     // The instruction is part of the model: each translation LLM was trained
     // on one wording (PLaMo: one prompt format). Three are built in; anything
     // else is a template.
@@ -260,15 +291,37 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
                  : lower.find("plamo") != std::string::npos         ? "plamo"
                                                                     : "hy-mt2";
     }
-    if (preset == "plamo" || preset == "plamo-3-translate") {
+    const bool is_plamo = preset == "plamo" || preset == "plamo-3-translate";
+    if (is_plamo) {
+        // Refused before the model is loaded: what the chat template refuses.
+        const std::string invalid = crispasr_plamo::validate(plamo_opts, tgt);
+        if (!invalid.empty()) {
+            error = invalid;
+            return {};
+        }
+    }
+    crispasr_chat_open_params op;
+    crispasr_chat_open_params_default(&op);
+    op.n_threads = n_threads;
+    op.n_ctx = n_ctx;
+    if (!use_gpu)
+        op.n_gpu_layers = 0;
+    crispasr_chat_error cerr{};
+    holder.reset(crispasr_chat_open(model.c_str(), &op, &cerr), &crispasr_chat_close);
+    if (!holder) {
+        error = cerr.message;
+        return {};
+    }
+    if (is_plamo) {
         // PLaMo 3 Translate (#745) is not a chat model: it is prompted in its
         // own PFML3 format (crispasr_plamo_translate.h), as a raw completion.
         if (!crispasr_plamo::lang_supported(crispasr_plamo::lang_code(tgt)))
             fprintf(stderr, "crispasr: warning: PLaMo 3 Translate does not list '%s' as a target language\n",
                     tgt.c_str());
         crispasr_chat_session* llm = holder.get();
-        return [llm, src, tgt, max_tokens](const std::string& text, const crispasr::lt_sink::progress_fn& progress) {
-            const std::string prompt = crispasr_plamo::translate_prompt(text, src, tgt);
+        return [llm, src, tgt, plamo_opts, max_tokens](const std::string& text,
+                                                       const crispasr::lt_sink::progress_fn& progress) {
+            const std::string prompt = crispasr_plamo::translate_prompt(text, src, tgt, plamo_opts);
             crispasr_chat_generate_params gp;
             crispasr_chat_generate_params_default(&gp);
             gp.max_tokens = max_tokens;
@@ -291,6 +344,9 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
             return crispasr_translate_llm_clean(st.out);
         };
     }
+    if (!plamo_opts.empty())
+        fprintf(stderr, "crispasr: warning: --translate-context / --translate-glossary / --translate-style are "
+                        "PLaMo 3 Translate options; ignored for this translator\n");
     std::string prompt = preset;
     if (preset == "hy-mt2") {
         prompt = "Translate the following text into {tgt}. Note that you should only output the "
@@ -363,12 +419,17 @@ static int crispasr_run_text_llm_translate(const whisper_params& params) {
         fprintf(stderr, "crispasr: error: could not resolve the translation model (--translate-model).\n");
         return 22;
     }
-    std::shared_ptr<crispasr_chat_session> llm(nullptr, &crispasr_chat_close);
+    crispasr_plamo::options plamo_opts;
     std::string err;
+    if (!crispasr_plamo_options_from_params(params, plamo_opts, err)) {
+        fprintf(stderr, "crispasr: error: %s\n", err.c_str());
+        return 22;
+    }
+    std::shared_ptr<crispasr_chat_session> llm(nullptr, &crispasr_chat_close);
     const bool use_gpu = params.use_gpu && params.gpu_backend != "cpu" && !getenv("CRISPASR_TRANSLATE_CPU");
-    auto fn =
-        crispasr_make_llm_translator(model, params.translate_prompt, src, tgt, params.n_threads, use_gpu, 4096,
-                                     params.translate_max_tokens > 0 ? params.translate_max_tokens : 512, llm, err);
+    auto fn = crispasr_make_llm_translator(
+        model, params.translate_prompt, src, tgt, plamo_opts, params.n_threads, use_gpu, 4096,
+        params.translate_max_tokens > 0 ? params.translate_max_tokens : 512, llm, err);
     if (!fn) {
         fprintf(stderr, "crispasr: error: failed to load translation LLM '%s': %s\n", model.c_str(), err.c_str());
         return 22;
@@ -5176,10 +5237,23 @@ int crispasr_run_backend(const whisper_params& params_in) {
 
             // The translator as one function; the sink does not care which kind it is.
             crispasr::lt_sink::translate_fn tr_fn;
+            crispasr_plamo::options plamo_opts;
+            {
+                std::string err;
+                if (!crispasr_plamo_options_from_params(params, plamo_opts, err)) {
+                    fprintf(stderr, "crispasr: error: %s\n", err.c_str());
+                    return 22;
+                }
+            }
+            if (!tr_is_llm && !plamo_opts.empty())
+                fprintf(stderr,
+                        "crispasr: warning: --translate-context / --translate-glossary / --translate-style "
+                        "are PLaMo 3 Translate options; ignored for the '%s' translator\n",
+                        tr_name.c_str());
             if (tr_is_llm) {
                 std::string err;
                 tr_fn = crispasr_make_llm_translator(
-                    tr_model, params.translate_prompt, tr_src, tr_tgt, params.n_threads,
+                    tr_model, params.translate_prompt, tr_src, tr_tgt, plamo_opts, params.n_threads,
                     tr_params.use_gpu && tr_params.gpu_backend != "cpu", 2048,
                     params.translate_max_tokens > 0 ? params.translate_max_tokens : 256, tr_llm, err);
                 if (!tr_fn) {
@@ -5282,7 +5356,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 // A paragraph in, a paragraph out: more context and output than a sentence.
                 auto rev_fn = rm.empty()
                                   ? crispasr::lt_sink::translate_fn()
-                                  : crispasr_make_llm_translator(rm, "", tr_src, tr_tgt, params.n_threads,
+                                  : crispasr_make_llm_translator(rm, "", tr_src, tr_tgt, plamo_opts, params.n_threads,
                                                                  tr_params.use_gpu && tr_params.gpu_backend != "cpu",
                                                                  4096, 1024, rev_llm, err);
                 if (!rev_fn) {

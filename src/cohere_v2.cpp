@@ -2808,13 +2808,14 @@ template <typename T> T* dup_vec(const std::vector<T>& v) {
 
 // Retain only the transcript and timing data, never the encoder output of past batches.
 struct decoded_piece {
-    int a = 0, b = 0; // samples [a, b) of the input
     int frames;
     std::string text;
     std::vector<int32_t> ids;
     std::vector<float> lp;
     std::vector<word_time> words;
     std::string align_error;
+    // Last so positional initialisers of the fields above stay valid (tests).
+    int a = 0, b = 0; // samples [a, b) of the input
 };
 
 // #746: chunks are decoded independently with the same prompt, so a chunk that starts in the middle of a

@@ -5850,10 +5850,14 @@ int main(int argc, char** argv) {
                         printf("[PASS] token_ids               %zu ids identical\n", want.size());
                         n_pass++;
                     } else {
+                        int want_at = -1, mine_at = -1;
+                        if (first < want.size())
+                            want_at = want.at(first);
+                        if (first < mine.size())
+                            mine_at = mine.at(first);
                         printf("[FAIL] token_ids               ref %zu ids, mine %zu, first difference at %zu "
                                "(ref %d, mine %d)\n",
-                               want.size(), mine.size(), first, first < want.size() ? want[first] : -1,
-                               first < mine.size() ? mine[first] : -1);
+                               want.size(), mine.size(), first, want_at, mine_at);
                         n_fail++;
                     }
                     const std::string ref_text = ref.meta("transcript");
