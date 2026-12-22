@@ -5,8 +5,17 @@
 - Branch `feat/743-lfm3-audio`. Scope: **ASR first** (speech in → text out).
   Speech output (LiquidCodec 24 kHz FSQ 12-codebook detokenizer + MaskGIT depth
   decoder) is a later section.
-- In flight: converter + quant rules, Python reference dumper + hosted
-  heavy-cpu job, integration wiring, native runtime (`src/lfm3_audio.cpp`).
+- Native runtime `src/lfm3_audio.cpp` (c432a8314): **tiny-model parity
+  passed** (2026-12-22). A seeded random-init LFM3-Audio (4-layer encoder with
+  sliding window 4, 6-layer backbone conv/full/sliding with window 8, partial
+  RoPE 0.5, GQA, sandwich norms) built from the upstream remote code, F32 GGUF
+  via the converter, reference from the real HF forward on 3 s of jfk.wav:
+  every stage mel → logits cos 1.000000 with equal norms (worst maxabs 1.1e-3
+  on mel, ≤ 9e-5 elsewhere), prompt ids identical (58), all 8 greedy ids and
+  the transcript identical. Covers prefill + 8 KV/conv-state decode steps
+  across both window sizes.
+- In flight: real 2B conversion + quants, hosted fp32 reference for the 2B
+  model, integration wiring.
 
 ## Blueprint facts (read from the upstream `modeling_*.py`, revision as of 2026-12-22)
 
