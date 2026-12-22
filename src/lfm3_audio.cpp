@@ -23,9 +23,6 @@ extern "C" void lfm3_audio_free(struct lfm3_audio_context*) {}
 extern "C" char* lfm3_audio_transcribe(struct lfm3_audio_context*, const float*, int, const char*, int) {
     return nullptr;
 }
-extern "C" char* lfm3_audio_asr_prompt(const char*) {
-    return strdup("Perform ASR.");
-}
 extern "C" int lfm3_audio_n_mels(struct lfm3_audio_context*) {
     return 128;
 }

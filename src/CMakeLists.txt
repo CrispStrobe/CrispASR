@@ -878,6 +878,7 @@ endif()
 add_library(lfm3_audio STATIC
             lfm3_audio.h
             lfm3_audio.cpp
+            lfm3_audio_prompt.cpp
             )
 target_include_directories(lfm3_audio PUBLIC . ../include)
 target_compile_features   (lfm3_audio PUBLIC cxx_std_17)
