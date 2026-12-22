@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-SCRIPT_VERSION = "plamo3-745-v1"
+SCRIPT_VERSION = "plamo3-745-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/plamo3-745")
 LLAMA_CPP_SHA = "63cce872ae6c8e365c98fd04a39d48d7e88c8366"  # ggml-org/llama.cpp master, 2026-12-22
 HF_MODEL = "pfnet/plamo-3-translate-0.8b"
@@ -66,7 +66,8 @@ def run(cmd, log=None, **kw):
 CR = ROOT / "CrispASR"
 if not CR.exists():
     run(["git", "clone", "--depth", "1", "-b", REF, "https://github.com/CrispStrobe/CrispASR.git", CR])
-    run(["git", "submodule", "update", "--init", "--depth", "1", "ggml"], cwd=str(CR))
+    # The CLI needs third_party/c2pa-audio (consent record) as well as ggml.
+    run(["git", "submodule", "update", "--init", "--depth", "1", "ggml", "third_party/c2pa-audio"], cwd=str(CR))
 sys.path.insert(0, str(CR / "tools" / "kaggle"))
 import kaggle_harness as kh  # noqa: E402
 
