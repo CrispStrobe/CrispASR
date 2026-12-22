@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-SCRIPT_VERSION = "plamo3-745-v2"
+SCRIPT_VERSION = "plamo3-745-v3"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/plamo3-745")
 LLAMA_CPP_SHA = "63cce872ae6c8e365c98fd04a39d48d7e88c8366"  # ggml-org/llama.cpp master, 2026-12-22
 HF_MODEL = "pfnet/plamo-3-translate-0.8b"
@@ -68,6 +68,10 @@ if not CR.exists():
     run(["git", "clone", "--depth", "1", "-b", REF, "https://github.com/CrispStrobe/CrispASR.git", CR])
     # The CLI needs third_party/c2pa-audio (consent record) as well as ggml.
     run(["git", "submodule", "update", "--init", "--depth", "1", "ggml", "third_party/c2pa-audio"], cwd=str(CR))
+# pip BEFORE kaggle_harness: it imports huggingface_hub, and changing that
+# package under a live import breaks it (transformers 4.57.1 pins hub < 1.0).
+run([sys.executable, "-m", "pip", "install", "-q", "transformers==4.57.1", "numba", "huggingface_hub<1.0",
+     "safetensors", "sentencepiece", "protobuf"], log="pip.log")
 sys.path.insert(0, str(CR / "tools" / "kaggle"))
 import kaggle_harness as kh  # noqa: E402
 
@@ -90,8 +94,6 @@ print(f"{SCRIPT_VERSION}: built in {RESULT['build_s']} s", flush=True)
 save()
 
 # ------------------------------------------------------------ downloads ----
-run([sys.executable, "-m", "pip", "install", "-q", "transformers==4.57.1", "numba", "huggingface_hub",
-     "safetensors", "sentencepiece", "protobuf"], log="pip.log")
 from huggingface_hub import hf_hub_download, snapshot_download  # noqa: E402
 
 MD = Path(snapshot_download(HF_MODEL, local_dir=str(ROOT / "hf" / "plamo-3-translate-0.8b")))
