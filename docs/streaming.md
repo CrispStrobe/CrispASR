@@ -533,15 +533,31 @@ Sync = 同期
 
 ```bash
 crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
-    --text "かみを切りました。" -tl en --translate-context "工作で折り紙を作っています。"
-# I cut the paper.   (without the context: I cut my hair.)
-
-crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "オーナーでフィルタリングすることもできます。" -sl ja -tl en --translate-glossary glossary.tsv
+# You can also filter by assignee.   (without the glossary: ... by owner.)
 
 crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
-    --text "This system is convenient." -sl en -tl ja --translate-style plain
+    --text "This system is convenient." -sl en -tl ja --translate-style polite
+# このシステムは便利です。   (plain, and with no style: このシステムは便利だ。)
+
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "かみを切りました。" -tl en --translate-context @context.txt
 ```
+
+Checked against the model card's transformers recipe (greedy, `apply_chat_template`
+with `context=` / `glossary=` / `form=`) on Kaggle CPU, 13 cases (each option
+and a no-option baseline; en→ja and ja→en): with BF16 and Q8_0 GGUFs the
+prompt token ids and the generated token ids equal the fp32 reference in
+13/13 cases; PFN's Q4_K_M equals it in 12/13 (in the 13th it picks レポート
+where fp32 picks 報告書, the word the bf16 reference also picks). A context or
+a glossary does change the 0.8B model's translation: the glossary turned
+"owner" into "assignee" and "management screen" into "dashboard". The
+card's かみ example, though, gives "I cut the hair." with the origami
+context (without it: "I cut my hair."), the same in transformers. So the
+0.8B model does not reproduce the card's "I cut the paper." `form` turned
+"このシステムは便利だ。" polite, but "Please send me the report by tomorrow."
+stays a polite request in both styles. Larger sizes may follow these
+options more closely; they are untested here.
 
 With every option the prompt is, in the chat template's order
 (`chat_template.jinja` of the model repository):

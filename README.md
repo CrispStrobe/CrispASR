@@ -408,7 +408,7 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
 # → The meeting has been changed to next Monday.   (Q4_K_M; F32/BF16/Q8_0 and HF: "rescheduled for")
 # ... with the model card's options: context, a glossary file, Japanese style
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
-    --text "かみを切りました。" -tl en --translate-context "工作で折り紙を作っています。"
+    --text "オーナーでフィルタリングすることもできます。" -sl ja -tl en --translate-context "プロジェクト管理ツールのヘルプページです。"
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "This system is convenient." -sl en -tl ja --translate-style polite \
     --translate-glossary terms.tsv   # one "term<TAB>translation" or "term = translation" per line
