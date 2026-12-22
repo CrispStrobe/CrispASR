@@ -333,8 +333,10 @@ sentence. With `--stream-json` you get events instead (below).
 translate into (default: `en`, or `de` when the speech is English).
 `--translate-model` takes `auto` (m2m100-418M, 100 languages, ~500 MB), a
 registry name — `opus-mt-<src>-<tgt>` (Opus-MT, ~85 MB, the fastest; 24
-directions, see [Opus-MT language pairs](#opus-mt-language-pairs)), `hy-mt2` (Hy-MT2-1.8B, ~1.1 GB, the best speed-for-quality LLM) or
-`index-translate` (Index-Translate-2B, ~1.3 GB) — or a translator GGUF. The
+directions, see [Opus-MT language pairs](#opus-mt-language-pairs)), `hy-mt2` (Hy-MT2-1.8B, ~1.1 GB, the best speed-for-quality LLM),
+`index-translate` (Index-Translate-2B, ~1.3 GB) or `plamo-3-translate`
+(PLaMo 3 Translate 0.8B, ~573 MB, see [PLaMo 3 Translate](#plamo-3-translate))
+— or a translator GGUF. The
 kind of translator is detected from the file
 (`--translate-backend m2m100|marian|madlad|llm` overrides); see the table below.
 Passing `--translate-model` on a plain `--stream` / `--mic` run enables
@@ -427,6 +429,7 @@ the machine is yours and the lowest algorithmic latency matters.
 | `m2m100` (418M, the `auto` default) | 92–392 ms, median 210 | Fast, mediocre: dropped "Danach", wrote "colleagues" for one colleague. Greedy only (`--translate-beam 1`, the default here) — beam search is cached since 2026-10 but still costs several greedy decodes. |
 | **`hy-mt2`: Hy-MT2-1.8B** (`tencent/Hy-MT2-1.8B-GGUF`, Q4_K_M 1.1 GB, Apache-2.0, 33 languages) | 370–910 ms, median 570 | **Best trade-off measured.** Clearly better translations, and the translation is shown as it is generated. `--translate-model hy-mt2`, or pass any GGUF: a file that is none of the built-in translators is run as a translation chat LLM. |
 | **`index-translate`: Index-Translate-2B** (`IndexTeam/Index-Translate-2B-GGUF`, Q4_K_M 1.3 GB, Apache-2.0, 150 languages) | 476–1100 ms, median 692 | Best translations of the lot ("a warm welcome to today's meeting", "as early as 7 a.m."), a little slower than Hy-MT2. Needed a loader fix: its GGUF appends a multi-token-prediction block the vendored Qwen3.5 loader took for a recurrent layer. |
+| **`plamo-3-translate`: PLaMo 3 Translate 0.8B** (`pfnet/plamo-3-translate-0.8b-GGUF`, Q4_K_M 573 MB, PLaMo Community License, 53 languages) | not yet measured in the live pipeline | Translation-only LLM from Preferred Networks, prompted in its own PFML3 format rather than a chat template — see [PLaMo 3 Translate](#plamo-3-translate). Gated licence: `--accept-license plamo-community-license`. Built with PLaMo. |
 | `madlad` (MADLAD-400 3B, q4_k 2 GB) | 0.75–2.8 s (load ~6–8) | Good translations, too slow to keep up sentence by sentence; also slows the recogniser (same GPU). |
 | `m2m100` with `wmt21-dense-24-wide-x-en` (4.7B, q4_k 2.7 GB) | 1–6.5 s, first two 13–15 s (load ~6–8) | Very good translations, not live: the display ran 20–35 s behind. |
 
@@ -438,9 +441,9 @@ on screen: m2m100 0.32–1.7 s (median 0.95), Hy-MT2 0.62–1.7 s (median 1.1),
 Index-Translate 0.73–1.7 s (median 1.1).
 
 A translation LLM only works with the instruction it was trained on.
-`--translate-prompt hy-mt2` and `--translate-prompt index-translate` are built
-in (the second is chosen automatically for a file named like the model,
-otherwise the first); anything else is taken as a template —
+`--translate-prompt hy-mt2`, `--translate-prompt index-translate` and
+`--translate-prompt plamo` are built in (the last two are chosen automatically
+for a file named like the model, otherwise the first); anything else is taken as a template —
 `--translate-prompt 'Translate from {src} to {tgt}:\n{text}'`. A reasoning
 model's `<think>` block is removed from the output.
 On Apple Silicon Opus-MT runs on the CPU and m2m100 on the GPU by default; the LLM
@@ -471,6 +474,53 @@ Where an Opus-MT decoder step goes (`CRISPASR_M2M100_BENCH=1`, CPU): graph
 build 0.11 ms, allocation 0.15 ms, compute 3.5–4 ms, read-back 0.04 ms.
 The graph is rebuilt per token, but that is ~7% of the step; more than half
 of the compute is the output projection over the 58k-word vocabulary.
+
+### PLaMo 3 Translate
+
+[PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-0.8b)
+(Preferred Networks, #745) is a translation-only LLM in four sizes (0.8B, 2B,
+8B, 31B) with official GGUFs. `--translate-model plamo-3-translate` downloads
+PFN's own 0.8B Q4_K_M file (573 MB); any other size is passed as a GGUF path,
+and a file whose name contains `plamo` gets this prompt automatically
+(`--translate-prompt plamo` forces it). It also translates plain text:
+
+```bash
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "This system is convenient." -sl en -tl ja
+```
+
+It is not a chat model. Its prompt is PFML3, written with its own control
+tokens — for one sentence:
+
+```
+<|plamo:bos|><|plamo:tag|>dataset<|plamo:msg|>translation<|plamo:tag|>input<|plamo:key|>lang<|plamo:val|>de<|plamo:msg|>{text}<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>en<|plamo:msg|>
+```
+
+so CrispASR sends it as a raw completion (`crispasr_chat_complete_stream`)
+instead of through a chat template, and generation ends at `<|plamo:tag|>` or
+`<|plamo:bos|>`. The source language is given when it is known (the spoken
+`-l` / `-sl`); without it the model detects the language itself. Language
+codes are PFML3's: ISO 639 codes, `zh-hans` / `zh-hant` (CrispASR's `zh`,
+`zh-CN` map to `zh-hans`, `zh-TW` / `zh-HK` to `zh-hant`), `ja-easy` for Easy
+Japanese; region subtags are dropped. A `<|plamo:` sequence in the source text
+is broken up (`<| plamo:`) so the text cannot inject markup. The model card's
+other options — context, glossary, `form` (plain/polite Japanese) and
+translation history — are not wired up yet.
+
+The vendored llama.cpp needed the PLaMo-3 tokenizer (`tokenizer.ggml.model =
+plamo3`, its pre-segmentation of `<|plamo:…|>` markup and of character/space
+runs) and the untruncated YaRN correction range of its full-attention layers
+(`rope.scaling.yarn_truncate = false`); both are ported from upstream
+llama.cpp (PRs #30045, #29734, #29580, #30090 and the open #30337).
+
+Licence: [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en).
+Personal and non-commercial use is free; commercial use needs a
+[registration with PFN](https://forms.gle/mTL8tBLrMYXKNZD56) (revenue or sales
+of 1 billion yen or less) or a separate licence above that. Redistributing the
+model or a derivative requires the licence text, the notice "Built with
+PLaMo", and "PLaMo" in the name of a derived model. The download is gated:
+pass `--accept-license plamo-community-license` (or set
+`CRISPASR_ACCEPT_LICENSE=plamo-community-license`). **Built with PLaMo.**
 
 ### Opus-MT language pairs
 

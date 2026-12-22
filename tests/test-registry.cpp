@@ -268,6 +268,23 @@ TEST_CASE("registry: NVIDIA and OmniVoice acceptance affirm distinct full terms"
     REQUIRE(e.license.find("materials/outputs") != std::string::npos);
 }
 
+TEST_CASE("registry: PLaMo 3 Translate is gated under its own licence tag", "[unit][registry][license]") {
+    // #745. Commercial use needs registration with PFN, so -m auto must not
+    // download it silently, and accepting it must not accept other terms.
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("plamo-3-translate", e));
+    REQUIRE(e.filename == "plamo-3-translate-0.8b-Q4_K_M.gguf");
+    REQUIRE(e.url.find("huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/") != std::string::npos);
+    REQUIRE(e.license.rfind("plamo-community-license", 0) == 0);
+    REQUIRE(e.license.find("plamo-community-license-en") != std::string::npos);
+    REQUIRE(e.license.find("Built with PLaMo") != std::string::npos);
+    REQUIRE(crispasr_license_tag(e.license) == "plamo-community-license");
+    REQUIRE(crispasr_license_requires_acceptance(e.license));
+    REQUIRE(crispasr_license_accepted(e.license, "plamo-community-license"));
+    REQUIRE_FALSE(crispasr_license_accepted(e.license, "other"));
+    REQUIRE_FALSE(crispasr_license_accepted("other — BreezeBlue", "plamo-community-license"));
+}
+
 TEST_CASE("registry: the Breeze TTS 2 non-commercial gate actually blocks", "[unit][registry][license]") {
     // #412. The weights are non-commercial and this is the only thing standing
     // between `-m auto` and downloading them without acceptance, so it gets its

@@ -59,6 +59,7 @@
 #include "crispasr_stream_partial_decode.h"
 #include "crispasr_stream_punc.h"
 #include "crispasr_live_translate_sink.h"
+#include "crispasr_plamo_translate.h"
 #include "crispasr_chat.h" // --translate-backend llm
 #include "whisper_params.h"
 #include "fireredpunc.h"
@@ -216,6 +217,11 @@ static std::string crispasr_translate_llm_clean(const std::string& raw) {
 }
 
 
+// The translation chat LLMs in the model registry (src/crispasr_model_registry.cpp).
+static bool crispasr_is_llm_translator_name(const std::string& name) {
+    return name == "hy-mt2" || name == "index-translate" || name == "plamo-3-translate";
+}
+
 static void crispasr_replace_all(std::string& s, const std::string& from, const std::string& to) {
     for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size())
         s.replace(p, from.size(), to);
@@ -223,8 +229,9 @@ static void crispasr_replace_all(std::string& s, const std::string& from, const 
 
 // A translation chat LLM (Hy-MT2, Index-Translate, …) as a live-translate
 // translate function. `holder` owns the session and must outlive the function.
-// `preset`: "hy-mt2", "index-translate", a template with {src} {tgt} {text}
-// ("\\n" = newline), or empty = by the model's file name.
+// `preset`: "hy-mt2", "index-translate", "plamo" (PLaMo 3 Translate), a
+// template with {src} {tgt} {text} ("\\n" = newline), or empty = by the
+// model's file name.
 static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
     const std::string& model, const std::string& preset_in, const std::string& src, const std::string& tgt,
     int n_threads, bool use_gpu, int n_ctx, int max_tokens, std::shared_ptr<crispasr_chat_session>& holder,
@@ -242,13 +249,47 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
         return {};
     }
     // The instruction is part of the model: each translation LLM was trained
-    // on one wording. Two are built in; anything else is a template.
+    // on one wording (PLaMo: one prompt format). Three are built in; anything
+    // else is a template.
     std::string preset = preset_in;
     if (preset.empty()) {
         std::string lower = model;
         for (auto& ch : lower)
             ch = (char)tolower((unsigned char)ch);
-        preset = lower.find("index-translate") != std::string::npos ? "index-translate" : "hy-mt2";
+        preset = lower.find("index-translate") != std::string::npos ? "index-translate"
+                 : lower.find("plamo") != std::string::npos         ? "plamo"
+                                                                    : "hy-mt2";
+    }
+    if (preset == "plamo" || preset == "plamo-3-translate") {
+        // PLaMo 3 Translate (#745) is not a chat model: it is prompted in its
+        // own PFML3 format (crispasr_plamo_translate.h), as a raw completion.
+        if (!crispasr_plamo::lang_supported(crispasr_plamo::lang_code(tgt)))
+            fprintf(stderr, "crispasr: warning: PLaMo 3 Translate does not list '%s' as a target language\n",
+                    tgt.c_str());
+        crispasr_chat_session* llm = holder.get();
+        return [llm, src, tgt, max_tokens](const std::string& text, const crispasr::lt_sink::progress_fn& progress) {
+            const std::string prompt = crispasr_plamo::translate_prompt(text, src, tgt);
+            crispasr_chat_generate_params gp;
+            crispasr_chat_generate_params_default(&gp);
+            gp.max_tokens = max_tokens;
+            gp.temperature = 0.0f; // greedy, as the model card's recipe (do_sample=False)
+            gp.repeat_penalty = 1.0f;
+            crispasr_chat_error e{};
+            struct state {
+                std::string out;
+                const crispasr::lt_sink::progress_fn* progress;
+            } st{std::string(), &progress};
+            crispasr_chat_complete_stream(
+                llm, prompt.c_str(), &gp,
+                [](const char* chunk, void* user) {
+                    auto* s = static_cast<state*>(user);
+                    s->out += chunk;
+                    if (*s->progress)
+                        (*s->progress)(crispasr_translate_llm_clean(s->out));
+                },
+                &st, &e);
+            return crispasr_translate_llm_clean(st.out);
+        };
     }
     std::string prompt = preset;
     if (preset == "hy-mt2") {
@@ -294,6 +335,51 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
             &st, &e);
         return crispasr_translate_llm_clean(st.out);
     };
+}
+
+// `--text` with a translation LLM: `--translate-model hy-mt2 | index-translate
+// | plamo-3-translate`, or `--translate-backend llm` with a GGUF (or `auto`,
+// = hy-mt2). The text-to-text counterpart of live translation's LLM path:
+// same translator function, no recogniser.
+static bool crispasr_text_wants_llm_translator(const whisper_params& params) {
+    return !params.text_input.empty() && (crispasr_is_llm_translator_name(params.translate_model) ||
+                                          params.translate_backend == "llm" || params.translate_backend == "chat");
+}
+
+static int crispasr_run_text_llm_translate(const whisper_params& params) {
+    const std::string src = !params.translate_source_lang.empty() ? params.translate_source_lang : params.source_lang;
+    const std::string tgt = !params.translate_target_lang.empty() ? params.translate_target_lang : params.target_lang;
+    if (tgt.empty()) {
+        fprintf(stderr, "crispasr: error: --text with a translation LLM needs the target language (`-tl <code>` or "
+                        "`--tr-tl <code>`).\n");
+        return 17;
+    }
+    std::string model = params.translate_model;
+    if (model.empty() || model == "auto")
+        model = "hy-mt2";
+    if (crispasr_is_llm_translator_name(model))
+        model = crispasr_resolve_model_cli("auto", model, params.no_prints, params.cache_dir, params.auto_download, "");
+    if (model.empty()) {
+        fprintf(stderr, "crispasr: error: could not resolve the translation model (--translate-model).\n");
+        return 22;
+    }
+    std::shared_ptr<crispasr_chat_session> llm(nullptr, &crispasr_chat_close);
+    std::string err;
+    const bool use_gpu = params.use_gpu && params.gpu_backend != "cpu" && !getenv("CRISPASR_TRANSLATE_CPU");
+    auto fn =
+        crispasr_make_llm_translator(model, params.translate_prompt, src, tgt, params.n_threads, use_gpu, 4096,
+                                     params.translate_max_tokens > 0 ? params.translate_max_tokens : 512, llm, err);
+    if (!fn) {
+        fprintf(stderr, "crispasr: error: failed to load translation LLM '%s': %s\n", model.c_str(), err.c_str());
+        return 22;
+    }
+    const std::string out = fn(params.text_input, crispasr::lt_sink::progress_fn());
+    if (out.empty()) {
+        fprintf(stderr, "crispasr: error: translation failed\n");
+        return 18;
+    }
+    printf("%s\n", out.c_str());
+    return 0;
 }
 
 namespace {
@@ -3198,6 +3284,10 @@ int crispasr_run_backend(const whisper_params& params_in) {
     if (params.separate)
         return crispasr_run_separate(params);
 
+    // `--text` through a translation LLM: no recogniser to build.
+    if (crispasr_text_wants_llm_translator(params))
+        return crispasr_run_text_llm_translate(params);
+
     // Chord recognition is its own task (a chord timeline out, not
     // transcripts). Same early-dispatch rule as --separate.
     if (params.chords)
@@ -5006,12 +5096,13 @@ int crispasr_run_backend(const whisper_params& params_in) {
 
             std::string tr_model = params.translate_model.empty() ? std::string("auto") : params.translate_model;
             std::string tr_name = params.translate_backend;
-            // `--translate-model hy-mt2` / `index-translate`: a translation
-            // LLM by its registry name. `--translate-backend llm` with no
-            // model (or `auto`) means the default one.
+            // `--translate-model hy-mt2` / `index-translate` /
+            // `plamo-3-translate`: a translation LLM by its registry name.
+            // `--translate-backend llm` with no model (or `auto`) means the
+            // default one.
             std::string tr_registry;
             std::string tr_pivot_registry; // second hop, when the pair goes through English
-            if (tr_model == "hy-mt2" || tr_model == "index-translate") {
+            if (crispasr_is_llm_translator_name(tr_model)) {
                 tr_registry = tr_model;
                 tr_model = "auto";
                 tr_name = "llm";
@@ -5184,7 +5275,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
             }
             if (!params.translate_revise_model.empty()) {
                 std::string rm = params.translate_revise_model;
-                if (rm == "hy-mt2" || rm == "index-translate")
+                if (crispasr_is_llm_translator_name(rm))
                     rm = crispasr_resolve_model_cli("auto", rm, params.no_prints, params.cache_dir,
                                                     params.auto_download, "");
                 std::string err;

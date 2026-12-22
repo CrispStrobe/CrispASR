@@ -70,6 +70,24 @@ void set_err(crispasr_chat_error* err, int32_t code, const char* fmt, ...) {
 // Detokenize one token to UTF-8. `special=true` so chat templates'
 // control tokens are visible to stop-sequence scanning when needed; the
 // caller decides what to strip from final output (we strip EOG/EOT).
+// CRISPASR_CHAT_DUMP_TOKENS=1: print each prompt's token ids and each
+// generation's sampled ids (end-of-generation token included) to stderr, for
+// token-level parity checks against a reference tokenizer / generate().
+bool dump_tokens_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("CRISPASR_CHAT_DUMP_TOKENS");
+        return v && *v && std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
+void dump_tokens(const char* what, const std::vector<llama_token>& ids) {
+    std::string line;
+    for (llama_token t : ids)
+        line += (line.empty() ? "" : " ") + std::to_string(t);
+    fprintf(stderr, "crispasr-chat: %s ids (%zu): %s\n", what, ids.size(), line.c_str());
+}
+
 std::string piece_to_string(const llama_vocab* vocab, llama_token token, bool special) {
     std::vector<char> buf(64);
     int32_t n = llama_token_to_piece(vocab, token, buf.data(), (int32_t)buf.size(), 0, special);
@@ -616,6 +634,14 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
     // -- Decode loop. --
     const int32_t max_tokens = gp.max_tokens > 0 ? gp.max_tokens : 256;
     llama_token new_token = 0;
+    std::vector<llama_token> sampled; // only kept for CRISPASR_CHAT_DUMP_TOKENS
+    struct dump_on_exit {
+        const std::vector<llama_token>& ids;
+        ~dump_on_exit() {
+            if (dump_tokens_enabled())
+                dump_tokens("generated", ids);
+        }
+    } dump_guard{sampled};
     for (int32_t i = 0; i < max_tokens; ++i) {
         // Before sampling, and outside the piece branch below: on Metal and
         // CUDA a running batch cannot be interrupted, so this is the only
@@ -631,6 +657,8 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
         }
 
         new_token = llama_sampler_sample(smpl.get(), s->ctx, -1);
+        if (dump_tokens_enabled())
+            sampled.push_back(new_token);
 
         if (llama_vocab_is_eog(s->vocab, new_token)) {
             break;
@@ -678,6 +706,9 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
     return 0;
 }
 
+int32_t prepare_text(crispasr_chat_session* s, const std::string& formatted, std::vector<llama_token>& out_new,
+                     crispasr_chat_error* err);
+
 // Prefill helper: build the chat-templated prompt, tokenize, and return
 // the NEW token suffix (the part not already in `s->history`). Where the
 // new prompt diverges from the history, the KV cache is truncated to
@@ -696,7 +727,16 @@ int32_t prepare_prompt(crispasr_chat_session* s, const crispasr_chat_message* me
         return 20;
     }
     formatted += s->gen_suffix;
-    // `messages` is the whole conversation, so it is tokenized exactly as
+    return prepare_text(s, formatted, out_new, err);
+}
+
+// Tokenize a fully rendered prompt and return the NEW token suffix (the part
+// not already in `s->history`). Where the new prompt diverges from the
+// history, the KV cache is truncated to their common prefix so only the
+// divergent tail is re-decoded.
+int32_t prepare_text(crispasr_chat_session* s, const std::string& formatted, std::vector<llama_token>& out_new,
+                     crispasr_chat_error* err) {
+    // The prompt is the whole conversation, so it is tokenized exactly as
     // a just-opened session would tokenize it, leading BOS included. That
     // is what makes it comparable to the history token for token below.
     std::vector<llama_token> full = tokenize(s->vocab, formatted, /*add_special=*/true, /*parse_special=*/true);
@@ -704,6 +744,8 @@ int32_t prepare_prompt(crispasr_chat_session* s, const crispasr_chat_message* me
         set_err(err, 21, "tokenize produced no tokens");
         return 21;
     }
+    if (dump_tokens_enabled())
+        dump_tokens("prompt", full);
 
     if (s->history.empty()) {
         out_new = std::move(full);
@@ -822,6 +864,39 @@ extern "C" int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, cons
 
     std::vector<llama_token> prompt_new;
     if (int32_t rc = prepare_prompt(s, messages, n_messages, prompt_new, err); rc != 0) {
+        return rc;
+    }
+    std::string sink;
+    return generate_loop(s, prompt_new, gp, on_token, user, sink, err);
+}
+
+extern "C" int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,
+                                                 const crispasr_chat_generate_params* params,
+                                                 crispasr_chat_on_token on_token, void* user,
+                                                 crispasr_chat_error* err) {
+    if (!s) {
+        set_err(err, 1, "session is null");
+        return 1;
+    }
+    session_hold hold(s);
+    if (!hold.held()) {
+        set_err(err, 5, "session is closing");
+        return 5;
+    }
+    if (!prompt || !*prompt) {
+        set_err(err, 21, "empty prompt");
+        return 21;
+    }
+    std::lock_guard<std::mutex> guard(s->mu);
+
+    crispasr_chat_generate_params gp;
+    crispasr_chat_generate_params_default(&gp);
+    if (params) {
+        gp = *params;
+    }
+
+    std::vector<llama_token> prompt_new;
+    if (int32_t rc = prepare_text(s, prompt, prompt_new, err); rc != 0) {
         return rc;
     }
     std::string sink;

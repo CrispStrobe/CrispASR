@@ -198,7 +198,11 @@ wired like an ASR backend:
      a **prompt preset** next to `hy-mt2` / `index-translate` there. A
      translation LLM only works with the instruction wording it was trained
      on — copy it from the model card, including the language-name
-     convention (Hy-MT2: English names; Index-Translate: Chinese);
+     convention (Hy-MT2: English names; Index-Translate: Chinese). A
+     model prompted in a format of its own rather than a chat template
+     (PLaMo 3 Translate's PFML3) builds the whole prompt itself and sends it
+     through `crispasr_chat_complete_stream` — keep that builder weight-free
+     and unit-tested (`examples/cli/crispasr_plamo_translate.h`);
   3. a row in the translator table in `docs/streaming.md`, with a measured
      per-sentence time and the load you measured it under.
   If the GGUF does not load, check `block_count` against the layers the

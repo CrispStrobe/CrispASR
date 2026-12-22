@@ -368,6 +368,7 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
 | **m2m100-wmt21** | [`facebook/wmt21-dense-24-wide-en-x`](https://huggingface.co/cstr/wmt21-dense-24-wide-en-x-GGUF) + [`facebook/wmt21-dense-24-wide-x-en`](https://huggingface.co/cstr/wmt21-dense-24-wide-x-en-GGUF) | Same as m2m100, scaled to 4.7B (24L enc) ([more](docs/architecture.md#m2m100--wmt21)) | English ↔ 7 langs (separate `en-x` / `x-en` checkpoints) | MIT |
 | **marian** | [`Helsinki-NLP/opus-mt-de-en`](https://huggingface.co/Helsinki-NLP/opus-mt-de-en), [`opus-mt-en-de`](https://huggingface.co/Helsinki-NLP/opus-mt-en-de) — hosted as `cstr/opus-mt-<src>-<tgt>-GGUF` (f16 + q8_0) for 24 directions: de↔en, fr↔de, fr↔en, ar↔de, ar↔en, it↔de, it↔en, es↔de, es↔en, he↔de, en→he, he→en, tr→en, en→tr (he→en and en→tr are the larger `tc-big` models); other pairs via `models/convert-marian-to-gguf.py` | MarianMT 6L enc + 6L dec transformer, d=512, ~75M parameters, SentencePiece unigram + 58K joint vocab ([more](docs/architecture.md#marian)) | one direction per checkpoint (de→en, en→de) | CC-BY-4.0 (OPUS-MT; attribution required) |
 | **madlad** | [`google/madlad400-3b-mt`](https://huggingface.co/cstr/madlad400-3b-mt-GGUF) | T5 enc-dec (12L+12L, d=2048, gated-GELU, RMSNorm) ([more](docs/architecture.md#madlad)) | 419 languages | Apache-2.0 |
+| **plamo-3-translate** (translation LLM, `--translate-model`) | [`pfnet/plamo-3-translate-0.8b`](https://huggingface.co/pfnet/plamo-3-translate-0.8b) — PFN's own [`pfnet/plamo-3-translate-0.8b-GGUF`](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) (Q4_K_M, `-m auto`; the 2B/8B/31B GGUFs share the architecture but are not validated here) | PLaMo-3 decoder (sliding-window + YaRN full attention), prompted in its PFML3 format ([more](docs/streaming.md#plamo-3-translate)). **Built with PLaMo** | 53 languages, any-to-any | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) (commercial use needs registration with PFN; gated: `--accept-license plamo-community-license`) |
 
 ```bash
 # m2m100 base (production-ready)
@@ -400,6 +401,11 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
 ./build/bin/crispasr --backend madlad -m auto \
     --text "Hello world." \
     -sl en -tl ta
+
+# PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / index-translate)
+./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "会議は来週の月曜日に変更されました。" -sl ja -tl en
+# → The meeting has been rescheduled for next Monday.
 ```
 
 For 2-stage pipelines (e.g., ASR → m2m100), use the dedicated
@@ -971,7 +977,8 @@ CrispASR has three feature areas that warrant their own docs pages:
 - **[Streaming & live transcription](docs/streaming.md)** — `--stream`,
   `--mic`, `--live`, sliding-window chunking, per-token confidence, and
   **live translation** (`--live-translate`: transcript plus its translation,
-  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT2).
+  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT2 or
+  PLaMo 3 Translate).
 - **[Text-to-Speech (TTS)](docs/tts.md)** — Kokoro (multilingual,
   smallest), Qwen3-TTS (highest fidelity, voice cloning), VibeVoice
   (lowest-latency streaming), Orpheus (3 B Llama + SNAC), Chatterbox
@@ -1248,6 +1255,7 @@ downloads (in that order).
 - **IBM Granite team** — Granite Speech 3.2-8b, 3.3-2b, 3.3-8b, 4.0-1b
 - **Meta / wav2vec2** — wav2vec2 CTC models (XLSR-53 English, German, multilingual via any Wav2Vec2ForCTC checkpoint)
 - **[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — optional diarization via subprocess (ONNX models)
+- **Preferred Networks** — PLaMo 3 Translate (`plamo-3-translate`, [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en)). Built with PLaMo
 - **[Silero](https://github.com/snakers4/silero-vad)** — VAD (native GGUF) and language identification (native GGUF, 95 languages)
 - **[pyannote](https://github.com/pyannote/pyannote-audio)** — speaker diarization segmentation (native GGUF port)
 - **[miniaudio](https://miniaud.io/)** + **[stb_vorbis](https://github.com/nothings/stb)** + **[libopus/opusfile](https://opus-codec.org/)** — embedded/linked audio decoders (WAV/MP3/FLAC/AIFF/OGG/Opus, no ffmpeg; AAC/M4A/ALAC via Apple AudioToolbox)

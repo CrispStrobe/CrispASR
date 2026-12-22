@@ -37,6 +37,9 @@ struct llama_hparams {
     bool vocab_only;
     bool no_alloc;
     bool rope_finetuned;
+    // false: YaRN correction dims are not rounded (HF rope_parameters truncate=False;
+    // ggml-org/llama.cpp PR #30337). Only PLaMo-3 reads it.
+    bool yarn_truncate = true;
     bool use_par_res;
     bool swin_norm;
 

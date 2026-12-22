@@ -1006,6 +1006,24 @@ catch_discover_tests(test-live-translate
     PROPERTIES LABELS "unit;live-translate"
 )
 
+# PLaMo 3 Translate (#745): the PFML3 prompt builder
+# (examples/cli/crispasr_plamo_translate.h, header-only) and the PLaMo-3
+# tokenizer of the vendored llama.cpp, loaded vocab-only from a tiny in-memory
+# GGUF. No weights.
+add_executable(test-plamo-translate-prompt test-plamo-translate-prompt.cpp)
+target_include_directories(test-plamo-translate-prompt PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli)
+target_link_libraries(test-plamo-translate-prompt PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-plamo-translate-prompt
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;plamo"
+)
+add_executable(test-plamo3-tokenizer test-plamo3-tokenizer.cpp)
+target_link_libraries(test-plamo3-tokenizer PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
+catch_discover_tests(test-plamo3-tokenizer
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;plamo"
+)
+
 # Pyannote-seg → ASR-segment speaker scoring (issue #107). Drives the
 # internal helper with synthetic log-softmax posteriors; no model, no
 # audio. Links against libcrispasr so it tests the actually-shipped
