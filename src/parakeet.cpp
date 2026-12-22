@@ -138,6 +138,11 @@ struct parakeet_predictor_weights {
     uint32_t kda_head_dim = 64;
     uint32_t kda_conv_size = 4;
     std::vector<kda_layer_weights> kda_layers;
+    // Haas-ja-v1.5 output style (#744): the selected mode's learned vector, added
+    // to the prediction network's input at every step (haas_asr modes.py: a
+    // forward pre-hook on dec_rnn, `y + term`). Empty = the default mode
+    // (verbatim), whose vector is zero — the v1.0 graph unchanged.
+    std::vector<float> mode_term;
     std::vector<float> kda_final_norm_w;
     std::vector<float> kda_final_norm_b;
 
@@ -295,6 +300,8 @@ struct parakeet_model {
     // Fused Q/K/V weight concat (issue #81, CRISPASR_FC_FUSED_QKV)
     core_conformer::PwRepackBuf qkv_fused;
 
+    // decoder.mode.<tag> vectors (Haas-ja-v1.5); empty for every other model
+    std::map<std::string, ggml_tensor*> mode_vectors;
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -321,6 +328,7 @@ struct parakeet_context {
     // CPU-side weight caches for the predictor LSTM and joint head.
     // Lazy-initialised on first transcribe call.
     parakeet_predictor_weights pred_w;
+    std::string output_mode; // "" = model default (verbatim); see parakeet_set_output_mode
     parakeet_joint_weights joint_w;
 
     int n_threads = 4;
@@ -626,7 +634,16 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
     auto& p = model.predictor;
     p.is_kda = (model.tensors.find("decoder.kda.0.q_proj.weight") != model.tensors.end());
     model.is_kda = p.is_kda;
+    if (model.tensors.find("decoder.embed.weight") == model.tensors.end() && model.tensors.size() > 0) {
+        // third-intelligence publish their own Haas GGUFs (general.architecture
+        // "haas" too) for their haas-gguf runtime; the tensor layout differs.
+        fprintf(stderr, "parakeet: no 'decoder.embed.weight' — if this is a third-intelligence Haas GGUF for their "
+                        "haas-gguf runtime, use the CrispASR conversion (cstr/Haas-ja-*-GGUF) instead\n");
+    }
     p.embed_w = require(model, "decoder.embed.weight");
+    for (const auto& kv : model.tensors)
+        if (kv.first.rfind("decoder.mode.", 0) == 0)
+            model.mode_vectors[kv.first.substr(13)] = kv.second;
     if (!p.is_kda) {
         p.lstm0_w_ih = require(model, "decoder.lstm.0.w_ih");
         p.lstm0_w_hh = require(model, "decoder.lstm.0.w_hh");
@@ -1558,6 +1575,11 @@ static void kda_predictor_step(const parakeet_predictor_weights& W, int token_id
     if ((size_t)(token_id + 1) * H_dim <= W.embed.size()) {
         std::copy(W.embed.data() + (size_t)token_id * H_dim, W.embed.data() + (size_t)(token_id + 1) * H_dim, cur_x);
     }
+    // Every step, the blank/start step included (upstream: E[blank] + m, the
+    // blank row being the zero padding row).
+    if ((int)W.mode_term.size() == H_dim)
+        for (int i = 0; i < H_dim; i++)
+            cur_x[i] += W.mode_term[i];
 
     auto silu = [](float x) { return x / (1.0f + std::exp(-x)); };
     auto sigmoid = [](float x) { return 1.0f / (1.0f + std::exp(-x)); };
@@ -1992,6 +2014,12 @@ static void parakeet_init_pred_weights(parakeet_context* ctx) {
 
     if (p.is_kda) {
         W.is_kda = true;
+        W.mode_term.clear();
+        if (!ctx->output_mode.empty()) {
+            auto it = ctx->model.mode_vectors.find(ctx->output_mode);
+            if (it != ctx->model.mode_vectors.end())
+                W.mode_term = tensor_to_f32(it->second);
+        }
         W.kda_num_heads = p.kda_num_heads;
         W.kda_head_dim = p.kda_head_dim;
         W.kda_conv_size = p.kda_conv_size;
@@ -3771,7 +3799,38 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
         ctx->decode_ctc = true;
         fprintf(stderr, "parakeet: single-LSTM predictor + CTC head detected → defaulting to CTC decode\n");
     }
+    // Haas-ja-v1.5 output style default (#744): CRISPASR_HAAS_MODE=verbatim|intended.
+    if (const char* hm = crispasr_env::get("CRISPASR_HAAS_MODE")) {
+        if (*hm && !ctx->model.mode_vectors.empty())
+            parakeet_set_output_mode(ctx, hm);
+    }
     return ctx;
+}
+
+extern "C" int parakeet_set_output_mode(struct parakeet_context* ctx, const char* mode) {
+    if (!ctx)
+        return -1;
+    std::string m = mode ? mode : "";
+    if (m == "default")
+        m.clear();
+    if (!m.empty() && m != "verbatim" && !ctx->model.mode_vectors.count(m)) {
+        fprintf(stderr, "parakeet: output mode '%s' is not in this model (", m.c_str());
+        fprintf(stderr, "verbatim");
+        for (const auto& kv : ctx->model.mode_vectors)
+            fprintf(stderr, ", %s", kv.first.c_str());
+        fprintf(stderr, ")\n");
+        return -1;
+    }
+    if (m == "verbatim")
+        m.clear(); // the default mode's vector is zero
+    ctx->output_mode = m;
+    auto& W = ctx->pred_w;
+    if (W.initialised && W.is_kda) {
+        W.mode_term.clear();
+        if (!m.empty())
+            W.mode_term = tensor_to_f32(ctx->model.mode_vectors[m]);
+    }
+    return 0;
 }
 
 extern "C" void parakeet_free(struct parakeet_context* ctx) {

@@ -36,6 +36,12 @@ struct parakeet_context* parakeet_init_from_file(const char* path_model, struct 
 
 void parakeet_free(struct parakeet_context* ctx);
 
+// Haas-ja-v1.5 output style (#744): "verbatim" (default; fillers and restarts
+// kept) or a mode the model ships, e.g. "intended". Returns 0, or -1 when the
+// model has no such mode (models without mode vectors accept only "verbatim").
+// Takes effect from the next transcription.
+int parakeet_set_output_mode(struct parakeet_context* ctx, const char* mode);
+
 // ---- Per-token data returned by parakeet_transcribe_ex() ----
 
 struct parakeet_token_data {
