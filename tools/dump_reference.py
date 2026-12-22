@@ -366,6 +366,13 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # model_dir = LiquidAI/LFM2.5-Audio-1.5B-JP HF id or local snapshot.
     # Prompt from LFM2_PROMPT env var (default "Perform ASR in japanese.").
     "lfm2-audio": "reference_backends.lfm2_audio",
+    # LiquidAI LFM3-Audio-2B (#743): Conv2d downsampler + 17L LFM2 encoder +
+    # projector + 24L LFM3 backbone, via the checkpoint's own trust_remote_code
+    # model/processor and the model card's ASR generate() recipe (float32, eager).
+    # model_dir = LiquidAI/LFM3-Audio-2B (revision pinned in the module, override
+    # with LFM3_AUDIO_REVISION) or a local snapshot. --system-prompt sets the
+    # system turn (default "Perform ASR in English."). Needs transformers>=5.20.2.
+    "lfm3-audio": "reference_backends.lfm3_audio",
     # Nemotron-3.5-ASR-Streaming: Cache-Aware FastConformer + RNN-T.
     # model_dir = nvidia/nemotron-3.5-asr-streaming-0.6b HF id or local .nemo.
     # Captures mel, pre-encode, and full encoder output for diff regression.
@@ -578,6 +585,9 @@ def main() -> None:
                    help="comma-separated stage names to capture; empty = backend default")
     p.add_argument("--max-new-tokens", type=int, default=20,
                    help="number of tokens to greedy-decode for logits capture")
+    p.add_argument("--system-prompt", default=None,
+                   help="system prompt for chat-style ASR backends whose dump() accepts "
+                        "system_prompt (e.g. lfm3-audio: 'Perform ASR in German.')")
     p.add_argument("--list-backends", action="store_true",
                    help="print available backends and exit")
     args = p.parse_args()
@@ -616,11 +626,18 @@ def main() -> None:
 
     # Run backend dump
     print(f"Running {args.backend} reference forward pass ...")
+    extra_kwargs = {}
+    if args.system_prompt is not None:
+        import inspect
+        if "system_prompt" not in inspect.signature(mod.dump).parameters:
+            raise SystemExit(f"backend '{args.backend}' does not take --system-prompt")
+        extra_kwargs["system_prompt"] = args.system_prompt
     captures = mod.dump(
         model_dir=args.model_dir,
         audio=audio,
         stages=stages,
         max_new_tokens=args.max_new_tokens,
+        **extra_kwargs,
     )
 
     # Captures are owned copies (reference_backends/_safe_capture.py); list any
