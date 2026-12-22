@@ -1432,6 +1432,43 @@ static VALUE rb_chat_generate_stream(VALUE self, VALUE handle, VALUE messages, V
     rb_aux_check_pending();
     return Qnil;
 }
+// Raw completion (crispasr_chat_complete_stream): `prompt` is continued with
+// NO chat template — the model's BOS is prepended when its GGUF asks for it and
+// special tokens written in the text (e.g. "<|plamo:tag|>") are parsed as such,
+// so user text must not be pasted in unescaped. Stops at an end-of-generation
+// token, a stop sequence or max_tokens; the prefix shared with the previous call
+// stays in the KV cache. Chunks, callback exceptions and cancellation behave as
+// for generate_stream. An empty prompt raises (rc=21); an interior NUL raises
+// ArgumentError before C is reached.
+static VALUE rb_chat_complete_stream(VALUE self, VALUE handle, VALUE prompt, VALUE params) {
+    rb_chat_check_live(handle);
+    crispasr_chat_session_t s = rb_chat_native(handle);
+    if (!rb_block_given_p())
+        rb_raise(rb_eArgError, "block required");
+    VALUE proc = rb_block_proc();
+    VALUE roots = rb_ary_new();
+    const char* text = rb_chat_owned_cstring(prompt, roots);
+    crispasr_chat_generate_params gp;
+    VALUE stop_storage = Qnil;
+    rb_chat_generate_options(params, &gp, &stop_storage, roots);
+    struct chat_stream_data d = {proc, Qnil, 0};
+    crispasr_chat_error err = {0};
+    rb_gc_register_address(&roots);
+    rb_gc_register_address(&stop_storage);
+    int32_t rc = crispasr_chat_complete_stream(s, text, &gp, chat_on_token, &d, &err);
+    rb_gc_unregister_address(&stop_storage);
+    rb_gc_unregister_address(&roots);
+    RB_GC_GUARD(stop_storage);
+    RB_GC_GUARD(roots);
+    if (d.state)
+        rb_exc_raise(d.exc);
+    if (rb_aux_pending_exc != Qnil)
+        rb_aux_check_pending();
+    if (rc != 0)
+        rb_raise(rb_eRuntimeError, "chat_complete_stream failed: %s (rc=%d)", err.message, rc);
+    rb_aux_check_pending();
+    return Qnil;
+}
 static VALUE rb_chat_set_abort(VALUE self, VALUE handle, VALUE proc) {
     rb_chat_check_live(handle);
     crispasr_chat_session_t s = rb_chat_native(handle);
@@ -1633,6 +1670,7 @@ RB_CONTEXT_WRAPPER_1(rb_chat_close);
 RB_CONTEXT_WRAPPER_1(rb_chat_reset);
 RB_CONTEXT_WRAPPER_3(rb_chat_generate);
 RB_CONTEXT_WRAPPER_3(rb_chat_generate_stream);
+RB_CONTEXT_WRAPPER_3(rb_chat_complete_stream);
 RB_CONTEXT_WRAPPER_2(rb_chat_set_abort);
 RB_CONTEXT_WRAPPER_1(rb_chat_template);
 RB_CONTEXT_WRAPPER_1(rb_chat_n_ctx);
@@ -1745,6 +1783,7 @@ static void rb_aux_init(void) {
     rb_define_singleton_method(mChat, "reset", rb_context_guard_rb_chat_reset, 1);
     rb_define_singleton_method(mChat, "generate", rb_context_guard_rb_chat_generate, 3);
     rb_define_singleton_method(mChat, "generate_stream", rb_context_guard_rb_chat_generate_stream, 3);
+    rb_define_singleton_method(mChat, "complete_stream", rb_context_guard_rb_chat_complete_stream, 3);
     rb_define_singleton_method(mChat, "set_abort_callback", rb_context_guard_rb_chat_set_abort, 2);
     rb_define_singleton_method(mChat, "template_name", rb_context_guard_rb_chat_template, 1);
     rb_define_singleton_method(mChat, "n_ctx", rb_context_guard_rb_chat_n_ctx, 1);

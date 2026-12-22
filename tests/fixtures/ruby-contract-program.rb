@@ -283,6 +283,25 @@ chat.generate_stream(ch, msg, {}){|chunk| GC.compact if GC.respond_to?(:compact)
 eq(chunks2.size, 2)
 eq(chunks2.first.bytes, [0xe6,0x97])
 eq(chunks2.last, "\xA5")
+# raw completion: prompt reaches C verbatim, raw byte chunks as generate_stream
+raw="<|plamo:op|>input lang=English\n日本語"
+raw_chunks=[]
+chat.complete_stream(ch, raw, {'max_tokens'=>7,'stop'=>['STOP']}){|chunk| GC.compact if GC.respond_to?(:compact); raw_chunks << chunk }
+eq(raw_chunks.size, 2)
+eq(raw_chunks.join.b.force_encoding('UTF-8'), "Raw 日")
+reject(ArgumentError){ chat.complete_stream(ch, "a\0b", {}){|_| } }
+begin
+  chat.complete_stream(ch, "", {}){|_| }
+  raise "should fail"
+rescue RuntimeError => e
+  eq(e.message.include?('rc=21'), true)
+end
+begin
+  chat.complete_stream(ch, raw, {}){|chunk| raise ArgumentError,'raw boom' }
+  raise "should fail"
+rescue ArgumentError => e
+  eq(e.message, 'raw boom')
+end
 # chat token/abort exception + errorcode 40 survival
 begin
   chat.generate_stream(ch, msg, {}){|chunk| raise ArgumentError,'tok boom' }

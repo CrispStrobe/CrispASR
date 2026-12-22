@@ -144,6 +144,38 @@ String _compileProbe({bool oldTokens = false}) {
   return outPath;
 }
 
+String? _cachedChatProbePath;
+
+/// The model-free chat ABI fixture (tests/fixtures/wrapper-chat-abi.c) as its
+/// own library: it defines the crispasr_chat_* entry points, which the session
+/// probe above does not.
+String get chatProbePath {
+  final cached = _cachedChatProbePath;
+  if (cached != null) return cached;
+  final repo = _repoRoot();
+  final tmp = Directory(_tmpDir()).createTempSync('crispasr-dart-chat-probe-');
+  _probeTemporaryDirectories.add(tmp);
+  final outPath = '${tmp.path}/chat.so';
+  final cc = Platform.environment['CC'] ?? 'cc';
+  final args = [
+    '-std=c11',
+    '-shared',
+    '-fPIC',
+    '-Werror',
+    '-I',
+    '$repo/include',
+    '$repo/tests/fixtures/wrapper-chat-abi.c',
+    '-o',
+    outPath,
+  ];
+  final result = Process.runSync(cc, args);
+  if (result.exitCode != 0) {
+    throw StateError('Failed to compile chat probe: ${result.stdout}\n'
+        '${result.stderr}\nargs: $cc ${args.join(' ')}');
+  }
+  return _cachedChatProbePath = outPath;
+}
+
 String get probePath => _compileProbe(oldTokens: false);
 String get oldProbePath => _compileProbe(oldTokens: true);
 
@@ -1207,6 +1239,58 @@ void main() {
       final wav = CrispasrC2pa.pcmToWav(pcm, sampleRate: 16000, lib: lib);
       // Probe returns null for pcmToWav, so expect null
       expect(wav, isNull);
+    });
+  });
+
+  group('chat completeStream', () {
+    const prompt = '<|plamo:op|>input lang=English\n日本語';
+    test('passes the prompt verbatim and reassembles split characters',
+        () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      final chunks = <String>[];
+      await chat.completeStream(prompt, chunks.add,
+          params: const ChatGenerateParams(maxTokens: 7, stop: ['STOP']));
+      // The fixture splits the last character across two native chunks; the
+      // caller sees whole characters only.
+      expect(chunks, ['Raw ', '日']);
+    });
+    test('an empty prompt is the ABI error, a NUL is rejected before C',
+        () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      await expectLater(
+          chat.completeStream('', (_) {}),
+          throwsA(isA<ChatException>()
+              .having((e) => e.code, 'code', 21)
+              .having((e) => e.message, 'message', 'empty prompt')));
+      await expectLater(
+          chat.completeStream('a\u0000b', (_) {}),
+          throwsA(
+              isA<ArgumentError>().having((e) => e.name, 'name', 'prompt')));
+    });
+    test('a throwing listener stops the run and is rethrown', () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      var calls = 0;
+      await expectLater(
+          chat.completeStream(prompt, (_) {
+            calls++;
+            throw StateError('listener boom');
+          }),
+          throwsA(isA<StateError>()));
+      expect(calls, 1);
+      // The session is still usable afterwards.
+      final chunks = <String>[];
+      await chat.completeStream(prompt, chunks.add);
+      expect(chunks.join(), 'Raw 日');
+    });
+    test('shouldContinue false aborts with ChatAborted', () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      await expectLater(
+          chat.completeStream(prompt, (_) {}, shouldContinue: () => false),
+          throwsA(isA<ChatAborted>()));
     });
   });
 }

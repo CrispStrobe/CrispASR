@@ -1089,6 +1089,59 @@ fn chat_stream_matches_one_shot() {
     assert_eq!(streamed, one_shot, "streamed chunks must rebuild the reply");
 }
 
+/// The raw-completion path: no chat template, the prompt continued as
+/// written. Greedy output is the same whether the session reuses the prompt
+/// prefix it already holds or re-prefills after a reset, and an empty prompt
+/// or one with an interior NUL is refused.
+#[test]
+fn chat_complete_stream_is_reproducible_across_prefix_reuse() {
+    let model_path = match chat_model() {
+        Some(p) => p,
+        None => {
+            eprintln!("SKIP: chat model not found (set CRISPASR_CHAT_MODEL)");
+            return;
+        }
+    };
+    let chat = open_chat(&model_path);
+    let prompt = "The days of the week are Monday, Tuesday,";
+    let params = greedy(12);
+
+    let mut first = String::new();
+    let mut chunks = 0usize;
+    chat.complete_stream_with_options(prompt, &params, |chunk| {
+        chunks += 1;
+        first.push_str(chunk);
+    })
+    .expect("complete_stream");
+    assert!(chunks > 0, "on_token never fired");
+
+    let mut reused = String::new();
+    chat.complete_stream_with_options(prompt, &params, |chunk| reused.push_str(chunk))
+        .expect("complete_stream (prefix reuse)");
+    assert_eq!(
+        reused, first,
+        "prefix reuse changed the greedy continuation"
+    );
+
+    chat.reset().expect("reset");
+    let mut fresh = String::new();
+    chat.complete_stream_with_options(prompt, &params, |chunk| fresh.push_str(chunk))
+        .expect("complete_stream (fresh)");
+    assert_eq!(
+        fresh, first,
+        "a fresh prefill changed the greedy continuation"
+    );
+
+    let empty = chat.complete_stream("", |_| {}).expect_err("empty prompt");
+    assert!(!empty.is_aborted());
+    assert!(
+        empty.message().contains("empty prompt"),
+        "{}",
+        empty.message()
+    );
+    assert!(chat.complete_stream("a\0b", |_| {}).is_err());
+}
+
 #[test]
 fn chat_stream_rebuilds_characters_split_across_chunks() {
     let model_path = match chat_model() {

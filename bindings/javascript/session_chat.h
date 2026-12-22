@@ -146,6 +146,10 @@ static bool abort(void* user) {
 static void token(const char* text, void* user) {
     binding_chat_callback(reinterpret_cast<uintptr_t>(static_cast<State*>(user)->callbacks.as_handle()), text);
 }
+static void collect(const char* text, void* user) {
+    if (text)
+        static_cast<std::string*>(user)->append(text);
+}
 static void require_success(int rc, const crispasr_chat_error& err) {
     if (rc != 0)
         throw std::runtime_error(std::string("Chat failed: ") + err.message);
@@ -238,6 +242,39 @@ public:
         out.set("error", callbacks["error"]);
         return out;
     }
+    // Raw completion (crispasr_chat_complete_stream): `prompt` is continued with
+    // NO chat template. The model's BOS is prepended when its GGUF asks for it
+    // and special tokens written in the text (e.g. "<|plamo:tag|>") are parsed
+    // as such, so user text must not be pasted in unescaped. Stops at an
+    // end-of-generation token, a stop sequence or maxTokens; the prefix shared
+    // with the previous call stays in the KV cache. With a callback, chunks are
+    // delivered as raw UTF-8 bytes exactly as by generate(); without one, the
+    // text is collected into `text`. Same result object as generate(); an
+    // empty prompt reports status 21.
+    val complete(const val& prompt, const val& options, const val& callback) {
+        auto s = checked();
+        std::string text_in = string(prompt);
+        GenerateOptions p(options);
+        auto callbacks = s->callbacks;
+        callbacks.set("failed", false);
+        callbacks.set("error", val::undefined());
+        callbacks.set("token", callback);
+        crispasr_chat_error err{};
+        int rc = 0;
+        std::string text;
+        if (callback.isNull() || callback.isUndefined())
+            rc = crispasr_chat_complete_stream(s->native, text_in.c_str(), &p.native, collect, &text, &err);
+        else
+            rc = crispasr_chat_complete_stream(s->native, text_in.c_str(), &p.native, token, s.get(), &err);
+        callbacks.set("token", val::undefined());
+        auto out = val::object();
+        out.set("status", rc);
+        out.set("text", text);
+        out.set("message", std::string(err.message));
+        out.set("failed", callbacks["failed"]);
+        out.set("error", callbacks["error"]);
+        return out;
+    }
 };
 } // namespace binding_chat
 static void binding_register_chat() {
@@ -265,6 +302,7 @@ static void binding_register_chat() {
         .function("templateName", &binding_chat::Session::template_name)
         .function("contextSize", &binding_chat::Session::context_size)
         .function("countTokens", &binding_chat::Session::count_tokens)
-        .function("generate", &binding_chat::Session::generate);
+        .function("generate", &binding_chat::Session::generate)
+        .function("complete", &binding_chat::Session::complete);
 }
 #endif

@@ -7,10 +7,13 @@
 // what keeps a session alive for the whole of any method that hands its handle
 // to C.
 //
-// Generation is one-shot: `generate(messages)` runs the whole reply and
+// Chat generation is one-shot: `generate(messages)` runs the whole reply and
 // returns it, optionally under an abort predicate. `crispasr_chat_count_tokens`
-// is bound as `countTokens`. `crispasr_chat_generate_stream` is not bound —
-// see the note above `close()` for why and what the alternative is.
+// is bound as `countTokens`. `crispasr_chat_complete_stream` — a raw
+// completion with no chat template — is bound as `completeStream`, delivering
+// chunks synchronously through a `NativeCallable.isolateLocal`.
+// `crispasr_chat_generate_stream` is not bound yet — see the note above
+// `close()`.
 //
 // The header lives in include/crispasr_chat.h and is the authority for every
 // shape in this file.
@@ -18,6 +21,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -90,6 +94,22 @@ final class _ChatError extends Struct {
 }
 
 typedef _AbortCallbackNative = Bool Function(Pointer<Void>);
+
+typedef _OnTokenNative = Void Function(Pointer<Utf8>, Pointer<Void>);
+typedef _CompleteStreamNative = Int32 Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<_ChatGenerateParams>,
+    Pointer<NativeFunction<_OnTokenNative>>,
+    Pointer<Void>,
+    Pointer<_ChatError>);
+typedef _CompleteStreamDart = int Function(
+    Pointer<Void>,
+    Pointer<Utf8>,
+    Pointer<_ChatGenerateParams>,
+    Pointer<NativeFunction<_OnTokenNative>>,
+    Pointer<Void>,
+    Pointer<_ChatError>);
 
 typedef _SetAbortNative = Void Function(Pointer<Void>,
     Pointer<NativeFunction<_AbortCallbackNative>>, Pointer<Void>);
@@ -662,6 +682,121 @@ class CrispasrChatSession implements Finalizable {
     }
   }
 
+  /// Raw completion: continue [prompt] with NO chat template applied,
+  /// calling [onToken] with each decoded chunk as it is generated.
+  ///
+  /// For models driven by a prompt format of their own rather than a chat
+  /// template (PLaMo 3 Translate's PFML3). [prompt] is tokenized as is: the
+  /// model's BOS is prepended when its GGUF asks for it, and special tokens
+  /// written in the text (e.g. `<|plamo:tag|>`) are parsed as such, so text
+  /// from users must not be pasted in unescaped. Generation stops at an
+  /// end-of-generation token of the model, a stop sequence, or `maxTokens`.
+  ///
+  /// Pass the whole context each time, as with [generate]: the tokens it
+  /// shares with the previous call stay in the KV cache and only the rest is
+  /// decoded. An empty prompt throws [ChatException] (code 21); an interior
+  /// NUL in [prompt] or a stop sequence throws [ArgumentError].
+  ///
+  /// Every chunk is whole characters: a character the model spells one byte
+  /// per token is buffered until complete, so there are at most as many
+  /// calls as tokens. A generation that stops part-way through a character
+  /// delivers the leftover bytes as a replacement character. The C side hands
+  /// each piece over before it scans for a stop sequence, so the chunk a stop
+  /// match lands in has already been delivered.
+  ///
+  /// [onToken] and [shouldContinue] run on this isolate, synchronously,
+  /// inside the native call, and **must not call back into this session**.
+  /// [shouldContinue] has the polarity described on [generate]. An exception
+  /// from either stops the generation and is rethrown once the native call
+  /// returns; on abort this throws [ChatAborted], having already delivered
+  /// the partial text, and the session needs no [reset] before reuse.
+  ///
+  /// Blocks the calling isolate for the duration of generation — wrap in
+  /// `Isolate.run` if the host app needs the UI isolate free.
+  Future<void> completeStream(
+    String prompt,
+    void Function(String chunk) onToken, {
+    ChatGenerateParams params = const ChatGenerateParams(),
+    bool Function()? shouldContinue,
+  }) async =>
+      _completeStreamSync(prompt, onToken, params, shouldContinue);
+
+  // Synchronous for the same Finalizable-liveness reason as _generateSync.
+  void _completeStreamSync(
+    String prompt,
+    void Function(String chunk) onToken,
+    ChatGenerateParams params,
+    bool Function()? shouldContinue,
+  ) {
+    _ensureOpen();
+    if (!_lib.providesSymbol('crispasr_chat_complete_stream')) {
+      throw UnsupportedError(
+        'crispasr_chat_complete_stream not found in this libcrispasr — '
+        'it needs a build with the raw-completion chat ABI.',
+      );
+    }
+    final complete =
+        _lib.lookupFunction<_CompleteStreamNative, _CompleteStreamDart>(
+            'crispasr_chat_complete_stream');
+
+    // Every rejection happens before a single allocation.
+    _checkNoInteriorNul(prompt, 'prompt');
+    for (var i = 0; i < params.stop.length; i++) {
+      _checkNoInteriorNul(params.stop[i], 'stop[$i]');
+    }
+
+    Object? tokenError;
+    StackTrace? tokenStackTrace;
+    // Chunks are raw detokeniser bytes and may end inside a character; the
+    // chunked decoder keeps the unfinished tail for the next chunk.
+    final bytes = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(_ChunkSink((text) {
+      if (tokenError != null || text.isEmpty) return;
+      try {
+        onToken(text);
+      } catch (e, st) {
+        tokenError = e;
+        tokenStackTrace = st;
+      }
+    }));
+    final tokenCallable = NativeCallable<_OnTokenNative>.isolateLocal(
+      (Pointer<Utf8> chunk, Pointer<Void> _) {
+        if (tokenError != null || chunk == nullptr) return;
+        // The pointer is valid only during this call: copy before decoding.
+        bytes.add(
+            Uint8List.fromList(chunk.cast<Uint8>().asTypedList(chunk.length)));
+      },
+    );
+
+    final promptPtr = prompt.toNativeUtf8();
+    final marshalledParams = _marshalParams(params);
+    final errPtr = calloc<_ChatError>();
+    // Registered even without a caller predicate, so a failing [onToken] can
+    // stop the run instead of decoding output nobody reads.
+    final abort = _AbortRegistration.install(_lib, _handle,
+        () => tokenError == null && (shouldContinue?.call() ?? true));
+    try {
+      final rc = complete(_handle, promptPtr, marshalledParams.paramsPtr,
+          tokenCallable.nativeFunction, nullptr, errPtr);
+      // Whatever is still buffered belongs to the caller, aborted or not.
+      bytes.close();
+      abort.rethrowPredicateError();
+      final e = tokenError;
+      if (e != null) {
+        Error.throwWithStackTrace(e, tokenStackTrace ?? StackTrace.current);
+      }
+      if (rc != 0) {
+        throw _chatError(errPtr, rc, 'crispasr_chat_complete_stream failed');
+      }
+    } finally {
+      abort.remove();
+      tokenCallable.close();
+      calloc.free(errPtr);
+      marshalledParams.dispose();
+      calloc.free(promptPtr);
+    }
+  }
+
   // generateStream is not bound on this binding yet.
   //
   // The chat C ABI passes `const char* utf8` to its on_token callback — a
@@ -673,9 +808,10 @@ class CrispasrChatSession implements Finalizable {
   // generate loop). So .listener genuinely cannot carry a chat callback.
   //
   // NativeCallable.isolateLocal delivers synchronously on the calling thread
-  // and does accept a closure — that is how the abort predicate above is
-  // bound, and streaming is bindable the same way. It simply has not been
-  // done yet; this is missing work, not a limitation.
+  // and does accept a closure — that is how the abort predicate above and
+  // completeStream's token callback are bound, and generateStream is bindable
+  // the same way. It simply has not been done yet; this is missing work, not
+  // a limitation.
   //
   // In the meantime the streaming path for Dart is the HTTP endpoint exposed
   // by `crispasr --server --chat-model …` (POST /v1/chat/completions with
@@ -866,6 +1002,18 @@ class _AbortRegistration {
     setAbort(_session, nullptr, nullptr);
     callable.close();
   }
+}
+
+/// Forwards each decoded piece to a callback as soon as it is complete.
+class _ChunkSink implements Sink<String> {
+  _ChunkSink(this._onText);
+  final void Function(String) _onText;
+
+  @override
+  void add(String data) => _onText(data);
+
+  @override
+  void close() {}
 }
 
 void Function(Pointer<_ChatGenerateParams>) _generateParamsDefault(

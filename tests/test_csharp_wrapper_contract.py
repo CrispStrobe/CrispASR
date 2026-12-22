@@ -309,6 +309,13 @@ class ChatProbe {
             var chunks=new List<byte[]>();chat.GenerateStreaming(messages,x=>chunks.Add(x));Eq(chunks.Count,2);Eq(chunks[0][0],(byte)0xe6);Eq(System.Text.Encoding.UTF8.GetString(new[]{chunks[0][0],chunks[0][1],chunks[1][0]}),"日");
             Reject<ArgumentException>(()=>chat.GenerateStreaming(messages,x=>throw new ArgumentException("sentinel")));
             Reject<InvalidOperationException>(()=>chat.GenerateStreaming(messages,x=>chat.Dispose()));
+            const string raw="<|plamo:op|>input lang=English\n日本語";
+            var rawChunks=new List<byte[]>();chat.CompleteStreaming(raw,x=>rawChunks.Add(x),new ChatGenerateOptions{MaxTokens=7,Stop=new[]{"STOP"}});Eq(rawChunks.Count,2);
+            var rawBytes=new List<byte>();foreach(var c in rawChunks)rawBytes.AddRange(c);Eq(System.Text.Encoding.UTF8.GetString(rawBytes.ToArray()),"Raw 日");
+            try{chat.CompleteStreaming("",x=>{});throw new Exception("empty prompt accepted");}catch(ChatException e){Eq(e.NativeCode,21);checks++;}
+            Reject<ArgumentException>(()=>chat.CompleteStreaming("a\0b",x=>{}));
+            Reject<ArgumentException>(()=>chat.CompleteStreaming(raw,x=>throw new ArgumentException("sentinel")));
+            using(var token=new CancellationTokenSource()){token.Cancel();Reject<OperationCanceledException>(()=>chat.CompleteStreaming(raw,x=>{},cancellationToken:token.Token));}
             using(var token=new CancellationTokenSource()){token.Cancel();Reject<OperationCanceledException>(()=>chat.Generate(messages,cancellationToken:token.Token));}
             chat.SetAbortCallback(()=>false);Reject<OperationCanceledException>(()=>chat.Generate(messages));
             chat.SetAbortCallback(()=>throw new ArgumentException("abort sentinel"));Reject<ArgumentException>(()=>chat.Generate(messages));chat.SetAbortCallback(null);

@@ -11,6 +11,11 @@ require(process.argv[2])().then(m=>{
  let chunks=[];r=s.generate(msgs,opts,p=>chunks.push(p));eq(r.status,0);eq(r.failed,false);eq(chunks.length,2);eq(Array.from(chunks[0]),[0xe6,0x97]);
  eq(new TextDecoder().decode(new Uint8Array([...chunks[0],...chunks[1]])),'日');
  const error=new Error('token');r=s.generate(msgs,opts,()=>{throw error});eq(r.failed,true);eq(r.error,error);eq(r.status,40);
+ const raw='<|plamo:op|>input lang=English\n日本語';
+ r=s.complete(raw,opts,null);eq(r.status,0);eq(r.text,'Raw 日');eq(r.failed,false);
+ chunks=[];r=s.complete(raw,opts,p=>chunks.push(p));eq(r.status,0);eq(chunks.length,2);eq(new TextDecoder().decode(new Uint8Array([...chunks[0],...chunks[1]])),'Raw 日');
+ r=s.complete('',{},null);eq(r.status,21);eq(r.message,'empty prompt');rejects(()=>s.complete('a\0b',{},null));
+ const rawError=new Error('raw');r=s.complete(raw,opts,()=>{throw rawError});eq(r.failed,true);eq(r.error,rawError);eq(r.status,40);
  s.setAbortCallback(()=>false);r=s.generate(msgs,opts,null);eq(r.status,40);eq(r.failed,false);eq(m.chatLiveStrings(),0);
  const abortError=new Error('abort');s.setAbortCallback(()=>{throw abortError});r=s.generate(msgs,opts,null);eq(r.failed,true);eq(r.error,abortError);eq(r.status,40);
  s.setAbortCallback(null);r=s.generate(msgs,opts,()=>s.close());eq(r.failed,true);eq(r.error.message.includes('re-entry'),true);eq(m.chatLiveSessions(),1);

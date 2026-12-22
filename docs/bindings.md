@@ -689,7 +689,10 @@ rejected. Browser worker scheduling and backend availability still require the
 full WASM build/model gates.
 
 C# text chat is available through `ChatSession.Open`, `Generate`,
-`GenerateStreaming`, `CountTokens`, `Reset`, and the context/template/memory
+`GenerateStreaming`, `CompleteStreaming` (raw completion without a chat
+template, for models with their own prompt format such as PLaMo 3 Translate;
+special tokens in the prompt are parsed, so never paste user text in
+unescaped), `CountTokens`, `Reset`, and the context/template/memory
 queries. Pass the whole conversation to preserve native KV-prefix reuse.
 Streaming delivers owned raw UTF-8 byte chunks; concatenate before decoding.
 `CancellationToken` and registered abort predicates map native abort code 40

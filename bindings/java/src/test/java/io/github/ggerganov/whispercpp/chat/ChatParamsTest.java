@@ -202,12 +202,12 @@ class ChatParamsTest {
             "crispasr_chat_open_params_default", "crispasr_chat_generate_params_default",
             "crispasr_chat_open", "crispasr_chat_close", "crispasr_chat_reset",
             "crispasr_chat_generate", "crispasr_chat_generate_stream",
-            "crispasr_chat_set_abort_callback", "crispasr_chat_template_name",
+            "crispasr_chat_complete_stream", "crispasr_chat_set_abort_callback", "crispasr_chat_template_name",
             "crispasr_chat_n_ctx", "crispasr_chat_count_tokens",
             "crispasr_chat_memory_estimate", "crispasr_chat_string_free",
             "crispasr_chat_ai_disclosure_text",
         };
-        assertEquals(14, symbols.length, "the header exports fourteen entry points");
+        assertEquals(15, symbols.length, "the header exports fifteen entry points");
         NativeLibrary lib = NativeLibrary.getInstance("crispasr");
         for (String s : symbols) {
             assertNotNull(lib.getFunction(s), s);

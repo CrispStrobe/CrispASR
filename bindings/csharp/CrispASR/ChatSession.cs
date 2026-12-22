@@ -43,6 +43,7 @@ namespace CrispASR
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_reset(IntPtr session, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr crispasr_chat_generate(IntPtr session, IntPtr messages, UIntPtr n, ref GenerateParams options, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_generate_stream(IntPtr session, IntPtr messages, UIntPtr n, ref GenerateParams options, TokenCallback callback, IntPtr user, ref Error error);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_complete_stream(IntPtr session, IntPtr prompt, ref GenerateParams options, TokenCallback callback, IntPtr user, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern void crispasr_chat_set_abort_callback(IntPtr session, AbortCallback? callback, IntPtr user);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr crispasr_chat_template_name(IntPtr session);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_n_ctx(IntPtr session);
@@ -198,6 +199,26 @@ namespace CrispASR
                 ChatNative.TokenCallback cb = (text, _) => { if (Volatile.Read(ref callbackError) != null) return; inCallback = true; try { onToken(NativeMethods.CopyUtf8Bytes(text)); } catch (Exception x) { Capture(x); } finally { inCallback = false; } };
                 ChatNative.crispasr_chat_set_abort_callback(handle, abortNative, IntPtr.Zero);
                 try { int rc = ChatNative.crispasr_chat_generate_stream(handle, values.Pointer, (UIntPtr)messages.Count, ref p, cb, IntPtr.Zero, ref e); ThrowCallback(); Error(rc, e); }
+                finally { cancellation = default; GC.KeepAlive(cb); GC.KeepAlive(abortNative); }
+            }
+        }
+        /// <summary>
+        /// Raw completion: continue <paramref name="prompt"/> with NO chat template, delivering owned raw UTF-8 chunks as <see cref="GenerateStreaming"/> does.
+        /// For models with a prompt format of their own (PLaMo 3 Translate's PFML3). The prompt is tokenized as is: the model's BOS is prepended when its GGUF
+        /// asks for it and special tokens written in the text (e.g. <c>&lt;|plamo:tag|&gt;</c>) are parsed as such, so never paste user text in unescaped.
+        /// Stops at an end-of-generation token, a stop sequence or <c>MaxTokens</c>. Pass the whole context each time: the prefix shared with the previous
+        /// call stays in the KV cache. An empty prompt fails with native code 21; an embedded NUL throws <see cref="ArgumentException"/>. Cancellation,
+        /// callback rules and exception propagation are as for <see cref="GenerateStreaming"/>.
+        /// </summary>
+        public void CompleteStreaming(string prompt, Action<byte[]> onToken, ChatGenerateOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(prompt); ArgumentNullException.ThrowIfNull(onToken); Check(); lock (gate)
+            {
+                Check(); options ??= new ChatGenerateOptions(); using var text = new Utf8Pointers(new[] { prompt }); using var stops = new Utf8Pointers(options.Stop);
+                var p = options.Native(stops); var e = ChatNative.Error.Empty; cancellation = cancellationToken;
+                ChatNative.TokenCallback cb = (chunk, _) => { if (Volatile.Read(ref callbackError) != null) return; inCallback = true; try { onToken(NativeMethods.CopyUtf8Bytes(chunk)); } catch (Exception x) { Capture(x); } finally { inCallback = false; } };
+                ChatNative.crispasr_chat_set_abort_callback(handle, abortNative, IntPtr.Zero);
+                try { int rc = ChatNative.crispasr_chat_complete_stream(handle, Marshal.ReadIntPtr(text.Pointer), ref p, cb, IntPtr.Zero, ref e); ThrowCallback(); Error(rc, e); }
                 finally { cancellation = default; GC.KeepAlive(cb); GC.KeepAlive(abortNative); }
             }
         }

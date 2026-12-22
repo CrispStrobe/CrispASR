@@ -286,6 +286,11 @@ func Test_Chat_InteriorNulIsRejected(t *testing.T) {
 	assert.Error(err)
 	assert.Contains(err.Error(), "stop[1]")
 
+	// The raw-completion prompt is a C string too.
+	err = sess.CompleteStream("before\x00after", greedyChatParams(8), nil)
+	assert.Error(err)
+	assert.Contains(err.Error(), "prompt")
+
 	// ChatTemplate is refused before the model is touched.
 	open := whisper.DefaultChatOpenParams()
 	open.SetChatTemplate("{{ bos_token }}\x00{{ messages }}")
@@ -355,6 +360,43 @@ func Test_Chat_GenerateStream(t *testing.T) {
 	assert.NoError(err)
 	assert.Greater(nChunks, 0, "on_token never fired")
 	assert.Equal(oneShot, streamed.String(), "streamed text != one-shot text")
+}
+
+// Test_Chat_CompleteStream exercises the raw-completion path: no chat
+// template, the prompt continued as written. Greedy decoding of the same
+// prompt is reproducible whether the session re-prefills from scratch (after
+// Reset) or reuses the prompt prefix it already holds, and an empty prompt is
+// refused with the ABI's error.
+func Test_Chat_CompleteStream(t *testing.T) {
+	assert := assert.New(t)
+	sess := openChatSession(t)
+	params := greedyChatParams(12)
+	const prompt = "The days of the week are Monday, Tuesday,"
+
+	var first strings.Builder
+	nChunks := 0
+	err := sess.CompleteStream(prompt, params, func(chunk string) {
+		nChunks++
+		assert.True(utf8.ValidString(chunk), "chunk is not whole characters: %q", chunk)
+		first.WriteString(chunk)
+	})
+	assert.NoError(err)
+	assert.Greater(nChunks, 0, "on_token never fired")
+
+	// Same prompt again: the shared prefix stays in the KV cache.
+	var reused strings.Builder
+	assert.NoError(sess.CompleteStream(prompt, params, func(chunk string) { reused.WriteString(chunk) }))
+	assert.Equal(first.String(), reused.String(), "prefix reuse changed the greedy continuation")
+
+	assert.NoError(sess.Reset())
+	var fresh strings.Builder
+	assert.NoError(sess.CompleteStream(prompt, params, func(chunk string) { fresh.WriteString(chunk) }))
+	assert.Equal(first.String(), fresh.String(), "a fresh prefill changed the greedy continuation")
+	t.Logf("raw continuation: %q", first.String())
+
+	err = sess.CompleteStream("", params, nil)
+	assert.Error(err)
+	assert.Contains(err.Error(), "empty prompt")
 }
 
 // Test_Chat_GenerateStreamSplitMultibyte checks the same equality for a reply

@@ -862,7 +862,11 @@ the default bundle excludes chat. Check `chatAvailable()` before using
 `ChatSession`. `generate(messages, options, callbackOrNull)` returns
 `{status, text, message, failed, error}`: check both native `status` and callback
 `failed`. Stream callbacks receive owned `Uint8Array` pieces; concatenate before
-UTF-8 decoding. `setAbortCallback` returns true to continue, false to cancel.
+UTF-8 decoding. `complete(prompt, options, callbackOrNull)` is the raw
+completion (`crispasr_chat_complete_stream`, no chat template; special tokens in
+the prompt are parsed, so never paste user text in unescaped) and returns the
+same object; without a callback the text is collected into `text`.
+`setAbortCallback` returns true to continue, false to cancel.
 Callback exceptions are captured on the JS side and returned after native
 frames finish. Full native/browser/model and opt-in bundle-size gates are
 required separately from the tiny Embind probe. Threaded browser chat remains

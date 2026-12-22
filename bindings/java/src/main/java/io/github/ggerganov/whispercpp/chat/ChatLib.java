@@ -214,6 +214,15 @@ public interface ChatLib extends Library {
     int crispasr_chat_generate_stream(Pointer session, CMessage[] messages, SizeT nMessages,
             CGenerateParams params, OnTokenCallback onToken, Pointer user, ChatError err);
 
+    /**
+     * Raw completion with no chat template; 0 on clean completion, 21 for an
+     * empty prompt. The prompt is a {@code Pointer} marshalled with
+     * {@link ChatNative#cstring} for the reason given on
+     * {@link #crispasr_chat_open}.
+     */
+    int crispasr_chat_complete_stream(Pointer session, Pointer prompt, CGenerateParams params,
+            OnTokenCallback onToken, Pointer user, ChatError err);
+
     /** Register (or, with a NULL callback, clear) the abort predicate. */
     void crispasr_chat_set_abort_callback(Pointer session, AbortCallback cb, Pointer user);
 

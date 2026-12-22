@@ -114,6 +114,35 @@ int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, const crispasr_
     tail[0] = 'X';
     return 0;
 }
+// Raw completion: the prompt must arrive verbatim (special-token text and
+// non-ASCII intact); the reply is "Raw 日" with the last character split
+// across two chunks, the way a byte-fallback token run arrives.
+int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,
+                                      const crispasr_chat_generate_params* p, crispasr_chat_on_token cb, void* user,
+                                      crispasr_chat_error* e) {
+    if (!prompt || !*prompt) {
+        error(e, 21, "empty prompt");
+        return 21;
+    }
+    if (!ready(s, e))
+        return 40;
+    if (strcmp(prompt, "<|plamo:op|>input lang=English\n日本語")) {
+        error(e, 8, "prompt transport mismatch");
+        return 8;
+    }
+    if (p && p->n_stop && (p->n_stop != 1 || strcmp(p->stop[0], "STOP") || p->max_tokens != 7)) {
+        error(e, 9, "complete layout mismatch");
+        return 9;
+    }
+    char head[] = {'R', 'a', 'w', ' ', (char)0xe6, (char)0x97, 0}, tail[] = {(char)0xa5, 0};
+    cb(head, user);
+    head[0] = 'X';
+    if (!ready(s, e))
+        return 40;
+    cb(tail, user);
+    tail[0] = 'X';
+    return 0;
+}
 void crispasr_chat_set_abort_callback(crispasr_chat_session_t s, crispasr_chat_abort_callback cb, void* user) {
     s->abort = cb;
     s->user = user;
