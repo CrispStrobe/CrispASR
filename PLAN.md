@@ -962,7 +962,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   separately from CLI, and document unsupported streaming modes.
 
 - [ ] **VT04 — MOSS Local sampling and quantization stability (after VT01;
-  independent of VT02–03).** Compare upstream text/stop-channel sampling,
+  independent of VT02–03).** *(Sub-8-bit mixed-precision carve-outs landed in `examples/crispasr-quantize/main.cpp`: boundary blocks `llm.blk.{0,34,35}.*` promoted to Q8_0 and `.attn.v`/`.ffn.down` to Q6_K, opt-out via `CRISPASR_MOSS_LOCAL_QUANT_ALL=1`; full long-form EN/DE A/B corpus receipt remains open.)* Compare upstream text/stop-channel sampling,
   EOS/token-budget behavior and reference conditioning against the native
   implementation. Reproduce the documented Q4_K long-form runaway and
   isolate the failing stage; evaluate selective F16/Q8 retention rather
@@ -986,7 +986,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   multi-paragraph synthesis with drift and resource metrics. Never bypass
   existing cloning authorization or expose reference audio in diagnostics.
 
-- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).**
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
   Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
   and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
   separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
@@ -1000,7 +1000,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   artifacts with notices, no automatic download/default switch before
   approval. Unreleased production fine-tune is out of scope.
 
-- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).**
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
   Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
   architecture/config and codec compatibility; reuse native MOSS delay
   transformer and codec primitives where actually equivalent. Implement
