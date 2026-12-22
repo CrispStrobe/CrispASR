@@ -117,6 +117,16 @@ struct lfm3_audio_context {
     lfm3_hparams hp;
     ggml_context* wctx = nullptr;
     ggml_backend_buffer_t wbuf = nullptr;
+    ggml_backend_buffer_t wbuf_cpu = nullptr; // default-buft partition when weights are repacked
+    int n_repacked = 0;
+
+    // One graph allocator per graph shape, kept for the life of the context
+    // (playbook §2 Reference C). CRISPASR_LFM3_AUDIO_FRESH_ALLOC=1 restores a
+    // fresh allocator per call for A/B.
+    enum { GA_ENCODER = 0, GA_PREFILL, GA_DECODE, GA_EMBED, GA_COUNT };
+    ggml_gallocr_t ga[GA_COUNT] = {};
+    bool fresh_alloc = false;
+    bool split_embed = false; // CRISPASR_LFM3_AUDIO_SPLIT_EMBED=1: separate get_rows graph per decode token
     core_gguf::tensor_map tensors;
 
     // front end (CPU)
@@ -155,6 +165,19 @@ struct lfm3_audio_context {
     int max_ctx = 0;
     int n_past = 0;
 };
+
+static ggml_gallocr_t get_alloc(lfm3_audio_context* c, int slot) {
+    if (c->fresh_alloc)
+        return ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+    if (!c->ga[slot])
+        c->ga[slot] = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+    return c->ga[slot];
+}
+
+static void put_alloc(lfm3_audio_context* c, ggml_gallocr_t ga) {
+    if (c->fresh_alloc && ga)
+        put_alloc(c, ga);
+}
 
 // ===========================================================================
 // Loading
@@ -318,10 +341,38 @@ static void bind_layer(lfm3_audio_context* c, lfm3_layer& L, const char* prefix,
 static bool load_model(lfm3_audio_context* c, const char* path) {
     if (!load_hparams(c, path))
         return false;
-    core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, c->backend, "lfm3-audio", wl))
+    // Tensors used ONLY as src[0] of a 2-D MUL_MAT (never get_rows, view, or
+    // read back): the load_weights_repack() contract. llm.tok_embd is excluded
+    // because it is also the embedding table (get_rows).
+    auto is_matmul_weight = [](const char* name, void*) -> bool {
+        static const char* suffixes[] = {
+            ".conv.in_proj.weight", ".conv.out_proj.weight", ".attn.q.weight", ".attn.k.weight", ".attn.v.weight",
+            ".attn.o.weight",       ".attn.gate.weight",     ".ffn.w1.weight", ".ffn.w2.weight", ".ffn.w3.weight"};
+        const std::string n = name;
+        if (n == "enc.ds.lin_out.weight" || n == "proj.fc1.weight" || n == "proj.fc2.weight")
+            return true;
+        if (n.rfind("enc.blk.", 0) != 0 && n.rfind("llm.blk.", 0) != 0)
+            return false;
+        for (const char* suf : suffixes) {
+            const size_t l = std::strlen(suf);
+            if (n.size() > l && n.compare(n.size() - l, l, suf) == 0)
+                return true;
+        }
         return false;
+    };
+    // CRISPASR_LFM3_AUDIO_REPACK=1: ggml's interleaved CPU GEMM for the matmul
+    // weights (playbook §4; copies those weights out of the mmap).
+    const bool repack = core_cpu_backend::is_cpu(c->backend) && env_on("CRISPASR_LFM3_AUDIO_REPACK");
+    core_gguf::WeightLoad wl;
+    const bool loaded = repack ? core_gguf::load_weights_repack(path, c->backend, is_matmul_weight, nullptr,
+                                                                "lfm3-audio", wl, &c->n_repacked)
+                               : core_gguf::load_weights(path, c->backend, "lfm3-audio", wl);
+    if (!loaded)
+        return false;
+    if (repack && c->verbosity >= 1)
+        fprintf(stderr, "lfm3-audio: %d matmul weights repacked for the CPU GEMM\n", c->n_repacked);
     c->wctx = wl.ctx;
+    c->wbuf_cpu = wl.buf_cpu;
     c->wbuf = wl.buf;
     c->tensors = std::move(wl.tensors);
     auto R = [&](const char* n) { return core_gguf::require(c->tensors, n, "lfm3-audio"); };
@@ -675,11 +726,11 @@ static bool run_encoder(lfm3_audio_context* c, const float* mel, int T_mel, std:
     ggml_set_output(p);
     ggml_build_forward_expand(gf, p);
 
-    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+    ggml_gallocr_t ga = get_alloc(c, lfm3_audio_context::GA_ENCODER);
     if (!ga || !ggml_gallocr_alloc_graph(ga, gf)) {
         fprintf(stderr, "lfm3-audio: encoder graph allocation failed\n");
         if (ga)
-            ggml_gallocr_free(ga);
+            put_alloc(c, ga);
         ggml_free(g);
         return false;
     }
@@ -707,7 +758,7 @@ static bool run_encoder(lfm3_audio_context* c, const float* mel, int T_mel, std:
         core_cpu_backend::set_n_threads(c->backend, c->n_threads);
     if (ggml_backend_graph_compute(c->backend, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "lfm3-audio: encoder compute failed\n");
-        ggml_gallocr_free(ga);
+        put_alloc(c, ga);
         ggml_free(g);
         return false;
     }
@@ -719,14 +770,14 @@ static bool run_encoder(lfm3_audio_context* c, const float* mel, int T_mel, std:
     audio_embeds.resize((size_t)T * hp.hidden);
     if (p->ne[0] != hp.hidden || p->ne[1] != T) {
         fprintf(stderr, "lfm3-audio: projector output shape mismatch\n");
-        ggml_gallocr_free(ga);
+        put_alloc(c, ga);
         ggml_free(g);
         return false;
     }
     ggml_backend_tensor_get(p, audio_embeds.data(), 0, audio_embeds.size() * sizeof(float));
     if (cb)
         cb("proj_out", audio_embeds.data(), T, hp.hidden, ud);
-    ggml_gallocr_free(ga);
+    put_alloc(c, ga);
     ggml_free(g);
     *out_T_enc = T;
     (void)D;
@@ -738,7 +789,7 @@ static bool run_encoder(lfm3_audio_context* c, const float* mel, int T_mel, std:
 // state. embeds: (T, hidden) row-major. Returns last-position logits.
 // ===========================================================================
 
-static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std::vector<float>& logits,
+static bool run_backbone(lfm3_audio_context* c, const float* embeds, int32_t token, int T, std::vector<float>& logits,
                          lfm3_audio_stage_cb cb, void* ud) {
     const auto& hp = c->hp;
     const int H = hp.hidden, hd = hp.head_dim;
@@ -748,6 +799,7 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std:
         fprintf(stderr, "lfm3-audio: context %d exceeds allocated %d\n", Lk, c->max_ctx);
         return false;
     }
+    const double tb0 = now_ms();
     const int n_tensors = 8192;
     ggml_init_params ip = {n_tensors * ggml_tensor_overhead() + ggml_graph_overhead_custom(32768, false), nullptr,
                            true};
@@ -763,9 +815,19 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std:
         stages.push_back({name, s});
     };
 
-    ggml_tensor* inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, H, T);
-    ggml_set_input(inp);
-    ggml_tensor* x = inp;
+    // embeds == nullptr: one token id, embedded in-graph (no separate get_rows graph per step)
+    ggml_tensor* inp = nullptr;
+    ggml_tensor* tok = nullptr;
+    ggml_tensor* x;
+    if (embeds) {
+        inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, H, T);
+        ggml_set_input(inp);
+        x = inp;
+    } else {
+        tok = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
+        ggml_set_input(tok);
+        x = ggml_get_rows(g, c->tok_embd, tok);
+    }
     ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
     ggml_set_input(pos);
     ggml_tensor* mask_full = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lk, T);
@@ -831,15 +893,19 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std:
     ggml_set_output(lg);
     ggml_build_forward_expand(gf, lg);
 
-    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+    const double tb1 = now_ms();
+    ggml_gallocr_t ga = get_alloc(c, T > 1 ? lfm3_audio_context::GA_PREFILL : lfm3_audio_context::GA_DECODE);
     if (!ga || !ggml_gallocr_alloc_graph(ga, gf)) {
         fprintf(stderr, "lfm3-audio: backbone graph allocation failed\n");
         if (ga)
-            ggml_gallocr_free(ga);
+            put_alloc(c, ga);
         ggml_free(g);
         return false;
     }
-    ggml_backend_tensor_set(inp, embeds, 0, (size_t)H * T * sizeof(float));
+    if (inp)
+        ggml_backend_tensor_set(inp, embeds, 0, (size_t)H * T * sizeof(float));
+    else
+        ggml_backend_tensor_set(tok, &token, 0, sizeof(int32_t));
     {
         std::vector<int32_t> pv(T);
         for (int i = 0; i < T; i++)
@@ -862,7 +928,11 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std:
     }
     if (core_cpu_backend::is_cpu(c->backend))
         core_cpu_backend::set_n_threads(c->backend, c->n_threads);
+    const double tb2 = now_ms();
     const bool ok = ggml_backend_graph_compute(c->backend, gf) == GGML_STATUS_SUCCESS;
+    if (c->debug)
+        fprintf(stderr, "lfm3-audio: backbone T=%d Lk=%d nodes=%d build %.1f ms alloc+inputs %.1f ms compute %.1f ms\n",
+                T, Lk, ggml_graph_n_nodes(gf), tb1 - tb0, tb2 - tb1, now_ms() - tb2);
     if (ok) {
         for (const auto& s : stages) {
             std::vector<float> buf(ggml_nelements(s.t));
@@ -875,7 +945,7 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int T, std:
     } else {
         fprintf(stderr, "lfm3-audio: backbone compute failed\n");
     }
-    ggml_gallocr_free(ga);
+    put_alloc(c, ga);
     ggml_free(g);
     return ok;
 }
@@ -891,7 +961,7 @@ static bool embed_tokens(lfm3_audio_context* c, const std::vector<int32_t>& ids,
     ggml_tensor* e = ggml_get_rows(g, c->tok_embd, idx);
     ggml_set_output(e);
     ggml_build_forward_expand(gf, e);
-    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+    ggml_gallocr_t ga = get_alloc(c, lfm3_audio_context::GA_EMBED);
     bool ok = ga && ggml_gallocr_alloc_graph(ga, gf);
     if (ok) {
         ggml_backend_tensor_set(idx, ids.data(), 0, ids.size() * sizeof(int32_t));
@@ -901,8 +971,7 @@ static bool embed_tokens(lfm3_audio_context* c, const std::vector<int32_t>& ids,
         out.resize((size_t)n * H);
         ggml_backend_tensor_get(e, out.data(), 0, out.size() * sizeof(float));
     }
-    if (ga)
-        ggml_gallocr_free(ga);
+    put_alloc(c, ga);
     ggml_free(g);
     return ok;
 }
@@ -1012,7 +1081,7 @@ static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_
     reset_state(c);
 
     std::vector<float> logits;
-    if (!run_backbone(c, embeds.data(), T_prompt, logits, cb, ud))
+    if (!run_backbone(c, embeds.data(), -1, T_prompt, logits, cb, ud))
         return nullptr;
     if (cb)
         cb("llm_logits_last", logits.data(), 1, (int)logits.size(), ud);
@@ -1031,8 +1100,12 @@ static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_
         out.push_back(next);
         if (step + 1 == max_tokens)
             break;
-        if (!embed_tokens(c, {next}, e) || !run_backbone(c, e.data(), 1, logits, nullptr, nullptr))
+        if (c->split_embed) {
+            if (!embed_tokens(c, {next}, e) || !run_backbone(c, e.data(), -1, 1, logits, nullptr, nullptr))
+                return nullptr;
+        } else if (!run_backbone(c, nullptr, next, 1, logits, nullptr, nullptr)) {
             return nullptr;
+        }
     }
     const double t_dec = now_ms();
     if (cb) {
@@ -1073,6 +1146,8 @@ extern "C" struct lfm3_audio_context* lfm3_audio_init_from_file(const char* path
     c->n_threads = params.n_threads > 0 ? params.n_threads : 4;
     c->verbosity = params.verbosity;
     c->debug = env_on("CRISPASR_LFM3_AUDIO_DEBUG");
+    c->fresh_alloc = env_on("CRISPASR_LFM3_AUDIO_FRESH_ALLOC");
+    c->split_embed = env_on("CRISPASR_LFM3_AUDIO_SPLIT_EMBED");
     c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
     if (!c->backend)
         c->backend = core_cpu_backend::init();
@@ -1094,8 +1169,13 @@ extern "C" void lfm3_audio_free(struct lfm3_audio_context* c) {
         ggml_backend_buffer_free(c->sbuf);
     if (c->sctx)
         ggml_free(c->sctx);
+    for (auto& ga : c->ga)
+        if (ga)
+            ggml_gallocr_free(ga);
     if (c->wbuf)
         core_gguf::release_weight_buffer(c->wbuf);
+    if (c->wbuf_cpu)
+        core_gguf::release_weight_buffer(c->wbuf_cpu);
     if (c->wctx)
         ggml_free(c->wctx);
     if (c->backend)

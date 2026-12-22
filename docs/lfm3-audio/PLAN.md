@@ -124,4 +124,20 @@ with forward hooks; prompt built by the HF processor's `apply_chat_template`.
 
 ## Environment variables
 
-(added as the runtime grows)
+| Variable | Default | Effect |
+|---|---|---|
+| `CRISPASR_LFM3_AUDIO_DEBUG=1` | off | stage timing summary + per-graph build/alloc/compute ms |
+| `CRISPASR_LFM3_AUDIO_KV_F16=1` | off (F32 KV) | F16 KV cache |
+| `CRISPASR_LFM3_AUDIO_REPACK=1` | off | CPU: matmul weights into ggml's repacked (interleaved) GEMM buffer type |
+| `CRISPASR_LFM3_AUDIO_FRESH_ALLOC=1` | off | legacy: new gallocr per graph (default keeps one per graph shape) |
+| `CRISPASR_LFM3_AUDIO_SPLIT_EMBED=1` | off | legacy: separate get_rows graph per decode token (default embeds in the step graph) |
+
+## Performance (before any default flip)
+
+Graph build + gallocr ≈ 1–3 ms per decode step against 450–770 ms of compute
+(VPS, q4_k, 4 threads, loaded box), so a bucketed step-graph cache cannot pay
+here (core/step_graph_cache.h header: the lever only pays when prep is a large
+share of a step). Compute is the lever. First local look (noisy box, 1 run):
+`REPACK=1` prefill 12.7 s → 5.7 s (158 tok), encoder 3.1 → 2.3 s, decode
+inconclusive under load. Clean A/B: `tools/ci-heavy/lfm3_audio_bench.py`
+(GH heavy-cpu, interleaved arms, median of 3, transcript-identity gate).

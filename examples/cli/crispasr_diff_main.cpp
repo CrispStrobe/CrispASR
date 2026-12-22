@@ -9564,8 +9564,15 @@ int main(int argc, char** argv) {
                 c->n_fail++;
         };
 
-        char* text = lfm3_audio_run_staged(ctx, samples.data(), (int)samples.size(), sys.c_str(), ref_mel, ref_T_mel, 0,
-                                           stage_cb, &cap);
+        // Decode exactly as many tokens as the reference was allowed to.
+        int max_new = 0;
+        {
+            const std::string mn = ref.meta("max_new_tokens");
+            if (!mn.empty())
+                max_new = std::atoi(mn.c_str());
+        }
+        char* text = lfm3_audio_run_staged(ctx, samples.data(), (int)samples.size(), sys.c_str(), ref_mel, ref_T_mel,
+                                           max_new, stage_cb, &cap);
         n_pass += cap.n_pass;
         n_fail += cap.n_fail;
         n_skip += cap.n_skip;
@@ -9593,9 +9600,16 @@ int main(int argc, char** argv) {
                 n_skip++;
             } else {
                 printf("  transcript (ref) : %s\n", ref_text.c_str());
-                const bool same = ref_text == text;
+                // HF decode keeps the leading space of the first byte-level token; the
+                // runtime trims surrounding whitespace for CLI output.
+                auto trim = [](const std::string& x) {
+                    const size_t b0 = x.find_first_not_of(" \t\n");
+                    const size_t e0 = x.find_last_not_of(" \t\n");
+                    return b0 == std::string::npos ? std::string() : x.substr(b0, e0 - b0 + 1);
+                };
+                const bool same = trim(ref_text) == trim(text);
                 printf("%s transcript              %s\n", same ? "[PASS]" : "[FAIL]",
-                       same ? "byte-identical" : "differs");
+                       same ? "identical (surrounding whitespace trimmed)" : "differs");
                 (same ? n_pass : n_fail)++;
             }
             free(text);
