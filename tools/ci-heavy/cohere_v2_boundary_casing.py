@@ -280,6 +280,12 @@ def check_case(case, off, on):
     elif exp == "UPPER":
         if not strip_word(bw["on"])[:1].isupper():
             fails.append(f"noun lost its capital: {bw['on']!r}")
+    elif re.search(r"[.?!\u2026]['\"\u201c\u201d)\]]*$", bw["prev"]):
+        # The chunk before the cut ends with a period the model added there: that boundary is a sentence end for
+        # the repair (which may only change case), so the capital is consistent and must stay.
+        v["prev_ends_sentence"] = True
+        if bw["on"] != bw["off"]:
+            fails.append(f"changed after a sentence-final previous chunk: {bw['off']!r} -> {bw['on']!r}")
     else:
         if strip_word(bw["on"]) != exp:
             fails.append(f"ON boundary word {bw['on']!r}, expected {exp!r}")
