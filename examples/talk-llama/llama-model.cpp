@@ -1423,6 +1423,7 @@ void llama_model::load_hparams(llama_model_loader& ml) {
     } break;
     case LLM_ARCH_PLAMO3: {
         ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+        ml.get_key(LLM_KV_ROPE_SCALING_YARN_TRUNCATE, hparams.yarn_truncate, false);
         const bool found_swa = ml.get_key(LLM_KV_ATTENTION_SLIDING_WINDOW, hparams.n_swa, false);
         if (found_swa && hparams.n_swa > 0) {
             hparams.swa_type = LLAMA_SWA_TYPE_STANDARD;

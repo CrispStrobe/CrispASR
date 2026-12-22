@@ -77,6 +77,9 @@ enum llama_vocab_type {
     LLAMA_VOCAB_TYPE_UGM = 4,    // T5 tokenizer based on Unigram
     LLAMA_VOCAB_TYPE_RWKV = 5,   // RWKV tokenizer based on greedy tokenization
     LLAMA_VOCAB_TYPE_PLAMO2 = 6, // PLaMo-2 tokenizer based on Aho-Corasick with dynamic programming
+    // 7 is LLAMA_VOCAB_TYPE_TEST upstream (not vendored); the value is kept so
+    // the numbering matches ggml-org/llama.cpp (PR #30045).
+    LLAMA_VOCAB_TYPE_PLAMO3 = 8, // PLaMo-3 tokenizer with pre-segmentation and dynamic programming
 };
 
 enum llama_rope_type {

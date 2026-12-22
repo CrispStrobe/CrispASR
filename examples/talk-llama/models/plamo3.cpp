@@ -63,10 +63,13 @@ llm_build_plamo3<iswa>::llm_build_plamo3(const llama_model& model, const llm_gra
         Kcur = build_norm(Kcur, model.layers[il].attn_k_norm, NULL, LLM_NORM_RMS, il);
         cb(Kcur, "attn_k_norm", il);
 
+        // yarn_truncate: ggml-org/llama.cpp PR #30337 (HF YaRN truncate=False).
         Qcur = ggml_rope_ext(ctx0, Qcur, inp_pos, nullptr, n_rot, rope_type, n_ctx_orig, freq_base_l, freq_scale_l,
                              ext_factor, attn_factor, beta_fast, beta_slow);
+        ggml_rope_set_truncate(Qcur, hparams.yarn_truncate);
         Kcur = ggml_rope_ext(ctx0, Kcur, inp_pos, nullptr, n_rot, rope_type, n_ctx_orig, freq_base_l, freq_scale_l,
                              ext_factor, attn_factor, beta_fast, beta_slow);
+        ggml_rope_set_truncate(Kcur, hparams.yarn_truncate);
 
         const float attn_scale = 1.0f / sqrtf(float(head_dim_q));
 

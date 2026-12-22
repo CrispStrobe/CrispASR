@@ -1683,6 +1683,17 @@ constexpr Entry k_registry[] = {
     {"index-translate", "Index-Translate-2B.Q4_K_M.gguf",
      "https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF/resolve/main/Index-Translate-2B.Q4_K_M.gguf",
      "~1.3 GB", nullptr, nullptr},
+    // PLaMo 3 Translate 0.8B (#745), Preferred Networks' own GGUF. Prompted in
+    // its PFML3 format, not a chat template (crispasr_plamo_translate.h). Its
+    // licence is gated: acceptance tag `plamo-community-license`.
+    {"plamo-3-translate", "plamo-3-translate-0.8b-Q4_K_M.gguf",
+     "https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/main/plamo-3-translate-0.8b-Q4_K_M.gguf",
+     "~573 MB", nullptr, nullptr, nullptr,
+     "plamo-community-license — PLaMo Community License "
+     "(https://plamo.preferredai.jp/info/plamo-community-license-en): personal and non-commercial use free; "
+     "commercial use requires registering with PFN (https://forms.gle/mTL8tBLrMYXKNZD56) when revenue is 1 billion "
+     "yen or less, a separate licence above that; redistribution must include the licence and \"Built with PLaMo\", "
+     "and derived model names must contain \"PLaMo\""},
     // Kokoro-82M: official baseline + English default voice. The German
     // backbone + German default voice ride along via k_extras (see below)
     // so users running `-m auto --backend kokoro` get a working multilingual
@@ -2374,6 +2385,9 @@ static bool license_requires_acceptance_tag(const std::string& tag) {
     if (tag.rfind("llama", 0) == 0)
         return true;
     if (tag.rfind("openrail", 0) == 0 || tag.rfind("creativeml-openrail", 0) == 0)
+        return true;
+    // PLaMo 3 Translate (#745): commercial use needs registration with PFN.
+    if (tag == "plamo-community-license")
         return true;
     static const char* restricted[] = {
         "gemma",       "gemma-terms",      "qwen-research",   "mistral-ai-research",       "lfm1.0", "lfm-open-1.0",

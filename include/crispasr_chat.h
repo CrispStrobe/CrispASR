@@ -234,6 +234,24 @@ CRISPASR_CHAT_API int32_t crispasr_chat_generate_stream(crispasr_chat_session_t 
                                                         crispasr_chat_error* err);
 
 // ---------------------------------------------------------------------------
+// Raw completion (no chat template)
+// ---------------------------------------------------------------------------
+// For models driven by a prompt format of their own rather than a chat
+// template (PLaMo 3 Translate's PFML3). `prompt` is tokenized as is: the
+// model's BOS is prepended when its GGUF asks for it, and special tokens
+// written in the text (e.g. `<|plamo:tag|>`) are parsed as such, so text
+// from users must not be pasted in unescaped. Generation stops at an
+// end-of-generation token of the model, a stop sequence, or `max_tokens`;
+// streaming, return codes and cancellation are as for
+// `crispasr_chat_generate_stream`. Like a chat call, `prompt` should be the
+// whole context each time: the tokens it shares with the previous call stay
+// in the KV cache and only the rest is decoded.
+CRISPASR_CHAT_API int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,
+                                                        const crispasr_chat_generate_params* params,
+                                                        crispasr_chat_on_token on_token, void* user,
+                                                        crispasr_chat_error* err);
+
+// ---------------------------------------------------------------------------
 // Cancellation
 // ---------------------------------------------------------------------------
 // Returned by `crispasr_chat_generate_stream`, and written to `err.code` by

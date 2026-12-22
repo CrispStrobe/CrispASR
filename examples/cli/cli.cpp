@@ -1548,20 +1548,23 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "  --live-translate                  [%-7s] live microphone transcription + sentence-by-sentence "
             "translation (implies --mic --stream --vad; pair with -l SRC and --tr-tl TGT)\n",
             params.live_translate ? "true" : "false");
-    fprintf(out,
-            "  --translate-model FNAME           [%-7s] text translator (m2m100 / marian / madlad GGUF, or 'auto') run "
-            "behind a streaming recogniser; enables translation on --stream / --mic too\n",
-            params.translate_model.c_str());
+    fprintf(
+        out,
+        "  --translate-model FNAME           [%-7s] text translator (m2m100 / marian / madlad GGUF, a translation LLM "
+        "hy-mt2 / index-translate / plamo-3-translate, or 'auto') run behind a streaming recogniser; enables "
+        "translation on --stream / --mic too, and serves --text when it is a translation LLM\n",
+        params.translate_model.c_str());
     fprintf(
         out,
         "  --translate-backend NAME          [%-7s] translator: m2m100, marian, madlad, or llm (a translation chat LLM "
         "GGUF such as Hy-MT2); default: detect from the model\n",
         params.translate_backend.c_str());
-    fprintf(out, "  --translate-prompt TEXT                     llm translator prompt: hy-mt2, index-translate, or a "
-                 "template with {src} {tgt} {text} (default: by model file name, else hy-mt2)\n");
+    fprintf(out, "  --translate-prompt TEXT                     llm translator prompt: hy-mt2, index-translate, plamo "
+                 "(PLaMo 3 Translate, PFML3), or a template with {src} {tgt} {text} (default: by model file name, "
+                 "else hy-mt2)\n");
     fprintf(out, "  --translate-revise MODEL                    live translation slow pass: re-translate each finished "
-                 "paragraph with this translation LLM (hy-mt2, index-translate, or a GGUF) and replace the fast "
-                 "translations\n");
+                 "paragraph with this translation LLM (hy-mt2, index-translate, plamo-3-translate, or a GGUF) and "
+                 "replace the fast translations\n");
     fprintf(out, "  --translate-revise-asr MODEL                with --translate-revise: re-transcribe each finished "
                  "utterance with this slower recogniser first (a GGUF or a registry name, e.g. canary)\n");
     fprintf(out,
@@ -1844,7 +1847,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     // Text-to-text translation (m2m100)
     fprintf(out, "\nText-to-text translation (m2m100) options:\n");
     fprintf(out, "             --text \"TEXT\"           translate TEXT and write result to stdout "
-                 "(use with --backend m2m100; pair with -sl / -tl)\n");
+                 "(use with --backend m2m100, or --translate-model hy-mt2 / index-translate / plamo-3-translate; "
+                 "pair with -sl / -tl)\n");
     fprintf(out, "             --tr-sl LANG / --tr-tl LANG\n"
                  "                                        translator-stage source/target language "
                  "(falls back to -sl / -tl); only needed for 2-stage pipelines where the primary "
@@ -3018,6 +3022,16 @@ int main(int argc, char** argv) {
     // detection — otherwise the beat-this GGUF is handed to
     // whisper_model_load, which rejects it as "invalid model data (bad magic)".
     if (params.beats) {
+        return crispasr_run_backend(params);
+    }
+
+    // `--text` through a translation LLM (--translate-model hy-mt2 /
+    // index-translate / plamo-3-translate, or --translate-backend llm): no
+    // recogniser model, so route before any ASR backend detection.
+    if (!params.text_input.empty() &&
+        (params.translate_model == "hy-mt2" || params.translate_model == "index-translate" ||
+         params.translate_model == "plamo-3-translate" || params.translate_backend == "llm" ||
+         params.translate_backend == "chat")) {
         return crispasr_run_backend(params);
     }
 
