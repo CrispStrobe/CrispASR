@@ -73,6 +73,7 @@ void main() {
       'crispasr_chat_reset',
       'crispasr_chat_generate',
       'crispasr_chat_generate_stream',
+      'crispasr_chat_complete_stream',
       'crispasr_chat_set_abort_callback',
       'crispasr_chat_template_name',
       'crispasr_chat_n_ctx',

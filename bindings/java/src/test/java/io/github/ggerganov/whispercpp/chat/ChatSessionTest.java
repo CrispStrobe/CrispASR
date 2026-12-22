@@ -239,6 +239,37 @@ class ChatSessionTest {
         assertArrayEqualsBytes(oneShot, streamed.toString());
     }
 
+    /**
+     * The raw-completion path: no chat template, the prompt continued as
+     * written. Greedy output is the same whether the session reuses the prompt
+     * prefix it already holds or re-prefills after a reset, and an empty or
+     * NUL-bearing prompt is refused.
+     */
+    @Test
+    void completeStreamIsReproducibleAcrossPrefixReuse() {
+        String prompt = "The days of the week are Monday, Tuesday,";
+        final StringBuilder first = new StringBuilder();
+        final List<String> chunks = new ArrayList<String>();
+        session.completeStream(prompt, greedy(12), chunk -> {
+            chunks.add(chunk);
+            first.append(chunk);
+        });
+        assertFalse(chunks.isEmpty(), "the stream delivered nothing");
+
+        StringBuilder reused = new StringBuilder();
+        session.completeStream(prompt, greedy(12), reused::append);
+        assertEquals(first.toString(), reused.toString(), "prefix reuse changed the greedy continuation");
+
+        session.reset();
+        StringBuilder fresh = new StringBuilder();
+        session.completeStream(prompt, greedy(12), fresh::append);
+        assertEquals(first.toString(), fresh.toString(), "a fresh prefill changed the greedy continuation");
+
+        assertThrows(ChatException.class, () -> session.completeStream("", greedy(4), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> session.completeStream("a\u0000b", greedy(4), null));
+    }
+
     @Test
     void countTokensIsPositiveAndMonotone() {
         // An EMPTY message list counts the template's own opening. Never an

@@ -4866,6 +4866,11 @@ def _chat_lib(lib_path: Optional[str] = None):
         ChatSession._ON_TOKEN_CB_TYPE, ctypes.c_void_p, err_p,
     ]
     lib.crispasr_chat_generate_stream.restype = ctypes.c_int32
+    lib.crispasr_chat_complete_stream.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, gen_p,
+        ChatSession._ON_TOKEN_CB_TYPE, ctypes.c_void_p, err_p,
+    ]
+    lib.crispasr_chat_complete_stream.restype = ctypes.c_int32
     lib.crispasr_chat_set_abort_callback.argtypes = [
         ctypes.c_void_p, ChatSession._ABORT_CB_TYPE, ctypes.c_void_p,
     ]
@@ -5300,6 +5305,61 @@ class ChatSession:
             repeat_penalty=repeat_penalty, repeat_last_n=repeat_last_n,
             seed=seed, stop=stop, prefill_only=prefill_only)
         msgs, _msg_keep = _chat_messages(messages)
+        self._stream(
+            "generate_stream", "crispasr_chat_generate_stream", on_token, should_continue,
+            lambda handle, token_cb, err: self._lib.crispasr_chat_generate_stream(
+                handle, msgs, len(msgs), ctypes.byref(params), token_cb, None, ctypes.byref(err)))
+
+    def complete_stream(
+        self, prompt: str, on_token: Callable[[str], None], *,
+        should_continue: Optional[Callable[[], bool]] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        top_k: Optional[int] = None,
+        top_p: Optional[float] = None,
+        min_p: Optional[float] = None,
+        repeat_penalty: Optional[float] = None,
+        repeat_last_n: Optional[int] = None,
+        seed: Optional[int] = None,
+        stop: Optional[List[str]] = None,
+        prefill_only: Optional[bool] = None,
+    ) -> None:
+        """Raw completion: continue ``prompt`` with NO chat template applied.
+
+        For models driven by a prompt format of their own rather than a chat
+        template (PLaMo 3 Translate's PFML3). ``prompt`` is tokenized as is:
+        the model's BOS is prepended when its GGUF asks for it, and special
+        tokens written in the text (e.g. ``<|plamo:tag|>``) are parsed as
+        such, so text from users must not be pasted in unescaped. Generation
+        stops at an end-of-generation token of the model, a stop sequence, or
+        ``max_tokens``.
+
+        Pass the whole context each time, as with a chat call: the tokens it
+        shares with the previous call stay in the KV cache and only the rest
+        is decoded. An empty prompt raises :class:`RuntimeError` (the ABI's
+        code 21); one holding an interior NUL raises :class:`ValueError`.
+
+        Streaming, chunk assembly, ``should_continue`` polarity, exception
+        capture, the one-call-at-a-time rule and :class:`ChatAborted` behave
+        exactly as on :meth:`generate_stream`, including the stop-sequence
+        caveat: the chunk a stop match lands in has already been delivered.
+        """
+        params, _keep = _chat_generate_params(
+            self._lib, max_tokens=max_tokens, temperature=temperature,
+            top_k=top_k, top_p=top_p, min_p=min_p,
+            repeat_penalty=repeat_penalty, repeat_last_n=repeat_last_n,
+            seed=seed, stop=stop, prefill_only=prefill_only)
+        prompt_bytes = _chat_cstr(prompt, "prompt")
+        self._stream(
+            "complete_stream", "crispasr_chat_complete_stream", on_token, should_continue,
+            lambda handle, token_cb, err: self._lib.crispasr_chat_complete_stream(
+                handle, prompt_bytes, ctypes.byref(params), token_cb, None, ctypes.byref(err)))
+
+    def _stream(self, method: str, c_name: str, on_token, should_continue, invoke) -> None:
+        """Shared body of the streaming entry points: ``invoke(handle,
+        token_cb, err)`` makes the native call; everything around it —
+        UTF-8 chunk assembly, the abort trampoline's lifetime, the
+        one-call-at-a-time lock and exception re-raising — is identical."""
         err = _ChatErrorAbi()
         state = _ChatCallbackState()
 
@@ -5323,14 +5383,12 @@ class ChatSession:
         # A local, and only a local: this frame outlives the native call it is
         # handed to, which is exactly the span C may call through it.
         token_cb = ChatSession._ON_TOKEN_CB_TYPE(_token_trampoline)
-        with self._use("generate_stream") as handle:
-            self._enter_call("generate_stream")
+        with self._use(method) as handle:
+            self._enter_call(method)
             try:
                 abort_cb = self._register_abort(handle, should_continue, state)
                 try:
-                    rc = self._lib.crispasr_chat_generate_stream(
-                        handle, msgs, len(msgs), ctypes.byref(params),
-                        token_cb, None, ctypes.byref(err))
+                    rc = invoke(handle, token_cb, err)
                 finally:
                     self._clear_abort(handle, should_continue)
                     # C no longer holds either pointer, so both trampolines may go.
@@ -5350,7 +5408,7 @@ class ChatSession:
         if state.error is not None:
             raise state.error
         if rc != 0:
-            _chat_raise(err, "crispasr_chat_generate_stream failed", rc)
+            _chat_raise(err, f"{c_name} failed", rc)
 
     def _init_state(self) -> None:
         """The session state that exists before — and independently of — the

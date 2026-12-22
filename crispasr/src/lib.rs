@@ -5420,25 +5420,107 @@ impl ChatSession {
     ) -> Result<(), ChatError> {
         let msgs = raw_messages(messages)?;
         let gp = params.to_raw()?;
+        self.stream_raw(
+            &mut on_token,
+            "crispasr_chat_generate_stream failed",
+            |on_token, user, err| unsafe {
+                crispasr_sys::crispasr_chat_generate_stream(
+                    self.handle,
+                    msgs.raw.as_ptr(),
+                    msgs.raw.len(),
+                    &gp.params,
+                    on_token,
+                    user,
+                    err,
+                )
+            },
+        )
+    }
+
+    /// Raw completion with the ABI's default sampler settings — see
+    /// [`Self::complete_stream_with_options`].
+    pub fn complete_stream<F: FnMut(&str)>(
+        &self,
+        prompt: &str,
+        on_token: F,
+    ) -> Result<(), ChatError> {
+        self.complete_stream_with_options(prompt, &ChatGenerateOptions::default(), on_token)
+    }
+
+    /// Raw completion: continue `prompt` with NO chat template applied,
+    /// streaming the text through `on_token`.
+    ///
+    /// For models driven by a prompt format of their own rather than a chat
+    /// template (PLaMo 3 Translate's PFML3). `prompt` is tokenized as is: the
+    /// model's BOS is prepended when its GGUF asks for it, and special tokens
+    /// written in the text (e.g. `<|plamo:tag|>`) are parsed as such, so text
+    /// from users must not be pasted in unescaped. Generation stops at an
+    /// end-of-generation token of the model, a stop sequence, or
+    /// `max_tokens`.
+    ///
+    /// Pass the whole context each time, as with a chat call: the tokens it
+    /// shares with the previous call stay in the KV cache and only the rest
+    /// is decoded. An empty prompt fails with [`ChatError::Failed`] (ABI code
+    /// 21), as does one holding an interior NUL.
+    ///
+    /// Chunking, the stop-sequence caveat, panics from `on_token` and
+    /// cancellation through [`Self::with_abort_callback`] behave exactly as on
+    /// [`Self::generate_stream_with_options`].
+    pub fn complete_stream_with_options<F: FnMut(&str)>(
+        &self,
+        prompt: &str,
+        params: &ChatGenerateOptions,
+        mut on_token: F,
+    ) -> Result<(), ChatError> {
+        let prompt =
+            CString::new(prompt).map_err(|e| ChatError::Failed(format!("prompt NUL: {e}")))?;
+        let gp = params.to_raw()?;
+        self.stream_raw(
+            &mut on_token,
+            "crispasr_chat_complete_stream failed",
+            |on_token, user, err| unsafe {
+                crispasr_sys::crispasr_chat_complete_stream(
+                    self.handle,
+                    prompt.as_ptr(),
+                    &gp.params,
+                    on_token,
+                    user,
+                    err,
+                )
+            },
+        )
+    }
+
+    /// Shared body of the streaming entry points: `call` makes the native
+    /// call with the token trampoline, its `user` word and the error struct;
+    /// the UTF-8 assembly, panic capture and error mapping around it are
+    /// identical for both.
+    fn stream_raw<C>(
+        &self,
+        on_token: &mut dyn FnMut(&str),
+        fallback: &str,
+        call: C,
+    ) -> Result<(), ChatError>
+    where
+        C: FnOnce(
+            crispasr_sys::CrispasrChatOnToken,
+            *mut c_void,
+            *mut crispasr_sys::CrispasrChatError,
+        ) -> i32,
+    {
         self.token_failed.set(false);
         let mut state = TokenState {
-            on_token: &mut on_token,
+            on_token,
             failed: &self.token_failed,
             panic: None,
             pending: Vec::new(),
         };
         let mut err = crispasr_sys::CrispasrChatError::default();
-        let rc = unsafe {
-            crispasr_sys::crispasr_chat_generate_stream(
-                self.handle,
-                msgs.raw.as_ptr(),
-                msgs.raw.len(),
-                &gp.params,
-                Some(token_trampoline),
-                &mut state as *mut TokenState as *mut c_void,
-                &mut err,
-            )
-        };
+        let rc = call(
+            Some(token_trampoline),
+            &mut state as *mut TokenState as *mut c_void,
+            &mut err,
+        );
         // Whatever is still buffered belongs to the caller, aborted run or
         // not; `flush` is a no-op once the closure has panicked.
         state.flush();
@@ -5447,11 +5529,7 @@ impl ChatSession {
             resume_unwind(p);
         }
         if rc != 0 {
-            return Err(ChatError::from_raw(
-                &err,
-                rc,
-                "crispasr_chat_generate_stream failed",
-            ));
+            return Err(ChatError::from_raw(&err, rc, fallback));
         }
         Ok(())
     }

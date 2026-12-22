@@ -109,7 +109,7 @@ main-branch changes require the matching native library and are not in v0.8.43.
 
 - `CrispASR` — Whisper-compatible high-level API
 - `Session` — unified API across all backends compiled into `libcrispasr`
-- `ChatSession` — text → text chat over a GGUF chat model: one-shot and streaming generation, prompt-token counting, and cancellation through an abort predicate
+- `ChatSession` — text → text chat over a GGUF chat model: one-shot and streaming generation, raw completion without a chat template (`complete_stream`, for models with their own prompt format such as PLaMo 3 Translate), prompt-token counting, and cancellation through an abort predicate
 - `align_words(...)` — word-level CTC alignment
 - `free_aligner_cache(...)` — release the process-wide forced-aligner cache
 - `diarize_segments(...)` — speaker diarization (energy / xcorr / vad-turns / pyannote / FoxNose)

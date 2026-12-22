@@ -1978,6 +1978,12 @@ int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, const crispasr_
     STUB_ABORT();
     return 0;
 }
+int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,
+                                      const crispasr_chat_generate_params* params, crispasr_chat_on_token on_token,
+                                      void* user, crispasr_chat_error* err) {
+    STUB_ABORT();
+    return 0;
+}
 void crispasr_chat_set_abort_callback(crispasr_chat_session_t s, crispasr_chat_abort_callback cb, void* user) {
     STUB_ABORT();
 }

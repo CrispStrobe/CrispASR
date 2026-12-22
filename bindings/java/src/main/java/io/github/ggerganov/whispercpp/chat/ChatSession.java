@@ -389,46 +389,114 @@ public final class ChatSession implements AutoCloseable {
      * @throws IllegalArgumentException if a role, content or stop sequence holds
      *                                  an interior NUL
      */
-    public void generateStream(List<ChatMessage> messages, ChatGenerateParams params,
+    public void generateStream(final List<ChatMessage> messages, ChatGenerateParams params,
             TokenListener onToken) {
         synchronized (lock) {
-            Pointer h = requireOpen("crispasr_chat_generate_stream");
+            final Pointer h = requireOpen("crispasr_chat_generate_stream");
             List<Memory> owned = new ArrayList<Memory>();
-            ChatLib.CMessage[] cmsgs = toNative(messages, owned);
-            ChatLib.CGenerateParams cp =
+            final ChatLib.CMessage[] cmsgs = toNative(messages, owned);
+            final ChatLib.CGenerateParams cp =
                     (params == null ? new ChatGenerateParams() : params).toNative(owned);
 
-            final CallState state = new CallState(onToken, predicate);
-            ChatLib.OnTokenCallback tokenCallback = new ChatLib.OnTokenCallback() {
+            stream(h, onToken, owned, "crispasr_chat_generate_stream failed", new NativeStream() {
                 @Override
-                public void invoke(Pointer utf8Chunk, Pointer user) {
-                    state.deliver(utf8Chunk);
+                public int call(ChatLib.OnTokenCallback cb, ChatLib.ChatError err) {
+                    return ChatLib.INSTANCE.crispasr_chat_generate_stream(h, cmsgs, size(messages), cp,
+                            cb, Pointer.NULL, err);
                 }
-            };
-            ChatLib.ChatError err = new ChatLib.ChatError();
-            int rc;
-            liveTokenCallback = tokenCallback;
-            try {
-                arm(h, state);
-                rc = ChatLib.INSTANCE.crispasr_chat_generate_stream(h, cmsgs, size(messages), cp,
-                        tokenCallback, Pointer.NULL, err);
-            } finally {
-                disarm(h);
-                liveTokenCallback = null;
-                owned.clear();
-            }
+            });
+        }
+    }
 
-            // The tail of a character the generation stopped inside is handed
-            // over rather than dropped, now that no C frame is on the stack.
-            state.flush();
-            state.rethrow();
-            if (rc != 0) {
-                throw ChatNative.error("crispasr_chat_generate_stream failed", err, rc);
-            }
+    /**
+     * Raw completion: continue {@code prompt} with NO chat template applied,
+     * delivering the text chunk by chunk as
+     * {@link #generateStream(List, ChatGenerateParams, TokenListener)} does.
+     *
+     * <p>For models driven by a prompt format of their own rather than a chat
+     * template (PLaMo 3 Translate's PFML3). {@code prompt} is tokenized as is:
+     * the model's BOS is prepended when its GGUF asks for it, and special
+     * tokens written in the text (e.g. {@code <|plamo:tag|>}) are parsed as
+     * such, so text from users must not be pasted in unescaped. Generation
+     * stops at an end-of-generation token of the model, a stop sequence, or
+     * {@code maxTokens}.
+     *
+     * <p>Pass the whole context each time, as with a chat call: the tokens it
+     * shares with the previous call stay in the KV cache and only the rest is
+     * decoded. Chunking, the stop-sequence caveat, listener exceptions and
+     * cancellation behave exactly as on {@code generateStream}.
+     *
+     * @param prompt  the whole raw context, in the model's own prompt format
+     * @param params  sampler options, or null for the ABI defaults
+     * @param onToken the listener, or null to run with no streaming delivery
+     * @throws ChatException            if the C side reports a failure,
+     *                                  including an empty prompt (code 21)
+     * @throws ChatAbortedException     if a registered predicate cancelled the run
+     * @throws IllegalStateException    if the session is closed
+     * @throws IllegalArgumentException if the prompt or a stop sequence holds
+     *                                  an interior NUL
+     */
+    public void completeStream(String prompt, ChatGenerateParams params, TokenListener onToken) {
+        synchronized (lock) {
+            final Pointer h = requireOpen("crispasr_chat_complete_stream");
+            List<Memory> owned = new ArrayList<Memory>();
+            final Pointer cprompt = ChatNative.cstring(prompt, "prompt", owned);
+            final ChatLib.CGenerateParams cp =
+                    (params == null ? new ChatGenerateParams() : params).toNative(owned);
+
+            stream(h, onToken, owned, "crispasr_chat_complete_stream failed", new NativeStream() {
+                @Override
+                public int call(ChatLib.OnTokenCallback cb, ChatLib.ChatError err) {
+                    return ChatLib.INSTANCE.crispasr_chat_complete_stream(h, cprompt, cp, cb,
+                            Pointer.NULL, err);
+                }
+            });
         }
     }
 
     // ----- private -----
+
+    /** One streaming native call, handed the token trampoline and error struct. */
+    private interface NativeStream {
+        int call(ChatLib.OnTokenCallback cb, ChatLib.ChatError err);
+    }
+
+    /**
+     * Shared body of the streaming entry points; the caller holds {@code lock}.
+     * Everything around the native call — the token trampoline's lifetime, the
+     * abort hook, flushing a split character and re-throwing a listener
+     * failure — is identical for both.
+     */
+    private void stream(Pointer h, TokenListener onToken, List<Memory> owned, String failure,
+            NativeStream nativeCall) {
+        final CallState state = new CallState(onToken, predicate);
+        ChatLib.OnTokenCallback tokenCallback = new ChatLib.OnTokenCallback() {
+            @Override
+            public void invoke(Pointer utf8Chunk, Pointer user) {
+                state.deliver(utf8Chunk);
+            }
+        };
+        ChatLib.ChatError err = new ChatLib.ChatError();
+        int rc;
+        liveTokenCallback = tokenCallback;
+        try {
+            arm(h, state);
+            rc = nativeCall.call(tokenCallback, err);
+        } finally {
+            disarm(h);
+            liveTokenCallback = null;
+            owned.clear();
+        }
+
+        // The tail of a character the generation stopped inside is handed
+        // over rather than dropped, now that no C frame is on the stack.
+        state.flush();
+        state.rethrow();
+        if (rc != 0) {
+            throw ChatNative.error(failure, err, rc);
+        }
+    }
+
 
     /**
      * Register the abort trampoline for this call.

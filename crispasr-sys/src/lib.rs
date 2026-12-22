@@ -1439,6 +1439,22 @@ extern "C" {
         err: *mut CrispasrChatError,
     ) -> i32;
 
+    /// Raw completion: `prompt` (NUL-terminated UTF-8) is tokenized as is,
+    /// with NO chat template — the model's BOS is prepended when its GGUF
+    /// asks for it, and special tokens written in the text are parsed as
+    /// such. Stops at an end-of-generation token, a stop sequence or
+    /// `max_tokens`. The tokens it shares with the previous call stay in the
+    /// KV cache. Return codes and cancellation are as for
+    /// [`crispasr_chat_generate_stream`]; 21 for an empty prompt.
+    pub fn crispasr_chat_complete_stream(
+        s: *mut CrispasrChatSession,
+        prompt: *const c_char,
+        params: *const CrispasrChatGenerateParams,
+        on_token: CrispasrChatOnToken,
+        user: *mut c_void,
+        err: *mut CrispasrChatError,
+    ) -> i32;
+
     /// Register `cb` on the session (null clears it). Takes the session
     /// lock, so calling it during a generation blocks rather than
     /// cancelling — register before starting one.

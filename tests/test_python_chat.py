@@ -114,6 +114,7 @@ class TestChatSymbols(unittest.TestCase):
     SYMBOLS = [
         "crispasr_chat_ai_disclosure_text",
         "crispasr_chat_close",
+        "crispasr_chat_complete_stream",
         "crispasr_chat_count_tokens",
         "crispasr_chat_generate",
         "crispasr_chat_generate_params_default",
@@ -409,6 +410,76 @@ class TestChatCallbackLifetime(unittest.TestCase):
         chat.generate_stream(USER, lambda _t: None, should_continue=lambda: True)
         chat.generate_stream(USER, lambda _t: None, should_continue=lambda: True)
         self.assertEqual(lib.calls, 2)
+
+
+class _CompletionChatLib(_FakeChatLib):
+    """A fake whose raw-completion entry point records the prompt it was handed
+    and streams a fixed reply — split inside a multi-byte character, the way a
+    byte-fallback token run arrives — or fails the way the ABI does on an
+    empty prompt."""
+
+    REPLY = ["Hel", "lo \xe6", "\x97\xa5"]  # "Hello 日", the last char split
+
+    def __init__(self):
+        super().__init__()
+        self.prompts = []
+        self.max_tokens = []
+
+    def crispasr_chat_complete_stream(self, _handle, prompt, params, token_cb, _user, err):
+        self.prompts.append(prompt)
+        self.max_tokens.append(params._obj.max_tokens)
+        if not prompt:
+            err._obj.code = 21
+            err._obj.message = b"empty prompt"
+            return 21
+        for chunk in self.REPLY:
+            token_cb(chunk.encode("latin-1"), None)
+        return 0
+
+
+class TestChatCompleteStream(unittest.TestCase):
+    """complete_stream marshalling, without a model: the prompt reaches C as
+    UTF-8 bytes untouched (no template, special-token text intact), chunks are
+    reassembled into whole characters exactly as on generate_stream, and a
+    native failure surfaces as RuntimeError carrying the ABI's message."""
+
+    def test_prompt_is_passed_verbatim_and_chunks_reassembled(self):
+        lib = _CompletionChatLib()
+        chat = _fake_session(lib)
+        prompt = "<|plamo:op|>dataset\ntranslation\n<|plamo:op|>input lang=English\nHi\u65e5"
+        chunks = []
+        chat.complete_stream(prompt, chunks.append, max_tokens=7)
+        self.assertEqual(lib.prompts, [prompt.encode("utf-8")])
+        self.assertEqual(lib.max_tokens, [7])
+        self.assertEqual("".join(chunks), "Hello \u65e5")
+        self.assertTrue(all("\ufffd" not in c for c in chunks), chunks)
+
+    def test_empty_prompt_raises_with_the_abi_message(self):
+        lib = _CompletionChatLib()
+        chat = _fake_session(lib)
+        with self.assertRaises(RuntimeError) as caught:
+            chat.complete_stream("", lambda _t: None)
+        self.assertIn("empty prompt", str(caught.exception))
+
+    def test_an_interior_nul_is_rejected_before_reaching_c(self):
+        lib = _CompletionChatLib()
+        chat = _fake_session(lib)
+        with self.assertRaises(ValueError):
+            chat.complete_stream("a\x00b", lambda _t: None)
+        self.assertEqual(lib.prompts, [])
+
+    def test_a_callback_exception_is_reraised_after_the_call(self):
+        lib = _CompletionChatLib()
+        chat = _fake_session(lib)
+
+        def boom(_t):
+            raise CallbackMarker()
+
+        with self.assertRaises(CallbackMarker):
+            chat.complete_stream("x", boom)
+        # The session is usable again: the call lock was released.
+        chat.complete_stream("y", lambda _t: None)
+        self.assertEqual(lib.prompts, [b"x", b"y"])
 
 
 @unittest.skipUnless(CHAT_MODEL, "CRISPASR_CHAT_TEST_MODEL not set")

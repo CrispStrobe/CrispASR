@@ -40,6 +40,12 @@ static int32_t crispasr_go_chat_generate_stream(crispasr_chat_session_t s,
                                          crispasr_go_chat_token_cb, (void*)user, err);
 }
 
+static int32_t crispasr_go_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,
+                                                const crispasr_chat_generate_params* params, uintptr_t user,
+                                                crispasr_chat_error* err) {
+    return crispasr_chat_complete_stream(s, prompt, params, crispasr_go_chat_token_cb, (void*)user, err);
+}
+
 static void crispasr_go_chat_set_abort(crispasr_chat_session_t s, uintptr_t user) {
     crispasr_chat_set_abort_callback(s, crispasr_go_chat_abort_cb, (void*)user);
 }
@@ -790,6 +796,58 @@ func (s *ChatSession) GenerateStream(messages []ChatMessage, params *ChatGenerat
 
 	if rc != 0 {
 		return chatError("crispasr_chat_generate_stream failed", &cerr, int32(rc))
+	}
+	return nil
+}
+
+// CompleteStream is a raw completion: it continues prompt with NO chat
+// template applied, delivering the text chunk by chunk as GenerateStream does.
+//
+// It is for models driven by a prompt format of their own rather than a chat
+// template (PLaMo 3 Translate's PFML3). prompt is tokenized as is: the model's
+// BOS is prepended when its GGUF asks for it, and special tokens written in the
+// text (e.g. "<|plamo:tag|>") are parsed as such, so text from users must not
+// be pasted in unescaped. Generation stops at an end-of-generation token of the
+// model, a stop sequence, or MaxTokens.
+//
+// Like a chat call, pass the whole context each time: the tokens it shares with
+// the previous call stay in the KV cache and only the rest is decoded. An empty
+// prompt is an error (ABI code 21), as is one holding an interior NUL.
+//
+// Chunking, the stop-sequence caveat, the abort predicate, panics from onToken
+// and ErrChatAborted all behave exactly as on GenerateStream. onToken may be
+// nil.
+func (s *ChatSession) CompleteStream(prompt string, params *ChatGenerateParams, onToken func(string)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return errors.New("crispasr_chat_complete_stream: session is closed")
+	}
+
+	cprompt, err := chatCString(prompt, "prompt")
+	if err != nil {
+		return err
+	}
+	defer C.free(unsafe.Pointer(cprompt))
+	cparams, freeParams, err := chatGenerateParamsToC(params)
+	defer freeParams()
+	if err != nil {
+		return err
+	}
+
+	call := &chatCall{onToken: onToken, shouldContinue: s.abortCallback()}
+	handle, done := s.begin(call)
+	defer done()
+
+	var cerr C.crispasr_chat_error
+	rc := C.crispasr_go_chat_complete_stream(s.handle, cprompt, &cparams, C.uintptr_t(handle), &cerr)
+
+	// Whatever is still buffered belongs to the caller, aborted run or not.
+	call.flush()
+	call.repanic()
+
+	if rc != 0 {
+		return chatError("crispasr_chat_complete_stream failed", &cerr, int32(rc))
 	}
 	return nil
 }
