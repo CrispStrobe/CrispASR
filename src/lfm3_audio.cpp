@@ -83,6 +83,13 @@ struct lfm3_hparams {
     int bos_id = -1, im_start_id = -1, im_end_id = -1, text_end_id = -1;
     int audio_id = -1, audio_out_id = -1, audio_start_id = -1, mixed_start_id = -1;
     std::vector<int> eos_ids;
+    // LFM3-Omni-2B (same audio->text weights; processing_lfm3_omni.py +
+    // chat_template.jinja): audio span wrapped in <|vision_start|>..<|vision_end|>,
+    // generation prompt ends with an empty <think></think>, text mode also
+    // suppresses <|image|> and <|video|>. -1 on LFM3-Audio files.
+    bool omni = false;
+    int media_start_id = -1, media_end_id = -1, think_open_id = -1, think_close_id = -1;
+    int image_id = -1, video_id = -1;
 };
 
 struct lfm3_layer {
@@ -278,6 +285,20 @@ static bool load_hparams(lfm3_audio_context* c, const char* path) {
     hp.audio_start_id = U("audio_start_id", -1);
     hp.mixed_start_id = U("mixed_start_id", -1);
     hp.eos_ids = kv_int_array(g, "lfm3audio.eos_ids");
+    hp.omni = core_gguf::kv_str(g, "lfm3audio.source_model_type", "") == "lfm3_omni";
+    if (hp.omni) {
+        hp.media_start_id = U("media_start_id", -1);
+        hp.media_end_id = U("media_end_id", -1);
+        hp.think_open_id = U("think_open_id", -1);
+        hp.think_close_id = U("think_close_id", -1);
+        hp.image_id = U("image_id", -1);
+        hp.video_id = U("video_id", -1);
+        if (hp.media_start_id < 0 || hp.media_end_id < 0 || hp.think_open_id < 0 || hp.think_close_id < 0) {
+            fprintf(stderr, "lfm3-audio: LFM3-Omni GGUF lacks its media/think token ids\n");
+            core_gguf::free_metadata(g);
+            return false;
+        }
+    }
 
     c->vocab = core_gguf::kv_str_array(g, "tokenizer.ggml.tokens");
     for (int i = 0; i < (int)c->vocab.size(); i++)
@@ -1000,13 +1021,21 @@ static std::vector<int32_t> build_prompt(lfm3_audio_context* c, const std::strin
     }
     ids.push_back(hp.im_start_id);
     append_text(c, ids, "user\n");
+    if (hp.omni)
+        ids.push_back(hp.media_start_id);
     *audio_begin = (int)ids.size();
     for (int i = 0; i < n_audio; i++)
         ids.push_back(hp.audio_id);
+    if (hp.omni)
+        ids.push_back(hp.media_end_id);
     ids.push_back(hp.im_end_id);
     append_text(c, ids, "\n");
     ids.push_back(hp.im_start_id);
     append_text(c, ids, "assistant\n");
+    if (hp.omni) {
+        ids.push_back(hp.think_open_id);
+        ids.push_back(hp.think_close_id);
+    }
     return ids;
 }
 
@@ -1087,7 +1116,8 @@ static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_
         cb("llm_logits_last", logits.data(), 1, (int)logits.size(), ud);
     const double t_prefill = now_ms();
 
-    const int suppress[] = {hp.audio_id, hp.audio_out_id, hp.mixed_start_id, hp.audio_start_id};
+    const int suppress[] = {hp.audio_id,       hp.audio_out_id, hp.mixed_start_id,
+                            hp.audio_start_id, hp.image_id,     hp.video_id}; // image/video: -1 unless Omni
     std::vector<int32_t> out;
     std::vector<float> e;
     for (int step = 0; step < max_tokens; step++) {
