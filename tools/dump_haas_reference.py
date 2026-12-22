@@ -1,14 +1,38 @@
 #!/usr/bin/env python3
 """
-Dump reference activations for Haas-ja-v1.0 on an audio file.
+Dump reference activations for Haas-ja-v1.0 / v1.5 on an audio file.
 
-Captures:
+Two paths:
+
+  --nemo <file.nemo | HF id>   (upstream blueprint; required for v1.5 and --mode)
+      Loads the checkpoint with third-intelligence/Haas-ASR's own
+      ``haas_asr.load_model`` (NeMo restore_from + haas_asr's KDA prediction
+      network, modes and speaker condition), float32 on the CPU, and runs the
+      real modules: NeMo preprocessor and ConformerEncoder (forward hooks for
+      pre_encode and every block), the prediction network's start step via
+      ``decoder.predict`` inside ``haas_asr.modes.decode_scope`` (the mode
+      vector is added by haas_asr's own hook / folded table), the joint
+      network's own projections, and the transcript from
+      ``haas_asr.transcribe(model, [audio], mode=...)`` (NeMo greedy_batch).
+      No voiceprint: the speaker condition stays inactive, as upstream's
+      offline default.
+
+  --model-dir <extracted v1.0 .nemo dir>   (legacy, v1.0 only)
+      Hand-written KDA step + NeMo encoder, kept for the v1.0 archives made
+      with it.
+
+Captures (both paths):
   - raw_audio
   - mel_spectrogram (128, T_mel)
   - encoder_output  (T_enc, 1024)
   - decoder_sos     (640,)
-  - joint_sos_t0    (3078,)
+  - joint_sos_t0    (3078,)   raw joint logits (no log-softmax) at t=0
   - reference text
+--nemo adds: pre_encode_output and encoder_layer_0..23 (T_enc, 1024),
+encoder_output_projected (T_enc, 640), decoder_mode_term (640,) (the vector
+added to the prediction network input; zeros for the default mode) and
+token_ids (I32), plus crispasr.reference.mode / .model / .haas_asr_version
+metadata.
 """
 
 from __future__ import annotations
@@ -169,12 +193,145 @@ def run_kda_step(
     return out_final
 
 
+def dump_upstream(nemo: str, audio: np.ndarray, mode: str | None, output: Path) -> None:
+    """The --nemo path: every stage from third-intelligence/Haas-ASR's own model objects."""
+    import haas_asr
+    from haas_asr.modes import ModeTransducerModel, decode_scope, use_mode
+
+    torch.set_grad_enabled(False)
+    print(f"Loading {nemo} with haas_asr.load_model (cpu, float32)...")
+    model = haas_asr.load_model(nemo, device="cpu", dtype=torch.float32)
+    model.eval()
+    has_modes = isinstance(model, ModeTransducerModel)
+    modes = list(model.modes) if has_modes else []
+    if mode is not None and not has_modes:
+        sys.exit(f"--mode {mode}: this checkpoint has no modes (Haas-ja-v1.0)")
+    if mode is not None and mode not in modes:
+        sys.exit(f"--mode {mode}: this checkpoint's modes are {modes}")
+    eff_mode = mode or (model.default_mode if has_modes else "")
+    print(f"  class={type(model).__name__} modes={modes} mode={eff_mode or '(none)'}")
+    if getattr(model, "has_speaker_condition", False):
+        print("  speaker condition present; no voiceprint given, so it stays inactive")
+
+    feat = model.preprocessor.featurizer
+    dither, pad_to = feat.dither, feat.pad_to
+    feat.dither = 0.0  # NeMo only dithers in training; make that explicit
+    feat.pad_to = 0  # stage captures cover only valid frames (the encoder masks padding anyway)
+
+    from reference_backends import _hooks
+
+    captured: dict = {}
+    enc = model.encoder
+    handles = _hooks.capture_modules(
+        captured,
+        [("pre_encode_output", enc.pre_encode)] + [(f"encoder_layer_{i}", l) for i, l in enumerate(enc.layers)],
+    )
+    sig = torch.from_numpy(audio.astype(np.float32)).unsqueeze(0)
+    sig_len = torch.tensor([audio.shape[0]])
+    feats, feat_len = model.preprocessor(input_signal=sig, length=sig_len)
+    T_mel = int(feat_len.item())
+    mel_tm = feats[0, :, :T_mel].transpose(0, 1).contiguous()  # (T_mel, n_mels)
+    encf, enc_len = enc(audio_signal=feats, length=feat_len)
+    _hooks.drop_hooks(handles)
+    T_enc = int(enc_len.item())
+    layers = _hooks.finalize(captured, T_max=T_enc)
+    enc_2d = encf[0, :, :T_enc].transpose(0, 1).contiguous()  # (T_enc, d_model)
+    feat.dither, feat.pad_to = dither, pad_to
+    print(f"  mel {tuple(mel_tm.shape)}  encoder {tuple(enc_2d.shape)}")
+
+    # Prediction network start step, as haas_asr.modes._init_with_mode_start and
+    # fast/tdt.py compute it: predict(blank) from the empty state, mode active.
+    dec, joint = model.decoder, model.joint
+    blank = int(dec.blank_idx)
+    with use_mode(model, mode), decode_scope(model, "cpu"):
+        labels = torch.full((1, 1), blank, dtype=torch.long)
+        g, _, *_ = dec.predict(labels, dec.initialize_state(enc_2d[None]), add_sos=False, batch_size=1)
+    pred_sos = g[0, 0].float()  # (pred_hidden,)
+    if has_modes:
+        mode_term = torch.zeros_like(pred_sos)
+        if eff_mode != model.default_mode:
+            mode_term = model.mode_tags.prednet_term[model.mode_tag_names.index(eff_mode)].float()
+    else:
+        mode_term = None
+
+    # Joint with the model's own modules: project_encoder / project_prednet, then
+    # joint_net (ReLU, dropout, Linear) without NeMo's CPU log-softmax.
+    enc_proj = joint.project_encoder(enc_2d[None])[0]  # (T_enc, joint_hidden)
+    pred_proj = joint.project_prednet(pred_sos[None, None])[0, 0]  # (joint_hidden,)
+    joint_logits_0 = joint.joint_net(enc_proj[0] + pred_proj)  # raw (V+1+n_dur,)
+
+    # Reference transcript: upstream's offline API (NeMo greedy_batch, mode applied).
+    text = haas_asr.transcribe(model, [audio.astype(np.float32)], mode=mode)[0]
+    text = text if isinstance(text, str) else getattr(text, "text", str(text))
+    with use_mode(model, mode):
+        hyps = model.transcribe([audio.astype(np.float32)], batch_size=1, verbose=False, return_hypotheses=True)
+    hyp = hyps[0][0] if isinstance(hyps[0], list) else hyps[0]
+    token_ids = [int(t) for t in hyp.y_sequence]
+    if (hyp.text or "").strip() != text:
+        sys.exit(f"transcript mismatch: haas_asr.transcribe {text!r} vs model.transcribe {hyp.text!r}")
+    print("=======================================================")
+    print(f"Reference transcript, mode={eff_mode or '(none)'} ({len(token_ids)} tokens):")
+    print(text)
+    print("=======================================================")
+
+    print(f"Writing reference GGUF to {output}...")
+    w = gguf.GGUFWriter(str(output), arch="crispasr.reference")
+    w.add_string("crispasr.reference.backend", "haas")
+    w.add_string("crispasr.reference.transcript", text)
+    w.add_string("crispasr.reference.mode", eff_mode)
+    w.add_array("crispasr.reference.modes", modes or [""])
+    w.add_string("crispasr.reference.model", str(nemo))
+    w.add_string("crispasr.reference.model_class", type(model).__name__)
+    w.add_string("crispasr.reference.recipe", "haas_asr.load_model(cpu,float32) + haas_asr.transcribe (NeMo greedy_batch)")
+    try:
+        from importlib.metadata import version
+
+        w.add_string("crispasr.reference.haas_asr_version", version("haas-asr"))
+        w.add_string("crispasr.reference.nemo_version", version("nemo-toolkit"))
+    except Exception:
+        pass
+    w.add_string("crispasr.reference.torch_version", torch.__version__)
+    w.add_tensor("raw_audio", audio.astype(np.float32))
+    w.add_tensor("mel_spectrogram", mel_tm.numpy().astype(np.float32))
+    for name in ["pre_encode_output"] + [f"encoder_layer_{i}" for i in range(len(enc.layers))]:
+        if name in layers:
+            w.add_tensor(name, np.ascontiguousarray(layers[name], dtype=np.float32))
+    w.add_tensor("encoder_output", enc_2d.numpy().astype(np.float32))
+    w.add_tensor("encoder_output_projected", enc_proj.numpy().astype(np.float32))
+    w.add_tensor("decoder_sos", pred_sos.numpy().astype(np.float32))
+    w.add_tensor("joint_sos_t0", joint_logits_0.numpy().astype(np.float32))
+    if mode_term is not None:
+        w.add_tensor("decoder_mode_term", mode_term.numpy().astype(np.float32))
+    w.add_tensor("token_ids", np.asarray(token_ids or [-1], dtype=np.int32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    print("Done!")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Dump Haas-ja reference activations")
-    parser.add_argument("--model-dir", type=Path, default=Path("/Volumes/backups/ai/cache/haas_extracted"))
+    parser.add_argument("--nemo", type=str, default=None,
+                        help="Haas .nemo file or HF id, run through upstream haas_asr (v1.0 and v1.5)")
+    parser.add_argument("--mode", choices=["verbatim", "intended"], default=None,
+                        help="v1.5 transcription mode (needs --nemo; default: the model's default, verbatim)")
+    parser.add_argument("--model-dir", type=Path, default=Path("/Volumes/backups/ai/cache/haas_extracted"),
+                        help="legacy v1.0 path: extracted .nemo directory")
     parser.add_argument("--audio", type=Path, default=Path("samples/ja_test.wav"))
     parser.add_argument("--output", type=Path, default=Path("/tmp/haas-ja-ref.gguf"))
     args = parser.parse_args()
+
+    if args.nemo:
+        audio, sr = sf.read(str(args.audio), dtype="float32")
+        if sr != 16000:
+            sys.exit(f"Expected 16kHz audio, got {sr}")
+        if audio.ndim > 1:
+            audio = audio[:, 0]
+        dump_upstream(args.nemo, audio, args.mode, args.output)
+        return
+    if args.mode is not None:
+        sys.exit("--mode needs --nemo (the upstream haas_asr path)")
 
     print(f"Loading model from {args.model_dir}...")
     sd, cfg, sp = load_extracted(args.model_dir)
