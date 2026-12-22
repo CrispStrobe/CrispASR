@@ -141,3 +141,25 @@ share of a step). Compute is the lever. First local look (noisy box, 1 run):
 `REPACK=1` prefill 12.7 s → 5.7 s (158 tok), encoder 3.1 → 2.3 s, decode
 inconclusive under load. Clean A/B: `tools/ci-heavy/lfm3_audio_bench.py`
 (GH heavy-cpu, interleaved arms, median of 3, transcript-identity gate).
+
+**Hosted run 51037602760** (AMD EPYC 7763, 4 threads, jfk 11 s, median of 3,
+interleaved, identical transcripts in every arm):
+
+| arm | q4_k enc / prefill ms / decode ms/tok | q8_0 enc / prefill / decode |
+|---|---|---|
+| legacy (`FRESH_ALLOC` + `SPLIT_EMBED`) | 420 / 2107 / 36.9 | 425 / 3292 / 53.6 |
+| default | 426 / 2070 / 36.5 | 422 / 3240 / 51.8 |
+| `REPACK=1` | 354 / 2596 / 35.2 | 352 / 2579 / 51.7 |
+| `REPACK=1 KV_F16=1` | 350 / 2629 / 34.5 | 353 / 2594 / 52.3 |
+
+Verdict: no default flips. The graph-hygiene defaults are neutral (expected:
+prep is ~0.3% of a step). Repack wins the encoder (−17%) and q8_0 prefill
+(−20%) but loses q4_k prefill (+25%), so it stays opt-in; an encoder-only
+repack arm is the next candidate. F16 KV is noise.
+
+Same run, parity: `crispasr-diff` F16 vs the fp32 blueprint **51/51 PASS** on
+jfk and ko-369 (every stage ≥ 0.999 incl. all 24 backbone layers, identical
+ids and transcript), so the q4_k per-layer drift (rows down to ~0.7, final
+logits 0.9994, identical tokens) is quantization, not structure. Acceptance:
+f16/q8_0/q4_k transcripts identical to the references on jfk (en), ko-369
+(ko) and FLEURS de_de/1581 (de).

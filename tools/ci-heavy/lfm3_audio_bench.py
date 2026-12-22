@@ -96,7 +96,7 @@ sizes = {k: v.stat().st_size for k, v in gg.items()}
 clips = {"jfk": (ROOT / "samples/jfk.wav", "en"), "ko-369": (ROOT / "samples/ko-369.wav", "ko")}
 try:
     de = hf_hub_download(FLEURS[0], FLEURS[2], revision=FLEURS[1], cache_dir=SCRATCH / "hf")
-    clips["de_de-1581"] = (Path(de), "de")
+    clips["fleurs-de_de-1581"] = (Path(de), "de")  # stem of the hosted reference
 except Exception as e:  # keep the run useful even if the pinned clip moved
     print("FLEURS clip unavailable:", e, flush=True)
 
