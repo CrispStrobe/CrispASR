@@ -8,9 +8,9 @@ the baseline; transcripts must match it). Results: /kaggle/working/out.
 import json, os, shutil, subprocess, sys
 from pathlib import Path
 
-SCRIPT_VERSION = "haas-bench-cpu-v1"
-REF = os.environ.get("CRISPASR_BRANCH", "main")
-ARMS = {"baseline": {}}
+SCRIPT_VERSION = "haas-bench-cpu-v2"
+REF = os.environ.get("CRISPASR_BRANCH", "perf/haas-kda-ggml")
+ARMS = {"baseline": {}, "cpu_blas": {"CRISPASR_PARAKEET_CPU_BLAS": "1"}, "ggml": {"CRISPASR_HAAS_GGML_DECODE": "1"}, "ggml_fused": {"CRISPASR_HAAS_GGML_DECODE": "1", "CRISPASR_HAAS_KDA_FUSED": "1"}}
 OUT = Path("/kaggle/working/out"); OUT.mkdir(parents=True, exist_ok=True)
 cands = [Path(p) for p in ("/kaggle/temp", "/tmp", "/kaggle/working")]
 for c in cands:

@@ -17,6 +17,7 @@
 #include "core/parakeet_gguf.h"
 #include "core/parakeet_word_ranges.h"
 #include "core/crispasr_env.h"
+#include <memory>
 #include "core/sys_mem.h"
 #include "parakeet_ja_detect.h"
 #include "parakeet_memory_policy.h"
@@ -120,6 +121,11 @@ struct parakeet_bench_stage {
 // predictor_step / joint_step. Stored on the parakeet_context by value.
 // ===========================================================================
 
+struct parakeet_kda_ggml; // persistent ggml KDA predictor step (CRISPASR_HAAS_GGML_DECODE)
+namespace core_rnnt_ggml {
+struct Decoder;
+}
+
 struct parakeet_predictor_weights {
     struct kda_layer_weights {
         std::vector<float> norm_w, norm_b;
@@ -143,6 +149,9 @@ struct parakeet_predictor_weights {
     // forward pre-hook on dec_rnn, `y + term`). Empty = the default mode
     // (verbatim), whose vector is zero — the v1.0 graph unchanged.
     std::vector<float> mode_term;
+    // Non-null when the KDA step runs on a persistent ggml graph instead of the
+    // scalar/BLAS loops below (owned by parakeet_context::kda_graph).
+    parakeet_kda_ggml* kda_graph = nullptr;
     std::vector<float> kda_final_norm_w;
     std::vector<float> kda_final_norm_b;
 
@@ -162,6 +171,10 @@ struct parakeet_joint_weights {
     int pred_hidden = 0;
     int vocab_total = 0;
     bool initialised = false;
+    // Non-null when the joint (and the encoder projection) run on a persistent
+    // ggml graph (owned by parakeet_context::joint_graph; KDA models only).
+    core_rnnt_ggml::Decoder* ggml_joint = nullptr;
+    ggml_tensor *g_enc_w = nullptr, *g_enc_b = nullptr;
 };
 
 // ===========================================================================
@@ -328,6 +341,8 @@ struct parakeet_context {
     // CPU-side weight caches for the predictor LSTM and joint head.
     // Lazy-initialised on first transcribe call.
     parakeet_predictor_weights pred_w;
+    std::unique_ptr<parakeet_kda_ggml> kda_graph;
+    std::unique_ptr<core_rnnt_ggml::Decoder> joint_graph;
     std::string output_mode; // "" = model default (verbatim); see parakeet_set_output_mode
     parakeet_joint_weights joint_w;
 
@@ -1505,8 +1520,238 @@ static void lstm_step_layer(const float* x, // [in_dim]
 }
 
 // Run one Kimi Delta Attention (KDA) predictor step
+
+// ===========================================================================
+// Persistent ggml graph for one KDA predictor step (Haas-ja), behind
+// CRISPASR_HAAS_GGML_DECODE=1. Same maths as kda_predictor_step below: the
+// gated delta-rule update is ggml_gated_delta_net (its KDA form, a per-channel
+// gate; state layout [v][k] = our S, q scaled 1/sqrt(head_dim) inside the op),
+// the causal convs are ggml_ssm_conv over a 4-wide window. The recurrent state
+// (conv windows + S) stays in parakeet_kda_state on the CPU and is uploaded /
+// read back every step, like core_rnnt_ggml::Decoder does for the LSTM, so
+// beam hypotheses copy state exactly as before. Built once, gallocr-allocated
+// once; every input is re-set before each compute (§234).
+// ===========================================================================
+
+struct parakeet_kda_ggml {
+    ggml_backend_t backend = nullptr;
+    int H = 0, C = 0, nh = 0, hd = 0, K = 0, L = 0;
+    ggml_context* gctx = nullptr;
+    ggml_cgraph* gf = nullptr;
+    ggml_gallocr_t alloc = nullptr;
+    ggml_context* cctx = nullptr; // constants: -exp(a_log) per layer
+    ggml_backend_buffer_t cbuf = nullptr;
+    ggml_tensor *tok = nullptr, *mode = nullptr, *out = nullptr;
+    std::vector<ggml_tensor*> qh, kh, vh, S, qh_o, kh_o, vh_o, S_o;
+    ~parakeet_kda_ggml() {
+        if (alloc)
+            ggml_gallocr_free(alloc);
+        if (gctx)
+            ggml_free(gctx);
+        if (cbuf)
+            ggml_backend_buffer_free(cbuf);
+        if (cctx)
+            ggml_free(cctx);
+    }
+};
+
+static std::unique_ptr<parakeet_kda_ggml> parakeet_kda_ggml_build(const parakeet_model& model, ggml_backend_t backend) {
+    const auto& p = model.predictor;
+    auto G = std::make_unique<parakeet_kda_ggml>();
+    G->backend = backend;
+    G->H = (int)model.hparams.pred_hidden;
+    G->nh = (int)p.kda_num_heads;
+    G->hd = (int)p.kda_head_dim;
+    G->C = G->nh * G->hd;
+    G->K = (int)p.kda_conv_size;
+    G->L = (int)p.kda_layers.size();
+    const int H = G->H, C = G->C, nh = G->nh, hd = G->hd, K = G->K;
+
+    // constants: -exp(a_log[h]) per layer, shape (1, nh); with
+    // CRISPASR_HAAS_KDA_FUSED=1 also one F32 matrix per layer stacking the six
+    // projections that read the normed input (q, k, v, f0, b, g0) so they run as
+    // one mul_mat — the same dequantised values the CPU loops use.
+    const char* fe = crispasr_env::get("CRISPASR_HAAS_KDA_FUSED");
+    const bool fused = fe && fe[0] == '1';
+    const int F0 = (int)p.kda_layers[0].f_proj0_w->ne[1], G0 = (int)p.kda_layers[0].g_proj0_w->ne[1];
+    const int R = 3 * C + F0 + nh + G0;
+    G->cctx = ggml_init({ggml_tensor_overhead() * (size_t)(2 * G->L + 1), nullptr, true});
+    std::vector<ggml_tensor*> neg_a(G->L), fused_w(G->L, nullptr);
+    for (int l = 0; l < G->L; l++) {
+        neg_a[l] = ggml_new_tensor_2d(G->cctx, GGML_TYPE_F32, 1, nh);
+        if (fused)
+            fused_w[l] = ggml_new_tensor_2d(G->cctx, GGML_TYPE_F32, H, R);
+    }
+    G->cbuf = ggml_backend_alloc_ctx_tensors(G->cctx, backend);
+    if (!G->cbuf)
+        return nullptr;
+    for (int l = 0; fused && l < G->L; l++) {
+        const auto& T = p.kda_layers[l];
+        std::vector<float> wcat;
+        wcat.reserve((size_t)R * H);
+        for (ggml_tensor* t : {T.q_proj_w, T.k_proj_w, T.v_proj_w, T.f_proj0_w, T.b_proj_w, T.g_proj0_w}) {
+            if (t->ne[0] != H)
+                return nullptr;
+            std::vector<float> w = tensor_to_f32(t);
+            wcat.insert(wcat.end(), w.begin(), w.end());
+        }
+        if ((int64_t)wcat.size() != (int64_t)R * H)
+            return nullptr;
+        ggml_backend_tensor_set(fused_w[l], wcat.data(), 0, wcat.size() * sizeof(float));
+    }
+    for (int l = 0; l < G->L; l++) {
+        std::vector<float> a = tensor_to_f32(p.kda_layers[l].a_log);
+        if ((int)a.size() != nh)
+            return nullptr;
+        for (auto& v : a)
+            v = -std::exp(v);
+        ggml_backend_tensor_set(neg_a[l], a.data(), 0, a.size() * sizeof(float));
+    }
+
+    G->gctx = ggml_init({ggml_tensor_overhead() * 1024 + ggml_graph_overhead_custom(2048, false), nullptr, true});
+    ggml_context* g = G->gctx;
+    auto f32 = [&](ggml_tensor* t) { return t->type == GGML_TYPE_F32 ? t : ggml_cast(g, t, GGML_TYPE_F32); };
+    auto in = [&](ggml_tensor* t) {
+        ggml_set_input(t);
+        return t;
+    };
+    G->tok = in(ggml_new_tensor_1d(g, GGML_TYPE_I32, 1));
+    G->mode = in(ggml_new_tensor_2d(g, GGML_TYPE_F32, H, 1));
+    ggml_tensor* x = ggml_add(g, f32(ggml_get_rows(g, p.embed_w, G->tok)), G->mode); // (H, 1)
+
+    std::vector<ggml_tensor*> outs;
+    for (int l = 0; l < G->L; l++) {
+        const auto& T = p.kda_layers[l];
+        ggml_tensor* xn = ggml_add(g, ggml_mul(g, ggml_norm(g, x, 1e-5f), T.norm_w), T.norm_b);
+        // the six projections of xn: separate mul_mats, or one over the stacked matrix
+        ggml_tensor* pcat = fused ? ggml_mul_mat(g, fused_w[l], xn) : nullptr; // (R, 1)
+        auto proj = [&](ggml_tensor* w, int row0, int rows) {
+            return pcat ? ggml_view_2d(g, pcat, rows, 1, pcat->nb[1], (size_t)row0 * sizeof(float))
+                        : ggml_mul_mat(g, w, xn);
+        };
+        // q/k/v projections → causal conv (window K: last K-1 inputs + new) → SiLU
+        int conv_row = 0;
+        auto conv = [&](ggml_tensor* proj_w, ggml_tensor* conv_w, ggml_tensor*& hist_in, ggml_tensor*& hist_out) {
+            ggml_tensor* raw = ggml_cont(g, proj(proj_w, conv_row, C)); // (C, 1)
+            conv_row += C;
+            hist_in = in(ggml_new_tensor_2d(g, GGML_TYPE_F32, K, C));
+            ggml_tensor* tail = ggml_cont(g, ggml_view_2d(g, hist_in, K - 1, C, hist_in->nb[1], sizeof(float)));
+            ggml_tensor* sx = ggml_concat(g, tail, ggml_reshape_2d(g, raw, 1, C), 0); // (K, C)
+            hist_out = sx;
+            ggml_tensor* kern = ggml_reshape_2d(g, f32(conv_w), K, C);
+            ggml_tensor* y = ggml_ssm_conv(g, ggml_reshape_3d(g, sx, K, C, 1), kern); // (C, 1, 1)
+            return ggml_silu(g, ggml_reshape_2d(g, y, hd, nh));
+        };
+        ggml_tensor *qhi, *khi, *vhi, *qho, *kho, *vho;
+        ggml_tensor* qc = conv(T.q_proj_w, T.q_conv_w, qhi, qho);
+        ggml_tensor* kc = conv(T.k_proj_w, T.k_conv_w, khi, kho);
+        ggml_tensor* vc = conv(T.v_proj_w, T.v_conv_w, vhi, vho);
+        // per-head L2 normalisation x / sqrt(sum x^2 + 1e-6), via RMSNorm:
+        // rms_norm(x, eps/hd) / sqrt(hd). The op applies the 1/sqrt(hd) q scale.
+        const float l2_eps = 1e-6f / (float)hd, inv_sqrt_hd = 1.0f / std::sqrt((float)hd);
+        ggml_tensor* q = ggml_scale(g, ggml_rms_norm(g, qc, l2_eps), inv_sqrt_hd);
+        ggml_tensor* k = ggml_scale(g, ggml_rms_norm(g, kc, l2_eps), inv_sqrt_hd);
+        // forget gate g = -exp(a_log) * softplus(f1(f0 x) + dt_bias), per channel
+        ggml_tensor* gg =
+            ggml_add(g, ggml_mul_mat(g, T.f_proj1_w, ggml_cont(g, proj(T.f_proj0_w, 3 * C, F0))), f32(T.dt_bias));
+        gg = ggml_mul(g, ggml_softplus(g, ggml_reshape_2d(g, gg, hd, nh)), neg_a[l]);
+        ggml_tensor* beta = ggml_sigmoid(g, ggml_cont(g, proj(T.b_proj_w, 3 * C + F0, nh))); // (nh, 1)
+        ggml_tensor* Sin = in(ggml_new_tensor_3d(g, GGML_TYPE_F32, hd, hd, nh));
+        ggml_tensor* gd = ggml_gated_delta_net(
+            g, ggml_reshape_4d(g, q, hd, nh, 1, 1), ggml_reshape_4d(g, k, hd, nh, 1, 1),
+            ggml_reshape_4d(g, ggml_cont(g, vc), hd, nh, 1, 1), ggml_reshape_4d(g, ggml_cont(g, gg), hd, nh, 1, 1),
+            ggml_reshape_4d(g, beta, 1, nh, 1, 1), ggml_reshape_4d(g, Sin, hd, hd, nh, 1), 1);
+        ggml_tensor* attn = ggml_view_2d(g, gd, hd, nh, (size_t)hd * sizeof(float), 0);
+        ggml_tensor* Sout = ggml_view_1d(g, gd, (int64_t)hd * hd * nh, gd->nb[1]);
+        // output gate: rms_norm(o) * o_norm_w * sigmoid(g1(g0 x) + b), then o_proj + residual
+        ggml_tensor* go = ggml_add(
+            g, ggml_mul_mat(g, T.g_proj1_w, ggml_cont(g, proj(T.g_proj0_w, 3 * C + F0 + nh, G0))), T.g_proj1_b);
+        ggml_tensor* o = ggml_mul(g, ggml_rms_norm(g, ggml_cont(g, attn), 1e-5f), T.o_norm_w);
+        o = ggml_mul(g, o, ggml_sigmoid(g, ggml_reshape_2d(g, go, hd, nh)));
+        x = ggml_add(g, x, ggml_mul_mat(g, T.o_proj_w, ggml_reshape_2d(g, o, C, 1)));
+
+        G->qh.push_back(qhi);
+        G->kh.push_back(khi);
+        G->vh.push_back(vhi);
+        G->S.push_back(Sin);
+        for (ggml_tensor* t : {qho, kho, vho}) {
+            ggml_set_output(t);
+            outs.push_back(t);
+        }
+        G->qh_o.push_back(qho);
+        G->kh_o.push_back(kho);
+        G->vh_o.push_back(vho);
+        ggml_tensor* sc = ggml_cont(g, Sout);
+        ggml_set_output(sc);
+        outs.push_back(sc);
+        G->S_o.push_back(sc);
+    }
+    if (p.kda_final_norm_w)
+        x = ggml_add(g, ggml_mul(g, ggml_norm(g, x, 1e-5f), p.kda_final_norm_w), p.kda_final_norm_b);
+    G->out = ggml_cont(g, x);
+    ggml_set_output(G->out);
+    G->gf = ggml_new_graph_custom(g, 2048, false);
+    for (ggml_tensor* t : outs)
+        ggml_build_forward_expand(G->gf, t);
+    ggml_build_forward_expand(G->gf, G->out);
+    for (int i = 0; i < ggml_graph_n_nodes(G->gf); i++) {
+        if (!ggml_backend_supports_op(backend, ggml_graph_node(G->gf, i))) {
+            fprintf(stderr, "parakeet: KDA ggml decode: backend lacks op %s — keeping the CPU loops\n",
+                    ggml_op_desc(ggml_graph_node(G->gf, i)));
+            return nullptr;
+        }
+    }
+    G->alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+    if (!G->alloc || !ggml_gallocr_alloc_graph(G->alloc, G->gf))
+        return nullptr;
+    (void)H;
+    return G;
+}
+
+static void kda_ggml_step(parakeet_kda_ggml& G, const parakeet_predictor_weights& W, int token_id,
+                          parakeet_kda_state& state, std::vector<float>& pred_out) {
+    const int C = G.C, K = G.K, hd = G.hd, nh = G.nh;
+    if ((int)state.layers.size() != G.L) {
+        state.layers.resize(G.L);
+        for (auto& l : state.layers) {
+            l.q_conv.assign((size_t)C * K, 0.0f);
+            l.k_conv.assign((size_t)C * K, 0.0f);
+            l.v_conv.assign((size_t)C * K, 0.0f);
+            l.S.assign((size_t)nh * hd * hd, 0.0f);
+        }
+    }
+    int32_t tid = token_id;
+    ggml_backend_tensor_set(G.tok, &tid, 0, sizeof(int32_t));
+    std::vector<float> mode(G.H, 0.0f);
+    if ((int)W.mode_term.size() == G.H)
+        mode = W.mode_term;
+    ggml_backend_tensor_set(G.mode, mode.data(), 0, mode.size() * sizeof(float));
+    const size_t nconv = (size_t)C * K * sizeof(float), nS = (size_t)nh * hd * hd * sizeof(float);
+    for (int l = 0; l < G.L; l++) {
+        auto& st = state.layers[l];
+        ggml_backend_tensor_set(G.qh[l], st.q_conv.data(), 0, nconv);
+        ggml_backend_tensor_set(G.kh[l], st.k_conv.data(), 0, nconv);
+        ggml_backend_tensor_set(G.vh[l], st.v_conv.data(), 0, nconv);
+        ggml_backend_tensor_set(G.S[l], st.S.data(), 0, nS);
+    }
+    ggml_backend_graph_compute(G.backend, G.gf);
+    for (int l = 0; l < G.L; l++) {
+        auto& st = state.layers[l];
+        ggml_backend_tensor_get(G.qh_o[l], st.q_conv.data(), 0, nconv);
+        ggml_backend_tensor_get(G.kh_o[l], st.k_conv.data(), 0, nconv);
+        ggml_backend_tensor_get(G.vh_o[l], st.v_conv.data(), 0, nconv);
+        ggml_backend_tensor_get(G.S_o[l], st.S.data(), 0, nS);
+    }
+    pred_out.resize(G.H);
+    ggml_backend_tensor_get(G.out, pred_out.data(), 0, (size_t)G.H * sizeof(float));
+}
+
 static void kda_predictor_step(const parakeet_predictor_weights& W, int token_id, parakeet_kda_state& state,
                                std::vector<float>& pred_out) {
+    if (W.kda_graph) {
+        kda_ggml_step(*W.kda_graph, W, token_id, state, pred_out);
+        return;
+    }
     const int H_dim = W.H;
     pred_out.assign(H_dim, 0.0f);
 
@@ -1926,6 +2171,9 @@ static void joint_proj_enc(const parakeet_joint_weights& J, const float* enc_t, 
 
 static void joint_project_encoder_cpu(const parakeet_joint_weights& J, const float* enc, int T_enc,
                                       std::vector<float>& all_proj_e) {
+    if (J.ggml_joint &&
+        core_rnnt_ggml::decoder_project_encoder(*J.ggml_joint, J.g_enc_w, J.g_enc_b, enc, T_enc, J.d_model, all_proj_e))
+        return;
     all_proj_e.resize((size_t)T_enc * J.joint_hidden);
     for (int t = 0; t < T_enc; t++) {
         float* dst = all_proj_e.data() + (size_t)t * J.joint_hidden;
@@ -1959,6 +2207,10 @@ static void joint_step(const parakeet_joint_weights& J,
                        const float* proj_enc, // [joint_hidden]
                        const float* pred_u,   // [pred_hidden]
                        std::vector<float>& logits) {
+    if (J.ggml_joint) {
+        core_rnnt_ggml::decoder_joint(*J.ggml_joint, proj_enc, pred_u, logits);
+        return;
+    }
     std::vector<float> mid(J.joint_hidden);
 #if defined(HAVE_PARAKEET_BLAS)
     if (parakeet_use_blas()) {
@@ -2053,6 +2305,14 @@ static void parakeet_init_pred_weights(parakeet_context* ctx) {
             W.kda_final_norm_b = tensor_to_f32(p.kda_final_norm_b);
         W.H = H;
         W.initialised = true;
+        // Haas: persistent ggml graph for the KDA step (opt-in until the A/B).
+        if (const char* e = crispasr_env::get("CRISPASR_HAAS_GGML_DECODE"); e && e[0] == '1') {
+            ctx->kda_graph = parakeet_kda_ggml_build(ctx->model, ctx->backend);
+            W.kda_graph = ctx->kda_graph.get();
+            if (ctx->params.verbosity >= 1 || !W.kda_graph)
+                fprintf(stderr, "parakeet: KDA predictor on %s\n",
+                        W.kda_graph ? "a persistent ggml graph" : "the CPU loops (ggml graph build failed)");
+        }
         return;
     }
 
@@ -2132,6 +2392,23 @@ static void parakeet_init_joint_weights(parakeet_context* ctx) {
     J.pred_hidden = (int)hp.pred_hidden;
     J.vocab_total = (int)j.out_b->ne[0]; // 8198 = 8192 vocab + 1 blank + 5 dur
     J.initialised = true;
+    // Haas (KDA): the joint and the encoder projection on a persistent ggml graph
+    // together with the KDA step (CRISPASR_HAAS_GGML_DECODE). LSTM models keep
+    // their own core_rnnt_ggml::Decoder path, chosen in parakeet_init_ggml_decoder.
+    if (ctx->model.is_kda) {
+        if (const char* e = crispasr_env::get("CRISPASR_HAAS_GGML_DECODE"); e && e[0] == '1') {
+            ctx->joint_graph = std::make_unique<core_rnnt_ggml::Decoder>();
+            if (core_rnnt_ggml::decoder_init_joint(*ctx->joint_graph, ctx->backend, j.pred_w, j.pred_b, j.out_w,
+                                                   j.out_b, J.pred_hidden, J.joint_hidden)) {
+                J.ggml_joint = ctx->joint_graph.get();
+                J.g_enc_w = j.enc_w;
+                J.g_enc_b = j.enc_b;
+            } else {
+                ctx->joint_graph.reset();
+                fprintf(stderr, "parakeet: joint ggml graph build failed — keeping the CPU joint\n");
+            }
+        }
+    }
 }
 
 // ===========================================================================

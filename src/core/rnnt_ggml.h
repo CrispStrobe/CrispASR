@@ -239,6 +239,30 @@ static inline bool decoder_init(Decoder& d, ggml_backend_t backend, ggml_tensor*
     return true;
 }
 
+// Joint-network-only persistent graph, for predictors that are not LSTMs (the
+// Haas KDA predictor runs its own graph): decoder_joint() and
+// decoder_project_encoder() work, decoder_predictor() must not be called.
+static inline bool decoder_init_joint(Decoder& d, ggml_backend_t backend, ggml_tensor* pred_w, ggml_tensor* pred_b,
+                                      ggml_tensor* out_w, ggml_tensor* out_b, int H, int Jh) {
+    d.backend = backend;
+    d.H = H;
+    d.Jh = Jh;
+    d.Vt = (int)out_w->ne[1];
+    d.jctx = ggml_init({ggml_tensor_overhead() * 32 + ggml_graph_overhead(), nullptr, true});
+    d.j_pe = ggml_new_tensor_1d(d.jctx, GGML_TYPE_F32, Jh);
+    d.j_pu = ggml_new_tensor_1d(d.jctx, GGML_TYPE_F32, H);
+    ggml_set_input(d.j_pe);
+    ggml_set_input(d.j_pu);
+    ggml_tensor* mid = ggml_add(d.jctx, ggml_mul_mat(d.jctx, pred_w, d.j_pu), pred_b);
+    mid = ggml_relu(d.jctx, ggml_add(d.jctx, mid, d.j_pe));
+    d.j_lg = ggml_add(d.jctx, ggml_mul_mat(d.jctx, out_w, mid), out_b);
+    ggml_set_output(d.j_lg);
+    d.jgf = ggml_new_graph(d.jctx);
+    ggml_build_forward_expand(d.jgf, d.j_lg);
+    d.jalloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+    return d.jalloc && ggml_gallocr_alloc_graph(d.jalloc, d.jgf);
+}
+
 // One predictor step on the persistent graph. Reads/writes CPU state; fills pred_out.
 static inline void decoder_predictor(Decoder& d, int token_id, std::vector<float>& h0, std::vector<float>& c0,
                                      std::vector<float>& h1, std::vector<float>& c1, std::vector<float>& pred_out) {
@@ -280,7 +304,7 @@ static inline void decoder_joint(Decoder& d, const float* proj_e, const float* p
 // when a backend cannot allocate or execute the graph.
 static inline bool decoder_project_encoder(Decoder& d, ggml_tensor* enc_w, ggml_tensor* enc_b, const float* enc, int T,
                                            int D, std::vector<float>& out) {
-    if (!d.active() || !enc_w || !enc_b || !enc || T <= 0 || D <= 0 || enc_w->ne[0] != D || enc_w->ne[1] != d.Jh)
+    if (!d.jgf || !enc_w || !enc_b || !enc || T <= 0 || D <= 0 || enc_w->ne[0] != D || enc_w->ne[1] != d.Jh)
         return false;
 
     const size_t mem = ggml_tensor_overhead() * 16 + ggml_graph_overhead();

@@ -37,6 +37,7 @@ SCR.mkdir(parents=True, exist_ok=True)
 GGUF_REPO = "cstr/Haas-ja-v1.5-GGUF"
 FIXTURES = "cstr/crispasr-regression-fixtures"
 CLIP = ("70853acda3351e3456f7ed53bd5845a221a6de69", "parakeet-tdt-0.6b-ja/reazon_baseball_14s/audio.wav")
+REF_REVISION = "829b210aec470bc69f233b58ed48822a839f0a1b"  # NeMo stage references, both modes (run 51056181211)
 BENCH = re.compile(r"parakeet_bench:\s+(\S+)\s+([\d.]+) ms")
 
 
@@ -81,7 +82,7 @@ def main():
         flags += kh.cuda_build_flags(kh.detect_cuda_arch())
     rc, _, txt = sh(["cmake", "-S", ROOT, "-B", bd, "-G", "Ninja", *flags], OUT / "cmake.log")
     assert rc == 0, txt[-2000:]
-    rc, dt, txt = sh(["cmake", "--build", bd, "--target", "crispasr", "-j", "2" if gpu else str(os.cpu_count() or 4)],
+    rc, dt, txt = sh(["cmake", "--build", bd, "--target", "crispasr", "crispasr-diff", "-j", "2" if gpu else str(os.cpu_count() or 4)],
                      OUT / "build.log", timeout=10800)
     assert rc == 0, txt[-3000:]
     print(f"haas_bench: build {dt:.0f} s", flush=True)
@@ -131,7 +132,26 @@ def main():
                         failures.append(f"{key} rep {rep}: transcript differs from the first arm")
                     print(f"{key:40s} rep{rep} wall {wall:6.2f}s {stages}", flush=True)
 
-    res = {"info": info, "arms": arms, "median": {}, "failures": failures,
+    # ---- token-level gate: every arm vs the NeMo references, both modes ----
+    diffs = {}
+    for mode in ("verbatim", "intended"):
+        ref = Path(hf_hub_download(FIXTURES, f"haas-ja-v1.5/reazon_baseball_14s/ref-{mode}.gguf", repo_type="dataset",
+                                   revision=REF_REVISION, local_dir=SCR / "refs"))
+        for q in quants:
+            for arm, aenv in arms.items():
+                env = dict(os.environ, CRISPASR_HAAS_MODE=mode, **aenv)
+                if not gpu:
+                    env["CRISPASR_DIFF_USE_GPU"] = "0"
+                rc, _, log = sh([bd / "bin" / "crispasr-diff", "haas", models[q], ref, short],
+                                OUT / f"diff-{arm}-{q}-{mode}.log", env=env)
+                summ = [ln for ln in log.splitlines() if ln.startswith("summary:")]
+                fails = [ln[:140] for ln in log.splitlines() if ln.startswith(("[FAIL]", "[ERR"))]
+                diffs[f"{q}/{mode}/{arm}"] = {"rc": rc, "summary": summ[-1] if summ else "", "fails": fails}
+                if rc != 0 or fails or not summ:
+                    failures.append(f"diff {q}/{mode}/{arm}: rc={rc} fails={len(fails)}")
+                print(f"DIFF {q}/{mode}/{arm}: rc={rc} {summ[-1] if summ else 'no summary'}", flush=True)
+
+    res = {"info": info, "arms": arms, "median": {}, "failures": failures, "diffs": diffs,
            "transcripts": {k: v for k, v in base_text.items()}}
     for key, rs in rows.items():
         cols = sorted({c for r in rs for c in r})
