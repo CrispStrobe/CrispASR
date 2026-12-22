@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-SCRIPT_VERSION = "plamo3-745-v3"
+SCRIPT_VERSION = "plamo3-745-v4"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/plamo3-745")
 LLAMA_CPP_SHA = "63cce872ae6c8e365c98fd04a39d48d7e88c8366"  # ggml-org/llama.cpp master, 2026-12-22
 HF_MODEL = "pfnet/plamo-3-translate-0.8b"
@@ -214,7 +214,8 @@ def crispasr_translate(gguf, text, src, tgt, max_tokens=MAX_NEW):
            "plamo", "-sl", src, "-tl", tgt, "-t", str(os.cpu_count() or 4), "--translate-max-tokens",
            str(max_tokens)]
     t1 = time.time()
-    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=env)
+    # errors="replace": a 1-token run can end inside a UTF-8 sequence.
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, errors="replace", env=env)
     secs = time.time() - t1
     ids = {}
     for line in r.stderr.splitlines():

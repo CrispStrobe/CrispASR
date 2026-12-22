@@ -405,7 +405,7 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
 # PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / index-translate)
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "会議は来週の月曜日に変更されました。" -sl ja -tl en
-# → The meeting has been rescheduled for next Monday.
+# → The meeting has been changed to next Monday.   (Q4_K_M; F32/BF16/Q8_0 and HF: "rescheduled for")
 ```
 
 For 2-stage pipelines (e.g., ASR → m2m100), use the dedicated
