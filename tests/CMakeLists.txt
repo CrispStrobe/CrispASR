@@ -6344,6 +6344,14 @@ if(Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(granite-quant-policy PROPERTIES LABELS "unit;gh;granite;regression-552" TIMEOUT 120)
 endif()
+
+# LFM3-Audio (#743): model-free guard for the lfm3audio keep/floor policy.
+if(Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
+    add_test(NAME lfm3-audio-quant-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-lfm3-audio-quant-policy.py
+            $<TARGET_FILE:crispasr-quantize>)
+    set_tests_properties(lfm3-audio-quant-policy PROPERTIES LABELS "unit;lfm3-audio" TIMEOUT 120)
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME omnivoice-acceptance-policy
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_omnivoice_acceptance_policy.py -v)
