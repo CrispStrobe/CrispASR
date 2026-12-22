@@ -373,6 +373,7 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # with LFM3_AUDIO_REVISION) or a local snapshot. --system-prompt sets the
     # system turn (default "Perform ASR in English."). Needs transformers>=5.20.2.
     "lfm3-audio": "reference_backends.lfm3_audio",
+    "lfm3-omni": "reference_backends.lfm3_omni",
     # Nemotron-3.5-ASR-Streaming: Cache-Aware FastConformer + RNN-T.
     # model_dir = nvidia/nemotron-3.5-asr-streaming-0.6b HF id or local .nemo.
     # Captures mel, pre-encode, and full encoder output for diff regression.

@@ -133,10 +133,25 @@ def _attn_impls(model) -> str:
     return ",".join(f"{k}={v}" for k, v in seen.items())
 
 
+# The model card's generate() kwargs for ASR. LFM3-Omni overrides them with its own card's
+# recipe (tools/reference_backends/lfm3_omni.py).
+GENERATE_KWARGS = {"suppress_mixed": True, "suppress_audio_out": True}
+
+
+def suppress_ids(cfg) -> list:
+    """The token ids generate() sets to -inf for this recipe (LFM3-Audio: placeholders + both mode markers)."""
+    return [int(cfg.audio_token_id), int(cfg.audio_out_token_id),
+            int(cfg.mixed_start_token_id), int(cfg.audio_start_token_id)]
+
+
 def run(model, processor, audio: np.ndarray, *, system_prompt: str, stages: Set[str],
-        max_new_tokens: int) -> Dict[str, object]:
+        max_new_tokens: int, generate_kwargs: Optional[dict] = None,
+        suppress_fn=None) -> Dict[str, object]:
     """Run the model card's ASR recipe on `audio` with prefill-only hooks; return stage captures."""
     import torch
+
+    generate_kwargs = dict(GENERATE_KWARGS if generate_kwargs is None else generate_kwargs)
+    suppress_fn = suppress_fn or suppress_ids
 
     cfg = model.config
     lm = model.model.language_model
@@ -240,9 +255,8 @@ def run(model, processor, audio: np.ndarray, *, system_prompt: str, stages: Set[
             outputs = model.generate(
                 **inputs,
                 max_new_tokens=max_new_tokens,
-                suppress_mixed=True,
-                suppress_audio_out=True,
                 return_dict_in_generate=True,
+                **generate_kwargs,
             )
     finally:
         for h in handles:
@@ -263,8 +277,7 @@ def run(model, processor, audio: np.ndarray, *, system_prompt: str, stages: Set[
     if gen and gen[-1] in stop_ids:
         stop_reason = f"stop_token_{gen[-1]}"
         gen = gen[:-1]
-    suppress = [int(cfg.audio_token_id), int(cfg.audio_out_token_id),
-                int(cfg.mixed_start_token_id), int(cfg.audio_start_token_id)]
+    suppress = suppress_fn(cfg)
 
     # --- assemble + self-check (structural, against the run's own values) ---
     out: Dict[str, object] = {}
@@ -330,6 +343,7 @@ def run(model, processor, audio: np.ndarray, *, system_prompt: str, stages: Set[
         "max_new_tokens": str(max_new_tokens),
         "eos_token_ids": ",".join(str(i) for i in sorted(stop_ids)),
         "suppress_token_ids": ",".join(str(i) for i in suppress),
+        "generate_kwargs": ",".join(f"{k}={v}" for k, v in sorted(generate_kwargs.items())),
         "attn_implementation": _attn_impls(model),
         "self_checks": "; ".join(checks),
         "lm_forward_calls": str(state["lm_calls"]),
