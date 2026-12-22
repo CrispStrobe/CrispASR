@@ -14,6 +14,7 @@
 #include "align.h"
 
 #include "core/attention.h"
+#include "core/boundary_casing.h"
 #include "core/beam_decode.h"
 #include "core/fft.h"
 #include "core/ffn.h"
@@ -199,6 +200,11 @@ struct cohere_v2_context {
     float hotword_boost = 2.0f;
     float frequency_penalty = 0.0f; // greedy: subtracted per earlier occurrence in the chunk; 0 = off
     int chunk_s = 0;                // caller's chunk length; 0 = the model's
+    // CRISPASR_COHERE_V2_BOUNDARY_FIX=1 (opt-in, #746): repair the casing of the first word after an internal
+    // chunk cut that falls mid-sentence, from a re-decode of [cut - lead, cut + tail] seconds
+    // (CRISPASR_COHERE_V2_BOUNDARY_LEAD / _TAIL). CRISPASR_COHERE_V2_DEBUG=1 logs every candidate boundary.
+    bool boundary_fix = false, debug = false;
+    float boundary_lead_s = 4.0f, boundary_tail_s = 3.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -2802,6 +2808,7 @@ template <typename T> T* dup_vec(const std::vector<T>& v) {
 
 // Retain only the transcript and timing data, never the encoder output of past batches.
 struct decoded_piece {
+    int a = 0, b = 0; // samples [a, b) of the input
     int frames;
     std::string text;
     std::vector<int32_t> ids;
@@ -2809,6 +2816,81 @@ struct decoded_piece {
     std::vector<word_time> words;
     std::string align_error;
 };
+
+// #746: chunks are decoded independently with the same prompt, so a chunk that starts in the middle of a
+// sentence (the cut fell into a pause) starts with a capital: "in einem Netzwerk, Das hieß". Where the text
+// before a cut does not end a sentence and the text after it starts with a capital, decode
+// [cut - lead, cut + tail] once more with the same prompt and decoder settings, find the word after the cut
+// there (anchored by the word before it, core/boundary_casing.h) and take its letter case. Nothing else
+// changes: the words, their timestamps and the token log-probs stay those of the chunk decode; the first
+// token's id is swapped for its recased spelling when the vocabulary has it. Ambiguity = no change.
+void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, const std::vector<int32_t>& prompt,
+                            std::vector<std::vector<decoded_piece>>& batches) {
+    namespace bc = core_boundary_casing;
+    const auto& hp = c->m.hp;
+    std::vector<decoded_piece*> pieces;
+    for (auto& batch : batches)
+        for (auto& p : batch)
+            pieces.push_back(&p);
+    const bool log = c->debug || c->params.verbosity > 1;
+    for (size_t i = 1; i < pieces.size(); i++) {
+        decoded_piece& prev = *pieces[i - 1];
+        decoded_piece& next = *pieces[i];
+        if (prev.b != next.a || prev.text.empty() || next.text.empty())
+            continue;
+        const double cut_s = next.a / (double)hp.sample_rate;
+        if (bc::ends_sentence(prev.text) || !bc::starts_capitalized(next.text)) {
+            if (log)
+                fprintf(stderr, "%s: boundary %.2f s: %s, kept\n", kTag, cut_s,
+                        bc::ends_sentence(prev.text) ? "sentence end" : "no capital");
+            continue;
+        }
+        const std::string old_word = bc::first_word(next.text), prev_word = bc::last_word(prev.text);
+        const auto t0 = std::chrono::steady_clock::now();
+        const int a = std::max(0, next.a - (int)(c->boundary_lead_s * hp.sample_rate));
+        const int b = std::min(n, next.a + (int)(c->boundary_tail_s * hp.sample_rate));
+        int T = 0, T_enc = 0;
+        std::vector<float> mel = compute_mel(c->m, samples + a, b - a, T), enc;
+        std::vector<int32_t> ids;
+        std::vector<float> lp;
+        if (T <= 0 || !run_encoder(c, mel.data(), T, enc, T_enc, nullptr, 0) ||
+            !greedy(c, enc.data(), T_enc, prompt, c->params.max_new_tokens, ids, &lp, nullptr)) {
+            fprintf(stderr, "%s: boundary %.2f s: overlap decode failed, kept\n", kTag, cut_s);
+            continue;
+        }
+        const std::string overlap = detok(c->m, ids);
+        const std::string new_word = bc::adopt_boundary_casing(old_word, prev_word, bc::split_words(overlap));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (log)
+            fprintf(stderr, "%s: boundary %.2f s: '%s' | '%s' -> '%s' (overlap %.2f-%.2f s, %.0f ms: %s)\n", kTag,
+                    cut_s, prev_word.c_str(), old_word.c_str(), new_word.c_str(), a / (double)hp.sample_rate,
+                    b / (double)hp.sample_rate, ms, overlap.c_str());
+        if (new_word == old_word)
+            continue;
+        // detok() trims, so the transcript starts with its first word
+        if (next.text.compare(0, old_word.size(), old_word) != 0)
+            continue;
+        next.text.replace(0, old_word.size(), new_word);
+        if (!next.words.empty() && next.words.front().word == old_word)
+            next.words.front().word = new_word;
+        for (auto& id : next.ids) {
+            if (id < 0 || id >= (int)c->m.vocab.size())
+                break;
+            const std::string& piece = c->m.vocab[id];
+            if (piece.size() >= 4 && piece.compare(0, 2, "<|") == 0 && piece.compare(piece.size() - 2, 2, "|>") == 0)
+                continue; // control token
+            const bool ws = piece.compare(0, 3, kSpmWord) == 0;
+            const std::string body = piece.substr(ws ? 3 : 0);
+            const std::string re = bc::recase_prefix(body, old_word, new_word);
+            if (!re.empty() && re != body) {
+                auto it = c->m.tok2id.find((ws ? std::string(kSpmWord) : std::string()) + re);
+                if (it != c->m.tok2id.end())
+                    id = it->second;
+            }
+            break;
+        }
+    }
+}
 
 cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vector<decoded_piece>>& batches,
                                   const std::string& lang, bool want_words) {
@@ -2922,6 +3004,18 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->graph_cache = env_on("CRISPASR_COHERE_V2_GRAPH_CACHE");
     c->flash = env_on("CRISPASR_COHERE_V2_FLASH");
     c->cross_f16 = env_on("CRISPASR_COHERE_V2_CROSS_F16");
+    c->boundary_fix = env_on("CRISPASR_COHERE_V2_BOUNDARY_FIX");
+    c->debug = env_on("CRISPASR_COHERE_V2_DEBUG");
+    auto env_seconds = [](const char* k, float def) {
+        const char* v = std::getenv(k);
+        if (!v || !*v)
+            return def;
+        char* end = nullptr;
+        const float x = std::strtof(v, &end);
+        return (*end == '\0' && x >= 0.5f && x <= 15.0f) ? x : def;
+    };
+    c->boundary_lead_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_LEAD", c->boundary_lead_s);
+    c->boundary_tail_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_TAIL", c->boundary_tail_s);
     // Defaults measured on Metal (M1, docs/cohere_v2/results-2026-11-27-metal): direct subsampling convs,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
@@ -3303,6 +3397,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             const auto t_ts = clk::now();
             result.emplace_back();
             auto& piece = result.back();
+            piece.a = st.a;
+            piece.b = st.b;
             piece.frames = st.T;
             piece.text = detok(c->m, st.ids);
             const auto& t = piece.text;
@@ -3353,6 +3449,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     });
     if (failed.load())
         return nullptr;
+    if (ctx->boundary_fix)
+        repair_boundary_casing(ctx, samples, n, prompt, batches);
     return assemble_result(hp, batches, lang, want_words);
 } catch (const std::exception& e) {
     fprintf(stderr, "%s: transcription failed: %s\n", kTag, e.what());
