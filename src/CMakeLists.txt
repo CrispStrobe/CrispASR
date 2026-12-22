@@ -872,6 +872,32 @@ if(NOT MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
+# LFM3 Audio — LiquidAI LFM3-Audio-2B (#743): conv2d downsampler + LFM2 hybrid
+# encoder + LFM3 hybrid backbone. ASR (speech in, text out).
+# ---------------------------------------------------------------------------
+add_library(lfm3_audio STATIC
+            lfm3_audio.h
+            lfm3_audio.cpp
+            lfm3_audio_prompt.cpp
+            )
+target_include_directories(lfm3_audio PUBLIC . ../include)
+target_compile_features   (lfm3_audio PUBLIC cxx_std_17)
+set_target_properties(lfm3_audio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries     (lfm3_audio PUBLIC ggml ggml-base Threads::Threads crispasr-core)
+target_link_libraries(lfm3_audio PRIVATE crispasr-cpu-blas)
+if(NOT MSVC)
+    target_compile_options(lfm3_audio PRIVATE -O3)
+endif()
+if(GGML_METAL)
+    target_compile_definitions(lfm3_audio PRIVATE GGML_USE_METAL)
+    target_link_libraries(lfm3_audio PUBLIC crispasr_link_ggml_metal)
+endif()
+if(GGML_CUDA)
+    target_compile_definitions(lfm3_audio PRIVATE GGML_USE_CUDA)
+    target_link_libraries(lfm3_audio PUBLIC crispasr_link_ggml_cuda)
+endif()
+
+# ---------------------------------------------------------------------------
 # LFM2 Audio — LiquidAI LFM2.5-Audio-1.5B-JP (FastConformer enc + LFM2 hybrid
 # conv+attention backbone + depthformer). ASR + TTS in one model.
 # ---------------------------------------------------------------------------
@@ -3184,6 +3210,9 @@ if (TARGET canary_qwen)
 endif()
 if (TARGET lfm2_audio)
     target_link_libraries(crispasr-lib PUBLIC lfm2_audio)
+endif()
+if (TARGET lfm3_audio)
+    target_link_libraries(crispasr-lib PUBLIC lfm3_audio)
 endif()
 if (TARGET qwen3_asr)
     target_link_libraries(crispasr-lib PUBLIC qwen3_asr)

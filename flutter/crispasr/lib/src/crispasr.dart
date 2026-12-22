@@ -3140,7 +3140,7 @@ class CrispasrSession {
   ///
   /// Pass [language] as an ISO 639-1 code ("en", "de", "ja", …) to steer
   /// backends that accept a source-language hint (whisper / canary /
-  /// cohere / voxtral / voxtral4b). Backends that auto-detect
+  /// cohere / voxtral / voxtral4b / lfm3-audio). Backends that auto-detect
   /// (parakeet) or that don't expose a language input
   /// (granite / wav2vec2 / fastconformer-ctc) ignore the hint silently.
   /// `null` or empty preserves each backend's historical default.
@@ -3918,7 +3918,8 @@ class CrispasrSession {
   }
 
   /// Sticky audio Q&A prompt for instruct-tuned audio-LLM backends
-  /// (voxtral / voxtral4b / qwen3-asr). When set, the backend answers
+  /// (voxtral / voxtral4b / qwen3-asr / lfm3-audio, where it replaces the
+  /// "Perform ASR in <language>." system prompt). When set, the backend answers
   /// the question instead of producing a verbatim transcript:
   ///
   ///     session.setAsk("What is the speaker's tone?");

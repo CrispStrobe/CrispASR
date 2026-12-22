@@ -230,6 +230,25 @@ constexpr Entry k_registry[] = {
      "~1.5 GB", nullptr, nullptr, nullptr,
      "lfm1.0 (commercial use threshold and attribution; see "
      "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B-JP)"},
+    // LiquidAI LFM3-Audio-2B (#743): Conv2d downsampler + 17L LFM2 encoder +
+    // 24L LFM3 hybrid backbone, speech in -> text out. Q4_K is the default
+    // (tied tok_embd/lm_head kept at Q6_K, encoder at >= Q8_0 by the quantize
+    // rules); Q8_0 and F16 are also published. Sizes are pre-upload estimates.
+    {"lfm3-audio", "lfm3-audio-2b-q4_k.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q4_k.gguf",
+     "~1.26 GB", nullptr, nullptr, nullptr,
+     "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+     "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
+    {"lfm3-audio", "lfm3-audio-2b-q8_0.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q8_0.gguf",
+     "~2.12 GB", nullptr, nullptr, nullptr,
+     "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+     "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
+    {"lfm3-audio", "lfm3-audio-2b-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-f16.gguf",
+     "~3.96 GB", nullptr, nullptr, nullptr,
+     "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+     "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     // gpt-omni/mini-omni2: Whisper-small + Qwen2-0.5B multimodal (ASR+TTS+S2S).
     // Q4_K is safe — identical ASR transcript to F16 on JFK 11s.
     // SNAC 24kHz codec companion for TTS/S2S output.
@@ -2294,6 +2313,9 @@ static std::string effective_license(const Entry& e) {
     if (b == "lfm2-audio")
         return "lfm1.0 (commercial use threshold and attribution; see "
                "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B)";
+    if (b == "lfm3-audio")
+        return "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+               "https://huggingface.co/LiquidAI/LFM3-Audio-2B)";
     if (b == "funasr" || b == "fun-asr-mlt-nano" || b == "sensevoice" || b == "paraformer")
         return "funasr-v1.1 (attribution required; see the original FunAudioLLM model card)";
     return "";

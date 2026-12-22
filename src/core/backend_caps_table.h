@@ -108,6 +108,7 @@ static const BackendCaps k_backend_caps[] = {
     {"lahgtna-chatterbox", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
     {"lex-au-orpheus-de", 75008u, "temperature,flash-attn,auto-download,tts"},
     {"lfm2-audio", 2695680u, "beam-search,auto-download,tts,s2s"},
+    {"lfm3-audio", 270352u, "language-detect,punctuation-native,auto-download"},
     {"m2m100", 12832u, "translate,beam-search,src-tgt-language,auto-download"},
     {"m2m100-wmt21", 12832u, "translate,beam-search,src-tgt-language,auto-download"},
     {"madlad", 12832u, "translate,beam-search,src-tgt-language,auto-download"},
