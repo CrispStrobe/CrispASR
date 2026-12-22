@@ -24,6 +24,16 @@ SKIP list; anything else aborts the conversion. The mapped name set must also
 equal the set derived independently from config.json (layer types, codebook
 count) and every shape must match the shape derived from config.json.
 
+LiquidAI/LFM3-Omni-2B (model_type "lfm3_omni") is accepted too. Its speech
+encoder, audio projector, backbone and depth decoder are the LFM3-Audio
+modules under the HF (post-rename) names; the extra vision tower and
+multi_modal_projector are not written. They are skipped only as the exact key
+set (and shapes) derived from config.json["vision_config"]; any other key
+still aborts. The GGUF records `lfm3audio.source_model_type = "lfm3_omni"`
+plus the Omni prompt token ids (media span, empty think block, image/video
+placeholders), because Omni's ASR prompt is not the LFM3-Audio one (see
+docs/lfm3-audio/PLAN.md, "LFM3-Omni-2B").
+
 Usage:
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \\
     PYTHONUNBUFFERED=1 PYTHONNOUSERSITE=1 TMPDIR=/mnt/storage/... \\
@@ -78,6 +88,20 @@ SPECIAL_TOKENS = {
     "mixed_start_id": "<|mixed_start|>",
 }
 EOS_TOKENS = ["<|im_end|>", "<|text_end|>"]
+# LFM3-Omni only: tokens of its ASR prompt / suppression set that LFM3-Audio
+# does not use (processing_lfm3_omni.py `_wrap`, chat_template.jinja
+# generation prompt, Lfm3OmniForConditionalGeneration._placeholder_token_ids).
+OMNI_TOKENS = {
+    "media_start_id": "<|vision_start|>",
+    "media_end_id": "<|vision_end|>",
+    "think_open_id": "<think>",
+    "think_close_id": "</think>",
+    "image_id": "<|image|>",
+    "video_id": "<|video|>",
+}
+OMNI_MODEL_TYPE = "lfm3_omni"
+# HF prefixes of the Omni modules that are not part of speech -> text.
+OMNI_VISION_ROOTS = ("model.vision_tower.", "model.multi_modal_projector.")
 
 TOKEN_TYPE_NORMAL = 1
 TOKEN_TYPE_CONTROL = 3
@@ -206,6 +230,11 @@ def normalize_config(cfg: dict, fe: dict | None) -> dict:
             "hf_token_ids": {k: cfg[k] for k in ("audio_token_id", "audio_out_token_id", "audio_start_token_id",
                                                  "text_end_token_id", "mixed_start_token_id") if k in cfg},
         }
+        if cfg.get("model_type") == OMNI_MODEL_TYPE:
+            out["source_model_type"] = OMNI_MODEL_TYPE
+            out["vision_config"] = cfg["vision_config"]
+            out["omni_cfg"] = {k: cfg[k] for k in ("downsample_factor", "projector_hidden_size", "projector_bias")}
+            out["omni_token_ids"] = {"image_id": cfg["image_token_id"], "video_id": cfg["video_token_id"]}
     else:
         raise ContractError("config.json has neither the training (lfm/encoder) nor the HF (text_config) layout")
     if "preprocessor" in out:
@@ -539,6 +568,66 @@ def build_plan(header: dict, hp: HP) -> tuple:
     return entries, skipped
 
 
+def omni_vision_keys(cfg: dict) -> dict:
+    """{HF key: shape} of every LFM3-Omni vision tensor, derived from config.json alone
+    (Lfm3VlVisionModel + Lfm3OmniMultiModalProjector constructors). These are the only keys an
+    Omni checkpoint may carry beyond the LFM3-Audio set; split_omni_vision() skips exactly them."""
+    vc, oc = cfg["vision_config"], cfg["omni_cfg"]
+    H, F, heads, kv = vc["hidden_size"], vc["intermediate_size"], vc["num_attention_heads"], vc["num_key_value_heads"]
+    hd, k = H // heads, vc["conv_kernel_size"]
+    if len(vc["layer_types"]) != vc["num_hidden_layers"]:
+        raise ContractError("vision_config layer_types / num_hidden_layers disagree")
+    out = {}
+    p = "model.vision_tower."
+    out[p + "patchifier.weight"] = (H, vc["in_channels"] * vc["temporal_patch_size"] * vc["patch_size"] ** 2)
+    out[p + "embedding_norm.weight"] = (H,)
+    for i, t in enumerate(vc["layer_types"]):
+        lp = f"{p}layers.{i}."
+        out[lp + "operator_norm.weight"] = (H,)
+        out[lp + "ffn_norm.weight"] = (H,)
+        out[lp + "feed_forward.w1.weight"] = (F, H)
+        out[lp + "feed_forward.w3.weight"] = (F, H)
+        out[lp + "feed_forward.w2.weight"] = (H, F)
+        if t == "conv":
+            out[lp + "conv.in_proj.weight"] = (3 * H, H)
+            out[lp + "conv.out_proj.weight"] = (H, H)
+            out[lp + "conv.spatial_conv.weight"] = (H, 1, k, k)
+        elif t == "full_attention":
+            out[lp + "self_attn.q_proj.weight"] = (heads * hd, H)
+            out[lp + "self_attn.k_proj.weight"] = (kv * hd, H)
+            out[lp + "self_attn.v_proj.weight"] = (kv * hd, H)
+            out[lp + "self_attn.out_proj.weight"] = (H, heads * hd)
+            out[lp + "self_attn.q_layernorm.weight"] = (hd,)
+            out[lp + "self_attn.k_layernorm.weight"] = (hd,)
+        else:
+            raise ContractError(f"unknown vision layer type {t}")
+    p = "model.multi_modal_projector."
+    P, df = oc["projector_hidden_size"], oc["downsample_factor"]
+    out[p + "layer_norm.weight"] = (H,)
+    out[p + "layer_norm.bias"] = (H,)  # nn.LayerNorm (affine) always has a bias
+    out[p + "linear_1.weight"] = (P, H * df * df)
+    out[p + "linear_2.weight"] = (cfg["lfm"]["hidden_size"], P)
+    if oc["projector_bias"]:
+        out[p + "linear_1.bias"] = (P,)
+        out[p + "linear_2.bias"] = (cfg["lfm"]["hidden_size"],)
+    return out
+
+
+def split_omni_vision(raw: dict, cfg: dict) -> tuple:
+    """(raw header without the vision keys, sorted vision keys). Refuses unless the vision keys
+    of the checkpoint are exactly the config-derived set with the config-derived shapes."""
+    got = {k: tuple(v) for k, v in raw.items() if k.startswith(OMNI_VISION_ROOTS)}
+    exp = omni_vision_keys(cfg)
+    missing, extra = sorted(set(exp) - set(got)), sorted(set(got) - set(exp))
+    if missing or extra:
+        raise ContractError(f"Omni vision key set != config-derived set: missing={missing[:6]} ({len(missing)}) "
+                            f"extra={extra[:6]} ({len(extra)})")
+    bad = [(k, got[k], exp[k]) for k in exp if tuple(exp[k]) != got[k]]
+    if bad:
+        raise ContractError(f"Omni vision shapes != config-derived: {bad[:4]}")
+    return {k: v for k, v in raw.items() if k not in got}, sorted(got)
+
+
 def tied_partner(key: str) -> str:
     if key == "lfm.lm_head.weight":
         return "lfm.model.embed_tokens.weight"
@@ -621,7 +710,7 @@ def build_tokenizer(tok: dict) -> dict:
         ids[k] = by_content[content]
     eos = [by_content[c] for c in EOS_TOKENS]
     return {"tokens": tokens, "types": types, "merges": merges, "ids": ids, "eos": eos,
-            "n_added": len(added), "n_base": len(vocab)}
+            "n_added": len(added), "n_base": len(vocab), "by_content": by_content}
 
 
 # ---------------------------------------------------------------------------
@@ -704,6 +793,18 @@ def build_metadata(cfg: dict, hp: HP, tk: dict, gen_cfg: dict | None) -> dict:
     }
     for k, v in ids.items():
         md[k] = u(v)
+    if cfg.get("source_model_type") == OMNI_MODEL_TYPE:
+        md["source_model_type"] = ("str", OMNI_MODEL_TYPE)
+        omni = {}
+        for k, content in OMNI_TOKENS.items():
+            if content not in tk["by_content"]:
+                raise ContractError(f"Omni token {content} not in added_tokens")
+            omni[k] = tk["by_content"][content]
+        bad = [(k, omni[k], v) for k, v in cfg["omni_token_ids"].items() if omni[k] != v]
+        if bad:
+            raise ContractError(f"Omni tokenizer ids disagree with config.json: {bad}")
+        for k, v in omni.items():
+            md[k] = u(v)
     return {KP + k: v for k, v in md.items()}
 
 
@@ -733,16 +834,38 @@ def read_header(model_dir: Path) -> dict:
     return {k: tuple(v["shape"]) for k, v in h.items() if k != "__metadata__"}
 
 
-def load_inputs(model_dir: Path) -> tuple:
-    """(normalized config, {training key: shape}, {training key: original key})."""
+def load_feature_extractor_config(model_dir: Path):
+    """preprocessor_config.json, else the `feature_extractor` block of processor_config.json (LFM3-Omni ships
+    only the latter). The feature extractor class must be one whose front end the contract implements."""
     fe = load_json(model_dir / "preprocessor_config.json")
+    if fe is None:
+        fe = (load_json(model_dir / "processor_config.json") or {}).get("feature_extractor")
+    if fe is not None and fe.get("feature_extractor_type") not in (None, "Lfm3AudioFeatureExtractor",
+                                                                   "Lfm3OmniFeatureExtractor"):
+        raise ContractError(f"unsupported feature extractor {fe.get('feature_extractor_type')}")
+    return fe
+
+
+def load_inputs(model_dir: Path) -> tuple:
+    """(normalized config, {training key: shape}, {training key: original key}).
+
+    For LFM3-Omni the vision keys (exactly the config-derived set) are dropped here; cfg["omni_vision_skipped"]
+    lists them."""
+    fe = load_feature_extractor_config(model_dir)
     cfg = normalize_config(load_json(model_dir / "config.json"), fe)
     raw = read_header(model_dir)
+    if cfg.get("source_model_type") == OMNI_MODEL_TYPE:
+        raw, cfg["omni_vision_skipped"] = split_omni_vision(raw, cfg)
+    elif any(k.startswith(OMNI_VISION_ROOTS) for k in raw):
+        raise ContractError("vision tensors in a checkpoint whose config is not lfm3_omni")
     names = normalize_keys(raw)
     if any(k != v for k, v in names.items()):
         mp = model_dir / "modeling_lfm3_audio.py"
         if mp.exists():
             verify_rename_table(mp)
+        elif cfg.get("source_model_type") == OMNI_MODEL_TYPE:
+            print("note: LFM3-Omni checkpoint (HF names); mapped through the LFM3-Audio rename table, whose "
+                  "HF side is the Omni module layout", file=sys.stderr)
         else:
             print("note: HF-named checkpoint; modeling_lfm3_audio.py not alongside, using the built-in "
                   "rename table (verified by --self-test)", file=sys.stderr)
@@ -771,17 +894,22 @@ def convert(model_dir: Path, out_path: Path, dtype: str = "f16") -> None:
     tk = build_tokenizer(load_json(model_dir / "tokenizer.json"))
     md = build_metadata(cfg, hp, tk, load_json(model_dir / "generation_config.json"))
     fb, win = front_end_tensors(cfg)
+    if cfg.get("omni_vision_skipped"):
+        print(f"LFM3-Omni: {len(cfg['omni_vision_skipped'])} vision tensors not written "
+              f"(vision tower + multi_modal_projector; speech -> text only)")
     print(f"plan: {len(entries)} tensors mapped, {len(skipped)} skipped (tied heads), "
           f"+2 front-end tensors, dtype {dtype}; vocab {len(tk['tokens'])} ({tk['n_base']} base + {tk['n_added']} added), "
           f"{len(tk['merges'])} merges")
 
     w = gguf.GGUFWriter(str(out_path), ARCH)
-    w.add_name("LFM3-Audio-2B")
+    w.add_name("LFM3-Omni-2B" if cfg.get("source_model_type") == OMNI_MODEL_TYPE else "LFM3-Audio-2B")
     for k, (kind, v) in md.items():
         if kind == "u32":
             w.add_uint32(k, v)
         elif kind == "f32":
             w.add_float32(k, v)
+        elif kind == "str":
+            w.add_string(k, v)
         else:
             w.add_array(k, v)  # Python ints -> GGUF INT32 array
     w.add_tokenizer_model("gpt2")
@@ -875,9 +1003,6 @@ def slaney_reference(n_freq: int, n_mels: int, fmin: float, fmax: float, sr: int
 
 
 def self_test(model_dir: Path) -> None:
-    import torch
-    from transformers.audio_utils import mel_filter_bank
-
     cfg, header, _ = load_inputs(model_dir)
     hp = hparams(cfg)
     print(f"[1] tensor mapping: {len(header)} checkpoint keys")
@@ -902,6 +1027,38 @@ def self_test(model_dir: Path) -> None:
     hp_wrong.llm_layers = list(reversed(hp.llm_layers))
     _expect_fail("wrong layer types", lambda: build_plan(header, hp_wrong))
 
+    if cfg.get("source_model_type") == OMNI_MODEL_TYPE:
+        self_test_omni(model_dir, cfg, hp, entries)
+    else:
+        self_test_hf_layout(model_dir, cfg, hp, header, entries, skipped)
+    self_test_front_end(model_dir, cfg, hp)
+
+
+def self_test_omni(model_dir: Path, cfg: dict, hp: HP, entries: list) -> None:
+    print("[1b] LFM3-Omni: vision tensors skipped as an exact config-derived set")
+    raw = read_header(model_dir)
+    vis = cfg["omni_vision_skipped"]
+    print(f"  ok  {len(vis)} vision keys == config-derived set (shapes match); "
+          f"{len(raw) - len(vis)} speech/text keys mapped as LFM3-Audio")
+    _expect_fail("extra vision key", lambda: split_omni_vision(
+        {**raw, "model.vision_tower.layers.0.mystery.weight": (4,)}, cfg))
+    _expect_fail("missing vision key", lambda: split_omni_vision(
+        {k: v for k, v in raw.items() if k != vis[0]}, cfg))
+    bad = dict(raw)
+    bad["model.multi_modal_projector.linear_1.weight"] = (4096, 1024)
+    _expect_fail("wrong vision shape", lambda: split_omni_vision(bad, cfg))
+    _expect_fail("unknown non-vision key", lambda: normalize_keys(
+        [*split_omni_vision(raw, cfg)[0], "model.unknown_module.weight"]))
+    print("[1c] LFM3-Omni metadata")
+    tk = build_tokenizer(load_json(model_dir / "tokenizer.json"))
+    md = build_metadata(cfg, hp, tk, load_json(model_dir / "generation_config.json"))
+    assert md[KP + "source_model_type"] == ("str", OMNI_MODEL_TYPE)
+    print("  ok  " + ", ".join(f"{k}={md[KP + k][1]}" for k in OMNI_TOKENS))
+    _expect_fail("Omni config token id mismatch", lambda: build_metadata(
+        {**cfg, "omni_token_ids": {**cfg["omni_token_ids"], "image_id": 125029}}, hp, tk, None))
+
+
+def self_test_hf_layout(model_dir: Path, cfg: dict, hp: HP, header: dict, entries: list, skipped: list) -> None:
     print("[1b] HF (save_pretrained) names and config layout")
     modeling = model_dir / "modeling_lfm3_audio.py"
     verify_rename_table(modeling)
@@ -956,6 +1113,12 @@ def self_test(model_dir: Path) -> None:
                  lambda: build_metadata(normalize_config(bad_ids, fe), hp, tk0, gen))
     if fe is not None:
         _expect_fail("preprocessor_config.json disagrees", lambda: normalize_config(legacy, {**fe, "hop_length": 200}))
+
+
+
+def self_test_front_end(model_dir: Path, cfg: dict, hp: HP) -> None:
+    import torch
+    from transformers.audio_utils import mel_filter_bank
 
     print("[2] tokenizer")
     tk = build_tokenizer(load_json(model_dir / "tokenizer.json"))

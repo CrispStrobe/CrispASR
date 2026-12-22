@@ -17,6 +17,69 @@
 - In flight: real 2B conversion + quants, hosted fp32 reference for the 2B
   model, integration wiring.
 
+## LFM3-Omni-2B (#743 follow-up) — comparison with LFM3-Audio-2B
+
+Branch `feat/lfm3-omni-743`. Revisions compared: Omni `481be81f08f3`, Audio
+`58b8831d765f` (small `.py`/`.json` files plus the safetensors JSON header
+fetched with an HTTP range; no weights downloaded).
+
+**Same (weights differ, structure does not):**
+- `text_config` (Omni) == `lfm` (Audio) value for value; the encoder LFM2
+  config is identical as well (17 layers, window 32, 768/1792, θ 1e6).
+- `modeling_lfm3.py`, `lfm3_conv.py`, `configuration_lfm3.py`, `tokenizer.json`
+  and `LICENSE` are byte-identical.
+- Per-function AST comparison of `modeling_lfm3_omni.py` against
+  `modeling_lfm3_audio.py` (class prefix normalised): downsampler, encoder,
+  projector (`nn.LayerNorm(768)` default eps 1e-5, erf GELU), RMSNorm, depth
+  decoder, `generate` / `_generate` / `_sample` are identical. Only
+  `_placeholder_token_ids`, `forward`, `Model.__init__` / `Model.forward`
+  (vision inputs) differ, and the Omni-only `MultiModalProjector` /
+  `get_{image,video}_features` are added.
+- The feature extractor computes the same features (it only drops the legacy
+  config loader and moves the streaming cache class).
+- Checkpoint: the Omni keys are the HF (post-rename) names of the LFM3-Audio
+  `register_checkpoint_conversion_mapping`. The converter's plan for the Omni
+  header is identical to the Audio plan (527 tensors, same names, shapes and
+  storage; all 61 shared metadata values equal). There are no
+  `depth_embeddings.*.to_logits` copies (tied).
+- Omni's `projector_layer_norm_eps 1e-6`, `projector_hidden_size 4096` and
+  `downsample_factor 2` belong to the **vision** `multi_modal_projector` only.
+
+**Extra tensors (skipped; 138 keys):** `model.vision_tower.*` (patchifier,
+embedding_norm, 14 layers: 8 conv with `spatial_conv`, 6 attention) and
+`model.multi_modal_projector.{layer_norm,linear_1,linear_2}.*`. The converter
+skips exactly the set derived from `vision_config` (shapes checked) and still
+fails on any other key.
+
+**Different: the ASR prompt and the suppression set (runtime, not graph):**
+- Audio placeholders are wrapped in the media span
+  (`processing_lfm3_omni.py` `replace_audio_token` → `_wrap`, `audio_markers:
+  true` in `processor_config.json`): `<|vision_start|>`(125009) `<|audio|>`×N
+  `<|vision_end|>`(125010).
+- The generation prompt ends with an empty think block (`chat_template.jinja`,
+  `add_generation_prompt` branch): `<|im_start|>assistant\n<think></think>`
+  (124901 124902, added non-special tokens).
+- Rendered and tokenized: Omni = Audio ids + 125009 before the audio run +
+  125010 after it + 124901 124902 at the end (+4 tokens).
+- Card recipe: `generate(max_new_tokens=1024, generation_mode="text")`.
+  Text mode suppresses `_placeholder_token_ids` + mixed_start + audio_start =
+  {125031 audio, 125032 audio_out, **125030 image, 125029 video**, 125015,
+  125012}. The runtime suppresses only the first, second, fifth and sixth of
+  these. EOS {124900, 125014}, greedy (temperature 0), repetition penalty 1.0
+  are unchanged.
+- The Omni card documents only `Perform ASR in <language>.`; the
+  language-free `Perform ASR.` (the runtime default without `-l`) appears only
+  on the Audio card.
+
+`src/lfm3_audio.cpp` hard-codes the Audio prompt (`build_prompt`) and the
+four-id suppress list (`transcribe_impl`), so an Omni GGUF loads and runs but
+does not follow the Omni recipe. **Held for a runtime decision by the
+runtime owner.** Kaggle conversion, reference dumps, publish and registry
+entries wait on that decision. The converter (runtime-neutral) already
+accepts Omni and writes `lfm3audio.source_model_type = "lfm3_omni"` plus
+`media_start_id, media_end_id, think_open_id, think_close_id, image_id,
+video_id` for the runtime to use.
+
 ## Blueprint facts (read from the upstream `modeling_*.py`, revision as of 2026-12-22)
 
 Source: `LiquidAI/LFM3-Audio-2B` (`trust_remote_code`, needs transformers ≥ 5.20.2).
