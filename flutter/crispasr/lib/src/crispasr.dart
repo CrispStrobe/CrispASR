@@ -3919,7 +3919,7 @@ class CrispasrSession {
 
   /// Sticky audio Q&A prompt for instruct-tuned audio-LLM backends
   /// (voxtral / voxtral4b / qwen3-asr / lfm3-audio, where it replaces the
-  /// "Perform ASR in <language>." system prompt). When set, the backend answers
+  /// `Perform ASR in <language>.` system prompt). When set, the backend answers
   /// the question instead of producing a verbatim transcript:
   ///
   ///     session.setAsk("What is the speaker's tone?");
