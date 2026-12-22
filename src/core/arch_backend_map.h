@@ -89,6 +89,7 @@ inline const entry* table(size_t* n_out) {
         {"stt-fastconformer-ctc",     "fastconformer-ctc"},
         {"stt_fastconformer_ctc",     "fastconformer-ctc"},
         {"lfm2-audio",                "lfm2-audio"},
+        {"lfm3audio",                 "lfm3-audio"}, // models/convert-lfm3-audio-to-gguf.py (#743)
         {"mini-omni2",                "mini-omni2"},
         // "cohere-ar" is a registry/CLI alias only — the Arabic model shares the
         // runtime and its GGUF architecture is plain "cohere"/"cohere-transcribe".

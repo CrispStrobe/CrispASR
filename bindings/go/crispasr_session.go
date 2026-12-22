@@ -698,7 +698,8 @@ func (s *CrispasrSession) SetWhisperDecodeExtras(suppressNST bool, suppressRegex
 }
 
 // SetAsk sets a free-form prompt / question passed to the backend on the next
-// transcribe or synthesize call (used by LLM-style backends).
+// transcribe or synthesize call (used by LLM-style backends). For lfm3-audio
+// it replaces the "Perform ASR in <language>." system prompt.
 func (s *CrispasrSession) SetAsk(prompt string) error {
 	s.nativeHandle()
 	s.nativeHandle()

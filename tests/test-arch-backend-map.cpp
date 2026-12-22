@@ -80,6 +80,7 @@ static const std::vector<std::pair<std::string, std::string>>& converter_archs()
         {"sidon", "sidon"},
         {"mini-omni2", "mini-omni2"},
         {"lfm2-audio", "lfm2-audio"},
+        {"lfm3audio", "lfm3-audio"}, // convert-lfm3-audio-to-gguf.py (#743)
         {"wav2vec2", "wav2vec2"},
         {"vibevoice-asr", "vibevoice"},
         {"vibevoice-tts", "vibevoice-tts"},
@@ -205,6 +206,7 @@ TEST_CASE("every emitted backend name is a name a surface can open", "[unit][arc
         "index-echo",
         "fastconformer-ctc",
         "lfm2-audio",
+        "lfm3-audio",
         "mini-omni2",
         "cohere",
         "cohere_v2",

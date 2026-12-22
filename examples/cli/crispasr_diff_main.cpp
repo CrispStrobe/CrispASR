@@ -116,6 +116,7 @@
 #include "moss_transcribe.h"
 #include "jais_asr.h"
 #include "lfm2_audio.h"
+#include "lfm3_audio.h"
 #include "mini_omni2.h"
 #include "kyutai_stt.h"
 #include "nemotron.h"
@@ -9428,6 +9429,179 @@ int main(int argc, char** argv) {
 
         lfm2_audio_free(ctx);
 
+    } else if (backend_name == "lfm3-audio" || backend_name == "lfm3_audio") {
+        // #743. One staged run (lfm3_audio_run_staged) delivers every stage of
+        // src/lfm3_audio.h through a callback; each is judged against the
+        // reference GGUF as it arrives. Float stages: per-row cosine + |mine| /
+        // |ref| magnitudes (HARD RULE 2b). Token-id stages: exact equality.
+        // Env:
+        //   CRISPASR_DIFF_USE_GPU=1             run the runtime on the GPU backend
+        //   CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL=1  do NOT inject the reference mel
+        //                                       (judge the front end end-to-end)
+        //   CRISPASR_LFM3_AUDIO_DIFF_LANG=<l>   system prompt language when the
+        //                                       reference stores no system_prompt
+        auto lp = lfm3_audio_context_default_params();
+        lp.n_threads = 4;
+        lp.verbosity = 0;
+        if (const char* eg = std::getenv("CRISPASR_DIFF_USE_GPU"))
+            lp.use_gpu = eg[0] == '1' || eg[0] == 't' || eg[0] == 'T' || eg[0] == 'y' || eg[0] == 'Y';
+
+        // Quantized weights cannot meet the F16 cosine gate on learned stages
+        // (same policy as index-echo): infer precision from tensor types.
+        bool quantized = false;
+        {
+            gguf_init_params mp = {true, nullptr};
+            if (gguf_context* g = gguf_init_from_file(model_path.c_str(), mp)) {
+                for (int64_t i = 0; i < gguf_get_n_tensors(g); ++i)
+                    quantized |= ggml_is_quantized(gguf_get_tensor_type(g, i));
+                gguf_free(g);
+            }
+        }
+        lfm3_audio_context* ctx = lfm3_audio_init_from_file(model_path.c_str(), lp);
+        if (!ctx) {
+            fprintf(stderr,
+                    "crispasr-diff: failed to load lfm3-audio model '%s' (lfm3_audio_init_from_file "
+                    "returned NULL)\n",
+                    model_path.c_str());
+            return 4;
+        }
+
+        // System prompt: the exact one the reference was dumped with, if stored.
+        std::string sys = ref.meta("system_prompt");
+        if (sys.empty()) {
+            char* p = lfm3_audio_asr_prompt(std::getenv("CRISPASR_LFM3_AUDIO_DIFF_LANG"));
+            sys = p ? p : "Perform ASR.";
+            free(p);
+        }
+        printf("lfm3-audio: weights=%s  system prompt=\"%s\"\n", quantized ? "quantized" : "F16/F32", sys.c_str());
+
+        // Reference mel (T_mel, 128) time-major -> isolates the encoder from the
+        // front end. The runtime then delivers that mel back as stage "mel", so
+        // the mel row only proves the hand-off; set OWN_MEL to judge the front end.
+        const float* ref_mel = nullptr;
+        int ref_T_mel = 0;
+        const bool own_mel = std::getenv("CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL") != nullptr;
+        if (!own_mel && ref.has("mel")) {
+            auto m = ref.get_f32("mel");
+            const int n_mels = lfm3_audio_n_mels(ctx);
+            if (m.first && n_mels > 0 && m.second % (size_t)n_mels == 0) {
+                ref_mel = m.first;
+                ref_T_mel = (int)(m.second / (size_t)n_mels);
+                printf("lfm3-audio: injecting reference mel (%d x %d)\n", ref_T_mel, n_mels);
+            } else {
+                printf("lfm3-audio: reference mel has %zu elements, not a multiple of n_mels=%d — not injected\n",
+                       m.second, n_mels);
+            }
+        }
+
+        struct Lfm3DiffCap {
+            const crispasr_diff::Ref* ref;
+            float cos_learned;
+            float cos_front;
+            bool mel_injected;
+            int n_pass = 0, n_fail = 0, n_skip = 0;
+            std::set<std::string> seen;
+        } cap{&ref, quantized ? 0.99f : COS_THRESHOLD, COS_THRESHOLD, ref_mel != nullptr};
+
+        auto stage_cb = [](const char* stage_name, const float* data, int rows, int cols, void* ud) {
+            auto* c = static_cast<Lfm3DiffCap*>(ud);
+            const std::string name = stage_name ? stage_name : "";
+            c->seen.insert(name);
+            const size_t n = (rows > 0 && cols > 0) ? (size_t)rows * (size_t)cols : 0;
+            auto expected = c->ref->get_f32(name);
+            if (!c->ref->has(name)) {
+                printf("[SKIP] %-22s [%d,%d]  (reference not in archive)\n", name.c_str(), rows, cols);
+                c->n_skip++;
+                return;
+            }
+            if (!data || n == 0 || expected.second != n) {
+                printf("[FAIL] %-22s shape mismatch: mine %dx%d=%zu elements, ref %zu\n", name.c_str(), rows, cols, n,
+                       expected.second);
+                c->n_fail++;
+                return;
+            }
+            if (name == "prompt_token_ids" || name == "generated_token_ids") {
+                // Integer sequences: exact equality, never a cosine.
+                size_t first_bad = n;
+                for (size_t i = 0; i < n; ++i) {
+                    if ((long long)std::llround(data[i]) != (long long)std::llround(expected.first[i])) {
+                        first_bad = i;
+                        break;
+                    }
+                }
+                if (first_bad == n) {
+                    printf("[PASS] %-22s n=%zu  exact\n", name.c_str(), n);
+                    c->n_pass++;
+                } else {
+                    printf("[FAIL] %-22s n=%zu  first mismatch at %zu: mine=%lld ref=%lld\n", name.c_str(), n,
+                           first_bad, (long long)std::llround(data[first_bad]),
+                           (long long)std::llround(expected.first[first_bad]));
+                    c->n_fail++;
+                }
+                return;
+            }
+            auto rep = c->ref->compare(name, data, n, crispasr_diff::Ref::COS_FIRST_DIM);
+            const bool front = name == "mel";
+            const float thr = front ? c->cos_front : c->cos_learned;
+            std::string extra;
+            if (front && c->mel_injected)
+                extra = "(reference mel injected)";
+            if (name == "llm_logits_last") {
+                size_t am = 0, ar = 0;
+                for (size_t i = 1; i < n; ++i) {
+                    if (data[i] > data[am])
+                        am = i;
+                    if (expected.first[i] > expected.first[ar])
+                        ar = i;
+                }
+                extra = "argmax mine=" + std::to_string(am) + " ref=" + std::to_string(ar);
+            }
+            print_row(name.c_str(), rep, thr, extra.c_str());
+            printf("       |mine|_rms=%.4e  |ref|_rms=%.4e  ratio=%.4f\n", rep.rms_data, rep.rms_ref, rep.norm_ratio);
+            if (rep.is_pass(thr))
+                c->n_pass++;
+            else
+                c->n_fail++;
+        };
+
+        char* text = lfm3_audio_run_staged(ctx, samples.data(), (int)samples.size(), sys.c_str(), ref_mel, ref_T_mel, 0,
+                                           stage_cb, &cap);
+        n_pass += cap.n_pass;
+        n_fail += cap.n_fail;
+        n_skip += cap.n_skip;
+
+        // Contract stages the reference holds but the runtime never delivered.
+        for (const auto& t : ref.tensor_names()) {
+            const bool contract = t == "mel" || t == "enc_downsample" || t == "enc_out" || t == "proj_out" ||
+                                  t == "llm_input_embeds" || t == "llm_out_norm" || t == "llm_logits_last" ||
+                                  t == "prompt_token_ids" || t == "generated_token_ids" ||
+                                  t.rfind("enc_layer_", 0) == 0 || t.rfind("llm_layer_", 0) == 0;
+            if (contract && !cap.seen.count(t)) {
+                printf("[FAIL] %-22s not delivered by lfm3_audio_run_staged\n", t.c_str());
+                n_fail++;
+            }
+        }
+
+        const std::string ref_text = ref.meta("generated_text");
+        if (!text) {
+            printf("[FAIL] transcript              lfm3_audio_run_staged returned NULL\n");
+            n_fail++;
+        } else {
+            printf("  transcript (mine): %s\n", text);
+            if (ref_text.empty()) {
+                printf("[SKIP] transcript              (reference stores no generated_text)\n");
+                n_skip++;
+            } else {
+                printf("  transcript (ref) : %s\n", ref_text.c_str());
+                const bool same = ref_text == text;
+                printf("%s transcript              %s\n", same ? "[PASS]" : "[FAIL]",
+                       same ? "byte-identical" : "differs");
+                (same ? n_pass : n_fail)++;
+            }
+            free(text);
+        }
+        lfm3_audio_free(ctx);
+
     } else if (backend_name == "mini-omni2") {
         auto mp = mini_omni2_context_default_params();
         mp.n_threads = 4;
@@ -10413,7 +10587,7 @@ int main(int argc, char** argv) {
                 "orpheus, moonshine, moonshine-onnx, moonshine-streaming, lid-cld3, glm-asr, firered-asr, voxcpm2-tts, "
                 "funasr, "
                 "paraformer, sensevoice, cosyvoice3-tts, melotts, parler-tts, moss-audio, kugelaudio, zonos-tts, "
-                "lfm2-audio, mini-omni2, nemotron, kyutai-stt, moss-diarize, miotts, miocodec, htdemucs, "
+                "lfm2-audio, lfm3-audio, mini-omni2, nemotron, kyutai-stt, moss-diarize, miotts, miocodec, htdemucs, "
                 "crepe.\n",
                 backend_name.c_str());
         return 5;

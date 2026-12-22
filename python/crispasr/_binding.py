@@ -2582,7 +2582,10 @@ class Session(SessionExtras):
     # ------------------------------------------------------------------
 
     def set_source_language(self, lang: str) -> None:
-        """Sticky source-language hint (canary, cohere, voxtral, whisper).
+        """Sticky source-language hint (canary, cohere, voxtral, whisper, lfm3-audio).
+
+        lfm3-audio maps the code/name to its "Perform ASR in <English name>."
+        system prompt; empty/"auto" lets the model infer the language.
 
         Empty string clears. Per-call ``language`` arg passed to
         :meth:`transcribe` still wins.
@@ -3160,7 +3163,8 @@ class Session(SessionExtras):
         """Set a free-form prompt passed to the backend on the next transcribe/synthesize call.
 
         Supported by: granite, voxtral, qwen3-asr, glm-asr, gemma4-e2b,
-        mimo-asr, moss-audio, moss-diarize, lfm2-audio, mini-omni2, ark-asr. For moss-audio
+        mimo-asr, moss-audio, moss-diarize, lfm2-audio, lfm3-audio, mini-omni2, ark-asr. For lfm3-audio
+        the prompt replaces the ASR system prompt ("Perform ASR in <language>."). For moss-audio
         this enables audio understanding beyond ASR (e.g. "Describe the sounds
         in this clip." or "What language is spoken?"). For ark-asr it is a
         best-effort language hint (the model is promptless / not instruction-

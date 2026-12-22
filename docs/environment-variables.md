@@ -225,6 +225,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_IMATRIX_OUT` | Importance-matrix output path. |
 | `CRISPASR_ACTDUMP_OUT` / `_ACTDUMP_TENSOR` | Activation dump output / target tensor. |
 | `CRISPASR_DIFF_NO_GPU` / `_DIFF_USE_GPU` / `_DIFF_SLICES` / `_DIFF_STAGES` | `crispasr-diff` harness controls. |
+| `CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL` / `_DIFF_LANG` | `crispasr-diff lfm3-audio`: `OWN_MEL=1` judges the runtime's own mel instead of injecting the reference mel into the encoder; `DIFF_LANG=<code>` picks the system prompt when the reference stores no `system_prompt`. |
 | `CRISPASR_MEL_SERIAL` | Force the serial STFT. The parallel mel/STFT path is DEFAULT ON since #305; this is the opt-out. (The older opt-in `CRISPASR_MEL_PARALLEL` is no longer read.) |
 | `CRISPASR_MEL_TIMING` | Print mel/STFT stage timings. |
 | `CRISPASR_HQ_RESAMPLE` | `0` selects the cheap linear resampler for CLI input decoding instead of the high-quality one. |
