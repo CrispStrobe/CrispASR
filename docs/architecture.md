@@ -452,6 +452,9 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
 - **Long audio:** split like the upstream feature extractor — no overlap, each chunk
   <= 35 s ends at the quietest 100 ms window of its last 5 s; chunk times are offset by
   the chunk's valid spectrogram length.
+  Opt-in `CRISPASR_COHERE_V2_BOUNDARY_FIX=1` (#746) repairs the casing of the first word
+  after a mid-sentence cut from a re-decode of ~4 s before to ~3 s after it
+  (`src/core/boundary_casing.h`, unit test `tests/test-boundary-casing.cpp`).
 - **Memory on constrained devices.** Set the environment before creating the
   session. Start with greedy decoding and `CRISPASR_COHERE_V2_BATCH=1` for long
   recordings. The encoder already runs one chunk at a time. On CUDA, try
