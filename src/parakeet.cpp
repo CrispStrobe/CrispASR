@@ -1533,6 +1533,32 @@ static void lstm_step_layer(const float* x, // [in_dim]
 // once; every input is re-set before each compute (§234).
 // ===========================================================================
 
+
+// Haas KDA decode on persistent ggml graphs (#744 follow-up). Measured on Kaggle
+// (tools/ci-heavy/haas_bench.py, Haas-ja-v1.5, 14 s + 140 s clips, median of 3):
+// CPU 4-thread Xeon: decode 6.4 s -> 0.40 s (scalar loops vs ggml, 140 s clip);
+// Tesla T4: decode 4.3 s -> 0.81 s, wall 6.1 s -> 2.4 s; token ids identical to
+// the NeMo references in both modes for every arm, transcripts identical to the
+// scalar path with the fused projections. So it is the default on CPU and CUDA;
+// Metal/Vulkan stay opt-in until measured. CRISPASR_HAAS_GGML_DECODE=0|1 forces.
+static bool haas_ggml_decode_enabled(const parakeet_context* ctx) {
+    if (const char* e = crispasr_env::get("CRISPASR_HAAS_GGML_DECODE"); e && *e)
+        return e[0] == '1';
+    if (core_cpu_backend::is_cpu(ctx->backend))
+        return true;
+    const char* be = ctx->backend ? ggml_backend_name(ctx->backend) : nullptr;
+    return be && std::strstr(be, "CUDA");
+}
+
+// Fused projections (one stacked F32 matrix of the CPU loop's dequantised
+// values): output identical to the scalar path in every measured cell, where the
+// separate quantised mul_mats flipped a near-tie at a long-form slice start on
+// CPU Q8_0 (activation quantisation). Default on; CRISPASR_HAAS_KDA_FUSED=0 off.
+static bool haas_kda_fused_enabled() {
+    const char* e = crispasr_env::get("CRISPASR_HAAS_KDA_FUSED");
+    return !(e && *e && e[0] == '0');
+}
+
 struct parakeet_kda_ggml {
     ggml_backend_t backend = nullptr;
     int H = 0, C = 0, nh = 0, hd = 0, K = 0, L = 0;
@@ -1571,8 +1597,7 @@ static std::unique_ptr<parakeet_kda_ggml> parakeet_kda_ggml_build(const parakeet
     // CRISPASR_HAAS_KDA_FUSED=1 also one F32 matrix per layer stacking the six
     // projections that read the normed input (q, k, v, f0, b, g0) so they run as
     // one mul_mat — the same dequantised values the CPU loops use.
-    const char* fe = crispasr_env::get("CRISPASR_HAAS_KDA_FUSED");
-    const bool fused = fe && fe[0] == '1';
+    const bool fused = haas_kda_fused_enabled();
     const int F0 = (int)p.kda_layers[0].f_proj0_w->ne[1], G0 = (int)p.kda_layers[0].g_proj0_w->ne[1];
     const int R = 3 * C + F0 + nh + G0;
     G->cctx = ggml_init({ggml_tensor_overhead() * (size_t)(2 * G->L + 1), nullptr, true});
@@ -2305,8 +2330,8 @@ static void parakeet_init_pred_weights(parakeet_context* ctx) {
             W.kda_final_norm_b = tensor_to_f32(p.kda_final_norm_b);
         W.H = H;
         W.initialised = true;
-        // Haas: persistent ggml graph for the KDA step (opt-in until the A/B).
-        if (const char* e = crispasr_env::get("CRISPASR_HAAS_GGML_DECODE"); e && e[0] == '1') {
+        // Haas: persistent ggml graph for the KDA step (default on CPU/CUDA).
+        if (haas_ggml_decode_enabled(ctx)) {
             ctx->kda_graph = parakeet_kda_ggml_build(ctx->model, ctx->backend);
             W.kda_graph = ctx->kda_graph.get();
             if (ctx->params.verbosity >= 1 || !W.kda_graph)
@@ -2396,7 +2421,7 @@ static void parakeet_init_joint_weights(parakeet_context* ctx) {
     // together with the KDA step (CRISPASR_HAAS_GGML_DECODE). LSTM models keep
     // their own core_rnnt_ggml::Decoder path, chosen in parakeet_init_ggml_decoder.
     if (ctx->model.is_kda) {
-        if (const char* e = crispasr_env::get("CRISPASR_HAAS_GGML_DECODE"); e && e[0] == '1') {
+        if (haas_ggml_decode_enabled(ctx)) {
             ctx->joint_graph = std::make_unique<core_rnnt_ggml::Decoder>();
             if (core_rnnt_ggml::decoder_init_joint(*ctx->joint_graph, ctx->backend, j.pred_w, j.pred_b, j.out_w,
                                                    j.out_b, J.pred_hidden, J.joint_hidden)) {

@@ -181,6 +181,9 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_TRANSLATE_CPU` | Live translation: keep the translator off the GPU the recogniser is using (an A/B switch for GPU contention). |
 | `CRISPASR_GAP_FILL` / `_GAP_FILL_MIN_CS` / `_GAP_FILL_MIN_CONF` | Re-transcribe spans a first pass left empty (long audio); on by default for parakeet except Haas-ja (`1` forces it), threshold non-JA 300 cs / JA 100 cs. JA recoveries are kept only above mean token confidence 0.85 (`_MIN_CONF`, `0` keeps all) (#605). |
 | `CRISPASR_HAAS_LONGFORM` | Haas-ja long audio: `1` (default) = upstream recipe, 30 s chunks cut at quiet points, no forced VAD; `0` = parakeet-ja path (VAD, 12 s slices) (#605). |
+| `CRISPASR_HAAS_MODE` | Haas-ja-v1.5 output style: `verbatim` (default) or `intended` (#744). |
+| `CRISPASR_HAAS_GGML_DECODE` | Haas KDA predictor + joint on persistent ggml graphs: default on for CPU and CUDA; `0` = the CPU loops, `1` = force on other backends ([speed](haas-ja.md#speed-the-decoder-on-ggml-graphs)). |
+| `CRISPASR_HAAS_KDA_FUSED` | With the ggml decode: `1` (default) = one stacked F32 matrix for the six KDA input projections; `0` = separate quantised matmuls. |
 
 ### G2P / phonemizer
 

@@ -53,6 +53,30 @@ byte-identical transcripts. Q4_K inserts one 、 (6対3、3点; strict CER 0.019
 text there; it shows the intended path matches the original, not how it
 differs.
 
+## Speed: the decoder on ggml graphs
+
+Haas's prediction network is a 2-layer Kimi Delta Attention stack. It used to
+run as scalar C++ loops on non-Apple builds (BLAS only with Accelerate or
+`CRISPASR_PARAKEET_CPU_BLAS=1`), together with the joint network, while the
+encoder ran on ggml. It now runs on persistent ggml graphs: the KDA step (its
+gated delta-rule update is `ggml_gated_delta_net`), the joint and the encoder
+projection. Measured with `tools/ci-heavy/haas_bench.py` on Kaggle (Haas-ja-v1.5
+Q8_0, median of 3):
+
+| | clip | decode before → after | wall before → after |
+|---|---|---|---|
+| CPU, 4-thread Xeon | 140 s | 6.40 s → 0.40 s | 44.5 s → 38.7 s |
+| Tesla T4 | 14 s | 0.45 s → 0.13 s | 1.52 s → 1.32 s |
+| Tesla T4 | 140 s | 4.32 s → 0.81 s | 6.09 s → 2.42 s |
+
+Every arm keeps the token ids of the NeMo reference in both output modes, and
+the transcripts are identical to the previous decoder. On CPU the encoder is now
+~98 % of the time. Default on CPU and CUDA; `CRISPASR_HAAS_GGML_DECODE=0`
+restores the CPU loops (`=1` forces the graphs on other backends, which fall
+back to the loops if an op is missing). `CRISPASR_HAAS_KDA_FUSED=0` runs the six
+input projections as separate (quantised) matmuls instead of one stacked F32
+matrix; that variant flipped a near-tie at a long-form slice start on CPU Q8_0.
+
 ## Accuracy (v1.0)
 
 The original model's published scores reproduce, and CrispASR matches them.
