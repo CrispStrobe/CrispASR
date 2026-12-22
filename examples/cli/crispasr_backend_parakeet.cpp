@@ -25,7 +25,15 @@ public:
 
     const char* name() const override { return backend_name_; }
 
-    const char* sole_language() const override { return parakeet_is_english_only(ctx_) ? "en" : nullptr; }
+    // #227 / #744: a monolingual model resolves `-l auto` itself instead of
+    // downloading and running whisper-tiny LID for a language it cannot change.
+    // Japanese-vocabulary models (Haas-ja v1.0/v1.5, ReazonSpeech, parakeet-ja)
+    // are Japanese-only; is_ja_model_ is set from the vocabulary at init().
+    const char* sole_language() const override {
+        if (parakeet_is_english_only(ctx_))
+            return "en";
+        return is_ja_model_ ? "ja" : nullptr;
+    }
 
     uint32_t capabilities() const override {
         // CAP_LANGUAGE_DETECT intentionally NOT declared: the parakeet
