@@ -71,14 +71,74 @@ fails on any other key.
   language-free `Perform ASR.` (the runtime default without `-l`) appears only
   on the Audio card.
 
-`src/lfm3_audio.cpp` hard-codes the Audio prompt (`build_prompt`) and the
-four-id suppress list (`transcribe_impl`), so an Omni GGUF loads and runs but
-does not follow the Omni recipe. **Held for a runtime decision by the
-runtime owner.** Kaggle conversion, reference dumps, publish and registry
-entries wait on that decision. The converter (runtime-neutral) already
-accepts Omni and writes `lfm3audio.source_model_type = "lfm3_omni"` plus
+**Runtime (e7b91c93d).** When `lfm3audio.source_model_type == "lfm3_omni"`,
+`build_prompt` adds `media_start_id` before and `media_end_id` after the
+`<|audio|>` run, with the audio embeddings still spliced at the `<|audio|>`
+positions. It also appends `think_open_id think_close_id` after
+`assistant\n`. `image_id`/`video_id` join the suppress set. Loading an Omni
+file fails if the media/think ids are missing; LFM3-Audio files are
+unchanged. The converter writes these keys (`source_model_type` plus
 `media_start_id, media_end_id, think_open_id, think_close_id, image_id,
-video_id` for the runtime to use.
+video_id`).
+
+**Selecting the Omni model.** Same backend, a second set of registry rows,
+chosen by file name as for lfm2-audio JP:
+`crispasr --backend lfm3-audio -m lfm3-omni-2b-q4_k.gguf -l <lang>`
+(auto-downloaded from `cstr/lfm3-omni-2b-GGUF`). `-m auto` stays
+LFM3-Audio.
+
+**No `-l`.** CrispASR then sends `Perform ASR.`, which only the LFM3-Audio
+card documents. The Omni card documents only `Perform ASR in <Language>.`.
+In the Omni blueprint (fp32), `Perform ASR.` gave the same transcript as the
+language-pinned prompt on jfk (26 tokens) and on the FLEURS German clip
+(21 tokens). Two clips do not prove the prompt is supported; pass `-l`.
+
+**Results: Kaggle run ${KAGGLE_ACCOUNT}/crispasr-lfm3-omni-743 v1, branch fad564204.**
+The log is saved privately. The kernel ended in ERROR because the publish
+gate failed by design.
+- References (Omni blueprint, fp32, eager, generation_mode="text";
+  transformers 5.27.1, torch 2.11.0+cpu) are uploaded to
+  `cstr/crispasr-regression-fixtures`, and each passed an anonymous
+  readback sha256 check:
+  - `lfm3-omni/jfk/ref.gguf` @ 195ca216ea90
+  - `lfm3-omni/ko-369/ref.gguf` @ 50311e9a6025
+  - `lfm3-omni/fleurs-de_de-1581/ref.gguf` @ 3bfe2928b66b
+- Every reference passed the prompt-shape check (media span plus
+  `<think></think>`).
+- Blueprint transcripts:
+  - jfk: "And so, my fellow Americans, ask not what your country can do for
+    you. Ask what you can do for your country."
+  - ko-369: "내일 오전에 회의 자료를 보내 주세요."
+  - de: "Der Amazonas ist auch der breiteste Fluss der Erde, teilweise bis
+    zu sechs Mal breit."
+- Conversion: the converter skipped exactly 138 vision tensors and wrote
+  `source_model_type` lfm3_omni. File sizes: F16 3965 MB, Q8_0 2120 MB,
+  Q4_K 1257 MB.
+- `crispasr-diff`, F16 vs blueprint: **51/51 PASS on all three clips**.
+  `prompt_token_ids` were exact (162 / 65 / 137) and `generated_token_ids`
+  exact (26 / 12 / 21).
+- CLI transcripts: F16 and Q8_0 are identical to the blueprint on all three
+  clips. Q4_K is identical on jfk and de. **On ko-369, Q4_K says
+  "내일 오전의 회의 자료를 보내 주세요." (particle 에 → 의)**, a word change
+  and not punctuation. Generated ids first differ at index 2 (108033 vs
+  13362). Final prefill logits cos is 0.9925 with the same argmax, so this is
+  a quantization near-tie flip. The gate held and nothing was published.
+- The Q4_K mix is the one LFM3-Audio ships. Publishing needs a decision:
+  ship F16 + Q8_0 with Q8_0 as the Omni default, or use a stronger Q4
+  mix.
+- Weight-free tiny Omni parity (`tests/test-lfm3-omni-tiny-parity.py`):
+  20/20 rows at cos 1.000000, prompt (62) and generated ids exact,
+  27 vision tensors skipped.
+
+**Validation tooling.**
+- `tools/reference_backends/lfm3_omni.py` (`dump_reference.py --backend
+  lfm3-omni`).
+- `tools/ci-heavy/lfm3_omni_refdump.py` writes fixtures
+  `lfm3-omni/<stem>/ref.gguf`.
+- `tools/ci-heavy/lfm3_omni_publish.py` is the gated publish.
+- `tools/kaggle/lfm3-omni-743` is the CPU kernel that runs both.
+- `tests/test-lfm3-omni-tiny-parity.py` is the weight-free tiny Omni
+  dumper → converter → crispasr-diff check.
 
 ## Blueprint facts (read from the upstream `modeling_*.py`, revision as of 2026-12-22)
 
