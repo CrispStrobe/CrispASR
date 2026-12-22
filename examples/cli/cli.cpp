@@ -1091,6 +1091,16 @@ static bool whisper_params_parse_arg_translate(int argc, char** argv, int& i, wh
         params.translate_backend = ARGV_NEXT;
     } else if (arg == "--translate-prompt") {
         params.translate_prompt = ARGV_NEXT;
+    } else if (arg == "--translate-context") {
+        params.translate_context = ARGV_NEXT;
+    } else if (arg == "--translate-glossary") {
+        params.translate_glossary = ARGV_NEXT;
+    } else if (arg == "--translate-style") {
+        params.translate_style = whisper_param_turn_lowercase(ARGV_NEXT);
+        if (params.translate_style != "plain" && params.translate_style != "polite") {
+            fprintf(stderr, "crispasr: --translate-style must be plain or polite\n");
+            exit(2);
+        }
     } else if (arg == "--translate-revise") {
         params.translate_revise_model = ARGV_NEXT;
     } else if (arg == "--translate-revise-asr") {
@@ -1562,6 +1572,13 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     fprintf(out, "  --translate-prompt TEXT                     llm translator prompt: hy-mt2, index-translate, plamo "
                  "(PLaMo 3 Translate, PFML3), or a template with {src} {tgt} {text} (default: by model file name, "
                  "else hy-mt2)\n");
+    fprintf(out, "  --translate-context TEXT|@FILE              PLaMo 3 Translate: reference context for the source "
+                 "(surrounding text, the situation); @FILE reads it from a file\n");
+    fprintf(out,
+            "  --translate-glossary FILE                   PLaMo 3 Translate: glossary, one 'term<TAB>translation' "
+            "or 'term = translation' per line ('#' comments)\n");
+    fprintf(out, "  --translate-style plain|polite              PLaMo 3 Translate: Japanese style (da/dearu or "
+                 "desu/masu); needs target ja\n");
     fprintf(out, "  --translate-revise MODEL                    live translation slow pass: re-translate each finished "
                  "paragraph with this translation LLM (hy-mt2, index-translate, plamo-3-translate, or a GGUF) and "
                  "replace the fast translations\n");

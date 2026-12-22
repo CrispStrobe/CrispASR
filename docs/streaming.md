@@ -503,9 +503,75 @@ instead of through a chat template, and generation ends at `<|plamo:tag|>` or
 codes are PFML3's: ISO 639 codes, `zh-hans` / `zh-hant` (CrispASR's `zh`,
 `zh-CN` map to `zh-hans`, `zh-TW` / `zh-HK` to `zh-hant`), `ja-easy` for Easy
 Japanese; region subtags are dropped. A `<|plamo:` sequence in the source text
-is broken up (`<| plamo:`) so the text cannot inject markup. The model card's
-other options — context, glossary, `form` (plain/polite Japanese) and
-translation history — are not wired up yet.
+is broken up (`<| plamo:`) so the text cannot inject markup.
+
+#### Context, glossary and Japanese style
+
+The model card's translation options are flags; they go into every prompt
+the translator sends (one `--text`, or each sentence of a live translation
+and its `--translate-revise` pass):
+
+| Flag | PFML3 element | Meaning |
+|---|---|---|
+| `--translate-context TEXT` or `@FILE` | `<\|plamo:tag\|>context<\|plamo:msg\|>TEXT` right after `dataset` | Reference text for interpreting the source: the surrounding text, the situation, the kind of document. Not translated itself. `@FILE` reads it from a UTF-8 file (a leading BOM and the line breaks that end the file are dropped). |
+| `--translate-glossary FILE` | `<\|plamo:tag\|>glossary` then `<\|plamo:index\|>term<\|plamo:item\|>translation` per term, right before the `input` | Fixed translations for terms (product names, domain words). |
+| `--translate-style plain\|polite` | `<\|plamo:key\|>form<\|plamo:val\|>plain` on the `output` element | Japanese only: plain (da/dearu) or polite (desu/masu) style. Needs target `ja`; any other target, Easy Japanese included, is refused, as the model's chat template refuses it. |
+
+The glossary file has one term per line, as `term<TAB>translation` (two
+columns, TSV) or, on a line without a tab, `term = translation` (split at
+the first `=`). Spaces and tabs around each side are trimmed; blank lines and
+lines starting with `#` are skipped; a UTF-8 BOM and CRLF line ends are
+fine. A line without a separator, with a third TSV column or with an empty
+side stops the run with its line number, as does a file with no terms.
+
+```
+# glossary.tsv
+管理画面	dashboard
+オーナー	assignee
+Sync = 同期
+```
+
+```bash
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "かみを切りました。" -tl en --translate-context "工作で折り紙を作っています。"
+# I cut the paper.   (without the context: I cut my hair.)
+
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "オーナーでフィルタリングすることもできます。" -sl ja -tl en --translate-glossary glossary.tsv
+
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    --text "This system is convenient." -sl en -tl ja --translate-style plain
+```
+
+With every option the prompt is, in the chat template's order
+(`chat_template.jinja` of the model repository):
+
+```
+<|plamo:bos|><|plamo:tag|>dataset<|plamo:msg|>translation
+<|plamo:tag|>context<|plamo:msg|>{context}
+<|plamo:tag|>glossary<|plamo:index|>{term}<|plamo:item|>{translation}…
+<|plamo:tag|>input<|plamo:key|>lang<|plamo:val|>{src}<|plamo:msg|>{text}
+<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja<|plamo:key|>form<|plamo:val|>{plain|polite}<|plamo:msg|>
+```
+
+(one line; broken here for reading). An empty context or glossary is left
+out; whitespace inside them is kept. A `<|plamo:` sequence in the context or
+a glossary term is broken up like one in the source text. The prompt
+builder is unit-tested against strings rendered by the model's chat template
+(`tests/test-plamo-translate-prompt.cpp`). These options apply to PLaMo 3
+Translate only; with another translator they are ignored with a warning.
+They are CLI options: the session C API has no translation-LLM surface
+(its translators are m2m100 / Marian / MADLAD), so there is nothing to
+mirror there.
+
+Not wired up: the card's **translation history** (earlier source/translation
+pairs placed between `context` and `glossary`, so the model keeps word
+choices consistent across a document). The prompt builder supports it
+(`crispasr_plamo::options::history`, tested against the card's example), but
+feeding the live pipeline's committed translations back as history needs the
+sentence sink to tell committed sentences from drafts, and a draft's
+translation is reused for the committed sentence, so both would have to see
+the same history. That is a follow-up.
 
 The vendored llama.cpp needed the PLaMo-3 tokenizer (`tokenizer.ggml.model =
 plamo3`, its pre-segmentation of `<|plamo:…|>` markup and of character/space

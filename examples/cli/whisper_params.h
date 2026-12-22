@@ -730,6 +730,13 @@ struct whisper_params {
     // {src} / {tgt} are replaced by the English language names, {text} by the
     // sentence. Empty = the Hy-MT2 instruction.
     std::string translate_prompt;
+    // PLaMo 3 Translate options (#745; examples/cli/crispasr_plamo_translate.h).
+    // translate_context: reference text, or `@FILE` to read it from a file.
+    // translate_glossary: a glossary file (TSV or `term = translation` lines).
+    // translate_style: "" | plain | polite (Japanese target only).
+    std::string translate_context;
+    std::string translate_glossary;
+    std::string translate_style;
     // Live translation, slow pass: a better translator that re-translates each
     // finished paragraph and replaces the fast translations (hy-mt2,
     // index-translate or a translation-LLM GGUF). Empty = no slow pass.
