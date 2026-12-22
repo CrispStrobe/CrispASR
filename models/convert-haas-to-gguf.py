@@ -1,18 +1,32 @@
 #!/usr/bin/env python3
 """
-Convert third-intelligence/Haas-ja-v1.0 (a NeMo .nemo checkpoint with KDA predictor) → GGUF.
+Convert third-intelligence/Haas-ja-v1.0 / v1.5 (NeMo .nemo checkpoints with KDA predictor) → GGUF.
 
 Haas couples:
   - 24-layer FastConformer encoder (identical to Parakeet-TDT 0.6B)
   - 2-layer Kimi Delta Attention (KDA) prediction network
   - TDT joint network (durations {0, 1, 2, 3, 4})
   - 3072-token SentencePiece Japanese vocabulary
+
+Haas-ja-v1.5 (third-intelligence/Haas-ASR, haas_asr.unified.UnifiedTransducerModel)
+adds, on top of v1.0's tensors:
+  - mode_tags.prednet_term [n_tags, pred_hidden]: one learned vector per mode in
+    config mode_tags.tags, added to the prediction network input (embedding output)
+    at every step incl. the blank start step (haas_asr/modes.py). The default mode
+    (verbatim) has no stored vector: it is zero. Written as decoder.mode.<tag> [pred_hidden]
+    F32, plus haas.modes.default / haas.modes.tags metadata.
+  - speaker condition (focus mode): speaker_embedder.net.* (ReDimNet2-B6) and
+    speaker_modulation.proj.<layer>.{weight,bias} (FiLM on encoder block 0's input).
+    Not converted yet: skipped with an explicit, logged list; the GGUF records
+    haas.speaker_condition.present = true and .converted = false.
+Any other tensor the mapping does not know aborts the conversion.
 """
 
 from __future__ import annotations
 
 import argparse
 import io
+import re
 import sys
 import tarfile
 from pathlib import Path
@@ -152,8 +166,16 @@ def remap_name(n: str) -> str | None:
     if n == "joint.joint_net.2.bias":
         return "joint.out.bias"
 
-    print(f"  [warn] unmapped tensor: {n}", file=sys.stderr)
-    return None
+    return UNMAPPED
+
+
+# Sentinel returned by remap_name for a tensor the mapping does not know.
+UNMAPPED = "<unmapped>"
+
+# v1.5 speaker condition (focus mode): not converted yet, skipped explicitly.
+SPEAKER_PREFIXES = ("speaker_embedder.", "speaker_modulation.")
+# v1.5 mode vectors: handled separately in convert().
+MODE_TERM = "mode_tags.prednet_term"
 
 
 def is_f32_tensor(name: str, shape: tuple[int, ...]) -> bool:
@@ -166,9 +188,20 @@ def is_f32_tensor(name: str, shape: tuple[int, ...]) -> bool:
     return False
 
 
-def convert(data: dict, out_path: Path, quant: str | None = None) -> None:
+def convert(data: dict, out_path: Path, quant: str | None = None, name: str | None = None) -> None:
     sd = data["weights"]
     cfg = yaml.safe_load(data["config_str"])
+
+    # Fail before writing anything if a tensor is neither mapped nor explicitly skipped.
+    unmapped = [
+        n
+        for n in sorted(sd.keys())
+        if n != MODE_TERM and not n.startswith(SPEAKER_PREFIXES) and remap_name(n) is UNMAPPED
+    ]
+    if unmapped:
+        for n in unmapped:
+            print(f"  [error] unmapped tensor: {n} {tuple(sd[n].shape)}", file=sys.stderr)
+        sys.exit(f"{len(unmapped)} unmapped tensor(s); extend remap_name() or the explicit skip list")
 
     sp = spm.SentencePieceProcessor()
     sp.LoadFromSerializedProto(data["spm_bytes"])
@@ -207,10 +240,11 @@ def convert(data: dict, out_path: Path, quant: str | None = None) -> None:
     print(f"Writing GGUF to {out_path}...")
     writer = gguf.GGUFWriter(str(out_path), arch="haas")
 
-    writer.add_name("Haas-ja-v1.0")
+    model_name = name or ("Haas-ja-v1.5" if cfg.get("mode_tags") is not None else "Haas-ja-v1.0")
+    writer.add_name(model_name)
     writer.add_string("parakeet.language", "ja")
-    writer.add_string("general.source.huggingface.repository", "third-intelligence/Haas-ja-v1.0")
-    writer.add_string("general.source.url", "https://huggingface.co/third-intelligence/Haas-ja-v1.0")
+    writer.add_string("general.source.huggingface.repository", f"third-intelligence/{model_name}")
+    writer.add_string("general.source.url", f"https://huggingface.co/third-intelligence/{model_name}")
     writer.add_string("general.license", "apache-2.0")
 
     writer.add_uint32("parakeet.sample_rate", sr)
@@ -253,7 +287,43 @@ def convert(data: dict, out_path: Path, quant: str | None = None) -> None:
     layers_seen = set()
     layers_with_dw_bias = set()
 
+    # v1.5 additions (absent from v1.0: nothing below writes anything for v1.0).
+    mode_cfg = cfg.get("mode_tags")
+    spk_cfg = cfg.get("speaker_condition")
+    if (MODE_TERM in sd) != (mode_cfg is not None):
+        sys.exit(f"{MODE_TERM} present={MODE_TERM in sd} but config mode_tags present={mode_cfg is not None}")
+    has_spk_tensors = any(k.startswith(SPEAKER_PREFIXES) for k in sd)
+    if has_spk_tensors != (spk_cfg is not None):
+        sys.exit(f"speaker tensors present={has_spk_tensors} but config speaker_condition present={spk_cfg is not None}")
+    mode_tensors = {}
+    if mode_cfg is not None:
+        tags = [str(t) for t in mode_cfg.get("tags", [])]
+        default_mode = str(mode_cfg.get("default"))
+        term = sd[MODE_TERM].cpu().float().numpy()
+        if not tags or not default_mode or default_mode in tags or term.shape != (len(tags), pred_hidden):
+            sys.exit(f"bad mode_tags: default={default_mode!r} tags={tags} {MODE_TERM}{term.shape}")
+        for i, tag in enumerate(tags):
+            if not re.fullmatch(r"[a-z0-9_]+", tag):
+                sys.exit(f"mode tag {tag!r} is not a safe tensor-name component")
+            mode_tensors[f"decoder.mode.{tag}"] = np.ascontiguousarray(term[i], dtype=np.float32)
+        writer.add_string("haas.modes.default", default_mode)
+        writer.add_array("haas.modes.tags", tags)
+        print(f"  modes: default={default_mode} (zero vector), learned={tags}")
+    skipped_speaker = sorted(k for k in sd if k.startswith(SPEAKER_PREFIXES))
+    if spk_cfg is not None:
+        writer.add_bool("haas.speaker_condition.present", True)
+        writer.add_bool("haas.speaker_condition.converted", False)
+        writer.add_string("haas.speaker_condition.kind", str(spk_cfg.get("kind", "film")))
+        writer.add_array("haas.speaker_condition.layers", [int(i) for i in spk_cfg.get("layers", [])])
+        writer.add_uint32("haas.speaker_condition.embedding_dim", int(spk_cfg.get("embedding_dim", 0)))
+        n_params = sum(int(sd[k].numel()) for k in skipped_speaker)
+        print(f"  [skip] speaker condition not converted: {len(skipped_speaker)} tensors, {n_params} params:")
+        for k in skipped_speaker:
+            print(f"    skip {k} {tuple(sd[k].shape)}")
+
     for name in sorted(sd.keys()):
+        if name == MODE_TERM or name.startswith(SPEAKER_PREFIXES):
+            continue
         gguf_name = remap_name(name)
         if gguf_name is None:
             continue
@@ -285,6 +355,10 @@ def convert(data: dict, out_path: Path, quant: str | None = None) -> None:
             li = int(gguf_name.split(".")[2])
             layers_with_dw_bias.add(li)
 
+    for gguf_name, t in mode_tensors.items():
+        writer.add_tensor(gguf_name, t)
+        n_written += 1
+
     for li in sorted(layers_seen - layers_with_dw_bias):
         zero_bias = np.zeros(d_model, dtype=np.float32)
         writer.add_tensor(f"encoder.layers.{li}.conv.dw.bias", zero_bias)
@@ -300,11 +374,17 @@ def convert(data: dict, out_path: Path, quant: str | None = None) -> None:
 
 def main():
     sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description="Convert Haas-ja-v1.0 to GGUF")
-    parser.add_argument("--nemo", type=Path, help="Path to Haas-ja-v1.0.nemo archive")
+    parser = argparse.ArgumentParser(description="Convert Haas-ja-v1.0 / v1.5 to GGUF")
+    parser.add_argument("--nemo", type=Path, help="Path to Haas-ja-v1.0.nemo / Haas-ja-v1.5.nemo archive")
     parser.add_argument("--dir", type=Path, help="Path to extracted directory")
     parser.add_argument("--output", type=Path, required=True, help="Output GGUF path")
     parser.add_argument("--quant", type=str, default=None, choices=["f16", "q8_0", "q4_k"])
+    parser.add_argument(
+        "--name",
+        type=str,
+        default=None,
+        help="Upstream model name (default: Haas-ja-v1.5 if the config has mode_tags, else Haas-ja-v1.0)",
+    )
     args = parser.parse_args()
 
     if args.dir:
@@ -315,7 +395,7 @@ def main():
         sys.exit("Must supply --nemo or --dir")
 
     quant = None if args.quant == "f16" else args.quant
-    convert(data, args.output, quant=quant)
+    convert(data, args.output, quant=quant, name=args.name)
 
 
 if __name__ == "__main__":
