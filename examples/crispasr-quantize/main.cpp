@@ -600,6 +600,21 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     //   - preprocessor.* (mel filterbank)
     const bool is_lfm2_audio = (arch.find("lfm2-audio") != std::string::npos);
 
+    // LFM3-Audio (#743, arch "lfm3audio"; policy in docs/lfm3-audio/PLAN.md).
+    // Quantize only the big mat-mul weights. Kept at source precision:
+    //   - every norm and bias (generic rules), the short-conv kernels
+    //     (*.conv.kernel, [H, 3|7]), the whole conv downsampler enc.ds.*
+    //     (incl. lin_out — it consumes un-normalised mel-derived features),
+    //     the front end mel.*, and the audio->LLM projector proj.* (4.7 M
+    //     params at the modality boundary; also excluded generically)
+    //   - attn.gate ([2048 -> 16], one scalar per head into a sigmoid)
+    //   - tts.depth.mask_embd (one learned vector)
+    // Floors (applied below, only when a lower quant was chosen):
+    //   - llm.tok_embd.weight is ALSO the tied lm_head (128000 x 2048): never
+    //     below Q6_K -> Q6_K in Q4_K/Q5_K/legacy mixes, Q8_0 stays Q8_0
+    //   - enc.blk.* matmuls (~100 M params, run once per utterance): Q8_0
+    const bool is_lfm3_audio = (arch == "lfm3audio");
+
     // Mini-Omni2: Whisper-small encoder + whisperMLP adapter + Qwen2-0.5B LLM.
     // Only the LLM layers (llm.blk.*) should be quantized. Keep:
     //   - audio.* (Whisper encoder — conformer drift, same issue as canary)
@@ -1167,6 +1182,9 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                                 sname.find("audio_embd.") == 0 || sname.find("adapter.") == 0 ||
                                 sname.find("mimi.") == 0 || sname.find("encoder.") == 0 ||
                                 sname.find("depth.codebook.") == 0 || sname.find("preprocessor.") == 0)) &&
+            !(is_lfm3_audio &&
+              (sname.find("enc.ds.") == 0 || sname.find("mel.") == 0 || sname.find("proj.") == 0 ||
+               ends_with(".conv.kernel") || ends_with(".attn.gate.weight") || sname == "tts.depth.mask_embd")) &&
             !(is_mini_omni2 &&
               (sname.find("audio.") == 0 || sname.find("adapter.") == 0 || sname.find("llm.token_embd") == 0)) &&
             !(is_omnivoice && (sname.find("audio_embd") == 0 || sname.find("audio_output") == 0 ||
@@ -1391,6 +1409,21 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         if (is_hikari && !hikari_quant_encoder && sname.find("enc.") == 0 && should_quantize &&
             ggml_is_quantized(target_types[i]) && target_types[i] != GGML_TYPE_Q8_0) {
             target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+        }
+
+        // LFM3-Audio floors (see is_lfm3_audio note above). The tied embedding /
+        // lm_head goes to Q6_K for any quant below it (Q8_0 and Q6_K pass
+        // through); the encoder matmuls go to Q8_0. Rows that do not fit keep
+        // their source precision.
+        if (is_lfm3_audio && should_quantize && ggml_is_quantized(target_types[i])) {
+            if (sname == "llm.tok_embd.weight" && target_types[i] != GGML_TYPE_Q8_0 &&
+                target_types[i] != GGML_TYPE_Q6_K) {
+                target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q6_K) == 0)   ? GGML_TYPE_Q6_K
+                                  : (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0
+                                                                                  : t->type;
+            } else if (sname.find("enc.blk.") == 0 && target_types[i] != GGML_TYPE_Q8_0) {
+                target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+            }
         }
 
         // Chatterbox Multilingual V3 Q4 quality floor. The S3Tokenizer output

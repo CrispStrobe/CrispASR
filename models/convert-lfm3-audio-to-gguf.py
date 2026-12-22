@@ -644,8 +644,11 @@ def build_metadata(cfg: dict, hp: HP, tk: dict, gen_cfg: dict | None) -> dict:
     if gen_cfg is not None:
         g = gen_cfg.get("eos_token_id")
         g = g if isinstance(g, list) else [g]
+        if not g or not set(g) <= set(tk["eos"]):
+            raise ContractError(f"generation_config eos {g} not within the contract eos {tk['eos']}")
         if sorted(g) != sorted(tk["eos"]):
-            raise ContractError(f"generation_config eos {g} != {tk['eos']}")
+            print(f"WARNING: generation_config eos {g} lists fewer stop ids than the contract; "
+                  f"writing eos_ids {tk['eos']}", file=sys.stderr)
     if hp.enc_hd * hp.enc_heads != hp.enc_hidden:
         raise ContractError("encoder head_dim * heads != hidden")
     rp = lc["rope_parameters"]
@@ -768,7 +771,7 @@ def convert(model_dir: Path, out_path: Path, dtype: str = "f16") -> None:
     tk = build_tokenizer(load_json(model_dir / "tokenizer.json"))
     md = build_metadata(cfg, hp, tk, load_json(model_dir / "generation_config.json"))
     fb, win = front_end_tensors(cfg)
-    print(f"plan: {len(entries)} tensors mapped, {len(skipped)} skipped (tied to_logits), "
+    print(f"plan: {len(entries)} tensors mapped, {len(skipped)} skipped (tied heads), "
           f"+2 front-end tensors, dtype {dtype}; vocab {len(tk['tokens'])} ({tk['n_base']} base + {tk['n_added']} added), "
           f"{len(tk['merges'])} merges")
 
