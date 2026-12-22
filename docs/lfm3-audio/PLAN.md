@@ -137,6 +137,21 @@ gate failed by design.
   Kernel v2 reuses the v1 references at their pinned dataset commits
   (sha256-checked) instead of re-dumping. Registry: `lfm3-omni-2b-q8_0.gguf`
   (default) and `lfm3-omni-2b-f16.gguf`.
+- **Published (kernel v2 on 11cf93169):** `cstr/lfm3-omni-2b-GGUF`
+  @ 097a9fa8ec7f.
+  - F16 again passed 51/51 on all three clips.
+  - F16 and Q8_0 transcripts are identical to the blueprint on all three
+    clips.
+  - Files:
+    - `lfm3-omni-2b-q8_0.gguf` (2120 MB):
+      `bed907f087c9061f76de91afbbbc40014a460cee4435ed8279e3fe11a4c53a33`
+    - `lfm3-omni-2b-f16.gguf` (3965 MB):
+      `569f39c5be2c71bd33a98decd7bc5eeebf45877ff69396abf0b6435cf8c67687`
+  - Both files and Liquid's LICENSE passed an anonymous readback sha256
+    check. The card reads license other / lfm1.0 / LICENSE, base_model
+    LiquidAI/LFM3-Omni-2B.
+  - Registry rows are on the lfm3-audio backend, selected by file name.
+    The README has an Omni row.
 - Weight-free tiny Omni parity (`tests/test-lfm3-omni-tiny-parity.py`):
   20/20 rows at cos 1.000000, prompt (62) and generated ids exact,
   27 vision tensors skipped.

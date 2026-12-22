@@ -175,6 +175,29 @@ TEST_CASE("registry: lfm3-audio defaults to Q4_K and resolves Q8_0/F16", "[unit]
     REQUIRE(e.backend == "lfm3-audio");
 }
 
+TEST_CASE("registry: lfm3-omni files resolve by name on the lfm3-audio backend", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    // -m auto stays LFM3-Audio; the Omni rows come after it.
+    REQUIRE(crispasr_registry_lookup("lfm3-audio", e));
+    REQUIRE(e.filename == "lfm3-audio-2b-q4_k.gguf");
+    for (const char* q : {"q8_0", "f16"}) {
+        const std::string name = std::string("lfm3-omni-2b-") + q + ".gguf";
+        REQUIRE(crispasr_registry_lookup_by_filename(name, e));
+        REQUIRE(e.backend == "lfm3-audio");
+        REQUIRE(e.filename == name);
+        REQUIRE(e.url == "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/" + name);
+        REQUIRE(e.license.rfind("lfm1.0", 0) == 0);
+        REQUIRE(e.license.find("LiquidAI/LFM3-Omni-2B") != std::string::npos);
+        REQUIRE_FALSE(e.approx_size.empty());
+    }
+    // --model-quant on an Omni file stays on the Omni repo; Q4_K is withheld for Omni
+    REQUIRE(crispasr_registry_lookup_by_filename("lfm3-omni-2b-q8_0.gguf", e, "f16"));
+    REQUIRE(e.filename == "lfm3-omni-2b-f16.gguf");
+    REQUIRE(e.url.find("cstr/lfm3-omni-2b-GGUF") != std::string::npos);
+    REQUIRE_FALSE(crispasr_registry_lookup_by_filename("lfm3-omni-2b-q8_0.gguf", e, "q4_k"));
+    REQUIRE_FALSE(crispasr_registry_lookup_by_filename("lfm3-omni-2b-q4_k.gguf", e));
+}
+
 TEST_CASE("registry: default bundle reports the exact canonical artifacts", "[unit][registry]") {
     CrispasrRegistryBundle bundle;
     REQUIRE(crispasr_registry_default_bundle("omnivoice", bundle));

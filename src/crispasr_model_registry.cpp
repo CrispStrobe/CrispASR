@@ -249,6 +249,24 @@ constexpr Entry k_registry[] = {
      "~3.96 GB", nullptr, nullptr, nullptr,
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
+    // LiquidAI LFM3-Omni-2B (#743): the same speech -> text modules as
+    // LFM3-Audio-2B (vision tower not converted), run by the lfm3-audio backend,
+    // which reads lfm3audio.source_model_type = "lfm3_omni" and uses Omni's
+    // prompt. Selected by file name, like lfm2-audio JP:
+    //   crispasr --backend lfm3-audio -m lfm3-omni-2b-q8_0.gguf -l de
+    // `-m auto` stays LFM3-Audio (first row wins). Q8_0 is the Omni default;
+    // no Q4_K: the LFM3-Audio Q4_K mix flipped a Korean particle on ko-369
+    // against the Omni blueprint (docs/lfm3-audio/PLAN.md), so it is withheld.
+    {"lfm3-audio", "lfm3-omni-2b-q8_0.gguf",
+     "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-omni-2b-q8_0.gguf",
+     "~2.12 GB", nullptr, nullptr, nullptr,
+     "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+     "https://huggingface.co/LiquidAI/LFM3-Omni-2B)", ",q8_0,f16,"},
+    {"lfm3-audio", "lfm3-omni-2b-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-omni-2b-f16.gguf",
+     "~3.96 GB", nullptr, nullptr, nullptr,
+     "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
+     "https://huggingface.co/LiquidAI/LFM3-Omni-2B)", ",q8_0,f16,"},
     // gpt-omni/mini-omni2: Whisper-small + Qwen2-0.5B multimodal (ASR+TTS+S2S).
     // Q4_K is safe — identical ASR transcript to F16 on JFK 11s.
     // SNAC 24kHz codec companion for TTS/S2S output.
