@@ -101,8 +101,12 @@ TEST_CASE("num2words-de: German separators are INVERTED vs English", "[unit][num
 
 TEST_CASE("num2words-de: signs, percent and non-numeric tokens", "[unit][num2words-de]") {
     REQUIRE(expand("-5 Grad") == "minus fünf Grad");
+    REQUIRE(expand("+15%") == "plus fünfzehn Prozent");
     REQUIRE(expand("50%") == "fünfzig Prozent");
-    REQUIRE(expand("Am 1. Mai") == "Am erste Mai");
+    REQUIRE(expand("1. Mai") == "erste Mai");
+    REQUIRE(expand("Am 1. Mai") == "Am ersten Mai");
+    REQUIRE(expand("am 3. Oktober") == "am dritten Oktober");
+    REQUIRE(expand("zum 20. Mal") == "zum zwanzigsten Mal");
 
     // Alphanumerics are left for the word rules — "mp3" must not become "mp drei".
     REQUIRE(expand("mp3 und x64") == "mp3 und x64");
@@ -110,6 +114,51 @@ TEST_CASE("num2words-de: signs, percent and non-numeric tokens", "[unit][num2wor
     // Nothing numeric: byte-identical passthrough.
     REQUIRE(expand("Guten Morgen") == "Guten Morgen");
     REQUIRE(expand("") == "");
+}
+
+TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and currency decimals", "[unit][num2words-de]") {
+    // Clock times (with and without redundant trailing "Uhr", plus ranges).
+    REQUIRE(expand("14:30") == "vierzehn Uhr dreißig");
+    REQUIRE(expand("14:30 Uhr") == "vierzehn Uhr dreißig");
+    REQUIRE(expand("14:00 Uhr") == "vierzehn Uhr");
+    REQUIRE(expand("08:05") == "acht Uhr fünf");
+    REQUIRE(expand("01:15") == "ein Uhr fünfzehn");
+    REQUIRE(expand("15:00-17:30 Uhr") == "fünfzehn Uhr bis siebzehn Uhr dreißig");
+    REQUIRE(expand("08:05\xe2\x80\x93" "09:00") == "acht Uhr fünf bis neun Uhr");
+
+    // Numeric dates (DD.MM.YYYY and ISO YYYY-MM-DD, with dative inflection).
+    REQUIRE(expand("22.12.2026") == "zweiundzwanzigste Dezember zweitausendsechsundzwanzig");
+    REQUIRE(expand("am 03.10.1990") == "am dritten Oktober neunzehnhundertneunzig");
+    REQUIRE(expand("2026-12-22") == "zweiundzwanzigste Dezember zweitausendsechsundzwanzig");
+    REQUIRE(expand("am 2026-12-22") == "am zweiundzwanzigsten Dezember zweitausendsechsundzwanzig");
+
+    // Numeric and currency ranges (ASCII hyphen and UTF-8 en-dash).
+    REQUIRE(expand("15-20 Minuten") == "fünfzehn bis zwanzig Minuten");
+    REQUIRE(expand("15\xe2\x80\x93" "20%") == "fünfzehn bis zwanzig Prozent");
+    REQUIRE(expand("10-20 \u20ac") == "zehn bis zwanzig Euro");
+    REQUIRE(expand("\u20ac10-\u20ac20") == "zehn Euro bis zwanzig Euro");
+    REQUIRE(expand("3-teilig") == "drei-teilig");
+
+    // Common fractions.
+    REQUIRE(expand("1/2 Liter") == "ein halb Liter");
+    REQUIRE(expand("1/3") == "ein Drittel");
+    REQUIRE(expand("3/4 Stunde") == "drei Viertel Stunde");
+    REQUIRE(expand("5/8") == "fünf Achtel");
+
+    // Idiomatic two-decimal currency amounts.
+    REQUIRE(expand("19,99 \u20ac") == "neunzehn Euro neunundneunzig");
+    REQUIRE(expand("\u20ac19,99") == "neunzehn Euro neunundneunzig");
+    REQUIRE(expand("1,05 \u20ac") == "ein Euro fünf");
+    REQUIRE(expand("0,99 \u20ac") == "neunundneunzig Cent");
+    REQUIRE(expand("0,01 \u20ac") == "ein Cent");
+    REQUIRE(expand("19,00 \u20ac") == "neunzehn Euro");
+    REQUIRE(expand("-2,50 \u20ac") == "minus zwei Euro fünfzig");
+    REQUIRE(expand("-\u20ac2,50") == "minus zwei Euro fünfzig");
+    REQUIRE(expand("4,50 \u00a3") == "vier Pfund fünfzig");
+    REQUIRE(expand("0,50 \u00a3") == "fünfzig Pence");
+
+    // Non-date version string must not be misread as a date.
+    REQUIRE(expand("1.2.3").find("Februar") == std::string::npos);
 }
 
 TEST_CASE("num2words-de: the currency unit is spoken, and is invariable", "[unit][num2words-de]") {
