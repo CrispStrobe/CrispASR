@@ -104,8 +104,8 @@ inline std::string digits_each(const std::string& s) {
     return out;
 }
 
-inline const char* const kMonths[13] = {"",       "Januar",    "Februar",  "M\xc3\xa4rz", "April", "Mai",      "Juni",
-                                        "Juli",   "August",    "September", "Oktober",    "November", "Dezember"};
+inline const char* const kMonths[13] = {"",     "Januar", "Februar",   "M\xc3\xa4rz", "April",    "Mai",     "Juni",
+                                        "Juli", "August", "September", "Oktober",     "November", "Dezember"};
 
 inline int parse_uint(const std::string& s, size_t pos, size_t len) {
     int v = 0;
@@ -155,6 +155,120 @@ inline size_t match_range_dash(const std::string& text, size_t i) {
         is_digit(text[next + sym_len]))
         return dlen;
     return 0;
+}
+
+// One endpoint of a possible range: digits with this language's separators.
+struct range_endpoint {
+    double value = 0.0;
+    size_t digits = 0;
+    size_t end = 0;
+    bool plain = true;         // digits only, no separators
+    bool leading_zero = false; // "030", but not "0" or a decimal
+};
+
+inline range_endpoint parse_range_endpoint(const std::string& text, size_t p) {
+    const size_t n = text.size();
+    range_endpoint e;
+    e.leading_zero = p + 1 < n && text[p] == '0' && is_digit(text[p + 1]);
+    double scale = 0.0;
+    while (p < n) {
+        if (is_digit(text[p])) {
+            const int d = text[p] - '0';
+            if (scale > 0.0) {
+                e.value += d * scale;
+                scale /= 10.0;
+            } else {
+                e.value = e.value * 10.0 + d;
+            }
+            ++e.digits;
+        } else if ((text[p] == '.' || text[p] == ',') && p + 1 < n && is_digit(text[p + 1])) {
+            e.plain = false;
+            if (text[p] == ',')
+                scale = 0.1;
+        } else {
+            break;
+        }
+        ++p;
+    }
+    e.end = p;
+    return e;
+}
+
+// A dash between two numbers is only spoken as a range when it reads as one.
+// Phone numbers ("555-1234", "030-123456"), ISBNs and other dash chains, and
+// scores ("3-2") keep their dash. `start` is the left number, `i` the dash.
+inline size_t match_numeric_range(const std::string& text, size_t start, size_t i) {
+    const size_t dlen = match_range_dash(text, i);
+    if (dlen == 0)
+        return 0;
+    if (start >= 2 && text[start - 1] == '-' && is_digit(text[start - 2]))
+        return 0;
+    if (start >= 4 && text.compare(start - 3, 3, "\xe2\x80\x93") == 0 && is_digit(text[start - 4]))
+        return 0;
+    size_t r = i + dlen;
+    if (!is_digit(text[r])) {
+        size_t sym_len = 0;
+        core_currency::at_postfix(text, r, sym_len);
+        r += sym_len;
+    }
+    const range_endpoint a = parse_range_endpoint(text, start);
+    const range_endpoint b = parse_range_endpoint(text, r);
+    if (b.end < text.size() && text[b.end] == ':')
+        return dlen; // "3-5:30"
+    if (match_range_dash(text, b.end) > 0)
+        return 0;
+    if (a.leading_zero || b.leading_zero || b.value <= a.value || b.digits > a.digits + 3)
+        return 0;
+    // NNN-NNNN is a local phone number unless both ends are round ("800-1200").
+    if (a.plain && b.plain && a.digits == 3 && b.digits == 4 && (text[a.end - 1] != '0' || text[b.end - 1] != '0'))
+        return 0;
+    return dlen;
+}
+
+// Only fractions people read as fractions. "24/7", "9/11", "4/4" and dates
+// such as "12/25" keep their existing reading.
+inline bool is_spoken_fraction(int num, int den) {
+    switch (den) {
+    case 2:
+    case 3:
+    case 4:
+        return num >= 1 && num % den != 0;
+    case 5:
+    case 6:
+    case 8:
+    case 10:
+    case 16:
+        return num >= 1 && num < den;
+    default:
+        return false;
+    }
+}
+
+// "3:16" is as likely a verse or a score as a time, so a one-digit hour needs
+// a cue: a following "Uhr", a time range, or a preceding time preposition.
+inline bool is_clock_context(const std::string& text, size_t end, const std::string& out) {
+    size_t p = end;
+    while (p < text.size() && text[p] == ' ')
+        ++p;
+    if (text.compare(p, 3, "Uhr") == 0)
+        return true;
+    if (const size_t dlen = match_range_dash(text, end); dlen > 0) {
+        const range_endpoint e = parse_range_endpoint(text, end + dlen);
+        if (e.end < text.size() && text[e.end] == ':')
+            return true;
+    }
+    if (out.size() >= 5 && out.compare(out.size() - 5, 5, " bis ") == 0)
+        return true;
+    size_t e = out.size();
+    while (e > 0 && out[e - 1] == ' ')
+        --e;
+    size_t b = e;
+    while (b > 0 && std::isalpha((unsigned char)out[b - 1]))
+        --b;
+    std::string w;
+    for (size_t k = b; k < e; ++k)
+        w += (char)std::tolower((unsigned char)out[k]);
+    return w == "um" || w == "ab" || w == "bis" || w == "gegen" || w == "von" || w == "seit" || w == "zwischen";
 }
 
 inline void append_token(std::string& out, const std::string& words) {
@@ -349,7 +463,7 @@ inline std::string expand(const std::string& text) {
                 is_digit(text[p + 2]) && (p + 3 == n || (!is_digit(text[p + 3]) && text[p + 3] != ':'))) {
                 const int hr = detail::parse_uint(text, i, hlen);
                 const int mn = detail::parse_uint(text, p + 1, 2);
-                if (hr >= 0 && hr <= 23 && mn >= 0 && mn <= 59) {
+                if (hr <= 23 && mn <= 59 && (hlen == 2 || detail::is_clock_context(text, p + 3, out))) {
                     std::string words = (hr == 1 ? std::string("ein") : cardinal(hr)) + " Uhr";
                     if (mn > 0)
                         words += " " + cardinal(mn);
@@ -359,7 +473,8 @@ inline std::string expand(const std::string& text) {
                     while (u < n && text[u] == ' ')
                         ++u;
                     if (u + 3 <= n && text.compare(u, 3, "Uhr") == 0 &&
-                        (u + 3 == n || (!std::isalnum((unsigned char)text[u + 3]) && (unsigned char)text[u + 3] < 0x80))) {
+                        (u + 3 == n ||
+                         (!std::isalnum((unsigned char)text[u + 3]) && (unsigned char)text[u + 3] < 0x80))) {
                         i = u + 3;
                     }
                     detail::append_token(out, words);
@@ -373,8 +488,8 @@ inline std::string expand(const std::string& text) {
         }
 
         // 4. Common fractions N/D (e.g. "1/2" -> "ein halb", "3/4" -> "drei Viertel").
-        if (start == 0 || (text[start - 1] != '/' && text[start - 1] != '.' && text[start - 1] != ',' &&
-                           text[start - 1] != ':')) {
+        if (start == 0 ||
+            (text[start - 1] != '/' && text[start - 1] != '.' && text[start - 1] != ',' && text[start - 1] != ':')) {
             size_t p = i;
             while (p < n && is_digit(text[p]) && p - i < 3)
                 ++p;
@@ -389,7 +504,7 @@ inline std::string expand(const std::string& text) {
                 if (dlen >= 1 && dlen <= 2 && clean_end) {
                     const int num = detail::parse_uint(text, i, nlen);
                     const int den = detail::parse_uint(text, p + 1, dlen);
-                    if (num >= 1 && num <= 99 && den >= 2 && den <= 19) {
+                    if (detail::is_spoken_fraction(num, den)) {
                         std::string words;
                         if (den == 2) {
                             words = (num == 1) ? "ein halb" : cardinal(num) + " Halbe";
@@ -511,8 +626,8 @@ inline std::string expand(const std::string& text) {
                     } else if (cents == 0) {
                         words = sign_prefix + detail::attributive_one(cardinal(value)) + " " + unit;
                     } else {
-                        words = sign_prefix + detail::attributive_one(cardinal(value)) + " " + unit + " " +
-                                cardinal(cents);
+                        words =
+                            sign_prefix + detail::attributive_one(cardinal(value)) + " " + unit + " " + cardinal(cents);
                     }
                 } else {
                     words = sign_prefix + detail::attributive_one(std::move(words)) + " " + unit;
@@ -526,7 +641,7 @@ inline std::string expand(const std::string& text) {
 
         // Numeric / currency ranges ("15-20", "15–20", "10-20 €", "€10-€20").
         if (!is_ordinal) {
-            if (const size_t dlen = detail::match_range_dash(text, i); dlen > 0) {
+            if (const size_t dlen = detail::match_numeric_range(text, start, i); dlen > 0) {
                 out += " bis";
                 i += dlen;
             }

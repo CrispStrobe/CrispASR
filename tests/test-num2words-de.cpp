@@ -157,6 +157,17 @@ TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and curre
     REQUIRE(expand("4,50 \u00a3") == "vier Pfund fünfzig");
     REQUIRE(expand("0,50 \u00a3") == "fünfzig Pence");
 
+    // Not ranges, times or fractions: phone numbers, dash chains, scores, verses.
+    for (const char* s : {"Tel. 030-123456", "0171-2345678", "555-1234", "978-3-16", "gewann 3-2"})
+        REQUIRE(expand(s).find(" bis ") == std::string::npos);
+    REQUIRE(expand("800-1200 Leute") == "achthundert bis zwölfhundert Leute");
+    REQUIRE(expand("1,5-2,5 Liter") == "eins Komma fünf bis zwei Komma fünf Liter");
+    REQUIRE(expand("Johannes 3:16").find("Uhr") == std::string::npos);
+    REQUIRE(expand("um 8:30") == "um acht Uhr dreißig");
+    REQUIRE(expand("8:30 Uhr") == "acht Uhr dreißig");
+    REQUIRE(expand("8:30-9:15") == "acht Uhr dreißig bis neun Uhr fünfzehn");
+    REQUIRE(expand("24/7").find("Siebtel") == std::string::npos);
+
     // Non-date version string must not be misread as a date.
     REQUIRE(expand("1.2.3").find("Februar") == std::string::npos);
 }
