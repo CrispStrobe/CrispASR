@@ -4076,6 +4076,15 @@ catch_discover_tests(test-cohere-v2-align
     PROPERTIES LABELS "unit;cohere_v2"
 )
 
+# ─── test-boundary-casing — chunk-boundary casing repair, text half (#746, hermetic)
+add_executable(test-boundary-casing test-boundary-casing.cpp)
+target_include_directories(test-boundary-casing PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-boundary-casing PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-boundary-casing
+    TEST_SPEC "[boundary-casing]"
+    PROPERTIES LABELS "unit;cohere_v2;issue-746"
+)
+
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
 # ctc_forced_align() emits t0==t1==0 for out-of-vocab words and for words the
 # Viterbi path never visits, inside a SUCCESSFUL return. Nothing checked for it.
