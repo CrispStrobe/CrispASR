@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """#743 LiquidAI/LFM3-Omni-2B on Kaggle (CPU): references, then the gated publish.
 
+v2: step 1 is skipped (the references from v1 are reused at their pinned commits);
+LFM3_OMNI_REDUMP=1 restores it.
+
 1. tools/ci-heavy/lfm3_omni_refdump.py --upload: the Omni blueprint (its own model +
    processor, fp32, eager, the card's ASR recipe) on jfk / ko-369 / FLEURS de_de/1581 ->
    lfm3-omni/<stem>/ref.gguf in cstr/crispasr-regression-fixtures (anonymous readback),
    plus the "Perform ASR." (no language) probe on jfk and de.
 2. tools/ci-heavy/lfm3_omni_publish.py --publish, reading those same references
-   (LFM3_OMNI_REFS_DIR): build, convert F16, quantize Q8_0 / Q4_K, crispasr-diff F16
-   (gate) and Q4_K, CLI transcripts per quant, gate, then cstr/lfm3-omni-2b-GGUF with
-   readback + sha256 + card licence check. Step 2 only runs if step 1 passed.
+   (LFM3_OMNI_REFS_DIR): build, convert F16, quantize Q8_0, crispasr-diff F16, CLI
+   transcripts per quant, per-quant gates, then the gated quants (Q8_0 default + F16;
+   Q4_K withheld) to cstr/lfm3-omni-2b-GGUF with readback + sha256 + card licence check.
 
 The write token comes from the crispasr-hf-token dataset.
 Results: /kaggle/working/out (summary.md, result.json, refdump/, logs).
@@ -19,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_VERSION = "lfm3-omni-743-v1"
+SCRIPT_VERSION = "lfm3-omni-743-v2"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/lfm3-omni-743")
 OUT = Path("/kaggle/working/out")
 OUT.mkdir(parents=True, exist_ok=True)
@@ -76,10 +79,15 @@ def step(name, argv, extra_env=None):
     return rc
 
 
-rc = step("refdump", [str(CR / "tools" / "ci-heavy" / "lfm3_omni_refdump.py"), "--upload"])
+# v1 (2026-12-22) uploaded the blueprint references; v2 reuses them at their pinned commits
+# (lfm3_omni_publish.py REFS, sha256-checked). LFM3_OMNI_REDUMP=1 re-dumps them identically first.
+if os.environ.get("LFM3_OMNI_REDUMP") == "1":
+    rc = step("refdump", [str(CR / "tools" / "ci-heavy" / "lfm3_omni_refdump.py"), "--upload"])
+    extra = {"LFM3_OMNI_REFS_DIR": str(OUT / "refdump")}
+else:
+    rc, extra = 0, {}
 if rc == 0:
-    rc = step("publish", [str(CR / "tools" / "ci-heavy" / "lfm3_omni_publish.py"), "--publish"],
-              {"LFM3_OMNI_REFS_DIR": str(OUT / "refdump")})
+    rc = step("publish", [str(CR / "tools" / "ci-heavy" / "lfm3_omni_publish.py"), "--publish"], extra)
 else:
     print(f"{SCRIPT_VERSION}: references failed; publish pipeline not run", flush=True)
 summary = OUT / "summary.md"

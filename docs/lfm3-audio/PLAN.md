@@ -123,9 +123,20 @@ gate failed by design.
   and not punctuation. Generated ids first differ at index 2 (108033 vs
   13362). Final prefill logits cos is 0.9925 with the same argmax, so this is
   a quantization near-tie flip. The gate held and nothing was published.
-- The Q4_K mix is the one LFM3-Audio ships. Publishing needs a decision:
-  ship F16 + Q8_0 with Q8_0 as the Omni default, or use a stronger Q4
-  mix.
+- The Q4_K mix is the one LFM3-Audio ships.
+- **Decision (lead, 2026-12-22):** publish F16 + Q8_0, with Q8_0 as the
+  Omni default. **Q4_K is withheld for Omni** because of the ko-369 particle
+  flip above (generated index 2: 108033 instead of 13362), and the model
+  card says so. `lfm3_omni_publish.py` now gates per quant and uploads
+  only gated quants:
+  - F16: every diff row passes, ids are exact, and the CLI text equals the
+    reference.
+  - Q8_0: the CLI text equals the reference on all three clips; Q8_0 must
+    pass or nothing is published.
+  - Q4_K is no longer built.
+  Kernel v2 reuses the v1 references at their pinned dataset commits
+  (sha256-checked) instead of re-dumping. Registry: `lfm3-omni-2b-q8_0.gguf`
+  (default) and `lfm3-omni-2b-f16.gguf`.
 - Weight-free tiny Omni parity (`tests/test-lfm3-omni-tiny-parity.py`):
   20/20 rows at cos 1.000000, prompt (62) and generated ids exact,
   27 vision tensors skipped.
