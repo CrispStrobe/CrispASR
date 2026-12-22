@@ -23,6 +23,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_canary_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_canary_qwen_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_index_echo_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_lfm2_audio_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_lfm3_audio_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mini_omni2_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_cohere_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_cohere_v2_backend();
@@ -170,6 +171,8 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         return crispasr_make_canary_qwen_backend();
     if (name == "lfm2-audio")
         return crispasr_make_lfm2_audio_backend();
+    if (name == "lfm3-audio" || name == "lfm3_audio")
+        return crispasr_make_lfm3_audio_backend();
     if (name == "mini-omni2" || name == "mini_omni2" || name == "miniomni2")
         return crispasr_make_mini_omni2_backend();
     if (name == "cohere" || name == "cohere-ar")
@@ -425,6 +428,7 @@ std::vector<std::string> crispasr_list_backends() {
         "canary-qwen",
         "index-echo",
         "lfm2-audio",
+        "lfm3-audio",
         "mini-omni2",
         "cohere",
         "cohere_v2",
@@ -866,6 +870,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "canary";
     if (contains_ci("lfm2-audio") || contains_ci("lfm2_audio"))
         return "lfm2-audio";
+    if (contains_ci("lfm3-audio") || contains_ci("lfm3_audio"))
+        return "lfm3-audio";
     if (contains_ci("mini-omni2") || contains_ci("mini_omni2") || contains_ci("miniomni2"))
         return "mini-omni2";
     if (contains_ci("cohere")) {

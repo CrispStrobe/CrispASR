@@ -2330,6 +2330,37 @@ embeddings, and Mimi codec at F16; only backbone + depthformer layers quantized.
 Variants: English (`LiquidAI/LFM2.5-Audio-1.5B`) and Japanese
 (`LiquidAI/LFM2.5-Audio-1.5B-JP`).
 
+### lfm3-audio
+
+LiquidAI LFM3-Audio-2B (#743; LFM Open License v1.0 — commercial use only
+below US$10M annual revenue): speech in, text out. Port in progress; the
+interface contract and blueprint facts are in
+[`docs/lfm3-audio/PLAN.md`](lfm3-audio/PLAN.md).
+
+**ASR path:** 16 kHz mono PCM → 128-mel log10 spectrogram (25 ms Hann /
+10 ms hop, slaney filterbank, `(x + 4) / 4`) → 3× stride-2 Conv2d
+downsampler (8 mel frames → 1 token) → 17L LFM2 hybrid encoder (768-dim,
+short-conv + causal sliding-window-32 GQA) → LayerNorm/GELU projector →
+24L LFM3 backbone (2048-dim, short-conv K=7 + full / sliding-256 GQA with
+QK-RMSNorm, zero-tail partial RoPE, per-head sigmoid output gate, sandwich
+norms) → tied lm_head, greedy decode. GGUF architecture `lfm3audio`.
+
+**Prompting:** the model is steered only by its system prompt.
+`-l <code|name>` becomes `Perform ASR in <English name>.`
+(`lfm3_audio_asr_prompt()`: ar, da, de, el, en, fi, fr, he, it, ja, ko, nl,
+pl, pt, es, sv, tr, zh); `-l auto` (the default) becomes `Perform ASR.` and
+the model identifies the language itself, so the CLI runs no external LID
+(`CAP_LANGUAGE_DETECT`). `--ask "<instruction>"` (session: `set_ask`)
+replaces the system prompt outright. Output is punctuated and cased, so the
+FireRedPunc auto pass is suppressed (`CAP_PUNCTUATION_NATIVE`). No
+timestamps or diarization. Speech output (LiquidCodec + MaskGIT depth
+decoder) is not implemented yet.
+
+GGUF: [`cstr/lfm3-audio-2b-GGUF`](https://huggingface.co/cstr/lfm3-audio-2b-GGUF)
+(`-m auto` downloads Q4_K; Q8_0 / F16 via `--model-quant`). Diff harness:
+`crispasr-diff lfm3-audio model.gguf ref.gguf audio.wav` judges every stage
+of `lfm3_audio_run_staged()`, token-id stages exactly.
+
 ### nemotron
 
 NVIDIA Nemotron-3.5-ASR-Streaming (NVOML, 600M): cache-aware streaming

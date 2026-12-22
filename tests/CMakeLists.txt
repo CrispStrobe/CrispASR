@@ -1679,6 +1679,25 @@ catch_discover_tests(test-lfm2-audio
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
 
+# ─── test - lfm3-audio — live integration tests for LFM3-Audio ASR (#743)
+add_executable(test-lfm3-audio
+    test_lfm3_audio_live.cpp
+)
+target_include_directories(test-lfm3-audio PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-lfm3-audio PRIVATE
+    Catch2::Catch2WithMain
+    lfm3_audio
+)
+catch_discover_tests(test-lfm3-audio
+    TEST_SPEC "[lfm3]"
+    PROPERTIES
+        LABELS live
+        SKIP_RETURN_CODE 4
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+
 # ─── test-sidon-live — live speech-restoration integration test
 add_executable(test-sidon-live
     test_sidon_live.cpp
@@ -6894,6 +6913,17 @@ target_include_directories(test-btc-vocab PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-btc-vocab PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(test-btc-vocab
     TEST_SPEC "[btc]"
+    PROPERTIES
+        LABELS unit
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+
+# ─── test-lfm3-audio-prompt — LFM3-Audio language -> ASR system prompt (hermetic, unit, #743)
+add_executable(test-lfm3-audio-prompt test-lfm3-audio-prompt.cpp)
+target_include_directories(test-lfm3-audio-prompt PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-lfm3-audio-prompt PRIVATE Catch2::Catch2WithMain lfm3_audio)
+catch_discover_tests(test-lfm3-audio-prompt
+    TEST_SPEC "[lfm3-audio]"
     PROPERTIES
         LABELS unit
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

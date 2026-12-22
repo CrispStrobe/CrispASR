@@ -160,6 +160,21 @@ TEST_CASE("registry: mini-bs-roformer defaults to Q8_0 and resolves qualified qu
     REQUIRE(e.backend == "mini-bs-roformer");
 }
 
+TEST_CASE("registry: lfm3-audio defaults to Q4_K and resolves Q8_0/F16", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("lfm3-audio", e));
+    REQUIRE(e.filename == "lfm3-audio-2b-q4_k.gguf");
+    REQUIRE(e.url.find("cstr/lfm3-audio-2b-GGUF") != std::string::npos);
+    REQUIRE(e.license.rfind("lfm1.0", 0) == 0);
+    REQUIRE(crispasr_registry_lookup("lfm3-audio", e, "q8_0"));
+    REQUIRE(e.filename == "lfm3-audio-2b-q8_0.gguf");
+    REQUIRE(crispasr_registry_lookup("lfm3-audio", e, "f16"));
+    REQUIRE(e.filename == "lfm3-audio-2b-f16.gguf");
+    REQUIRE_FALSE(crispasr_registry_lookup("lfm3-audio", e, "q5_0"));
+    REQUIRE(crispasr_registry_lookup_by_filename("lfm3-audio-2b-q8_0.gguf", e));
+    REQUIRE(e.backend == "lfm3-audio");
+}
+
 TEST_CASE("registry: default bundle reports the exact canonical artifacts", "[unit][registry]") {
     CrispasrRegistryBundle bundle;
     REQUIRE(crispasr_registry_default_bundle("omnivoice", bundle));
@@ -207,6 +222,7 @@ TEST_CASE("registry: non-permissive supported weights carry policy metadata", "[
         {"wespeaker", "CC-BY-4.0", false},
         {"lid-fasttext176", "CC-BY-NC-4.0", true},
         {"lfm2-audio", "lfm1.0", true},
+        {"lfm3-audio", "lfm1.0", true},
         {"funasr", "funasr-v1.1", true},
         {"sensevoice", "funasr-v1.1", true},
         {"gemma4-e2b", "gemma-terms", true},

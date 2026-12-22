@@ -1114,10 +1114,6 @@ extern "C" char* lfm3_audio_run_staged(struct lfm3_audio_context* c, const float
     return transcribe_impl(c, samples, n_samples, system_prompt, ref_mel, ref_T_mel, max_tokens, cb, userdata);
 }
 
-extern "C" char* lfm3_audio_asr_prompt(const char*) {
-    return strdup("Perform ASR.");
-}
-
 extern "C" int lfm3_audio_n_mels(struct lfm3_audio_context* c) {
     return c ? c->hp.n_mels : 0;
 }

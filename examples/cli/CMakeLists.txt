@@ -36,6 +36,7 @@ add_executable(${TARGET}
     crispasr_backend_canary_qwen.cpp
     crispasr_backend_index_echo.cpp
     crispasr_backend_lfm2_audio.cpp
+    crispasr_backend_lfm3_audio.cpp
     crispasr_backend_mini_omni2.cpp
     crispasr_backend_cohere.cpp
     crispasr_backend_granite.cpp
