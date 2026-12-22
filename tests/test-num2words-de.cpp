@@ -172,6 +172,65 @@ TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and curre
     REQUIRE(expand("1.2.3").find("Februar") == std::string::npos);
 }
 
+TEST_CASE("num2words-de: written-out currency reads like the symbol", "[unit][num2words-de]") {
+    CHECK(expand("12,50 Euro") == "zwölf Euro fünfzig");
+    CHECK(expand("12,50 EUR.") == "zwölf Euro fünfzig.");
+    CHECK(expand("0,99 Euro") == "neunundneunzig Cent");
+    CHECK(expand("3,20 Dollar") == "drei Dollar zwanzig");
+    CHECK(expand("1 Euro") == "ein Euro");
+    CHECK(expand("10-20 Euro") == "zehn bis zwanzig Euro");
+    CHECK(expand("3,5 Euro") == "drei Komma fünf Euro");
+    CHECK(expand("1,50-2,50 Euro") == "ein Euro fünfzig bis zwei Euro fünfzig");
+    CHECK(expand("1,50-2,50 \u20ac") == "ein Euro fünfzig bis zwei Euro fünfzig");
+    CHECK(expand("1,50-2,50 Meter") == "eins Komma fünf null bis zwei Komma fünf null Meter");
+    // Part of a longer word, or a unit of weight: not a currency amount.
+    CHECK(expand("12,50 Eurocent") == "zwölf Komma fünf null Eurocent");
+    CHECK(expand("2,50 Pfund Mehl") == "zwei Komma fünf null Pfund Mehl");
+}
+
+TEST_CASE("num2words-de: ordinals after den and des take -n", "[unit][num2words-de]") {
+    CHECK(expand("den 3. Mai") == "den dritten Mai");
+    CHECK(expand("Montag, den 03.05.2027") == "Montag, den dritten Mai zweitausendsiebenundzwanzig");
+    CHECK(expand("des 20. Jahrhunderts") == "des zwanzigsten Jahrhunderts");
+    CHECK(expand("der 3. Mai") == "der dritte Mai");
+    // The second ordinal of a pair follows the first.
+    CHECK(expand("vom 3. bis 5. Mai") == "vom dritten bis fünften Mai");
+    CHECK(expand("1. bis 3. Klasse") == "erste bis dritte Klasse");
+}
+
+TEST_CASE("num2words-de: dates without a year", "[unit][num2words-de]") {
+    CHECK(expand("am 24.12. feiern wir") == "am vierundzwanzigsten Dezember feiern wir");
+    CHECK(expand("Der 24.12. ist frei") == "Der vierundzwanzigste Dezember ist frei");
+    // The period of a sentence-final date is also the full stop.
+    CHECK(expand("Er kommt am 24.12.") == "Er kommt am vierundzwanzigsten Dezember.");
+    CHECK(expand("vom 24.12. bis 26.12. zu") ==
+          "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
+    CHECK(expand("vom 24.12.-26.12. zu") == "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
+    CHECK(expand("am 24.12. und 31.12. zu") ==
+          "am vierundzwanzigsten Dezember und einunddreißigsten Dezember zu");
+    // No date cue, or not a calendar date: versions and section numbers.
+    for (const char* s : {"Python 3.12.", "Kapitel 3.4. lesen", "am 24.13. da", "ab 1.2.3"})
+        CHECK(expand(s).find("Dezember") == std::string::npos);
+    CHECK(expand("Kapitel 3.4. lesen").find("April") == std::string::npos);
+    CHECK(expand("ab 1.2.3").find("Februar") == std::string::npos);
+}
+
+TEST_CASE("num2words-de: dates and fractions before punctuation", "[unit][num2words-de]") {
+    CHECK(expand("am 24.12.2026.") == "am vierundzwanzigsten Dezember zweitausendsechsundzwanzig.");
+    CHECK(expand("vom 24.12.2026 bis 02.01.2027") ==
+          "vom vierundzwanzigsten Dezember zweitausendsechsundzwanzig bis zweiten Januar "
+          "zweitausendsiebenundzwanzig");
+    CHECK(expand("nur 3/4.") == "nur drei Viertel.");
+    CHECK(expand("nur 3/4, bitte") == "nur drei Viertel, bitte");
+}
+
+TEST_CASE("num2words-de: ratios are not clock times", "[unit][num2words-de]") {
+    CHECK(expand("im Verhältnis 16:10") == "im Verhältnis sechzehn zu zehn");
+    CHECK(expand("Seitenverhältnis 16:9") == "Seitenverhältnis sechzehn zu neun");
+    CHECK(expand("16:10-Format") == "sechzehn zu zehn-Format");
+    CHECK(expand("um 16:10") == "um sechzehn Uhr zehn");
+}
+
 TEST_CASE("num2words-de: the currency unit is spoken, and is invariable", "[unit][num2words-de]") {
     // The unit vanished exactly like the digits did — it is in no dictionary
     // and no letter-to-sound rule. Both written forms occur.

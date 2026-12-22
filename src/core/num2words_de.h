@@ -114,24 +114,46 @@ inline int parse_uint(const std::string& s, size_t pos, size_t len) {
     return v;
 }
 
-// Check if the preceding word in `out` is a German dative preposition/article
-// governing an inflected "-ten" ordinal ("am 3. Oktober" -> "am dritten Oktober").
-inline bool preceded_by_dative(const std::string& out) {
+// The last word of `out`, ASCII-lowercased ("" if it does not end in one).
+inline std::string last_word(const std::string& out) {
     size_t end = out.size();
     while (end > 0 && out[end - 1] == ' ')
         --end;
     size_t start = end;
-    while (start > 0 && std::isalpha((unsigned char)out[start - 1]))
+    while (start > 0 && (std::isalnum((unsigned char)out[start - 1]) || (unsigned char)out[start - 1] >= 0x80))
         --start;
-    if (start == end)
-        return false;
-    if (start > 0 && (std::isalnum((unsigned char)out[start - 1]) || (unsigned char)out[start - 1] >= 0x80))
-        return false;
-    std::string w;
-    w.reserve(end - start);
-    for (size_t k = start; k < end; ++k)
-        w += (char)std::tolower((unsigned char)out[k]);
-    return w == "am" || w == "zum" || w == "vom" || w == "im" || w == "beim" || w == "dem";
+    std::string w = out.substr(start, end - start);
+    for (char& c : w)
+        c = (char)std::tolower((unsigned char)c);
+    return w;
+}
+
+// Words after which an ordinal takes "-ten" ("am 3. Oktober" -> "am dritten
+// Oktober", "den 3. Mai" -> "den dritten Mai").
+inline bool inflects_ordinal(const std::string& w) {
+    return w == "am" || w == "zum" || w == "vom" || w == "im" || w == "beim" || w == "dem" || w == "den" || w == "des";
+}
+
+// Length of a written-out currency at `i` ("12,50 Euro"). "Pfund" is left out:
+// it is as often a weight, and "2,50 Pfund Mehl" is not an amount of money.
+inline size_t match_currency_name(const std::string& text, size_t i, core_currency::sym& cs) {
+    struct name {
+        const char* word;
+        size_t len;
+        core_currency::sym cs;
+    };
+    static const name names[] = {{"Euro", 4, core_currency::sym::eur},
+                                 {"EUR", 3, core_currency::sym::eur},
+                                 {"Dollar", 6, core_currency::sym::usd}};
+    for (const name& c : names) {
+        const size_t e = i + c.len;
+        if (text.compare(i, c.len, c.word) == 0 &&
+            (e == text.size() || (!std::isalnum((unsigned char)text[e]) && (unsigned char)text[e] < 0x80))) {
+            cs = c.cs;
+            return c.len;
+        }
+    }
+    return 0;
 }
 
 // Match an ASCII hyphen '-' or UTF-8 en-dash (U+2013) separating two numeric
@@ -225,6 +247,22 @@ inline size_t match_numeric_range(const std::string& text, size_t start, size_t 
     return dlen;
 }
 
+// The currency written after the range whose dash is at `i`, if any.
+inline core_currency::sym range_currency(const std::string& text, size_t start, size_t i) {
+    core_currency::sym cs = core_currency::sym::none;
+    const size_t dlen = match_numeric_range(text, start, i);
+    if (dlen == 0 || !is_digit(text[i + dlen]))
+        return cs;
+    size_t p = parse_range_endpoint(text, i + dlen).end;
+    if (p < text.size() && text[p] == ' ')
+        ++p;
+    size_t sym_len = 0;
+    cs = core_currency::at_postfix(text, p, sym_len);
+    if (cs == core_currency::sym::none && p < text.size())
+        match_currency_name(text, p, cs);
+    return cs;
+}
+
 // Only fractions people read as fractions. "24/7", "9/11", "4/4" and dates
 // such as "12/25" keep their existing reading.
 inline bool is_spoken_fraction(int num, int den) {
@@ -259,16 +297,23 @@ inline bool is_clock_context(const std::string& text, size_t end, const std::str
     }
     if (out.size() >= 5 && out.compare(out.size() - 5, 5, " bis ") == 0)
         return true;
-    size_t e = out.size();
-    while (e > 0 && out[e - 1] == ' ')
-        --e;
-    size_t b = e;
-    while (b > 0 && std::isalpha((unsigned char)out[b - 1]))
-        --b;
-    std::string w;
-    for (size_t k = b; k < e; ++k)
-        w += (char)std::tolower((unsigned char)out[k]);
+    const std::string w = last_word(out);
     return w == "um" || w == "ab" || w == "bis" || w == "gegen" || w == "von" || w == "seit" || w == "zwischen";
+}
+
+// "Verhältnis 16:10" and "16:10-Format" are ratios. `end` is past the number.
+inline bool is_ratio_context(const std::string& text, size_t end, const std::string& out) {
+    static const std::string cue = "verh\xc3\xa4ltnis"; // also "Seitenverhältnis"
+    const std::string w = last_word(out);
+    if (w.size() >= cue.size() && w.compare(w.size() - cue.size(), cue.size(), cue) == 0)
+        return true;
+    return end < text.size() && (text[end] == '-' || text[end] == ' ') && text.compare(end + 1, 6, "Format") == 0;
+}
+
+// True when a '.', ',' or ':' at `i` continues a number ("1/2.5") rather than
+// ending the sentence or clause ("1/2.").
+inline bool continues_number(const std::string& text, size_t i) {
+    return i + 1 < text.size() && (text[i] == '.' || text[i] == ',' || text[i] == ':') && is_digit(text[i + 1]);
 }
 
 inline void append_token(std::string& out, const std::string& words) {
@@ -391,6 +436,30 @@ inline std::string expand(const std::string& text) {
     out.reserve(text.size() + 32);
     size_t i = 0;
     const size_t n = text.size();
+
+    // Where the last date or ordinal ended in `out`, and whether it took "-n":
+    // in "am 24.12. und 31.12." and "vom 3. bis 5. Mai" the second follows the
+    // first.
+    size_t ordinal_end = std::string::npos;
+    bool ordinal_inflected = false;
+    auto continues_ordinal = [&]() {
+        if (ordinal_end == std::string::npos || ordinal_end > out.size())
+            return false;
+        const std::string gap = out.substr(ordinal_end);
+        return gap == " bis" || gap == " bis " || gap == " und " || gap == " oder " || gap == ", ";
+    };
+    auto append_date = [&](int dy, int mo, int yr) {
+        const std::string prev = detail::last_word(out);
+        const bool inflect =
+            detail::inflects_ordinal(prev) || prev == "bis" || (continues_ordinal() && ordinal_inflected);
+        std::string words = ordinal(dy) + (inflect ? "n " : " ") + detail::kMonths[mo];
+        if (yr > 0)
+            words += " " + year(yr);
+        detail::append_token(out, words);
+        ordinal_end = out.size();
+        ordinal_inflected = inflect;
+    };
+
     while (i < n) {
         if (!is_digit(text[i])) {
             out += text[i++];
@@ -414,10 +483,7 @@ inline std::string expand(const std::string& text) {
             const int mo = detail::parse_uint(text, i + 5, 2);
             const int dy = detail::parse_uint(text, i + 8, 2);
             if (yr >= 1000 && yr <= 2999 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-                std::string day_w = ordinal(dy);
-                if (detail::preceded_by_dative(out))
-                    day_w += 'n';
-                detail::append_token(out, day_w + " " + detail::kMonths[mo] + " " + year(yr));
+                append_date(dy, mo, yr);
                 i += 10;
                 continue;
             }
@@ -437,23 +503,60 @@ inline std::string expand(const std::string& text) {
                 const size_t mlen = mp - mstart;
                 if (mlen >= 1 && mlen <= 2 && mp + 5 <= n && text[mp] == '.' && is_digit(text[mp + 1]) &&
                     is_digit(text[mp + 2]) && is_digit(text[mp + 3]) && is_digit(text[mp + 4]) &&
-                    (mp + 5 == n || (!is_digit(text[mp + 5]) && text[mp + 5] != '.'))) {
+                    (mp + 5 == n || (!is_digit(text[mp + 5]) && !detail::continues_number(text, mp + 5)))) {
                     const int dy = detail::parse_uint(text, i, dlen);
                     const int mo = detail::parse_uint(text, mstart, mlen);
                     const int yr = detail::parse_uint(text, mp + 1, 4);
                     if (dy >= 1 && dy <= 31 && mo >= 1 && mo <= 12 && yr >= 1000 && yr <= 2999) {
-                        std::string day_w = ordinal(dy);
-                        if (detail::preceded_by_dative(out))
-                            day_w += 'n';
-                        detail::append_token(out, day_w + " " + detail::kMonths[mo] + " " + year(yr));
+                        append_date(dy, mo, yr);
                         i = mp + 5;
+                        if (const size_t rlen = detail::match_range_dash(text, i); rlen > 0) {
+                            out += " bis";
+                            i += rlen;
+                        }
+                        continue;
+                    }
+                }
+                // Without a year ("am 24.12.") it could be a version or section
+                // number, so require a word that introduces a date.
+                if (mlen >= 1 && mlen <= 2 && mp < n && text[mp] == '.' && (mp + 1 == n || !is_digit(text[mp + 1]))) {
+                    static const int kDays[13] = {0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+                    const int dy = detail::parse_uint(text, i, dlen);
+                    const int mo = detail::parse_uint(text, mstart, mlen);
+                    const std::string w = detail::last_word(out);
+                    const bool cue = w == "am" || w == "vom" || w == "zum" || w == "dem" || w == "den" || w == "der" ||
+                                     w == "bis" || continues_ordinal();
+                    if (cue && mo >= 1 && mo <= 12 && dy >= 1 && dy <= kDays[mo]) {
+                        append_date(dy, mo, 0);
+                        i = mp + 1;
+                        // At the end of the text the period is also the full stop.
+                        if (text.find_first_not_of(" \t\r\n", i) == std::string::npos)
+                            out += '.';
+                        if (const size_t rlen = detail::match_range_dash(text, i); rlen > 0) {
+                            out += " bis";
+                            i += rlen;
+                        }
                         continue;
                     }
                 }
             }
         }
 
-        // 3. Clock time H(H):MM (e.g. "14:30", "08:05 Uhr", "15:00-17:30 Uhr").
+        // 3. Ratio, only where the text says so: "Verhältnis 16:10", "16:9-Format".
+        if (start == 0 || text[start - 1] != ':') {
+            const detail::range_endpoint a = detail::parse_range_endpoint(text, i);
+            if (a.plain && a.digits <= 4 && a.end + 1 < n && text[a.end] == ':' && is_digit(text[a.end + 1])) {
+                const detail::range_endpoint b = detail::parse_range_endpoint(text, a.end + 1);
+                if (b.plain && b.digits <= 4 && (b.end == n || text[b.end] != ':') &&
+                    detail::is_ratio_context(text, b.end, out)) {
+                    detail::append_token(out, cardinal((int64_t)a.value) + " zu " + cardinal((int64_t)b.value));
+                    i = b.end;
+                    continue;
+                }
+            }
+        }
+
+        // 4. Clock time H(H):MM (e.g. "14:30", "08:05 Uhr", "15:00-17:30 Uhr").
         if (start == 0 || text[start - 1] != ':') {
             size_t p = i;
             while (p < n && is_digit(text[p]) && p - i < 3)
@@ -487,7 +590,7 @@ inline std::string expand(const std::string& text) {
             }
         }
 
-        // 4. Common fractions N/D (e.g. "1/2" -> "ein halb", "3/4" -> "drei Viertel").
+        // 5. Common fractions N/D (e.g. "1/2" -> "ein halb", "3/4" -> "drei Viertel").
         if (start == 0 ||
             (text[start - 1] != '/' && text[start - 1] != '.' && text[start - 1] != ',' && text[start - 1] != ':')) {
             size_t p = i;
@@ -500,7 +603,7 @@ inline std::string expand(const std::string& text) {
                     ++dp;
                 const size_t dlen = dp - (p + 1);
                 const bool clean_end = (dp == n) || (!std::isalnum((unsigned char)text[dp]) && text[dp] != '/' &&
-                                                     text[dp] != '.' && text[dp] != ',' && text[dp] != ':');
+                                                     !detail::continues_number(text, dp));
                 if (dlen >= 1 && dlen <= 2 && clean_end) {
                     const int num = detail::parse_uint(text, i, nlen);
                     const int den = detail::parse_uint(text, p + 1, dlen);
@@ -572,7 +675,9 @@ inline std::string expand(const std::string& text) {
         std::string words;
         if (is_ordinal) {
             words = ordinal(value);
-            if (detail::preceded_by_dative(out))
+            ordinal_inflected =
+                detail::inflects_ordinal(detail::last_word(out)) || (continues_ordinal() && ordinal_inflected);
+            if (ordinal_inflected)
                 words += 'n';
         } else if (!frac_part.empty()) {
             words = cardinal(value) + " Komma " + detail::digits_each(frac_part);
@@ -594,10 +699,15 @@ inline std::string expand(const std::string& text) {
             cs = core_currency::at_postfix(text, i, sym_len);
             if (cs == core_currency::sym::none && i + 1 < n && text[i] == ' ')
                 cs = core_currency::at_postfix(text, i + 1, sym_len);
+            if (cs == core_currency::sym::none && !is_ordinal && i + 1 < n && text[i] == ' ')
+                sym_len = detail::match_currency_name(text, i + 1, cs);
             if (cs != core_currency::sym::none) {
                 i += sym_len + (text[i] == ' ' ? 1 : 0);
             } else {
                 cs = core_currency::take_prefix(out);
+                // "1,50-2,50 Euro": the unit after the range covers both ends.
+                if (cs == core_currency::sym::none && frac_part.size() == 2)
+                    cs = detail::range_currency(text, start, i);
             }
         }
 
@@ -638,6 +748,8 @@ inline std::string expand(const std::string& text) {
         }
 
         detail::append_token(out, words);
+        if (is_ordinal)
+            ordinal_end = out.size();
 
         // Numeric / currency ranges ("15-20", "15–20", "10-20 €", "€10-€20").
         if (!is_ordinal) {
