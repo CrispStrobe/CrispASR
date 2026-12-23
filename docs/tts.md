@@ -27,7 +27,7 @@ can reduce speech quality.
 - [Qwen3-TTS](#qwen3-tts--voice-cloning-highest-fidelity) — voice cloning, highest fidelity
   - [qwen3-tts environment switches](#qwen3-tts-environment-switches)
   - [pocket-tts languages, voices, and environment switches](#pocket-tts-languages-voices-and-environment-switches)
-- [Pokka TTS (bgub/pokka)](#pokka-tts-bgubpokka) — Pokka Mini, 30 studio voices, upstream-exact English frontend (WIP)
+- [Pokka TTS (bgub/pokka)](#pokka-tts-bgubpokka) — Pokka Mini, 30 studio voices, upstream-exact English frontend
 - [VibeVoice](#vibevoice--realtime-streaming-tts) — realtime streaming TTS
 - [VibeVoice 1.5B](#vibevoice-15b--base-tts-with-wav-cloning) — base TTS with WAV cloning
 - [Orpheus](#orpheus--llama-32-3b--snac-codec) — Llama-3.2-3B + SNAC codec
@@ -126,7 +126,7 @@ object pipeline. To test raw streaming in `cmd.exe`, request
 | **`bananamind-tts`** | BananaMind-TTS-V2.1 13M: Tacotron-lite (char tokenizer + Conv1d+BN+ReLU encoder + BiLSTM + AR GRU decoder with location-sensitive attention + postnet) + HiFi-GAN @ 22 kHz. English (LJ Speech) and German (ThorstenVoice). Apache-2.0. Runtime is designed as a template for standard Tacotron2 ports — add `decoder_rnn_type=lstm` to the GGUF to switch to the LSTM decoder path ([architecture notes](architecture.md#bananamind-tts)). | No (fixed voice per locale) | ~40 MB Q8_0 / ~50 MB F32 per locale |
 | [`parler-tts`](#parler-tts--prompt-conditioned-voice-description) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz. Apache-2.0. Prompt-conditioned: describe the voice in natural language via `--instruct`. | No (prompt-conditioned) | ~900 MB via `-m auto` (Q8_0 GGUF) |
 | **`voxcpm2-tts`** | VoxCPM2: 2B Qwen2 backbone + flow matching + VAE decoder @ 48 kHz. Zero-shot voice cloning via `--voice <ref.wav>`. | Yes | ~2.4 GB via `-m auto` |
-| [`pokka-tts`](#pokka-tts-bgubpokka) | bgub/pokka Pokka Mini (WIP): Prefix-LM over continuous Mimi latents @ 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) → 24 kHz; 30 built-in studio voices; upstream-exact English frontend. Apache-2.0 (voices CC0 / CC-BY-4.0). | Presets (cloning later) | ~150 MB Q8_0 (pending) |
+| [`pokka-tts`](#pokka-tts-bgubpokka) | bgub/pokka Pokka Mini: Prefix-LM over continuous Mimi latents @ 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) → 24 kHz; 30 built-in studio voices; upstream-exact English frontend. Apache-2.0 (voices CC0 / CC-BY-4.0). | Presets (cloning later) | 207 MB Q8_0 |
 | [`pocket-tts`](#pocket-tts-languages-voices-and-environment-switches) | Kyutai Pocket TTS 100M: continuous-latent AR @ 12.5 Hz + one-step LSD flow head + Mimi VAE decoder → 24 kHz. English, German, Spanish, Italian, Portuguese, plus the upstream French 24L preview. CC-BY-4.0 plus gated-use conditions. Voice cloning via `--voice ref.wav`. | Yes (`--voice`) | ~124 MB Q8_0 per non-English 6L model; English F16 ~220 MB; French 24L Q8_0 ~365 MB |
 | **`kugelaudio`** | KugelAudio-0-Open: 7B Qwen2.5 backbone + 4-layer DiT diffusion head (20-step SDE-DPMSolver++) + acoustic VAE decoder → 24 kHz. 23 languages. MIT. | Pre-encoded voices (`--voice voice.gguf`) | ~17.3 GB F16 via `-m auto` — needs >16 GB VRAM, else `--no-gpu`. The ~5.7 GB Q4_K is **not** a usable substitute: it stutters and loops (WER 0.72 vs 0.056 for F16) |
 | [`tada-1b`](#tada--multilingual-and-voice-cloning) | HumeAI TADA 1B: Llama-3.2-1B backbone + per-token flow-matching diffusion head + TADA codec → 24 kHz. **English-only.** `-m auto` downloads model + default `tada-ref.gguf`. | Yes (`--voice <tada-ref.gguf>`, English voice refs only) | ~1.7 GB Q4_K + ~1 GB codec |
@@ -1340,10 +1340,12 @@ defaults reproduce the validated, end-to-end-tested code path.
 
 ## Pokka TTS (bgub/pokka)
 
-**Status: stage 1 in progress.** The converter, the blueprint reference dumper, the C++ text frontend and the
-CLI / session wiring are in; the runtime (backbone, flow head, Vocos) is being written, so
-`--backend pokka-tts` currently stops at model load with a clear message. Plan, architecture with
-source citations and the GGUF / diff-stage contracts: [`docs/pokka/PLAN.md`](pokka/PLAN.md).
+**Status: stage 1 (Pokka Mini, English, preset voices) shipped.** GGUFs:
+[`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, F16 274 MB;
+`-m auto` fetches Q8_0). `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
+F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact; Q4_K drifts in the backbone and
+is not published. Voice cloning from a reference recording is not implemented yet. Plan, architecture with
+source citations, the GGUF / diff-stage contracts and the full results: [`docs/pokka/PLAN.md`](pokka/PLAN.md).
 
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous
 32-dim Mimi latents at 12.5 Hz: a Prefix-LM transformer (bidirectional over `[voice ; text]`, causal over
