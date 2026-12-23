@@ -12,8 +12,7 @@
 // One GGUF (general.architecture = "pokka") holds backbone + flow head + Vocos + Mimi encoder + voice presets
 // + tokenizer + English frontend assets (models/convert-pokka-to-gguf.py).
 //
-// STATUS: runtime in src/pokka_tts.cpp (preset voices; Mimi-encoder voice cloning not yet implemented).
-// src/pokka_tts_stub.cpp is only compiled when pokka_tts.cpp is absent (re-run cmake after adding it).
+// Runtime in src/pokka_tts.cpp: preset voices, and voice cloning through the Mimi encoder.
 
 #pragma once
 
@@ -75,6 +74,11 @@ int pokka_tts_set_voice_latents(struct pokka_tts_context* ctx, const float* late
 // Encode the current voice reference audio to latents without selecting it (caller frees with pokka_tts_pcm_free).
 float* pokka_tts_encode_voice(struct pokka_tts_context* ctx, const float* pcm_24k, int n_samples, int* out_n_frames);
 
+// Staged encode for the diff harness: delivers clone_seanet (T_enc, 512), clone_xfmr (T_enc, 512) and
+// voice_latents (T, 32) through `cb` (see pokka_tts_run_staged). Same input contract as pokka_tts_encode_voice.
+typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);
+float* pokka_tts_encode_voice_staged(struct pokka_tts_context* ctx, const float* pcm_24k, int n_samples,
+                                     pokka_tts_stage_cb cb, void* userdata, int* out_n_frames);
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);
 // variety "en-US" | "en-GB" | "en-AU" | NULL. NULL = no <|var|> token + the en-US lexicon, exactly what the
@@ -122,7 +126,6 @@ int pokka_tts_sample_rate(struct pokka_tts_context* ctx); // always 24000
 //   stage is isolated from autoregressive drift.
 // voice_latents (may be NULL => current voice): n_voice x 32.
 // Returns the final audio (as stage "audio"; malloc'd, free with pokka_tts_pcm_free), NULL on error.
-typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);
 
 float* pokka_tts_run_staged(struct pokka_tts_context* ctx, const int32_t* ids, int n_ids, const float* voice_latents,
                             int n_voice, const float* forced_noise, int n_noise, const float* forced_latents,

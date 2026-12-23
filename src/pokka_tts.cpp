@@ -5,7 +5,9 @@
 //   sandwich, gated attention, value residual, QK-norm, interleaved RoPE, GQA)   §3 Prefix-LM mask
 //   §4 out_norm / EOS / 1-step LSD flow head   §5 generation loop   §6 Pokka Vocos + 4-quarter iSTFT.
 //
-// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing.
+// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing; CRISPASR_POKKA_STEP_GRAPH=1 reuses one cached decode graph
+// per 32-position KV bucket instead of rebuilding it every frame; CRISPASR_POKKA_ISTFT=cpu uses the CPU DFT
+// instead of the in-graph iSTFT GEMM.
 
 #include "pokka_tts.h"
 
@@ -36,6 +38,8 @@
 #include <vector>
 
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
 
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -81,6 +85,14 @@ struct vocos_block {
     ggml_tensor *dw_w, *dw_b, *ln_w, *ln_b, *pw1_w, *pw1_b, *pw2_w, *pw2_b, *gamma;
 };
 
+struct conv_w {
+    ggml_tensor *w = nullptr, *b = nullptr; // w ne = [K, Cin, Cout]
+};
+
+struct mimi_layer {
+    ggml_tensor *n1_w, *n1_b, *n2_w, *n2_b, *in_proj, *out_proj, *ls1, *ls2, *lin1, *lin2;
+};
+
 struct voice_preset {
     std::string id, name, lang, variety, gender, license;
     std::vector<float> lat; // [T, 32]
@@ -116,6 +128,15 @@ struct pokka_tts_context {
                 *v_up_ln_w = nullptr, *v_up_ln_b = nullptr, *v_fin_ln_w = nullptr, *v_fin_ln_b = nullptr,
                 *v_head_w = nullptr, *v_head_b = nullptr;
     std::vector<vocos_block> vblocks;
+    // Mimi encoder (voice cloning, PLAN §7)
+    bool has_mimi = false;
+    conv_w m_init, m_final, m_down;             // SEANet init (k7), final (k3); downsample (k32 s16, no bias)
+    conv_w m_res_a[3], m_res_b[3], m_stride[3]; // per stage: residual k3 / k1, strided conv k = 2 * ratio
+    int m_ratios[3] = {4, 5, 6};
+    std::vector<mimi_layer> m_layers;
+    int m_heads = 8, m_context = 250;
+    float m_rope_theta = 10000.0f, voice_clone_seconds = 5.0f;
+    ggml_gallocr_t ga_mimi = nullptr;
     // derived (own buffer): pre_conv kernel reordered to [VPRE*LAT, VD] for one mul_mat over an im2col input
     ggml_context* cctx = nullptr;
     ggml_backend_buffer_t cbuf = nullptr;
@@ -140,6 +161,17 @@ struct pokka_tts_context {
     int max_ctx = 0, n_past = 0;
     // persistent graph allocators
     ggml_gallocr_t ga_bb = nullptr, ga_voc = nullptr, ga_misc = nullptr;
+    // cached single-frame decode graph (input_linear + backbone + EOS + flow), rebuilt only when the KV
+    // length crosses a 32-position bucket; the K/V write position is a runtime input (ggml_set_rows).
+    struct {
+        ggml_context* ctx = nullptr;
+        ggml_cgraph* gf = nullptr;
+        int Lkb = 0;
+        ggml_tensor *lat_in = nullptr, *pos = nullptr, *idx = nullptr, *mask = nullptr, *nz = nullptr;
+        ggml_tensor *z = nullptr, *eos = nullptr, *lat = nullptr;
+    } sg;
+    ggml_gallocr_t ga_step = nullptr;
+    bool step_graph = false; // CRISPASR_POKKA_STEP_GRAPH=1: cached decode graph (default after the CPU bench)
 };
 
 // ===========================================================================
@@ -198,6 +230,10 @@ static bool load_model(pokka_tts_context* c, const char* path) {
     c->v_ln_eps = F("pokka.vocos.ln_eps", c->v_ln_eps);
     c->logmag_min = F("pokka.vocos.log_mag_min", c->logmag_min);
     c->logmag_max = F("pokka.vocos.log_mag_max", c->logmag_max);
+    c->m_heads = U("pokka.mimi.xfmr_num_heads", c->m_heads);
+    c->m_context = U("pokka.mimi.xfmr_context", c->m_context);
+    c->m_rope_theta = F("pokka.mimi.xfmr_max_period", c->m_rope_theta);
+    c->voice_clone_seconds = F("pokka.voice_clone_max_seconds", c->voice_clone_seconds);
     auto rp = kv_int_array(g, "pokka.vocos.block_right_pads");
     if (!rp.empty())
         c->right_pads = rp;
@@ -343,7 +379,7 @@ static bool load_model(pokka_tts_context* c, const char* path) {
         std::vector<float> bs((size_t)2 * NB * N);
         for (int n = 0; n < N; n++)
             for (int k = 0; k < NB; k++) {
-                const double a = 2.0 * M_PI * (double)((int64_t)k * n % N) / (double)N;
+                const double a = 2.0 * kPi * (double)((int64_t)k * n % N) / (double)N;
                 const bool edge = (k == 0 || (N % 2 == 0 && k == N / 2));
                 const double sc = (edge ? 1.0 : 2.0) / N * c->window[n];
                 bs[(size_t)n * 2 * NB + k] = (float)(sc * std::cos(a));
@@ -351,8 +387,48 @@ static bool load_model(pokka_tts_context* c, const char* path) {
             }
         ggml_backend_tensor_set(c->irfft_basis, bs.data(), 0, bs.size() * sizeof(float));
     }
+    if (const char* e = std::getenv("CRISPASR_POKKA_STEP_GRAPH"))
+        c->step_graph = std::strcmp(e, "1") == 0;
     if (const char* e = std::getenv("CRISPASR_POKKA_ISTFT"))
         c->istft_graph = std::strcmp(e, "cpu") != 0;
+    // Mimi encoder (optional: only GGUFs converted with it support cloning)
+    {
+        auto cw = [&](const std::string& n, bool bias) {
+            conv_w r;
+            r.w = opt("mimi." + n + ".weight");
+            r.b = bias ? opt("mimi." + n + ".bias") : nullptr;
+            return r;
+        };
+        c->m_init = cw("encoder.model.0.conv", true);
+        c->m_final = cw("encoder.model.11.conv", true);
+        c->m_down = cw("downsample.conv", false);
+        bool ok = c->m_init.w && c->m_init.b && c->m_final.w && c->m_final.b && c->m_down.w;
+        for (int s = 0; s < 3; s++) {
+            const int base = 1 + 3 * s;
+            c->m_res_a[s] = cw("encoder.model." + std::to_string(base) + ".block.1.conv", true);
+            c->m_res_b[s] = cw("encoder.model." + std::to_string(base) + ".block.3.conv", true);
+            c->m_stride[s] = cw("encoder.model." + std::to_string(base + 2) + ".conv", true);
+            ok = ok && c->m_res_a[s].w && c->m_res_a[s].b && c->m_res_b[s].w && c->m_res_b[s].b && c->m_stride[s].w &&
+                 c->m_stride[s].b && c->m_stride[s].w->ne[0] == 2 * c->m_ratios[s];
+        }
+        for (int i = 0; ok; i++) {
+            const std::string p = "mimi.encoder_transformer.transformer.layers." + std::to_string(i) + ".";
+            mimi_layer l{opt(p + "norm1.weight"),
+                         opt(p + "norm1.bias"),
+                         opt(p + "norm2.weight"),
+                         opt(p + "norm2.bias"),
+                         opt(p + "self_attn.in_proj.weight"),
+                         opt(p + "self_attn.out_proj.weight"),
+                         opt(p + "layer_scale_1.scale"),
+                         opt(p + "layer_scale_2.scale"),
+                         opt(p + "linear1.weight"),
+                         opt(p + "linear2.weight")};
+            if (!l.in_proj)
+                break;
+            c->m_layers.push_back(l);
+        }
+        c->has_mimi = ok && c->m_layers.size() == 2 && c->m_down.w->ne[0] == 32;
+    }
     // voice presets
     for (auto& v : c->voices) {
         ggml_tensor* t = opt("voice." + v.id);
@@ -428,6 +504,10 @@ struct stage_list {
 static bool ensure_kv(pokka_tts_context* c, int need) {
     if (c->kbuf && need <= c->max_ctx)
         return true;
+    if (c->sg.ctx) { // the cached step graph references the old KV tensors
+        ggml_free(c->sg.ctx);
+        c->sg.ctx = nullptr;
+    }
     if (c->kbuf)
         ggml_backend_buffer_free(c->kbuf);
     if (c->kctx)
@@ -461,26 +541,17 @@ struct step_out {
     std::vector<float> lat; // LAT
 };
 
-static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, int T, int P,
-                          const std::vector<float>& noise, step_out& out, pokka_tts_stage_cb cb, void* ud,
-                          bool layer_stages, bool flow_stages) {
-    const int D = c->D, HD = c->HD, NH = c->NH, NKV = c->NKV, n_past = c->n_past, Lk = n_past + T;
-    if (Lk > c->max_ctx)
-        return false;
-    ggml_context* g =
-        ggml_init({(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
-    ggml_cgraph* gf = ggml_new_graph_custom(g, 16384, false);
-    stage_list st{{}, g, gf, cb != nullptr};
-    ggml_tensor* inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, D, T);
-    ggml_set_input(inp);
-    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
-    ggml_set_input(pos);
-    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lk, T);
-    ggml_set_input(mask);
-    ggml_tensor* nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
-    ggml_set_input(nz);
+struct bb_outs {
+    ggml_tensor *z, *eos, *lat;
+};
+
+// Backbone + out_norm + EOS + flow head graph over x (D, T). Lk = KV length the attention reads (mask is
+// (Lk, T)); K/V of the T rows are written at n_past (static) or at the I64 rows kv_idx (runtime input).
+static bb_outs build_bb(pokka_tts_context* c, ggml_context* g, ggml_cgraph* gf, stage_list& st, ggml_tensor* x,
+                        ggml_tensor* pos, ggml_tensor* mask, ggml_tensor* nz, int T, int Lk, int n_past,
+                        ggml_tensor* kv_idx, bool layer_stages, bool flow_stages) {
+    const int D = c->D, HD = c->HD, NH = c->NH, NKV = c->NKV;
     const float scale = 1.0f / std::sqrt((float)HD);
-    ggml_tensor* x = inp;
     ggml_tensor* v0 = nullptr; // layer 0's raw V for these rows (value residual)
     for (int il = 0; il < c->L; il++) {
         const auto& l = c->layers[il];
@@ -512,12 +583,17 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
         k = ggml_rope_ext(g, k, pos, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, c->rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
                           0.0f);
         ggml_tensor *ck = c->kc[il], *cv = c->vc[il];
-        ggml_build_forward_expand(
-            gf, ggml_cpy(g, ggml_permute(g, k, 0, 2, 1, 3),
-                         ggml_view_3d(g, ck, HD, T, NKV, ck->nb[1], ck->nb[2], (size_t)n_past * ck->nb[1])));
-        ggml_build_forward_expand(
-            gf, ggml_cpy(g, ggml_permute(g, v, 0, 2, 1, 3),
-                         ggml_view_3d(g, cv, HD, T, NKV, cv->nb[1], cv->nb[2], (size_t)n_past * cv->nb[1])));
+        if (kv_idx) { // cached step graph: write position is a runtime input
+            ggml_build_forward_expand(gf, ggml_set_rows(g, ck, ggml_cont(g, ggml_permute(g, k, 0, 2, 1, 3)), kv_idx));
+            ggml_build_forward_expand(gf, ggml_set_rows(g, cv, ggml_cont(g, ggml_permute(g, v, 0, 2, 1, 3)), kv_idx));
+        } else {
+            ggml_build_forward_expand(
+                gf, ggml_cpy(g, ggml_permute(g, k, 0, 2, 1, 3),
+                             ggml_view_3d(g, ck, HD, T, NKV, ck->nb[1], ck->nb[2], (size_t)n_past * ck->nb[1])));
+            ggml_build_forward_expand(
+                gf, ggml_cpy(g, ggml_permute(g, v, 0, 2, 1, 3),
+                             ggml_view_3d(g, cv, HD, T, NKV, cv->nb[1], cv->nb[2], (size_t)n_past * cv->nb[1])));
+        }
         ggml_tensor* ka = ggml_view_3d(g, ck, HD, Lk, NKV, ck->nb[1], ck->nb[2], 0);
         ggml_tensor* va = ggml_view_3d(g, cv, HD, Lk, NKV, cv->nb[1], cv->nb[2], 0);
         ggml_tensor* qp = ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (HD, T, NH)
@@ -584,6 +660,29 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
     ggml_tensor* lat = ggml_add(g, nz, vel);
     ggml_set_output(lat);
     ggml_build_forward_expand(gf, lat);
+    return {z, eos, lat};
+}
+
+static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, int T, int P,
+                          const std::vector<float>& noise, step_out& out, pokka_tts_stage_cb cb, void* ud,
+                          bool layer_stages, bool flow_stages) {
+    const int D = c->D, n_past = c->n_past, Lk = n_past + T;
+    if (Lk > c->max_ctx)
+        return false;
+    ggml_context* g =
+        ggml_init({(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 16384, false);
+    stage_list st{{}, g, gf, cb != nullptr};
+    ggml_tensor* inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, D, T);
+    ggml_set_input(inp);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
+    ggml_set_input(pos);
+    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lk, T);
+    ggml_set_input(mask);
+    ggml_tensor* nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+    ggml_set_input(nz);
+    const bb_outs bo = build_bb(c, g, gf, st, inp, pos, mask, nz, T, Lk, n_past, nullptr, layer_stages, flow_stages);
+    ggml_tensor *z = bo.z, *eos = bo.eos, *lat = bo.lat;
 
     const bool ok = compute(c, gf, c->ga_bb, [&]() {
         ggml_backend_tensor_set(inp, x_in.data(), 0, (size_t)D * T * sizeof(float));
@@ -614,6 +713,65 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
     }
     ggml_free(g);
     return ok;
+}
+
+// One generated frame on the cached step graph: x = input_linear(lat_in) at position n_past.
+static bool decode_step(pokka_tts_context* c, const std::vector<float>& lat_in, const std::vector<float>& noise,
+                        step_out& out) {
+    auto& sg = c->sg;
+    const int n_past = c->n_past, Lk = n_past + 1, Lkb = std::min(c->max_ctx, ((Lk + 31) / 32) * 32);
+    if (Lk > c->max_ctx)
+        return false;
+    if (!sg.ctx || sg.Lkb != Lkb) {
+        if (sg.ctx)
+            ggml_free(sg.ctx);
+        sg.ctx = ggml_init(
+            {(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
+        ggml_context* g = sg.ctx;
+        sg.gf = ggml_new_graph_custom(g, 16384, false);
+        sg.Lkb = Lkb;
+        sg.lat_in = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+        sg.pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
+        sg.idx = ggml_new_tensor_2d(g, GGML_TYPE_I64, 1, 1);
+        sg.mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lkb, 1);
+        sg.nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+        for (auto* t : {sg.lat_in, sg.pos, sg.idx, sg.mask, sg.nz})
+            ggml_set_input(t);
+        stage_list st{{}, g, sg.gf, false};
+        ggml_tensor* x = ggml_mul_mat(g, c->input_linear, sg.lat_in);
+        const bb_outs bo = build_bb(c, g, sg.gf, st, x, sg.pos, sg.mask, sg.nz, 1, Lkb, n_past, sg.idx, false, false);
+        sg.z = bo.z;
+        sg.eos = bo.eos;
+        sg.lat = bo.lat;
+        if (!c->ga_step)
+            c->ga_step = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+        if (!c->ga_step || !ggml_gallocr_alloc_graph(c->ga_step, sg.gf)) {
+            ggml_free(sg.ctx);
+            sg.ctx = nullptr;
+            return false;
+        }
+    }
+    ggml_backend_tensor_set(sg.lat_in, lat_in.data(), 0, (size_t)c->LAT * sizeof(float));
+    const int32_t p = n_past;
+    const int64_t ix = n_past;
+    ggml_backend_tensor_set(sg.pos, &p, 0, sizeof(p));
+    ggml_backend_tensor_set(sg.idx, &ix, 0, sizeof(ix));
+    std::vector<float> mv(Lkb);
+    for (int k = 0; k < Lkb; k++)
+        mv[k] = k <= n_past ? 0.0f : -std::numeric_limits<float>::infinity();
+    ggml_backend_tensor_set(sg.mask, mv.data(), 0, mv.size() * sizeof(float));
+    ggml_backend_tensor_set(sg.nz, noise.data(), 0, (size_t)c->LAT * sizeof(float));
+    if (core_cpu_backend::is_cpu(c->backend))
+        core_cpu_backend::set_n_threads(c->backend, c->p.n_threads);
+    if (ggml_backend_graph_compute(c->backend, sg.gf) != GGML_STATUS_SUCCESS) {
+        fprintf(stderr, "pokka-tts: decode step compute failed\n");
+        return false;
+    }
+    out.hidden = read(sg.z);
+    out.eos = read(sg.eos)[0];
+    out.lat = read(sg.lat);
+    c->n_past = Lk;
+    return true;
 }
 
 // Prefix rows (PLAN §1): [bos_before_voice ; voice @ speaker_proj^T ; embed(ids)] -> (D, P) column-major.
@@ -791,7 +949,7 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
     std::vector<float> ct((size_t)NB * N), sn((size_t)NB * N);
     for (int k = 0; k < NB; k++)
         for (int n = 0; n < N; n++) {
-            const double a = 2.0 * M_PI * (double)((int64_t)k * n % N) / (double)N;
+            const double a = 2.0 * kPi * (double)((int64_t)k * n % N) / (double)N;
             ct[(size_t)k * N + n] = (float)std::cos(a);
             sn[(size_t)k * N + n] = (float)std::sin(a);
         }
@@ -830,6 +988,119 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
     if (cb)
         cb("audio_raw", audio.data(), 1, (int)audio.size(), ud);
     return true;
+}
+
+// ===========================================================================
+// Mimi encoder (PLAN §7; R:mimi.rs CpuMimiEncoder, F:models/mimi.py encode_to_latent): 24 kHz PCM ->
+// raw [T, 32] voice latents. Activations stay time-fastest (ne = [T, C]) for ggml_conv_1d.
+// Every conv is causal: left pad K - stride; zeros, except the final bias-free downsample, which repeats
+// the first frame (pad_mode "replicate"; R:mimi.rs:146-157). Input zero-padded to a multiple of 1920.
+// ===========================================================================
+
+static ggml_tensor* mimi_conv(ggml_context* g, ggml_tensor* x, const conv_w& cw, int stride, bool replicate) {
+    const int K = (int)cw.w->ne[0], C = (int)x->ne[1], T = (int)x->ne[0], pad = K - stride;
+    if (pad > 0) {
+        if (replicate) {
+            ggml_tensor* first = ggml_view_2d(g, x, 1, C, x->nb[1], 0);
+            x = ggml_concat(g, ggml_repeat_4d(g, first, pad, C, 1, 1), x, 0);
+        } else {
+            x = ggml_pad_ext(g, x, pad, 0, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    (void)T;
+    ggml_tensor* y = ggml_conv_1d(g, cw.w, x, stride, 0, 1); // [T_out, Cout, 1]
+    y = ggml_reshape_2d(g, y, y->ne[0], y->ne[1]);
+    if (cw.b)
+        y = ggml_add(g, y, ggml_reshape_2d(g, cw.b, 1, cw.b->ne[0]));
+    return y;
+}
+
+static bool mimi_encode(pokka_tts_context* c, const float* pcm, int n, std::vector<float>& lat_out,
+                        pokka_tts_stage_cb cb, void* ud) {
+    if (!c->has_mimi) {
+        fprintf(stderr, "pokka-tts: this GGUF has no Mimi encoder (convert without --no-mimi-encoder)\n");
+        return false;
+    }
+    const int T0 = ((n + 1919) / 1920) * 1920;
+    if (n <= 0 || T0 / 120 > 4096)
+        return false;
+    ggml_context* g =
+        ggml_init({(size_t)1024 * ggml_tensor_overhead() + ggml_graph_overhead_custom(2048, false), nullptr, true});
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 2048, false);
+    stage_list st{{}, g, gf, cb != nullptr};
+    ggml_tensor* in = ggml_new_tensor_2d(g, GGML_TYPE_F32, T0, 1);
+    ggml_set_input(in);
+    ggml_tensor* x = mimi_conv(g, in, c->m_init, 1, false); // [T, 64]
+    for (int s = 0; s < 3; s++) {
+        ggml_tensor* h = mimi_conv(g, ggml_elu(g, x), c->m_res_a[s], 1, false);
+        h = mimi_conv(g, ggml_elu(g, h), c->m_res_b[s], 1, false);
+        x = ggml_elu(g, ggml_add(g, x, h));
+        x = mimi_conv(g, x, c->m_stride[s], c->m_ratios[s], false);
+    }
+    x = mimi_conv(g, ggml_elu(g, x), c->m_final, 1, false); // [T_enc, 512]
+    const int TE = (int)x->ne[0], D = (int)x->ne[1], H = c->m_heads, HD = D / H;
+    ggml_tensor* xs = ggml_cont(g, ggml_transpose(g, x)); // [512, T_enc]
+    st.add("clone_seanet", xs);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, TE);
+    ggml_set_input(pos);
+    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, TE, TE);
+    ggml_set_input(mask);
+    for (const auto& l : c->m_layers) {
+        ggml_tensor* h = lnorm(g, xs, l.n1_w, l.n1_b, 1e-5f);
+        ggml_tensor* qkv = ggml_mul_mat(g, l.in_proj, h); // [3D, T]
+        const size_t es = ggml_element_size(qkv);
+        auto part = [&](int i) {
+            return ggml_reshape_3d(g, ggml_cont(g, ggml_view_2d(g, qkv, D, TE, qkv->nb[1], (size_t)i * D * es)), HD, H,
+                                   TE);
+        };
+        ggml_tensor *q = part(0), *k = part(1), *v = part(2);
+        q = ggml_rope_ext(g, q, pos, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, c->m_rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
+                          0.0f);
+        k = ggml_rope_ext(g, k, pos, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, c->m_rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
+                          0.0f);
+        ggml_tensor* qp = ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // [HD, T, H]
+        ggml_tensor* kp = ggml_cont(g, ggml_permute(g, k, 0, 2, 1, 3));
+        ggml_tensor* kq = ggml_soft_max_ext(g, ggml_mul_mat(g, kp, qp), mask, 1.0f / std::sqrt((float)HD), 0.0f);
+        ggml_tensor* vt = ggml_cont(g, ggml_permute(g, v, 1, 2, 0, 3)); // [T, HD, H]
+        ggml_tensor* o = ggml_mul_mat(g, vt, kq);                       // [HD, T, H]
+        o = ggml_reshape_2d(g, ggml_cont(g, ggml_permute(g, o, 0, 2, 1, 3)), D, TE);
+        xs = ggml_add(g, xs, ggml_mul(g, ggml_mul_mat(g, l.out_proj, o), l.ls1));
+        h = lnorm(g, xs, l.n2_w, l.n2_b, 1e-5f);
+        h = ggml_mul_mat(g, l.lin2, ggml_gelu_erf(g, ggml_mul_mat(g, l.lin1, h)));
+        xs = ggml_add(g, xs, ggml_mul(g, h, l.ls2));
+    }
+    st.add("clone_xfmr", xs);
+    ggml_tensor* lat = mimi_conv(g, ggml_cont(g, ggml_transpose(g, xs)), c->m_down, 16, true); // [T, 32]
+    lat = ggml_cont(g, ggml_transpose(g, lat));                                                // [32, T]
+    ggml_set_output(lat);
+    ggml_build_forward_expand(gf, lat);
+    std::vector<float> pcm_pad((size_t)T0, 0.0f);
+    std::copy(pcm, pcm + n, pcm_pad.begin());
+    const bool ok = compute(c, gf, c->ga_mimi, [&]() {
+        ggml_backend_tensor_set(in, pcm_pad.data(), 0, pcm_pad.size() * sizeof(float));
+        std::vector<int32_t> pv(TE);
+        for (int i = 0; i < TE; i++)
+            pv[i] = i;
+        ggml_backend_tensor_set(pos, pv.data(), 0, pv.size() * sizeof(int32_t));
+        // causal, sliding context: key k visible to query q iff q - context < k <= q
+        const float ninf = -std::numeric_limits<float>::infinity();
+        std::vector<float> mv((size_t)TE * TE);
+        for (int q = 0; q < TE; q++)
+            for (int k = 0; k < TE; k++)
+                mv[(size_t)q * TE + k] = (k <= q && k > q - c->m_context) ? 0.0f : ninf;
+        ggml_backend_tensor_set(mask, mv.data(), 0, mv.size() * sizeof(float));
+    });
+    if (ok) {
+        lat_out = read(lat);
+        if (cb) {
+            st.emit(cb, ud);
+            cb("voice_latents", lat_out.data(), (int)(lat_out.size() / c->LAT), c->LAT, ud);
+        }
+    } else {
+        fprintf(stderr, "pokka-tts: Mimi encoder compute failed\n");
+    }
+    ggml_free(g);
+    return ok;
 }
 
 // ===========================================================================
@@ -875,7 +1146,7 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
     int eos_trigger = -1;
     std::vector<float> x = prefix;
     x.insert(x.end(), step0.begin(), step0.end());
-    int T = P + 1;
+    std::vector<float> next; // previous frame's latent (backbone input of the next frame)
     for (int step = 0; step < max_steps; step++) {
         if (n_forced <= 0 && eos_trigger >= 0 && step >= eos_trigger + c->p.steps_after_eos)
             break;
@@ -888,9 +1159,18 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
             std::fill(noise.begin(), noise.end(), 0.0f);
         }
         step_out so;
-        if (!backbone_step(c, x, T, step == 0 ? P : 0, noise, so, cb ? (pokka_tts_stage_cb)acc_cb : nullptr, &fa,
-                           step == 0 && cb != nullptr, cb != nullptr && step < flow_detail))
-            return false;
+        const bool stages = cb != nullptr && (step == 0 || step < flow_detail);
+        if (step > 0 && c->step_graph && !stages) {
+            if (!decode_step(c, next, noise, so))
+                return false;
+        } else {
+            if (step > 0 && !input_linear(c, next, x))
+                return false;
+            if (!backbone_step(c, x, step == 0 ? P + 1 : 1, step == 0 ? P : 0, noise, so,
+                               cb ? (pokka_tts_stage_cb)acc_cb : nullptr, &fa, step == 0 && cb != nullptr,
+                               cb != nullptr && step < flow_detail))
+                return false;
+        }
         noises.insert(noises.end(), noise.begin(), noise.end());
         hid.insert(hid.end(), so.hidden.begin(), so.hidden.end());
         eosv.push_back(so.eos);
@@ -898,12 +1178,9 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
         if (eos_trigger < 0 && step >= c->p.min_steps_before_eos && so.eos > c->p.eos_threshold)
             eos_trigger = step;
         // next input: the normalised latent (teacher-forced when given)
-        std::vector<float> next = so.lat;
+        next = so.lat;
         if (forced_lat && step < n_forced)
             next.assign(forced_lat + (size_t)step * c->LAT, forced_lat + (size_t)(step + 1) * c->LAT);
-        if (step + 1 < max_steps && !input_linear(c, next, x))
-            return false;
-        T = 1;
     }
     const int F = (int)(lats.size() / c->LAT);
     if (cb) {
@@ -1047,7 +1324,9 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
 void pokka_tts_free(struct pokka_tts_context* c) {
     if (!c)
         return;
-    for (auto* ga : {c->ga_bb, c->ga_voc, c->ga_misc})
+    if (c->sg.ctx)
+        ggml_free(c->sg.ctx);
+    for (auto* ga : {c->ga_bb, c->ga_voc, c->ga_misc, c->ga_mimi, c->ga_step})
         if (ga)
             ggml_gallocr_free(ga);
     if (c->kbuf)
@@ -1094,9 +1373,32 @@ int pokka_tts_set_voice(struct pokka_tts_context* c, const char* voice, const ch
     return 0;
 }
 
-int pokka_tts_set_voice_pcm(struct pokka_tts_context*, const float*, int) {
-    fprintf(stderr, "pokka-tts: voice cloning (Mimi encoder) is not implemented yet; use a preset voice\n");
-    return -1;
+float* pokka_tts_encode_voice_staged(struct pokka_tts_context* c, const float* pcm_24k, int n_samples,
+                                     pokka_tts_stage_cb cb, void* userdata, int* out_n_frames) {
+    if (out_n_frames)
+        *out_n_frames = 0;
+    if (!c || !pcm_24k || n_samples <= 0)
+        return nullptr;
+    // upstream encodes the first voice_clone_max_seconds (5 s) of the clip
+    const int n = std::min(n_samples, (int)std::lround(c->voice_clone_seconds * 24000.0f));
+    std::vector<float> lat;
+    if (!mimi_encode(c, pcm_24k, n, lat, cb, userdata))
+        return nullptr;
+    if (out_n_frames)
+        *out_n_frames = (int)(lat.size() / c->LAT);
+    return to_malloc(lat, nullptr);
+}
+
+int pokka_tts_set_voice_pcm(struct pokka_tts_context* c, const float* pcm_24k, int n_samples) {
+    int nf = 0;
+    float* lat = pokka_tts_encode_voice_staged(c, pcm_24k, n_samples, nullptr, nullptr, &nf);
+    if (!lat)
+        return -1;
+    const int rc = pokka_tts_set_voice_latents(c, lat, nf);
+    std::free(lat);
+    if (rc == 0)
+        c->cur_voice_id = "(cloned)";
+    return rc;
 }
 
 int pokka_tts_set_voice_latents(struct pokka_tts_context* c, const float* latents, int n_frames) {
@@ -1107,11 +1409,8 @@ int pokka_tts_set_voice_latents(struct pokka_tts_context* c, const float* latent
     return 0;
 }
 
-float* pokka_tts_encode_voice(struct pokka_tts_context*, const float*, int, int* out_n_frames) {
-    if (out_n_frames)
-        *out_n_frames = 0;
-    fprintf(stderr, "pokka-tts: voice cloning (Mimi encoder) is not implemented yet\n");
-    return nullptr;
+float* pokka_tts_encode_voice(struct pokka_tts_context* c, const float* pcm_24k, int n_samples, int* out_n_frames) {
+    return pokka_tts_encode_voice_staged(c, pcm_24k, n_samples, nullptr, nullptr, out_n_frames);
 }
 
 int pokka_tts_encode_text(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,

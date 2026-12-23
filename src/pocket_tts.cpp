@@ -2891,15 +2891,23 @@ static void mimi_encode(pocket_tts_context* pctx, const float* pcm, int n_sample
 
     bench_mark("xfmr");
     // 4. Downsample: Conv1d(OD→LD, kernel=downsample_stride*2, stride=downsample_stride)
-    // Causal: pad_left = kernel - stride, pad_right = 0
+    // Causal: pad_left = kernel - stride, pad_right = 0. Upstream ConvDownsample1d pads with
+    // pad_mode="replicate" (the first encoder frame repeated), unlike the zero-padded SEANet convs;
+    // zero padding left latent frame 0 at cos 0.98 vs upstream (frames 1.. are unaffected).
     if (m.downsample_conv_w) {
         int DS = (int)mi.downsample_stride();
         int K_ds = (int)m.downsample_conv_w->ne[0];
         int pad_ds = K_ds - DS; // causal
         int T_down = (T_enc + pad_ds - K_ds) / DS + 1;
+        std::vector<float> rep_cf((size_t)OD * (T_enc + pad_ds));
+        for (int c = 0; c < OD; c++) {
+            float* dst = &rep_cf[(size_t)c * (T_enc + pad_ds)];
+            std::fill(dst, dst + pad_ds, enc_cf[(size_t)c * T_enc]);
+            std::copy(&enc_cf[(size_t)c * T_enc], &enc_cf[(size_t)c * T_enc] + T_enc, dst + pad_ds);
+        }
         std::vector<float> down_buf(LD * T_down);
-        conv1d_ggml(pctx, down_buf.data(), enc_cf.data(), OD, T_enc, m.downsample_conv_w, m.downsample_conv_b, DS,
-                    pad_ds, 0);
+        conv1d_ggml(pctx, down_buf.data(), rep_cf.data(), OD, T_enc + pad_ds, m.downsample_conv_w, m.downsample_conv_b,
+                    DS, 0, 0);
 
         // Output: (T_down, LD) — allocate and return
         *n_frames_out = T_down;
@@ -3579,6 +3587,10 @@ int pocket_tts_set_voice(struct pocket_tts_context* ctx, const float* ref_pcm_24
             mix(fp_buf.data(), fp_n);
             uint64_t total = (uint64_t)ggml_nbytes(fp);
             mix(&total, sizeof(total));
+            // Encoder-algorithm version: bump whenever mimi_encode's output changes so
+            // cached latents from an older encoder are not reused (v2: replicate-padded downsample).
+            static const char kEncoderVersion[] = "mimi-encode-v2-replicate-downsample";
+            mix(kEncoderVersion, sizeof(kEncoderVersion));
 
             char name[64];
             snprintf(name, sizeof(name), "pocket-voice-%016llx.latents", (unsigned long long)h);

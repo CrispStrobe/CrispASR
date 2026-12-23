@@ -126,7 +126,7 @@ object pipeline. To test raw streaming in `cmd.exe`, request
 | **`bananamind-tts`** | BananaMind-TTS-V2.1 13M: Tacotron-lite (char tokenizer + Conv1d+BN+ReLU encoder + BiLSTM + AR GRU decoder with location-sensitive attention + postnet) + HiFi-GAN @ 22 kHz. English (LJ Speech) and German (ThorstenVoice). Apache-2.0. Runtime is designed as a template for standard Tacotron2 ports — add `decoder_rnn_type=lstm` to the GGUF to switch to the LSTM decoder path ([architecture notes](architecture.md#bananamind-tts)). | No (fixed voice per locale) | ~40 MB Q8_0 / ~50 MB F32 per locale |
 | [`parler-tts`](#parler-tts--prompt-conditioned-voice-description) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz. Apache-2.0. Prompt-conditioned: describe the voice in natural language via `--instruct`. | No (prompt-conditioned) | ~900 MB via `-m auto` (Q8_0 GGUF) |
 | **`voxcpm2-tts`** | VoxCPM2: 2B Qwen2 backbone + flow matching + VAE decoder @ 48 kHz. Zero-shot voice cloning via `--voice <ref.wav>`. | Yes | ~2.4 GB via `-m auto` |
-| [`pokka-tts`](#pokka-tts-bgubpokka) | bgub/pokka Pokka Mini: Prefix-LM over continuous Mimi latents @ 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) → 24 kHz; 30 built-in studio voices; upstream-exact English frontend. Apache-2.0 (voices CC0 / CC-BY-4.0). | Presets (cloning later) | 207 MB Q8_0 |
+| [`pokka-tts`](#pokka-tts-bgubpokka) | bgub/pokka Pokka Mini: Prefix-LM over continuous Mimi latents @ 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) → 24 kHz; 30 built-in studio voices; upstream-exact English frontend. Apache-2.0 (voices CC0 / CC-BY-4.0). | Presets + `--voice ref.wav` cloning | 207 MB Q8_0 |
 | [`pocket-tts`](#pocket-tts-languages-voices-and-environment-switches) | Kyutai Pocket TTS 100M: continuous-latent AR @ 12.5 Hz + one-step LSD flow head + Mimi VAE decoder → 24 kHz. English, German, Spanish, Italian, Portuguese, plus the upstream French 24L preview. CC-BY-4.0 plus gated-use conditions. Voice cloning via `--voice ref.wav`. | Yes (`--voice`) | ~124 MB Q8_0 per non-English 6L model; English F16 ~220 MB; French 24L Q8_0 ~365 MB |
 | **`kugelaudio`** | KugelAudio-0-Open: 7B Qwen2.5 backbone + 4-layer DiT diffusion head (20-step SDE-DPMSolver++) + acoustic VAE decoder → 24 kHz. 23 languages. MIT. | Pre-encoded voices (`--voice voice.gguf`) | ~17.3 GB F16 via `-m auto` — needs >16 GB VRAM, else `--no-gpu`. The ~5.7 GB Q4_K is **not** a usable substitute: it stutters and loops (WER 0.72 vs 0.056 for F16) |
 | [`tada-1b`](#tada--multilingual-and-voice-cloning) | HumeAI TADA 1B: Llama-3.2-1B backbone + per-token flow-matching diffusion head + TADA codec → 24 kHz. **English-only.** `-m auto` downloads model + default `tada-ref.gguf`. | Yes (`--voice <tada-ref.gguf>`, English voice refs only) | ~1.7 GB Q4_K + ~1 GB codec |
@@ -1344,7 +1344,8 @@ defaults reproduce the validated, end-to-end-tested code path.
 [`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, Q4_K 167 MB, F16 274 MB;
 `-m auto` fetches Q8_0). `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
 F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact at every published precision (Q4_K: backbone cos >= 0.95,
-stops within one frame of the reference). Voice cloning from a reference recording is not implemented yet. Plan, architecture with
+stops within one frame of the reference). Voice cloning (`--voice ref.wav --i-have-rights`) runs the Mimi encoder
+in-graph and matches the reference 55/55 stages. Plan, architecture with
 source citations, the GGUF / diff-stage contracts and the full results: [`docs/pokka/PLAN.md`](pokka/PLAN.md).
 
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous
@@ -1363,7 +1364,9 @@ English frontend assets.
 - `-l en | en-US | en-GB | en-AU` — language and variety (lexicon + `<|var|>` token); plain `en` is the
   upstream CLI default (no variety token, US lexicon).
 - `--voice <id>` — a built-in preset (`en-us-f`, `en-us-m`, `en-gb-m`, `en-au-m`, …), a language or a variety;
-  default = the language's default voice. Reference-WAV cloning is not in stage 1.
+  default = the language's default voice. `--voice ref.wav` clones a voice from a recording (consent required:
+  `--i-have-rights`): mono, resampled to 24 kHz, first 5 s, Mimi encoder -> voice latents (the CLI prepends its
+  spoken AI disclosure in the cloned voice).
 - `--seed N` — the upstream engine's MLX-compatible Threefry noise (default 470; chunk *i* of a long text
   uses N + i), `--temperature T` — noise variance (default 0.25).
 - Long text is chunked exactly like upstream `split_text_for_tts` (token budget 280, short sentences merged

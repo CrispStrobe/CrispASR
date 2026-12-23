@@ -962,7 +962,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   separately from CLI, and document unsupported streaming modes.
 
 - [ ] **VT04 — MOSS Local sampling and quantization stability (after VT01;
-  independent of VT02–03).** *(Sub-8-bit mixed-precision carve-outs landed in `examples/crispasr-quantize/main.cpp`: boundary blocks `llm.blk.{0,34,35}.*` promoted to Q8_0 and `.attn.v`/`.ffn.down` to Q6_K, opt-out via `CRISPASR_MOSS_LOCAL_QUANT_ALL=1`; full long-form EN/DE A/B corpus receipt remains open.)* Compare upstream text/stop-channel sampling,
+  independent of VT02–03).** *(Sub-8-bit mixed-precision carve-outs landed in `examples/crispasr-quantize/main.cpp`: boundary blocks `llm.blk.{0,34,35}.*` promoted to Q8_0 and `.attn.v`/`.ffn.down` to Q6_K, opt-out via `CRISPASR_MOSS_LOCAL_QUANT_ALL=1`. Native CPU smoke benchmark on `twelve-demo-voice-q4_k` vs `q8_0` recorded in `docs/vt06-vt07-twelve-moss-audit.md`: exact `T=37` natural EOS match + `2.58 GiB` vs `3.91 GiB` RSS; full multi-paragraph WER/CER & Metal/CUDA runs remain open.)* Compare upstream text/stop-channel sampling,
   EOS/token-budget behavior and reference conditioning against the native
   implementation. Reproduce the documented Q4_K long-form runaway and
   isolate the failing stage; evaluate selective F16/Q8 retention rather

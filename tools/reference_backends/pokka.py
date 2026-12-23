@@ -198,6 +198,63 @@ def load_voice(root: Path, variant: str, voice_id: str) -> np.ndarray:
     return np.ascontiguousarray(v.astype(np.float32))
 
 
+def encode_voice_wav(root: Path, variant: str, wav_path: str, max_seconds: float, caps: Dict[str, np.ndarray]):
+    """Voice cloning blueprint (POKKA_VOICE_WAV): the fork's Mimi encoder (MimiModel.encode_to_latent, fp32) on
+    the clip, prepared like pokka.inference.tts.PokkaTTS.encode_voice + the engine: mono (channel mean), resampled
+    to 24 kHz with scipy resample_poly, first round(max_seconds * 24000) samples. Captures the PCM actually encoded
+    (clone_pcm), the SEANet output (clone_seanet, T_enc x 512), the encoder transformer output (clone_xfmr) and the
+    raw latents (voice_latents, T x 32)."""
+    import torch
+    import yaml
+    from math import gcd
+    from safetensors.torch import load_file
+    _import_fork()
+    from pocket_tts.models.mimi import build_mimi
+    from pocket_tts.utils.config import MimiConfig
+
+    with wave.open(wav_path, "rb") as w:
+        sr, ch, sw = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    if sw != 2:
+        raise SystemExit(f"POKKA_VOICE_WAV must be 16-bit PCM WAV, got {8 * sw}-bit")
+    pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if ch > 1:
+        pcm = pcm.reshape(-1, ch).mean(axis=-1)
+    max_in = round((max_seconds + 0.25) * sr)
+    pcm = pcm[:max_in]
+    if sr != SAMPLE_RATE:
+        from scipy.signal import resample_poly
+        g = gcd(SAMPLE_RATE, sr)
+        pcm = resample_poly(pcm, SAMPLE_RATE // g, sr // g).astype(np.float32)
+    pcm = np.ascontiguousarray(pcm[: round(max_seconds * SAMPLE_RATE)], dtype=np.float32)
+
+    sub, yml, _ = VARIANTS[variant]
+    cfg = yaml.safe_load((root / sub / yml).read_text())
+    mimi = build_mimi(MimiConfig(**cfg["mimi"]))
+    sd = load_file(str(root / sub / "model.safetensors"))
+    msd = {k[len("mimi."):]: v.float() for k, v in sd.items() if k.startswith("mimi.")}
+    missing, unexpected = mimi.load_state_dict(msd, strict=False)
+    enc_missing = [k for k in missing if k.startswith(("encoder.", "encoder_transformer.", "downsample."))]
+    if enc_missing or unexpected:
+        raise SystemExit(f"Mimi encoder weights incomplete: missing {enc_missing[:5]} unexpected {list(unexpected)[:5]}")
+    mimi.eval()
+    from pocket_tts.modules.conv import pad_for_conv1d
+    with torch.no_grad():
+        x = torch.from_numpy(pcm).reshape(1, 1, -1)
+        x = pad_for_conv1d(x, mimi.frame_size, mimi.frame_size)
+        emb = mimi.encoder(x, model_state=None)
+        caps["clone_seanet"] = _rows(emb.transpose(-1, -2))
+        (emb,) = mimi.encoder_transformer(emb, model_state=None)
+        caps["clone_xfmr"] = _rows(emb.transpose(-1, -2))
+        lat = mimi._to_framerate(emb).transpose(-1, -2)
+        ref = mimi.encode_to_latent(torch.from_numpy(pcm).reshape(1, 1, -1))
+    d = float((lat - ref).abs().max())
+    if d > 1e-5:
+        raise SystemExit(f"staged Mimi encode != encode_to_latent ({d})")
+    caps["clone_pcm"] = pcm.reshape(1, -1)
+    return np.ascontiguousarray(_rows(lat), dtype=np.float32)
+
+
 def encode_text(root: Path, lang: str, text: str, variety):
     """Shipped frontend (Rust, via pokka-tts). Also asserts split_text_for_tts keeps the text in ONE chunk."""
     import pokka._native as native
@@ -357,9 +414,14 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
     model, cfg, lsd_decode = build_flow_lm(root, variant)
     voc, vcfg = build_vocos(root)
     ids, norm = encode_text(root, lang, text, variety)
-    voice = load_voice(root, variant, voice_id)
     caps: Dict[str, np.ndarray] = {}
     checks = []
+    voice_wav = _env("POKKA_VOICE_WAV")
+    if voice_wav:
+        voice = encode_voice_wav(root, variant, voice_wav, float(_env("POKKA_VOICE_SECONDS", 5.0)), caps)
+        voice_id = "wav:" + Path(voice_wav).name
+    else:
+        voice = load_voice(root, variant, voice_id)
 
     with torch.no_grad():
         tok = torch.tensor([ids], dtype=torch.long)
@@ -440,7 +502,7 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
           f" {raw.size / SAMPLE_RATE:.2f}s raw -> {post.size / SAMPLE_RATE:.2f}s; " + "; ".join(checks), flush=True)
     for k, v in meta.items():
         caps[k] = v  # str captures are routed into GGUF metadata by dump_reference.py
-    keep_always = {"prompt_token_ids"}
+    keep_always = {"prompt_token_ids", "clone_pcm", "clone_seanet", "clone_xfmr"}
     out = {}
     for k, v in caps.items():
         if isinstance(v, str) or k in keep_always or _stage_of(k) in stages:

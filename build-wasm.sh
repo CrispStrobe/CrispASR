@@ -106,13 +106,16 @@ if command -v ninja &>/dev/null; then
 fi
 export CCACHE_DIR="${CCACHE_DIR:-${HOME}/.ccache}"
 
+# emcmake reports the processor as x86, and ggml then leaves out its WASM SIMD
+# code (3x slower). "wasm" selects it.
 emcmake cmake -S . -B "$BUILD_DIR" $GENERATOR \
     -DCMAKE_BUILD_TYPE=Release \
+    -DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm \
     -DGGML_CUDA=OFF \
     -DGGML_METAL=OFF \
     -DGGML_VULKAN=OFF \
     -DGGML_BLAS=OFF \
-    -DGGML_LLAMAFILE=OFF \
+    -DGGML_LLAMAFILE=ON \
     -DGGML_OPENMP=OFF \
     -DCRISPASR_BUILD_TESTS=OFF \
     -DCRISPASR_BUILD_EXAMPLES=OFF \
