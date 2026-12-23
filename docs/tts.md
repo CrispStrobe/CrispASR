@@ -1341,10 +1341,10 @@ defaults reproduce the validated, end-to-end-tested code path.
 ## Pokka TTS (bgub/pokka)
 
 **Status: stage 1 (Pokka Mini, English, preset voices) shipped.** GGUFs:
-[`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, F16 274 MB;
+[`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, Q4_K 167 MB, F16 274 MB;
 `-m auto` fetches Q8_0). `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
-F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact; Q4_K drifts in the backbone and
-is not published. Voice cloning from a reference recording is not implemented yet. Plan, architecture with
+F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact at every published precision (Q4_K: backbone cos >= 0.95,
+stops within one frame of the reference). Voice cloning from a reference recording is not implemented yet. Plan, architecture with
 source citations, the GGUF / diff-stage contracts and the full results: [`docs/pokka/PLAN.md`](pokka/PLAN.md).
 
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous

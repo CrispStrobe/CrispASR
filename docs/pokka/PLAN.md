@@ -369,8 +369,11 @@ iSTFT runs in the Vocos graph as one GEMM against a precomputed windowed irfft b
 = legacy CPU DFT; identical to 1 int16 LSB, still 52/52; vocoder 4.2 s -> 2.4 s on a loaded host).
 Quants (crispasr-diff on both refs + 4 TTS->ASR roundtrips each): F16 52/52 both, roundtrips 4/4. Q8_0 47-49/52:
 backbone holds (hidden cos >= 0.999), late Vocos blocks fail the strict gate on one outlier row, audio cos 0.991;
-roundtrips 4/4. Q4_K 25-29/52: backbone drift (hidden cos 0.95-0.97, EOS logit off by up to 3.2 vs the -4
-threshold, free-running aligned only 3 frames); roundtrips 4/4 but not shipped (saves 40 MB over Q8_0).
+roundtrips 4/4. Q4_K 25-29/52 on the strict gate, shipped (owner: 0.95 is acceptable for Q4_K): drift is uniform quantization
+noise, no single bad layer (bb_layer_0 cos mean 0.997 -> bb_layer_11 0.985 mean / 0.91 min; hidden 0.97 mean /
+0.95 min; EOS logit |d| <= 3.2, rms ratio 0.96); Vocos stages as Q8_0 (same floor); audio cos 0.991-0.999.
+Free-running stops within +-1 frame of the reference (67/68, 62/61) and roundtrip durations are within 0.1 s
+of F16; roundtrips 4/4.
 "Dr. Chen" is heard as "Dr. Shin" in every quant AND in the upstream reference audio (model/ASR, not the port).
 Open perf item: the decode graph is rebuilt per step.
 On a loaded 4-core host `-t 4` was 34x slower than `-t 2` (ggml spin-wait oversubscription).
