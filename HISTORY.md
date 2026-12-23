@@ -1,3 +1,14 @@
+## 2026-12-23 — Faster matrix products in browser builds, default off
+
+- `src/wasm_matmul.cpp` answers ggml's calls to `llamafile_sgemm()` in the
+  JavaScript binding, four rows at a time, for Q8_0 and F32.
+  `CRISPASR_WASM_MATMUL=1` in `Module.ENV` (now exported) enables it.
+- It keeps nothing between calls; a first version cached weights by address and
+  was wrong after a model was replaced. `tests/wasm-matmul` checks sizes,
+  remainders, threads and reused memory.
+- `build-wasm.sh` now sets `GGML_LLAMAFILE=ON`, which ggml needs to make these
+  calls. Numbers in [PERFORMANCE.md](PERFORMANCE.md).
+
 ## 2026-12-23 — PLaMo 3 Translate translation history (#745 follow-up)
 
 - `--translate-history N` (default 0 = off, output unchanged) gives PLaMo 3

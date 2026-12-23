@@ -262,6 +262,12 @@ started.
 | `CRISPASR_BACKEND` | Backend the container's entrypoint should select (`docker-compose*.yml`, `.env.example`). |
 | `CRISPASR_USE_CUDA_COMPAT` | `1` prepends `/usr/local/cuda/compat` to `LD_LIBRARY_PATH` in the CUDA images — for hosts whose driver is older than the image's CUDA runtime. |
 
+### Browser build
+
+| Variable | Purpose |
+|----------|---------|
+| `CRISPASR_WASM_MATMUL` | `1` computes Q8_0 and F32 matrix products four rows at a time (`src/wasm_matmul.cpp`; default off). Results differ in the last bits, which can change a translation. Set it before the module starts: `preRun: [m => { m.ENV.CRISPASR_WASM_MATMUL = '1'; }]`. |
+
 ### Vendored ggml (CrispASR-added)
 
 CrispASR's in-tree `ggml/` carries a few CrispASR-prefixed knobs on top of

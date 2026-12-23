@@ -1,3 +1,29 @@
+## WASM matrix products (`CRISPASR_WASM_MATMUL`, default off) — 23 December 2026
+
+One thread, emsdk 6.0.2, shared 4-core Linux machine, so read the ratios. Time per
+1000 products in ns with `tests/wasm-matmul` in Node:
+
+| weights | rows × columns × length | ggml | kernel |
+|---|---|---:|---:|
+| Q8_0 | 1536 × 64 × 384 | 241 | 113 |
+| Q8_0 | 384 × 32 × 1536 | 160 | 74 |
+| Q8_0 | 512 × 3 × 512 | 163 | 93 |
+| Q8_0 | 2048 × 2 × 512 | 161 | 130 |
+| Q8_0 | 512 × 1 × 512 | 160 | 137 |
+| F32 | 512 × 512 × 32 | 369 | 141 |
+| F32 | 256 × 256 × 256 | 180 | 94 |
+
+Opus ar→de Q8_0, four sentences, Node, 10 interleaved runs, median: 4.3 s
+before, 3.9 s with the gate (1.1×; one column at a time in the decoder and a
+vocabulary matrix larger than the cache). Of eight sentences the gate changes
+four, some for the worse. That is rounding: moving only the last bit of ggml's
+own products changes two of the same eight. With the gate unset the kernel is
+not used. It stays off by default.
+
+These builds had `-DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm`. Without it, as in a plain
+`./build-wasm.sh`, ggml leaves out its own WASM SIMD code: the same four
+sentences take 13.4 s, and 3.8 s with the gate.
+
 ## Cohere Transcribe 2 Nano on Metal vs other runtimes — 2026-12-08 (#638)
 
 Apple M1, warm in-process (one session, repeated calls), Nano Q8_0, median of 3

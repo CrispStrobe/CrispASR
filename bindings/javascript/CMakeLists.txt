@@ -99,6 +99,7 @@ set_target_properties(${TARGET} PROPERTIES LINK_FLAGS " \
     --bind \
     ${WASM_C2PA_LINK_FLAGS} \
     -s MODULARIZE=1 \
+    -s EXPORTED_RUNTIME_METHODS=ENV \
     -s EXPORT_NAME=\"'whisper_factory'\" \
     -s FORCE_FILESYSTEM=1 \
     ${WASM_THREAD_FLAGS} \
@@ -107,3 +108,7 @@ set_target_properties(${TARGET} PROPERTIES LINK_FLAGS " \
     -s MAXIMUM_MEMORY=4GB \
     ${EXTRA_FLAGS} \
     ")
+
+# Faster matrix products; off unless CRISPASR_WASM_MATMUL is set in Module.ENV.
+include(${PROJECT_SOURCE_DIR}/cmake/WasmMatmul.cmake)
+crispasr_wasm_matmul(${TARGET})
