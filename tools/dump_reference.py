@@ -378,6 +378,11 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # MaskGIT reveal orders recorded, LiquidCodec decode stages. Text-only input (LFM3_TTS_TEXT /
     # _LANGUAGE / _VOICE env vars; LFM3_TTS_CODES = codec only). See reference_backends/lfm3_tts.py.
     "lfm3-tts": "reference_backends.lfm3_tts",
+    # Pokka TTS (bgub/pokka, Mini / flagship): the Pokka pocket-tts fork's FlowLMModel (Prefix-LM
+    # backbone + 1-step LSD flow head, strict-loaded from the checkpoint yaml) driven like the Rust
+    # runtime's stream loop, per-frame noise recorded, pokka Vocos offline decode. Text-only input
+    # (POKKA_TEXT / _VOICE / _SEED / _TEMP env vars). See reference_backends/pokka.py.
+    "pokka": "reference_backends.pokka",
     # Nemotron-3.5-ASR-Streaming: Cache-Aware FastConformer + RNN-T.
     # model_dir = nvidia/nemotron-3.5-asr-streaming-0.6b HF id or local .nemo.
     # Captures mel, pre-encode, and full encoder output for diff regression.
@@ -492,7 +497,7 @@ def load_audio_16k_mono(path: Path) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 # Backends that take no input audio (--audio optional).
-TEXT_ONLY_BACKENDS = {"dia", "lfm3-tts"}
+TEXT_ONLY_BACKENDS = {"dia", "lfm3-tts", "pokka"}
 
 
 def _to_contig_f32(arr: np.ndarray) -> np.ndarray:
