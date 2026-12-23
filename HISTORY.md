@@ -1,3 +1,17 @@
+## 2026-12-23 — PLaMo 3 Translate translation history (#745 follow-up)
+
+- `--translate-history N` (default 0 = off, output unchanged) gives PLaMo 3
+  Translate the last N committed (source, translation) pairs as PFML3 history,
+  bounded by N and 800 characters (`CRISPASR_TRANSLATE_HISTORY_CHARS`). Live:
+  committed sentences only; a draft is reused for its commit only when the
+  window is unchanged. A file run with `--translate-model` now translates each
+  segment (previously ignored), with the previous segments as history; `--text`
+  with the flag is one segment per line. Other translators warn once.
+- Kaggle CPU (`tools/kaggle/plamo3-translate-history-745`): BF16/Q8_0 prompt
+  and generated ids equal transformers fp32/bf16 in 14/14 sentences; history
+  changed 8/14. File transcript 4/4 prompts and outputs; live sink 12/12
+  committed prompts. [Details](docs/streaming.md#translation-history).
+
 ## 2026-12-18 — Archived shipped December work from PLAN.md (MT-Sidon #675, Cohere v1/v2 #664/#667/#668/#672/#674, VoxCPM2 #661, Whisper #663, FireRed #627, R2T2)
 
 ### MT-Sidon multi-speaker separation (#675)

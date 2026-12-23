@@ -623,7 +623,35 @@ then carry the translation with the segment's timing (word timings, which
 belong to the source words, are dropped). It goes through the unified
 backend dispatch, so the legacy whisper `.bin` path routes there too.
 
-KAGGLE_RESULTS_PLACEHOLDER
+Checked against the model card's transformers recipe on Kaggle CPU (kernel
+`tools/kaggle/plamo3-translate-history-745`, N = 2, greedy): five short
+documents, ja→en and en→ja, 14 sentences. With BF16 and Q8_0 GGUFs the
+prompt token ids equal transformers' `apply_chat_template` with the same
+history in 14/14 sentences and the generated ids equal fp32 and bf16
+transformers in 14/14; PFN's Q4_K_M has identical prompts and 11/14
+identical outputs (near-ties: "She seemed well." for "She seemed to be
+doing well.", 浸水 for 水没, and "comb" for "rice"). History changed the
+0.8B model's translation in 8 of the 14 sentences, identically in
+transformers:
+
+| Sentence (after the one before it) | Without history | With history |
+|---|---|---|
+| 元気そうでした。 (after 昨日、母に電話しました。) | You looked well. | She seemed to be doing well. |
+| 来月、会いに行くつもりです。 | I'm going to visit you next month. | I plan to go see her next month. |
+| The bank was completely flooded. (after a river overflowing) | 銀行は完全に浸水した。 | 岸辺は完全に水没した。 |
+| Her lab is in Kyoto. (after two です/ます sentences) | 彼女の研究室は京都にある。 | 彼女の研究室は京都にあります。 |
+
+so pronouns, an omitted subject, a word with two readings (bank) and the
+plain/polite register follow the earlier sentences. It does not make the
+model right where it lacks the word: かみを切りました。 after a sentence about
+origami became "I cut the rice in half." (without history: "I cut my hair
+in half."), in transformers too. A file transcript (whisper, 4 segments,
+en→ja, Q8_0) had all 4 prompts equal to the template with the previous
+segments' pairs and 4/4 outputs equal to fp32 transformers, and with history
+the repeated sentence came out in one wording instead of three. Live
+translation of the same audio committed 12 sentences: each one's prompt
+(the template of the earlier committed pairs) was among the prompts sent,
+and its `history` field matched, 12/12; 8 drafts never entered the history.
 
 The vendored llama.cpp needed the PLaMo-3 tokenizer (`tokenizer.ggml.model =
 plamo3`, its pre-segmentation of `<|plamo:…|>` markup and of character/space
