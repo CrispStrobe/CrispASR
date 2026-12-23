@@ -361,8 +361,10 @@ Cloning parity (`refs/clone-jfk`: samples/jfk.wav -> scipy resample_poly to 24 k
 POKKA_VOICE_WAV path runs the fork's MimiModel.encode_to_latent in fp32 and captures clone_pcm / clone_seanet /
 clone_xfmr / voice_latents): crispasr-diff pokka **55/55** (clone_seanet max_abs 1.4e-7, clone_xfmr cos >= 0.999993,
 voice_latents cos >= 0.999996, ratio 1.0002, 63 frames; free-running 57/57 frames). CLI clone (`--voice jfk.wav
---i-have-rights`) roundtrips exact at F32, Q8_0 and Q4_K. Note: pocket_tts.cpp pads the same downsample with
-ZEROS; upstream Kyutai/pocket ConvDownsample1d uses pad_mode="replicate" (first latent frame differs) -- to check.
+--i-have-rights`) roundtrips exact at F32, Q8_0 and Q4_K. The same check found pocket_tts.cpp
+padding that downsample with ZEROS (upstream ConvDownsample1d: pad_mode="replicate"): Pocket's cloned latent frame 0
+was at cos 0.980 vs the fork's MimiModel loaded with Pocket's own GGUF weights; fixed, now 9.5e-7 on every frame,
+and the voice-latent cache key carries an encoder version so stale cached latents are re-encoded.
 Local smoke (Mini F32, CPU `-t 2`, seed 470, preset voices): TTS -> parakeet-tdt-0.6b-v2 roundtrip
 exact on the fox sentence, a 3-chunk paragraph text (heteronyms read/read, wind/wind; date, money,
 percent) and an en-GB sentence; fox generation 1.26 s for 2.7 s audio. Stage parity vs the reference
