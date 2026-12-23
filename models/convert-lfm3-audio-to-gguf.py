@@ -223,6 +223,8 @@ def normalize_config(cfg: dict, fe: dict | None) -> dict:
         out = {
             "codebooks": cfg["num_codebooks"], "audio_vocab_size": cfg["codebook_size"],
             "maskgit_steps": len(sched) if sched else 3,
+            "maskgit_schedule": list(sched) if sched else None,
+            "audio_eos_code": cfg.get("audio_eos_code", cfg["codebook_size"] - 1),
             "interleaved_n_text": cfg["interleaved_n_text"], "interleaved_n_audio": cfg["interleaved_n_audio"],
             "lfm": cfg["text_config"], "depthformer": cfg["depth_config"],
             "encoder": {"dim_in": aec["num_mel_bins"], "dim_conv": aec["conv_channels"], "dim_out": aec["hidden_size"],
@@ -718,6 +720,26 @@ def build_tokenizer(tok: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def speech_schedule(cfg: dict, codebooks: int, cb_size: int) -> tuple:
+    """(maskgit_schedule, audio_eos_code) as Lfm3AudioConfig.__post_init__ / _convert_legacy_config derive them:
+    an explicit schedule wins; else `[n // steps] * steps` with the remainder on the last pass; the training
+    export's EOS code is `audio_vocab_size - 1`."""
+    sched = cfg.get("maskgit_schedule")
+    if sched is None:
+        steps = cfg.get("maskgit_steps", 3)
+        if not 1 <= steps <= codebooks:
+            raise ContractError(f"maskgit_steps {steps} not in [1, {codebooks}]")
+        sched = [codebooks // steps] * steps
+        sched[-1] += codebooks - sum(sched)
+    sched = [int(x) for x in sched]
+    if min(sched, default=0) < 1 or sum(sched) != codebooks:
+        raise ContractError(f"maskgit_schedule {sched} must be positive counts summing to {codebooks}")
+    eos = int(cfg.get("audio_eos_code", cb_size - 1))
+    if not 0 <= eos < cb_size:
+        raise ContractError(f"audio_eos_code {eos} not in [0, {cb_size})")
+    return sched, eos
+
+
 def build_metadata(cfg: dict, hp: HP, tk: dict, gen_cfg: dict | None) -> dict:
     """Returns {key: (kind, value)} with kind in u32 | f32 | arr."""
     pp, enc, el, lc, d = cfg["preprocessor"], cfg["encoder"], cfg["encoder"]["lfm"], cfg["lfm"], cfg["depthformer"]
@@ -757,6 +779,10 @@ def build_metadata(cfg: dict, hp: HP, tk: dict, gen_cfg: dict | None) -> dict:
     if norm["type"] != "affine":
         raise ContractError(f"unsupported normalization {norm}")
 
+    sched, audio_eos = speech_schedule(cfg, hp.codebooks, hp.cb_size)
+    if len(sched) != cfg["maskgit_steps"]:
+        raise ContractError(f"maskgit_schedule {sched} has {len(sched)} passes != maskgit_steps {cfg['maskgit_steps']}")
+
     u = lambda v: ("u32", int(v))  # noqa: E731
     f = lambda v: ("f32", float(v))  # noqa: E731
     a = lambda v: ("arr", [int(x) for x in v])  # noqa: E731
@@ -786,6 +812,9 @@ def build_metadata(cfg: dict, hp: HP, tk: dict, gen_cfg: dict | None) -> dict:
         "proj_ln_eps": f(1e-5),
         "eos_ids": a(tk["eos"]),
         "codebooks": u(hp.codebooks), "codebook_size": u(hp.cb_size), "maskgit_steps": u(cfg["maskgit_steps"]),
+        # speech output (TTS contract). Files converted before 2026-12-23 lack these two keys; the runtime
+        # defaults them to [4, 4, 4] / codebook_size - 1, which is what this derivation yields for both models.
+        "maskgit_schedule": a(sched), "audio_eos_code": u(audio_eos),
         "interleaved_n_text": u(cfg["interleaved_n_text"]), "interleaved_n_audio": u(cfg["interleaved_n_audio"]),
         "depth_hidden": u(hp.d_hidden), "depth_ffn": u(hp.d_ffn), "depth_n_layers": u(len(hp.d_layers)),
         "depth_n_heads": u(hp.d_heads), "depth_n_kv_heads": u(hp.d_kv), "depth_head_dim": u(hp.d_hd),
@@ -1026,12 +1055,46 @@ def self_test(model_dir: Path) -> None:
     hp_wrong = hparams(cfg)
     hp_wrong.llm_layers = list(reversed(hp.llm_layers))
     _expect_fail("wrong layer types", lambda: build_plan(header, hp_wrong))
+    self_test_speech(cfg, hp, header, entries, skipped)
 
     if cfg.get("source_model_type") == OMNI_MODEL_TYPE:
         self_test_omni(model_dir, cfg, hp, entries)
     else:
         self_test_hf_layout(model_dir, cfg, hp, header, entries, skipped)
     self_test_front_end(model_dir, cfg, hp)
+
+
+def self_test_speech(cfg: dict, hp: HP, header: dict, entries: list, skipped: list) -> None:
+    """Speech output: the depth decoder is written in full, its tied heads are the only skips, and the
+    MaskGIT schedule / EOS code metadata follow Lfm3AudioConfig."""
+    print("[1c] speech output (depth decoder + codebook embeddings)")
+    src_tts = sorted(k for k in header if k.startswith(("codebook_embedding", "depth_linear", "mask_embedding",
+                                                       "depthformer.", "depth_embeddings.")))
+    written = {e.src for e in entries}
+    tied = [k for k in src_tts if k.endswith(".to_logits.weight")]
+    loose = [k for k in src_tts if k not in written and k not in tied]
+    # the training export carries a to_logits copy per codebook; save_pretrained (LFM3-Omni) drops them
+    if loose or sorted(set(skipped) - {"lfm.lm_head.weight"}) != tied or len(tied) not in (0, hp.codebooks):
+        raise AssertionError(f"depth decoder coverage: unwritten {loose[:4]}, tied {len(tied)} != {hp.codebooks}")
+    names = {e.name for e in entries if e.name.startswith("tts.")}
+    want = {n for n in expected_tensors(hp) if n.startswith("tts.")}
+    if names != want:
+        raise AssertionError(f"tts.* names != config-derived: {sorted(names ^ want)[:6]}")
+    print(f"  ok  {len(src_tts)} depth-decoder checkpoint keys: {len(src_tts) - len(tied)} -> {len(names)} tts.* "
+          f"tensors ({len(hp.d_layers)} trunk layers, {hp.codebooks} codebook embeddings + norms), "
+          f"{len(tied)} tied to_logits skipped")
+    sched, eos = speech_schedule(cfg, hp.codebooks, hp.cb_size)
+    if (sched, eos) != ([4, 4, 4], 2016) and (hp.codebooks, hp.cb_size) == (12, 2017):
+        raise AssertionError(f"maskgit_schedule/audio_eos_code {sched}/{eos} != [4, 4, 4]/2016")
+    print(f"  ok  maskgit_schedule {sched} (from {'maskgit_schedule' if cfg.get('maskgit_schedule') else 'maskgit_steps'}),"
+          f" audio_eos_code {eos}")
+    _expect_fail("schedule not covering the codebooks",
+                 lambda: speech_schedule({**cfg, "maskgit_schedule": [4, 4, 3]}, hp.codebooks, hp.cb_size))
+    _expect_fail("eos outside the codebook", lambda: speech_schedule({**cfg, "audio_eos_code": hp.cb_size},
+                                                                    hp.codebooks, hp.cb_size))
+    s5, _ = speech_schedule({"maskgit_steps": 5}, 12, hp.cb_size)
+    assert s5 == [2, 2, 2, 2, 4], s5  # upstream: remainder on the last pass
+    print(f"  ok  maskgit_steps=5 -> {s5} (upstream remainder rule)")
 
 
 def self_test_omni(model_dir: Path, cfg: dict, hp: HP, entries: list) -> None:

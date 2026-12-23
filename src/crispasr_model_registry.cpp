@@ -236,19 +236,27 @@ constexpr Entry k_registry[] = {
     // rules); Q8_0 and F16 are also published. Sizes are pre-upload estimates.
     {"lfm3-audio", "lfm3-audio-2b-q4_k.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q4_k.gguf",
-     "~1.26 GB", nullptr, nullptr, nullptr,
+     "~1.26 GB", "lfm3-liquid-codec-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-liquid-codec-f16.gguf", "~150 MB",
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     {"lfm3-audio", "lfm3-audio-2b-q8_0.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-q8_0.gguf",
-     "~2.12 GB", nullptr, nullptr, nullptr,
+     "~2.12 GB", "lfm3-liquid-codec-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-liquid-codec-f16.gguf", "~150 MB",
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
     {"lfm3-audio", "lfm3-audio-2b-f16.gguf",
      "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-audio-2b-f16.gguf",
-     "~3.96 GB", nullptr, nullptr, nullptr,
+     "~3.96 GB", "lfm3-liquid-codec-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/lfm3-liquid-codec-f16.gguf", "~150 MB",
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Audio-2B)", ",q4_k,q8_0,f16,"},
+    // Every lfm3-audio row carries the LiquidCodec companion (speech output,
+    // #743 TTS): the decoder loads lfm3-liquid-codec-f16.gguf from next to the
+    // model. One codec serves both models (byte-identical audio_tokenizer/ in
+    // the two upstream repos); each GGUF repo hosts its own copy. It is F16 by
+    // contract and never follows --model-quant (k_precision_pinned_companions).
     // LiquidAI LFM3-Omni-2B (#743): the same speech -> text modules as
     // LFM3-Audio-2B (vision tower not converted), run by the lfm3-audio backend,
     // which reads lfm3audio.source_model_type = "lfm3_omni" and uses Omni's
@@ -259,12 +267,14 @@ constexpr Entry k_registry[] = {
     // against the Omni blueprint (docs/lfm3-audio/PLAN.md), so it is withheld.
     {"lfm3-audio", "lfm3-omni-2b-q8_0.gguf",
      "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-omni-2b-q8_0.gguf",
-     "~2.12 GB", nullptr, nullptr, nullptr,
+     "~2.12 GB", "lfm3-liquid-codec-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-liquid-codec-f16.gguf", "~150 MB",
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Omni-2B)", ",q8_0,f16,"},
     {"lfm3-audio", "lfm3-omni-2b-f16.gguf",
      "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-omni-2b-f16.gguf",
-     "~3.96 GB", nullptr, nullptr, nullptr,
+     "~3.96 GB", "lfm3-liquid-codec-f16.gguf",
+     "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/lfm3-liquid-codec-f16.gguf", "~150 MB",
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Omni-2B)", ",q8_0,f16,"},
     // gpt-omni/mini-omni2: Whisper-small + Qwen2-0.5B multimodal (ASR+TTS+S2S).
@@ -2261,6 +2271,26 @@ std::string apply_quant_to_filename(const std::string& filename, const std::stri
     return filename;
 }
 
+// Companions published at ONE precision whose name carries a quant suffix:
+// --model-quant must not rewrite them (there is no other file to fetch, and the
+// runtime looks the file up by exactly this name).
+static const char* const k_precision_pinned_companions[] = {
+    "lfm3-liquid-codec-f16.gguf", // LiquidCodec (#743 TTS): kept F16 by contract
+};
+
+static bool companion_precision_pinned(const char* file) {
+    if (!file)
+        return false;
+    for (const char* f : k_precision_pinned_companions)
+        if (std::string(f) == file)
+            return true;
+    return false;
+}
+
+static std::string companion_name_for_quant(const char* file, const std::string& preferred_quant) {
+    return companion_precision_pinned(file) ? std::string(file) : apply_quant_to_filename(file, preferred_quant);
+}
+
 std::string replace_tail_filename(const std::string& url, const std::string& old_name, const std::string& new_name) {
     const size_t pos = url.rfind(old_name);
     if (pos == std::string::npos)
@@ -2298,7 +2328,7 @@ bool fill(CrispasrRegistryEntry& out, const Entry& input, const std::string& pre
     // something false; every consumer treats an empty size as "unknown".
     out.approx_size = (filename == e.filename && e.approx_size) ? e.approx_size : "";
     if (e.companion_file && e.companion_url) {
-        out.companion_filename = apply_quant_to_filename(e.companion_file, preferred_quant);
+        out.companion_filename = companion_name_for_quant(e.companion_file, preferred_quant);
         out.companion_url = replace_tail_filename(e.companion_url, e.companion_file, out.companion_filename);
         out.companion_approx_size = (out.companion_filename == e.companion_file)
                                         ? (e.companion_size ? e.companion_size : (e.approx_size ? e.approx_size : ""))
@@ -2572,8 +2602,11 @@ bool crispasr_registry_lookup_by_filename(const std::string& filename, CrispasrR
     for (const auto& row : k_registry) {
         if (!row.companion_file || !row.companion_url)
             continue;
-        const std::string companion = apply_quant_to_filename(row.companion_file, preferred_quant);
-        if (strip_known_quant_suffix(base) == strip_known_quant_suffix(companion)) {
+        const std::string companion = companion_name_for_quant(row.companion_file, preferred_quant);
+        const bool match = companion_precision_pinned(row.companion_file)
+                               ? base == companion // one published precision: exact name only
+                               : strip_known_quant_suffix(base) == strip_known_quant_suffix(companion);
+        if (match) {
             out.backend = row.backend;
             out.filename = base;
             out.url = replace_tail_filename(row.companion_url, row.companion_file, base);

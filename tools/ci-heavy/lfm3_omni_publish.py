@@ -65,7 +65,9 @@ REFS = {
 Q4K_WITHHELD = ("Q4_K (the LFM3-Audio mix: backbone Q4_K, embedding/head Q6_K, encoder Q8_0) changed one Korean "
                 "particle on ko-369: `내일 오전의 회의 자료를 보내 주세요.` instead of `내일 오전에 …` (generated token "
                 "index 2: 108033 instead of 13362; final prefill logits cos 0.9925, same first token). English and "
-                "German were identical. It is not published for Omni.")
+                "German were identical. It is not published for Omni. A later screen (docs/lfm3-audio/PLAN.md) found the same "
+                "flip with every mix up to full Q6_K (1.67 GB): at that step even the F16 model prefers the reference "
+                "token by only 0.155 logits.")
 N_ENC, N_LLM = 17, 24
 REQUIRED_STAGES = (["mel", "enc_downsample", "enc_out", "proj_out", "llm_input_embeds", "llm_out_norm",
                     "llm_logits_last", "prompt_token_ids", "generated_token_ids"]

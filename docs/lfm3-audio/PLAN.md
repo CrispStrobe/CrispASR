@@ -156,6 +156,51 @@ gate failed by design.
   20/20 rows at cos 1.000000, prompt (62) and generated ids exact,
   27 vision tensors skipped.
 
+**4/5-bit mix screen for Omni (branch `feat/lfm3-q4mix`, 2026-12-23): no mix ≤ 1.6 GB passes; nothing published.**
+Kaggle CPU kernel `${KAGGLE_ACCOUNT}/crispasr-lfm3-q4mix` (`tools/kaggle/lfm3-q4mix` →
+`tools/ci-heavy/lfm3_q4mix_screen.py`). Each candidate was quantized from the published F16 GGUFs
+(sha256-checked against HF LFS) with the lfm3audio rules plus `--tensor-type` overrides. Gate: CLI
+transcript equal to the pinned blueprint reference on jfk / ko-369 / FLEURS de for **both** Omni and
+Audio. v1 ran at 1a96736c9 with the reference mel injected into the diff. v2 ran at 553c991a3 with
+`CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL=1`, so the probe sees what the CLI sees. Logs are saved privately.
+
+| candidate | MB | Omni jfk / ko / de | Audio jfk / ko / de | Omni ko-369 step-2 margin (13362 vs 108033) |
+|---|---:|---|---|---|
+| F16 (reference precision) | 3965 | ids exact ×3 | ids exact ×3 | **+0.155** |
+| q4_k (Audio's published mix) | 1257 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −1.056 |
+| q4_k-edge2: llm.blk 0,1,22,23 projections Q6_K | 1321 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.655 |
+| q4_k-head8: tied embedding/head Q8_0 | 1320 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −1.112 (own mel) |
+| q4_k-vw2: attn.v + ffn.w2 Q6_K | 1357 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.584 |
+| q4_k-vow2: attn.v/o + ffn.w2 Q6_K | 1369 | ✓ / ✗ / ✓ | ✓ / ✗ (보내 주세요) / ✓ | −0.496 |
+| q5_k | 1457 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | +0.122 (ref mel), −0.198 (own mel) |
+| q5_k-vw2 | 1508 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.142 |
+| q5_k-head8 | 1520 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.170 (own mel) |
+| q6_k-w13q5: Q6_K body, ffn.w1/w3 Q5_K | 1569 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.287 (own mel) |
+| q6_k (above the target) | 1669 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.055 (own mel) |
+
+Every Omni ko-369 failure is the same: 내일 오전**의** instead of 오전**에**, generated index 2,
+108033 instead of 13362.
+- **Logit-rank probe** (`CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE=1`, teacher-forced on the reference ids).
+  The reference token is the runner-up (rank 1) in every failing quant. Its margin to the
+  winner is between −1.1 and −0.05.
+- **This is a near-tie in the model, not a port bug.** Omni F16 keeps the reference token at
+  that step by only +0.155 logits. Every other step of all three clips has a margin of at
+  least +1.0 in F16; on ko-369 the next-smallest is +1.39 (step 3).
+- For Audio the same step has margin +1.17 in F16 and +1.9 in q4_k.
+- Steps 0, 1 and 3 keep large margins in every quant.
+- **Own mel vs reference mel.** q5_k shows the probe can only be trusted on the CLI's own
+  mel: it held under the injected reference mel and flipped on the model's own mel, as the
+  CLI does.
+- **Upper bound.** Even Q6_K, at 1669 MB, does not hold +0.155. Only Q8_0 (2120 MB) is known
+  to keep this transcript.
+
+**Decision:**
+- Omni keeps F16 + Q8_0 only; no 4/5-bit file is published.
+- Audio's published q4_k is not replaced. It passes with margins of at least +0.46, and no
+  candidate improves it in both size and quality.
+- Possible later, as a lead decision: an Omni Q4/Q5 file published under a documented
+  "near-tie" gate, i.e. the ids differ only where F16's margin is below a threshold.
+
 **Validation tooling.**
 - `tools/reference_backends/lfm3_omni.py` (`dump_reference.py --backend
   lfm3-omni`).
@@ -163,6 +208,12 @@ gate failed by design.
   `lfm3-omni/<stem>/ref.gguf`.
 - `tools/ci-heavy/lfm3_omni_publish.py` is the gated publish.
 - `tools/kaggle/lfm3-omni-743` is the CPU kernel that runs both.
+- `tools/ci-heavy/lfm3_q4mix_screen.py` (+ `tools/kaggle/lfm3-q4mix`) screens quant mixes on
+  both models: CLI transcripts plus the teacher-forced rank probe.
+- `crispasr-diff lfm3-audio` with `CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE=1` prints `[RANK]` rows:
+  where each reference token ranks and its margin to the best other token. The rows are
+  informational. Combine with `CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL=1` to match the CLI. The runtime
+  entry point is `lfm3_audio_run_forced` (host-side decode loop; graphs unchanged).
 - `tests/test-lfm3-omni-tiny-parity.py` is the weight-free tiny Omni
   dumper → converter → crispasr-diff check.
 
@@ -312,3 +363,94 @@ ids and transcript), so the q4_k per-layer drift (rows down to ~0.7, final
 logits 0.9994, identical tokens) is quantization, not structure. Acceptance:
 f16/q8_0/q4_k transcripts identical to the references on jfk (en), ko-369
 (ko) and FLEURS de_de/1581 (de).
+
+## Speech output (TTS) — contract (2026-12-23)
+
+Blueprint: `modeling_lfm3_audio.py` (`_generate` AUDIO mode, `sample_audio_frame`,
+`Lfm3AudioDepthDecoder`, `get_audio_out_embeds`), `modeling_liquid_codec.py`
+(`LiquidCodecModel.decode`, `LiquidCodecQuantizer.decode`, `LiquidCodecDecoder`,
+`LiquidCodecISTFT`), `configuration_liquid_codec.py` (`lfm_config`).
+
+Generation (AUDIO mode): prompt `<|startoftext|><|im_start|>system\n{SYS}<|im_end|>\n<|im_start|>user\n{TEXT}<|im_end|>\n<|im_start|>assistant\n<|audio_start|>`,
+SYS = `Perform TTS in <language> using a <female|male> voice.` Per step: backbone
+post-norm hidden h → `sample_audio_frame(h)`: random permutation of the 12
+codebooks split by `maskgit_schedule` [4,4,4]; each pass
+`depth_in = depth_linear(h).view(12,1024) + where(masked, mask_embd, cb_j.embd[code_j])`,
+3-layer bidirectional LFM3 trunk (no mask, all full attention, RoPE θ1e6 over
+slot positions 0..11, no sandwich norm), final norm, logits_j =
+`cb_j.embd · rmsnorm_j(out_j)` (norm in fp32, `x*w`), then per revealed codebook:
+repetition penalty (HF `RepetitionPenaltyLogitsProcessor`, history = that
+codebook's codes over the last `audio_repetition_window` frames), temperature,
+top-k, multinomial (argmax when temperature 0). A frame with ANY code == 2016
+(audio_eos_code) ends speech. Next backbone input =
+`Σ_j codebook_embd[j*2017 + code_j]`.
+
+Codec decode (non-streaming): FSQ levels [8,7,6,6] per codebook
+(`latent = ((code // basis) % levels − levels//2) / (levels//2)`, basis = cumprod),
+48 latents → `quantizer.project_out` (48→256) → `from_quantizer` (256→512) →
+nearest-exact ×6 upsampling in time → 8-layer LFM3 (512, FFN 2304, 8 heads ×64,
+2 KV heads, conv K=7 at layers 0,1,3,5,7, sliding_attention window 30 at 2,4,6,
+RoPE θ1e6 full, sandwich norm, output gate) → final norm → `lin` 512→1282 →
+(log|S|, ∠S) = chunk(2) → S = exp(log|S|)·e^{i∠S} → irfft(n_fft 1280) × hann(1280)
+→ overlap-add hop 320 → ÷ Σwindow² envelope → trim 480 samples at both ends.
+1920 samples (80 ms) per frame at 24 kHz.
+
+Companion GGUF `lfm3-liquid-codec-f16.gguf` (`general.architecture = "liquidcodec"`):
+metadata `liquidcodec.{sample_rate, n_q, codebook_size, audio_eos_code, fsq_levels (u32 array),
+quantizer_dim, encoder_dim, frame_stack, n_fft, hop_length, win_length, decoder_window,
+lfm_n_layers, lfm_ffn, lfm_n_heads, lfm_n_kv_heads, lfm_head_dim, lfm_conv_kernel,
+lfm_rope_theta(f32), lfm_norm_eps(f32), lfm_layer_types (u32 array, 0 conv 1 full 2 sliding),
+lfm_sandwich_norm}`; tensors (decode path; the encoder path is carried for future voice cloning):
+`codec.q_out.{weight,bias}` (quantizer.project_out), `codec.from_q.{weight,bias}`,
+`codec.dec.blk.{i}.*` (same sub-names as `llm.blk.{i}.*`), `codec.dec.out_norm.weight`,
+`codec.dec.lin.{weight,bias}`, `codec.istft.window` (F32), and
+`codec.enc.*` / `codec.frontend.*` / `codec.to_q.*` / `codec.q_in.*` for the encoder side.
+Quantization: keep the codec at F16 (small, quality-critical).
+
+### TTS tools (branch `feat/lfm3-tts-tools`)
+
+- `models/convert-liquid-codec-to-gguf.py --input <LFM3-Audio or LFM3-Omni snapshot>` writes
+  `lfm3-liquid-codec-f16.gguf` (203 tensors: 100 decode path, 103 encode path). Both upstream repos
+  ship the same codec (identical LFS sha256 and safetensors header; config.json differs only in HF
+  default fields), so the GGUF is identical from either. The codec's LFM3 hyper-parameters are the
+  literals of `LiquidCodecConfig.lfm_config()` (not in config.json); the converter re-reads them from
+  `configuration_liquid_codec.py` by AST and the rename table from `modeling_liquid_codec.py`, and
+  refuses to convert if either changed. Two metadata keys beyond the list above:
+  `liquidcodec.encoder_conv_dim` and `liquidcodec.enc_lfm_layer_types` (the encoder trunk is
+  full attention at layers 2/4/6; `lfm_layer_types` is the decoder's, sliding window 30).
+  `liquidcodec.audio_eos_code` = 2016 = prod(fsq_levels) (the depth decoder's EOS, outside the codec
+  range). `--self-test` is weight-free (header + config + upstream sources).
+- Main converter: `lfm3audio.maskgit_schedule` (u32 array) and `lfm3audio.audio_eos_code` are written,
+  derived as `Lfm3AudioConfig.__post_init__` does (`[n // steps] * steps`, remainder on the last pass;
+  EOS = `audio_vocab_size - 1` for the training export). Files converted earlier lack them and the
+  runtime defaults them to the same `[4, 4, 4]` / 2016.
+- Reference: `tools/dump_reference.py --backend lfm3-tts` (`tools/reference_backends/lfm3_tts.py`;
+  text via `LFM3_TTS_TEXT` / `_LANGUAGE` / `_VOICE`, no input audio). The card's TTS recipe with greedy
+  speech codes (`audio_temperature=0`, penalty 1.1 / window 4096). Beyond the stages in
+  `src/lfm3_audio.h` it stores `tts_orders` (n_sampled x 12: the `torch.randperm` draw of EVERY sampled
+  frame, the end-of-audio frame included, so `forced_orders` must cover n_frames + 1 rows),
+  `tts_eos_frame`, and for bisecting `codec_fsq` (n, 48), `codec_q_out` (n, 256), `codec_upsampled`
+  (6n, 512). Codec only from given codes: `tools/reference_backends/lfm3_tts.py codec --codes ...`.
+- `crispasr-diff lfm3-tts <model.gguf> <ref.gguf> [codec.gguf]`: pass 1 generation (greedy, the ref's
+  system prompt, forced reveal orders; codes compared frame by frame), pass 2 codec decode of the ref's
+  codes. `crispasr-diff lfm3-tts-synth <model> <codec|-> <out.wav> <text> [language] [voice] [seed]`
+  synthesizes with the card's sampling settings.
+- Registry: every lfm3-audio row carries the codec as its companion (from its own GGUF repo); the
+  name is precision-pinned, so `--model-quant` never rewrites it.
+- Weight-free end-to-end check: `tests/test-lfm3-tts-tiny-parity.py`. Hosted run: `tools/kaggle/lfm3-tts-743`
+  (`tools/ci-heavy/lfm3_tts_job.py`).
+- Prompt note: the card's TTS example and locale list use "American English" / "British English";
+  `tts_system_prompt()` maps `en` to "English".
+- Hosted run 1 (Kaggle `crispasr-lfm3-tts-743` v1, branch c03a4bc9e, 2026-12-23): codec checkpoints
+  byte-identical (LFS 45984a87...), the two converted GGUFs identical
+  (`lfm3-liquid-codec-f16.gguf`, 149.2 MB, sha256 deebfadb...5dcc), published to
+  cstr/lfm3-audio-2b-GGUF (12d372c2) and cstr/lfm3-omni-2b-GGUF (7acfc1f9), anonymous readback ok.
+  References `lfm3-tts/fox-en-female/ref.gguf` (40 frames + EOS, sha256 c8adc53b..., fixtures commit
+  f617b403) and `lfm3-tts/morgen-de-male/ref.gguf` (30 frames + EOS, sha256 6fe724c9..., 89befd34);
+  whisper-large-v3-turbo reads both blueprint WAVs word for word. `crispasr-diff lfm3-tts` with the
+  published F16 model (no maskgit_schedule keys: defaults work): 36/36 PASS on both sentences, every
+  stage cos 1.000000, |mine|/|ref| 1.0000, tts_codes exact over all frames. Q8_0: every float stage
+  passes (cos >= 0.9926), codes diverge from frame 0/1 (near-tie flips: depth_logits argmax 12/12,
+  12/12, 12/12 en; 12/12, 10/12, 9/12 de), codec pass 2 exact. Sampled synthesis (card settings,
+  seeds 1/2, F16 and Q8_0) and every greedy WAV are intelligible to whisper and to lfm3-audio ASR
+  (worst WER 0.14: "Guten Morgen. Wie geht es Ihnen?" without "heute" on the Q8_0 greedy run).
