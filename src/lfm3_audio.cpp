@@ -24,6 +24,7 @@
 #include "gguf.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1741,7 +1742,9 @@ static bool codec_decode(lfm3_audio_context* c, const std::vector<int32_t>& fram
 static std::string tts_system_prompt(const lfm3_audio_tts_params& p) {
     if (p.system_prompt && *p.system_prompt)
         return p.system_prompt;
-    std::string lang = "English";
+    // The card's TTS locales name English as "American English" / "British English"
+    // (README: "Perform TTS in American English using a female voice.").
+    std::string lang = "American English";
     if (p.language && *p.language) {
         // the ASR prompt helper maps ISO codes / names to "Perform ASR in <Name>."
         char* ap = lfm3_audio_asr_prompt(p.language);
@@ -1750,6 +1753,14 @@ static std::string tts_system_prompt(const lfm3_audio_tts_params& p) {
         const std::string pre = "Perform ASR in ";
         if (a.rfind(pre, 0) == 0 && a.size() > pre.size() + 1)
             lang = a.substr(pre.size(), a.size() - pre.size() - 1);
+        if (lang == "English") {
+            std::string l = p.language;
+            for (auto& ch : l)
+                ch = (char)std::tolower((unsigned char)ch);
+            const bool gb = l.find("gb") != std::string::npos || l.find("uk") != std::string::npos ||
+                            l.find("brit") != std::string::npos;
+            lang = gb ? "British English" : "American English";
+        }
     }
     const std::string voice = (p.voice && *p.voice) ? p.voice : "female";
     return "Perform TTS in " + lang + " using a " + voice + " voice.";
