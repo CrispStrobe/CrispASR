@@ -147,6 +147,9 @@ def main() -> int:
     print("ok  standalone codec dump == full dump codec stages (bit-exact)")
 
     model_gguf, codec_gguf = a.work / "tiny-lfm3-tts-f32.gguf", a.work / "tiny-liquid-codec-f32.gguf"
+    for stale in (model_gguf, codec_gguf):  # the converters refuse to overwrite
+        if stale.exists():
+            stale.unlink()
     conv_env = dict(env, OMP_NUM_THREADS="1")
     for cmd in ([sys.executable, ROOT / "models" / "convert-lfm3-audio-to-gguf.py", "--input", tiny, "--output",
                  model_gguf, "--dtype", "f32"],
