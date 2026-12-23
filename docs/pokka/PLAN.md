@@ -385,5 +385,22 @@ noise, no single bad layer (bb_layer_0 cos mean 0.997 -> bb_layer_11 0.985 mean 
 Free-running stops within +-1 frame of the reference (67/68, 62/61) and roundtrip durations are within 0.1 s
 of F16; roundtrips 4/4.
 "Dr. Chen" is heard as "Dr. Shin" in every quant AND in the upstream reference audio (model/ASR, not the port).
-Open perf item: the decode graph is rebuilt per step.
+Decode-step graph: one cached graph per 32-position KV bucket (input_linear folded in, K/V via ggml_set_rows at a
+runtime index), default since the Kaggle CPU bench (`CRISPASR_POKKA_STEP_GRAPH=0` = legacy per-frame rebuild):
+4-8 % faster per frame on every model/quant; teacher-forced parity unchanged (52/52, 55/55); free-running differs
+from the legacy path only by last-bit reduction-order noise (F16 audio within 4-13 LSB).
+
+## Flagship (421M) — Kaggle CPU, tools/ci-heavy/pokka_flagship_job.py (kernel pokka-flagship v1)
+
+Intel Xeon 2.20 GHz, 4 vCPU, crispasr 10dcb96a. References dumped there (fork + pokka-tts 1.0.5, Kaggle torch).
+crispasr-diff pokka: F32 and F16 68/68 on fox / readme / heteronym and 71/71 on the cloned voice, free-running
+frame counts exact. Q8_0: backbone/hidden/latents/flow >= 0.999 per frame; the late Vocos stages fail the strict
+gate on outlier rows (audio cos 0.958-0.988 on teacher-forced latents) -- a log-mel check of the same Q8 Vocos on
+Mini (same weights) gives 0.018 log10 units (~0.18 dB) mean difference, inaudible, and keeping vocos.head at F16
+does NOT help (the error enters in blocks 7-9). Q4_K: worst backbone layer 0.976, latents >= 0.990, EOS logit
+|d| <= 1.7. Free-running: quants stop within +-2 frames on presets, +6 frames on the cloned voice. Roundtrips
+(parakeet-tdt-0.6b-v2): all correct at F16 / Q8_0 / Q4_K incl. the cloned voice.
+Bench (BENCH_TEXT, 105-116 frames, 3 interleaved reps, median ms/frame legacy -> step graph; vocoder ~0.7 s):
+mini f16 13.6 -> 12.7, q8_0 10.8 -> 9.9, q4_k 10.7 -> 9.8; flagship f16 58.6 -> 56.4, q8_0 46.1 -> 44.0,
+q4_k 36.3 -> 34.8. Published: cstr/pokka-GGUF (F16 / Q8_0 / Q4_K, sha256 verified anonymously).
 On a loaded 4-core host `-t 4` was 34x slower than `-t 2` (ggml spin-wait oversubscription).
