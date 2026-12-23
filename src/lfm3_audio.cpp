@@ -1104,12 +1104,20 @@ static std::string detok(const lfm3_audio_context* c, const std::vector<int32_t>
     return core_bpe::detokenize(c->vocab, keep.data(), keep.size());
 }
 
+// force_ids (diagnostic, lfm3_audio_run_forced): teacher-forced decode. At step k
+// the suppressed next-token logits go to cb as "step_logits" and force_ids[k] is fed
+// instead of the argmax; after n_force tokens the logits of the following step are
+// delivered too and decoding stops. Host-side only, the graphs are the same.
 static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_samples, const char* system_prompt,
-                             const float* ref_mel, int ref_T_mel, int max_tokens, lfm3_audio_stage_cb cb, void* ud) {
+                             const float* ref_mel, int ref_T_mel, int max_tokens, lfm3_audio_stage_cb cb, void* ud,
+                             const int32_t* force_ids = nullptr, int n_force = -1) {
     if (!c || (!samples && !ref_mel))
         return nullptr;
     const auto& hp = c->hp;
     const double t0 = now_ms();
+    const bool forced = force_ids != nullptr && n_force >= 0;
+    if (forced)
+        max_tokens = n_force + 1;
     if (max_tokens <= 0)
         max_tokens = 1024;
 
@@ -1170,11 +1178,20 @@ static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_
         for (int s : suppress)
             if (s >= 0 && s < (int)logits.size())
                 logits[s] = -std::numeric_limits<float>::infinity();
-        const int next = (int)(std::max_element(logits.begin(), logits.end()) - logits.begin());
-        if (is_eos(c, next))
+        if (forced) {
+            if (cb)
+                cb("step_logits", logits.data(), 1, (int)logits.size(), ud);
+            if (step == n_force)
+                break;
+        }
+        const int next =
+            forced ? force_ids[step] : (int)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+        if (!forced && is_eos(c, next))
             break;
+        if (next < 0 || next >= (int)logits.size())
+            return nullptr;
         out.push_back(next);
-        if (step + 1 == max_tokens)
+        if (!forced && step + 1 == max_tokens)
             break;
         if (c->split_embed) {
             if (!embed_tokens(c, {next}, e) || !run_backbone(c, e.data(), -1, 1, logits, nullptr, nullptr))
@@ -1925,6 +1942,15 @@ extern "C" char* lfm3_audio_run_staged(struct lfm3_audio_context* c, const float
                                        const char* system_prompt, const float* ref_mel, int ref_T_mel, int max_tokens,
                                        lfm3_audio_stage_cb cb, void* userdata) {
     return transcribe_impl(c, samples, n_samples, system_prompt, ref_mel, ref_T_mel, max_tokens, cb, userdata);
+}
+
+extern "C" char* lfm3_audio_run_forced(struct lfm3_audio_context* c, const float* samples, int n_samples,
+                                       const char* system_prompt, const float* ref_mel, int ref_T_mel,
+                                       const int32_t* force_ids, int n_force, lfm3_audio_stage_cb cb, void* userdata) {
+    if (!force_ids || n_force < 0)
+        return nullptr;
+    return transcribe_impl(c, samples, n_samples, system_prompt, ref_mel, ref_T_mel, 0, cb, userdata, force_ids,
+                           n_force);
 }
 
 extern "C" int lfm3_audio_n_mels(struct lfm3_audio_context* c) {

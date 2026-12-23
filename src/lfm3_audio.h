@@ -81,6 +81,17 @@ char* lfm3_audio_run_staged(struct lfm3_audio_context* ctx, const float* samples
                             const char* system_prompt, const float* ref_mel, int ref_T_mel, int max_tokens,
                             lfm3_audio_stage_cb cb, void* userdata);
 
+// Diagnostic: teacher-forced decode (crispasr-diff rank probe). Runs the same
+// pipeline, then feeds force_ids[0..n_force-1] instead of the greedy picks. Before
+// each forced token, and once more after the last one, the next-token logits (with
+// the decode's suppressed ids at -inf) are delivered as "step_logits" (1, vocab), so
+// step k's logits are conditioned on the forced prefix force_ids[0..k-1]. The other
+// stages are delivered as in lfm3_audio_run_staged. Returns the detokenized
+// force_ids, or NULL on failure / an out-of-range id.
+char* lfm3_audio_run_forced(struct lfm3_audio_context* ctx, const float* samples, int n_samples,
+                            const char* system_prompt, const float* ref_mel, int ref_T_mel, const int32_t* force_ids,
+                            int n_force, lfm3_audio_stage_cb cb, void* userdata);
+
 // ---- Speech output (TTS) — LFM3-Audio / LFM3-Omni AUDIO generation mode ----
 //
 // Needs the LiquidCodec companion GGUF (models/convert-liquid-codec-to-gguf.py;
@@ -90,7 +101,7 @@ int lfm3_audio_set_codec_path(struct lfm3_audio_context* ctx, const char* codec_
 
 struct lfm3_audio_tts_params {
     const char* system_prompt; // NULL: "Perform TTS in <language> using a <voice> voice." from language/voice
-    const char* language;      // English name or ISO code ("de", "German"); NULL = "English"
+    const char* language;      // English name or ISO code ("de", "German"); NULL / "en" = "American English"
     const char* voice;         // "female" | "male"; NULL = "female"
     float temperature;         // speech codes; 0 = greedy (default 1.0, the model card's value)
     int top_k;                 // 0 = off (default 128)
