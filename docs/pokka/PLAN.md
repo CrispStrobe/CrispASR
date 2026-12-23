@@ -182,7 +182,7 @@ Offline `forward` == streaming `decode_step`+`flush` to <1e-5 (documented; re-ch
 5.9e-8). A runtime may implement either; the contract is the offline result. The window is shipped as
 `vocos.window_norm`. Total lookahead 2 latent frames (160 ms).
 
-### 7. Mimi encoder (voice cloning; not needed for stage 1 presets)
+### 7. Mimi encoder (voice cloning)
 
 Kyutai Mimi 32-dim-latent variant (SEANet encoder ratios [6,5,4] -> 200 Hz, 2-layer transformer
 (context 250, layer scale), downsample Conv 512->32 k32 s16 **with replicate left padding of the first
@@ -354,7 +354,15 @@ implemented with the runtime.
 ## Runtime status (2026-12-23)
 
 `src/pokka_tts.cpp` implements §1–§6 (ggml graphs for prefix, backbone with KV cache + Prefix-LM mask,
-EOS, 1-step LSD flow head, Vocos; CPU iSTFT/OLA). Mimi-encoder cloning is not implemented yet.
+EOS, 1-step LSD flow head, Vocos) and §7 voice cloning (Mimi encoder as one ggml graph: causal SEANet
+via ggml_conv_1d with zero left pads, 2-layer encoder transformer with 250-frame causal window and NORMAL RoPE,
+bias-free k32/s16 downsample with REPLICATE left pad of the first frame).
+Cloning parity (`refs/clone-jfk`: samples/jfk.wav -> scipy resample_poly to 24 kHz -> first 5 s; the dumper's
+POKKA_VOICE_WAV path runs the fork's MimiModel.encode_to_latent in fp32 and captures clone_pcm / clone_seanet /
+clone_xfmr / voice_latents): crispasr-diff pokka **55/55** (clone_seanet max_abs 1.4e-7, clone_xfmr cos >= 0.999993,
+voice_latents cos >= 0.999996, ratio 1.0002, 63 frames; free-running 57/57 frames). CLI clone (`--voice jfk.wav
+--i-have-rights`) roundtrips exact at F32, Q8_0 and Q4_K. Note: pocket_tts.cpp pads the same downsample with
+ZEROS; upstream Kyutai/pocket ConvDownsample1d uses pad_mode="replicate" (first latent frame differs) -- to check.
 Local smoke (Mini F32, CPU `-t 2`, seed 470, preset voices): TTS -> parakeet-tdt-0.6b-v2 roundtrip
 exact on the fox sentence, a 3-chunk paragraph text (heteronyms read/read, wind/wind; date, money,
 percent) and an en-GB sentence; fox generation 1.26 s for 2.7 s audio. Stage parity vs the reference

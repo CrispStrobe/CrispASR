@@ -2297,6 +2297,25 @@ static int run(const std::string& model_path, const std::string& ref_path) {
     const char* wav_prefix = std::getenv("CRISPASR_POKKA_DIFF_WAV");
     const int detail = 4;
 
+    // ---- 0b: voice cloning (Mimi encoder) on the exact PCM the reference encoded ----
+    auto clone_pcm = ref.get_f32("clone_pcm");
+    if (clone_pcm.first && clone_pcm.second > 0) {
+        printf("\n== pass 0b: Mimi encoder (%zu samples @ 24 kHz) ==\n", clone_pcm.second);
+        int nf = 0;
+        float* enc = pokka_tts_encode_voice_staged(ctx, clone_pcm.first, (int)clone_pcm.second, stage_cb, &cap, &nf);
+        if (!enc) {
+            printf("[FAIL] encode_voice       returned NULL\n");
+            cap.n_fail++;
+        } else {
+            printf("[INFO] encode_voice       %d latent frames (ref %d)\n", nf, n_voice);
+            if (nf != n_voice) {
+                printf("[FAIL] encode_voice       frame count %d != ref %d\n", nf, n_voice);
+                cap.n_fail++;
+            }
+            pokka_tts_pcm_free(enc);
+        }
+    }
+
     // ---- 1: teacher-forced ----
     printf("\n== pass 1: teacher-forced (ref noise + ref latents, %d frames) ==\n", n_lat);
     int n_out = 0;
@@ -2311,7 +2330,7 @@ static int run(const std::string& model_path, const std::string& ref_path) {
         pokka_tts_pcm_free(audio);
     }
     for (const auto& t : ref.tensor_names())
-        if (t != "prompt_token_ids" && t != "voice_latents" && t != "noise" && !cap.seen.count(t)) {
+        if (t != "prompt_token_ids" && t != "voice_latents" && t != "noise" && t != "clone_pcm" && !cap.seen.count(t)) {
             printf("[FAIL] %-18s not delivered by pokka_tts_run_staged\n", t.c_str());
             cap.n_fail++;
         }
