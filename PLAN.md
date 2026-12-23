@@ -1,6 +1,6 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-01/02 in progress.** Start with single-sequence
+**Claimed by Codex — SPEC-01 measurements open, SPEC-02 model-free tests passed.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
 token, including EOS. KSTEP chains dependent steps and remains a baseline.
@@ -11,7 +11,7 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Retain model revision, quant, device, build, audio and raw results for CPU,
   Metal and CUDA. Measure batch-one and long audio separately. Replay excludes
   draft cost and cannot establish end-to-end speedup.
-- [ ] **SPEC-02 — Shared verifier.** Define the uncached input token and KV
+- [x] **SPEC-02 — Shared verifier.** Define the uncached input token and KV
   cursor contract, bounded suffix realignment and fallback. Require model-free
   tests of rejection at every offset, insertions/deletions, ambiguous repeats,
   EOS, capacity, failure and full acceptance against sequential greedy output.
@@ -47,6 +47,22 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
   and an immediate opt-out. Keep unmeasured combinations off.
+
+**SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
+`CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
+Use a numeric K for isolated repeats. K counts verification input rows
+(one committed seed plus up to K−1 proposals). Each pass can supply a bonus
+token. The first token comes from prefill. The oracle reuses prompt KV and
+compares target outputs including EOS, without replacing the returned text.
+Empty transcripts have no replay. Inspect every `exact=0` before using ratios.
+Exclude warm-up and report paired `greedy_ms / replay_ms` per clip, separately
+from prefill and encoder work. The replay reads argmax only and omits real
+drafting and confidence extraction. Time normal end-to-end runs with the
+oracle unset. Do not compare total process time with the sweep enabled.
+
+**SPEC-02 evidence.** CTest target `spec-decode` (standalone C++17).
+Optimised and ASan/UBSan runs passed fixed edge cases and 10,000 seeded
+comparisons using a simulated KV cache. Real backend parity remains SPEC-05.
 
 References: [Cohere draft](https://github.com/hitmannoob/cohere-transcribe-ctc-spec)
 (Apache-2.0 code), [weights](https://huggingface.co/d-s-b/cohere-transcribe-ctc-spec),

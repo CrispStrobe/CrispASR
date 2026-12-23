@@ -27,6 +27,7 @@
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
+#include "core/spec_decode.h"
 #include "core/asr_context_bias.h"
 #include "core/unicode_categ.h"
 #include "core/utf8.h"
@@ -1824,7 +1825,8 @@ int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& 
 }
 
 bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
-            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits) {
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits,
+            double* replay_ms = nullptr) {
     decode_scratch scratch_guard{c};
     const auto& hp = c->m.hp;
     if (c->params.beam_size > 1 && !all_logits && c->batch_beam && !c->flash) {
@@ -1882,6 +1884,9 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     if (max_new > 0)
         limit = std::min(limit, max_new);
     std::vector<float> logits;
+    using Clock = std::chrono::steady_clock;
+    const char* oracle = std::getenv("CRISPASR_COHERE_V2_SPEC_ORACLE");
+    const auto prefill_start = oracle ? Clock::now() : Clock::time_point{};
     if (!decoder_step(c, prompt, 0, logits))
         return false;
     if (c->params.beam_size > 1 && !all_logits) {
@@ -1922,6 +1927,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
         }
         return true;
     }
+    const auto greedy_start = oracle ? Clock::now() : Clock::time_point{};
     int n_past = (int)prompt.size();
     // K-step: pending[i] are the logits after feeding the token the device chose for pending[i-1]
     std::vector<std::vector<float>> pending;
@@ -2001,33 +2007,45 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     }
     if (spec_e) // a block queued past the end (EOS or limit): let it finish before anything reuses the KV
         ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);
-    // Measurement only (CRISPASR_COHERE_V2_SPEC_ORACLE=K): the ceiling of speculative decoding. Re-decodes `out`
-    // with a perfect draft (the greedy tokens themselves) in K-token verify forwards and reports the time and how
-    // many drafted tokens the verifier accepts. The transcript is the greedy one above, unchanged.
-    if (const char* so = std::getenv("CRISPASR_COHERE_V2_SPEC_ORACLE"); so && std::atoi(so) > 0 && !out.empty()) {
-        const int K = std::atoi(so);
-        const auto t0 = std::chrono::steady_clock::now();
-        int np = (int)prompt.size(), acc = 0, fwd = 0;
-        size_t i = 0; // out[0] came from the prompt prefill; verify chunks start at out[i]
-        std::vector<int32_t> dev;
-        while (i < out.size()) {
-            const size_t n = std::min<size_t>(K, out.size() - i);
-            std::vector<int32_t> ids(out.begin() + i, out.begin() + i + n);
-            if (!decoder_verify(c, ids, np, dev, nullptr))
-                return false;
-            fwd++;
-            size_t a = 0; // accepted: dev[j] must equal the next greedy token
-            while (a < n && i + a + 1 < out.size() && dev[a] == out[i + a + 1])
-                a++;
-            acc += (int)a;
-            const size_t adv = std::max<size_t>(1, std::min(a + 1, n)); // keep the verifier's token at a mismatch
-            i += adv;
-            np += (int)adv;
+    // Shadow replay: use the target transcript as a draft, but follow
+    // verifier corrections even on numerical disagreements. Never publish it.
+    if (oracle && *oracle && !out.empty()) {
+        const auto start = Clock::now();
+        auto elapsed = [](Clock::time_point a, Clock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        std::vector<int> widths;
+        if (std::string(oracle) == "sweep")
+            widths = {2, 4, 8, 16, 32};
+        else {
+            char* end = nullptr;
+            const long width = std::strtol(oracle, &end, 10);
+            if (!*end && width > 0 && width <= ctx_len)
+                widths.push_back((int)width);
         }
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        std::fprintf(stderr,
-                     "%s: spec-oracle K=%d: %zu tokens in %d verify forwards, %.0f ms (%.2f ms/tok), %d/%zu accepted\n",
-                     kTag, K, out.size(), fwd, ms, ms / out.size(), acc, out.size() - 1);
+        if (!widths.empty() && (all_logits || !counts.empty() || !c->hotword_trie.empty())) {
+            fprintf(stderr, "%s: spec-oracle skipped: requires plain greedy decoding\n", kTag);
+            widths.clear();
+        }
+        for (int width : widths) {
+            core_spec_decode::Stats stats;
+            core_spec_decode::Tokens replay;
+            auto verify = [&](const auto& ids, size_t past, auto& predictions) {
+                return decoder_verify(c, ids, (int)past, predictions, nullptr);
+            };
+            const auto t0 = Clock::now();
+            if (!core_spec_decode::run(out.front(), hp.eos, prompt.size(), limit, width, out, verify, replay, stats))
+                return false;
+            const double wall = elapsed(t0, Clock::now());
+            const bool exact = replay == out && stats.eos == (out.size() < (size_t)limit);
+            fprintf(stderr,
+                    "%s: spec-oracle K=%d tokens=%zu forwards=%zu accepted=%zu proposed=%zu corrections=%zu "
+                    "exact=%d eos=%d prefill_ms=%.3f greedy_ms=%.3f replay_ms=%.3f\n",
+                    kTag, width, out.size(), stats.passes, stats.accepted, stats.proposed, stats.corrections,
+                    (int)exact, (int)stats.eos, elapsed(prefill_start, greedy_start), elapsed(greedy_start, start), wall);
+        }
+        if (replay_ms)
+            *replay_ms = elapsed(start, Clock::now());
     }
     return true;
 }
@@ -3313,11 +3331,12 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         auto decode_part = [&](chunk_state& st) {
             if (!encode(st))
                 return false;
+            double replay_ms = 0;
             const auto t0 = clk::now();
-            if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+            if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr, &replay_ms))
                 return false;
             retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
-            st.dec_ms = ms(t0, clk::now());
+            st.dec_ms = ms(t0, clk::now()) - replay_ms;
             return true;
         };
         const size_t g1 = std::min(spans.size(), g0 + group);
@@ -3329,10 +3348,11 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             if (!encode(st))
                 return false;
             if (group == 1) {
+                double replay_ms = 0;
                 const auto t_dec = clk::now();
-                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr, &replay_ms))
                     return false;
-                st.dec_ms = ms(t_dec, clk::now());
+                st.dec_ms = ms(t_dec, clk::now()) - replay_ms;
             }
         }
         if (group > 1) {
@@ -3344,9 +3364,10 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             }
             std::vector<std::vector<int32_t>> outs;
             std::vector<std::vector<float>> lps;
+            double replay_ms = 0;
             const auto t_dec = clk::now();
             if (cs.size() == 1) { // a lone last chunk: the single-sequence path
-                if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr))
+                if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr, &replay_ms))
                     return false;
             } else {
                 if (!greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps))
@@ -3356,7 +3377,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                     cs[k].lp = std::move(lps[k]);
                 }
             }
-            const double dt = ms(t_dec, clk::now()) / (double)cs.size(); // shared: split evenly for the report
+            const double dt = (ms(t_dec, clk::now()) - replay_ms) / (double)cs.size(); // shared: split evenly for the report
             for (auto& st : cs)
                 st.dec_ms = dt;
         }

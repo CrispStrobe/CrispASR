@@ -1,6 +1,10 @@
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_executable(test-spec-decode test-spec-decode.cpp)
+add_test(NAME spec-decode COMMAND test-spec-decode)
+set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
+
 # ─── Catch2 — unit - test framework(pytest analogue) ──────────────────────────
 #Fetched at configure time; pinned to a specific tag for reproducibility.
 #The resulting targets(Catch2::Catch2WithMain, Catch2::Catch2) are then
