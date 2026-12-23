@@ -28,6 +28,16 @@ constexpr size_t max_logits = 32 * 1024 * 1024;
 constexpr size_t max_file_size = 512 * 1024 * 1024;
 constexpr size_t max_metadata_size = 1024 * 1024;
 constexpr size_t max_tensors = 4 + 5 * max_layers;
+// GGML's F32 RMSNorm asserts if its squared inputs overflow. Merely checking
+// that inputs/weights are finite is insufficient. The conservative magnitude
+// bound, together with the dimensional caps, keeps even worst-case residual
+// values below ~1.3e16 (RMS-normalized channels are <= sqrt(max_hidden)
+// before their scale weights), so both squares and logits stay finite.
+constexpr float max_abs = 1024.f;
+
+bool safe_value(float x) {
+    return std::isfinite(x) && std::abs(x) <= max_abs;
+}
 
 struct CloseFile { void operator()(FILE* f) const { std::fclose(f); } };
 using File = std::unique_ptr<FILE, CloseFile>;
@@ -349,8 +359,8 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             for (size_t read = 0; read < w.size;) {
                 const size_t n = std::min(chunk.size(), (w.size - read) / sizeof(float));
                 if (std::fread(chunk.data(), sizeof(float), n, file.get()) != n ||
-                    !std::all_of(chunk.begin(), chunk.begin() + n, [](float x) { return std::isfinite(x); })) {
-                    return fail(error, "truncated or nonfinite draft weights");
+                    !std::all_of(chunk.begin(), chunk.begin() + n, safe_value)) {
+                    return fail(error, "truncated, nonfinite or out-of-range draft weights");
                 }
                 ggml_backend_tensor_set(w.tensor, chunk.data(), read, n * sizeof(float));
                 read += n * sizeof(float);
@@ -389,8 +399,8 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         if (n_logits > max_logits) {
             return fail(error, "draft logits exceed v1 workspace bound");
         }
-        if (!std::all_of(features, features + n_features, [](float x) { return std::isfinite(x); })) {
-            return fail(error, "nonfinite draft features");
+        if (!std::all_of(features, features + n_features, safe_value)) {
+            return fail(error, "nonfinite or out-of-range draft features");
         }
 
         constexpr size_t graph_nodes = 512;

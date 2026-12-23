@@ -160,6 +160,17 @@ class ExtractTest(unittest.TestCase):
             self.assertEqual(data["features"].dtype, np.dtype("float32"))
             self.assertEqual(data["target_ids"].dtype, np.dtype("int32"))
 
+    def test_qualification_probe(self):
+        row = self.rows[0]
+        path = self.manifest.parent / row["path"]
+        result = json.loads(self.run_tool("probe", ["--audio", str(path),
+                                                    "--audio-sha256", row["audio_sha256"]]).stdout)
+        self.assertTrue(result["qualification_only"])
+        self.assertTrue(result["eos_verified"])
+        self.assertEqual(result["frames"], 2)
+        self.assertEqual(result["tokens"], 2)
+        self.assertFalse(self.output.exists())
+
     def test_known_exclusions(self):
         self.rows += [self.row(i, "val") for i in range(3, 7)]
         self.write_manifest()

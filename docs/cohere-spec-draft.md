@@ -111,4 +111,18 @@ then true opt-in verified decoding, end-to-end WER parity and measured
 CPU/Metal/CUDA throughput, memory and latency. Only enable production once
 those gates pass.
 
-For detailed commands and formats, see [corpus extraction](cohere-spec-corpus.md) and [offline training](cohere-spec-draft-training.md).
+For a native stage-API smoke test without producing a training dataset:
+
+```sh
+python tools/cohere_spec_extract.py probe --lib "$LIB" --teacher "$TEACHER" \
+  --teacher-sha256 "$TEACHER_SHA" --audio "$WAV" --audio-sha256 "$WAV_SHA"
+```
+
+This reports final feature frame and target-token counts after verified EOS
+and CTC feasibility; it retains no feature or training artifact. Native v1
+and the Python exporter reject nonfinite values or absolute feature/weight
+magnitudes above 1024 to bound intermediate float32 arithmetic.
+
+More detail: [corpus extraction](cohere-spec-corpus.md),
+[offline training](cohere-spec-draft-training.md), and
+[first corpus pilot and sources](validation/cohere-spec-data-pilot.md).

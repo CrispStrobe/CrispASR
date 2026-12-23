@@ -16,6 +16,8 @@ on:
       - tests/test-cohere-spec-*.cpp
       - tests/test_cohere_spec_*.py
       - tools/cohere_spec_*.py
+      - tools/prepare_cohere_minilibrispeech.py
+      - tests/test_prepare_cohere_minilibrispeech.py
       - src/core/spec_decode.h
       - src/core/spec_ctc.h
       - tests/test-spec-decode.cpp
@@ -113,6 +115,10 @@ jobs:
           python3 tools/cohere_spec_extract.py identity --lib build/lib/libcohere-v2-spec-probe.so \
             --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
             > spec-results/teacher-identity.json
+          audio_sha="$(sha256sum samples/jfk.wav | cut -d' ' -f1)"
+          python3 tools/cohere_spec_extract.py probe --lib build/lib/libcohere-v2-spec-probe.so \
+            --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
+            --audio samples/jfk.wav --audio-sha256 "$audio_sha" > spec-results/extraction-probe.json
           python3 tools/cohere_spec_draft.py synthetic-head --manifest spec-results/teacher-identity.json \
             --output synthetic-head.gguf
           build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
@@ -153,3 +159,5 @@ jobs:
         run: |
           python -c "import torch; print(torch.__version__)"
           python tests/test_cohere_spec_draft.py -v
+          command -v ffmpeg
+          python tests/test_prepare_cohere_minilibrispeech.py -v

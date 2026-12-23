@@ -131,6 +131,9 @@ class ContractTests(unittest.TestCase):
         w["output.bias"] = w["output.bias"].astype(np.float64)
         with self.assertRaises(ValueError):
             draft.validate_weights(c, w)
+        w["output.bias"] = np.full(c.shapes()["output.bias"], 1025, dtype=np.float32)
+        with self.assertRaises(ValueError):
+            draft.validate_weights(c, w)
         del w["output.bias"]
         with self.assertRaises(ValueError):
             draft.validate_weights(c, w)
@@ -235,6 +238,7 @@ class ManifestTests(unittest.TestCase):
                  (np.zeros((2, 4), dtype=np.float32), [5]),
                  (np.zeros((2, 4), dtype=np.float32), [-1]),
                  (np.full((2, 4), np.nan, dtype=np.float32), [0]),
+                 (np.full((2, 4), 1025, dtype=np.float32), [0]),
                  (np.ones((2, 3), dtype=np.float32), [0])]
         for x, y in cases:
             with self.subTest(y=y, shape=x.shape):

@@ -208,6 +208,8 @@ bool self_test(ggml_backend_t cpu) {
     auto invalid_features = features;
     invalid_features[1] = std::numeric_limits<float>::infinity();
     CHECK(!model.infer(invalid_features.data(), 4, ids, error));
+    invalid_features[1] = std::numeric_limits<float>::max();
+    CHECK(!model.infer(invalid_features.data(), 4, ids, error));
     CHECK(!model.load(file.c_str(), cpu, 2, 2, tokenizer, tokenizer, error));
     CHECK(!model.ready() && !error.empty());
     CHECK(!model.load(file.c_str(), cpu, 2, 2, teacher, teacher, error));
@@ -215,15 +217,11 @@ bool self_test(ggml_backend_t cpu) {
     CHECK(!model.load(file.c_str(), cpu, 2, 3, teacher, tokenizer, error));
     CHECK(!model.load(file.c_str(), nullptr, 2, 2, teacher, tokenizer, error));
     for (auto defect : {Defect::license, Defect::dimensions, Defect::blank,
-                        Defect::digest, Defect::shape, Defect::nonfinite}) {
+                        Defect::digest, Defect::shape, Defect::nonfinite, Defect::overflowing}) {
         CHECK(make_head(path, defect));
         CHECK(!model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
         CHECK(!error.empty() && !model.ready());
     }
-    CHECK(make_head(path, Defect::overflowing));
-    CHECK(model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
-    CHECK(!model.infer(features.data(), 4, ids, error, &logits));
-    CHECK(ids.empty() && logits.empty() && !error.empty());
     CHECK(make_head(path, Defect::none));
     fs::resize_file(path, fs::file_size(path) / 2);
     CHECK(!model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));

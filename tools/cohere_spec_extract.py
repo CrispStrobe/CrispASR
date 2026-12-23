@@ -325,8 +325,8 @@ class Native:
                 raise RuntimeError("invalid native encoder output")
             # Native header explicitly returns time-major final RMSNorm [T,D].
             features = np.ctypeslib.as_array(enc, shape=(te.value * dim.value,)).reshape(te.value, dim.value).copy()
-            if not np.isfinite(features).all():
-                raise RuntimeError("nonfinite encoder output")
+            if not np.isfinite(features).all() or np.any(np.abs(features) > 1024.0):
+                raise RuntimeError("nonfinite or excessive-magnitude encoder output")
             ids = lib.cohere_v2_decode_greedy(self.ctx, enc, te.value, self.prompt, len(self.prompt), cap,
                                              C.byref(n_ids), C.byref(logits), C.byref(n_steps))
             if not ids or not logits or not 0 <= n_ids.value <= cap or not 0 < n_steps.value <= cap:
@@ -418,7 +418,7 @@ def extract(args, native, base, loaded):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for cmd in ("identity", "extract"):
+    for cmd in ("identity", "probe", "extract"):
         p = sub.add_parser(cmd)
         p.add_argument("--lib", type=Path, required=True, help="local native shared library with Cohere stage APIs")
         p.add_argument("--teacher", type=Path, required=True, help="local Cohere v2 GGUF")
@@ -426,6 +426,9 @@ def parse_args(argv=None):
         p.add_argument("--device", choices=BACKEND_PREFIXES, default="cpu")
         p.add_argument("--threads", type=int, default=4)
         p.add_argument("--max-new-tokens", type=int, default=512, help="skip clips without observed EOS at this limit")
+        if cmd == "probe":
+            p.add_argument("--audio", type=Path, required=True, help="local PCM WAV for qualification only")
+            p.add_argument("--audio-sha256", required=True)
         if cmd == "extract":
             p.add_argument("--manifest", type=Path, required=True)
             p.add_argument("--output", type=Path, required=True, help="new private output directory")
@@ -459,6 +462,19 @@ def main(argv=None):
             if args.command == "identity":
                 check_pin(args.teacher, args.teacher_sha256, "teacher after identity")
                 check_pin(args.lib, lib_sha, "library after identity")
+                print(json.dumps(base, indent=2, allow_nan=False))
+            elif args.command == "probe":
+                # Qualification of real native stage bindings without producing
+                # any training dataset or asserting rights over the test clip.
+                path = local_file(args.audio)
+                pcm = read_pcm(path, args.audio_sha256)
+                features, targets = native.extract(pcm, args.max_new_tokens)
+                check_pin(args.teacher, args.teacher_sha256, "teacher after probe")
+                check_pin(args.lib, lib_sha, "library after probe")
+                check_pin(path, args.audio_sha256, "audio after probe")
+                base.update(qualification_only=True, audio_sha256=args.audio_sha256,
+                            frames=len(features), tokens=len(targets),
+                            eos_verified=True, ctc_feasible=True)
                 print(json.dumps(base, indent=2, allow_nan=False))
             else:
                 extract(args, native, base, loaded)

@@ -108,8 +108,24 @@ unchanged. No external weights are included or fetched.
   teacher/tokenizer identity, independent NumPy reference and synthetic parity
   fixtures. Provide corpus extraction and offline PyTorch CTC training tools,
   provenance/split/rights gates, and explicit local-head benchmark mode.
-- [ ] Qualify native/reference parity in linked builds, synthetic head
-  integration with both frozen teachers and retain CI receipts.
+- [x] Local linked generic CPU tests against pinned GGML 78f79429: independent
+  scalar reference and exported Python fixture logit/CTC-ID parity; malformed
+  schema/identity/nonfinite/excessive-magnitude rejection. A real linked test
+  exposed the need for the v1 absolute value bound of 1024, now consistent
+  across native loader, runtime, extractor and exporter.
+- [ ] Qualify full repository builds and synthetic head integration with both
+  frozen teachers on the latest source; retain CI receipts. On source
+  2711ad0 ([run 51396318134](https://github.com/CrispStrobe/CrispASR/actions/runs/51396318134)),
+  all three jobs passed: both Q8_0 teachers on the short CPU clip (4/4
+  exact shadow pairs each at K=8, all-blank head, zero proposals), linked
+  independent fixture parity, oracle/alignment regression and actual
+  one-epoch PyTorch synthetic training/export. See
+  [receipt](docs/validation/cohere-spec-head-20261223.md). Re-run after the
+  overflow bound, corpus preparation and actual stage-API probe changes.
+- [x] Add real-audio, non-training stage-API probe and strict Mini LibriSpeech
+  local manifest preparation with speaker-disjoint split gate; six synthetic
+  FFmpeg tests pass. See [pilot plan and documented rights sources](docs/validation/cohere-spec-data-pilot.md)
+  and [the preparation guide](docs/cohere-spec-minilibrispeech.md).
 - [ ] Build a source-audited, permissively licensed EN verbatim training corpus;
   group by recording/speaker, deduplicate, pin audio and teacher hashes, reject
   truncated or CTC-infeasible targets. Keep held-out data independent.

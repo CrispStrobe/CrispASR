@@ -121,3 +121,9 @@ trained weights** and cannot be used to support a draft-quality or speed claim.
 Actual acceptance, AR transcript equality, language/scope fallback and timings
 still need independent held-out runtime benchmarks with a rights-cleared,
 trained head.
+
+The v1 native arithmetic safety bound also rejects tensors or encoder
+features with absolute magnitude above 1024. This prevents extreme
+finite values from overflowing intermediate float32 operations. Normal
+teacher final-norm features and trained head weights should be far below
+that bound; failure should be investigated, not silently clipped.

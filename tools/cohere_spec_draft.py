@@ -39,6 +39,7 @@ MAX_FRAMES = 1024
 MAX_LOGITS = 32 * 1024 * 1024
 MAX_GGUF_BYTES = 512 * 1024 * 1024
 MAX_PARAMS = 128_000_000
+MAX_ABS_VALUE = 1024.0  # native v1 guard against intermediate RMS/conv overflow
 
 
 def require(condition, message):
@@ -132,7 +133,8 @@ def validate_weights(c, weights):
         w = np.asarray(weights[key])
         require(w.shape == shape and w.dtype.kind == "f" and w.dtype.itemsize == 4,
                 f"tensor {key} must have F32 shape {shape}, got {w.dtype} {w.shape}")
-        require(np.isfinite(w).all(), f"nonfinite tensor {key}")
+        require(np.isfinite(w).all() and (np.abs(w) <= MAX_ABS_VALUE).all(),
+                f"nonfinite or excessive-magnitude tensor {key}")
         clean[key] = np.ascontiguousarray(w, dtype="<f4")
     return clean
 
@@ -194,7 +196,8 @@ def reference(c, weights, features):
     w = validate_weights(c, weights)
     features = np.asarray(features, dtype=np.float32)
     require(features.ndim == 2 and features.shape[1] == c.input_dim and
-            1 <= features.shape[0] <= MAX_FRAMES and np.isfinite(features).all(), "invalid feature array")
+            1 <= features.shape[0] <= MAX_FRAMES and np.isfinite(features).all() and
+            (np.abs(features) <= MAX_ABS_VALUE).all(), "invalid feature array")
     require(UPSAMPLE * len(features) * (c.vocab_size + 1) <= MAX_LOGITS, "native logits bound exceeded")
     x = (features @ w["input.weight"].T + w["input.bias"]).reshape(-1, c.hidden_dim)
     pad = c.kernel_size // 2
@@ -308,7 +311,8 @@ def _load_features(path, input_dim, vocab, forbidden_ids):
     with np.load(path, allow_pickle=False) as a:
         x = np.ascontiguousarray(a["features"], dtype=np.float32)
         y = a["target_ids"]
-        require(np.isfinite(x).all(), "nonfinite feature values")
+        require(np.isfinite(x).all() and (np.abs(x) <= MAX_ABS_VALUE).all(),
+                "nonfinite or excessive-magnitude feature values")
         require((y >= 0).all() and (y < vocab).all(), "invalid target ID/CTC blank")
         y = np.ascontiguousarray(y, dtype=np.int64)
     require(not forbidden_ids.intersection(map(int, y)), "forbidden prompt/EOS/control target ID")
