@@ -19,9 +19,9 @@ of speculative acceptance, exact transcript parity, or improved throughput.
   Maintain source/attribution and rights evidence outside the experiment too.
 - Construct non-overlapping train and validation splits before extracting
   features. Split by speaker/session where known; the validator catches exact
-  duplicate IDs, audio hashes, feature hashes and paths, but cannot detect a
-  different recording/encoding of the same utterance or an unrecorded speaker
-  overlap. Reserve a separate test/benchmark set for acceptance and timing.
+  duplicate IDs, audio hashes, feature hashes and paths, as well as decoded PCM hashes and
+  cross-split recording/speaker groups when supplied. It cannot detect an
+  unrecorded speaker overlap or slightly altered duplicate recordings. Reserve a separate test/benchmark set for acceptance and timing.
 
 ## Dataset interface
 

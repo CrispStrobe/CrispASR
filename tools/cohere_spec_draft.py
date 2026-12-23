@@ -210,7 +210,7 @@ def reference(c, weights, features):
         # Stable sigmoid: exp(-abs(x)) cannot overflow for finite inputs.
         u = np.exp(-np.abs(out))
         sig = np.where(out >= 0, 1 / (1 + u), u / (1 + u))
-        x = x + (out * sig) @ w[b + "pw.weight"].T + w[b + "pw.bias"]
+        x = x + ((out * sig) @ w[b + "pw.weight"].T + w[b + "pw.bias"])
     logits = x @ w["output.weight"].T + w["output.bias"]
     require(np.isfinite(logits).all(), "nonfinite reference output")
     return logits.astype(np.float32, copy=False)
@@ -331,7 +331,9 @@ def manifest_dataset(path, validate_arrays=True):
     require(path.is_file() and path.stat().st_size <= 64 * 1024 * 1024, "missing or oversized manifest")
     raw = path.read_bytes()
     obj = json.loads(raw)
-    require(isinstance(obj, dict) and obj.get("schema_version") == 1, "manifest schema_version=1 required")
+    require(isinstance(obj, dict) and type(obj.get("schema_version")) is int and obj["schema_version"] == 1,
+            "manifest schema_version=1 required")
+    require("complete" not in obj or obj["complete"] is True, "incomplete feature dataset")
     require(obj.get("tap") == "final_norm" and obj.get("language") == "en" and obj.get("mode") == "verbatim",
             "manifest must declare final_norm/en/verbatim")
     for key in ("teacher_sha256", "tokenizer_sha256"):
@@ -346,7 +348,8 @@ def manifest_dataset(path, validate_arrays=True):
     rows = obj.get("samples")
     require(isinstance(rows, list) and 2 <= len(rows) <= 200_000, "expected bounded list of train/val samples")
     samples = []
-    seen_ids, seen_audio, seen_feature, seen_paths = set(), set(), set(), set()
+    seen_ids, seen_audio, seen_feature, seen_paths, seen_pcm = set(), set(), set(), set(), set()
+    group_splits = {}
     frames = tokens = 0
     for row in rows:
         require(isinstance(row, dict), "invalid sample row")
@@ -355,6 +358,14 @@ def manifest_dataset(path, validate_arrays=True):
         seen_ids.add(sample_id)
         split = row.get("split")
         require(split in ("train", "val"), f"invalid split for {sample_id}")
+        if "group" in row:
+            group = row["group"]
+            require(isinstance(group, str) and group.strip(), f"invalid recording/speaker group for {sample_id}")
+            require(group_splits.setdefault(group, split) == split, f"recording/speaker group split leakage for {sample_id}")
+        if "pcm_sha256" in row:
+            pcm_sha = row["pcm_sha256"]
+            require(valid_digest(pcm_sha) and pcm_sha not in seen_pcm, f"duplicate/invalid decoded PCM SHA for {sample_id}")
+            seen_pcm.add(pcm_sha)
         require(row.get("language") == "en" and row.get("mode") == "verbatim", f"wrong scope for {sample_id}")
         require(row.get("license") in DATA_LICENSES, f"uncleared/noncommercial data license for {sample_id}")
         for key in ("source", "rights"):
@@ -371,6 +382,10 @@ def manifest_dataset(path, validate_arrays=True):
         if validate_arrays:
             require(digest_file(p) == feature_sha, f"feature digest mismatch for {sample_id}")
             x, y = _load_features(p, dim, vocab, forbidden)
+            if "frames" in row:
+                require(type(row["frames"]) is int and row["frames"] == len(x), f"frame count mismatch for {sample_id}")
+            if "tokens" in row:
+                require(type(row["tokens"]) is int and row["tokens"] == len(y), f"token count mismatch for {sample_id}")
             frames += len(x)
             tokens += len(y)
         samples.append(Sample(sample_id, split, p, feature_sha, audio_sha))
@@ -427,7 +442,7 @@ def synthetic_head(manifest, output):
     require(p.is_file() and p.stat().st_size <= 64 * 1024 * 1024, "missing or oversized identity/manifest")
     raw = p.read_bytes()
     obj = json.loads(raw)
-    require(isinstance(obj, dict) and obj.get("schema_version") == 1 and
+    require(isinstance(obj, dict) and type(obj.get("schema_version")) is int and obj["schema_version"] == 1 and
             obj.get("tap") == "final_norm" and obj.get("language") == "en" and obj.get("mode") == "verbatim",
             "identity/manifest must declare schema 1 and final_norm/en/verbatim")
     c = Contract(obj.get("input_dim"), 4, 1, 3, obj.get("vocab_size"), obj.get("teacher_sha256"),
@@ -586,6 +601,7 @@ def train(args):
     write_gguf(out / "head.gguf", c, best)
     report = {"schema_version": 1, "teacher_sha256": c.teacher_sha256, "tokenizer_sha256": c.tokenizer_sha256,
               "manifest_sha256": dataset.sha256, "head_sha256": digest_file(out / "head.gguf"),
+              "contract": dataclasses.asdict(c), "operator_attested_derivative_rights": True,
               "weights_sha256": digest_file(out / "weights.npz"), "license": c.license,
               "train_samples": len(train_samples), "val_samples": len(val_samples), "epochs": history,
               "best_epoch": best_epoch, "seed": args.seed, "device": str(device), "threads": args.threads,

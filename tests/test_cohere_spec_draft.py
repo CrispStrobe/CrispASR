@@ -197,6 +197,26 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_optional_extractor_audits(self):
+        a, b = self.obj["samples"]
+        self.obj["complete"] = False
+        with self.assertRaises(ValueError):
+            self.check()
+        self.obj["complete"] = True
+        a["group"] = b["group"] = "same speaker"
+        with self.assertRaises(ValueError):
+            self.check()
+        b["group"] = "other speaker"
+        a["pcm_sha256"] = b["pcm_sha256"] = "aa" * 32
+        with self.assertRaises(ValueError):
+            self.check()
+        b["pcm_sha256"] = "bb" * 32
+        a["frames"] = 1
+        with self.assertRaises(ValueError):
+            self.check()
+        a["frames"] = 3
+        self.check()
+
     def test_split_scope_and_path(self):
         row = self.obj["samples"][1]
         for k, v in (("split", "train"), ("language", "de"), ("mode", "clean"), ("path", "../outside.npz")):
