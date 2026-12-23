@@ -76,6 +76,25 @@ fake native library. Combined runtime/probe object compilation against the pinne
 ggml headers passed. No linked full build, model or device benchmark is claimed.
 Neither SPEC-01 nor SPEC-03 is checked off; SPEC-05 production remains disabled.
 
+**Hosted short CPU smoke — PASS (2026-12-23).** [Run 51388109499](https://github.com/CrispStrobe/CrispASR/actions/runs/51388109499),
+tested source `ed508fac` (merge checkout `592b8306`), both pinned Q8_0 models
+passed exact token/EOS and output parity on 11 s JFK speech. K=32 paired oracle
+decoder-loop medians: Nano 3.92x, 2B 4.76x; not end-to-end speedup. Existing CTC
+K=8 gave 2/80 draft tokens respectively vs 26 target tokens and zero proposed or
+accepted verification tokens on both; estimated loop ratios including positive
+paired encoder delta were 0.686x/0.760x. Do not enable this head for acceleration.
+Retain broader SPEC-01/03 measurements; prioritize a dedicated head.
+[Receipt and raw parsed reports](docs/validation/cohere-v2-spec-cpu-20261223.md).
+
+**SPEC-04 qualification hold.** The third-party code is Apache-2.0, but its
+draft weights lack verified permissive terms and the report identifies an
+NC-licensed augmentation dataset. No external weights downloaded or adopted.
+Exact published checkpoint/config metadata and data rights questions are in
+[the qualification note](docs/validation/cohere-v2-dedicated-ctc-qualification.md).
+If clearance cannot be obtained, implement the optional head contract using
+synthetic fixtures and train original EN/DE heads on cleared data (SPEC-10);
+no NC augmentation. Do not wait on the external checkpoint to start that path.
+
 **SPEC-02 evidence.** CTest target `spec-decode` (standalone C++17).
 Optimised and ASan/UBSan runs passed fixed fixtures, 10,000 seeded comparisons
 and 11,200 systematic comparisons using simulated KV. Now checks capacity,
