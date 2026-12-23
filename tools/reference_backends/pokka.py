@@ -65,7 +65,7 @@ Env vars:
   POKKA_TEXT           text to speak (required; one chunk — split_text_for_tts must not split it)
   POKKA_VARIANT        mini (default) | flagship
   POKKA_LANG           language code (default en)
-  POKKA_VARIETY        variety (default en-US for en, as the runtime's synthesize_text does)
+  POKKA_VARIETY        variety (default none: no <|var|> token, en-US lexicon -- the `pokka` CLI default)
   POKKA_VOICE          preset id (default en-us-f)
   POKKA_SEED           torch.Generator seed for the per-frame noise (default 470)
   POKKA_TEMP           noise temperature (default 0.25, PokkaTTS.generate's); 0 = deterministic
@@ -345,7 +345,7 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
         raise SystemExit("POKKA_TEXT is required")
     variant = _env("POKKA_VARIANT", "mini")
     lang = _env("POKKA_LANG", "en")
-    variety = _env("POKKA_VARIETY", "en-US" if lang == "en" else None)
+    variety = _env("POKKA_VARIETY", None)
     voice_id = _env("POKKA_VOICE", "en-us-f")
     seed = int(_env("POKKA_SEED", 470))
     temp = float(_env("POKKA_TEMP", 0.25))

@@ -39,12 +39,12 @@ struct pokka_tts_context_params {
     int steps_after_eos;      // frames generated after the EOS frame, EOS frame included. Default 2.
     int max_steps;            // hard cap per chunk. Default 300.
     // Long-text handling (split_text_for_tts + post-processing).
-    int max_tokens_per_chunk; // default 280 (110 for yue)
-    int min_tokens_per_chunk; // short sentences are merged below this many tokens. Default 25.
-    bool trim_silence;        // trim_chunk_silence() per chunk. Default true.
-    int pause_samples;        // silence between sentence chunks. Default 5280 (0.22 s).
+    int max_tokens_per_chunk;    // default 280 (110 for yue)
+    int min_tokens_per_chunk;    // short sentences are merged below this many tokens. Default 25.
+    bool trim_silence;           // trim_chunk_silence() per chunk. Default true.
+    int pause_samples;           // silence between sentence chunks. Default 5280 (0.22 s).
     int paragraph_pause_samples; // between paragraphs. Default 10800 (0.45 s).
-    int edge_fade_samples;    // half-cosine fade at each chunk edge. Default 120 (5 ms).
+    int edge_fade_samples;       // half-cosine fade at each chunk edge. Default 120 (5 ms).
 };
 
 struct pokka_tts_context_params pokka_tts_context_default_params(void);
@@ -57,8 +57,8 @@ void pokka_tts_free(struct pokka_tts_context* ctx);
 // ---- voices -------------------------------------------------------------------------------------------
 // Built-in presets (GGUF voice.<id> tensors + pokka.voices.* metadata).
 int pokka_tts_n_voices(struct pokka_tts_context* ctx);
-const char* pokka_tts_voice_id(struct pokka_tts_context* ctx, int i);      // e.g. "en-us-f"
-const char* pokka_tts_voice_info(struct pokka_tts_context* ctx, int i);    // "name\tlang\tvariety\tgender\tlicense"
+const char* pokka_tts_voice_id(struct pokka_tts_context* ctx, int i);   // e.g. "en-us-f"
+const char* pokka_tts_voice_info(struct pokka_tts_context* ctx, int i); // "name\tlang\tvariety\tgender\tlicense"
 
 // Select the voice for subsequent synthesis. `voice` is a preset id ("en-gb-m"), a language ("en") or a
 // variety ("en-GB"), resolved like rust/pokka-core/src/model.rs resolve_voice + voices.json defaults.
@@ -77,7 +77,8 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* ctx, const float* pcm_24
 
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);
-// variety "en-US" | "en-GB" | "en-AU" | NULL (NULL for "en" means en-US, as the upstream runtime does).
+// variety "en-US" | "en-GB" | "en-AU" | NULL. NULL = no <|var|> token + the en-US lexicon, exactly what the
+// upstream `pokka` CLI / PokkaTTS.generate() do when no variety is given.
 // Writes up to max_ids ids, returns the total count (call with out_ids = NULL to size), < 0 on error.
 int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                           int32_t* out_ids, int max_ids);
@@ -86,8 +87,8 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 // Full text -> 24 kHz mono PCM: split_text_for_tts chunking, per-chunk generation (seed + chunk index),
 // trim_chunk_silence, edge fades, sentence/paragraph pauses. Uses the voice set with pokka_tts_set_voice*
 // (default: the language/variety default preset). Returns malloc'd samples; free with pokka_tts_pcm_free().
-float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language,
-                            const char* variety, int* out_n_samples);
+float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
+                            int* out_n_samples);
 
 // One chunk of token ids -> raw audio (no trim / fade): the upstream PokkaModel::synthesize_tokens.
 float* pokka_tts_synthesize_tokens(struct pokka_tts_context* ctx, const int32_t* ids, int n_ids, uint64_t seed,
