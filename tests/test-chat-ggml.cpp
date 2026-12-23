@@ -370,6 +370,39 @@ TEST_CASE("crispasr_chat_count_tokens counts the templated prompt", "[chat][gguf
     REQUIRE(counted == baseline);
 }
 
+TEST_CASE("Hy-MT chat prompts start with BOS exactly once", "[chat][gguf]") {
+    const char* model = test_model_path();
+    if (!model) {
+        SKIP("CRISPASR_CHAT_TEST_MODEL not set; skipping the Hy BOS check");
+    }
+    crispasr_chat_session_t s = open_session(model, /*n_ctx=*/512, /*n_batch=*/512);
+    const std::string tmpl = crispasr_chat_template_name(s);
+    // The family whose template writes BOS itself, in a GGUF that therefore
+    // tells the tokenizer not to (Hy-MT2-1.8B, Hy-MT3-1.8B). The 30B's hy-v3
+    // template is recognised by its reasoning mode.
+    if (tmpl.find("<｜hy_begin▁of▁sentence｜>") == std::string::npos) {
+        crispasr_chat_close(s);
+        SKIP("not a Hy-MT model with the hy_ template");
+    }
+    const char* family = tmpl.find("<｜reasoning_mode｜>") != std::string::npos ? "hy-v3" : "hunyuan-dense";
+    crispasr_chat_message one[] = {{"user", "Say hello."}};
+    crispasr_chat_error err{};
+    const int32_t n_model = crispasr_chat_count_tokens(s, one, 1, &err);
+    crispasr_chat_close(s);
+
+    // The same template by name is taken as written, i.e. without BOS.
+    crispasr_chat_open_params op;
+    crispasr_chat_open_params_default(&op);
+    op.n_ctx = 512;
+    op.chat_template = family;
+    crispasr_chat_session_t bare = crispasr_chat_open(model, &op, &err);
+    REQUIRE(bare != nullptr);
+    const int32_t n_bare = crispasr_chat_count_tokens(bare, one, 1, &err);
+    crispasr_chat_close(bare);
+    REQUIRE(n_bare > 0);
+    REQUIRE(n_model == n_bare + 1);
+}
+
 TEST_CASE("crispasr_chat_count_tokens rejects bad arguments", "[chat][gguf]") {
     const char* model = test_model_path();
     if (!model) {

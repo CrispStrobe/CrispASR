@@ -405,7 +405,7 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
     --text "Hello world." \
     -sl en -tl ta
 
-# PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / index-translate)
+# PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / hy-mt3 / index-translate)
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "会議は来週の月曜日に変更されました。" -sl ja -tl en
 # → The meeting has been changed to next Monday.   (Q4_K_M; F32/BF16/Q8_0 and HF: "rescheduled for")
@@ -989,7 +989,7 @@ CrispASR has three feature areas that warrant their own docs pages:
 - **[Streaming & live transcription](docs/streaming.md)** — `--stream`,
   `--mic`, `--live`, sliding-window chunking, per-token confidence, and
   **live translation** (`--live-translate`: transcript plus its translation,
-  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT2 or
+  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT3 or
   PLaMo 3 Translate).
 - **[Text-to-Speech (TTS)](docs/tts.md)** — Kokoro (multilingual,
   smallest), Qwen3-TTS (highest fidelity, voice cloning), VibeVoice

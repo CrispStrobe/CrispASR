@@ -1017,6 +1017,25 @@ catch_discover_tests(test-plamo-translate-prompt
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;plamo"
 )
+# The translation chat LLMs (Hy-MT2 / Hy-MT3 / Index-Translate): registry names,
+# instruction wording, language names, and the Hy-MT3 chat templates as the
+# vendored llama.cpp renders them. No weights.
+add_executable(test-translate-llm-prompt test-translate-llm-prompt.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_model_registry.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_cache.cpp
+)
+target_include_directories(test-translate-llm-prompt PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-translate-llm-prompt PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
+if(WIN32)
+    target_link_libraries(test-translate-llm-prompt PRIVATE winhttp)
+endif()
+catch_discover_tests(test-translate-llm-prompt
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;live-translate"
+)
 # `--translate-history N` (#745 follow-up): the history window, the live
 # sink's draft/commit handling of it, and the PLaMo prompts it yields.
 add_executable(test-translate-history test-translate-history.cpp)

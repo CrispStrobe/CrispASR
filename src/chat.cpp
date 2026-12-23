@@ -207,6 +207,21 @@ std::string generation_suffix(const llama_model* model, const char* override_tmp
     return {};
 }
 
+// The converse of generation_suffix: BOS, where the model's template writes it
+// out itself but neither the built-in renderer nor the tokenizer adds it.
+// Tencent's Hy templates (Hy-MT2 / Hy-MT3) open every prompt with
+// `<｜hy_begin▁of▁sentence｜>`; the renderer leaves that to the tokenizer, and
+// the GGUFs carry add_bos_token = false because the template has it — so the
+// prompt lost its first token. A caller's template override is taken as
+// written.
+std::string prompt_prefix(const llama_model* model, const llama_vocab* vocab, const char* override_tmpl) {
+    if ((override_tmpl && *override_tmpl) || llama_vocab_get_add_bos(vocab))
+        return {};
+    static const char kHyBos[] = "<｜hy_begin▁of▁sentence｜>";
+    const char* baked = llama_model_chat_template(model, /*name=*/nullptr);
+    return baked && std::strstr(baked, kHyBos) ? kHyBos : std::string();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -218,6 +233,7 @@ struct crispasr_chat_session {
     const llama_vocab* vocab = nullptr;
 
     std::string tmpl;       // resolved chat template name
+    std::string prefix;     // put before the rendered template (prompt_prefix)
     std::string gen_suffix; // appended after the assistant opening (generation_suffix)
     int32_t n_ctx = 0;
     int32_t n_threads = 1;
@@ -411,6 +427,7 @@ extern "C" crispasr_chat_session_t crispasr_chat_open(const char* model_path, co
     s->n_threads = cparams.n_threads;
     s->n_threads_batch = cparams.n_threads_batch;
     (void)resolve_template(model, p.chat_template, s->tmpl);
+    s->prefix = prompt_prefix(model, s->vocab, p.chat_template);
     s->gen_suffix = generation_suffix(model, p.chat_template);
     return s;
 }
@@ -506,7 +523,7 @@ extern "C" int32_t crispasr_chat_count_tokens(crispasr_chat_session_t s, const c
         // inventing a token would count one the model never sees.
         return 0;
     }
-    formatted += s->gen_suffix;
+    formatted = s->prefix + formatted + s->gen_suffix;
     const std::vector<llama_token> tokens = tokenize(s->vocab, formatted, /*add_special=*/true, /*parse_special=*/true);
     if (tokens.empty()) {
         set_err(err, 21, "tokenize produced no tokens for a non-empty prompt");
@@ -726,7 +743,7 @@ int32_t prepare_prompt(crispasr_chat_session* s, const crispasr_chat_message* me
         set_err(err, 20, "llama_chat_apply_template failed for template '%s'", s->tmpl.c_str());
         return 20;
     }
-    formatted += s->gen_suffix;
+    formatted = s->prefix + formatted + s->gen_suffix;
     return prepare_text(s, formatted, out_new, err);
 }
 

@@ -192,10 +192,11 @@ wired like an ASR backend:
 - **A translation chat LLM** — a GGUF the vendored LLM runtime
   (`examples/talk-llama/`, `crispasr_chat_*`) can load. Three places:
   1. a `k_registry[]` row in `src/crispasr_model_registry.cpp` (name, file,
-     URL — the `hy-mt2` / `index-translate` rows are the template; these are
+     URL — the `hy-mt2` / `hy-mt3` / `index-translate` rows are the template; these are
      not backends and need no factory entry);
-  2. the name in the `tr_registry` test in `examples/cli/crispasr_run.cpp`, and
-     a **prompt preset** next to `hy-mt2` / `index-translate` there. A
+  2. the name in `is_registry_name()` and a **prompt preset** in
+     `instruction()`, both in `examples/cli/crispasr_translate_llm.h`
+     (unit-tested: `tests/test-translate-llm-prompt.cpp`). A
      translation LLM only works with the instruction wording it was trained
      on — copy it from the model card, including the language-name
      convention (Hy-MT2: English names; Index-Translate: Chinese). A
@@ -205,6 +206,9 @@ wired like an ASR backend:
      and unit-tested (`examples/cli/crispasr_plamo_translate.h`);
   3. a row in the translator table in `docs/streaming.md`, with a measured
      per-sentence time and the load you measured it under.
+  Compare the prompt's token ids (`CRISPASR_CHAT_DUMP_TOKENS=1`) with upstream
+  `llama-server --jinja`: the runtime matches chat templates by family and does
+  not evaluate them, so a missing BOS or mode marker shows only there.
   If the GGUF does not load, check `block_count` against the layers the
   architecture really has before blaming the runtime's age: Index-Translate's
   file appends a multi-token-prediction block (`nextn_predict_layers = 1`)

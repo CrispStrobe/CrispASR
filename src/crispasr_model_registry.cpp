@@ -1709,14 +1709,24 @@ constexpr Entry k_registry[] = {
      nullptr, nullptr, "CC-BY-4.0 (attribution required; OPUS-MT project, https://github.com/Helsinki-NLP/Opus-MT)"},
     // --- end generated Opus-MT pairs ---
     // Translation chat LLMs for live translation (`--translate-model hy-mt2`
-    // / `index-translate`, see docs/streaming.md). NOT backends: they run in
+    // / `hy-mt3` / `index-translate`, see docs/streaming.md). NOT backends: they run in
     // the vendored LLM runtime behind the crispasr_chat_* ABI and are listed
-    // here only so the names resolve and auto-download. Both are the
+    // here only so the names resolve and auto-download. All are the
     // publishers' own GGUFs, Apache-2.0. Each needs its own instruction
-    // wording — examples/cli/crispasr_run.cpp picks it by these names.
+    // wording — examples/cli/crispasr_translate_llm.h, which also lists these names.
     {"hy-mt2", "Hy-MT2-1.8B-Q4_K_M.gguf",
      "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf",
      "~1.1 GB", nullptr, nullptr},
+    // Hy-MT3 (102 languages) takes Hy-MT2's instruction. `hy-mt3` is the 1.8B.
+    {"hy-mt3", "Hy-MT3-1.8B-Q4_K_M.gguf",
+     "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
+     "~1.3 GB", nullptr, nullptr},
+    {"hy-mt3-7b", "Hy-MT3-7B-Q4_K_M.gguf",
+     "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q4_K_M.gguf",
+     "~5.1 GB", nullptr, nullptr},
+    {"hy-mt3-30b-a3b", "Hy-MT3-30B-A3B-Q4_K_M.gguf",
+     "https://huggingface.co/tencent/Hy-MT3-30B-A3B-GGUF/resolve/main/Hy-MT3-30B-A3B-Q4_K_M.gguf",
+     "~19.5 GB", nullptr, nullptr},
     {"index-translate", "Index-Translate-2B.Q4_K_M.gguf",
      "https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF/resolve/main/Index-Translate-2B.Q4_K_M.gguf",
      "~1.3 GB", nullptr, nullptr},

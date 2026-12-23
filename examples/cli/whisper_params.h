@@ -728,7 +728,7 @@ struct whisper_params {
     std::string translate_backend; // m2m100 | madlad | llm; empty = detect from the GGUF
     // Prompt for `--translate-backend llm` (a chat LLM trained to translate).
     // {src} / {tgt} are replaced by the English language names, {text} by the
-    // sentence. Empty = the Hy-MT2 instruction.
+    // sentence. Empty = the Hy-MT2 / Hy-MT3 instruction.
     std::string translate_prompt;
     // PLaMo 3 Translate options (#745; examples/cli/crispasr_plamo_translate.h).
     // translate_context: reference text, or `@FILE` to read it from a file.
@@ -743,7 +743,7 @@ struct whisper_params {
     // 0 = off. See examples/cli/crispasr_translate_history.h.
     int translate_history = 0;
     // Live translation, slow pass: a better translator that re-translates each
-    // finished paragraph and replaces the fast translations (hy-mt2,
+    // finished paragraph and replaces the fast translations (hy-mt2, hy-mt3,
     // index-translate or a translation-LLM GGUF). Empty = no slow pass.
     std::string translate_revise_model;
     // Slow pass, phase 2: a slower, better recogniser that re-transcribes each

@@ -1,3 +1,18 @@
+## 2026-12-23 — Hy-MT3 translation LLMs
+
+- `--translate-model hy-mt3 | hy-mt3-7b | hy-mt3-30b-a3b`: Tencent's own GGUFs
+  (Apache-2.0, 102 languages) for `--text`, file and live translation. The
+  names, instructions and language names moved to
+  `examples/cli/crispasr_translate_llm.h`, with unit tests.
+- The vendored llama.cpp gained the `hy_v3` architecture and chat template (30B;
+  Hy-MT2-30B-A3B has the same ones but was not run).
+- `src/chat.cpp` now writes the BOS that Hy templates open with. The renderer left
+  it to the tokenizer and the GGUFs tell the tokenizer not to add it, so it was
+  missing — for Hy-MT2-1.8B too, whose output changes slightly (4 of 8 test
+  sentences worded differently, no clear quality difference).
+- Prompt and generated ids equal upstream llama.cpp in 20/20 sentences (1.8B 12,
+  7B 5, 30B IQ2 3; CPU, greedy). [Details](docs/streaming.md#hy-mt3).
+
 ## 2026-12-23 — PLaMo 3 Translate translation history (#745 follow-up)
 
 - `--translate-history N` (default 0 = off, output unchanged) gives PLaMo 3
