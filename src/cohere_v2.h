@@ -90,6 +90,12 @@ int cohere_v2_d_enc(struct cohere_v2_context* ctx);
 int cohere_v2_d_dec(struct cohere_v2_context* ctx);
 int cohere_v2_vocab_size(struct cohere_v2_context* ctx);
 const char* cohere_v2_token_text(struct cohere_v2_context* ctx, int id);
+// Exact ordered token bytes (including possible NULs); borrowed by the caller
+// until context destruction. Invalid ID/args return NULL. Used by offline
+// draft-head corpus extraction and teacher/tokenizer identity verification.
+const char* cohere_v2_token_bytes(struct cohere_v2_context* ctx, int id, int* n_bytes);
+bool cohere_v2_token_is_draft_allowed(struct cohere_v2_context* ctx, int id);
+int cohere_v2_eos_id(struct cohere_v2_context* ctx);
 
 // ---- stages (crispasr-diff) ----
 // Log-mel features, time-major (T, n_mels).

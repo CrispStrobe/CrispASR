@@ -21,6 +21,9 @@ import array
 PREFIX = "CRISPASR_COHERE_V2_"
 ORACLE = PREFIX + "SPEC_ORACLE"
 CTC = PREFIX + "SPEC_CTC"
+HEAD_PATH = PREFIX + "SPEC_HEAD"
+HEAD_K = PREFIX + "SPEC_HEAD_K"
+DRAFT_TAGS = ("spec-ctc", "spec-head")
 WIDTHS = (2, 4, 8, 16, 32)
 PHASE_RE = re.compile(
     r"^cohere_v2: bench ([\d.]+) s audio: mel ([\d.]+) ms, encoder ([\d.]+) ms, "
@@ -177,7 +180,7 @@ def parse_log(log, tag):
             try:
                 fields = dict(x.split("=", 1) for x in line.split()[2:])
                 required = FIELDS + (("draft_tokens", "draft_ms", "timestamps", "draft_exact")
-                                     if tag == "spec-ctc" else ())
+                                     if tag in DRAFT_TAGS else ())
                 row = {key: (float(fields[key]) if key in FLOAT_FIELDS else int(fields[key]))
                        for key in required}
                 if fields.get("failed", "0") != "0":
@@ -217,10 +220,10 @@ def measure_pair(baseline, shadow, width, tag, duration, timestamps):
                    or r["accepted"] > r["proposed"] or r["corrections"] > r["forwards"]
                    for r in rows):
                 reasons.append("shadow: width/parity/EOS/statistics gate failed")
-            if tag == "spec-ctc" and any(r["timestamps"] != int(timestamps) or r["draft_exact"] not in (0, 1)
+            if tag in DRAFT_TAGS and any(r["timestamps"] != int(timestamps) or r["draft_exact"] not in (0, 1)
                                          for r in rows):
-                reasons.append("shadow: CTC timestamp mode or draft flag mismatch")
-        elif rows or "spec-oracle K=" in arm["native_log"] or "spec-ctc K=" in arm["native_log"]:
+                reasons.append("shadow: draft timestamp mode or draft flag mismatch")
+        elif rows or any(t + " K=" in arm["native_log"] for t in ("spec-oracle", *DRAFT_TAGS)):
             reasons.append("baseline: speculative mode unexpectedly active")
     if baseline["text"] != shadow["text"] or baseline["tokens"] != shadow["tokens"]:
         reasons.append("baseline/shadow transcript or token IDs differ")
@@ -256,10 +259,10 @@ def measure_pair(baseline, shadow, width, tag, duration, timestamps):
         "loop_ratio": greedy / (replay + draft),
         # Diagnostic estimate only: paired per-chunk encoder measurements are
         # rounded and noisy. Do not credit a negative delta as saved work.
-        **({"ctc_loop_ratio_with_encoder_delta": greedy / (replay + draft + max(0, encoder_delta)),
+        **({f"{tag[5:]}_loop_ratio_with_encoder_delta": greedy / (replay + draft + max(0, encoder_delta)),
             "draft_tokens": sum(r["draft_tokens"] for r in rows),
             "draft_exact_chunks": sum(r["draft_exact"] for r in rows),
-            "draft_chunks": len(rows)} if tag == "spec-ctc" else {}),
+            "draft_chunks": len(rows)} if tag in DRAFT_TAGS else {}),
         "baseline_decode_ms": sum(p["decode_ms"] for p in baseline["phases"]),
         "tokens": sum(r["tokens"] for r in rows),
         "forwards": sum(r["forwards"] for r in rows),
@@ -295,9 +298,10 @@ def summarise(pairs):
                 summary[field] = stats([r[field] for r in rows])
             for field in ("tokens", "forwards", "accepted", "proposed", "corrections"):
                 summary[field] = sum(r[field] for r in rows)
-            if "ctc_loop_ratio_with_encoder_delta" in rows[0]:
-                summary["ctc_loop_ratio_with_encoder_delta"] = stats([r["ctc_loop_ratio_with_encoder_delta"]
-                                                                      for r in rows])
+            for field in ("ctc_loop_ratio_with_encoder_delta", "head_loop_ratio_with_encoder_delta"):
+                if field in rows[0]:
+                    summary[field] = stats([r[field] for r in rows])
+            if "draft_tokens" in rows[0]:
                 for field in ("draft_tokens", "draft_exact_chunks", "draft_chunks"):
                     summary[field] = sum(r[field] for r in rows)
         result.append(summary)
@@ -318,7 +322,8 @@ def parse_args(argv=None):
     p.add_argument("--threads", type=int, default=4)
     p.add_argument("--language", choices=("en", "de"), required=True)
     p.add_argument("--timestamps", action="store_true")
-    p.add_argument("--draft", choices=("oracle", "ctc"), default="oracle")
+    p.add_argument("--draft", choices=("oracle", "ctc", "head"), default="oracle")
+    p.add_argument("--head", type=Path, help="local independent draft GGUF (head mode only)")
     p.add_argument("--audio", type=Path, action="append", required=True,
                    help="repeat for short and long speech WAVs")
     p.add_argument("--widths", type=int, nargs="+", choices=WIDTHS, default=list(WIDTHS))
@@ -331,16 +336,18 @@ def parse_args(argv=None):
         p.error("need >=3 measured pairs, >=1 warmup pair, >=1 thread and distinct widths")
     if sys.platform not in ("linux", "darwin"):
         p.error("this native stderr capture path supports Linux/macOS only")
-    for path in [args.lib, args.model, *args.audio]:
+    if (args.draft == "head") != (args.head is not None) or (args.head is not None and args.language != "en"):
+        p.error("--head is required only with --draft head and --language en")
+    for path in [args.lib, args.model, *args.audio, *([args.head] if args.head else [])]:
         if not path.is_file():
             p.error(f"not a local file: {path}")
     return args
 
 
 def run(args):
-    # Preserve tuning knobs while overriding only the protocol's two modes and
+    # Preserve tuning knobs while overriding only the protocol's shadow modes and
     # batch/bench. Do not copy secret-bearing unrelated env into receipts.
-    for key in (ORACLE, CTC):
+    for key in (ORACLE, CTC, HEAD_K, HEAD_PATH):
         os.environ.pop(key, None)
     os.environ[PREFIX + "BENCH"] = "1"
     os.environ[PREFIX + "BATCH"] = "1"
@@ -351,7 +358,7 @@ def run(args):
     report = {
         "schema": 1, "utc": datetime.now(timezone.utc).isoformat(),
         "scope": "resident native shadow benchmark; not production speculative decoding speedup",
-        "timing_note": "loop_ratio omits prefill, encoder and confidence output; CTC includes CPU draft construction but excludes extra encoder cost. ctc_loop_ratio_with_encoder_delta adds the positive paired encoder-time difference as a noisy estimate.",
+        "timing_note": "loop_ratio omits prefill, encoder and confidence output; Draft modes include CPU draft construction but exclude extra encoder cost. ctc/head_loop_ratio_with_encoder_delta adds the positive paired encoder-time difference as a noisy estimate.",
         "model": {"name": args.model.name, "revision": args.model_revision,
                   "quant": args.quant, "sha256": sha256(args.model)},
         "build": {"revision": args.build_revision, "label": args.build_label,
@@ -362,6 +369,7 @@ def run(args):
                      "language": args.language, "mode": "verbatim", "timestamps": args.timestamps,
                      "draft": args.draft, "env_numeric": {k: os.environ[k] for k in sorted(safe_tuning)},
                      "widths": args.widths, "runs": args.runs, "warmups": args.warmups},
+        "head": {"name": args.head.name, "sha256": sha256(args.head)} if args.head else None,
         "clips": [], "pairs": [], "summary": [], "complete": False,
     }
 
@@ -374,11 +382,15 @@ def run(args):
     save()
     native = None
     tag = "spec-" + args.draft
-    mode = ORACLE if args.draft == "oracle" else CTC
+    mode = {"oracle": ORACLE, "ctc": CTC, "head": HEAD_K}[args.draft]
     try:
+        if args.head:
+            os.environ[HEAD_PATH] = str(args.head.resolve())
         with stderr_log(output / "init.stderr.log"):
             native = Native(args.lib.resolve(), args.model.resolve(), args.threads, args.device, args.timestamps)
         init_log = (output / "init.stderr.log").read_text(encoding="utf-8", errors="replace")
+        if args.head and "loaded local spec-head (CPU, shadow only)" not in init_log:
+            raise RuntimeError("local head failed to load; see init.stderr.log")
         match = BACKEND_RE.search(init_log)
         if not match:
             raise RuntimeError("could not identify actual Cohere backend")
@@ -430,6 +442,7 @@ def run(args):
         raise
     finally:
         os.environ.pop(mode, None)
+        os.environ.pop(HEAD_PATH, None)
         if native is not None:
             native.close()
     # Do not publish a passing table when any warmup or measured pair failed.

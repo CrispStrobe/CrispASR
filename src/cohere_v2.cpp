@@ -29,6 +29,8 @@
 #include "core/spm_bpe.h"
 #include "core/spec_decode.h"
 #include "core/spec_ctc.h"
+#include "core/cohere_spec_fingerprint.h"
+#include "core/cohere_spec_head.h"
 #include "core/asr_context_bias.h"
 #include "core/unicode_categ.h"
 #include "core/utf8.h"
@@ -49,6 +51,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -134,6 +137,9 @@ struct cohere_v2_context {
     model owned;
     model& m;
     int batch_workers = 1;
+    // Opt-in local, identity-bound CPU draft head; no default download or
+    // production decoding. Batch workers do not borrow its state.
+    std::unique_ptr<core_cohere_spec_head::Model> spec_head;
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     // CPU only, CRISPASR_COHERE_V2_CPU_BLAS=1: the encoder's F16/F32-weight matmuls go to ggml's BLAS backend
     // (Accelerate / OpenBLAS); everything else stays on the CPU backend.
@@ -1832,6 +1838,7 @@ struct ctc_shadow_draft {
     core_spec_decode::Tokens ids;
     double draft_ms = 0;
     bool timestamps = false;
+    const char* tag = "spec-ctc";
 };
 
 std::vector<int> spec_widths(const char* config, int ctx_len) {
@@ -2088,7 +2095,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             };
             sweep("spec-oracle", spec_widths(oracle, ctx_len), out, nullptr);
             if (shadow_ok && ctc_draft)
-                sweep("spec-ctc", ctc_draft->widths, ctc_draft->ids, ctc_draft);
+                sweep(ctc_draft->tag, ctc_draft->widths, ctc_draft->ids, ctc_draft);
         }
         if (!shadow_ok) {
             // Discard potentially poisoned scheduler and KV state; the current
@@ -2523,6 +2530,21 @@ bool ctc_draft_compatible(const model& m) {
            m.hp.ctc_layer < m.hp.enc_layers && m.ctc_w->ne[0] == m.hp.enc_d &&
            m.ctc_w->ne[1] == (int64_t)m.ctc_blank + 1 && m.ctc_b->ne[0] == m.ctc_w->ne[1] &&
            m.ctc_labels.size() == (size_t)m.ctc_blank && m.ctc_vocab.size() == m.ctc_labels.size();
+}
+
+// Shared alphabet gate for trainer export and dedicated-head proposals.
+// A draft is never allowed to propose control, unused or unknown IDs.
+bool draft_allowed(const model& m, int32_t id) {
+    if (id < 0 || id >= m.hp.vocab || (size_t)id >= m.vocab.size() || id == m.hp.bos || id == m.hp.eos ||
+        id == m.hp.start_token || m.vocab[id].empty() || m.vocab[id] == "<unk>" || m.vocab[id] == "<pad>" ||
+        m.vocab[id].compare(0, 2, "<|") == 0)
+        return false;
+    if ((size_t)id < m.spm_vocab_types.size()) {
+        const auto type = m.spm_vocab_types[id];
+        if (type == 2 || type == 3 || type == 5)
+            return false;
+    }
+    return true;
 }
 
 bool make_ctc_draft(const model& m, const std::vector<float>& logits, int frames, ctc_shadow_draft& draft) {
@@ -3180,6 +3202,28 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
         cohere_v2_free(c);
         return nullptr;
     }
+    // Head load is opt-in. The teacher file digest is computed once, not per
+    // chunk. The optional draft must match the exact local GGUF (including
+    // quantization) and ordered token bytes. Never fetch or auto-select weights.
+    if (const char* path_head = std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD"); path_head && *path_head) {
+        try {
+            auto head = std::make_unique<core_cohere_spec_head::Model>();
+            std::string err;
+            const auto teacher_sha = core_cohere_spec_fingerprint::file(path);
+            const auto tokenizer_sha = core_cohere_spec_fingerprint::vocab(c->m.vocab);
+            if (teacher_sha.empty() || tokenizer_sha.empty() || (int)c->m.vocab.size() != c->m.hp.vocab) {
+                fprintf(stderr, "%s: spec-head unavailable: teacher identity could not be verified\n", kTag);
+            } else if (head->load(path_head, c->backend_cpu, c->m.hp.enc_d, c->m.hp.vocab, teacher_sha,
+                                  tokenizer_sha, err)) {
+                c->spec_head = std::move(head);
+                fprintf(stderr, "%s: loaded local spec-head (CPU, shadow only)\n", kTag);
+            } else {
+                fprintf(stderr, "%s: spec-head unavailable: %s\n", kTag, err.c_str());
+            }
+        } catch (const std::exception&) {
+            fprintf(stderr, "%s: spec-head unavailable: setup failed\n", kTag);
+        }
+    }
     auto& max_clip_s = c->m.hp.max_clip_s;
     max_clip_s = chunk_seconds(std::getenv("CRISPASR_COHERE_V2_CHUNK_SECONDS"), max_clip_s);
     if ((c->fused_qkv || c->fused_gate_up) && !fuse_decoder_weights(c, c->fused_qkv, c->fused_gate_up))
@@ -3231,6 +3275,8 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         core_gguf::release_weight_buffer(c->owned.buf_cpu);
     if (c->owned.ctx)
         ggml_free(c->owned.ctx);
+    // The head owns ggml weights on the borrowed CPU backend.
+    c->spec_head.reset();
     if (c->backend_blas)
         ggml_backend_free(c->backend_blas);
     if (c->backend_cpu && c->backend_cpu != c->backend)
@@ -3294,6 +3340,23 @@ extern "C" int cohere_v2_vocab_size(struct cohere_v2_context* c) {
 }
 extern "C" const char* cohere_v2_token_text(struct cohere_v2_context* c, int id) {
     return (id >= 0 && id < (int)c->m.vocab.size()) ? c->m.vocab[id].c_str() : "";
+}
+
+extern "C" const char* cohere_v2_token_bytes(struct cohere_v2_context* c, int id, int* n_bytes) {
+    if (!n_bytes)
+        return nullptr;
+    *n_bytes = 0;
+    if (!c || id < 0 || (size_t)id >= c->m.vocab.size() || c->m.vocab[id].size() > (size_t)std::numeric_limits<int>::max())
+        return nullptr;
+    const auto& token = c->m.vocab[id];
+    *n_bytes = (int)token.size();
+    return token.data();
+}
+extern "C" bool cohere_v2_token_is_draft_allowed(struct cohere_v2_context* c, int id) {
+    return c && draft_allowed(c->m, id);
+}
+extern "C" int cohere_v2_eos_id(struct cohere_v2_context* c) {
+    return c ? c->m.hp.eos : -1;
 }
 
 extern "C" float* cohere_v2_compute_mel(struct cohere_v2_context* c, const float* samples, int n, int* out_T) {
@@ -3393,6 +3456,15 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 kTag);
         ctc_widths.clear();
     }
+    auto head_widths = spec_widths(std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD_K"), std::min(hp.max_length, hp.max_ctx));
+    if (!head_widths.empty() &&
+        (ctx->batch != 1 || ctx->params.beam_size > 1 || ctx->frequency_penalty > 0 || !ctx->hotword_trie.empty() ||
+         lang != "en" || md != "verbatim" || !ctx->spec_head || !ctx->spec_head->ready() || !ctc_widths.empty())) {
+        fprintf(stderr, "%s: spec-head skipped: requires a matching local head, batch=1, plain EN verbatim, "
+                        "and no alignment draft\n", kTag);
+        head_widths.clear();
+    }
+    const bool want_head_shadow = !head_widths.empty();
     const bool want_ctc_shadow = !ctc_widths.empty();
     const int n_batches = (int)((spans.size() + group - 1) / group);
     int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
@@ -3443,6 +3515,28 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 st.ctc_draft.draft_ms = ms(t_draft, clk::now());
                 if (!st.ctc_ready)
                     fprintf(stderr, "%s: spec-ctc skipped: unusable collapsed or retokenized draft\n", kTag);
+            }
+            if (ok && want_head_shadow) {
+                // The original head reads the already materialized final RMSNorm
+                // encoder output, before the decoder projection; no extra teacher
+                // encoder pass, no change to alignment head/timestamp behavior.
+                const auto t_draft = clk::now();
+                std::string err;
+                try {
+                    st.ctc_ready = c->spec_head->infer(st.enc.data(), st.T_enc, st.ctc_draft.ids, err) &&
+                                   std::all_of(st.ctc_draft.ids.begin(), st.ctc_draft.ids.end(),
+                                               [&](int32_t id) { return draft_allowed(c->m, id); });
+                    st.ctc_draft.widths = head_widths;
+                    st.ctc_draft.timestamps = want_words;
+                    st.ctc_draft.tag = "spec-head";
+                } catch (const std::exception&) {
+                    st.ctc_ready = false;
+                }
+                st.ctc_draft.draft_ms = ms(t_draft, clk::now());
+                if (!st.ctc_ready) {
+                    st.ctc_draft.ids.clear();
+                    fprintf(stderr, "%s: spec-head skipped: inference or token validation failed\n", kTag);
+                }
             }
             if (!want_words)
                 std::vector<float>().swap(st.h_ctc); // no alignment consumer

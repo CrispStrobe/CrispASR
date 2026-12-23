@@ -8,6 +8,14 @@ on:
     branches: [main]
     paths:
       - src/cohere_v2.cpp
+      - src/cohere_v2.h
+      - src/core/cohere_spec_*.h
+      - src/core/cohere_spec_*.cpp
+      - src/CMakeLists.txt
+      - tests/CMakeLists.txt
+      - tests/test-cohere-spec-*.cpp
+      - tests/test_cohere_spec_*.py
+      - tools/cohere_spec_*.py
       - src/core/spec_decode.h
       - src/core/spec_ctc.h
       - tests/test-spec-decode.cpp
@@ -46,6 +54,11 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reference fixture dependency
+        run: python -m pip install numpy==2.2.6
       - name: Configure and build only Cohere and verifier probes
         run: |
           set -euo pipefail
@@ -53,9 +66,13 @@ jobs:
             -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_SERVER=OFF \
             -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=ON \
             -DGGML_NATIVE=ON -DGGML_BLAS=OFF
-          cmake --build build --target test-spec-decode test-spec-ctc cohere-v2-spec-probe -j 4
-          ctest --test-dir build --output-on-failure --no-tests=error -R '^spec-(decode|ctc)$'
+          cmake --build build --target test-spec-decode test-spec-ctc test-cohere-spec-head test-cohere-spec-fingerprint cohere-v2-spec-probe -j 4
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^(spec-(decode|ctc)|cohere-spec-(head|fingerprint))$'
           python3 tests/test_cohere_spec_benchmark.py
+          python3 tests/test_cohere_spec_extract.py
+          python3 tests/test_cohere_spec_draft.py
+          python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture
+          build/bin/test-cohere-spec-head spec-fixture
       - name: Fetch and hash-check the existing registered GGUF
         env:
           MODEL: ${{ matrix.file }}
@@ -85,6 +102,29 @@ jobs:
           python3 tools/benchmark_cohere_spec.py "${common[@]}" --draft ctc --widths 8 \
             --output spec-results/ctc || rc=1
           exit "$rc"
+      - name: Qualify independent synthetic head (not trained)
+        env:
+          MODEL: ${{ matrix.file }}
+          REV: ${{ matrix.rev }}
+        run: |
+          set -euo pipefail
+          mkdir -p spec-results
+          teacher_sha="$(sha256sum "$MODEL" | cut -d' ' -f1)"
+          python3 tools/cohere_spec_extract.py identity --lib build/lib/libcohere-v2-spec-probe.so \
+            --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
+            > spec-results/teacher-identity.json
+          python3 tools/cohere_spec_draft.py synthetic-head --manifest spec-results/teacher-identity.json \
+            --output synthetic-head.gguf
+          build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
+          device_label="$(lscpu | grep -m1 '^Model name:' | cut -d: -f2-)"
+          python3 tools/benchmark_cohere_spec.py --lib build/lib/libcohere-v2-spec-probe.so \
+            --model "$MODEL" --model-revision "$REV" --build-revision "$(git rev-parse HEAD)" \
+            --build-label "$build_label" --device cpu --device-label "$device_label" --quant q8_0 \
+            --language en --threads 4 --audio samples/jfk.wav --runs 3 --warmups 1 \
+            --draft head --head synthetic-head.gguf --widths 8 --output spec-results/synthetic-head
+          # An all-blank head only validates compatibility and fallback, not acceleration.
+          jq -e '.complete and .pass and all(.pairs[]; .assessment.draft_tokens == 0 and .assessment.accepted == 0)' \
+            spec-results/synthetic-head/report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

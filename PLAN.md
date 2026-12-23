@@ -1,6 +1,6 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-01/03 measurement tooling and shadow CTC implemented;
+**Claimed by Codex — SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
 live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -94,6 +94,32 @@ Exact published checkpoint/config metadata and data rights questions are in
 If clearance cannot be obtained, implement the optional head contract using
 synthetic fixtures and train original EN/DE heads on cleared data (SPEC-10);
 no NC augmentation. Do not wait on the external checkpoint to start that path.
+
+**SPEC-04/10 independent-head implementation (2026-12-23).** The new
+`cohere-spec-draft` GGUF v1 format binds one CPU head to an exact local teacher
+GGUF and its ordered tokenizer bytes. It uses final normalized encoder frames
+(no additional teacher pass), two-phase upsampling and residual temporal
+blocks, with output classes corresponding directly to AR IDs plus blank.
+Native execution is opt-in, shadow only, restricted to plain single-sequence
+English verbatim decoding; rejected or unavailable drafts leave greedy output
+unchanged. No external weights are included or fetched.
+
+- [x] Define versioned, shape-checked F32 export and native loader, strict
+  teacher/tokenizer identity, independent NumPy reference and synthetic parity
+  fixtures. Provide corpus extraction and offline PyTorch CTC training tools,
+  provenance/split/rights gates, and explicit local-head benchmark mode.
+- [ ] Qualify native/reference parity in linked builds, synthetic head
+  integration with both frozen teachers and retain CI receipts.
+- [ ] Build a source-audited, permissively licensed EN verbatim training corpus;
+  group by recording/speaker, deduplicate, pin audio and teacher hashes, reject
+  truncated or CTC-infeasible targets. Keep held-out data independent.
+- [ ] Train and evaluate distinct Nano and 2B heads; publish original weight
+  artifacts only with verified training rights, pinned inputs, held-out token
+  error/acceptance, and reproducible training/export receipts.
+- [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
+  devices, widths, lengths, and out-of-domain speech; only then qualify
+  production SPEC-05. Expand language and mode coverage separately under SPEC-10.
+  See [independent draft guide](docs/cohere-spec-draft.md).
 
 **SPEC-02 evidence.** CTest target `spec-decode` (standalone C++17).
 Optimised and ASan/UBSan runs passed fixed fixtures, 10,000 seeded comparisons

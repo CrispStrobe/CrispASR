@@ -46,6 +46,14 @@ class TestParser(unittest.TestCase):
         self.assertEqual(r["encoder_delta_ms"], 3.0)
         self.assertAlmostEqual(r["ctc_loop_ratio_with_encoder_delta"], 15 / 10.5)
 
+    def test_head_charges_draft(self):
+        row = ROW.replace("spec-oracle", "spec-head").strip() + " draft_tokens=0 draft_ms=2.500 timestamps=0 draft_exact=0\n"
+        r = self.pair(row, tag="spec-head")
+        self.assertTrue(r["pass"])
+        self.assertEqual(r["head_loop_ratio_with_encoder_delta"], 2.0)
+        self.assertEqual(r["draft_tokens"], 0)
+        self.assertFalse(self.pair(base=PHASE + row)["pass"])
+
     def test_reject_incomplete_or_failed(self):
         for row in ("", ROW.replace("exact=1", "exact=0"), ROW.replace("eos=1", "eos=0"),
                     ROW.replace("K=4", "K=8"), ROW + ROW,
@@ -122,6 +130,8 @@ void *cohere_v2_init_from_file(const char *p, params q) {
     if (q.use_gpu || q.beam_size != 1 || q.n_threads < 1 ||
         strcmp(getenv("CRISPASR_COHERE_V2_BATCH"),"1")) return NULL;
     fprintf(stderr,"cohere_v2: encoder 1 x d=1, decoder 1 x d=1 (1/1 heads), vocab 2, 1 languages, backend CPU\n");
+    if (getenv("CRISPASR_COHERE_V2_SPEC_HEAD"))
+        fprintf(stderr, "cohere_v2: loaded local spec-head (CPU, shadow only)\n");
     return malloc(1);
 }
 void cohere_v2_free(void *ctx) { free(ctx); }
@@ -133,10 +143,11 @@ result *cohere_v2_transcribe_with_timestamps(void *ctx, const float *pcm, int n,
     char *w = getenv("CRISPASR_COHERE_V2_SPEC_ORACLE");
     const char *tag = "oracle";
     if (!w) { w = getenv("CRISPASR_COHERE_V2_SPEC_CTC"); tag = "ctc"; }
+    if (!w) { w = getenv("CRISPASR_COHERE_V2_SPEC_HEAD_K"); tag = "head"; }
     if (w) {
         fprintf(stderr, "cohere_v2: spec-%s K=%s tokens=2 forwards=1 accepted=1 proposed=1 corrections=0 exact=%d eos=1 prefill_ms=5.000 greedy_ms=15.000 replay_ms=5.000",
             tag, w, getenv("FAKE_FAIL") ? 0 : 1);
-        if (!strcmp(tag,"ctc")) fprintf(stderr, " draft_tokens=2 draft_ms=2.500 timestamps=%d draft_exact=1", ts);
+        if (strcmp(tag,"oracle")) fprintf(stderr, " draft_tokens=2 draft_ms=2.500 timestamps=%d draft_exact=1", ts);
         fprintf(stderr,"\n");
     }
     fprintf(stderr,"cohere_v2: bench 1.00 s audio: mel 1 ms, encoder 9 ms, decode 20 ms (2 tokens, 6.7 ms/token), timestamps 0 ms\n");
@@ -172,17 +183,20 @@ class TestNativeRun(unittest.TestCase):
                     "--build-label", "fake C", "--quant", "q8_0", "--language", "en",
                     "--device", "cpu", "--device-label", "test",
                     "--audio", str(audio), "--runs", "3", "--widths", "4", "--timestamps"]
-            for draft, fail in (("oracle", False), ("ctc", False), ("oracle", True)):
+            for draft, fail in (("oracle", False), ("ctc", False), ("head", False), ("oracle", True)):
                 output = root / f"{draft}-{fail}"
                 env = dict(os.environ)
                 env.pop("FAKE_FAIL", None)
                 if fail:
                     env["FAKE_FAIL"] = "1"
-                p = subprocess.run(args + ["--output", str(output), "--draft", draft],
+                extra = ["--head", str(model)] if draft == "head" else []
+                p = subprocess.run(args + ["--output", str(output), "--draft", draft] + extra,
                                    capture_output=True, text=True, env=env, timeout=30)
                 self.assertEqual(p.returncode, int(fail), p.stderr)
                 report = json.loads((output / "report.json").read_text())
                 self.assertEqual(report["pass"], not fail)
+                if draft == "head":
+                    self.assertEqual(report["head"]["sha256"], bench.sha256(model))
                 self.assertTrue(report["complete"])
                 self.assertEqual(report["device"]["observed_backend"], "CPU")
                 self.assertEqual(len(report["pairs"]), 4)

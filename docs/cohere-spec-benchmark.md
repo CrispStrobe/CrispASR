@@ -171,3 +171,15 @@ untouched. No default changes or automatic draft selection are enabled.
 - Real EN/DE short/long, timestamp on/off, CPU/Metal/CUDA measurements and
   exact target parity are still outstanding. SPEC-01 and SPEC-03 stay open;
   SPEC-05 production decoding remains off until the cost and parity gates pass.
+
+## Independent local head
+
+The independent English verbatim draft head is a separate, teacher-bound
+GGUF, not the alignment CTC head. Use the same paired runner with
+`--draft head --head /path/to/local/head.gguf --language en`.
+The report records head SHA-256, draft token and exact-chunk counts,
+`draft_ms` and `head_loop_ratio_with_encoder_delta`. A skipped, mismatched,
+or failed head cannot count as a passing measurement. See
+[the independent-head guide](cohere-spec-draft.md) for extraction, export,
+training, fixture and rights instructions. The CI all-blank head tests
+fallback/identity only; it has no meaningful performance or quality claim.
