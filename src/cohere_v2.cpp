@@ -2822,7 +2822,7 @@ struct decoded_piece {
 // sentence (the cut fell into a pause) starts with a capital: "in einem Netzwerk, Das hieß". Where the text
 // before a cut does not end a sentence and the text after it starts with a capital, decode
 // [cut - lead, cut + tail] once more with the same prompt and decoder settings, find the word after the cut
-// there (anchored by the word before it, core/boundary_casing.h) and take its letter case. Nothing else
+// there (anchored by the surrounding words, core/boundary_casing.h) and take its letter case. Nothing else
 // changes: the words, their timestamps and the token log-probs stay those of the chunk decode; the first
 // token's id is swapped for its recased spelling when the vocabulary has it. Ambiguity = no change.
 void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, const std::vector<int32_t>& prompt,
@@ -2846,7 +2846,11 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
                         bc::ends_sentence(prev.text) ? "sentence end" : "no capital");
             continue;
         }
-        const std::string old_word = bc::first_word(next.text), prev_word = bc::last_word(prev.text);
+        const auto next_words = bc::split_words(next.text), prev_words = bc::split_words(prev.text);
+        if (next_words.empty() || prev_words.empty())
+            continue;
+        const auto& old_word = next_words.front();
+        const auto& prev_word = prev_words.back();
         const auto t0 = std::chrono::steady_clock::now();
         const int a = std::max(0, next.a - (int)(c->boundary_lead_s * hp.sample_rate));
         const int b = std::min(n, next.a + (int)(c->boundary_tail_s * hp.sample_rate));
@@ -2860,7 +2864,7 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
             continue;
         }
         const std::string overlap = detok(c->m, ids);
-        const std::string new_word = bc::adopt_boundary_casing(old_word, prev_word, bc::split_words(overlap));
+        const std::string new_word = bc::adopt_boundary_casing(next_words, prev_words, bc::split_words(overlap));
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (log)
             fprintf(stderr, "%s: boundary %.2f s: '%s' | '%s' -> '%s' (overlap %.2f-%.2f s, %.0f ms: %s)\n", kTag,
