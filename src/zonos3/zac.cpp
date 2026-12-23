@@ -452,6 +452,7 @@ struct render_ctx {
     int layer = 0;                // next MOSS layer index into st->kc/vc
     bool encoder = false;         // independent lane, no streaming history
     bool input_bf16 = false;
+    std::map<std::pair<int, int>, ggml_tensor*> hist_idx{}; // GPU: (cpf, R) -> I32[R] rows of the exported history
 };
 } // namespace
 
@@ -467,7 +468,19 @@ static ggml_tensor* with_history(render_ctx& rc, ggml_tensor* x, int R) {
     ggml_tensor* hist = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, C, R);
     ggml_set_input(hist);
     ggml_tensor* xf = ggml_concat(ctx, hist, x, 1);
-    ggml_tensor* out = ggml_cont(ctx, ggml_view_2d(ctx, xf, C, R, xf->nb[1], (size_t)rc.n_valid * rc.cpf * xf->nb[1]));
+    ggml_tensor* out;
+    if (rc.m.is_gpu) {
+        // The rows [n_valid * cpf, n_valid * cpf + R) are an input set per chunk (decode_chunk), so one
+        // cached graph per width serves every n_valid.
+        ggml_tensor*& idx = rc.hist_idx[{rc.cpf, R}];
+        if (!idx) {
+            idx = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, R);
+            ggml_set_input(idx);
+        }
+        out = ggml_get_rows(ctx, xf, idx);
+    } else {
+        out = ggml_cont(ctx, ggml_view_2d(ctx, xf, C, R, xf->nb[1], (size_t)rc.n_valid * rc.cpf * xf->nb[1]));
+    }
     ggml_set_output(out);
     rc.hist_in.push_back(hist);
     rc.hist_out.push_back(out);
@@ -1164,6 +1177,11 @@ struct zac_model::zac_graph {
     ggml_cgraph* graph = nullptr;
     ggml_gallocr_t alloc = nullptr;
     std::vector<ggml_tensor*> ids, hist_in, hist_out;
+    struct hist_slice {
+        ggml_tensor* idx = nullptr; // I32[R]
+        int cpf = 0, R = 0;
+    };
+    std::vector<hist_slice> hist_idx;
     std::vector<ggml_tensor*> keep;  // partial graphs: [1, gf] 0/1 mask per residual codebook with missing cells
     ggml_tensor* res_bias = nullptr; // partial graphs: [latent, gf] per-frame residual bias
     ggml_tensor* spec[2] = {nullptr, nullptr}; // [n_fft + 2, 16*gf]
@@ -1270,6 +1288,8 @@ static std::shared_ptr<zac_model::zac_graph> build_decode_graph(const zac_model&
     }
     g->hist_in = std::move(rc.hist_in);
     g->hist_out = std::move(rc.hist_out);
+    for (const auto& kv : rc.hist_idx)
+        g->hist_idx.push_back({kv.second, kv.first.first, kv.first.second});
     g->conv_params = std::move(rc.conv_params); // deque move keeps the element addresses the custom ops hold
 
     bool ok;
@@ -1338,14 +1358,21 @@ static bool decode_chunk(const zac_model& m, zac_stream& st, const int32_t* code
         cb_missing.clear();
     std::shared_ptr<zac_model::zac_graph> g;
     if (m.is_gpu && !partial) {
-        auto& slot = m.graphs[{gf, n_valid}];
-        if (!slot || slot->kv_id != st.kv_id) {
-            slot.reset(); // release the old graph's buffers before allocating the new one
-            slot = build_decode_graph(m, st, gf, n_valid, cb_missing);
-            if (!slot)
-                return false;
+        for (auto it = m.graphs.begin(); it != m.graphs.end();) {
+            if (!it->second || it->second->kv_id != st.kv_id)
+                it = m.graphs.erase(it);
+            else
+                ++it;
         }
-        g = slot;
+        auto it = m.graphs.find(gf);
+        if (it != m.graphs.end()) {
+            g = it->second;
+        } else {
+            g = build_decode_graph(m, st, gf, n_valid, cb_missing);
+            if (!g)
+                return false;
+            m.graphs.emplace(gf, g);
+        }
     } else {
         g = build_decode_graph(m, st, gf, n_valid, cb_missing);
         if (!g)
@@ -1430,6 +1457,13 @@ static bool decode_chunk(const zac_model& m, zac_stream& st, const int32_t* code
         ggml_backend_tensor_set(si.mask, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
     }
     if (m.is_gpu) {
+        for (const auto& hs : g->hist_idx) {
+            g->col.resize((size_t)hs.R);
+            const int base = n_valid * hs.cpf;
+            for (int r = 0; r < hs.R; ++r)
+                g->col[(size_t)r] = base + r;
+            ggml_backend_tensor_set(hs.idx, g->col.data(), 0, (size_t)hs.R * sizeof(int32_t));
+        }
         for (size_t i = 0; i < g->hist_in.size(); ++i)
             ggml_backend_tensor_copy(st.hist[i], g->hist_in[i]);
     } else {
