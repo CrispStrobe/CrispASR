@@ -6943,6 +6943,51 @@ if(Python3_EXECUTABLE AND CRISPASR_BUILD_EXAMPLES)
     set_tests_properties(parakeet-schema-cli PROPERTIES LABELS "unit;parakeet" TIMEOUT 120)
 endif()
 
+# ─── Pokka TTS (bgub/pokka) — docs/pokka/PLAN.md ─────────────────────────────────
+# test-pokka-rng: the runtime's Threefry noise RNG vs upstream's seed-470 known answer (hermetic).
+add_executable(test-pokka-rng test-pokka-rng.cpp)
+target_include_directories(test-pokka-rng PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-pokka-rng PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-pokka-rng
+    TEST_SPEC "[pokka]"
+    PROPERTIES
+        LABELS unit
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+if (TARGET pokka-frontend)
+# test-pokka-frontend: normalizer / chunking / POS / BPE / regex / Unicode against upstream's Rust tests.
+add_executable(test-pokka-frontend test-pokka-frontend.cpp)
+target_link_libraries(test-pokka-frontend PRIVATE Catch2::Catch2WithMain pokka-frontend)
+catch_discover_tests(test-pokka-frontend
+    TEST_SPEC "[pokka]"
+    PROPERTIES
+        LABELS unit
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+# pokka-frontend-dump: corpus -> JSON lines of ids (tools/pokka_frontend_parity.py drives it).
+add_executable(pokka-frontend-dump pokka-frontend-dump.cpp)
+target_link_libraries(pokka-frontend-dump PRIVATE pokka-frontend)
+endif()
+if (TARGET pokka-tts)
+add_executable(test-pokka-tts-params test-pokka-tts-params.cpp)
+target_link_libraries(test-pokka-tts-params PRIVATE Catch2::Catch2WithMain pokka-tts)
+catch_discover_tests(test-pokka-tts-params
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;pokka"
+)
+# live: CRISPASR_MODEL_POKKA (model) and/or POKKA_FRONTEND_GGUF (converter --frontend-only)
+add_executable(test-pokka-tts-live test_pokka_tts_live.cpp)
+target_link_libraries(test-pokka-tts-live PRIVATE Catch2::Catch2WithMain pokka-tts)
+target_compile_definitions(test-pokka-tts-live PRIVATE POKKA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+if (NOT EXISTS "${PROJECT_SOURCE_DIR}/src/pokka_tts.cpp")
+    target_compile_definitions(test-pokka-tts-live PRIVATE POKKA_TTS_STUB=1)
+endif()
+catch_discover_tests(test-pokka-tts-live
+    TEST_SPEC "[live]"
+    PROPERTIES LABELS "live;pokka"
+)
+endif()
+
 # ─── test-btc-vocab — chord vocabulary + positional encoding (hermetic, unit)
 add_executable(test-btc-vocab test-btc-vocab.cpp)
 target_include_directories(test-btc-vocab PRIVATE ${PROJECT_SOURCE_DIR}/src)

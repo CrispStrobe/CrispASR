@@ -7,19 +7,37 @@ Stage 1 = **Pokka Mini, English**, end to end. Branch `feat/pokka-tts`.
 | piece | state | where |
 |---|---|---|
 | blueprint study | done (this file) | — |
-| C API contract | done (header only; runtime = backend lead) | `src/pokka_tts.h` |
-| converter | done, weight-free self-test passes (Mini + flagship) | `models/convert-pokka-to-gguf.py` |
-| reference dumper | done, smoke-tested on a shrunken random fork model | `tools/reference_backends/pokka.py` |
-| Kaggle job (convert F32/F16, 3 refs → fixtures, whisper) | see "Kaggle runs" below | `tools/ci-heavy/pokka_mini_job.py`, `tools/kaggle/pokka-mini-ref` |
-| English text frontend (C++) | see "Frontend" | `src/pokka_frontend.{h,cpp}` |
-| integration scaffolding | see "Integration" | CLI / factory / CMake / C-ABI / registry / diff |
-| runtime graph (backbone, flow head, Vocos) | **not started — backend lead** | `src/pokka_tts.cpp` |
+| C API contract | done (header); runtime = backend lead | `src/pokka_tts.h` |
+| converter | done; weight-free `--self-test` passes (Mini + flagship); `--frontend-only` writes the 12.6 MB assets GGUF | `models/convert-pokka-to-gguf.py` |
+| reference dumper | done; smoke-tested end to end on a shrunken random-init fork model (Prefix-LM self-check 0.0, Vocos stream == offline 5.9e-8) | `tools/reference_backends/pokka.py` |
+| Kaggle job (F32/F16 GGUF, 3 refs -> fixtures, whisper on the blueprint) | written; kernel push rate-limited (HTTP 429) at the time of writing — see "Kaggle runs" | `tools/ci-heavy/pokka_mini_job.py`, `tools/kaggle/pokka-mini-ref` |
+| English text frontend (C++) | done: token-id parity 100 % (412 lines x 4 varieties incl. chunk plans; 3000-line fuzz x 2) | `src/pokka_frontend.*`, `pokka_normalize.cpp`, `pokka_regex.*`, `pokka_unicode.*` |
+| noise RNG (MLX Threefry) | done, known-answer test | `src/pokka_rng.h`, `tests/test-pokka-rng.cpp` |
+| integration scaffolding | done (see "Integration"); runtime = stub that fails cleanly | CLI / factory / CMake / C-ABI / registry / quantize / diff / tests / docs |
+| runtime graph (backbone, flow head, Vocos) | **not started — backend lead** | `src/pokka_tts.cpp` (CMake picks it up automatically, replacing `pokka_tts_stub.cpp`) |
 
 ### Kaggle runs
 
 | kernel | version | result |
 |---|---|---|
-| `crispasr-pokka-mini-ref` (CPU) | v1 | pending |
+| `crispasr-pokka-mini-ref` (CPU) | v1 | push refused by Kaggle (HTTP 429 rate limit on kernel creation) 12:00–12:52 UTC; retry pending |
+
+### Integration (stage-1 scaffolding)
+
+| point | file | note |
+|---|---|---|
+| runtime | `src/pokka_tts.h`, `src/pokka_tts_stub.cpp` | stub: init returns NULL with a message |
+| libraries | `src/CMakeLists.txt` | `pokka-frontend` (no ggml), `pokka-tts` (runtime or stub), linked into `crispasr-lib` |
+| CLI adapter | `examples/cli/crispasr_backend_pokka_tts.cpp` | caps TTS + AUTO_DOWNLOAD + TEMPERATURE (no cloning cap until it works); forwards use_gpu |
+| factory / detect | `examples/cli/crispasr_backend.cpp`, `src/core/arch_backend_map.h` | names `pokka-tts` / `pokka` / `pokka-mini`; arch `pokka`; filename `*pokka*` |
+| caps table | `src/core/backend_caps_table.h` | hand-mirrored generator output (73984) |
+| long text | `examples/cli/crispasr_tts_chunking.cpp` | CLI/server sentence split bypassed: the library runs upstream's plan |
+| session C-ABI | `src/crispasr_c_api.cpp` | open, rate, list, set_voice (preset / .wav), synthesize (target -> source language), temperature/seed, free |
+| registry | `src/crispasr_model_registry.cpp` | `cstr/pokka-mini-GGUF/pokka-mini-q8_0.gguf` — **`tools/check-registry-urls.py` fails until that repo exists** (upload is gated on the lead's pass) |
+| quantizer | `examples/crispasr-quantize/main.cpp` | arch `pokka` keep-list + Vocos Q8_0 floor |
+| diff | `examples/cli/crispasr_diff_main.cpp` | `crispasr-diff pokka <model.gguf> <ref.gguf>` (frontend ids, teacher-forced stages, free-running) |
+| tests | `tests/test-pokka-{rng,frontend,tts-params}.cpp`, `tests/test_pokka_tts_live.cpp`, `tests/pokka-frontend-dump.cpp` | live: `CRISPASR_MODEL_POKKA`, `POKKA_FRONTEND_GGUF` |
+| bindings / docs | Go LDFLAGS (synced), Python/Go docstrings, README, `docs/tts.md`, `docs/architecture.md`, feature matrix | |
 
 ## Sources and pins
 

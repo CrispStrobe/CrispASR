@@ -60,6 +60,7 @@ add_executable(${TARGET}
     crispasr_backend_irodori_tts.cpp
     crispasr_backend_supertonic.cpp
     crispasr_backend_pocket_tts.cpp
+    crispasr_backend_pokka_tts.cpp
     crispasr_backend_csm.cpp
     crispasr_backend_parler.cpp
     crispasr_backend_fastpitch.cpp
@@ -451,6 +452,7 @@ target_link_libraries(${TARGET} PRIVATE
     irodori-tts
     supertonic-tts
     pocket-tts
+    pokka-tts
     csm-tts
     voxcpm2_tts
     m2m100

@@ -110,6 +110,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_irodori_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_supertonic_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_bark_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_pocket_tts_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_pokka_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_speecht5_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_dia_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_dots_tts_backend();
@@ -289,6 +290,8 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "pocket-tts-pt" || name == "pocket-tts-portuguese" || name == "pocket-tts-fr" ||
         name == "pocket-tts-french" || name == "phonon-31m-en" || name == "phonon-tts")
         return crispasr_make_pocket_tts_backend();
+    if (name == "pokka-tts" || name == "pokka" || name == "pokka_tts" || name == "pokka-mini")
+        return crispasr_make_pokka_tts_backend();
     if (name == "fastpitch" || name == "fastpitch-tts" || name == "fastpitch_tts")
         return crispasr_make_fastpitch_backend();
     if (name == "voxcpm2-tts" || name == "voxcpm2" || name == "voxcpm" || name == "voxcpm2_tts")
@@ -492,6 +495,7 @@ std::vector<std::string> crispasr_list_backends() {
         "pocket-tts-it",
         "pocket-tts-pt",
         "pocket-tts-fr",
+        "pokka-tts",
         "fastpitch",
         "kokoro",
         "melotts",
@@ -906,6 +910,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "f5-tts"; // #387 Raon-OpenTTS rides the f5-tts runtime
     if (contains_ci("pocket-tts") || contains_ci("pocket_tts") || contains_ci("pockettts"))
         return "pocket-tts";
+    if (contains_ci("pokka"))
+        return "pokka-tts";
     if (contains_ci("fastpitch"))
         return "fastpitch";
     if (contains_ci("bananamind"))

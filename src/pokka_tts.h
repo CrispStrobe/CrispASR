@@ -87,6 +87,9 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 // Full text -> 24 kHz mono PCM: split_text_for_tts chunking, per-chunk generation (seed + chunk index),
 // trim_chunk_silence, edge fades, sentence/paragraph pauses. Uses the voice set with pokka_tts_set_voice*
 // (default: the language/variety default preset). Returns malloc'd samples; free with pokka_tts_pcm_free().
+// language: "en" (stage 1), NULL/""/"auto" = "en"; a regional tag carries the variety ("en-GB" == language
+// "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
+// need no parsing of their own. All long-text orchestration lives here, not in the CLI / C-ABI adapters.
 float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                             int* out_n_samples);
 
@@ -114,8 +117,9 @@ int pokka_tts_sample_rate(struct pokka_tts_context* ctx); // always 24000
 // forced_noise (may be NULL): n_noise x 32, replayed as the per-frame noise (already * sqrt(temp)); frames
 //   beyond n_noise draw from the seeded RNG.
 // forced_latents (may be NULL): n_forced x 32 teacher forcing: frame k's backbone input is forced_latents[k-1]
-//   (bos_emb for k = 0) and generation stops after n_forced frames, so hidden / eos_logits are comparable
-//   row by row even where free-running latents diverge.
+//   (bos_emb for k = 0), generation runs exactly n_forced frames (no EOS stop), and the vocoder decodes the
+//   FORCED latents (de-normalised): hidden / eos_logits / latents are comparable row by row and every vocos_*
+//   stage is isolated from autoregressive drift.
 // voice_latents (may be NULL => current voice): n_voice x 32.
 // Returns the final audio (as stage "audio"; malloc'd, free with pokka_tts_pcm_free), NULL on error.
 typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);

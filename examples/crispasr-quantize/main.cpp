@@ -615,6 +615,16 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     //   - enc.blk.* matmuls (~100 M params, run once per utterance): Q8_0
     const bool is_lfm3_audio = (arch == "lfm3audio");
 
+    // Pokka TTS (bgub/pokka, arch "pokka"; policy in docs/pokka/PLAN.md). Quantize the backbone and flow-head
+    // mat-muls (flow_lm.transformer.*, flow_lm.flow_net.{cond_embed,res_blocks,final_layer.adaLN}) and the
+    // Vocos 2-D weights. Kept at source precision: the whole Mimi encoder (mimi.*, run once per cloned voice),
+    // voice presets (voice.*), frontend blobs (frontend.*, I8), the token embedding (upstream ships it F16),
+    // the latent-space projections at the model boundaries (input_linear, speaker_proj, flow input_proj and
+    // final_layer.linear: they map to/from the 32-dim latent whose scale the vocoder sees), the EOS head
+    // (out_eos: a raw logit thresholded at -4), and the time-embedding MLPs (only used for t_const).
+    // Floor: vocos.* at Q8_0 (upstream ships its vocoder Q8; ConvNeXt+iSTFT phase output is noise-sensitive).
+    const bool is_pokka = (arch == "pokka");
+
     // Mini-Omni2: Whisper-small encoder + whisperMLP adapter + Qwen2-0.5B LLM.
     // Only the LLM layers (llm.blk.*) should be quantized. Keep:
     //   - audio.* (Whisper encoder — conformer drift, same issue as canary)
@@ -1185,6 +1195,12 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             !(is_lfm3_audio &&
               (sname.find("enc.ds.") == 0 || sname.find("mel.") == 0 || sname.find("proj.") == 0 ||
                ends_with(".conv.kernel") || ends_with(".attn.gate.weight") || sname == "tts.depth.mask_embd")) &&
+            !(is_pokka && (sname.find("mimi.") == 0 || sname.find("voice.") == 0 || sname.find("frontend.") == 0 ||
+                           sname == "flow_lm.conditioner.embed.weight" || sname == "flow_lm.input_linear.weight" ||
+                           sname == "flow_lm.speaker_proj.weight" || sname.find("flow_lm.out_eos.") == 0 ||
+                           sname.find("flow_lm.flow_net.input_proj.") == 0 ||
+                           sname.find("flow_lm.flow_net.final_layer.linear.") == 0 ||
+                           sname.find(".time_embed.") != std::string::npos)) &&
             !(is_mini_omni2 &&
               (sname.find("audio.") == 0 || sname.find("adapter.") == 0 || sname.find("llm.token_embd") == 0)) &&
             !(is_omnivoice && (sname.find("audio_embd") == 0 || sname.find("audio_output") == 0 ||
@@ -1424,6 +1440,12 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             } else if (sname.find("enc.blk.") == 0 && target_types[i] != GGML_TYPE_Q8_0) {
                 target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
             }
+        }
+
+        // Pokka Vocos Q8_0 floor (see is_pokka note above).
+        if (is_pokka && should_quantize && sname.find("vocos.") == 0 && ggml_is_quantized(target_types[i]) &&
+            target_types[i] != GGML_TYPE_Q8_0) {
+            target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
         }
 
         // Chatterbox Multilingual V3 Q4 quality floor. The S3Tokenizer output

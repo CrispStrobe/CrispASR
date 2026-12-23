@@ -374,6 +374,12 @@ std::vector<std::string> crispasr_tts_plan_chunks_for_backend(const std::string&
     // conditioning rows per sentence and diverges from the reference prompt.
     if (backend_name.rfind("zonos3", 0) == 0)
         return {text};
+    // Pokka (bgub/pokka): pokka_tts_synthesize runs upstream's own long-text plan -- split_text_for_tts
+    // with the frontend's TOKEN counts (280 / min 25), seed + chunk index per chunk, trim_chunk_silence,
+    // 120-sample edge fades, 0.22 s / 0.45 s sentence / paragraph pauses (docs/pokka/PLAN.md). A second
+    // character-count sentence split here would shift every chunk seed and pause away from the reference.
+    if (backend_name.rfind("pokka", 0) == 0)
+        return {text};
 
     // omnivoice defaults to single-shot too, but keep an escape hatch: on a
     // GPU without CUDA-graph reuse (Metal/CPU) single-shot's ~2.7× attention

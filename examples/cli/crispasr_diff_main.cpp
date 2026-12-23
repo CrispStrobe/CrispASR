@@ -117,6 +117,8 @@
 #include "jais_asr.h"
 #include "lfm2_audio.h"
 #include "lfm3_audio.h"
+#include "pokka_frontend.h"
+#include "pokka_tts.h"
 #include "mini_omni2.h"
 #include "kyutai_stt.h"
 #include "nemotron.h"
@@ -2149,6 +2151,206 @@ static int synth(int argc, char** argv) {
 
 } // namespace lfm3_tts_diff
 
+// ---------------------------------------------------------------------------
+// pokka (bgub/pokka TTS): crispasr-diff pokka <model.gguf> <ref.gguf>
+//
+// The reference (tools/reference_backends/pokka.py) is the Pokka pocket-tts fork's FlowLMModel driven like
+// the Rust runtime's stream loop, with every frame's noise recorded. Three checks (docs/pokka/PLAN.md
+// "Stage contract"):
+//   0  frontend: pokka_fe::Frontend (loaded from the model GGUF) encodes the ref text with the ref
+//      language/variety -> must equal prompt_token_ids EXACTLY (runs even before the runtime exists)
+//   1  teacher-forced: pokka_tts_run_staged(ids, ref voice, forced noise = ref noise, forced latents = ref
+//      latents): every stage row by row -- prefix embeds (structural gate, cos > 0.99999), per-layer step 0,
+//      hidden / eos_logits / latents per frame, flow internals, and the Vocos stages on the ref latents
+//   2  free-running with the ref noise: frame count and the latents until the first divergence (an AR
+//      flow model amplifies rounding; judge the audio by TTS->ASR, not frame identity).
+// Float stages: per-row cosine + |mine| / |ref| (HARD RULE 2b). Env: CRISPASR_DIFF_USE_GPU=1,
+// CRISPASR_POKKA_DIFF_WAV=<prefix> writes <prefix>-forced.wav and <prefix>-free.wav (24 kHz).
+// ---------------------------------------------------------------------------
+namespace pokka_diff {
+
+struct Cap {
+    const crispasr_diff::Ref* ref = nullptr;
+    float thr = 0.999f;
+    int pass = 1;
+    int n_pass = 0, n_fail = 0, n_skip = 0;
+    std::set<std::string> seen;
+    std::vector<float> free_latents;
+    int free_frames = 0;
+};
+
+static void stage_cb(const char* stage_name, const float* data, int rows, int cols, void* ud) {
+    auto* c = static_cast<Cap*>(ud);
+    const std::string name = stage_name ? stage_name : "";
+    c->seen.insert(name);
+    if (c->pass == 2) {
+        if (name == "latents" && data && rows > 0 && cols == 32) {
+            c->free_latents.assign(data, data + (size_t)rows * cols);
+            c->free_frames = rows;
+        }
+        return;
+    }
+    const size_t n = (rows > 0 && cols > 0) ? (size_t)rows * (size_t)cols : 0;
+    if (!c->ref->has(name)) {
+        printf("[SKIP] %-18s [%d,%d]  (not in the reference archive)\n", name.c_str(), rows, cols);
+        c->n_skip++;
+        return;
+    }
+    auto expected = c->ref->get_f32(name);
+    if (!data || n == 0 || expected.second != n) {
+        printf("[FAIL] %-18s shape mismatch: mine %dx%d=%zu elements, ref %zu\n", name.c_str(), rows, cols, n,
+               expected.second);
+        c->n_fail++;
+        return;
+    }
+    if (name == "prompt_token_ids") {
+        size_t bad = n;
+        for (size_t i = 0; i < n && bad == n; ++i)
+            if (std::llround(data[i]) != std::llround(expected.first[i]))
+                bad = i;
+        printf("[%s] %-18s n=%zu  %s\n", bad == n ? "PASS" : "FAIL", name.c_str(), n, bad == n ? "exact" : "mismatch");
+        (bad == n ? c->n_pass : c->n_fail)++;
+        return;
+    }
+    // prefix embeddings are a pure table lookup / one matmul: the structural gate is tighter
+    const bool structural = name == "text_embeds" || name == "voice_embeds" || name == "prefix_embeds";
+    const float thr = structural ? 0.99999f : c->thr;
+    auto rep = c->ref->compare(name, data, n, crispasr_diff::Ref::COS_FIRST_DIM);
+    std::string extra;
+    if (name == "eos_logits") {
+        float worst = 0.0f;
+        for (size_t i = 0; i < n; i++)
+            worst = std::max(worst, std::fabs(data[i] - expected.first[i]));
+        extra = "max|d|=" + std::to_string(worst);
+    }
+    print_row(name.c_str(), rep, thr, extra.c_str());
+    printf("       |mine|_rms=%.4e  |ref|_rms=%.4e  ratio=%.4f\n", rep.rms_data, rep.rms_ref, rep.norm_ratio);
+    (rep.is_pass(thr) ? c->n_pass : c->n_fail)++;
+}
+
+static int run(const std::string& model_path, const std::string& ref_path) {
+    crispasr_diff::Ref ref;
+    if (!ref.load(ref_path)) {
+        fprintf(stderr, "crispasr-diff: failed to load reference '%s'\n", ref_path.c_str());
+        return 3;
+    }
+    const std::string text = ref.meta("text"), lang = ref.meta("language"), variety = ref.meta("variety");
+    printf("pokka: text=\"%s\"\n  language=%s variety=%s voice=%s seed=%s temperature=%s frames=%s (%s)\n",
+           text.c_str(), lang.c_str(), variety.empty() ? "(none)" : variety.c_str(), ref.meta("voice").c_str(),
+           ref.meta("seed").c_str(), ref.meta("temperature").c_str(), ref.meta("n_frames").c_str(),
+           ref.meta("stop_reason").c_str());
+    Cap cap;
+    cap.ref = &ref;
+
+    // ---- 0: frontend ----
+    std::vector<int32_t> ids;
+    {
+        pokka_fe::Frontend fe;
+        std::string err;
+        auto want = ref.get_f32("prompt_token_ids");
+        if (!fe.load_gguf(model_path, &err)) {
+            printf("[FAIL] frontend           cannot load from the model GGUF: %s\n", err.c_str());
+            cap.n_fail++;
+        } else {
+            try {
+                ids = fe.encode(lang.empty() ? "en" : lang, text, variety);
+            } catch (const std::exception& e) {
+                printf("[FAIL] frontend           %s\n", e.what());
+                cap.n_fail++;
+            }
+            std::vector<float> f(ids.begin(), ids.end());
+            stage_cb("prompt_token_ids", f.data(), 1, (int)f.size(), &cap);
+        }
+        if (ids.empty()) // fall back to the reference ids so the model stages can still be judged
+            for (size_t i = 0; i < want.second; i++)
+                ids.push_back((int32_t)std::lrint(want.first[i]));
+    }
+
+    bool quantized = false;
+    {
+        gguf_init_params mp = {true, nullptr};
+        if (gguf_context* g = gguf_init_from_file(model_path.c_str(), mp)) {
+            for (int64_t i = 0; i < gguf_get_n_tensors(g); ++i)
+                quantized |= ggml_is_quantized(gguf_get_tensor_type(g, i));
+            gguf_free(g);
+        }
+    }
+    cap.thr = quantized ? 0.99f : 0.999f;
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    if (const char* eg = std::getenv("CRISPASR_DIFF_USE_GPU"))
+        p.use_gpu = eg[0] == '1' || eg[0] == 't' || eg[0] == 'T' || eg[0] == 'y' || eg[0] == 'Y';
+    if (!ref.meta("temperature").empty())
+        p.temperature = (float)std::atof(ref.meta("temperature").c_str());
+    pokka_tts_context* ctx = pokka_tts_init_from_file(model_path.c_str(), p);
+    if (!ctx) {
+        printf("[FAIL] runtime            pokka_tts_init_from_file failed (runtime not available?)\n");
+        printf("\npokka summary: %d pass, %d fail, %d skip\n", cap.n_pass, cap.n_fail + 1, cap.n_skip);
+        return 1;
+    }
+    auto voice = ref.get_f32("voice_latents");
+    auto noise = ref.get_f32("noise");
+    auto lat = ref.get_f32("latents");
+    const int n_voice = (int)(voice.second / 32), n_noise = (int)(noise.second / 32), n_lat = (int)(lat.second / 32);
+    const char* wav_prefix = std::getenv("CRISPASR_POKKA_DIFF_WAV");
+    const int detail = 4;
+
+    // ---- 1: teacher-forced ----
+    printf("\n== pass 1: teacher-forced (ref noise + ref latents, %d frames) ==\n", n_lat);
+    int n_out = 0;
+    float* audio = pokka_tts_run_staged(ctx, ids.data(), (int)ids.size(), voice.first, n_voice, noise.first, n_noise,
+                                        lat.first, n_lat, detail, stage_cb, &cap, &n_out);
+    if (!audio) {
+        printf("[FAIL] run_staged         returned NULL (pass 1)\n");
+        cap.n_fail++;
+    } else {
+        if (wav_prefix)
+            lfm3_tts_diff::write_wav16(std::string(wav_prefix) + "-forced.wav", audio, n_out, 24000);
+        pokka_tts_pcm_free(audio);
+    }
+    for (const auto& t : ref.tensor_names())
+        if (t != "prompt_token_ids" && t != "voice_latents" && t != "noise" && !cap.seen.count(t)) {
+            printf("[FAIL] %-18s not delivered by pokka_tts_run_staged\n", t.c_str());
+            cap.n_fail++;
+        }
+
+    // ---- 2: free-running with the reference noise ----
+    printf("\n== pass 2: free-running (ref noise) ==\n");
+    cap.pass = 2;
+    audio = pokka_tts_run_staged(ctx, ids.data(), (int)ids.size(), voice.first, n_voice, noise.first, n_noise, nullptr,
+                                 0, 0, stage_cb, &cap, &n_out);
+    if (!audio) {
+        printf("[FAIL] run_staged         returned NULL (pass 2)\n");
+        cap.n_fail++;
+    } else {
+        if (wav_prefix)
+            lfm3_tts_diff::write_wav16(std::string(wav_prefix) + "-free.wav", audio, n_out, 24000);
+        pokka_tts_pcm_free(audio);
+        int first_div = -1;
+        const int common = std::min(cap.free_frames, n_lat);
+        for (int f = 0; f < common && first_div < 0; f++) {
+            double dot = 0, na = 0, nb = 0;
+            for (int j = 0; j < 32; j++) {
+                const double a = cap.free_latents[(size_t)f * 32 + j], b = lat.first[(size_t)f * 32 + j];
+                dot += a * b;
+                na += a * a;
+                nb += b * b;
+            }
+            if (dot / (std::sqrt(na * nb) + 1e-12) < 0.99)
+                first_div = f;
+        }
+        printf("[INFO] free-running        %d frames (ref %d); latents cos >= 0.99 for the first %d frames\n",
+               cap.free_frames, n_lat, first_div < 0 ? common : first_div);
+    }
+    pokka_tts_free(ctx);
+    printf("\npokka summary: %d pass, %d fail, %d skip\n", cap.n_pass, cap.n_fail, cap.n_skip);
+    return cap.n_fail ? 1 : 0;
+}
+
+} // namespace pokka_diff
+
 int main(int argc, char** argv) {
     // #333: madlad/t5 is a TEXT model — there is no audio to pass, so it is
     // dispatched before the 5-arg gate rather than made to carry a dummy path.
@@ -2164,6 +2366,9 @@ int main(int argc, char** argv) {
             return lfm3_tts_diff::synth(argc, argv);
         if (b == "lfm3-tts" || b == "lfm3_tts")
             return lfm3_tts_diff::run(argv[2], argv[3], argc >= 5 ? argv[4] : nullptr);
+        // Pokka TTS: text + voice + noise come from the reference; no input wav.
+        if (b == "pokka" || b == "pokka-tts")
+            return pokka_diff::run(argv[2], argv[3]);
         // #412. Dispatched here because its 3rd and 4th args are a fixture
         // DIRECTORY and an output DIRECTORY — the reference is a set of .npy
         // files on HF, not a ref.gguf, and there is no input wav (the clone
