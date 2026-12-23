@@ -50,6 +50,9 @@ encoder dominated each. These are not end-to-end speedup numbers.
 Both shadows preserved target IDs and EOS. No candidate alignment was found,
 so the verifier performed ordinary single-token steps. The existing head is
 not a viable draft on this test; do not enable it as a production accelerator.
+The draft lengths (2 and 80 tokens for a 26-token transcript) are implausible for
+a working CTC transcript of this clip, so check the draft construction before
+reading this as a property of the head.
 The extra encoder work and CTC construction exceeded avoided passes. Retain
 SPEC-03 for a bounded EN/DE/timestamp-on and long-clip diagnostic, but prioritize
 an independent, commercially cleared dedicated head. See [SPEC-04 rights
