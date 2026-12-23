@@ -5,7 +5,9 @@
 //   sandwich, gated attention, value residual, QK-norm, interleaved RoPE, GQA)   §3 Prefix-LM mask
 //   §4 out_norm / EOS / 1-step LSD flow head   §5 generation loop   §6 Pokka Vocos + 4-quarter iSTFT.
 //
-// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing.
+// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing; CRISPASR_POKKA_STEP_GRAPH=1 reuses one cached decode graph
+// per 32-position KV bucket instead of rebuilding it every frame; CRISPASR_POKKA_ISTFT=cpu uses the CPU DFT
+// instead of the in-graph iSTFT GEMM.
 
 #include "pokka_tts.h"
 
@@ -159,6 +161,17 @@ struct pokka_tts_context {
     int max_ctx = 0, n_past = 0;
     // persistent graph allocators
     ggml_gallocr_t ga_bb = nullptr, ga_voc = nullptr, ga_misc = nullptr;
+    // cached single-frame decode graph (input_linear + backbone + EOS + flow), rebuilt only when the KV
+    // length crosses a 32-position bucket; the K/V write position is a runtime input (ggml_set_rows).
+    struct {
+        ggml_context* ctx = nullptr;
+        ggml_cgraph* gf = nullptr;
+        int Lkb = 0;
+        ggml_tensor *lat_in = nullptr, *pos = nullptr, *idx = nullptr, *mask = nullptr, *nz = nullptr;
+        ggml_tensor *z = nullptr, *eos = nullptr, *lat = nullptr;
+    } sg;
+    ggml_gallocr_t ga_step = nullptr;
+    bool step_graph = false; // CRISPASR_POKKA_STEP_GRAPH=1: cached decode graph (default after the CPU bench)
 };
 
 // ===========================================================================
@@ -374,6 +387,8 @@ static bool load_model(pokka_tts_context* c, const char* path) {
             }
         ggml_backend_tensor_set(c->irfft_basis, bs.data(), 0, bs.size() * sizeof(float));
     }
+    if (const char* e = std::getenv("CRISPASR_POKKA_STEP_GRAPH"))
+        c->step_graph = std::strcmp(e, "1") == 0;
     if (const char* e = std::getenv("CRISPASR_POKKA_ISTFT"))
         c->istft_graph = std::strcmp(e, "cpu") != 0;
     // Mimi encoder (optional: only GGUFs converted with it support cloning)
@@ -489,6 +504,10 @@ struct stage_list {
 static bool ensure_kv(pokka_tts_context* c, int need) {
     if (c->kbuf && need <= c->max_ctx)
         return true;
+    if (c->sg.ctx) { // the cached step graph references the old KV tensors
+        ggml_free(c->sg.ctx);
+        c->sg.ctx = nullptr;
+    }
     if (c->kbuf)
         ggml_backend_buffer_free(c->kbuf);
     if (c->kctx)
@@ -522,26 +541,17 @@ struct step_out {
     std::vector<float> lat; // LAT
 };
 
-static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, int T, int P,
-                          const std::vector<float>& noise, step_out& out, pokka_tts_stage_cb cb, void* ud,
-                          bool layer_stages, bool flow_stages) {
-    const int D = c->D, HD = c->HD, NH = c->NH, NKV = c->NKV, n_past = c->n_past, Lk = n_past + T;
-    if (Lk > c->max_ctx)
-        return false;
-    ggml_context* g =
-        ggml_init({(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
-    ggml_cgraph* gf = ggml_new_graph_custom(g, 16384, false);
-    stage_list st{{}, g, gf, cb != nullptr};
-    ggml_tensor* inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, D, T);
-    ggml_set_input(inp);
-    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
-    ggml_set_input(pos);
-    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lk, T);
-    ggml_set_input(mask);
-    ggml_tensor* nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
-    ggml_set_input(nz);
+struct bb_outs {
+    ggml_tensor *z, *eos, *lat;
+};
+
+// Backbone + out_norm + EOS + flow head graph over x (D, T). Lk = KV length the attention reads (mask is
+// (Lk, T)); K/V of the T rows are written at n_past (static) or at the I64 rows kv_idx (runtime input).
+static bb_outs build_bb(pokka_tts_context* c, ggml_context* g, ggml_cgraph* gf, stage_list& st, ggml_tensor* x,
+                        ggml_tensor* pos, ggml_tensor* mask, ggml_tensor* nz, int T, int Lk, int n_past,
+                        ggml_tensor* kv_idx, bool layer_stages, bool flow_stages) {
+    const int D = c->D, HD = c->HD, NH = c->NH, NKV = c->NKV;
     const float scale = 1.0f / std::sqrt((float)HD);
-    ggml_tensor* x = inp;
     ggml_tensor* v0 = nullptr; // layer 0's raw V for these rows (value residual)
     for (int il = 0; il < c->L; il++) {
         const auto& l = c->layers[il];
@@ -573,12 +583,17 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
         k = ggml_rope_ext(g, k, pos, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, c->rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
                           0.0f);
         ggml_tensor *ck = c->kc[il], *cv = c->vc[il];
-        ggml_build_forward_expand(
-            gf, ggml_cpy(g, ggml_permute(g, k, 0, 2, 1, 3),
-                         ggml_view_3d(g, ck, HD, T, NKV, ck->nb[1], ck->nb[2], (size_t)n_past * ck->nb[1])));
-        ggml_build_forward_expand(
-            gf, ggml_cpy(g, ggml_permute(g, v, 0, 2, 1, 3),
-                         ggml_view_3d(g, cv, HD, T, NKV, cv->nb[1], cv->nb[2], (size_t)n_past * cv->nb[1])));
+        if (kv_idx) { // cached step graph: write position is a runtime input
+            ggml_build_forward_expand(gf, ggml_set_rows(g, ck, ggml_cont(g, ggml_permute(g, k, 0, 2, 1, 3)), kv_idx));
+            ggml_build_forward_expand(gf, ggml_set_rows(g, cv, ggml_cont(g, ggml_permute(g, v, 0, 2, 1, 3)), kv_idx));
+        } else {
+            ggml_build_forward_expand(
+                gf, ggml_cpy(g, ggml_permute(g, k, 0, 2, 1, 3),
+                             ggml_view_3d(g, ck, HD, T, NKV, ck->nb[1], ck->nb[2], (size_t)n_past * ck->nb[1])));
+            ggml_build_forward_expand(
+                gf, ggml_cpy(g, ggml_permute(g, v, 0, 2, 1, 3),
+                             ggml_view_3d(g, cv, HD, T, NKV, cv->nb[1], cv->nb[2], (size_t)n_past * cv->nb[1])));
+        }
         ggml_tensor* ka = ggml_view_3d(g, ck, HD, Lk, NKV, ck->nb[1], ck->nb[2], 0);
         ggml_tensor* va = ggml_view_3d(g, cv, HD, Lk, NKV, cv->nb[1], cv->nb[2], 0);
         ggml_tensor* qp = ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (HD, T, NH)
@@ -645,6 +660,29 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
     ggml_tensor* lat = ggml_add(g, nz, vel);
     ggml_set_output(lat);
     ggml_build_forward_expand(gf, lat);
+    return {z, eos, lat};
+}
+
+static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, int T, int P,
+                          const std::vector<float>& noise, step_out& out, pokka_tts_stage_cb cb, void* ud,
+                          bool layer_stages, bool flow_stages) {
+    const int D = c->D, n_past = c->n_past, Lk = n_past + T;
+    if (Lk > c->max_ctx)
+        return false;
+    ggml_context* g =
+        ggml_init({(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 16384, false);
+    stage_list st{{}, g, gf, cb != nullptr};
+    ggml_tensor* inp = ggml_new_tensor_2d(g, GGML_TYPE_F32, D, T);
+    ggml_set_input(inp);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, T);
+    ggml_set_input(pos);
+    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lk, T);
+    ggml_set_input(mask);
+    ggml_tensor* nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+    ggml_set_input(nz);
+    const bb_outs bo = build_bb(c, g, gf, st, inp, pos, mask, nz, T, Lk, n_past, nullptr, layer_stages, flow_stages);
+    ggml_tensor *z = bo.z, *eos = bo.eos, *lat = bo.lat;
 
     const bool ok = compute(c, gf, c->ga_bb, [&]() {
         ggml_backend_tensor_set(inp, x_in.data(), 0, (size_t)D * T * sizeof(float));
@@ -675,6 +713,65 @@ static bool backbone_step(pokka_tts_context* c, const std::vector<float>& x_in, 
     }
     ggml_free(g);
     return ok;
+}
+
+// One generated frame on the cached step graph: x = input_linear(lat_in) at position n_past.
+static bool decode_step(pokka_tts_context* c, const std::vector<float>& lat_in, const std::vector<float>& noise,
+                        step_out& out) {
+    auto& sg = c->sg;
+    const int n_past = c->n_past, Lk = n_past + 1, Lkb = std::min(c->max_ctx, ((Lk + 31) / 32) * 32);
+    if (Lk > c->max_ctx)
+        return false;
+    if (!sg.ctx || sg.Lkb != Lkb) {
+        if (sg.ctx)
+            ggml_free(sg.ctx);
+        sg.ctx = ggml_init(
+            {(size_t)8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false), nullptr, true});
+        ggml_context* g = sg.ctx;
+        sg.gf = ggml_new_graph_custom(g, 16384, false);
+        sg.Lkb = Lkb;
+        sg.lat_in = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+        sg.pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, 1);
+        sg.idx = ggml_new_tensor_2d(g, GGML_TYPE_I64, 1, 1);
+        sg.mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, Lkb, 1);
+        sg.nz = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->LAT, 1);
+        for (auto* t : {sg.lat_in, sg.pos, sg.idx, sg.mask, sg.nz})
+            ggml_set_input(t);
+        stage_list st{{}, g, sg.gf, false};
+        ggml_tensor* x = ggml_mul_mat(g, c->input_linear, sg.lat_in);
+        const bb_outs bo = build_bb(c, g, sg.gf, st, x, sg.pos, sg.mask, sg.nz, 1, Lkb, n_past, sg.idx, false, false);
+        sg.z = bo.z;
+        sg.eos = bo.eos;
+        sg.lat = bo.lat;
+        if (!c->ga_step)
+            c->ga_step = ggml_gallocr_new(ggml_backend_get_default_buffer_type(c->backend));
+        if (!c->ga_step || !ggml_gallocr_alloc_graph(c->ga_step, sg.gf)) {
+            ggml_free(sg.ctx);
+            sg.ctx = nullptr;
+            return false;
+        }
+    }
+    ggml_backend_tensor_set(sg.lat_in, lat_in.data(), 0, (size_t)c->LAT * sizeof(float));
+    const int32_t p = n_past;
+    const int64_t ix = n_past;
+    ggml_backend_tensor_set(sg.pos, &p, 0, sizeof(p));
+    ggml_backend_tensor_set(sg.idx, &ix, 0, sizeof(ix));
+    std::vector<float> mv(Lkb);
+    for (int k = 0; k < Lkb; k++)
+        mv[k] = k <= n_past ? 0.0f : -std::numeric_limits<float>::infinity();
+    ggml_backend_tensor_set(sg.mask, mv.data(), 0, mv.size() * sizeof(float));
+    ggml_backend_tensor_set(sg.nz, noise.data(), 0, (size_t)c->LAT * sizeof(float));
+    if (core_cpu_backend::is_cpu(c->backend))
+        core_cpu_backend::set_n_threads(c->backend, c->p.n_threads);
+    if (ggml_backend_graph_compute(c->backend, sg.gf) != GGML_STATUS_SUCCESS) {
+        fprintf(stderr, "pokka-tts: decode step compute failed\n");
+        return false;
+    }
+    out.hidden = read(sg.z);
+    out.eos = read(sg.eos)[0];
+    out.lat = read(sg.lat);
+    c->n_past = Lk;
+    return true;
 }
 
 // Prefix rows (PLAN §1): [bos_before_voice ; voice @ speaker_proj^T ; embed(ids)] -> (D, P) column-major.
@@ -1049,7 +1146,7 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
     int eos_trigger = -1;
     std::vector<float> x = prefix;
     x.insert(x.end(), step0.begin(), step0.end());
-    int T = P + 1;
+    std::vector<float> next; // previous frame's latent (backbone input of the next frame)
     for (int step = 0; step < max_steps; step++) {
         if (n_forced <= 0 && eos_trigger >= 0 && step >= eos_trigger + c->p.steps_after_eos)
             break;
@@ -1062,9 +1159,18 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
             std::fill(noise.begin(), noise.end(), 0.0f);
         }
         step_out so;
-        if (!backbone_step(c, x, T, step == 0 ? P : 0, noise, so, cb ? (pokka_tts_stage_cb)acc_cb : nullptr, &fa,
-                           step == 0 && cb != nullptr, cb != nullptr && step < flow_detail))
-            return false;
+        const bool stages = cb != nullptr && (step == 0 || step < flow_detail);
+        if (step > 0 && c->step_graph && !stages) {
+            if (!decode_step(c, next, noise, so))
+                return false;
+        } else {
+            if (step > 0 && !input_linear(c, next, x))
+                return false;
+            if (!backbone_step(c, x, step == 0 ? P + 1 : 1, step == 0 ? P : 0, noise, so,
+                               cb ? (pokka_tts_stage_cb)acc_cb : nullptr, &fa, step == 0 && cb != nullptr,
+                               cb != nullptr && step < flow_detail))
+                return false;
+        }
         noises.insert(noises.end(), noise.begin(), noise.end());
         hid.insert(hid.end(), so.hidden.begin(), so.hidden.end());
         eosv.push_back(so.eos);
@@ -1072,12 +1178,9 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
         if (eos_trigger < 0 && step >= c->p.min_steps_before_eos && so.eos > c->p.eos_threshold)
             eos_trigger = step;
         // next input: the normalised latent (teacher-forced when given)
-        std::vector<float> next = so.lat;
+        next = so.lat;
         if (forced_lat && step < n_forced)
             next.assign(forced_lat + (size_t)step * c->LAT, forced_lat + (size_t)(step + 1) * c->LAT);
-        if (step + 1 < max_steps && !input_linear(c, next, x))
-            return false;
-        T = 1;
     }
     const int F = (int)(lats.size() / c->LAT);
     if (cb) {
@@ -1221,7 +1324,9 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
 void pokka_tts_free(struct pokka_tts_context* c) {
     if (!c)
         return;
-    for (auto* ga : {c->ga_bb, c->ga_voc, c->ga_misc, c->ga_mimi})
+    if (c->sg.ctx)
+        ggml_free(c->sg.ctx);
+    for (auto* ga : {c->ga_bb, c->ga_voc, c->ga_misc, c->ga_mimi, c->ga_step})
         if (ga)
             ggml_gallocr_free(ga);
     if (c->kbuf)
