@@ -355,3 +355,38 @@ lfm_sandwich_norm}`; tensors (decode path; the encoder path is carried for futur
 `codec.dec.lin.{weight,bias}`, `codec.istft.window` (F32), and
 `codec.enc.*` / `codec.frontend.*` / `codec.to_q.*` / `codec.q_in.*` for the encoder side.
 Quantization: keep the codec at F16 (small, quality-critical).
+
+### TTS tools (branch `feat/lfm3-tts-tools`)
+
+- `models/convert-liquid-codec-to-gguf.py --input <LFM3-Audio or LFM3-Omni snapshot>` writes
+  `lfm3-liquid-codec-f16.gguf` (203 tensors: 100 decode path, 103 encode path). Both upstream repos
+  ship the same codec (identical LFS sha256 and safetensors header; config.json differs only in HF
+  default fields), so the GGUF is identical from either. The codec's LFM3 hyper-parameters are the
+  literals of `LiquidCodecConfig.lfm_config()` (not in config.json); the converter re-reads them from
+  `configuration_liquid_codec.py` by AST and the rename table from `modeling_liquid_codec.py`, and
+  refuses to convert if either changed. Two metadata keys beyond the list above:
+  `liquidcodec.encoder_conv_dim` and `liquidcodec.enc_lfm_layer_types` (the encoder trunk is
+  full attention at layers 2/4/6; `lfm_layer_types` is the decoder's, sliding window 30).
+  `liquidcodec.audio_eos_code` = 2016 = prod(fsq_levels) (the depth decoder's EOS, outside the codec
+  range). `--self-test` is weight-free (header + config + upstream sources).
+- Main converter: `lfm3audio.maskgit_schedule` (u32 array) and `lfm3audio.audio_eos_code` are written,
+  derived as `Lfm3AudioConfig.__post_init__` does (`[n // steps] * steps`, remainder on the last pass;
+  EOS = `audio_vocab_size - 1` for the training export). Files converted earlier lack them and the
+  runtime defaults them to the same `[4, 4, 4]` / 2016.
+- Reference: `tools/dump_reference.py --backend lfm3-tts` (`tools/reference_backends/lfm3_tts.py`;
+  text via `LFM3_TTS_TEXT` / `_LANGUAGE` / `_VOICE`, no input audio). The card's TTS recipe with greedy
+  speech codes (`audio_temperature=0`, penalty 1.1 / window 4096). Beyond the stages in
+  `src/lfm3_audio.h` it stores `tts_orders` (n_sampled x 12: the `torch.randperm` draw of EVERY sampled
+  frame, the end-of-audio frame included, so `forced_orders` must cover n_frames + 1 rows),
+  `tts_eos_frame`, and for bisecting `codec_fsq` (n, 48), `codec_q_out` (n, 256), `codec_upsampled`
+  (6n, 512). Codec only from given codes: `tools/reference_backends/lfm3_tts.py codec --codes ...`.
+- `crispasr-diff lfm3-tts <model.gguf> <ref.gguf> [codec.gguf]`: pass 1 generation (greedy, the ref's
+  system prompt, forced reveal orders; codes compared frame by frame), pass 2 codec decode of the ref's
+  codes. `crispasr-diff lfm3-tts-synth <model> <codec|-> <out.wav> <text> [language] [voice] [seed]`
+  synthesizes with the card's sampling settings.
+- Registry: every lfm3-audio row carries the codec as its companion (from its own GGUF repo); the
+  name is precision-pinned, so `--model-quant` never rewrites it.
+- Weight-free end-to-end check: `tests/test-lfm3-tts-tiny-parity.py`. Hosted run: `tools/kaggle/lfm3-tts-743`
+  (`tools/ci-heavy/lfm3_tts_job.py`).
+- Prompt note: the card's TTS example and locale list use "American English" / "British English";
+  `tts_system_prompt()` maps `en` to "English".

@@ -1780,6 +1780,374 @@ static int bt2_tts_guided_dump(const std::string& model_path, const std::string&
     return failures ? 1 : 0;
 }
 
+// ---------------------------------------------------------------------------
+// lfm3-tts (#743 speech output): crispasr-diff lfm3-tts <model.gguf> <ref.gguf> [codec.gguf]
+//
+// The reference (tools/reference_backends/lfm3_tts.py) is the model card's TTS
+// recipe with GREEDY speech codes and every MaskGIT reveal order recorded
+// (tts_orders). Two runtime passes:
+//   pass 1  generation: the ref's system prompt + text, temperature 0, the ref's
+//           repetition penalty / window, forced_orders = tts_orders. Judges the
+//           prompt ids (exact), tts_hidden_0, frame 0's depth_{in,out,logits}_<p>,
+//           tts_codes frame by frame (first differing frame / codebook), and the
+//           codec stages only if the codes came out identical.
+//   pass 2  codec only: forced_codes = the ref's tts_codes. Judges every codec_*
+//           stage independently of generation.
+// Float stages: per-row cosine + |mine| / |ref| (HARD RULE 2b). Codec path: the
+// third argument, else CRISPASR_LFM3_CODEC, else lfm3-liquid-codec-f16.gguf next
+// to the model. Env: CRISPASR_DIFF_USE_GPU=1; CRISPASR_LFM3_TTS_DIFF_WAV=<prefix>
+// writes <prefix>-gen.wav (pass 1) and <prefix>-codec.wav (pass 2), 24 kHz.
+// ---------------------------------------------------------------------------
+namespace lfm3_tts_diff {
+
+struct Cap {
+    const crispasr_diff::Ref* ref = nullptr;
+    float thr_lm = 0.999f, thr_codec = 0.999f;
+    int pass = 1;
+    bool codes_identical = false; // pass 1: set once tts_codes compared equal
+    int n_pass = 0, n_fail = 0, n_skip = 0;
+    std::set<std::string> seen;
+};
+
+static void write_wav16(const std::string& path, const float* x, int n, int sr) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f)
+        return;
+    auto u32 = [&](uint32_t v) { fwrite(&v, 4, 1, f); };
+    auto u16 = [&](uint16_t v) { fwrite(&v, 2, 1, f); };
+    fwrite("RIFF", 1, 4, f);
+    u32(36 + 2u * (uint32_t)n);
+    fwrite("WAVEfmt ", 1, 8, f);
+    u32(16);
+    u16(1);
+    u16(1);
+    u32((uint32_t)sr);
+    u32((uint32_t)sr * 2);
+    u16(2);
+    u16(16);
+    fwrite("data", 1, 4, f);
+    u32(2u * (uint32_t)n);
+    for (int i = 0; i < n; i++) {
+        const float v = std::max(-1.0f, std::min(1.0f, x[i]));
+        const int16_t s = (int16_t)std::lrint(v * 32767.0f);
+        fwrite(&s, 2, 1, f);
+    }
+    fclose(f);
+    printf("  wrote %s (%.2f s)\n", path.c_str(), n / (double)sr);
+}
+
+static void stage_cb(const char* stage_name, const float* data, int rows, int cols, void* ud) {
+    auto* c = static_cast<Cap*>(ud);
+    const std::string name = stage_name ? stage_name : "";
+    const bool codec = name.rfind("codec_", 0) == 0;
+    if (c->pass == 2 && !codec)
+        return; // pass 2 only judges the codec
+    c->seen.insert(name);
+    const size_t n = (rows > 0 && cols > 0) ? (size_t)rows * (size_t)cols : 0;
+    if (!c->ref->has(name)) {
+        printf("[SKIP] %-22s [%d,%d]  (reference not in archive)\n", name.c_str(), rows, cols);
+        c->n_skip++;
+        return;
+    }
+    auto expected = c->ref->get_f32(name);
+    if (name == "tts_codes") {
+        // frame by frame: the first differing frame / codebook, then how many frames agree overall
+        const int nc = cols > 0 ? cols : 12;
+        const int ref_rows = nc ? (int)(expected.second / (size_t)nc) : 0;
+        const int common = std::min(rows, ref_rows);
+        int first_f = -1, first_j = -1, same_frames = 0;
+        for (int f = 0; f < common; f++) {
+            bool same = true;
+            for (int j = 0; j < nc; j++) {
+                const long long a = std::llround(data[(size_t)f * nc + j]);
+                const long long b = std::llround(expected.first[(size_t)f * nc + j]);
+                if (a != b) {
+                    same = false;
+                    if (first_f < 0) {
+                        first_f = f;
+                        first_j = j;
+                    }
+                }
+            }
+            same_frames += same;
+        }
+        if (first_f < 0 && rows == ref_rows) {
+            printf("[PASS] %-22s %d frames x %d  exact\n", name.c_str(), rows, nc);
+            c->n_pass++;
+            c->codes_identical = true;
+        } else {
+            if (first_f >= 0)
+                printf("[FAIL] %-22s mine %d frames, ref %d: first difference at frame %d codebook %d "
+                       "(mine=%lld ref=%lld); %d/%d common frames identical\n",
+                       name.c_str(), rows, ref_rows, first_f, first_j,
+                       std::llround(data[(size_t)first_f * nc + first_j]),
+                       std::llround(expected.first[(size_t)first_f * nc + first_j]), same_frames, common);
+            else
+                printf("[FAIL] %-22s mine %d frames, ref %d: the common %d frames are identical, the lengths "
+                       "differ (end-of-audio frame decided differently)\n",
+                       name.c_str(), rows, ref_rows, common);
+            c->n_fail++;
+        }
+        return;
+    }
+    if (!data || n == 0 || expected.second != n) {
+        if (codec && c->pass == 1 && !c->codes_identical) {
+            printf("[SKIP] %-22s [%d,%d]  (generated codes differ from the ref; judged in pass 2)\n", name.c_str(),
+                   rows, cols);
+            c->n_skip++;
+            return;
+        }
+        printf("[FAIL] %-22s shape mismatch: mine %dx%d=%zu elements, ref %zu\n", name.c_str(), rows, cols, n,
+               expected.second);
+        c->n_fail++;
+        return;
+    }
+    if (name == "tts_prompt_token_ids") {
+        size_t bad = n;
+        for (size_t i = 0; i < n && bad == n; ++i)
+            if (std::llround(data[i]) != std::llround(expected.first[i]))
+                bad = i;
+        if (bad == n) {
+            printf("[PASS] %-22s n=%zu  exact\n", name.c_str(), n);
+            c->n_pass++;
+        } else {
+            printf("[FAIL] %-22s n=%zu  first mismatch at %zu: mine=%lld ref=%lld\n", name.c_str(), n, bad,
+                   std::llround(data[bad]), std::llround(expected.first[bad]));
+            c->n_fail++;
+        }
+        return;
+    }
+    if (codec && c->pass == 1 && !c->codes_identical) {
+        printf("[SKIP] %-22s (generated codes differ from the ref; judged in pass 2)\n", name.c_str());
+        c->n_skip++;
+        return;
+    }
+    auto rep = c->ref->compare(name, data, n, crispasr_diff::Ref::COS_FIRST_DIM);
+    const float thr = codec ? c->thr_codec : c->thr_lm;
+    std::string extra = c->pass == 2 ? "(pass 2: forced ref codes)" : "";
+    bool ok = rep.is_pass(thr);
+    if (name.rfind("depth_logits_", 0) == 0 && cols > 0) {
+        // per-codebook argmax agreement (the greedy decision the pass makes)
+        int agree = 0;
+        for (int r = 0; r < rows; r++) {
+            const float* a = data + (size_t)r * cols;
+            const float* b = expected.first + (size_t)r * cols;
+            agree += (std::max_element(a, a + cols) - a) == (std::max_element(b, b + cols) - b);
+        }
+        extra = "argmax agree " + std::to_string(agree) + "/" + std::to_string(rows);
+    }
+    print_row(name.c_str(), rep, thr, extra.c_str());
+    printf("       |mine|_rms=%.4e  |ref|_rms=%.4e  ratio=%.4f\n", rep.rms_data, rep.rms_ref, rep.norm_ratio);
+    (ok ? c->n_pass : c->n_fail)++;
+}
+
+static int run(const std::string& model_path, const std::string& ref_path, const char* codec_path) {
+    crispasr_diff::Ref ref;
+    if (!ref.load(ref_path)) {
+        fprintf(stderr, "crispasr-diff: failed to load reference '%s'\n", ref_path.c_str());
+        return 3;
+    }
+    auto meta_i = [&](const char* k, int d) {
+        const std::string v = ref.meta(k);
+        return v.empty() ? d : std::atoi(v.c_str());
+    };
+    auto meta_f = [&](const char* k, float d) {
+        const std::string v = ref.meta(k);
+        return v.empty() ? d : (float)std::atof(v.c_str());
+    };
+    const std::string mode = ref.meta("mode");
+    const std::string text = ref.meta("text"), sys = ref.meta("system_prompt");
+    const int n_frames = meta_i("n_frames", 0);
+    const bool eos = ref.meta("reached_audio_eos") == "True";
+    printf("lfm3-tts: ref mode=%s frames=%d (+EOS %s) temperature=%s penalty=%s window=%s\n", mode.c_str(), n_frames,
+           eos ? "yes" : "no", ref.meta("audio_temperature").c_str(), ref.meta("audio_repetition_penalty").c_str(),
+           ref.meta("audio_repetition_window").c_str());
+    if (mode == "tts" && meta_f("audio_temperature", 0.0f) != 0.0f)
+        printf("lfm3-tts: WARNING the reference sampled (temperature %s): a frame-by-frame code match is not "
+               "expected\n",
+               ref.meta("audio_temperature").c_str());
+
+    bool quantized = false;
+    {
+        gguf_init_params mp = {true, nullptr};
+        if (gguf_context* g = gguf_init_from_file(model_path.c_str(), mp)) {
+            for (int64_t i = 0; i < gguf_get_n_tensors(g); ++i)
+                quantized |= ggml_is_quantized(gguf_get_tensor_type(g, i));
+            gguf_free(g);
+        }
+    }
+    auto lp = lfm3_audio_context_default_params();
+    lp.n_threads = 4;
+    lp.verbosity = 0;
+    if (const char* eg = std::getenv("CRISPASR_DIFF_USE_GPU"))
+        lp.use_gpu = eg[0] == '1' || eg[0] == 't' || eg[0] == 'T' || eg[0] == 'y' || eg[0] == 'Y';
+    const char* wav_prefix = std::getenv("CRISPASR_LFM3_TTS_DIFF_WAV");
+
+    Cap cap;
+    cap.ref = &ref;
+    cap.thr_lm = quantized ? 0.99f : 0.999f;
+    cap.thr_codec = 0.999f; // the codec GGUF is F16 whatever the model's quant
+    printf("lfm3-tts: weights=%s  system prompt=\"%s\"\n  text=\"%s\"\n", quantized ? "quantized" : "F16/F32",
+           sys.c_str(), text.c_str());
+
+    auto open_ctx = [&]() -> lfm3_audio_context* {
+        lfm3_audio_context* ctx = lfm3_audio_init_from_file(model_path.c_str(), lp);
+        if (ctx && codec_path && *codec_path)
+            lfm3_audio_set_codec_path(ctx, codec_path);
+        return ctx;
+    };
+
+    // ---- pass 1: generation with the reference's reveal orders ----
+    if (mode == "tts") {
+        printf("\n== pass 1: generation (greedy, forced reveal orders) ==\n");
+        lfm3_audio_context* ctx = open_ctx();
+        if (!ctx) {
+            fprintf(stderr, "crispasr-diff: failed to load lfm3-audio model '%s'\n", model_path.c_str());
+            return 4;
+        }
+        auto p = lfm3_audio_tts_default_params();
+        p.system_prompt = sys.c_str();
+        p.temperature = 0.0f;
+        p.top_k = meta_i("audio_top_k", 128);
+        p.repetition_penalty = meta_f("audio_repetition_penalty", 1.1f);
+        p.repetition_window = meta_i("audio_repetition_window", 4096);
+        p.max_frames = n_frames + (eos ? 1 : 0); // the EOS frame must be sampled to end the run
+        p.seed = 1;
+        std::vector<int32_t> orders;
+        if (ref.has("tts_orders")) {
+            auto o = ref.get_f32("tts_orders");
+            for (size_t i = 0; i < o.second; i++)
+                orders.push_back((int32_t)std::lrint(o.first[i]));
+        }
+        const int n_orders = (int)(orders.size() / 12);
+        if (n_orders < p.max_frames)
+            printf("lfm3-tts: WARNING reference holds %d reveal orders for %d sampled frames\n", n_orders,
+                   p.max_frames);
+        int n_out = 0;
+        float* audio = lfm3_audio_tts_run_staged(ctx, text.c_str(), p, orders.empty() ? nullptr : orders.data(),
+                                                 n_orders, nullptr, 0, stage_cb, &cap, &n_out);
+        if (!audio) {
+            printf("[FAIL] tts_run_staged       returned NULL (pass 1)\n");
+            cap.n_fail++;
+        } else {
+            if (wav_prefix)
+                write_wav16(std::string(wav_prefix) + "-gen.wav", audio, n_out, 24000);
+            free(audio);
+        }
+        for (const char* s : {"tts_prompt_token_ids", "tts_hidden_0", "tts_codes"})
+            if (ref.has(s) && !cap.seen.count(s)) {
+                printf("[FAIL] %-22s not delivered by lfm3_audio_tts_run_staged\n", s);
+                cap.n_fail++;
+            }
+        for (const auto& t : ref.tensor_names())
+            if (t.rfind("depth_", 0) == 0 && !cap.seen.count(t)) {
+                printf("[FAIL] %-22s not delivered by lfm3_audio_tts_run_staged\n", t.c_str());
+                cap.n_fail++;
+            }
+        lfm3_audio_free(ctx);
+    }
+
+    // ---- pass 2: codec only, from the reference's codes ----
+    printf("\n== pass 2: codec decode of the reference codes ==\n");
+    {
+        std::vector<int32_t> codes;
+        if (ref.has("tts_codes")) {
+            auto o = ref.get_f32("tts_codes");
+            for (size_t i = 0; i < o.second; i++)
+                codes.push_back((int32_t)std::lrint(o.first[i]));
+        }
+        if (codes.empty()) {
+            printf("[FAIL] tts_codes              reference holds no codes; codec not judged\n");
+            cap.n_fail++;
+        } else {
+            lfm3_audio_context* ctx = open_ctx();
+            if (!ctx) {
+                fprintf(stderr, "crispasr-diff: failed to load lfm3-audio model '%s'\n", model_path.c_str());
+                return 4;
+            }
+            cap.pass = 2;
+            cap.seen.clear();
+            auto p = lfm3_audio_tts_default_params();
+            int n_out = 0;
+            float* audio = lfm3_audio_tts_run_staged(ctx, nullptr, p, nullptr, 0, codes.data(),
+                                                     (int)(codes.size() / 12), stage_cb, &cap, &n_out);
+            if (!audio) {
+                printf("[FAIL] tts_run_staged       returned NULL (pass 2)\n");
+                cap.n_fail++;
+            } else {
+                if (wav_prefix)
+                    write_wav16(std::string(wav_prefix) + "-codec.wav", audio, n_out, 24000);
+                free(audio);
+            }
+            for (const auto& t : ref.tensor_names()) {
+                const bool contract = t == "codec_embed" || t == "codec_out_norm" || t == "codec_lin" ||
+                                      t == "codec_audio" || t.rfind("codec_layer_", 0) == 0;
+                if (contract && !cap.seen.count(t)) {
+                    printf("[FAIL] %-22s not delivered by the codec decode\n", t.c_str());
+                    cap.n_fail++;
+                }
+            }
+            lfm3_audio_free(ctx);
+        }
+    }
+    printf("\nlfm3-tts summary: %d pass, %d fail, %d skip\n", cap.n_pass, cap.n_fail, cap.n_skip);
+    return cap.n_fail ? 1 : 0;
+}
+
+// crispasr-diff lfm3-tts-synth <model.gguf> <codec.gguf|-> <out.wav> <text> [language] [voice] [seed]
+// Plain synthesis through lfm3_audio_synthesize with the model card's sampling settings
+// (audio_temperature 1.0, top_k 128, repetition penalty 1.1 over 4096 frames) and the card's
+// system prompt "Perform TTS in <language> using a <voice> voice." passed verbatim. Driver for
+// roundtrip checks (no reference involved). Env overrides: CRISPASR_LFM3_TTS_TEMPERATURE,
+// _TOP_K, _MAX_FRAMES. "-" as codec = the runtime's default lookup.
+static int synth(int argc, char** argv) {
+    if (argc < 6) {
+        fprintf(stderr,
+                "usage: %s lfm3-tts-synth <model.gguf> <codec.gguf|-> <out.wav> <text> [language] [voice] "
+                "[seed]\n",
+                argv[0]);
+        return 2;
+    }
+    const std::string lang = argc >= 7 ? argv[6] : "American English";
+    const std::string voice = argc >= 8 ? argv[7] : "female";
+    const uint64_t seed = argc >= 9 ? std::strtoull(argv[8], nullptr, 10) : 0;
+    auto lp = lfm3_audio_context_default_params();
+    lp.n_threads = 4;
+    lp.verbosity = 1;
+    if (const char* eg = std::getenv("CRISPASR_DIFF_USE_GPU"))
+        lp.use_gpu = eg[0] == '1';
+    lfm3_audio_context* ctx = lfm3_audio_init_from_file(argv[2], lp);
+    if (!ctx)
+        return 4;
+    if (std::string(argv[3]) != "-")
+        lfm3_audio_set_codec_path(ctx, argv[3]);
+    auto p = lfm3_audio_tts_default_params();
+    const std::string sys = "Perform TTS in " + lang + " using a " + voice + " voice.";
+    p.system_prompt = sys.c_str();
+    p.seed = seed;
+    if (const char* e = std::getenv("CRISPASR_LFM3_TTS_TEMPERATURE"))
+        p.temperature = (float)std::atof(e);
+    if (const char* e = std::getenv("CRISPASR_LFM3_TTS_TOP_K"))
+        p.top_k = std::atoi(e);
+    if (const char* e = std::getenv("CRISPASR_LFM3_TTS_MAX_FRAMES"))
+        p.max_frames = std::atoi(e);
+    printf("lfm3-tts-synth: \"%s\" | %s | temperature %.2f top_k %d penalty %.2f window %d seed %llu\n", sys.c_str(),
+           argv[5], p.temperature, p.top_k, p.repetition_penalty, p.repetition_window, (unsigned long long)seed);
+    int n = 0;
+    float* audio = lfm3_audio_synthesize(ctx, argv[5], p, &n);
+    lfm3_audio_free(ctx);
+    if (!audio || n <= 0) {
+        fprintf(stderr, "lfm3-tts-synth: synthesis failed\n");
+        free(audio);
+        return 5;
+    }
+    write_wav16(argv[4], audio, n, 24000);
+    free(audio);
+    return 0;
+}
+
+} // namespace lfm3_tts_diff
+
 int main(int argc, char** argv) {
     // #333: madlad/t5 is a TEXT model — there is no audio to pass, so it is
     // dispatched before the 5-arg gate rather than made to carry a dummy path.
@@ -1789,6 +2157,12 @@ int main(int argc, char** argv) {
             return dia_diff::run(argv[2], argv[3]);
         if (b == "madlad" || b == "t5")
             return t5_translate_diff(argv[2], argv[3], /*verbosity=*/2);
+        // #743 speech output: text in (from the reference metadata), no input wav;
+        // optional 4th arg = the LiquidCodec companion GGUF.
+        if (b == "lfm3-tts-synth")
+            return lfm3_tts_diff::synth(argc, argv);
+        if (b == "lfm3-tts" || b == "lfm3_tts")
+            return lfm3_tts_diff::run(argv[2], argv[3], argc >= 5 ? argv[4] : nullptr);
         // #412. Dispatched here because its 3rd and 4th args are a fixture
         // DIRECTORY and an output DIRECTORY — the reference is a set of .npy
         // files on HF, not a ref.gguf, and there is no input wav (the clone
@@ -1812,6 +2186,7 @@ int main(int argc, char** argv) {
                 "kyutai-stt, parler-tts, moss-audio, madlad, dia\n"
                 "                (madlad/t5 is a text model: pass only <model.gguf> <reference.gguf>)\n"
                 "                (dia is text-only: pass <model.gguf> <reference.gguf>; optional DIA_CODEC)\n"
+                "                (lfm3-tts is text-only: <model.gguf> <reference.gguf> [liquid-codec.gguf])\n"
                 "  model.gguf    crispasr-compatible model weights\n"
                 "  reference.gguf  archive produced by tools/dump_reference.py\n"
                 "  audio.wav     16 kHz mono WAV\n",

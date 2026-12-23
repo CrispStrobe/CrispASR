@@ -374,6 +374,10 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # system turn (default "Perform ASR in English."). Needs transformers>=5.20.2.
     "lfm3-audio": "reference_backends.lfm3_audio",
     "lfm3-omni": "reference_backends.lfm3_omni",
+    # LFM3-Audio / LFM3-Omni speech output (#743 TTS): the card's TTS recipe with greedy speech codes,
+    # MaskGIT reveal orders recorded, LiquidCodec decode stages. Text-only input (LFM3_TTS_TEXT /
+    # _LANGUAGE / _VOICE env vars; LFM3_TTS_CODES = codec only). See reference_backends/lfm3_tts.py.
+    "lfm3-tts": "reference_backends.lfm3_tts",
     # Nemotron-3.5-ASR-Streaming: Cache-Aware FastConformer + RNN-T.
     # model_dir = nvidia/nemotron-3.5-asr-streaming-0.6b HF id or local .nemo.
     # Captures mel, pre-encode, and full encoder output for diff regression.
@@ -487,6 +491,10 @@ def load_audio_16k_mono(path: Path) -> np.ndarray:
 # GGUF writer — ONE tensor archive per dump
 # ---------------------------------------------------------------------------
 
+# Backends that take no input audio (--audio optional).
+TEXT_ONLY_BACKENDS = {"dia", "lfm3-tts"}
+
+
 def _to_contig_f32(arr: np.ndarray) -> np.ndarray:
     """Squeeze sentinel axes that GGUF's max-4D tensor limit can't accept,
     convert to float32, and make it C-contiguous."""
@@ -599,10 +607,11 @@ def main() -> None:
             print(f"  {name:10s}  -> tools/{mod_path.replace('.', '/')}.py")
         return
 
-    if not (args.backend and args.model_dir and args.output) or (args.backend != "dia" and not args.audio):
+    text_only = args.backend in TEXT_ONLY_BACKENDS
+    if not (args.backend and args.model_dir and args.output) or (not text_only and not args.audio):
         p.error("--backend, --model-dir and --output are required; "
-                "--audio is also required except for text-only dia "
-                "(unless --list-backends is set)")
+                "--audio is also required except for text-only "
+                f"{sorted(TEXT_ONLY_BACKENDS)} (unless --list-backends is set)")
 
     mod = _resolve_backend(args.backend)
 
@@ -617,9 +626,9 @@ def main() -> None:
                          f"has empty DEFAULT_STAGES and --stages is empty)")
 
     # Load audio
-    if args.backend == "dia":
+    if text_only:
         audio = np.empty(0, dtype=np.float32)
-        print("Text-only Dia input; audio is unused.")
+        print(f"Text-only {args.backend} input; audio is unused.")
     else:
         print(f"Loading audio: {args.audio}")
         audio = load_audio_16k_mono(args.audio)
@@ -672,7 +681,7 @@ def main() -> None:
         "model_dir": str(args.model_dir.resolve()),
         "audio":    str(args.audio.resolve()) if args.audio else "",
         "n_samples": int(len(audio)),
-        "sample_rate": 0 if args.backend == "dia" else 16000,
+        "sample_rate": 0 if text_only else 16000,
         "generated_text": str(captures.pop("generated_text", "")) if "generated_text" in captures else "",
     }
     # Any other str-typed captures get routed into metadata too so the

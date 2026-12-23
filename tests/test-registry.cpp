@@ -175,6 +175,44 @@ TEST_CASE("registry: lfm3-audio defaults to Q4_K and resolves Q8_0/F16", "[unit]
     REQUIRE(e.backend == "lfm3-audio");
 }
 
+TEST_CASE("registry: lfm3-audio rows carry the F16 LiquidCodec companion for speech output", "[unit][registry]") {
+    // #743 TTS: the runtime loads lfm3-liquid-codec-f16.gguf from next to the model, so -m auto must
+    // fetch it with every lfm3-audio / lfm3-omni file, from that model's own GGUF repo, and
+    // --model-quant must not rename it (the codec is published at F16 only).
+    const std::string codec = "lfm3-liquid-codec-f16.gguf";
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("lfm3-audio", e));
+    REQUIRE(e.companion_filename == codec);
+    REQUIRE(e.companion_url == "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/" + codec);
+    REQUIRE(e.companion_approx_size == "~150 MB");
+    for (const char* q : {"q4_k", "q8_0", "f16"}) {
+        REQUIRE(crispasr_registry_lookup("lfm3-audio", e, q));
+        REQUIRE(e.companion_filename == codec);
+        REQUIRE(e.companion_url == "https://huggingface.co/cstr/lfm3-audio-2b-GGUF/resolve/main/" + codec);
+    }
+    for (const char* q : {"q8_0", "f16"}) {
+        const std::string name = std::string("lfm3-omni-2b-") + q + ".gguf";
+        REQUIRE(crispasr_registry_lookup_by_filename(name, e));
+        REQUIRE(e.companion_filename == codec);
+        REQUIRE(e.companion_url == "https://huggingface.co/cstr/lfm3-omni-2b-GGUF/resolve/main/" + codec);
+        REQUIRE(crispasr_registry_lookup_by_filename(name, e, "f16"));
+        REQUIRE(e.companion_filename == codec);
+    }
+    // the companion itself resolves by name, and only by its one published name
+    REQUIRE(crispasr_registry_lookup_by_filename(codec, e));
+    REQUIRE(e.backend == "lfm3-audio");
+    REQUIRE(e.url.find("/" + codec) != std::string::npos);
+    REQUIRE_FALSE(crispasr_registry_lookup_by_filename("lfm3-liquid-codec-q8_0.gguf", e, "q8_0"));
+    // a quant-suffixed companion that is NOT pinned still follows --model-quant
+    REQUIRE(crispasr_registry_lookup("chatterbox", e, "q4_k"));
+    REQUIRE(e.companion_filename == "chatterbox-v3-s3gen-q4_k.gguf");
+    // the default bundle lists the codec as the companion artifact
+    CrispasrRegistryBundle b;
+    REQUIRE(crispasr_registry_default_bundle("lfm3-audio", b));
+    REQUIRE(b.artifacts.size() >= 2);
+    REQUIRE(b.artifacts[1].filename == codec);
+}
+
 TEST_CASE("registry: lfm3-omni files resolve by name on the lfm3-audio backend", "[unit][registry]") {
     CrispasrRegistryEntry e;
     // -m auto stays LFM3-Audio; the Omni rows come after it.
