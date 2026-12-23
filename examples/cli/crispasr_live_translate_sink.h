@@ -19,6 +19,7 @@
 #pragma once
 
 #include "crispasr_live_translate.h"
+#include "crispasr_translate_history.h"
 
 #include <algorithm>
 #include <chrono>
@@ -177,6 +178,10 @@ public:
     // caller's thread in sync mode) — never concurrently with itself.
     using translate_fn = std::function<std::string(const std::string& text, const progress_fn& progress)>;
 
+    // A translator that also takes the history window (crispasr_translate_history.h).
+    using history_translate_fn = std::function<std::string(
+        const std::string& text, const std::vector<translate_pair>& history, const progress_fn& progress)>;
+
     lt_sink(const lt_sink_config& cfg, translate_fn fn) : cfg_(cfg), translate_(std::move(fn)), committer_(cfg.commit) {
         if (!cfg_.sync)
             worker_ = std::thread([this] { run(); });
@@ -212,6 +217,36 @@ public:
         reviser_ = std::move(fn);
         if (reviser_ && !cfg_.sync && !rev_worker_.joinable())
             rev_worker_ = std::thread([this] { run_reviser(); });
+    }
+
+    // Translation history (`--translate-history N`): every committed
+    // sentence is translated by `fn` with the last committed (source,
+    // translation) pairs, at most `max_pairs` of them and `max_chars`
+    // characters in all. Drafts are translated with the same window but never
+    // enter it, and a draft's translation is reused for its committed
+    // sentence only when the window has not changed since the draft was made
+    // (otherwise the commit would show a translation made with another
+    // history). The window is for this sink's language pair. Call before the
+    // first partial; max_pairs == 0 leaves the sink as it is.
+    void set_history(history_translate_fn fn, size_t max_pairs, size_t max_chars) {
+        if (!fn || max_pairs == 0)
+            return;
+        std::lock_guard<std::mutex> lk(hist_mu_);
+        hist_translate_ = std::move(fn);
+        history_ = translate_history(max_pairs, max_chars);
+        history_.set_languages(cfg_.src_lang, cfg_.tgt_lang);
+    }
+
+    // Forget the history window (a new session). Any thread.
+    void reset_history() {
+        std::lock_guard<std::mutex> lk(hist_mu_);
+        history_.reset();
+    }
+
+    // A copy of the window, oldest first. Any thread.
+    std::vector<translate_pair> history_pairs() {
+        std::lock_guard<std::mutex> lk(hist_mu_);
+        return history_.pairs();
     }
 
     lt_sink(const lt_sink&) = delete;
@@ -618,11 +653,25 @@ private:
 
     void execute(const job& j) {
         const auto t0 = clock::now();
-        // Already translated ahead of time? Then it costs nothing now.
+        // The history window this translation sees (translator thread only
+        // changes it, below; reset_history may clear it from another thread).
+        std::vector<translate_pair> hist;
+        uint64_t hist_gen = 0;
+        bool with_history = false;
+        {
+            std::lock_guard<std::mutex> lk(hist_mu_);
+            if (hist_translate_) {
+                with_history = true;
+                hist = history_.pairs();
+                hist_gen = history_.generation();
+            }
+        }
+        // Already translated ahead of time — with the same history? Then it
+        // costs nothing now.
         std::string ready;
         if (!j.draft) {
             std::lock_guard<std::mutex> lk(mu_);
-            if (!spec_tr_.empty() && spec_src_ == j.text) {
+            if (!spec_tr_.empty() && spec_src_ == j.text && spec_hist_gen_ == hist_gen) {
                 ready = spec_tr_;
                 ++reused_;
             }
@@ -639,8 +688,15 @@ private:
                 }
             };
         }
-        std::string tr = ready.empty() ? translate_(j.text, progress) : ready;
+        std::string tr = !ready.empty() ? ready
+                         : with_history ? hist_translate_(j.text, hist, progress)
+                                        : translate_(j.text, progress);
         const auto t1 = clock::now();
+        // Only a committed sentence's translation becomes history.
+        if (with_history && !j.draft) {
+            std::lock_guard<std::mutex> lk(hist_mu_);
+            history_.commit(cfg_.src_lang, cfg_.tgt_lang, j.text, tr);
+        }
         const double mt_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         const double lag_ms = std::chrono::duration<double, std::milli>(t1 - j.arrived).count();
 
@@ -650,6 +706,7 @@ private:
             // commit while this was running, and then this IS its translation.
             spec_src_ = j.text;
             spec_tr_ = tr;
+            spec_hist_gen_ = hist_gen;
             // Stale if the tail moved on to different text while we worked.
             if (tail_src_.compare(0, j.text.size(), j.text) != 0)
                 return;
@@ -685,12 +742,15 @@ private:
         if (!pending_.empty() && pending_.front().id == j.id)
             pending_.pop_front();
         if (cfg_.output == lt_output::json) {
+            // "history": how many earlier pairs this translation saw (only
+            // with --translate-history, so other output stays as it was).
+            const std::string hist_field = with_history ? ",\"history\":" + std::to_string(hist.size()) : "";
             fprintf(cfg_.out,
                     "{\"type\":\"translation\",\"utterance_id\":%lld,\"sentence_id\":%d,\"text\":\"%s\","
                     "\"translation\":\"%s\",\"source_lang\":\"%s\",\"target_lang\":\"%s\",\"t\":%.3f,"
-                    "\"mt_ms\":%.0f,\"lag_ms\":%.0f}\n",
+                    "\"mt_ms\":%.0f,\"lag_ms\":%.0f%s}\n",
                     (long long)j.utterance_id, j.id, esc(j.text).c_str(), esc(tr).c_str(), esc(cfg_.src_lang).c_str(),
-                    esc(cfg_.tgt_lang).c_str(), j.t_audio, mt_ms, lag_ms);
+                    esc(cfg_.tgt_lang).c_str(), j.t_audio, mt_ms, lag_ms, hist_field.c_str());
             fflush(cfg_.out);
             return;
         }
@@ -1048,12 +1108,18 @@ private:
     std::string prev_tail_src_;    // the open text of the previous partial, for agreed_source
     std::string spec_src_;         // last text translated ahead of time, and its translation
     std::string spec_tr_;
+    uint64_t spec_hist_gen_ = 0; // history generation spec_tr_ was translated with
     int reused_ = 0;
     int live_rows_ = 0;
     std::vector<double> mt_ms_;
     double mt_avg_ms_ = 0.0; // running average over committed sentences
     std::vector<double> lag_ms_;
     std::thread worker_;
+    // Translation history (set_history). The translator thread reads and
+    // commits; reset_history may come from any thread.
+    std::mutex hist_mu_;
+    history_translate_fn hist_translate_;
+    translate_history history_;
     // Slow pass.
     translate_fn reviser_;
     recognize_fn recognize_;

@@ -246,6 +246,16 @@ regression test against `samples/jfk.wav`:
     LM + DPM-Solver++ + σ-VAE decoder.
   - **StyleTTS2 / iSTFTNet** (kokoro): BERT + ProsodyPredictor
     + iSTFTNet decoder, single-shot (no AR).
+  - **Continuous-latent Prefix-LM + LSD + Vocos** (pokka-tts, WIP):
+    bgub/pokka. A 12L (Mini) / 28L transformer with RMSNorm 4-norm
+    sandwich blocks, gated attention, value residual, QK-norm and GQA
+    attends bidirectionally over `[bos, voice latents, text]` and
+    causally over generated frames; a one-step LSD flow head turns each
+    hidden state + noise into a 32-dim Mimi latent (12.5 Hz), and Pokka
+    Vocos (ConvNeXt at 100 Hz + 4-quarter iSTFT, n_fft 960 / hop 240)
+    renders 24 kHz. Single GGUF incl. voices and the English frontend
+    (C++ port of upstream's Rust normalizer / lexicon / POS tagger).
+    See [`docs/pokka/PLAN.md`](pokka/PLAN.md).
 - **Text-to-text translation**:
   - **m2m100** (also runs WMT21 dense-24-wide-en-x via the same
     runtime — see `--backend m2m100-wmt21`): SentencePiece BPE
@@ -497,7 +507,7 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   q8_0_4x8 layout; single-thread encoder -13..15%, decode -10%; parity 56/58, CER 0.019%).
   The CLI skips both timestamp heads when no output uses times. The OpenAI-compatible server
   also skips them for text and default JSON requests. With timestamps enabled at startup, it runs
-  them for timestamped responses, diarization, and strict word-timestamp requirements. **CUDA** (T4, 2026-11-28): BATCH=8 and BATCH_BEAM are the default (-30% on 153 s audio, transcripts identical); DIRECT_CONV and KSTEP are slower there and stay opt-in. Vulkan is opt-in until measured. `CRISPASR_COHERE_V2_CPU_BLAS` sends the encoder's F16/F32-weight matmuls to ggml's BLAS backend: the default on Apple CPUs (Accelerate; M1 Nano 25 s F16 -66%, Q8_0 -7% more), opt-in elsewhere (x86 OpenBLAS: F16 +17%, Q8_0 -9% single-thread). On x86 with OpenBLAS (Skylake VPS, Nano 25 s, single thread) it is a loss for F16 (encoder +17%) and -9% for Q8_0; 4-thread runs were too noisy to judge, so it stays opt-in on x86. `CRISPASR_COHERE_V2_MATMUL_F32=1` (opt-in, all backends) tags the
+  them for timestamped responses, diarization, and strict word-timestamp requirements. **CUDA** (T4, 2026-11-28): BATCH=8 and BATCH_BEAM are the default (-30% on 153 s audio, transcripts identical); DIRECT_CONV and KSTEP are slower there and stay opt-in. **Vulkan** (Radeon 780M, RADV, 2026-12-23): ENC_FLASH, FUSED_GLU, GQA_BROADCAST, VIEW_KV, GRAPH_CACHE, BATCH=8 and BATCH_BEAM are the default (2B Q8_0, 208 German clips identical). DIRECT_CONV is opt-in: it saves another 4–5% but changed 3 of the 208. With it, 183 s audio took −32% and beam-5 −65%. Other Vulkan GPUs are unmeasured. `CRISPASR_COHERE_V2_CPU_BLAS` sends the encoder's F16/F32-weight matmuls to ggml's BLAS backend: the default on Apple CPUs (Accelerate; M1 Nano 25 s F16 -66%, Q8_0 -7% more), opt-in elsewhere (x86 OpenBLAS: F16 +17%, Q8_0 -9% single-thread). On x86 with OpenBLAS (Skylake VPS, Nano 25 s, single thread) it is a loss for F16 (encoder +17%) and -9% for Q8_0; 4-thread runs were too noisy to judge, so it stays opt-in on x86. `CRISPASR_COHERE_V2_MATMUL_F32=1` (opt-in, all backends) tags the
   weight matmuls GGML_PREC_F32 (Cohere's precision notes: the 2B SwiGLU product into the FFN down
   projection peaks ~44k). It has no effect on CPU. On M1 Metal, the 2B F16 A/B produced identical
   transcripts, matched two fewer boundary timestamps exactly (920/942 vs 922/942), and increased

@@ -1,0 +1,412 @@
+The quick brown fox jumps over the lazy dog.
+In 2026, lightweight speech models can finally run locally at real-time speed.
+Hello from Pokka Mini.
+Hello in my cloned voice!
+The first audio arrives before the sentence ends.
+Dr. Chen read the report at 3:45 PM and will read it again tomorrow.
+Dr. Chen scheduled the follow-up at 3:45 PM on Oct. 14, 2026 in Suite 402B.
+Meeting on Mon, Oct. 15, 2026 at 3:30 PM.
+Q3 revenue was $1,482.50, up 37.5%.
+Order 48213907 ships on 14/03 and arrives in 3-5 days.
+Call 020 7946 0018 between 9-5 to confirm booking AB-4471-Z.
+Refund of €42 for order #773102 was issued on 09/10.
+Your flight BA-2490 departs at 07:05 from gate B12.
+Version 2.4.1 adds 3 fixes and 12 new icons.
+The speed limit is 80-100 km/h on that road.
+The sum 12 + 8 = 20 is correct.
+The train leaves at 14:30 from platform 3 and takes 2h 15.
+Check report_final_v3.pdf at status.example.com.
+Add 3/4 cup and 1/2 teaspoon.
+This is not even a date.It's just two people.
+I have 1 apple, 2 pears, and 13 grapes.
+There were 101 dalmatians in the movie.
+The population reached 8,045,311,447 people last year.
+She paid $5 for coffee and $12.99 for lunch.
+The car costs £23,500 or roughly €27,000.
+He won ¥1,000,000 in the lottery.
+The company raised $2.5 million in seed funding.
+Their valuation hit $3B after the round.
+Prices start at US$49 per month.
+The budget is $1.2bn for the next fiscal year.
+A refund of $0.99 was credited.
+Exactly $1.00 was left in the jar.
+Tickets cost $40-60 depending on the seat.
+Inflation fell to 3.2% in March.
+Unemployment rose by 0.5% to 4.1%.
+About 99.9% of the files were recovered.
+The temperature dropped to -12 °C overnight.
+It was 72°F and sunny in San Diego.
+Water boils at 100 °C at sea level.
+The package weighs 2.4 kg and measures 30 cm across.
+Run 5 km before breakfast and 10 km on Sundays.
+The laptop has 16 GB of memory and a 512 GB drive.
+Download speeds reach 940 Mbps on fiber.
+The engine produces 300 kW at peak.
+A 60 W bulb uses more energy than a 9 W LED.
+The patient took 50 mg twice a day.
+Pour 250 ml of milk into the bowl.
+The room is 25 m² with a 3 m ceiling.
+Sound levels exceeded 85 dB near the stage.
+The latency dropped from 120ms to 45ms.
+The signal runs at 2.4 GHz and 5 GHz.
+He ran 26.2 miles in 3 hours.
+The box is 4 ft wide and 2 yd long.
+Add 8 oz of flour and 2 lbs of sugar.
+The speed of light is about 300,000 km/s.
+The car accelerates at 3.5 m/s² from a standstill.
+We drove at 65 mph on the highway.
+The shop opens at 9am and closes at 5pm.
+Lunch is served from 11:30 to 2:00.
+The meeting runs 14:00-16:00 every Tuesday.
+Wake me up at 6:05 a.m. please.
+The concert starts at 8 p.m. sharp.
+It happened at 12:00 exactly.
+The store is open Mon-Fri, 9am to 5pm; closed Sat–Sun.
+Due by Fri at 5pm; let's meet on Wed or next Sun.
+Tues. at noon works, or Thurs. morning.
+Born Jan 3rd, 1998 and graduated Dec 2026.
+Submitted on 15 Oct 2026 and 3rd Jan.
+See you in Oct. We will review in Jan.
+Q4 runs Oct–Dec; Q1 runs Jan-Mar.
+October 1, 2026 and May 2026.
+The Sun rose while Jan Smith and Jun Takahashi sat quietly.
+He met Jan. They will wed in the sun.
+The contract was signed on 2026-03-14 in Geneva.
+The deadline is 12/31/2026 at midnight.
+Her birthday is on 05/06 this year.
+The card expires 08/27.
+The invoice dated 15.11.2026 is overdue.
+The 1990s were a decade of rapid change.
+Music from the 1960s still sells well.
+The 2000s brought smartphones.
+It was the 1st, 2nd, and 3rd attempt.
+She finished 21st out of 300 runners.
+This is the 100th anniversary edition.
+World War II ended in 1945.
+The treaty was signed in 1648.
+The year 2000 problem was overblown.
+In 2010 the app had 1,000 users.
+Founded in 1805, the company survived two centuries.
+The novel is set in 1900 London.
+Mr. Smith and Mrs. Jones met Ms. Brown at the gala.
+Prof. Adams teaches at the university.
+Gen. Patton led the Third Army.
+St. Louis is on the Mississippi.
+She lives at 221 Baker St. in London.
+The office is on Fifth Ave. near the park.
+Martin Luther King Jr. gave a famous speech.
+Apples vs. oranges is an old debate.
+Bring snacks, drinks, etc. to the party.
+Use a fruit, e.g. an apple or a pear.
+Only one option works, i.e. the second one.
+The trip takes approx. 3 hours.
+See Fig. 3 and Vol. 2 for details.
+Acme Inc. merged with Globex Corp. last week.
+She earned her Ph.D. in physics.
+The FBI and the CIA share some data.
+NASA launched a new telescope.
+The CEO spoke to CNN about AI and GPU supply.
+My PC has a fast CPU and SSD.
+Send the PDF via the API by noon.
+The USB drive holds MP3 and MP4 files.
+NATO and the UN held talks in NYC.
+The LED display shows HTML errors.
+We use SQL, XML, and YAML every day.
+The DNA test came back negative.
+The patient had an MRI and an ECG.
+He works for IBM in the HR department.
+FYI the ETA is around 5pm.
+The CO2 and H2O levels were measured.
+Our B2B sales beat B2C sales in Q2.
+They shot the film in 4K and 3D.
+The new phone supports 5G and 4G.
+The model runs in FP16 and INT8.
+THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG.
+STOP RIGHT THERE AND LISTEN TO ME.
+WARNING: DO NOT TOUCH THE WIRES.
+The BBC and NPR reported the story.
+The KPI dashboard tracks ROI and GDP.
+Visit https://www.example.com/docs for more information.
+Email support@example.com with your order number.
+Go to www.pokka.dev/getting-started today.
+The file is located at /var/log/app/error.log.
+Open Documents/backup_2026.zip to restore.
+Edit nginx.conf and restart the server.
+The image logo_dark@2x.png looks sharp.
+Install version 10.0.19045 or later.
+The router uses 192.168.1.1 by default.
+Upgrade to v2.4 for the new features.
+Release 3.1 fixed the login bug.
+Call 555-123-4567 for support.
+Dial +44 20 7946 0958 from abroad.
+The French office is at +33 6 77 90 04 56.
+My extension is 0412.
+Your tracking number is 1Z 999 AA1 01 2345 6784.
+Policy 123 456 789 expires next year.
+The serial number is KTR7A38.
+Order #A12 and #KX-300 shipped together.
+The code 2026-0417 refers to the batch.
+Room 101A is on the left.
+Gate B14 is closed for repairs.
+Seat 12C is by the window.
+Platform 9B serves the express train.
+She owns a PS5 and an S24.
+The X1 and T2 models are discontinued.
+He was born in 1987 and moved in 2003.
+COVID-19 changed how we work.
+Support is available 24/7.
+Mix 1½ cups of flour with ¾ cup of water.
+Use ½ teaspoon of salt.
+The value x ≥ 3 satisfies the inequality.
+The error is ±2 mm.
+The room measures 3 × 4 meters.
+The answer is 2× faster.
+I'll be there soon.
+You're going to love this.
+They've already left.
+We'd rather stay home.
+She's the best player on the team.
+It's raining, isn't it?
+Don't forget your keys.
+I can't believe it's not butter.
+The dog's bone is buried in the yard.
+James's car is parked outside.
+The children's toys are everywhere.
+The boss's office is upstairs.
+A well-known author wrote a long-term plan.
+The state-of-the-art system is user-friendly.
+My mother-in-law visited last weekend.
+The twenty-first century began in 2001.
+I read a book yesterday.
+I read books every day.
+Please read the instructions carefully.
+She has read every novel in the series.
+The lead singer held a lead pipe.
+Lead the team to victory.
+They live in a live music venue.
+We will live here forever.
+The wind is strong today.
+Wind the clock before bed.
+A tear rolled down her cheek.
+Don't tear the paper.
+He plays the bass guitar.
+We caught a bass in the lake.
+Please close the door.
+We sat close to the stage.
+I need to record this song.
+He set a world record.
+The present was wrapped in gold.
+I will present the findings tomorrow.
+Do you object to the plan?
+The object fell off the shelf.
+Wait a minute.
+The particle is minute.
+Polish the silver before dinner.
+She is learning Polish in Warsaw.
+I used to live in Boston.
+He used a hammer to fix it.
+She does her homework after school.
+The does grazed in the meadow.
+The wound healed slowly.
+He wound the rope around the post.
+The desert is hot and dry.
+Don't desert your friends.
+They had a row about money.
+Row the boat across the lake.
+She took a bow after the show.
+He tied a bow on the gift.
+I am content with the result.
+The content of the article is good.
+The project is behind schedule.
+Project your voice to the back.
+I refuse to give up.
+Take the refuse to the curb.
+You need a permit to park here.
+They permit pets in the cabin.
+The farm sells fresh produce.
+These factories produce steel.
+The subject of the email is unclear.
+Don't subject him to that.
+The contract expires in May.
+Muscles contract during exercise.
+The invalid password was rejected.
+He cared for an invalid relative.
+The entrance is around the corner.
+The music will entrance the audience.
+Close the window and separate the papers.
+The two separate rooms share a bath.
+We estimate the cost at $500.
+The estimate was too high.
+She will graduate in June.
+He is a graduate of MIT.
+They advocate for clean water.
+She is an advocate for children.
+The bear went over the mountain.
+Bear with me for a moment.
+The house is on the hill.
+They house refugees in the shelter.
+What is the use of that?
+We use the kitchen every day.
+Excuse me, may I pass?
+That is no excuse for being late.
+The duck can duck under the bridge.
+The bandage was wound around the wound.
+Does he know that the does are back?
+The soldier decided to desert his dessert in the desert.
+They were too close to the door to close it.
+The insurance was invalid for the invalid.
+She did not object to the object.
+There was a row among the oarsmen about how to row.
+I did not intend to subject the subject to a test.
+The dove dove into the bushes.
+He would lead if he could get the lead out.
+After a number of injections my jaw got number.
+The ad hoc committee met once.
+We felt a sense of déjà vu.
+It was a fait accompli by then.
+That was a terrible faux pas.
+The status quo cannot continue.
+The coup d'état failed within a day.
+Bon appétit, everyone!
+We are en route to the airport.
+The café served crème brûlée.
+She is a naïve but brilliant student.
+The résumé lists three jobs.
+Zoë and Chloë visited Noël.
+"Are you coming?" she asked.
+'Yes,' he replied, 'I am.'
+“Smart quotes” should be handled too.
+He said — and I quote — “never again.”
+The results were mixed; some improved, others didn't.
+Wait... what just happened?
+Really?! That's amazing!
+The list includes: apples, pears, and plums.
+(This sentence is in parentheses.)
+[Editor's note: see below.]
+She whispered, "It's over."
+The price is twenty-five dollars.
+Hyphen-separated-words-are-fun.
+Use the semicolon; it's useful.
+Ellipses… are also characters.
+The em dash—like this—adds emphasis.
+The en dash in 2020–2024 marks a range.
+A slash/backslash test.
+50/50 odds are fair.
+The ratio was 3:2 in our favor.
+The score was 21-17 at halftime.
+I'm 100 percent sure.
+He scored 2 goals in 3 games.
+Chapter 12 begins on page 340.
+Section 4.2 explains the method.
+Item 7 is out of stock.
+Number 10 Downing Street is famous.
+No. 5 is the best seller.
+The first 3 rows are reserved.
+Only 7 of the 12 jurors agreed.
+The library holds over 1,000,000 books.
+The galaxy is 2.5 million light years away.
+A trillion dollars is a lot of money.
+The debt reached 31,400,000,000,000 dollars.
+The ID is 123456789012.
+Pi is approximately 3.14159.
+The ratio is 0.618 approximately.
+Multiply 7 by 8 to get 56.
+Subtract 15 - 9 to get 6.
+Each ticket is 1/3 off today.
+She ran 5k on Saturday.
+The jacket costs $79.95 plus tax.
+Gas is $3.49 a gallon.
+The bill came to £1.50.
+The fee is €0.50 per transaction.
+They spent $10k on the remodel.
+A $5m grant funded the lab.
+The deal was worth £2bn.
+Bitcoin dropped below $40,000.
+Stocks fell 2.3% on Monday.
+The interest rate is 6.75% APR.
+The battery lasts 12 hours.
+Charge it for 30 minutes.
+The flight takes 1h 45 min.
+The movie runs 2h 10m.
+It's been 3 weeks since the launch.
+Over 50 people attended.
+Exactly 1 person showed up.
+There are 0 errors in the log.
+The temperature was -40 degrees.
+The index fell to -3.5 points.
+The elevation is 8,849 meters.
+Mount Everest is 29,032 ft tall.
+The marathon record is 2:00:35.
+The countdown reached 10, 9, 8, 7.
+Press 1 for English or 2 for Spanish.
+The combination is 4-8-15-16-23-42.
+Use the code SAVE20 at checkout.
+Flight UA 901 was delayed.
+The bus number is 42A.
+Take Route 66 west.
+Highway I-95 runs along the coast.
+The model T was produced by Ford.
+The F1 race starts at 3pm.
+He drives a BMW X5.
+The iPhone 15 Pro has a USB-C port.
+Windows 11 requires TPM 2.0.
+Python 3.12 is faster than 3.8.
+The GPT-4 model was released in 2023.
+The A4 paper size is common in Europe.
+Vitamin B12 and D3 are important.
+The F-35 is a fighter jet.
+Apollo 11 landed on the Moon in 1969.
+The R2-D2 droid beeped happily.
+An MBA from NYU opened doors for her.
+The NFL, NBA, and MLB are big leagues.
+He joined the NAACP in college.
+The WHO issued new guidelines.
+UNESCO protects world heritage sites.
+The SWAT team arrived quickly.
+Use a VPN on public Wi-Fi.
+The JPEG and GIF files were corrupted.
+The SIM card fits in the tray.
+I forgot my PIN again.
+The RAM upgrade helped a lot.
+The DIY project took all weekend.
+RSVP by Friday, please.
+The TV show airs on HBO.
+The UK and the US signed a deal.
+The EU passed a new law.
+I live in the USA but work in the UK.
+The NYPD patrols the subway.
+The UFO sighting was a weather balloon.
+He has an IQ of 130.
+Is it AM or PM?
+OK, let's go.
+Hi! How are you?
+Yes. No. Maybe.
+Thanks.
+Good morning, everyone. Welcome to today's session. We have a lot to cover, so let's get started right away. First, a quick review of last week's results.
+The history of the region is long and complicated. Settlers arrived in the 1600s, built farms along the river, and traded with the people who already lived there. By 1850 the town had a school, two churches, and a newspaper. Today it is home to about 12,000 people.
+Machine learning models are trained on large datasets. They learn patterns from examples rather than explicit rules. When the data is biased, the model can be biased too, which is why careful evaluation matters.
+To make the sauce, melt 2 tbsp of butter in a pan. Add 1 cup of cream and simmer for 5 minutes. Season with salt and pepper, then stir in ½ cup of grated cheese.
+Dear Mr. Thompson,\nThank you for your letter of March 3rd. We have reviewed your request and are pleased to confirm your appointment for Tuesday, April 9 at 10:30 AM.\nSincerely, The Team
+The weather today will be mostly sunny with a high of 75°F. Tonight, expect clear skies and a low near 58°F. Tomorrow brings a 40% chance of afternoon showers.
+In the beginning God created the heaven and the earth. And the earth was without form, and void; and darkness was upon the face of the deep.
+It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity.
+Four score and seven years ago our fathers brought forth on this continent a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal.
+To be, or not to be, that is the question: whether 'tis nobler in the mind to suffer the slings and arrows of outrageous fortune, or to take arms against a sea of troubles.
+The quarterly report shows revenue of $4.2 million, up 15% from last year, while costs fell 3%. Net income was $1.1M, or $0.42 per share. The board approved a dividend of $0.10.
+Please call me at 555-867-5309 or email jenny@example.org before 5pm EST on Friday, Dec. 20.
+Our new office at 1600 Amphitheatre Pkwy opens on 01/15/2027; the old one at 500 W 2nd St. closes Dec 31.
+Rain, rain, go away; come again another day.
+Peter Piper picked a peck of pickled peppers.
+She sells seashells by the seashore.
+How much wood would a woodchuck chuck if a woodchuck could chuck wood?
+I scream, you scream, we all scream for ice cream.
+A journey of a thousand miles begins with a single step.
+All that glitters is not gold.
+Actions speak louder than words.
+Knowledge is power.
+Time flies when you're having fun.
+Better late than never.
+The early bird catches the worm.
+Don't count your chickens before they hatch.
+Every cloud has a silver lining.
+Practice makes perfect.

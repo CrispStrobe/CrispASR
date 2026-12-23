@@ -1436,6 +1436,15 @@ constexpr Entry k_registry[] = {
     {"phonon-31m-en", "phonon-31m-en-f16.gguf",
      "https://huggingface.co/cstr/phonon-31m-en-GGUF/resolve/main/phonon-31m-en-f16.gguf",
      "~83 MB"},
+    // bgub/pokka Pokka Mini: Prefix-LM backbone + 1-step LSD flow head + Pokka Vocos, 24 kHz; one GGUF with
+    // the Mimi encoder, 30 built-in voice presets, tokenizer and English frontend assets
+    // (models/convert-pokka-to-gguf.py). Weights Apache-2.0; the embedded presets are CC0-1.0 / CC-BY-4.0 /
+    // Apache-2.0 with per-voice attribution in the GGUF (pokka.voices.*). Parity + roundtrip results:
+    // docs/pokka/PLAN.md "Runtime status".
+    {"pokka-tts", "pokka-mini-q8_0.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-q8_0.gguf",
+     "~207 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
+     "https://huggingface.co/bgub/pokka)"},
     // IndexTTS-1.5: GPT-2 AR mel-code generator + BigVGAN vocoder.
     // Voice cloning via Conformer+Perceiver conditioning on reference audio.
     // Two-file setup: GPT (mel codes) + BigVGAN (vocoder). Q8_0 recommended

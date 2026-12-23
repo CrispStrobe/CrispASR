@@ -27,7 +27,7 @@ Last reviewed: 2026-07-11.
 | LFM2-Audio | ✔ native (ASR + TTS) | ✔ via mtmd | — |
 
 **CrispASR: 62 ASR backend families** (all native, single GGUF per model;
-plus 72 TTS backends, translation, punctuation, LID — see the README
+plus 73 TTS backends, translation, punctuation, LID — see the README
 model table for the full list incl. canary-qwen, MOSS/Qwen3-Omni-based,
 SenseVoice, Paraformer, OmniASR, mega-asr, higgs-stt, mimo-asr)
 **llama.cpp: 7 audio models** (via libmtmd, mmproj-style split GGUF)

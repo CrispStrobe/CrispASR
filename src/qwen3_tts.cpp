@@ -1217,6 +1217,8 @@ ggml_cgraph* build_graph_embed_audio(qwen3_tts_context* c, int n_tokens) {
 ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_tokens, int fixed_kv_len = 0,
                                    ggml_context* arena_ctx = nullptr);
 
+static void qwen3_maybe_disable_vk_q8_act(ggml_cgraph* gf);
+
 // Code-predictor forward with persistent KV cache.
 //
 // Same Qwen3 backbone as the talker (Q/K-norm + SwiGLU + flash-attn +
@@ -1355,6 +1357,7 @@ ggml_cgraph* build_graph_code_pred_kv(qwen3_tts_context* c, int n_past, int n_to
     ggml_tensor* logits = ggml_mul_mat(ctx0, eff_lm, cur);
     ggml_set_name(logits, "logits");
     ggml_build_forward_expand(gf, logits);
+    qwen3_maybe_disable_vk_q8_act(gf);
     if (!arena_ctx) {
         ggml_free(ctx0);
     }
@@ -1382,6 +1385,33 @@ static bool code_pred_reserve_sched(qwen3_tts_context* c, ggml_backend_sched_t s
     }
     c->cp_sched_reserved = true;
     return true;
+}
+
+// On Vulkan, asymmetric quantized weights (such as Q4_K) with Q8_1 activation
+// quantization read block_q8_1.ds.y (FP16 block sum), which can overflow to
+// +inf on Qwen3-0.6B outlier channels and produce NaN at code_pred step 0.
+// Setting GGML_PREC_F16 on src1 skips Q8_1 activation quantization for
+// non-Q8_0 quantized weights (routing T<=2 to dmmv_q*_f32 while preserving
+// KHR_coopmat F16 for T>1 prefill and keeping symmetric Q8_0 on dp4a).
+static void qwen3_maybe_disable_vk_q8_act(ggml_cgraph* gf) {
+#if defined(GGML_USE_VULKAN) && !defined(GGML_USE_METAL) && !defined(GGML_USE_CUDA)
+    static const bool s_allow_q8 = []() {
+        const char* s = crispasr_env::get("CRISPASR_QWEN3_TTS_ALLOW_Q8_ACT");
+        return s && (s[0] == '1' || s[0] == 'y' || s[0] == 'Y');
+    }();
+    if (s_allow_q8) {
+        return;
+    }
+    for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
+        ggml_tensor* t = ggml_graph_node(gf, i);
+        if (t->op == GGML_OP_MUL_MAT && t->src[0] && ggml_is_quantized(t->src[0]->type) &&
+            t->src[0]->type != GGML_TYPE_Q8_0) {
+            ggml_prec_set_src(t, GGML_PREC_F16, 1);
+        }
+    }
+#else
+    (void)gf;
+#endif
 }
 
 // Talker forward with persistent KV cache.
@@ -1489,6 +1519,7 @@ ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_token
     ggml_tensor* logits = ggml_mul_mat(ctx0, c->talker.codec_head_w, cur);
     ggml_set_name(logits, "logits");
     ggml_build_forward_expand(gf, logits);
+    qwen3_maybe_disable_vk_q8_act(gf);
     // Caller-supplied arena (bucket cache) outlives this function; only free
     // the locally-init'd context.
     if (!arena_ctx) {

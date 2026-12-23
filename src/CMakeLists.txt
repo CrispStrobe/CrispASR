@@ -2454,6 +2454,28 @@ if(NOT MSVC)
 endif()
 
 # ---------------------------------------------------------------------------
+# pokka — bgub/pokka (Pokka / Pokka Mini TTS, continuous Mimi latents + Pokka Vocos, 24 kHz).
+# pokka-frontend is pure text processing (normalizer, lexicon, POS tagger, BPE; no ggml).
+# ---------------------------------------------------------------------------
+add_library(pokka-frontend STATIC
+            pokka_frontend.h pokka_frontend.cpp pokka_normalize.cpp pokka_frontend_util.h
+            pokka_regex.h pokka_regex.cpp pokka_unicode.h pokka_unicode.cpp pokka_unicode_data.h pokka_rng.h)
+set_target_properties(pokka-frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(pokka-frontend PUBLIC .)
+target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
+if(NOT MSVC)
+    target_compile_options(pokka-frontend PRIVATE -O2)
+endif()
+add_library(pokka-tts STATIC pokka_tts.h pokka_tts.cpp)
+set_target_properties(pokka-tts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(pokka-tts PUBLIC .)
+target_compile_features   (pokka-tts PUBLIC cxx_std_17)
+target_link_libraries     (pokka-tts PUBLIC pokka-frontend crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+if(NOT MSVC)
+    target_compile_options(pokka-tts PRIVATE -O3)
+endif()
+
+# ---------------------------------------------------------------------------
 # parler-tts — Parler TTS prompt-conditioned TTS (T5 + MusicGen decoder + DAC)
 # ---------------------------------------------------------------------------
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/parler_tts.cpp")
@@ -3489,6 +3511,9 @@ if (TARGET f5-tts)
 endif()
 if (TARGET pocket-tts)
     target_link_libraries(crispasr-lib PUBLIC pocket-tts)
+endif()
+if (TARGET pokka-tts)
+    target_link_libraries(crispasr-lib PUBLIC pokka-tts)
 endif()
 if (TARGET bert-encoder)
     target_link_libraries(crispasr-lib PUBLIC bert-encoder)

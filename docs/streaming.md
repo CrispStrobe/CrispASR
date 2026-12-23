@@ -580,14 +580,78 @@ They are CLI options: the session C API has no translation-LLM surface
 (its translators are m2m100 / Marian / MADLAD), so there is nothing to
 mirror there.
 
-Not wired up: the card's **translation history** (earlier source/translation
-pairs placed between `context` and `glossary`, so the model keeps word
-choices consistent across a document). The prompt builder supports it
-(`crispasr_plamo::options::history`, tested against the card's example), but
-feeding the live pipeline's committed translations back as history needs the
-sentence sink to tell committed sentences from drafts, and a draft's
-translation is reused for the committed sentence, so both would have to see
-the same history. That is a follow-up.
+#### Translation history
+
+`--translate-history N` gives each translation the last N translated
+sentences — source and translation, oldest first — as the card's PFML3
+history, placed between `context` and `glossary`. The model then keeps
+word choices consistent and can resolve what an earlier sentence
+established: an omitted subject, a pronoun, a word with two readings. It is
+off by default (N = 0), and then every prompt and every output is exactly
+as without the flag. Where the earlier sentences come from:
+
+| Input | History of a translation |
+|---|---|
+| live translation (`--stream` / `--mic` / `--live-translate`) | the last N **committed** sentences and their translations. A draft of the open sentence is translated with the same history but never becomes history itself. A sentence translated ahead of time is reused for its commit only when the history has not changed since; otherwise it is translated again, so a committed translation always saw the history of its commit. With `--stream-json`, each `translation` event carries `"history": k`, the number of pairs it saw. |
+| a file (`-f FILE --translate-model …`) | the previous segments of the same file (each file starts empty). |
+| `--text` | one segment per line: each line is translated with the previous lines as history, one output line per input line. Without the flag `--text` is still translated as one piece. |
+
+The history is bounded twice: at most N pairs, and at most 800 characters
+(Unicode code points, sources and translations together;
+`CRISPASR_TRANSLATE_HISTORY_CHARS=<n>` changes it, `0` lifts it). The oldest
+pair leaves first, and a single pair longer than the budget is not kept, so
+prompts stay short. A sentence whose translation failed (empty) is not kept.
+The history belongs to one language pair and to one run; the slow pass
+(`--translate-revise`) translates whole paragraphs without it. Only PLaMo 3
+Translate takes a history; with any other translator the flag is ignored
+with a single warning.
+
+```bash
+crispasr --translate-model plamo-3-translate --accept-license plamo-community-license -sl ja -tl en \
+    --translate-history 2 --text "$(printf '昨日、母に電話しました。\n元気そうでした。')"
+
+crispasr -m auto --backend whisper -f talk.wav -l en --translate-model plamo-3-translate \
+    --accept-license plamo-community-license --tr-tl ja --translate-history 3 -osrt   # translated subtitles
+
+crispasr --live-translate -l en --tr-tl ja --translate-model plamo-3-translate \
+    --accept-license plamo-community-license --translate-history 3
+```
+
+A file run with `--translate-model` translates every segment of the
+transcript after punctuation and truecasing; stdout and every `-o*` file
+then carry the translation with the segment's timing (word timings, which
+belong to the source words, are dropped). It goes through the unified
+backend dispatch, so the legacy whisper `.bin` path routes there too.
+
+Checked against the model card's transformers recipe on Kaggle CPU (kernel
+`tools/kaggle/plamo3-translate-history-745`, N = 2, greedy): five short
+documents, ja→en and en→ja, 14 sentences. With BF16 and Q8_0 GGUFs the
+prompt token ids equal transformers' `apply_chat_template` with the same
+history in 14/14 sentences and the generated ids equal fp32 and bf16
+transformers in 14/14; PFN's Q4_K_M has identical prompts and 11/14
+identical outputs (near-ties: "She seemed well." for "She seemed to be
+doing well.", 浸水 for 水没, and "comb" for "rice"). History changed the
+0.8B model's translation in 8 of the 14 sentences, identically in
+transformers:
+
+| Sentence (after the one before it) | Without history | With history |
+|---|---|---|
+| 元気そうでした。 (after 昨日、母に電話しました。) | You looked well. | She seemed to be doing well. |
+| 来月、会いに行くつもりです。 | I'm going to visit you next month. | I plan to go see her next month. |
+| The bank was completely flooded. (after a river overflowing) | 銀行は完全に浸水した。 | 岸辺は完全に水没した。 |
+| Her lab is in Kyoto. (after two です/ます sentences) | 彼女の研究室は京都にある。 | 彼女の研究室は京都にあります。 |
+
+so pronouns, an omitted subject, a word with two readings (bank) and the
+plain/polite register follow the earlier sentences. It does not make the
+model right where it lacks the word: かみを切りました。 after a sentence about
+origami became "I cut the rice in half." (without history: "I cut my hair
+in half."), in transformers too. A file transcript (whisper, 4 segments,
+en→ja, Q8_0) had all 4 prompts equal to the template with the previous
+segments' pairs and 4/4 outputs equal to fp32 transformers, and with history
+the repeated sentence came out in one wording instead of three. Live
+translation of the same audio committed 12 sentences: each one's prompt
+(the template of the earlier committed pairs) was among the prompts sent,
+and its `history` field matched, 12/12; 8 drafts never entered the history.
 
 The vendored llama.cpp needed the PLaMo-3 tokenizer (`tokenizer.ggml.model =
 plamo3`, its pre-segmentation of `<|plamo:…|>` markup and of character/space

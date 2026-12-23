@@ -1607,8 +1607,8 @@ static std::vector<float> vtts_codec_decode_graph(voxtral_tts_context* ctx, cons
     return pcm;
 }
 
-// Frames per codec graph (20.5 s). Each stage's attention bias is (T, T, heads) with T up to 8 × frames,
-// so one graph over 2000 frames (160 s) needs 8.2 GB for the last stage's bias alone.
+// Frames per codec graph (20.5 s). Each stage's attention scores are (T, T, heads) with T up to 8 × frames,
+// so one graph over 2000 frames (160 s) needs 8.2 GB for the scores of a single last-stage layer.
 static constexpr int VTTS_CODEC_PIECE_FRAMES = 256;
 
 // Codec decode in pieces, each with the frames around it that reach its samples (#683). How far back a frame

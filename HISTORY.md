@@ -1,3 +1,31 @@
+## 2026-12-23 — Faster matrix products in browser builds, default off
+
+- `src/wasm_matmul.cpp` answers ggml's calls to `llamafile_sgemm()` in the
+  JavaScript binding, four rows at a time, for Q8_0 and F32.
+  `CRISPASR_WASM_MATMUL=1` in `Module.ENV` (now exported) enables it.
+- It keeps nothing between calls; a first version cached weights by address and
+  was wrong after a model was replaced. `tests/wasm-matmul` checks sizes,
+  remainders, threads and reused memory.
+- `build-wasm.sh` now sets `GGML_LLAMAFILE=ON`, which ggml needs to make these
+  calls. Numbers in [PERFORMANCE.md](PERFORMANCE.md).
+- `build-wasm.sh` also sets `EMSCRIPTEN_SYSTEM_PROCESSOR=wasm`. Without it ggml
+  took the browser for an unknown x86 and left out its WASM SIMD code. The
+  release build calls the script without options, so it was affected.
+
+## 2026-12-23 — PLaMo 3 Translate translation history (#745 follow-up)
+
+- `--translate-history N` (default 0 = off, output unchanged) gives PLaMo 3
+  Translate the last N committed (source, translation) pairs as PFML3 history,
+  bounded by N and 800 characters (`CRISPASR_TRANSLATE_HISTORY_CHARS`). Live:
+  committed sentences only; a draft is reused for its commit only when the
+  window is unchanged. A file run with `--translate-model` now translates each
+  segment (previously ignored), with the previous segments as history; `--text`
+  with the flag is one segment per line. Other translators warn once.
+- Kaggle CPU (`tools/kaggle/plamo3-translate-history-745`): BF16/Q8_0 prompt
+  and generated ids equal transformers fp32/bf16 in 14/14 sentences; history
+  changed 8/14. File transcript 4/4 prompts and outputs; live sink 12/12
+  committed prompts. [Details](docs/streaming.md#translation-history).
+
 ## 2026-12-18 — Archived shipped December work from PLAN.md (MT-Sidon #675, Cohere v1/v2 #664/#667/#668/#672/#674, VoxCPM2 #661, Whisper #663, FireRed #627, R2T2)
 
 ### MT-Sidon multi-speaker separation (#675)
