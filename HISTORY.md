@@ -8,6 +8,9 @@
   remainders, threads and reused memory.
 - `build-wasm.sh` now sets `GGML_LLAMAFILE=ON`, which ggml needs to make these
   calls. Numbers in [PERFORMANCE.md](PERFORMANCE.md).
+- `build-wasm.sh` also sets `EMSCRIPTEN_SYSTEM_PROCESSOR=wasm`. Without it ggml
+  took the browser for an unknown x86 and left out its WASM SIMD code. The
+  release build calls the script without options, so it was affected.
 
 ## 2026-12-23 — PLaMo 3 Translate translation history (#745 follow-up)
 

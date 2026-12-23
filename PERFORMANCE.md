@@ -20,8 +20,8 @@ four, some for the worse. That is rounding: moving only the last bit of ggml's
 own products changes two of the same eight. With the gate unset the kernel is
 not used. It stays off by default.
 
-These builds had `-DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm`. Without it, as in a plain
-`./build-wasm.sh`, ggml leaves out its own WASM SIMD code: the same four
+These builds had `-DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm`, which `build-wasm.sh` now
+always sets. Without it ggml leaves out its own WASM SIMD code: the same four
 sentences take 13.4 s, and 3.8 s with the gate.
 
 ## Cohere Transcribe 2 Nano on Metal vs other runtimes — 2026-12-08 (#638)
