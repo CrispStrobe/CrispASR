@@ -150,6 +150,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sys/stat.h>
@@ -9503,6 +9504,13 @@ int main(int argc, char** argv) {
         //                                       (judge the front end end-to-end)
         //   CRISPASR_LFM3_AUDIO_DIFF_LANG=<l>   system prompt language when the
         //                                       reference stores no system_prompt
+        //   CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE=1  after the staged run, teacher-force
+        //       the reference's generated ids (lfm3_audio_run_forced) and print, per
+        //       step, where the reference token ranks in this model's next-token
+        //       distribution and its margin to the best other token ([RANK] rows;
+        //       informational, they never change PASS/FAIL). A quantized model whose
+        //       transcript differs from the reference is a near-tie flip when the
+        //       reference token is rank 1 with a small negative margin.
         auto lp = lfm3_audio_context_default_params();
         lp.n_threads = 4;
         lp.verbosity = 0;
@@ -9650,6 +9658,79 @@ int main(int argc, char** argv) {
                 printf("[FAIL] %-22s not delivered by lfm3_audio_run_staged\n", t.c_str());
                 n_fail++;
             }
+        }
+
+        if (std::getenv("CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE") && ref.has("generated_token_ids")) {
+            auto g = ref.get_f32("generated_token_ids");
+            std::vector<int32_t> ids(g.second);
+            for (size_t i = 0; i < g.second; ++i)
+                ids[i] = (int32_t)std::llround(g.first[i]);
+            struct RankCap {
+                const std::vector<int32_t>* ids;
+                int step = 0, n_flip = 0, worst_step = -1;
+                float worst = std::numeric_limits<float>::infinity();
+            } rc{&ids};
+            auto rank_cb = [](const char* stage_name, const float* data, int rows, int cols, void* ud) {
+                if (!stage_name || std::strcmp(stage_name, "step_logits") != 0 || !data || rows != 1 || cols <= 1)
+                    return;
+                auto* r = static_cast<RankCap*>(ud);
+                const int k = r->step++;
+                int top = 0;
+                for (int i = 1; i < cols; ++i)
+                    if (data[i] > data[top])
+                        top = i;
+                if (k >= (int)r->ids->size()) { // the step after the last reference token
+                    int second = top == 0 ? 1 : 0;
+                    for (int i = 0; i < cols; ++i)
+                        if (i != top && data[i] > data[second])
+                            second = i;
+                    printf("[RANK] step %-3d (end) top=%d logit=%.4f  2nd=%d margin=%.4f\n", k, top, data[top], second,
+                           data[top] - data[second]);
+                    return;
+                }
+                const int want = (*r->ids)[k];
+                if (want < 0 || want >= cols) {
+                    printf("[RANK] step %-3d reference id %d out of range\n", k, want);
+                    return;
+                }
+                int rank = 0, best_other = want == 0 ? 1 : 0;
+                for (int i = 0; i < cols; ++i) {
+                    if (data[i] > data[want])
+                        rank++;
+                    if (i != want && data[i] > data[best_other])
+                        best_other = i;
+                }
+                const float margin = data[want] - data[best_other];
+                if (rank > 0)
+                    r->n_flip++;
+                if (margin < r->worst) {
+                    r->worst = margin;
+                    r->worst_step = k;
+                }
+                printf(
+                    "[RANK] step %-3d ref=%-6d rank=%-3d ref_logit=%.4f  best_other=%-6d logit=%.4f margin=%+.4f%s\n",
+                    k, want, rank, data[want], best_other, data[best_other], margin, rank > 0 ? "  FLIP" : "");
+            };
+            char* ft = lfm3_audio_run_forced(ctx, samples.data(), (int)samples.size(), sys.c_str(), ref_mel, ref_T_mel,
+                                             ids.data(), (int)ids.size(), rank_cb, &rc);
+            // The reference's own step-0 margin (top-1 minus top-2 of its prefill logits).
+            float ref_gap0 = std::numeric_limits<float>::quiet_NaN();
+            if (ref.has("llm_logits_last")) {
+                auto rl = ref.get_f32("llm_logits_last");
+                float a = -std::numeric_limits<float>::infinity(), b = a;
+                for (size_t i = 0; i < rl.second; ++i) {
+                    if (rl.first[i] > a) {
+                        b = a;
+                        a = rl.first[i];
+                    } else if (rl.first[i] > b) {
+                        b = rl.first[i];
+                    }
+                }
+                ref_gap0 = a - b;
+            }
+            printf("[RANK] summary steps=%zu flips=%d min_margin=%+.4f at step %d  ref_step0_gap=%.4f  forced=%s\n",
+                   ids.size(), rc.n_flip, rc.worst, rc.worst_step, ref_gap0, ft ? "ok" : "FAILED");
+            free(ft);
         }
 
         const std::string ref_text = ref.meta("generated_text");
