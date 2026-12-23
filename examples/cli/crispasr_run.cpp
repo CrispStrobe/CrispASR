@@ -269,16 +269,37 @@ static bool crispasr_plamo_options_from_params(const whisper_params& params, cri
     return true;
 }
 
+// `--translate-history N`: the history window, bounded by N pairs and by
+// CRISPASR_TRANSLATE_HISTORY_CHARS characters (default 800; 0 = no character
+// bound). Disabled (N = 0) unless the flag is given.
+static crispasr::translate_history crispasr_translate_history_from_params(const whisper_params& params) {
+    size_t max_chars = crispasr::translate_history::kDefaultMaxChars;
+    if (const char* e = getenv("CRISPASR_TRANSLATE_HISTORY_CHARS"))
+        max_chars = (size_t)std::max(0L, strtol(e, nullptr, 10));
+    return crispasr::translate_history((size_t)std::max(0, params.translate_history), max_chars);
+}
+
+// Said once per run: only PLaMo 3 Translate takes translation history.
+static void crispasr_warn_translate_history_ignored(const char* what) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true))
+        fprintf(stderr, "crispasr: warning: --translate-history is a PLaMo 3 Translate option; ignored for %s\n", what);
+}
+
 // A translation chat LLM (Hy-MT2, Index-Translate, …) as a live-translate
 // translate function. `holder` owns the session and must outlive the function.
 // `preset`: "hy-mt2", "index-translate", "plamo" (PLaMo 3 Translate), a
 // template with {src} {tgt} {text} ("\\n" = newline), or empty = by the
 // model's file name. `plamo_opts`: PLaMo 3 Translate's context / glossary /
 // style, put into every prompt; the other presets have no such fields.
+// `with_history` (optional): for PLaMo 3 Translate, set to the same
+// translator taking earlier (source, translation) pairs as PFML3 history
+// (`--translate-history`); left empty for the presets that have none.
 static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
     const std::string& model, const std::string& preset_in, const std::string& src, const std::string& tgt,
     const crispasr_plamo::options& plamo_opts, int n_threads, bool use_gpu, int n_ctx, int max_tokens,
-    std::shared_ptr<crispasr_chat_session>& holder, std::string& error) {
+    std::shared_ptr<crispasr_chat_session>& holder, std::string& error,
+    crispasr::lt_sink::history_translate_fn* with_history = nullptr) {
     // The instruction is part of the model: each translation LLM was trained
     // on one wording (PLaMo: one prompt format). Three are built in; anything
     // else is a template.
@@ -319,9 +340,14 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
             fprintf(stderr, "crispasr: warning: PLaMo 3 Translate does not list '%s' as a target language\n",
                     tgt.c_str());
         crispasr_chat_session* llm = holder.get();
-        return [llm, src, tgt, plamo_opts, max_tokens](const std::string& text,
-                                                       const crispasr::lt_sink::progress_fn& progress) {
-            const std::string prompt = crispasr_plamo::translate_prompt(text, src, tgt, plamo_opts);
+        crispasr::lt_sink::history_translate_fn fn = [llm, src, tgt, plamo_opts,
+                                                      max_tokens](const std::string& text,
+                                                                  const std::vector<crispasr::translate_pair>& history,
+                                                                  const crispasr::lt_sink::progress_fn& progress) {
+            // No history: exactly the prompt without one (options::history empty).
+            crispasr_plamo::options o = plamo_opts;
+            o.history.insert(o.history.end(), history.begin(), history.end());
+            const std::string prompt = crispasr_plamo::translate_prompt(text, src, tgt, o);
             crispasr_chat_generate_params gp;
             crispasr_chat_generate_params_default(&gp);
             gp.max_tokens = max_tokens;
@@ -342,6 +368,11 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
                 },
                 &st, &e);
             return crispasr_translate_llm_clean(st.out);
+        };
+        if (with_history)
+            *with_history = fn;
+        return [fn](const std::string& text, const crispasr::lt_sink::progress_fn& progress) {
+            return fn(text, {}, progress);
         };
     }
     if (!plamo_opts.empty())
@@ -427,12 +458,50 @@ static int crispasr_run_text_llm_translate(const whisper_params& params) {
     }
     std::shared_ptr<crispasr_chat_session> llm(nullptr, &crispasr_chat_close);
     const bool use_gpu = params.use_gpu && params.gpu_backend != "cpu" && !getenv("CRISPASR_TRANSLATE_CPU");
+    crispasr::lt_sink::history_translate_fn with_history;
     auto fn = crispasr_make_llm_translator(
         model, params.translate_prompt, src, tgt, plamo_opts, params.n_threads, use_gpu, 4096,
-        params.translate_max_tokens > 0 ? params.translate_max_tokens : 512, llm, err);
+        params.translate_max_tokens > 0 ? params.translate_max_tokens : 512, llm, err, &with_history);
     if (!fn) {
         fprintf(stderr, "crispasr: error: failed to load translation LLM '%s': %s\n", model.c_str(), err.c_str());
         return 22;
+    }
+    if (params.translate_history > 0 && !with_history)
+        crispasr_warn_translate_history_ignored("this translator");
+    if (params.translate_history > 0 && with_history) {
+        // A segmented transcript: one segment per line, each translated with
+        // the previous lines' pairs as history. One output line per input line.
+        std::vector<std::string> lines;
+        for (size_t pos = 0; pos <= params.text_input.size();) {
+            size_t nl = params.text_input.find('\n', pos);
+            if (nl == std::string::npos)
+                nl = params.text_input.size();
+            std::string line = params.text_input.substr(pos, nl - pos);
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            lines.push_back(line);
+            pos = nl + 1;
+        }
+        while (lines.size() > 1 && lines.back().empty())
+            lines.pop_back(); // a final newline is not an empty segment
+        crispasr::translate_history hist = crispasr_translate_history_from_params(params);
+        hist.set_languages(src, tgt);
+        const auto outs = crispasr::translate_in_sequence(
+            lines, hist, [&](const std::string& text, const std::vector<crispasr::translate_pair>& h) {
+                return with_history(text, h, crispasr::lt_sink::progress_fn());
+            });
+        bool any = false;
+        for (size_t i = 0; i < outs.size(); i++) {
+            any = any || !outs[i].empty();
+            if (!lines[i].empty() && outs[i].empty())
+                fprintf(stderr, "crispasr: warning: line %zu: translation failed\n", i + 1);
+            printf("%s\n", outs[i].c_str());
+        }
+        if (!any) {
+            fprintf(stderr, "crispasr: error: translation failed\n");
+            return 18;
+        }
+        return 0;
     }
     const std::string out = fn(params.text_input, crispasr::lt_sink::progress_fn());
     if (out.empty()) {
@@ -441,6 +510,221 @@ static int crispasr_run_text_llm_translate(const whisper_params& params) {
     }
     printf("%s\n", out.c_str());
     return 0;
+}
+
+// A text translator for recognised speech: live translation's sentences and
+// a file transcript's segments. Resolves --translate-model /
+// --translate-backend (registry names, Opus-MT pairs through English, a
+// translation-LLM GGUF), loads it and wraps it as one function. `t` owns the
+// models; its functions must not outlive it. 0, or the exit code after an
+// error message. `llm_n_ctx` / `llm_max_tokens`: a translation LLM's context
+// and its default output budget (--translate-max-tokens overrides).
+struct crispasr_text_translator {
+    std::unique_ptr<CrispasrBackend> backend;
+    std::unique_ptr<CrispasrBackend> pivot; // second hop of a pivot through English
+    std::shared_ptr<crispasr_chat_session> llm{nullptr, &crispasr_chat_close};
+    crispasr::lt_sink::translate_fn fn;
+    // PLaMo 3 Translate only: `fn` with earlier pairs as PFML3 history.
+    crispasr::lt_sink::history_translate_fn with_history;
+    std::string name;  // m2m100 | marian | madlad | t5 | llm | chat
+    std::string model; // the resolved model file
+    whisper_params params;
+    crispasr_plamo::options plamo_opts;
+};
+
+static int crispasr_open_text_translator(const whisper_params& params, const std::string& tr_src,
+                                         const std::string& tr_tgt, int llm_n_ctx, int llm_max_tokens,
+                                         crispasr_text_translator& t) {
+    std::string tr_model = params.translate_model.empty() ? std::string("auto") : params.translate_model;
+    std::string tr_name = params.translate_backend;
+    // `--translate-model hy-mt2` / `index-translate` /
+    // `plamo-3-translate`: a translation LLM by its registry name.
+    // `--translate-backend llm` with no model (or `auto`) means the
+    // default one.
+    std::string tr_registry;
+    std::string tr_pivot_registry; // second hop, when the pair goes through English
+    if (crispasr_is_llm_translator_name(tr_model)) {
+        tr_registry = tr_model;
+        tr_model = "auto";
+        tr_name = "llm";
+    } else if (tr_model == "auto" && (tr_name == "llm" || tr_name == "chat")) {
+        tr_registry = "hy-mt2";
+    } else if (tr_model.rfind("opus-mt-", 0) == 0 && tr_model.find('/') == std::string::npos &&
+               tr_model.find(".gguf") == std::string::npos) {
+        // `--translate-model opus-mt-de-en`: a Marian model by registry name.
+        tr_registry = tr_model;
+        tr_model = "auto";
+        tr_name = "marian";
+    } else if (tr_model == "auto" && tr_name == "marian") {
+        // One Marian model per language pair: pick it from the languages.
+        // A pair with no model of its own (de-tr: Opus-MT never released
+        // one) goes through English when both halves exist.
+        tr_registry = "opus-mt-" + tr_src + "-" + tr_tgt;
+        CrispasrRegistryEntry probe;
+        if (!crispasr_registry_lookup(tr_registry, probe) && tr_src != "en" && tr_tgt != "en" &&
+            crispasr_registry_lookup("opus-mt-" + tr_src + "-en", probe) &&
+            crispasr_registry_lookup("opus-mt-en-" + tr_tgt, probe)) {
+            tr_registry = "opus-mt-" + tr_src + "-en";
+            tr_pivot_registry = "opus-mt-en-" + tr_tgt;
+        }
+    }
+    if (tr_name.empty() && tr_model != "auto")
+        tr_name = crispasr_detect_backend_from_gguf(tr_model);
+    // A GGUF that is none of our translation backends is taken to be
+    // a chat LLM trained to translate (Hy-MT2 and the like).
+    if (tr_name.empty() ||
+        (tr_model != "auto" && tr_name != "m2m100" && tr_name != "m2m100-wmt21" && tr_name != "marian" &&
+         tr_name != "madlad" && tr_name != "t5" && params.translate_backend.empty()))
+        tr_name = tr_model == "auto" ? "m2m100" : "llm";
+    const bool tr_is_llm = tr_name == "llm" || tr_name == "chat";
+    if (!tr_is_llm || tr_model == "auto")
+        tr_model = crispasr_resolve_model_cli(tr_model, !tr_registry.empty() ? tr_registry : tr_name, params.no_prints,
+                                              params.cache_dir, params.auto_download, "");
+    std::string tr_pivot_model;
+    if (!tr_model.empty() && !tr_pivot_registry.empty()) {
+        tr_pivot_model = crispasr_resolve_model_cli("auto", tr_pivot_registry, params.no_prints, params.cache_dir,
+                                                    params.auto_download, "");
+        if (tr_pivot_model.empty())
+            tr_model.clear();
+        else if (!params.no_prints)
+            fprintf(stderr, "crispasr: no Opus-MT model for %s -> %s; translating through English (%s + %s)\n",
+                    tr_src.c_str(), tr_tgt.c_str(), tr_registry.c_str(), tr_pivot_registry.c_str());
+    }
+    if (tr_model.empty()) {
+        if (tr_name == "marian") {
+            std::string pairs;
+            for (int i = 0; i < crispasr_registry_count(); i++) {
+                CrispasrRegistryEntry e;
+                if (crispasr_registry_get_at(i, e) && e.backend.rfind("opus-mt-", 0) == 0)
+                    pairs += (pairs.empty() ? "" : ", ") + e.backend.substr(8);
+            }
+            fprintf(stderr,
+                    "crispasr: error: no Opus-MT model is registered for %s -> %s, directly or through "
+                    "English (registered: %s). Convert one with models/convert-marian-to-gguf.py and pass "
+                    "the file to --translate-model.\n",
+                    tr_src.c_str(), tr_tgt.c_str(), pairs.c_str());
+        } else
+            fprintf(stderr, "crispasr: error: could not resolve the translation model (--translate-model).\n");
+        return 22;
+    }
+    whisper_params tr_params = params;
+    tr_params.model = tr_model;
+    // CRISPASR_TRANSLATE_CPU=1 keeps the translator off the GPU the
+    // recogniser is using — an A/B switch for GPU contention.
+    if (getenv("CRISPASR_TRANSLATE_CPU"))
+        tr_params.use_gpu = false;
+    tr_params.beam_size = params.translate_beam; // 0 = the translator's own default
+
+    // The translator as one function; the sink does not care which kind it is.
+    crispasr_plamo::options plamo_opts;
+    {
+        std::string err;
+        if (!crispasr_plamo_options_from_params(params, plamo_opts, err)) {
+            fprintf(stderr, "crispasr: error: %s\n", err.c_str());
+            return 22;
+        }
+    }
+    if (!tr_is_llm && !plamo_opts.empty())
+        fprintf(stderr,
+                "crispasr: warning: --translate-context / --translate-glossary / --translate-style "
+                "are PLaMo 3 Translate options; ignored for the '%s' translator\n",
+                tr_name.c_str());
+    if (tr_is_llm) {
+        std::string err;
+        t.fn = crispasr_make_llm_translator(
+            tr_model, params.translate_prompt, tr_src, tr_tgt, plamo_opts, params.n_threads,
+            tr_params.use_gpu && tr_params.gpu_backend != "cpu", llm_n_ctx,
+            params.translate_max_tokens > 0 ? params.translate_max_tokens : llm_max_tokens, t.llm, err,
+            &t.with_history);
+        if (!t.fn) {
+            fprintf(stderr, "crispasr: error: failed to load translation LLM '%s': %s\n", tr_model.c_str(),
+                    err.c_str());
+            return 22;
+        }
+    } else {
+        t.backend = crispasr_create_backend(tr_name);
+        if (!t.backend || !(t.backend->capabilities() & CAP_TRANSLATE)) {
+            fprintf(stderr,
+                    "crispasr: error: backend '%s' cannot translate text (use m2m100, marian, madlad or llm).\n",
+                    tr_name.c_str());
+            return 22;
+        }
+        if (!t.backend->init(tr_params)) {
+            fprintf(stderr, "crispasr: error: failed to load translation model '%s'\n", tr_model.c_str());
+            return 22;
+        }
+        CrispasrBackend* trb = t.backend.get();
+        if (!tr_pivot_model.empty()) {
+            whisper_params pivot_params = tr_params;
+            pivot_params.model = tr_pivot_model;
+            t.pivot = crispasr_create_backend(tr_name);
+            if (!t.pivot || !t.pivot->init(pivot_params)) {
+                fprintf(stderr, "crispasr: error: failed to load translation model '%s'\n", tr_pivot_model.c_str());
+                return 22;
+            }
+            CrispasrBackend* trb2 = t.pivot.get();
+            t.fn = [trb, trb2, tr_src, tr_tgt, tr_params, pivot_params](const std::string& text,
+                                                                        const crispasr::lt_sink::progress_fn&) {
+                const std::string en = trb->translate_text(text, tr_src, "en", tr_params);
+                return en.empty() ? en : trb2->translate_text(en, "en", tr_tgt, pivot_params);
+            };
+        } else {
+            t.fn = [trb, tr_src, tr_tgt, tr_params](const std::string& text, const crispasr::lt_sink::progress_fn&) {
+                return trb->translate_text(text, tr_src, tr_tgt, tr_params);
+            };
+        }
+    }
+    t.name = tr_name;
+    t.model = tr_model;
+    t.params = tr_params;
+    t.plamo_opts = plamo_opts;
+    return 0;
+}
+
+// A file transcript translated segment by segment (`-f FILE
+// --translate-model X`): each segment's text is replaced by its translation,
+// so stdout and every output file carry the translation with the segment's
+// timing. Shared by all the files of a run (and their worker threads).
+struct crispasr_segment_translation {
+    crispasr_text_translator translator;
+    std::string src, tgt;
+    size_t history_pairs = 0; // --translate-history (PLaMo 3 Translate only)
+    size_t history_chars = 0;
+    std::mutex mu; // one translation at a time
+};
+
+// Translate `segs` in place. `hist` (optional) is the file's history window:
+// with --translate-history each segment sees the previous segments' pairs,
+// across calls for the slices of one file. Segment words and tokens are
+// dropped (they time the source words); a segment whose translation fails
+// keeps its source text.
+static void crispasr_translate_segments(crispasr_segment_translation* st, std::vector<crispasr_segment>& segs,
+                                        crispasr::translate_history* hist) {
+    if (!st)
+        return;
+    std::lock_guard<std::mutex> lk(st->mu);
+    const bool with_history = hist && hist->enabled() && st->translator.with_history;
+    for (auto& seg : segs) {
+        const size_t b = seg.text.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos)
+            continue;
+        const size_t e = seg.text.find_last_not_of(" \t\r\n");
+        const std::string src = seg.text.substr(b, e - b + 1);
+        const std::string tr = with_history
+                                   ? st->translator.with_history(src, hist->pairs(), crispasr::lt_sink::progress_fn())
+                                   : st->translator.fn(src, crispasr::lt_sink::progress_fn());
+        if (with_history)
+            hist->commit(st->src, st->tgt, src, tr);
+        if (tr.empty()) {
+            fprintf(stderr, "crispasr: warning: translation failed; keeping the source text: %s\n", src.c_str());
+            continue;
+        }
+        seg.text = seg.text.substr(0, b) + tr; // keep the leading space segments carry
+        seg.words.clear();
+        seg.tokens.clear();
+        if (!seg.lang_id.empty())
+            seg.lang_id = st->tgt;
+    }
 }
 
 namespace {
@@ -1280,7 +1564,12 @@ static int crispasr_strict_check_words(const std::vector<crispasr_segment>& segs
 int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, const std::string& fname_out,
                       whisper_params params, fireredpunc_context* punc_ctx = nullptr,
                       truecaser_context* tc_ctx = nullptr, pcs_context* pcs_ctx = nullptr,
-                      truecaser_crf_context* tc_crf_ctx = nullptr, truecaser_lstm_context* tc_lstm_ctx = nullptr) {
+                      truecaser_crf_context* tc_crf_ctx = nullptr, truecaser_lstm_context* tc_lstm_ctx = nullptr,
+                      crispasr_segment_translation* seg_tr = nullptr) {
+    // The file's translation history (--translate-history; empty otherwise).
+    crispasr::translate_history tr_hist =
+        seg_tr ? crispasr::translate_history(seg_tr->history_pairs, seg_tr->history_chars)
+               : crispasr::translate_history();
     // #311: OR-accumulated across every forced-aligner call in this file so the
     // strict word-timestamp gate can fail an explicitly-requested aligner that
     // could not load, even when the backend's native word timing masks it.
@@ -1935,6 +2224,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             for (auto& seg : all_segs)
                 crispasr_strip_punctuation(seg);
         }
+        crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
         const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
         const bool show_timestamps =
@@ -2573,6 +2863,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
                 for (auto& seg : slice_segs)
                     crispasr_strip_punctuation(seg);
             }
+            crispasr_translate_segments(seg_tr, slice_segs, &tr_hist);
 
             auto disp = crispasr_make_disp_segments(slice_segs, params.max_len, params.split_on_punct);
 
@@ -2641,6 +2932,11 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             if (!params.punctuation)
                 for (auto& seg : all_segs)
                     crispasr_strip_punctuation(seg);
+            {
+                // A fresh window: these are the same segments again.
+                crispasr::translate_history redo_hist(tr_hist.max_pairs(), tr_hist.max_chars());
+                crispasr_translate_segments(seg_tr, all_segs, &redo_hist);
+            }
             auto disp_all = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
 
             // #311: fail before writing output files if required word timestamps are missing.
@@ -2715,6 +3011,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             crispasr_strip_punctuation(seg);
         }
     }
+    crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
     const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
 
@@ -5128,9 +5425,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
         const bool stream_json_events = params.stream_json;
 
         // ---- Live translation: second-stage text translator ----
-        std::unique_ptr<CrispasrBackend> tr_backend;
-        std::unique_ptr<CrispasrBackend> tr_backend_pivot; // second hop of a pivot through English
-        std::shared_ptr<crispasr_chat_session> tr_llm(nullptr, &crispasr_chat_close);
+        crispasr_text_translator live_translator;                                      // the models behind tr_fn
         std::shared_ptr<crispasr_chat_session> rev_llm(nullptr, &crispasr_chat_close); // slow pass
         std::unique_ptr<CrispasrBackend> rev_asr;                                      // slow pass, phase 2
         whisper_params rev_asr_params;
@@ -5155,148 +5450,13 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 return 21;
             }
 
-            std::string tr_model = params.translate_model.empty() ? std::string("auto") : params.translate_model;
-            std::string tr_name = params.translate_backend;
-            // `--translate-model hy-mt2` / `index-translate` /
-            // `plamo-3-translate`: a translation LLM by its registry name.
-            // `--translate-backend llm` with no model (or `auto`) means the
-            // default one.
-            std::string tr_registry;
-            std::string tr_pivot_registry; // second hop, when the pair goes through English
-            if (crispasr_is_llm_translator_name(tr_model)) {
-                tr_registry = tr_model;
-                tr_model = "auto";
-                tr_name = "llm";
-            } else if (tr_model == "auto" && (tr_name == "llm" || tr_name == "chat")) {
-                tr_registry = "hy-mt2";
-            } else if (tr_model.rfind("opus-mt-", 0) == 0 && tr_model.find('/') == std::string::npos &&
-                       tr_model.find(".gguf") == std::string::npos) {
-                // `--translate-model opus-mt-de-en`: a Marian model by registry name.
-                tr_registry = tr_model;
-                tr_model = "auto";
-                tr_name = "marian";
-            } else if (tr_model == "auto" && tr_name == "marian") {
-                // One Marian model per language pair: pick it from the languages.
-                // A pair with no model of its own (de-tr: Opus-MT never released
-                // one) goes through English when both halves exist.
-                tr_registry = "opus-mt-" + tr_src + "-" + tr_tgt;
-                CrispasrRegistryEntry probe;
-                if (!crispasr_registry_lookup(tr_registry, probe) && tr_src != "en" && tr_tgt != "en" &&
-                    crispasr_registry_lookup("opus-mt-" + tr_src + "-en", probe) &&
-                    crispasr_registry_lookup("opus-mt-en-" + tr_tgt, probe)) {
-                    tr_registry = "opus-mt-" + tr_src + "-en";
-                    tr_pivot_registry = "opus-mt-en-" + tr_tgt;
-                }
-            }
-            if (tr_name.empty() && tr_model != "auto")
-                tr_name = crispasr_detect_backend_from_gguf(tr_model);
-            // A GGUF that is none of our translation backends is taken to be
-            // a chat LLM trained to translate (Hy-MT2 and the like).
-            if (tr_name.empty() ||
-                (tr_model != "auto" && tr_name != "m2m100" && tr_name != "m2m100-wmt21" && tr_name != "marian" &&
-                 tr_name != "madlad" && tr_name != "t5" && params.translate_backend.empty()))
-                tr_name = tr_model == "auto" ? "m2m100" : "llm";
-            const bool tr_is_llm = tr_name == "llm" || tr_name == "chat";
-            if (!tr_is_llm || tr_model == "auto")
-                tr_model = crispasr_resolve_model_cli(tr_model, !tr_registry.empty() ? tr_registry : tr_name,
-                                                      params.no_prints, params.cache_dir, params.auto_download, "");
-            std::string tr_pivot_model;
-            if (!tr_model.empty() && !tr_pivot_registry.empty()) {
-                tr_pivot_model = crispasr_resolve_model_cli("auto", tr_pivot_registry, params.no_prints,
-                                                            params.cache_dir, params.auto_download, "");
-                if (tr_pivot_model.empty())
-                    tr_model.clear();
-                else if (!params.no_prints)
-                    fprintf(stderr, "crispasr: no Opus-MT model for %s -> %s; translating through English (%s + %s)\n",
-                            tr_src.c_str(), tr_tgt.c_str(), tr_registry.c_str(), tr_pivot_registry.c_str());
-            }
-            if (tr_model.empty()) {
-                if (tr_name == "marian") {
-                    std::string pairs;
-                    for (int i = 0; i < crispasr_registry_count(); i++) {
-                        CrispasrRegistryEntry e;
-                        if (crispasr_registry_get_at(i, e) && e.backend.rfind("opus-mt-", 0) == 0)
-                            pairs += (pairs.empty() ? "" : ", ") + e.backend.substr(8);
-                    }
-                    fprintf(stderr,
-                            "crispasr: error: no Opus-MT model is registered for %s -> %s, directly or through "
-                            "English (registered: %s). Convert one with models/convert-marian-to-gguf.py and pass "
-                            "the file to --translate-model.\n",
-                            tr_src.c_str(), tr_tgt.c_str(), pairs.c_str());
-                } else
-                    fprintf(stderr, "crispasr: error: could not resolve the translation model (--translate-model).\n");
-                return 22;
-            }
-            whisper_params tr_params = params;
-            tr_params.model = tr_model;
-            // CRISPASR_TRANSLATE_CPU=1 keeps the translator off the GPU the
-            // recogniser is using — an A/B switch for GPU contention.
-            if (getenv("CRISPASR_TRANSLATE_CPU"))
-                tr_params.use_gpu = false;
-            tr_params.beam_size = params.translate_beam; // 0 = the translator's own default
-
-            // The translator as one function; the sink does not care which kind it is.
-            crispasr::lt_sink::translate_fn tr_fn;
-            crispasr_plamo::options plamo_opts;
-            {
-                std::string err;
-                if (!crispasr_plamo_options_from_params(params, plamo_opts, err)) {
-                    fprintf(stderr, "crispasr: error: %s\n", err.c_str());
-                    return 22;
-                }
-            }
-            if (!tr_is_llm && !plamo_opts.empty())
-                fprintf(stderr,
-                        "crispasr: warning: --translate-context / --translate-glossary / --translate-style "
-                        "are PLaMo 3 Translate options; ignored for the '%s' translator\n",
-                        tr_name.c_str());
-            if (tr_is_llm) {
-                std::string err;
-                tr_fn = crispasr_make_llm_translator(
-                    tr_model, params.translate_prompt, tr_src, tr_tgt, plamo_opts, params.n_threads,
-                    tr_params.use_gpu && tr_params.gpu_backend != "cpu", 2048,
-                    params.translate_max_tokens > 0 ? params.translate_max_tokens : 256, tr_llm, err);
-                if (!tr_fn) {
-                    fprintf(stderr, "crispasr: error: failed to load translation LLM '%s': %s\n", tr_model.c_str(),
-                            err.c_str());
-                    return 22;
-                }
-            } else {
-                tr_backend = crispasr_create_backend(tr_name);
-                if (!tr_backend || !(tr_backend->capabilities() & CAP_TRANSLATE)) {
-                    fprintf(
-                        stderr,
-                        "crispasr: error: backend '%s' cannot translate text (use m2m100, marian, madlad or llm).\n",
-                        tr_name.c_str());
-                    return 22;
-                }
-                if (!tr_backend->init(tr_params)) {
-                    fprintf(stderr, "crispasr: error: failed to load translation model '%s'\n", tr_model.c_str());
-                    return 22;
-                }
-                CrispasrBackend* trb = tr_backend.get();
-                if (!tr_pivot_model.empty()) {
-                    whisper_params pivot_params = tr_params;
-                    pivot_params.model = tr_pivot_model;
-                    tr_backend_pivot = crispasr_create_backend(tr_name);
-                    if (!tr_backend_pivot || !tr_backend_pivot->init(pivot_params)) {
-                        fprintf(stderr, "crispasr: error: failed to load translation model '%s'\n",
-                                tr_pivot_model.c_str());
-                        return 22;
-                    }
-                    CrispasrBackend* trb2 = tr_backend_pivot.get();
-                    tr_fn = [trb, trb2, tr_src, tr_tgt, tr_params,
-                             pivot_params](const std::string& text, const crispasr::lt_sink::progress_fn&) {
-                        const std::string en = trb->translate_text(text, tr_src, "en", tr_params);
-                        return en.empty() ? en : trb2->translate_text(en, "en", tr_tgt, pivot_params);
-                    };
-                } else {
-                    tr_fn = [trb, tr_src, tr_tgt, tr_params](const std::string& text,
-                                                             const crispasr::lt_sink::progress_fn&) {
-                        return trb->translate_text(text, tr_src, tr_tgt, tr_params);
-                    };
-                }
-            }
+            if (int rc = crispasr_open_text_translator(params, tr_src, tr_tgt, 2048, 256, live_translator))
+                return rc;
+            const std::string& tr_name = live_translator.name;
+            const std::string& tr_model = live_translator.model;
+            const whisper_params& tr_params = live_translator.params;
+            const crispasr_plamo::options& plamo_opts = live_translator.plamo_opts;
+            const crispasr::lt_sink::translate_fn& tr_fn = live_translator.fn;
             // One throwaway translation: proves this translator + language
             // pair really produces text (a speech-translation backend also
             // carries CAP_TRANSLATE but returns nothing here), and pays the
@@ -5342,6 +5502,16 @@ int crispasr_run_backend(const whisper_params& params_in) {
             lc.inplace = params.translate_view == "inplace" ||
                          (params.translate_view.empty() && !params.translate_revise_model.empty());
             live_tr.reset(new crispasr::lt_sink(lc, tr_fn));
+            if (params.translate_history > 0) {
+                // Committed sentences only; drafts are translated with the
+                // window but never enter it (see lt_sink::set_history).
+                if (live_translator.with_history) {
+                    const crispasr::translate_history h = crispasr_translate_history_from_params(params);
+                    live_tr->set_history(live_translator.with_history, h.max_pairs(), h.max_chars());
+                } else {
+                    crispasr_warn_translate_history_ignored(("the '" + tr_name + "' translator").c_str());
+                }
+            }
             if (!params.translate_revise_asr.empty() && params.translate_revise_model.empty()) {
                 fprintf(stderr, "crispasr: error: --translate-revise-asr needs --translate-revise (the translator "
                                 "for the re-transcribed text)\n");
@@ -6733,6 +6903,51 @@ int crispasr_run_backend(const whisper_params& params_in) {
     //                   have many independent input files; useless on
     //                   single-file runs because both workers would
     //                   race on the same audio.
+    // A translator behind the recogniser (`--translate-model` /
+    // `--translate-backend` on a file): every segment is translated, with
+    // `--translate-history N` each one with the previous segments' pairs.
+    std::unique_ptr<crispasr_segment_translation> seg_tr;
+    if (!params.fname_inp.empty() && (!params.translate_model.empty() || !params.translate_backend.empty())) {
+        seg_tr.reset(new crispasr_segment_translation());
+        seg_tr->src = !params.translate_source_lang.empty() ? params.translate_source_lang
+                      : !params.source_lang.empty()         ? params.source_lang
+                                                            : params.language;
+        if (seg_tr->src == "auto")
+            seg_tr->src.clear();
+        seg_tr->tgt = !params.translate_target_lang.empty() ? params.translate_target_lang
+                      : seg_tr->src == "en"                 ? "de"
+                                                            : "en";
+        if (seg_tr->tgt == seg_tr->src) {
+            fprintf(stderr, "crispasr: error: translation source and target are both '%s'. Pass `--tr-tl <code>`.\n",
+                    seg_tr->src.c_str());
+            return 21;
+        }
+        if (int trc = crispasr_open_text_translator(params, seg_tr->src, seg_tr->tgt, 4096, 512, seg_tr->translator))
+            return trc;
+        const bool is_llm = seg_tr->translator.name == "llm" || seg_tr->translator.name == "chat";
+        if (seg_tr->src.empty() && !is_llm) {
+            fprintf(stderr,
+                    "crispasr: error: translating the transcript with '%s' needs the spoken language. Pass "
+                    "`-l <code>` (e.g. `-l de`).\n",
+                    seg_tr->translator.name.c_str());
+            return 21;
+        }
+        if (params.translate_history > 0) {
+            if (seg_tr->translator.with_history) {
+                const crispasr::translate_history h = crispasr_translate_history_from_params(params);
+                seg_tr->history_pairs = h.max_pairs();
+                seg_tr->history_chars = h.max_chars();
+            } else {
+                crispasr_warn_translate_history_ignored(("the '" + seg_tr->translator.name + "' translator").c_str());
+            }
+        }
+        if (!params.no_prints)
+            fprintf(stderr, "crispasr[translate]: transcript %s -> %s via %s (%s)%s\n",
+                    seg_tr->src.empty() ? "auto" : seg_tr->src.c_str(), seg_tr->tgt.c_str(),
+                    seg_tr->translator.name.c_str(), seg_tr->translator.model.c_str(),
+                    seg_tr->history_pairs ? (", history " + std::to_string(seg_tr->history_pairs)).c_str() : "");
+    }
+
     int rc = 0;
     const int nproc = std::max(1, params.n_processors);
     if (nproc > 1 && params.fname_inp.size() > 1) {
@@ -6778,7 +6993,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
                         (idx < (int)params.fname_out.size()) ? params.fname_out[idx] : std::string{};
                     const int file_rc =
                         process_one_input(be, params.fname_inp[idx], fout, params, punc_ctx.get(), tc_ctx.get(),
-                                          pcs_ctx.get(), tc_crf_ctx.get(), tc_lstm_ctx.get());
+                                          pcs_ctx.get(), tc_crf_ctx.get(), tc_lstm_ctx.get(), seg_tr.get());
                     if (file_rc != 0)
                         agg_rc.store(file_rc);
                 }
@@ -6797,7 +7012,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
         const std::string& fname_inp = params.fname_inp[i];
         const std::string fout = (i < params.fname_out.size()) ? params.fname_out[i] : std::string{};
         const int file_rc = process_one_input(*backend, fname_inp, fout, params, punc_ctx.get(), tc_ctx.get(),
-                                              pcs_ctx.get(), tc_crf_ctx.get(), tc_lstm_ctx.get());
+                                              pcs_ctx.get(), tc_crf_ctx.get(), tc_lstm_ctx.get(), seg_tr.get());
         if (file_rc != 0)
             rc = file_rc;
     }

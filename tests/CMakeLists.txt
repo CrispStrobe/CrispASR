@@ -1017,6 +1017,15 @@ catch_discover_tests(test-plamo-translate-prompt
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;plamo"
 )
+# `--translate-history N` (#745 follow-up): the history window, the live
+# sink's draft/commit handling of it, and the PLaMo prompts it yields.
+add_executable(test-translate-history test-translate-history.cpp)
+target_include_directories(test-translate-history PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli)
+target_link_libraries(test-translate-history PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-translate-history
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;plamo;live-translate"
+)
 add_executable(test-plamo3-tokenizer test-plamo3-tokenizer.cpp)
 target_link_libraries(test-plamo3-tokenizer PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
 catch_discover_tests(test-plamo3-tokenizer

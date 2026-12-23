@@ -737,6 +737,11 @@ struct whisper_params {
     std::string translate_context;
     std::string translate_glossary;
     std::string translate_style;
+    // Translation history (`--translate-history N`): the last N committed
+    // (source, translation) pairs go into each translation prompt as PFML3
+    // history (PLaMo 3 Translate only; others warn once and ignore it).
+    // 0 = off. See examples/cli/crispasr_translate_history.h.
+    int translate_history = 0;
     // Live translation, slow pass: a better translator that re-translates each
     // finished paragraph and replaces the fast translations (hy-mt2,
     // index-translate or a translation-LLM GGUF). Empty = no slow pass.

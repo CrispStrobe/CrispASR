@@ -413,6 +413,9 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "This system is convenient." -sl en -tl ja --translate-style polite \
     --translate-glossary terms.tsv   # one "term<TAB>translation" or "term = translation" per line
+# ... with translation history: each line sees the previous lines (source + translation)
+./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
+    -sl ja -tl en --translate-history 2 --text "$(printf '昨日、母に電話しました。\n元気そうでした。')"
 ```
 
 For 2-stage pipelines (e.g., ASR → m2m100), use the dedicated

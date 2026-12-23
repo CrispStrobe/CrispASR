@@ -1101,6 +1101,12 @@ static bool whisper_params_parse_arg_translate(int argc, char** argv, int& i, wh
             fprintf(stderr, "crispasr: --translate-style must be plain or polite\n");
             exit(2);
         }
+    } else if (arg == "--translate-history") {
+        params.translate_history = std::stoi(ARGV_NEXT);
+        if (params.translate_history < 0) {
+            fprintf(stderr, "crispasr: --translate-history must be >= 0\n");
+            exit(2);
+        }
     } else if (arg == "--translate-revise") {
         params.translate_revise_model = ARGV_NEXT;
     } else if (arg == "--translate-revise-asr") {
@@ -1579,6 +1585,11 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "or 'term = translation' per line ('#' comments)\n");
     fprintf(out, "  --translate-style plain|polite              PLaMo 3 Translate: Japanese style (da/dearu or "
                  "desu/masu); needs target ja\n");
+    fprintf(out,
+            "  --translate-history N             [%-7d] PLaMo 3 Translate: give each translation the last N "
+            "translated sentences (source + translation) as history; live: committed sentences only; a file "
+            "transcript: the previous segments; --text: one segment per line (0 = off)\n",
+            params.translate_history);
     fprintf(out, "  --translate-revise MODEL                    live translation slow pass: re-translate each finished "
                  "paragraph with this translation LLM (hy-mt2, index-translate, plamo-3-translate, or a GGUF) and "
                  "replace the fast translations\n");
@@ -3131,8 +3142,11 @@ int main(int argc, char** argv) {
         // flag there would be a silent no-op (exactly the trap #311 fixes).
         const bool strict_requested = params.strict_pipeline || params.require_vad || params.require_word_timestamps ||
                                       params.require_punctuation;
+        // A translator behind the recogniser (`--translate-model` on a file)
+        // is the dispatch's segment translation; the legacy path has none.
+        const bool translate_requested = !params.translate_model.empty() || !params.translate_backend.empty();
         if (explicit_backend || model_is_auto || auto_detected_non_whisper || params.stream ||
-            !params.tts_text.empty() || !params.vad_import_file.empty() || strict_requested) {
+            !params.tts_text.empty() || !params.vad_import_file.empty() || strict_requested || translate_requested) {
             // params.backend is resolved by this point (auto-detection above
             // has run), so "empty or whisper" now genuinely means whisper and
             // its 100-entry table is the right authority. Without this, every
