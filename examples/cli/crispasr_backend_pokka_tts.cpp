@@ -3,10 +3,8 @@
 // Single-GGUF runtime (models/convert-pokka-to-gguf.py): Prefix-LM backbone + LSD flow head + Pokka Vocos +
 // Mimi encoder + built-in voice presets + tokenizer + English frontend assets. All text handling (normalizer,
 // lexicon, chunking, pauses, fades) happens inside pokka_tts_synthesize, so this adapter only maps CLI
-// options: -l <lang[-VARIETY]> (e.g. en, en-GB), --voice <preset id | lang | variety>, --seed, --temperature.
-//
-// Stage 1 (docs/pokka/PLAN.md): built-in presets only; a .wav --voice (Mimi-encoder cloning) is passed to the
-// runtime, which reports an error until cloning is implemented -- CAP_VOICE_CLONING is NOT claimed yet.
+// options: -l <lang[-VARIETY]> (e.g. en, en-GB), --voice <preset id | lang | variety | ref.wav>, --seed,
+// --temperature. A .wav --voice is resampled to 24 kHz and cloned through the GGUF's Mimi encoder (first 5 s).
 
 #include "crispasr_backend.h"
 #include "crispasr_backend_utils.h"
@@ -43,7 +41,7 @@ public:
 
     const char* name() const override { return "pokka-tts"; }
 
-    uint32_t capabilities() const override { return CAP_TTS | CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE; }
+    uint32_t capabilities() const override { return CAP_TTS | CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE | CAP_VOICE_CLONING; }
 
     int tts_sample_rate() const override { return 24000; }
 

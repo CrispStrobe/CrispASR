@@ -28,6 +28,8 @@
 
 namespace {
 
+constexpr double kPi = 3.14159265358979323846;
+
 bool exists(const char* path) {
     std::ifstream f(path, std::ios::binary);
     return f.good();
@@ -129,6 +131,54 @@ TEST_CASE("pokka-tts: synthesize produces non-silent 24 kHz audio", "[pokka][liv
         ss += (double)pcm[i] * pcm[i];
     }
     CHECK(std::sqrt(ss / std::max(1, n)) > 0.01);
+    pokka_tts_pcm_free(pcm);
+    pokka_tts_free(ctx);
+}
+
+TEST_CASE("pokka-tts: voice cloning encodes 5 s to 63 latent frames and synthesizes with them", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    // 6 s of a voiced-like harmonic signal: only the first 5 s (120000 samples) may be encoded -> 63 frames
+    // (Mimi pads to a multiple of 1920 samples). Parity of the encoder itself: crispasr-diff pokka (clone ref).
+    std::vector<float> sig(24000 * 6);
+    for (size_t i = 0; i < sig.size(); i++) {
+        const double t = (double)i / 24000.0, f0 = 120.0 + 30.0 * std::sin(2.0 * kPi * 0.7 * t);
+        sig[i] = (float)(0.2 * std::sin(2.0 * kPi * f0 * t) + 0.1 * std::sin(4.0 * kPi * f0 * t));
+    }
+    int nf = 0;
+    float* lat = pokka_tts_encode_voice(ctx, sig.data(), (int)sig.size(), &nf);
+    REQUIRE(lat != nullptr);
+    CHECK(nf == 63);
+    double mean = 0.0, var = 0.0;
+    for (int i = 0; i < nf * 32; i++) {
+        REQUIRE(std::isfinite(lat[i]));
+        mean += lat[i];
+    }
+    mean /= nf * 32;
+    for (int i = 0; i < nf * 32; i++)
+        var += (lat[i] - mean) * (lat[i] - mean);
+    CHECK(var / (nf * 32) > 1e-3);
+    pokka_tts_pcm_free(lat);
+    REQUIRE(pokka_tts_set_voice_pcm(ctx, sig.data(), (int)sig.size()) == 0);
+    int n = 0;
+    float* pcm = pokka_tts_synthesize(ctx, "Hello there.", "en", nullptr, &n);
+    REQUIRE(pcm != nullptr);
+    CHECK(n > 0);
+    for (int i = 0; i < n; i++)
+        REQUIRE(std::isfinite(pcm[i]));
     pokka_tts_pcm_free(pcm);
     pokka_tts_free(ctx);
 }

@@ -341,7 +341,7 @@ quick-start commands and engine selection guidance.
 | fastpitch | — | — | 22 | — | — |
 | piper | — | — | 22 | — | — |
 | pocket-tts | yes | temp | 24 | yes | — |
-| pokka-tts | presets | temp | 24 | yes | — |
+| pokka-tts | yes (`--voice ref.wav`) + presets | temp | 24 | yes | — |
 | tada | yes | temp | 24 | yes | — |
 | dots-tts | yes (`--voice ref.wav`) | 16-step CFG Euler | 48 | yes | — |
 | fireredtts3 | yes (`--voice ref.wav --ref-text "..."`) | 10-step CFG Euler | 24 | yes | — |
