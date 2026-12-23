@@ -120,6 +120,8 @@ struct pokka_tts_context {
     ggml_context* cctx = nullptr;
     ggml_backend_buffer_t cbuf = nullptr;
     ggml_tensor* v_pre_w2 = nullptr;
+    ggml_tensor* irfft_basis = nullptr; // (2*NB, NFFT): [re | im] -> windowed irfft frame (graph iSTFT)
+    bool istft_graph = true;            // CRISPASR_POKKA_ISTFT=cpu: legacy CPU DFT path
     std::vector<float> bos_emb, emb_mean, emb_std, window;
 
     // voices + frontend
@@ -323,6 +325,8 @@ static bool load_model(pokka_tts_context* c, const char* path) {
     // pre_conv kernel torch [VD, LAT, VPRE] -> [VPRE*LAT (fast), VD]: row (k*LAT + ci) for one im2col matmul
     c->cctx = ggml_init({4 * ggml_tensor_overhead(), nullptr, true});
     c->v_pre_w2 = ggml_new_tensor_2d(c->cctx, GGML_TYPE_F32, c->VPRE * c->LAT, c->VD);
+    const int NB = c->NFFT / 2 + 1;
+    c->irfft_basis = ggml_new_tensor_2d(c->cctx, GGML_TYPE_F32, 2 * NB, c->NFFT);
     c->cbuf = ggml_backend_alloc_ctx_tensors(c->cctx, c->backend);
     if (!c->cbuf)
         return false;
@@ -332,6 +336,23 @@ static bool load_model(pokka_tts_context* c, const char* path) {
             for (int k = 0; k < c->VPRE; k++)
                 w2[(size_t)co * c->VPRE * c->LAT + k * c->LAT + ci] = prew[((size_t)co * c->LAT + ci) * c->VPRE + k];
     ggml_backend_tensor_set(c->v_pre_w2, w2.data(), 0, w2.size() * sizeof(float));
+    // irfft as a GEMM: frame[n] = window[n]/N * (sum_k w_k (re_k cos(2pi kn/N) - im_k sin(2pi kn/N))),
+    // w_k = 1 for DC/Nyquist (their imaginary parts are ignored, as torch.fft.irfft does), else 2.
+    {
+        const int N = c->NFFT;
+        std::vector<float> bs((size_t)2 * NB * N);
+        for (int n = 0; n < N; n++)
+            for (int k = 0; k < NB; k++) {
+                const double a = 2.0 * M_PI * (double)((int64_t)k * n % N) / (double)N;
+                const bool edge = (k == 0 || (N % 2 == 0 && k == N / 2));
+                const double sc = (edge ? 1.0 : 2.0) / N * c->window[n];
+                bs[(size_t)n * 2 * NB + k] = (float)(sc * std::cos(a));
+                bs[(size_t)n * 2 * NB + NB + k] = edge ? 0.0f : (float)(-sc * std::sin(a));
+            }
+        ggml_backend_tensor_set(c->irfft_basis, bs.data(), 0, bs.size() * sizeof(float));
+    }
+    if (const char* e = std::getenv("CRISPASR_POKKA_ISTFT"))
+        c->istft_graph = std::strcmp(e, "cpu") != 0;
     // voice presets
     for (auto& v : c->voices) {
         ggml_tensor* t = opt("voice." + v.id);
@@ -720,11 +741,26 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
     ggml_tensor* sp = ggml_cont(g, linb(g, c->v_head_w, h, c->v_head_b)); // (2*NB, TT)
     ggml_set_output(sp);
     ggml_build_forward_expand(gf, sp);
+    ggml_tensor* frames = nullptr; // (NFFT, TT) windowed irfft frames
+    if (c->istft_graph) {
+        const size_t es = ggml_element_size(sp);
+        ggml_tensor* lm = ggml_view_2d(g, sp, NB, TT, sp->nb[1], 0);
+        ggml_tensor* ph = ggml_view_2d(g, sp, NB, TT, sp->nb[1], (size_t)NB * es);
+        ggml_tensor* mag = ggml_exp(g, ggml_clamp(g, ggml_cont(g, lm), c->logmag_min, c->logmag_max));
+        ph = ggml_cont(g, ph);
+        ggml_tensor* ri = ggml_concat(g, ggml_mul(g, mag, ggml_cos(g, ph)), ggml_mul(g, mag, ggml_sin(g, ph)), 0);
+        frames = ggml_mul_mat(g, c->irfft_basis, ri);
+        ggml_set_output(frames);
+        ggml_build_forward_expand(gf, frames);
+    }
     const bool ok =
         compute(c, gf, c->ga_voc, [&]() { ggml_backend_tensor_set(in, col.data(), 0, col.size() * sizeof(float)); });
-    std::vector<float> spec;
+    std::vector<float> spec, frv;
     if (ok) {
-        spec = read(sp);
+        if (cb || !frames)
+            spec = read(sp);
+        if (frames)
+            frv = read(frames);
         if (cb) {
             st.emit(cb, ud);
             cb("vocos_head", spec.data(), TT, 2 * NB, ud);
@@ -733,6 +769,22 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
     ggml_free(g);
     if (!ok)
         return false;
+    const int drop = 2 * c->HOP;
+    if (frames) {
+        // overlap-add at hop, drop the first istft_lookahead (2) hops: exactly TT * hop samples.
+        const int N = c->NFFT, H = c->HOP;
+        std::vector<float> acc((size_t)(TT + 4) * H + N, 0.0f);
+        for (int f = 0; f < TT; f++) {
+            const float* fp = &frv[(size_t)f * N];
+            float* ap = &acc[(size_t)f * H];
+            for (int n = 0; n < N; n++)
+                ap[n] += fp[n];
+        }
+        audio.assign(acc.begin() + drop, acc.begin() + drop + (size_t)TT * H);
+        if (cb)
+            cb("audio_raw", audio.data(), 1, (int)audio.size(), ud);
+        return true;
+    }
     // spec = exp(clamp(log_mag)) * e^{i phase}; frame = irfft(spec, n_fft) * window_norm; overlap-add at hop;
     // drop the first istft_lookahead (2) hops: exactly TT * hop samples.
     const int N = c->NFFT, H = c->HOP;
@@ -768,7 +820,6 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
         th.emplace_back(work, (int)((int64_t)TT * i / nt), (int)((int64_t)TT * (i + 1) / nt));
     for (auto& t : th)
         t.join();
-    const int drop = 2 * H;
     std::vector<double> acc((size_t)(TT + 4) * H + N, 0.0);
     for (int f = 0; f < TT; f++)
         for (int n = 0; n < N; n++)

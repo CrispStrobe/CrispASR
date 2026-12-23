@@ -365,5 +365,12 @@ every Vocos stage and audio at cos 1.000000, ratio 1.0000, audio max_abs <= 1.6e
 reference noise reproduces the reference frame count exactly (68/68, 61/61). `fox-en-us-f` could not be
 dumped locally: the dumper's own Vocos streaming-vs-offline self-check measured 1.5e-4 against its 1e-4 bar
 (3.7e-6 on the other two) in this torch build.
-Known perf items: iSTFT is a direct DFT (use an FFT), the decode graph is rebuilt per step.
+iSTFT runs in the Vocos graph as one GEMM against a precomputed windowed irfft basis (`CRISPASR_POKKA_ISTFT=cpu`
+= legacy CPU DFT; identical to 1 int16 LSB, still 52/52; vocoder 4.2 s -> 2.4 s on a loaded host).
+Quants (crispasr-diff on both refs + 4 TTS->ASR roundtrips each): F16 52/52 both, roundtrips 4/4. Q8_0 47-49/52:
+backbone holds (hidden cos >= 0.999), late Vocos blocks fail the strict gate on one outlier row, audio cos 0.991;
+roundtrips 4/4. Q4_K 25-29/52: backbone drift (hidden cos 0.95-0.97, EOS logit off by up to 3.2 vs the -4
+threshold, free-running aligned only 3 frames); roundtrips 4/4 but not shipped (saves 40 MB over Q8_0).
+"Dr. Chen" is heard as "Dr. Shin" in every quant AND in the upstream reference audio (model/ASR, not the port).
+Open perf item: the decode graph is rebuilt per step.
 On a loaded 4-core host `-t 4` was 34x slower than `-t 2` (ggml spin-wait oversubscription).
