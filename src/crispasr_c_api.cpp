@@ -320,6 +320,10 @@
 #include "pocket_tts.h"
 #define CA_HAVE_POCKET 1
 #endif
+#if __has_include("pokka_tts.h")
+#include "pokka_tts.h"
+#define CA_HAVE_POKKA 1
+#endif
 #if __has_include("fastpitch_tts.h")
 #include "fastpitch_tts.h"
 #define CA_HAVE_FASTPITCH 1
@@ -2555,6 +2559,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_POCKET
     pocket_tts_context* pocket_tts_ctx = nullptr;
 #endif
+#ifdef CA_HAVE_POKKA
+    pokka_tts_context* pokka_tts_ctx = nullptr;
+#endif
 #ifdef CA_HAVE_FASTPITCH
     fastpitch_tts_context* fastpitch_ctx = nullptr;
 #endif
@@ -4385,6 +4392,21 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->backend == "pokka-tts" || s->backend == "pokka" || s->backend == "pokka_tts" || s->backend == "pokka-mini") {
+        s->backend = "pokka-tts";
+        pokka_tts_context_params p = pokka_tts_context_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        s->pokka_tts_ctx = pokka_tts_init_from_file(model_path, p);
+        if (!s->pokka_tts_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 #ifdef CA_HAVE_FASTPITCH
     if (s->backend == "fastpitch" || s->backend == "fastpitch-tts" || s->backend == "fastpitch_tts") {
         s->backend = "fastpitch";
@@ -5032,6 +5054,10 @@ CA_EXPORT int crispasr_session_input_sample_rate(crispasr_session* s) {
     if (s->backend.find("pocket-tts") == 0 && s->pocket_tts_ctx)
         return 24000;
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx)
+        return 24000;
+#endif
 #ifdef CA_HAVE_VIBEVOICE
     if (s->backend.find("vibevoice") == 0 && s->vibevoice_ctx)
         return 24000;
@@ -5309,6 +5335,10 @@ CA_EXPORT int crispasr_session_output_sample_rate(crispasr_session* s) {
 #endif
 #ifdef CA_HAVE_POCKET
     if (s->pocket_tts_ctx)
+        return 24000;
+#endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx)
         return 24000;
 #endif
 #ifdef CA_HAVE_QWEN3_TTS
@@ -5629,6 +5659,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_POCKET
     list += ",pocket-tts,pocket-tts-de,pocket-tts-es,pocket-tts-it,pocket-tts-pt,pocket-tts-fr";
+#endif
+#ifdef CA_HAVE_POKKA
+    list += ",pokka-tts";
 #endif
 #ifdef CA_HAVE_FASTPITCH
     list += ",fastpitch";
@@ -10990,6 +11023,24 @@ CA_EXPORT int crispasr_session_set_voice(crispasr_session* s, const char* path, 
         return rc;
     }
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        // A *.wav is a cloning reference (Mimi encoder, 24 kHz); anything else is a built-in preset id,
+        // a language ("en") or a variety ("en-GB"), resolved by the runtime like upstream's voices.json.
+        if (!ends_with_wav(path))
+            return pokka_tts_set_voice(s->pokka_tts_ctx, path, nullptr);
+        float* pcm = nullptr;
+        int n = 0, sr = 0;
+        if (crispasr_audio_load_at_rate(path, 24000, &pcm, &n, &sr) != 0 || !pcm || n <= 0) {
+            if (pcm)
+                free(pcm);
+            return -1;
+        }
+        int rc = pokka_tts_set_voice_pcm(s->pokka_tts_ctx, pcm, n);
+        free(pcm);
+        return rc;
+    }
+#endif
 #ifdef CA_HAVE_OUTETTS
     if (s->outetts_ctx) {
         // OuteTTS speaker profiles are JSON files (not WAV).
@@ -11607,6 +11658,16 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #ifdef CA_HAVE_POCKET
     if (s->pocket_tts_ctx) {
         return pocket_tts_synthesize(s->pocket_tts_ctx, text, out_n_samples);
+    }
+#endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        // Output language: target_language -> source_language (as zonos / qwen3-tts); a regional tag such as
+        // "en-GB" carries the variety, which pokka_tts_synthesize splits itself. Chunking / pauses / fades
+        // happen inside the library, identical to the CLI path.
+        const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
+        const char* lang = (tts_lang.empty() || tts_lang == "auto") ? "en" : tts_lang.c_str();
+        return pokka_tts_synthesize(s->pokka_tts_ctx, text, lang, nullptr, out_n_samples);
     }
 #endif
 #ifdef CA_HAVE_FASTPITCH
@@ -13984,6 +14045,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
     if (s->pocket_tts_ctx)
         pocket_tts_free(s->pocket_tts_ctx);
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx)
+        pokka_tts_free(s->pokka_tts_ctx);
+#endif
 #ifdef CA_HAVE_FASTPITCH
     if (s->fastpitch_ctx)
         fastpitch_tts_free(s->fastpitch_ctx);
@@ -14660,6 +14725,13 @@ CA_EXPORT int crispasr_session_set_temperature(crispasr_session* s, float temper
         touched++;
     }
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        pokka_tts_set_temperature(s->pokka_tts_ctx, temperature);
+        pokka_tts_set_seed(s->pokka_tts_ctx, seed);
+        touched++;
+    }
+#endif
 #ifdef CA_HAVE_BARK
     if (s->bark_ctx) {
         bark_set_temperature_semantic(s->bark_ctx, temperature);
@@ -14773,6 +14845,12 @@ CA_EXPORT int crispasr_session_set_tts_seed(crispasr_session* s, uint64_t seed) 
 #ifdef CA_HAVE_POCKET
     if (s->pocket_tts_ctx) {
         pocket_tts_set_seed(s->pocket_tts_ctx, seed);
+        touched++;
+    }
+#endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        pokka_tts_set_seed(s->pokka_tts_ctx, seed);
         touched++;
     }
 #endif

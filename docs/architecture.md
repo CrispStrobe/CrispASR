@@ -246,6 +246,16 @@ regression test against `samples/jfk.wav`:
     LM + DPM-Solver++ + σ-VAE decoder.
   - **StyleTTS2 / iSTFTNet** (kokoro): BERT + ProsodyPredictor
     + iSTFTNet decoder, single-shot (no AR).
+  - **Continuous-latent Prefix-LM + LSD + Vocos** (pokka-tts, WIP):
+    bgub/pokka. A 12L (Mini) / 28L transformer with RMSNorm 4-norm
+    sandwich blocks, gated attention, value residual, QK-norm and GQA
+    attends bidirectionally over `[bos, voice latents, text]` and
+    causally over generated frames; a one-step LSD flow head turns each
+    hidden state + noise into a 32-dim Mimi latent (12.5 Hz), and Pokka
+    Vocos (ConvNeXt at 100 Hz + 4-quarter iSTFT, n_fft 960 / hop 240)
+    renders 24 kHz. Single GGUF incl. voices and the English frontend
+    (C++ port of upstream's Rust normalizer / lexicon / POS tagger).
+    See [`docs/pokka/PLAN.md`](pokka/PLAN.md).
 - **Text-to-text translation**:
   - **m2m100** (also runs WMT21 dense-24-wide-en-x via the same
     runtime — see `--backend m2m100-wmt21`): SentencePiece BPE

@@ -172,6 +172,7 @@ static const BackendCaps k_backend_caps[] = {
     {"pocket-tts-fr", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"pocket-tts-it", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"pocket-tts-pt", 205056u, "temperature,auto-download,tts,voice-cloning"},
+    {"pokka-tts", 73984u, "temperature,auto-download,tts"},
     {"quds-fa", 1601357u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},

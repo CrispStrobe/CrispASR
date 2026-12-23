@@ -1,0 +1,134 @@
+// tests/test_pokka_tts_live.cpp -- live tests for the Pokka TTS backend (bgub/pokka).
+//
+// Model: CRISPASR_MODEL_POKKA = a pokka GGUF (models/convert-pokka-to-gguf.py). The frontend tests also run
+// against the weight-free frontend GGUF (`--frontend-only`) given as POKKA_FRONTEND_GGUF.
+//
+//  * frontend corpus: every line of tests/data/pokka_en_corpus.txt must encode to exactly the token ids the
+//    upstream oracle (pokka._native, pokka-tts 1.0.5) produced -- tests/data/pokka_en_corpus.expected.jsonl,
+//    written by tools/pokka_frontend_parity.py --expected-out (varieties none and en-GB).
+//  * synthesis: non-silent 24 kHz audio of a plausible length. Skipped while the runtime is the stub
+//    (POKKA_TTS_STUB, src/pokka_tts_stub.cpp). Intelligibility is the TTS->ASR roundtrip's job, not this one.
+
+#include "pokka_frontend.h"
+#include "pokka_tts.h"
+
+#include "../examples/json.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifndef POKKA_TEST_DATA_DIR
+#define POKKA_TEST_DATA_DIR "tests/data"
+#endif
+
+namespace {
+
+bool exists(const char* path) {
+    std::ifstream f(path, std::ios::binary);
+    return f.good();
+}
+
+// env-live-tests.sh exports default paths whether or not the file is there: a missing file is a skip
+std::string frontend_gguf() {
+    for (const char* k : {"POKKA_FRONTEND_GGUF", "CRISPASR_MODEL_POKKA"}) {
+        const char* v = std::getenv(k);
+        if (v && *v && exists(v)) {
+            return v;
+        }
+    }
+    return {};
+}
+
+std::vector<std::string> corpus_lines() {
+    std::ifstream in(std::string(POKKA_TEST_DATA_DIR) + "/pokka_en_corpus.txt");
+    std::vector<std::string> out;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string t;
+        for (size_t k = 0; k < line.size(); k++) {
+            if (line[k] == '\\' && k + 1 < line.size() && line[k + 1] == 'n') {
+                t.push_back('\n');
+                k++;
+            } else {
+                t.push_back(line[k]);
+            }
+        }
+        out.push_back(t);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("pokka-tts: frontend token ids match the upstream oracle on the English corpus", "[pokka][live]") {
+    const std::string gguf = frontend_gguf();
+    if (gguf.empty()) {
+        SKIP("POKKA_FRONTEND_GGUF / CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+    pokka_fe::Frontend fe;
+    std::string err;
+    REQUIRE(fe.load_gguf(gguf, &err));
+    const auto lines = corpus_lines();
+    REQUIRE(lines.size() >= 300);
+    std::ifstream exp(std::string(POKKA_TEST_DATA_DIR) + "/pokka_en_corpus.expected.jsonl");
+    REQUIRE(exp.good());
+    std::string row;
+    size_t n = 0, bad = 0;
+    while (std::getline(exp, row)) {
+        auto j = nlohmann::json::parse(row);
+        const std::string variety = j["variety"].get<std::string>() == "none" ? "" : j["variety"].get<std::string>();
+        const size_t i = j["i"].get<size_t>();
+        REQUIRE(i < lines.size());
+        const auto want = j["ids"].get<std::vector<int32_t>>();
+        const auto got = fe.encode("en", lines[i], variety);
+        if (got != want) {
+            bad++;
+            UNSCOPED_INFO("line " << i << " (variety '" << variety << "') differs: " << lines[i]);
+        }
+        n++;
+    }
+    INFO(bad << " of " << n << " encodings differ");
+    REQUIRE(n >= 600);
+    CHECK(bad == 0);
+}
+
+TEST_CASE("pokka-tts: synthesize produces non-silent 24 kHz audio", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    REQUIRE(pokka_tts_sample_rate(ctx) == 24000);
+    REQUIRE(pokka_tts_n_voices(ctx) >= 1);
+    REQUIRE(pokka_tts_set_voice(ctx, "en-us-f", nullptr) == 0);
+    int n = 0;
+    float* pcm = pokka_tts_synthesize(ctx, "The quick brown fox jumps over the lazy dog.", "en", nullptr, &n);
+    REQUIRE(pcm != nullptr);
+    // ~2-4 s of speech for this sentence (upstream: ~2.6 s); far outside means a broken EOS / length path
+    CHECK(n > 24000);
+    CHECK(n < 24000 * 8);
+    double ss = 0.0;
+    for (int i = 0; i < n; i++) {
+        REQUIRE(std::isfinite(pcm[i]));
+        ss += (double)pcm[i] * pcm[i];
+    }
+    CHECK(std::sqrt(ss / std::max(1, n)) > 0.01);
+    pokka_tts_pcm_free(pcm);
+    pokka_tts_free(ctx);
+}

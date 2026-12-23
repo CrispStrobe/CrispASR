@@ -280,6 +280,8 @@ inline const entry* table(size_t* n_out) {
         {"pocket-tts",                "pocket-tts"},
         {"pocket_tts",                "pocket-tts"},
         {"pockettts",                 "pocket-tts"},
+        // bgub/pokka (Pokka / Pokka Mini): models/convert-pokka-to-gguf.py writes arch "pokka".
+        {"pokka",                     "pokka-tts"},
         {"speecht5",                  "speecht5"},
         {"speecht5-tts",              "speecht5"},
         {"speecht5_tts",              "speecht5"},
