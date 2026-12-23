@@ -3002,7 +3002,6 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
         return v && *v && std::strcmp(v, "0") != 0;
     };
     c->trim = env_on("CRISPASR_COHERE_V2_TRIM");
-    c->graph_cache = env_on("CRISPASR_COHERE_V2_GRAPH_CACHE");
     c->flash = env_on("CRISPASR_COHERE_V2_FLASH");
     c->cross_f16 = env_on("CRISPASR_COHERE_V2_CROSS_F16");
     c->boundary_fix = env_on("CRISPASR_COHERE_V2_BOUNDARY_FIX");
@@ -3021,8 +3020,10 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
     // fused GLU cut the Nano encoder ~25-30% (F16 3.69 -> 2.76 s, Q4_K 2.68 -> 2.18 s on 25 s), parity
-    // set F16 identical (56/58, same word times), Q4_K 33/58 and CER 0.86 -> 0.48%. CUDA/Vulkan are
-    // unmeasured, so opt-in. Each env var overrides: 0 = off, otherwise on / N.
+    // set F16 identical (56/58, same word times), Q4_K 33/58 and CER 0.86 -> 0.48%. Vulkan (Radeon 780M, RADV,
+    // 2B Q8_0, 2026-12-23): encoder -13% and decode -57% on 183 s, beam-5 decode -77%; 205/208 German
+    // clips identical, FLEURS-de WER 2.55 -> 2.53% (the 3 differences come from DIRECT_CONV). Each env var
+    // overrides: 0 = off, otherwise on / N.
     const char* bn = ggml_backend_name(c->backend);
     const bool cpu = core_cpu_backend::is_cpu(c->backend);
     const bool metal = !cpu && bn && std::strncmp(bn, "MTL", 3) == 0;
@@ -3033,13 +3034,15 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // CUDA (T4, Kaggle 2026-11-28): batched chunks -30% total on 153 s audio, transcripts identical; DIRECT_CONV
     // (+6..13% on 25 s) and KSTEP (+6..12%) are slower there, so only the batch options are the CUDA default.
     const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;
-    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
-    c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal);
+    const bool vulkan = !cpu && bn && std::strncmp(bn, "Vulkan", 6) == 0;
+    c->graph_cache = env_or("CRISPASR_COHERE_V2_GRAPH_CACHE", vulkan);
+    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu || vulkan);
+    c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal || vulkan);
     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
-    c->batch = (metal || cuda || cpu) ? 8 : 1;
-    c->batch_beam = env_or("CRISPASR_COHERE_V2_BATCH_BEAM", metal || cuda);
-    c->enc_flash = env_or("CRISPASR_COHERE_V2_ENC_FLASH", cpu);
-    c->fused_glu = env_or("CRISPASR_COHERE_V2_FUSED_GLU", cpu);
+    c->batch = (metal || cuda || cpu || vulkan) ? 8 : 1;
+    c->batch_beam = env_or("CRISPASR_COHERE_V2_BATCH_BEAM", metal || cuda || vulkan);
+    c->enc_flash = env_or("CRISPASR_COHERE_V2_ENC_FLASH", cpu || vulkan);
+    c->fused_glu = env_or("CRISPASR_COHERE_V2_FUSED_GLU", cpu || vulkan);
     // Opt-in. Bit-identical to the ggml path on Arm since it calls ggml's vec_dot (12/12 JSON incl. token p on
     // Nano F16/Q8_0/Q4_K) but no faster there (M1, 4 threads); x86: +7..9% single-thread, identity unverified.
     c->step_cache.enabled = env_or("CRISPASR_COHERE_V2_STEP_CACHE", false);
@@ -3053,8 +3056,9 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // Pipelined K-step: Metal default (M1, Nano: decode -15..21%, output byte-identical); needs backend events.
     c->kpipe = env_or("CRISPASR_COHERE_V2_KSTEP_PIPE", metal) && !cpu;
     // Decoder attention without the per-step K/V cache copies (strided views into the mat-muls) and without the
-    // single-query permute copies: Metal default (M1, Nano Q8_0: decode -3..11%, 28/28 parity JSON byte-identical).
-    c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal);
+    // single-query permute copies: Metal default (M1, Nano Q8_0: decode -3..11%, 28/28 parity JSON byte-identical)
+    // and Vulkan default.
+    c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal || vulkan);
     c->fused_qkv = env_or("CRISPASR_COHERE_V2_FUSED_QKV", false);
     c->fused_gate_up = env_or("CRISPASR_COHERE_V2_FUSED_GATE_UP", false);
 #if defined(__APPLE__)
