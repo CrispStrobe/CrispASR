@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Generate src/pokka_unicode_data.h — the Unicode tables the Pokka text frontend needs.
+
+The Pokka frontend is a port of Rust code (bgub/pokka rust/pokka-core) whose behaviour is defined by
+Rust's Unicode tables: `char::is_alphabetic / is_numeric / is_whitespace / is_control / is_uppercase /
+is_lowercase`, `str::to_lowercase`, `unicode_general_category`, `unicode-normalization` (NFC) and
+regex-syntax's `\\d \\s \\w \\b` and `\\p{Extended_Pictographic}` etc. Those crates (regex-syntax 0.8.12,
+unicode-normalization 0.1.26, unicode-general-category 1.1.0) are on Unicode 16.0, so this generator
+reads the Unicode 16.0.0 UCD files:
+
+  UnicodeData.txt DerivedCoreProperties.txt PropList.txt emoji-data.txt
+  DerivedNormalizationProps.txt SpecialCasing.txt CaseFolding.txt
+
+  python tools/gen_pokka_unicode.py --ucd DIR > src/pokka_unicode_data.h && tools/format.sh --fix src/pokka_unicode_data.h
+  (DIR from https://www.unicode.org/Public/16.0.0/ucd/ ; emoji-data.txt from .../ucd/emoji/)
+"""
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path
+
+GC_NAMES = ["Cn", "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe",
+            "Pi", "Pf", "Po", "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co"]
+
+
+def parse_unicode_data(path: Path):
+    gc = {}
+    ccc = {}
+    decomp = {}
+    lower = {}
+    rows = [ln.split(";") for ln in path.read_text().splitlines() if ln.strip()]
+    i = 0
+    while i < len(rows):
+        f = rows[i]
+        cp = int(f[0], 16)
+        name = f[1]
+        if name.endswith(", First>"):
+            last = int(rows[i + 1][0], 16)
+            for c in range(cp, last + 1):
+                gc[c] = f[2]
+            i += 2
+            continue
+        gc[cp] = f[2]
+        if int(f[3]):
+            ccc[cp] = int(f[3])
+        if f[5] and not f[5].startswith("<"):
+            decomp[cp] = [int(x, 16) for x in f[5].split()]
+        if f[13]:
+            lower[cp] = [int(f[13], 16)]
+        i += 1
+    return gc, ccc, decomp, lower
+
+
+def parse_prop_file(path: Path, wanted: set) -> dict:
+    out = {w: set() for w in wanted}
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        rng, prop = [x.strip() for x in ln.split(";")[:2]]
+        if prop not in wanted:
+            continue
+        if ".." in rng:
+            a, b = rng.split("..")
+            out[prop].update(range(int(a, 16), int(b, 16) + 1))
+        else:
+            out[prop].add(int(rng, 16))
+    return out
+
+
+def ranges(cps) -> list:
+    out = []
+    for c in sorted(cps):
+        if out and out[-1][1] + 1 == c:
+            out[-1][1] = c
+        else:
+            out.append([c, c])
+    return out
+
+
+def emit_set(name: str, cps) -> str:
+    rs = ranges(cps)
+    body = ",".join(f"{{0x{a:X},0x{b:X}}}" for a, b in rs)
+    return f"static const uint32_t {name}[][2] = {{{body}}};\nstatic const size_t {name}_n = {len(rs)};\n"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ucd", type=Path, required=True)
+    a = ap.parse_args()
+    u = a.ucd
+    gc, ccc, decomp, lower = parse_unicode_data(u / "UnicodeData.txt")
+    dcp = parse_prop_file(u / "DerivedCoreProperties.txt", {"Alphabetic", "Lowercase", "Uppercase", "Cased", "Case_Ignorable"})
+    pl = parse_prop_file(u / "PropList.txt", {"White_Space", "Regional_Indicator", "Join_Control"})
+    em = parse_prop_file(u / "emoji-data.txt", {"Extended_Pictographic", "Emoji_Modifier"})
+    dn = parse_prop_file(u / "DerivedNormalizationProps.txt", {"Full_Composition_Exclusion"})
+
+    # SpecialCasing: unconditional full lowercase mappings override the simple ones (Rust char::to_lowercase).
+    for ln in (u / "SpecialCasing.txt").read_text().splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        f = [x.strip() for x in ln.split(";")]
+        if len(f) >= 5 and f[4]:
+            continue  # conditional (Final_Sigma, language-specific): str::to_lowercase handles Final_Sigma itself
+        cp = int(f[0], 16)
+        lo = [int(x, 16) for x in f[1].split()]
+        if lo != [cp]:
+            lower[cp] = lo
+        elif cp in lower and len(lo) == 1:
+            pass
+    fold = {}
+    for ln in (u / "CaseFolding.txt").read_text().splitlines():
+        ln = ln.split("#", 1)[0].strip()
+        if not ln:
+            continue
+        f = [x.strip() for x in ln.split(";")]
+        if f[1] in ("C", "S"):
+            fold[int(f[0], 16)] = int(f[2], 16)
+
+    # general category as (lo, hi, cat) runs; unlisted -> Cn
+    gc_runs = []
+    for c in sorted(gc):
+        v = GC_NAMES.index(gc[c])
+        if gc_runs and gc_runs[-1][1] + 1 == c and gc_runs[-1][2] == v:
+            gc_runs[-1][1] = c
+        else:
+            gc_runs.append([c, c, v])
+
+    out = []
+    out.append("// src/pokka_unicode_data.h -- GENERATED by tools/gen_pokka_unicode.py from the Unicode 16.0.0 UCD.")
+    out.append("// Do not edit by hand. Tables for the Pokka text frontend (Rust-equivalent char predicates,")
+    out.append("// NFC, full lowercase, simple case folding, regex \\p{...} sets). See the generator docstring.")
+    out.append("#pragma once\n#include <cstddef>\n#include <cstdint>\n\nnamespace pokka_ucd {\n")
+    out.append("enum Gc : uint8_t { " + ", ".join(f"GC_{n.upper()} = {i}" for i, n in enumerate(GC_NAMES)) + " };\n")
+    body = ",".join(f"{{0x{a:X},0x{b:X},{v}}}" for a, b, v in gc_runs)
+    out.append("struct GcRun { uint32_t lo, hi; uint8_t gc; };")
+    out.append(f"static const GcRun kGc[] = {{{body}}};\nstatic const size_t kGc_n = {len(gc_runs)};\n")
+    out.append(emit_set("kAlphabetic", dcp["Alphabetic"]))
+    out.append(emit_set("kLowercase", dcp["Lowercase"]))
+    out.append(emit_set("kUppercase", dcp["Uppercase"]))
+    out.append(emit_set("kCased", dcp["Cased"]))
+    out.append(emit_set("kCaseIgnorable", dcp["Case_Ignorable"]))
+    out.append(emit_set("kWhiteSpace", pl["White_Space"]))
+    out.append(emit_set("kRegionalIndicator", pl["Regional_Indicator"]))
+    out.append(emit_set("kJoinControl", pl["Join_Control"]))
+    out.append(emit_set("kExtendedPictographic", em["Extended_Pictographic"]))
+    out.append(emit_set("kEmojiModifier", em["Emoji_Modifier"]))
+    out.append(emit_set("kCompExclusion", dn["Full_Composition_Exclusion"]))
+    body = ",".join(f"{{0x{c:X},{v}}}" for c, v in sorted(ccc.items()))
+    out.append("struct Ccc { uint32_t cp; uint8_t ccc; };")
+    out.append(f"static const Ccc kCcc[] = {{{body}}};\nstatic const size_t kCcc_n = {len(ccc)};\n")
+    body = ",".join(f"{{0x{c:X},0x{d[0]:X},0x{(d[1] if len(d) > 1 else 0):X}}}" for c, d in sorted(decomp.items()))
+    if any(len(d) > 2 for d in decomp.values()):
+        raise SystemExit("canonical decomposition longer than 2")
+    out.append("struct Decomp { uint32_t cp, a, b; }; // canonical, one level; b == 0 for singletons")
+    out.append(f"static const Decomp kDecomp[] = {{{body}}};\nstatic const size_t kDecomp_n = {len(decomp)};\n")
+    body = ",".join(f"{{0x{c:X},{{" + ",".join(f"0x{x:X}" for x in (lo + [0, 0, 0])[:3]) + "}}"
+                    for c, lo in sorted(lower.items()))
+    out.append("struct Lower { uint32_t cp; uint32_t to[3]; }; // full lowercase (unconditional), 0-terminated")
+    out.append(f"static const Lower kLower[] = {{{body}}};\nstatic const size_t kLower_n = {len(lower)};\n")
+    body = ",".join(f"{{0x{c:X},0x{t:X}}}" for c, t in sorted(fold.items()))
+    out.append("struct Fold { uint32_t cp, to; }; // simple case folding (C + S)")
+    out.append(f"static const Fold kFold[] = {{{body}}};\nstatic const size_t kFold_n = {len(fold)};\n")
+    out.append("} // namespace pokka_ucd\n")
+    print("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

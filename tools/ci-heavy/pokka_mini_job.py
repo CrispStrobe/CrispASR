@@ -42,7 +42,7 @@ FIXTURES = "cstr/crispasr-regression-fixtures"
 WHISPER = "openai/whisper-large-v3-turbo"
 # (stem, text, voice, variety). One sentence each (a single split_text_for_tts chunk).
 SENTENCES = [
-    ("fox-en-us-f", "The quick brown fox jumps over the lazy dog.", "en-us-f", "en-US"),
+    ("fox-en-us-f", "The quick brown fox jumps over the lazy dog.", "en-us-f", ""),  # CLI default: no variety
     ("readme-en-gb-m", "In 2026, lightweight speech models can finally run locally at real-time speed.",
      "en-gb-m", "en-GB"),
     ("heteronym-en-us-m", "Dr. Chen read the report at 3:45 PM and will read it again tomorrow.",

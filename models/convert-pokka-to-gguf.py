@@ -675,6 +675,33 @@ def compute_t_const(get, hp: PokkaHP):
     return y.reshape(-1)
 
 
+def convert_frontend_only(spec: str, variant: str, out_path: Path, revision: str) -> None:
+    """Weight-free GGUF with only the tokenizer + English frontend assets (tests / token-id parity)."""
+    import gguf
+
+    root = resolve_root(spec, variant, revision, weights=False)
+    pin_path = root / FRONTEND_DIR / "frontend-pin.json"
+    pin = json.loads(pin_path.read_text()) if pin_path.is_file() else None
+    meta, blobs = frontend_payload(root / FRONTEND_DIR, pin)
+    meta["pokka.frontend_only"] = True
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    w = gguf.GGUFWriter(str(out_path), arch="pokka")
+    for k, v in meta.items():
+        if isinstance(v, bool):
+            w.add_bool(k, v)
+        elif isinstance(v, str):
+            w.add_string(k, v)
+        else:
+            w.add_array(k, v)
+    for name, blob in blobs.items():
+        w.add_tensor(name, blob, raw_dtype=gguf.GGMLQuantizationType.I8)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file(progress=False)
+    w.close()
+    print(f"wrote {out_path} ({out_path.stat().st_size / 2**20:.1f} MiB): tokenizer + {len(blobs)} frontend blobs")
+
+
 def convert(spec: str, variant: str, out_path: Path, revision: str, dtype: str, no_mimi: bool) -> None:
     import gguf
     import torch
@@ -880,6 +907,8 @@ def main() -> int:
     ap.add_argument("--dtype", choices=(F16, F32), default=F16)
     ap.add_argument("--no-mimi-encoder", action="store_true", help="drop the Mimi encoder (no voice cloning)")
     ap.add_argument("--self-test", action="store_true", help="weight-free mapping / metadata / frontend checks")
+    ap.add_argument("--frontend-only", action="store_true",
+                    help="write only the tokenizer + English frontend assets (no weights; tests / parity)")
     args = ap.parse_args()
     try:
         if args.self_test:
@@ -887,6 +916,9 @@ def main() -> int:
             return 0
         if not args.output:
             ap.error("--output is required unless --self-test")
+        if args.frontend_only:
+            convert_frontend_only(args.model_dir, args.variant, args.output, args.revision)
+            return 0
         convert(args.model_dir, args.variant, args.output, args.revision, args.dtype, args.no_mimi_encoder)
     except ContractError as e:
         print(f"convert-pokka-to-gguf: CONTRACT ERROR: {e}", file=sys.stderr)
