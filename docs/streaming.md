@@ -480,7 +480,7 @@ of the compute is the output projection over the 58k-word vocabulary.
 ### Hy-MT3
 
 Tencent's [Hy-MT3](https://huggingface.co/collections/tencent/hy-mt3)
-translates between 102 languages (Hy-MT2: 38). The files are the publisher's
+translates between 102 languages (Hy-MT2: 33, or 38 counting variants). The files are the publisher's
 own GGUFs, Apache-2.0:
 
 | `--translate-model` | File | Size | Architecture |
@@ -497,9 +497,10 @@ crispasr --translate-model hy-mt3 --text "The library opens at nine." -sl en -tl
 ```
 
 - **Languages** go in by code (`cy`, `is`, `ckb`, …) or by English name.
-  `kk` and `mn` mean Cyrillic Kazakh and Mongolian, as for the other
-  translators; the model card uses these codes for the Arabic and traditional
-  scripts, which are `kk-Arab` and `mn-Mong` here.
+  `kk` and `mn` mean Cyrillic Kazakh and Mongolian; the model card uses these
+  codes for the Arabic and traditional scripts, which are `kk-Arab` and
+  `mn-Mong` here. (Other translators are asked for plain "Kazakh" /
+  "Mongolian".)
 - **Traditional Chinese** (`zh-Hant`, `zh-TW`) is requested as "Traditional
   Chinese (繁體中文)". With the card's plain "Traditional Chinese" the 1.8B
   Q4_K_M answered 5 of 12 sentences in Thai or Japanese, in upstream llama.cpp

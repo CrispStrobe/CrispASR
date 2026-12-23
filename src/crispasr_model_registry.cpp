@@ -1716,20 +1716,20 @@ constexpr Entry k_registry[] = {
     // wording — examples/cli/crispasr_translate_llm.h, which also lists these names.
     {"hy-mt2", "Hy-MT2-1.8B-Q4_K_M.gguf",
      "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q4_K_M.gguf",
-     "~1.1 GB", nullptr, nullptr},
+     "~1.1 GB", nullptr, nullptr, nullptr, "Apache-2.0 (see https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF)"},
     // Hy-MT3 (102 languages) takes Hy-MT2's instruction. `hy-mt3` is the 1.8B.
     {"hy-mt3", "Hy-MT3-1.8B-Q4_K_M.gguf",
      "https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf",
-     "~1.3 GB", nullptr, nullptr},
+     "~1.3 GB", nullptr, nullptr, nullptr, "Apache-2.0 (see https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF)"},
     {"hy-mt3-7b", "Hy-MT3-7B-Q4_K_M.gguf",
      "https://huggingface.co/tencent/Hy-MT3-7B-GGUF/resolve/main/Hy-MT3-7B-Q4_K_M.gguf",
-     "~5.1 GB", nullptr, nullptr},
+     "~5.1 GB", nullptr, nullptr, nullptr, "Apache-2.0 (see https://huggingface.co/tencent/Hy-MT3-7B-GGUF)"},
     {"hy-mt3-30b-a3b", "Hy-MT3-30B-A3B-Q4_K_M.gguf",
      "https://huggingface.co/tencent/Hy-MT3-30B-A3B-GGUF/resolve/main/Hy-MT3-30B-A3B-Q4_K_M.gguf",
-     "~19.5 GB", nullptr, nullptr},
+     "~19.5 GB", nullptr, nullptr, nullptr, "Apache-2.0 (see https://huggingface.co/tencent/Hy-MT3-30B-A3B-GGUF)"},
     {"index-translate", "Index-Translate-2B.Q4_K_M.gguf",
      "https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF/resolve/main/Index-Translate-2B.Q4_K_M.gguf",
-     "~1.3 GB", nullptr, nullptr},
+     "~1.3 GB", nullptr, nullptr, nullptr, "Apache-2.0 (see https://huggingface.co/IndexTeam/Index-Translate-2B-GGUF)"},
     // PLaMo 3 Translate 0.8B (#745), Preferred Networks' own GGUF. Prompted in
     // its PFML3 format, not a chat template (crispasr_plamo_translate.h). Its
     // licence is gated: acceptance tag `plamo-community-license`.

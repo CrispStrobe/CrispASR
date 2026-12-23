@@ -29,9 +29,14 @@ TEST_CASE("translate-llm: every name resolves to its publisher's GGUF", "[unit][
         CrispasrRegistryEntry e;
         REQUIRE(crispasr_registry_lookup(r[0], e));
         REQUIRE(e.url.find(r[1]) != std::string::npos);
-        // Apache-2.0 models carry no licence gate; PLaMo's is tested in test-registry.
-        if (std::string(r[0]) != "plamo-3-translate")
+        // Apache-2.0 models carry no licence gate and stay available under
+        // CRISPASR_COMMERCIAL_ONLY=1, which refuses a row without a licence.
+        // PLaMo's is tested in test-registry.
+        if (std::string(r[0]) != "plamo-3-translate") {
+            REQUIRE(e.license.rfind("Apache-2.0", 0) == 0);
+            REQUIRE(crispasr_license_is_commercial_safe(e.license));
             REQUIRE_FALSE(crispasr_license_requires_acceptance(e.license));
+        }
     }
     REQUIRE_FALSE(tl::is_registry_name("m2m100"));
     REQUIRE_FALSE(tl::is_registry_name("Hy-MT3-1.8B-Q4_K_M.gguf"));
@@ -79,9 +84,17 @@ TEST_CASE("translate-llm: Hy-MT3's languages by code", "[unit][translate-llm]") 
     REQUIRE(tl::lang_name("zh-TR") == "Traditional Chinese (繁體中文)");
     REQUIRE(tl::lang_name("zh_TW") == "Traditional Chinese (繁體中文)");
     REQUIRE(tl::lang_name("no") == "Norwegian");
-    // Bare ISO codes mean the Cyrillic variants, as for the other translators.
-    REQUIRE(tl::lang_name("kk") == "Cyrillic Kazakh");
-    REQUIRE(tl::lang_name("mn") == "Cyrillic Mongolian");
+    // Bare ISO codes: plain names, except for Hy-MT3, which names the script.
+    REQUIRE(tl::lang_name("kk") == "Kazakh");
+    REQUIRE(tl::lang_name("mn") == "Mongolian");
+    REQUIRE(tl::lang_name_hy_mt3("kk") == "Cyrillic Kazakh");
+    REQUIRE(tl::lang_name_hy_mt3("mn") == "Cyrillic Mongolian");
+    REQUIRE(tl::lang_name_hy_mt3("mn-Mong") == "Traditional Mongolian");
+    REQUIRE(tl::instruction(tl::preset_for_model("/m/Hy-MT2-1.8B-Q4_K_M.gguf"), "en", "kk").find("into Kazakh.") !=
+            std::string::npos);
+    REQUIRE(
+        tl::instruction(tl::preset_for_model("/m/Hy-MT3-7B-Q4_K_M.gguf"), "en", "kk").find("into Cyrillic Kazakh.") !=
+        std::string::npos);
     // A name passes through as written.
     REQUIRE(tl::lang_name("Catalan") == "Catalan");
 }

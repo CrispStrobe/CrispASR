@@ -32,10 +32,11 @@ inline void replace_all(std::string& s, const std::string& from, const std::stri
 // spellings. Unknown codes pass through, so `--tr-tl Catalan` works for
 // anything the model knows.
 //
-// Kazakh and Mongolian: the card's own abbreviations `kk` / `mn` mean the
-// Arabic-script / traditional-script variants. Here, as for every other
-// translator, the bare ISO code is the Cyrillic one, and the script subtag
-// (`kk-Arab`, `mn-Mong`) selects the other.
+// Kazakh and Mongolian: the bare codes give the plain names, which is what
+// Hy-MT2's card and other models use. Hy-MT3's card names the scripts instead
+// and gives `kk` / `mn` to the Arabic-script / traditional-script variants;
+// lang_name_hy_mt3() reads the bare ISO codes as the Cyrillic ones. A script
+// subtag (`kk-Arab`, `mn-Mong`) selects the variant for every model.
 //
 // Traditional Chinese carries its own name as a hint: told just "Traditional
 // Chinese", as the card has it, Hy-MT3-1.8B Q4_K_M answered 5 of 12 test
@@ -152,9 +153,9 @@ inline std::string lang_name(const std::string& code_in) {
         {"so", "Somali"},
         {"mg", "Malagasy"},
         {"ht", "Haitian Creole"},
-        {"kk", "Cyrillic Kazakh"},
+        {"kk", "Kazakh"},
         {"kk-cyrl", "Cyrillic Kazakh"},
-        {"mn", "Cyrillic Mongolian"},
+        {"mn", "Mongolian"},
         {"mn-cyrl", "Cyrillic Mongolian"},
     };
     std::string code = code_in;
@@ -164,6 +165,12 @@ inline std::string lang_name(const std::string& code_in) {
         if (code == n[0])
             return n[1];
     return code_in;
+}
+
+// The same for Hy-MT3, which tells the scripts of Kazakh and Mongolian apart.
+inline std::string lang_name_hy_mt3(const std::string& code) {
+    const std::string name = lang_name(code);
+    return name == "Kazakh" || name == "Mongolian" ? "Cyrillic " + name : name;
 }
 
 // Chinese language names, for translators instructed in Chinese.
@@ -189,10 +196,11 @@ inline std::string preset_for_model(const std::string& model) {
         ch = (char)std::tolower((unsigned char)ch);
     return lower.find("index-translate") != std::string::npos ? "index-translate"
            : lower.find("plamo") != std::string::npos         ? "plamo"
+           : lower.find("hy-mt3") != std::string::npos        ? "hy-mt3"
                                                               : "hy-mt2";
 }
 
-// The user message for `preset` ("hy-mt2" = "hy-mt3", "index-translate", or a
+// The user message for `preset` ("hy-mt2", "hy-mt3", "index-translate", or a
 // template with {src} {tgt} {text}, "\\n" = newline), languages filled in and
 // {text} left for the caller.
 inline std::string instruction(const std::string& preset, const std::string& src, const std::string& tgt) {
@@ -201,7 +209,7 @@ inline std::string instruction(const std::string& preset, const std::string& src
         // Both generations' cards give this default-translation prompt.
         prompt = "Translate the following text into {tgt}. Note that you should only output the "
                  "translated result without any additional explanation:\n\n{text}";
-        replace_all(prompt, "{tgt}", lang_name(tgt));
+        replace_all(prompt, "{tgt}", preset == "hy-mt3" ? lang_name_hy_mt3(tgt) : lang_name(tgt));
     } else if (preset == "index-translate") {
         // Index-Translate is instructed in Chinese, with Chinese language names.
         prompt = "请将以下{src}文本翻译为{tgt}，直接输出翻译结果，不要进行任何解释。\n\n{text}";

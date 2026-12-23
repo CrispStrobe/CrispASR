@@ -241,7 +241,7 @@ static void crispasr_warn_translate_history_ignored(const char* what) {
 
 // A translation chat LLM (Hy-MT2, Index-Translate, …) as a live-translate
 // translate function. `holder` owns the session and must outlive the function.
-// `preset`: "hy-mt2" (= "hy-mt3"), "index-translate", "plamo" (PLaMo 3 Translate), a
+// `preset`: "hy-mt2", "hy-mt3", "index-translate", "plamo" (PLaMo 3 Translate), a
 // template with {src} {tgt} {text} ("\\n" = newline), or empty = by the
 // model's file name. `plamo_opts`: PLaMo 3 Translate's context / glossary /
 // style, put into every prompt; the other presets have no such fields.
