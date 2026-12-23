@@ -2455,8 +2455,6 @@ endif()
 # ---------------------------------------------------------------------------
 # pokka — bgub/pokka (Pokka / Pokka Mini TTS, continuous Mimi latents + Pokka Vocos, 24 kHz).
 # pokka-frontend is pure text processing (normalizer, lexicon, POS tagger, BPE; no ggml).
-# pokka-tts compiles the runtime src/pokka_tts.cpp once it exists, else a stub whose init fails
-# cleanly (docs/pokka/PLAN.md: stage 1 ships converter + reference + frontend first).
 # ---------------------------------------------------------------------------
 add_library(pokka-frontend STATIC
             pokka_frontend.h pokka_frontend.cpp pokka_normalize.cpp pokka_frontend_util.h
@@ -2467,12 +2465,7 @@ target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
 if(NOT MSVC)
     target_compile_options(pokka-frontend PRIVATE -O2)
 endif()
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pokka_tts.cpp")
-    set(POKKA_TTS_RUNTIME_SRC pokka_tts.cpp)
-else()
-    set(POKKA_TTS_RUNTIME_SRC pokka_tts_stub.cpp)
-endif()
-add_library(pokka-tts STATIC pokka_tts.h ${POKKA_TTS_RUNTIME_SRC})
+add_library(pokka-tts STATIC pokka_tts.h pokka_tts.cpp)
 set_target_properties(pokka-tts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-tts PUBLIC .)
 target_compile_features   (pokka-tts PUBLIC cxx_std_17)

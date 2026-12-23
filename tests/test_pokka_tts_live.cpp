@@ -6,8 +6,8 @@
 //  * frontend corpus: every line of tests/data/pokka_en_corpus.txt must encode to exactly the token ids the
 //    upstream oracle (pokka._native, pokka-tts 1.0.5) produced -- tests/data/pokka_en_corpus.expected.jsonl,
 //    written by tools/pokka_frontend_parity.py --expected-out (varieties none and en-GB).
-//  * synthesis: non-silent 24 kHz audio of a plausible length. Skipped while the runtime is the stub
-//    (POKKA_TTS_STUB, src/pokka_tts_stub.cpp). Intelligibility is the TTS->ASR roundtrip's job, not this one.
+//  * synthesis: non-silent 24 kHz audio of a plausible length. Intelligibility is the TTS->ASR roundtrip's job, not
+//    this one.
 
 #include "pokka_frontend.h"
 #include "pokka_tts.h"
@@ -106,10 +106,6 @@ TEST_CASE("pokka-tts: synthesize produces non-silent 24 kHz audio", "[pokka][liv
         SKIP("CRISPASR_MODEL_POKKA not set / not present");
         return;
     }
-#ifdef POKKA_TTS_STUB
-    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
-    return;
-#endif
     auto p = pokka_tts_context_default_params();
     p.n_threads = 4;
     p.verbosity = 0;
@@ -141,10 +137,6 @@ TEST_CASE("pokka-tts: voice cloning encodes 5 s to 63 latent frames and synthesi
         SKIP("CRISPASR_MODEL_POKKA not set / not present");
         return;
     }
-#ifdef POKKA_TTS_STUB
-    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
-    return;
-#endif
     auto p = pokka_tts_context_default_params();
     p.n_threads = 4;
     p.verbosity = 0;

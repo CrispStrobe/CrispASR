@@ -6979,9 +6979,6 @@ catch_discover_tests(test-pokka-tts-params
 add_executable(test-pokka-tts-live test_pokka_tts_live.cpp)
 target_link_libraries(test-pokka-tts-live PRIVATE Catch2::Catch2WithMain pokka-tts)
 target_compile_definitions(test-pokka-tts-live PRIVATE POKKA_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
-if (NOT EXISTS "${PROJECT_SOURCE_DIR}/src/pokka_tts.cpp")
-    target_compile_definitions(test-pokka-tts-live PRIVATE POKKA_TTS_STUB=1)
-endif()
 catch_discover_tests(test-pokka-tts-live
     TEST_SPEC "[live]"
     PROPERTIES LABELS "live;pokka"
