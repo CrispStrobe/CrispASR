@@ -5271,6 +5271,10 @@ CA_EXPORT int crispasr_session_output_sample_rate(crispasr_session* s) {
     if (s->lfm2_audio_ctx)
         return 24000;
 #endif
+#ifdef CA_HAVE_LFM3_AUDIO
+    if (s->lfm3_audio_ctx)
+        return 24000; // LiquidCodec speech output; ASR input stays 16 kHz
+#endif
 #ifdef CA_HAVE_MINI_OMNI2
     if (s->mini_omni2_ctx)
         return 24000;
@@ -11559,6 +11563,16 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #ifdef CA_HAVE_LFM2_AUDIO
     if (s->lfm2_audio_ctx) {
         return lfm2_audio_synthesize(s->lfm2_audio_ctx, text, nullptr, out_n_samples);
+    }
+#endif
+#ifdef CA_HAVE_LFM3_AUDIO
+    if (s->lfm3_audio_ctx) {
+        // Mirrors the CLI adapter: the sticky source language picks the TTS
+        // language; the model card's sampling settings; female voice.
+        lfm3_audio_tts_params tp = lfm3_audio_tts_default_params();
+        const bool lang_set = !s->source_language.empty() && s->source_language != "auto";
+        tp.language = lang_set ? s->source_language.c_str() : nullptr;
+        return lfm3_audio_synthesize(s->lfm3_audio_ctx, text, tp, out_n_samples);
     }
 #endif
 #ifdef CA_HAVE_MINI_OMNI2

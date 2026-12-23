@@ -48,7 +48,41 @@ public:
     //       the input; keep the CLI's default 30 s chunking.
     //   timestamps / word timestamps / diarize / translate / beam / temperature
     //       — the runtime API (src/lfm3_audio.h) exposes none of them.
-    uint32_t capabilities() const override { return CAP_AUTO_DOWNLOAD | CAP_PUNCTUATION_NATIVE | CAP_LANGUAGE_DETECT; }
+    //   CAP_TTS                 speech output: MaskGIT depth decoder + LiquidCodec
+    //       (needs the codec companion GGUF; --codec-model or next to the model).
+    uint32_t capabilities() const override {
+        return CAP_AUTO_DOWNLOAD | CAP_PUNCTUATION_NATIVE | CAP_LANGUAGE_DETECT | CAP_TTS;
+    }
+
+    int tts_sample_rate() const override { return 24000; }
+
+    // TTS: "Perform TTS in <language> using a <female|male> voice." with the model
+    // card's sampling settings (temperature 1.0, top-k 128, repetition penalty 1.1).
+    // -l picks the language, --voice female|male the voice, --seed the RNG.
+    std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
+        if (!ctx_ || text.empty())
+            return {};
+        if (!params.tts_codec_model.empty())
+            lfm3_audio_set_codec_path(ctx_, params.tts_codec_model.c_str());
+        lfm3_audio_tts_params tp = lfm3_audio_tts_default_params();
+        const bool lang_set = !params.language.empty() && params.language != "auto";
+        tp.language = lang_set ? params.language.c_str() : nullptr;
+        if (params.tts_voice == "female" || params.tts_voice == "male")
+            tp.voice = params.tts_voice.c_str();
+        else if (!params.tts_voice.empty())
+            fprintf(stderr, "crispasr[lfm3-audio]: --voice must be 'female' or 'male' (got '%s'); using female\n",
+                    params.tts_voice.c_str());
+        tp.seed = params.seed;
+        int n = 0;
+        float* pcm = lfm3_audio_synthesize(ctx_, text.c_str(), tp, &n);
+        if (!pcm || n <= 0) {
+            free(pcm);
+            return {};
+        }
+        std::vector<float> out(pcm, pcm + n);
+        free(pcm);
+        return out;
+    }
 
     bool init(const whisper_params& p) override {
         lfm3_audio_context_params lp = lfm3_audio_context_default_params();
