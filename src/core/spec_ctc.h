@@ -13,9 +13,8 @@ namespace core_spec_ctc {
 inline bool collapse(const std::vector<float>& logits, int frames, int vocab, int blank,
                      const std::vector<std::string>& labels, std::vector<std::string>& pieces) {
     pieces.clear();
-    if (frames < 0 || vocab <= 0 || blank < 0 || blank >= vocab ||
-        labels.size() != (size_t)vocab - 1 || logits.size() % (size_t)vocab ||
-        logits.size() / (size_t)vocab != (size_t)frames)
+    if (frames < 0 || vocab <= 0 || blank < 0 || blank >= vocab || labels.size() != (size_t)vocab - 1 ||
+        logits.size() % (size_t)vocab || logits.size() / (size_t)vocab != (size_t)frames)
         return false;
     int previous = -1;
     for (int t = 0; t < frames; ++t) {

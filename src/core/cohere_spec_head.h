@@ -23,8 +23,7 @@ public:
     // discards any previous model. Both expected SHA-256 values must identify
     // the actual teacher and tokenizer, not values copied from the head.
     bool load(const char* path, ggml_backend_t cpu_backend, int input_dim, int vocab_size,
-              const std::string& teacher_sha256, const std::string& tokenizer_sha256,
-              std::string& error);
+              const std::string& teacher_sha256, const std::string& tokenizer_sha256, std::string& error);
     bool ready() const;
     void reset();
 
@@ -33,8 +32,8 @@ public:
     // greedy CTC-collapsed IDs (repeats merged before blanks removed).
     // Both output containers are cleared on failure; no partial draft escapes.
     // Not thread safe; reset/destroy the model before freeing its backend.
-    bool infer(const float* features, int frames, std::vector<int32_t>& draft,
-               std::string& error, std::vector<float>* logits = nullptr) const;
+    bool infer(const float* features, int frames, std::vector<int32_t>& draft, std::string& error,
+               std::vector<float>* logits = nullptr) const;
 
 private:
     struct Impl;

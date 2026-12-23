@@ -46,8 +46,8 @@ inline size_t align_suffix(const Tokens& out, const Tokens& draft, size_t expect
 // that draft is distinct from out. On failure, out and stats are cleared but
 // KV may be dirty: reset/re-prefill before retrying. Only plain greedy decoding.
 template <class Verify>
-bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, const Tokens& draft,
-         Verify verify, Tokens& out, Stats& stats) {
+bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, const Tokens& draft, Verify verify,
+         Tokens& out, Stats& stats) {
     out.clear();
     stats = {};
     if (!k || &draft == &out || limit > std::numeric_limits<size_t>::max() - prompt)

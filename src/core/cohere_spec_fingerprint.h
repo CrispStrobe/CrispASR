@@ -27,7 +27,9 @@ inline std::string hex(crispasr::sha::Sha256& hash) {
 inline std::string file(const char* path) {
     if (!path || !*path)
         return {};
-    struct CloseFile { void operator()(FILE* f) const { std::fclose(f); } };
+    struct CloseFile {
+        void operator()(FILE* f) const { std::fclose(f); }
+    };
     std::unique_ptr<FILE, CloseFile> f(std::fopen(path, "rb"));
     if (!f)
         return {};

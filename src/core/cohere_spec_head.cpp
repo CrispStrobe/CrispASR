@@ -39,7 +39,9 @@ bool safe_value(float x) {
     return std::isfinite(x) && std::abs(x) <= max_abs;
 }
 
-struct CloseFile { void operator()(FILE* f) const { std::fclose(f); } };
+struct CloseFile {
+    void operator()(FILE* f) const { std::fclose(f); }
+};
 using File = std::unique_ptr<FILE, CloseFile>;
 using GGUF = std::unique_ptr<gguf_context, decltype(&gguf_free)>;
 using Context = std::unique_ptr<ggml_context, decltype(&ggml_free)>;
@@ -51,9 +53,8 @@ bool fail(std::string& error, const std::string& msg) {
 }
 
 bool digest(const std::string& s) {
-    return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-    });
+    return s.size() == 64 &&
+           std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
 }
 
 std::string key(const char* field) {
@@ -83,9 +84,7 @@ std::string get_string(const gguf_context* gguf, const std::string& name) {
 class Header {
 public:
     explicit Header(FILE* f) : f_(f) {}
-    template <class T> bool read(T& v) {
-        return bytes(&v, sizeof(v));
-    }
+    template <class T> bool read(T& v) { return bytes(&v, sizeof(v)); }
     bool bytes(void* b, size_t n) {
         if (n > max_metadata_size - size_) {
             return false;
@@ -101,6 +100,7 @@ public:
         s.resize(static_cast<size_t>(n));
         return bytes(s.data(), s.size()) && s.find('\0') == std::string::npos;
     }
+
 private:
     FILE* f_;
     size_t size_ = 0;
@@ -117,9 +117,8 @@ bool check_header(FILE* f, size_t file_size) {
     char magic[4];
     uint32_t version = 0;
     uint64_t tensors = 0, entries = 0;
-    if (!h.bytes(magic, 4) || std::memcmp(magic, "GGUF", 4) != 0 ||
-        !h.read(version) || version != 3 || !h.read(tensors) ||
-        tensors < 9 || tensors > max_tensors || !h.read(entries) || entries > 128) {
+    if (!h.bytes(magic, 4) || std::memcmp(magic, "GGUF", 4) != 0 || !h.read(version) || version != 3 ||
+        !h.read(tensors) || tensors < 9 || tensors > max_tensors || !h.read(entries) || entries > 128) {
         return false;
     }
     std::set<std::string> seen;
@@ -146,11 +145,27 @@ bool check_header(FILE* f, size_t file_size) {
         uint64_t ignored = 0;
         size_t n = 0;
         switch (type) {
-            case GGUF_TYPE_UINT8: case GGUF_TYPE_INT8: case GGUF_TYPE_BOOL: n = 1; break;
-            case GGUF_TYPE_UINT16: case GGUF_TYPE_INT16: n = 2; break;
-            case GGUF_TYPE_UINT32: case GGUF_TYPE_INT32: case GGUF_TYPE_FLOAT32: n = 4; break;
-            case GGUF_TYPE_UINT64: case GGUF_TYPE_INT64: case GGUF_TYPE_FLOAT64: n = 8; break;
-            default: return false;
+        case GGUF_TYPE_UINT8:
+        case GGUF_TYPE_INT8:
+        case GGUF_TYPE_BOOL:
+            n = 1;
+            break;
+        case GGUF_TYPE_UINT16:
+        case GGUF_TYPE_INT16:
+            n = 2;
+            break;
+        case GGUF_TYPE_UINT32:
+        case GGUF_TYPE_INT32:
+        case GGUF_TYPE_FLOAT32:
+            n = 4;
+            break;
+        case GGUF_TYPE_UINT64:
+        case GGUF_TYPE_INT64:
+        case GGUF_TYPE_FLOAT64:
+            n = 8;
+            break;
+        default:
+            return false;
         }
         if (!h.bytes(&ignored, n) || (type == GGUF_TYPE_BOOL && ignored > 1)) {
             return false;
@@ -161,8 +176,8 @@ bool check_header(FILE* f, size_t file_size) {
         std::string name;
         uint32_t dims = 0, type = 0;
         uint64_t offset = 0, elements = 1;
-        if (!h.str(name) || name.empty() || name.size() >= GGML_MAX_NAME ||
-            !seen.insert(name).second || !h.read(dims) || dims < 1 || dims > 2) {
+        if (!h.str(name) || name.empty() || name.size() >= GGML_MAX_NAME || !seen.insert(name).second ||
+            !h.read(dims) || dims < 1 || dims > 2) {
             return false;
         }
         for (uint32_t j = 0; j < dims; ++j) {
@@ -172,8 +187,8 @@ bool check_header(FILE* f, size_t file_size) {
             }
             elements *= ne;
         }
-        if (!h.read(type) || type != GGML_TYPE_F32 || !h.read(offset) ||
-            offset > file_size || elements * sizeof(float) > file_size - offset) {
+        if (!h.read(type) || type != GGML_TYPE_F32 || !h.read(offset) || offset > file_size ||
+            elements * sizeof(float) > file_size - offset) {
             return false;
         }
     }
@@ -213,20 +228,23 @@ struct Model::Impl {
 
 Model::Model() = default;
 Model::~Model() = default;
-bool Model::ready() const { return bool(impl_); }
-void Model::reset() { impl_.reset(); }
+bool Model::ready() const {
+    return bool(impl_);
+}
+void Model::reset() {
+    impl_.reset();
+}
 
 bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, int vocab_size,
-                 const std::string& teacher_sha256, const std::string& tokenizer_sha256,
-                 std::string& error) {
+                 const std::string& teacher_sha256, const std::string& tokenizer_sha256, std::string& error) {
     reset();
     error.clear();
     try {
         if (!path || !*path || !core_cpu_backend::is_cpu(cpu_backend)) {
             return fail(error, "draft head requires a file and CPU backend");
         }
-        if (input_dim < 1 || uint32_t(input_dim) > max_input || vocab_size < 1 ||
-            uint32_t(vocab_size) > max_vocab || !digest(teacher_sha256) || !digest(tokenizer_sha256)) {
+        if (input_dim < 1 || uint32_t(input_dim) > max_input || vocab_size < 1 || uint32_t(vocab_size) > max_vocab ||
+            !digest(teacher_sha256) || !digest(tokenizer_sha256)) {
             return fail(error, "invalid teacher dimensions or identity");
         }
         File file(std::fopen(path, "rb"));
@@ -234,8 +252,8 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             return fail(error, "cannot open draft head");
         }
         const long end = std::ftell(file.get());
-        if (end < 24 || static_cast<unsigned long>(end) > max_file_size ||
-            std::fseek(file.get(), 0, SEEK_SET) != 0 || !check_header(file.get(), size_t(end))) {
+        if (end < 24 || static_cast<unsigned long>(end) > max_file_size || std::fseek(file.get(), 0, SEEK_SET) != 0 ||
+            !check_header(file.get(), size_t(end))) {
             return fail(error, "invalid or oversized v1 draft GGUF header");
         }
         GGUF meta(gguf_init_from_file_ptr(file.get(), {true, nullptr}), gguf_free);
@@ -243,15 +261,12 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             return fail(error, "cannot parse draft GGUF v3");
         }
         const auto* gguf = meta.get();
-        if (get_string(gguf, "general.architecture") != arch ||
-            get_string(gguf, key("tap")) != "final_norm" ||
-            get_string(gguf, key("language")) != "en" ||
-            get_string(gguf, key("mode")) != "verbatim") {
+        if (get_string(gguf, "general.architecture") != arch || get_string(gguf, key("tap")) != "final_norm" ||
+            get_string(gguf, key("language")) != "en" || get_string(gguf, key("mode")) != "verbatim") {
             return fail(error, "unsupported draft architecture, encoder tap, language or mode");
         }
         const auto license = get_string(gguf, "general.license");
-        if (license != "MIT" && license != "Apache-2.0" && license != "BSD-2-Clause" &&
-            license != "BSD-3-Clause") {
+        if (license != "MIT" && license != "Apache-2.0" && license != "BSD-2-Clause" && license != "BSD-3-Clause") {
             return fail(error, "unsupported/missing draft license declaration");
         }
         if (get_string(gguf, key("teacher_sha256")) != teacher_sha256 ||
@@ -263,14 +278,12 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
         auto m = std::make_unique<Impl>();
         m->backend = cpu_backend;
         uint32_t version = 0, layers = 0, upsample = 0, blank = 0;
-        if (!get_u32(gguf, "version", version) || version != 1 ||
-            !get_u32(gguf, "input_dim", m->input) || m->input != uint32_t(input_dim) ||
-            !get_u32(gguf, "hidden_dim", m->hidden) || !m->hidden || m->hidden > max_hidden ||
-            !get_u32(gguf, "layers", layers) || !layers || layers > max_layers ||
-            !get_u32(gguf, "kernel_size", m->kernel) || !m->kernel || m->kernel > max_kernel ||
-            m->kernel % 2 == 0 || !get_u32(gguf, "upsample", upsample) || upsample != 2 ||
-            !get_u32(gguf, "vocab_size", m->vocab) || m->vocab != uint32_t(vocab_size) ||
-            !get_u32(gguf, "blank_id", blank) || blank != m->vocab) {
+        if (!get_u32(gguf, "version", version) || version != 1 || !get_u32(gguf, "input_dim", m->input) ||
+            m->input != uint32_t(input_dim) || !get_u32(gguf, "hidden_dim", m->hidden) || !m->hidden ||
+            m->hidden > max_hidden || !get_u32(gguf, "layers", layers) || !layers || layers > max_layers ||
+            !get_u32(gguf, "kernel_size", m->kernel) || !m->kernel || m->kernel > max_kernel || m->kernel % 2 == 0 ||
+            !get_u32(gguf, "upsample", upsample) || upsample != 2 || !get_u32(gguf, "vocab_size", m->vocab) ||
+            m->vocab != uint32_t(vocab_size) || !get_u32(gguf, "blank_id", blank) || blank != m->vocab) {
             return fail(error, "unsupported or incompatible draft dimensions/version");
         }
         const auto eps_id = gguf_find_key(gguf, key("rms_eps").c_str());
@@ -305,9 +318,8 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             const auto* ne = gguf_get_tensor_ne(gguf, tid);
             const size_t size = size_t(ne0) * size_t(ne1) * sizeof(float);
             const size_t offset = gguf_get_tensor_offset(gguf, tid);
-            if (ne[0] != ne0 || ne[1] != ne1 || ne[2] != 1 || ne[3] != 1 ||
-                gguf_get_tensor_size(gguf, tid) != size || offset > file_size - base ||
-                size > file_size - base - offset) {
+            if (ne[0] != ne0 || ne[1] != ne1 || ne[2] != 1 || ne[3] != 1 || gguf_get_tensor_size(gguf, tid) != size ||
+                offset > file_size - base || size > file_size - base - offset) {
                 return fail(error, "invalid draft tensor shape/size: " + name);
             }
             target = ggml_new_tensor_2d(m->weights.get(), GGML_TYPE_F32, ne0, ne1);
@@ -316,18 +328,15 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             return true;
         };
         const auto h = m->hidden;
-        if (!create(m->input_w, "input.weight", m->input, 2 * h) ||
-            !create(m->input_b, "input.bias", 2 * h)) {
+        if (!create(m->input_w, "input.weight", m->input, 2 * h) || !create(m->input_b, "input.bias", 2 * h)) {
             return false;
         }
         m->layers.resize(layers);
         for (uint32_t i = 0; i < layers; ++i) {
             auto& L = m->layers[i];
             const std::string p = "blk." + std::to_string(i) + ".";
-            if (!create(L.norm, p + "norm.weight", h) ||
-                !create(L.dw, p + "dw.weight", m->kernel, h) ||
-                !create(L.dw_bias, p + "dw.bias", h) ||
-                !create(L.pw, p + "pw.weight", h, h) ||
+            if (!create(L.norm, p + "norm.weight", h) || !create(L.dw, p + "dw.weight", m->kernel, h) ||
+                !create(L.dw_bias, p + "dw.bias", h) || !create(L.pw, p + "pw.weight", h, h) ||
                 !create(L.pw_bias, p + "pw.bias", h)) {
                 return false;
             }
@@ -336,9 +345,7 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             !create(m->output_b, "output.bias", m->vocab + 1)) {
             return false;
         }
-        std::sort(weights.begin(), weights.end(), [](const Weight& a, const Weight& b) {
-            return a.offset < b.offset;
-        });
+        std::sort(weights.begin(), weights.end(), [](const Weight& a, const Weight& b) { return a.offset < b.offset; });
         size_t previous_end = base;
         for (const auto& w : weights) {
             if (w.offset < previous_end) {
@@ -373,8 +380,8 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
     }
 }
 
-bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft,
-                  std::string& error, std::vector<float>* logits) const {
+bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft, std::string& error,
+                  std::vector<float>* logits) const {
     error.clear();
     draft.clear();
     if (logits) {
@@ -404,8 +411,9 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         }
 
         constexpr size_t graph_nodes = 512;
-        Context g(ggml_init({graph_nodes * ggml_tensor_overhead() +
-                             ggml_graph_overhead_custom(graph_nodes, false), nullptr, true}), ggml_free);
+        Context g(ggml_init({graph_nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(graph_nodes, false),
+                             nullptr, true}),
+                  ggml_free);
         if (!g) {
             return fail(error, "cannot allocate draft graph");
         }
@@ -419,8 +427,8 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
             auto* z = ggml_mul(ctx, ggml_rms_norm(ctx, x, eps), L.norm);
             z = ggml_cont(ctx, ggml_transpose(ctx, z));
             z = ggml_reshape_4d(ctx, z, time, 1, h, 1);
-            z = ggml_conv_2d_dw_direct(ctx, ggml_reshape_4d(ctx, L.dw, m.kernel, 1, 1, h),
-                                      z, 1, 1, (m.kernel - 1) / 2, 0, 1, 1);
+            z = ggml_conv_2d_dw_direct(ctx, ggml_reshape_4d(ctx, L.dw, m.kernel, 1, 1, h), z, 1, 1, (m.kernel - 1) / 2,
+                                       0, 1, 1);
             z = ggml_cont(ctx, ggml_permute(ctx, z, 1, 2, 0, 3));
             z = ggml_reshape_2d(ctx, z, h, time);
             z = ggml_silu(ctx, ggml_add(ctx, z, L.dw_bias));
