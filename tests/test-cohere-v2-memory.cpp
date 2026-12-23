@@ -65,6 +65,10 @@ static void check_chunks() {
         if (window == 35)
             GGML_ASSERT(spans.front().second == 30 * sr);
     }
+    const auto overlap = chunks(silence.data(), n, sr, 35, 5, 4 * sr);
+    GGML_ASSERT(overlap.size() == 2 && overlap[0].first == 0 && overlap.back().second == n);
+    GGML_ASSERT(overlap[1].first == overlap[0].second - 4 * sr);
+    GGML_ASSERT(overlap[1].second - overlap[1].first <= 35 * sr);
 }
 
 static void check_word_timestamps() {
@@ -176,9 +180,49 @@ static void check_batch_order() {
     cohere_v2_result_free(r);
 }
 
+static void check_overlap_merge() {
+    model m;
+    m.vocab = {"\xE2\x96\x81wir", "\xE2\x96\x81in", "\xE2\x96\x81" "einem", "\xE2\x96\x81Netzwerk", ".", ",",
+               "\xE2\x96\x81" "das", "\xE2\x96\x81" "hie\xC3\x9F", "\xE2\x96\x81ja", "\xE2\x96\x81heute"};
+    const int sr = m.hp.sample_rate;
+    decoded_piece a{3500, "wir in einem Netzwerk.", {0, 1, 2, 3, 4}, {-1, -2, -3, -4, -5},
+                    {{"wir", 30.0, 30.5}, {"in", 31.5, 31.7}, {"einem", 32.6, 32.8}, {"Netzwerk.", 33.6, 34.0}},
+                    "", 0, 35 * sr};
+    decoded_piece b{3500, "in einem Netzwerk, das hie\xC3\x9F", {1, 2, 3, 5, 6, 7}, {-2, -3, -4, -5, -6, -7},
+                    {{"in", 0.5, 0.7}, {"einem", 1.6, 1.8}, {"Netzwerk,", 2.6, 3.0}, {"das", 4.2, 4.4},
+                     {"hie\xC3\x9F", 4.5, 4.8}}, "", 31 * sr, 66 * sr};
+    GGML_ASSERT(stitch_overlap(m, a, b, false));
+    GGML_ASSERT(a.text == "wir in" && b.text == "einem Netzwerk, das hie\xC3\x9F");
+    auto* r = assemble_result(m.hp, {{a, b}}, "de", true, true);
+    GGML_ASSERT(r && std::string(r->text) == "wir in einem Netzwerk, das hie\xC3\x9F");
+    GGML_ASSERT(r->n_words == 6 && r->words[2].t0 == 32.6f && r->words[4].t0 == 35.2f);
+    GGML_ASSERT(r->n_tokens == 7 && r->tokens[4] == 5 && r->token_logprobs[4] == -5.f);
+    cohere_v2_result_free(r);
+
+    // Two instances of the same word are distinguished by their times.
+    a = {3500, "ja ja heute", {8, 8, 9}, {-1, -1, -1},
+         {{"ja", 31.3, 31.5}, {"ja", 32.1, 32.3}, {"heute", 33.1, 33.4}}, "", 0, 35 * sr};
+    b = {3500, "ja heute", {8, 9}, {-1, -1},
+         {{"ja", 1.1, 1.3}, {"heute", 2.1, 2.4}}, "", 31 * sr, 66 * sr};
+    GGML_ASSERT(stitch_overlap(m, a, b, false));
+    GGML_ASSERT(a.text + " " + b.text == "ja ja heute");
+
+    // No reliable word match and no shared silence in the middle: retry.
+    a = {3500, "wir", {0}, {-1}, {{"wir", 32.8, 33.2}}, "", 0, 35 * sr};
+    b = {3500, "heute", {9}, {-1}, {{"heute", 1.8, 2.2}}, "", 31 * sr, 66 * sr};
+    GGML_ASSERT(!stitch_overlap(m, a, b, false));
+
+    // Both decodes have silence in the middle; no lexical anchor is needed.
+    a = {3500, "wir", {0}, {-1}, {{"wir", 31.7, 32.0}}, "", 0, 35 * sr};
+    b = {3500, "heute", {9}, {-1}, {{"heute", 3.1, 3.4}}, "", 31 * sr, 66 * sr};
+    GGML_ASSERT(stitch_overlap(m, a, b, false));
+    GGML_ASSERT(a.text == "wir" && b.text == "heute");
+}
+
 int main() {
     check_chunks();
     check_batch_order();
+    check_overlap_merge();
     check_word_timestamps();
     auto* c = fixture();
     const int sr = c->m.hp.sample_rate;
