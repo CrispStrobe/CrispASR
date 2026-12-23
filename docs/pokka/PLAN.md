@@ -358,6 +358,12 @@ EOS, 1-step LSD flow head, Vocos; CPU iSTFT/OLA). Mimi-encoder cloning is not im
 Local smoke (Mini F32, CPU `-t 2`, seed 470, preset voices): TTS -> parakeet-tdt-0.6b-v2 roundtrip
 exact on the fox sentence, a 3-chunk paragraph text (heteronyms read/read, wind/wind; date, money,
 percent) and an en-GB sentence; fox generation 1.26 s for 2.7 s audio. Stage parity vs the reference
-dump (`crispasr-diff pokka`) is still PENDING: not merge-ready until it passes.
+dump: `crispasr-diff pokka` (Mini F32, references dumped with tools/dump_reference.py at fork 4f01b623 /
+HF b446ce46 / pokka-tts 1.0.5, torch 2.6 CPU) -> **52 pass / 0 fail** on `readme-en-gb-m` and
+`heteronym-en-us-m`: ids exact; prefix, all 12 layers, out_norm, hidden, eos, latents, flow internals (K=4),
+every Vocos stage and audio at cos 1.000000, ratio 1.0000, audio max_abs <= 1.6e-5; free-running with the
+reference noise reproduces the reference frame count exactly (68/68, 61/61). `fox-en-us-f` could not be
+dumped locally: the dumper's own Vocos streaming-vs-offline self-check measured 1.5e-4 against its 1e-4 bar
+(3.7e-6 on the other two) in this torch build.
 Known perf items: iSTFT is a direct DFT (use an FFT), the decode graph is rebuilt per step.
 On a loaded 4-core host `-t 4` was 34x slower than `-t 2` (ggml spin-wait oversubscription).

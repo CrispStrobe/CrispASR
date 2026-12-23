@@ -789,6 +789,26 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
                       uint64_t seed, const float* forced_noise, int n_noise, const float* forced_lat, int n_forced,
                       int flow_detail, std::vector<float>& audio, int* n_frames_out, pokka_tts_stage_cb cb, void* ud) {
     const double t0 = now_ms();
+    // per-frame flow_* stages are collected over frames 0..flow_detail-1 and delivered once as (K, cols)
+    struct flow_acc {
+        pokka_tts_stage_cb cb;
+        void* ud;
+        std::vector<std::string> order;
+        std::map<std::string, std::pair<int, std::vector<float>>> rows;
+    } fa{cb, ud, {}, {}};
+    auto acc_cb = [](const char* name, const float* data, int rows, int cols, void* u) {
+        auto* a = (flow_acc*)u;
+        if (std::strncmp(name, "flow_", 5) != 0) {
+            a->cb(name, data, rows, cols, a->ud);
+            return;
+        }
+        auto it = a->rows.find(name);
+        if (it == a->rows.end()) {
+            a->order.push_back(name);
+            it = a->rows.emplace(name, std::make_pair(cols, std::vector<float>())).first;
+        }
+        it->second.second.insert(it->second.second.end(), data, data + (size_t)rows * cols);
+    };
     std::vector<float> prefix, step0;
     if (!build_prefix(c, voice, ids, prefix, step0, cb, ud))
         return false;
@@ -817,8 +837,8 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
             std::fill(noise.begin(), noise.end(), 0.0f);
         }
         step_out so;
-        if (!backbone_step(c, x, T, step == 0 ? P : 0, noise, so, cb, ud, step == 0 && cb != nullptr,
-                           cb != nullptr && step < flow_detail))
+        if (!backbone_step(c, x, T, step == 0 ? P : 0, noise, so, cb ? (pokka_tts_stage_cb)acc_cb : nullptr, &fa,
+                           step == 0 && cb != nullptr, cb != nullptr && step < flow_detail))
             return false;
         noises.insert(noises.end(), noise.begin(), noise.end());
         hid.insert(hid.end(), so.hidden.begin(), so.hidden.end());
@@ -843,6 +863,10 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
         std::vector<float> tc(c->C);
         ggml_backend_tensor_get(c->t_const, tc.data(), 0, tc.size() * sizeof(float));
         cb("flow_t_const", tc.data(), 1, c->C, ud);
+        for (const auto& name : fa.order) {
+            const auto& r = fa.rows[name];
+            cb(name.c_str(), r.second.data(), (int)(r.second.size() / r.first), r.first, ud);
+        }
     }
     // vocoder input: the generated (or forced) normalised latents, de-normalised
     const float* src = (forced_lat && n_forced > 0) ? forced_lat : lats.data();
