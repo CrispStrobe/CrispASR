@@ -29,7 +29,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <random>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -130,7 +132,7 @@ struct lfm3_audio_context {
     // One graph allocator per graph shape, kept for the life of the context
     // (playbook §2 Reference C). CRISPASR_LFM3_AUDIO_FRESH_ALLOC=1 restores a
     // fresh allocator per call for A/B.
-    enum { GA_ENCODER = 0, GA_PREFILL, GA_DECODE, GA_EMBED, GA_COUNT };
+    enum { GA_ENCODER = 0, GA_PREFILL, GA_DECODE, GA_EMBED, GA_DEPTH, GA_CODEC, GA_COUNT };
     ggml_gallocr_t ga[GA_COUNT] = {};
     bool fresh_alloc = false;
     bool split_embed = false; // CRISPASR_LFM3_AUDIO_SPLIT_EMBED=1: separate get_rows graph per decode token
@@ -171,6 +173,32 @@ struct lfm3_audio_context {
     ggml_tensor* rope_ff = nullptr;       // zero-tail partial RoPE frequency factors (head_dim/2)
     int max_ctx = 0;
     int n_past = 0;
+
+    // ---- speech output (TTS) ----
+    std::string model_path, codec_path;
+    // depth decoder (main GGUF, tts.*)
+    bool tts_bound = false;
+    int n_cb = 12, cb_size = 2017, audio_eos = 2016;
+    std::vector<int> maskgit_schedule{4, 4, 4};
+    int d_hidden = 1024, d_heads = 32, d_kv = 8, d_hd = 32, d_layers = 3;
+    float d_theta = 1e6f, d_eps = 1e-5f;
+    ggml_tensor *codebook_embd = nullptr, *depth_lin_w = nullptr, *depth_lin_b = nullptr, *mask_embd = nullptr;
+    ggml_tensor* depth_out_norm = nullptr;
+    std::vector<lfm3_layer> depth;
+    std::vector<ggml_tensor*> cb_embd, cb_norm;
+    // LiquidCodec decoder (companion GGUF)
+    ggml_context* cwctx = nullptr;
+    ggml_backend_buffer_t cwbuf = nullptr;
+    core_gguf::tensor_map ctensors;
+    bool codec_loaded = false;
+    std::vector<int> fsq_levels{8, 7, 6, 6};
+    int codec_dim = 512, codec_heads = 8, codec_kv = 2, codec_hd = 64, codec_conv_k = 7, codec_window = 30;
+    int frame_stack = 6, n_fft = 1280, codec_hop = 320, codec_win = 1280, codec_sr = 24000;
+    float codec_theta = 1e6f, codec_eps = 1e-5f;
+    std::vector<lfm3_layer> codec;
+    ggml_tensor *q_out_w = nullptr, *q_out_b = nullptr, *from_q_w = nullptr, *from_q_b = nullptr;
+    ggml_tensor *codec_out_norm = nullptr, *codec_lin_w = nullptr, *codec_lin_b = nullptr;
+    std::vector<float> istft_window;
 };
 
 static ggml_gallocr_t get_alloc(lfm3_audio_context* c, int slot) {
@@ -328,11 +356,12 @@ static bool load_hparams(lfm3_audio_context* c, const char* path) {
     return true;
 }
 
-static void bind_layer(lfm3_audio_context* c, lfm3_layer& L, const char* prefix, int il, int type, bool sandwich) {
+static void bind_layer(const core_gguf::tensor_map& tensors, lfm3_layer& L, const char* prefix, int il, int type,
+                       bool sandwich) {
     auto T = [&](const char* suffix, bool required) -> ggml_tensor* {
         char name[160];
         snprintf(name, sizeof(name), "%s.blk.%d.%s", prefix, il, suffix);
-        return required ? core_gguf::require(c->tensors, name, "lfm3-audio") : core_gguf::try_get(c->tensors, name);
+        return required ? core_gguf::require(tensors, name, "lfm3-audio") : core_gguf::try_get(tensors, name);
     };
     L.type = type;
     L.op_norm = T("op_norm.weight", true);
@@ -412,7 +441,7 @@ static bool load_model(lfm3_audio_context* c, const char* path) {
     c->ds_lin_out_b = R("enc.ds.lin_out.bias");
     c->enc.resize(c->hp.enc_n_layers);
     for (int i = 0; i < c->hp.enc_n_layers; i++)
-        bind_layer(c, c->enc[i], "enc", i, c->hp.enc_types[i], false);
+        bind_layer(c->tensors, c->enc[i], "enc", i, c->hp.enc_types[i], false);
     c->enc_out_norm = R("enc.out_norm.weight");
     c->proj_ln_w = R("proj.ln.weight");
     c->proj_ln_b = R("proj.ln.bias");
@@ -426,7 +455,7 @@ static bool load_model(lfm3_audio_context* c, const char* path) {
     c->llm.resize(c->hp.n_layers);
     for (int i = 0; i < c->hp.n_layers; i++) {
         auto& L = c->llm[i];
-        bind_layer(c, L, "llm", i, c->hp.types[i], c->hp.sandwich);
+        bind_layer(c->tensors, L, "llm", i, c->hp.types[i], c->hp.sandwich);
         if (L.type == LT_CONV) {
             L.slot = c->n_conv++;
         } else {
@@ -811,7 +840,8 @@ static bool run_encoder(lfm3_audio_context* c, const float* mel, int T_mel, std:
 // ===========================================================================
 
 static bool run_backbone(lfm3_audio_context* c, const float* embeds, int32_t token, int T, std::vector<float>& logits,
-                         lfm3_audio_stage_cb cb, void* ud) {
+                         lfm3_audio_stage_cb cb, void* ud, std::vector<float>* hidden_out = nullptr,
+                         bool want_logits = true) {
     const auto& hp = c->hp;
     const int H = hp.hidden, hd = hp.head_dim;
     const int n_past = c->n_past;
@@ -910,9 +940,18 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int32_t tok
     x = rms_norm(g, x, c->out_norm, hp.eps);
     stage("llm_out_norm", x);
     ggml_tensor* last = ggml_view_2d(g, x, H, 1, x->nb[1], (size_t)(T - 1) * x->nb[1]);
-    ggml_tensor* lg = ggml_mul_mat(g, c->tok_embd, last); // tied lm_head
-    ggml_set_output(lg);
-    ggml_build_forward_expand(gf, lg);
+    ggml_tensor* lg = nullptr;
+    if (want_logits) {
+        lg = ggml_mul_mat(g, c->tok_embd, last); // tied lm_head
+        ggml_set_output(lg);
+        ggml_build_forward_expand(gf, lg);
+    }
+    ggml_tensor* hid = nullptr; // post-norm hidden of the last position (speech generation reads it)
+    if (hidden_out) {
+        hid = ggml_cont(g, last);
+        ggml_set_output(hid);
+        ggml_build_forward_expand(gf, hid);
+    }
 
     const double tb1 = now_ms();
     ggml_gallocr_t ga = get_alloc(c, T > 1 ? lfm3_audio_context::GA_PREFILL : lfm3_audio_context::GA_DECODE);
@@ -960,8 +999,14 @@ static bool run_backbone(lfm3_audio_context* c, const float* embeds, int32_t tok
             ggml_backend_tensor_get(s.t, buf.data(), 0, buf.size() * sizeof(float));
             cb(s.name.c_str(), buf.data(), (int)s.t->ne[1], (int)s.t->ne[0], ud);
         }
-        logits.resize(ggml_nelements(lg));
-        ggml_backend_tensor_get(lg, logits.data(), 0, logits.size() * sizeof(float));
+        if (lg) {
+            logits.resize(ggml_nelements(lg));
+            ggml_backend_tensor_get(lg, logits.data(), 0, logits.size() * sizeof(float));
+        }
+        if (hid) {
+            hidden_out->resize(H);
+            ggml_backend_tensor_get(hid, hidden_out->data(), 0, (size_t)H * sizeof(float));
+        }
         c->n_past = Lk;
     } else {
         fprintf(stderr, "lfm3-audio: backbone compute failed\n");
@@ -1157,6 +1202,648 @@ static char* transcribe_impl(lfm3_audio_context* c, const float* samples, int n_
 
 
 // ===========================================================================
+// Speech output (TTS): MaskGIT depth decoder + LiquidCodec decoder.
+// Contract and blueprint references: docs/lfm3-audio/PLAN.md "Speech output".
+// ===========================================================================
+
+// Generic no-cache LFM3 stack (LiquidCodec decoder trunk, depth decoder trunk):
+// conv layers start from zero history, attention sees `mask` (nullptr =
+// bidirectional), RoPE over positions 0..T-1, optional per-head gate and
+// sandwich norms (bound per layer). Mirrors Lfm3DecoderLayer.
+struct lfm3_stack_cfg {
+    int n_heads, n_kv, hd, conv_k;
+    float theta, eps;
+};
+
+static ggml_tensor* lfm3_stack(ggml_context* g, ggml_cgraph* gf, ggml_tensor* x, const std::vector<lfm3_layer>& layers,
+                               const lfm3_stack_cfg& cfg, ggml_tensor* pos, ggml_tensor* mask,
+                               const std::function<void(int, ggml_tensor*)>& on_layer) {
+    const int T = (int)x->ne[1], hd = cfg.hd;
+    const float scale = 1.0f / std::sqrt((float)hd);
+    for (size_t il = 0; il < layers.size(); il++) {
+        const auto& L = layers[il];
+        ggml_tensor* h = rms_norm(g, x, L.op_norm, cfg.eps);
+        if (L.type == LT_CONV) {
+            h = short_conv(g, gf, h, L, cfg.conv_k, nullptr);
+        } else {
+            ggml_tensor* q = ggml_reshape_3d(g, ggml_mul_mat(g, L.q, h), hd, cfg.n_heads, T);
+            ggml_tensor* k = ggml_reshape_3d(g, ggml_mul_mat(g, L.k, h), hd, cfg.n_kv, T);
+            ggml_tensor* v = ggml_reshape_3d(g, ggml_mul_mat(g, L.v, h), hd, cfg.n_kv, T);
+            q = rms_norm(g, q, L.q_norm, cfg.eps);
+            k = rms_norm(g, k, L.k_norm, cfg.eps);
+            q = ggml_rope_ext(g, q, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, cfg.theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+            k = ggml_rope_ext(g, k, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, cfg.theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+            ggml_tensor* kp = ggml_cont(g, ggml_permute(g, k, 0, 2, 1, 3));
+            ggml_tensor* vp = ggml_cont(g, ggml_permute(g, v, 0, 2, 1, 3));
+            ggml_tensor* a = attend(g, q, kp, vp, mask, scale); // (hd, n_h, T)
+            if (L.gate)
+                a = ggml_mul(g, a, ggml_reshape_3d(g, ggml_sigmoid(g, ggml_mul_mat(g, L.gate, h)), 1, cfg.n_heads, T));
+            h = ggml_mul_mat(g, L.o, ggml_reshape_2d(g, a, hd * cfg.n_heads, T));
+        }
+        if (L.post_op_norm)
+            h = rms_norm(g, h, L.post_op_norm, cfg.eps);
+        x = ggml_add(g, x, h);
+        ggml_tensor* f = swiglu(g, rms_norm(g, x, L.ffn_norm, cfg.eps), L);
+        if (L.post_ffn_norm)
+            f = rms_norm(g, f, L.post_ffn_norm, cfg.eps);
+        x = ggml_add(g, x, f);
+        if (on_layer)
+            on_layer((int)il, x);
+    }
+    return x;
+}
+
+static bool bind_tts(lfm3_audio_context* c) {
+    if (c->tts_bound)
+        return true;
+    if (gguf_context* g = core_gguf::open_metadata(c->model_path.c_str())) {
+        auto U = [&](const char* k, int d) {
+            return (int)core_gguf::kv_u32(g, (std::string("lfm3audio.") + k).c_str(), (uint32_t)d);
+        };
+        auto F = [&](const char* k, float d) {
+            return core_gguf::kv_f32(g, (std::string("lfm3audio.") + k).c_str(), d);
+        };
+        c->n_cb = U("codebooks", c->n_cb);
+        c->cb_size = U("codebook_size", c->cb_size);
+        c->audio_eos = U("audio_eos_code", c->cb_size - 1);
+        auto sched = kv_int_array(g, "lfm3audio.maskgit_schedule");
+        if (!sched.empty())
+            c->maskgit_schedule = sched;
+        c->d_hidden = U("depth_hidden", c->d_hidden);
+        c->d_layers = U("depth_n_layers", c->d_layers);
+        c->d_heads = U("depth_n_heads", c->d_heads);
+        c->d_kv = U("depth_n_kv_heads", c->d_kv);
+        c->d_hd = U("depth_head_dim", c->d_hd);
+        c->d_theta = F("depth_rope_theta", c->d_theta);
+        c->d_eps = F("depth_norm_eps", c->d_eps);
+        core_gguf::free_metadata(g);
+    }
+    int sum = 0;
+    for (int v : c->maskgit_schedule)
+        sum += v;
+    if (sum != c->n_cb) {
+        fprintf(stderr, "lfm3-audio: maskgit schedule does not cover %d codebooks\n", c->n_cb);
+        return false;
+    }
+    auto R = [&](const std::string& n) { return core_gguf::require(c->tensors, n.c_str(), "lfm3-audio"); };
+    c->codebook_embd = R("tts.codebook_embd.weight");
+    c->depth_lin_w = R("tts.depth.linear.weight");
+    c->depth_lin_b = R("tts.depth.linear.bias");
+    c->mask_embd = R("tts.depth.mask_embd");
+    c->depth_out_norm = R("tts.depth.out_norm.weight");
+    c->depth.assign(c->d_layers, {});
+    for (int i = 0; i < c->d_layers; i++)
+        bind_layer(c->tensors, c->depth[i], "tts.depth", i, LT_FULL, false);
+    c->cb_embd.assign(c->n_cb, nullptr);
+    c->cb_norm.assign(c->n_cb, nullptr);
+    for (int j = 0; j < c->n_cb; j++) {
+        c->cb_embd[j] = R("tts.depth.cb." + std::to_string(j) + ".embd.weight");
+        c->cb_norm[j] = R("tts.depth.cb." + std::to_string(j) + ".norm.weight");
+    }
+    for (auto* t : {c->codebook_embd, c->depth_lin_w, c->depth_lin_b, c->mask_embd, c->depth_out_norm})
+        if (!t)
+            return false;
+    c->tts_bound = true;
+    return true;
+}
+
+static bool load_codec(lfm3_audio_context* c) {
+    if (c->codec_loaded)
+        return true;
+    std::string path = c->codec_path;
+    if (path.empty()) {
+        if (const char* e = std::getenv("CRISPASR_LFM3_CODEC"))
+            path = e;
+    }
+    if (path.empty()) {
+        const size_t slash = c->model_path.find_last_of("/\\");
+        path = (slash == std::string::npos ? std::string() : c->model_path.substr(0, slash + 1)) +
+               "lfm3-liquid-codec-f16.gguf";
+    }
+    gguf_context* g = core_gguf::open_metadata(path.c_str());
+    if (!g) {
+        fprintf(stderr,
+                "lfm3-audio: speech output needs the LiquidCodec GGUF (lfm3-liquid-codec-f16.gguf) next to the model, "
+                "or lfm3_audio_set_codec_path() / CRISPASR_LFM3_CODEC (tried '%s')\n",
+                path.c_str());
+        return false;
+    }
+    if (core_gguf::kv_str(g, "general.architecture", "") != "liquidcodec") {
+        fprintf(stderr, "lfm3-audio: '%s' is not a LiquidCodec GGUF\n", path.c_str());
+        core_gguf::free_metadata(g);
+        return false;
+    }
+    auto U = [&](const char* k, int d) {
+        return (int)core_gguf::kv_u32(g, (std::string("liquidcodec.") + k).c_str(), (uint32_t)d);
+    };
+    auto F = [&](const char* k, float d) { return core_gguf::kv_f32(g, (std::string("liquidcodec.") + k).c_str(), d); };
+    auto lv = kv_int_array(g, "liquidcodec.fsq_levels");
+    if (!lv.empty())
+        c->fsq_levels = lv;
+    c->codec_dim = U("encoder_dim", c->codec_dim);
+    c->frame_stack = U("frame_stack", c->frame_stack);
+    c->n_fft = U("n_fft", c->n_fft);
+    c->codec_hop = U("hop_length", c->codec_hop);
+    c->codec_win = U("win_length", c->codec_win);
+    c->codec_window = U("decoder_window", c->codec_window);
+    c->codec_sr = U("sample_rate", c->codec_sr);
+    c->codec_heads = U("lfm_n_heads", c->codec_heads);
+    c->codec_kv = U("lfm_n_kv_heads", c->codec_kv);
+    c->codec_hd = U("lfm_head_dim", c->codec_hd);
+    c->codec_conv_k = U("lfm_conv_kernel", c->codec_conv_k);
+    c->codec_theta = F("lfm_rope_theta", c->codec_theta);
+    c->codec_eps = F("lfm_norm_eps", c->codec_eps);
+    const bool sandwich = U("lfm_sandwich_norm", 1) != 0;
+    std::vector<int> types = kv_int_array(g, "liquidcodec.lfm_layer_types");
+    core_gguf::free_metadata(g);
+    if (types.empty() || (int)(c->fsq_levels.size()) * c->n_cb == 0) {
+        fprintf(stderr, "lfm3-audio: LiquidCodec GGUF lacks layer types / FSQ levels\n");
+        return false;
+    }
+    core_gguf::WeightLoad wl;
+    if (!core_gguf::load_weights(path.c_str(), c->backend, "liquid-codec", wl))
+        return false;
+    c->cwctx = wl.ctx;
+    c->cwbuf = wl.buf;
+    c->ctensors = std::move(wl.tensors);
+    auto R = [&](const char* n) { return core_gguf::require(c->ctensors, n, "liquid-codec"); };
+    c->q_out_w = R("codec.q_out.weight");
+    c->q_out_b = R("codec.q_out.bias");
+    c->from_q_w = R("codec.from_q.weight");
+    c->from_q_b = R("codec.from_q.bias");
+    c->codec_out_norm = R("codec.dec.out_norm.weight");
+    c->codec_lin_w = R("codec.dec.lin.weight");
+    c->codec_lin_b = R("codec.dec.lin.bias");
+    ggml_tensor* win = R("codec.istft.window");
+    c->codec.assign(types.size(), {});
+    for (size_t i = 0; i < types.size(); i++)
+        bind_layer(c->ctensors, c->codec[i], "codec.dec", (int)i, types[i], sandwich);
+    if (!c->q_out_w || !c->from_q_w || !c->codec_lin_w || !win || win->type != GGML_TYPE_F32 ||
+        win->ne[0] != c->codec_win)
+        return false;
+    c->istft_window.resize(c->codec_win);
+    ggml_backend_tensor_get(win, c->istft_window.data(), 0, ggml_nbytes(win));
+    c->codec_loaded = true;
+    if (c->verbosity >= 1)
+        fprintf(stderr, "lfm3-audio: LiquidCodec decoder %zu layers x %d (%s)\n", c->codec.size(), c->codec_dim,
+                path.c_str());
+    return true;
+}
+
+// One MaskGIT pass of Lfm3AudioDepthDecoder.forward: logits (n_cb, cb_size)
+// row-major for every codebook given the hidden state, the known codes and the
+// mask (1 = hidden from the decoder).
+static bool depth_pass(lfm3_audio_context* c, const std::vector<float>& h, const std::vector<int32_t>& codes,
+                       const std::vector<float>& masked, std::vector<float>& logits, lfm3_audio_stage_cb cb, void* ud,
+                       int pass) {
+    const int D = c->d_hidden, NC = c->n_cb, V = c->cb_size;
+    ggml_init_params ip = {(size_t)(1024 + 64 * NC) * ggml_tensor_overhead() + ggml_graph_overhead_custom(4096, false),
+                           nullptr, true};
+    ggml_context* g = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 4096, false);
+    ggml_tensor* hin = ggml_new_tensor_2d(g, GGML_TYPE_F32, c->hp.hidden, 1);
+    ggml_set_input(hin);
+    ggml_tensor* ids = ggml_new_tensor_1d(g, GGML_TYPE_I32, NC);
+    ggml_set_input(ids);
+    ggml_tensor* m = ggml_new_tensor_2d(g, GGML_TYPE_F32, 1, NC);
+    ggml_set_input(m);
+    ggml_tensor* keep = ggml_new_tensor_2d(g, GGML_TYPE_F32, 1, NC);
+    ggml_set_input(keep);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, NC);
+    ggml_set_input(pos);
+    ggml_tensor* dl =
+        ggml_reshape_2d(g, ggml_add(g, ggml_mul_mat(g, c->depth_lin_w, hin), c->depth_lin_b), D, NC); // (D, NC)
+    ggml_tensor* ce = nullptr;
+    for (int j = 0; j < NC; j++) {
+        ggml_tensor* e = ggml_get_rows(g, c->cb_embd[j], ggml_view_1d(g, ids, 1, (size_t)j * sizeof(int32_t)));
+        if (e->type != GGML_TYPE_F32)
+            e = ggml_cast(g, e, GGML_TYPE_F32);
+        ce = ce ? ggml_concat(g, ce, e, 1) : e;
+    }
+    ggml_tensor* me = ggml_repeat(g, ggml_reshape_2d(g, c->mask_embd, D, 1), ce);
+    // where(masked, mask_embedding, code_embeds): exact selection with 0/1 weights
+    ggml_tensor* x = ggml_add(g, dl, ggml_add(g, ggml_mul(g, ce, keep), ggml_mul(g, me, m)));
+    std::vector<std::pair<std::string, ggml_tensor*>> stages;
+    auto stage = [&](const std::string& name, ggml_tensor* t) {
+        if (!cb)
+            return;
+        ggml_tensor* s = ggml_cont(g, t);
+        ggml_set_output(s);
+        ggml_build_forward_expand(gf, s);
+        stages.push_back({name, s});
+    };
+    stage("depth_in_" + std::to_string(pass), x);
+    lfm3_stack_cfg cfg{c->d_heads, c->d_kv, c->d_hd, 3, c->d_theta, c->d_eps};
+    x = lfm3_stack(g, gf, x, c->depth, cfg, pos, nullptr, nullptr);
+    x = rms_norm(g, x, c->depth_out_norm, c->d_eps);
+    stage("depth_out_" + std::to_string(pass), x);
+    ggml_tensor* lg = nullptr;
+    for (int j = 0; j < NC; j++) {
+        ggml_tensor* col = ggml_view_2d(g, x, D, 1, x->nb[1], (size_t)j * x->nb[1]);
+        ggml_tensor* l = ggml_mul_mat(g, c->cb_embd[j], rms_norm(g, col, c->cb_norm[j], c->d_eps)); // (V, 1)
+        lg = lg ? ggml_concat(g, lg, l, 1) : l;
+    }
+    lg = ggml_cont(g, lg);
+    ggml_set_output(lg);
+    ggml_build_forward_expand(gf, lg);
+    ggml_gallocr_t ga = get_alloc(c, lfm3_audio_context::GA_DEPTH);
+    bool ok = ga && ggml_gallocr_alloc_graph(ga, gf);
+    if (ok) {
+        ggml_backend_tensor_set(hin, h.data(), 0, h.size() * sizeof(float));
+        ggml_backend_tensor_set(ids, codes.data(), 0, (size_t)NC * sizeof(int32_t));
+        std::vector<float> kv(NC);
+        for (int j = 0; j < NC; j++)
+            kv[j] = 1.0f - masked[j];
+        ggml_backend_tensor_set(m, masked.data(), 0, (size_t)NC * sizeof(float));
+        ggml_backend_tensor_set(keep, kv.data(), 0, (size_t)NC * sizeof(float));
+        std::vector<int32_t> pv(NC);
+        for (int j = 0; j < NC; j++)
+            pv[j] = j;
+        ggml_backend_tensor_set(pos, pv.data(), 0, pv.size() * sizeof(int32_t));
+        if (core_cpu_backend::is_cpu(c->backend))
+            core_cpu_backend::set_n_threads(c->backend, c->n_threads);
+        ok = ggml_backend_graph_compute(c->backend, gf) == GGML_STATUS_SUCCESS;
+    }
+    if (ok) {
+        logits.resize((size_t)NC * V);
+        ggml_backend_tensor_get(lg, logits.data(), 0, logits.size() * sizeof(float));
+        for (const auto& st : stages) {
+            std::vector<float> b(ggml_nelements(st.second));
+            ggml_backend_tensor_get(st.second, b.data(), 0, b.size() * sizeof(float));
+            cb(st.first.c_str(), b.data(), (int)st.second->ne[1], (int)st.second->ne[0], ud);
+        }
+        if (cb)
+            cb(("depth_logits_" + std::to_string(pass)).c_str(), logits.data(), NC, V, ud);
+    }
+    put_alloc(c, ga);
+    ggml_free(g);
+    return ok;
+}
+
+// Lfm3AudioForConditionalGeneration._sample for one codebook: HF
+// RepetitionPenaltyLogitsProcessor over that codebook's history, then greedy or
+// temperature + top-k + multinomial.
+static int sample_code(std::vector<float> scores, const std::vector<int>& history, const lfm3_audio_tts_params& p,
+                       std::mt19937_64& rng) {
+    if (p.repetition_penalty != 1.0f) {
+        // HF gathers the history's scores, rescales them and scatters them back: a code
+        // that occurs several times in the history is penalised once.
+        std::vector<char> seen(scores.size(), 0);
+        for (int t : history) {
+            if (t < 0 || t >= (int)scores.size() || seen[t])
+                continue;
+            seen[t] = 1;
+            float& s = scores[t];
+            s = s < 0 ? s * p.repetition_penalty : s / p.repetition_penalty;
+        }
+    }
+    if (p.temperature <= 0.0f)
+        return (int)(std::max_element(scores.begin(), scores.end()) - scores.begin());
+    for (auto& s : scores)
+        s /= p.temperature;
+    if (p.top_k > 0 && p.top_k < (int)scores.size()) {
+        std::vector<float> sorted(scores);
+        std::nth_element(sorted.begin(), sorted.begin() + (p.top_k - 1), sorted.end(), std::greater<float>());
+        const float kth = sorted[p.top_k - 1];
+        for (auto& s : scores)
+            if (s < kth)
+                s = -std::numeric_limits<float>::infinity();
+    }
+    const float mx = *std::max_element(scores.begin(), scores.end());
+    double z = 0.0;
+    std::vector<double> pr(scores.size());
+    for (size_t i = 0; i < scores.size(); i++)
+        z += (pr[i] = std::exp((double)scores[i] - mx));
+    std::uniform_real_distribution<double> u(0.0, z);
+    double r = u(rng), acc = 0.0;
+    for (size_t i = 0; i < pr.size(); i++)
+        if ((acc += pr[i]) >= r && pr[i] > 0)
+            return (int)i;
+    return (int)(std::max_element(scores.begin(), scores.end()) - scores.begin());
+}
+
+// Lfm3AudioForConditionalGeneration.sample_audio_frame: reveal the codebooks in
+// a random order over the MaskGIT schedule; each pass scores every codebook still
+// hidden. `order` (n_cb) is the permutation (reference replay) or empty (draw one).
+static bool sample_frame(lfm3_audio_context* c, const std::vector<float>& h,
+                         const std::vector<std::vector<int>>& history, const lfm3_audio_tts_params& p,
+                         std::mt19937_64& rng, const int32_t* order_in, std::vector<int32_t>& codes,
+                         lfm3_audio_stage_cb cb, void* ud) {
+    const int NC = c->n_cb, V = c->cb_size;
+    std::vector<int32_t> order(NC);
+    if (order_in) {
+        order.assign(order_in, order_in + NC);
+    } else {
+        for (int j = 0; j < NC; j++)
+            order[j] = j;
+        std::shuffle(order.begin(), order.end(), rng);
+    }
+    codes.assign(NC, 0);
+    std::vector<float> masked(NC, 1.0f), logits;
+    int at = 0;
+    for (size_t pass = 0; pass < c->maskgit_schedule.size(); pass++) {
+        if (!depth_pass(c, h, codes, masked, logits, cb, ud, (int)pass))
+            return false;
+        for (int n = 0; n < c->maskgit_schedule[pass]; n++, at++) {
+            const int j = order[at];
+            if (j < 0 || j >= NC)
+                return false;
+            std::vector<float> sc(logits.begin() + (size_t)j * V, logits.begin() + (size_t)(j + 1) * V);
+            codes[j] = sample_code(std::move(sc), history[j], p, rng);
+        }
+        for (int n = at - c->maskgit_schedule[pass]; n < at; n++)
+            masked[order[n]] = 0.0f;
+    }
+    return true;
+}
+
+// Lfm3AudioModel.get_audio_out_embeds: sum of the codebook embeddings of a frame.
+static bool embed_frame(lfm3_audio_context* c, const std::vector<int32_t>& codes, std::vector<float>& out) {
+    const int H = c->hp.hidden, NC = c->n_cb;
+    std::vector<int32_t> ids(NC);
+    for (int j = 0; j < NC; j++)
+        ids[j] = j * c->cb_size + codes[j];
+    ggml_init_params ip = {16 * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true};
+    ggml_context* g = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph(g);
+    ggml_tensor* idx = ggml_new_tensor_1d(g, GGML_TYPE_I32, NC);
+    ggml_set_input(idx);
+    ggml_tensor* e = ggml_get_rows(g, c->codebook_embd, idx); // (H, NC)
+    ggml_set_output(e);
+    ggml_build_forward_expand(gf, e);
+    ggml_gallocr_t ga = get_alloc(c, lfm3_audio_context::GA_EMBED);
+    bool ok = ga && ggml_gallocr_alloc_graph(ga, gf);
+    std::vector<float> rows;
+    if (ok) {
+        ggml_backend_tensor_set(idx, ids.data(), 0, ids.size() * sizeof(int32_t));
+        ok = ggml_backend_graph_compute(c->backend, gf) == GGML_STATUS_SUCCESS;
+    }
+    if (ok) {
+        rows.resize((size_t)H * NC);
+        ggml_backend_tensor_get(e, rows.data(), 0, rows.size() * sizeof(float));
+        out.assign(H, 0.0f);
+        for (int j = 0; j < NC; j++)
+            for (int i = 0; i < H; i++)
+                out[i] += rows[(size_t)j * H + i];
+    }
+    put_alloc(c, ga);
+    ggml_free(g);
+    return ok;
+}
+
+// LiquidCodecModel.decode (non-streaming): FSQ decode, project_out, from_quantizer,
+// x frame_stack nearest-exact upsampling, the decoder LFM3 trunk, lin, then
+// polar -> irfft -> window -> overlap-add / envelope -> trim (CPU).
+static bool codec_decode(lfm3_audio_context* c, const std::vector<int32_t>& frames, int n_frames,
+                         std::vector<float>& audio, lfm3_audio_stage_cb cb, void* ud) {
+    const int NC = c->n_cb, nd = (int)c->fsq_levels.size(), Dq = NC * nd, D = c->codec_dim;
+    const int T = n_frames, TT = n_frames * c->frame_stack, nbins = c->n_fft / 2 + 1;
+    if (T <= 0) {
+        audio.clear();
+        return true;
+    }
+    // LiquidCodecQuantizer.decode: per codebook, latent_d = ((i // basis_d) % L_d - L_d//2) / (L_d//2)
+    std::vector<float> lat((size_t)T * Dq);
+    std::vector<int> basis(nd, 1);
+    for (int d = 1; d < nd; d++)
+        basis[d] = basis[d - 1] * c->fsq_levels[d - 1];
+    for (int t = 0; t < T; t++)
+        for (int j = 0; j < NC; j++) {
+            const int code = frames[(size_t)t * NC + j];
+            for (int d = 0; d < nd; d++) {
+                const int L = c->fsq_levels[d], half = L / 2;
+                lat[(size_t)t * Dq + j * nd + d] = (float)((code / basis[d]) % L - half) / (float)half;
+            }
+        }
+    ggml_init_params ip = {4096 * ggml_tensor_overhead() + ggml_graph_overhead_custom(8192, false), nullptr, true};
+    ggml_context* g = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 8192, false);
+    std::vector<std::pair<std::string, ggml_tensor*>> stages;
+    auto stage = [&](const std::string& name, ggml_tensor* t) {
+        if (!cb)
+            return;
+        ggml_tensor* s = ggml_cont(g, t);
+        ggml_set_output(s);
+        ggml_build_forward_expand(gf, s);
+        stages.push_back({name, s});
+    };
+    ggml_tensor* lin = ggml_new_tensor_2d(g, GGML_TYPE_F32, Dq, T);
+    ggml_set_input(lin);
+    ggml_tensor* up = ggml_new_tensor_1d(g, GGML_TYPE_I32, TT);
+    ggml_set_input(up);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, TT);
+    ggml_set_input(pos);
+    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, TT, TT);
+    ggml_set_input(mask);
+    ggml_tensor* x = ggml_add(g, ggml_mul_mat(g, c->q_out_w, lin), c->q_out_b);
+    x = ggml_add(g, ggml_mul_mat(g, c->from_q_w, x), c->from_q_b); // (D, T)
+    stage("codec_embed", x);
+    x = ggml_get_rows(g, x, up); // (D, TT): column i <- frame i / frame_stack (nearest-exact, integer factor)
+    lfm3_stack_cfg cfg{c->codec_heads, c->codec_kv, c->codec_hd, c->codec_conv_k, c->codec_theta, c->codec_eps};
+    x = lfm3_stack(g, gf, x, c->codec, cfg, pos, mask,
+                   [&](int il, ggml_tensor* t) { stage("codec_layer_" + std::to_string(il), t); });
+    x = rms_norm(g, x, c->codec_out_norm, c->codec_eps);
+    stage("codec_out_norm", x);
+    ggml_tensor* y = ggml_cont(g, ggml_add(g, ggml_mul_mat(g, c->codec_lin_w, x), c->codec_lin_b)); // (2*nbins, TT)
+    ggml_set_output(y);
+    ggml_build_forward_expand(gf, y);
+    (void)D;
+    ggml_gallocr_t ga = get_alloc(c, lfm3_audio_context::GA_CODEC);
+    bool ok = ga && ggml_gallocr_alloc_graph(ga, gf);
+    std::vector<float> spec;
+    if (ok) {
+        ggml_backend_tensor_set(lin, lat.data(), 0, lat.size() * sizeof(float));
+        std::vector<int32_t> uv(TT), pv(TT);
+        for (int i = 0; i < TT; i++) {
+            uv[i] = i / c->frame_stack;
+            pv[i] = i;
+        }
+        ggml_backend_tensor_set(up, uv.data(), 0, uv.size() * sizeof(int32_t));
+        ggml_backend_tensor_set(pos, pv.data(), 0, pv.size() * sizeof(int32_t));
+        const float ninf = -std::numeric_limits<float>::infinity();
+        std::vector<float> mv((size_t)TT * TT);
+        for (int q = 0; q < TT; q++)
+            for (int k = 0; k < TT; k++)
+                mv[(size_t)q * TT + k] = (k <= q && k > q - c->codec_window) ? 0.0f : ninf;
+        ggml_backend_tensor_set(mask, mv.data(), 0, mv.size() * sizeof(float));
+        if (core_cpu_backend::is_cpu(c->backend))
+            core_cpu_backend::set_n_threads(c->backend, c->n_threads);
+        ok = ggml_backend_graph_compute(c->backend, gf) == GGML_STATUS_SUCCESS;
+    }
+    if (ok) {
+        for (const auto& st : stages) {
+            std::vector<float> b(ggml_nelements(st.second));
+            ggml_backend_tensor_get(st.second, b.data(), 0, b.size() * sizeof(float));
+            cb(st.first.c_str(), b.data(), (int)st.second->ne[1], (int)st.second->ne[0], ud);
+        }
+        spec.resize((size_t)2 * nbins * TT);
+        ggml_backend_tensor_get(y, spec.data(), 0, spec.size() * sizeof(float));
+        if (cb)
+            cb("codec_lin", spec.data(), TT, 2 * nbins, ud);
+    }
+    put_alloc(c, ga);
+    ggml_free(g);
+    if (!ok)
+        return false;
+
+    // LiquidCodecISTFT: irfft(polar(exp(logmag), angle), n_fft, norm="backward") * window,
+    // overlap-added (F.fold) and divided by the folded squared window, trimmed by
+    // (win - hop) / 2 at both ends.
+    const int N = c->n_fft, hop = c->codec_hop, W = c->codec_win;
+    const int out_len = (TT - 1) * hop + W;
+    std::vector<double> acc(out_len, 0.0), env(out_len, 0.0);
+    std::vector<float> ct((size_t)nbins * N), st((size_t)nbins * N);
+    for (int k = 0; k < nbins; k++)
+        for (int n = 0; n < N; n++) {
+            const double a = 2.0 * M_PI * (double)((int64_t)k * n % N) / (double)N;
+            ct[(size_t)k * N + n] = (float)std::cos(a);
+            st[(size_t)k * N + n] = (float)std::sin(a);
+        }
+    std::vector<std::vector<double>> frames_td(TT, std::vector<double>(W));
+    auto work = [&](int f0, int f1) {
+        std::vector<double> re(nbins), im(nbins);
+        for (int f = f0; f < f1; f++) {
+            const float* col = &spec[(size_t)f * 2 * nbins];
+            for (int k = 0; k < nbins; k++) {
+                const double mag = std::exp((double)col[k]), ang = col[nbins + k];
+                re[k] = mag * std::cos(ang);
+                im[k] = mag * std::sin(ang);
+            }
+            for (int n = 0; n < W; n++) {
+                // C2R: the DC and Nyquist bins contribute their real parts once, the rest twice
+                double v = re[0] + re[nbins - 1] * ((n & 1) ? -1.0 : 1.0);
+                for (int k = 1; k < nbins - 1; k++)
+                    v += 2.0 * (re[k] * ct[(size_t)k * N + n] - im[k] * st[(size_t)k * N + n]);
+                frames_td[f][n] = v / N * (double)c->istft_window[n];
+            }
+        }
+    };
+    const int nt = std::max(1, std::min(c->n_threads, TT));
+    std::vector<std::thread> th;
+    for (int i = 0; i < nt; i++)
+        th.emplace_back(work, (int)((int64_t)TT * i / nt), (int)((int64_t)TT * (i + 1) / nt));
+    for (auto& t : th)
+        t.join();
+    for (int f = 0; f < TT; f++)
+        for (int n = 0; n < W; n++) {
+            acc[(size_t)f * hop + n] += frames_td[f][n];
+            env[(size_t)f * hop + n] += (double)c->istft_window[n] * c->istft_window[n];
+        }
+    const int trim = (W - hop) / 2;
+    audio.clear();
+    for (int i = trim; i < out_len - trim; i++)
+        audio.push_back((float)(acc[i] / env[i]));
+    if (cb)
+        cb("codec_audio", audio.data(), 1, (int)audio.size(), ud);
+    return true;
+}
+
+static std::string tts_system_prompt(const lfm3_audio_tts_params& p) {
+    if (p.system_prompt && *p.system_prompt)
+        return p.system_prompt;
+    std::string lang = "English";
+    if (p.language && *p.language) {
+        // the ASR prompt helper maps ISO codes / names to "Perform ASR in <Name>."
+        char* ap = lfm3_audio_asr_prompt(p.language);
+        std::string a = ap ? ap : "";
+        free(ap);
+        const std::string pre = "Perform ASR in ";
+        if (a.rfind(pre, 0) == 0 && a.size() > pre.size() + 1)
+            lang = a.substr(pre.size(), a.size() - pre.size() - 1);
+    }
+    const std::string voice = (p.voice && *p.voice) ? p.voice : "female";
+    return "Perform TTS in " + lang + " using a " + voice + " voice.";
+}
+
+static float* tts_impl(lfm3_audio_context* c, const char* text, const lfm3_audio_tts_params& p,
+                       const int32_t* forced_orders, int n_forced_orders, const int32_t* forced_codes,
+                       int n_forced_codes, lfm3_audio_stage_cb cb, void* ud, int* out_n) {
+    if (out_n)
+        *out_n = 0;
+    if (!c || !bind_tts(c) || !load_codec(c))
+        return nullptr;
+    const auto& hp = c->hp;
+    const double t0 = now_ms();
+    std::vector<int32_t> frames;
+    int n_frames = 0;
+    if (forced_codes && n_forced_codes > 0) {
+        frames.assign(forced_codes, forced_codes + (size_t)n_forced_codes * c->n_cb);
+        n_frames = n_forced_codes;
+    } else {
+        if (!text)
+            return nullptr;
+        // chat template + the assistant prefill <|audio_start|>
+        std::vector<int32_t> ids;
+        ids.push_back(hp.bos_id);
+        ids.push_back(hp.im_start_id);
+        append_text(c, ids, "system\n" + tts_system_prompt(p));
+        ids.push_back(hp.im_end_id);
+        append_text(c, ids, "\n");
+        ids.push_back(hp.im_start_id);
+        append_text(c, ids, std::string("user\n") + text);
+        ids.push_back(hp.im_end_id);
+        append_text(c, ids, "\n");
+        ids.push_back(hp.im_start_id);
+        append_text(c, ids, "assistant\n");
+        ids.push_back(hp.audio_start_id);
+        if (cb) {
+            std::vector<float> f(ids.begin(), ids.end());
+            cb("tts_prompt_token_ids", f.data(), 1, (int)f.size(), ud);
+        }
+        const int max_frames = p.max_frames > 0 ? p.max_frames : 1500;
+        std::vector<float> embeds, h, dummy, e;
+        if (!embed_tokens(c, ids, embeds) || !ensure_state(c, (int)ids.size() + max_frames + 2))
+            return nullptr;
+        reset_state(c);
+        if (!run_backbone(c, embeds.data(), -1, (int)ids.size(), dummy, nullptr, nullptr, &h, false))
+            return nullptr;
+        if (cb)
+            cb("tts_hidden_0", h.data(), 1, (int)h.size(), ud);
+        std::mt19937_64 rng(p.seed ? p.seed : std::random_device{}());
+        std::vector<std::vector<int>> history(c->n_cb);
+        const int window = p.repetition_window > 0 ? p.repetition_window : 4096;
+        std::vector<int32_t> codes;
+        for (int f = 0; f < max_frames; f++) {
+            const int32_t* ord = (forced_orders && f < n_forced_orders) ? forced_orders + (size_t)f * c->n_cb : nullptr;
+            if (!sample_frame(c, h, history, p, rng, ord, codes, f == 0 ? cb : nullptr, ud))
+                return nullptr;
+            bool eos = false;
+            for (int v : codes)
+                eos |= v == c->audio_eos;
+            if (eos)
+                break;
+            frames.insert(frames.end(), codes.begin(), codes.end());
+            n_frames++;
+            for (int j = 0; j < c->n_cb; j++) {
+                history[j].push_back(codes[j]);
+                if ((int)history[j].size() > window)
+                    history[j].erase(history[j].begin());
+            }
+            if (!embed_frame(c, codes, e) || !run_backbone(c, e.data(), -1, 1, dummy, nullptr, nullptr, &h, false))
+                return nullptr;
+        }
+        if (cb) {
+            std::vector<float> f(frames.begin(), frames.end());
+            cb("tts_codes", f.data(), n_frames, c->n_cb, ud);
+        }
+    }
+    const double t1 = now_ms();
+    std::vector<float> audio;
+    if (!codec_decode(c, frames, n_frames, audio, cb, ud))
+        return nullptr;
+    if (c->verbosity >= 2 || c->debug)
+        fprintf(stderr, "lfm3-audio: tts %d frames (%.2f s audio) generate %.0f ms, codec %.0f ms\n", n_frames,
+                audio.size() / (double)c->codec_sr, t1 - t0, now_ms() - t1);
+    float* out = (float*)malloc(std::max<size_t>(1, audio.size()) * sizeof(float));
+    if (!out)
+        return nullptr;
+    std::copy(audio.begin(), audio.end(), out);
+    if (out_n)
+        *out_n = (int)audio.size();
+    return out;
+}
+
+// ===========================================================================
 // Public API
 // ===========================================================================
 
@@ -1176,6 +1863,7 @@ extern "C" struct lfm3_audio_context* lfm3_audio_init_from_file(const char* path
     c->n_threads = params.n_threads > 0 ? params.n_threads : 4;
     c->verbosity = params.verbosity;
     c->debug = env_on("CRISPASR_LFM3_AUDIO_DEBUG");
+    c->model_path = path_model;
     c->fresh_alloc = env_on("CRISPASR_LFM3_AUDIO_FRESH_ALLOC");
     c->split_embed = env_on("CRISPASR_LFM3_AUDIO_SPLIT_EMBED");
     c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
@@ -1195,6 +1883,10 @@ extern "C" struct lfm3_audio_context* lfm3_audio_init_from_file(const char* path
 extern "C" void lfm3_audio_free(struct lfm3_audio_context* c) {
     if (!c)
         return;
+    if (c->cwbuf)
+        core_gguf::release_weight_buffer(c->cwbuf);
+    if (c->cwctx)
+        ggml_free(c->cwctx);
     if (c->sbuf)
         ggml_backend_buffer_free(c->sbuf);
     if (c->sctx)
@@ -1230,4 +1922,34 @@ extern "C" int lfm3_audio_n_mels(struct lfm3_audio_context* c) {
 
 extern "C" int lfm3_audio_sample_rate(struct lfm3_audio_context* c) {
     return c ? c->hp.sample_rate : 0;
+}
+
+extern "C" int lfm3_audio_set_codec_path(struct lfm3_audio_context* c, const char* codec_gguf) {
+    if (!c || c->codec_loaded)
+        return -1;
+    c->codec_path = codec_gguf ? codec_gguf : "";
+    return 0;
+}
+
+extern "C" struct lfm3_audio_tts_params lfm3_audio_tts_default_params(void) {
+    lfm3_audio_tts_params p{};
+    p.temperature = 1.0f; // the model card's audio sampling settings
+    p.top_k = 128;
+    p.repetition_penalty = 1.1f;
+    p.repetition_window = 4096;
+    p.max_frames = 1500;
+    return p;
+}
+
+extern "C" float* lfm3_audio_synthesize(struct lfm3_audio_context* c, const char* text,
+                                        struct lfm3_audio_tts_params params, int* out_n_samples) {
+    return tts_impl(c, text, params, nullptr, 0, nullptr, 0, nullptr, nullptr, out_n_samples);
+}
+
+extern "C" float* lfm3_audio_tts_run_staged(struct lfm3_audio_context* c, const char* text,
+                                            struct lfm3_audio_tts_params params, const int32_t* forced_orders,
+                                            int n_forced_orders, const int32_t* forced_codes, int n_forced_codes,
+                                            lfm3_audio_stage_cb cb, void* userdata, int* out_n_samples) {
+    return tts_impl(c, text, params, forced_orders, n_forced_orders, forced_codes, n_forced_codes, cb, userdata,
+                    out_n_samples);
 }
