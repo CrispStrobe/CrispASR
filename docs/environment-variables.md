@@ -1374,6 +1374,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_QWEN3_ASR_FUSED_QKV`
 - `CRISPASR_QWEN3_SYSPROMPT_LANG`
 - `CRISPASR_QWEN3_SYSTEM_PREFIX`
+- `CRISPASR_QWEN3_TTS_ALLOW_Q8_ACT` — Vulkan: `1` re-enables Q8_1 activation
+  quantization for non-Q8_0 weights, which gives NaN logits with 0.6B Q4_K. Default off.
 - `CRISPASR_QWEN3_TTS_BENCH`
 - `CRISPASR_QWEN3_TTS_CODEC_ALLOW_FULL`
 - `CRISPASR_QWEN3_TTS_CODEC_CHUNK`
