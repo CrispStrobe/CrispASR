@@ -350,3 +350,14 @@ implemented with the runtime.
   draws — parity uses the recorded noise, the default CLI path uses Threefry (matches upstream seeds).
 - Quantization: Q8_0 for transformer/flow mat-muls (upstream ships Q8_64 for everything incl. Vocos);
   keep the EOS head, flow input/final projections and all norms F32 (EOS margin and latent scale).
+
+## Runtime status (2026-12-23)
+
+`src/pokka_tts.cpp` implements §1–§6 (ggml graphs for prefix, backbone with KV cache + Prefix-LM mask,
+EOS, 1-step LSD flow head, Vocos; CPU iSTFT/OLA). Mimi-encoder cloning is not implemented yet.
+Local smoke (Mini F32, CPU `-t 2`, seed 470, preset voices): TTS -> parakeet-tdt-0.6b-v2 roundtrip
+exact on the fox sentence, a 3-chunk paragraph text (heteronyms read/read, wind/wind; date, money,
+percent) and an en-GB sentence; fox generation 1.26 s for 2.7 s audio. Stage parity vs the reference
+dump (`crispasr-diff pokka`) is still PENDING: not merge-ready until it passes.
+Known perf items: iSTFT is a direct DFT (use an FFT), the decode graph is rebuilt per step.
+On a loaded 4-core host `-t 4` was 34x slower than `-t 2` (ggml spin-wait oversubscription).
