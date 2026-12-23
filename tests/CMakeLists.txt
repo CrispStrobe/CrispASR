@@ -5,6 +5,18 @@ add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-spec-ctc test-spec-ctc.cpp)
+add_test(NAME spec-ctc COMMAND test-spec-ctc)
+set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
+
+# Opt-in resident benchmark library; no dependency on unrelated backends.
+if(UNIX AND NOT EMSCRIPTEN)
+    add_library(cohere-v2-spec-probe SHARED EXCLUDE_FROM_ALL cohere-v2-spec-probe.cpp)
+    target_link_libraries(cohere-v2-spec-probe PRIVATE cohere_v2)
+    set_target_properties(cohere-v2-spec-probe PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif()
+
 # ─── Catch2 — unit - test framework(pytest analogue) ──────────────────────────
 #Fetched at configure time; pinned to a specific tag for reproducibility.
 #The resulting targets(Catch2::Catch2WithMain, Catch2::Catch2) are then

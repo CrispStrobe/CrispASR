@@ -1,6 +1,7 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-01 measurements open, SPEC-02 model-free tests passed.** Start with single-sequence
+**Claimed by Codex — SPEC-01/03 measurement tooling and shadow CTC implemented;
+live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
 token, including EOS. KSTEP chains dependent steps and remains a baseline.
@@ -54,15 +55,32 @@ Use a numeric K for isolated repeats. K counts verification input rows
 (one committed seed plus up to K−1 proposals). Each pass can supply a bonus
 token. The first token comes from prefill. The oracle reuses prompt KV and
 compares target outputs including EOS, without replacing the returned text.
-Empty transcripts have no replay. Inspect every `exact=0` before using ratios.
+Empty greedy outputs now emit an EOS verification record with zero replay
+passes. Inspect every `exact=0` or `failed=1` before using ratios.
 Exclude warm-up and report paired `greedy_ms / replay_ms` per clip, separately
 from prefill and encoder work. The replay reads argmax only and omits real
 drafting and confidence extraction. Time normal end-to-end runs with the
 oracle unset. Do not compare total process time with the sweep enabled.
 
+**SPEC-01/03 progress (2026-12-23 continuation).** Added the resident native
+[shadow benchmark](docs/cohere-spec-benchmark.md) (`tools/benchmark_cohere_spec.py`)
+with paired warm measurements, model/build/audio digests, actual backend check,
+raw logs, exact/EOS/coverage gates, and separate draft/encoder costs. A test-only
+shared probe links just the Cohere backend. `CRISPASR_COHERE_V2_SPEC_CTC=sweep`
+(or numeric K) opts into the existing intermediate CTC head for batch-one EN/DE
+verbatim greedy, including when timestamps are off. It collapses labels, decodes
+pieces and re-encodes with native BPE; the target greedy result stays authoritative.
+Failed shadows are logged, their partial results discarded and their KV invalidated.
+Standalone CTC and verifier tests pass, as do the benchmark plumbing tests with a
+fake native library. Combined runtime/probe object compilation against the pinned
+ggml headers passed. No linked full build, model or device benchmark is claimed.
+Neither SPEC-01 nor SPEC-03 is checked off; SPEC-05 production remains disabled.
+
 **SPEC-02 evidence.** CTest target `spec-decode` (standalone C++17).
-Optimised and ASan/UBSan runs passed fixed edge cases and 10,000 seeded
-comparisons using a simulated KV cache. Real backend parity remains SPEC-05.
+Optimised and ASan/UBSan runs passed fixed fixtures, 10,000 seeded comparisons
+and 11,200 systematic comparisons using simulated KV. Now checks capacity,
+EOS proposals/corrections and transactional failure (output/stats discarded,
+caller must reset dirty cache). Real backend parity remains SPEC-05.
 
 References: [Cohere draft](https://github.com/hitmannoob/cohere-transcribe-ctc-spec)
 (Apache-2.0 code), [weights](https://huggingface.co/d-s-b/cohere-transcribe-ctc-spec),
