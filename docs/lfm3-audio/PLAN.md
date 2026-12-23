@@ -156,6 +156,51 @@ gate failed by design.
   20/20 rows at cos 1.000000, prompt (62) and generated ids exact,
   27 vision tensors skipped.
 
+**4/5-bit mix screen for Omni (branch `feat/lfm3-q4mix`, 2026-12-23): no mix ≤ 1.6 GB passes; nothing published.**
+Kaggle CPU kernel `${KAGGLE_ACCOUNT}/crispasr-lfm3-q4mix` (`tools/kaggle/lfm3-q4mix` →
+`tools/ci-heavy/lfm3_q4mix_screen.py`). Each candidate was quantized from the published F16 GGUFs
+(sha256-checked against HF LFS) with the lfm3audio rules plus `--tensor-type` overrides. Gate: CLI
+transcript equal to the pinned blueprint reference on jfk / ko-369 / FLEURS de for **both** Omni and
+Audio. v1 ran at 1a96736c9 with the reference mel injected into the diff. v2 ran at 553c991a3 with
+`CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL=1`, so the probe sees what the CLI sees. Logs are saved privately.
+
+| candidate | MB | Omni jfk / ko / de | Audio jfk / ko / de | Omni ko-369 step-2 margin (13362 vs 108033) |
+|---|---:|---|---|---|
+| F16 (reference precision) | 3965 | ids exact ×3 | ids exact ×3 | **+0.155** |
+| q4_k (Audio's published mix) | 1257 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −1.056 |
+| q4_k-edge2: llm.blk 0,1,22,23 projections Q6_K | 1321 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.655 |
+| q4_k-head8: tied embedding/head Q8_0 | 1320 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −1.112 (own mel) |
+| q4_k-vw2: attn.v + ffn.w2 Q6_K | 1357 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.584 |
+| q4_k-vow2: attn.v/o + ffn.w2 Q6_K | 1369 | ✓ / ✗ / ✓ | ✓ / ✗ (보내 주세요) / ✓ | −0.496 |
+| q5_k | 1457 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | +0.122 (ref mel), −0.198 (own mel) |
+| q5_k-vw2 | 1508 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.142 |
+| q5_k-head8 | 1520 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.170 (own mel) |
+| q6_k-w13q5: Q6_K body, ffn.w1/w3 Q5_K | 1569 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.287 (own mel) |
+| q6_k (above the target) | 1669 | ✓ / ✗ / ✓ | ✓ / ✓ / ✓ | −0.055 (own mel) |
+
+Every Omni ko-369 failure is the same: 내일 오전**의** instead of 오전**에**, generated index 2,
+108033 instead of 13362.
+- **Logit-rank probe** (`CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE=1`, teacher-forced on the reference ids).
+  The reference token is the runner-up (rank 1) in every failing quant. Its margin to the
+  winner is between −1.1 and −0.05.
+- **This is a near-tie in the model, not a port bug.** Omni F16 keeps the reference token at
+  that step by only +0.155 logits. Every other step of all three clips has a margin of at
+  least +1.0 in F16; on ko-369 the next-smallest is +1.39 (step 3).
+- For Audio the same step has margin +1.17 in F16 and +1.9 in q4_k.
+- Steps 0, 1 and 3 keep large margins in every quant.
+- **Own mel vs reference mel.** q5_k shows the probe can only be trusted on the CLI's own
+  mel: it held under the injected reference mel and flipped on the model's own mel, as the
+  CLI does.
+- **Upper bound.** Even Q6_K, at 1669 MB, does not hold +0.155. Only Q8_0 (2120 MB) is known
+  to keep this transcript.
+
+**Decision:**
+- Omni keeps F16 + Q8_0 only; no 4/5-bit file is published.
+- Audio's published q4_k is not replaced. It passes with margins of at least +0.46, and no
+  candidate improves it in both size and quality.
+- Possible later, as a lead decision: an Omni Q4/Q5 file published under a documented
+  "near-tie" gate, i.e. the ids differ only where F16's margin is below a threshold.
+
 **Validation tooling.**
 - `tools/reference_backends/lfm3_omni.py` (`dump_reference.py --backend
   lfm3-omni`).
@@ -163,6 +208,12 @@ gate failed by design.
   `lfm3-omni/<stem>/ref.gguf`.
 - `tools/ci-heavy/lfm3_omni_publish.py` is the gated publish.
 - `tools/kaggle/lfm3-omni-743` is the CPU kernel that runs both.
+- `tools/ci-heavy/lfm3_q4mix_screen.py` (+ `tools/kaggle/lfm3-q4mix`) screens quant mixes on
+  both models: CLI transcripts plus the teacher-forced rank probe.
+- `crispasr-diff lfm3-audio` with `CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE=1` prints `[RANK]` rows:
+  where each reference token ranks and its margin to the best other token. The rows are
+  informational. Combine with `CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL=1` to match the CLI. The runtime
+  entry point is `lfm3_audio_run_forced` (host-side decode loop; graphs unchanged).
 - `tests/test-lfm3-omni-tiny-parity.py` is the weight-free tiny Omni
   dumper → converter → crispasr-diff check.
 
