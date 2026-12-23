@@ -1,3 +1,58 @@
+### Native speculative ASR decoding (2026-12-23)
+
+**Claimed by Codex — SPEC-01/02 in progress.** Start with single-sequence
+greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
+fallback. A draft can propose tokens only. The target decides every committed
+token, including EOS. KSTEP chains dependent steps and remains a baseline.
+
+- [ ] **SPEC-01 — Measure the ceiling.** Replay greedy tokens at K=2/4/8/16/32.
+  Separate prefill, greedy and replay costs. Record mismatches including EOS,
+  forwards, tokens/s and warm median/p95 vs the fastest existing settings.
+  Retain model revision, quant, device, build, audio and raw results for CPU,
+  Metal and CUDA. Measure batch-one and long audio separately. Replay excludes
+  draft cost and cannot establish end-to-end speedup.
+- [ ] **SPEC-02 — Shared verifier.** Define the uncached input token and KV
+  cursor contract, bounded suffix realignment and fallback. Require model-free
+  tests of rejection at every offset, insertions/deletions, ambiguous repeats,
+  EOS, capacity, failure and full acceptance against sequential greedy output.
+- [ ] **SPEC-03 — Existing alignment head.** Collapse block-8 CTC paths,
+  remove blanks, reconstruct text and retokenize for the target. Compare EN/DE
+  and Nano/2B acceptance, cost with/without timestamps and punctuation errors.
+  Reject this route if the extra work outweighs avoided decoder passes.
+- [ ] **SPEC-04 — Dedicated 2B head.** Verify checkpoint rights and pin hashes
+  before distribution. Convert conv_2x_l4 to optional GGUF, match block-47
+  features, masks, logits and collapsed IDs to the reference on short/padded
+  clips. Gate on matching model, tokenizer and English verbatim mode.
+- [ ] **SPEC-05 — Opt-in Cohere decode.** Connect 02 and viable 03/04 paths.
+  Compare token IDs, EOS, logprobs, WER, timestamps and loop recovery with
+  greedy on speech, silence and repeats. Explain every divergence. Fall back
+  for beam, bias, penalties and unsupported output modes. Report wall time
+  including drafting, memory and accepted prefix lengths.
+- [ ] **SPEC-06 — Device optimisation.** Cache graphs by K/context, minimise
+  readback, adapt K or disable on misses. Require A/B vs KSTEP and scalar on
+  Metal/CUDA and parity on CPU/Vulkan before enabling per-device defaults.
+- [ ] **SPEC-07 — Batching.** Independent draft and KV cursors, masks and
+  cancellation. Test mixed lengths, early EOS and divergent rejections vs
+  isolated runs. Measure throughput, tail latency and peak memory.
+- [ ] **SPEC-08 — External drafts.** Independently implement text retokenization
+  for Parakeet v3 → Qwen3-ASR. Check model attribution, EN/DE parity and total
+  cost including both encoders. No AGPL code or runtime dependency.
+- [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
+  and suppression rules. Test segment boundaries and fallback to normal
+  decoding for sampling/beam before evaluating other autoregressive backends.
+- [ ] **SPEC-10 — Multilingual heads.** Distil frozen teacher IDs on cleared
+  EN/DE data first. Publish provenance and held-out acceptance, WER and timing
+  per language/mode. Qualify Nano independently before broader language work.
+- [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
+  K and statistics in CLI/API. Require measured wins over tuned defaults,
+  documented compatibility, negative tests for missing/incompatible weights
+  and an immediate opt-out. Keep unmeasured combinations off.
+
+References: [Cohere draft](https://github.com/hitmannoob/cohere-transcribe-ctc-spec)
+(Apache-2.0 code), [weights](https://huggingface.co/d-s-b/cohere-transcribe-ctc-spec),
+[SpecSpeech](https://github.com/yaya-sy/specspeech) (published results only).
+Server throughput figures are not local latency targets.
+
 ### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
 
 **Decision and scope (user, 2026-12-20).** CrispASR/CrispAudio must not depend
