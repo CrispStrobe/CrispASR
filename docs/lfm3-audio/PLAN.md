@@ -312,3 +312,46 @@ ids and transcript), so the q4_k per-layer drift (rows down to ~0.7, final
 logits 0.9994, identical tokens) is quantization, not structure. Acceptance:
 f16/q8_0/q4_k transcripts identical to the references on jfk (en), ko-369
 (ko) and FLEURS de_de/1581 (de).
+
+## Speech output (TTS) — contract (2026-12-23)
+
+Blueprint: `modeling_lfm3_audio.py` (`_generate` AUDIO mode, `sample_audio_frame`,
+`Lfm3AudioDepthDecoder`, `get_audio_out_embeds`), `modeling_liquid_codec.py`
+(`LiquidCodecModel.decode`, `LiquidCodecQuantizer.decode`, `LiquidCodecDecoder`,
+`LiquidCodecISTFT`), `configuration_liquid_codec.py` (`lfm_config`).
+
+Generation (AUDIO mode): prompt `<|startoftext|><|im_start|>system\n{SYS}<|im_end|>\n<|im_start|>user\n{TEXT}<|im_end|>\n<|im_start|>assistant\n<|audio_start|>`,
+SYS = `Perform TTS in <language> using a <female|male> voice.` Per step: backbone
+post-norm hidden h → `sample_audio_frame(h)`: random permutation of the 12
+codebooks split by `maskgit_schedule` [4,4,4]; each pass
+`depth_in = depth_linear(h).view(12,1024) + where(masked, mask_embd, cb_j.embd[code_j])`,
+3-layer bidirectional LFM3 trunk (no mask, all full attention, RoPE θ1e6 over
+slot positions 0..11, no sandwich norm), final norm, logits_j =
+`cb_j.embd · rmsnorm_j(out_j)` (norm in fp32, `x*w`), then per revealed codebook:
+repetition penalty (HF `RepetitionPenaltyLogitsProcessor`, history = that
+codebook's codes over the last `audio_repetition_window` frames), temperature,
+top-k, multinomial (argmax when temperature 0). A frame with ANY code == 2016
+(audio_eos_code) ends speech. Next backbone input =
+`Σ_j codebook_embd[j*2017 + code_j]`.
+
+Codec decode (non-streaming): FSQ levels [8,7,6,6] per codebook
+(`latent = ((code // basis) % levels − levels//2) / (levels//2)`, basis = cumprod),
+48 latents → `quantizer.project_out` (48→256) → `from_quantizer` (256→512) →
+nearest-exact ×6 upsampling in time → 8-layer LFM3 (512, FFN 2304, 8 heads ×64,
+2 KV heads, conv K=7 at layers 0,1,3,5,7, sliding_attention window 30 at 2,4,6,
+RoPE θ1e6 full, sandwich norm, output gate) → final norm → `lin` 512→1282 →
+(log|S|, ∠S) = chunk(2) → S = exp(log|S|)·e^{i∠S} → irfft(n_fft 1280) × hann(1280)
+→ overlap-add hop 320 → ÷ Σwindow² envelope → trim 480 samples at both ends.
+1920 samples (80 ms) per frame at 24 kHz.
+
+Companion GGUF `lfm3-liquid-codec-f16.gguf` (`general.architecture = "liquidcodec"`):
+metadata `liquidcodec.{sample_rate, n_q, codebook_size, audio_eos_code, fsq_levels (u32 array),
+quantizer_dim, encoder_dim, frame_stack, n_fft, hop_length, win_length, decoder_window,
+lfm_n_layers, lfm_ffn, lfm_n_heads, lfm_n_kv_heads, lfm_head_dim, lfm_conv_kernel,
+lfm_rope_theta(f32), lfm_norm_eps(f32), lfm_layer_types (u32 array, 0 conv 1 full 2 sliding),
+lfm_sandwich_norm}`; tensors (decode path; the encoder path is carried for future voice cloning):
+`codec.q_out.{weight,bias}` (quantizer.project_out), `codec.from_q.{weight,bias}`,
+`codec.dec.blk.{i}.*` (same sub-names as `llm.blk.{i}.*`), `codec.dec.out_norm.weight`,
+`codec.dec.lin.{weight,bias}`, `codec.istft.window` (F32), and
+`codec.enc.*` / `codec.frontend.*` / `codec.to_q.*` / `codec.q_in.*` for the encoder side.
+Quantization: keep the codec at F16 (small, quality-critical).

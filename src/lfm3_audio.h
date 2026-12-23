@@ -81,6 +81,49 @@ char* lfm3_audio_run_staged(struct lfm3_audio_context* ctx, const float* samples
                             const char* system_prompt, const float* ref_mel, int ref_T_mel, int max_tokens,
                             lfm3_audio_stage_cb cb, void* userdata);
 
+// ---- Speech output (TTS) — LFM3-Audio / LFM3-Omni AUDIO generation mode ----
+//
+// Needs the LiquidCodec companion GGUF (models/convert-liquid-codec-to-gguf.py;
+// published next to the model files as lfm3-liquid-codec-f16.gguf). If no path
+// is set, the file is looked for next to the model.
+int lfm3_audio_set_codec_path(struct lfm3_audio_context* ctx, const char* codec_gguf);
+
+struct lfm3_audio_tts_params {
+    const char* system_prompt; // NULL: "Perform TTS in <language> using a <voice> voice." from language/voice
+    const char* language;      // English name or ISO code ("de", "German"); NULL = "English"
+    const char* voice;         // "female" | "male"; NULL = "female"
+    float temperature;         // speech codes; 0 = greedy (default 1.0, the model card's value)
+    int top_k;                 // 0 = off (default 128)
+    float repetition_penalty;  // per-codebook, over the last repetition_window frames (default 1.1)
+    int repetition_window;     // default 4096
+    int max_frames;            // 80 ms each; 0 = default 1500 (2 min)
+    uint64_t seed;             // 0 = random
+};
+struct lfm3_audio_tts_params lfm3_audio_tts_default_params(void);
+
+// Synthesize 24 kHz mono speech. Returns malloc'd samples (caller frees) or NULL.
+float* lfm3_audio_synthesize(struct lfm3_audio_context* ctx, const char* text, struct lfm3_audio_tts_params params,
+                             int* out_n_samples);
+
+// Staged TTS for crispasr-diff. Stages (row-major (rows, cols)):
+//   tts_prompt_token_ids (1, T)        prompt incl. the <|audio_start|> prefill
+//   tts_hidden_0         (1, 2048)     backbone post-norm hidden that predicts frame 0
+//   depth_in_<p>         (12, 1024)    frame 0, MaskGIT pass p: depth_linear(h) + code / mask embeds
+//   depth_out_<p>        (12, 1024)    frame 0, pass p: depth trunk output (after its final norm)
+//   depth_logits_<p>     (12, 2017)    frame 0, pass p: per-codebook logits (before penalty / sampling)
+//   tts_codes            (n_frames, 12) generated frames (EOS frame excluded)
+//   codec_embed          (n_frames, 512) FSQ decode -> project_out -> from_quantizer
+//   codec_layer_<i>      (6*n_frames, 512) codec decoder trunk layer i (after the x6 upsampling)
+//   codec_out_norm       (6*n_frames, 512)
+//   codec_lin            (6*n_frames, 1282) log-magnitude | angle
+//   codec_audio          (1, n_samples) final 24 kHz audio
+// forced_orders (may be NULL): n_frames x 12 reveal permutations (the reference's
+// torch.randperm draws) so greedy generation can be compared frame by frame;
+// forced_codes (may be NULL): decode these frames instead of generating (codec-only).
+float* lfm3_audio_tts_run_staged(struct lfm3_audio_context* ctx, const char* text, struct lfm3_audio_tts_params params,
+                                 const int32_t* forced_orders, int n_forced_orders, const int32_t* forced_codes,
+                                 int n_forced_codes, lfm3_audio_stage_cb cb, void* userdata, int* out_n_samples);
+
 #ifdef __cplusplus
 }
 #endif
