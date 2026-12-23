@@ -390,3 +390,16 @@ Quantization: keep the codec at F16 (small, quality-critical).
   (`tools/ci-heavy/lfm3_tts_job.py`).
 - Prompt note: the card's TTS example and locale list use "American English" / "British English";
   `tts_system_prompt()` maps `en` to "English".
+- Hosted run 1 (Kaggle `crispasr-lfm3-tts-743` v1, branch c03a4bc9e, 2026-12-23): codec checkpoints
+  byte-identical (LFS 45984a87...), the two converted GGUFs identical
+  (`lfm3-liquid-codec-f16.gguf`, 149.2 MB, sha256 deebfadb...5dcc), published to
+  cstr/lfm3-audio-2b-GGUF (12d372c2) and cstr/lfm3-omni-2b-GGUF (7acfc1f9), anonymous readback ok.
+  References `lfm3-tts/fox-en-female/ref.gguf` (40 frames + EOS, sha256 c8adc53b..., fixtures commit
+  f617b403) and `lfm3-tts/morgen-de-male/ref.gguf` (30 frames + EOS, sha256 6fe724c9..., 89befd34);
+  whisper-large-v3-turbo reads both blueprint WAVs word for word. `crispasr-diff lfm3-tts` with the
+  published F16 model (no maskgit_schedule keys: defaults work): 36/36 PASS on both sentences, every
+  stage cos 1.000000, |mine|/|ref| 1.0000, tts_codes exact over all frames. Q8_0: every float stage
+  passes (cos >= 0.9926), codes diverge from frame 0/1 (near-tie flips: depth_logits argmax 12/12,
+  12/12, 12/12 en; 12/12, 10/12, 9/12 de), codec pass 2 exact. Sampled synthesis (card settings,
+  seeds 1/2, F16 and Q8_0) and every greedy WAV are intelligible to whisper and to lfm3-audio ASR
+  (worst WER 0.14: "Guten Morgen. Wie geht es Ihnen?" without "heute" on the Q8_0 greedy run).
