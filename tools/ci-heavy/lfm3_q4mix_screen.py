@@ -67,8 +67,17 @@ CANDIDATES = {
     "q4_k-vow2": ("q4_k", [r"^llm\.blk\.\d+\.(attn\.[vo]|ffn\.w2)\.weight$=q6_k"]),
     "q5_k": ("q5_k", []),
     "q5_k-vw2": ("q5_k", [r"^llm\.blk\.\d+\.(attn\.v|ffn\.w2)\.weight$=q6_k"]),
+    # round 2: the tied embedding is also the output head, so it computes the logits at the near-tie directly
+    "q4_k-head8": ("q4_k", [r"^llm\.tok_embd\.weight$=q8_0"]),
+    "q5_k-head8": ("q5_k", [r"^llm\.tok_embd\.weight$=q8_0"]),
+    "q6_k-w13q5": ("q6_k", [r"^llm\.blk\.\d+\.ffn\.w[13]\.weight$=q5_k"]),
+    "q6_k": ("q6_k", []),  # upper bound (above the 1.6 GB target)
 }
 ONLY = [c for c in os.environ.get("LFM3_Q4MIX_CANDIDATES", "").split(",") if c]
+# Round 1 injected the reference mel into crispasr-diff; the CLI computes its own, and on Omni ko-369
+# q5_k was exact under the reference mel (margin +0.12) but flipped in the CLI. With
+# LFM3_Q4MIX_OWN_MEL=1 the diff (and its rank probe) runs on the model's own mel, as the CLI does.
+DIFF_ENV = {"CRISPASR_LFM3_AUDIO_DIFF_OWN_MEL": "1"} if os.environ.get("LFM3_Q4MIX_OWN_MEL") == "1" else {}
 OUT = Path(os.environ.get("HEAVY_OUT", ROOT / "lfm3-q4mix-out"))
 SCR = Path(os.environ.get("HEAVY_SCRATCH", ROOT / "lfm3-q4mix-scratch"))
 ROW = re.compile(r"^\[(PASS|FAIL|ERR |SKIP)\]\s+(\S+)\s*(.*)$", re.M)
@@ -120,7 +129,8 @@ def main():
             "fleurs-de_de-1581": Path(hf_hub_download(FIXTURES, FLEURS[1], revision=FLEURS[0],
                                                       local_dir=SCR / "fixtures"))}
     cands = {k: v for k, v in CANDIDATES.items() if not ONLY or k in ONLY}
-    res = {"candidates": {k: {"base": b, "overrides": o} for k, (b, o) in cands.items()}, "models": {}}
+    res = {"candidates": {k: {"base": b, "overrides": o} for k, (b, o) in cands.items()}, "diff_env": DIFF_ENV,
+           "models": {}}
     threads = str(os.cpu_count() or 4)
 
     def save():
@@ -132,7 +142,8 @@ def main():
             ref, meta = refs[stem]
             d = run([binp("crispasr-diff"), "lfm3-audio", gguf_path, ref, wavs[stem]],
                     OUT / f"diff-{model}-{qname}-{stem}.log",
-                    env={"CRISPASR_DIFF_NO_GPU": "1", "CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE": "1"}, check=False)
+                    env={"CRISPASR_DIFF_NO_GPU": "1", "CRISPASR_LFM3_AUDIO_DIFF_RANK_PROBE": "1", **DIFF_ENV},
+                    check=False)
             status = {st: s.strip() for s, st, _ in ROW.findall(d.stdout)}
             r = {"diff_rc": d.returncode,
                  "n_pass": sum(1 for s in status.values() if s == "PASS"),
@@ -208,7 +219,7 @@ def main():
     res["passing_smallest_first"] = passing
     save()
 
-    lines = ["## LFM3 4/5-bit mix screen (#743 follow-up)", ""]
+    lines = ["## LFM3 4/5-bit mix screen (#743 follow-up)", "", f"crispasr-diff env: {DIFF_ENV or 'reference mel injected'}", ""]
     for q, (b, o) in cands.items():
         lines.append(f"- `{q}`: base {b}" + (f", overrides {o}" if o else ""))
     for model, mres in res["models"].items():

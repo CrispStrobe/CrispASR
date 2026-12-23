@@ -15,7 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_VERSION = "lfm3-q4mix-v1"
+SCRIPT_VERSION = "lfm3-q4mix-v2"
+# v1 screened q4_k, q4_k-edge2, q4_k-vw2, q4_k-vow2, q5_k, q5_k-vw2 (reference mel in the diff): none passed.
+# v2: own-mel probe (as the CLI), q5_k kept as the positive control for it.
+SCREEN_ENV = {"LFM3_Q4MIX_CANDIDATES": "q5_k,q4_k-head8,q5_k-head8,q6_k-w13q5,q6_k", "LFM3_Q4MIX_OWN_MEL": "1"}
 MODE = "screen"
 REF = os.environ.get("CRISPASR_BRANCH", "feat/lfm3-q4mix")
 OUT = Path("/kaggle/working/out")
@@ -66,7 +69,7 @@ def step(name, argv, extra_env=None):
     return rc
 
 
-rc = step("screen", [str(CR / "tools" / "ci-heavy" / "lfm3_q4mix_screen.py")])
+rc = step("screen", [str(CR / "tools" / "ci-heavy" / "lfm3_q4mix_screen.py")], SCREEN_ENV)
 summary = OUT / "summary.md"
 if summary.exists():
     print(summary.read_text(), flush=True)
