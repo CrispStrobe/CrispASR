@@ -3022,8 +3022,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     // fused GLU cut the Nano encoder ~25-30% (F16 3.69 -> 2.76 s, Q4_K 2.68 -> 2.18 s on 25 s), parity
     // set F16 identical (56/58, same word times), Q4_K 33/58 and CER 0.86 -> 0.48%. Vulkan (Radeon 780M, RADV,
     // 2B Q8_0, 2026-12-23): encoder -13% and decode -57% on 183 s, beam-5 decode -77%; 205/208 German
-    // clips identical, FLEURS-de WER 2.55 -> 2.53% (the 3 differences come from DIRECT_CONV). Each env var
-    // overrides: 0 = off, otherwise on / N.
+    // clips identical, FLEURS-de WER 2.55 -> 2.53%. The 3 differences come from DIRECT_CONV, so it stays opt-in
+    // on Vulkan (all 208 identical without it, 4.6% slower). Each env var overrides: 0 = off, otherwise on / N.
     const char* bn = ggml_backend_name(c->backend);
     const bool cpu = core_cpu_backend::is_cpu(c->backend);
     const bool metal = !cpu && bn && std::strncmp(bn, "MTL", 3) == 0;
@@ -3036,7 +3036,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     const bool cuda = !cpu && bn && std::strncmp(bn, "CUDA", 4) == 0;
     const bool vulkan = !cpu && bn && std::strncmp(bn, "Vulkan", 6) == 0;
     c->graph_cache = env_or("CRISPASR_COHERE_V2_GRAPH_CACHE", vulkan);
-    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu || vulkan);
+    c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
     c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal || vulkan);
     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
     c->batch = (metal || cuda || cpu || vulkan) ? 8 : 1;
