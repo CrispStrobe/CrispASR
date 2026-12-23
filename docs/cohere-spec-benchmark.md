@@ -14,13 +14,15 @@ unrelated ASR/TTS model backends:
 
 ```sh
 cmake -S . -B build -DCRISPASR_BUILD_TESTS=ON -DBUILD_SHARED_LIBS=ON \
-  -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_BUILD_EXAMPLES=OFF \
+  -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_BUILD_EXAMPLES=ON \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target test-spec-decode test-spec-ctc cohere-v2-spec-probe -j 4
 ctest --test-dir build --no-tests=error --output-on-failure -R '^spec-(decode|ctc)$'
 ```
 
-A compatible complete native library also works. The runner is standard-library Python 3 on
+Keep the examples option enabled for configuration: other test registrations
+reference the CLI target. The explicit build command still builds only the
+listed probe/test targets. A compatible complete native library also works. The runner is standard-library Python 3 on
 Linux/macOS; it makes direct C calls to retain the actual generated token IDs
 rather than comparing only printed text. It uses a single resident model
 context throughout a report, no model downloads and no subprocess stopwatch.
@@ -162,6 +164,10 @@ untouched. No default changes or automatic draft selection are enabled.
   registered, hash-checked Q8_0 checkpoints on a short English CPU clip. It
   runs oracle widths 2/4/8/16/32 and CTC K=8, retaining raw JSON/log artifacts
   even for failed gates. It is an initial smoke/measurement, not the full DoD.
+  The first hosted run (51387831758) stopped in CMake generation because
+  examples were disabled and existing tests reference the CLI target.
+  The corrected workflow enables example target registration, without
+  building those targets; the initial model tests were not reached.
 - Real EN/DE short/long, timestamp on/off, CPU/Metal/CUDA measurements and
   exact target parity are still outstanding. SPEC-01 and SPEC-03 stay open;
   SPEC-05 production decoding remains off until the cost and parity gates pass.

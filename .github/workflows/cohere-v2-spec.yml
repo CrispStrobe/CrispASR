@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_SERVER=OFF \
-            -DCRISPASR_BUILD_EXAMPLES=OFF -DCRISPASR_BUILD_TESTS=ON \
+            -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=ON \
             -DGGML_NATIVE=ON -DGGML_BLAS=OFF
           cmake --build build --target test-spec-decode test-spec-ctc cohere-v2-spec-probe -j 4
           ctest --test-dir build --output-on-failure --no-tests=error -R '^spec-(decode|ctc)$'
