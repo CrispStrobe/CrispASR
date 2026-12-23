@@ -12,8 +12,8 @@
 // One GGUF (general.architecture = "pokka") holds backbone + flow head + Vocos + Mimi encoder + voice presets
 // + tokenizer + English frontend assets (models/convert-pokka-to-gguf.py).
 //
-// STATUS: API contract. The runtime (graph code) is written by the backend lead; until it lands
-// pokka_tts_init_from_file() returns NULL with a clear message (src/pokka_tts_stub.cpp).
+// STATUS: runtime in src/pokka_tts.cpp (preset voices; Mimi-encoder voice cloning not yet implemented).
+// src/pokka_tts_stub.cpp is only compiled when pokka_tts.cpp is absent (re-run cmake after adding it).
 
 #pragma once
 
