@@ -6,6 +6,7 @@ cstr/lfm3-audio-2b-GGUF and cstr/lfm3-omni-2b-GGUF), blueprint TTS references (l
 in cstr/crispasr-regression-fixtures), whisper on the blueprint WAVs, then the native runtime:
 crispasr-diff lfm3-tts on F16 + Q8_0, sampled synthesis, ASR roundtrip of every WAV.
 The write token comes from the crispasr-hf-token dataset.
+v2: --reuse --only-cli (see JOB_ARGS).
 Results: /kaggle/working/out (summary.md, result.json, wav/, refdump/, logs).
 """
 import os
@@ -14,7 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_VERSION = "lfm3-tts-743-v1"
+SCRIPT_VERSION = "lfm3-tts-743-v2"
+# v1 (2026-12-23, branch c03a4bc9e) ran everything and published the codec + references.
+# v2 reuses them at their pinned commits and runs only the CLI speech-output roundtrip (step 8).
+JOB_ARGS = ["--publish", "--reuse", "--only-cli"]
 REF = os.environ.get("CRISPASR_BRANCH", "feat/lfm3-tts-tools")
 OUT = Path("/kaggle/working/out")
 OUT.mkdir(parents=True, exist_ok=True)
@@ -54,7 +58,7 @@ env.update(HEAVY_SCRATCH=str(ROOT / "scratch"), HEAVY_OUT=str(OUT), HF_HOME=str(
 Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
 
 log = open(OUT / "job.log", "w")
-p = subprocess.Popen([sys.executable, "-u", str(CR / "tools" / "ci-heavy" / "lfm3_tts_job.py"), "--publish"], env=env,
+p = subprocess.Popen([sys.executable, "-u", str(CR / "tools" / "ci-heavy" / "lfm3_tts_job.py"), *JOB_ARGS], env=env,
                      cwd=str(CR), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 with kh.build_heartbeat("lfm3-tts", interval_s=300):
     for line in p.stdout:
