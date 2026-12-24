@@ -209,8 +209,8 @@ def main():
     parser.add_argument("--references", type=Path, help="optional JSON map of eligible test WAV stems to human text")
     parser.add_argument("--language", choices=("en", "de"), default="en")
     parser.add_argument("--threads", type=int, default=4)
-    # K=3 fills one three-row projection tile of the CPU verifier.
-    parser.add_argument("--width", type=int, choices=sorted({3, *bench.WIDTHS}), default=8)
+    # K=3 and K=6 fill whole three-row projection tiles of the CPU verifier.
+    parser.add_argument("--width", type=int, choices=sorted({3, 6, *bench.WIDTHS}), default=8)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()
