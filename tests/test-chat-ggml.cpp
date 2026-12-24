@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -712,4 +713,98 @@ TEST_CASE("CRISPASR_CHAT_REUSE_OUTPUT does not change greedy output", "[chat][gg
     const std::string off = run("0");
     REQUIRE(off.size() > 40);
     REQUIRE(run("1") == off);
+}
+
+TEST_CASE("crispasr_chat_generate_many answers each message on its own", "[chat][gguf]") {
+    const char* model = test_model_path();
+    if (!model) {
+        SKIP("CRISPASR_CHAT_TEST_MODEL not set; skipping generate_many");
+    }
+
+    const char* texts[] = {
+        "Translate into German: The train is twenty minutes late.",
+        "Translate into German: We have three points on the agenda today.",
+        "Translate into German: The library opens at nine.",
+        "Translate into German: She bought the painting for four million dollars.",
+        "Translate into German: The coffee machine is in the kitchen.",
+    };
+    const size_t n = sizeof(texts) / sizeof(texts[0]);
+    std::vector<crispasr_chat_message> msgs;
+    for (const char* t : texts)
+        msgs.push_back({"user", t});
+    crispasr_chat_generate_params gp;
+    crispasr_chat_generate_params_default(&gp);
+    gp.temperature = 0.0f;
+    gp.repeat_penalty = 1.0f;
+    gp.max_tokens = 40;
+    crispasr_chat_error err{};
+
+    auto many = [&](crispasr_chat_session_t s, int parallel) {
+        std::vector<char*> raw(n, nullptr);
+        REQUIRE(crispasr_chat_generate_many(s, msgs.data(), n, parallel, &gp, raw.data(), &err) == 0);
+        std::vector<std::string> out;
+        for (char* r : raw) {
+            REQUIRE(r != nullptr);
+            out.push_back(r);
+            crispasr_chat_string_free(r);
+        }
+        return out;
+    };
+
+    crispasr_chat_session_t s = open_session(model, /*n_ctx=*/1024, /*n_batch=*/512);
+    auto one = [&](size_t i) {
+        char* r = crispasr_chat_generate(s, &msgs[i], 1, &gp, &err);
+        REQUIRE(r != nullptr);
+        const std::string text = r;
+        crispasr_chat_string_free(r);
+        return text;
+    };
+    std::vector<std::string> single;
+    for (size_t i = 0; i < n; ++i)
+        single.push_back(one(i));
+
+    // Wording may differ from one-by-one answers (batched arithmetic rounds
+    // differently), but no reply may be empty or belong to another message.
+    // Fewer slots than messages: slots are refilled as replies finish.
+    for (int parallel : {1, 2, 3, 8}) {
+        const std::vector<std::string> out = many(s, parallel);
+        size_t same = 0;
+        for (size_t i = 0; i < n; ++i) {
+            INFO("parallel " << parallel << ", message " << i << ": " << out[i] << " / " << single[i]);
+            REQUIRE_FALSE(out[i].empty());
+            for (size_t k = 0; k < n; ++k)
+                REQUIRE((k == i || out[i] != single[k]));
+            same += out[i] == single[i];
+        }
+        REQUIRE(same >= 1);
+    }
+    // The session is an ordinary one again afterwards.
+    REQUIRE(one(2) == single[2]);
+    crispasr_chat_close(s);
+
+    // A window that holds one reply at a time, and a message that fits in none.
+    s = open_session(model, /*n_ctx=*/256, /*n_batch=*/64);
+    REQUIRE(many(s, 4).size() == n);
+    std::string huge;
+    for (int i = 0; i < 400; ++i)
+        huge += "word ";
+    crispasr_chat_message mixed[] = {msgs[0], {"user", huge.c_str()}, msgs[2]};
+    char* out[3] = {nullptr, nullptr, nullptr};
+    REQUIRE(crispasr_chat_generate_many(s, mixed, 3, 4, &gp, out, &err) == 0);
+    REQUIRE(out[0] != nullptr);
+    REQUIRE(out[1] == nullptr);
+    REQUIRE(out[2] != nullptr);
+    crispasr_chat_string_free(out[0]);
+    crispasr_chat_string_free(out[2]);
+
+    // A cancel frees everything and leaves the session usable.
+    int left = 3;
+    crispasr_chat_set_abort_callback(s, [](void* user) { return --*static_cast<int*>(user) > 0; }, &left);
+    REQUIRE(crispasr_chat_generate_many(s, msgs.data(), 3, 2, &gp, out, &err) == CRISPASR_CHAT_ERR_ABORTED);
+    REQUIRE((out[0] == nullptr && out[1] == nullptr && out[2] == nullptr));
+    crispasr_chat_set_abort_callback(s, nullptr, nullptr);
+    REQUIRE(many(s, 2).size() == n);
+
+    REQUIRE(crispasr_chat_generate_many(s, msgs.data(), n, 0, &gp, std::vector<char*>(n).data(), &err) != 0);
+    crispasr_chat_close(s);
 }

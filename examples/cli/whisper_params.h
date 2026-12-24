@@ -755,6 +755,7 @@ struct whisper_params {
     // "scroll" prints and moves on. Default: inplace with a slow pass.
     std::string translate_view;
     int translate_revise_backlog = 3; // paragraphs queued for the slow pass before the oldest is dropped
+    int translate_batch = 1;          // transcript segments a translation LLM works on at once (file input)
     int translate_beam = 1;           // greedy: m2m100 beam search has no KV cache (~5x slower); 0 = backend default
     bool translate_drafts = true;     // re-translate the still-open sentence as a dimmed draft
     // The input arrives in real time (microphone, a live feed). When decoding

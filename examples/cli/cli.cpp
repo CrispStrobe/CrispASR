@@ -1122,6 +1122,12 @@ static bool whisper_params_parse_arg_translate(int argc, char** argv, int& i, wh
             fprintf(stderr, "crispasr: --translate-beam must be >= 0\n");
             exit(2);
         }
+    } else if (arg == "--translate-batch") {
+        params.translate_batch = std::stoi(ARGV_NEXT);
+        if (params.translate_batch < 1 || params.translate_batch > 64) {
+            fprintf(stderr, "crispasr: --translate-batch must be 1-64\n");
+            exit(2);
+        }
     } else if (arg == "--no-translate-drafts") {
         params.translate_drafts = false;
     } else {
@@ -1609,6 +1615,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "  --translate-beam N                [%-7d] translator beam size (1 = greedy, fastest); 0 = the "
             "translator's default\n",
             params.translate_beam);
+    fprintf(out,
+            "  --translate-batch N               [%-7d] file input with a translation LLM: translate up to N "
+            "segments at once (1 = one by one)\n",
+            params.translate_batch);
     fprintf(out,
             "  --no-translate-drafts             [%-7s] translate committed sentences only, no draft of the open "
             "one\n",

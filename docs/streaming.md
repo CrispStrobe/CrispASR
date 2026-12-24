@@ -525,6 +525,32 @@ identical text. A sentence translated once gains nothing. Neither did the live
 pipeline on that machine: a translator that averages over 500 ms gets few
 drafts. Not measured on a GPU.
 
+#### Translating a transcript in batches
+
+`--translate-batch N` translates up to N segments of a file's transcript in
+shared decodes (`crispasr_chat_generate_many` in the C API). Default 1.
+
+```bash
+crispasr -m model.gguf -f talk.wav -l en --tr-tl de \
+    --translate-model hy-mt3 --translate-batch 8 -osrt
+```
+
+48 WMT19 sentences, en→de, Hy-MT3-1.8B Q4_K_M, 4 vCPUs, greedy; chrF against
+the human reference:
+
+| N | Time | chrF | Worded differently from N = 1 | Peak RAM |
+|---|---|---|---|---|
+| 1 | 106.9 and 112.4 s | 63.6 | – | 2.7 GB |
+| 2 | 73.2 s | 63.7 | 4 | 2.9 GB |
+| 4 | 53.0 s | 63.4 | 4 | 2.9 GB |
+| 8 | 38.1 s | 63.6 | 3 | 3.1 GB |
+| 16 | 28.4 s | 63.5 | 6 | 3.7 GB |
+
+The differences come from rounding in larger matrix products. Live translation
+works on one sentence at a time and gains nothing. Not measured on a GPU or
+with the 7B and 30B. Models with a recurrent or sliding-window cache fall back
+to one segment at a time.
+
 ### PLaMo 3 Translate
 
 [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-0.8b)
