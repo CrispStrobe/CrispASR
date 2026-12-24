@@ -313,7 +313,7 @@ quick-start commands and engine selection guidance.
 | **parler-tts** | [`cstr/parler-tts-mini-v1.1-GGUF`](https://huggingface.co/cstr/parler-tts-mini-v1.1-GGUF) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz; prompt-conditioned (describe voice in text via `--instruct`) | en | Apache-2.0 |
 | **outetts** | [`cstr/outetts-0.3-1b-GGUF`](https://huggingface.co/cstr/outetts-0.3-1b-GGUF) | OLMo-1B talker + WavTokenizer single-codebook VQ-GAN at 24 kHz; voice cloning via speaker profile JSON (`--voice <speaker.json>`) | en | CC-BY-NC-SA-4.0 |
 | **pocket-tts** | [`cstr/pocket-tts-GGUF`](https://huggingface.co/cstr/pocket-tts-GGUF) | Kyutai Pocket TTS 100M: continuous-latent AR at 12.5 Hz + one-step LSD flow + Mimi VAE 24 kHz; voice cloning via ref audio or official prepared `.safetensors` voices ([more](docs/architecture.md#pocket-tts)) | en, de, es, it, pt; fr (24L preview) | CC-BY-4.0 + gated-use conditions |
-| **pokka-tts** | `cstr/pokka-mini-GGUF`, `cstr/pokka-GGUF` | bgub/pokka Pokka Mini 91M (and the 421M Pokka): Prefix-LM transformer over continuous 32-dim Mimi latents at 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) at 24 kHz; 30 built-in studio voices; deterministic text frontend (normalizer, en-US/en-GB IPA lexicon, POS heteronyms) ported to C++ with token-id parity; 52/52 stage parity vs PyTorch ([plan](docs/pokka/PLAN.md)) | en (stage 1) | Apache-2.0 (voices CC0 / CC-BY-4.0) |
+| **pokka-tts** | `cstr/pokka-mini-GGUF`, `cstr/pokka-GGUF` | bgub/pokka Pokka Mini 91M (and the 421M Pokka): Prefix-LM transformer over continuous 32-dim Mimi latents at 12.5 Hz + one-step LSD flow head + Pokka Vocos (ConvNeXt + iSTFT) at 24 kHz; 30 built-in studio voices; deterministic text frontend (normalizer, en-US/en-GB IPA lexicon, POS heteronyms) ported to C++ with token-id parity in all 25 languages (Japanese via Open JTalk); 52/52 stage parity vs PyTorch ([plan](docs/pokka/PLAN.md)) | 25 languages | Apache-2.0 (voices CC0 / CC-BY-4.0) |
 | **tada** | [`cstr/tada-tts-1b-GGUF`](https://huggingface.co/cstr/tada-tts-1b-GGUF) + `HumeAI/tada-3b-ml` | Llama-3.2 1B/3B backbone + per-token FM diffusion head + TADA codec at 24 kHz; 1:1 text-to-acoustic alignment; default prompt via `tada-ref.gguf`, custom voices via `--voice <tada-ref.gguf>` built with `models/convert-tada-ref-to-gguf.py` ([more](docs/architecture.md#tada)) | en | Llama 3.2 Community License |
 
 <details>
@@ -406,7 +406,7 @@ Driven by `--text "..." -sl <src> -tl <tgt>`.
     --text "Hello world." \
     -sl en -tl ta
 
-# PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / index-translate)
+# PLaMo 3 Translate 0.8B (translation LLM; also hy-mt2 / hy-mt3 / index-translate)
 ./build/bin/crispasr --translate-model plamo-3-translate --accept-license plamo-community-license \
     --text "会議は来週の月曜日に変更されました。" -sl ja -tl en
 # → The meeting has been changed to next Monday.   (Q4_K_M; F32/BF16/Q8_0 and HF: "rescheduled for")
@@ -990,7 +990,7 @@ CrispASR has three feature areas that warrant their own docs pages:
 - **[Streaming & live transcription](docs/streaming.md)** — `--stream`,
   `--mic`, `--live`, sliding-window chunking, per-token confidence, and
   **live translation** (`--live-translate`: transcript plus its translation,
-  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT2 or
+  sentence by sentence, with m2m100 or a translation LLM such as Hy-MT3 or
   PLaMo 3 Translate).
 - **[Text-to-Speech (TTS)](docs/tts.md)** — Kokoro (multilingual,
   smallest), Qwen3-TTS (highest fidelity, voice cloning), VibeVoice

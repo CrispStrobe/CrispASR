@@ -1341,9 +1341,9 @@ defaults reproduce the validated, end-to-end-tested code path.
 ## Pokka TTS (bgub/pokka)
 
 **Status: stage 1 (English, preset voices + cloning) shipped for Pokka Mini and the 421M Pokka.** GGUFs:
-[`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, Q4_K 167 MB, F16 274 MB;
-`-m auto` fetches Q8_0) and [`cstr/pokka-GGUF`](https://huggingface.co/cstr/pokka-GGUF) (flagship: Q8_0 526 MiB,
-Q4_K 342 MiB, F16 855 MiB; `-m pokka-q8_0.gguf`). Flagship F16 passes every stage (68/68, 71/71 cloned) on Kaggle CPU.
+[`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 222 MiB recommended, Q4_K 183 MiB, F16 286 MiB;
+`-m auto` fetches Q8_0) and [`cstr/pokka-GGUF`](https://huggingface.co/cstr/pokka-GGUF) (flagship: Q8_0 550 MiB,
+Q4_K 366 MiB, F16 879 MiB; `-m pokka-q8_0.gguf`). Flagship F16 passes every stage (68/68, 71/71 cloned) on Kaggle CPU.
 Speed on a 4-vCPU Xeon (generation + vocoder): Mini ~10 ms/frame (RTF ~0.21), flagship Q8_0 44 ms/frame (RTF 0.64),
 Q4_K 35 ms/frame (RTF 0.52); one frame = 80 ms of audio. `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
 F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact at every published precision (Q4_K: backbone cos >= 0.95,
@@ -1354,9 +1354,21 @@ source citations, the GGUF / diff-stage contracts and the full results: [`docs/p
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous
 32-dim Mimi latents at 12.5 Hz: a Prefix-LM transformer (bidirectional over `[voice ; text]`, causal over
 audio) feeds a one-step LSD flow head, and Pokka Vocos (ConvNeXt + 4-quarter iSTFT) renders 24 kHz audio.
-Stage 1 is **Pokka Mini, English**. One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the
-vocoder, the Mimi encoder, 30 built-in voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and the
-English frontend assets.
+**Languages:** all 25 `<|lang|>` languages of the model — en (US / GB / AU), de, fr, es, pt (BR / PT), it, nl, pl,
+cs, ru, uk, tr, id, vi, ar (MSA / EG / LEV / GLF / MAG), fa, ur, hi, bn, th, zh, yue, ko, sv, ja — with the
+upstream text frontend ported line by line (normalizers for numbers / dates / currencies / units in fr es pt de cs
+zh yue, the French IPA lexicon, Russian stress, Korean jamo, Mandarin / Cantonese readings). Token ids are identical
+to upstream (`pokka._native` 1.0.5) on every language and variety (tools/pokka_frontend_parity.py,
+tools/pokka_normalizer_parity.py). **Japanese** uses contextual readings and pitch accents from Open JTalk exactly as
+upstream does (pyopenjtalk-plus 0.4.1.post11 ported to C++ on the vendored Open JTalk 1.11, third_party/open_jtalk;
+token ids identical on 5145 sentences, tools/pokka_ja_parity.py); it needs the Open JTalk dictionary companion
+`pokka-ja-dict.gguf` (~103 MB, [`cstr/pokka-ja-dict`](https://huggingface.co/cstr/pokka-ja-dict)), which the CLI
+fetches only for Japanese text (`--auto-download`, or an interactive yes) or which you point to with
+`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's optional Sudachi homograph
+pass is not ported (it changes 0.3 % of spans). Voice presets
+exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
+or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
+encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.
 
 ```bash
 ./build/bin/crispasr --backend pokka-tts -m pokka-mini-q8_0.gguf \
@@ -1364,8 +1376,10 @@ English frontend assets.
     -l en-GB --voice en-gb-m --seed 470 --tts-output pokka.wav
 ```
 
-- `-l en | en-US | en-GB | en-AU` — language and variety (lexicon + `<|var|>` token); plain `en` is the
-  upstream CLI default (no variety token, US lexicon).
+- `-l <lang>[-<VARIETY>]` — `de`, `pt-BR`, `ar-EG`, `en-GB`, …: the `<|lang|>` / `<|var|>` tokens and the default
+  voice; `auto` (the default) detects the language once from the whole text (upstream: again for every chunk),
+  and reads the text as English if in doubt. In the C API only an explicit `"auto"` does that. Plain `en` is the upstream CLI
+  default (no variety token, US lexicon).
 - `--voice <id>` — a built-in preset (`en-us-f`, `en-us-m`, `en-gb-m`, `en-au-m`, …), a language or a variety;
   default = the language's default voice. `--voice ref.wav` clones a voice from a recording (consent required:
   `--i-have-rights`): mono, resampled to 24 kHz, first 5 s, Mimi encoder -> voice latents (the CLI prepends its

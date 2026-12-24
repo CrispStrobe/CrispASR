@@ -1426,6 +1426,20 @@ extern "C" {
         err: *mut CrispasrChatError,
     ) -> *mut c_char;
 
+    /// Answers `n_messages` one-turn conversations, up to `n_parallel`
+    /// (1-64) at a time. `out` receives `n_messages` strings to free with
+    /// [`crispasr_chat_string_free`]; an entry is null when that message
+    /// alone does not fit the context. Non-zero leaves every entry null.
+    pub fn crispasr_chat_generate_many(
+        s: *mut CrispasrChatSession,
+        messages: *const CrispasrChatMessage,
+        n_messages: usize,
+        n_parallel: i32,
+        params: *const CrispasrChatGenerateParams,
+        out: *mut *mut c_char,
+        err: *mut CrispasrChatError,
+    ) -> i32;
+
     /// 0 on clean completion (including stop-sequence / EOG termination),
     /// [`CRISPASR_CHAT_ERR_ABORTED`] when the abort callback stopped it,
     /// other non-zero on failure.

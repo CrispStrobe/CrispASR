@@ -107,6 +107,7 @@ static const std::map<llm_arch, const char*> LLM_ARCH_NAMES = {
     {LLM_ARCH_ERNIE4_5_MOE, "ernie4_5-moe"},
     {LLM_ARCH_HUNYUAN_MOE, "hunyuan-moe"},
     {LLM_ARCH_HUNYUAN_DENSE, "hunyuan-dense"},
+    {LLM_ARCH_HY_V3, "hy_v3"},
     {LLM_ARCH_SMOLLM3, "smollm3"},
     {LLM_ARCH_OPENAI_MOE, "gpt-oss"},
     {LLM_ARCH_LFM2, "lfm2"},
@@ -1556,6 +1557,15 @@ static std::set<llm_tensor> llm_get_tensor_names(llm_arch arch) {
             LLM_TENSOR_ATTN_V,         LLM_TENSOR_ATTN_OUT,       LLM_TENSOR_FFN_GATE_INP, LLM_TENSOR_FFN_NORM,
             LLM_TENSOR_FFN_GATE_SHEXP, LLM_TENSOR_FFN_DOWN_SHEXP, LLM_TENSOR_FFN_UP_SHEXP, LLM_TENSOR_FFN_GATE_EXPS,
             LLM_TENSOR_FFN_DOWN_EXPS,  LLM_TENSOR_FFN_UP_EXPS,
+        };
+    case LLM_ARCH_HY_V3:
+        return {
+            LLM_TENSOR_TOKEN_EMBD,     LLM_TENSOR_OUTPUT_NORM,   LLM_TENSOR_OUTPUT,       LLM_TENSOR_ATTN_NORM,
+            LLM_TENSOR_ATTN_Q,         LLM_TENSOR_ATTN_Q_NORM,   LLM_TENSOR_ATTN_K,       LLM_TENSOR_ATTN_K_NORM,
+            LLM_TENSOR_ATTN_V,         LLM_TENSOR_ATTN_OUT,      LLM_TENSOR_FFN_NORM,     LLM_TENSOR_FFN_GATE,
+            LLM_TENSOR_FFN_DOWN,       LLM_TENSOR_FFN_UP,        LLM_TENSOR_FFN_GATE_INP, LLM_TENSOR_FFN_EXP_PROBS_B,
+            LLM_TENSOR_FFN_GATE_EXPS,  LLM_TENSOR_FFN_DOWN_EXPS, LLM_TENSOR_FFN_UP_EXPS,  LLM_TENSOR_FFN_GATE_SHEXP,
+            LLM_TENSOR_FFN_DOWN_SHEXP, LLM_TENSOR_FFN_UP_SHEXP,
         };
     case LLM_ARCH_OPENAI_MOE:
         return {

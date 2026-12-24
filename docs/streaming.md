@@ -333,7 +333,8 @@ sentence. With `--stream-json` you get events instead (below).
 translate into (default: `en`, or `de` when the speech is English).
 `--translate-model` takes `auto` (m2m100-418M, 100 languages, ~500 MB), a
 registry name — `opus-mt-<src>-<tgt>` (Opus-MT, ~85 MB, the fastest; 24
-directions, see [Opus-MT language pairs](#opus-mt-language-pairs)), `hy-mt2` (Hy-MT2-1.8B, ~1.1 GB, the best speed-for-quality LLM),
+directions, see [Opus-MT language pairs](#opus-mt-language-pairs)), `hy-mt2` (Hy-MT2-1.8B, ~1.1 GB, the best speed-for-quality LLM measured live),
+`hy-mt3` (Hy-MT3-1.8B, ~1.3 GB, 102 languages, see [Hy-MT3](#hy-mt3)),
 `index-translate` (Index-Translate-2B, ~1.3 GB) or `plamo-3-translate`
 (PLaMo 3 Translate 0.8B, ~573 MB, see [PLaMo 3 Translate](#plamo-3-translate))
 — or a translator GGUF. The
@@ -428,6 +429,7 @@ the machine is yours and the lowest algorithmic latency matters.
 | **`opus-mt-de-en` / `opus-mt-en-de`: Opus-MT** (`marian` backend; ~75M parameters, q8_0 84 MB, CC-BY-4.0; [`cstr/opus-mt-de-en-GGUF`](https://huggingface.co/cstr/opus-mt-de-en-GGUF), [`cstr/opus-mt-en-de-GGUF`](https://huggingface.co/cstr/opus-mt-en-de-GGUF)) | **23–118 ms, median ~45** (load 7–10; m2m100 in the same interleaved runs: 125–922 ms, median 315–650) | **Fastest by a wide margin, and better text than m2m100** ("new colleague", "furniture packers"). One model per language pair: `--translate-backend marian` picks it from `-l` / `--tr-tl`; other pairs need `models/convert-marian-to-gguf.py`. At f16 the output equals the reference implementation exactly, greedy and with beam 4 (14/14 de→en, 8/8 en→de); the q8_0 file that is downloaded by default matches on 12/14 and 8/8 (the rest differ in wording). |
 | `m2m100` (418M, the `auto` default) | 92–392 ms, median 210 | Fast, mediocre: dropped "Danach", wrote "colleagues" for one colleague. Greedy only (`--translate-beam 1`, the default here) — beam search is cached since 2026-10 but still costs several greedy decodes. |
 | **`hy-mt2`: Hy-MT2-1.8B** (`tencent/Hy-MT2-1.8B-GGUF`, Q4_K_M 1.1 GB, Apache-2.0, 33 languages) | 370–910 ms, median 570 | **Best trade-off measured.** Clearly better translations, and the translation is shown as it is generated. `--translate-model hy-mt2`, or pass any GGUF: a file that is none of the built-in translators is run as a translation chat LLM. |
+| **`hy-mt3`: Hy-MT3-1.8B** (`tencent/Hy-MT3-1.8B-GGUF`, Q4_K_M 1.3 GB, Apache-2.0, 102 languages) | not yet benchmarked in the live pipeline (`--text`, 4-vCPU CPU: 1.7–3.4 s per sentence including model load) | Hy-MT2's successor: same architecture, size class and instruction. Larger versions: `hy-mt3-7b`, `hy-mt3-30b-a3b`. See [Hy-MT3](#hy-mt3). |
 | **`index-translate`: Index-Translate-2B** (`IndexTeam/Index-Translate-2B-GGUF`, Q4_K_M 1.3 GB, Apache-2.0, 150 languages) | 476–1100 ms, median 692 | Best translations of the lot ("a warm welcome to today's meeting", "as early as 7 a.m."), a little slower than Hy-MT2. Needed a loader fix: its GGUF appends a multi-token-prediction block the vendored Qwen3.5 loader took for a recurrent layer. |
 | **`plamo-3-translate`: PLaMo 3 Translate 0.8B** (`pfnet/plamo-3-translate-0.8b-GGUF`, Q4_K_M 573 MB, PLaMo Community License, 53 languages) | not yet measured in the live pipeline (`--text`, Kaggle 4-vCPU CPU: 3.3–3.8 s per sentence including model load) | Translation-only LLM from Preferred Networks, prompted in its own PFML3 format rather than a chat template — see [PLaMo 3 Translate](#plamo-3-translate). Gated licence: `--accept-license plamo-community-license`. Built with PLaMo. |
 | `madlad` (MADLAD-400 3B, q4_k 2 GB) | 0.75–2.8 s (load ~6–8) | Good translations, too slow to keep up sentence by sentence; also slows the recogniser (same GPU). |
@@ -474,6 +476,84 @@ Where an Opus-MT decoder step goes (`CRISPASR_M2M100_BENCH=1`, CPU): graph
 build 0.11 ms, allocation 0.15 ms, compute 3.5–4 ms, read-back 0.04 ms.
 The graph is rebuilt per token, but that is ~7% of the step; more than half
 of the compute is the output projection over the 58k-word vocabulary.
+
+### Hy-MT3
+
+Tencent's [Hy-MT3](https://huggingface.co/collections/tencent/hy-mt3)
+translates between 102 languages (Hy-MT2: 33, or 38 counting variants). The files are the publisher's
+own GGUFs, Apache-2.0:
+
+| `--translate-model` | File | Size | Architecture |
+|---|---|---|---|
+| `hy-mt3` | `Hy-MT3-1.8B-Q4_K_M.gguf` | 1.3 GB | `hunyuan-dense` |
+| `hy-mt3-7b` | `Hy-MT3-7B-Q4_K_M.gguf` | 5.1 GB | `hunyuan-dense` |
+| `hy-mt3-30b-a3b` | `Hy-MT3-30B-A3B-Q4_K_M.gguf` | 19.5 GB | `hy_v3` (mixture of experts, ~3B active) |
+
+Other quants (`Q8_0`; `IQ2` for the 7B and 30B) work as a file path. Decoding
+is greedy, without the card's sampling settings.
+
+```bash
+crispasr --translate-model hy-mt3 --text "The library opens at nine." -sl en -tl cy
+```
+
+- **Languages** go in by code (`cy`, `is`, `ckb`, …) or by English name.
+  `kk` and `mn` mean Cyrillic Kazakh and Mongolian; the model card uses these
+  codes for the Arabic and traditional scripts, which are `kk-Arab` and
+  `mn-Mong` here. (Other translators are asked for plain "Kazakh" /
+  "Mongolian".)
+- **Traditional Chinese** (`zh-Hant`, `zh-TW`) is requested as "Traditional
+  Chinese (繁體中文)". With the card's plain "Traditional Chinese" the 1.8B
+  Q4_K_M answered 5 of 12 sentences in Thai or Japanese, in upstream llama.cpp
+  too; with the hint 12 of 12 came out right.
+- **The 1.8B is weak in some of the new languages.** In a spot check it put
+  "clean water" into Swahili as "clean dishes" and mixed scripts in
+  Arabic-script Kazakh; the 7B got the Swahili sentence right.
+
+Checked against upstream llama.cpp (`24cb0499`, `llama-server --jinja`, greedy,
+CPU): prompt ids and generated ids equal in 12/12 sentences for the 1.8B
+Q4_K_M, 5/5 for the 7B Q4_K_M and 3/3 for the 30B-A3B IQ2. The 30B's
+registry file (Q4_K_M) has not been run, and nothing was run on a GPU; the live
+pipeline was run once with the 1.8B, on CPU, to see that it works. On 4 vCPUs, load included: 1.8B 1.7–3.4 s per sentence, 7B
+6–13 s, 30B-A3B IQ2 11–16 s (13 GB file, 15 GB RAM).
+
+`CRISPASR_CHAT_REUSE_OUTPUT=1` (off by default) speeds up translating the same
+growing sentence again, as live drafts do: the previous translation is the
+guess, and several tokens are checked per decode. Growing sentences, 4 vCPUs,
+Q4_K_M, 28–29 translations each: 23.9 → 15.0 s (Hy-MT3-1.8B de→en), 41.4 →
+25.4 s (en→de), 40.3 → 25.5 s (en→ja), 32.6 → 15.9 s (Hy-MT2-1.8B en→es), with
+identical text. A sentence translated once gains nothing. Neither did the live
+pipeline on that machine: a translator that averages over 500 ms gets few
+drafts. Not measured on a GPU.
+
+#### Translating a transcript in batches
+
+`--translate-batch N` translates up to N segments of a file's transcript in
+shared decodes (`crispasr_chat_generate_many` in the C API). Default 1.
+
+```bash
+crispasr -m model.gguf -f talk.wav -l en --tr-tl de \
+    --translate-model hy-mt3 --translate-batch 8 -osrt
+```
+
+48 WMT19 sentences, en→de, Hy-MT3-1.8B Q4_K_M, 4 vCPUs, greedy; chrF against
+the human reference:
+
+| N | Time | chrF | Worded differently from N = 1 | Peak RAM |
+|---|---|---|---|---|
+| 1 | 106.9 and 112.4 s | 63.6 | – | 2.7 GB |
+| 2 | 73.2 s | 63.7 | 4 | 2.9 GB |
+| 4 | 53.0 s | 63.4 | 4 | 2.9 GB |
+| 8 | 38.1 s | 63.6 | 3 | 3.1 GB |
+| 16 | 28.4 s | 63.5 | 6 | 3.7 GB |
+
+These times are from before the longest segments were started first, which saves
+another 5 % at 8 (two paired runs) and 7 % at 16 (five; 130 → 108 decodes).
+Subtitles stay in order.
+
+The differences come from rounding in larger matrix products. Live translation
+works on one sentence at a time and gains nothing. Not measured on a GPU or
+with the 7B and 30B. Models with a recurrent or sliding-window cache fall back
+to one segment at a time.
 
 ### PLaMo 3 Translate
 

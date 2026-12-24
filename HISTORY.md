@@ -22,6 +22,33 @@
 - The strided K/V views are on by default on every CPU for this backend: one
   decode step at 16k tokens takes 127–130 ms instead of 900–1060 (Q8_0, 4 x86 threads).
 
+## 2026-12-24 — Hy-MT3 translation LLMs
+
+- `--translate-model hy-mt3 | hy-mt3-7b | hy-mt3-30b-a3b`: Tencent's own GGUFs
+  (Apache-2.0, 102 languages) for `--text`, file and live translation. The
+  names, instructions and language names moved to
+  `examples/cli/crispasr_translate_llm.h`, with unit tests.
+- The vendored llama.cpp gained the `hy_v3` architecture and chat template (30B;
+  Hy-MT2-30B-A3B has the same ones but was not run).
+- `src/chat.cpp` now writes the BOS that Hy templates open with. The renderer left
+  it to the tokenizer and the GGUFs tell the tokenizer not to add it, so it was
+  missing — for Hy-MT2-1.8B too, whose output changes slightly (4 of 8 test
+  sentences worded differently, no clear quality difference).
+- Prompt and generated ids equal upstream llama.cpp in 20/20 sentences (1.8B 12,
+  7B 5, 30B IQ2 3; CPU, greedy). [Details](docs/streaming.md#hy-mt3).
+- `CRISPASR_CHAT_REUSE_OUTPUT=1` (default off): a greedy chat generation uses the
+  previous output as its guess. 37–51 % less time on growing sentences on CPU,
+  no clear gain in the live pipeline there; a GPU run decides the default.
+- `--translate-batch N` (default 1): a translation LLM works on N segments of a
+  file's transcript at once, through the new `crispasr_chat_generate_many`. 2.9x
+  faster at 8 and 3.9x at 16 on 4 vCPUs, chrF unchanged. The longest segments
+  start first, which saves another 5–7 %.
+  [Details](docs/streaming.md#translating-a-transcript-in-batches).
+- `-t` now also sets a translation LLM's prompt and batch threads, which used up
+  to 8 whatever it said.
+- A chat generation ended by a stop sequence no longer leaves a token in the
+  session history that was never decoded into the cache.
+
 ## 2026-12-24 — Numbers of 13 to 15 digits no longer crash German, French and Spanish speech
 
 - `expand()` in `num2words_de.h`, `num2words_fr.h` and `num2words_es.h` read past the

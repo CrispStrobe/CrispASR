@@ -245,7 +245,8 @@ bool decode_window(dots_scribe_context* ctx, const float* samples, int n_samples
         if (drafting) {
             fmt::Grammar ahead = grammar;
             for (int32_t t : drafter.draft(grammar.text_closed())) {
-                if (n_new + (int)batch.size() >= max_new || !ahead.accepts(ctx->pieces[(size_t)t]))
+                if ((int)batch.size() >= QWEN3_ASR_KV_ROWS_MAX || n_new + (int)batch.size() >= max_new ||
+                    !ahead.accepts(ctx->pieces[(size_t)t]))
                     break;
                 ahead.feed(ctx->pieces[(size_t)t]);
                 batch.push_back(t);

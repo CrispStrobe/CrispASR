@@ -6,6 +6,9 @@
 //                       [--chunks] [--lang en]
 
 #include "pokka_frontend.h"
+#ifdef POKKA_HAVE_JA
+#include "pokka_ja.h"
+#endif
 
 #include "../examples/json.hpp"
 
@@ -17,10 +20,11 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <gguf> <corpus.txt> [--variety V|none] [--chunks] [--lang L]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <gguf> <corpus.txt> [--variety V|none] [--chunks] [--lang L] [--ja-dict DIR]\n",
+                     argv[0]);
         return 2;
     }
-    std::string variety, lang = "en";
+    std::string variety, lang = "en", ja_dict;
     bool chunks = false;
     for (int i = 3; i < argc; i++) {
         if (!std::strcmp(argv[i], "--variety") && i + 1 < argc) {
@@ -30,6 +34,8 @@ int main(int argc, char** argv) {
             }
         } else if (!std::strcmp(argv[i], "--lang") && i + 1 < argc) {
             lang = argv[++i];
+        } else if (!std::strcmp(argv[i], "--ja-dict") && i + 1 < argc) {
+            ja_dict = argv[++i];
         } else if (!std::strcmp(argv[i], "--chunks")) {
             chunks = true;
         }
@@ -40,6 +46,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "pokka-frontend-dump: %s\n", err.c_str());
         return 1;
     }
+#ifdef POKKA_HAVE_JA
+    pokka_ja::Analyzer ja;
+    if (!ja_dict.empty()) {
+        if (!ja.load(ja_dict, &err)) {
+            std::fprintf(stderr, "pokka-frontend-dump: %s\n", err.c_str());
+            return 1;
+        }
+        fe.set_japanese_reader([&ja](const std::string& span) { return ja.tokens(span); });
+    }
+#endif
     std::ifstream in(argv[2]);
     if (!in) {
         std::fprintf(stderr, "pokka-frontend-dump: cannot open %s\n", argv[2]);

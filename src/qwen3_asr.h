@@ -128,7 +128,7 @@ float* qwen3_asr_run_llm_from_embeds(struct qwen3_asr_context* ctx, const float*
 // dedicated backend buffer of shape (head_dim, max_ctx, n_kv_heads, n_layers)
 // for both K and V.
 //
-// Returns logits (n_tokens, vocab) row-major. Caller frees with free().
+// The normal path returns only the final row (1, vocab). Caller frees with free().
 
 // Allocate the KV cache. Call once per context, before the first kv call.
 bool qwen3_asr_kv_init(struct qwen3_asr_context* ctx, int max_ctx);
@@ -147,11 +147,20 @@ void qwen3_asr_kv_reset(struct qwen3_asr_context* ctx);
 float* qwen3_asr_run_llm_kv(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                             int* out_n_tokens, int* out_vocab_size);
 
+// Most input tokens of one qwen3_asr_run_llm_kv_all / _rows call; more return nullptr.
+#define QWEN3_ASR_KV_ROWS_MAX 32
+
 // As qwen3_asr_run_llm_kv, but returns the logits after every one of the
 // n_tokens inputs, (n_tokens, vocab) row-major: the verify pass of drafted
 // tokens. To drop rejected ones, continue with a smaller n_past.
 float* qwen3_asr_run_llm_kv_all(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                                 int* out_vocab_size);
+
+// Qualification-only causal verifier: returns all input rows (1..32).
+// Same KV write/overwrite contract as run_llm_kv; normal callers keep its
+// last-row-only optimization. Caller frees returned logits.
+float* qwen3_asr_run_llm_kv_rows(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                 int* out_n_tokens, int* out_vocab_size);
 
 // ---- Forced-alignment API (Qwen3-ForcedAligner-0.6B) ----------------------
 //
