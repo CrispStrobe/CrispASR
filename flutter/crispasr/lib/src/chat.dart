@@ -9,7 +9,8 @@
 //
 // Chat generation is one-shot: `generate(messages)` runs the whole reply and
 // returns it, optionally under an abort predicate. `crispasr_chat_count_tokens`
-// is bound as `countTokens`. `crispasr_chat_complete_stream` — a raw
+// is bound as `countTokens`, `crispasr_chat_generate_many` as `generateMany`.
+// `crispasr_chat_complete_stream` — a raw
 // completion with no chat template — is bound as `completeStream`, delivering
 // chunks synchronously through a `NativeCallable.isolateLocal`.
 // `crispasr_chat_generate_stream` is not bound yet — see the note above
@@ -676,6 +677,94 @@ class CrispasrChatSession implements Finalizable {
       }
     } finally {
       abort.remove();
+      calloc.free(errPtr);
+      marshalledParams.dispose();
+      marshalled.dispose();
+    }
+  }
+
+  /// Answers each of [messages] as a one-turn conversation of its own, up to
+  /// [parallel] (1-64) at a time in shared decodes. For bulk work such as
+  /// translating many sentences: far more text per second than one [generate]
+  /// per message.
+  ///
+  /// One reply per message, in order; `null` where that message alone does not
+  /// fit the context window. Clears the session's conversation. Greedy replies
+  /// can differ in wording from [generate], because batched arithmetic rounds
+  /// differently. A model with a recurrent or sliding-window cache throws
+  /// [ChatException] (code 41). [shouldContinue], [ChatAborted] and blocking
+  /// are as on [generate].
+  Future<List<String?>> generateMany(
+    List<ChatMessage> messages,
+    int parallel, {
+    ChatGenerateParams params = const ChatGenerateParams(),
+    bool Function()? shouldContinue,
+  }) async =>
+      _generateManySync(messages, parallel, params, shouldContinue);
+
+  // Synchronous for the same Finalizable-liveness reason as _generateSync.
+  List<String?> _generateManySync(
+    List<ChatMessage> messages,
+    int parallel,
+    ChatGenerateParams params,
+    bool Function()? shouldContinue,
+  ) {
+    _ensureOpen();
+    if (!_lib.providesSymbol('crispasr_chat_generate_many')) {
+      throw UnsupportedError(
+        'crispasr_chat_generate_many not found in this libcrispasr — '
+        'it needs a newer build.',
+      );
+    }
+    if (messages.isEmpty) return const [];
+    final stringFree = _lib.lookupFunction<Void Function(Pointer<Utf8>),
+        void Function(Pointer<Utf8>)>('crispasr_chat_string_free');
+    final generateMany = _lib.lookupFunction<
+        Int32 Function(
+            Pointer<Void>,
+            Pointer<_ChatMessage>,
+            Size,
+            Int32,
+            Pointer<_ChatGenerateParams>,
+            Pointer<Pointer<Utf8>>,
+            Pointer<_ChatError>),
+        int Function(
+            Pointer<Void>,
+            Pointer<_ChatMessage>,
+            int,
+            int,
+            Pointer<_ChatGenerateParams>,
+            Pointer<Pointer<Utf8>>,
+            Pointer<_ChatError>)>('crispasr_chat_generate_many');
+
+    // Every rejection happens before a single allocation.
+    for (var i = 0; i < params.stop.length; i++) {
+      _checkNoInteriorNul(params.stop[i], 'stop[$i]');
+    }
+    _checkMessages(messages);
+
+    final marshalled = _marshalMessages(messages);
+    final marshalledParams = _marshalParams(params);
+    final errPtr = calloc<_ChatError>();
+    final out = calloc<Pointer<Utf8>>(messages.length);
+    final abort = _AbortRegistration.install(_lib, _handle, shouldContinue);
+    try {
+      final rc = generateMany(_handle, marshalled.messagesPtr, messages.length,
+          parallel, marshalledParams.paramsPtr, out, errPtr);
+      abort.rethrowPredicateError();
+      if (rc != 0) {
+        throw _chatError(errPtr, rc, 'crispasr_chat_generate_many failed');
+      }
+      return [
+        for (var i = 0; i < messages.length; i++)
+          out[i] == nullptr ? null : _readNativeUtf8(out[i]),
+      ];
+    } finally {
+      abort.remove();
+      for (var i = 0; i < messages.length; i++) {
+        if (out[i] != nullptr) stringFree(out[i]);
+      }
+      calloc.free(out);
       calloc.free(errPtr);
       marshalledParams.dispose();
       marshalled.dispose();

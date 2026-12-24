@@ -689,6 +689,7 @@ rejected. Browser worker scheduling and backend availability still require the
 full WASM build/model gates.
 
 C# text chat is available through `ChatSession.Open`, `Generate`,
+`GenerateMany` (independent one-turn messages, several at a time),
 `GenerateStreaming`, `CompleteStreaming` (raw completion without a chat
 template, for models with their own prompt format such as PLaMo 3 Translate;
 special tokens in the prompt are parsed, so never paste user text in
