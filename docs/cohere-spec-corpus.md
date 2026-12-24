@@ -1,38 +1,41 @@
 # Local teacher corpus for the independent draft head
 
-This extractor creates pseudo-labels from the exact Cohere v2 GGUF and the
-native greedy decoder, not from a third-party CTC checkpoint. It taps the
-post-final-RMSNorm encoder output `[T, D]` **once** and decodes that same output
-with an English/verbatim prompt. It does not fetch models or audio, infer
-commercial clearance, or provide a general-purpose transcript dataset.
+The extractor takes the final RMS-normalized encoder output `[T,D]` once and
+decodes that same output with the frozen Cohere v2 GGUF. The teacher's native
+greedy IDs supply the targets. Select **one explicit language** (`en` or `de`)
+and verbatim mode for the entire corpus. Use a separate manifest, extraction
+and training directory per teacher, quantization and language.
+
+The [training and verification pilot](validation/cohere-spec-pilot-20261224.md)
+records the evaluated combinations. For new runs, retain the exact teacher
+revision, byte hash, library build and data provenance.
 
 ## Prepare a licensed local corpus
 
-Confirm that the teacher's license permits this use and that the audio and
-any incorporated works can be used to train and distribute a commercial head.
-Curate clips (mono 16 kHz PCM16 WAV, at most 35 seconds each) with speaker or
-recording groups kept in one split. Exact source-file and decoded-PCM hashes
-are enforced across the corpus, but they cannot detect alternate encodings,
-near duplicates, overlaps in recordings, or unknown speaker identity. Group
-metadata supports the curator's split decisions; it is not speaker detection.
+Review the teacher, audio and underlying works for the intended training and
+distribution. Curate mono 16 kHz PCM16 WAV clips up to 35 seconds each. Keep
+each speaker and recording group in one split. The extractor rejects duplicate
+source-file and decoded-PCM hashes. A curator still needs to check alternate
+cuts, overlaps and speaker identity.
 
-Each manifest entry must state explicit source/provenance and rights evidence;
+Each entry must declare source and rights evidence. The allowlist is
 `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `MIT`, `Apache-2.0`, `BSD-2-Clause`,
 `BSD-3-Clause`, `LicenseRef-Public-Domain`,
-`LicenseRef-Commercial-Clearance`, and `LicenseRef-Owner-Commercial` are the
-supported declarations. Use LicenseRef values only with a documented grant or
-public-domain basis. Preserve attribution obligations. No NC, SA, unknown
-licenses, or undocumented external checkpoint. The tool checks the declarations,
-not their truth. Do not copy restricted/private data into public repository
-archives, logs, or CI artifacts merely because the files contain numeric labels.
+`LicenseRef-Commercial-Clearance` and `LicenseRef-Owner-Commercial`.
+Use LicenseRef values only with a documented grant or public-domain basis.
+Retain attribution and review records. NC, SA and unknown licenses are
+unsupported. Keep private data, numeric labels and raw logs out of public
+archives and CI artifacts.
 
-Example `audio.json` (replace all placeholder strings and hashes; add at least
-one clearly separated train and held-out validation clip):
+The following `audio.json` illustrates a two-way split. Replace all placeholder
+fields. Add independent `test` rows before extraction for a held-out benchmark.
+Use unique WAV filename stems across test rows for human references.
 
 ```json
 {
   "schema_version": 1,
   "teacher_sha256": "<64 lowercase hex digits>",
+  "language": "en",
   "samples": [
     {
       "id": "speaker-a-001",
@@ -42,7 +45,7 @@ one clearly separated train and held-out validation clip):
       "audio_sha256": "<64 lowercase hex digits>",
       "license": "LicenseRef-Owner-Commercial",
       "source": "Original recording reference and recording date",
-      "rights": "Documented training and commercial-distribution grant; internal grant reference",
+      "rights": "Documented training and commercial-distribution grant with review reference",
       "language": "en",
       "mode": "verbatim"
     },
@@ -54,7 +57,7 @@ one clearly separated train and held-out validation clip):
       "audio_sha256": "<64 lowercase hex digits>",
       "license": "LicenseRef-Owner-Commercial",
       "source": "Separate original recording reference and date",
-      "rights": "Documented training and commercial-distribution grant; internal grant reference",
+      "rights": "Documented training and commercial-distribution grant with review reference",
       "language": "en",
       "mode": "verbatim"
     }
@@ -62,53 +65,85 @@ one clearly separated train and held-out validation clip):
 }
 ```
 
-Paths must be relative to and contained by the manifest directory; `group` is
-optional for two-way manifests and cannot appear in multiple splits. If a third
-`test` split is supplied, all rows must declare a speaker/recording group. On Linux/macOS, with
-NumPy and a current shared build exposing the Cohere v2 stage APIs:
+All paths must be relative to and contained by the manifest directory.
+Sample IDs must be unique. Both `train` and `val` are required. If any row
+uses `test`, every row must declare a `group`. Groups remain disjoint even
+when optional in two-way manifests. Every row must match the CLI language.
+A top-level `language`, when present, must also match. Optionally pin
+`tokenizer_sha256` from the `identity` output.
+
+## English and German preparation tools
+
+For English, follow the [Mini LibriSpeech guide](cohere-spec-minilibrispeech.md)
+including its separate test split. For German, the bounded MLS preparation
+tool verifies pinned source lengths and SHA-256 values for the license,
+README and audio shards. It checks unique reader and book IDs, converts
+FLAC with a local ffmpeg and writes a three-way `audio.json`. Set `MLS_SOURCE`
+to a separate local mirror of the pinned `data/mls_german` tree and
+`RIGHTS_REVIEW` to the actual source and attribution review.
 
 ```sh
-python3 tools/cohere_spec_extract.py identity \
-  --lib /path/to/libcrispasr.so --teacher /path/to/teacher.gguf \
-  --teacher-sha256 "$TEACHER_SHA256" > identity.json
-
-python3 tools/cohere_spec_extract.py extract \
-  --lib /path/to/libcrispasr.so --teacher /path/to/teacher.gguf \
-  --teacher-sha256 "$TEACHER_SHA256" --manifest audio.json \
-  --output local-private-corpus --threads 4 --device cpu
+python3 tools/prepare_cohere_mls_de.py \
+  --source-dir "$MLS_SOURCE" --teacher-sha256 "$TEACHER_SHA" \
+  --rights-attestation "$RIGHTS_REVIEW" --ffmpeg "$FFMPEG" \
+  --per-train-speaker 3 --output "$WORK/audio"
 ```
 
-The `identity` command does not need audio or run inference. It returns the
-teacher and complete ordered vocabulary fingerprints, input dimension, vocabulary
-size, reserved/non-draft token IDs, tap and observed-backend information. The
-optional input-manifest `tokenizer_sha256` can pin that exact vocabulary too.
-`--device metal|cuda|vulkan` requests a GPU explicitly and errors rather than
-accepting silently observed CPU fallback. A 512-token default generation limit
-can be overridden with `--max-new-tokens` (up to 1024). The runtime model's own
-limit may be lower. Inherited Cohere draft/oracle/tuning environment settings are
-cleared; this is a single-clip scalar greedy stage, not the chunked transcript
-retry policy or a throughput benchmark.
+Only the preparation tool's explicit `--download` option fetches missing
+pinned German files. It selects 1–8 clips per training reader and one per
+development and test reader. Development maps to `val`. Supply `--language de`
+during extraction. The preparation tools leave human text out of training.
+Keep licensed human transcripts separately for [WER](cohere-spec-benchmark.md#human-references).
 
-The fresh output directory contains per-clip `.npz` files (`features` float32
-`[T,D]`, `target_ids` int32 `[L]`) and `manifest.json` for the trainer. The
-manifest records hashes of the teacher, shared library, tokenizer, source WAV,
-and feature file, together with the original audio manifest SHA256, declared
-rights, split and actual backend.
-The decoder API excludes prompt and EOS; the extractor additionally checks each
-returned ID against the corresponding native logit argmax and verifies the final
-EOS logit, and rejects reserved IDs. Clips with no observed EOS, empty targets,
-forbidden targets, or insufficient CTC frames (target length plus adjacent
-repeats exceeds `2*T`) are explicitly listed in `excluded`. If the remaining
-clips do not retain every requested split, or any native or pin validation fails
-mid-extraction, only `incomplete.json` is created, never a usable trainer
-manifest. No labels are rewritten to rescue unsuitable clips.
+## Extract pinned features and targets
 
-Synthetic fake-C-ABI tests run without any model or downloads:
+Use Linux or macOS with NumPy and a current shared build exposing the Cohere
+stage APIs. Set `LIB`, `TEACHER`, the verified lowercase `TEACHER_SHA` and
+a private `WORK` directory. Run from the repository root. Set `AUDIO_MANIFEST`
+to the original input file and `DRAFT_LANGUAGE` to `en` or `de`.
+
+```sh
+AUDIO_MANIFEST="$WORK/audio/audio.json"
+DRAFT_LANGUAGE=de  # Use en for English.
+python3 tools/cohere_spec_extract.py identity \
+  --lib "$LIB" --teacher "$TEACHER" --language "$DRAFT_LANGUAGE" \
+  --teacher-sha256 "$TEACHER_SHA" > "$WORK/identity.json"
+
+python3 tools/cohere_spec_extract.py extract \
+  --lib "$LIB" --teacher "$TEACHER" --language "$DRAFT_LANGUAGE" \
+  --teacher-sha256 "$TEACHER_SHA" --manifest "$AUDIO_MANIFEST" \
+  --output "$WORK/features" --threads 4 --device cpu
+```
+
+`identity` validates the language prompt and reports teacher and ordered
+vocabulary fingerprints, input dimension, vocabulary size, forbidden IDs,
+tap and observed backend without using audio. `--language` defaults to
+English for `identity`, `probe` and `extract`. The stage runner clears
+inherited Cohere tuning and speculative settings. Explicit GPU requests
+(`--device metal`, `cuda` or `vulkan`) require the requested backend.
+`--max-new-tokens` defaults to 512 and accepts 1–1024, subject to the model's
+own limit. Extraction uses single-clip scalar greedy decoding. Native
+transcription can also apply chunking and repetition recovery, so held-out
+benchmarks check returned IDs against these targets.
+
+The fresh output directory contains numeric NPZ archives with `features`
+(F32 `[T,D]`) and `target_ids` (int32 `[L]`). Its `manifest.json` records
+the teacher, library, tokenizer, original audio manifest, WAV, decoded PCM and
+feature hashes alongside rights, split and backend information. Keep the
+original audio manifest and all WAVs unchanged for the held-out checks.
+
+The extractor verifies every ID against the native logit argmax and checks
+the terminal EOS separately. The stored sequence excludes prompt and EOS.
+Clips with no observed EOS, empty or forbidden targets, or insufficient
+CTC frames (target length plus adjacent repeats exceeds `2*T`) appear in
+`excluded` with reasons. Every requested split must retain eligible clips.
+A hard failure during extraction leaves diagnostic `incomplete.json` in
+place of a usable trainer manifest. Continue with
+[offline training and parity](cohere-spec-draft-training.md).
+
+For model-free checks of stage layout, embedded-NUL tokenizer bytes, target
+IDs, EOS, license declarations and split validation, run the mock C ABI suite.
 
 ```sh
 python3 -m unittest discover -s tests -p test_cohere_spec_extract.py
 ```
-
-These tests check the stage layout, embedded-NUL tokenizer bytes, exact target
-IDs/EOS, license/provenance/pin/split gates and fail-closed output behavior;
-they do not establish real-corpus quality, acceptance rate, or speedup.

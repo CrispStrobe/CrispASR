@@ -1,185 +1,234 @@
-# Cohere Transcribe 2 / Nano speculative shadow benchmark
+# Cohere Transcribe 2 and Nano speculative decoding benchmarks
 
-The [SPEC-01 and SPEC-03 gates](../PLAN.md) need a model-resident measured
-ceiling and CTC draft acceptance data before anyone enables speculative
-decoding. This is a measurement tool, **not an implementation of production
-speculative decoding**. No real-model result or speedup is implied by installing
-or running the model-free tests.
+Greedy remains the default. Choose the runner according to the measurement.
 
-## Run locally
+| Question | Runner | What supplies the transcript? |
+| --- | --- | --- |
+| What is the verification ceiling? How many proposals are accepted? | `tools/benchmark_cohere_spec.py` | Greedy in both calls. The shadow call additionally replays an oracle, alignment CTC or independent draft. |
+| Does real verification preserve output, and what does the complete call cost? | `tools/benchmark_cohere_spec_decode.py` | The second algorithm commits target-verified tokens and logprobs. It uses a trained independent head on CPU. |
 
-Build the exact branch/commit with a shared library exposing the existing
-`cohere_v2_*` native entry points. The test-only shared probe avoids linking
-unrelated ASR/TTS model backends:
+For measured examples see the [independent-head pilot](validation/cohere-spec-pilot-20261224.md),
+[alignment CTC comparison](validation/cohere-spec-alignment-20261224.md) and
+[earlier CPU replay measurements](validation/cohere-v2-spec-cpu-20261223.md).
+
+## Build the probes
+
+From the repository root on Linux or macOS, build the exact revision under
+test. Enable example target registration because some tests reference the CLI.
+The explicit targets keep the build focused on the probes.
 
 ```sh
 cmake -S . -B build -DCRISPASR_BUILD_TESTS=ON -DBUILD_SHARED_LIBS=ON \
   -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_BUILD_EXAMPLES=ON \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target test-spec-decode test-spec-ctc cohere-v2-spec-probe -j 4
-ctest --test-dir build --no-tests=error --output-on-failure -R '^spec-(decode|ctc)$'
+cmake --build build --target test-spec-decode test-spec-ctc \
+  test-cohere-spec-head test-cohere-spec-fingerprint cohere-v2-spec-probe -j 4
+ctest --test-dir build --no-tests=error --output-on-failure \
+  -R '^(spec-(decode|ctc)|cohere-spec-(head|fingerprint))$'
+LIB=build/lib/libcohere-v2-spec-probe.so  # .dylib on macOS
+BUILD_REV=$(git rev-parse HEAD)
 ```
 
-Keep the examples option enabled for configuration: other test registrations
-reference the CLI target. The explicit build command still builds only the
-listed probe/test targets. A compatible complete native library also works. The runner is standard-library Python 3 on
-Linux/macOS; it makes direct C calls to retain the actual generated token IDs
-rather than comparing only printed text. It uses a single resident model
-context throughout a report, no model downloads and no subprocess stopwatch.
-Use locally obtained, licensed, pinned weights and mono 16 kHz PCM16 speech
-WAVs. For example (substitute the actual values and files):
+A compatible complete native library also works. The standalone shadow
+runner uses the Python standard library. The held-out and real verification
+paths additionally need NumPy. Both runners keep the model resident and
+measure native calls directly. They alternate the arm order and exclude
+warmups from timing summaries. Use at least one warmup and three measured
+pairs. Each run needs a fresh output directory.
 
-```bash
+Set `TEACHER` to an authorized local GGUF, `MODEL_REV` to its exact weight
+revision and `WORK` to a private directory. Record the actual `QUANT`, compiler,
+ggml revision and build settings in `BUILD_LABEL`, and the hardware and runtime
+in `CPU`. Use a quiet host. Keep each teacher, quantization, language, device
+and timestamp setting separate. Raw output and native logs can include
+transcripts, paths or private identifiers.
+
+## Run locally
+
+For the oracle ceiling use mono 16 kHz PCM16 speech WAVs. Include a short
+clip and speech longer than the model's chunk limit to test replay coverage.
+
+```sh
 python3 tools/benchmark_cohere_spec.py \
-  --lib build/lib/libcohere-v2-spec-probe.so \
-  --model "$MODEL_GGUF" --model-revision "$WEIGHTS_REV" --quant q8_0 \
-  --build-revision "$(git rev-parse HEAD)" --build-label "Release; compiler/BLAS/ggml revision" \
-  --device cpu --device-label "CPU model, RAM, BLAS implementation" \
-  --threads 4 --language en --audio samples/jfk.wav --audio "$LONG_SPEECH_WAV" \
-  --warmups 1 --runs 5 --output oracle-cpu-q8
+  --lib "$LIB" --model "$TEACHER" --model-revision "$MODEL_REV" --quant "$QUANT" \
+  --build-revision "$BUILD_REV" --build-label "$BUILD_LABEL" \
+  --device cpu --device-label "$CPU" --threads 4 --language en \
+  --audio samples/jfk.wav --audio "$LONG_SPEECH_WAV" \
+  --warmups 1 --runs 5 --output "$WORK/oracle"
 ```
 
-On macOS use the matching `.dylib` and `--device metal` with Metal hardware and
-OS/runtime versions in the label. For CUDA use `--device cuda` and record GPU,
-driver, toolkit, BLAS/quant/build settings. The observed backend in the native
-load log must match the requested backend or the run fails. Include both short
-speech and >35-second long speech to exercise separate chunks. Repeat the
-fixture per model (2B and Nano), language (EN/DE), device and quant; do not
-aggregate results across these configurations. For real timing runs prefer
-quiet dedicated hardware.
-
-The default widths are 2, 4, 8, 16, 32 (one numeric oracle width per run rather
-than an ordered sweep). Set `--widths 8` for focused diagnosis. Width includes
-one committed-but-uncached seed row. For each clip/K pair both arms warm up and
-then alternate baseline/shadow versus shadow/baseline. Baseline is the
-unmodified greedy call; the shadow call decodes greedily too and then measures
-a replay. Both use batch=1, plain greedy, verbatim mode and explicit language.
-Use the normal tuned settings, then rerun the same command with the existing
-KSTEP/STEP_CACHE knobs changed and an explanatory `--config-label` to determine
-the fastest baseline. The report retains the numeric Cohere tuning environment
-and actual backend. Record any other build/runtime/driver settings in the
-labels. Nothing other than the benchmark/batch/draft toggles is tuned
-automatically. Keep the optional boundary-casing experiment disabled for measurements.
-
-For the existing CTC alignment head repeat the identical command with
-`--draft ctc --output ctc-cpu-q8`. Run with and without `--timestamps` in
-separate output directories, since generating a CTC path can add encoder work
-when timestamps are off. CTC proposals support EN/DE verbatim only; rejected
-proposals can never alter the returned greedy transcript.
-
-## Read the evidence
-
-Each output directory contains `report.json`, native initialization stderr and
-one raw C stderr file per arm. The report includes exact file SHA-256s, supplied
-source/model revisions, build/hardware labels, per-clip duration, warmup
-markers and actual transcribe-call duration, per-pair raw text, token IDs,
-logprobs, word timestamps when requested, native phase/oracle statistics,
-system load averages and median/nearest-rank p95 per clip and width.
-
-A valid measurement requires complete speech output, identical baseline/shadow
-token IDs and text, logprobs within 1e-4, requested timestamp consistency,
-complete phase/chunk coverage, valid statistics and `exact=1 eos=1` for every
-chunk. Skipped/failed verifier rows, width mismatches, capped or empty
-transcripts, and repetitive-decode recovery do **not** enter timing summaries.
-A clip with a valid silent chunk can still pass if the whole clip transcribes
-speech and every chunk's EOS and phase coverage is reported. Intentionally
-empty/silence-only clips remain correctness fixtures, not a speed estimate.
-Report `complete` and `pass` must both be true before using results. A failed
-warmup or measured pair suppresses that clip/width's timing summary, and any
-failure exits nonzero. Inspect the raw logs rather than relaxing gates. For a
-true scale check use known short/long speech and confirm output token and word
-counts against the fixture, independent of the runner's coverage checks.
-
-Interpret `loop_ratio` as measured greedy-loop milliseconds /
-(replay-loop milliseconds + CTC draft construction milliseconds, if present).
-It excludes prefill, encoding, and the verifier's currently absent confidence
-extraction. CTC construction time covers collapse/text retokenization only;
-the extra encoder head/readback cost is in `encoder_delta_ms` (shadow minus
-baseline encoder, a **signed noisy diagnostic**). The
-`ctc_loop_ratio_with_encoder_delta` estimate adds the positive part of that
-paired difference to the denominator, not crediting a noisy negative cost as
-saved work. `draft_exact_chunks`, `draft_tokens`, accepted/proposed,
-corrections, forwards and decode throughput accompany timing; replay computes
-argmax, not a production logprob-bearing result. Oracle replay has no real
-drafting cost.
-
-Baseline `baseline_transcribe_ms` is the actual load-excluded native call.
-Shadow wall time necessarily includes normal greedy decoding **and** replay;
-it is not a speculative end-to-end latency number. Never compare the two as
-a speedup. Report numbers with absolute milliseconds; p95 for a very small
-sample is the maximum. No speed claim until real speculative output (SPEC-05)
-passes its independent end-to-end gates against the fastest tuned baseline.
-
-The report and logs include transcribed text. Keep private audio and logs
-local unless the fixtures and their output are cleared for publication.
-
-## Model-free check
-
-```bash
-python3 -m unittest discover -s tests -p test_cohere_spec_benchmark.py -v
-```
-
-This tests the parser/gates and a tiny fake C shared library emitting actual
-stderr through the same file descriptors as the real model. It exercises warmup
-and AB/BA ordering, CTC versus oracle cost accounting, token/result parity,
-missing/capped/mismatched rows, and nonzero exit on failure. It proves benchmark
-plumbing only, not numerical model or GPU parity.
+Shadow accepts `--device cpu`, `metal`, `cuda` or `vulkan` with a matching
+backend build. Record OS, GPU, driver and toolkit settings where relevant.
+The observed backend must match. The default `--widths` are 2, 4, 8, 16, 32.
+Each K includes one committed but uncached seed, leaving up to K−1 proposal
+rows. Use `--widths 8` for one width. The runner forces batch 1, clears inherited
+speculative flags including `SPEC_DECODE`, and retains other tuning knobs.
+Use `--config-label` to describe explicit KSTEP or STEP_CACHE comparisons.
+Keep boundary repair disabled for measurements.
 
 ## Native CTC experiment
 
-Set `CRISPASR_COHERE_V2_BATCH=1` and
-`CRISPASR_COHERE_V2_SPEC_CTC=sweep` (or a numeric K) for explicit `en`/`de`
-verbatim, single-sequence greedy decoding. The existing encoder alignment
-head is projected at its configured intermediate block, even without word
-timestamps. It is not the final encoder embedding and it is not the external
-22M-parameter CTC head. CTC frame argmax is collapsed before removing blanks;
-labels are decoded to text and encoded with native target BPE. A malformed
-or non-round-tripping draft is skipped. CTC labels are case-folded and omit
-punctuation; the verifier must correct these differences, not output the draft.
+Repeat the shadow command with `--draft ctc --widths 8` and a new output
+directory. Run with and without `--timestamps` separately. Use explicit
+`en` or `de` verbatim. Native callers can request this replay with
+`CRISPASR_COHERE_V2_BATCH=1` and `CRISPASR_COHERE_V2_SPEC_CTC=8` or `sweep`.
 
-`spec-ctc` lines contain both verification and draft construction statistics.
-The `draft_ms` field measures collapse and retokenization only; any added CTC
-head computation/readback is charged to the encoder. Compare the paired
-encoder times, with and without timestamps, before evaluating viability.
-The shadow greedy/replay ratio omits other production costs (e.g. verified
-logprob extraction), so it is only a hypothesis for future performance.
-A failed shadow verifier is logged; its partial output is discarded and its
-potentially dirty KV/workspace is invalidated. The greedy transcript remains
-untouched. No default changes or automatic draft selection are enabled.
-
-## Evidence and remaining gates
-
-- Standalone optimized C++17 and ASan/UBSan tests cover shared verifier and
-  CTC draft fixtures. The verifier suite includes 10,000 seeded and 11,200
-  systematic cases, with EOS proposals, rejection, capacity and failed KV
-  simulation. CTC cases cover repeated labels, blank handling, invalid logits,
-  native BPE and invalid round-tripping tokens. Leak checking was disabled in
-  the sanitizer environment; no actual model inference was performed locally.
-- The combined Cohere runtime translation unit and test-only probe compiled
-  against the repository and pinned ggml headers. This is not a linked build.
-- The Python runner is exercised against a fake shared library with actual C
-  stderr capture, and success/failure, metadata and timing tests. This is not
-  model parity evidence.
-- The focused `Cohere v2 speculative shadow` workflow targets both already
-  registered, hash-checked Q8_0 checkpoints on a short English CPU clip. It
-  runs oracle widths 2/4/8/16/32 and CTC K=8, retaining raw JSON/log artifacts
-  even for failed gates. It is an initial smoke/measurement, not the full DoD.
-  The first hosted run (51387831758) stopped in CMake generation because
-  examples were disabled and existing tests reference the CLI target.
-  The corrected workflow enables example target registration, without
-  building those targets; the initial model tests were not reached.
-- Real EN/DE short/long, timestamp on/off, CPU/Metal/CUDA measurements and
-  exact target parity are still outstanding. SPEC-01 and SPEC-03 stay open;
-  SPEC-05 production decoding remains off until the cost and parity gates pass.
+The model's intermediate alignment projection runs even when word timestamps
+are disabled. It collapses adjacent frame argmax labels before removing
+blanks, decodes them to text and re-encodes with the teacher's BPE. Casing
+and punctuation can differ. The runtime skips malformed or non-round-tripping
+drafts. Inspect `draft_tokens` and `proposed` before interpreting acceptance.
+Zero proposals provide no acceptance-rate estimate.
 
 ## Independent local head
 
-The independent English verbatim draft head is a separate, teacher-bound
-GGUF, not the alignment CTC head. Use the same paired runner with
-`--draft head --head /path/to/local/head.gguf --language en`.
-The report records head SHA-256, draft token and exact-chunk counts,
-`draft_ms` and `head_loop_ratio_with_encoder_delta`. A skipped, mismatched,
-or failed head cannot count as a passing measurement. See
-[the independent-head guide](cohere-spec-draft.md) for extraction, export,
-training, fixture and rights instructions. The CI all-blank head tests
-fallback/identity only; it has no meaningful performance or quality claim.
+The [independent CPU head](cohere-spec-draft.md) reads final-normalized
+teacher features and emits teacher IDs directly. Supply `--draft head`,
+`--head` and the matching explicit language. For ordinary shadow smoke tests,
+use `--audio` as above. The synthetic all-blank head exercises fallback only.
+
+For held-out speech, freeze the trained checkpoint first. Run the
+[validation parity check](cohere-spec-draft-training.md#trained-head-parity)
+and retain the original audio manifest. Set `DRAFT_LANGUAGE` to `en` or
+`de`. The two held-out runners use these same local inputs.
+
+```sh
+AUDIO_MANIFEST="$WORK/audio/audio.json"
+FEATURES="$WORK/features/manifest.json"
+TRAINED="$WORK/trained"
+python3 tools/benchmark_cohere_spec.py \
+  --lib "$LIB" --model "$TEACHER" --model-revision "$MODEL_REV" --quant "$QUANT" \
+  --build-revision "$BUILD_REV" --build-label "$BUILD_LABEL" \
+  --device cpu --device-label "$CPU" --threads 4 --language "$DRAFT_LANGUAGE" \
+  --draft head --head "$TRAINED/head.gguf" --training-dir "$TRAINED" \
+  --heldout-features "$FEATURES" --heldout-audio-manifest "$AUDIO_MANIFEST" \
+  --widths 4 8 16 --runs 3 --warmups 1 --output "$WORK/shadow"
+```
+
+Held-out mode requires the independent head and plain decoding without
+timestamps. It replaces individual `--audio` flags. Both runners verify the
+training receipt, teacher, tokenizer, language, exported arrays, GGUF, feature
+manifest and original audio manifest. They check WAV and decoded PCM hashes
+and account for all extracted or excluded test clips. Only eligible `test`
+clips enter the pairs. Native greedy IDs must match their EOS-verified teacher
+targets. The report separates NumPy draft metrics from native acceptance.
+
+## Read the evidence
+
+For **shadow** require both `complete` and `pass` in `report.json`. Every pair
+needs nonempty timed speech, identical text and IDs, token logprobs within
+1e-4, matching timestamps when requested, full chunk coverage and verifier
+`exact=1 eos=1` at the requested width. A failed warmup or measured pair
+suppresses that clip/width's timing summary. Skips, recovery, token caps and
+real speculative traces invalidate the comparison. Inspect the per-arm logs.
+
+- `loop_ratio` divides greedy-loop milliseconds by replay milliseconds plus
+  draft construction. It omits encoding, prefill and verified confidence
+  extraction. Shadow wall time also includes ordinary greedy decoding.
+- `draft_ms` includes the CPU independent head or alignment CTC collapse
+  and retokenization. Extra alignment projection and readback appear in
+  `encoder_delta_ms` (shadow minus baseline). The CTC and head
+  `*_loop_ratio_with_encoder_delta` estimates charge only positive encoder
+  deltas because paired encoder times are noisy.
+- Inspect `draft_exact_chunks`, `draft_tokens`, accepted and proposed tokens,
+  corrections and forwards with absolute timings. The held-out report adds
+  `heldout.by_width` across the full eligible set. A replay ratio alone
+  cannot establish an end-to-end speedup.
+
+## Human references
+
+For optional human WER, provide a UTF-8 JSON object mapping every **eligible
+test WAV stem** to its licensed human transcript. For example, the key for
+`clips/reader-7.wav` is `reader-7`. Omit excluded rows, training and validation
+clips. Duplicate keys, repeated stems, missing or extra keys and references
+without words fail validation. Keep human text separate from the teacher IDs.
+
+If your local `HUMAN_BY_ID` JSON maps original audio manifest sample IDs
+to human text, this conversion selects eligible rows using the feature
+manifest and looks up stems from the original WAV paths.
+
+```sh
+python3 - "$AUDIO_MANIFEST" "$FEATURES" "$HUMAN_BY_ID" "$WORK/references.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+audio, features, human, output = map(Path, sys.argv[1:])
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+paths = {row["id"]: Path(row["path"]) for row in read(audio)["samples"] if row["split"] == "test"}
+texts = read(human)
+refs = {}
+for row in read(features)["samples"]:
+    if row["split"] == "test":
+        stem = paths[row["id"]].stem
+        if stem in refs:
+            raise ValueError("duplicate eligible WAV stem")
+        refs[stem] = texts[row["id"]]
+if not refs:
+    raise ValueError("no eligible test clips")
+with output.open("x", encoding="utf-8") as f:
+    json.dump(refs, f, ensure_ascii=False)
+PY
+```
+
+## Real CPU verification
+
+Use the following command for actual output and latency. It loads
+`$TRAINED/head.gguf` automatically. Omit `--references` when human text is
+unavailable. The report then contains no human WER.
+
+```sh
+python3 tools/benchmark_cohere_spec_decode.py \
+  --lib "$LIB" --model "$TEACHER" --model-revision "$MODEL_REV" \
+  --build-revision "$BUILD_REV" --device-label "$CPU" \
+  --training-dir "$TRAINED" --heldout-features "$FEATURES" \
+  --heldout-audio-manifest "$AUDIO_MANIFEST" --references "$WORK/references.json" \
+  --language "$DRAFT_LANGUAGE" --threads 4 --width 8 \
+  --warmups 1 --runs 3 --output "$WORK/verified"
+```
+
+The runner accepts one `--width` from 2, 4, 8, 16 or 32. It clears inherited
+Cohere settings, loads the CPU model and local head once and alternates
+ordinary greedy with `CRISPASR_COHERE_V2_SPEC_DECODE` set only for verified
+calls. [Runtime guards](cohere-spec-draft.md#native-integration) require
+single-chunk, batch-one, beam-one verbatim CPU decoding without word
+timestamps, hotwords, penalties, decoder flash attention, BLAS, multistep
+KSTEP, step/graph caches, boundary repair or shadow modes. The teacher decides
+each token including EOS and supplies the returned logprobs.
+
+For **real decoding** require both `complete` and `passed` in `report.json`.
+Every warmup and measured pair must have one timed speech chunk, equal text,
+the exact extracted teacher IDs, finite logprobs within 1e-4, verified EOS
+and consistent verifier counts. Skips, invalid drafts, failed verification,
+recovery, shadow instrumentation or changed inputs fail qualification. A
+legitimate blank draft incurs the full draft and greedy cost. Inspect
+`empty_fallback` and `pairs_with_proposals` even when all pairs pass.
+
+- `summary.total_wall_ratio` divides total measured greedy call time by total
+  verified call time, including drafting and fallback. Values above one mean
+  faster verified calls against this plain CPU baseline. Loading is excluded.
+- `paired_wall_ratio` and `paired_decode_ratio` report median and nearest-rank
+  p95 across measured pairs. Include absolute `per_call_greedy_ms` and
+  `per_call_spec_ms` and the hardware configuration. With few observations,
+  p95 can be the maximum. Compare against tuned baselines separately.
+- With references, `both_wer` divides total word edits by total reference
+  words using the first measured pair per clip. The two arms have already
+  passed exact text equality. Scoring uses Unicode NFKC, case folding, curly
+  apostrophe normalization and alphanumeric words with internal apostrophes.
+
+## Model-free check
+
+```sh
+python3 tests/test_cohere_spec_benchmark.py
+python3 tests/test_cohere_spec_holdout.py
+python3 tests/test_cohere_spec_decode.py
+python3 tests/test_cohere_spec_live_benchmark.py
+```
+
+These fixtures exercise parsing, provenance, arm ordering, metrics and failure
+paths. Compare real speech by model and language before extrapolating beyond
+the [documented pilot](validation/cohere-spec-pilot-20261224.md). Long audio,
+other decoder modes, timestamp output and accelerators need separate real
+verification coverage.

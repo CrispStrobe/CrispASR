@@ -1,9 +1,18 @@
 ### Native speculative ASR decoding (2026-12-23)
 
+**SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
+alignment head as an accelerator for the two tested languages. All 32
+[alignment comparisons](docs/validation/cohere-spec-alignment-20261224.md)
+matched greedy, with zero proposed tokens. Trained separate original EN/DE
+verbatim heads for both teachers and exercised the opt-in CPU verifier.
+See [training, numerical parity and actual calls](docs/validation/cohere-spec-pilot-20261224.md).
+Keep greedy as the default. Improve training coverage and acceptance before
+further device work. Reserve fresh speakers for any revised model or policy.
+
 **SPEC-08 native Granite follow-up (2026-12-24).** The four external
 draft pairs and SPEC-04/05 synthetic correction control passed short CPU
 tests. Native Granite preserved both targets' output but lost time on CPU.
-SPEC-01/03 broader measurements and SPEC-10 training remain open.
+Broader SPEC-01 measurements and production qualification remain open.
 Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -19,7 +28,7 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   cursor contract, bounded suffix realignment and fallback. Require model-free
   tests of rejection at every offset, insertions/deletions, ambiguous repeats,
   EOS, capacity, failure and full acceptance against sequential greedy output.
-- [ ] **SPEC-03 — Existing alignment head.** Collapse block-8 CTC paths,
+- [x] **SPEC-03 — Existing alignment head.** Collapse block-8 CTC paths,
   remove blanks, reconstruct text and retokenize for the target. Compare EN/DE
   and Nano/2B acceptance, cost with/without timestamps and punctuation errors.
   Reject this route if the extra work outweighs avoided decoder passes.
@@ -38,7 +47,7 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
 - [ ] **SPEC-07 — Batching.** Independent draft and KV cursors, masks and
   cancellation. Test mixed lengths, early EOS and divergent rejections vs
   isolated runs. Measure throughput, tail latency and peak memory.
-- [ ] **SPEC-08 — External drafts.** Independently implement text retokenization
+- [x] **SPEC-08 — External drafts.** Independently implement text retokenization
   for Parakeet v3 and Granite TurboCTC → Qwen3-ASR 1.7B and Cohere 2B.
   Check model attribution, EN/DE parity and total cost including both encoders.
   Granite TurboCTC may use the official Apache-2.0 reference in qualification
@@ -109,7 +118,7 @@ Failed shadows are logged, their partial results discarded and their KV invalida
 Standalone CTC and verifier tests pass, as do the benchmark plumbing tests with a
 fake native library. Combined runtime/probe object compilation against the pinned
 ggml headers passed. No linked full build, model or device benchmark is claimed.
-Neither SPEC-01 nor SPEC-03 is checked off; SPEC-05 production remains disabled.
+The initial probes left SPEC-01 and SPEC-03 open. See the later CPU runs above.
 
 **Hosted short CPU smoke — PASS (2026-12-23).** [Run 51388109499](https://github.com/CrispStrobe/CrispASR/actions/runs/51388109499),
 tested source `ed508fac` (merge checkout `592b8306`), both pinned Q8_0 models
@@ -118,7 +127,7 @@ decoder-loop medians: Nano 3.92x, 2B 4.76x; not end-to-end speedup. Existing CTC
 K=8 gave 2/80 draft tokens respectively vs 26 target tokens and zero proposed or
 accepted verification tokens on both; estimated loop ratios including positive
 paired encoder delta were 0.686x/0.760x. Do not enable this head for acceleration.
-Retain broader SPEC-01/03 measurements; prioritize a dedicated head.
+Retain broader SPEC-01 measurements. The dedicated head pilot follows below.
 [Receipt and raw parsed reports](docs/validation/cohere-v2-spec-cpu-20261223.md).
 
 **SPEC-04 qualification hold.** The third-party code is Apache-2.0, but its
@@ -135,9 +144,10 @@ no NC augmentation. Do not wait on the external checkpoint to start that path.
 GGUF and its ordered tokenizer bytes. It uses final normalized encoder frames
 (no additional teacher pass), two-phase upsampling and residual temporal
 blocks, with output classes corresponding directly to AR IDs plus blank.
-Native execution is opt-in, shadow only, restricted to plain single-sequence
-English verbatim decoding; rejected or unavailable drafts leave greedy output
-unchanged. No external weights are included or fetched.
+The original English shadow probe now also supports a German head.
+SPEC-05 adds a separate explicit CPU decode opt-in for one plain verbatim
+chunk with a matching language and teacher. Unsupported modes keep greedy.
+No external draft weights are included or fetched.
 
 - [x] Define versioned, shape-checked F32 export and native loader, strict
   teacher/tokenizer identity, independent NumPy reference and synthetic parity
@@ -162,12 +172,12 @@ unchanged. No external weights are included or fetched.
   passed 4/4 K=8 JFK runs with two proposals, one acceptance and one
   correction per run and exact greedy tokens and EOS. See the
   [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
-  Held-out speech quality and production timing remain open.
+  See the held-out CPU pilot above for real speech. Production remains off.
 - [x] Add real-audio, non-training stage-API probe and strict Mini LibriSpeech
   local manifest preparation with speaker-disjoint split gate; six synthetic
   FFmpeg tests pass. See [pilot plan and documented rights sources](docs/validation/cohere-spec-data-pilot.md)
   and [the preparation guide](docs/cohere-spec-minilibrispeech.md).
-- [ ] Build a source-audited, permissively licensed EN verbatim training corpus;
+- [x] Build a source-audited, permissively licensed EN verbatim training corpus,
   group by recording/speaker, deduplicate, pin audio and teacher hashes, reject
   truncated or CTC-infeasible targets. Keep held-out data independent.
 - [x] Add optional third speaker-disjoint test partition from the local
@@ -176,11 +186,14 @@ unchanged. No external weights are included or fetched.
   shadow benchmark. Validate original audio, PCM and feature digests,
   teacher/weight identity, native baseline IDs, EOS and test exclusions.
   Test clips are not used in optimization or epoch selection. Local
-  synthetic and mock-native tests qualify the workflow; no real corpus
-  or trained speech head was evaluated here.
-- [ ] Train and evaluate distinct Nano and 2B heads; publish original weight
-  artifacts only with verified training rights, pinned inputs, held-out token
-  error/acceptance, and reproducible training/export receipts.
+  synthetic and mock-native tests originally qualified the workflow.
+  The linked CPU pilot adds real training, validation and test recordings.
+- [x] Train and evaluate separate Nano and 2B EN and DE heads on the
+  bounded CPU pilot. Record checkpoint hashes, exclusions, validation logits,
+  held-out token error, acceptance, WER and end-to-end greedy comparisons.
+- [ ] Expand the training set and reserve fresh test speakers. Review derivative
+  and redistribution terms and require quality and speed evidence before
+  publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
   devices, widths, lengths, and out-of-domain speech; only then qualify
   production SPEC-05. Expand language and mode coverage separately under SPEC-10.
