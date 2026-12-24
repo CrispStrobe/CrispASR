@@ -207,8 +207,9 @@ Server throughput figures are not local latency targets.
   bindings). The sliding window was no obstacle: the cache is full-size and only
   whole sequences are dropped. Figures: [HISTORY](HISTORY.md). Not run: the 2B, 8B
   and 31B, and any GPU.
-- [ ] **XLB03 (P2; CLAIMED, needs a GPU).** Measure
-  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU.
+- [ ] **XLB03 (P2; needs a run on the maintainer's M1, 16 GB).** Measure
+  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU:
+  `python tools/bench_hy_mt3.py` (setup in its header).
   **DoD:** time and text against the defaults, live drafts and files; decides
   whether reuse becomes the default.
 
@@ -1225,14 +1226,6 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   descriptions; mixed quant only after quality gates. Register model,
   document CLI/C ABI and test architecture-based autodetection; no claim
   of CUDA or description fidelity without measured evidence.
-
-- [ ] **VT07a — Exact Qwen text splitting in the other Qwen-based runtimes (P3).**
-  `core_bpe::qwen_pretokenize` takes every non-ASCII byte for a letter, so text
-  around non-ASCII punctuation can get other ids than the original (seen in
-  Chinese). `core_bpe::qwen_pretokenize_unicode` is exact and in use by the MOSS
-  speech models. Still on the old one: `granite_speech`, `arktts`, `fireredtts3`,
-  `vibevoice`, `lfm3_audio`, and a private copy in `miotts`.
-  **DoD:** per model, compare ids with the published tokenizer first, then switch.
 
 - [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
   short and multi-paragraph EN/DE/one additional supported language corpus;
