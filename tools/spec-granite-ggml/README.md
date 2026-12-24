@@ -49,9 +49,11 @@ With the models and audio from that workflow, run these checks separately.
    executable. It replays the pinned English and German FLEURS clips, comparing
    the 320-channel features, input projection, every block output, intermediate
    logits and injection, and final logits. The temporary dumps are deleted.
-   The numerical regression limits are 0.0001 maximum absolute feature error and
-   5% relative RMS error at each subsequent stage. Quantized matmuls can differ
-   between kernels. Collapsed IDs must match exactly, and text must match both
+   The feature limit is 0.0001 maximum absolute error. Later stages limit the
+   relative RMS error of the median and 90th percentile frame, because quantized
+   kernels differ between CPUs and a few frames amplify that. Blocks 0 to 6 also
+   have a whole-clip limit. See the
+   [calibration](../../docs/validation/spec-granite-parity-gate-20261224.md). Collapsed IDs must match exactly, and text must match both
    references after trimming outer whitespace. The report also counts frame argmax
    differences. Dumping never occurs during the timed comparison.
 2. `benchmark.py` uses the pinned JFK and German WAVs and the #748 verification

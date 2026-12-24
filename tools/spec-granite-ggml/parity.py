@@ -35,19 +35,39 @@ def collapsed(ids):
     return [int(x) for i, x in enumerate(ids) if x and (i == 0 or x != ids[i - 1])]
 
 
+def limits(name):
+    """Largest accepted (median frame, 90th percentile frame, whole clip) relative RMS.
+
+    Q8 activations are requantized before each linear, so CPU kernels round
+    differently. From block 7 a few frames amplify this, by up to 16% of the
+    whole clip between correct builds, while the typical frame barely moves. A
+    graph error moves the typical frame. The early stages have no such bursts
+    and keep a whole-clip limit that also catches errors in single frames. See
+    docs/validation/spec-granite-parity-gate-20261224.md for the calibration.
+    """
+    if name == "enc.input_linear.out" or name in {f"enc.block.{i}.out" for i in range(7)}:
+        return 0.015, 0.025, 0.02
+    if name == "dec.ctc_logits":
+        return 0.0065, 0.05, None
+    return 0.025, 0.05, None
+
+
 def compare(name, expected, actual):
     if (expected.shape != actual.shape or not expected.size or not np.isfinite(expected).all()
             or not np.isfinite(actual).all()):
         raise ValueError(f"{name}: invalid tensors")
-    diff = expected.astype(np.float64) - actual
-    rms = float(np.sqrt(np.mean(diff ** 2)))
-    scale = float(np.sqrt(np.mean(expected.astype(np.float64) ** 2)))
-    relative = rms / max(scale, 1e-12)
+    reference = expected.astype(np.float64)
+    diff = reference - actual
+    relative = float(np.sqrt(np.mean(diff ** 2)) / max(np.sqrt(np.mean(reference ** 2)), 1e-12))
+    frames = np.sqrt(np.mean(diff ** 2, axis=1)) / np.maximum(np.sqrt(np.mean(reference ** 2, axis=1)), 1e-12)
+    median, p90 = float(np.median(frames)), float(np.quantile(frames, 0.9))
     peak = float(np.max(np.abs(diff)))
-    # Q8 activations are requantized before each linear. Check drift separately
-    # from exact CTC identity. The FFT frontend has a tighter absolute budget.
-    ok = peak <= 1e-4 if name == "mel.in" else relative <= 0.05
-    metrics = dict(shape=list(expected.shape), relative_rms=relative, max_abs=peak)
+    if name == "mel.in":
+        # The FFT frontend is not quantized and has a tighter absolute budget.
+        ok = peak <= 1e-4
+    else:
+        ok = all(limit is None or value <= limit for value, limit in zip((median, p90, relative), limits(name)))
+    metrics = dict(shape=list(expected.shape), relative_rms=relative, frame_median=median, frame_p90=p90, max_abs=peak)
     if name == "dec.ctc_logits":
         a, b = expected.argmax(axis=1), actual.argmax(axis=1)
         metrics.update(frame_differences=int(np.count_nonzero(a != b)), ids=collapsed(b))
