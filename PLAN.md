@@ -1,3 +1,23 @@
+### Translation LLM throughput: longest message first in a batch (2026-12-24)
+
+- [ ] **XLB01 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, needs PR #751).**
+  `crispasr_chat_generate_many` (`--translate-batch N`) answers messages in file
+  order, so the batch runs part empty once the queue is used up. Start the
+  longest prompts first; replies keep the caller's order and the C ABI does not
+  change. Prototype (sorted input, Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences,
+  4 vCPUs, two alternating pairs): 33.1/32.8 s → 27.5/28.6 s at 16; 41.5 →
+  40.5 s at 8 (one pair, within noise).
+  **DoD:** reply order, over-long messages and aborts covered by
+  `test-chat-ggml`; time and chrF against file order at 8 and 16.
+- **Measured on the same path and not taken up (CPU only; nothing was run on a GPU):**
+  - A persistent CPU threadpool, as Whisper has: no gain above noise, with or
+    without OpenMP.
+  - Plain argmax in place of the sampler chain: sampling is 0.12 ms of a
+    60–100 ms step.
+  - Hy-MT3-1.8B drafting for the 7B: same output on all 7 sentences tried,
+    only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
+    differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
+
 ### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
 
 **Decision and scope (user, 2026-12-20).** CrispASR/CrispAudio must not depend
