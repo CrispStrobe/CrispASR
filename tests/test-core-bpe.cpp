@@ -297,7 +297,7 @@ TEST_CASE("qwen_pretokenize matches the Qwen2 / Llama-3 regex", "[bpe][pretokeni
 // Pieces from the published Qwen3 tokenizer.json (Hugging Face `tokenizers`).
 // The byte version joins the punctuation, digits and marks below to the word
 // before them, which gave MOSS-TTS other prompt ids than the original.
-TEST_CASE("qwen_pretokenize_unicode splits non-ASCII text like the Qwen regex", "[bpe][pretokenize]") {
+TEST_CASE("qwen_pretokenize splits non-ASCII text like the Qwen regex", "[bpe][pretokenize]") {
     using V = std::vector<std::string>;
     const std::pair<const char*, V> cases[] = {
         {"不行了。\n</user_inst>", {"不行了", "。\n", "</", "user", "_inst", ">"}},
@@ -312,6 +312,47 @@ TEST_CASE("qwen_pretokenize_unicode splits non-ASCII text like the Qwen regex", 
     };
     for (const auto& c : cases) {
         INFO(c.first);
-        CHECK(core_bpe::qwen_pretokenize_unicode(c.first) == c.second);
+        CHECK(core_bpe::qwen_pretokenize(c.first) == c.second);
     }
+}
+
+TEST_CASE("tokenize_qwen_text cleans whitespace and splits like the published tokenizers", "[bpe][pretokenize]") {
+    // Every byte is a token; "9," and "2" + "0" exist as merges a real tokenizer
+    // cannot reach across its split points.
+    std::unordered_map<std::string, int32_t> vocab, merges;
+    for (int b = 0; b < 256; b++) {
+        const char ch = (char)b;
+        vocab.emplace(core_bpe::bytes_to_unicode(&ch, 1), b);
+    }
+    vocab["0,"] = 1000;
+    vocab["19"] = 1001;
+    vocab["20"] = 1002;
+    vocab["\xc4\xa0"
+          "ab"] = 1003; // " ab"
+    merges["0 ,"] = 0;
+    merges["2 0"] = 1;
+    merges["1 9"] = 2;
+    merges["a b"] = 3;
+    merges["\xc4\xa0 ab"] = 4;
+    vocab["ab"] = 1004;
+
+    using ids = std::vector<int32_t>;
+    CHECK(core_bpe::tokenize_simple(vocab, merges, "20,") == ids{'2', 1000});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "20,", 3) == ids{1002, ','});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "1920", 3) == ids{1001, '2', '0'}); // 192|0
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "1920") == ids{'1', '9', '2', '0'});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, " \t ab\n\n  ab \n") == ids{1004, 1003});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, " \n").empty());
+}
+
+TEST_CASE("tokenize_spm_bpe keeps spaces and newlines as Gemma does", "[bpe][spm]") {
+    std::unordered_map<std::string, int32_t> vocab = {{"a", 1},
+                                                      {"b", 2},
+                                                      {"\xe2\x96\x81", 3},
+                                                      {"\xe2\x96\x81"
+                                                       "b",
+                                                       4},
+                                                      {"\n", 5}};
+    std::unordered_map<std::string, int32_t> merges = {{"\xe2\x96\x81 b", 0}};
+    CHECK(core_bpe::tokenize_spm_bpe(vocab, merges, "a b\nb") == std::vector<int32_t>{1, 4, 5, 2});
 }

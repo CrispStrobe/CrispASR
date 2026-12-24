@@ -301,7 +301,8 @@ static std::string g4e_lang_name(const std::string& lang, bool allow_original = 
 }
 
 static std::vector<int32_t> g4e_tokenize_text(gemma4_e2b_context* ctx, const std::string& text) {
-    return core_bpe::tokenize_simple(ctx->model.token_to_id, ctx->model.merge_rank, text);
+    // Gemma marks spaces with U+2581 and merges across the whole text, newlines included.
+    return core_bpe::tokenize_spm_bpe(ctx->model.token_to_id, ctx->model.merge_rank, text);
 }
 
 // ── Conformer encoder graph builder ─────────────────────────────────────────

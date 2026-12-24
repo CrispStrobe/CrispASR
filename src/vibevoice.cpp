@@ -1992,7 +1992,7 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
         // `... extra info: {context}` does.
         suffix_tokens = vvp::suffix_context_head(dur_str);
         const std::string spaced = " " + context_trimmed;
-        auto ctx_ids = !m.merge_rank.empty() ? core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, spaced)
+        auto ctx_ids = !m.merge_rank.empty() ? core_bpe::tokenize_qwen(m.token_to_id, m.merge_rank, spaced)
                                              : tokenize_text_bpe_vocab_rank(m, spaced);
         suffix_tokens.insert(suffix_tokens.end(), ctx_ids.begin(), ctx_ids.end());
         const auto tail = plain_prompt ? vvp::suffix_context_tail_plain() : vvp::suffix_context_tail();
@@ -3828,7 +3828,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
     std::vector<int32_t> text_ids;
     if (!m.token_to_id.empty()) {
         if (!m.merge_rank.empty())
-            text_ids = core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, std::string(text));
+            text_ids = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, std::string(text));
         else
             text_ids = tokenize_text_bpe_vocab_rank(m, std::string(text));
         std::string nl = core_bpe::bytes_to_unicode("\n", 1);

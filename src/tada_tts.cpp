@@ -2071,7 +2071,7 @@ static int tada_sample_token(const tada_context_params& p, float* logits, int n_
 
 // BPE tokenize text using Llama tokenizer.
 static std::vector<int32_t> tokenize(tada_context* c, const std::string& text) {
-    return core_bpe::tokenize_simple(c->vocab.token_to_id, c->vocab.merge_rank, text);
+    return core_bpe::tokenize_qwen_text(c->vocab.token_to_id, c->vocab.merge_rank, text, 3);
 }
 
 // ──────────────────────── public API ─────────────────────────────────

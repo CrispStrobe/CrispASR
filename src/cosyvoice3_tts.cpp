@@ -5371,12 +5371,12 @@ std::vector<int32_t> cv3_tokenise_prompt(const cv3_vocab& v, const std::string& 
     while (p < text.size()) {
         size_t q = text.find(delim, p);
         if (q == std::string::npos) {
-            auto chunk = core_bpe::tokenize_simple(v.token_to_id, v.merge_rank, text.substr(p));
+            auto chunk = core_bpe::tokenize_qwen_text(v.token_to_id, v.merge_rank, text.substr(p));
             ids.insert(ids.end(), chunk.begin(), chunk.end());
             break;
         }
         if (q > p) {
-            auto chunk = core_bpe::tokenize_simple(v.token_to_id, v.merge_rank, text.substr(p, q - p));
+            auto chunk = core_bpe::tokenize_qwen_text(v.token_to_id, v.merge_rank, text.substr(p, q - p));
             ids.insert(ids.end(), chunk.begin(), chunk.end());
         }
         if (eop_id >= 0)

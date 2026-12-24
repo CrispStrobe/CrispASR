@@ -1181,7 +1181,7 @@ extern "C" int32_t* moss_tts_tokenize(moss_tts_context* ctx, const char* text, i
         i = j;
         if (chunk.empty())
             continue;
-        for (const std::string& pre : core_bpe::qwen_pretokenize_unicode(chunk)) {
+        for (const std::string& pre : core_bpe::qwen_pretokenize(chunk)) {
             std::string encoded = core_bpe::bytes_to_unicode(pre.data(), pre.size());
             core_bpe::bpe_one(v.token_to_id, v.merge_rank, encoded, result);
         }
