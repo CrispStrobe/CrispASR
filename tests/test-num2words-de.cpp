@@ -101,8 +101,12 @@ TEST_CASE("num2words-de: German separators are INVERTED vs English", "[unit][num
 
 TEST_CASE("num2words-de: signs, percent and non-numeric tokens", "[unit][num2words-de]") {
     REQUIRE(expand("-5 Grad") == "minus fünf Grad");
+    REQUIRE(expand("+15%") == "plus fünfzehn Prozent");
     REQUIRE(expand("50%") == "fünfzig Prozent");
-    REQUIRE(expand("Am 1. Mai") == "Am erste Mai");
+    REQUIRE(expand("1. Mai") == "erste Mai");
+    REQUIRE(expand("Am 1. Mai") == "Am ersten Mai");
+    REQUIRE(expand("am 3. Oktober") == "am dritten Oktober");
+    REQUIRE(expand("zum 20. Mal") == "zum zwanzigsten Mal");
 
     // Alphanumerics are left for the word rules — "mp3" must not become "mp drei".
     REQUIRE(expand("mp3 und x64") == "mp3 und x64");
@@ -110,6 +114,131 @@ TEST_CASE("num2words-de: signs, percent and non-numeric tokens", "[unit][num2wor
     // Nothing numeric: byte-identical passthrough.
     REQUIRE(expand("Guten Morgen") == "Guten Morgen");
     REQUIRE(expand("") == "");
+}
+
+TEST_CASE("num2words-de: numbers past the largest scale word are read digit by digit", "[unit][num2words-de]") {
+    // 13 to 15 digits (ISBN, EAN) used to read past the end of the word table.
+    CHECK(expand("ISBN 9783161484100.") == "ISBN neun sieben acht drei eins sechs eins vier acht vier eins null null.");
+    CHECK(expand("1000000000000") == "eins null null null null null null null null null null null null");
+    CHECK(expand("999999999999999") == "neun neun neun neun neun neun neun neun neun neun neun neun neun neun neun");
+    CHECK(expand("200000000000") == "zweihundert Milliarden");
+}
+
+TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and currency decimals", "[unit][num2words-de]") {
+    // Clock times (with and without redundant trailing "Uhr", plus ranges).
+    REQUIRE(expand("14:30") == "vierzehn Uhr dreißig");
+    REQUIRE(expand("14:30 Uhr") == "vierzehn Uhr dreißig");
+    REQUIRE(expand("14:00 Uhr") == "vierzehn Uhr");
+    REQUIRE(expand("08:05") == "acht Uhr fünf");
+    REQUIRE(expand("01:15") == "ein Uhr fünfzehn");
+    REQUIRE(expand("15:00-17:30 Uhr") == "fünfzehn Uhr bis siebzehn Uhr dreißig");
+    REQUIRE(expand("08:05\xe2\x80\x93" "09:00") == "acht Uhr fünf bis neun Uhr");
+
+    // Numeric dates (DD.MM.YYYY and ISO YYYY-MM-DD, with dative inflection).
+    REQUIRE(expand("22.12.2026") == "zweiundzwanzigste Dezember zweitausendsechsundzwanzig");
+    REQUIRE(expand("am 03.10.1990") == "am dritten Oktober neunzehnhundertneunzig");
+    REQUIRE(expand("2026-12-22") == "zweiundzwanzigste Dezember zweitausendsechsundzwanzig");
+    REQUIRE(expand("am 2026-12-22") == "am zweiundzwanzigsten Dezember zweitausendsechsundzwanzig");
+
+    // Numeric and currency ranges (ASCII hyphen and UTF-8 en-dash).
+    REQUIRE(expand("15-20 Minuten") == "fünfzehn bis zwanzig Minuten");
+    REQUIRE(expand("15\xe2\x80\x93" "20%") == "fünfzehn bis zwanzig Prozent");
+    REQUIRE(expand("10-20 \u20ac") == "zehn bis zwanzig Euro");
+    REQUIRE(expand("\u20ac10-\u20ac20") == "zehn Euro bis zwanzig Euro");
+    REQUIRE(expand("3-teilig") == "drei-teilig");
+
+    // Common fractions.
+    REQUIRE(expand("1/2 Liter") == "ein halb Liter");
+    REQUIRE(expand("1/3") == "ein Drittel");
+    REQUIRE(expand("3/4 Stunde") == "drei Viertel Stunde");
+    REQUIRE(expand("5/8") == "fünf Achtel");
+
+    // Idiomatic two-decimal currency amounts.
+    REQUIRE(expand("19,99 \u20ac") == "neunzehn Euro neunundneunzig");
+    REQUIRE(expand("\u20ac19,99") == "neunzehn Euro neunundneunzig");
+    REQUIRE(expand("1,05 \u20ac") == "ein Euro fünf");
+    REQUIRE(expand("0,99 \u20ac") == "neunundneunzig Cent");
+    REQUIRE(expand("0,01 \u20ac") == "ein Cent");
+    REQUIRE(expand("19,00 \u20ac") == "neunzehn Euro");
+    REQUIRE(expand("-2,50 \u20ac") == "minus zwei Euro fünfzig");
+    REQUIRE(expand("-\u20ac2,50") == "minus zwei Euro fünfzig");
+    REQUIRE(expand("4,50 \u00a3") == "vier Pfund fünfzig");
+    REQUIRE(expand("0,50 \u00a3") == "fünfzig Pence");
+
+    // Not ranges, times or fractions: phone numbers, dash chains, scores, verses.
+    for (const char* s : {"Tel. 030-123456", "0171-2345678", "555-1234", "978-3-16", "gewann 3-2"})
+        REQUIRE(expand(s).find(" bis ") == std::string::npos);
+    REQUIRE(expand("800-1200 Leute") == "achthundert bis zwölfhundert Leute");
+    REQUIRE(expand("1,5-2,5 Liter") == "eins Komma fünf bis zwei Komma fünf Liter");
+    REQUIRE(expand("Johannes 3:16").find("Uhr") == std::string::npos);
+    REQUIRE(expand("um 8:30") == "um acht Uhr dreißig");
+    REQUIRE(expand("8:30 Uhr") == "acht Uhr dreißig");
+    REQUIRE(expand("8:30-9:15") == "acht Uhr dreißig bis neun Uhr fünfzehn");
+    REQUIRE(expand("24/7").find("Siebtel") == std::string::npos);
+
+    // Non-date version string must not be misread as a date.
+    REQUIRE(expand("1.2.3").find("Februar") == std::string::npos);
+}
+
+TEST_CASE("num2words-de: written-out currency reads like the symbol", "[unit][num2words-de]") {
+    CHECK(expand("12,50 Euro") == "zwölf Euro fünfzig");
+    CHECK(expand("12,50 EUR.") == "zwölf Euro fünfzig.");
+    CHECK(expand("0,99 Euro") == "neunundneunzig Cent");
+    CHECK(expand("3,20 Dollar") == "drei Dollar zwanzig");
+    CHECK(expand("1 Euro") == "ein Euro");
+    CHECK(expand("10-20 Euro") == "zehn bis zwanzig Euro");
+    CHECK(expand("3,5 Euro") == "drei Komma fünf Euro");
+    CHECK(expand("1,50-2,50 Euro") == "ein Euro fünfzig bis zwei Euro fünfzig");
+    CHECK(expand("1,50-2,50 \u20ac") == "ein Euro fünfzig bis zwei Euro fünfzig");
+    CHECK(expand("1,50-2,50 Meter") == "eins Komma fünf null bis zwei Komma fünf null Meter");
+    // Part of a longer word, or a unit of weight: not a currency amount.
+    CHECK(expand("12,50 Eurocent") == "zwölf Komma fünf null Eurocent");
+    CHECK(expand("2,50 Pfund Mehl") == "zwei Komma fünf null Pfund Mehl");
+}
+
+TEST_CASE("num2words-de: ordinals after den and des take -n", "[unit][num2words-de]") {
+    CHECK(expand("den 3. Mai") == "den dritten Mai");
+    CHECK(expand("Montag, den 03.05.2027") == "Montag, den dritten Mai zweitausendsiebenundzwanzig");
+    CHECK(expand("des 20. Jahrhunderts") == "des zwanzigsten Jahrhunderts");
+    CHECK(expand("der 3. Mai") == "der dritte Mai");
+    // The second ordinal of a pair follows the first.
+    CHECK(expand("vom 3. bis 5. Mai") == "vom dritten bis fünften Mai");
+    CHECK(expand("1. bis 3. Klasse") == "erste bis dritte Klasse");
+}
+
+TEST_CASE("num2words-de: dates without a year", "[unit][num2words-de]") {
+    CHECK(expand("am 24.12. feiern wir") == "am vierundzwanzigsten Dezember feiern wir");
+    CHECK(expand("Der 24.12. ist frei") == "Der vierundzwanzigste Dezember ist frei");
+    // The period of a sentence-final date is also the full stop.
+    CHECK(expand("Er kommt am 24.12.") == "Er kommt am vierundzwanzigsten Dezember.");
+    CHECK(expand("vom 24.12. bis 26.12. zu") ==
+          "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
+    CHECK(expand("vom 24.12.-26.12. zu") == "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
+    CHECK(expand("am 24.12. und 31.12. zu") ==
+          "am vierundzwanzigsten Dezember und einunddreißigsten Dezember zu");
+    // No date cue, or not a calendar date: versions and section numbers.
+    for (const char* s : {"Python 3.12.", "Kapitel 3.4. lesen", "am 24.13. da", "ab 1.2.3"})
+        CHECK(expand(s).find("Dezember") == std::string::npos);
+    CHECK(expand("Kapitel 3.4. lesen").find("April") == std::string::npos);
+    CHECK(expand("ab 1.2.3").find("Februar") == std::string::npos);
+    CHECK(expand("in der 2.4. Version").find("April") == std::string::npos);
+    CHECK(expand("der 3.4. Übung").find("April") == std::string::npos);
+}
+
+TEST_CASE("num2words-de: dates and fractions before punctuation", "[unit][num2words-de]") {
+    CHECK(expand("am 24.12.2026.") == "am vierundzwanzigsten Dezember zweitausendsechsundzwanzig.");
+    CHECK(expand("vom 24.12.2026 bis 02.01.2027") ==
+          "vom vierundzwanzigsten Dezember zweitausendsechsundzwanzig bis zweiten Januar "
+          "zweitausendsiebenundzwanzig");
+    CHECK(expand("nur 3/4.") == "nur drei Viertel.");
+    CHECK(expand("nur 3/4, bitte") == "nur drei Viertel, bitte");
+}
+
+TEST_CASE("num2words-de: ratios are not clock times", "[unit][num2words-de]") {
+    CHECK(expand("im Verhältnis 16:10") == "im Verhältnis sechzehn zu zehn");
+    CHECK(expand("Seitenverhältnis 16:9") == "Seitenverhältnis sechzehn zu neun");
+    CHECK(expand("16:10-Format") == "sechzehn zu zehn-Format");
+    CHECK(expand("um 16:10") == "um sechzehn Uhr zehn");
 }
 
 TEST_CASE("num2words-de: the currency unit is spoken, and is invariable", "[unit][num2words-de]") {
