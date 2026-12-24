@@ -9,7 +9,8 @@
 //
 // Chat generation is one-shot: `generate(messages)` runs the whole reply and
 // returns it, optionally under an abort predicate. `crispasr_chat_count_tokens`
-// is bound as `countTokens`, `crispasr_chat_generate_many` as `generateMany`.
+// is bound as `countTokens`, `crispasr_chat_generate_many` as `generateMany`,
+// `crispasr_chat_complete_many` as `completeMany`.
 // `crispasr_chat_complete_stream` — a raw
 // completion with no chat template — is bound as `completeStream`, delivering
 // chunks synchronously through a `NativeCallable.isolateLocal`.
@@ -691,8 +692,8 @@ class CrispasrChatSession implements Finalizable {
   /// One reply per message, in order; `null` where that message alone does not
   /// fit the context window. Clears the session's conversation. Greedy replies
   /// can differ in wording from [generate], because batched arithmetic rounds
-  /// differently. A model with a recurrent or sliding-window cache throws
-  /// [ChatException] (code 41). [shouldContinue], [ChatAborted] and blocking
+  /// differently. A model with a recurrent cache throws [ChatException]
+  /// (code 41). [shouldContinue], [ChatAborted] and blocking
   /// are as on [generate].
   Future<List<String?>> generateMany(
     List<ChatMessage> messages,
@@ -702,6 +703,18 @@ class CrispasrChatSession implements Finalizable {
   }) async =>
       _generateManySync(messages, parallel, params, shouldContinue);
 
+  /// [generateMany] for raw prompts, each continued with NO chat template as
+  /// by [completeStream]: special tokens written in a prompt are parsed as
+  /// such, so text from users must not be pasted in unescaped. An empty prompt
+  /// throws [ChatException] (code 21), an interior NUL [ArgumentError].
+  Future<List<String?>> completeMany(
+    List<String> prompts,
+    int parallel, {
+    ChatGenerateParams params = const ChatGenerateParams(),
+    bool Function()? shouldContinue,
+  }) async =>
+      _completeManySync(prompts, parallel, params, shouldContinue);
+
   // Synchronous for the same Finalizable-liveness reason as _generateSync.
   List<String?> _generateManySync(
     List<ChatMessage> messages,
@@ -710,19 +723,76 @@ class CrispasrChatSession implements Finalizable {
     bool Function()? shouldContinue,
   ) {
     _ensureOpen();
-    if (!_lib.providesSymbol('crispasr_chat_generate_many')) {
+    _checkMessages(messages);
+    _checkStops(params);
+    if (messages.isEmpty) return const [];
+    final marshalled = _marshalMessages(messages);
+    try {
+      return _manySync(
+          'crispasr_chat_generate_many',
+          marshalled.messagesPtr.cast(),
+          messages.length,
+          parallel,
+          params,
+          shouldContinue);
+    } finally {
+      marshalled.dispose();
+    }
+  }
+
+  List<String?> _completeManySync(
+    List<String> prompts,
+    int parallel,
+    ChatGenerateParams params,
+    bool Function()? shouldContinue,
+  ) {
+    _ensureOpen();
+    for (var i = 0; i < prompts.length; i++) {
+      _checkNoInteriorNul(prompts[i], 'prompts[$i]');
+    }
+    _checkStops(params);
+    if (prompts.isEmpty) return const [];
+    final ptrs = calloc<Pointer<Utf8>>(prompts.length);
+    try {
+      for (var i = 0; i < prompts.length; i++) {
+        ptrs[i] = prompts[i].toNativeUtf8();
+      }
+      return _manySync('crispasr_chat_complete_many', ptrs.cast(),
+          prompts.length, parallel, params, shouldContinue);
+    } finally {
+      for (var i = 0; i < prompts.length; i++) {
+        if (ptrs[i] != nullptr) malloc.free(ptrs[i]);
+      }
+      calloc.free(ptrs);
+    }
+  }
+
+  void _checkStops(ChatGenerateParams params) {
+    for (var i = 0; i < params.stop.length; i++) {
+      _checkNoInteriorNul(params.stop[i], 'stop[$i]');
+    }
+  }
+
+  // Shared body of the batched entry points, which differ only in what
+  // [inputs] points to: [n] messages or prompt strings.
+  List<String?> _manySync(
+      String symbol,
+      Pointer<Void> inputs,
+      int n,
+      int parallel,
+      ChatGenerateParams params,
+      bool Function()? shouldContinue) {
+    if (!_lib.providesSymbol(symbol)) {
       throw UnsupportedError(
-        'crispasr_chat_generate_many not found in this libcrispasr — '
-        'it needs a newer build.',
+        '$symbol not found in this libcrispasr — it needs a newer build.',
       );
     }
-    if (messages.isEmpty) return const [];
     final stringFree = _lib.lookupFunction<Void Function(Pointer<Utf8>),
         void Function(Pointer<Utf8>)>('crispasr_chat_string_free');
-    final generateMany = _lib.lookupFunction<
+    final many = _lib.lookupFunction<
         Int32 Function(
             Pointer<Void>,
-            Pointer<_ChatMessage>,
+            Pointer<Void>,
             Size,
             Int32,
             Pointer<_ChatGenerateParams>,
@@ -730,44 +800,36 @@ class CrispasrChatSession implements Finalizable {
             Pointer<_ChatError>),
         int Function(
             Pointer<Void>,
-            Pointer<_ChatMessage>,
+            Pointer<Void>,
             int,
             int,
             Pointer<_ChatGenerateParams>,
             Pointer<Pointer<Utf8>>,
-            Pointer<_ChatError>)>('crispasr_chat_generate_many');
+            Pointer<_ChatError>)>(symbol);
 
-    // Every rejection happens before a single allocation.
-    for (var i = 0; i < params.stop.length; i++) {
-      _checkNoInteriorNul(params.stop[i], 'stop[$i]');
-    }
-    _checkMessages(messages);
-
-    final marshalled = _marshalMessages(messages);
     final marshalledParams = _marshalParams(params);
     final errPtr = calloc<_ChatError>();
-    final out = calloc<Pointer<Utf8>>(messages.length);
+    final out = calloc<Pointer<Utf8>>(n);
     final abort = _AbortRegistration.install(_lib, _handle, shouldContinue);
     try {
-      final rc = generateMany(_handle, marshalled.messagesPtr, messages.length,
-          parallel, marshalledParams.paramsPtr, out, errPtr);
+      final rc = many(_handle, inputs, n, parallel, marshalledParams.paramsPtr,
+          out, errPtr);
       abort.rethrowPredicateError();
       if (rc != 0) {
-        throw _chatError(errPtr, rc, 'crispasr_chat_generate_many failed');
+        throw _chatError(errPtr, rc, '$symbol failed');
       }
       return [
-        for (var i = 0; i < messages.length; i++)
+        for (var i = 0; i < n; i++)
           out[i] == nullptr ? null : _readNativeUtf8(out[i]),
       ];
     } finally {
       abort.remove();
-      for (var i = 0; i < messages.length; i++) {
+      for (var i = 0; i < n; i++) {
         if (out[i] != nullptr) stringFree(out[i]);
       }
       calloc.free(out);
       calloc.free(errPtr);
       marshalledParams.dispose();
-      marshalled.dispose();
     }
   }
 

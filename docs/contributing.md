@@ -868,7 +868,8 @@ the default bundle excludes chat. Check `chatAvailable()` before using
 `failed`. Stream callbacks receive owned `Uint8Array` pieces; concatenate before
 UTF-8 decoding. `generateMany(messages, parallel, options)`
 answers independent one-turn messages together and returns `texts` in place of
-`text`, null where a message does not fit. `complete(prompt, options, callbackOrNull)` is the raw
+`text`, null where a message does not fit; `completeMany(prompts, parallel, options)`
+does so for raw prompts. `complete(prompt, options, callbackOrNull)` is the raw
 completion (`crispasr_chat_complete_stream`, no chat template; special tokens in
 the prompt are parsed, so never paste user text in unescaped) and returns the
 same object; without a callback the text is collected into `text`.

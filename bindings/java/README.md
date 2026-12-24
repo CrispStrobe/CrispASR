@@ -113,7 +113,8 @@ Points worth knowing:
   (PLaMo 3 Translate's PFML3). Special tokens written in the prompt are parsed
   as such, so never paste user text into it unescaped; the model's BOS is added
   when its GGUF asks for it, and the prefix shared with the previous call stays
-  in the KV cache.
+  in the KV cache. `completeMany(prompts, parallel, params)` is `generateMany`
+  for such prompts.
 - **`maxTokens(0)`** selects the ABI default of 256, not "generate nothing" —
   use `prefillOnly(true)` for that.
 - **`memoryEstimate` over-reports on purpose.** It bills the KV cache at the

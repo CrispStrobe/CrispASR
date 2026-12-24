@@ -1,3 +1,14 @@
+## 2026-12-24 — Batched translation with PLaMo 3 Translate
+
+- `--translate-batch N` now also works with `plamo-3-translate`: 3.5 to 4.2x
+  faster at 8 and 5.1x at 16 on 4 vCPUs, chrF unchanged (0.8B Q4_K_M).
+  [Details](docs/streaming.md#translating-a-transcript-in-batches).
+- New in the chat C ABI: `crispasr_chat_complete_many`, the raw-prompt twin of
+  `crispasr_chat_generate_many`, bound in all eight languages.
+- Both now take models with a sliding attention window. Checked with PLaMo
+  prompts of 2,850 tokens against its window of 2,048: 8 of 9 replies equal to
+  one by one, the ninth differs in one word.
+
 ## 2026-12-24 — Hy-MT3 translation LLMs
 
 - `--translate-model hy-mt3 | hy-mt3-7b | hy-mt3-30b-a3b`: Tencent's own GGUFs

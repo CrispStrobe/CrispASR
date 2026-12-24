@@ -293,6 +293,16 @@ begin
 rescue RuntimeError => e
   eq(e.message.include?('rc=1)'), true)
 end
+prompts=['<|plamo:tag|>日本語','too long','b']
+eq(chat.complete_many(ch, prompts, {'parallel'=>2,'max_tokens'=>7,'stop'=>['STOP']}), ["0:<|plamo:tag|>日本語",nil,"2:b"])
+eq(chat.complete_many(ch, [], {}), [])
+reject(ArgumentError){ chat.complete_many(ch, ["a\0b"], {}) }
+begin
+  chat.complete_many(ch, [''], {})
+  raise "should fail"
+rescue RuntimeError => e
+  eq(e.message.include?('rc=21)'), true)
+end
 # raw completion: prompt reaches C verbatim, raw byte chunks as generate_stream
 raw="<|plamo:op|>input lang=English\n日本語"
 raw_chunks=[]

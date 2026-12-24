@@ -1469,6 +1469,19 @@ extern "C" {
         err: *mut CrispasrChatError,
     ) -> i32;
 
+    /// [`crispasr_chat_generate_many`] for `n_prompts` raw prompts, as
+    /// [`crispasr_chat_complete_stream`] takes them; 21 for a null or empty
+    /// one.
+    pub fn crispasr_chat_complete_many(
+        s: *mut CrispasrChatSession,
+        prompts: *const *const c_char,
+        n_prompts: usize,
+        n_parallel: i32,
+        params: *const CrispasrChatGenerateParams,
+        out: *mut *mut c_char,
+        err: *mut CrispasrChatError,
+    ) -> i32;
+
     /// Register `cb` on the session (null clears it). Takes the session
     /// lock, so calling it during a generation blocks rather than
     /// cancelling — register before starting one.

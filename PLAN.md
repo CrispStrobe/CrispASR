@@ -19,14 +19,11 @@
 
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
 
-- [ ] **XLB02 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, after PR #751).**
-  `--translate-batch` for PLaMo 3 Translate, which has no chat template and so
-  cannot use `crispasr_chat_generate_many`: a raw-prompt twin of it in the chat
-  C ABI, bound in all eight languages. PLaMo 3 has a sliding attention window,
-  which `generate_many` refuses today; check first that its full-size cache
-  makes sharing safe. **DoD:** context, glossary and style work in a batch;
-  `--translate-history` keeps going one by one; reply order, over-long prompts
-  and aborts tested; time and chrF at 1, 4, 8 and 16.
+- [x] **XLB02 (P2; done on `claude/zealous-davinci-fciib8`).** `--translate-batch`
+  for PLaMo 3 Translate, through `crispasr_chat_complete_many` (all eight
+  bindings). The sliding window was no obstacle: the cache is full-size and only
+  whole sequences are dropped. Figures: [HISTORY](HISTORY.md). Not run: the 2B, 8B
+  and 31B, and any GPU.
 - [ ] **XLB03 (P2; CLAIMED, needs a GPU).** Measure
   `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU.
   **DoD:** time and text against the defaults, live drafts and files; decides

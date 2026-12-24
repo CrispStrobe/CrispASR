@@ -114,6 +114,7 @@ class TestChatSymbols(unittest.TestCase):
     SYMBOLS = [
         "crispasr_chat_ai_disclosure_text",
         "crispasr_chat_close",
+        "crispasr_chat_complete_many",
         "crispasr_chat_complete_stream",
         "crispasr_chat_count_tokens",
         "crispasr_chat_generate",
@@ -423,15 +424,25 @@ class _ManyChatLib(_FakeChatLib):
         self.parallel = []
 
     def crispasr_chat_generate_many(self, _handle, msgs, n, parallel, params, out, err):
+        return self._answer([msgs[i].content for i in range(n)], parallel, out, err)
+
+    def crispasr_chat_complete_many(self, _handle, prompts, n, parallel, params, out, err):
+        if any(not prompts[i] for i in range(n)):
+            err._obj.code = 21
+            err._obj.message = b"empty prompt"
+            return 21
+        return self._answer([prompts[i] for i in range(n)], parallel, out, err)
+
+    def _answer(self, texts, parallel, out, err):
         self.parallel.append(parallel)
         if not 1 <= parallel <= 64:
             err._obj.code = 1
             err._obj.message = b"n_parallel must be 1-64"
             return 1
-        for i in range(n):
-            if msgs[i].content == b"too long":
+        for i, text in enumerate(texts):
+            if text == b"too long":
                 continue
-            buf = ctypes.create_string_buffer(b"%d:%s" % (i, msgs[i].content))
+            buf = ctypes.create_string_buffer(b"%d:%s" % (i, text))
             out[i] = ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))
             self.live[ctypes.addressof(buf)] = buf
         return 0
@@ -459,6 +470,19 @@ class TestChatGenerateMany(unittest.TestCase):
             chat.generate_many(self.MANY, 65)
         self.assertIn("1-64", str(caught.exception))
         self.assertEqual(len(chat.generate_many(self.MANY, 64)), 3)
+
+    def test_complete_many_passes_the_prompts_verbatim(self):
+        lib = _ManyChatLib()
+        chat = _fake_session(lib)
+        prompts = ["<|plamo:tag|>\u65e5\u672c", "too long", "b"]
+        self.assertEqual(chat.complete_many(prompts, 2), ["0:<|plamo:tag|>\u65e5\u672c", None, "2:b"])
+        self.assertEqual(lib.live, {})
+        self.assertEqual(chat.complete_many([], 2), [])
+        with self.assertRaises(ValueError):
+            chat.complete_many(["a\x00b"], 2)
+        with self.assertRaises(RuntimeError) as caught:
+            chat.complete_many([""], 2)
+        self.assertIn("empty prompt", str(caught.exception))
 
 
 class _CompletionChatLib(_FakeChatLib):
