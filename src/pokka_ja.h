@@ -1,0 +1,66 @@
+// pokka_ja.h -- Japanese text frontend for Pokka TTS: the contextual readings upstream obtains from
+// pyopenjtalk-plus 0.4.1.post11 (pokka/frontend/cjk.py openjtalk_tokens), ported to C++ on top of the vendored
+// Open JTalk 1.11 text analysis (third_party/open_jtalk, the same snapshot pyopenjtalk-plus ships).
+//
+// Pipeline (pyopenjtalk/__init__.py extract_fullcontext -> run_frontend -> make_label, openjtalk.pyx):
+//   text -> text2mecab -> MeCab (bundled NAIST-JDIC based dictionary) -> symbol / numeral-space handling
+//        -> mecab2njd -> njd_set_pronunciation -> [unknown katakana restore] -> pre-chaining rules
+//        -> njd_set_digit -> accent phrase / accent type / unvoiced vowel / long vowel -> post-processing
+//        -> njd2jpcommon -> full-context labels -> Pokka <ja:カナ> / <ja:↓> / <ja:/> tokens (cjk.py)
+// Parity target: pyopenjtalk.extract_fullcontext(span, use_sudachi_kanji_yomi=False) (the Sudachi homograph pass
+// changes ~0.3 % of spans; the ONNX 何 model is inactive in upstream's default install). Checked span by span
+// against tools/reference oracle dumps (tools/pokka_ja_parity.py).
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace pokka_ja {
+
+// pyopenjtalk NJDFeature (UTF-8 strings; "*" where Open JTalk has no data).
+struct Feature {
+    std::string string, pos, pos_group1, pos_group2, pos_group3, ctype, cform, orig, read, pron;
+    int acc = 0, mora_size = 0;
+    std::string chain_rule;
+    int chain_flag = -1;
+    bool is_reading_protected = false, is_reading_rewritten = false;
+};
+
+class Analyzer {
+public:
+    Analyzer();
+    ~Analyzer();
+    Analyzer(const Analyzer&) = delete;
+    Analyzer& operator=(const Analyzer&) = delete;
+
+    // dict_dir: the compiled Open JTalk / MeCab dictionary (sys.dic, matrix.bin, char.bin, unk.dic, ...).
+    bool load(const std::string& dict_dir, std::string* err);
+    bool loaded() const;
+
+    // openjtalk.pyx OpenJTalk._run_mecab: MeCab feature strings ("記号,空白" removed, numeral-space boundaries).
+    std::vector<std::string> run_mecab(const std::string& text);
+    // openjtalk.pyx OpenJTalk._run_njd_from_mecab.
+    std::vector<Feature> run_njd_from_mecab(const std::vector<std::string>& mecab_features,
+                                            bool restore_unknown_katakana, bool modify_numeral_reading);
+    // pyopenjtalk.run_frontend(text, use_vanilla=...) without Sudachi / marine / tsqyomi / user dictionaries.
+    std::vector<Feature> run_frontend(const std::string& text, bool use_vanilla);
+    // openjtalk.pyx OpenJTalk.make_label.
+    std::vector<std::string> make_label(const std::vector<Feature>& features);
+    // openjtalk.pyx OpenJTalk.set_unvoiced_vowel.
+    std::vector<Feature> set_unvoiced_vowel(const std::vector<Feature>& features);
+
+    // pokka/frontend/cjk.py openjtalk_tokens: "<ja:..>" token strings for one Japanese span.
+    std::vector<std::string> tokens(const std::string& span, bool use_vanilla = false);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d_;
+};
+
+// pokka/frontend/cjk.py fullcontext_tokens (throws std::out_of_range on an unmapped mora, like the KeyError).
+std::vector<std::string> fullcontext_tokens(const std::vector<std::string>& labels);
+// pokka/frontend/cjk.py _kana_tokens.
+std::vector<std::string> kana_tokens(const std::string& reading);
+
+} // namespace pokka_ja
