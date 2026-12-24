@@ -37,6 +37,7 @@ class CohereV2TextIntegrity(unittest.TestCase):
 #include "cohere_v2_hotwords.h"
 #include "core/asr_context_bias.h"
 #include "core/spec_decode.h"
+#include "core/spec_external_result.h"
 #include "core/utf8.h"
 using cohere_v2_hotwords::kSpmWord;
 struct model {
