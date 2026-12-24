@@ -318,6 +318,24 @@ TEST_CASE("parse reads turns and orders them", "[unit][dots-scribe]") {
     CHECK(many.turns[0].text == "overlong");
     CHECK(many.turns[1].t0_cs == 300);
     CHECK(many.turns[1].t1_cs == 301);
+    CHECK(many.turns[0].late_end);
+    CHECK_FALSE(many.turns[1].late_end);
+
+    // Up to a second past the end is shortened without a flag.
+    auto ending = [](const char* end_s) {
+        return parse(std::string(R"({"speaker_count":1,"segments":[{"speaker":"speaker_0","start_s":6.0,"end_s":)") +
+                         end_s + R"(,"text":"x"}]})",
+                     7.17);
+    };
+    for (const char* end_s : {"7.0", "7.17", "8.17"}) {
+        REQUIRE(ending(end_s).turns.size() == 1);
+        CHECK_FALSE(ending(end_s).turns[0].late_end);
+    }
+    for (const char* end_s : {"8.18", "49.0", "1e300"}) {
+        REQUIRE(ending(end_s).turns.size() == 1);
+        CHECK(ending(end_s).turns[0].late_end);
+        CHECK(ending(end_s).turns[0].t1_cs == 717);
+    }
 }
 
 TEST_CASE("parse keeps the finished turns of a truncated answer", "[unit][dots-scribe]") {

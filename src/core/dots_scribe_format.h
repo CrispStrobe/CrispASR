@@ -539,6 +539,7 @@ struct Turn {
     int speaker = 0; // speaker_N
     int64_t t0_cs = 0;
     int64_t t1_cs = 0;
+    bool late_end = false; // t1 was shortened from over a second past the end of the audio
     std::string text;
 };
 
@@ -710,6 +711,9 @@ inline Transcript parse(const std::string& raw, double duration_s) {
             out.out_of_range++;
             continue;
         }
+        // Up to a second over is rounding at the last frame. More suggests that the
+        // model lost track of time there.
+        t.late_end = t.t1_cs > end_cs + 100;
         // An empty or reversed span keeps its words: 10 ms long instead.
         t.t1_cs = std::max(t.t0_cs + 1, std::min(t.t1_cs, end_cs));
         out.turns.push_back(std::move(t));

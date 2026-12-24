@@ -422,6 +422,8 @@ extern "C" dots_scribe_result* dots_scribe_transcribe(dots_scribe_context* ctx, 
             fprintf(stderr, "dots_scribe: dropped %d segment(s) placed after the end of the audio\n", t.out_of_range);
         int last_speaker = first_speaker - 1;
         const int64_t offset_cs = (int64_t)(begin * 100 / kSampleRate);
+        int late_ends = 0;
+        double first_late_s = 0;
         for (fmt::Turn& turn : t.turns) {
             dots_scribe_segment s = {};
             s.t0_cs = turn.t0_cs + offset_cs;
@@ -429,9 +431,16 @@ extern "C" dots_scribe_result* dots_scribe_transcribe(dots_scribe_context* ctx, 
             s.speaker_id = first_speaker + turn.speaker;
             s.window = (int)w;
             last_speaker = std::max(last_speaker, s.speaker_id);
+            if (turn.late_end && late_ends++ == 0)
+                first_late_s = (double)s.t0_cs / 100.0;
             r->rows.push_back(s);
             r->texts.push_back(std::move(turn.text));
         }
+        if (late_ends > 0 && ctx->params.verbosity >= 1)
+            fprintf(stderr,
+                    "dots_scribe: warning: %d segment(s) ended more than 1 s after the end of the audio and were "
+                    "shortened, the first at %.2f s; the transcript may be wrong there\n",
+                    late_ends, first_late_s);
         first_speaker = last_speaker + 1;
         if (!r->answers.empty())
             r->answers += '\n';
