@@ -680,7 +680,9 @@ struct KvSelfAttnParams {
 // (`backend_env`, e.g. CRISPASR_VOXTRAL_VIEW_KV) wins, then CRISPASR_VIEW_KV; "0" turns it off, any
 // other non-empty value on. Unset: on for CUDA, Metal and the CPU on Apple, where it was measured
 // (byte-identical transcripts; voxtral 1.8x faster on a 121 s clip on an NVIDIA L4), off elsewhere.
-inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nullptr) {
+// `default_on_cpu` extends the default to every CPU, for decoders whose contexts run to tens of
+// thousands of tokens.
+inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nullptr, bool default_on_cpu = false) {
     for (const char* name : {backend_env, "CRISPASR_VIEW_KV"}) {
         const char* v = name ? std::getenv(name) : nullptr;
         if (v && *v)
@@ -692,6 +694,8 @@ inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nu
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
     const char* reg_name = reg ? ggml_backend_reg_name(reg) : nullptr;
     if (reg_name && std::strcmp(reg_name, "CUDA") == 0)
+        return true;
+    if (default_on_cpu && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU)
         return true;
 #if defined(__APPLE__)
     if (reg_name && std::strcmp(reg_name, "MTL") == 0)

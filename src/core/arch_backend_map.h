@@ -291,6 +291,7 @@ inline const entry* table(size_t* n_out) {
         {"dia",                       "dia"},
         {"dia-tts",                   "dia"},
         {"dia_tts",                   "dia"},
+        {"dots_scribe",               "dots-scribe"},
         {"dots-tts",                  "dots-tts"},
         {"fireredtts3",               "fireredtts3"},
         {"fireredtts3-redae",         "fireredtts3"},

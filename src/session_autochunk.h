@@ -32,6 +32,8 @@ inline bool session_autochunk_applicable(bool enabled, const std::string& backen
         return false;
     if (backend == "parakeet" || backend == "reazonspeech" || backend == "index-echo")
         return false; // self-chunk in transcribe_single
+    if (backend == "dots-scribe")
+        return false; // numbers speakers per pass; takes 40 min whole and splits longer audio itself
     if (backend == "cohere_v2")
         return false; // 35 s chunks at the quietest window, as upstream (and batched decode)
     if (sr <= 0 || chunk_seconds <= 0)

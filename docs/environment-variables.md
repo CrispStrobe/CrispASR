@@ -632,6 +632,10 @@ suffixes.
   C ABI `set_max_new_tokens` also set a bounded limit.
 - `CRISPASR_DIA_TTS_GPU`
 
+### dots.scribe
+
+- `CRISPASR_DOTS_SCRIBE_BENCH` — mel, encoder, prefill and decode times on stderr.
+
 ### dots.tts
 
 - `CRISPASR_DOTS_CFG_INTERVAL`
@@ -1749,8 +1753,11 @@ end-to-end cosine cannot do.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into
   `flash_attn_ext`. `0` restores the per-step repeat-and-copy. Default **on** for
-  Metal, CUDA and the CPU on Apple; opt-in on Vulkan and x86 CPUs. Transcripts
-  are byte-identical on and off (x86 CPU in CI, NVIDIA L4 CUDA).
+  Metal, CUDA and the CPU on Apple; opt-in on Vulkan and x86 CPUs, except that
+  `dots-scribe` turns it on for every CPU (Q8_0, 4 x86 threads, ms per decode step
+  at 1k / 4k / 16k tokens of context: 106–111 / 199–208 / 900–1060 off, 70–78 /
+  80–86 / 127–130 on). Transcripts are byte-identical on and off (x86 CPU in CI,
+  NVIDIA L4 CUDA).
   Transcripts byte-identical with the option on and off: Metal on JFK, 60 s and
   120 s (also with `CRISPASR_VOXTRAL_STEP_CACHE=1`, `CRISPASR_KV_QUANT=q8_0`
   and `CRISPASR_CORE_ATTN_EAGER_F32=1`), CPU on JFK, 30 s and 60 s.

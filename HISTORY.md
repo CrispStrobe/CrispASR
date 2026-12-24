@@ -1,3 +1,23 @@
+## 2026-12-24 — dots.scribe-mini: who spoke when, in one pass (`dots-scribe`)
+
+- New backend for `dots-studio/dots.scribe-mini` (Apache-2.0, Mandarin and
+  English meetings). The network runs on `src/qwen3_asr.cpp`; the second
+  markers, fixed prompt, JSON grammar, loop suppressor and parser are in
+  `src/core/dots_scribe_format.h`. [Architecture](docs/architecture.md#dots-scribe).
+- F16 against transformers fp32 on CPU, with upstream's own prompt and loop
+  guard plus XGrammar: the JSON answer is byte-identical on an English (26 s)
+  and a Mandarin (47 s) meeting clip; mel, encoder, prompt ids and first logits
+  also match on a 116 s clip.
+- Q8_0 (2.5 GB) keeps speakers and segments on both clips but words a few differently.
+  Q4_K (1.6 GB) returned 16 segments for 22 on the English clip, with one turn
+  given to the wrong speaker: prefer Q8_0.
+- No GGUF is hosted, so there is no registry row; convert it locally. Not run:
+  GPU, recordings of many minutes, diarization error rate.
+- `qwen3_asr_kv_grow()` enlarges the KV cache and keeps its contents. Sessions no
+  longer slice this backend's audio at 30 s, which would restart its speakers.
+- The strided K/V views are on by default on every CPU for this backend: one
+  decode step at 16k tokens takes 127–130 ms instead of 900–1060 (Q8_0, 4 x86 threads).
+
 ## 2026-12-24 — Numbers of 13 to 15 digits no longer crash German, French and Spanish speech
 
 - `expand()` in `num2words_de.h`, `num2words_fr.h` and `num2words_es.h` read past the

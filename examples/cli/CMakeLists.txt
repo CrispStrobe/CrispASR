@@ -68,6 +68,7 @@ add_executable(${TARGET}
     crispasr_backend_bark.cpp
     crispasr_backend_dia.cpp
     crispasr_backend_dots_tts.cpp
+    crispasr_backend_dots_scribe.cpp
     crispasr_backend_fireredtts3.cpp
     crispasr_backend_confucius4_tts.cpp
     crispasr_backend_voxcpm2_tts.cpp
@@ -290,6 +291,7 @@ target_link_libraries(crispasr-diff PRIVATE
     hojo_asr
     moss_transcribe
     moss_transcribe_diarize
+    dots_scribe
     jais_asr
     voxcpm2_tts
     funasr
@@ -474,6 +476,7 @@ target_link_libraries(${TARGET} PRIVATE
     hojo_asr
     moss_transcribe
     moss_transcribe_diarize
+    dots_scribe
     jais_asr
     miotts
     zonos3_tts

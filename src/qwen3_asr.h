@@ -28,6 +28,10 @@ struct qwen3_asr_context_params {
                      // Whisper-style encoder + Qwen3 LLM SA blocks.
                      // Plumbed in PLAN #89 (May 2026); compute-graph
                      // wiring lands per backend in #86.
+
+    // Default CRISPASR_QWEN3_VIEW_KV to on for every CPU, not only Apple's. Off
+    // by default; for callers with long contexts.
+    bool view_kv_on_cpu;
 };
 
 struct qwen3_asr_context_params qwen3_asr_context_default_params(void);
@@ -128,6 +132,12 @@ float* qwen3_asr_run_llm_from_embeds(struct qwen3_asr_context* ctx, const float*
 
 // Allocate the KV cache. Call once per context, before the first kv call.
 bool qwen3_asr_kv_init(struct qwen3_asr_context* ctx, int max_ctx);
+
+// Grow the cache to at least max_ctx positions and keep what it holds, so a
+// long decode can start small instead of allocating its worst case up front
+// (qwen3_asr_kv_init discards the contents when it grows). On failure the old
+// cache stays valid and false is returned.
+bool qwen3_asr_kv_grow(struct qwen3_asr_context* ctx, int max_ctx);
 
 // Reset the cache pointer to 0 (does NOT zero memory). Call at the start of
 // each new utterance.

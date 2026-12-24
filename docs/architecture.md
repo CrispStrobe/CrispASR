@@ -1180,6 +1180,43 @@ Encoder output padded to 3000 frames (Whisper 30s convention).
 at fixed intervals between audio frame embeddings. Supports custom prompts
 via `--prompt` / `set_ask()` for audio understanding tasks beyond ASR.
 
+### dots-scribe
+
+dots.scribe-mini (dots-studio/dots.scribe-mini, Apache-2.0): speaker-attributed,
+timestamped transcription of Mandarin and English meetings, overlapping speech
+included, in one pass. The network is Qwen3-ASR-1.7B (audio 24L d=1024, Qwen3
+LLM 28L d=2048, own `lm_head`, 81 920-token context) and runs on
+`src/qwen3_asr.cpp` with 8 s encoder attention windows. `src/dots_scribe.cpp`
+and the weight-free `src/core/dots_scribe_format.h` add the rest:
+
+- **Second markers.** Every 2 s a bare integer ("0", "2", "4", ...) stands
+  between the audio placeholders, before slot `ceil(s / (duration / slots))`.
+- **Fixed prompt.** A Chinese system and user turn, stored in the GGUF as token
+  ids because the C++ pre-tokenizer splits Chinese punctuation differently from
+  Qwen's. `--ask`, `--hotwords` and `-l` have no effect.
+- **Constrained greedy decode.** A byte-level state machine admits only
+  `{"speaker_count":N,"segments":[{"speaker":"speaker_K","start_s":..,"end_s":..,"text":".."},..]}`
+  and upstream's loop suppressor lowers the logit of a token that would continue
+  a repetition inside a text value, or a third identical segment.
+- **Whole-clip input.** Speakers are numbered within one pass, so the CLI does
+  not slice the audio. A pass takes up to 40 minutes (upstream recommends 20).
+  Longer audio is split at quiet points into passes of at most 20 minutes, and
+  each pass numbers its speakers on from the one before: one person gets a new
+  number in each.
+
+Convert with `models/convert-dots-scribe-to-gguf.py`; `crispasr-quantize`
+applies the Qwen3-ASR recipe. Q8_0 is the one to use: Q4_K merged
+overlapping turns and mislabelled a speaker on one of two test clips. Reference: `tools/dump_reference.py --backend
+dots-scribe`, compared by `crispasr-diff dots-scribe`.
+`CRISPASR_DOTS_SCRIBE_BENCH=1` prints stage times.
+
+```bash
+hf download dots-studio/dots.scribe-mini --local-dir dots.scribe-mini
+python models/convert-dots-scribe-to-gguf.py --input dots.scribe-mini --output dots-scribe-mini-f16.gguf
+crispasr-quantize dots-scribe-mini-f16.gguf dots-scribe-mini-q8_0.gguf q8_0
+crispasr -m dots-scribe-mini-q8_0.gguf -f meeting.wav -osrt
+```
+
 ### moss-diarize
 
 Joint ASR + speaker diarization + timestamps in a single 0.9B model

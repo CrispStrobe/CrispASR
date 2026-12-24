@@ -11,6 +11,7 @@ when unavailable. Word confidence retains its existing fallback of `1.0`.
 | --- | --- | --- |
 | Cohere | Transcript and native token stream | Existing runtime estimates, matching CLI token metadata; not forced alignment |
 | Parakeet | Shared CLI/session orchestration with words and tokens | Backend TDT timings; available tokens are retained |
+| dots.scribe-mini | Native parsed timestamp/speaker segments | Native segment times; no word/token timings |
 | MOSS-Transcribe-Diarize | Native parsed timestamp/speaker segments | Native segment times; no word/token timings exposed by this backend |
 | VibeVoice | Parsed native utterances and speaker labels | Native utterance times; word/token times unavailable |
 

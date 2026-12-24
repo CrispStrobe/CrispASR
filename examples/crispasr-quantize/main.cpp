@@ -668,7 +668,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // F16 outright — same drift class as the canary/mini-omni2 encoder
     // carve-outs at ~half their size cost. CRISPASR_QWEN3ASR_QUANT_AUDIO=1
     // quantizes audio.* at the target type anyway (A/B gate).
-    const bool is_qwen3_asr = (arch == "qwen3asr" || arch == "qwen3-asr");
+    // dots_scribe is a Qwen3-ASR-1.7B fine-tune with the same tensors.
+    const bool is_qwen3_asr = (arch == "qwen3asr" || arch == "qwen3-asr" || arch == "dots_scribe");
     const bool qwen3asr_quant_audio = []() {
         const char* e = std::getenv("CRISPASR_QWEN3ASR_QUANT_AUDIO");
         return e && *e && *e != '0';

@@ -1559,7 +1559,7 @@ extern "C" qwen3_asr_context* qwen3_asr_init_from_file(const char* path, qwen3_a
     if (core_cpu_backend::is_cpu(ctx->backend)) {
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     }
-    ctx->view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_QWEN3_VIEW_KV");
+    ctx->view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_QWEN3_VIEW_KV", params.view_kv_on_cpu);
 
     if (!qwen3_asr_load_model(ctx->model, ctx->vocab, path, ctx->backend, ctx->backend_cpu)) {
         qwen3_asr_free(ctx); // frees the backends this ctx already owns
@@ -2131,6 +2131,55 @@ extern "C" bool qwen3_asr_kv_init(qwen3_asr_context* ctx, int max_ctx) {
         fprintf(stderr, "qwen3_asr: kv cache %d MiB (head_dim=%d max_ctx=%d n_kv=%d n_layers=%d)\n",
                 (int)((kbytes + vbytes) / 1048576), hd, max_ctx, n_kv, n_lay);
     }
+    return true;
+}
+
+extern "C" bool qwen3_asr_kv_grow(qwen3_asr_context* ctx, int max_ctx) {
+    if (!ctx || max_ctx <= 0)
+        return false;
+    if (!ctx->kv_k || ctx->kv_max_ctx >= max_ctx)
+        return qwen3_asr_kv_init(ctx, max_ctx);
+
+    ggml_context* old_ctx = ctx->kv_ctx;
+    ggml_backend_buffer_t old_buf = ctx->kv_buf;
+    std::vector<ggml_tensor*> old_k = std::move(ctx->kv_k_l), old_v = std::move(ctx->kv_v_l);
+    const int old_max = ctx->kv_max_ctx, n_used = ctx->kv_n_used;
+
+    // Detach the old cache so kv_init allocates a second one beside it.
+    ctx->kv_ctx = nullptr;
+    ctx->kv_buf = nullptr;
+    ctx->kv_k = ctx->kv_v = nullptr;
+    ctx->kv_max_ctx = 0;
+    if (!qwen3_asr_kv_init(ctx, max_ctx)) {
+        if (ctx->kv_ctx)
+            ggml_free(ctx->kv_ctx);
+        ctx->kv_ctx = old_ctx;
+        ctx->kv_buf = old_buf;
+        ctx->kv_k_l = std::move(old_k);
+        ctx->kv_v_l = std::move(old_v);
+        ctx->kv_k = ctx->kv_k_l[0];
+        ctx->kv_v = ctx->kv_v_l[0];
+        ctx->kv_max_ctx = old_max;
+        ctx->kv_n_used = n_used;
+        return false;
+    }
+
+    // (head_dim, ctx, n_kv): the first n_used rows of every head are live.
+    std::vector<uint8_t> rows;
+    auto copy = [&](ggml_tensor* from, ggml_tensor* to) {
+        rows.resize((size_t)n_used * from->nb[1]);
+        for (int64_t h = 0; h < from->ne[2] && !rows.empty(); h++) {
+            ggml_backend_tensor_get(from, rows.data(), (size_t)h * from->nb[2], rows.size());
+            ggml_backend_tensor_set(to, rows.data(), (size_t)h * to->nb[2], rows.size());
+        }
+    };
+    for (size_t il = 0; il < old_k.size(); il++) {
+        copy(old_k[il], ctx->kv_k_l[il]);
+        copy(old_v[il], ctx->kv_v_l[il]);
+    }
+    ctx->kv_n_used = n_used;
+    ggml_backend_buffer_free(old_buf);
+    ggml_free(old_ctx);
     return true;
 }
 

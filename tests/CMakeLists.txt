@@ -6900,6 +6900,19 @@ target_link_libraries(test-mt-sidon-plan PRIVATE Catch2::Catch2WithMain)
 target_compile_features(test-mt-sidon-plan PRIVATE cxx_std_17)
 catch_discover_tests(test-mt-sidon-plan PROPERTIES LABELS "unit")
 
+# ─── test-dots-scribe-format — prompt markers, JSON grammar, loop guard, parser (hermetic, unit)
+add_executable(test-dots-scribe-format test-dots-scribe-format.cpp)
+target_include_directories(test-dots-scribe-format PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-format PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-dots-scribe-format PROPERTIES LABELS "unit")
+
+add_executable(test-dots-scribe-live test_dots_scribe_live.cpp)
+target_include_directories(test-dots-scribe-live PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-live PRIVATE Catch2::Catch2WithMain qwen3_asr crispasr-lib)
+catch_discover_tests(test-dots-scribe-live
+    TEST_SPEC "[dots-scribe-live]"
+    PROPERTIES LABELS live SKIP_RETURN_CODE 4 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 # ─── test-arch-backend-map — general.architecture → backend table (hermetic, unit)
 # Guards issue #335: the C ABI and the CLI each had their own copy of this map
 # and they drifted, so Session::open() could not open models the CLI could.
