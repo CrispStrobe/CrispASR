@@ -21,6 +21,22 @@ seconds, one run each. "Before" sets `CRISPASR_VIEW_KV=0`,
   4 and 0. Averaged over 32 such inputs the two encoders agree within noise.
 - Not run: GPU, ARM, F16 weights.
 
+## Dia on x86 CPU — 24 December 2026
+
+Dia 1.6B F16, 4 threads (AVX-512 VNNI Xeon VM), one 12.3 s utterance (1,074
+decoder steps, seed 7), order before, after, after, before. "Before" is the build
+without the change. The logits of every step are byte-identical.
+
+| | before | after |
+|---|---:|---:|
+| Whole CLI run, s | 357.1, 363.0 | 152.4, 146.0 |
+| Decoder, s | 334.5, 339.4 | 130.2, 123.4 |
+| Peak memory, MB | 7587 | 5606 |
+
+- Uploading the history took 40 s of the old decoder time; most of the rest of the
+  gain is copies, repeats and transposes of the self- and cross-attention caches.
+- Not run: GPU, where the old path stays the default.
+
 ## Decoder K/V views, speech synthesis and more ASR, on x86 CPU — 24 December 2026
 
 `CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run

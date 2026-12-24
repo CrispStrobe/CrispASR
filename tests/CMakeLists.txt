@@ -5706,6 +5706,21 @@ catch_discover_tests(test-view-kv
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-decoder-kv-views — core/decoder_kv_views.h: in-place caches, parity ─
+add_executable(test-decoder-kv-views test-decoder-kv-views.cpp)
+target_include_directories(test-decoder-kv-views PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-decoder-kv-views PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-decoder-kv-views
+    TEST_SPEC "[unit][decoder_kv_views]"
+    PROPERTIES LABELS "unit;attention"
+)
+
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
 target_include_directories(test-core-adaln PRIVATE

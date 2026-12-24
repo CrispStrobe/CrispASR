@@ -1,3 +1,13 @@
+## 2026-12-24 — Dia: 2.4× faster on CPU, with 2 GB less memory
+
+- Dia kept both decoder caches in host memory and rebuilt, uploaded, repeated
+  and transposed them on every step. On CPUs they now stay in backend buffers
+  and are read in place (`src/core/decoder_kv_views.h`); `CRISPASR_VIEW_KV=0`
+  restores the host path, which GPUs and the diagnostic dumps still use.
+- Logits are byte-identical over a whole 12 s utterance (1,074 steps), which
+  takes 146–152 s instead of 357–363. [Timings](PERFORMANCE.md#dia-on-x86-cpu--24-december-2026).
+- Loading no longer allocates and clears a 1.8 GB cache that nothing read.
+
 ## 2026-12-24 — Decoder K/V views for speech synthesis on CPU
 
 - zonos, bark, qwen3-tts, csm, chatterbox, miotts, omniasr-llm and kyutai-stt
