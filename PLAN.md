@@ -18,6 +18,21 @@
     only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
     differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
 
+### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
+
+- [ ] **XLB02 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, after PR #751).**
+  `--translate-batch` for PLaMo 3 Translate, which has no chat template and so
+  cannot use `crispasr_chat_generate_many`: a raw-prompt twin of it in the chat
+  C ABI, bound in all eight languages. PLaMo 3 has a sliding attention window,
+  which `generate_many` refuses today; check first that its full-size cache
+  makes sharing safe. **DoD:** context, glossary and style work in a batch;
+  `--translate-history` keeps going one by one; reply order, over-long prompts
+  and aborts tested; time and chrF at 1, 4, 8 and 16.
+- [ ] **XLB03 (P2; CLAIMED, needs a GPU).** Measure
+  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU.
+  **DoD:** time and text against the defaults, live drafts and files; decides
+  whether reuse becomes the default.
+
 ### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
 
 **Decision and scope (user, 2026-12-20).** CrispASR/CrispAudio must not depend
@@ -1006,7 +1021,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   multi-paragraph synthesis with drift and resource metrics. Never bypass
   existing cloning authorization or expose reference audio in diagnostics.
 
-- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
   Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
   and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
   separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
@@ -1020,7 +1035,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   artifacts with notices, no automatic download/default switch before
   approval. Unreleased production fine-tune is out of scope.
 
-- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
   Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
   architecture/config and codec compatibility; reuse native MOSS delay
   transformer and codec primitives where actually equivalent. Implement
