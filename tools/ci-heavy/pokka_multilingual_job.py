@@ -101,11 +101,30 @@ def snapshot():
                                   local_dir=str(SCR / "bgub-pokka")))
 
 
-def model_tensor_hashes(path):
+# Derived at conversion time with torch (convert-pokka-to-gguf.py compute_t_const): last-bit differences across
+# CPUs / torch builds are expected, so it is compared numerically; every checkpoint tensor must be byte-identical.
+DERIVED = {"flow_lm.flow_net.t_const"}
+
+
+def compare_model_tensors(old_path, new_path):
+    """-> list of problems (empty = identical except tolerated derived-tensor rounding)."""
     import gguf
-    r = gguf.GGUFReader(str(path))
-    return {t.name: (t.tensor_type.name, hashlib.sha256(bytes(t.data)).hexdigest()) for t in r.tensors
-            if not t.name.startswith("frontend.")}
+    import numpy as np
+    ro, rn = gguf.GGUFReader(str(old_path)), gguf.GGUFReader(str(new_path))
+    old = {t.name: t for t in ro.tensors if not t.name.startswith("frontend.")}
+    new = {t.name: t for t in rn.tensors if not t.name.startswith("frontend.")}
+    bad = [f"missing {k}" for k in sorted(set(old) ^ set(new))]
+    for k in sorted(set(old) & set(new)):
+        a, b = old[k], new[k]
+        if a.tensor_type != b.tensor_type or list(a.shape) != list(b.shape):
+            bad.append(f"{k}: type/shape {a.tensor_type.name}{list(a.shape)} != {b.tensor_type.name}{list(b.shape)}")
+        elif k in DERIVED:
+            d = float(np.max(np.abs(np.asarray(a.data, np.float64) - np.asarray(b.data, np.float64))))
+            if d > 1e-6:
+                bad.append(f"{k}: max|d| {d:.3e} > 1e-6")
+        elif hashlib.sha256(bytes(a.data)).digest() != hashlib.sha256(bytes(b.data)).digest():
+            bad.append(f"{k}: bytes differ")
+    return bad
 
 
 def convert(root, bindir, res):
@@ -130,11 +149,12 @@ def convert(root, bindir, res):
         f32.unlink()
         for q, f in out.items():
             old = Path(hf_hub_download(repo, f.name, local_dir=str(SCR / "v1" / key)))
-            same = model_tensor_hashes(old) == model_tensor_hashes(f)
+            problems = compare_model_tensors(old, f)
+            same = not problems
             res["convert"][f"{key}/{q}"] = {"file": f.name, "bytes": f.stat().st_size, "sha256": sha256(f),
-                                            "model_tensors_identical_to_v1": same}
+                                            "model_tensors_identical_to_v1": same, "problems": problems[:20]}
             old.unlink()
-            print(f"convert {key}/{q}: model tensors identical to v1: {same}", flush=True)
+            print(f"convert {key}/{q}: model tensors identical to v1: {same} {problems[:8]}", flush=True)
             if not same:
                 raise SystemExit(f"{f.name}: model tensors differ from the published v1 file")
             save(res)
