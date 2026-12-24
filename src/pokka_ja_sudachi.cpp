@@ -7,7 +7,9 @@
 #include "core/crispasr_sha256.h"
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
+#include <iterator>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -214,22 +216,42 @@ bool parse_cat(const std::string& s, uint32_t& out) { // impl FromStr for Catego
     return true;
 }
 
-std::vector<std::string> split_ws(const std::string& line) {
+bool rust_whitespace(char32_t c) { // char::is_whitespace (Unicode White_Space)
+    return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+std::vector<std::string> split_ws(const std::string& line) { // str::split_whitespace
+    std::vector<char32_t> cps;
+    std::vector<size_t> offs;
+    decode_utf8(line, cps, offs);
     std::vector<std::string> cols;
-    std::istringstream is(line);
-    std::string c;
-    while (is >> c)
-        cols.push_back(c);
+    size_t start = std::string::npos;
+    for (size_t i = 0; i <= cps.size(); i++) {
+        const bool ws = i == cps.size() || rust_whitespace(cps[i]);
+        const size_t b = i < cps.size() ? offs[i] : line.size();
+        if (ws && start != std::string::npos) {
+            cols.push_back(line.substr(start, b - start));
+            start = std::string::npos;
+        } else if (!ws && start == std::string::npos)
+            start = b;
+    }
     return cols;
 }
 
-std::string trim(const std::string& s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char)s[b]))
+std::string trim(const std::string& s) { // str::trim
+    std::vector<char32_t> cps;
+    std::vector<size_t> offs;
+    decode_utf8(s, cps, offs);
+    size_t b = 0, e = cps.size();
+    while (b < e && rust_whitespace(cps[b]))
         b++;
-    while (e > b && std::isspace((unsigned char)s[e - 1]))
+    while (e > b && rust_whitespace(cps[e - 1]))
         e--;
-    return s.substr(b, e - b);
+    if (b == e)
+        return std::string();
+    const size_t bb = offs[b], eb = e < cps.size() ? offs[e] : s.size();
+    return s.substr(bb, eb - bb);
 }
 
 std::vector<std::string> read_lines(const std::string& path) {

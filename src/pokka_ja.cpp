@@ -1717,8 +1717,8 @@ static void modify_kanji_yomi(Mecab* mecab, const Sudachi& sudachi, const u32& t
 std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_vanilla, const Options& opt) {
     if (use_vanilla) // I: run_frontend(use_vanilla=True): no normalizers, no restore / numeral rules, no passes
         return run_njd_from_mecab(run_mecab(text), false, false);
-    // I: run_frontend -- the pre-normalizers and the kaomoji path are not ported yet (kUnported); for Pokka's
-    // Japanese-script spans they are verified not to fire (tools/pokka_ja_parity.py corpus run).
+    // I: run_frontend: the pre-normalizers, then MeCab/NJD. The kaomoji path is not ported: it cannot start inside
+    // Pokka's Japanese-script spans, which assert_no_kaomoji_trigger enforces.
     u32 t = U(text);
     assert_no_kaomoji_trigger(t);
     if (!skipped(&opt, "normalize_kanji_iteration_marks"))
@@ -1736,8 +1736,8 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         throw;
     }
     g_opt = nullptr;
-    // I: apply_postprocessing (no Sudachi / 何 model / marine / iu / pron reverts; no protected readings without
-    // a user dictionary)
+    // I: apply_postprocessing with upstream's defaults (Sudachi when loaded; no marine / iu / pron reverts, which are
+    // off by default; no protected readings without a user dictionary)
     struct Before {
         std::string read, pron;
     };

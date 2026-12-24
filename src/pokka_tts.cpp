@@ -32,6 +32,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <chrono>
 #include <cmath>
