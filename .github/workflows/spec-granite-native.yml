@@ -40,8 +40,8 @@ jobs:
           cmake --build granite-build --target spec-granite-native -j 4
       - name: Reference dependencies and permissive FLEURS inputs
         run: |
-          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install transformers==5.16.0 huggingface_hub datasets
+          python -m pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==5.16.0 huggingface_hub==1.33.0 datasets==5.2.0
           python -m pip freeze
           python tools/spec-granite-native/fetch_audio.py granite-audio
       - name: Resident native versus official pinned Transformers

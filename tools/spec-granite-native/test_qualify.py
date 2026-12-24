@@ -9,6 +9,7 @@ import unittest
 from types import SimpleNamespace
 import wave
 
+from fetch_audio import pcm16_wav
 from qualify import check_info, compare, parse_native, pcm
 
 
@@ -19,6 +20,29 @@ class Tests(unittest.TestCase):
         for license_, rev in [("cc-by-nc-4.0", None), ("apache-2.0", "b" * 40)]:
             with self.assertRaises(ValueError):
                 check_info(info, license_, rev)
+
+    def test_dataset_licence(self):
+        card = SimpleNamespace(license=["cc-by-4.0"])
+        info = SimpleNamespace(id="fixture", sha="a" * 40, card_data=card)
+        self.assertEqual(check_info(info, "cc-by-4.0", "a" * 40), info.sha)
+        for card.license in (None, [], ["cc-by-4.0", "cc-by-nc-4.0"], ["cc-by-nc-4.0"]):
+            with self.assertRaises(ValueError):
+                check_info(info, "cc-by-4.0")
+
+    def test_fleurs_wav(self):
+        def riff(data, rate=16000):
+            fmt = struct.pack("<HHIIHH", 3, 1, rate, rate * 4, 4, 32)
+            chunks = b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data
+            return b"RIFF" + struct.pack("<I", len(chunks) + 4) + b"WAVE" + chunks
+        data = struct.pack("<ffff", -1.0, -0.5, 0.25, 1.0) * 4000
+        converted = pcm16_wav(riff(data))
+        self.assertEqual(pcm16_wav(converted), converted)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "clip.wav"
+            path.write_bytes(converted)
+            self.assertEqual(pcm(path)[:4].tolist(), [-1, -0.5, 0.25, 32767 / 32768])
+        for bad in (riff(data)[:-1], riff(data, 8000), riff(data[:-4]), riff(struct.pack("<f", float("nan")) * 16000)):
+            self.assertIsNone(pcm16_wav(bad))
 
     def test_exact(self):
         self.assertTrue(compare(" Grüße! ", "Grüße!"))

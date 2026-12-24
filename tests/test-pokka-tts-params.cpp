@@ -4,6 +4,7 @@
 // audible output while every diff stage stays green (wrong temperature = different noise scale, wrong
 // pause = different timing), so they are pinned here. Opening a missing file must fail cleanly.
 
+#include "pokka_frontend.h"
 #include "pokka_tts.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,7 +17,11 @@ TEST_CASE("pokka-tts: default params are upstream's", "[unit][pokka]") {
     CHECK(p.min_steps_before_eos == 6);
     CHECK(p.steps_after_eos == 2);
     CHECK(p.max_steps == 300);
-    CHECK(p.max_tokens_per_chunk == 280);
+    // 0 = upstream's per-language default_max_tokens (chunking.rs): 280, 110 for Cantonese
+    CHECK(p.max_tokens_per_chunk == 0);
+    CHECK(pokka_fe::default_max_tokens("en") == 280);
+    CHECK(pokka_fe::default_max_tokens("de") == 280);
+    CHECK(pokka_fe::default_max_tokens("yue") == 110);
     CHECK(p.min_tokens_per_chunk == 25);
     CHECK(p.trim_silence);
     CHECK(p.pause_samples == 5280);            // round(0.22 * 24000)

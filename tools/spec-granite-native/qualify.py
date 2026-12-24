@@ -14,6 +14,8 @@ import wave
 IBM = "ibm-granite/granite-speech-5.0-470m-turboctc"
 IBM_REV = "1dd23f46f6d4e6eae2531982ba2e33220086dd97"
 GGUF = "vladers/granite-speech-5.0-470m-turboctc-GGUF"
+GGUF_REV = "88845afaa7beadca4b9ec545df0dd7332349ab88"
+FLEURS_REV = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 GGUF_FILE = "granite-speech-5.0-470m-turboctc-Q8_0.gguf"
 RUNTIME_REV = "fcdf11ce393741db1bf7a84c9d3b6d74c6684866"
 
@@ -24,7 +26,7 @@ def sha(path):
 
 
 def check_info(info, license_, revision=None):
-    if (getattr(info.card_data, "license", None) != license_
+    if (getattr(info.card_data, "license", None) not in (license_, [license_])
             or not re.fullmatch(r"[a-f0-9]{40}", info.sha or "")
             or (revision and info.sha != revision)):
         raise ValueError(f"{info.id}: unverified licence or revision")
@@ -50,10 +52,10 @@ def acquire(root):
 
     original = model_info(IBM, revision=IBM_REV, files_metadata=True)
     check_info(original, "apache-2.0", IBM_REV)
-    conversion = model_info(GGUF, files_metadata=True)
-    conversion_rev = check_info(conversion, "apache-2.0")
+    conversion = model_info(GGUF, revision=GGUF_REV, files_metadata=True)
+    conversion_rev = check_info(conversion, "apache-2.0", GGUF_REV)
     card = Path(hf_hub_download(GGUF, "README.md", revision=conversion_rev)).read_text()
-    if IBM not in card or IBM_REV[:8] not in card:
+    if IBM not in card or IBM_REV not in card:
         raise ValueError("conversion does not identify the multilingual source revision")
     model_path, model_sha = verified_file(conversion, GGUF_FILE, root / "gguf")
     reference = root / "reference"
@@ -137,7 +139,7 @@ def main():
         if args.clip_receipt:
             receipt = json.loads(args.clip_receipt.read_text())
             if (receipt.get("repo") != "google/fleurs" or receipt.get("license") != "cc-by-4.0"
-                    or not re.fullmatch(r"[a-f0-9]{40}", receipt.get("revision", ""))
+                    or receipt.get("revision") != FLEURS_REV
                     or any(receipt["clips"][lang]["sha256"] != sha(path) for lang, path in args.audio)):
                 raise ValueError("invalid input audio receipt")
             report["audio_attribution"] = receipt

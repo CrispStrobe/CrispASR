@@ -73,8 +73,9 @@ int main(int argc, char **argv) {
         if (status != TRANSCRIBE_OK || !model) {
             throw std::runtime_error("model load failed");
         }
+        std::cerr << "architecture=" << transcribe_model_arch_string(model.get()) << " backend=" << transcribe_model_backend(model.get()) << "\n";
         if (std::string(transcribe_model_arch_string(model.get())) != "granite_speech5_ctc" ||
-            std::string(transcribe_model_backend(model.get())) != "cpu") {
+            std::string(transcribe_model_backend(model.get())) != "CPU") {
             throw std::runtime_error("unexpected architecture or backend");
         }
         transcribe_session_params sp;
@@ -99,7 +100,7 @@ int main(int argc, char **argv) {
                 }
                 std::cout << "SPEC_GRANITE\t" << i - 4 << '\t' << rep << '\t'
                           << std::setprecision(17) << std::chrono::duration<double, std::milli>(end - begin).count() << '\t';
-                hex_text(transcribe_full_text(session.get()));
+                hex_text(transcribe_raw_text(session.get()));
                 std::cout << '\n' << std::flush;
             }
         }

@@ -38,7 +38,7 @@ const char *transcribe_model_arch_string(const transcribe_model *) {
     return std::getenv("MOCK_WRONG_ARCH") ? "wrong" : "granite_speech5_ctc";
 }
 const char *transcribe_model_backend(const transcribe_model *) {
-    return std::getenv("MOCK_WRONG_BACKEND") ? "cuda" : "cpu";
+    return std::getenv("MOCK_WRONG_BACKEND") ? "cuda" : "CPU";
 }
 transcribe_status transcribe_session_init(transcribe_model *, const transcribe_session_params *p,
                                           transcribe_session **out) {
@@ -59,7 +59,7 @@ transcribe_status transcribe_run(transcribe_session *p, const float *pcm, int n,
     p->text = pcm[0] > 0 ? "Hello!" : "Grüße\tWelt.";
     return TRANSCRIBE_OK;
 }
-const char *transcribe_full_text(const transcribe_session *p) {
+const char *transcribe_raw_text(const transcribe_session *p) {
     return p->text.c_str();
 }
 }
