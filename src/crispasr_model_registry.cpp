@@ -1442,26 +1442,26 @@ constexpr Entry k_registry[] = {
     // Apache-2.0 with per-voice attribution in the GGUF (pokka.voices.*). Parity + roundtrip results:
     // docs/pokka/PLAN.md "Runtime status".
     {"pokka-tts", "pokka-mini-q8_0.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-q8_0.gguf",
-     "~207 MB", nullptr, nullptr, nullptr,
+     "~232 MB", nullptr, nullptr, nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},
-    {"pokka-tts", "pokka-mini-q4_k.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-q4_k.gguf", "~167 MB", nullptr, nullptr,
+    {"pokka-tts", "pokka-mini-q4_k.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-q4_k.gguf", "~192 MB", nullptr, nullptr,
      nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},
-    {"pokka-tts", "pokka-mini-f16.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-f16.gguf", "~274 MB", nullptr, nullptr,
+    {"pokka-tts", "pokka-mini-f16.gguf", "https://huggingface.co/cstr/pokka-mini-GGUF/resolve/main/pokka-mini-f16.gguf", "~299 MB", nullptr, nullptr,
      nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},
-    {"pokka-tts", "pokka-q8_0.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-q8_0.gguf", "~552 MB", nullptr, nullptr,
+    {"pokka-tts", "pokka-q8_0.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-q8_0.gguf", "~577 MB", nullptr, nullptr,
      nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},
-    {"pokka-tts", "pokka-q4_k.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-q4_k.gguf", "~358 MB", nullptr, nullptr,
+    {"pokka-tts", "pokka-q4_k.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-q4_k.gguf", "~384 MB", nullptr, nullptr,
      nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},
-    {"pokka-tts", "pokka-f16.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-f16.gguf", "~896 MB", nullptr, nullptr,
+    {"pokka-tts", "pokka-f16.gguf", "https://huggingface.co/cstr/pokka-GGUF/resolve/main/pokka-f16.gguf", "~922 MB", nullptr, nullptr,
      nullptr,
      "Apache-2.0 (weights); voice presets CC0-1.0 / CC-BY-4.0 / Apache-2.0, attribution required (see "
      "https://huggingface.co/bgub/pokka)"},

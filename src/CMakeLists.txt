@@ -2458,6 +2458,8 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(pokka-frontend STATIC
             pokka_frontend.h pokka_frontend.cpp pokka_normalize.cpp pokka_frontend_util.h
+            pokka_normalize_internal.h pokka_normalize_fr.cpp pokka_normalize_es.cpp pokka_normalize_pt.cpp
+            pokka_normalize_de.cpp pokka_normalize_cs.cpp pokka_normalize_zh.cpp
             pokka_regex.h pokka_regex.cpp pokka_unicode.h pokka_unicode.cpp pokka_unicode_data.h pokka_rng.h)
 set_target_properties(pokka-frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-frontend PUBLIC .)
