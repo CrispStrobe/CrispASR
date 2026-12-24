@@ -7030,6 +7030,9 @@ if (TARGET pokka-ja)
 # pokka-ja-dump: Japanese spans -> JSON lines of MeCab features / NJD / labels / tokens (tools/pokka_ja_parity.py).
 add_executable(pokka-ja-dump pokka-ja-dump.cpp)
 target_link_libraries(pokka-ja-dump PRIVATE pokka-ja)
+# pokka-ja-sudachi-dump: lines -> JSON of the Sudachi port's mode C morphemes (tools/pokka_ja_parity.py --sudachi).
+add_executable(pokka-ja-sudachi-dump pokka-ja-sudachi-dump.cpp)
+target_link_libraries(pokka-ja-sudachi-dump PRIVATE pokka-ja)
 endif()
 endif()
 if (TARGET pokka-tts)

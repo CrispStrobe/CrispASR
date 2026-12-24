@@ -285,3 +285,35 @@ TEST_CASE("pokka-tts: Japanese through the Open JTalk dictionary companion", "[p
     pokka_tts_pcm_free(pcm);
     pokka_tts_free(ctx);
 }
+
+TEST_CASE("pokka-tts: Japanese homographs through the Sudachi companion", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    const char* dict = std::getenv("CRISPASR_POKKA_JA_DICT");
+    const char* sudachi = std::getenv("CRISPASR_POKKA_JA_SUDACHI");
+    if (!model || !*model || !exists(model) || !dict || !*dict || !exists(dict) || !sudachi || !*sudachi ||
+        !exists(sudachi)) {
+        SKIP("CRISPASR_MODEL_POKKA / CRISPASR_POKKA_JA_DICT / CRISPASR_POKKA_JA_SUDACHI not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    CHECK(pokka_tts_needs_japanese_sudachi(ctx, "風", "ja") == 0); // discovered through the environment
+    // upstream (pokka 1.0.5 + pyopenjtalk-plus 0.4.1.post11 + SudachiPy 0.7.0) reads the second 風 as フウ: Sudachi's
+    // homograph pass; without Sudachi it would stay カゼ (…, 11816, 11833, 11848, …)
+    const std::vector<int32_t> expected = {11978, 11816, 11833, 11817, 11900, 11824, 11888, 11847, 11900,
+                                           11858, 11811, 11848, 11900, 11858, 11899, 11820, 11900};
+    std::vector<int32_t> ids(64);
+    const int n = pokka_tts_encode_text(ctx, "風がこんな風に吹く", "ja", nullptr, ids.data(), (int)ids.size());
+    REQUIRE(n == (int)expected.size());
+    ids.resize((size_t)n);
+    CHECK(ids == expected);
+    pokka_tts_free(ctx);
+}
