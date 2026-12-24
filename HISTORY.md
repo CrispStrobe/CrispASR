@@ -1,4 +1,4 @@
-## 2026-12-23 — Hy-MT3 translation LLMs
+## 2026-12-24 — Hy-MT3 translation LLMs
 
 - `--translate-model hy-mt3 | hy-mt3-7b | hy-mt3-30b-a3b`: Tencent's own GGUFs
   (Apache-2.0, 102 languages) for `--text`, file and live translation. The
@@ -23,6 +23,14 @@
   to 8 whatever it said.
 - A chat generation ended by a stop sequence no longer leaves a token in the
   session history that was never decoded into the cache.
+
+## 2026-12-24 — Numbers of 13 to 15 digits no longer crash German, French and Spanish speech
+
+- `expand()` in `num2words_de.h`, `num2words_fr.h` and `num2words_es.h` read past the
+  end of the word table for them, for example for an ISBN. They are now read digit
+  by digit, like longer ones and like Russian.
+- German reads dates, times, ranges, fractions and prices naturally (#753). A
+  noun after "der 2.4." keeps it from being read as a date.
 
 ## 2026-12-23 — Faster matrix products in browser builds, default off
 

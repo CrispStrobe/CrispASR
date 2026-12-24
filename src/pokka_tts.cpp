@@ -5,8 +5,8 @@
 //   sandwich, gated attention, value residual, QK-norm, interleaved RoPE, GQA)   §3 Prefix-LM mask
 //   §4 out_norm / EOS / 1-step LSD flow head   §5 generation loop   §6 Pokka Vocos + 4-quarter iSTFT.
 //
-// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing; CRISPASR_POKKA_STEP_GRAPH=1 reuses one cached decode graph
-// per 32-position KV bucket instead of rebuilding it every frame; CRISPASR_POKKA_ISTFT=cpu uses the CPU DFT
+// Env: CRISPASR_POKKA_DEBUG=1 per-chunk timing; CRISPASR_POKKA_STEP_GRAPH=0 rebuilds the decode graph every
+// frame (legacy) instead of reusing one cached graph per 32-position KV bucket; CRISPASR_POKKA_ISTFT=cpu uses the CPU DFT
 // instead of the in-graph iSTFT GEMM.
 
 #include "pokka_tts.h"
@@ -171,7 +171,7 @@ struct pokka_tts_context {
         ggml_tensor *z = nullptr, *eos = nullptr, *lat = nullptr;
     } sg;
     ggml_gallocr_t ga_step = nullptr;
-    bool step_graph = false; // CRISPASR_POKKA_STEP_GRAPH=1: cached decode graph (default after the CPU bench)
+    bool step_graph = true; // CRISPASR_POKKA_STEP_GRAPH=0: rebuild the decode graph every frame (legacy)
 };
 
 // ===========================================================================
@@ -388,7 +388,7 @@ static bool load_model(pokka_tts_context* c, const char* path) {
         ggml_backend_tensor_set(c->irfft_basis, bs.data(), 0, bs.size() * sizeof(float));
     }
     if (const char* e = std::getenv("CRISPASR_POKKA_STEP_GRAPH"))
-        c->step_graph = std::strcmp(e, "1") == 0;
+        c->step_graph = std::strcmp(e, "0") != 0;
     if (const char* e = std::getenv("CRISPASR_POKKA_ISTFT"))
         c->istft_graph = std::strcmp(e, "cpu") != 0;
     // Mimi encoder (optional: only GGUFs converted with it support cloning)
