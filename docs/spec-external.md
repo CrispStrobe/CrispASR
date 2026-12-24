@@ -7,6 +7,13 @@ tokens, overlength or non-roundtrippable text and fall back to scalar
 verification. Compare every emitted target ID and EOS to ordinary greedy.
 No external draft can directly commit a token.
 
+The Cohere checkpoint uses its standalone SentencePiece space as decoder
+start. When that space is a normal vocabulary piece and distinct from BOS
+and EOS, the adapter can encode it with the tokenizer's byte for ASCII
+space. It checks both token types and spellings. The resulting sequence
+must still exclude the start ID and decode exactly to the trimmed input.
+An unsupported mapping leaves the ordinary rejection path intact.
+
 ## Qualification matrix
 
 | Drafter | Target | Qualification runtime |
@@ -20,14 +27,17 @@ Sources and attribution: [NVIDIA Parakeet v3](https://huggingface.co/nvidia/para
 [IBM Granite TurboCTC](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc),
 [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B), and
 [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0).
-The GGUF variants are conversions published by the CrispASR maintainer.
+The Parakeet, Qwen and Cohere GGUF variants are conversions published by the CrispASR maintainer.
 Retain upstream attribution/licences and quantization notices. The optional
 test harness installs permissive Transformers/PyTorch and uses only the
 official Granite safetensors/config/tokenizer. Remote code execution is
 disabled. No weights, Python runtime dependency, or GPL/AGPL implementation
 is added to the product. Granite TurboCTC is a distinct CTC architecture
-from the existing Granite speech generation backend; the native port is
-still required.
+from the existing Granite speech generation backend. The separate
+[native CPU graph](../tools/spec-granite-ggml/README.md) now runs the
+multilingual Q8_0 conversion against both targets on the same host.
+See the [native measurements](validation/spec-granite-cpu-20261224.md).
+The original matrix above retains its independent Transformers reference.
 
 ## Running the qualification
 
@@ -69,6 +79,8 @@ stage diagnostics rather than end-to-end production acceleration. A
 zero-proposal result may pass parity but is not evidence of utility.
 A failed pair, including a warmup, invalidates the corresponding summary.
 
-Remaining: real-model CI receipts, additional languages and diverse audio
-including long speech, independent native TurboCTC port, measured production
-wall time, memory, throughput and GPU backends. No production flag is enabled.
+The [hosted four-way results](validation/spec-external-cpu-20261224.md)
+and [local native CPU results](validation/spec-granite-cpu-20261224.md)
+cover short EN/DE speech. Remaining work includes more languages, long
+speech, measured production wall time, memory, throughput and GPU backends.
+No production flag is enabled.

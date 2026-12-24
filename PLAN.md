@@ -1,8 +1,9 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-08 native Granite follow-up.** The four external
+**SPEC-08 native Granite follow-up (2026-12-24).** The four external
 draft pairs and SPEC-04/05 synthetic correction control passed short CPU
-tests. SPEC-01/03 broader measurements and SPEC-10 training remain open.
+tests. Native Granite preserved both targets' output but lost time on CPU.
+SPEC-01/03 broader measurements and SPEC-10 training remain open.
 Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -63,15 +64,25 @@ warmups, on one EN and one DE clip at K=8/16. Native Parakeet v3 (CC BY 4.0)
 and the official Granite TurboCTC Transformers reference (Apache-2.0)
 each drafted for Qwen3-ASR 1.7B Q4_K and Cohere 2B Q8_0. Only Granite → Qwen
 beat the scalar baseline in estimated stage time, with K=16 ratios of
-1.224× EN and 1.234× DE including both encoders. Rerun with native Granite
-on the same host, then broaden the corpus and measure tuned production
-wall time. No SpecSpeech source or AGPL dependency used. See the
+1.224× EN and 1.234× DE including both encoders. The hosted jobs ran
+separately. See the same-host native results below.
+No SpecSpeech source or AGPL dependency used. See the
 [protocol](docs/spec-external.md) and [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
 
 **SPEC-08 native Granite / SPEC-06 CPU measurement (2026-12-24, Codex).**
-Independent test-only GGML encoder, frontend and CTC path implemented.
-Validate against the #754 reference and measure both targets with the
-same CPU and weights. Keep the production path disabled.
+The [independent graph](tools/spec-granite-ggml/README.md) passed 21 stages
+per clip and all 271 frame argmax comparisons against #754 on two FLEURS
+clips. Both plain and packed Q8_0 runs matched greedy target IDs and EOS in
+32/32 comparisons each. Repacking cut the median draft from 1,686 to 907 ms,
+still above the Qwen K=16 break-even budgets of 663/691 ms. Cohere saved
+even less decoder time. Keep production off. On 16 additional recordings
+the packed draft agreed with IBM on 15 and the separate Q8 runtime on 14.
+One standalone space collided with Cohere's decoder start ID. A verified
+byte-space encoding retained the exact text check and start-token ban.
+All 32 additional K=16 runs then used proposals and matched greedy IDs and EOS.
+See the [local evidence](docs/validation/spec-granite-cpu-20261224.md).
+Next, benchmark a cheaper draft or shared-encoder head on a wider corpus
+and require a measured win over tuned greedy before enabling any path.
 
 **SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
 `CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
