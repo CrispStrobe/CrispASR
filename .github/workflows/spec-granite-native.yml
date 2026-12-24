@@ -1,0 +1,62 @@
+name: SPEC-08 Granite native reference
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/spec-granite-native/**'
+      - '.github/workflows/spec-granite-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: spec-granite-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    name: Multilingual Granite Q8 native/reference (EN/DE CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: handy-computer/transcribe.cpp
+          ref: fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          path: granite-runtime
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: ABI controls and standalone native CPU build
+        run: |
+          python -m pip install numpy==2.2.6
+          g++ -std=c++17 -Wall -Wextra -Werror -Igranite-runtime/include \
+            tools/spec-granite-native/probe.cpp tools/spec-granite-native/mock.cpp -o mock-granite
+          SPEC_GRANITE_MOCK="$PWD/mock-granite" python tools/spec-granite-native/test_qualify.py -v
+          cmake -S tools/spec-granite-native -B granite-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DTRANSCRIBE_SOURCE="$PWD/granite-runtime"
+          cmake --build granite-build --target spec-granite-native -j 4
+      - name: Reference dependencies and permissive FLEURS inputs
+        run: |
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==5.16.0 huggingface_hub datasets
+          python -m pip freeze
+          python tools/spec-granite-native/fetch_audio.py granite-audio
+      - name: Resident native versus official pinned Transformers
+        run: |
+          python tools/spec-granite-native/qualify.py \
+            --probe granite-build/spec-granite-native --runtime-checkout granite-runtime \
+            --audio en granite-audio/en.wav --audio de granite-audio/de.wav \
+            --clip-receipt granite-audio/audio.json --threads 4 --repeats 3 --output granite-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: granite-native-reference-${{ github.sha }}
+          path: |
+            granite-results/report.json
+            granite-results/native.stdout
+            granite-results/native.stderr
+            granite-audio/audio.json
+          retention-days: 14
