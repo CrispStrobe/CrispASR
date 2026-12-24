@@ -430,6 +430,117 @@ std::vector<std::string> split_kana_mora(const std::string& text) {
     return out;
 }
 
+// _loanword.py restore_loanword_kana
+struct Seg {
+    int start, collapsed, original;
+};
+bool restore_spelling(const u32& surface, const u32& pron, u32& out, std::vector<Seg>& segs) {
+    static const std::vector<std::pair<u32, u32>> kRestore = {
+        {U"ヴャ", U"ビャ"}, {U"ヴュ", U"ビュ"}, {U"ヴョ", U"ビョ"}, {U"ヴァ", U"バ"},   {U"ヴィ", U"ビ"},
+        {U"ヴェ", U"ベ"},   {U"ヴォ", U"ボ"},   {U"ヴ", U"ブ"},     {U"スィ", U"シ"},   {U"ズィ", U"ジ"},
+        {U"テュ", U"チュ"}, {U"デュ", U"ヂュ"}, {U"イェ", U"イエ"}, {U"シィ", U"シー"}, {U"リェ", U"リエ"},
+        {U"ニェ", U"ニエ"}, {U"ヒェ", U"ヒエ"}, {U"ミェ", U"ミエ"}, {U"ビェ", U"ビエ"}, {U"ピェ", U"ピエ"},
+        {U"キェ", U"ケ"},   {U"ギェ", U"ゲ"},   {U"グゥ", U"グウ"}, {U"クゥ", U"クウ"}};
+    auto starts_at = [](const u32& s, const u32& p, size_t off) { return s.compare(off, p.size(), p) == 0; };
+    out.clear();
+    segs.clear();
+    size_t so = 0, po = 0;
+    bool changed = false;
+    while (so < surface.size()) {
+        if (po < pron.size() && pron[po] == U'’') {
+            out += U'’';
+            po++;
+            continue;
+        }
+        const std::pair<u32, u32>* hit = nullptr;
+        for (const auto& r : kRestore)
+            if (starts_at(surface, r.first, so) && starts_at(pron, r.second, po)) {
+                hit = &r;
+                break;
+            }
+        if (hit) {
+            u32 before;
+            for (size_t k = 0; k < po; k++)
+                if (pron[k] != U'’')
+                    before += pron[k];
+            segs.push_back({(int)split_kana_mora(S(before)).size(), (int)split_kana_mora(S(hit->second)).size(),
+                            (int)split_kana_mora(S(hit->first)).size()});
+            out += hit->first;
+            so += hit->first.size();
+            po += hit->second.size();
+            changed = true;
+            continue;
+        }
+        const char32_t sc = surface[so];
+        if ((sc == U'イ' || sc == U'ウ') && po < pron.size() && pron[po] == U'ー') {
+            out += U'ー';
+            so++;
+            po++;
+            continue;
+        }
+        if (!(po < pron.size() && pron[po] == sc))
+            return false;
+        out += sc;
+        so++;
+        po++;
+    }
+    if (po < pron.size() && pron[po] == U'’') {
+        out += U'’';
+        po++;
+    }
+    return po == pron.size() && changed;
+}
+
+void restore_loanword_kana(std::vector<Feature>& fs) {
+    long head = -1;
+    int phrase_mora_offset = 0;
+    for (size_t index = 0; index < fs.size(); index++) {
+        Feature& f = fs[index];
+        if (head < 0 || f.chain_flag != 1) {
+            head = (long)index;
+            phrase_mora_offset = 0;
+        } else {
+            phrase_mora_offset += fs[index - 1].mora_size;
+        }
+        if (f.is_reading_protected || !is_katakana_word(f.string))
+            continue;
+        const u32 surface = U(f.string);
+        u32 r;
+        std::vector<Seg> segs;
+        if (restore_spelling(surface, U(f.read), r, segs))
+            f.read = S(r);
+        if (!restore_spelling(surface, U(f.pron), r, segs))
+            continue;
+        f.pron = S(r);
+        u32 bare;
+        for (char32_t c : r)
+            if (c != U'’')
+                bare += c;
+        f.mora_size = (int)split_kana_mora(S(bare)).size();
+        int shift = 0, phrase_shift = 0;
+        for (const Seg& g : segs) {
+            if (f.acc > g.start + g.collapsed)
+                shift += g.collapsed - g.original;
+            else if (f.acc > g.start) {
+                const int o = f.acc - g.start;
+                shift += o - std::min(o, g.original);
+            }
+            if ((size_t)head != index) {
+                const int ps = phrase_mora_offset + g.start;
+                const int hacc = fs[head].acc;
+                if (hacc > ps + g.collapsed)
+                    phrase_shift += g.collapsed - g.original;
+                else if (hacc > ps) {
+                    const int o = hacc - ps;
+                    phrase_shift += o - std::min(o, g.original);
+                }
+            }
+        }
+        f.acc -= shift;
+        fs[head].acc -= phrase_shift;
+    }
+}
+
 bool is_unknown_kanji_char(char32_t c) { // _unknown_kanji.py _is_kanji
     return (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
            (c >= 0x20000 && c <= 0x3FFFF);
@@ -594,7 +705,6 @@ void modify_acc_after_chaining(std::vector<Feature>& fs) {
 // clang-format off
 const char* const kUnported[] = {
     "modify_context_reading",
-    "restore_loanword_kana",
     "process_odori_features",
     "normalize_kanji_iteration_marks",
     "normalize_unknown_itaiji",
@@ -1169,6 +1279,8 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         suppress_unnatural_auxiliary_u_long_vowel(f);
     if (!skipped(&opt, "modify_old_province_yomi"))
         modify_old_province_yomi(f);
+    if (!skipped(&opt, "restore_loanword_kana"))
+        restore_loanword_kana(f);
     if (!skipped(&opt, "read_unknown_kanji"))
         read_unknown_kanji(f);
     std::vector<size_t> rewritten;
