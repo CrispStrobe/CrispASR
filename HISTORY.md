@@ -1,4 +1,4 @@
-## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 17 more runtimes
+## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 16 more runtimes
 
 - **Gemma 4 E2B/E4B** (same code). Four faults fixed, the published GGUF files stay valid:
   every prompt was split into wrong tokens; the full-attention layers used the

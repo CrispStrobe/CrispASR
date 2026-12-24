@@ -70,7 +70,6 @@ def main():
     os.environ["CRISPASR_LIB_PATH"] = str(Path(a.lib).resolve() if a.lib else find_lib())
 
     import sacrebleu
-    from huggingface_hub import HfApi, hf_hub_download
 
     sys.path.insert(0, str(REPO / "python"))
     from crispasr import ChatSession
@@ -90,6 +89,8 @@ def main():
     record(test="setup", machine=platform.machine(), system=platform.platform(), gpu_layers=layers)
     for name in a.models.split(","):
         if name in MODELS:
+            from huggingface_hub import HfApi, hf_hub_download
+
             file = [f for f in HfApi().list_repo_files(MODELS[name]) if f.lower().endswith("q4_k_m.gguf")][0]
             path = hf_hub_download(MODELS[name], file)
         else:
