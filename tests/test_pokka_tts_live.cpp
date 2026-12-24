@@ -16,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -205,6 +206,18 @@ TEST_CASE("pokka-tts: per-language default voices and missing-voice errors", "[p
     REQUIRE(pcm != nullptr);
     CHECK(n > 0);
     pokka_tts_pcm_free(pcm);
+    // "auto" decides once: the second chunk has no German stop word, and upstream would read it as English
+    const char* room = "Das Zimmer ist frei und wir vermieten es auch f\u00fcr eine kurze Zeit.\n\n"
+                       "Raum 12, 25 Euro pro Monat.";
+    int n_german = 0, n_auto = 0;
+    float* de = pokka_tts_synthesize(ctx, room, "de", nullptr, &n_german);
+    float* detected = pokka_tts_synthesize(ctx, room, "auto", nullptr, &n_auto);
+    REQUIRE(de != nullptr);
+    REQUIRE(detected != nullptr);
+    CHECK(n_german == n_auto);
+    CHECK(std::equal(de, de + n_german, detected, detected + n_auto));
+    pokka_tts_pcm_free(de);
+    pokka_tts_pcm_free(detected);
     // a language without a preset in this model must fail instead of borrowing another language's voice
     bool has_nl = false;
     for (int i = 0; i < pokka_tts_n_voices(ctx); i++) {
