@@ -194,12 +194,13 @@ No external draft weights are included or fetched.
 - [x] Train and evaluate separate Nano and 2B EN and DE heads on the
   bounded CPU pilot. Record checkpoint hashes, exclusions, validation logits,
   held-out token error, acceptance, WER and end-to-end greedy comparisons.
-- [x] Nano on larger corpora with fresh test speakers at K=3: 1.087x total time
-  in English (34 readers, 272 pairs) and 1.046x in German (18 readers, 280
-  pairs), all exact. See the
+- [x] Larger corpora with fresh test speakers at K=3, all pairs exact. Total
+  time against plain greedy over three runs: 1.02x to 1.09x on English Nano and
+  1.02x to 1.05x on German Nano. English 2B: 1.03x in one run. Tuned greedy
+  reaches about 1.02x to 1.03x on Nano, so greedy stays the default. See the
   [corpus results](docs/validation/cohere-spec-corpus-20261224.md).
-- [ ] Repeat for 2B and against batched greedy on long audio. Review derivative
-  and redistribution terms and require quality and speed evidence before
+- [ ] Repeat on an isolated host and against batched greedy on long audio.
+  Review derivative and redistribution terms and require quality and speed evidence before
   publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
   devices, widths, lengths, and out-of-domain speech; only then qualify

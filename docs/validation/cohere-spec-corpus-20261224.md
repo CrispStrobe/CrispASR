@@ -1,16 +1,37 @@
 # Larger draft-head corpora, 24 December 2026
 
-**With larger training corpora, verified speculation is faster than plain greedy
-on Nano for unseen speakers: 1.087× total time in English and 1.046× in German,
-with every output identical.** Keep greedy as the default. The baseline is
-plain CPU greedy with the tuning features off, as in the
-[first pilot](cohere-spec-pilot-20261224.md), on one shared virtual machine.
+**Larger training corpora make the draft heads accurate, and every output still
+matches greedy. The speed gain is small and depends on the state of the host:
+1.02× to 1.09× on English Nano, 1.02× to 1.05× on German Nano and 1.03× on
+English 2B, against plain greedy.** That is too close to tuned greedy (about
+1.02× to 1.03× on Nano) to justify a new default. Keep greedy.
 
-The 2B teachers are not covered yet. The machine-readable results for
-[English](cohere-spec-corpus-en-nano-20261224.json) and
-[German](cohere-spec-corpus-de-nano-20261224.json) hold every epoch, exclusion
-and measured pair. No audio, transcripts, features or weights
-are distributed.
+Machine-readable results hold every epoch, exclusion and measured pair:
+[English Nano](cohere-spec-corpus-en-nano-20261224.json),
+[German Nano](cohere-spec-corpus-de-nano-20261224.json),
+[English 2B](cohere-spec-corpus-en-2b-20261224.json) and the
+[timing repeats](cohere-spec-corpus-repeats-20261224.json). No audio,
+transcripts, features or weights are distributed.
+
+## Timing varies between runs
+
+The Nano tests were repeated twice with nothing changed. Outputs, passes and
+acceptance were identical. The speed was not:
+
+| Test | Run | Greedy total | Total time ratio | 95% interval over clips | Clips faster |
+|---|---:|---:|---:|---:|---:|
+| English Nano | 1 | 129.4 s | 1.087× | 1.075 to 1.098 | 64/68 |
+| English Nano | 2 | 113.6 s | 1.043× | 1.029 to 1.057 | 53/68 |
+| English Nano | 3 | 107.3 s | 1.018× | 1.000 to 1.036 | 41/68 |
+| German Nano | 1 | 187.7 s | 1.046× | 1.034 to 1.059 | 57/70 |
+| German Nano | 2 | 181.5 s | 1.034× | 1.021 to 1.048 | 50/70 |
+| German Nano | 3 | 179.6 s | 1.023× | 1.013 to 1.034 | 47/70 |
+
+Pooled over the three runs the ratios are 1.051× and 1.035×. The gain shrank as
+greedy got faster. A likely reason is load from other users of this shared
+machine, which was not measured. The clip intervals describe one run only and do
+not cover this. Single-run ratios below, including those used to choose heads and
+widths, carry the same uncertainty. Pass counts do not.
 
 ## English Nano
 
@@ -24,7 +45,7 @@ Each of 68 clips had one warmup and three measured pairs, four threads.
 | Width | K=8 | K=3 |
 | Accepted / submitted | 24/143 | 1,248/1,459 |
 | Passes / greedy | 162/186 | 1,198/2,446 |
-| Total time ratio | 0.939× | 1.087× |
+| Total time ratio, first of three runs | 0.939× | 1.087× |
 | Draft token error | 52.15% | 11.94% |
 | Both arms, word errors / words | 1/124 | 32/1,663 (1.92%) |
 
@@ -71,17 +92,50 @@ validation clips, three interleaved runs. IDs matched plain greedy throughout.
 | Step cache, graph cache, views and GQA broadcast | 1.031× | 0.018 |
 | Verified speculation, untuned | 1.078× | 0 |
 
-Speculation was about 4.6% faster than the best greedy setup here. That is a
-validation result on few clips, not a test result. It covers single-chunk clips
-only: on long audio greedy decodes eight chunks at once by default, while
-speculation is limited to one chunk, so this says nothing about long audio.
-BLAS was not built.
+A second session on the same clips gave 1.022× for the best greedy setup, 1.040×
+for speculation and 1.059× for speculation with views and GQA broadcast, all with
+zero log-probability change except the caches (0.018). These are validation
+results on few clips, and the gap is within the variation between runs. They
+cover single-chunk clips only: on long audio greedy decodes eight chunks at once
+by default, while speculation is limited to one chunk, so this says nothing about
+long audio. BLAS was not built.
 
 English is [LibriSpeech](https://openslr.org/12/) (Panayotov et al., 2015),
 CC BY 4.0: train-clean-100, with validation from dev-clean and test readers
 that exclude the pilot's. The splits hold 14.2 hours, 11.9 minutes and 10.7
 minutes. 21 of 4,148 clips were excluded, all from training, because the
 teacher emitted a token that drafts may not contain.
+
+## English 2B
+
+2B labelling is slower, so this used 1,493 training clips from 251 readers, with
+the same validation and test clips as Nano. The test readers are new to the 2B
+heads, but the Nano result on them was already known. Same procedure and rule.
+
+| | First pilot | This run |
+|---|---:|---:|
+| Training / test clips | 127 / 6 | 1,493 / 68 |
+| Width | K=8 | K=3 |
+| Accepted / submitted | 25/130 | 1,136/1,387 |
+| Passes / greedy | 165/190 | 1,310/2,446 |
+| Total time ratio | 0.987× | 1.031×, one run |
+| Draft token error | 53.16% | 15.90% |
+| Both arms, word errors / words | 3/124 | 32/1,663 (1.92%) |
+
+All 272 pairs matched exactly and 50 of 68 clips were faster. The decoder was
+about 1.2× faster but takes only 15% of 2B's time, so even a free decoder would
+give about 1.18×. The word error count equals Nano's by coincidence: 23 of the 68
+transcripts differ.
+
+| Head | Validation token error | K=3 | K=4 | K=6 | K=8 |
+|---|---:|---:|---:|---:|---:|
+| 128 wide, 2 layers | 15.86% | 1.016× | 1.009× | 1.006× | 1.015× |
+| 256 wide, 4 layers | 15.61% | 1.039× | 1.012× | 1.028× | 0.999× |
+
+An earlier timing pass was stopped before the test for unrelated work and
+restarted. It gave 1.033× for the smaller head at K=3. On 14 validation clips
+tuned greedy options, speculation, and both together were all within 2% of plain
+greedy.
 
 ## German Nano test result
 
@@ -95,7 +149,7 @@ Each of 70 clips had one warmup and three measured pairs, four threads.
 | Width | K=8 | K=3 |
 | Accepted / submitted | 0/0 | 1,715/2,285 |
 | Passes / greedy | 186/186 | 2,405/4,120 |
-| Total time ratio | 0.972× | 1.046× |
+| Total time ratio, first of three runs | 0.972× | 1.046× |
 | Draft token error | 86.56% | 20.51% |
 | Both arms, word errors / words | 6/103 | 101/2,254 (4.48%) |
 
@@ -149,13 +203,12 @@ speech.
 
 ## Host
 
-Both tests ran on a 4-core Intel Xeon at 2.30 GHz with AVX-512, GCC Release and
+All tests ran on a 4-core Intel Xeon at 2.30 GHz with AVX-512, GCC Release and
 no BLAS, from runtime source `59ccab79`. Each exported head matched NumPy on
 every logit of the first validation clip (884,790 English, 5,275,970 German).
 
 ## Open
 
 - Long audio against batched greedy, BLAS builds and other devices.
-- Speculation combined with views and GQA broadcast.
-- 2B, where the decoder may take a larger share of the time.
+- German 2B. English 2B leaves little to gain, because the decoder share is small.
 - Audiobook speech only. Conversational and noisy speech are untested.
