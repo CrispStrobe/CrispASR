@@ -1354,9 +1354,15 @@ source citations, the GGUF / diff-stage contracts and the full results: [`docs/p
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous
 32-dim Mimi latents at 12.5 Hz: a Prefix-LM transformer (bidirectional over `[voice ; text]`, causal over
 audio) feeds a one-step LSD flow head, and Pokka Vocos (ConvNeXt + 4-quarter iSTFT) renders 24 kHz audio.
-Stage 1 is **Pokka Mini, English**. One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the
-vocoder, the Mimi encoder, 30 built-in voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and the
-English frontend assets.
+**Languages:** every `<|lang|>` language of the model except Japanese — en (US / GB / AU), de, fr, es, pt (BR / PT),
+it, nl, pl, cs, ru, uk, tr, id, vi, ar (MSA / EG / LEV / GLF / MAG), fa, ur, hi, bn, th, zh, yue, ko, sv — with the
+upstream text frontend ported line by line (normalizers for numbers / dates / currencies / units in fr es pt de cs
+zh yue, the French IPA lexicon, Russian stress, Korean jamo, Mandarin / Cantonese readings). Token ids are identical
+to upstream (`pokka._native` 1.0.5) on every language and variety (tools/pokka_frontend_parity.py,
+tools/pokka_normalizer_parity.py). Japanese needs Open JTalk readings and fails with a clear message. Voice presets
+exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
+or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
+encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.
 
 ```bash
 ./build/bin/crispasr --backend pokka-tts -m pokka-mini-q8_0.gguf \
@@ -1364,8 +1370,9 @@ English frontend assets.
     -l en-GB --voice en-gb-m --seed 470 --tts-output pokka.wav
 ```
 
-- `-l en | en-US | en-GB | en-AU` — language and variety (lexicon + `<|var|>` token); plain `en` is the
-  upstream CLI default (no variety token, US lexicon).
+- `-l <lang>[-<VARIETY>]` — `de`, `pt-BR`, `ar-EG`, `en-GB`, …: the `<|lang|>` / `<|var|>` tokens and the default
+  voice; `auto` (the default) detects the language from the text like upstream. Plain `en` is the upstream CLI
+  default (no variety token, US lexicon).
 - `--voice <id>` — a built-in preset (`en-us-f`, `en-us-m`, `en-gb-m`, `en-au-m`, …), a language or a variety;
   default = the language's default voice. `--voice ref.wav` clones a voice from a recording (consent required:
   `--i-have-rights`): mono, resampled to 24 kHz, first 5 s, Mimi encoder -> voice latents (the CLI prepends its
