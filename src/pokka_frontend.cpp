@@ -1,7 +1,8 @@
 // pokka_frontend.cpp -- see pokka_frontend.h. Port of bgub/pokka rust/pokka-core/src/{frontend,pos_tagger,
-// chunking}.rs @ cc510aed (English path). The normalizer lives in pokka_normalize.cpp.
+// chunking,readings,language}.rs @ cc510aed. The normalizer lives in pokka_normalize.cpp.
 
 #include "pokka_frontend.h"
+#include "pokka_frontend_data.h"
 #include "pokka_frontend_util.h"
 
 #include "../examples/json.hpp"
@@ -831,6 +832,16 @@ bool Frontend::load_gguf(const std::string& path, std::string* err) {
     if (!read_blob(g, "frontend.en_pos", blob, err) || !set_pos_tagger(blob.data(), blob.size(), err)) {
         return false;
     }
+    for (const char* which : {"fr_ipa", "ru_stress", "zh_phrases", "readings.zh", "readings.yue"}) {
+        const std::string name = std::string("frontend.") + which;
+        if (!g.tensors.count(name)) {
+            continue; // pre-multilingual GGUF: encode() of that language throws, naming the tensor
+        }
+        if (!read_blob(g, name, blob, err) || !set_asset(which, std::move(blob), err)) {
+            return false;
+        }
+        blob.clear();
+    }
     return true;
 }
 
@@ -1086,25 +1097,702 @@ std::vector<int32_t> Frontend::encode_en(const u32& norm, const std::string& var
     return out;
 }
 
+// ============================================================================
+// multilingual encoders: frontend.rs encode_fr / encode_ru / encode_ko, readings.rs, language.rs
+// ============================================================================
+
+bool BlobMap::load(std::vector<uint8_t> blob, std::string* err) {
+    blob_ = std::move(blob);
+    recs_.clear();
+    if (blob_.size() >= 0xFFFFFFFFu) {
+        *err = "frontend blob too large";
+        return false;
+    }
+    const uint8_t* d = blob_.data();
+    const size_t n = blob_.size();
+    size_t i = 0;
+    while (i < n) {
+        size_t j = i;
+        while (j < n && d[j] != 0x1F) {
+            j++;
+        }
+        size_t k = j + 1;
+        while (k < n && d[k] != 0x1E) {
+            k++;
+        }
+        if (j >= n || k >= n) {
+            *err = "malformed frontend blob";
+            return false;
+        }
+        recs_.push_back({(uint32_t)i, (uint32_t)(j - i), (uint32_t)(j + 1), (uint32_t)(k - j - 1)});
+        i = k + 1;
+    }
+    for (size_t r = 1; r < recs_.size(); r++) {
+        const auto& a = recs_[r - 1];
+        const auto& b = recs_[r];
+        if (!(std::string_view((const char*)d + a.ko, a.kl) < std::string_view((const char*)d + b.ko, b.kl))) {
+            *err = "frontend blob keys are not strictly sorted";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool BlobMap::get(const std::string& key, std::string_view& out) const {
+    const char* d = (const char*)blob_.data();
+    auto it = std::lower_bound(recs_.begin(), recs_.end(), std::string_view(key),
+                               [d](const Rec& r, std::string_view v) { return std::string_view(d + r.ko, r.kl) < v; });
+    if (it == recs_.end() || std::string_view(d + it->ko, it->kl) != key) {
+        return false;
+    }
+    out = std::string_view(d + it->vo, it->vl);
+    return true;
+}
+
+size_t BlobMap::max_key_chars() const {
+    size_t best = 0;
+    for (const auto& r : recs_) {
+        size_t c = 0;
+        for (uint32_t b = 0; b < r.kl; b++) {
+            c += (blob_[r.ko + b] & 0xC0) != 0x80;
+        }
+        best = std::max(best, c);
+    }
+    return best;
+}
+
+namespace {
+
+uint8_t script_of(uint32_t c) {
+    size_t lo = 0, hi = pokka_fe_data::kScripts_n;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        const auto& r = pokka_fe_data::kScripts[mid];
+        if (c < r.lo) {
+            hi = mid;
+        } else if (c > r.hi) {
+            lo = mid + 1;
+        } else {
+            return r.sc;
+        }
+    }
+    return pokka_fe_data::SC_OTHER;
+}
+
+// language.rs LATIN: (lang, stop words, hint chars)
+const char* const LATIN_LANGS[][3] = {
+    {"en", "and from have that the there they this with would", ""},
+    {"fr", "avec c'est dans des est les mais nous pour sont une vous", "àçèêîôùûœ"},
+    {"es", "como con está las los más para pero por que una", "¡¿ñ"},
+    {"de", "auf das der die ein eine für ich ist mit nicht und", "ßäöü"},
+    {"it", "anche che con della gli non per questo sono una", ""},
+    {"pt", "com como está mais não para por que são uma você", "ãçõ"},
+    {"nl", "dat een het maar met naar niet ook van voor zijn", ""},
+    {"pl", "ale bardzo jak jest może nie przez się tego tylko", "ąćęłńśźż"},
+    {"cs", "ale byl jako jsem jsou který nebo není před také", "čďěňřšťůž"},
+    {"sv", "att den det för har inte med och som till var", "äåö"},
+    {"tr", "ama bir bu daha gibi ile için olan ve çok", "ğİış"},
+    {"id", "adalah akan dan dari dengan ini pada tidak untuk yang", ""},
+    {"vi", "các của không một người những này trong với được",
+     "âêôăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"},
+};
+
+const char* const FR_SKIP[] = {
+    "les",      "des",       "ces",       "mes",       "tes",      "ses",       "nos",      "vos",     "leurs",
+    "un",       "aux",       "en",        "on",        "est",      "sont",      "était",    "étaient", "nous",
+    "vous",     "ils",       "elles",     "très",      "tout",     "tous",      "dans",     "sans",    "sous",
+    "chez",     "mais",      "plus",      "moins",     "bien",     "trop",      "quand",    "dont",    "deux",
+    "trois",    "six",       "dix",       "grand",     "petit",    "bon",       "fils",     "sens",    "os",
+    "but",      "soit",      "as",        "vis",       "fier",     "fiers",     "lions",    "couvent", "président",
+    "résident", "parent",    "violent",   "négligent", "excellent", "content",  "absent",   "urgent",  "portions",
+    "éditions", "mentions",  "convient",  "affluent",  "influent", "équivalent", "coïncident", "expédient",
+};
+
+const char* const FR_ELISIONS[][2] = {
+    {"jusqu'", "ʒysk"}, {"lorsqu'", "lɔʁsk"}, {"puisqu'", "pɥisk"}, {"quelqu'", "kɛlk"}, {"qu'", "k"},
+    {"l'", "l"},        {"d'", "d"},          {"j'", "ʒ"},          {"n'", "n"},         {"s'", "s"},
+    {"c'", "s"},        {"t'", "t"},          {"m'", "m"},
+};
+
+bool fr_skip(const std::string& w) {
+    static const std::unordered_set<std::string> set(std::begin(FR_SKIP), std::end(FR_SKIP));
+    return set.count(w) != 0;
+}
+
+std::vector<std::string> split_fr_ipa(const std::string& ipa) {
+    const u32 chars = U(ipa);
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i < chars.size()) {
+        if (i + 1 < chars.size() && chars[i + 1] == 0x0303) {
+            out.push_back(S(chars.substr(i, 2)));
+            i += 2;
+        } else {
+            out.push_back(S(chars.substr(i, 1)));
+            i += 1;
+        }
+    }
+    return out;
+}
+
+std::vector<u32> tokenize_latin_items_fr(const u32& s) {
+    static const Regex re("\\[[^\\[\\]]+\\]\\(/[^/]+/"
+                          "\\)|<[^>\\s]{1,32}>|[A-Za-zÀ-ÖØ-öø-ÿŒœ]+(?:['-][A-Za-zÀ-ÖØ-öø-ÿŒœ]+)*|[^A-Za-zÀ-ÖØ-öø-ÿŒœ\\[<]+|"
+                          ".");
+    std::vector<u32> out;
+    for (const auto& m : re.find_all(s)) {
+        out.push_back(m.str(s, 0));
+    }
+    return out;
+}
+
+[[noreturn]] void missing_asset(const std::string& lang, const std::string& tensor) {
+    throw std::runtime_error("pokka frontend: the '" + lang + "' encoder needs GGUF tensor frontend." + tensor +
+                             ", which this model file lacks (convert it again with models/convert-pokka-to-gguf.py)");
+}
+
+} // namespace
+
+const char* detect(const std::string& text) {
+    using namespace pokka_fe_data;
+    const u32 t = U(text);
+    size_t counts[16] = {0};
+    for (uint32_t c : t) {
+        counts[script_of(c)]++;
+    }
+    auto n = [&](int s) { return counts[s]; };
+    auto dominant = [&](int s) { return n(s) >= 2 && n(s) >= n(SC_LATIN); };
+    auto has = [&](const char* set) {
+        const u32 st = U(set);
+        for (uint32_t c : t) {
+            if (st.find((char32_t)c) != u32::npos) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (n(SC_HANGUL) >= 2) {
+        return "ko";
+    }
+    if (n(SC_HIRAGANA) + n(SC_KATAKANA) > 0) {
+        return "ja";
+    }
+    if (n(SC_THAI) >= 2) {
+        return "th";
+    }
+    if (n(SC_DEVANAGARI) >= 2) {
+        return "hi";
+    }
+    if (n(SC_BENGALI) >= 2) {
+        return "bn";
+    }
+    if (dominant(SC_HAN)) {
+        return has("嘅喺唔咗佢哋嘢畀係咁") ? "yue" : "zh";
+    }
+    if (dominant(SC_CYRILLIC)) {
+        return has("іїєґІЇЄҐ") ? "uk" : "ru";
+    }
+    if (dominant(SC_ARABIC)) {
+        return has("ٹڈڑںےھہ") ? "ur" : has("پچژگکی") ? "fa" : "ar";
+    }
+    const u32 lower = pokka_uc::to_lower(t);
+    std::unordered_set<u32> words;
+    {
+        auto keep = [](uint32_t c) {
+            return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF6) || (c >= 0xF8 && c <= 0xFF) || c == 0x153 ||
+                   c == '\'';
+        };
+        size_t i = 0;
+        while (true) { // str::split: every separator ends a piece (empty pieces included)
+            size_t j = i;
+            while (j < lower.size() && keep(lower[j])) {
+                j++;
+            }
+            words.insert(lower.substr(i, j - i));
+            if (j >= lower.size()) {
+                break;
+            }
+            i = j + 1;
+        }
+    }
+    const char* best = nullptr;
+    size_t score = 0;
+    for (const auto& row : LATIN_LANGS) {
+        size_t stops = 0;
+        for (const auto& w : split_whitespace(U(row[1]))) {
+            stops += words.count(w);
+        }
+        size_t hints = 0;
+        for (uint32_t c : U(row[2])) {
+            hints += lower.find((char32_t)c) != u32::npos;
+        }
+        const size_t value = 4 * stops + 3 * hints;
+        if (value > score) {
+            best = row[0];
+            score = value;
+        }
+    }
+    return best;
+}
+
+const char* detect_language(const std::string& text) {
+    const char* l = detect(text);
+    return l ? l : "en";
+}
+
+bool Frontend::set_asset(const std::string& which, std::vector<uint8_t> blob, std::string* err) {
+    if (which == "fr_ipa" || which == "ru_stress") {
+        auto m = std::make_unique<BlobMap>();
+        if (!m->load(std::move(blob), err)) {
+            *err = which + ": " + *err;
+            return false;
+        }
+        (which == "fr_ipa" ? fr_ipa_ : ru_stress_) = std::move(m);
+        return true;
+    }
+    if (which == "zh_phrases" || which == "readings.zh" || which == "readings.yue") {
+        auto r = std::make_unique<Readings>();
+        if (!r->words.load(std::move(blob), err)) {
+            *err = which + ": " + *err;
+            return false;
+        }
+        // readings.rs: Lexicon::bundled -> longest key or 1; Phrases -> max_key_chars (0 if empty)
+        const size_t mk = r->words.max_key_chars();
+        r->longest = which == "zh_phrases" ? mk : std::max<size_t>(1, mk);
+        (which == "zh_phrases" ? zh_phrases_ : which == "readings.zh" ? readings_zh_ : readings_yue_) = std::move(r);
+        return true;
+    }
+    *err = "unknown frontend asset " + which;
+    return false;
+}
+
+bool Frontend::has_asset(const std::string& which) const {
+    if (which == "fr_ipa") {
+        return fr_ipa_ != nullptr;
+    }
+    if (which == "ru_stress") {
+        return ru_stress_ != nullptr;
+    }
+    if (which == "zh_phrases") {
+        return zh_phrases_ != nullptr;
+    }
+    if (which == "readings.zh") {
+        return readings_zh_ != nullptr;
+    }
+    if (which == "readings.yue") {
+        return readings_yue_ != nullptr;
+    }
+    return false;
+}
+
+void Frontend::emit_phon_with_space(std::string& lit, const std::vector<int32_t>& p_ids,
+                                    std::vector<int32_t>& out) const {
+    auto put = [&](const std::string& s) {
+        auto v = tok_.encode_literal(s);
+        out.insert(out.end(), v.begin(), v.end());
+    };
+    if (lit == " ") {
+        lit.clear();
+        put(" ");
+    } else if (!lit.empty() && lit.back() == ' ') {
+        lit.pop_back();
+        if (!lit.empty()) {
+            put(lit);
+            lit.clear();
+        }
+        put(" ");
+    } else if (!lit.empty()) {
+        put(lit);
+        lit.clear();
+    }
+    out.insert(out.end(), p_ids.begin(), p_ids.end());
+}
+
+std::optional<std::vector<std::string>> Frontend::lookup_fr_word(const u32& word) const {
+    const BlobMap& lex = *fr_ipa_;
+    std::string_view v;
+    if (word.size() == 1) {
+        if (lex.get(S(word), v)) {
+            return split_fr_ipa(std::string(v));
+        }
+        return std::nullopt;
+    }
+    const std::string low = S(pokka_uc::to_lower(word));
+    if (fr_skip(low)) {
+        return std::nullopt;
+    }
+    if (lex.get(low, v)) {
+        return split_fr_ipa(std::string(v));
+    }
+    for (const auto& el : FR_ELISIONS) {
+        const std::string pref = el[0];
+        if (low.compare(0, pref.size(), pref) == 0 && low.size() > pref.size()) {
+            const std::string stem = low.substr(pref.size());
+            if (fr_skip(stem)) {
+                return std::nullopt;
+            }
+            if (lex.get(stem, v)) {
+                auto syms = split_fr_ipa(el[1]);
+                auto st = split_fr_ipa(std::string(v));
+                syms.insert(syms.end(), st.begin(), st.end());
+                return syms;
+            }
+            return std::nullopt;
+        }
+    }
+    // Hyphenated French compounds (e.g., trente-sept, quatre-vingts, peut-être, a-t-il)
+    if (low.find('-') != std::string::npos) {
+        std::vector<std::string> parts;
+        {
+            size_t i = 0;
+            while (true) {
+                size_t j = low.find('-', i);
+                parts.push_back(low.substr(i, j == std::string::npos ? std::string::npos : j - i));
+                if (j == std::string::npos) {
+                    break;
+                }
+                i = j + 1;
+            }
+        }
+        bool ok = true;
+        for (const auto& p : parts) {
+            ok &= !p.empty() && !fr_skip(p);
+        }
+        if (ok) {
+            std::vector<std::vector<std::string>> sub;
+            for (size_t idx = 0; idx < parts.size(); idx++) {
+                const std::string& p = parts[idx];
+                if (p == "t" && idx > 0 && idx + 1 < parts.size() &&
+                    (parts[idx + 1] == "il" || parts[idx + 1] == "ils" || parts[idx + 1] == "elle" ||
+                     parts[idx + 1] == "elles" || parts[idx + 1] == "on")) {
+                    sub.push_back({"t"});
+                } else {
+                    auto s = lookup_fr_word(U(p));
+                    if (!s) {
+                        return std::nullopt;
+                    }
+                    sub.push_back(std::move(*s));
+                }
+            }
+            std::vector<std::string> out;
+            for (size_t idx = 0; idx < sub.size(); idx++) {
+                if (idx > 0) {
+                    out.push_back(" ");
+                }
+                out.insert(out.end(), sub[idx].begin(), sub[idx].end());
+            }
+            return out;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<int32_t> Frontend::encode_fr(const u32& norm) const {
+    if (!fr_ipa_) {
+        missing_asset("fr", "fr_ipa");
+    }
+    std::vector<int32_t> out;
+    std::string lit;
+    for (const u32& tok : tokenize_latin_items_fr(norm)) {
+        if (first_is_alpha(tok)) {
+            if (auto syms = lookup_fr_word(tok)) {
+                std::vector<int32_t> p_ids;
+                for (const auto& s : *syms) {
+                    if (s == " ") {
+                        auto sp = tok_.encode_literal(" ");
+                        p_ids.insert(p_ids.end(), sp.begin(), sp.end());
+                    } else {
+                        const int32_t id = tok_.token_to_id("<fr:" + s + ">");
+                        if (id >= 0) {
+                            p_ids.push_back(id);
+                        }
+                    }
+                }
+                if (!p_ids.empty()) {
+                    emit_phon_with_space(lit, p_ids, out);
+                    continue;
+                }
+            }
+        }
+        lit += S(tok);
+    }
+    if (!lit.empty()) {
+        auto li = tok_.encode_literal(lit);
+        out.insert(out.end(), li.begin(), li.end());
+    }
+    return out;
+}
+
+std::vector<int32_t> Frontend::encode_ru(const u32& norm) const {
+    if (!ru_stress_) {
+        missing_asset("ru", "ru_stress");
+    }
+    static const Regex re("(?: ?[А-Яа-яЁё]+(?:́[А-Яа-яЁё]*)*)|(?:[^А-Яа-яЁё]+)");
+    std::vector<int32_t> ids;
+    auto put = [&](const u32& s) {
+        auto v = tok_.encode_literal(S(s));
+        ids.insert(ids.end(), v.begin(), v.end());
+    };
+    for (const auto& m : re.find_all(norm)) {
+        const u32 piece = m.str(norm, 0);
+        const bool lead = !piece.empty() && piece[0] == U' ';
+        const u32 word = lead ? piece.substr(1) : piece;
+        if (!word.empty() && pokka_uc::is_alphabetic(word[0]) && word.find(U'́') == u32::npos) {
+            const u32 low = pokka_uc::to_lower(word);
+            std::string_view v;
+            if (low.find(U'ё') == u32::npos && ru_stress_->get(S(low), v)) {
+                uint32_t idx = 0;
+                if (parse_u32(U(std::string(v)), idx) && idx < word.size()) {
+                    const int32_t sv_id = tok_.token_to_id(S(u32(1, word[idx]) + U"́"));
+                    if (sv_id >= 0) {
+                        const u32 pref = (lead ? u32(U" ") : u32()) + word.substr(0, idx);
+                        if (!pref.empty()) {
+                            put(pref);
+                        }
+                        ids.push_back(sv_id);
+                        const u32 suf = word.substr(idx + 1);
+                        if (!suf.empty()) {
+                            put(suf);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        put(piece);
+    }
+    return ids;
+}
+
+std::vector<int32_t> Frontend::encode_ko(const u32& norm) const {
+    std::vector<int32_t> ids;
+    u32 lit;
+    auto flush = [&]() {
+        if (!lit.empty()) {
+            auto v = tok_.encode_literal(S(lit));
+            ids.insert(ids.end(), v.begin(), v.end());
+            lit.clear();
+        }
+    };
+    // Decompose only Hangul. NFKD on the whole string also rewrites code-switched Latin text and
+    // full-width punctuation.
+    for (uint32_t ch : norm) {
+        u32 dec;
+        if (ch >= 0xAC00 && ch <= 0xD7A3) { // Hangul syllable: algorithmic decomposition
+            const uint32_t s = ch - 0xAC00;
+            dec.push_back(0x1100 + s / 588);
+            dec.push_back(0x1161 + (s % 588) / 28);
+            if (s % 28) {
+                dec.push_back(0x11A7 + s % 28);
+            }
+        } else if ((ch >= 0x1100 && ch <= 0x1112) || (ch >= 0x1161 && ch <= 0x1175) || (ch >= 0x11A8 && ch <= 0x11C2)) {
+            dec.push_back(ch);
+        } else if (ch >= 0x3131 && ch <= 0x3163) {
+            dec.push_back(pokka_fe_data::kCompatJamoNfkd[ch - 0x3131]);
+        } else {
+            lit.push_back(ch);
+            continue;
+        }
+        for (uint32_t c : dec) {
+            const char* role = (c >= 0x1100 && c <= 0x1112)   ? "L"
+                               : (c >= 0x1161 && c <= 0x1175) ? "V"
+                               : (c >= 0x11A8 && c <= 0x11C2) ? "T"
+                                                              : nullptr;
+            if (role) {
+                flush();
+                const int32_t id = tok_.token_to_id(std::string("<ko:") + role + ":" + pokka_uc::to_utf8(c) + ">");
+                if (id >= 0) {
+                    ids.push_back(id);
+                }
+            } else {
+                lit.push_back(c);
+            }
+        }
+    }
+    flush();
+    return ids;
+}
+
+namespace {
+
+// readings.rs syllable(): one reading ("hao3", "gwong2") -> unit ids, or nothing
+bool reading_syllable(const BpeTokenizer& tok, const std::string& lang, const u32& reading, std::vector<int32_t>& out) {
+    if (reading.empty()) {
+        return false;
+    }
+    const u32 tone(1, reading.back());
+    const std::string base = S(reading.substr(0, reading.size() - 1));
+    auto id = [&](const std::string& unit) { return tok.token_to_id("<" + lang + ":" + unit + ">"); };
+    const int32_t tone_id = id("t" + S(tone));
+    if (tone_id < 0) {
+        return false;
+    }
+    if (lang == "zh") {
+        std::string vowel = S(replace_all_str(replace_all_str(U(base), U"u:", U"ü"), U"v", U"ü"));
+        const int32_t v = id(vowel);
+        if (v < 0) {
+            return false;
+        }
+        out.push_back(v);
+        out.push_back(tone_id);
+        return true;
+    }
+    // Try the empty onset last for syllabic m/ng and vowel-initial rimes.
+    static const char* const ONSETS[] = {"gw", "kw", "ng", "b", "p", "m", "f", "d", "t", "n",
+                                         "l",  "g",  "k",  "w", "h", "z", "c", "s", "j", ""};
+    for (const char* onset : ONSETS) {
+        const std::string o = onset;
+        if (base.compare(0, o.size(), o) == 0) {
+            const int32_t r = id("r:" + base.substr(o.size()));
+            if (r >= 0) {
+                const int32_t oid = id("o:" + (o.empty() ? std::string("none") : o));
+                if (oid < 0) {
+                    return false;
+                }
+                out.push_back(oid);
+                out.push_back(r);
+                out.push_back(tone_id);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// readings.rs append(): a char's reading (whitespace-separated syllables) or the literal char
+void reading_append(const BpeTokenizer& tok, const std::string& lang, uint32_t c, const u32& reading,
+                    std::vector<int32_t>& out) {
+    std::vector<int32_t> units;
+    bool ok = true;
+    size_t n = 0;
+    for (const u32& s : split_whitespace(reading)) {
+        ok &= reading_syllable(tok, lang, s, units);
+        n++;
+        if (!ok) {
+            break;
+        }
+    }
+    if (ok && n > 0) {
+        out.insert(out.end(), units.begin(), units.end());
+    } else {
+        auto v = tok.encode_literal(pokka_uc::to_utf8(c));
+        out.insert(out.end(), v.begin(), v.end());
+    }
+}
+
+} // namespace
+
+std::vector<int32_t> Frontend::encode_readings(const std::string& lang, const u32& text) const {
+    const Readings* lex = lang == "zh" ? readings_zh_.get() : readings_yue_.get();
+    if (!lex) {
+        missing_asset(lang, "readings." + lang);
+    }
+    const Readings* phrases = nullptr;
+    if (lang == "zh") {
+        if (!zh_phrases_) {
+            missing_asset(lang, "zh_phrases");
+        }
+        phrases = zh_phrases_.get();
+    }
+    auto han = [](uint32_t c) { return script_of(c) == pokka_fe_data::SC_HAN || c == U'々'; };
+    std::vector<int32_t> out;
+    auto lit = [&](const u32& s) {
+        auto v = tok_.encode_literal(S(s));
+        out.insert(out.end(), v.begin(), v.end());
+    };
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t off = pos;
+        while (off < text.size() && !han(text[off])) {
+            off++;
+        }
+        lit(text.substr(pos, off - pos));
+        size_t end = off;
+        while (end < text.size() && han(text[end])) {
+            end++;
+        }
+        const u32 run = text.substr(off, end - off);
+        pos = end;
+        const size_t n = run.size();
+        auto word = [&](size_t i, size_t j) { return S(run.substr(i, j - i)); };
+        auto fallback = [&](size_t start, size_t stop) {
+            size_t k = start;
+            while (k < stop) {
+                bool hit = false;
+                for (size_t j = std::min(stop, k + lex->longest); j >= k + 1; j--) {
+                    std::string_view row;
+                    if (lex->words.get(word(k, j), row)) {
+                        // the row holds one reading per char, joined by 0x1D
+                        size_t ci = k, a = 0;
+                        while (ci < j && a <= row.size()) {
+                            size_t b = row.find('\x1d', a);
+                            if (b == std::string_view::npos) {
+                                b = row.size();
+                            }
+                            reading_append(tok_, lang, run[ci], U(std::string(row.substr(a, b - a))), out);
+                            ci++;
+                            a = b + 1;
+                        }
+                        k = j;
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    lit(run.substr(k, 1));
+                    k += 1;
+                }
+            }
+        };
+        size_t i = 0, pending = 0;
+        if (phrases) {
+            while (i < n) {
+                bool hit = false;
+                for (size_t j = std::min(n, i + phrases->longest); j >= i + 2; j--) {
+                    std::string_view row;
+                    if (phrases->words.get(word(i, j), row)) {
+                        const auto syl = split_whitespace(U(std::string(row)));
+                        if (syl.size() != j - i) {
+                            continue;
+                        }
+                        fallback(pending, i);
+                        for (size_t q = 0; q < syl.size(); q++) {
+                            reading_append(tok_, lang, run[i + q], syl[q], out);
+                        }
+                        i = j;
+                        pending = i;
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) {
+                    i += 1;
+                }
+            }
+        }
+        fallback(pending, n);
+    }
+    return out;
+}
+
 std::string Frontend::normalize(const std::string& language, const std::string& text,
                                 const std::string& variety) const {
-    if (language == "auto") {
-        throw std::runtime_error("pokka frontend: language auto-detection is not ported; pass the language");
-    }
+    const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
     const EnDict* lex = en_dict(variety);
     return normalize_text(
-        text, language, [lex](const std::string& w) { return lex != nullptr && lex->contains_key(w); }, variety, false);
+        text, lang, [lex](const std::string& w) { return lex != nullptr && lex->contains_key(w); }, variety, false);
 }
 
 std::vector<int32_t> Frontend::encode(const std::string& language, const std::string& text,
                                       const std::string& variety) const {
-    static const std::set<std::string> special = {"fr", "ru", "ko", "zh", "yue", "ja"};
-    if (special.count(language)) {
-        throw std::runtime_error("pokka frontend: the '" + language +
-                                 "' encoder is not ported yet (stage 1 = English)");
+    const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
+    if (lang == "ja") {
+        // pokka._native routes ja to the host's Open JTalk reader (pokka.frontend.cjk.openjtalk_tokens)
+        throw std::runtime_error("pokka frontend: Japanese needs Open JTalk readings (contextual kana + pitch "
+                                 "accent), which are not supported yet");
     }
     std::vector<int32_t> ids;
-    int32_t lid = tok_.token_to_id("<|lang:" + language + "|>");
+    int32_t lid = tok_.token_to_id("<|lang:" + lang + "|>");
     if (lid >= 0) {
         ids.push_back(lid);
     }
@@ -1114,11 +1802,24 @@ std::vector<int32_t> Frontend::encode(const std::string& language, const std::st
             ids.push_back(vid);
         }
     }
-    std::string norm = normalize(language, text, variety);
+    std::string norm = normalize(lang, text, variety);
     if (norm.empty()) {
         return ids;
     }
-    std::vector<int32_t> body = language == "en" ? encode_en(U(norm), variety) : tok_.encode_literal(norm);
+    std::vector<int32_t> body;
+    if (lang == "en") {
+        body = encode_en(U(norm), variety);
+    } else if (lang == "fr") {
+        body = encode_fr(U(norm));
+    } else if (lang == "ru") {
+        body = encode_ru(U(norm));
+    } else if (lang == "ko") {
+        body = encode_ko(U(norm));
+    } else if (lang == "zh" || lang == "yue") {
+        body = encode_readings(lang, U(norm));
+    } else {
+        body = tok_.encode_literal(norm);
+    }
     ids.insert(ids.end(), body.begin(), body.end());
     return ids;
 }
