@@ -5367,6 +5367,59 @@ impl ChatSession {
         Ok(text)
     }
 
+    /// Answer each of `messages` as a one-turn conversation of its own, up
+    /// to `parallel` (1-64) at a time in shared decodes. For bulk work such
+    /// as translating many sentences: far more text per second than one
+    /// [`Self::generate_with_options`] per message.
+    ///
+    /// One entry per message, in order; `None` where that message alone does
+    /// not fit the context window. Clears the session's conversation. Greedy
+    /// replies can differ in wording from the one-by-one call, because
+    /// batched arithmetic rounds differently. Fails for a model with a
+    /// recurrent or sliding-window cache.
+    pub fn generate_many(
+        &self,
+        messages: &[ChatMessage],
+        parallel: i32,
+        params: &ChatGenerateOptions,
+    ) -> Result<Vec<Option<String>>, ChatError> {
+        let msgs = raw_messages(messages)?;
+        let gp = params.to_raw()?;
+        self.token_failed.set(false);
+        let mut out: Vec<*mut c_char> = vec![std::ptr::null_mut(); msgs.raw.len()];
+        let mut err = crispasr_sys::CrispasrChatError::default();
+        let rc = unsafe {
+            crispasr_sys::crispasr_chat_generate_many(
+                self.handle,
+                msgs.raw.as_ptr(),
+                msgs.raw.len(),
+                parallel,
+                &gp.params,
+                out.as_mut_ptr(),
+                &mut err,
+            )
+        };
+        if rc != 0 {
+            return Err(ChatError::from_raw(
+                &err,
+                rc,
+                "crispasr_chat_generate_many failed",
+            ));
+        }
+        Ok(out
+            .into_iter()
+            .map(|p| {
+                if p.is_null() {
+                    return None;
+                }
+                // SAFETY: a malloc'd NUL-terminated buffer we now own.
+                let text = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+                unsafe { crispasr_sys::crispasr_chat_string_free(p) };
+                Some(text)
+            })
+            .collect())
+    }
+
     /// Stream a reply with the ABI's default sampler settings, calling
     /// `on_token` once per detokenised chunk (usually one per token — see
     /// [`Self::generate_stream_with_options`] for when it is fewer).

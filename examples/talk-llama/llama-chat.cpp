@@ -71,6 +71,7 @@ static const std::map<std::string, llm_chat_template> LLM_CHAT_TEMPLATES = {
     {"hunyuan-moe", LLM_CHAT_TEMPLATE_HUNYUAN_MOE},
     {"gpt-oss", LLM_CHAT_TEMPLATE_OPENAI_MOE},
     {"hunyuan-dense", LLM_CHAT_TEMPLATE_HUNYUAN_DENSE},
+    {"hy-v3", LLM_CHAT_TEMPLATE_HY_V3},
     {"kimi-k2", LLM_CHAT_TEMPLATE_KIMI_K2},
     {"seed_oss", LLM_CHAT_TEMPLATE_SEED_OSS},
     {"grok-2", LLM_CHAT_TEMPLATE_GROK_2},
@@ -212,6 +213,9 @@ llm_chat_template llm_chat_detect_template(const std::string& tmpl) {
         return LLM_CHAT_TEMPLATE_OPENAI_MOE;
     } else if (tmpl_contains("<｜hy_Assistant｜>") && tmpl_contains("<｜hy_place▁holder▁no▁3｜>")) {
         return LLM_CHAT_TEMPLATE_HUNYUAN_DENSE;
+    } else if (tmpl_contains("<｜hy_Assistant｜>") && tmpl_contains("<｜reasoning_mode｜>") &&
+               tmpl_contains("<eos:6124c78e>")) {
+        return LLM_CHAT_TEMPLATE_HY_V3;
     } else if (tmpl_contains("<|im_assistant|>assistant<|im_middle|>")) {
         return LLM_CHAT_TEMPLATE_KIMI_K2;
     } else if (tmpl_contains("<seed:bos>")) {
@@ -790,6 +794,30 @@ int32_t llm_chat_apply_template(llm_chat_template tmpl, const std::vector<const 
             } else if (role == "user") {
                 ss << "<｜hy_User｜>" << chat[i]->content << "<｜hy_Assistant｜>";
             }
+        }
+    } else if (tmpl == LLM_CHAT_TEMPLATE_HY_V3) {
+        // tencent/Hy-MT3-30B-A3B (hy_v3) in its default, non-thinking mode
+        // (reasoning_effort = no_think). BOS is left to the caller, as for
+        // hunyuan-dense above.
+        for (auto message : chat) {
+            if (std::string(message->role) == "system") {
+                ss << message->content;
+            }
+        }
+        ss << "<｜reasoning_mode｜>reasoning_effort:no_think";
+        for (size_t i = 0; i < chat.size(); i++) {
+            std::string role(chat[i]->role);
+            if (role == "user") {
+                ss << "<｜hy_User｜>" << chat[i]->content;
+            } else if (role == "assistant") {
+                ss << "<｜hy_Assistant｜><think></think>" << chat[i]->content;
+                if (i + 1 < chat.size()) {
+                    ss << "<eos:6124c78e>";
+                }
+            }
+        }
+        if (add_ass && (chat.empty() || std::string(chat.back()->role) != "assistant")) {
+            ss << "<｜hy_Assistant｜><think></think>";
         }
     } else if (tmpl == LLM_CHAT_TEMPLATE_KIMI_K2) {
         // moonshotai/Kimi-K2-Instruct

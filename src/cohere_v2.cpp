@@ -27,6 +27,12 @@
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
+#include "core/spec_decode.h"
+#include "core/spec_external.h"
+#include "core/spec_external_result.h"
+#include "core/spec_ctc.h"
+#include "core/cohere_spec_fingerprint.h"
+#include "core/cohere_spec_head.h"
 #include "core/asr_context_bias.h"
 #include "core/unicode_categ.h"
 #include "core/utf8.h"
@@ -47,6 +53,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -109,6 +116,7 @@ struct model {
     std::string auto_lang_token = "<|unklang|>";
     // word timestamps: CTC vocabulary (label order) + blank = size, word boundary head
     std::unordered_map<std::string, int> ctc_vocab;
+    std::vector<std::string> ctc_labels; // inverse CTC vocabulary, in GGUF label order
     int ctc_blank = -1;
     std::unordered_map<uint32_t, std::string> nfkc, casefold;
     std::unordered_map<std::string, int32_t> spm_tok2id, merge_rank;
@@ -131,6 +139,9 @@ struct cohere_v2_context {
     model owned;
     model& m;
     int batch_workers = 1;
+    // Opt-in local, identity-bound CPU draft head; no default download or
+    // production decoding. Batch workers do not borrow its state.
+    std::unique_ptr<core_cohere_spec_head::Model> spec_head;
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     // CPU only, CRISPASR_COHERE_V2_CPU_BLAS=1: the encoder's F16/F32-weight matmuls go to ggml's BLAS backend
     // (Accelerate / OpenBLAS); everything else stays on the CPU backend.
@@ -350,10 +361,10 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
     for (int64_t v : kv_int_array(g, key("wb.dilations")))
         m.wb_dilations.push_back((int)v);
     {
-        const auto cv = core_gguf::kv_str_array(g, key("ctc.vocab").c_str());
-        for (size_t i = 0; i < cv.size(); i++)
-            m.ctc_vocab.emplace(cv[i], (int)i);
-        m.ctc_blank = cv.empty() ? -1 : (int)cv.size();
+        m.ctc_labels = core_gguf::kv_str_array(g, key("ctc.vocab").c_str());
+        for (size_t i = 0; i < m.ctc_labels.size(); i++)
+            m.ctc_vocab.emplace(m.ctc_labels[i], (int)i);
+        m.ctc_blank = m.ctc_labels.empty() ? -1 : (int)m.ctc_labels.size();
         auto table = [&](const char* cps, const char* tos, std::unordered_map<uint32_t, std::string>& dst) {
             const auto cp = kv_int_array(g, key(cps));
             const auto to = core_gguf::kv_str_array(g, key(tos).c_str());
@@ -757,7 +768,8 @@ ggml_tensor* build_boundary(ggml_context* g, const model& m, ggml_tensor* e, ggm
     return y;
 }
 
-ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, bool dump, bool hidden, int& T_out) {
+ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, bool dump, bool want_ctc, bool want_wb,
+                           int& T_out) {
     auto& m = c->m;
     const auto& hp = m.hp;
     ggml_cgraph* gf = ggml_new_graph_custom(g, kGraphNodes, false);
@@ -870,9 +882,9 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
             mark_out(g, gf, x, "d_l0_ff2");
         // word timestamp heads, in the same graph: CTC logits (V_ctc, T) from block ctc_layer,
         // word boundary logits (T_mel, 2) from block wb_layer + the log-mel input
-        if (hidden && il == hp.ctc_layer)
+        if (want_ctc && il == hp.ctc_layer)
             mark_out(g, gf, lin(g, x, m.ctc_w, m.ctc_b), "ctc_logits");
-        if (hidden && il == hp.wb_layer)
+        if (want_wb && il == hp.wb_layer)
             mark_out(g, gf, build_boundary(g, m, x, mel, T, T_mel), "wb_logits");
         if (dump) {
             char nm[32];
@@ -893,7 +905,7 @@ bool run_encoder(cohere_v2_context* c, const float* mel, int T_mel, std::vector<
     const auto& hp = c->m.hp;
     const bool dump = dumps && n_dumps > 0;
     graph_ctx r = new_graph(c);
-    ggml_cgraph* gf = build_encoder(c, r.g, T_mel, dump, ctc_logits != nullptr, T_enc);
+    ggml_cgraph* gf = build_encoder(c, r.g, T_mel, dump, ctc_logits != nullptr, wb_logits != nullptr, T_enc);
     ggml_free(r.g);
     if (!compute(c, gf, "encoder"))
         return false;
@@ -1823,8 +1835,35 @@ int pick_token(const cohere_v2_context* c, const core_context_bias::MatchState& 
     return (int)(std::max_element(scratch.begin(), scratch.end()) - scratch.begin());
 }
 
+struct ctc_shadow_draft {
+    std::vector<int> widths;
+    core_spec_decode::Tokens ids;
+    double draft_ms = 0;
+    bool timestamps = false;
+    const char* tag = "spec-ctc";
+    crispasr_spec_external_result* external_result = nullptr;
+};
+
+std::vector<int> spec_widths(const char* config, int ctx_len) {
+    std::vector<int> widths;
+    if (!config || !*config || ctx_len <= 0)
+        return widths;
+    if (std::string(config) == "sweep") {
+        for (int k : {2, 4, 8, 16, 32})
+            if (k <= ctx_len)
+                widths.push_back(k);
+    } else {
+        char* end = nullptr;
+        const long k = std::strtol(config, &end, 10);
+        if (!*end && k > 0 && k <= ctx_len)
+            widths.push_back((int)k);
+    }
+    return widths;
+}
+
 bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
-            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits) {
+            std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits,
+            double* replay_ms = nullptr, const ctc_shadow_draft* ctc_draft = nullptr) {
     decode_scratch scratch_guard{c};
     const auto& hp = c->m.hp;
     if (c->params.beam_size > 1 && !all_logits && c->batch_beam && !c->flash) {
@@ -1882,6 +1921,10 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     if (max_new > 0)
         limit = std::min(limit, max_new);
     std::vector<float> logits;
+    using Clock = std::chrono::steady_clock;
+    const char* oracle = std::getenv("CRISPASR_COHERE_V2_SPEC_ORACLE");
+    const bool shadow = (oracle && *oracle) || ctc_draft;
+    const auto prefill_start = shadow ? Clock::now() : Clock::time_point{};
     if (!decoder_step(c, prompt, 0, logits))
         return false;
     if (c->params.beam_size > 1 && !all_logits) {
@@ -1922,6 +1965,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
         }
         return true;
     }
+    const auto greedy_start = shadow ? Clock::now() : Clock::time_point{};
     int n_past = (int)prompt.size();
     // K-step: pending[i] are the logits after feeding the token the device chose for pending[i-1]
     std::vector<std::vector<float>> pending;
@@ -2001,33 +2045,83 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     }
     if (spec_e) // a block queued past the end (EOS or limit): let it finish before anything reuses the KV
         ggml_backend_event_synchronize(c->kpipe_ev[spec_slot]);
-    // Measurement only (CRISPASR_COHERE_V2_SPEC_ORACLE=K): the ceiling of speculative decoding. Re-decodes `out`
-    // with a perfect draft (the greedy tokens themselves) in K-token verify forwards and reports the time and how
-    // many drafted tokens the verifier accepts. The transcript is the greedy one above, unchanged.
-    if (const char* so = std::getenv("CRISPASR_COHERE_V2_SPEC_ORACLE"); so && std::atoi(so) > 0 && !out.empty()) {
-        const int K = std::atoi(so);
-        const auto t0 = std::chrono::steady_clock::now();
-        int np = (int)prompt.size(), acc = 0, fwd = 0;
-        size_t i = 0; // out[0] came from the prompt prefill; verify chunks start at out[i]
-        std::vector<int32_t> dev;
-        while (i < out.size()) {
-            const size_t n = std::min<size_t>(K, out.size() - i);
-            std::vector<int32_t> ids(out.begin() + i, out.begin() + i + n);
-            if (!decoder_verify(c, ids, np, dev, nullptr))
-                return false;
-            fwd++;
-            size_t a = 0; // accepted: dev[j] must equal the next greedy token
-            while (a < n && i + a + 1 < out.size() && dev[a] == out[i + a + 1])
-                a++;
-            acc += (int)a;
-            const size_t adv = std::max<size_t>(1, std::min(a + 1, n)); // keep the verifier's token at a mismatch
-            i += adv;
-            np += (int)adv;
+    // Shadow replay: the original greedy result (including logprobs) remains
+    // authoritative even if measurement fails. Both sweeps use prompt KV only.
+    if (shadow) {
+        const auto start = Clock::now();
+        auto elapsed = [](Clock::time_point a, Clock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count();
+        };
+        bool shadow_ok = true;
+        if (all_logits || !counts.empty() || !c->hotword_trie.empty()) {
+            fprintf(stderr, "%s: spec shadow skipped: requires plain greedy decoding\n", kTag);
+        } else {
+            auto sweep = [&](const char* name, const std::vector<int>& widths, const core_spec_decode::Tokens& draft,
+                             const ctc_shadow_draft* ctc) {
+                for (int width : widths) {
+                    try {
+                        core_spec_decode::Stats stats;
+                        core_spec_decode::Tokens replay;
+                        auto verify = [&](const auto& ids, size_t past, auto& predictions) {
+                            if (!decoder_verify(c, ids, (int)past, predictions, nullptr))
+                                return false;
+                            return std::all_of(predictions.begin(), predictions.end(),
+                                               [&](int32_t id) { return id >= 0 && id < hp.vocab; });
+                        };
+                        const size_t budget = (size_t)std::max(0, limit);
+                        const int32_t first = out.empty() ? hp.eos : out.front();
+                        const auto t0 = Clock::now();
+                        if (!core_spec_decode::run(first, hp.eos, prompt.size(), budget, (size_t)width, draft, verify,
+                                                   replay, stats)) {
+                            fprintf(stderr, "%s: %s K=%d failed=1\n", kTag, name, width);
+                            shadow_ok = false;
+                            break;
+                        }
+                        const double wall = elapsed(t0, Clock::now());
+                        const bool exact = replay == out && stats.eos == (out.size() < budget);
+                        if (ctc && ctc->external_result) {
+                            auto& result = *ctc->external_result;
+                            result.exact = (int)exact;
+                            result.eos = (int)stats.eos;
+                            result.tokens = (int)out.size();
+                            result.draft_tokens = (int)draft.size();
+                            result.forwards = (int)stats.passes;
+                            result.proposed = (int)stats.proposed;
+                            result.accepted = (int)stats.accepted;
+                            result.corrections = (int)stats.corrections;
+                            result.prefill_ms = elapsed(prefill_start, greedy_start);
+                            result.greedy_ms = elapsed(greedy_start, start);
+                            result.replay_ms = wall;
+                        }
+                        fprintf(stderr,
+                                "%s: %s K=%d tokens=%zu forwards=%zu accepted=%zu proposed=%zu corrections=%zu "
+                                "exact=%d eos=%d prefill_ms=%.3f greedy_ms=%.3f replay_ms=%.3f",
+                                kTag, name, width, out.size(), stats.passes, stats.accepted, stats.proposed,
+                                stats.corrections, (int)exact, (int)stats.eos, elapsed(prefill_start, greedy_start),
+                                elapsed(greedy_start, start), wall);
+                        if (ctc)
+                            fprintf(stderr, " draft_tokens=%zu draft_ms=%.3f timestamps=%d draft_exact=%d",
+                                    draft.size(), ctc->draft_ms, (int)ctc->timestamps, (int)(draft == out));
+                        fputc('\n', stderr);
+                    } catch (const std::exception&) {
+                        fprintf(stderr, "%s: %s K=%d failed=1 (exception)\n", kTag, name, width);
+                        shadow_ok = false;
+                        break;
+                    }
+                }
+            };
+            sweep("spec-oracle", spec_widths(oracle, ctx_len), out, nullptr);
+            if (shadow_ok && ctc_draft)
+                sweep(ctc_draft->tag, ctc_draft->widths, ctc_draft->ids, ctc_draft);
         }
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        std::fprintf(stderr,
-                     "%s: spec-oracle K=%d: %zu tokens in %d verify forwards, %.0f ms (%.2f ms/tok), %d/%zu accepted\n",
-                     kTag, K, out.size(), fwd, ms, ms / out.size(), acc, out.size() - 1);
+        if (!shadow_ok) {
+            // Discard potentially poisoned scheduler and KV state; the current
+            // result is already decoded and the next call will reinitialise.
+            free_cross(c);
+            free_workspace(c);
+        }
+        if (replay_ms)
+            *replay_ms = elapsed(start, Clock::now());
     }
     return true;
 }
@@ -2445,6 +2539,52 @@ std::string pieces_to_string(const std::vector<std::string>& pieces) {
     return out;
 }
 
+// Read the actual block-8 projection from run_encoder, not the C API's
+// linear projection of a final encoder embedding. The alignment head is
+// casefolded and punctuation-stripped: this is a draft, never emitted text.
+bool ctc_draft_compatible(const model& m) {
+    return m.ctc_w && m.ctc_b && m.ctc_blank > 0 && m.hp.ctc_layer >= 0 && m.hp.ctc_layer < m.hp.enc_layers &&
+           m.ctc_w->ne[0] == m.hp.enc_d && m.ctc_w->ne[1] == (int64_t)m.ctc_blank + 1 &&
+           m.ctc_b->ne[0] == m.ctc_w->ne[1] && m.ctc_labels.size() == (size_t)m.ctc_blank &&
+           m.ctc_vocab.size() == m.ctc_labels.size();
+}
+
+// Shared alphabet gate for trainer export and dedicated-head proposals.
+// A draft is never allowed to propose control, unused or unknown IDs.
+bool draft_allowed(const model& m, int32_t id) {
+    if (id < 0 || id >= m.hp.vocab || (size_t)id >= m.vocab.size() || id == m.hp.bos || id == m.hp.eos ||
+        id == m.hp.start_token || m.vocab[id].empty() || m.vocab[id] == "<unk>" || m.vocab[id] == "<pad>" ||
+        m.vocab[id].compare(0, 2, "<|") == 0)
+        return false;
+    if ((size_t)id < m.spm_vocab_types.size()) {
+        const auto type = m.spm_vocab_types[id];
+        if (type == 2 || type == 3 || type == 5)
+            return false;
+    }
+    return true;
+}
+
+bool make_ctc_draft(const model& m, const std::vector<float>& logits, int frames, ctc_shadow_draft& draft) {
+    std::string text;
+    auto encode = [&](const std::string& str) {
+        return core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), m.spm_tok2id, m.merge_rank);
+    };
+    auto valid = [&](int32_t id) {
+        return id >= 0 && id < (int)m.vocab.size() && id != m.hp.bos && id != m.hp.eos && id != m.hp.start_token &&
+               ((size_t)id >= m.spm_vocab_types.size() || m.spm_vocab_types[id] != 3) && m.vocab[id] != "<unk>" &&
+               m.vocab[id] != "<pad>" && m.vocab[id].compare(0, 2, "<|") != 0;
+    };
+    auto decode = [&](const core_spec_decode::Tokens& ids) {
+        std::vector<std::string> pieces;
+        pieces.reserve(ids.size());
+        for (auto id : ids)
+            pieces.emplace_back(m.vocab[id]);
+        return pieces_to_string(pieces);
+    };
+    return core_spec_ctc::make_draft(logits, frames, (int)m.ctc_w->ne[1], m.ctc_blank, m.ctc_labels, pieces_to_string,
+                                     encode, valid, decode, draft.ids, text);
+}
+
 bool is_cj_char(uint32_t cp) {
     return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x20000 && cp <= 0x2A6DF) ||
            (cp >= 0x2A700 && cp <= 0x2CEAF) || (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x2F800 && cp <= 0x2FA1F) ||
@@ -2599,6 +2739,8 @@ struct chunk_state {
     std::vector<float> mel, enc, h_ctc, h_wb; // h_*: the timestamp heads' logits (CTC, word boundary)
     std::vector<int32_t> ids;
     std::vector<float> lp;
+    ctc_shadow_draft ctc_draft;
+    bool ctc_ready = false;
     double mel_ms = 0, enc_ms = 0, dec_ms = 0;
     bool looping = false;
 };
@@ -3079,6 +3221,28 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
         cohere_v2_free(c);
         return nullptr;
     }
+    // Head load is opt-in. The teacher file digest is computed once, not per
+    // chunk. The optional draft must match the exact local GGUF (including
+    // quantization) and ordered token bytes. Never fetch or auto-select weights.
+    if (const char* path_head = std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD"); path_head && *path_head) {
+        try {
+            auto head = std::make_unique<core_cohere_spec_head::Model>();
+            std::string err;
+            const auto teacher_sha = core_cohere_spec_fingerprint::file(path);
+            const auto tokenizer_sha = core_cohere_spec_fingerprint::vocab(c->m.vocab);
+            if (teacher_sha.empty() || tokenizer_sha.empty() || (int)c->m.vocab.size() != c->m.hp.vocab) {
+                fprintf(stderr, "%s: spec-head unavailable: teacher identity could not be verified\n", kTag);
+            } else if (head->load(path_head, c->backend_cpu, c->m.hp.enc_d, c->m.hp.vocab, teacher_sha, tokenizer_sha,
+                                  err)) {
+                c->spec_head = std::move(head);
+                fprintf(stderr, "%s: loaded local spec-head (CPU, shadow only)\n", kTag);
+            } else {
+                fprintf(stderr, "%s: spec-head unavailable: %s\n", kTag, err.c_str());
+            }
+        } catch (const std::exception&) {
+            fprintf(stderr, "%s: spec-head unavailable: setup failed\n", kTag);
+        }
+    }
     auto& max_clip_s = c->m.hp.max_clip_s;
     max_clip_s = chunk_seconds(std::getenv("CRISPASR_COHERE_V2_CHUNK_SECONDS"), max_clip_s);
     if ((c->fused_qkv || c->fused_gate_up) && !fuse_decoder_weights(c, c->fused_qkv, c->fused_gate_up))
@@ -3130,6 +3294,8 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         core_gguf::release_weight_buffer(c->owned.buf_cpu);
     if (c->owned.ctx)
         ggml_free(c->owned.ctx);
+    // The head owns ggml weights on the borrowed CPU backend.
+    c->spec_head.reset();
     if (c->backend_blas)
         ggml_backend_free(c->backend_blas);
     if (c->backend_cpu && c->backend_cpu != c->backend)
@@ -3195,6 +3361,24 @@ extern "C" const char* cohere_v2_token_text(struct cohere_v2_context* c, int id)
     return (id >= 0 && id < (int)c->m.vocab.size()) ? c->m.vocab[id].c_str() : "";
 }
 
+extern "C" const char* cohere_v2_token_bytes(struct cohere_v2_context* c, int id, int* n_bytes) {
+    if (!n_bytes)
+        return nullptr;
+    *n_bytes = 0;
+    if (!c || id < 0 || (size_t)id >= c->m.vocab.size() ||
+        c->m.vocab[id].size() > (size_t)std::numeric_limits<int>::max())
+        return nullptr;
+    const auto& token = c->m.vocab[id];
+    *n_bytes = (int)token.size();
+    return token.data();
+}
+extern "C" bool cohere_v2_token_is_draft_allowed(struct cohere_v2_context* c, int id) {
+    return c && draft_allowed(c->m, id);
+}
+extern "C" int cohere_v2_eos_id(struct cohere_v2_context* c) {
+    return c ? c->m.hp.eos : -1;
+}
+
 extern "C" float* cohere_v2_compute_mel(struct cohere_v2_context* c, const float* samples, int n, int* out_T) {
     int T = 0;
     auto mel = compute_mel(c->m, samples, n, T);
@@ -3253,6 +3437,55 @@ extern "C" int32_t* cohere_v2_decode_greedy(struct cohere_v2_context* c, const f
     return dup_vec(ids);
 }
 
+// Qualification only: one exact native encoder/greedy chunk, then the
+// existing shadow verifier over its prompt KV. No production dispatch changes.
+extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float* pcm, int n, const char* language,
+                                        const char* text, int width, crispasr_spec_external_result* result) try {
+    if (!result)
+        return false;
+    *result = {};
+    if (!c || !pcm || n <= 0 || !language || !text || width < 2 || width > 32 ||
+        n > c->m.hp.sample_rate * c->m.hp.max_clip_s || c->params.beam_size > 1 || c->frequency_penalty > 0 ||
+        !c->hotword_trie.empty())
+        return false;
+    std::vector<int32_t> prompt;
+    if (!build_prompt(c->m, language, "verbatim", prompt))
+        return false;
+    using namespace core_spec_external;
+    auto started = Clock::now();
+    ctc_shadow_draft draft;
+    draft.widths = {width};
+    draft.tag = "spec-external";
+    draft.external_result = result;
+    auto encode = [&](const std::string& str) {
+        return core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), c->m.spm_tok2id, c->m.merge_rank);
+    };
+    auto decode = [&](const core_spec_decode::Tokens& ids) {
+        std::vector<std::string> pieces;
+        for (auto id : ids)
+            pieces.emplace_back(c->m.vocab[id]);
+        return pieces_to_string(pieces);
+    };
+    result->usable =
+        retokenize(text, 512, encode, [&](int32_t id) { return draft_allowed(c->m, id); }, decode, draft.ids);
+    draft.draft_ms = result->tokenize_ms = ms(started, Clock::now());
+    started = Clock::now();
+    int T = 0, frames = 0, dim = 0;
+    std::unique_ptr<float, decltype(&std::free)> mel(cohere_v2_compute_mel(c, pcm, n, &T), std::free);
+    if (!mel || T <= 0)
+        return false;
+    std::unique_ptr<float, decltype(&std::free)> enc(cohere_v2_run_encoder(c, mel.get(), T, &frames, &dim, nullptr, 0),
+                                                     std::free);
+    result->encoder_ms = ms(started, Clock::now());
+    if (!enc || frames <= 0 || dim != cohere_v2_d_enc(c))
+        return false;
+    std::vector<int32_t> ids;
+    return greedy(c, enc.get(), frames, prompt, 512, ids, nullptr, nullptr, nullptr, &draft) && result->exact &&
+           result->eos;
+} catch (const std::exception&) {
+    return false;
+}
+
 extern "C" struct cohere_v2_result* cohere_v2_transcribe_ex(struct cohere_v2_context* c, const float* samples, int n,
                                                             const char* language, const char* mode) {
     return cohere_v2_transcribe_with_timestamps(c, samples, n, language, mode, true);
@@ -3283,6 +3516,26 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
         (ctx->batch > 1 && ctx->params.beam_size <= 1 && !ctx->flash && spans.size() > 1) ? (size_t)ctx->batch : 1;
+    auto ctc_widths = spec_widths(std::getenv("CRISPASR_COHERE_V2_SPEC_CTC"), std::min(hp.max_length, hp.max_ctx));
+    const std::string md = (mode && *mode) ? mode : (ctx->m.modes.empty() ? "verbatim" : ctx->m.modes.front());
+    if (!ctc_widths.empty() &&
+        (ctx->batch != 1 || ctx->params.beam_size > 1 || ctx->frequency_penalty > 0 || !ctx->hotword_trie.empty() ||
+         (lang != "en" && lang != "de") || md != "verbatim" || !ctc_draft_compatible(ctx->m))) {
+        fprintf(stderr, "%s: spec-ctc skipped: requires batch=1, plain EN/DE verbatim and compatible CTC head\n", kTag);
+        ctc_widths.clear();
+    }
+    auto head_widths = spec_widths(std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD_K"), std::min(hp.max_length, hp.max_ctx));
+    if (!head_widths.empty() &&
+        (ctx->batch != 1 || ctx->params.beam_size > 1 || ctx->frequency_penalty > 0 || !ctx->hotword_trie.empty() ||
+         lang != "en" || md != "verbatim" || !ctx->spec_head || !ctx->spec_head->ready() || !ctc_widths.empty())) {
+        fprintf(stderr,
+                "%s: spec-head skipped: requires a matching local head, batch=1, plain EN verbatim, "
+                "and no alignment draft\n",
+                kTag);
+        head_widths.clear();
+    }
+    const bool want_head_shadow = !head_widths.empty();
+    const bool want_ctc_shadow = !ctc_widths.empty();
     const int n_batches = (int)((spans.size() + group - 1) / group);
     int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
     // Step-cache and single-sequence K-step allocate directly, outside allocate_graph.
@@ -3308,20 +3561,67 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             const auto t0 = clk::now();
             st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T, mel_threads);
             const auto t1 = clk::now();
-            const bool ok = st.T > 0 && run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
-                                                    want_words ? &st.h_ctc : nullptr, want_words ? &st.h_wb : nullptr);
+            bool ok = st.T > 0 && run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0,
+                                              (want_words || want_ctc_shadow) ? &st.h_ctc : nullptr,
+                                              want_words ? &st.h_wb : nullptr);
+            const bool shadow_encoded = ok && want_ctc_shadow;
+            if (!ok && st.T > 0 && want_ctc_shadow && !want_words) {
+                // Optional extra CTC output must not turn a normal decode failure-free
+                // path into a failure just because the instrumentation is unsupported.
+                fprintf(stderr, "%s: spec-ctc skipped: encoder with extra head failed; retrying without it\n", kTag);
+                ok = run_encoder(c, st.mel.data(), st.T, st.enc, st.T_enc, nullptr, 0);
+            }
             st.mel_ms = ms(t0, t1);
-            st.enc_ms = ms(t1, clk::now());
+            st.enc_ms = ms(t1, clk::now()); // includes optional head compute & readback
+            if (shadow_encoded) {
+                const auto t_draft = clk::now();
+                try {
+                    st.ctc_ready = make_ctc_draft(c->m, st.h_ctc, st.T_enc, st.ctc_draft);
+                    st.ctc_draft.widths = ctc_widths;
+                    st.ctc_draft.timestamps = want_words;
+                } catch (const std::exception&) {
+                    st.ctc_ready = false;
+                }
+                st.ctc_draft.draft_ms = ms(t_draft, clk::now());
+                if (!st.ctc_ready)
+                    fprintf(stderr, "%s: spec-ctc skipped: unusable collapsed or retokenized draft\n", kTag);
+            }
+            if (ok && want_head_shadow) {
+                // The original head reads the already materialized final RMSNorm
+                // encoder output, before the decoder projection; no extra teacher
+                // encoder pass, no change to alignment head/timestamp behavior.
+                const auto t_draft = clk::now();
+                std::string err;
+                try {
+                    st.ctc_ready = c->spec_head->infer(st.enc.data(), st.T_enc, st.ctc_draft.ids, err) &&
+                                   std::all_of(st.ctc_draft.ids.begin(), st.ctc_draft.ids.end(),
+                                               [&](int32_t id) { return draft_allowed(c->m, id); });
+                    st.ctc_draft.widths = head_widths;
+                    st.ctc_draft.timestamps = want_words;
+                    st.ctc_draft.tag = "spec-head";
+                } catch (const std::exception&) {
+                    st.ctc_ready = false;
+                }
+                st.ctc_draft.draft_ms = ms(t_draft, clk::now());
+                if (!st.ctc_ready) {
+                    st.ctc_draft.ids.clear();
+                    fprintf(stderr, "%s: spec-head skipped: inference or token validation failed\n", kTag);
+                }
+            }
+            if (!want_words)
+                std::vector<float>().swap(st.h_ctc); // no alignment consumer
             return ok;
         };
         auto decode_part = [&](chunk_state& st) {
             if (!encode(st))
                 return false;
+            double replay_ms = 0;
             const auto t0 = clk::now();
-            if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+            if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
+                        &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr))
                 return false;
             retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
-            st.dec_ms = ms(t0, clk::now());
+            st.dec_ms = ms(t0, clk::now()) - replay_ms;
             return true;
         };
         const size_t g1 = std::min(spans.size(), g0 + group);
@@ -3333,10 +3633,12 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             if (!encode(st))
                 return false;
             if (group == 1) {
+                double replay_ms = 0;
                 const auto t_dec = clk::now();
-                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
+                            &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr))
                     return false;
-                st.dec_ms = ms(t_dec, clk::now());
+                st.dec_ms = ms(t_dec, clk::now()) - replay_ms;
             }
         }
         if (group > 1) {
@@ -3348,9 +3650,11 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             }
             std::vector<std::vector<int32_t>> outs;
             std::vector<std::vector<float>> lps;
+            double replay_ms = 0;
             const auto t_dec = clk::now();
             if (cs.size() == 1) { // a lone last chunk: the single-sequence path
-                if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr))
+                if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr,
+                            &replay_ms))
                     return false;
             } else {
                 if (!greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps))
@@ -3360,7 +3664,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                     cs[k].lp = std::move(lps[k]);
                 }
             }
-            const double dt = ms(t_dec, clk::now()) / (double)cs.size(); // shared: split evenly for the report
+            const double dt =
+                (ms(t_dec, clk::now()) - replay_ms) / (double)cs.size(); // shared: split evenly for the report
             for (auto& st : cs)
                 st.dec_ms = dt;
         }

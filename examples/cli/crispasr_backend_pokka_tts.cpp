@@ -11,12 +11,18 @@
 #include "crispasr_model_mgr_cli.h"
 #include "whisper_params.h"
 
+#include "crispasr_cache.h"
 #include "pokka_tts.h"
 
 #include "core/audio_resample.h"
 #include "core/wav_reader.h"
 
 #include <cctype>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -72,6 +78,40 @@ public:
         return true;
     }
 
+    bool fetch_ja_dict(const whisper_params& p) {
+        static const char* kFile = "pokka-ja-dict.gguf";
+        static const char* kUrl = "https://huggingface.co/cstr/pokka-ja-dict/resolve/main/pokka-ja-dict.gguf";
+        static const char* kTag = "crispasr[pokka-tts]";
+        std::string path;
+        if (!crispasr_cache::probe_cached_file(kFile, p.cache_dir).empty() || p.auto_download) {
+            path = crispasr_cache::ensure_cached_file(kFile, kUrl, p.no_prints, kTag, p.cache_dir);
+        } else {
+#ifdef _WIN32
+            const bool tty = _isatty(_fileno(stdin)) != 0;
+#else
+            const bool tty = isatty(fileno(stdin)) != 0;
+#endif
+            if (tty) {
+                fprintf(stderr,
+                        "%s: Japanese needs the Open JTalk dictionary %s (~103 MB), not cached.\n  Download "
+                        "now? [Y/n] ",
+                        kTag, kFile);
+                fflush(stderr);
+                char line[16] = {0};
+                if (fgets(line, sizeof(line), stdin) && (line[0] == '\n' || line[0] == 'y' || line[0] == 'Y'))
+                    path = crispasr_cache::ensure_cached_file(kFile, kUrl, p.no_prints, kTag, p.cache_dir);
+            }
+        }
+        if (path.empty() || pokka_tts_set_ja_dict(ctx_, path.c_str()) != 0) {
+            fprintf(stderr,
+                    "%s: Japanese text needs the Open JTalk dictionary %s. Pass --auto-download to fetch it, or set "
+                    "CRISPASR_POKKA_JA_DICT to a downloaded copy (%s).\n",
+                    kTag, kFile, kUrl);
+            return false;
+        }
+        return true;
+    }
+
     std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
         if (!ctx_ || text.empty())
             return {};
@@ -80,13 +120,13 @@ public:
         if (params.seed != 0)
             pokka_tts_set_seed(ctx_, params.seed);
 
-        // -l carries language and optional variety ("en", "en-GB"); "auto" means English in stage 1.
-        const std::string lang = (params.language.empty() || params.language == "auto") ? "en" : params.language;
+        // -l carries language and optional variety ("de", "pt-BR", "en-GB"); "auto" detects it from the text.
+        const std::string lang = params.language.empty() ? "auto" : params.language;
 
         if (params.tts_voice != last_voice_key_) {
             int rc = 0;
             if (params.tts_voice.empty()) {
-                rc = pokka_tts_set_voice(ctx_, lang.c_str(), nullptr); // language / variety default preset
+                rc = pokka_tts_set_voice(ctx_, nullptr, nullptr); // per-synthesis language / variety default
             } else if (ends_with_ci(params.tts_voice, ".wav")) {
                 std::vector<float> ref;
                 int sr = 0;
@@ -107,6 +147,11 @@ public:
             }
             last_voice_key_ = params.tts_voice;
         }
+
+        // Japanese needs the Open JTalk dictionary companion (~103 MB). Same consent rule as models (#570): a cached
+        // file is used as-is, a missing one downloads only with --auto-download or an interactive "yes".
+        if (pokka_tts_needs_japanese_dict(ctx_, text.c_str(), lang.c_str()) && !fetch_ja_dict(params))
+            return {};
 
         int n = 0;
         float* pcm = pokka_tts_synthesize(ctx_, text.c_str(), lang.c_str(), nullptr, &n);

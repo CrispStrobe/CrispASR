@@ -800,6 +800,67 @@ func (s *ChatSession) GenerateStream(messages []ChatMessage, params *ChatGenerat
 	return nil
 }
 
+// GenerateMany answers each of messages as a one-turn conversation of its own,
+// up to parallel (1-64) at a time in shared decodes. It is meant for bulk work
+// such as translating many sentences: far more text per second than one
+// Generate per message.
+//
+// The result has one entry per message, in order; it is nil where that message
+// alone does not fit the context window. The call clears the session's
+// conversation. Greedy replies can differ in wording from Generate, because
+// batched arithmetic rounds differently. A model with a recurrent or
+// sliding-window cache is an error. The abort predicate and ErrChatAborted
+// behave as on Generate.
+func (s *ChatSession) GenerateMany(messages []ChatMessage, parallel int, params *ChatGenerateParams) ([]*string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handle == nil {
+		return nil, errors.New("crispasr_chat_generate_many: session is closed")
+	}
+	if len(messages) == 0 {
+		return nil, nil
+	}
+
+	cmsgs, freeMsgs, err := chatMessagesToC(messages)
+	defer freeMsgs()
+	if err != nil {
+		return nil, err
+	}
+	cparams, freeParams, err := chatGenerateParamsToC(params)
+	defer freeParams()
+	if err != nil {
+		return nil, err
+	}
+
+	call := &chatCall{shouldContinue: s.abortCallback()}
+	_, done := s.begin(call)
+	defer done()
+
+	out := make([]*C.char, len(messages))
+	defer func() {
+		for _, p := range out {
+			if p != nil {
+				C.crispasr_chat_string_free(p)
+			}
+		}
+	}()
+	var cerr C.crispasr_chat_error
+	rc := C.crispasr_chat_generate_many(s.handle, chatMessagesPtr(cmsgs), C.size_t(len(messages)),
+		C.int32_t(parallel), &cparams, &out[0], &cerr)
+	call.repanic()
+	if rc != 0 {
+		return nil, chatError("crispasr_chat_generate_many failed", &cerr, int32(rc))
+	}
+	replies := make([]*string, len(out))
+	for i, p := range out {
+		if p != nil {
+			text := C.GoString(p)
+			replies[i] = &text
+		}
+	}
+	return replies, nil
+}
+
 // CompleteStream is a raw completion: it continues prompt with NO chat
 // template applied, delivering the text chunk by chunk as GenerateStream does.
 //

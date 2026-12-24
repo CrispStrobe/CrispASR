@@ -2817,6 +2817,36 @@ void llama_model::load_hparams(llama_model_loader& ml) {
             type = LLM_TYPE_UNKNOWN;
         }
     } break;
+    case LLM_ARCH_HY_V3: {
+        ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
+        ml.get_key(LLM_KV_EXPERT_FEED_FORWARD_LENGTH, hparams.n_ff_exp);
+        ml.get_key(LLM_KV_EXPERT_SHARED_FEED_FORWARD_LENGTH, hparams.n_ff_shexp, false);
+        ml.get_key(LLM_KV_EXPERT_GATING_FUNC, hparams.expert_gating_func, false);
+        ml.get_key(LLM_KV_EXPERT_WEIGHTS_SCALE, hparams.expert_weights_scale, false);
+        ml.get_key(LLM_KV_EXPERT_WEIGHTS_NORM, hparams.expert_weights_norm, false);
+
+        // sigmoid router with an expert selection bias, unless the file says otherwise
+        if (hparams.expert_gating_func == LLAMA_EXPERT_GATING_FUNC_TYPE_NONE) {
+            hparams.expert_gating_func = LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID;
+        }
+
+        // Larger Hy3 checkpoints append multi-token-prediction blocks, counted
+        // in block_count. Running those as decoder layers would be silently
+        // wrong; Hy-MT3's GGUFs carry none.
+        uint32_t n_nextn = 0;
+        ml.get_key(LLM_KV_NEXTN_PREDICT_LAYERS, n_nextn, false);
+        if (n_nextn > 0) {
+            throw std::runtime_error("hy_v3: multi-token-prediction blocks (nextn_predict_layers) are not supported");
+        }
+
+        switch (hparams.n_layer) {
+        case 48:
+            type = LLM_TYPE_30B_A3B;
+            break;
+        default:
+            type = LLM_TYPE_UNKNOWN;
+        }
+    } break;
     case LLM_ARCH_HUNYUAN_DENSE: {
         ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
 
@@ -7568,6 +7598,64 @@ bool llama_model::load_tensors(llama_model_loader& ml) {
                     create_tensor(tn(LLM_TENSOR_FFN_DOWN_SHEXP, "weight", i), {n_ff_shexp, n_embd}, 0);
             }
         } break;
+        case LLM_ARCH_HY_V3: {
+            tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0);
+
+            // output
+            output_norm = create_tensor(tn(LLM_TENSOR_OUTPUT_NORM, "weight"), {n_embd}, 0);
+            output = create_tensor(tn(LLM_TENSOR_OUTPUT, "weight"), {n_embd, n_vocab}, TENSOR_NOT_REQUIRED);
+            // if output is NULL, init from the input tok embed
+            if (output == NULL) {
+                output = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, TENSOR_DUPLICATED);
+            }
+
+            const int64_t n_ff_exp = hparams.n_ff_exp;
+            const int64_t n_ff_shexp = hparams.n_ff_shexp > 0 ? hparams.n_ff_shexp : n_ff_exp;
+
+            for (int i = 0; i < n_layer; ++i) {
+                auto& layer = layers[i];
+
+                layer.attn_norm = create_tensor(tn(LLM_TENSOR_ATTN_NORM, "weight", i), {n_embd}, 0);
+
+                layer.wq = create_tensor(tn(LLM_TENSOR_ATTN_Q, "weight", i), {n_embd, n_embd_head_k * n_head}, 0);
+                layer.wk = create_tensor(tn(LLM_TENSOR_ATTN_K, "weight", i), {n_embd, n_embd_k_gqa}, 0);
+                layer.wv = create_tensor(tn(LLM_TENSOR_ATTN_V, "weight", i), {n_embd, n_embd_v_gqa}, 0);
+                layer.wo = create_tensor(tn(LLM_TENSOR_ATTN_OUT, "weight", i), {n_embd_head_k * n_head, n_embd}, 0);
+
+                layer.attn_k_norm = create_tensor(tn(LLM_TENSOR_ATTN_K_NORM, "weight", i), {n_embd_head_k}, 0);
+                layer.attn_q_norm = create_tensor(tn(LLM_TENSOR_ATTN_Q_NORM, "weight", i), {n_embd_head_k}, 0);
+
+                layer.ffn_norm = create_tensor(tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0);
+
+                // The file has no leading_dense_block_count: a layer without
+                // a router is a dense one (the first, in Hy-MT3-30B-A3B).
+                layer.ffn_gate_inp =
+                    create_tensor(tn(LLM_TENSOR_FFN_GATE_INP, "weight", i), {n_embd, n_expert}, TENSOR_NOT_REQUIRED);
+                if (layer.ffn_gate_inp == nullptr) {
+                    layer.ffn_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd, n_ff}, 0);
+                    layer.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {n_ff, n_embd}, 0);
+                    layer.ffn_up = create_tensor(tn(LLM_TENSOR_FFN_UP, "weight", i), {n_embd, n_ff}, 0);
+                    continue;
+                }
+
+                // Stored as "blk.N.exp_probs_b", without the ".bias" suffix
+                // the other architectures use.
+                layer.ffn_exp_probs_b = create_tensor(tn(LLM_TENSOR_FFN_EXP_PROBS_B, i), {n_expert}, 0);
+                layer.ffn_gate_exps =
+                    create_tensor(tn(LLM_TENSOR_FFN_GATE_EXPS, "weight", i), {n_embd, n_ff_exp, n_expert}, 0);
+                layer.ffn_down_exps =
+                    create_tensor(tn(LLM_TENSOR_FFN_DOWN_EXPS, "weight", i), {n_ff_exp, n_embd, n_expert}, 0);
+                layer.ffn_up_exps =
+                    create_tensor(tn(LLM_TENSOR_FFN_UP_EXPS, "weight", i), {n_embd, n_ff_exp, n_expert}, 0);
+
+                // shared expert: always active, no gate of its own
+                layer.ffn_gate_shexp =
+                    create_tensor(tn(LLM_TENSOR_FFN_GATE_SHEXP, "weight", i), {n_embd, n_ff_shexp}, 0);
+                layer.ffn_up_shexp = create_tensor(tn(LLM_TENSOR_FFN_UP_SHEXP, "weight", i), {n_embd, n_ff_shexp}, 0);
+                layer.ffn_down_shexp =
+                    create_tensor(tn(LLM_TENSOR_FFN_DOWN_SHEXP, "weight", i), {n_ff_shexp, n_embd}, 0);
+            }
+        } break;
         case LLM_ARCH_HUNYUAN_DENSE: {
             tok_embd = create_tensor(tn(LLM_TENSOR_TOKEN_EMBD, "weight"), {n_embd, n_vocab}, 0);
 
@@ -9572,6 +9660,9 @@ ggml_cgraph* llama_model::build_graph(const llm_graph_params& params) const {
     case LLM_ARCH_HUNYUAN_MOE: {
         llm = std::make_unique<llm_build_hunyuan_moe>(*this, params);
     } break;
+    case LLM_ARCH_HY_V3: {
+        llm = std::make_unique<llm_build_hy_v3>(*this, params);
+    } break;
     case LLM_ARCH_HUNYUAN_DENSE: {
         llm = std::make_unique<llm_build_hunyuan_dense>(*this, params);
     } break;
@@ -9871,6 +9962,7 @@ llama_rope_type llama_model_rope_type(const llama_model* model) {
     case LLM_ARCH_JAIS2:
     case LLM_ARCH_OPENAI_MOE:
     case LLM_ARCH_HUNYUAN_DENSE:
+    case LLM_ARCH_HY_V3:
     case LLM_ARCH_LFM2:
     case LLM_ARCH_LFM2MOE:
     case LLM_ARCH_SMALLTHINKER:

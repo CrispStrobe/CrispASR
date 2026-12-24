@@ -12,6 +12,10 @@
 #include "pokka_tts.h"
 
 #include "pokka_frontend.h"
+#ifdef POKKA_HAVE_JA
+#include "core/crispasr_sha256.h"
+#include "pokka_ja.h"
+#endif
 #include "pokka_rng.h"
 
 #include "core/ggml_cpu_backend.h"
@@ -25,6 +29,9 @@
 #include "gguf.h"
 
 #include <algorithm>
+#include <array>
+#include <filesystem>
+#include <memory>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -101,6 +108,10 @@ struct voice_preset {
 } // namespace
 
 struct pokka_tts_context {
+#ifdef POKKA_HAVE_JA
+    std::unique_ptr<pokka_ja::Analyzer> ja; // Japanese readings (Open JTalk dictionary companion)
+#endif
+    std::string ja_dict;
     pokka_tts_context_params p;
     ggml_backend_t backend = nullptr;
     ggml_context* wctx = nullptr;
@@ -150,6 +161,7 @@ struct pokka_tts_context {
     std::map<std::string, std::string> default_by_lang, default_by_variety;
     std::vector<float> cur_voice; // [T, 32]
     std::string cur_voice_id;
+    bool voice_explicit = false; // false: each synthesis uses its language / variety default preset
     std::string voice_info_buf;
     pokka_fe::Frontend fe;
     bool fe_ok = false;
@@ -1216,7 +1228,7 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
 }
 
 static void split_lang(const char* language, const char* variety, std::string& lang, std::string& var) {
-    lang = (language && *language && std::strcmp(language, "auto") != 0) ? language : "en";
+    lang = (language && *language) ? language : "en"; // "auto" is kept, see settle_language
     var = variety ? variety : "";
     const size_t dash = lang.find_first_of("-_");
     if (dash != std::string::npos) {
@@ -1255,7 +1267,34 @@ static const voice_preset* resolve_voice(pokka_tts_context* c, const std::string
     auto it = c->default_by_lang.find(lang);
     if (it != c->default_by_lang.end())
         return find_voice(c, it->second);
-    return c->voices.empty() ? nullptr : &c->voices.front();
+    return nullptr; // like model.rs resolve_voice: no silent fallback to another language's voice
+}
+
+// Decides "auto" once for the whole text, so that the voice, the chunk size and the language of every chunk
+// agree. Upstream asks again for each chunk, and one without a stop word ("25 Euro pro Monat") is then read as
+// English in the middle of a German text. A language this model has no voice for is read as English.
+static void settle_language(pokka_tts_context* c, const char* text, const std::string& var, std::string& lang) {
+    if (lang != "auto")
+        return;
+    lang = pokka_fe::text_language(text ? text : "");
+    if (!c->voice_explicit && !resolve_voice(c, lang, var))
+        lang = "en";
+}
+
+// Default voice for a synthesis in `lang` / `var` when no voice was chosen explicitly (PokkaTTS._resolve_voice:
+// voice None -> the language).
+static const voice_preset* auto_voice(pokka_tts_context* c, const std::string& lang, const std::string& var) {
+    const voice_preset* v = resolve_voice(c, lang, var);
+    if (!v) {
+        std::string have;
+        for (const auto& kv : c->default_by_lang)
+            have += (have.empty() ? "" : " ") + kv.first;
+        fprintf(stderr,
+                "pokka-tts: this model has no preset voice for language '%s' (preset languages: %s); pass a preset "
+                "id or clone a voice from a recording\n",
+                lang.c_str(), have.c_str());
+    }
+    return v;
 }
 
 static float* to_malloc(const std::vector<float>& v, int* n) {
@@ -1285,7 +1324,7 @@ struct pokka_tts_context_params pokka_tts_context_default_params(void) {
     p.min_steps_before_eos = 6;
     p.steps_after_eos = 2;
     p.max_steps = 300;
-    p.max_tokens_per_chunk = 280;
+    p.max_tokens_per_chunk = 0; // 0: per language (default_max_tokens: 110 for yue, else 280)
     p.min_tokens_per_chunk = 25;
     p.trim_silence = true;
     p.pause_samples = 5280;
@@ -1311,6 +1350,39 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
     c->fe_ok = c->fe.load_gguf(path_model, &err);
     if (!c->fe_ok)
         fprintf(stderr, "pokka-tts: text frontend unavailable (%s); token-id synthesis only\n", err.c_str());
+#ifdef POKKA_HAVE_JA
+    // Japanese dictionary companion: CRISPASR_POKKA_JA_DICT, else pokka-ja-dict.gguf / pokka-ja-dict/ next to the
+    // model. Optional: without it only Japanese text fails (pokka_tts_set_ja_dict can provide it later).
+    {
+        std::vector<std::string> cands;
+        if (const char* e = std::getenv("CRISPASR_POKKA_JA_DICT"))
+            if (*e)
+                cands.push_back(e);
+        const std::string dir = c->path.find_last_of("/\\") == std::string::npos
+                                    ? std::string()
+                                    : c->path.substr(0, c->path.find_last_of("/\\") + 1);
+        cands.push_back(dir + "pokka-ja-dict.gguf");
+        cands.push_back(dir + "pokka-ja-dict");
+        for (const auto& cand : cands) {
+            FILE* fp = std::fopen(cand.c_str(), "rb");
+            bool exists = fp != nullptr;
+            if (fp)
+                std::fclose(fp);
+            if (!exists && cand.find(".gguf") == std::string::npos) {
+                std::string probe = cand + "/sys.dic";
+                if (FILE* q = std::fopen(probe.c_str(), "rb")) {
+                    exists = true;
+                    std::fclose(q);
+                }
+            }
+            if (exists) {
+                if (pokka_tts_set_ja_dict(c, cand.c_str()) != 0)
+                    fprintf(stderr, "pokka-tts: Japanese dictionary '%s' unusable\n", cand.c_str());
+                break;
+            }
+        }
+    }
+#endif
     if (const voice_preset* v = resolve_voice(c, "en", "")) {
         c->cur_voice = v->lat;
         c->cur_voice_id = v->id;
@@ -1346,6 +1418,119 @@ void pokka_tts_free(struct pokka_tts_context* c) {
     delete c;
 }
 
+#ifdef POKKA_HAVE_JA
+// pokka-ja-dict.gguf (tools/make_pokka_ja_dict.py) -> "<stem>-<sha12>/" next to it, every file sha256-checked.
+static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) {
+    gguf_context* g = core_gguf::open_metadata(gguf_path.c_str());
+    if (!g)
+        return false;
+    const auto files = core_gguf::kv_str_array(g, "pokka_ja_dict.files");
+    const auto shas = core_gguf::kv_str_array(g, "pokka_ja_dict.sha256");
+    core_gguf::free_metadata(g);
+    if (files.empty() || files.size() != shas.size()) {
+        fprintf(stderr, "pokka-tts: '%s' is not a pokka-ja-dict GGUF\n", gguf_path.c_str());
+        return false;
+    }
+    std::string stem = gguf_path;
+    if (stem.size() > 5 && stem.compare(stem.size() - 5, 5, ".gguf") == 0)
+        stem.resize(stem.size() - 5);
+    dir_out = stem + "-" + shas[0].substr(0, 12);
+    auto hex = [](const std::array<uint8_t, 32>& h) {
+        static const char* d = "0123456789abcdef";
+        std::string s;
+        for (uint8_t b : h) {
+            s += d[b >> 4];
+            s += d[b & 15];
+        }
+        return s;
+    };
+    auto file_ok = [&](const std::string& p, const std::string& sha) {
+        FILE* fp = std::fopen(p.c_str(), "rb");
+        if (!fp)
+            return false;
+        std::vector<uint8_t> buf;
+        uint8_t tmp[1 << 16];
+        size_t n;
+        while ((n = std::fread(tmp, 1, sizeof(tmp), fp)) > 0)
+            buf.insert(buf.end(), tmp, tmp + n);
+        std::fclose(fp);
+        return hex(crispasr::sha::sha256(buf)) == sha;
+    };
+    bool all_ok = true;
+    for (size_t k = 0; k < files.size() && all_ok; k++)
+        all_ok = file_ok(dir_out + "/" + files[k], shas[k]);
+    if (all_ok)
+        return true;
+    std::error_code ec;
+    std::filesystem::create_directories(dir_out, ec);
+    ggml_context* meta = nullptr;
+    gguf_init_params ip{false, &meta};
+    gguf_context* gc = gguf_init_from_file(gguf_path.c_str(), ip);
+    if (!gc)
+        return false;
+    bool ok = true;
+    for (size_t k = 0; k < files.size() && ok; k++) {
+        ggml_tensor* t = ggml_get_tensor(meta, ("file." + files[k]).c_str());
+        if (!t) {
+            ok = false;
+            break;
+        }
+        const uint8_t* data = (const uint8_t*)t->data;
+        const size_t n = ggml_nbytes(t);
+        if (hex(crispasr::sha::sha256(data, n)) != shas[k]) {
+            fprintf(stderr, "pokka-tts: %s: sha256 mismatch in the dictionary GGUF\n", files[k].c_str());
+            ok = false;
+            break;
+        }
+        const std::string tmp = dir_out + "/" + files[k] + ".tmp";
+        FILE* fp = std::fopen(tmp.c_str(), "wb");
+        ok = fp && std::fwrite(data, 1, n, fp) == n;
+        if (fp)
+            std::fclose(fp);
+        ok = ok && std::rename(tmp.c_str(), (dir_out + "/" + files[k]).c_str()) == 0;
+    }
+    gguf_free(gc);
+    ggml_free(meta);
+    return ok;
+}
+#endif
+
+extern "C" int pokka_tts_set_ja_dict(struct pokka_tts_context* c, const char* path) {
+#ifdef POKKA_HAVE_JA
+    if (!c || !path || !*path)
+        return -1;
+    std::string dir = path;
+    if (dir.size() > 5 && dir.compare(dir.size() - 5, 5, ".gguf") == 0 && !extract_ja_dict(path, dir))
+        return -1;
+    auto a = std::make_unique<pokka_ja::Analyzer>();
+    std::string err;
+    if (!a->load(dir, &err)) {
+        fprintf(stderr, "pokka-tts: %s\n", err.c_str());
+        return -1;
+    }
+    c->ja = std::move(a);
+    c->ja_dict = dir;
+    pokka_ja::Analyzer* an = c->ja.get();
+    c->fe.set_japanese_reader([an](const std::string& span) { return an->tokens(span); });
+    return 0;
+#else
+    (void)c;
+    (void)path;
+    fprintf(stderr, "pokka-tts: built without Japanese support (CRISPASR_POKKA_JA=OFF)\n");
+    return -1;
+#endif
+}
+
+extern "C" int pokka_tts_needs_japanese_dict(struct pokka_tts_context* c, const char* text, const char* language) {
+    if (!c || !c->fe_ok || c->fe.has_japanese_reader())
+        return 0;
+    std::string lang, var;
+    split_lang(language, nullptr, lang, var);
+    if (lang == "auto")
+        lang = pokka_fe::detect_language(text ? text : "");
+    return lang == "ja" ? 1 : 0;
+}
+
 int pokka_tts_n_voices(struct pokka_tts_context* c) {
     return c ? (int)c->voices.size() : 0;
 }
@@ -1365,11 +1550,23 @@ const char* pokka_tts_voice_info(struct pokka_tts_context* c, int i) {
 int pokka_tts_set_voice(struct pokka_tts_context* c, const char* voice, const char* variety) {
     if (!c)
         return -1;
-    const voice_preset* v = resolve_voice(c, voice ? voice : "en", variety ? variety : "");
+    if (!voice || !*voice) { // back to the per-synthesis language default
+        c->voice_explicit = false;
+        return 0;
+    }
+    std::string lang, var;
+    split_lang(voice, variety, lang, var); // "pt-BR" -> language pt + variety pt-BR
+    const voice_preset* v = find_voice(c, voice);
     if (!v)
+        v = resolve_voice(c, lang, var);
+    if (!v) {
+        fprintf(stderr, "pokka-tts: unknown voice '%s' (not a preset id, nor a language with a default voice)\n",
+                voice);
         return -1;
+    }
     c->cur_voice = v->lat;
     c->cur_voice_id = v->id;
+    c->voice_explicit = true;
     return 0;
 }
 
@@ -1406,6 +1603,7 @@ int pokka_tts_set_voice_latents(struct pokka_tts_context* c, const float* latent
         return -1;
     c->cur_voice.assign(latents, latents + (size_t)n_frames * c->LAT);
     c->cur_voice_id = "(custom)";
+    c->voice_explicit = true;
     return 0;
 }
 
@@ -1452,6 +1650,14 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         return nullptr;
     std::string lang, var;
     split_lang(language, variety, lang, var);
+    settle_language(c, text, var, lang);
+    const std::vector<float>* voice = &c->cur_voice;
+    if (!c->voice_explicit) {
+        const voice_preset* v = auto_voice(c, lang, var);
+        if (!v)
+            return nullptr;
+        voice = &v->lat;
+    }
     std::vector<std::pair<std::string, bool>> plan;
     try {
         const size_t max_tok =
@@ -1471,7 +1677,7 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
             return nullptr;
         }
         std::vector<float> w;
-        if (!run_chunk(c, ids, c->cur_voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
+        if (!run_chunk(c, ids, *voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
             return nullptr;
         if (c->p.trim_silence)
             w = pokka_fe::trim_chunk_silence(w.data(), w.size());

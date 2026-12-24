@@ -453,6 +453,25 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 
 ────────────────────────────────────────────────────────────────────────────────
+Pokka text frontend (https://github.com/bgub/pokka)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+src/pokka_frontend.*, src/pokka_normalize* and src/pokka_rng.h are C++ ports of the Rust crate pokka-core from
+github.com/bgub/pokka: the text normalizers, sentence chunking, language
+detection, pronunciation lookup, tokenizer and noise generator. They were
+changed for CrispASR (another language, no dependencies, data read from the GGUF
+file). The parity corpora under tests/data/ include upstream's test inputs.
+src/pokka_tts.cpp runs the model with ggml.
+
+The pronunciation data in the converted models has licences of its own; the GGUF
+files carry them as pokka.frontend.readings_licenses_txt.
+
+License text: third_party/omnivoice/LICENSE (the same licence) and
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
 RUNTIME-ONLY COMPONENTS (not bundled in binaries)
 ────────────────────────────────────────────────────────────────────────────────
 

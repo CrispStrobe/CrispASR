@@ -1,5 +1,6 @@
 // Production beam search and acceptance policy, with controlled decoder calls.
 // No neural decoder or device-allocation behavior is reproduced here.
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +22,8 @@ struct model {
     } hp;
     std::vector<std::string> vocab = {"a", "b", "c", "d", "e", "f", "g", "<|eos|>"};
 };
+
+struct ctc_shadow_draft; // opt-in speculative shadow, always null here
 
 struct cohere_v2_context {
     model m;

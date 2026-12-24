@@ -137,7 +137,15 @@ TEST_CASE("pokka normalizer: clean_text, variety, digits, stash", "[unit][pokka]
         pokka_fe::normalize_text("BRB later", "en", [](const std::string& w) { return w == "brb"; }, "", false);
     CHECK(known == "BRB later");
     CHECK(norm_en("BRB later") == "B R B later");
-    CHECK_THROWS(pokka_fe::normalize_text("Bonjour", "fr", [](const std::string&) { return false; }, "", false));
+    // non-English normalizers (expected strings from pokka._native 1.0.5; full corpora:
+    // tools/pokka_normalizer_parity.py)
+    auto no_en = [](const std::string&) { return false; };
+    CHECK(pokka_fe::normalize_text("Am 3. März 2024 kostete es 4,50 €.", "de", no_en, "", true) ==
+          "Am dritten März zweitausendvierundzwanzig kostete es vier Euro fünfzig.");
+    CHECK(pokka_fe::normalize_text("Le 3 mars, il a payé 12 €.", "fr", no_en, "", true) ==
+          "Le trois mars, il a payé douze euros.");
+    CHECK(pokka_fe::normalize_text("Tengo 25 años.", "es", no_en, "", true) == "Tengo veinticinco años.");
+    CHECK(pokka_fe::normalize_text("今天是2024年3月3日。", "zh", no_en, "", true) == "今天是二零二四年三月三日。");
 }
 
 TEST_CASE("pokka number words (en.rs)", "[unit][pokka][frontend]") {
@@ -352,4 +360,21 @@ TEST_CASE("pokka post-processing: trim_chunk_silence and edge fades (frontend.rs
     CHECK(ones[999] == 0.0f);
     CHECK(ones[500] == 1.0f);
     CHECK(std::fabs(ones[119] - 1.0f) < 1e-6f);
+}
+
+TEST_CASE("pokka: the language of a text, short ones included", "[pokka]") {
+    using pokka_fe::text_language;
+    // Upstream's rule comes first.
+    for (const char* t : {"Raum 12 ist frei und kostet 25 Euro pro Monat.", "The cat sat on the mat with a hat.",
+                          "Hola, \u00bfqu\u00e9 tal?", "\u4f60\u597d\u4e16\u754c", ""})
+        CHECK(std::string(text_language(t)) == pokka_fe::detect_language(t));
+    // Without a stop word it finds nothing.
+    CHECK(pokka_fe::detect("Guten Morgen!") == nullptr);
+    CHECK(std::string(text_language("Guten Morgen!")) == "de");
+    CHECK(std::string(text_language("Hola amigo, tengo 25 perros.")) == "es");
+    CHECK(std::string(text_language("Bonjour, Marie arrive demain.")) == "fr");
+    CHECK(std::string(text_language("Ciao Marco!")) == "it");
+    // English, and what could be either of two languages.
+    for (const char* t : {"Hello there.", "Good morning!", "OK", "Call me at 5.", "Hallo!", "Tag 12"})
+        CHECK(std::string(text_language(t)) == "en");
 }

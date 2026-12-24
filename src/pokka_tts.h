@@ -38,7 +38,7 @@ struct pokka_tts_context_params {
     int steps_after_eos;      // frames generated after the EOS frame, EOS frame included. Default 2.
     int max_steps;            // hard cap per chunk. Default 300.
     // Long-text handling (split_text_for_tts + post-processing).
-    int max_tokens_per_chunk;    // default 280 (110 for yue)
+    int max_tokens_per_chunk;    // 0 (default) = per language: 280, 110 for yue
     int min_tokens_per_chunk;    // short sentences are merged below this many tokens. Default 25.
     bool trim_silence;           // trim_chunk_silence() per chunk. Default true.
     int pause_samples;           // silence between sentence chunks. Default 5280 (0.22 s).
@@ -60,7 +60,9 @@ const char* pokka_tts_voice_id(struct pokka_tts_context* ctx, int i);   // e.g. 
 const char* pokka_tts_voice_info(struct pokka_tts_context* ctx, int i); // "name\tlang\tvariety\tgender\tlicense"
 
 // Select the voice for subsequent synthesis. `voice` is a preset id ("en-gb-m"), a language ("en") or a
-// variety ("en-GB"), resolved like rust/pokka-core/src/model.rs resolve_voice + voices.json defaults.
+// variety ("en-GB", "pt-BR"), resolved like rust/pokka-core/src/model.rs resolve_voice + voices.json defaults.
+// voice NULL / "" (the default state): every pokka_tts_synthesize uses the default preset of ITS language /
+// variety ("auto": detected from the text), and fails when the model has no voice for that language.
 // Returns 0 on success.
 int pokka_tts_set_voice(struct pokka_tts_context* ctx, const char* voice, const char* variety);
 
@@ -79,6 +81,15 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* ctx, const float* pcm_24
 typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);
 float* pokka_tts_encode_voice_staged(struct pokka_tts_context* ctx, const float* pcm_24k, int n_samples,
                                      pokka_tts_stage_cb cb, void* userdata, int* out_n_frames);
+// ---- Japanese ------------------------------------------------------------------------------------------
+// Japanese text needs the Open JTalk dictionary companion (pokka-ja-dict.gguf, ~103 MB, or its extracted
+// directory). It is looked up at init in CRISPASR_POKKA_JA_DICT and next to the model; this sets it explicitly
+// (a .gguf is extracted once, sha256-checked, into "<stem>-<sha12>/" beside it). Returns 0 on success.
+int pokka_tts_set_ja_dict(struct pokka_tts_context* ctx, const char* path);
+// 1 when synthesizing `text` in `language` ("ja", or "auto" detecting Japanese) needs the dictionary and none is
+// loaded -- callers that can download (the CLI) fetch it then; 0 otherwise.
+int pokka_tts_needs_japanese_dict(struct pokka_tts_context* ctx, const char* text, const char* language);
+
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);
 // variety "en-US" | "en-GB" | "en-AU" | NULL. NULL = no <|var|> token + the en-US lexicon, exactly what the
@@ -91,8 +102,8 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 // Full text -> 24 kHz mono PCM: split_text_for_tts chunking, per-chunk generation (seed + chunk index),
 // trim_chunk_silence, edge fades, sentence/paragraph pauses. Uses the voice set with pokka_tts_set_voice*
 // (default: the language/variety default preset). Returns malloc'd samples; free with pokka_tts_pcm_free().
-// language: "en" (stage 1), NULL/""/"auto" = "en"; a regional tag carries the variety ("en-GB" == language
-// "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
+// language: "de", "en", ...; NULL/"" = "en"; "auto" = detected once from the whole text, "en" if in doubt or
+// if the model has no voice for it; a regional tag carries the variety ("en-GB" == language "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
 // need no parsing of their own. All long-text orchestration lives here, not in the CLI / C-ABI adapters.
 float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                             int* out_n_samples);
