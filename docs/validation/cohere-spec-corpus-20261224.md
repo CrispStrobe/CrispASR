@@ -1,15 +1,65 @@
 # Larger draft-head corpora, 24 December 2026
 
-**A larger corpus turns the German Nano head from no usable guesses into a
-small, repeatable gain: 1.046× total time on 18 unseen speakers, with every
-output identical to greedy.** Keep greedy as the default. The baseline is
+**With larger training corpora, verified speculation is faster than plain greedy
+on Nano for unseen speakers: 1.087× total time in English and 1.046× in German,
+with every output identical.** Keep greedy as the default. The baseline is
 plain CPU greedy with the tuning features off, as in the
 [first pilot](cohere-spec-pilot-20261224.md), on one shared virtual machine.
 
-English Nano and both 2B teachers are not covered yet. The
-[machine-readable results](cohere-spec-corpus-de-nano-20261224.json) hold every
-epoch, exclusion and measured pair. No audio, transcripts, features or weights
+The 2B teachers are not covered yet. The machine-readable results for
+[English](cohere-spec-corpus-en-nano-20261224.json) and
+[German](cohere-spec-corpus-de-nano-20261224.json) hold every epoch, exclusion
+and measured pair. No audio, transcripts, features or weights
 are distributed.
+
+## English Nano
+
+The test split was opened once, after the head and width were fixed.
+Each of 68 clips had one warmup and three measured pairs, four threads.
+
+| | First pilot | This run |
+|---|---:|---:|
+| Training clips | 127 | 3,979 from 251 readers |
+| Test clips | 6 | 68 from 34 new readers |
+| Width | K=8 | K=3 |
+| Accepted / submitted | 24/143 | 1,248/1,459 |
+| Passes / greedy | 162/186 | 1,198/2,446 |
+| Total time ratio | 0.939× | 1.087× |
+| Draft token error | 52.15% | 11.94% |
+| Both arms, word errors / words | 1/124 | 32/1,663 (1.92%) |
+
+Resampling clips gives a 95% interval of 1.075 to 1.098 for the total ratio.
+64 of 68 clips were faster. The median decoder ratio was 1.265×. All 272 pairs
+matched greedy text, IDs, EOS and log probabilities exactly. The decoder took
+34% of greedy time, so even a free decoder would give about 1.5×.
+
+Learning curve on 80 validation clips from 40 readers, replayed at K=3:
+
+| Head | Training clips | Token error | Unseen / total IDs | Passes | Accepted |
+|---|---:|---:|---:|---:|---:|
+| 128 wide, 2 layers | 128 | 54.42% | 537/2,804 | 2,517/2,804 | 35% |
+| 128 wide, 2 layers | 500 | 32.38% | 182/2,804 | 1,996/2,804 | 64% |
+| 128 wide, 2 layers | 1,500 | 19.04% | 57/2,804 | 1,616/2,804 | 77% |
+| 128 wide, 2 layers | 3,979 | 11.38% | 22/2,804 | 1,373/2,804 | 85% |
+| 256 wide, 4 layers | 3,979 | 10.70% | 22/2,804 | 1,338/2,804 | 86% |
+
+Head and width were chosen on 20 validation clips. The rule was written down
+before any English timing: best total time over both heads and K=3, 4, 6 or 8,
+with results within 0.005 going to the cheaper head, then the smaller width.
+
+| Head | K=3 | K=4 | K=6 | K=8 |
+|---|---:|---:|---:|---:|
+| 128 wide, 2 layers | 1.030× | 0.996× | 1.008× | 0.991× |
+| 256 wide, 4 layers | 1.049× | 1.015× | 1.029× | 1.002× |
+
+Wider drafts save passes but not time: whole three-row tiles (K=3 and K=6) beat
+their neighbours, and K=3 won for both heads.
+
+English is [LibriSpeech](https://openslr.org/12/) (Panayotov et al., 2015),
+CC BY 4.0: train-clean-100, with validation from dev-clean and test readers
+that exclude the pilot's. The splits hold 14.2 hours, 11.9 minutes and 10.7
+minutes. 21 of 4,148 clips were excluded, all from training, because the
+teacher emitted a token that drafts may not contain.
 
 ## German Nano test result
 
@@ -32,7 +82,7 @@ Resampling clips gives a 95% interval of 1.034 to 1.058 for the total ratio.
 matched greedy text, IDs, EOS and log probabilities exactly. The encoder takes
 about two thirds of Nano's time, which bounds any gain from faster decoding.
 
-## Does more data help?
+## German learning curve
 
 Nested subsets of one extraction, scored on 40 validation clips from 11
 readers. The first four rows use the pilot's head and recipe.
@@ -50,7 +100,7 @@ Error was still falling at the largest corpus. The passes come from a replay of
 saved teacher IDs through `core_spec_decode::run`. The 4-layer head used
 learning rate 0.0005 and weight decay 0.05, the others 0.001 and 0.01.
 
-## Head and width selection
+## German head and width selection
 
 The rule, fixed beforehand, was the best total time on 14 validation clips
 over two heads and K=3 or 4. K=3 fills one three-row projection tile of the CPU
@@ -64,7 +114,7 @@ verifier. K=4 needs a second tile and lost most of the gain.
 The heads tied at K=3 and the script's name ordering broke the tie. The smaller
 head drafts in 6.3 ms instead of 10.3 ms and may do as well.
 
-## Data
+## German data
 
 German is [Multilingual LibriSpeech](https://openslr.org/94/) (Pratap et al.,
 2020), CC BY 4.0, from the pinned
@@ -75,12 +125,14 @@ a token that drafts may not contain on 95 of 1,556 clips, which were excluded:
 89 train, 4 validation and 2 test. The result therefore does not cover such
 speech.
 
-The test ran on a 4-core Intel Xeon at 2.30 GHz with AVX-512, GCC Release and
-no BLAS, from runtime source `59ccab79`. The exported head matched NumPy on all
-5,275,970 logits of the first validation clip.
+## Host
+
+Both tests ran on a 4-core Intel Xeon at 2.30 GHz with AVX-512, GCC Release and
+no BLAS, from runtime source `59ccab79`. Each exported head matched NumPy on
+every logit of the first validation clip (884,790 English, 5,275,970 German).
 
 ## Open
 
 - Compare with the fastest tuned greedy configuration and on other devices.
-- English Nano, then 2B, where the decoder may take a larger share of the time.
+- 2B, where the decoder may take a larger share of the time.
 - Audiobook speech only. Conversational and noisy speech are untested.
