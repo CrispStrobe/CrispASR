@@ -18,6 +18,7 @@
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/cpu_convnext.h"
 #include "core/vibevoice_draft.h"
 #include "core/vibevoice_tts_tokenizer.h"
 #include "core/vibevoice_tts_generation.h"
@@ -741,11 +742,14 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
                                   ggml_tensor* dw_conv_b, ggml_tensor* gamma, ggml_tensor* ffn_norm_w,
                                   ggml_tensor* ffn_up_w, ggml_tensor* ffn_up_b, ggml_tensor* ffn_down_w,
                                   ggml_tensor* ffn_down_b, ggml_tensor* ffn_gamma,
-                                  vibevoice_codec_stream* stream = nullptr) {
+                                  vibevoice_codec_stream* stream = nullptr, bool cpu_ops = false) {
     // Mixer path
     ggml_tensor* residual = x;
     ggml_tensor* h = build_conv_rms_norm(ctx, x, norm_w);
-    h = build_causal_dw_conv1d(ctx, h, dw_conv_w, dw_conv_b, stream);
+    if (cpu_ops && core_cpu_convnext::dw_conv_supported(dw_conv_w, dw_conv_b))
+        h = core_cpu_convnext::causal_dw_conv(ctx, h, dw_conv_w, dw_conv_b);
+    else
+        h = build_causal_dw_conv1d(ctx, h, dw_conv_w, dw_conv_b, stream);
     if (gamma) {
         if (h->ne[0] != gamma->ne[0])
             fprintf(stderr, "  BUG: gamma shape mismatch: h=[%lld,%lld] gamma=[%lld]\n", (long long)h->ne[0],
@@ -789,7 +793,7 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
         const char* v = getenv("CRISPASR_VIBEVOICE_GELU_TANH");
         return v && v[0] == '1';
     }();
-    h = gelu_tanh ? ggml_gelu(ctx, h) : ggml_gelu_erf(ctx, h);
+    h = gelu_tanh ? ggml_gelu(ctx, h) : cpu_ops ? core_cpu_convnext::gelu_erf(ctx, h) : ggml_gelu_erf(ctx, h);
     h = ggml_mul_mat(ctx, ffn_down_w, h); // [C_ffn, C] @ [C_ffn, T] → [C, T]
     if (ffn_down_b)
         h = ggml_add(ctx, h, ffn_down_b);
@@ -809,6 +813,17 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
 // Input: [1, T] mono audio → Output: [vae_dim, T_out] mean
 // Defined below; used by the per-layer encoder taps.
 static void vibevoice_dump_f32(const char* dir, const char* name, const float* data, size_t n);
+
+static bool vibevoice_enc_should_use_cpu(vibevoice_context* ctx);
+
+// The core/cpu_convnext.h ops, for an encoder graph that runs on the CPU.
+// CRISPASR_VIBEVOICE_ENC_CPU_OPS=0 keeps the ggml ops.
+static bool vibevoice_enc_cpu_ops(vibevoice_context* ctx) {
+    const char* e = crispasr_env::get("CRISPASR_VIBEVOICE_ENC_CPU_OPS");
+    if (e && strcmp(e, "0") == 0)
+        return false;
+    return core_cpu_backend::is_cpu(ctx->backend) || vibevoice_enc_should_use_cpu(ctx);
+}
 
 static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const char* prefix, int n_samples,
                                                   vibevoice_codec_stream* stream = nullptr,
@@ -847,6 +862,7 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
     // Downsample layers + stages
     // ratios are REVERSED in the encoder: config [8,5,5,4,2,2] → encoder [2,2,4,5,5,8]
     std::vector<int> ratios(hp.encoder_ratios.rbegin(), hp.encoder_ratios.rend());
+    const bool cpu_ops = !stream && vibevoice_enc_cpu_ops(ctx);
 
     for (int si = 0; si < hp.n_encoder_stages; si++) {
         // Downsample
@@ -882,7 +898,8 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
                               G(std::string(base) + ".dw_conv.bias"), G(std::string(base) + ".gamma"),
                               G(std::string(base) + ".ffn_ln.weight"), G(std::string(base) + ".ffn.up.weight"),
                               G(std::string(base) + ".ffn.up.bias"), G(std::string(base) + ".ffn.down.weight"),
-                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream);
+                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream,
+                              cpu_ops);
         }
         if (dump_layers) {
             char sn[64];

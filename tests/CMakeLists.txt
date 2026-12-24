@@ -5676,6 +5676,21 @@ catch_discover_tests(test-flash-attn-kv-view
     PROPERTIES LABELS "unit;chatterbox;attention"
 )
 
+# ─── test-cpu-convnext — core/cpu_convnext.h GELU and depthwise convolution ───
+add_executable(test-cpu-convnext test-cpu-convnext.cpp)
+target_include_directories(test-cpu-convnext PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-convnext PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-convnext
+    TEST_SPEC "[unit][convnext]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
 add_executable(test-view-kv test-view-kv.cpp)
 target_include_directories(test-view-kv PRIVATE
