@@ -994,13 +994,13 @@ const std::map<std::string, std::string>& mora_table() {
         }
         const u32 cons = U"kgtdnhbpmrfv";
         const u32 base = U"キギテデニヒビピミリフヴ";
-        const u32 small = U"ャュェョ";
+        const u32 small_kana = U"ャュェョ";
         const char* sv = "aueo";
         for (size_t k = 0; k < cons.size(); k++) {
             const std::string c = S(u32(1, cons[k]));
             t[c + "yi"] = S(u32(1, base[k]));
             for (int v = 0; v < 4; v++)
-                t[c + "y" + sv[v]] = S(u32(1, base[k]) + u32(1, small[v]));
+                t[c + "y" + sv[v]] = S(u32(1, base[k]) + u32(1, small_kana[v]));
         }
         t["N"] = "ン";
         t["cl"] = "ッ";
