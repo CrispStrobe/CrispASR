@@ -86,14 +86,14 @@ def verified_source(root, relative, size, digest, download):
     return data
 
 
-def clips(data, reader, book, count):
-    """Use only individual regular FLAC members. Never extract paths from a tar."""
+def clips(data, reader, book, count, limit=100):
+    """Use only individual regular FLAC members, at most limit. Never extract paths from a tar."""
     pattern = re.compile(rf"{reader}_{book}_[0-9]{{6}}\.flac")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         members = {}
         for entry in archive:
             if (not entry.isfile() or not pattern.fullmatch(entry.name) or entry.name in members
-                    or not 0 < entry.size <= 2_000_000 or len(members) >= 100):
+                    or not 0 < entry.size <= 2_000_000 or len(members) >= limit):
                 raise ValueError(f"invalid or duplicate MLS member: {entry.name}")
             members[entry.name] = entry
         if len(members) < count:
@@ -146,7 +146,8 @@ def prepare(args):
             data = verified_source(source, relative, size, digest, args.download)
             info["archives"].append(dict(path=relative, bytes=size, sha256=digest))
             count = args.per_train_speaker if split == "train" else args.per_heldout_speaker
-            for turn, (member, flac) in enumerate(clips(data, reader, book, count)):
+            for turn, (member, flac) in enumerate(clips(data, reader, book, count,
+                                                            400 if args.shards else 100)):
                 original = hashlib.sha256(flac).hexdigest()
                 if original in source_hashes:
                     raise ValueError("duplicate MLS source FLAC")

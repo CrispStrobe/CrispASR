@@ -114,6 +114,8 @@ class PrepareGerman(unittest.TestCase):
         self.assertEqual(list(mls.clips(buf, "1", "2", 1)), [(good, b"a")])
         with self.assertRaisesRegex(ValueError, "insufficient"):
             list(mls.clips(buf, "1", "2", 3))
+        with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
+            next(mls.clips(buf, "1", "2", 1, limit=1))
         for name, content in [(good, b"c"), (later, None), ("../" + later, b"c"),
                               ("3_2_000001.flac", b"c"), ("1_3_000000.flac", b"d")]:
             with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
