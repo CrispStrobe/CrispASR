@@ -119,9 +119,8 @@ int32_t* cohere_v2_decode_greedy(struct cohere_v2_context* ctx, const float* enc
 
 // Test/benchmark entry point for an independently produced UTF-8 draft.
 struct crispasr_spec_external_result;
-bool cohere_v2_spec_external(struct cohere_v2_context* ctx, const float* pcm, int n_samples,
-                             const char* language, const char* text, int width,
-                             struct crispasr_spec_external_result* result);
+bool cohere_v2_spec_external(struct cohere_v2_context* ctx, const float* pcm, int n_samples, const char* language,
+                             const char* text, int width, struct crispasr_spec_external_result* result);
 
 #ifdef __cplusplus
 }

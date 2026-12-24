@@ -3439,15 +3439,14 @@ extern "C" int32_t* cohere_v2_decode_greedy(struct cohere_v2_context* c, const f
 
 // Qualification only: one exact native encoder/greedy chunk, then the
 // existing shadow verifier over its prompt KV. No production dispatch changes.
-extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float* pcm, int n,
-                                        const char* language, const char* text, int width,
-                                        crispasr_spec_external_result* result) try {
+extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float* pcm, int n, const char* language,
+                                        const char* text, int width, crispasr_spec_external_result* result) try {
     if (!result)
         return false;
     *result = {};
     if (!c || !pcm || n <= 0 || !language || !text || width < 2 || width > 32 ||
-        n > c->m.hp.sample_rate * c->m.hp.max_clip_s || c->params.beam_size > 1 ||
-        c->frequency_penalty > 0 || !c->hotword_trie.empty())
+        n > c->m.hp.sample_rate * c->m.hp.max_clip_s || c->params.beam_size > 1 || c->frequency_penalty > 0 ||
+        !c->hotword_trie.empty())
         return false;
     std::vector<int32_t> prompt;
     if (!build_prompt(c->m, language, "verbatim", prompt))
@@ -3467,22 +3466,22 @@ extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float
             pieces.emplace_back(c->m.vocab[id]);
         return pieces_to_string(pieces);
     };
-    result->usable = retokenize(text, 512, encode, [&](int32_t id) { return draft_allowed(c->m, id); },
-                                 decode, draft.ids);
+    result->usable =
+        retokenize(text, 512, encode, [&](int32_t id) { return draft_allowed(c->m, id); }, decode, draft.ids);
     draft.draft_ms = result->tokenize_ms = ms(started, Clock::now());
     started = Clock::now();
     int T = 0, frames = 0, dim = 0;
     std::unique_ptr<float, decltype(&std::free)> mel(cohere_v2_compute_mel(c, pcm, n, &T), std::free);
     if (!mel || T <= 0)
         return false;
-    std::unique_ptr<float, decltype(&std::free)> enc(
-        cohere_v2_run_encoder(c, mel.get(), T, &frames, &dim, nullptr, 0), std::free);
+    std::unique_ptr<float, decltype(&std::free)> enc(cohere_v2_run_encoder(c, mel.get(), T, &frames, &dim, nullptr, 0),
+                                                     std::free);
     result->encoder_ms = ms(started, Clock::now());
     if (!enc || frames <= 0 || dim != cohere_v2_d_enc(c))
         return false;
     std::vector<int32_t> ids;
-    return greedy(c, enc.get(), frames, prompt, 512, ids, nullptr, nullptr, nullptr, &draft) &&
-           result->exact && result->eos;
+    return greedy(c, enc.get(), frames, prompt, 512, ids, nullptr, nullptr, nullptr, &draft) && result->exact &&
+           result->eos;
 } catch (const std::exception&) {
     return false;
 }

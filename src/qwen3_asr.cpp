@@ -2140,7 +2140,7 @@ extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
 }
 
 static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
-                                       int* out_n_tokens, int* out_vocab_size, bool last_token_only) {
+                                        int* out_n_tokens, int* out_vocab_size, bool last_token_only) {
     if (!ctx || !inputs_embeds || n_tokens <= 0 || n_past < 0 ||
         (!last_token_only && (n_tokens > 32 || ctx->model.hparams.raon_speech)))
         return nullptr;

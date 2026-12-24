@@ -140,8 +140,8 @@ float* qwen3_asr_run_llm_kv(struct qwen3_asr_context* ctx, const float* inputs_e
 // Qualification-only causal verifier: returns all input rows (1..32).
 // Same KV write/overwrite contract as run_llm_kv; normal callers keep its
 // last-row-only optimization. Caller frees returned logits.
-float* qwen3_asr_run_llm_kv_rows(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens,
-                                 int n_past, int* out_n_tokens, int* out_vocab_size);
+float* qwen3_asr_run_llm_kv_rows(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                 int* out_n_tokens, int* out_vocab_size);
 
 // ---- Forced-alignment API (Qwen3-ForcedAligner-0.6B) ----------------------
 //

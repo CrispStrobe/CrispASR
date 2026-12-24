@@ -31,8 +31,7 @@ bool retokenize(const std::string& input, size_t max_ids, Encode encode, Allowed
     if (text.empty())
         return true;
     auto ids = encode(text);
-    if (ids.empty() || ids.size() > max_ids || !std::all_of(ids.begin(), ids.end(), allowed) ||
-        decode(ids) != text)
+    if (ids.empty() || ids.size() > max_ids || !std::all_of(ids.begin(), ids.end(), allowed) || decode(ids) != text)
         return false;
     out.swap(ids);
     return true;
