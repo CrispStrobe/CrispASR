@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Replay the 16 additional FLEURS inputs at K=16 against both targets, once each."""
 import argparse
+import ctypes as C
 import json
 import os
 from pathlib import Path
@@ -27,7 +28,9 @@ def main():
     drafter = lib.granite5_open(os.fsencode(models["granite"]), 4)
     if not drafter:
         raise RuntimeError("Granite load failed")
-    rows = []
+    native.lib.spec_external_qwen_row_mismatches.argtypes = [C.c_void_p]
+    native.lib.spec_external_qwen_row_mismatches.restype = C.c_int
+    rows, mismatches = [], None
     try:
         drafts = [{} for _ in inputs]
         for kind in ("qwen", "cohere"):
@@ -35,6 +38,10 @@ def main():
             if not target:
                 raise RuntimeError(f"{kind} load failed")
             try:
+                if kind == "qwen":
+                    # Short clips cannot reach the 512-position attention switch.
+                    mismatches = native.lib.spec_external_qwen_row_mismatches(target)
+                    print("qwen rows differing from one-row greedy", mismatches, flush=True)
                 for i, (pcm, item) in enumerate(inputs):
                     row = measure(lib, drafter, native, target, pcm, item["config"][:2], 16, drafts[i])
                     # One run per clip. No timing conclusions from these rows.
@@ -44,10 +51,11 @@ def main():
                 native.close_target(target)
     finally:
         lib.granite5_close(drafter)
-    passed = len(rows) == 32 and all(r["pass"] for r in rows)
+    passed = mismatches == 0 and len(rows) == 32 and all(r["pass"] for r in rows)
     result = dict(dataset="google/fleurs", revision=REV, split="test", licence="cc-by-4.0", changes="stored as PCM16",
                   width=16, threads=4, rows=rows, models=hashes, library_sha256=bench.sha256(args.granite_lib),
                   probe_sha256=bench.sha256(args.lib))
+    result["qwen_row_mismatches"] = mismatches
     result["pass"] = passed
     with args.output.open("x") as f:
         json.dump(result, f, indent=2)

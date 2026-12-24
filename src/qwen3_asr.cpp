@@ -1248,7 +1248,8 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_from_embeds(qwen3_asr_context* ctx
 // Per layer, the new K/V are written into the persistent cache at positions
 // [n_past, n_past+n_tokens) and attention reads from [0, n_past+n_tokens).
 static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_past, int n_tokens,
-                                                 bool last_token_only = true, bool capture_hidden = false) {
+                                                 bool last_token_only = true, bool capture_hidden = false,
+                                                 bool exact_rows = false) {
     const auto& m = ctx->model;
     const auto& hp = m.hparams;
     const int d = (int)hp.llm_d_model;
@@ -1289,8 +1290,9 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
     //
     // For prefill we use flash_attn_ext too, which requires the mask to
     // be F16 (and contiguous, broadcast-compatible with Q's trailing dims).
+    // exact_rows runs one maskless query per row, so it has no mask either.
     ggml_tensor* causal_mask = nullptr;
-    if (T > 1) {
+    if (T > 1 && !exact_rows) {
         causal_mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, Lk, T);
         ggml_set_name(causal_mask, "causal_mask");
         ggml_set_input(causal_mask);
@@ -1323,10 +1325,27 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
         // KV-cached GQA self-attention with Q/K norm — qwen3 is the only
         // backend currently passing non-null q_norm_w/k_norm_w to the
         // shared helper.
-        ggml_tensor* attn = core_attn::kv_self_attn(
-            ctx0, gf, x, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.attn_q_norm_w, b.attn_k_norm_w,
-            positions, (T == 1) ? nullptr : causal_mask, ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past, kvp,
-            b.attn_qkv_w); // per-layer cache tensor, so its layer index is 0
+        ggml_tensor* attn = nullptr;
+        if (exact_rows) {
+            // ggml's CPU attention splits a lone query across threads once the
+            // cache holds 512 keys, but not a block of queries. That changes the
+            // reduction order, so give every row the query shape greedy uses.
+            for (int i = 0; i < T; i++) {
+                ggml_tensor* xi = ggml_view_2d(ctx0, x, d, 1, x->nb[1], (size_t)i * x->nb[1]);
+                ggml_tensor* pi = ggml_view_1d(ctx0, positions, 1, (size_t)i * positions->nb[0]);
+                ggml_tensor* row = core_attn::kv_self_attn(
+                    ctx0, gf, xi, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.attn_q_norm_w, b.attn_k_norm_w,
+                    pi, nullptr, ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past + i, kvp, b.attn_qkv_w);
+                // Finish this row's cache write and read before the next row's.
+                ggml_build_forward_expand(gf, row);
+                attn = attn ? ggml_concat(ctx0, attn, row, 1) : row;
+            }
+        } else {
+            attn = core_attn::kv_self_attn(
+                ctx0, gf, x, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.attn_q_norm_w, b.attn_k_norm_w,
+                positions, (T == 1) ? nullptr : causal_mask, ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past, kvp,
+                b.attn_qkv_w); // per-layer cache tensor, so its layer index is 0
+        }
         cur = ggml_add(ctx0, residual, attn);
 
         // ---- FFN ----
@@ -2160,6 +2179,7 @@ static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inp
     // the head is (5000, d) while vocab_size stays 152064.
     const int vocab = (int)(hp.llm_lm_head_dim ? hp.llm_lm_head_dim : hp.llm_vocab_size);
     const int Lk = n_past + n_tokens;
+    const bool exact_rows = !last_token_only && n_tokens > 1 && core_cpu_backend::is_cpu(ctx->backend);
 
     // Positions [n_past, n_past+T)
     std::vector<int32_t> positions(n_tokens);
@@ -2171,7 +2191,7 @@ static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inp
     // all cached keys including itself, so no masking is needed.
     // ggml_flash_attn_ext requires the mask to be F16.
     std::vector<ggml_fp16_t> mask;
-    if (n_tokens > 1) {
+    if (n_tokens > 1 && !exact_rows) {
         const ggml_fp16_t zero_h = ggml_fp32_to_fp16(0.0f);
         const ggml_fp16_t neginf_h = ggml_fp32_to_fp16(-INFINITY);
         mask.assign((size_t)Lk * n_tokens, zero_h);
@@ -2182,7 +2202,8 @@ static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inp
         }
     }
 
-    ggml_cgraph* gf = qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens, last_token_only);
+    ggml_cgraph* gf =
+        qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens, last_token_only, /*capture_hidden=*/false, exact_rows);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
         fprintf(stderr, "qwen3_asr: failed to alloc llm_kv graph\n");
@@ -2193,7 +2214,7 @@ static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inp
     ggml_backend_tensor_set(embeds_in, inputs_embeds, 0, (size_t)d * n_tokens * sizeof(float));
     ggml_tensor* pos_in = ggml_graph_get_tensor(gf, "positions");
     ggml_backend_tensor_set(pos_in, positions.data(), 0, positions.size() * sizeof(int32_t));
-    if (n_tokens > 1) {
+    if (!mask.empty()) {
         ggml_tensor* mask_in = ggml_graph_get_tensor(gf, "causal_mask");
         ggml_backend_tensor_set(mask_in, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
     }
@@ -2232,7 +2253,38 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
 
 extern "C" float* qwen3_asr_run_llm_kv_rows(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens,
                                             int n_past, int* out_n_tokens, int* out_vocab_size) {
-    return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, false);
+    // ggml's CPU repack path switches from GEMV to GEMM at four activation rows,
+    // which rounds differently and can change a committed token. Three rows per
+    // graph keep every row on the path one-row greedy takes. Each tile reads the
+    // cache the earlier ones wrote; no prediction feeds the next tile.
+    constexpr int tile_rows = 3;
+    if (!ctx || !inputs_embeds || n_tokens <= tile_rows || n_tokens > 32 || !core_cpu_backend::is_cpu(ctx->backend))
+        return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, false);
+    if (n_past < 0 || n_past > ctx->kv_max_ctx || n_tokens > ctx->kv_max_ctx - n_past)
+        return nullptr;
+    const int d = (int)ctx->model.hparams.llm_d_model;
+    float* all = nullptr;
+    int vocab = 0;
+    for (int offset = 0; offset < n_tokens; offset += tile_rows) {
+        const int count = std::min(n_tokens - offset, tile_rows);
+        int rows = 0;
+        float* tile = qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds + (size_t)offset * d, count, n_past + offset, &rows,
+                                                &vocab, false);
+        if (tile && !all)
+            all = (float*)malloc((size_t)n_tokens * vocab * sizeof(float));
+        if (!tile || !all || rows != count) {
+            free(tile);
+            free(all);
+            return nullptr;
+        }
+        std::memcpy(all + (size_t)offset * vocab, tile, (size_t)count * vocab * sizeof(float));
+        free(tile);
+    }
+    if (out_n_tokens)
+        *out_n_tokens = n_tokens;
+    if (out_vocab_size)
+        *out_vocab_size = vocab;
+    return all;
 }
 
 extern "C" float* qwen3_asr_embed_tokens(qwen3_asr_context* ctx, const int32_t* input_ids, int n_tokens) {
