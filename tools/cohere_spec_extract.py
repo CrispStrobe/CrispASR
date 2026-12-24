@@ -110,7 +110,9 @@ def read_pcm(path, expected_sha):
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / np.float32(32768)
 
 
-def load_input(path, teacher_sha):
+def load_input(path, teacher_sha, language="en"):
+    if language not in ("en", "de"):
+        raise ValueError("unsupported teacher language")
     if path.stat().st_size > MAX_MANIFEST:
         raise ValueError("input manifest is oversized")
     data = read_json(path)
@@ -120,6 +122,8 @@ def load_input(path, teacher_sha):
         raise ValueError("manifest teacher pin differs from CLI pin")
     if "tokenizer_sha256" in data:
         require_hash(data["tokenizer_sha256"], "manifest tokenizer_sha256")
+    if data.get("language", language) != language:
+        raise ValueError("manifest language mismatch")
     samples = data.get("samples")
     if not isinstance(samples, list) or not 2 <= len(samples) <= MAX_SAMPLES:
         raise ValueError("manifest needs 2..200000 samples")
@@ -146,8 +150,8 @@ def load_input(path, teacher_sha):
             group = require_text(row.get("group"), label + " group")
             if groups.setdefault(group, split) != split:
                 raise ValueError(f"{label}: group appears in both splits")
-        if row.get("language") != "en" or row.get("mode") != "verbatim":
-            raise ValueError(f"{label}: only en/verbatim is supported")
+        if row.get("language") != language or row.get("mode") != "verbatim":
+            raise ValueError(f"{label}: only {language}/verbatim is supported")
         license_ = row.get("license")
         if not isinstance(license_, str) or license_ not in LICENSES:
             raise ValueError(f"{label}: unsupported or uncleared license")
@@ -254,7 +258,9 @@ class Native:
         bind("cohere_v2_build_prompt", [P, S, S, PT, I], I)
         bind("cohere_v2_decode_greedy", [P, PF, I, PT, I, I, PI, C.POINTER(PF), PI], PT)
 
-    def open(self, teacher, device, threads, cap):
+    def open(self, teacher, device, threads, cap, language="en"):
+        if language not in ("en", "de"):
+            raise ValueError("unsupported prompt language")
         lib = self.lib
         if hasattr(lib, "crispasr_set_gpu_backend"):
             lib.crispasr_set_gpu_backend(device.encode())
@@ -300,9 +306,9 @@ class Native:
         if self.eos_id not in self.forbidden:
             raise RuntimeError("native vocabulary erroneously permits EOS in draft")
         prompt = (C.c_int32 * 256)()
-        n = lib.cohere_v2_build_prompt(self.ctx, b"en", b"verbatim", prompt, len(prompt))
+        n = lib.cohere_v2_build_prompt(self.ctx, language.encode("ascii"), b"verbatim", prompt, len(prompt))
         if not 0 < n <= len(prompt) or any(not 0 <= t < self.vocab_size for t in prompt[:n]):
-            raise RuntimeError("invalid or unsupported native EN/verbatim prompt")
+            raise RuntimeError(f"invalid or unsupported native {language}/verbatim prompt")
         self.prompt = (C.c_int32 * n)(*prompt[:n])
 
     def close(self):
@@ -430,6 +436,7 @@ def parse_args(argv=None):
         p.add_argument("--teacher-sha256", required=True, help="exact teacher GGUF digest (lowercase hex)")
         p.add_argument("--device", choices=BACKEND_PREFIXES, default="cpu")
         p.add_argument("--threads", type=int, default=4)
+        p.add_argument("--language", choices=("en", "de"), default="en")
         p.add_argument("--max-new-tokens", type=int, default=512, help="skip clips without observed EOS at this limit")
         if cmd == "probe":
             p.add_argument("--audio", type=Path, required=True, help="local PCM WAV for qualification only")
@@ -458,13 +465,13 @@ def main(argv=None):
         if args.command == "extract":
             args.manifest = local_file(args.manifest)
             args.manifest_sha = sha256(args.manifest)
-            loaded = load_input(args.manifest, args.teacher_sha256)
+            loaded = load_input(args.manifest, args.teacher_sha256, args.language)
             check_pin(args.manifest, args.manifest_sha, "audio manifest after validation")
         with teacher_env():
             native = Native(args.lib)
-            native.open(args.teacher, args.device, args.threads, args.max_new_tokens)
+            native.open(args.teacher, args.device, args.threads, args.max_new_tokens, args.language)
             base = dict(schema_version=1, teacher_sha256=args.teacher_sha256, **native.identity(),
-                        language="en", mode="verbatim", tap="final_norm",
+                        language=args.language, mode="verbatim", tap="final_norm",
                         extraction={"library_sha256": lib_sha, "device_requested": args.device,
                                     "backend_observed": native.observed_backend, "threads": args.threads,
                                     "max_new_tokens": args.max_new_tokens, "env": ENV,

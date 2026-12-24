@@ -218,6 +218,7 @@ struct Model::Impl {
     ggml_tensor* output_w = nullptr;
     ggml_tensor* output_b = nullptr;
     std::vector<Layer> layers;
+    std::string language;
 
     ~Impl() {
         if (buffer) {
@@ -230,6 +231,9 @@ Model::Model() = default;
 Model::~Model() = default;
 bool Model::ready() const {
     return bool(impl_);
+}
+bool Model::supports(const std::string& language) const {
+    return impl_ && impl_->language == language;
 }
 void Model::reset() {
     impl_.reset();
@@ -261,8 +265,9 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             return fail(error, "cannot parse draft GGUF v3");
         }
         const auto* gguf = meta.get();
+        const auto language = get_string(gguf, key("language"));
         if (get_string(gguf, "general.architecture") != arch || get_string(gguf, key("tap")) != "final_norm" ||
-            get_string(gguf, key("language")) != "en" || get_string(gguf, key("mode")) != "verbatim") {
+            (language != "en" && language != "de") || get_string(gguf, key("mode")) != "verbatim") {
             return fail(error, "unsupported draft architecture, encoder tap, language or mode");
         }
         const auto license = get_string(gguf, "general.license");
@@ -277,6 +282,7 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
 
         auto m = std::make_unique<Impl>();
         m->backend = cpu_backend;
+        m->language = language;
         uint32_t version = 0, layers = 0, upsample = 0, blank = 0;
         if (!get_u32(gguf, "version", version) || version != 1 || !get_u32(gguf, "input_dim", m->input) ||
             m->input != uint32_t(input_dim) || !get_u32(gguf, "hidden_dim", m->hidden) || !m->hidden ||
