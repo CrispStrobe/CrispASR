@@ -108,6 +108,21 @@ def summary(pairs, count, warmups, runs):
     return out
 
 
+def load_references(path, clips):
+    def unique(items):
+        mapping = dict(items)
+        if len(mapping) != len(items):
+            raise ValueError("duplicate WER reference key")
+        return mapping
+
+    refs = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if (not isinstance(refs, dict) or len(refs) != len(clips)
+            or set(refs) != {p.stem for p in clips}
+            or not all(isinstance(s, str) and words(s) for s in refs.values())):
+        raise ValueError("WER references must contain exactly the eligible, unique test WAV stems")
+    return refs
+
+
 def run(args):
     # This is a standalone CLI. Never inherit head, batch or tuning settings.
     for key in list(os.environ):
@@ -118,10 +133,7 @@ def run(args):
     files = {k: v for k, v in vars(args).items() if isinstance(v, Path) and v.is_file()}
     pins = {k: bench.sha256(v) for k, v in files.items()}
     holdout, clips = bench.bind_holdout(args)
-    refs = json.loads(args.references.read_text(encoding="utf-8")) if args.references else None
-    if args.references and (not isinstance(refs, dict) or set(refs) != {p.stem for p in clips}
-                            or not all(isinstance(s, str) and words(s) for s in refs.values())):
-        raise ValueError("WER references must contain exactly the eligible test WAV stems")
+    refs = load_references(args.references, clips) if args.references else None
     args.output.mkdir(parents=True, exist_ok=False)
     report = dict(schema=1, complete=False, passed=False, scope="resident native CPU greedy vs real decode",
                   sha256=pins, threads=args.threads, language=args.language, build=args.build_revision,

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -23,6 +24,19 @@ def sample(trace=""):
 
 
 class TestLive(unittest.TestCase):
+    def test_reference_binding(self):
+        clips = [Path("one/a.wav"), Path("two/a.wav")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "refs.json"
+            path.write_text('{"a":"Hallo"}')
+            self.assertEqual(live.load_references(path, clips[:1]), {"a": "Hallo"})
+            with self.assertRaises(ValueError):
+                live.load_references(path, clips)
+            for bad in ('{"a":"alt","a":"neu"}', '{"a":"…"}', '{"b":"Hallo"}'):
+                path.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    live.load_references(path, clips[:1])
+
     def test_accounting(self):
         for trace in (TRACE, BLANK):
             p = live.compare(sample(), sample(trace), [10, 11], 4, 1, "Test, words!")

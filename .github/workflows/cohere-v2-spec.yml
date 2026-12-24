@@ -5,7 +5,7 @@ name: Cohere v2 speculative shadow
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
+    branches: [main, feat/spec-granite-ggml-cpu]
     paths:
       - src/cohere_v2.cpp
       - src/cohere_v2.h
@@ -18,12 +18,16 @@ on:
       - tools/cohere_spec_*.py
       - tools/prepare_cohere_minilibrispeech.py
       - tests/test_prepare_cohere_minilibrispeech.py
+      - tools/prepare_cohere_mls_de.py
+      - tests/test_prepare_cohere_mls_de.py
+      - tools/check_cohere_spec_head.py
       - src/core/spec_decode.h
       - src/core/spec_ctc.h
       - tests/test-spec-decode.cpp
       - tests/test-spec-ctc.cpp
       - tests/cohere-v2-spec-probe.cpp
       - tools/benchmark_cohere_spec.py
+      - tools/benchmark_cohere_spec_decode.py
       - .github/workflows/cohere-v2-spec.yml
   workflow_dispatch:
 
@@ -74,6 +78,8 @@ jobs:
           python3 tests/test_cohere_spec_extract.py
           python3 tests/test_cohere_spec_holdout.py
           python3 tests/test_cohere_spec_draft.py
+          python3 tests/test_cohere_spec_live_benchmark.py
+          COHERE_SPEC_HEAD_PROBE=build/bin/test-cohere-spec-head python3 tests/test_cohere_spec_head_parity.py
           python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture
           build/bin/test-cohere-spec-head spec-fixture
       - name: Fetch and hash-check the existing registered GGUF
@@ -122,6 +128,8 @@ jobs:
             --audio samples/jfk.wav --audio-sha256 "$audio_sha" --correction-fixture correction.gguf > spec-results/extraction-probe.json
           python3 tools/cohere_spec_draft.py synthetic-head --manifest spec-results/teacher-identity.json \
             --output synthetic-head.gguf
+          python3 tests/test_cohere_spec_decode.py --lib build/lib/libcohere-v2-spec-probe.so \
+            --model "$MODEL" --correction correction.gguf --blank synthetic-head.gguf --identity spec-results/teacher-identity.json
           build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
           device_label="$(lscpu | grep -m1 '^Model name:' | cut -d: -f2-)"
           benchmark_head() {
@@ -170,5 +178,7 @@ jobs:
         run: |
           python -c "import torch; print(torch.__version__)"
           python tests/test_cohere_spec_draft.py -v
+          python tests/test_cohere_spec_compact.py -v
           command -v ffmpeg
           python tests/test_prepare_cohere_minilibrispeech.py -v
+          python tests/test_prepare_cohere_mls_de.py -v

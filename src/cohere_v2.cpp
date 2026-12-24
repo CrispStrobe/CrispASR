@@ -1081,7 +1081,8 @@ ggml_tensor* cross_attend(cohere_v2_context* c, ggml_context* g, ggml_tensor* q,
 // and attention reads fixed_lk cache slots under a mask (input "mask") that hides the unwritten ones.
 // The decoder over token ids `tid` (T) at positions `pos`; returns the last position's logits (V, 1).
 ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, ggml_tensor* tid, ggml_tensor* pos,
-                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false) {
+                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false,
+                             bool exact_prefix = false) {
     const auto& hp = c->m.hp;
     const int H = hp.dec_heads, hd = hp.dec_hd, d = hp.dec_d;
     core_attn::KvSelfAttnParams sp{};
@@ -1104,18 +1105,43 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     for (int il = 0; il < hp.dec_layers; il++) {
         const auto& D = c->m.dec[il];
         ggml_tensor* h = rms(g, x, D.attn_norm, hp.dec_eps);
-        x = ggml_add(g, x,
-                     core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask,
-                                             c->kv_k, c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk,
-                                             fixed_lk > 0 ? pos : nullptr));
+        ggml_tensor* self = nullptr;
+        if (exact_prefix) {
+            // A masked suffix of zeros can still change SIMD reduction order.
+            // Keep each query's effective KV length identical to scalar greedy.
+            for (int i = 0; i < T; ++i) {
+                auto* hi = ggml_view_2d(g, h, d, 1, h->nb[1], (size_t)i * h->nb[1]);
+                auto* pi = ggml_view_1d(g, pos, 1, (size_t)i * pos->nb[0]);
+                auto* a = core_attn::kv_self_attn(g, gf, hi, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pi,
+                                                  nullptr, c->kv_k, c->kv_v, il, n_past + i, sp, D.qkv_w);
+                ggml_build_forward_expand(gf, a);
+                self = self ? ggml_concat(g, self, a, 1) : a;
+            }
+        } else {
+            self = core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask, c->kv_k,
+                                           c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk, fixed_lk > 0 ? pos : nullptr);
+        }
+        x = ggml_add(g, x, self);
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
         ggml_tensor* q = rms(g, ggml_reshape_3d(g, ggml_mul_mat(g, D.cq_w, h), hd, H, T), D.cq_norm, hp.dec_eps);
         q = (c->view_kv && T == 1 && ggml_is_contiguous(q))
                 ? ggml_reshape_3d(g, q, hd, 1, H)               // same layout
                 : ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
-        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross_attend(c, g, q, il))),
-                                     "dec.2_cross_attn");
+        ggml_tensor* cross = nullptr;
+        if (exact_prefix && T > 1) {
+            // In particular, ggml's CPU SGEMM can use a different reduction
+            // for even two F32 cross-attention queries. Retain the single-
+            // query reduction while batching the surrounding projections.
+            for (int i = 0; i < T; ++i) {
+                auto* qi = ggml_view_3d(g, q, hd, 1, H, q->nb[1], q->nb[2], (size_t)i * q->nb[1]);
+                auto* a = cross_attend(c, g, ggml_cont(g, qi), il);
+                cross = cross ? ggml_concat(g, cross, a, 1) : a;
+            }
+        } else {
+            cross = cross_attend(c, g, q, il);
+        }
+        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross)), "dec.2_cross_attn");
         h = rms(g, x, D.ffn_norm, hp.dec_eps);
         x = ggml_add(g, x,
                      D.gate_up_w
@@ -1137,7 +1163,7 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
                     std::vector<std::vector<float>>* rows) {
     const int T = (int)ids.size(), V = c->m.hp.vocab;
     constexpr int tile_rows = 3;
-    const bool tiled = rows && c->backend == c->backend_cpu && T > tile_rows;
+    const bool tiled = rows && c->backend == c->backend_cpu;
     if (tiled && (T > 32 || c->m.hp.dec_layers > 8))
         return false;
     graph_ctx r = new_graph(c);
@@ -1147,9 +1173,6 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
     ggml_tensor* pos = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(pos, "pos");
     ggml_set_input(pos);
-    ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
-    ggml_set_name(mask, "mask");
-    ggml_set_input(mask);
     ggml_tensor* y = nullptr;
     if (tiled) {
         // ggml's CPU repack path switches from GEMV to GEMM at four
@@ -1163,10 +1186,8 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
             const int count = std::min(T - offset, tile_rows);
             auto* ids_tile = ggml_view_1d(r.g, tid, count, (size_t)offset * tid->nb[0]);
             auto* pos_tile = ggml_view_1d(r.g, pos, count, (size_t)offset * pos->nb[0]);
-            auto* mk =
-                ggml_view_2d(r.g, mask, n_past + offset + count, count, mask->nb[1], (size_t)offset * mask->nb[1]);
             auto* tile =
-                decoder_forward(c, r.g, r.gf, ids_tile, pos_tile, ggml_cont(r.g, mk), count, n_past + offset, 0, true);
+                decoder_forward(c, r.g, r.gf, ids_tile, pos_tile, nullptr, count, n_past + offset, 0, true, true);
             // Finish expanding this tile's KV writes and reads before the next
             // tile reads that prefix. No pending decoder result feeds the next tile.
             ggml_build_forward_expand(r.gf, tile);
@@ -1181,6 +1202,9 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
             y = y ? ggml_concat(r.g, y, tile, 1) : tile;
         }
     } else {
+        ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
+        ggml_set_name(mask, "mask");
+        ggml_set_input(mask);
         y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
     }
     ggml_set_name(y, "logits");

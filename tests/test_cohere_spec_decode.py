@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """SPEC-05 committed scores, rollback, and optional live CPU decode through the C ABI."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -18,6 +19,33 @@ import benchmark_cohere_spec as bench
 
 LIVE = None
 DECODE = bench.PREFIX + "SPEC_DECODE"
+
+
+def wide_fixture(identity, tokens, path):
+    """Make one full 32-row block: six correct IDs, then distinct alternating mistakes."""
+    import numpy as np
+    import cohere_spec_draft as draft
+
+    data = json.loads(identity.read_text())
+    c = draft.Contract(data["input_dim"], 8, 1, 15, data["vocab_size"], data["teacher_sha256"],
+                       data["tokenizer_sha256"], bench.sha256(identity), "MIT").validate()
+    disallowed = set(data["forbidden_ids"]) | set(tokens)
+    wrong = [i for i in range(c.vocab_size) if i not in disallowed][:2]
+    weights = {k: np.zeros(shape, np.float32) for k, shape in c.shapes().items()}
+    # The two upsampling phases alternate between wrong IDs. Delayed rising
+    # edges override only the first six steps, crossing two verification tiles.
+    bias = weights["input.bias"].reshape(2, 8)
+    bias[:, :6] = 1
+    bias[0, 6] = bias[1, 7] = 1
+    weights["output.weight"][wrong[0], 6] = weights["output.weight"][wrong[1], 7] = 1
+    weights["blk.0.norm.weight"].fill(1)
+    weights["blk.0.pw.bias"][:6] = -1
+    for channel, token in enumerate(tokens[:6]):
+        k = c.kernel_size // 2 - channel
+        weights["blk.0.dw.weight"][channel, k-1:k+1] = [-1, 1]
+        weights["blk.0.pw.weight"][channel, channel] = 4
+        weights["output.weight"][token, channel] = 1
+    draft.write_gguf(path, c, weights, synthetic=True)
 
 
 class DecodeControls(unittest.TestCase):
@@ -171,7 +199,8 @@ class LiveDecode(unittest.TestCase):
             os.environ.update(CRISPASR_COHERE_V2_BATCH="1", CRISPASR_COHERE_V2_CPU_BLAS="0")
             pcm = bench.read_pcm(ROOT / "samples/jfk.wav")
             log = Path(tmp) / "native.log"
-            for head in (LIVE.correction, LIVE.blank):
+            wide = Path(tmp) / "wide.gguf"
+            for head in [LIVE.correction, LIVE.blank] + ([wide] if LIVE.identity else []):
                 os.environ[bench.HEAD_PATH] = str(head.resolve())
                 with bench.stderr_log(log):
                     native = bench.Native(LIVE.lib.resolve(), LIVE.model.resolve(), 2, "cpu", False)
@@ -192,18 +221,23 @@ class LiveDecode(unittest.TestCase):
                                    default=0.0)
                         self.assertLessEqual(diff, 1e-4)
                         print(f"{head.name} {language} K={width}: {len(result['tokens'])} IDs, max |Δ logp|={diff:g}")
-                        return trace
+                        return trace, baseline["tokens"]
 
                     if head == LIVE.correction:
                         for k in ("8", "16"):
-                            trace = check(pcm, k, f"K={k} ")
+                            trace, tokens = check(pcm, k, f"K={k} ")
                             self.assertIn("accepted=1 proposed=2 corrections=1 eos=1 draft_tokens=3", trace)
+                        if LIVE.identity:
+                            wide_fixture(LIVE.identity, tokens, wide)
                         check((bench.C.c_float * 16000)(), "8", "K=8 ")
                         check(pcm, "sweep", "skipped")
                         check(pcm, "8", "skipped", "de")
-                    else:
-                        trace = check(pcm, "8", "fallback K=8 reason=empty")
+                    elif head == LIVE.blank:
+                        trace, _ = check(pcm, "8", "fallback K=8 reason=empty")
                         self.assertIn("accepted=0 proposed=0 corrections=0 eos=1 draft_tokens=0", trace)
+                    else:
+                        trace, _ = check(pcm, "32", "K=32 ")
+                        self.assertIn("accepted=5 proposed=31 corrections=1 eos=1", trace)
                 finally:
                     native.close()
 
@@ -212,9 +246,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("lib", "model", "correction", "blank"):
         parser.add_argument("--" + arg, type=Path)
+    parser.add_argument("--identity", type=Path, help="teacher identity JSON for full-width verification")
     args, rest = parser.parse_known_args()
     if any(vars(args).values()):
-        if not all(vars(args).values()):
+        if not all((args.lib, args.model, args.correction, args.blank)):
             parser.error("live test needs --lib, --model, --correction and --blank")
         LIVE = args
     unittest.main(argv=[sys.argv[0], *rest])

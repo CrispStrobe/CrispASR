@@ -25,12 +25,13 @@ using core_cohere_spec_head::Model;
 const std::string teacher(64, '1'), tokenizer(64, '2'), provenance(64, '3');
 constexpr char prefix[] = "cohere-spec-draft.";
 
-#define CHECK(condition) do { \
-    if (!(condition)) { \
-        std::fprintf(stderr, "%s:%d: %s failed\n", __FILE__, __LINE__, #condition); \
-        return false; \
-    } \
-} while (false)
+#define CHECK(condition)                                                                                               \
+    do {                                                                                                               \
+        if (!(condition)) {                                                                                            \
+            std::fprintf(stderr, "%s:%d: %s failed\n", __FILE__, __LINE__, #condition);                                \
+            return false;                                                                                              \
+        }                                                                                                              \
+    } while (false)
 
 struct TempDir {
     fs::path path;
@@ -68,9 +69,7 @@ bool make_head(const fs::path& path, Defect defect, const char* language = "en")
         ggml_init({32 * ggml_tensor_overhead() + 4096, nullptr, false}), ggml_free);
     CHECK(g && ctx);
     auto* f = g.get();
-    auto u32 = [&](const char* name, uint32_t v) {
-        gguf_set_val_u32(f, (std::string(prefix) + name).c_str(), v);
-    };
+    auto u32 = [&](const char* name, uint32_t v) { gguf_set_val_u32(f, (std::string(prefix) + name).c_str(), v); };
     auto str = [&](const char* name, const std::string& v) {
         gguf_set_val_str(f, (std::string(prefix) + name).c_str(), v.c_str());
     };
@@ -227,8 +226,8 @@ bool self_test(ggml_backend_t cpu) {
     CHECK(!model.load(file.c_str(), cpu, 3, 2, teacher, tokenizer, error));
     CHECK(!model.load(file.c_str(), cpu, 2, 3, teacher, tokenizer, error));
     CHECK(!model.load(file.c_str(), nullptr, 2, 2, teacher, tokenizer, error));
-    for (auto defect : {Defect::license, Defect::dimensions, Defect::blank,
-                        Defect::digest, Defect::shape, Defect::nonfinite, Defect::overflowing}) {
+    for (auto defect : {Defect::license, Defect::dimensions, Defect::blank, Defect::digest, Defect::shape,
+                        Defect::nonfinite, Defect::overflowing}) {
         CHECK(make_head(path, defect));
         CHECK(!model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
         CHECK(!error.empty() && !model.ready());
@@ -305,8 +304,8 @@ bool check_parity(ggml_backend_t cpu, char** args) {
     CHECK(count <= 32 * 1024 * 1024);
     CHECK(language == "en" || language == "de");
     const auto id_file = fixture / "ids.i32";
-    CHECK(fs::is_regular_file(head) && fs::is_regular_file(id_file) &&
-          fs::is_regular_file(fixture / "features.f32") && fs::is_regular_file(fixture / "logits.f32"));
+    CHECK(fs::is_regular_file(head) && fs::is_regular_file(id_file) && fs::is_regular_file(fixture / "features.f32") &&
+          fs::is_regular_file(fixture / "logits.f32"));
     const auto n_bytes = fs::file_size(id_file);
     CHECK(n_bytes % sizeof(int32_t) == 0 && n_bytes <= size_t(2 * frames) * sizeof(int32_t));
     std::vector<int32_t> expected_ids(n_bytes / sizeof(int32_t));
