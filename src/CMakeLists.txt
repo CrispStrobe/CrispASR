@@ -2467,7 +2467,13 @@ target_include_directories(pokka-frontend PUBLIC .)
 target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
 # pokka-ja: Japanese readings (pyopenjtalk-plus 0.4.1.post11 port) on the vendored Open JTalk 1.11 text analysis
 # (third_party/open_jtalk). CRISPASR_POKKA_JA=OFF builds Pokka without Japanese.
-option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk)" ON)
+# Off in the browser: 2.2 MB of tables that need a separate dictionary file.
+if (EMSCRIPTEN)
+    set(CRISPASR_POKKA_JA_DEFAULT OFF)
+else()
+    set(CRISPASR_POKKA_JA_DEFAULT ON)
+endif()
+option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk)" ${CRISPASR_POKKA_JA_DEFAULT})
 if (CRISPASR_POKKA_JA)
     if (NOT TARGET openjtalk)
         add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)

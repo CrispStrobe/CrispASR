@@ -1366,7 +1366,8 @@ token ids identical on 5145 sentences, tools/pokka_ja_parity.py); it needs the O
 `pokka-ja-dict.gguf` (~103 MB, [`cstr/pokka-ja-dict`](https://huggingface.co/cstr/pokka-ja-dict)), which the CLI
 fetches only for Japanese text (`--auto-download`, or an interactive yes) or which you point to with
 `CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's optional Sudachi homograph
-pass is not ported (it changes 0.3 % of spans). Voice presets
+pass is not ported (it changes 0.3 % of spans). WebAssembly builds leave Japanese out to stay small;
+`-DCRISPASR_POKKA_JA=ON` adds it. Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.

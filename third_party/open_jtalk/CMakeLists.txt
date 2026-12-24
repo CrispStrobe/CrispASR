@@ -54,7 +54,9 @@ target_compile_definitions(openjtalk PRIVATE HAVE_CONFIG_H DIC_VERSION=102 MECAB
                            MECAB_WITHOUT_SHARE_DIC PACKAGE="open_jtalk" VERSION="${OPEN_JTALK_VERSION}"
                            CHARSET_UTF_8 MECAB_CHARSET=utf-8 MECAB_UTF8_USE_ONLY)
 if(MSVC)
-  target_compile_options(openjtalk PRIVATE /source-charset:UTF-8 /execution-charset:UTF-8 /w)
+  # /utf-8 sets both charsets. The parent project passes it too, and MSVC rejects
+  # it next to /source-charset.
+  target_compile_options(openjtalk PRIVATE /utf-8 /w)
 else()
   target_compile_options(openjtalk PRIVATE -finput-charset=UTF-8 -fexec-charset=UTF-8 -w)
 endif()
