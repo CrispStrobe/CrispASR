@@ -602,6 +602,38 @@ void read_unknown_kanji(std::vector<Feature>& fs) {
     }
 }
 
+bool is_cjk_ideograph(char32_t c) { // U: _is_cjk_ideograph
+    return is_unknown_kanji_char(c);
+}
+bool is_variation_selector(char32_t c) { // U: is_variation_selector
+    return (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF);
+}
+
+// U: normalize_kanji_iteration_marks (no user dictionary: no positions are kept)
+u32 normalize_kanji_iteration_marks(const u32& text) {
+    if (text.find(U'〻') == u32::npos)
+        return text;
+    u32 out;
+    char32_t previous = 0; // "" = 0
+    for (char32_t c : text) {
+        if (c == U'〻' && previous != 0 && (is_cjk_ideograph(previous) || previous == U'々'))
+            c = U'々';
+        out += c;
+        if (!is_variation_selector(c))
+            previous = c;
+    }
+    return out;
+}
+
+// U: normalize_roman_numerals -- acts only on U+2160..U+217F (Latin script), which never occur in the
+// Japanese-script spans Pokka passes here; any other input is left unchanged and such a character is an error.
+u32 normalize_roman_numerals(const u32& text) {
+    for (char32_t c : text)
+        if (c >= 0x2160 && c <= 0x217F)
+            throw std::logic_error("pokka_ja: Roman numeral characters are not supported in a Japanese span");
+    return text;
+}
+
 // U: modify_old_province_yomi
 void modify_old_province_yomi(std::vector<Feature>& fs) {
     for (size_t i = 1; i < fs.size(); i++) {
@@ -706,9 +738,6 @@ void modify_acc_after_chaining(std::vector<Feature>& fs) {
 const char* const kUnported[] = {
     "modify_context_reading",
     "process_odori_features",
-    "normalize_kanji_iteration_marks",
-    "normalize_unknown_itaiji",
-    "normalize_roman_numerals",
     "kaomoji",
 };
 // clang-format on
@@ -1082,6 +1111,189 @@ std::vector<std::string> kana_tokens(const std::string& reading) {
     return out;
 }
 
+// P: _run_mecab_detailed (only the morph fields the ported normalizers read)
+struct Morph {
+    std::string surface;
+    int span_begin = 0, span_end = 0; // characters of the text2mecab-normalized sentence
+    bool is_unknown = false;
+    int dictionary_index = 0;
+};
+
+std::string text2mecab_str(const std::string& text_in) { // P: normalize_for_mecab
+    std::string text;
+    for (char c : text_in)
+        if (c != '\0')
+            text.push_back(c);
+    static const size_t kBuf = 16384;
+    std::vector<char> buff(kBuf);
+    const text2mecab_result_t r = text2mecab(buff.data(), kBuf, text.c_str());
+    if (r != TEXT2MECAB_RESULT_SUCCESS)
+        throw std::runtime_error(r == TEXT2MECAB_RESULT_RANGE_ERROR ? "Input text is too long after normalization"
+                                                                    : "text2mecab failed");
+    return std::string(buff.data());
+}
+
+std::vector<Morph> run_mecab_detailed(Mecab* mecab, const std::string& text) {
+    const std::string sentence_buf = text2mecab_str(text);
+    std::vector<int> b2c(sentence_buf.size() + 1, 0); // P: _build_byte_to_char_offsets
+    int ci = 0;
+    for (size_t b = 0; b < sentence_buf.size(); b++) {
+        if (((unsigned char)sentence_buf[b] & 0xC0) != 0x80)
+            ci++;
+        b2c[b + 1] = ci;
+    }
+    struct Refresh {
+        Mecab* m;
+        ~Refresh() { Mecab_refresh(m); }
+    } guard{mecab};
+    if (Mecab_analysis(mecab, sentence_buf.c_str()) != 1 || !mecab->lattice)
+        throw std::runtime_error("Failed to run MeCab analysis");
+    mecab_lattice_t* lattice = (mecab_lattice_t*)mecab->lattice;
+    const char* sentence = mecab_lattice_get_sentence(lattice);
+    std::vector<Morph> out;
+    for (const mecab_node_t* node = mecab_lattice_get_bos_node(lattice); node; node = node->next) {
+        if (node->stat == 2 || node->stat == 3)
+            continue;
+        Morph m;
+        if (node->surface && node->length > 0)
+            m.surface.assign(node->surface, node->length);
+        m.is_unknown = node->stat == 1;
+        m.dictionary_index = node->dictionary_index;
+        if (sentence && node->surface && node->surface >= sentence) {
+            const size_t off = (size_t)(node->surface - sentence);
+            if (off < b2c.size() && node->length < b2c.size() - off) {
+                m.span_begin = b2c[off];
+                m.span_end = b2c[off + node->length];
+            }
+        }
+        // P: _expand_symbol_morphs
+        const u32 su = U(m.surface);
+        bool split_chunk = m.is_unknown && su.size() > 1;
+        if (split_chunk)
+            for (char32_t c : su)
+                if (py_isalnum(c)) {
+                    split_chunk = false;
+                    break;
+                }
+        if (!split_chunk) {
+            out.push_back(m);
+            continue;
+        }
+        for (size_t k = 0; k < su.size(); k++) {
+            Morph e;
+            e.surface = S(u32(1, su[k]));
+            const bool known = tables::known_symbol_feature(e.surface) != nullptr;
+            e.span_begin = m.span_begin + (int)k;
+            e.span_end = e.span_begin + 1;
+            e.is_unknown = !known;
+            e.dictionary_index = known ? 0 : m.dictionary_index;
+            out.push_back(e);
+        }
+    }
+    return out;
+}
+
+// U: _mecab_index_by_original_index; false = None
+bool mecab_index_by_original_index(const u32& source, std::vector<int>& idx) {
+    std::vector<std::pair<int, u32>> chunks;
+    size_t i = 0;
+    while (i < source.size()) {
+        size_t end = i + 1;
+        if (end < source.size() && in_set(source[end], U"ﾞﾟ゙゚"))
+            end++;
+        while (end < source.size() && is_variation_selector(source[end]))
+            end++;
+        chunks.push_back({(int)(end - i), U(text2mecab_str(S(source.substr(i, end - i))))});
+        i = end;
+    }
+    u32 joined;
+    for (const auto& c : chunks)
+        joined += c.second;
+    if (joined != U(text2mecab_str(S(source))))
+        return false;
+    idx.clear();
+    int mi = 0;
+    for (const auto& c : chunks) {
+        if ((size_t)c.first == c.second.size())
+            for (int k = 0; k < c.first; k++)
+                idx.push_back(mi + k);
+        else
+            for (int k = 0; k < c.first; k++)
+                idx.push_back(mi);
+        mi += (int)c.second.size();
+    }
+    return true;
+}
+
+// U: normalize_unknown_itaiji
+u32 normalize_unknown_itaiji(Mecab* mecab, const u32& text) {
+    const auto& vm = tables::map_variant_map();
+    bool any = false;
+    for (char32_t c : text)
+        any |= vm.count(S(u32(1, c))) > 0;
+    if (!any)
+        return text;
+    const std::vector<Morph> original = run_mecab_detailed(mecab, S(text));
+    std::vector<int> mecab_indices;
+    if (!mecab_index_by_original_index(text, mecab_indices))
+        return text;
+    std::set<int> unknown_idx;
+    for (const auto& m : original)
+        if (m.is_unknown)
+            for (int k = m.span_begin; k < m.span_end; k++)
+                unknown_idx.insert(k);
+    std::map<size_t, char32_t> replacements;
+    for (size_t i = 0; i < text.size(); i++) {
+        auto it = vm.find(S(u32(1, text[i])));
+        if (it != vm.end() && unknown_idx.count(mecab_indices[i]))
+            replacements[i] = U(it->second)[0];
+    }
+    auto resolved = [&](size_t index, const std::vector<Morph>& cand) {
+        const int mi = mecab_indices[index];
+        const Morph* morph = nullptr;
+        for (const auto& c : cand)
+            if (c.span_begin <= mi && mi < c.span_end) {
+                morph = &c;
+                break;
+            }
+        if (!morph || morph->is_unknown)
+            return false;
+        if (morph->span_end - morph->span_begin == 1)
+            return (index == 0 || !is_cjk_ideograph(text[index - 1])) &&
+                   (index + 1 == text.size() || !is_cjk_ideograph(text[index + 1]));
+        if (morph->dictionary_index != 0)
+            return false;
+        for (const auto& o : original) {
+            if (o.span_end <= morph->span_begin || o.span_begin >= morph->span_end)
+                continue;
+            if (o.is_unknown)
+                continue;
+            if (o.dictionary_index != 0 || o.span_begin < morph->span_begin || o.span_end > morph->span_end)
+                return false;
+        }
+        return true;
+    };
+    for (int round = 0; round < 2; round++) {
+        if (replacements.empty())
+            break;
+        u32 cand_text = text;
+        for (const auto& r : replacements)
+            cand_text[r.first] = r.second;
+        std::vector<int> cand_idx;
+        if (!mecab_index_by_original_index(cand_text, cand_idx) || cand_idx != mecab_indices)
+            break;
+        const std::vector<Morph> cand = run_mecab_detailed(mecab, S(cand_text));
+        std::map<size_t, char32_t> retained;
+        for (const auto& r : replacements)
+            if (resolved(r.first, cand))
+                retained[r.first] = r.second;
+        if (retained.size() == replacements.size())
+            return cand_text;
+        replacements = retained;
+    }
+    return text;
+}
+
 // ---- Analyzer ----------------------------------------------------------------------------------------------
 struct Analyzer::Impl {
     Mecab mecab;
@@ -1254,10 +1466,17 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         return run_njd_from_mecab(run_mecab(text), false, false);
     // I: run_frontend -- the pre-normalizers and the kaomoji path are not ported yet (kUnported); for Pokka's
     // Japanese-script spans they are verified not to fire (tools/pokka_ja_parity.py corpus run).
+    u32 t = U(text);
+    if (!skipped(&opt, "normalize_kanji_iteration_marks"))
+        t = normalize_kanji_iteration_marks(t);
+    if (!skipped(&opt, "normalize_unknown_itaiji"))
+        t = normalize_unknown_itaiji(&d_->mecab, t);
+    if (!skipped(&opt, "normalize_roman_numerals"))
+        t = normalize_roman_numerals(t);
     g_opt = &opt;
     std::vector<Feature> f;
     try {
-        f = run_njd_from_mecab(run_mecab(text), true, true);
+        f = run_njd_from_mecab(run_mecab(S(t)), true, true);
     } catch (...) {
         g_opt = nullptr;
         throw;

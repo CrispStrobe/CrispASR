@@ -20,6 +20,7 @@ CONSTANTS = [
     ("pyopenjtalk.utils", "_SEION_CHAR_MAP", "seion_char_map"),
     ("pyopenjtalk._unihan_readings_map", "UNIHAN_READINGS", "unihan_readings"),
     ("pyopenjtalk._unknown_kanji", "_VOWEL_BY_LAST_KANA", "vowel_by_last_kana"),
+    ("pyopenjtalk.utils", "_VARIANT_MAP", "variant_map"),
 ]
 
 
