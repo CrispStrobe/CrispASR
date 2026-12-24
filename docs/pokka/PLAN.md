@@ -338,6 +338,16 @@ from the host, so ja throws (not ported).
 Voices: with no explicit voice each synthesis uses ITS language / variety default (model.rs resolve_voice) and
 fails, listing the preset languages, when the GGUF has none (Mini: 15 voice languages, flagship: 25).
 
+Kaggle CPU (tools/ci-heavy/pokka_multilingual_job.py, kernel pokka-multilingual): Mini + flagship re-converted with
+the multilingual frontend (F16 / Q8_0 / Q4_K): every checkpoint tensor byte-identical to v1 (t_const, derived with
+torch, within 1e-6). One sentence per voice language, crispasr Q8_0 vs the upstream engine (pokka-tts 1.0.5,
+PokkaTTS.generate, official q8 bundle) -> whisper-large-v3-turbo CER: equal on 13/14 Mini languages and 21/24
+flagship languages, lower on flagship th (0.000 vs 0.023), higher on hi / bn in that single sample. Seed sweep
+(5 seeds x 2 sentences, mean CER q8_0 / f16 / upstream): Mini hi 0.072 / 0.074 / 0.060 (one outlier seed; seeds
+471-474 equal or better), flagship hi 0.089 / 0.074 / 0.076, flagship bn 0.266 / 0.259 / 0.263, Mini de 0 / 0 / 0
+(control) -> no systematic gap. v2 GGUFs merged on cstr/pokka-mini-GGUF and cstr/pokka-GGUF (HF PR #1 each),
+sha256 re-verified anonymously.
+
 ## Frontend (English) — C++ port
 
 Port of R:normalizer/{mod,common,en}.rs + R:frontend.rs (EN path, BPE, lexicon, emit rules) +
