@@ -1340,9 +1340,12 @@ defaults reproduce the validated, end-to-end-tested code path.
 
 ## Pokka TTS (bgub/pokka)
 
-**Status: stage 1 (Pokka Mini, English, preset voices) shipped.** GGUFs:
+**Status: stage 1 (English, preset voices + cloning) shipped for Pokka Mini and the 421M Pokka.** GGUFs:
 [`cstr/pokka-mini-GGUF`](https://huggingface.co/cstr/pokka-mini-GGUF) (Q8_0 207 MB recommended, Q4_K 167 MB, F16 274 MB;
-`-m auto` fetches Q8_0). `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
+`-m auto` fetches Q8_0) and [`cstr/pokka-GGUF`](https://huggingface.co/cstr/pokka-GGUF) (flagship: Q8_0 526 MiB,
+Q4_K 342 MiB, F16 855 MiB; `-m pokka-q8_0.gguf`). Flagship F16 passes every stage (68/68, 71/71 cloned) on Kaggle CPU.
+Speed on a 4-vCPU Xeon (generation + vocoder): Mini ~10 ms/frame (RTF ~0.21), flagship Q8_0 44 ms/frame (RTF 0.64),
+Q4_K 35 ms/frame (RTF 0.52); one frame = 80 ms of audio. `crispasr-diff pokka` against the upstream PyTorch model passes 52/52 stages at
 F32/F16 (audio max abs error <= 1.6e-5) and TTS -> ASR roundtrips are exact at every published precision (Q4_K: backbone cos >= 0.95,
 stops within one frame of the reference). Voice cloning (`--voice ref.wav --i-have-rights`) runs the Mimi encoder
 in-graph and matches the reference 55/55 stages. Plan, architecture with
