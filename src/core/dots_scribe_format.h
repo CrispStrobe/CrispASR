@@ -623,8 +623,8 @@ inline bool read_string(const std::string& s, size_t& i, std::string& out) {
                 hex4(i + 2, low) && low >= 0xDC00 && low < 0xE000) {
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
                 i += 6;
-            } else if (cp >= 0xD800 && cp < 0xE000) {
-                cp = 0xFFFD; // half of a surrogate pair
+            } else if ((cp >= 0xD800 && cp < 0xE000) || cp == 0) {
+                cp = 0xFFFD; // half of a surrogate pair, or a NUL that would end the C string
             }
             append_utf8(cp, out);
             break;

@@ -299,6 +299,9 @@ TEST_CASE("parse reads turns and orders them", "[unit][dots-scribe]") {
     const auto esc = parse(with_text("a\\\"b\\\\c \\u4f60 \\ud83d\\ude00 \\ud83d"), 5);
     REQUIRE(esc.turns.size() == 1);
     CHECK(esc.turns[0].text == "a\"b\\c \xE4\xBD\xA0 \xF0\x9F\x98\x80 \xEF\xBF\xBD");
+    const auto nul = parse(with_text("a\\u0000b"), 5);
+    REQUIRE(nul.turns.size() == 1);
+    CHECK(nul.turns[0].text == "a\xEF\xBF\xBD\x62"); // text is handed out as a C string
 
     const auto many = parse(R"({"speaker_count":2,"segments":[)"
                             R"({"speaker":"speaker_1","start_s":3,"end_s":2,"text":"reversed"},)"

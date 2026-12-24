@@ -39,8 +39,8 @@ struct dots_scribe_result {
     int n_segments;
     const struct dots_scribe_segment* segments; // ordered by start time; may overlap
     int n_windows;                              // 1 unless the audio exceeded 40 minutes
-    bool truncated;                             // a pass hit its token limit before the answer was closed
-    const char* json;                           // the model's own answer(s), one per line and window
+    bool truncated;   // a pass hit its token limit, or a later pass failed: the end is missing
+    const char* json; // the model's own answer(s), one per line and window
 };
 
 struct dots_scribe_params dots_scribe_default_params(void);
