@@ -159,6 +159,12 @@ floats prefill(dots_scribe_context* ctx, const std::vector<int32_t>& ids, const 
     return logits;
 }
 
+// CRISPASR_DOTS_SCRIBE_DRAFT=0 decodes one token per pass.
+bool draft_enabled() {
+    const char* v = crispasr_env::get("CRISPASR_DOTS_SCRIBE_DRAFT");
+    return !v || std::strcmp(v, "0") != 0;
+}
+
 // One pass over at most kMaxSeconds of audio. Returns the JSON text.
 bool decode_window(dots_scribe_context* ctx, const float* samples, int n_samples, std::string& json) {
     json.clear();
@@ -202,38 +208,67 @@ bool decode_window(dots_scribe_context* ctx, const float* samples, int n_samples
     bench_stage bench("decode");
     fmt::Grammar grammar;
     fmt::LoopGuard guard(ctx->text_key, ctx->speaker_key, ctx->separator);
-    int n_past = n_prompt;
-    for (int n_new = 1;; n_new++) {
-        for (const auto& p : guard.penalties())
-            logits.get()[p.first] -= p.second;
-        const int32_t token = fmt::pick_token(logits.get(), vocab, grammar, ctx->pieces);
-        if (token < 0) {
-            fprintf(stderr, "dots_scribe: no legal continuation after %d tokens\n", n_new - 1);
-            return false;
+    fmt::Drafter drafter(ctx->pieces);
+    const bool drafting = draft_enabled();
+    int n_past = n_prompt, n_new = 0, n_passes = 0;
+    std::vector<int32_t> batch; // fed in the last pass: the newest token, then drafts of the ones after it
+    for (;;) {
+        // Row r holds the logits after batch[r]. Take the greedy choice of each
+        // row, and go on to the next one only if it is what was drafted there.
+        int32_t token = -1;
+        bool finished = false;
+        for (size_t row = 0;; row++) {
+            float* l = logits.get() + row * (size_t)vocab;
+            for (const auto& p : guard.penalties())
+                l[p.first] -= p.second;
+            token = fmt::pick_token(l, vocab, grammar, ctx->pieces);
+            if (token < 0) {
+                fprintf(stderr, "dots_scribe: no legal continuation after %d tokens\n", n_new);
+                return false;
+            }
+            const std::string& piece = ctx->pieces[(size_t)token];
+            grammar.feed(piece);
+            guard.advance(token, piece);
+            drafter.advance(token, piece);
+            json += piece;
+            // Only the end-of-turn token may follow a closed object, so stop here.
+            n_new++;
+            finished = grammar.done() || n_new >= max_new;
+            if (finished || row + 1 >= batch.size() || batch[row + 1] != token)
+                break;
+            n_past++; // the cache already holds this one
         }
-        const std::string& piece = ctx->pieces[(size_t)token];
-        grammar.feed(piece);
-        guard.advance(token, piece);
-        json += piece;
-        // Only the end-of-turn token may follow a closed object, so stop here.
-        if (grammar.done() || n_new >= max_new)
+        if (finished)
             break;
 
-        if (n_past + 1 > capacity) {
-            capacity = std::min(capacity + capacity / 2, n_prompt + max_new);
+        batch.assign(1, token);
+        if (drafting) {
+            fmt::Grammar ahead = grammar;
+            for (int32_t t : drafter.draft(grammar.text_closed())) {
+                if (n_new + (int)batch.size() >= max_new || !ahead.accepts(ctx->pieces[(size_t)t]))
+                    break;
+                ahead.feed(ctx->pieces[(size_t)t]);
+                batch.push_back(t);
+            }
+        }
+        const int n = (int)batch.size();
+        if (n_past + n > capacity) {
+            capacity = std::min(std::max(capacity + capacity / 2, n_past + n), n_prompt + max_new);
             if (!qwen3_asr_kv_grow(ctx->lm, capacity)) {
                 fprintf(stderr, "dots_scribe: out of memory for the KV cache after %d tokens\n", n_new);
                 break; // keep the finished segments
             }
         }
-        floats embed(qwen3_asr_embed_tokens(ctx->lm, &token, 1));
-        logits.reset(embed ? qwen3_asr_run_llm_kv(ctx->lm, embed.get(), 1, n_past, nullptr, nullptr) : nullptr);
+        floats embeds(qwen3_asr_embed_tokens(ctx->lm, batch.data(), n));
+        logits.reset(embeds ? qwen3_asr_run_llm_kv_all(ctx->lm, embeds.get(), n, n_past, &vocab) : nullptr);
         if (!logits)
             return false;
         n_past++;
+        n_passes++;
     }
     if (bench_enabled())
-        fprintf(stderr, "  dots_scribe_bench: prompt %d, generated %d tokens\n", n_prompt, n_past - n_prompt + 1);
+        fprintf(stderr, "  dots_scribe_bench: prompt %d, generated %d tokens in %d passes\n", n_prompt, n_new,
+                n_passes);
     return true;
 }
 

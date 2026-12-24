@@ -2188,8 +2188,9 @@ extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
         ctx->kv_n_used = 0;
 }
 
-extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
-                                       int* out_n_tokens, int* out_vocab_size) {
+// Logits after the last token, or after every token with all_rows.
+static float* qwen3_asr_llm_kv_logits(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                      bool all_rows, int* out_n_tokens, int* out_vocab_size) {
     if (!ctx || !inputs_embeds || n_tokens <= 0)
         return nullptr;
     if (!ctx->kv_k) {
@@ -2230,7 +2231,7 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
         }
     }
 
-    ggml_cgraph* gf = qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens);
+    ggml_cgraph* gf = qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens, /*last_token_only=*/!all_rows);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
         fprintf(stderr, "qwen3_asr: failed to alloc llm_kv graph\n");
@@ -2256,17 +2257,31 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
     if (!out)
         return nullptr;
     ctx->kv_n_used = n_past + n_tokens;
-    // Output is only the last token's logits — see lm_head slice in build_graph_llm_kv.
+    // Unless all_rows, only the last token's logits — see lm_head slice in build_graph_llm_kv.
+    const int rows = all_rows ? n_tokens : 1;
     if (out_n_tokens)
-        *out_n_tokens = 1;
+        *out_n_tokens = rows;
     if (out_vocab_size)
         *out_vocab_size = vocab;
-    float* result = (float*)malloc((size_t)vocab * sizeof(float));
-    ggml_backend_tensor_get(out, result, 0, (size_t)vocab * sizeof(float));
+    float* result = (float*)malloc((size_t)rows * vocab * sizeof(float));
+    if (!result)
+        return nullptr;
+    ggml_backend_tensor_get(out, result, 0, (size_t)rows * vocab * sizeof(float));
     // Raon masks <|audio_output_pad|> at every step (text-only STT output).
     if (hp.raon_speech && hp.raon_audio_output_pad_id < (uint32_t)vocab)
-        result[hp.raon_audio_output_pad_id] = -INFINITY;
+        for (int r = 0; r < rows; r++)
+            result[(size_t)r * vocab + hp.raon_audio_output_pad_id] = -INFINITY;
     return result;
+}
+
+extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                       int* out_n_tokens, int* out_vocab_size) {
+    return qwen3_asr_llm_kv_logits(ctx, inputs_embeds, n_tokens, n_past, false, out_n_tokens, out_vocab_size);
+}
+
+extern "C" float* qwen3_asr_run_llm_kv_all(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                           int* out_vocab_size) {
+    return qwen3_asr_llm_kv_logits(ctx, inputs_embeds, n_tokens, n_past, true, nullptr, out_vocab_size);
 }
 
 extern "C" float* qwen3_asr_embed_tokens(qwen3_asr_context* ctx, const int32_t* input_ids, int n_tokens) {

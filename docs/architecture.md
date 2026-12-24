@@ -1198,6 +1198,13 @@ and the weight-free `src/core/dots_scribe_format.h` add the rest:
   `{"speaker_count":N,"segments":[{"speaker":"speaker_K","start_s":..,"end_s":..,"text":".."},..]}`
   and upstream's loop suppressor lowers the logit of a token that would continue
   a repetition inside a text value, or a third identical segment.
+- **Drafted scaffolding.** About half of an answer is JSON between two texts.
+  `Drafter` guesses it and one pass checks several tokens, keeping those that
+  are the greedy choice. That takes 313 passes for 737 tokens on the English
+  test clip. F16 answers are byte-identical with and without it. Q8_0 can settle
+  a near-tie differently, as it also can between thread counts: ggml sums
+  single-query attention over 512 or more cached tokens per thread, and 8-bit
+  activations amplify that rounding. `CRISPASR_DOTS_SCRIBE_DRAFT=0` turns it off.
 - **Whole-clip input.** Speakers are numbered within one pass, so the CLI does
   not slice the audio. A pass takes up to 40 minutes (upstream recommends 20).
   Longer audio is split at quiet points into passes of at most 20 minutes, and

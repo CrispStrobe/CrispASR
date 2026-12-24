@@ -202,6 +202,71 @@ TEST_CASE("loop guard only acts inside text and on whole repeated segments", "[u
     }
 }
 
+TEST_CASE("drafter guesses the JSON scaffolding", "[unit][dots-scribe]") {
+    std::vector<std::string> pieces = {"speaker", "\":\"", "_", "\",\"", "start", "_s", "\":", ",\"",
+                                       "end",     "text",  ".", "},{\"", "{\"",   "hi", ".\"", "\"},{\""};
+    const int32_t FIRST_DIGIT = (int32_t)pieces.size();
+    for (char d = '0'; d <= '9'; d++)
+        pieces.push_back(std::string(1, d));
+    auto id = [&](const std::string& p) {
+        return (int32_t)(std::find(pieces.begin(), pieces.end(), p) - pieces.begin());
+    };
+    REQUIRE(id("0") == FIRST_DIGIT);
+    auto feed = [&](Drafter& d, const std::vector<std::string>& tokens) {
+        for (const std::string& t : tokens)
+            d.advance(id(t), t);
+    };
+    auto drafted = [&](Drafter& d, bool text_closed = false) {
+        std::string out;
+        for (int32_t t : d.draft(text_closed))
+            out += pieces[(size_t)t];
+        return out;
+    };
+
+    Drafter d(pieces);
+    CHECK(drafted(d).empty());
+    feed(d, {"{\""});
+    CHECK(drafted(d) == "speaker\":\"speaker_");
+    feed(d, {"speaker", "\":\"", "speaker", "_"});
+    CHECK(drafted(d).empty()); // who speaks is not guessed
+    feed(d, {"1"});
+    CHECK(drafted(d) == "\",\"start_s\":0.");
+    feed(d, {"\",\"", "start", "_s", "\":", "1", "2"});
+    CHECK(drafted(d) == ".");
+    feed(d, {".", "3"});
+    CHECK(drafted(d).empty()); // there may be a second decimal
+    feed(d, {"4"});
+    CHECK(drafted(d) == ",\"end_s\":12."); // the second it started in
+    feed(d, {",\"", "end", "_s", "\":", "1"});
+    CHECK(drafted(d) == "2."); // the rest of a guess that is right so far
+    feed(d, {"5", ".", "0", "6"});
+    CHECK(drafted(d) == ",\"text\":\"");
+    feed(d, {",\"", "text", "\":\"", "hi"});
+    CHECK(drafted(d).empty()); // words are not guessed
+    feed(d, {".\""});
+    CHECK(drafted(d, /*text_closed=*/true) == "},{\"speaker\":\"speaker_");
+    feed(d, {"},{\"", "speaker", "\":\"", "speaker", "_", "0"});
+    CHECK(drafted(d) == "\",\"start_s\":15."); // where the last turn ended
+
+    // A whole number of seconds, and a segment opened by a longer token.
+    feed(d, {"\",\"", "start", "_s", "\":", "7", ",\""});
+    CHECK(drafted(d) == "end_s\":7.");
+    feed(d, {"\"},{\""});
+    CHECK(drafted(d) == "speaker\":\"speaker_");
+    // An unexpected spelling silences it until the next segment.
+    feed(d, {"hi"});
+    CHECK(drafted(d).empty());
+    feed(d, {"\":\""});
+    CHECK(drafted(d).empty());
+    feed(d, {"{\""});
+    CHECK(drafted(d) == "speaker\":\"speaker_");
+
+    pieces[(size_t)id("_s")] = "other";
+    Drafter off(pieces);
+    off.advance(id("{\""), "{\"");
+    CHECK(off.draft(false).empty());
+}
+
 TEST_CASE("pick_token takes the best legal token", "[unit][dots-scribe]") {
     std::vector<std::string> pieces(40, "zz");
     pieces[20] = "{\"";

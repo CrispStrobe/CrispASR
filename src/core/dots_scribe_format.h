@@ -105,6 +105,8 @@ inline int default_max_new_tokens(double seconds) {
 class Grammar {
 public:
     bool done() const { return step_ == DONE; }
+    // A text value has just been closed: "}" comes next.
+    bool text_closed() const { return step_ == CLOSE; }
 
     bool feed(const std::string& bytes) {
         for (unsigned char c : bytes)
@@ -413,6 +415,121 @@ inline int32_t pick_token(float* logits, int vocab, const Grammar& grammar, cons
             best = i;
     return best;
 }
+
+// ---------------------------------------------------------------------------
+// Drafting: most of an answer is JSON scaffolding
+// ---------------------------------------------------------------------------
+
+// Guesses the tokens that come next, so that one forward pass can cover several
+// of them. The decoder keeps a drafted token only where it equals its own greedy
+// choice, so a wrong guess costs time, not accuracy.
+//
+// Between two texts an answer reads, one word per token,
+//   },{" speaker ":" speaker _ N "," start _s ": S . D D ," end _s ": E . D D ," text ":"
+// The speaker and the decimals are the model's news, so a draft ends there. The
+// whole seconds are guessed: turns tend to start where the last one ended and
+// often end in the second they started.
+class Drafter {
+public:
+    // `pieces[id]` as for pick_token. A vocabulary without one of the pieces
+    // above turns drafting off.
+    explicit Drafter(const std::vector<std::string>& pieces) {
+        auto id = [&](const char* piece) {
+            const auto it = std::find(pieces.begin(), pieces.end(), piece);
+            ready_ = ready_ && it != pieces.end();
+            return (int32_t)(it - pieces.begin());
+        };
+        const int32_t speaker = id("speaker"), colon_quote = id("\":\""), seconds = id("_s"), colon = id("\":"),
+                      comma = id(",\"");
+        speaker_ = {speaker, colon_quote, speaker, id("_")};
+        start_ = {id("\",\""), id("start"), seconds, colon};
+        end_ = {comma, id("end"), seconds, colon};
+        text_ = {comma, id("text"), colon_quote};
+        next_ = id("},{\"");
+        dot_ = id(".");
+        for (int d = 0; d < 10; d++)
+            digits_[d] = id(std::string(1, (char)('0' + d)).c_str());
+    }
+
+    // Call for every token of the answer.
+    void advance(int32_t token, const std::string& bytes) {
+        head_.push_back(token);
+        const size_t n = bytes.size();
+        if (n >= 2 && bytes.compare(n - 2, 2, "{\"") == 0) { // a segment opens
+            head_.clear();
+            in_head_ = true;
+        }
+    }
+
+    // Likely continuation, possibly empty. `text_closed`: the last token ended
+    // a text value and nothing more.
+    std::vector<int32_t> draft(bool text_closed) {
+        std::vector<int32_t> out;
+        if (!ready_)
+            return out;
+        if (text_closed) {
+            out.push_back(next_);
+            out.insert(out.end(), speaker_.begin(), speaker_.end());
+            return out;
+        }
+        if (!in_head_)
+            return out;
+
+        size_t i = 0; // position in the segment so far
+        auto fixed = [&](const std::vector<int32_t>& run) {
+            for (int32_t t : run) {
+                if (i == head_.size())
+                    out.push_back(t);
+                else if (head_[i++] != t)
+                    return in_head_ = false; // not the usual spelling: leave this segment alone
+            }
+            return true;
+        };
+        auto digits = [&](int& value) {
+            const size_t from = i;
+            for (value = 0; i < head_.size(); i++) {
+                const auto d = std::find(digits_, digits_ + 10, head_[i]);
+                if (d == digits_ + 10)
+                    break;
+                value = std::min(value, 1000000) * 10 + (int)(d - digits_);
+            }
+            return (int)(i - from);
+        };
+        // True once the number is complete.
+        auto number = [&](int guess, int& value) {
+            const int n = digits(value);
+            if (i == head_.size()) {
+                const std::string want = std::to_string(guess);
+                const std::string have = n ? std::to_string(value) : std::string();
+                if (want.compare(0, have.size(), have) == 0)
+                    for (size_t k = have.size(); k < want.size(); k++)
+                        out.push_back(digits_[want[k] - '0']);
+                out.push_back(dot_);
+                return false;
+            }
+            if (head_[i] != dot_)
+                return true;
+            i++;
+            int decimals = 0;
+            return digits(decimals) >= 2 || i < head_.size();
+        };
+        int speaker = 0, start = 0, end = 0;
+        if (!fixed(speaker_) || digits(speaker) == 0 || !fixed(start_) || !number(last_end_, start) || !fixed(end_) ||
+            !number(start, end))
+            return out;
+        last_end_ = end;
+        if (fixed(text_) && out.empty())
+            in_head_ = false; // inside the text
+        return out;
+    }
+
+private:
+    std::vector<int32_t> speaker_, start_, end_, text_;
+    int32_t next_ = -1, dot_ = -1, digits_[10] = {};
+    std::vector<int32_t> head_; // tokens since the segment opened
+    int last_end_ = 0;
+    bool ready_ = true, in_head_ = false;
+};
 
 // ---------------------------------------------------------------------------
 // Output parsing

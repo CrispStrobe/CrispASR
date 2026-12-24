@@ -147,6 +147,12 @@ void qwen3_asr_kv_reset(struct qwen3_asr_context* ctx);
 float* qwen3_asr_run_llm_kv(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                             int* out_n_tokens, int* out_vocab_size);
 
+// As qwen3_asr_run_llm_kv, but returns the logits after every one of the
+// n_tokens inputs, (n_tokens, vocab) row-major: the verify pass of drafted
+// tokens. To drop rejected ones, continue with a smaller n_past.
+float* qwen3_asr_run_llm_kv_all(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                int* out_vocab_size);
+
 // ---- Forced-alignment API (Qwen3-ForcedAligner-0.6B) ----------------------
 //
 // The Qwen3-ForcedAligner-0.6B variant has the same architecture as

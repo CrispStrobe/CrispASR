@@ -1,3 +1,33 @@
+## dots.scribe-mini on x86 CPU — 24 December 2026
+
+Q8_0, 4 threads (AVX-512 VNNI Xeon VM), CLI. The two right columns are
+interleaved runs; the copied K/V column is one earlier run. The second Mandarin
+run with drafting is left out: a build ran beside it (268 s). Decode seconds:
+
+| Clip | copied K/V, one token per pass | K/V views | K/V views + drafting (default) |
+|---|---:|---:|---:|
+| English, 26 s | 90.8 | 54.0, 58.3 | 33.9, 32.9 |
+| Mandarin, 47 s | not timed | 54.0, 54.5 | 37.8 |
+
+Whole run with drafting, model loaded: 46–50 s (English) and 54 s (Mandarin),
+against 66–70 and 71–74 without. F16 decode on the English clip: 100.6 → 67.9 →
+35.1 s, answers byte-identical.
+
+- Q8_0 answers differ slightly with drafting, from rounding. Characters that
+  differ from the fp32 reference: 5.2% without and 6.7% with (English), 1.1% and
+  1.8% (Mandarin). Two clips cannot tell whether that is a loss.
+- One pass costs about 58 ms plus 14 ms per token at 1k tokens of context, so
+  checking a drafted run is cheap. Each query reads the whole cache, so the
+  second part grows: ~60 ms at 12k and ~125 ms at 30k. By that model drafting
+  gains 1.3× at 12k and 1.2× at 30k. No recording that long was run.
+- Tried without gain: prefill batches of 256 to 2048 tokens (22–24 s per 2048
+  tokens at any size). Not tried: a cached step graph, which gained nothing on Voxtral
+  because the graph is ~1% of a step this size; repacked weights, because ggml
+  has no x86 kernel for Q8_0.
+- Q4_K with drafting decodes in 22.1 s (English, 581 tokens) and 31.1 s
+  (Mandarin, 762 tokens), one run each. Its English answer is too poor to use.
+- Unmeasured: GPU and ARM.
+
 ## WASM matrix products (`CRISPASR_WASM_MATMUL`, default off) — 23 December 2026
 
 One thread, emsdk 6.0.2, shared 4-core Linux machine, so read the ratios. Time per

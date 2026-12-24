@@ -635,6 +635,9 @@ suffixes.
 ### dots.scribe
 
 - `CRISPASR_DOTS_SCRIBE_BENCH` — mel, encoder, prefill and decode times on stderr.
+- `CRISPASR_DOTS_SCRIBE_DRAFT` — `0` decodes one token per pass. By default the
+  JSON scaffolding between two texts is drafted and checked several tokens at a
+  time; a draft is kept only where it is the greedy choice.
 
 ### dots.tts
 

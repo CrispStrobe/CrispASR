@@ -8,13 +8,17 @@
   guard plus XGrammar: the JSON answer is byte-identical on an English (26 s)
   and a Mandarin (47 s) meeting clip; mel, encoder, prompt ids and first logits
   also match on a 116 s clip.
-- Q8_0 (2.5 GB) keeps speakers and segments on both clips but words a few differently.
-  Q4_K (1.6 GB) returned 16 segments for 22 on the English clip, with one turn
-  given to the wrong speaker: prefer Q8_0.
+- Q8_0 (2.5 GB) finds the same four speakers on both clips, with one segment
+  more than fp32 on each and a few words different. Q4_K (1.6 GB) returned 16
+  segments for 22 on the English clip, with two turns given to the wrong
+  speaker: prefer Q8_0.
 - No GGUF is hosted, so there is no registry row; convert it locally. Not run:
   GPU, recordings of many minutes, diarization error rate.
 - `qwen3_asr_kv_grow()` enlarges the KV cache and keeps its contents. Sessions no
   longer slice this backend's audio at 30 s, which would restart its speakers.
+- The JSON between two texts is drafted and checked several tokens per pass:
+  327 passes for 775 tokens on the English clip, decode 54–58 → 33–34 s (Q8_0,
+  4 x86 threads). F16 stays byte-identical. [Numbers](PERFORMANCE.md).
 - The strided K/V views are on by default on every CPU for this backend: one
   decode step at 16k tokens takes 127–130 ms instead of 900–1060 (Q8_0, 4 x86 threads).
 
