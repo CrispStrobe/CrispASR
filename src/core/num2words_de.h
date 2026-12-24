@@ -134,6 +134,16 @@ inline bool inflects_ordinal(const std::string& w) {
     return w == "am" || w == "zum" || w == "vom" || w == "im" || w == "beim" || w == "dem" || w == "den" || w == "des";
 }
 
+// Bytes of one space at `i`: ASCII, no-break (U+00A0) or narrow no-break
+// (U+202F), as German typesetting puts between a number and its unit.
+inline size_t space_len(const std::string& text, size_t i) {
+    if (i < text.size() && text[i] == ' ')
+        return 1;
+    if (text.compare(i, 2, "\xc2\xa0") == 0)
+        return 2;
+    return text.compare(i, 3, "\xe2\x80\xaf") == 0 ? 3 : 0;
+}
+
 // Length of a written-out currency at `i` ("12,50 Euro"). "Pfund" is left out:
 // it is as often a weight, and "2,50 Pfund Mehl" is not an amount of money.
 inline size_t match_currency_name(const std::string& text, size_t i, core_currency::sym& cs) {
@@ -247,6 +257,36 @@ inline size_t match_numeric_range(const std::string& text, size_t start, size_t 
     return dlen;
 }
 
+// "3.-5. Mai": the dash after the '.' of an ordinal at `dot`, if another
+// ordinal and a word follow.
+inline size_t match_ordinal_range(const std::string& text, size_t dot) {
+    const size_t dlen = match_range_dash(text, dot + 1);
+    if (dlen == 0)
+        return 0;
+    size_t p = dot + 1 + dlen;
+    const size_t first = p;
+    while (p < text.size() && is_digit(text[p]))
+        ++p;
+    if (p == first || p - first > 2 || p >= text.size() || text[p] != '.')
+        return 0;
+    ++p;
+    const size_t gap = space_len(text, p);
+    return gap > 0 && p + gap < text.size() &&
+                   (std::isalpha((unsigned char)text[p + gap]) || (unsigned char)text[p + gap] >= 0x80)
+               ? dlen
+               : 0;
+}
+
+// Words before type designations, where a dash is not a range ("Boeing 747-800").
+inline bool is_designation_cue(const std::string& w) {
+    static const char* const cues[] = {"boeing", "airbus", "embraer",       "typ",     "modell",
+                                       "nummer", "nr",     "artikelnummer", "telefon", "aktenzeichen"};
+    for (const char* c : cues)
+        if (w == c)
+            return true;
+    return false;
+}
+
 // The currency written after the range whose dash is at `i`, if any.
 inline core_currency::sym range_currency(const std::string& text, size_t start, size_t i) {
     core_currency::sym cs = core_currency::sym::none;
@@ -299,6 +339,40 @@ inline bool is_clock_context(const std::string& text, size_t end, const std::str
         return true;
     const std::string w = last_word(out);
     return w == "um" || w == "ab" || w == "bis" || w == "gegen" || w == "von" || w == "seit" || w == "zwischen";
+}
+
+// "gewannen 21:19", "mit 21:19", "21:19 verloren": a score, read like a ratio.
+// `start` and `end` delimit the token in `text`.
+inline bool is_score_context(const std::string& text, size_t start, size_t end) {
+    size_t p = end + space_len(text, end);
+    if (text.compare(p, 3, "Uhr") == 0 || match_range_dash(text, end) > 0)
+        return false;
+    const std::string before = last_word(text.substr(0, start));
+    for (const char* w : {"um", "ab", "bis", "gegen", "von", "seit", "zwischen", "nach", "vor"})
+        if (before == w)
+            return false;
+    for (const char* w : {"mit", "endstand", "ergebnis", "zwischenstand", "halbzeitstand", "spielstand"})
+        if (before == w)
+            return true;
+    for (const char* w : {"gewonnen", "verloren", "geschlagen", "besiegt"})
+        if (text.compare(p, std::char_traits<char>::length(w), w) == 0)
+            return true;
+    // A verb of winning or losing earlier in the clause: "Sie gewannen den ersten Satz 21:19".
+    size_t from = text.find_last_of(".,;:!?\n", start == 0 ? 0 : start - 1);
+    std::string word;
+    for (size_t i = from == std::string::npos ? 0 : from + 1; i < start; ++i) {
+        const unsigned char c = (unsigned char)text[i];
+        if (std::isalnum(c) || c >= 0x80) {
+            word += (char)std::tolower(c);
+            continue;
+        }
+        for (const char* w : {"gewann", "gewannen", "gewinnt", "gewinnen", "siegte", "siegten", "siegt", "siegen",
+                              "verlor", "verloren", "verliert", "verlieren", "unterlag", "unterlagen", "unterliegt"})
+            if (word == w)
+                return true;
+        word.clear();
+    }
+    return false;
 }
 
 // "Verhältnis 16:10" and "16:10-Format" are ratios. `end` is past the number.
@@ -485,6 +559,7 @@ inline std::string expand(const std::string& text) {
         }
 
         const size_t start = i;
+        const bool designation = detail::is_designation_cue(detail::last_word(out));
 
         // 1. ISO date YYYY-MM-DD (checked before ranges so '-' is not read as "bis").
         if (i + 10 <= n && is_digit(text[i]) && is_digit(text[i + 1]) && is_digit(text[i + 2]) &&
@@ -556,13 +631,14 @@ inline std::string expand(const std::string& text) {
             }
         }
 
-        // 3. Ratio, only where the text says so: "Verhältnis 16:10", "16:9-Format".
+        // 3. Ratio or score, only where the text says so: "Verhältnis 16:10", "16:9-Format", "gewannen 21:19".
         if (start == 0 || text[start - 1] != ':') {
             const detail::range_endpoint a = detail::parse_range_endpoint(text, i);
             if (a.plain && a.digits <= 4 && a.end + 1 < n && text[a.end] == ':' && is_digit(text[a.end + 1])) {
                 const detail::range_endpoint b = detail::parse_range_endpoint(text, a.end + 1);
                 if (b.plain && b.digits <= 4 && (b.end == n || text[b.end] != ':') &&
-                    detail::is_ratio_context(text, b.end, out)) {
+                    (detail::is_ratio_context(text, b.end, out) ||
+                     (!a.leading_zero && !b.leading_zero && detail::is_score_context(text, start, b.end)))) {
                     detail::append_token(out, cardinal((int64_t)a.value) + " zu " + cardinal((int64_t)b.value));
                     i = b.end;
                     continue;
@@ -668,12 +744,16 @@ inline std::string expand(const std::string& text) {
         // keeps its full stop as punctuation — decided by the caller's text, so
         // only treat it as ordinal when a letter follows the space.
         bool is_ordinal = false;
+        size_t ordinal_dash = 0;
         if (frac_part.empty() && i < n && text[i] == '.') {
             size_t j = i + 1;
             while (j < n && text[j] == ' ')
                 j++;
             if (j < n && std::isalpha((unsigned char)text[j])) {
                 is_ordinal = true;
+                i++;
+            } else if (int_part.size() <= 2 && (ordinal_dash = detail::match_ordinal_range(text, i)) > 0) {
+                is_ordinal = true; // "vom 3.-5. Mai"
                 i++;
             }
         }
@@ -707,18 +787,22 @@ inline std::string expand(const std::string& text) {
         // works alongside "-2,50 €", "-5", and "+15%".
         bool is_percent = false;
         core_currency::sym cs = core_currency::sym::none;
-        if (i < n && text[i] == '%') {
+        const size_t gap = detail::space_len(text, i);
+        if (!is_ordinal && i + gap < n && text[i + gap] == '%') { // "3,5%" and, by DIN 5008, "3,5 %"
             is_percent = true;
-            i++;
+            i += gap + 1;
         } else {
             size_t sym_len = 0;
             cs = core_currency::at_postfix(text, i, sym_len);
-            if (cs == core_currency::sym::none && i + 1 < n && text[i] == ' ')
-                cs = core_currency::at_postfix(text, i + 1, sym_len);
-            if (cs == core_currency::sym::none && !is_ordinal && i + 1 < n && text[i] == ' ')
-                sym_len = detail::match_currency_name(text, i + 1, cs);
+            size_t skipped = 0;
+            if (cs == core_currency::sym::none && gap > 0 && i + gap < n) {
+                skipped = gap;
+                cs = core_currency::at_postfix(text, i + gap, sym_len);
+                if (cs == core_currency::sym::none && !is_ordinal)
+                    sym_len = detail::match_currency_name(text, i + gap, cs);
+            }
             if (cs != core_currency::sym::none) {
-                i += sym_len + (text[i] == ' ' ? 1 : 0);
+                i += sym_len + skipped;
             } else {
                 cs = core_currency::take_prefix(out);
                 // "1,50-2,50 Euro": the unit after the range covers both ends.
@@ -764,11 +848,16 @@ inline std::string expand(const std::string& text) {
         }
 
         detail::append_token(out, words);
-        if (is_ordinal)
+        if (is_ordinal) {
             ordinal_end = out.size();
+            if (ordinal_dash > 0) {
+                out += " bis";
+                i += ordinal_dash;
+            }
+        }
 
         // Numeric / currency ranges ("15-20", "15–20", "10-20 €", "€10-€20").
-        if (!is_ordinal) {
+        if (!is_ordinal && !designation) {
             if (const size_t dlen = detail::match_numeric_range(text, start, i); dlen > 0) {
                 out += " bis";
                 i += dlen;

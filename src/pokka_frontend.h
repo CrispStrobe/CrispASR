@@ -151,6 +151,9 @@ private:
 // nullptr when no script / Latin stop-word evidence; detect_language() then answers "en".
 const char* detect(const std::string& text);
 const char* detect_language(const std::string& text);
+// Ours: like detect_language, but short texts such as "Guten Morgen!" are also looked up in a list of
+// greetings and frequent words before the answer is "en".
+const char* text_language(const std::string& text);
 
 // ---- frontend ----------------------------------------------------------------------------------------
 class Frontend {

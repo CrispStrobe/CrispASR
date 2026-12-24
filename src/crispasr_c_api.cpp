@@ -11676,7 +11676,7 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         // "en-GB" carries the variety, which pokka_tts_synthesize splits itself. Chunking / pauses / fades
         // happen inside the library, identical to the CLI path.
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
-        const char* lang = (tts_lang.empty() || tts_lang == "auto") ? "en" : tts_lang.c_str();
+        const char* lang = tts_lang.empty() ? "en" : tts_lang.c_str(); // "auto": detected from the text
         return pokka_tts_synthesize(s->pokka_tts_ctx, text, lang, nullptr, out_n_samples);
     }
 #endif

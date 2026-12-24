@@ -287,3 +287,35 @@ TEST_CASE("num2words-de: #316 regression — German G2P must not DROP numbers", 
         REQUIRE_FALSE(ipa.empty());
     }
 }
+
+TEST_CASE("num2words-de: scores are not clock times", "[unit][num2words-de]") {
+    CHECK(expand("Sie gewannen 21:19") == "Sie gewannen einundzwanzig zu neunzehn");
+    CHECK(expand("Sie gewannen den ersten Satz 21:19.") == "Sie gewannen den ersten Satz einundzwanzig zu neunzehn.");
+    CHECK(expand("mit 21:19 verloren") == "mit einundzwanzig zu neunzehn verloren");
+    CHECK(expand("Endstand 3:2") == "Endstand drei zu zwei");
+    CHECK(expand("Das Spiel wurde 15:21 verloren") == "Das Spiel wurde fünfzehn zu einundzwanzig verloren");
+    // Times stay times, also near such a verb.
+    CHECK(expand("Sie siegten um 14:30") == "Sie siegten um vierzehn Uhr dreißig");
+    CHECK(expand("Sie gewannen, 14:30 war Schluss") == "Sie gewannen, vierzehn Uhr dreißig war Schluss");
+    CHECK(expand("mit 14:30 Uhr") == "mit vierzehn Uhr dreißig");
+    CHECK(expand("mit 08:05") == "mit acht Uhr fünf");
+    CHECK(expand("Abfahrt 21:19") == "Abfahrt einundzwanzig Uhr neunzehn");
+}
+
+TEST_CASE("num2words-de: ordinal ranges, designations and spaced units", "[unit][num2words-de]") {
+    CHECK(expand("vom 3.-5. Mai") == "vom dritten bis fünften Mai");
+    CHECK(expand("3.\xe2\x80\x93"
+                 "5. Mai") == "dritte bis fünfte Mai");
+    CHECK(expand("1.-3. Klasse") == "erste bis dritte Klasse");
+    CHECK(expand("Boeing 747-800").find(" bis ") == std::string::npos);
+    CHECK(expand("Boeing 747-800").find("minus") == std::string::npos);
+    CHECK(expand("3,5 %") == "drei Komma fünf Prozent");
+    CHECK(expand("3,5\xc2\xa0%") == "drei Komma fünf Prozent");
+    CHECK(expand("3,5\xe2\x80\xaf% mehr") == "drei Komma fünf Prozent mehr");
+    CHECK(expand("15-20 %") == "fünfzehn bis zwanzig Prozent");
+    CHECK(expand("12,50\xc2\xa0\u20ac") == "zwölf Euro fünfzig");
+    CHECK(expand("12,50\xc2\xa0"
+                 "Euro") == "zwölf Euro fünfzig");
+    CHECK(expand("5 Meter") == "fünf Meter");
+    CHECK(expand("Seite 5\xc2\xa0") == "Seite fünf\xc2\xa0");
+}

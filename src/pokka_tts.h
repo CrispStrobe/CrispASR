@@ -102,8 +102,8 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 // Full text -> 24 kHz mono PCM: split_text_for_tts chunking, per-chunk generation (seed + chunk index),
 // trim_chunk_silence, edge fades, sentence/paragraph pauses. Uses the voice set with pokka_tts_set_voice*
 // (default: the language/variety default preset). Returns malloc'd samples; free with pokka_tts_pcm_free().
-// language: "en" (stage 1), NULL/""/"auto" = "en"; a regional tag carries the variety ("en-GB" == language
-// "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
+// language: "de", "en", ...; NULL/"" = "en"; "auto" = detected once from the whole text, "en" if in doubt or
+// if the model has no voice for it; a regional tag carries the variety ("en-GB" == language "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
 // need no parsing of their own. All long-text orchestration lives here, not in the CLI / C-ABI adapters.
 float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                             int* out_n_samples);

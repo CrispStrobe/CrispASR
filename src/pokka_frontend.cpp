@@ -1196,6 +1196,21 @@ const char* const LATIN_LANGS[][3] = {
     {"vi", "các của không một người những này trong với được", "âêôăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"},
 };
 
+// Greetings and other frequent words that are neither English nor stop words above, for short texts.
+const char* const SHORT_TEXT_WORDS[][2] = {
+    {"fr", "bonjour bonsoir merci salut oui je tu il elle demain revoir s'il c'était j'ai"},
+    {"es", "hola gracias buenos buenas días adiós sí tengo quiero hasta mañana muy"},
+    {"de", "guten hallo danke bitte heute gestern wir sind wie wo wann warum ja nein uhr kein keine morgen"},
+    {"it", "ciao buongiorno buonasera grazie prego sì arrivederci è domani sei"},
+    {"pt", "olá obrigado obrigada bom boa tudo tchau eu amanhã"},
+    {"nl", "hallo goedemorgen goedemiddag goedenavond dank bedankt ik je morgen ja nee"},
+    {"cs", "ahoj dobrý den ano"},
+    {"pl", "dobry dzień dobranoc"},
+    {"sv", "hej tack morgon jag ja nej"},
+    {"tr", "merhaba evet nasılsın"},
+    {"id", "halo selamat terima kasih pagi saya"},
+};
+
 const char* const FR_SKIP[] = {
     "les",      "des",      "ces",      "mes",       "tes",       "ses",        "nos",        "vos",       "leurs",
     "un",       "aux",      "en",       "on",        "est",       "sont",       "était",      "étaient",   "nous",
@@ -1253,6 +1268,28 @@ std::vector<u32> tokenize_latin_items_fr(const u32& s) {
 
 } // namespace
 
+// The words of a lower-cased Latin text as language.rs cuts them (a-z, Latin-1 letters, œ, ').
+static std::unordered_set<u32> latin_words(const u32& lower) {
+    std::unordered_set<u32> words;
+    auto keep = [](uint32_t c) {
+        return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF6) || (c >= 0xF8 && c <= 0xFF) || c == 0x153 ||
+               c == '\'';
+    };
+    size_t i = 0;
+    while (true) { // str::split: every separator ends a piece (empty pieces included)
+        size_t j = i;
+        while (j < lower.size() && keep(lower[j])) {
+            j++;
+        }
+        words.insert(lower.substr(i, j - i));
+        if (j >= lower.size()) {
+            break;
+        }
+        i = j + 1;
+    }
+    return words;
+}
+
 const char* detect(const std::string& text) {
     using namespace pokka_fe_data;
     const u32 t = U(text);
@@ -1296,25 +1333,7 @@ const char* detect(const std::string& text) {
         return has("ٹڈڑںےھہ") ? "ur" : has("پچژگکی") ? "fa" : "ar";
     }
     const u32 lower = pokka_uc::to_lower(t);
-    std::unordered_set<u32> words;
-    {
-        auto keep = [](uint32_t c) {
-            return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF6) || (c >= 0xF8 && c <= 0xFF) || c == 0x153 ||
-                   c == '\'';
-        };
-        size_t i = 0;
-        while (true) { // str::split: every separator ends a piece (empty pieces included)
-            size_t j = i;
-            while (j < lower.size() && keep(lower[j])) {
-                j++;
-            }
-            words.insert(lower.substr(i, j - i));
-            if (j >= lower.size()) {
-                break;
-            }
-            i = j + 1;
-        }
-    }
+    const std::unordered_set<u32> words = latin_words(lower);
     const char* best = nullptr;
     size_t score = 0;
     for (const auto& row : LATIN_LANGS) {
@@ -1338,6 +1357,28 @@ const char* detect(const std::string& text) {
 const char* detect_language(const std::string& text) {
     const char* l = detect(text);
     return l ? l : "en";
+}
+
+const char* text_language(const std::string& text) {
+    if (const char* l = detect(text)) {
+        return l;
+    }
+    const std::unordered_set<u32> words = latin_words(pokka_uc::to_lower(U(text)));
+    const char* best = "en";
+    size_t score = 0;
+    for (const auto& row : SHORT_TEXT_WORDS) {
+        size_t found = 0;
+        for (const auto& w : split_whitespace(U(row[1]))) {
+            found += words.count(w);
+        }
+        if (found > score) {
+            best = row[0];
+            score = found;
+        } else if (found == score && score > 0) {
+            best = "en"; // two languages fit equally well
+        }
+    }
+    return best;
 }
 
 bool Frontend::set_asset(const std::string& which, std::vector<uint8_t> blob, std::string* err) {
