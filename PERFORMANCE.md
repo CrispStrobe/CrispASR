@@ -19,13 +19,16 @@ Mandarin has one run each. Every transcript is byte-identical on and off.
 | ark-asr 3B Q4_K | 61.2, 62.0 | 50.2, 53.2 | 42.2 | 38.0 |
 | moss-audio 4B Q4_K | 21.6, 21.4 | 16.4, 17.5 | 40.9 | 35.7 |
 | hojo-asr Q4_K | 29.6, 33.2 | 24.8, 26.8 | 104.3 | 91.1 |
+| mimo-asr Q4_K | 34.3, 32.4 | 31.9, 31.9 | 60.2 | 55.6 |
 
+- moss-transcribe and canary-qwen are English-only, so they also ran on 171 s of
+  English (off, on, on, off): moss-transcribe 138.4, 130.8 → 103.3, 99.2 s;
+  canary-qwen 106.5, 105.9 → 98.6, 99.6 s. Ignore canary-qwen's Mandarin column.
 - The gain grows with the number of decoded tokens and with the context, so
-  short answers show little of it. moss-transcribe is a tie here; it and
-  canary-qwen are English-only, so canary-qwen's Mandarin output is not speech.
+  short answers show little of it.
 - Treat two values as inflated: the very first qwen3 run (5.4), and the first
   glm-asr run (41.4), which had a compile beside it. ark-asr's English answer is only "Yeah." in both arms.
-- mimo-asr is not timed yet. ARM CPUs other than Apple's are unmeasured.
+- ARM CPUs other than Apple's are unmeasured.
 
 ## dots.scribe-mini on x86 CPU — 24 December 2026
 

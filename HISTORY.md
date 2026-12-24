@@ -4,8 +4,8 @@
   decode step used to repeat and copy the whole K/V history of every layer. It
   covers 14 ASR backends and `dots-scribe`; `CRISPASR_VIEW_KV=0` turns it off.
 - One decode step of the Qwen3 1.7B decoder at 16k tokens takes 127–130 ms
-  instead of 900–1060 (Q8_0, 4 x86 threads). Transcripts of the 13 backends run
-  so far are byte-identical. [Timings](PERFORMANCE.md).
+  instead of 900–1060 (Q8_0, 4 x86 threads). All 14 backends run
+  faster with byte-identical transcripts. [Timings](PERFORMANCE.md).
 - `tests/test-view-kv.cpp` checks the default and bit-exact parity of the two paths.
 
 ## 2026-12-24 — dots.scribe-mini: who spoke when, in one pass (`dots-scribe`)
