@@ -21,11 +21,11 @@
 
 ## 2026-12-24 — Decoder K/V views for speech synthesis on CPU
 
-- zonos, bark, qwen3-tts, csm, chatterbox, miotts, omniasr-llm and kyutai-stt
-  also read their K/V history in place on CPUs instead of copying it each step.
+- zonos, bark, qwen3-tts, csm, chatterbox, miotts, cosyvoice3-tts, moss-tts,
+  omniasr-llm, kyutai-stt and jais-asr also read their K/V history in place on CPUs instead of copying it each step.
   Audio samples and transcripts are byte-identical on one sentence or clip each.
-- zonos runs in about 0.8 of the time; the others gain 10 % or less, or nothing
-  measurable. [Timings](PERFORMANCE.md).
+- zonos runs in about 0.8 of the time and jais-asr in 0.87; the others gain
+  10 % or less, or nothing measurable. [Timings](PERFORMANCE.md).
 - GPUs keep the old path for these (`gpu_default` in `view_kv_enabled()`): none
   was available to test. `CRISPASR_VIEW_KV=1` turns it on.
 

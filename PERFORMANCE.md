@@ -59,22 +59,25 @@ without the change. The logits of every step are byte-identical.
 
 `CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
 including model load, in seconds. One English sentence of 210 characters at seed
-7, or a 60 s English clip for the two ASR backends. Order off, on, on, off; the
-first run also downloaded the model, so only the last "off" counts (miotts: both).
+7, or a 60 s English clip for the three ASR backends. Order off, on, on, off; the
+first run also downloaded the model, so only the later "off" runs count (miotts: both).
 Audio samples and transcripts are byte-identical on and off.
 
 | Backend | off | on |
 |---|---:|---:|
 | zonos Q8_0 | 228.9 | 183.5, 186.5 |
 | bark-small Q8_0 | 24.4 | 22.6, 21.4 |
+| jais-asr Q4_K | 81.0 | 70.8, 69.5 |
+| moss-tts v1.5 Q4_K | 77.3 | 70.7, 70.2 |
 | omniasr-llm 300M Q4_K | 140.0 | 133.4, 131.5 |
 | qwen3-tts 0.6B CustomVoice Q8_0 | 36.7 | 35.4, 33.8 |
 | csm 1B Q4_K | 78.1 | 74.5, 78.3 |
 | chatterbox v3 Q8_0 | 40.3 | 40.0, 39.8 |
 | kyutai-stt 1B Q4_K | 39.0 | 39.5, 39.2 |
+| cosyvoice3-tts Q4_K | 52.8, 53.8, 55.1 | 54.9, 52.1, 54.7, 50.9 |
 | miotts 0.6B Q8_0 | 16.7, 15.9 | 16.2, 16.3 |
 
-- With a single usable "off" run each, differences under about 5 % are noise.
+- With a single usable "off" run for most, differences under about 5 % are noise.
 - Not run: GPU, long passages, F16 weights.
 
 ## Decoder K/V views on x86 CPU — 24 December 2026

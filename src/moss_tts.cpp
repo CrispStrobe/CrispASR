@@ -332,7 +332,7 @@ static ggml_cgraph* moss_tts_build_graph_llm_kv(moss_tts_context* ctx, int n_pas
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -345,6 +345,7 @@ static ggml_cgraph* moss_tts_build_graph_llm_kv(moss_tts_context* ctx, int n_pas
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
     ggml_tensor* cur = embeds;
     for (uint32_t il = 0; il < hp.llm_layers; il++) {
