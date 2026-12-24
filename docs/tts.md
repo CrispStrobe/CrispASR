@@ -1354,12 +1354,18 @@ source citations, the GGUF / diff-stage contracts and the full results: [`docs/p
 Pokka ([bgub/pokka](https://huggingface.co/bgub/pokka), Apache-2.0) is a streaming TTS on continuous
 32-dim Mimi latents at 12.5 Hz: a Prefix-LM transformer (bidirectional over `[voice ; text]`, causal over
 audio) feeds a one-step LSD flow head, and Pokka Vocos (ConvNeXt + 4-quarter iSTFT) renders 24 kHz audio.
-**Languages:** every `<|lang|>` language of the model except Japanese — en (US / GB / AU), de, fr, es, pt (BR / PT),
-it, nl, pl, cs, ru, uk, tr, id, vi, ar (MSA / EG / LEV / GLF / MAG), fa, ur, hi, bn, th, zh, yue, ko, sv — with the
+**Languages:** all 25 `<|lang|>` languages of the model — en (US / GB / AU), de, fr, es, pt (BR / PT), it, nl, pl,
+cs, ru, uk, tr, id, vi, ar (MSA / EG / LEV / GLF / MAG), fa, ur, hi, bn, th, zh, yue, ko, sv, ja — with the
 upstream text frontend ported line by line (normalizers for numbers / dates / currencies / units in fr es pt de cs
 zh yue, the French IPA lexicon, Russian stress, Korean jamo, Mandarin / Cantonese readings). Token ids are identical
 to upstream (`pokka._native` 1.0.5) on every language and variety (tools/pokka_frontend_parity.py,
-tools/pokka_normalizer_parity.py). Japanese needs Open JTalk readings and fails with a clear message. Voice presets
+tools/pokka_normalizer_parity.py). **Japanese** uses contextual readings and pitch accents from Open JTalk exactly as
+upstream does (pyopenjtalk-plus 0.4.1.post11 ported to C++ on the vendored Open JTalk 1.11, third_party/open_jtalk;
+token ids identical on 5145 sentences, tools/pokka_ja_parity.py); it needs the Open JTalk dictionary companion
+`pokka-ja-dict.gguf` (~103 MB, [`cstr/pokka-ja-dict`](https://huggingface.co/cstr/pokka-ja-dict)), which the CLI
+fetches only for Japanese text (`--auto-download`, or an interactive yes) or which you point to with
+`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's optional Sudachi homograph
+pass is not ported (it changes 0.3 % of spans). Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.

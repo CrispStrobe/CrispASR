@@ -321,6 +321,21 @@ AR drift); (g) free-running with forced noise — judge the decoded audio (TTS�
 - Final acceptance: TTS→ASR roundtrip of the CLI output (whisper / crispasr), and the voice-clone
   closed loop once cloning lands.
 
+## Japanese (Open JTalk, 2026-12-24)
+
+Upstream reads Japanese through pyopenjtalk-plus (pokka/frontend/cjk.py openjtalk_tokens: extract_fullcontext ->
+fullcontext_tokens <ja:カナ> / <ja:↓> / <ja:/>, kana fallback). Port: third_party/open_jtalk = the Open JTalk 1.11
+text-analysis sources exactly as pyopenjtalk-plus 0.4.1.post11 vendors them (sdist sha256 030f7749...); src/pokka_ja*
+= openjtalk.pyx (MeCab / NJD glue, symbol and numeral handling, unknown-katakana restore, pre-chaining rules,
+detailed lattice) + the Python layer (pre-normalizers, apply_postprocessing: 何 reading incl. its random-forest model
+generated from the pinned ONNX files, context readings (62 rules), old provinces, loanword kana, Unihan readings,
+accent retreat / chaining, iteration marks). Parity target: pyopenjtalk-plus WITHOUT Sudachi (homograph pass off:
+0.3 % of spans differ; Sudachi word readings for unknown kanji: 2/18807 spans). Staged oracle (MeCab features, NJD,
+labels, tokens; tools/pokka_ja_parity.py): 18807/18807 Japanese Wikipedia spans and 135/135 targeted spans
+(tests/data/pokka_ja/targeted_sentences.txt) identical with every pass enabled; end-to-end Frontend.encode("ja")
+5145/5145 sentences identical to the upstream engine path. Dictionary: pokka-ja-dict.gguf companion
+(tools/make_pokka_ja_dict.py, per-file sha256 pins), extracted once and hash-checked by the runtime.
+
 ## Frontend (multilingual, 2026-12-24)
 
 All 25 `<|lang|>` languages except Japanese. Normalizers R:normalizer/{fr,es,pt,de,cs,zh}.rs in
@@ -333,8 +348,7 @@ Parity vs pokka._native 1.0.5: normalize() byte-identical on 16 850 lines over f
 (tests/data/pokka_norm: upstream test inputs, every short literal of each Rust normalizer next to numbers, 2000
 random lines); encode() ids identical for all 23 non-English languages + auto on curated corpora + 1000 fuzz
 lines each, every variety, 3000 dictionary-driven sentences each for fr / ru / zh / yue, and the normalizer
-corpora; harness negative controls fail as expected. Japanese: R:readings.rs japanese() takes Open JTalk readings
-from the host, so ja throws (not ported).
+corpora; harness negative controls fail as expected. Japanese: R:readings.rs japanese() with the ported Open JTalk reader (section "Japanese").
 Voices: with no explicit voice each synthesis uses ITS language / variety default (model.rs resolve_voice) and
 fails, listing the preset languages, when the GGUF has none (Mini: 15 voice languages, flagship: 25).
 
