@@ -18,6 +18,7 @@
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/vibevoice_draft.h"
 #include "core/vibevoice_tts_tokenizer.h"
 #include "core/vibevoice_tts_generation.h"
 #include "core/vibevoice_asr_prompt.h"
@@ -1598,7 +1599,8 @@ static std::vector<int32_t> tokenize_text_bpe_vocab_rank(const vibevoice_model& 
 // Shared Qwen2 decoder used by batch ASR and the native streaming session.
 // The active KV tensors belong either to the context (batch) or are swapped in
 // from a stream for the duration of one serialized decoder call.
-static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, int n_tokens, int n_past) {
+// The output holds logits for the last `n_logits` of the n_tokens inputs.
+static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, int n_tokens, int n_past, int n_logits) {
     auto& m = ctx->model;
     auto& hp = m.hp;
     auto G = [&](const std::string& name) -> ggml_tensor* {
@@ -1786,10 +1788,8 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
 
     // LM head: VibeVoice-ASR-7B has a SEPARATE lm_head.weight (not tied to tok_emb).
     // Fall back to tok_emb if lm_head is absent (older 1.5B converts may tie).
-    if (n_tokens > 1) {
-        cur = ggml_view_1d(ctx0, cur, hp.d_lm, (size_t)(n_tokens - 1) * hp.d_lm * sizeof(float));
-        cur = ggml_reshape_2d(ctx0, cur, hp.d_lm, 1);
-    }
+    if (n_logits < n_tokens)
+        cur = ggml_view_2d(ctx0, cur, hp.d_lm, n_logits, cur->nb[1], (size_t)(n_tokens - n_logits) * cur->nb[1]);
     ggml_tensor* lm_head_w = G("lm_head.weight");
     if (!lm_head_w)
         lm_head_w = G("lm.tok_emb.weight");
@@ -1801,8 +1801,9 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
     return gf;
 }
 
+// `logits` receives (vocab, n_logits), for the last n_logits inputs.
 static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embeds, int n_tokens, int n_past,
-                                      std::vector<float>& logits) {
+                                      std::vector<float>& logits, int n_logits = 1) {
     auto& hp = ctx->model.hp;
 
     std::vector<int32_t> positions(n_tokens);
@@ -1820,7 +1821,7 @@ static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embed
                     mask[(size_t)q * Lk + k] = neg_inf;
     }
 
-    ggml_cgraph* gf = vibevoice_build_asr_decoder_graph(ctx, n_tokens, n_past);
+    ggml_cgraph* gf = vibevoice_build_asr_decoder_graph(ctx, n_tokens, n_past, n_logits);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
         return false;
@@ -1837,10 +1838,15 @@ static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embed
         return false;
 
     ggml_tensor* lt = ggml_graph_get_tensor(gf, "logits");
-    int V = (int)lt->ne[0];
-    logits.resize(V);
-    ggml_backend_tensor_get(lt, logits.data(), 0, V * sizeof(float));
+    logits.resize((size_t)ggml_nelements(lt));
+    ggml_backend_tensor_get(lt, logits.data(), 0, logits.size() * sizeof(float));
     return true;
+}
+
+// CRISPASR_VIBEVOICE_ASR_DRAFT=0 decodes one token per pass.
+static bool vibevoice_asr_draft_enabled() {
+    const char* e = crispasr_env::get("CRISPASR_VIBEVOICE_ASR_DRAFT");
+    return !(e && strcmp(e, "0") == 0);
 }
 
 // Internal: shared implementation for `vibevoice_transcribe` and
@@ -2091,8 +2097,9 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     ctx->kv_n_used = 0;
 
     // 8. Qwen2 decoder graph is shared with native streaming.
-    auto run_decoder = [&](const float* embeds, int n_tokens, int n_past, std::vector<float>& logits) {
-        return vibevoice_run_asr_decoder(ctx, embeds, n_tokens, n_past, logits);
+    auto run_decoder = [&](const float* embeds, int n_tokens, int n_past, std::vector<float>& logits,
+                           int n_logits = 1) {
+        return vibevoice_run_asr_decoder(ctx, embeds, n_tokens, n_past, logits, n_logits);
     };
 
     // 9. Prefill
@@ -2100,9 +2107,12 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
         fprintf(stderr, "vibevoice: prefilling %d tokens...\n", prefix_len);
 
     std::vector<float> logits;
-    if (!run_decoder(prefix_embeds.data(), prefix_len, 0, logits)) {
-        fprintf(stderr, "vibevoice: prefill failed\n");
-        return nullptr;
+    {
+        vibevoice_bench_stage _bs("asr_prefill");
+        if (!run_decoder(prefix_embeds.data(), prefix_len, 0, logits)) {
+            fprintf(stderr, "vibevoice: prefill failed\n");
+            return nullptr;
+        }
     }
     ctx->kv_n_used = prefix_len;
     vibevoice_dump_f32(dump_dir, "prefill_logits", logits.data(), logits.size());
@@ -2172,31 +2182,63 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     if (ctx->params.verbosity >= 2)
         fprintf(stderr, "  prefill → token=%d\n", cur_token);
 
-    for (int step = 0; step < max_gen && !is_stop(cur_token); step++) {
-        const int32_t tid = cur_token;
-        std::vector<float> tok_emb = run_token_embedding_lookup(ctx, &tid, 1);
-        if (tok_emb.size() != (size_t)hp.d_lm)
-            break;
+    // Each pass takes the newest token plus a guess at what follows it, and
+    // returns logits after every one of them. Rows are picked in order; the
+    // first that disagrees with the guess ends the pass, and the next pass
+    // overwrites the cache behind it.
+    const bool use_draft = vibevoice_asr_draft_enabled();
+    core_vibevoice::AnswerDrafter drafter(m.token_to_id);
+    auto feed_drafter = [&](int tok) {
+        if (use_draft && tok >= 0 && tok < (int)m.vocab.size())
+            drafter.accept(tok, m.vocab[tok]);
+    };
+    if (!is_stop(cur_token))
+        feed_drafter(cur_token);
 
-        int n_past = prefix_len + step;
-        if (!run_decoder(tok_emb.data(), 1, n_past, logits))
-            break;
-        if (step < 4) {
-            char name[64];
-            snprintf(name, sizeof(name), "step_%03d_logits", step);
-            vibevoice_dump_f32(dump_dir, name, logits.data(), logits.size());
+    int n_passes = 0;
+    {
+        vibevoice_bench_stage _bs("asr_decode");
+        std::vector<float> row;
+        for (int step = 0; step < max_gen && !is_stop(cur_token);) {
+            std::vector<int32_t> batch = {cur_token};
+            if (use_draft) {
+                const std::vector<int32_t> guess = drafter.draft();
+                batch.insert(batch.end(), guess.begin(), guess.end());
+                batch.resize(std::min(batch.size(), (size_t)(max_gen - step)));
+            }
+            const int n_batch = (int)batch.size();
+            std::vector<float> tok_emb = run_token_embedding_lookup(ctx, batch.data(), n_batch);
+            if (tok_emb.size() != (size_t)n_batch * hp.d_lm)
+                break;
+            if (!run_decoder(tok_emb.data(), n_batch, prefix_len + step, logits, n_batch))
+                break;
+            n_passes++;
+
+            const size_t n_vocab = logits.size() / (size_t)n_batch;
+            for (int r = 0; r < n_batch; r++) {
+                row.assign(logits.begin() + (ptrdiff_t)(r * n_vocab), logits.begin() + (ptrdiff_t)((r + 1) * n_vocab));
+                if (step < 4) {
+                    char name[64];
+                    snprintf(name, sizeof(name), "step_%03d_logits", step);
+                    vibevoice_dump_f32(dump_dir, name, row.data(), row.size());
+                }
+
+                cur_token = pick(row, capture_probs ? &prob : nullptr);
+                step++;
+                if (is_stop(cur_token))
+                    break;
+                output_tokens.push_back(cur_token);
+                count_token(cur_token);
+                feed_drafter(cur_token);
+                if (capture_probs)
+                    output_probs.push_back(prob);
+
+                if (ctx->params.verbosity >= 2 && step <= 5)
+                    fprintf(stderr, "  gen %d: token=%d\n", step - 1, cur_token);
+                if (r + 1 < n_batch && cur_token != batch[r + 1])
+                    break;
+            }
         }
-
-        cur_token = pick(logits, capture_probs ? &prob : nullptr);
-        if (is_stop(cur_token))
-            break;
-        output_tokens.push_back(cur_token);
-        count_token(cur_token);
-        if (capture_probs)
-            output_probs.push_back(prob);
-
-        if (ctx->params.verbosity >= 2 && step < 5)
-            fprintf(stderr, "  gen %d: token=%d\n", step, cur_token);
     }
     if (capture_probs) {
         out_token_ids->assign(output_tokens.begin(), output_tokens.end());
@@ -2204,7 +2246,7 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     }
 
     if (ctx->params.verbosity >= 1)
-        fprintf(stderr, "vibevoice: generated %d tokens\n", (int)output_tokens.size());
+        fprintf(stderr, "vibevoice: generated %d tokens in %d passes\n", (int)output_tokens.size(), n_passes);
     if (!output_tokens.empty()) {
         std::vector<int32_t> output_ids(output_tokens.begin(), output_tokens.end());
         vibevoice_dump_i32(dump_dir, "generated_ids", output_ids.data(), output_ids.size());

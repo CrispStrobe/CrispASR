@@ -4941,6 +4941,20 @@ catch_discover_tests(test-vibevoice-transcript
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-vibevoice-draft — core/vibevoice_draft.h guesses for the JSON around
+# VibeVoice-ASR's text. No model, no audio.
+add_executable(test-vibevoice-draft test-vibevoice-draft.cpp)
+target_include_directories(test-vibevoice-draft PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-vibevoice-draft PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-vibevoice-draft
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test_watermark — Catch2 unit tests for the spread-spectrum audio
 #watermark (embed + detect round-trip, SNR, robustness).
 #Pure CPU, no model dependencies — ~10 ms total.
