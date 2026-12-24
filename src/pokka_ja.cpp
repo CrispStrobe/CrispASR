@@ -4,6 +4,7 @@
 
 #include "pokka_ja.h"
 
+#include "pokka_ja_nani.h"
 #include "pokka_ja_tables.h"
 #include "pokka_unicode.h"
 
@@ -23,6 +24,7 @@
 #include "text2mecab.h"
 // clang-format on
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -107,10 +109,16 @@ bool py_isalnum(char32_t c) { // Python str.isalnum for one code point: L* or N*
 }
 
 // ---- NJD <-> Feature (P: node2feature / njd2feature / feature2njd) ----------------------------------------
+long next_uid() { // a new Python dict object
+    static long uid = 0;
+    return ++uid;
+}
+
 std::vector<Feature> njd2feature(NJD* njd) {
     std::vector<Feature> out;
     for (NJDNode* n = njd->head; n; n = n->next) {
         Feature f;
+        f.uid = next_uid();
         f.string = NJDNode_get_string(n);
         f.pos = NJDNode_get_pos(n);
         f.pos_group1 = NJDNode_get_pos_group1(n);
@@ -264,10 +272,251 @@ int count_mora_chars(const std::string& pron) { // sum(ch not in "ャュョァ�
     return n;
 }
 
-// U: split_prefix_accent_phrase -- layer 2 (post-processing); only reached with modify_numeral_reading.
-void split_prefix_accent_phrase(std::vector<Feature>&) {
-    throw std::logic_error("pokka_ja: split_prefix_accent_phrase not ported yet");
+bool skipped(const Options* opt, const char* pass) {
+    if (!opt)
+        return false;
+    for (const auto& s : opt->skip)
+        if (s == pass)
+            return true;
+    return false;
 }
+thread_local const Options* g_opt = nullptr; // passes reached from inside run_njd_from_mecab
+
+// U: split_prefix_accent_phrase
+void split_prefix_accent_phrase(std::vector<Feature>& fs) {
+    if (skipped(g_opt, "split_prefix_accent_phrase"))
+        return;
+    for (size_t i = 1; i < fs.size(); i++)
+        if (fs[i].chain_flag != 0 && fs[i - 1].pos == "接頭詞" &&
+            tables::set_independent_prefixes().count(fs[i - 1].string))
+            fs[i].chain_flag = 0;
+}
+
+// I: modify_filler_accent
+void modify_filler_accent(std::vector<Feature>& fs) {
+    for (auto& f : fs)
+        if (f.pos == "フィラー" && f.acc > f.mora_size)
+            f.acc = 0;
+}
+
+std::string last_char(const std::string& s) {
+    const u32 u = U(s);
+    return u.empty() ? "" : S(u32(1, u.back()));
+}
+std::string rstrip_chars(std::string s, const std::string& ch) { // str.rstrip(ch) for one character
+    while (ends_with(s, ch))
+        s.erase(s.size() - ch.size());
+    return s;
+}
+const std::string* dan(const std::string& ch) {
+    auto it = tables::map_dan_map().find(ch);
+    return it == tables::map_dan_map().end() ? nullptr : &it->second;
+}
+
+// U: is_high_confidence_nani_context
+bool is_high_confidence_nani_context(const Feature* nf) {
+    if (!nf)
+        return false;
+    const std::string& o = nf->orig;
+    return o == "を" || o == "が" || o == "に" || o == "も" || o == "より" || o == "する" ||
+           (nf->string == "で" && nf->pos == "助動詞" && nf->ctype == "特殊・ダ");
+}
+
+// yomi_model/nani_predict.py predict([next_feature]): one-hot (nani_enc.onnx) -> random forest (nani_model.onnx),
+// 0 = ナニ, 1 = ナン. pyopenjtalk-plus with ONNX Runtime installed (without it, predict() always returns 0 and the
+// package warns that the prediction is disabled).
+int nani_predict(const Feature* nf) {
+    if (!nf)
+        return 0;
+    using namespace nani;
+    static const auto index = [] { // (tree, node id) -> kNodes index; leaves -> kLeaves indices
+        std::map<std::pair<int, int>, int> node_at;
+        std::map<std::pair<int, int>, std::vector<int>> leaves_at;
+        for (int k = 0; k < (int)(sizeof(kNodes) / sizeof(kNodes[0])); k++)
+            node_at[{kNodes[k].tree, kNodes[k].node}] = k;
+        for (int k = 0; k < (int)(sizeof(kLeaves) / sizeof(kLeaves[0])); k++)
+            leaves_at[{kLeaves[k].tree, kLeaves[k].node}].push_back(k);
+        return std::make_pair(node_at, leaves_at);
+    }();
+    const std::string* vals[6] = {&nf->pos, &nf->pos_group1, &nf->pos_group2, &nf->pron, &nf->ctype, &nf->cform};
+    std::vector<float> x(kDim, 0.0f);
+    for (int c = 0; c < 6; c++)
+        for (int j = 0; j < kColumns[c].n; j++)
+            if (*vals[c] == kColumns[c].cats[j]) {
+                x[kColumns[c].offset + j] = 1.0f;
+                break;
+            }
+    float score[2] = {0.0f, 0.0f};
+    int max_tree = 0;
+    for (const auto& n : kNodes)
+        max_tree = std::max(max_tree, n.tree);
+    for (int t = 0; t <= max_tree; t++) {
+        int k = index.first.at({t, 0});
+        while (!kNodes[k].leaf)
+            k = index.first.at({t, x[kNodes[k].feature] <= kNodes[k].value ? kNodes[k].t : kNodes[k].f});
+        for (int l : index.second.at({t, kNodes[k].node}))
+            score[kLeaves[l].cls] += kLeaves[l].w;
+    }
+    return score[1] > score[0] ? 1 : 0; // np.argmax: first maximum
+}
+
+// U: predict_nani_reading
+void predict_nani_reading(std::vector<Feature>& fs) {
+    bool any = false;
+    for (const auto& f : fs)
+        any |= f.orig == "何";
+    if (!any)
+        return;
+    static const std::set<std::string> general_noun_counters = {
+        "機種", "区画",     "区間",   "グループ",   "市",     "種目", "選",   "センチメートル", "家族",     "カップ",
+        "系統", "工程",     "項目",   "シーベルト", "世帯",   "打席", "段階", "チーム",         "地区",     "地点",
+        "店舗", "フィート", "ヘルツ", "場所",       "ユーロ", "役",   "玉",   "レーン",         "アンダー", "部屋",
+        "試合", "里",       "ＤＫ",   "ＬＤＫ"};
+    for (size_t i = 0; i < fs.size(); i++) {
+        Feature& cur = fs[i];
+        if (cur.orig != "何")
+            continue;
+        const Feature* nxt = i + 1 < fs.size() ? &fs[i + 1] : nullptr;
+        const bool high = is_high_confidence_nani_context(nxt);
+        const bool keep_nan = nxt && nxt->orig == "で" && nxt->pos == "助詞" && nxt->pos_group1 == "格助詞";
+        const bool fraction_numerator = i >= 2 && fs[i - 1].string == "の" && ends_with(fs[i - 2].string, "分") &&
+                                        ends_with(fs[i - 2].pron, "ブン");
+        const bool counter_after = nxt && (nxt->pos_group2 == "助数詞" || general_noun_counters.count(nxt->string));
+        const bool counter_nan = cur.pos_group1 == "数" && cur.read == "ナン" && cur.chain_flag != 1 && counter_after &&
+                                 nxt && nxt->chain_flag == 1;
+        int nan;
+        if (fraction_numerator || counter_nan)
+            nan = 1;
+        else if (high)
+            nan = 0;
+        else if (keep_nan)
+            nan = 1;
+        else
+            nan = nani_predict(nxt);
+        cur.read = cur.pron = nan == 1 ? "ナン" : "ナニ";
+    }
+}
+
+// U: suppress_unnatural_auxiliary_u_long_vowel
+void suppress_unnatural_auxiliary_u_long_vowel(std::vector<Feature>& fs) {
+    if (fs.size() < 2)
+        return;
+    for (size_t i = 0; i + 1 < fs.size(); i++) {
+        Feature& nxt = fs[i + 1];
+        if (nxt.pron != "ー" || nxt.read != "ウ")
+            continue;
+        const std::string cur = rstrip_chars(fs[i].pron, "’");
+        if (cur.empty())
+            continue;
+        const std::string* d = dan(last_char(cur));
+        if (d && (*d == "a" || *d == "i" || *d == "e"))
+            nxt.pron = "ウ";
+    }
+}
+
+// U: modify_old_province_yomi
+void modify_old_province_yomi(std::vector<Feature>& fs) {
+    for (size_t i = 1; i < fs.size(); i++) {
+        Feature& f = fs[i];
+        if (f.string != "国" || f.pos_group1 != "接尾" || !tables::set_old_province_names().count(fs[i - 1].string))
+            continue;
+        f.read = f.pron = "ノクニ";
+        f.mora_size = 3;
+    }
+}
+
+// U: retreat_acc_nuc
+void retreat_acc_nuc(std::vector<Feature>& fs) {
+    if (fs.empty())
+        return;
+    int acc = 0;
+    size_t head = 0;
+    for (size_t index = 0; index < fs.size(); index++) {
+        const Feature& njd = fs[index];
+        if (njd.chain_flag == 0 || njd.chain_flag == -1) {
+            head = index;
+            acc = njd.acc;
+        }
+        u32 pron;
+        for (char32_t c : U(njd.pron))
+            if (!tables::set_small_kana().count(S(u32(1, c))) && c != U'’')
+                pron.push_back(c);
+        if (pron.empty())
+            pron = U(njd.pron);
+        if (acc > 0) {
+            if (acc <= njd.mora_size) {
+                const bool is_c3_boundary = acc == njd.mora_size && index + 1 < fs.size() &&
+                                            fs[index + 1].chain_flag == 1 && fs[index + 1].chain_rule == "C3";
+                char32_t nuc;
+                if ((size_t)(acc - 1) < pron.size())
+                    nuc = pron[acc - 1];
+                else if (!pron.empty())
+                    nuc = pron[0];
+                else
+                    throw std::out_of_range("retreat_acc_nuc: empty pronunciation"); // Python IndexError
+                u32 bare;
+                for (char32_t c : U(njd.pron))
+                    if (c != U'’')
+                        bare.push_back(c);
+                const std::string previous_kana = bare.size() >= 2 ? S(u32(1, bare[bare.size() - 2])) : "";
+                const std::string* pd = dan(previous_kana);
+                const bool quasi =
+                    (pron.size() >= 2 && nuc == U'イ' && ((pd && *pd == "a") || previous_kana == "ャ")) ||
+                    ends_with(njd.pron, "’");
+                if (nuc == U'ー' || nuc == U'ッ' || nuc == U'ン' || (is_c3_boundary && quasi))
+                    fs[head].acc += -1;
+                acc = -1;
+            } else {
+                acc = acc - njd.mora_size;
+            }
+        }
+    }
+}
+
+// U: modify_acc_after_chaining
+void modify_acc_after_chaining(std::vector<Feature>& fs) {
+    if (fs.empty())
+        return;
+    int acc = 0, phase_len = 0;
+    bool is_after_nuc = false;
+    size_t head = 0;
+    for (size_t index = 0; index < fs.size(); index++) {
+        const Feature& njd = fs[index];
+        if (njd.chain_flag == 0 || njd.chain_flag == -1) {
+            is_after_nuc = false;
+            head = index;
+            acc = njd.acc;
+            phase_len = 0;
+        }
+        if (acc == 0)
+            continue;
+        if (is_after_nuc) {
+            if (njd.ctype == "特殊・マス")
+                fs[head].acc = njd.cform != "未然形" ? phase_len + 1 : phase_len + 2;
+            else if (njd.ctype == "特殊・ナイ")
+                fs[head].acc = phase_len;
+            else if (njd.orig == "れる" || njd.orig == "られる" || njd.orig == "すぎる" || njd.orig == "せる" ||
+                     njd.orig == "させる")
+                fs[head].acc = phase_len + njd.acc;
+            else {
+                is_after_nuc = false;
+                acc = 0;
+            }
+            phase_len += njd.mora_size;
+        } else {
+            phase_len += njd.mora_size;
+            if (acc <= njd.mora_size)
+                is_after_nuc = true;
+            else
+                acc = acc - njd.mora_size;
+        }
+    }
+}
+
+// Passes not ported yet: always identity. The parity tool runs the oracle with the same set disabled.
+const char* const kUnported[] = {
+    "modify_context_reading",          "restore_loanword_kana",    "read_unknown_kanji",       "process_odori_features",
+    "normalize_kanji_iteration_marks", "normalize_unknown_itaiji", "normalize_roman_numerals", "kaomoji"};
 
 // ---- P: _apply_original_rule_before_chaining ---------------------------------------------------------------
 void apply_original_rule_before_chaining(std::vector<Feature>& njd, bool modify_numeral_reading) {
@@ -591,6 +840,10 @@ std::string lower_ascii(std::string s) {
 
 } // namespace
 
+std::vector<std::string> unported_passes() {
+    return std::vector<std::string>(std::begin(kUnported), std::end(kUnported));
+}
+
 std::vector<std::string> fullcontext_tokens(const std::vector<std::string>& labels) {
     std::vector<std::string> out;
     std::string consonant;
@@ -801,10 +1054,65 @@ std::vector<Feature> Analyzer::run_njd_from_mecab(const std::vector<std::string>
     return njd2feature(njd);
 }
 
-std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_vanilla) {
-    if (!use_vanilla)
-        throw std::logic_error("pokka_ja: post-processing not ported yet");
-    return run_njd_from_mecab(run_mecab(text), false, false);
+std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_vanilla, const Options& opt) {
+    if (use_vanilla) // I: run_frontend(use_vanilla=True): no normalizers, no restore / numeral rules, no passes
+        return run_njd_from_mecab(run_mecab(text), false, false);
+    // I: run_frontend -- the pre-normalizers and the kaomoji path are not ported yet (kUnported); for Pokka's
+    // Japanese-script spans they are verified not to fire (tools/pokka_ja_parity.py corpus run).
+    g_opt = &opt;
+    std::vector<Feature> f;
+    try {
+        f = run_njd_from_mecab(run_mecab(text), true, true);
+    } catch (...) {
+        g_opt = nullptr;
+        throw;
+    }
+    g_opt = nullptr;
+    // I: apply_postprocessing (no Sudachi / 何 model / marine / iu / pron reverts; no protected readings without
+    // a user dictionary)
+    struct Before {
+        std::string read, pron;
+    };
+    std::map<long, Before> before;
+    for (const auto& x : f)
+        before[x.uid] = {x.read, x.pron};
+    if (!skipped(&opt, "modify_filler_accent"))
+        modify_filler_accent(f);
+    if (!skipped(&opt, "predict_nani_reading"))
+        predict_nani_reading(f);
+    if (!skipped(&opt, "suppress_unnatural_auxiliary_u_long_vowel"))
+        suppress_unnatural_auxiliary_u_long_vowel(f);
+    if (!skipped(&opt, "modify_old_province_yomi"))
+        modify_old_province_yomi(f);
+    std::vector<size_t> rewritten;
+    for (size_t i = 0; i < f.size(); i++) {
+        auto it = before.find(f[i].uid);
+        if (it == before.end() || f[i].read != it->second.read)
+            f[i].is_reading_rewritten = true;
+        if (it == before.end() || f[i].read != it->second.read || f[i].pron != it->second.pron)
+            rewritten.push_back(i); // and not is_reading_protected (always false here)
+    }
+    if (!rewritten.empty()) {
+        auto strip_all = [](std::string& s) {
+            for (size_t k; (k = s.find("’")) != std::string::npos;)
+                s.erase(k, std::strlen("’"));
+        };
+        for (size_t i : rewritten) {
+            strip_all(f[i].pron);
+            if (i > 0 && ends_with(f[i - 1].pron, "’"))
+                f[i - 1].pron.erase(f[i - 1].pron.size() - std::strlen("’"));
+        }
+        const std::vector<Feature> revoiced = set_unvoiced_vowel(f);
+        for (size_t i : rewritten)
+            for (size_t t : {i - 1, i})
+                if (t < f.size() && (t != i - 1 || i > 0))
+                    f[t].pron = revoiced[t].pron;
+    }
+    if (!skipped(&opt, "retreat_acc_nuc"))
+        retreat_acc_nuc(f);
+    if (!skipped(&opt, "modify_acc_after_chaining"))
+        modify_acc_after_chaining(f);
+    return f;
 }
 
 std::vector<Feature> Analyzer::set_unvoiced_vowel(const std::vector<Feature>& features) {
@@ -851,8 +1159,8 @@ std::vector<std::string> Analyzer::make_label(const std::vector<Feature>& featur
     return labels;
 }
 
-std::vector<std::string> Analyzer::tokens(const std::string& span, bool use_vanilla) {
-    const std::vector<Feature> f = run_frontend(span, use_vanilla);
+std::vector<std::string> Analyzer::tokens(const std::string& span, bool use_vanilla, const Options& opt) {
+    const std::vector<Feature> f = run_frontend(span, use_vanilla, opt);
     std::vector<std::string> t;
     try {
         t = fullcontext_tokens(make_label(f));

@@ -25,6 +25,13 @@ struct Feature {
     std::string chain_rule;
     int chain_flag = -1;
     bool is_reading_protected = false, is_reading_rewritten = false;
+    long uid = -1; // identity across passes (Python compares dict objects with id())
+};
+
+// Post-processing passes, in pyopenjtalk-plus order. A pass in Options::skip behaves as identity (used to verify
+// the port pass by pass against an oracle with the same passes disabled; production uses an empty set).
+struct Options {
+    std::vector<std::string> skip;
 };
 
 class Analyzer {
@@ -44,19 +51,22 @@ public:
     std::vector<Feature> run_njd_from_mecab(const std::vector<std::string>& mecab_features,
                                             bool restore_unknown_katakana, bool modify_numeral_reading);
     // pyopenjtalk.run_frontend(text, use_vanilla=...) without Sudachi / marine / tsqyomi / user dictionaries.
-    std::vector<Feature> run_frontend(const std::string& text, bool use_vanilla);
+    std::vector<Feature> run_frontend(const std::string& text, bool use_vanilla, const Options& opt = {});
     // openjtalk.pyx OpenJTalk.make_label.
     std::vector<std::string> make_label(const std::vector<Feature>& features);
     // openjtalk.pyx OpenJTalk.set_unvoiced_vowel.
     std::vector<Feature> set_unvoiced_vowel(const std::vector<Feature>& features);
 
     // pokka/frontend/cjk.py openjtalk_tokens: "<ja:..>" token strings for one Japanese span.
-    std::vector<std::string> tokens(const std::string& span, bool use_vanilla = false);
+    std::vector<std::string> tokens(const std::string& span, bool use_vanilla = false, const Options& opt = {});
 
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;
 };
+
+// Post-processing passes of pyopenjtalk-plus not ported yet (identity); empty once the port is complete.
+std::vector<std::string> unported_passes();
 
 // pokka/frontend/cjk.py fullcontext_tokens (throws std::out_of_range on an unmapped mora, like the KeyError).
 std::vector<std::string> fullcontext_tokens(const std::vector<std::string>& labels);

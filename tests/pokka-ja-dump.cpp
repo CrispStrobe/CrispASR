@@ -32,6 +32,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
+    if (full) {
+        std::string un;
+        for (const auto& u : pokka_ja::unported_passes())
+            un += (un.empty() ? "" : ",") + u;
+        std::fprintf(stderr, "pokka-ja-dump: unported (identity) passes: %s\n", un.empty() ? "none" : un.c_str());
+    }
     std::ifstream in(argv[2]);
     std::string span;
     while (std::getline(in, span)) {
