@@ -3,6 +3,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace pokka_ja {
 namespace tables {
@@ -69527,6 +69528,469 @@ inline const std::unordered_map<std::string, std::string>& map_variant_map() {
         {"𬋈", "樵"},
         {"𬒲", "祓"},
         {"𬛜", "臏"}};
+    return m;
+}
+
+// pyopenjtalk._context_reading._ABSTRACT_NO_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_abstract_no_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "仮定",
+        "保護",
+        "信頼",
+        "制度",
+        "前提",
+        "協力",
+        "占領",
+        "原則",
+        "号令",
+        "合意",
+        "名",
+        "命令",
+        "契約",
+        "庇護",
+        "影響",
+        "後援",
+        "恩師",
+        "愛情",
+        "指導",
+        "指揮",
+        "援助",
+        "支配",
+        "方針",
+        "条件",
+        "殿下",
+        "法",
+        "理解",
+        "監督",
+        "監視",
+        "管理",
+        "統制",
+        "統治",
+        "規定",
+        "親方",
+        "計画",
+        "設定",
+        "配慮",
+        "陛下"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._BRIDGE_TYPE_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_bridge_type_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "アーチ",
+        "トラス",
+        "ラーメン",
+        "人道",
+        "仮設",
+        "併用",
+        "可動",
+        "吊",
+        "張",
+        "斜張",
+        "桁",
+        "歩道",
+        "段",
+        "水管",
+        "河口",
+        "跨線",
+        "跨道",
+        "連絡",
+        "道路",
+        "鉄道",
+        "陸",
+        "高架",
+        "ＰＣ"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._CALENDAR_YEAR_SURFACES
+inline const std::unordered_set<std::string>& set_ctx_calendar_year_surfaces() {
+    static const std::unordered_set<std::string> s = {
+        "年",
+        "年中",
+        "年代",
+        "年内",
+        "年初",
+        "年度",
+        "年度がわり",
+        "年度はじめ",
+        "年度内",
+        "年度始め",
+        "年度替り",
+        "年度替わり",
+        "年度末",
+        "年末",
+        "年間"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._DERA_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_dera_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "だるま",
+        "山",
+        "峯",
+        "猫",
+        "田舎",
+        "縁切",
+        "花",
+        "隠れ",
+        "駆け込み"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._DISABILITY_ENUMERATION_TERMS
+inline const std::unordered_set<std::string>& set_ctx_disability_enumeration_terms() {
+    static const std::unordered_set<std::string> s = {
+        "ろう",
+        "ろう学校",
+        "病弱",
+        "盲",
+        "盲学校",
+        "知的障害",
+        "聴覚障害",
+        "聾",
+        "聾学校",
+        "肢体不自由",
+        "視覚障害",
+        "養護学校"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._FUCHI_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_fuchi_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "カップ",
+        "内側",
+        "口",
+        "器",
+        "堀",
+        "屏風",
+        "崖",
+        "径",
+        "模様",
+        "火鉢",
+        "皿",
+        "金"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._HONORIFIC_PLURAL_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_honorific_plural_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "あなた",
+        "お客様",
+        "みんな",
+        "先生",
+        "奥様",
+        "殿",
+        "皆",
+        "皆様",
+        "親御"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._IRU_COMPOUND_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_iru_compound_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "乱れ",
+        "分け",
+        "折り",
+        "攻め",
+        "視",
+        "走り",
+        "駆け",
+        "駈け"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._JI_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_ji_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "霊山"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._NANNIMO_PREDICATES
+inline const std::unordered_set<std::string>& set_ctx_nannimo_predicates() {
+    static const std::unordered_set<std::string> s = {
+        "ある",
+        "する",
+        "ない",
+        "なる",
+        "やる",
+        "わかる",
+        "出来る",
+        "分かる",
+        "分る",
+        "無い",
+        "知る",
+        "答える",
+        "聞く",
+        "言う",
+        "面白い",
+        "食べる"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._NEGATIVE_ORIGINALS
+inline const std::unordered_set<std::string>& set_ctx_negative_originals() {
+    static const std::unordered_set<std::string> s = {
+        "ず",
+        "ない",
+        "ぬ",
+        "まい",
+        "ん",
+        "無い"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._OO_SUCCESSORS
+inline const std::unordered_set<std::string>& set_ctx_oo_successors() {
+    static const std::unordered_set<std::string> s = {
+        "にぎわい",
+        "丸髷",
+        "地主",
+        "掃除",
+        "旦那",
+        "泥坊",
+        "津波",
+        "番狂わせ",
+        "番頭",
+        "違い"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._O_SUCCESSORS
+inline const std::unordered_set<std::string>& set_ctx_o_successors() {
+    static const std::unordered_set<std::string> s = {
+        "仕置",
+        "嬢",
+        "屋敷",
+        "帰り",
+        "急ぎ",
+        "手際",
+        "支払い",
+        "楽しみ",
+        "気の毒",
+        "田植祭",
+        "神籤",
+        "粗末",
+        "言葉",
+        "近く",
+        "隣"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._SWORD_HILT_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_sword_hilt_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "刀",
+        "剣",
+        "大刀",
+        "太刀",
+        "小剣",
+        "懐剣",
+        "木剣",
+        "短刀",
+        "短剣",
+        "脇差",
+        "軍刀",
+        "鎧通し",
+        "長脇差"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._TOOL_HANDLE_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_tool_handle_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "うちわ",
+        "やり",
+        "傘",
+        "剃刀",
+        "団扇",
+        "提灯",
+        "斧",
+        "柄杓",
+        "槍",
+        "洋傘",
+        "箒",
+        "薙刀",
+        "鋏",
+        "鋤",
+        "鋸",
+        "錫杖",
+        "鍬"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._YEAR_NUMERAL_CHARACTERS
+inline const std::unordered_set<std::string>& set_ctx_year_numeral_characters() {
+    static const std::unordered_set<std::string> s = {
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "〇",
+        "一",
+        "七",
+        "万",
+        "三",
+        "九",
+        "二",
+        "五",
+        "億",
+        "兆",
+        "八",
+        "六",
+        "十",
+        "千",
+        "卅",
+        "参",
+        "四",
+        "壱",
+        "廿",
+        "弐",
+        "拾",
+        "百",
+        "零",
+        "０",
+        "１",
+        "２",
+        "３",
+        "４",
+        "５",
+        "６",
+        "７",
+        "８",
+        "９"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._ZEN_PREDECESSORS
+inline const std::unordered_set<std::string>& set_ctx_zen_predecessors() {
+    static const std::unordered_set<std::string> s = {
+        "停滞",
+        "公判",
+        "出生",
+        "寒帯",
+        "就学",
+        "患難",
+        "暴露",
+        "温暖",
+        "生",
+        "産",
+        "祝典",
+        "紀元",
+        "膝蓋",
+        "術",
+        "門",
+        "閉塞",
+        "陸",
+        "食"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._ZEN_SUCCESSORS
+inline const std::unordered_set<std::string>& set_ctx_zen_successors() {
+    static const std::unordered_set<std::string> s = {
+        "会長",
+        "大統領",
+        "段階",
+        "理事長",
+        "社長",
+        "総裁",
+        "首相"};
+    return s;
+}
+
+// pyopenjtalk._context_reading._BODY_KARADA_SUCCESSORS
+inline const std::unordered_map<std::string, std::unordered_set<std::string>>& mapset_ctx_body_karada_successors() {
+    static const std::unordered_map<std::string, std::unordered_set<std::string>> m = {
+        {"が", {"丈夫", "小さい", "弱い", "悪い", "汚れる", "浮く", "資本", "軽い", "重い", "鈍る"}},
+        {"に", {"かなう", "合う", "持つ", "残る", "気", "良い", "触る", "障る"}},
+        {"の", {"ため", "具合", "調子"}},
+        {"を", {"かばう", "ずらす", "休める", "伸び縮む", "冷やす", "動かす", "張る", "投げ出す", "折り曲げる", "拭く", "持つ", "持て余す", "揺する", "支える", "洗う", "温める", "覆う", "見る", "触る", "起こす", "鍛える"}},
+    };
+    return m;
+}
+
+// pyopenjtalk._context_reading._ADJACENT_WORD_READINGS (ordered: the first matching entry wins)
+struct AdjacentReading {
+    const char* pos_group1;              // nullptr = None
+    std::unordered_set<std::string> previous, following; // empty + has_* false = None
+    bool has_previous, has_following;
+    const char* reading;
+    const char* pron; // nullptr = None
+};
+inline const std::unordered_map<std::string, std::vector<AdjacentReading>>& ctx_adjacent_word_readings() {
+    static const std::unordered_map<std::string, std::vector<AdjacentReading>> m = {
+        {"一", {{nullptr, {}, {"しょ"}, false, true, "イッ", nullptr}}},
+        {"一声", {{nullptr, {}, {"かけ", "かける", "掛け", "掛ける"}, false, true, "ヒトコエ", nullptr}}},
+        {"一行", {{nullptr, {}, {"ごと", "毎"}, false, true, "イチギョウ", "イチギョー"}}},
+        {"一見", {{nullptr, {}, {"さん"}, false, true, "イチゲン", nullptr}}},
+        {"了", {{nullptr, {"て", "で"}, {}, true, false, "シマ", nullptr}}},
+        {"五月", {{nullptr, {}, {"期"}, false, true, "ゴガツ", nullptr}}},
+        {"仏", {{nullptr, {"大日", "毘盧遮那", "薬師", "釈迦", "阿弥陀"}, {}, true, false, "ブツ", nullptr}}},
+        {"兵", {{nullptr, {}, {"ども", "共"}, false, true, "ツワモノ", nullptr}}},
+        {"前", {{nullptr, {"停滞", "公判", "出生", "寒帯", "就学", "患難", "暴露", "温暖", "生", "産", "祝典", "紀元", "膝蓋", "術", "門", "閉塞", "陸", "食"}, {}, true, false, "ゼン", nullptr}, {nullptr, {}, {"会長", "大統領", "段階", "理事長", "社長", "総裁", "首相"}, false, true, "ゼン", nullptr}}},
+        {"十勝", {{nullptr, {}, {"し", "したん", "する"}, false, true, "ジュッショウ", "ジュッショー"}}},
+        {"博士", {{nullptr, {}, {"号", "学位", "課程", "論文"}, false, true, "ハクシ", nullptr}, {nullptr, {"医学", "大学院", "工学", "文学", "法学", "理学", "経済学", "薬学", "農学"}, {}, true, false, "ハクシ", nullptr}}},
+        {"大", {{"名詞接続", {}, {"にぎわい", "丸髷", "地主", "掃除", "旦那", "泥坊", "津波", "番狂わせ", "番頭", "違い"}, false, true, "オオ", "オー"}}},
+        {"如何", {{nullptr, {}, {"で", "でし", "でしょ", "です"}, false, true, "イカガ", nullptr}}},
+        {"寺", {{nullptr, {"だるま", "山", "峯", "猫", "田舎", "縁切", "花", "隠れ", "駆け込み"}, {}, true, false, "デラ", nullptr}, {nullptr, {"霊山"}, {}, true, false, "ジ", nullptr}}},
+        {"小屋", {{nullptr, {"寺"}, {}, true, false, "コヤ", nullptr}}},
+        {"尼", {{nullptr, {"修道", "比丘"}, {}, true, false, "ニ", nullptr}}},
+        {"御", {{"名詞接続", {}, {"仕置", "嬢", "屋敷", "帰り", "急ぎ", "手際", "支払い", "楽しみ", "気の毒", "田植祭", "神籤", "粗末", "言葉", "近く", "隣"}, false, true, "オ", nullptr}}},
+        {"房", {{nullptr, {"保護"}, {}, true, false, "ボウ", "ボー"}}},
+        {"方", {{nullptr, {"あなた", "お客様", "みんな", "先生", "奥様", "殿", "皆", "皆様", "親御"}, {}, true, false, "ガタ", nullptr}}},
+        {"於", {{nullptr, {}, {"て", "ては", "ても"}, false, true, "オイ", nullptr}}},
+        {"様", {{nullptr, {"同じ"}, {}, true, false, "ヨウ", "ヨー"}}},
+        {"橋", {{nullptr, {"アーチ", "トラス", "ラーメン", "人道", "仮設", "併用", "可動", "吊", "張", "斜張", "桁", "歩道", "段", "水管", "河口", "跨線", "跨道", "連絡", "道路", "鉄道", "陸", "高架", "ＰＣ"}, {}, true, false, "キョウ", "キョー"}}},
+        {"町", {{nullptr, {}, {"史"}, false, true, "チョウ", "チョー"}}},
+        {"章", {{"固有名詞", {"記念"}, {}, true, false, "ショウ", "ショー"}}},
+        {"識", {{nullptr, {}, {"った", "って", "り"}, false, true, "シ", nullptr}}},
+        {"都", {{nullptr, {}, {"公安", "副知事", "大会", "戸山"}, false, true, "ト", nullptr}}},
+        {"露", {{nullptr, {}, {"対"}, false, true, "ロ", nullptr}}},
+    };
+    return m;
+}
+
+// pyopenjtalk._context_reading._COMPOUND_SUFFIX_READINGS: (reading, pron | None, required pos_group1 | None)
+struct SuffixReading {
+    const char* reading;
+    const char* pron;
+    const char* pos_group1;
+};
+inline const std::unordered_map<std::string, SuffixReading>& ctx_compound_suffix_readings() {
+    static const std::unordered_map<std::string, SuffixReading> m = {
+        {"不足", {"ブソク", "ブソク", "サ変接続"}},
+        {"付", {"ツキ", "ツキ", "接尾"}},
+        {"公", {"コウ", "コー", "一般"}},
+        {"印", {"イン", "イン", nullptr}},
+        {"唇", {"シン", "シン", nullptr}},
+        {"塚", {"ズカ", "ズカ", nullptr}},
+        {"小屋", {"ゴヤ", "ゴヤ", nullptr}},
+        {"屯", {"トン", "トン", "サ変接続"}},
+        {"峡", {"キョウ", "キョー", "一般"}},
+        {"旗", {"キ", "キ", "一般"}},
+        {"洞", {"ドウ", "ドー", nullptr}},
+        {"湖", {"コ", "コ", nullptr}},
+        {"焼", {"ヤキ", "ヤキ", "接尾"}},
+        {"環", {"カン", "カン", nullptr}},
+        {"硬", {"コウ", "コー", nullptr}},
+        {"角形", {"カクケイ", "カクケー", "一般"}},
+        {"通", {"ドオリ", "ドーリ", "固有名詞"}},
+        {"部屋", {"ベヤ", "ベヤ", nullptr}},
+        {"金", {"キン", "キン", "一般"}},
+    };
     return m;
 }
 

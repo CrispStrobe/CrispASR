@@ -3,6 +3,7 @@
 //   U: pyopenjtalk/utils.py                                          C: pokka/frontend/cjk.py (pokka-tts 1.0.5)
 
 #include "pokka_ja.h"
+#include "pokka_ja_internal.h"
 
 #include "pokka_ja_nani.h"
 #include "pokka_ja_tables.h"
@@ -109,16 +110,12 @@ bool py_isalnum(char32_t c) { // Python str.isalnum for one code point: L* or N*
 }
 
 // ---- NJD <-> Feature (P: node2feature / njd2feature / feature2njd) ----------------------------------------
-long next_uid() { // a new Python dict object
-    static long uid = 0;
-    return ++uid;
-}
 
 std::vector<Feature> njd2feature(NJD* njd) {
     std::vector<Feature> out;
     for (NJDNode* n = njd->head; n; n = n->next) {
         Feature f;
-        f.uid = next_uid();
+        f.uid = detail::next_uid();
         f.string = NJDNode_get_string(n);
         f.pos = NJDNode_get_pos(n);
         f.pos_group1 = NJDNode_get_pos_group1(n);
@@ -414,8 +411,10 @@ void suppress_unnatural_auxiliary_u_long_vowel(std::vector<Feature>& fs) {
     }
 }
 
+} // namespace
+
 // U: split_kana_mora
-std::vector<std::string> split_kana_mora(const std::string& text) {
+std::vector<std::string> detail::split_kana_mora(const std::string& text) {
     const u32 c = U(text);
     std::vector<std::string> out;
     for (size_t i = 0; i < c.size();) {
@@ -429,6 +428,31 @@ std::vector<std::string> split_kana_mora(const std::string& text) {
     }
     return out;
 }
+
+long detail::next_uid() { // a new Python dict object
+    static long uid = 0;
+    return ++uid;
+}
+
+size_t detail::ulen(const std::string& s) {
+    return pokka_uc::from_utf8(s).size();
+}
+
+std::string detail::usub(const std::string& s, long from, long to) {
+    const std::u32string u = pokka_uc::from_utf8(s);
+    const long n = (long)u.size();
+    if (from < 0)
+        from = std::max(0L, n + from);
+    if (to < 0 || to > n)
+        to = n;
+    if (from >= to)
+        return "";
+    return pokka_uc::to_utf8(u.substr(from, to - from));
+}
+
+namespace {
+
+using detail::split_kana_mora;
 
 // _loanword.py restore_loanword_kana
 struct Seg {
@@ -736,7 +760,6 @@ void modify_acc_after_chaining(std::vector<Feature>& fs) {
 // Passes not ported yet: always identity. The parity tool runs the oracle with the same set disabled.
 // clang-format off
 const char* const kUnported[] = {
-    "modify_context_reading",
     "process_odori_features",
     "kaomoji",
 };
@@ -1496,6 +1519,8 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         predict_nani_reading(f);
     if (!skipped(&opt, "suppress_unnatural_auxiliary_u_long_vowel"))
         suppress_unnatural_auxiliary_u_long_vowel(f);
+    if (!skipped(&opt, "modify_context_reading"))
+        detail::modify_context_reading(f);
     if (!skipped(&opt, "modify_old_province_yomi"))
         modify_old_province_yomi(f);
     if (!skipped(&opt, "restore_loanword_kana"))
