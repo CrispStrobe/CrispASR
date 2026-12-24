@@ -12,6 +12,11 @@
   sentences worded differently, no clear quality difference).
 - Prompt and generated ids equal upstream llama.cpp in 20/20 sentences (1.8B 12,
   7B 5, 30B IQ2 3; CPU, greedy). [Details](docs/streaming.md#hy-mt3).
+- `CRISPASR_CHAT_REUSE_OUTPUT=1` (default off): a greedy chat generation uses the
+  previous output as its guess. 37–51 % less time on growing sentences on CPU,
+  no clear gain in the live pipeline there; a GPU run decides the default.
+- A chat generation ended by a stop sequence no longer leaves a token in the
+  session history that was never decoded into the cache.
 
 ## 2026-12-23 — Faster matrix products in browser builds, default off
 

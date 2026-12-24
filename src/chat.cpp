@@ -26,6 +26,7 @@
 
 #include "crispasr_chat.h"
 
+#include "core/env_gate.h"
 #include "llama.h"
 
 #include <algorithm>
@@ -243,6 +244,9 @@ struct crispasr_chat_session {
     // We tokenise + decode only the NEW suffix on each _generate call;
     // a divergent history is truncated back to the shared prefix.
     std::vector<llama_token> history;
+
+    // The previous call's output, the guess for this one (output_guess).
+    std::vector<llama_token> last_output;
 
     // Caller's cancellation hook, consulted between prompt batches and
     // before each sampled token. Also handed to llama_set_abort_callback,
@@ -590,6 +594,51 @@ llama_sampler* build_sampler_chain(const llama_vocab* vocab, const crispasr_chat
     return chain;
 }
 
+// CRISPASR_CHAT_REUSE_OUTPUT=1: guess that a greedy generation repeats the
+// previous one, and check several guessed tokens in one decode. Made for live
+// translation, which translates a growing sentence again and again. Every token
+// is still the model's own choice, so a wrong guess costs time only. Batched and
+// single decodes may round differently, which can tip a near-tie.
+bool reuse_output_enabled(const crispasr_chat_session* s, const crispasr_chat_generate_params& gp) {
+    // Dropping a wrong guess needs a cache that can forget its newest tokens,
+    // which recurrent and sliding-window caches cannot promise.
+    return core_env::on("CRISPASR_CHAT_REUSE_OUTPUT") && gp.temperature <= 0.0f && gp.repeat_penalty == 1.0f &&
+           !llama_model_is_recurrent(s->model) && !llama_model_is_hybrid(s->model) && llama_model_n_swa(s->model) == 0;
+}
+
+// Follows a generation through the previous output and proposes what comes next.
+struct output_guess {
+    std::vector<llama_token> prev;
+    size_t next = 0;    // where in `prev` the generation is
+    bool synced = true; // the newest token was found there
+    int32_t len = 7;    // tokens to propose; more once a whole proposal held
+
+    void accept(llama_token prior, llama_token tok) {
+        if (next < prev.size() && prev[next] == tok) {
+            ++next;
+            synced = true;
+            return;
+        }
+        // Reworded: pick the thread up again at the nearest place with the same
+        // two tokens. One token alone matches commas and articles anywhere.
+        size_t best = 0;
+        for (size_t i = 1; i < prev.size(); ++i) {
+            const size_t at = i + 1;
+            if (prev[i] == tok && prev[i - 1] == prior &&
+                (!best || std::max(at, next) - std::min(at, next) < std::max(best, next) - std::min(best, next)))
+                best = at;
+        }
+        synced = best != 0;
+        if (synced)
+            next = best;
+        len = 7;
+    }
+    std::vector<llama_token> propose(int32_t room) const {
+        const size_t n = synced && room > 0 ? std::min(prev.size() - next, (size_t)std::min(len, room)) : 0;
+        return {prev.begin() + (ptrdiff_t)next, prev.begin() + (ptrdiff_t)(next + n)};
+    }
+};
+
 // Common generation loop. `on_token`, if non-null, fires once per
 // detokenised piece. `out` accumulates the full text. Returns 0 on
 // success, non-zero on decode failure.
@@ -659,6 +708,25 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
                 dump_tokens("generated", ids);
         }
     } dump_guard{sampled};
+    const bool reuse = reuse_output_enabled(s, gp);
+    output_guess guess;
+    if (reuse)
+        guess.prev = std::move(s->last_output);
+    s->last_output.clear();
+    std::vector<llama_token> ahead; // guessed tokens already in the cache
+    size_t n_held = 0;              // how many of them the model has confirmed
+    llama_token prior = -1;
+    int32_t logits_at = -1;
+    // The cache may hold guesses past the history when generation ends.
+    auto drop_ahead = [&]() {
+        if (ahead.empty())
+            return;
+        ahead.clear();
+        if (!llama_memory_seq_rm(llama_get_memory(s->ctx), 0, (llama_pos)s->history.size(), -1)) {
+            llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+            s->history.clear();
+        }
+    };
     for (int32_t i = 0; i < max_tokens; ++i) {
         // Before sampling, and outside the piece branch below: on Metal and
         // CUDA a running batch cannot be interrupted, so this is the only
@@ -673,7 +741,7 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             return CRISPASR_CHAT_ERR_ABORTED;
         }
 
-        new_token = llama_sampler_sample(smpl.get(), s->ctx, -1);
+        new_token = llama_sampler_sample(smpl.get(), s->ctx, logits_at);
         if (dump_tokens_enabled())
             sampled.push_back(new_token);
 
@@ -689,6 +757,11 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             }
         }
         s->history.push_back(new_token);
+        if (reuse) {
+            s->last_output.push_back(new_token);
+            guess.accept(prior, new_token);
+            prior = new_token;
+        }
 
         // Stop-sequence handling: truncate to the match boundary, fire
         // no further callbacks, and exit cleanly. Honour even if the
@@ -698,13 +771,57 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             const size_t pos = find_first_stop(out, gp.stop, gp.n_stop, &which);
             if (pos != std::string::npos) {
                 out.resize(pos);
+                // This token was never decoded, so it is not in the cache.
+                s->history.pop_back();
                 break;
             }
         }
 
-        // Decode the just-sampled token to advance the KV cache.
-        llama_batch batch = llama_batch_get_one(&new_token, 1);
-        if (llama_decode(s->ctx, batch) != 0) {
+        if (n_held < ahead.size() && ahead[n_held] == new_token) {
+            // Guessed right: decoded already, its logits are waiting.
+            logits_at = (int32_t)++n_held;
+            continue;
+        }
+        if (!ahead.empty()) {
+            if (n_held == ahead.size()) {
+                guess.len = 15;
+            } else if (!llama_memory_seq_rm(llama_get_memory(s->ctx), 0, (llama_pos)s->history.size() - 1, -1)) {
+                llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+                s->history.clear();
+                set_err(err, 12, "could not drop guessed tokens from the cache");
+                return 12;
+            }
+            ahead.clear();
+        }
+        n_held = 0;
+        logits_at = -1;
+
+        // Decode the just-sampled token to advance the KV cache, and with it
+        // what is expected to follow.
+        int32_t rc = 0;
+        if (reuse) {
+            const int32_t room = std::min(
+                {max_tokens - i - 1, s->n_ctx - (int32_t)s->history.size(), (int32_t)llama_n_batch(s->ctx) - 1});
+            ahead = guess.propose(room);
+        }
+        if (ahead.empty()) {
+            rc = llama_decode(s->ctx, llama_batch_get_one(&new_token, 1));
+        } else {
+            const int32_t n = 1 + (int32_t)ahead.size();
+            llama_batch batch = llama_batch_init(n, 0, 1);
+            batch.n_tokens = n;
+            for (int32_t k = 0; k < n; ++k) {
+                batch.token[k] = k == 0 ? new_token : ahead[(size_t)k - 1];
+                batch.pos[k] = (llama_pos)s->history.size() - 1 + k;
+                batch.n_seq_id[k] = 1;
+                batch.seq_id[k][0] = 0;
+                batch.logits[k] = 1;
+            }
+            rc = llama_decode(s->ctx, batch);
+            llama_batch_free(batch);
+            logits_at = 0;
+        }
+        if (rc != 0) {
             // As in prefill: an in-graph abort on the CPU backend surfaces
             // here as a failed decode, and is a cancel rather than a fault.
             const bool cancelled = abort_requested(s);
@@ -720,6 +837,7 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             return 12;
         }
     }
+    drop_ahead();
     return 0;
 }
 

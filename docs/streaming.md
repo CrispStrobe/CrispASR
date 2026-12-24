@@ -516,6 +516,15 @@ registry file (Q4_K_M) has not been run, and nothing was run on a GPU; the live
 pipeline was run once with the 1.8B, on CPU, to see that it works. On 4 vCPUs, load included: 1.8B 1.7–3.4 s per sentence, 7B
 6–13 s, 30B-A3B IQ2 11–16 s (13 GB file, 15 GB RAM).
 
+`CRISPASR_CHAT_REUSE_OUTPUT=1` (off by default) speeds up translating the same
+growing sentence again, as live drafts do: the previous translation is the
+guess, and several tokens are checked per decode. Growing sentences, 4 vCPUs,
+Q4_K_M, 28–29 translations each: 23.9 → 15.0 s (Hy-MT3-1.8B de→en), 41.4 →
+25.4 s (en→de), 40.3 → 25.5 s (en→ja), 32.6 → 15.9 s (Hy-MT2-1.8B en→es), with
+identical text. A sentence translated once gains nothing. Neither did the live
+pipeline on that machine: a translator that averages over 500 ms gets few
+drafts. Not measured on a GPU.
+
 ### PLaMo 3 Translate
 
 [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-0.8b)

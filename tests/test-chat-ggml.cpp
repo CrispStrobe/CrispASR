@@ -28,6 +28,14 @@
 
 namespace {
 
+void set_reuse_output(const char* value) {
+#ifdef _WIN32
+    _putenv_s("CRISPASR_CHAT_REUSE_OUTPUT", value);
+#else
+    setenv("CRISPASR_CHAT_REUSE_OUTPUT", value, 1);
+#endif
+}
+
 const char* test_model_path() {
     return std::getenv("CRISPASR_CHAT_TEST_MODEL");
 }
@@ -654,4 +662,54 @@ TEST_CASE("crispasr_chat regenerates a prompt that is a prefix of its history", 
 
     REQUIRE(once == reference);
     REQUIRE(twice == reference);
+}
+
+TEST_CASE("CRISPASR_CHAT_REUSE_OUTPUT does not change greedy output", "[chat][gguf]") {
+    const char* model = test_model_path();
+    if (!model) {
+        SKIP("CRISPASR_CHAT_TEST_MODEL not set; skipping output reuse");
+    }
+
+    // A growing sentence, a repeat, a reworded one, a stop sequence that ends
+    // generation among guessed tokens, and what follows it: each call's guess
+    // is the previous call's output.
+    const char* prompts[] = {
+        "Translate into German: The train to Hamburg is",
+        "Translate into German: The train to Hamburg is twenty minutes late",
+        "Translate into German: The train to Hamburg is twenty minutes late today.",
+        "Translate into German: The train to Hamburg is twenty minutes late today.",
+        "Translate into German: The bus to Bremen is twenty minutes late today.",
+    };
+    auto run = [&](const char* gate) {
+        set_reuse_output(gate);
+        crispasr_chat_session_t s = open_session(model, /*n_ctx=*/1024, /*n_batch=*/512);
+        std::string all;
+        auto say = [&](const char* text, const char* stop) {
+            crispasr_chat_generate_params gp;
+            crispasr_chat_generate_params_default(&gp);
+            gp.temperature = 0.0f;
+            gp.repeat_penalty = 1.0f;
+            gp.max_tokens = 40;
+            gp.stop = &stop;
+            gp.n_stop = stop ? 1 : 0;
+            crispasr_chat_message msg{"user", text};
+            crispasr_chat_error err{};
+            char* out = crispasr_chat_generate(s, &msg, 1, &gp, &err);
+            REQUIRE(out != nullptr);
+            all += std::string(out) + "\n--\n";
+            crispasr_chat_string_free(out);
+        };
+        for (const char* p : prompts)
+            say(p, nullptr);
+        say(prompts[4], "in");
+        say(prompts[4], nullptr);
+        say(prompts[2], "e");
+        say(prompts[2], nullptr);
+        crispasr_chat_close(s);
+        set_reuse_output("0");
+        return all;
+    };
+    const std::string off = run("0");
+    REQUIRE(off.size() > 40);
+    REQUIRE(run("1") == off);
 }
