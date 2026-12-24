@@ -295,9 +295,6 @@ extern "C" dots_scribe_context* dots_scribe_init_from_file(const char* path, dot
     lp.verbosity = params.verbosity;
     lp.use_gpu = params.use_gpu;
     lp.flash_attn = params.flash_attn;
-    // A 20-minute meeting is some 30k tokens. Copying that much history on
-    // every step cost ~1 s/token at 16k on a 4-core x86; the views cost ~0.13 s.
-    lp.view_kv_on_cpu = true;
     ctx->lm = qwen3_asr_init_from_file(path, lp);
     return ctx->lm ? ctx.release() : nullptr;
 }

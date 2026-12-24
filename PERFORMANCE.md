@@ -1,3 +1,32 @@
+## Decoder K/V views on x86 CPU — 24 December 2026
+
+`CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
+including model load, in seconds. English runs were ordered off, on, on, off;
+Mandarin has one run each. Every transcript is byte-identical on and off.
+
+| Backend | English 26 s, off | on | Mandarin 47 s, off | on |
+|---|---:|---:|---:|---:|
+| qwen3 0.6B Q4_K | 5.4, 3.7 | 3.2, 3.1 | 9.2 | 6.9 |
+| funasr Nano Q8_0 | 21.3, 22.7 | 15.5, 15.5 | 8.5 | 7.3 |
+| glm-asr Nano Q4_K | 41.4, 37.9 | 30.5, 29.0 | 21.2 | 19.6 |
+| moss-diarize 0.9B Q4_K | 62.6, 71.4 | 40.3, 41.6 | 53.9 | 32.3 |
+| mini-omni2 Q4_K | 13.3, 10.6 | 11.4, 9.3 | 59.2 | 40.7 |
+| voxtral 3B Q4_K | 22.7, 19.9 | 21.0, 17.9 | 60.1 | 54.0 |
+| higgs-stt Q4_K | 14.3, 14.9 | 13.7, 13.2 | 23.1 | 21.0 |
+| moss-transcribe 2B Q4_K | 11.1, 9.9 | 9.8, 10.1 | — | — |
+| voxtral4b Q4_K | 46.9, 44.3 | 42.3, 42.0 | 96.2 | 83.7 |
+| canary-qwen 2.5B Q8_0 | 39.1, 35.8 | 31.6, 32.0 | 55.5 | 55.8 |
+| ark-asr 3B Q4_K | 61.2, 62.0 | 50.2, 53.2 | 42.2 | 38.0 |
+| moss-audio 4B Q4_K | 21.6, 21.4 | 16.4, 17.5 | 40.9 | 35.7 |
+| hojo-asr Q4_K | 29.6, 33.2 | 24.8, 26.8 | 104.3 | 91.1 |
+
+- The gain grows with the number of decoded tokens and with the context, so
+  short answers show little of it. moss-transcribe is a tie here; it and
+  canary-qwen are English-only, so canary-qwen's Mandarin output is not speech.
+- Treat two values as inflated: the very first qwen3 run (5.4), and the first
+  glm-asr run (41.4), which had a compile beside it. ark-asr's English answer is only "Yeah." in both arms.
+- mimo-asr is not timed yet. ARM CPUs other than Apple's are unmeasured.
+
 ## dots.scribe-mini on x86 CPU — 24 December 2026
 
 Q8_0, 4 threads (AVX-512 VNNI Xeon VM), CLI. The two right columns are

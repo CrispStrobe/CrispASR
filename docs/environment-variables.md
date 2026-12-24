@@ -1737,8 +1737,8 @@ end-to-end cosine cannot do.
   each decode step, so a step grows with the context (Mini 3B: 8 KV heads four
   times over, 30 layers). With `CRISPASR_KV_QUANT` or
   `CRISPASR_CORE_ATTN_EAGER_F32` the cache is still copied, but no longer
-  repeated. Default **on** for Metal, CUDA and the CPU on Apple; opt-in on
-  Vulkan and x86 CPUs (unmeasured). Voxtral Mini 3B Q8_0 on an Apple M4, German
+  repeated. Default **on** for Metal, CUDA and every CPU; opt-in on Vulkan
+  (unmeasured). Voxtral Mini 3B Q8_0 on an Apple M4, German
   speech, interleaved: Metal 120 s 464–554 → 52–58 ms/token (318–373 s → 54–57 s
   total), 60 s 196–252 → 46–52 ms/token; CPU (8 threads) 60 s 116 → 64 ms/token.
   NVIDIA L4 (CUDA, Q4_K, 121 s English, wall incl. load, 2 runs after warm-up):
@@ -1748,18 +1748,18 @@ end-to-end cosine cannot do.
   native GQA in `flash_attn_ext`, fed the strided K/V cache views, instead of
   repeating and copying every layer's whole cache history on each decode step.
   `0` off, `1` on; a backend's own variable (`CRISPASR_VOXTRAL_VIEW_KV`,
-  `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and the
-  CPU on Apple, off on Vulkan and x86 CPUs. Covers voxtral, voxtral4b, qwen3,
+  `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and
+  every CPU, off on Vulkan. Covers voxtral, voxtral4b, qwen3,
   canary-qwen, glm-asr, mimo-asr, funasr, higgs-stt, hojo-asr, ark-asr,
   moss-transcribe, moss-transcribe-diarize, moss-audio and mini-omni2.
-  Transcripts byte-identical on and off (x86 CPU in CI).
+  Transcripts byte-identical on and off. x86 timings for each are in
+  [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into
   `flash_attn_ext`. `0` restores the per-step repeat-and-copy. Default **on** for
-  Metal, CUDA and the CPU on Apple; opt-in on Vulkan and x86 CPUs, except that
-  `dots-scribe` turns it on for every CPU (Q8_0, 4 x86 threads, ms per decode step
-  at 1k / 4k / 16k tokens of context: 106–111 / 199–208 / 900–1060 off, 70–78 /
-  80–86 / 127–130 on). Transcripts are byte-identical on and off (x86 CPU in CI,
+  Metal, CUDA and every CPU; opt-in on Vulkan. With the 1.7B decoder (Q8_0, 4 x86
+  threads), ms per decode step at 1k / 4k / 16k tokens of context: 106–111 /
+  199–208 / 900–1060 off, 70–78 / 80–86 / 127–130 on. Transcripts are byte-identical on and off (x86 CPU in CI,
   NVIDIA L4 CUDA).
   Transcripts byte-identical with the option on and off: Metal on JFK, 60 s and
   120 s (also with `CRISPASR_VOXTRAL_STEP_CACHE=1`, `CRISPASR_KV_QUANT=q8_0`

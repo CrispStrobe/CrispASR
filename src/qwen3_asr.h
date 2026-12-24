@@ -28,10 +28,6 @@ struct qwen3_asr_context_params {
                      // Whisper-style encoder + Qwen3 LLM SA blocks.
                      // Plumbed in PLAN #89 (May 2026); compute-graph
                      // wiring lands per backend in #86.
-
-    // Default CRISPASR_QWEN3_VIEW_KV to on for every CPU, not only Apple's. Off
-    // by default; for callers with long contexts.
-    bool view_kv_on_cpu;
 };
 
 struct qwen3_asr_context_params qwen3_asr_context_default_params(void);

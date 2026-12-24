@@ -1559,7 +1559,7 @@ extern "C" qwen3_asr_context* qwen3_asr_init_from_file(const char* path, qwen3_a
     if (core_cpu_backend::is_cpu(ctx->backend)) {
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
     }
-    ctx->view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_QWEN3_VIEW_KV", params.view_kv_on_cpu);
+    ctx->view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_QWEN3_VIEW_KV");
 
     if (!qwen3_asr_load_model(ctx->model, ctx->vocab, path, ctx->backend, ctx->backend_cpu)) {
         qwen3_asr_free(ctx); // frees the backends this ctx already owns

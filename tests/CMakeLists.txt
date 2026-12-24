@@ -5662,6 +5662,21 @@ catch_discover_tests(test-flash-attn-kv-view
     PROPERTIES LABELS "unit;chatterbox;attention"
 )
 
+# ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
+add_executable(test-view-kv test-view-kv.cpp)
+target_include_directories(test-view-kv PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-view-kv PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-view-kv
+    TEST_SPEC "[unit][view_kv]"
+    PROPERTIES LABELS "unit;attention"
+)
+
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
 target_include_directories(test-core-adaln PRIVATE

@@ -1,3 +1,13 @@
+## 2026-12-24 — Decoder K/V views on by default on x86 and other CPUs
+
+- `view_kv_enabled()` now defaults to on for every CPU, not only Apple's. Each
+  decode step used to repeat and copy the whole K/V history of every layer. It
+  covers 14 ASR backends and `dots-scribe`; `CRISPASR_VIEW_KV=0` turns it off.
+- One decode step of the Qwen3 1.7B decoder at 16k tokens takes 127–130 ms
+  instead of 900–1060 (Q8_0, 4 x86 threads). Transcripts of the 13 backends run
+  so far are byte-identical. [Timings](PERFORMANCE.md).
+- `tests/test-view-kv.cpp` checks the default and bit-exact parity of the two paths.
+
 ## 2026-12-24 — dots.scribe-mini: who spoke when, in one pass (`dots-scribe`)
 
 - New backend for `dots-studio/dots.scribe-mini` (Apache-2.0, Mandarin and
@@ -19,8 +29,6 @@
 - The JSON between two texts is drafted and checked several tokens per pass:
   327 passes for 775 tokens on the English clip, decode 54–58 → 33–34 s (Q8_0,
   4 x86 threads). F16 stays byte-identical. [Numbers](PERFORMANCE.md).
-- The strided K/V views are on by default on every CPU for this backend: one
-  decode step at 16k tokens takes 127–130 ms instead of 900–1060 (Q8_0, 4 x86 threads).
 
 ## 2026-12-24 — Numbers of 13 to 15 digits no longer crash German, French and Spanish speech
 
