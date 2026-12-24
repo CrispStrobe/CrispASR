@@ -1274,8 +1274,9 @@ endif()
 add_library(cohere_v2 STATIC
             cohere_v2.h
             cohere_v2.cpp
+            core/cohere_spec_head.cpp
             )
-target_include_directories(cohere_v2 PUBLIC . ../include)
+target_include_directories(cohere_v2 PUBLIC . ../include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
 target_compile_features   (cohere_v2 PUBLIC cxx_std_17)
 set_target_properties(cohere_v2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries     (cohere_v2 PUBLIC ggml ggml-base Threads::Threads crispasr-core ctc-align)

@@ -45,7 +45,9 @@ jobs:
           persist-credentials: false
       - name: Compare the base and proposed implementations in the same build
         env:
-          BASE: ${{ github.event.pull_request.base.sha || 'HEAD^' }}
+          # First parent of the merge under test, which this shallow checkout has;
+          # the event's base commit is missing from it once main has moved on.
+          BASE: HEAD^1
         run: |
           set -euo pipefail
           git rev-parse "$BASE" HEAD

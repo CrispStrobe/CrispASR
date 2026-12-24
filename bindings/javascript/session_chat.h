@@ -242,6 +242,37 @@ public:
         out.set("error", callbacks["error"]);
         return out;
     }
+    // Many one-turn conversations at once (crispasr_chat_generate_many), up to
+    // `parallel` (1-64) in shared decodes. Clears the session's conversation.
+    // `texts` holds one reply per message, null where that message alone does
+    // not fit the context window; it is empty when `status` is not 0. The other
+    // fields are as for generate().
+    val generate_many(const val& messages, int parallel, const val& options) {
+        auto s = checked();
+        Messages m(messages);
+        GenerateOptions p(options);
+        auto callbacks = s->callbacks;
+        callbacks.set("failed", false);
+        callbacks.set("error", val::undefined());
+        callbacks.set("token", val::undefined());
+        crispasr_chat_error err{};
+        std::vector<char*> replies(m.native.size(), nullptr);
+        const int rc = crispasr_chat_generate_many(s->native, m.native.data(), m.native.size(), parallel, &p.native,
+                                                   replies.data(), &err);
+        auto texts = val::array();
+        for (size_t i = 0; i < replies.size(); ++i) {
+            if (rc == 0)
+                texts.set(i, replies[i] ? val(std::string(replies[i])) : val::null());
+            crispasr_chat_string_free(replies[i]);
+        }
+        auto out = val::object();
+        out.set("status", rc);
+        out.set("texts", texts);
+        out.set("message", std::string(err.message));
+        out.set("failed", callbacks["failed"]);
+        out.set("error", callbacks["error"]);
+        return out;
+    }
     // Raw completion (crispasr_chat_complete_stream): `prompt` is continued with
     // NO chat template. The model's BOS is prepended when its GGUF asks for it
     // and special tokens written in the text (e.g. "<|plamo:tag|>") are parsed
@@ -303,6 +334,7 @@ static void binding_register_chat() {
         .function("contextSize", &binding_chat::Session::context_size)
         .function("countTokens", &binding_chat::Session::count_tokens)
         .function("generate", &binding_chat::Session::generate)
+        .function("generateMany", &binding_chat::Session::generate_many)
         .function("complete", &binding_chat::Session::complete);
 }
 #endif

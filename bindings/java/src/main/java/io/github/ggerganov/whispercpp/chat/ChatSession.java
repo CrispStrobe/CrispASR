@@ -362,6 +362,73 @@ public final class ChatSession implements AutoCloseable {
     }
 
     /**
+     * Answer each of {@code messages} as a one-turn conversation of its own, up
+     * to {@code parallel} at a time in shared decodes. For bulk work such as
+     * translating many sentences: far more text per second than one
+     * {@code generate} per message.
+     *
+     * <p>Clears the session's conversation. Greedy replies can differ in
+     * wording from {@link #generate(List, ChatGenerateParams)}, because batched
+     * arithmetic rounds differently.
+     *
+     * @param messages independent messages, not one conversation
+     * @param parallel how many to work on at once, 1-64
+     * @param params   sampler options, or null for the ABI defaults
+     * @return one reply per message, in order; null where that message alone
+     *         does not fit the context window
+     * @throws ChatException            if the C side reports a failure, or the
+     *                                  model has a recurrent or sliding-window
+     *                                  cache (code 41)
+     * @throws ChatAbortedException     if a registered predicate cancelled the run
+     * @throws IllegalStateException    if the session is closed
+     * @throws IllegalArgumentException if a role, content or stop sequence holds
+     *                                  an interior NUL
+     */
+    public List<String> generateMany(List<ChatMessage> messages, int parallel,
+            ChatGenerateParams params) {
+        synchronized (lock) {
+            Pointer h = requireOpen("crispasr_chat_generate_many");
+            List<String> replies = new ArrayList<String>();
+            if (messages == null || messages.isEmpty()) {
+                return replies;
+            }
+            List<Memory> owned = new ArrayList<Memory>();
+            ChatLib.CMessage[] cmsgs = toNative(messages, owned);
+            ChatLib.CGenerateParams cp =
+                    (params == null ? new ChatGenerateParams() : params).toNative(owned);
+
+            CallState state = new CallState(null, predicate);
+            ChatLib.ChatError err = new ChatLib.ChatError();
+            Pointer[] out = new Pointer[messages.size()];
+            int rc;
+            try {
+                arm(h, state);
+                rc = ChatLib.INSTANCE.crispasr_chat_generate_many(h, cmsgs, size(messages), parallel,
+                        cp, out, err);
+            } finally {
+                disarm(h);
+                owned.clear();
+            }
+            try {
+                for (Pointer p : out) {
+                    replies.add(p == null ? null : ChatNative.readString(p));
+                }
+            } finally {
+                for (Pointer p : out) {
+                    if (p != null) {
+                        ChatLib.INSTANCE.crispasr_chat_string_free(p);
+                    }
+                }
+            }
+            state.rethrow();
+            if (rc != 0) {
+                throw ChatNative.error("crispasr_chat_generate_many failed", err, rc);
+            }
+            return replies;
+        }
+    }
+
+    /**
      * {@link #generate(List, ChatGenerateParams)} with the reply delivered
      * chunk by chunk as it is decoded. Concatenating the chunks gives the same
      * text {@code generate} returns for the same messages and params — except

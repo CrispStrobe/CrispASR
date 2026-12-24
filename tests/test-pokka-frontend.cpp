@@ -361,3 +361,20 @@ TEST_CASE("pokka post-processing: trim_chunk_silence and edge fades (frontend.rs
     CHECK(ones[500] == 1.0f);
     CHECK(std::fabs(ones[119] - 1.0f) < 1e-6f);
 }
+
+TEST_CASE("pokka: the language of a text, short ones included", "[pokka]") {
+    using pokka_fe::text_language;
+    // Upstream's rule comes first.
+    for (const char* t : {"Raum 12 ist frei und kostet 25 Euro pro Monat.", "The cat sat on the mat with a hat.",
+                          "Hola, \u00bfqu\u00e9 tal?", "\u4f60\u597d\u4e16\u754c", ""})
+        CHECK(std::string(text_language(t)) == pokka_fe::detect_language(t));
+    // Without a stop word it finds nothing.
+    CHECK(pokka_fe::detect("Guten Morgen!") == nullptr);
+    CHECK(std::string(text_language("Guten Morgen!")) == "de");
+    CHECK(std::string(text_language("Hola amigo, tengo 25 perros.")) == "es");
+    CHECK(std::string(text_language("Bonjour, Marie arrive demain.")) == "fr");
+    CHECK(std::string(text_language("Ciao Marco!")) == "it");
+    // English, and what could be either of two languages.
+    for (const char* t : {"Hello there.", "Good morning!", "OK", "Call me at 5.", "Hallo!", "Tag 12"})
+        CHECK(std::string(text_language(t)) == "en");
+}

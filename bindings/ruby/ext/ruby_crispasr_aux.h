@@ -1365,6 +1365,63 @@ static VALUE rb_chat_generate(VALUE self, VALUE handle, VALUE messages, VALUE pa
     rb_aux_check_pending();
     return str;
 }
+struct rb_chat_many_copy {
+    char** text;
+    long n;
+};
+static VALUE rb_chat_copy_many(VALUE raw) {
+    const struct rb_chat_many_copy* c = (const struct rb_chat_many_copy*)raw;
+    VALUE out = rb_ary_new_capa(c->n);
+    for (long i = 0; i < c->n; ++i)
+        rb_ary_push(out, c->text[i] ? rb_utf8_str_new_cstr(c->text[i]) : Qnil);
+    return out;
+}
+// Many one-turn conversations at once (crispasr_chat_generate_many), up to
+// params[:parallel] (1-64, default 1) in shared decodes. Clears the session's
+// conversation. Returns one reply per message, nil where that message alone
+// does not fit the context window.
+static VALUE rb_chat_generate_many(VALUE self, VALUE handle, VALUE messages, VALUE params) {
+    rb_chat_check_live(handle);
+    crispasr_chat_session_t s = rb_chat_native(handle);
+    VALUE roots = rb_ary_new();
+    VALUE message_storage = rb_chat_messages(messages, roots);
+    long n = RARRAY_LEN(messages);
+    crispasr_chat_message* cms = (crispasr_chat_message*)DATA_PTR(message_storage);
+    crispasr_chat_generate_params gp;
+    VALUE stop_storage = Qnil;
+    rb_chat_generate_options(params, &gp, &stop_storage, roots);
+    int32_t parallel = 1;
+    VALUE v = NIL_P(params) ? Qnil : rb_chat_get_field(params, "parallel");
+    if (!NIL_P(v))
+        parallel = NUM2INT(v);
+    VALUE reply_storage = rb_chat_buffer(n * sizeof(char*));
+    char** replies = (char**)DATA_PTR(reply_storage);
+    crispasr_chat_error err = {0};
+    rb_gc_register_address(&roots);
+    rb_gc_register_address(&message_storage);
+    rb_gc_register_address(&stop_storage);
+    rb_gc_register_address(&reply_storage);
+    int32_t rc = crispasr_chat_generate_many(s, cms, n, parallel, &gp, replies, &err);
+    struct rb_chat_many_copy copy = {replies, n};
+    int state = 0;
+    VALUE out = rc == 0 ? rb_protect(rb_chat_copy_many, (VALUE)&copy, &state) : Qnil;
+    for (long i = 0; i < n; ++i)
+        crispasr_chat_string_free(replies[i]);
+    rb_gc_unregister_address(&reply_storage);
+    rb_gc_unregister_address(&stop_storage);
+    rb_gc_unregister_address(&message_storage);
+    rb_gc_unregister_address(&roots);
+    RB_GC_GUARD(reply_storage);
+    RB_GC_GUARD(stop_storage);
+    RB_GC_GUARD(roots);
+    RB_GC_GUARD(message_storage);
+    if (state)
+        rb_jump_tag(state);
+    rb_aux_check_pending();
+    if (rc != 0)
+        rb_raise(rb_eRuntimeError, "chat_generate_many failed: %s (rc=%d)", err.message, rc);
+    return out;
+}
 struct chat_stream_data {
     VALUE proc;
     VALUE exc;
@@ -1669,6 +1726,7 @@ RB_CONTEXT_WRAPPER_2(rb_chat_open);
 RB_CONTEXT_WRAPPER_1(rb_chat_close);
 RB_CONTEXT_WRAPPER_1(rb_chat_reset);
 RB_CONTEXT_WRAPPER_3(rb_chat_generate);
+RB_CONTEXT_WRAPPER_3(rb_chat_generate_many);
 RB_CONTEXT_WRAPPER_3(rb_chat_generate_stream);
 RB_CONTEXT_WRAPPER_3(rb_chat_complete_stream);
 RB_CONTEXT_WRAPPER_2(rb_chat_set_abort);
@@ -1782,6 +1840,7 @@ static void rb_aux_init(void) {
     rb_define_singleton_method(mChat, "close", rb_context_guard_rb_chat_close, 1);
     rb_define_singleton_method(mChat, "reset", rb_context_guard_rb_chat_reset, 1);
     rb_define_singleton_method(mChat, "generate", rb_context_guard_rb_chat_generate, 3);
+    rb_define_singleton_method(mChat, "generate_many", rb_context_guard_rb_chat_generate_many, 3);
     rb_define_singleton_method(mChat, "generate_stream", rb_context_guard_rb_chat_generate_stream, 3);
     rb_define_singleton_method(mChat, "complete_stream", rb_context_guard_rb_chat_complete_stream, 3);
     rb_define_singleton_method(mChat, "set_abort_callback", rb_context_guard_rb_chat_set_abort, 2);

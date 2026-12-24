@@ -1380,7 +1380,8 @@ encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all fr
 ```
 
 - `-l <lang>[-<VARIETY>]` — `de`, `pt-BR`, `ar-EG`, `en-GB`, …: the `<|lang|>` / `<|var|>` tokens and the default
-  voice; `auto` (the default) detects the language from the text like upstream. Plain `en` is the upstream CLI
+  voice; `auto` (the default) detects the language once from the whole text (upstream: again for every chunk),
+  and reads the text as English if in doubt. In the C API only an explicit `"auto"` does that. Plain `en` is the upstream CLI
   default (no variety token, US lexicon).
 - `--voice <id>` — a built-in preset (`en-us-f`, `en-us-m`, `en-gb-m`, `en-au-m`, …), a language or a variety;
   default = the language's default voice. `--voice ref.wav` clones a voice from a recording (consent required:

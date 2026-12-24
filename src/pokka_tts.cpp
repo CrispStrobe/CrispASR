@@ -1231,7 +1231,7 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
 }
 
 static void split_lang(const char* language, const char* variety, std::string& lang, std::string& var) {
-    lang = (language && *language) ? language : "en"; // "auto" is kept: the frontend detects per chunk
+    lang = (language && *language) ? language : "en"; // "auto" is kept, see settle_language
     var = variety ? variety : "";
     const size_t dash = lang.find_first_of("-_");
     if (dash != std::string::npos) {
@@ -1273,12 +1273,21 @@ static const voice_preset* resolve_voice(pokka_tts_context* c, const std::string
     return nullptr; // like model.rs resolve_voice: no silent fallback to another language's voice
 }
 
+// Decides "auto" once for the whole text, so that the voice, the chunk size and the language of every chunk
+// agree. Upstream asks again for each chunk, and one without a stop word ("25 Euro pro Monat") is then read as
+// English in the middle of a German text. A language this model has no voice for is read as English.
+static void settle_language(pokka_tts_context* c, const char* text, const std::string& var, std::string& lang) {
+    if (lang != "auto")
+        return;
+    lang = pokka_fe::text_language(text ? text : "");
+    if (!c->voice_explicit && !resolve_voice(c, lang, var))
+        lang = "en";
+}
+
 // Default voice for a synthesis in `lang` / `var` when no voice was chosen explicitly (PokkaTTS._resolve_voice:
-// voice None -> the language, "auto" -> detect_language(text)).
-static const voice_preset* auto_voice(pokka_tts_context* c, const std::string& lang, const std::string& var,
-                                      const char* text) {
-    const std::string key = lang == "auto" ? pokka_fe::detect_language(text ? text : "") : lang;
-    const voice_preset* v = resolve_voice(c, key, var);
+// voice None -> the language).
+static const voice_preset* auto_voice(pokka_tts_context* c, const std::string& lang, const std::string& var) {
+    const voice_preset* v = resolve_voice(c, lang, var);
     if (!v) {
         std::string have;
         for (const auto& kv : c->default_by_lang)
@@ -1286,7 +1295,7 @@ static const voice_preset* auto_voice(pokka_tts_context* c, const std::string& l
         fprintf(stderr,
                 "pokka-tts: this model has no preset voice for language '%s' (preset languages: %s); pass a preset "
                 "id or clone a voice from a recording\n",
-                key.c_str(), have.c_str());
+                lang.c_str(), have.c_str());
     }
     return v;
 }
@@ -1583,7 +1592,7 @@ extern "C" int pokka_tts_needs_japanese_sudachi(struct pokka_tts_context* c, con
     std::string lang, var;
     split_lang(language, nullptr, lang, var);
     if (lang == "auto")
-        lang = pokka_fe::detect_language(text ? text : "");
+        lang = std::string(pokka_fe::text_language(text ? text : ""));
     return lang == "ja" ? 1 : 0;
 }
 
@@ -1593,7 +1602,7 @@ extern "C" int pokka_tts_needs_japanese_dict(struct pokka_tts_context* c, const 
     std::string lang, var;
     split_lang(language, nullptr, lang, var);
     if (lang == "auto")
-        lang = pokka_fe::detect_language(text ? text : "");
+        lang = std::string(pokka_fe::text_language(text ? text : ""));
     return lang == "ja" ? 1 : 0;
 }
 
@@ -1681,7 +1690,7 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* c, const float* pcm_24k,
 static void ensure_japanese(struct pokka_tts_context* c, const char* text, const std::string& lang) {
     if (c->ja_dict_pending.empty() && c->ja_sudachi_pending.empty())
         return;
-    if ((lang == "auto" ? pokka_fe::detect_language(text ? text : "") : lang) != "ja")
+    if ((lang == "auto" ? std::string(pokka_fe::text_language(text ? text : "")) : lang) != "ja")
         return;
     const std::string su = std::move(c->ja_sudachi_pending), di = std::move(c->ja_dict_pending);
     c->ja_sudachi_pending.clear();
@@ -1732,10 +1741,11 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         return nullptr;
     std::string lang, var;
     split_lang(language, variety, lang, var);
+    settle_language(c, text, var, lang);
     ensure_japanese(c, text, lang);
     const std::vector<float>* voice = &c->cur_voice;
     if (!c->voice_explicit) {
-        const voice_preset* v = auto_voice(c, lang, var, text);
+        const voice_preset* v = auto_voice(c, lang, var);
         if (!v)
             return nullptr;
         voice = &v->lat;

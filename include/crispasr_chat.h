@@ -234,6 +234,33 @@ CRISPASR_CHAT_API int32_t crispasr_chat_generate_stream(crispasr_chat_session_t 
                                                         crispasr_chat_error* err);
 
 // ---------------------------------------------------------------------------
+// Many independent one-turn chats at once
+// ---------------------------------------------------------------------------
+// Answers `messages[i]`, each a conversation of its own, up to `n_parallel`
+// (1-64) at a time in shared decodes. Meant for bulk work such as translating
+// a transcript: far more text per second than one call per message, while a
+// single reply is no faster.
+//
+// `out` receives `n_messages` strings, each freed with
+// `crispasr_chat_string_free`. An entry is NULL when that message alone could
+// not be answered (its prompt does not fit the context). The replies in
+// flight share the context window: a message waits until its prompt plus
+// `max_tokens` fits. Greedy replies can differ in wording from
+// `crispasr_chat_generate`, because batched arithmetic rounds differently.
+//
+// Clears the session's conversation. The first call with a larger
+// `n_parallel` rebuilds the session's context. Returns 0, or non-zero with
+// every `out` entry NULL: `CRISPASR_CHAT_ERR_ABORTED` after a cancel,
+// `CRISPASR_CHAT_ERR_UNSUPPORTED` for models with a recurrent or
+// sliding-window cache, which have to be called one message at a time.
+#define CRISPASR_CHAT_ERR_UNSUPPORTED 41
+
+CRISPASR_CHAT_API int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages,
+                                                      size_t n_messages, int32_t n_parallel,
+                                                      const crispasr_chat_generate_params* params, char** out,
+                                                      crispasr_chat_error* err);
+
+// ---------------------------------------------------------------------------
 // Raw completion (no chat template)
 // ---------------------------------------------------------------------------
 // For models driven by a prompt format of their own rather than a chat

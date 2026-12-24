@@ -36,6 +36,8 @@ class CohereV2TextIntegrity(unittest.TestCase):
 #include <vector>
 #include "cohere_v2_hotwords.h"
 #include "core/asr_context_bias.h"
+#include "core/spec_decode.h"
+#include "core/spec_external_result.h"
 #include "core/utf8.h"
 using cohere_v2_hotwords::kSpmWord;
 struct model {
@@ -78,6 +80,7 @@ bool greedy(cohere_v2_context* c, const float*, int, const std::vector<int32_t>&
 '''
         code += definition(source, 'bool retry_repetitive_decode(') + '\n'
         code += definition(source, 'int pick_token(') + '\n'
+        code += definition(source, 'struct ctc_shadow_draft {') + ';\n'
         code += definition(source, 'struct chunk_state {') + ';\n'
         code += definition(source, 'bool decode_in_parts(') + '\n'
         code += r'''
