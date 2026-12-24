@@ -195,7 +195,7 @@ No external draft weights are included or fetched.
   in English (34 readers, 272 pairs) and 1.046x in German (18 readers, 280
   pairs), all exact. See the
   [corpus results](docs/validation/cohere-spec-corpus-20261224.md).
-- [ ] Repeat for 2B and against tuned greedy. Review derivative
+- [ ] Repeat for 2B and against batched greedy on long audio. Review derivative
   and redistribution terms and require quality and speed evidence before
   publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across

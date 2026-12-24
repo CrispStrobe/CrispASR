@@ -55,6 +55,28 @@ with results within 0.005 going to the cheaper head, then the smaller width.
 Wider drafts save passes but not time: whole three-row tiles (K=3 and K=6) beat
 their neighbours, and K=3 won for both heads.
 
+### Against tuned greedy
+
+Greedy's CPU options, each against the chosen head at K=3 on the same 14
+validation clips, three interleaved runs. IDs matched plain greedy throughout.
+
+| Configuration | Total time ratio | Largest log-probability change |
+|---|---:|---:|
+| Plain greedy | 1.000× | 0 |
+| Step cache | 1.001× | 0.018 |
+| Graph cache | 1.013× | 0.018 |
+| Views and GQA broadcast | 1.021× | 0 |
+| Flash attention | 1.003× | 0.029 |
+| `KSTEP=4` | 0.979× | 0.018 |
+| Step cache, graph cache, views and GQA broadcast | 1.031× | 0.018 |
+| Verified speculation, untuned | 1.078× | 0 |
+
+Speculation was about 4.6% faster than the best greedy setup here. That is a
+validation result on few clips, not a test result. It covers single-chunk clips
+only: on long audio greedy decodes eight chunks at once by default, while
+speculation is limited to one chunk, so this says nothing about long audio.
+BLAS was not built.
+
 English is [LibriSpeech](https://openslr.org/12/) (Panayotov et al., 2015),
 CC BY 4.0: train-clean-100, with validation from dev-clean and test readers
 that exclude the pilot's. The splits hold 14.2 hours, 11.9 minutes and 10.7
@@ -133,6 +155,7 @@ every logit of the first validation clip (884,790 English, 5,275,970 German).
 
 ## Open
 
-- Compare with the fastest tuned greedy configuration and on other devices.
+- Long audio against batched greedy, BLAS builds and other devices.
+- Speculation combined with views and GQA broadcast.
 - 2B, where the decoder may take a larger share of the time.
 - Audiobook speech only. Conversational and noisy speech are untested.
