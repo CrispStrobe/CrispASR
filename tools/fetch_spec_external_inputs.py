@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """CI-only acquisition of explicit permissive SPEC-08 reference checkpoints."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
+import struct
 import wave
 import io
 
@@ -31,8 +33,10 @@ def revision(info):
 
 
 def license_is(info, expected):
-    card = info.card_data
-    if not card or getattr(card, "license", None) != expected:
+    # Dataset cards give a list, model cards usually a string. Several licences
+    # would leave open which one applies.
+    declared = getattr(info.card_data, "license", None)
+    if declared not in (expected, [expected]):
         raise ValueError(f"{info.id}: expected declared {expected} licence")
 
 
@@ -86,6 +90,42 @@ def get_granite(root):
     return dict(path=str(path), repo=GRANITE, revision=commit, upstream_license="apache-2.0", files=hashes)
 
 
+def pcm16_wav(raw):
+    """Mono 16 kHz PCM16 WAV of 1 to 15 s from PCM16 or float32 WAV bytes, else None."""
+    import numpy as np
+    if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return None
+    fmt = data = None
+    at = 12
+    while at + 8 <= len(raw):
+        size = struct.unpack_from("<I", raw, at + 4)[0]
+        chunk = raw[at + 8:at + 8 + size]
+        if len(chunk) != size:
+            return None
+        if raw[at:at + 4] == b"fmt " and size >= 16:
+            fmt = struct.unpack_from("<HHIIHH", chunk)
+        elif raw[at:at + 4] == b"data":
+            data = chunk
+        at += 8 + size + size % 2
+    if fmt is None or data is None:
+        return None
+    kind, channels, rate, _, align, bits = fmt
+    if (channels, rate) != (1, 16000) or (kind, align, bits) not in ((1, 2, 16), (3, 4, 32)):
+        return None
+    if len(data) % align or not 16000 <= len(data) // align <= 15 * 16000:
+        return None
+    if kind == 3:
+        samples = np.frombuffer(data, "<f4")
+        if not np.isfinite(samples).all():
+            return None
+        data = np.clip(np.rint(samples * 32768.0), -32768, 32767).astype("<i2").tobytes()
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        w.writeframes(data)
+    return out.getvalue()
+
+
 def get_german(root):
     from datasets import Audio, load_dataset
     from huggingface_hub import dataset_info
@@ -96,22 +136,16 @@ def get_german(root):
     dataset = dataset.cast_column("audio", Audio(decode=False))
     for index, row in enumerate(dataset.take(16)):
         raw = row["audio"]["bytes"]
-        if not raw:
-            continue
-        try:
-            with wave.open(io.BytesIO(raw), "rb") as w:
-                if ((w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getcomptype()) !=
-                        (16000, 1, 2, "NONE") or not 16000 <= w.getnframes() <= 15 * 16000):
-                    continue
-                if len(w.readframes(w.getnframes())) != w.getnframes() * 2:
-                    continue
-        except (wave.Error, EOFError):
+        # FLEURS publishes float32 WAV; the native probes read PCM16.
+        converted = pcm16_wav(raw) if raw else None
+        if converted is None:
             continue
         path = root / "fleurs-de.wav"
-        path.write_bytes(raw)
+        path.write_bytes(converted)
         return dict(path=str(path), repo=FLEURS, revision=commit, license="cc-by-4.0",
-                    split="de_de/test", row=index, id=str(row["id"]), sha256=sha256(path))
-    raise RuntimeError("no suitable German PCM WAV among first 16 pinned FLEURS rows")
+                    split="de_de/test", row=index, id=str(row["id"]), sha256=sha256(path),
+                    source_sha256=hashlib.sha256(raw).hexdigest(), changes="stored as PCM16")
+    raise RuntimeError("no suitable German WAV among first 16 pinned FLEURS rows")
 
 
 def main():

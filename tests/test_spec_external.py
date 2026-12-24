@@ -5,9 +5,11 @@ import ctypes as C
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import wave
@@ -17,6 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import benchmark_spec_external as bench
+import fetch_spec_external_inputs as fetch
 
 
 @unittest.skipUnless(shutil.which("c++") and sys.platform in ("linux", "darwin"), "POSIX C++ compiler required")
@@ -87,6 +90,41 @@ class TestExternal(unittest.TestCase):
         r.exact, r.eos = 0, 1
         self.assertFalse(bench.assess(True, r, 1)["pass"])
         self.assertFalse(bench.aggregate([{"pass": False, "warmup": False}])["pass"])
+
+
+class TestInputs(unittest.TestCase):
+    def test_licence_as_string_or_list(self):
+        def check(value):
+            fetch.license_is(SimpleNamespace(id="x", card_data=SimpleNamespace(license=value)), "cc-by-4.0")
+        check("cc-by-4.0")
+        check(["cc-by-4.0"])
+        for wrong in ("mit", ["mit"], ["cc-by-4.0", "mit"], [], None):
+            with self.assertRaises(ValueError):
+                check(wrong)
+        with self.assertRaises(ValueError):
+            fetch.license_is(SimpleNamespace(id="x", card_data=None), "cc-by-4.0")
+
+    def test_float_wav_becomes_pcm16(self):
+        def riff(kind, data, bits, rate=16000):
+            align = bits // 8
+            body = (b"WAVEfmt " + struct.pack("<IHHIIHH", 18, kind, 1, rate, rate * align, align, bits) +
+                    b"\0\0fact" + struct.pack("<II", 4, len(data) // align) +
+                    b"data" + struct.pack("<I", len(data)) + data)
+            return b"RIFF" + struct.pack("<I", len(body)) + body
+        samples = np.zeros(16000, "<f4")
+        samples[:4] = 0.5, -1.0, 1.0, -2.0
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "a.wav"
+        path.write_bytes(fetch.pcm16_wav(riff(3, samples.tobytes(), 32)))
+        with wave.open(str(path), "rb") as w:
+            self.assertEqual(w.getparams()[:4], (1, 2, 16000, 16000))
+            got = np.frombuffer(w.readframes(4), "<i2")
+        self.assertEqual(got.tolist(), [16384, -32768, 32767, -32768])
+        pcm = np.arange(16000, dtype="<i2").tobytes()
+        self.assertTrue(fetch.pcm16_wav(riff(1, pcm, 16)).endswith(pcm))
+        samples[0] = np.nan
+        for bad in (riff(3, samples.tobytes(), 32), riff(1, pcm, 16, rate=8000), riff(1, pcm[:200], 16),
+                    riff(1, pcm, 16)[:-10], b"", b"ID3"):
+            self.assertIsNone(fetch.pcm16_wav(bad))
 
 
 if __name__ == "__main__":

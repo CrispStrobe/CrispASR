@@ -34,9 +34,10 @@ still required.
 The workflow resolves any unpinned Hub aliases once, uses exact revisions
 for acquisition, checks advertised LFS SHA256 for weights and retains all
 Granite reference file hashes. German speech comes from the first suitable
-short PCM recording in the pinned German test split of
+short recording in the pinned German test split of
 [Google FLEURS](https://huggingface.co/datasets/google/fleurs) (CC BY 4.0,
-keep the dataset/row attribution in the receipt). English speech is the
+keep the dataset/row attribution in the receipt). FLEURS publishes 32-bit
+float WAV; it is stored as PCM16, and the receipt has both digests. English speech is the
 repository JFK fixture. This is a two-clip smoke, not a population WER test.
 
 ```sh
