@@ -69,6 +69,13 @@ SENT = {
     "sv": "Vädret är fint idag, så vi går på promenad i parken.",
 }
 WHISPER_LANG = {"yue": "cantonese", "fa": "persian"}
+# second sentence per language for --sweep (more text per seed)
+SENT2 = {
+    "hi": "मेरे भाई ने कल शाम को बाज़ार से ताज़ी सब्ज़ियाँ और फल खरीदे।",
+    "bn": "আমার ভাই গতকাল সন্ধ্যায় বাজার থেকে তাজা সবজি আর ফল কিনেছে।",
+    "en": "My brother bought fresh vegetables and fruit at the market yesterday evening.",
+    "de": "Mein Bruder hat gestern Abend frisches Gemüse und Obst auf dem Markt gekauft.",
+}
 
 
 def save(res):
@@ -276,6 +283,68 @@ def stage(files, res):
         print(f"staged {repo}: {res['staged'][repo]}", flush=True)
 
 
+def sweep(bindir, spec, seeds, revision, res):
+    """Seed sweep: crispasr Q8_0 / F16 (v2 GGUFs from `revision`) vs the upstream engine, mean CER per arm."""
+    import statistics
+
+    import numpy as np
+    import pokka
+    import torch
+    from huggingface_hub import hf_hub_download
+    from scipy.signal import resample_poly
+    from transformers import pipeline
+    torch.set_num_threads(os.cpu_count() or 4)
+    root = snapshot()
+    d = OUT / "sweep"
+    d.mkdir(parents=True, exist_ok=True)
+    pairs = [x.split(":") for x in spec.split(",")]
+    rows = []
+    for key in sorted({k for k, _ in pairs}):
+        repo, stem, variant = MODELS[key]
+        ggufs = {q: Path(hf_hub_download(repo, f"{stem}-{q}.gguf", revision=revision, local_dir=str(SCR / "v2" / key)))
+                 for q in ("q8_0", "f16")}
+        tts = pokka.PokkaTTS.from_pretrained(str(root), variant=variant, backend="cpu")
+        for _, lang in [p for p in pairs if p[0] == key]:
+            for si, text in enumerate([SENT[lang], SENT2.get(lang)]):
+                if not text:
+                    continue
+                for seed in range(470, 470 + seeds):
+                    for arm in ("q8_0", "f16", "upstream"):
+                        wav = d / f"{key}-{lang}-{si}-{seed}-{arm}.wav"
+                        if arm == "upstream":
+                            x, _ = tts.generate(text, lang, temp=0.25, seed=seed)
+                            write_wav(wav, x)
+                        else:
+                            subprocess.run([str(bindir / "crispasr"), "--backend", "pokka-tts", "-m", str(ggufs[arm]),
+                                            "-l", lang, "--tts", text, "--tts-output", str(wav), "--seed", str(seed),
+                                            "-t", str(os.cpu_count() or 4), "--speaker-identity", "synthetic"],
+                                           capture_output=True, text=True, timeout=1800)
+                        rows.append({"model": key, "lang": lang, "sentence": si, "seed": seed, "arm": arm,
+                                     "wav": str(wav), "text": text})
+        del tts
+    pipe = pipeline("automatic-speech-recognition", model=WHISPER, device="cpu", torch_dtype=torch.float32)
+    for r in rows:
+        p = Path(r.pop("wav"))
+        if not p.exists():
+            r["cer"] = None
+            continue
+        with wave.open(str(p)) as w:
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+        x = resample_poly(x, 2, 3).astype(np.float32)
+        hyp = pipe({"raw": x, "sampling_rate": 16000},
+                   generate_kwargs={"language": WHISPER_LANG.get(r["lang"], r["lang"]), "task": "transcribe"})["text"]
+        r["asr"] = hyp.strip()
+        r["cer"] = round(cer(r["text"], hyp, r["lang"]), 3)
+    res["sweep"] = {"revision": revision, "seeds": seeds, "rows": rows, "mean_cer": {}}
+    for key, lang in pairs:
+        for arm in ("q8_0", "f16", "upstream"):
+            v = [r["cer"] for r in rows if (r["model"], r["lang"], r["arm"]) == (key, lang, arm) and r["cer"] is not None]
+            res["sweep"]["mean_cer"][f"{key}/{lang}/{arm}"] = {"mean": round(statistics.mean(v), 3) if v else None,
+                                                             "median": round(statistics.median(v), 3) if v else None,
+                                                             "n": len(v)}
+    save(res)
+
+
 def summary(res):
     lines = ["# Pokka multilingual job", "", f"- crispasr {res.get('crispasr_commit')}"]
     for k, v in res.get("convert", {}).items():
@@ -283,6 +352,8 @@ def summary(res):
     for r in res.get("synth", []):
         lines.append(f"- {r['model']}/{r['lang']}: crispasr CER {r.get('crispasr_cer')} | upstream CER "
                      f"{r.get('upstream_cer')} | {r.get('crispasr_asr', r.get('crispasr_err', ''))!r}")
+    for k, v in res.get("sweep", {}).get("mean_cer", {}).items():
+        lines.append(f"- sweep {k}: {v}")
     for k, v in res.get("staged", {}).items():
         lines.append(f"- staged {k}: {v}")
     (OUT / "summary.md").write_text("\n".join(lines) + "\n")
@@ -292,6 +363,9 @@ def summary(res):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stage", action="store_true")
+    ap.add_argument("--sweep", default="", help="e.g. mini:hi,flagship:hi,flagship:bn (seed sweep only)")
+    ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--revision", default="refs/pr/1", help="HF revision holding the v2 GGUFs for --sweep")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     SCR.mkdir(parents=True, exist_ok=True)
@@ -301,6 +375,9 @@ def main():
     save(res)
     try:
         bindir = build()
+        if args.sweep:
+            sweep(bindir, args.sweep, args.seeds, args.revision, res)
+            return
         root = snapshot()
         files = convert(root, bindir, res)
         jobs = synth_all(root, bindir, files, res)

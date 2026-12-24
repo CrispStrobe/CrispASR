@@ -12,8 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_VERSION = "pokka-multilingual-v1"
-JOB_ARGS = ["--stage"]
+SCRIPT_VERSION = "pokka-multilingual-sweep-v1"
+JOB_ARGS = ["--sweep", "mini:hi,flagship:hi,flagship:bn,mini:de", "--seeds", "5"]
 REF = os.environ.get("CRISPASR_BRANCH", "feat/pokka-multilingual")
 OUT = Path("/kaggle/working/out")
 OUT.mkdir(parents=True, exist_ok=True)
