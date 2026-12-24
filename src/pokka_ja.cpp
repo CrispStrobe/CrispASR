@@ -414,6 +414,83 @@ void suppress_unnatural_auxiliary_u_long_vowel(std::vector<Feature>& fs) {
     }
 }
 
+// U: split_kana_mora
+std::vector<std::string> split_kana_mora(const std::string& text) {
+    const u32 c = U(text);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < c.size();) {
+        if (i + 1 < c.size() && tables::set_small_kana().count(S(u32(1, c[i + 1])))) {
+            out.push_back(S(c.substr(i, 2)));
+            i += 2;
+        } else {
+            out.push_back(S(u32(1, c[i])));
+            i++;
+        }
+    }
+    return out;
+}
+
+bool is_unknown_kanji_char(char32_t c) { // _unknown_kanji.py _is_kanji
+    return (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+// _unknown_kanji.py read_unknown_kanji, without Sudachi: the word reading that pyopenjtalk-plus looks up with
+// Sudachi first (2 of 18807 Wikipedia spans) is not ported; the per-character Unihan kJapanese readings are.
+void read_unknown_kanji(std::vector<Feature>& fs) {
+    auto to_pron = [](const std::string& reading) { // _reading_to_pronunciation
+        std::string out;
+        std::string prev; // previous vowel, "" = None
+        for (const auto& mora : split_kana_mora(reading)) {
+            if ((prev == "o" && (mora == "ウ" || mora == "オ")) || (prev == "u" && mora == "ウ") ||
+                (prev == "e" && mora == "イ")) {
+                out += "ー";
+                continue;
+            }
+            out += mora;
+            if (mora != "ー") {
+                auto it = tables::map_vowel_by_last_kana().find(last_char(mora));
+                prev = it == tables::map_vowel_by_last_kana().end() ? "" : it->second;
+            }
+        }
+        return out;
+    };
+    for (auto& f : fs) {
+        if (f.pos != "記号" || f.pos_group1 != "読点")
+            continue;
+        bool has_kanji = false;
+        for (char32_t c : U(f.string))
+            has_kanji |= is_unknown_kanji_char(c);
+        if (!has_kanji)
+            continue;
+        std::string reading;
+        bool ok = true;
+        for (char32_t c : U(f.string)) {
+            const std::string ch = S(u32(1, c));
+            auto it = tables::map_unihan_readings().find(ch);
+            if (it != tables::map_unihan_readings().end())
+                reading += it->second;
+            else if (!is_unknown_kanji_char(c))
+                reading += ch;
+            else {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || reading.empty())
+            continue;
+        f.read = reading;
+        f.pron = to_pron(reading);
+        f.pos = "名詞";
+        f.pos_group1 = "一般";
+        f.pos_group2 = "*";
+        f.pos_group3 = "*";
+        f.mora_size = (int)split_kana_mora(f.pron).size();
+        f.acc = 0;
+        f.chain_flag = -1;
+    }
+}
+
 // U: modify_old_province_yomi
 void modify_old_province_yomi(std::vector<Feature>& fs) {
     for (size_t i = 1; i < fs.size(); i++) {
@@ -514,9 +591,17 @@ void modify_acc_after_chaining(std::vector<Feature>& fs) {
 }
 
 // Passes not ported yet: always identity. The parity tool runs the oracle with the same set disabled.
+// clang-format off
 const char* const kUnported[] = {
-    "modify_context_reading",          "restore_loanword_kana",    "read_unknown_kanji",       "process_odori_features",
-    "normalize_kanji_iteration_marks", "normalize_unknown_itaiji", "normalize_roman_numerals", "kaomoji"};
+    "modify_context_reading",
+    "restore_loanword_kana",
+    "process_odori_features",
+    "normalize_kanji_iteration_marks",
+    "normalize_unknown_itaiji",
+    "normalize_roman_numerals",
+    "kaomoji",
+};
+// clang-format on
 
 // ---- P: _apply_original_rule_before_chaining ---------------------------------------------------------------
 void apply_original_rule_before_chaining(std::vector<Feature>& njd, bool modify_numeral_reading) {
@@ -1084,6 +1169,8 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         suppress_unnatural_auxiliary_u_long_vowel(f);
     if (!skipped(&opt, "modify_old_province_yomi"))
         modify_old_province_yomi(f);
+    if (!skipped(&opt, "read_unknown_kanji"))
+        read_unknown_kanji(f);
     std::vector<size_t> rewritten;
     for (size_t i = 0; i < f.size(); i++) {
         auto it = before.find(f[i].uid);
