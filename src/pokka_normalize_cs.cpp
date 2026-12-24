@@ -19,19 +19,20 @@ using pokka_re::Regex;
 
 namespace {
 
-const char32_t* const CS_ONES[] = {U"nula",     U"jedna",    U"dva",     U"tři",      U"čtyři",
-                                   U"pět",      U"šest",     U"sedm",    U"osm",      U"devět",
-                                   U"deset",    U"jedenáct", U"dvanáct", U"třináct",  U"čtrnáct",
-                                   U"patnáct",  U"šestnáct", U"sedmnáct", U"osmnáct", U"devatenáct"};
+const char32_t* const CS_ONES[] = {U"nula",    U"jedna",    U"dva",      U"tři",     U"čtyři",
+                                   U"pět",     U"šest",     U"sedm",     U"osm",     U"devět",
+                                   U"deset",   U"jedenáct", U"dvanáct",  U"třináct", U"čtrnáct",
+                                   U"patnáct", U"šestnáct", U"sedmnáct", U"osmnáct", U"devatenáct"};
 const char32_t* const CS_TENS[] = {U"",        U"deset",   U"dvacet",    U"třicet",   U"čtyřicet",
                                    U"padesát", U"šedesát", U"sedmdesát", U"osmdesát", U"devadesát"};
 const char32_t* const CS_HUNDREDS[] = {U"",        U"sto",      U"dvě stě",  U"tři sta", U"čtyři sta",
                                        U"pět set", U"šest set", U"sedm set", U"osm set", U"devět set"};
-const char32_t* const CS_MONTHS_GEN[] = {U"",       U"ledna",    U"února",     U"března", U"dubna",
-                                         U"května", U"června",   U"července",  U"srpna",  U"září",
+const char32_t* const CS_MONTHS_GEN[] = {U"",       U"ledna",     U"února",    U"března", U"dubna",
+                                         U"května", U"června",    U"července", U"srpna",  U"září",
                                          U"října",  U"listopadu", U"prosince"};
-const char* const CS_LETTERS[26] = {"á",  "bé", "cé", "dé", "é",  "ef", "gé", "há", "í",          "jé",  "ká",      "el",  "em",
-                                    "en", "ó",  "pé", "kvé", "er", "es", "té", "ú",  "vé", "dvojité vé", "iks", "ypsilon", "zet"};
+const char* const CS_LETTERS[26] = {"á",  "bé", "cé", "dé", "é",          "ef",  "gé",      "há",  "í",
+                                    "jé", "ká", "el", "em", "en",         "ó",   "pé",      "kvé", "er",
+                                    "es", "té", "ú",  "vé", "dvojité vé", "iks", "ypsilon", "zet"};
 
 enum class CsGender { Masc, Fem, Neut };
 enum class CsCase { Nom, GenLoc, Dat, Ins };
@@ -226,12 +227,12 @@ u32 cs_int_case(const i128& n, CsCase cs_case) {
 // Compounding prefix for Czech attached adjectives (`5%` -> `pětiprocentní`, `20m` -> `dvacetimetrový`).
 std::optional<u32> cs_compound_stem(uint32_t n) {
     static const std::map<uint32_t, const char32_t*> m = {
-        {1, U"jedno"},       {2, U"dvou"},       {3, U"tří"},        {4, U"čtyř"},         {5, U"pěti"},
-        {6, U"šesti"},       {7, U"sedmi"},      {8, U"osmi"},       {9, U"devíti"},       {10, U"deseti"},
-        {11, U"jedenácti"},  {12, U"dvanácti"},  {13, U"třinácti"},  {14, U"čtrnácti"},    {15, U"patnácti"},
-        {16, U"šestnácti"},  {17, U"sedmnácti"}, {18, U"osmnácti"},  {19, U"devatenácti"}, {20, U"dvaceti"},
-        {25, U"pětadvaceti"}, {30, U"třiceti"},  {40, U"čtyřiceti"}, {50, U"padesáti"},    {60, U"šedesáti"},
-        {70, U"sedmdesáti"}, {80, U"osmdesáti"}, {90, U"devadesáti"}, {100, U"sto"},
+        {1, U"jedno"},        {2, U"dvou"},       {3, U"tří"},         {4, U"čtyř"},         {5, U"pěti"},
+        {6, U"šesti"},        {7, U"sedmi"},      {8, U"osmi"},        {9, U"devíti"},       {10, U"deseti"},
+        {11, U"jedenácti"},   {12, U"dvanácti"},  {13, U"třinácti"},   {14, U"čtrnácti"},    {15, U"patnácti"},
+        {16, U"šestnácti"},   {17, U"sedmnácti"}, {18, U"osmnácti"},   {19, U"devatenácti"}, {20, U"dvaceti"},
+        {25, U"pětadvaceti"}, {30, U"třiceti"},   {40, U"čtyřiceti"},  {50, U"padesáti"},    {60, U"šedesáti"},
+        {70, U"sedmdesáti"},  {80, U"osmdesáti"}, {90, U"devadesáti"}, {100, U"sto"},
     };
     auto it = m.find(n);
     if (it == m.end()) {
@@ -257,11 +258,11 @@ u32 cs_ordinal(uint32_t n, CsOrdForm form) {
         }
     }
     static const std::map<uint32_t, const char32_t*> hard = {
-        {2, U"druh"},       {4, U"čtvrt"},     {5, U"pát"},         {6, U"šest"},          {7, U"sedm"},
-        {8, U"osm"},        {9, U"devát"},     {10, U"desát"},      {11, U"jedenáct"},     {12, U"dvanáct"},
-        {13, U"třináct"},   {14, U"čtrnáct"},  {15, U"patnáct"},    {16, U"šestnáct"},     {17, U"sedmnáct"},
-        {18, U"osmnáct"},   {19, U"devatenáct"}, {20, U"dvacát"},   {30, U"třicát"},       {40, U"čtyřicát"},
-        {50, U"padesát"},   {60, U"šedesát"},  {70, U"sedmdesát"},  {80, U"osmdesát"},     {90, U"devadesát"},
+        {2, U"druh"},     {4, U"čtvrt"},       {5, U"pát"},        {6, U"šest"},      {7, U"sedm"},
+        {8, U"osm"},      {9, U"devát"},       {10, U"desát"},     {11, U"jedenáct"}, {12, U"dvanáct"},
+        {13, U"třináct"}, {14, U"čtrnáct"},    {15, U"patnáct"},   {16, U"šestnáct"}, {17, U"sedmnáct"},
+        {18, U"osmnáct"}, {19, U"devatenáct"}, {20, U"dvacát"},    {30, U"třicát"},   {40, U"čtyřicát"},
+        {50, U"padesát"}, {60, U"šedesát"},    {70, U"sedmdesát"}, {80, U"osmdesát"}, {90, U"devadesát"},
     };
     if ((n >= 21 && n <= 29) || n == 31) {
         uint32_t tens = (n / 10) * 10;
@@ -339,8 +340,8 @@ const HardTextLang& cs_hard_cfg() {
 
 std::optional<uint32_t> cs_roman_to_u32(const u32& s) {
     static const std::map<u32, uint32_t> m = {
-        {U"I", 1},  {U"II", 2},  {U"III", 3}, {U"IV", 4},  {U"V", 5},    {U"VI", 6},   {U"VII", 7},  {U"VIII", 8},
-        {U"IX", 9}, {U"X", 10},  {U"XI", 11}, {U"XII", 12}, {U"XIV", 14}, {U"XV", 15}, {U"XVI", 16},
+        {U"I", 1},  {U"II", 2}, {U"III", 3}, {U"IV", 4},   {U"V", 5},    {U"VI", 6},  {U"VII", 7},  {U"VIII", 8},
+        {U"IX", 9}, {U"X", 10}, {U"XI", 11}, {U"XII", 12}, {U"XIV", 14}, {U"XV", 15}, {U"XVI", 16},
     };
     auto it = m.find(s);
     if (it == m.end()) {
@@ -380,8 +381,7 @@ struct CsTables {
     Regex re_paragraf{R"(§\s*(\d+)(?:\s+odst\.\s*(\d+))?)"};
     Regex re_cislo{R"((?i)\bč\.\s*(\d+)\b)"};
     Regex re_spaced_date_full{R"(\b([1-9]|[12]\d|3[01])\.\s*([1-9]|1[0-2])\.\s*((?:19|20)\d{2})\b)"};
-    Regex re_date_range{
-        R"((?i)\b(od)\s+([1-9]|[12]\d|3[01])\.\s+(do)\s+([1-9]|[12]\d|3[01])\.\s*([1-9]|1[0-2])\.)"};
+    Regex re_date_range{R"((?i)\b(od)\s+([1-9]|[12]\d|3[01])\.\s+(do)\s+([1-9]|[12]\d|3[01])\.\s*([1-9]|1[0-2])\.)"};
     Regex re_decade{R"(\b([2-9]0)\.\s*(letech|léta|let)\b)"};
     Regex re_pol_stol{R"(\b([12])\.\s*pol\.\s*(\d{1,2})\.\s*stol\.)"};
     Regex re_stol{R"(\b(\d{1,2})\.\s*stol\.)"};
@@ -432,27 +432,22 @@ struct CsTables {
 
     static std::string ip() { return R"((?:\d{1,3}(?:[ \u{00a0}]\d{3})+|\d+))"; }
 
-    CsTables() :
-        re_ratio_map(R"(\b(\d+)\s+:\s+()" + ip() + R"()\b)"),
-        re_kc_per_kwh("(" + ip() + R"((?:,\d+)?)\s*Kč/kWh\b)"),
-        re_mld_kc("(" + ip() + R"((?:,\d+)?)\s*mld\.\s*Kč)"),
-        re_mil_usd("(" + ip() + R"((?:,\d+)?)\s*mil\.\s*(Kč|€|\$))"),
-        re_kc_dash("(" + ip() + "),-"),
-        re_kc("(-?" + ip() + R"((?:,\d+)?)\s*Kč)"),
-        re_eur("(-?" + ip() + R"((?:,\d+)?)\s*€)"),
-        re_usd("(-?" + ip() + R"((?:,\d+)?)\s*\$)"),
-        re_pct("(-?" + ip() + R"((?:,\d+)?)\s*%)"),
-        re_num_unit(
-            "(-?" + ip() +
-            R"((?:,\d+)?)\s*(km/h|m/s²|m/s|°C|℃|°|m²|m³|kWh|GHz|MHz|kHz|Hz|TB|GB|MB|KB|ms|km|cm|mm|kg|mg|ml|kW|dB|m|g|l|V))"),
-        re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
+    CsTables()
+        : re_ratio_map(R"(\b(\d+)\s+:\s+()" + ip() + R"()\b)"), re_kc_per_kwh("(" + ip() + R"((?:,\d+)?)\s*Kč/kWh\b)"),
+          re_mld_kc("(" + ip() + R"((?:,\d+)?)\s*mld\.\s*Kč)"),
+          re_mil_usd("(" + ip() + R"((?:,\d+)?)\s*mil\.\s*(Kč|€|\$))"), re_kc_dash("(" + ip() + "),-"),
+          re_kc("(-?" + ip() + R"((?:,\d+)?)\s*Kč)"), re_eur("(-?" + ip() + R"((?:,\d+)?)\s*€)"),
+          re_usd("(-?" + ip() + R"((?:,\d+)?)\s*\$)"), re_pct("(-?" + ip() + R"((?:,\d+)?)\s*%)"),
+          re_num_unit(
+              "(-?" + ip() +
+              R"((?:,\d+)?)\s*(km/h|m/s²|m/s|°C|℃|°|m²|m³|kWh|GHz|MHz|kHz|Hz|TB|GB|MB|KB|ms|km|cm|mm|kg|mg|ml|kW|dB|m|g|l|V))"),
+          re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
         const CsGender M = CsGender::Masc, F = CsGender::Fem;
         units = {
             {U"°C", {U"stupeň Celsia", U"stupně Celsia", U"stupňů Celsia", U"stupně Celsia", M}},
             {U"℃", {U"stupeň Celsia", U"stupně Celsia", U"stupňů Celsia", U"stupně Celsia", M}},
             {U"°", {U"stupeň", U"stupně", U"stupňů", U"stupně", M}},
-            {U"km/h",
-             {U"kilometr v hodině", U"kilometry v hodině", U"kilometrů v hodině", U"kilometru v hodině", M}},
+            {U"km/h", {U"kilometr v hodině", U"kilometry v hodině", U"kilometrů v hodině", U"kilometru v hodině", M}},
             {U"m/s²",
              {U"metr za sekundu na druhou", U"metry za sekundu na druhou", U"metrů za sekundu na druhou",
               U"metru za sekundu na druhou", M}},
@@ -569,8 +564,8 @@ u32 cs_decimal_to_words(const u32& num_s) {
             head = cs_int_to_words(n_int);
             cela = U"celých";
         }
-        u32 tail = (fp.size() <= 2 && !starts_with(fp, U"0")) ? cs_int_to_words(parse_i128_or(fp))
-                                                                : cs_digits_to_words(fp);
+        u32 tail =
+            (fp.size() <= 2 && !starts_with(fp, U"0")) ? cs_int_to_words(parse_i128_or(fp)) : cs_digits_to_words(fp);
         val = head + U" " + cela + U" " + tail;
     } else {
         val = cs_int_to_words(parse_i128_or(body));
@@ -679,8 +674,8 @@ u32 normalize_cs(const u32& text) {
         const u32 in = s;
         s = t.re_hour_ord_pair.replace_all(in, [&](const Match& c) {
             uint32_t h1 = parse_u32_or(c.str(in, 2), 1), h2 = parse_u32_or(c.str(in, 3), 2);
-            return c.str(in, 1) + U" " + cs_ordinal(h1, CsOrdForm::FemIns) + U" a " + cs_ordinal(h2, CsOrdForm::FemIns) +
-                   U" " + c.str(in, 4);
+            return c.str(in, 1) + U" " + cs_ordinal(h1, CsOrdForm::FemIns) + U" a " +
+                   cs_ordinal(h2, CsOrdForm::FemIns) + U" " + c.str(in, 4);
         });
     }
     {
@@ -728,14 +723,15 @@ u32 normalize_cs(const u32& text) {
     }
     {
         const u32 in = s;
-        s = t.re_3_plus_kk.replace_all(in, [&](const Match& c) { return cs_int_to_words(I(c, in, 1)) + U" plus ká ká"; });
+        s = t.re_3_plus_kk.replace_all(in,
+                                       [&](const Match& c) { return cs_int_to_words(I(c, in, 1)) + U" plus ká ká"; });
     }
     {
         const u32 in = s;
         s = t.re_alnum_codes.replace_all(in, [&](const Match& c) {
             static const std::map<u32, const char32_t*> m = {
-                {U"5G", U"pět gé"},  {U"4G", U"čtyři gé"}, {U"3G", U"tři gé"}, {U"3D", U"tři dé"},
-                {U"2D", U"dva dé"},  {U"4K", U"čtyři ká"}, {U"8K", U"osm ká"},
+                {U"5G", U"pět gé"}, {U"4G", U"čtyři gé"}, {U"3G", U"tři gé"}, {U"3D", U"tři dé"},
+                {U"2D", U"dva dé"}, {U"4K", U"čtyři ká"}, {U"8K", U"osm ká"},
             };
             u32 k = c.str(in, 1);
             auto it = m.find(k);
@@ -766,8 +762,8 @@ u32 normalize_cs(const u32& text) {
     }
     {
         const u32 in = s;
-        s = t.re_pi_approx.replace_all(in,
-                                       [&](const Match& c) { return U"pí je přibližně " + cs_decimal_to_words(c.str(in, 1)); });
+        s = t.re_pi_approx.replace_all(
+            in, [&](const Match& c) { return U"pí je přibližně " + cs_decimal_to_words(c.str(in, 1)); });
     }
     {
         const u32 in = s;
@@ -830,8 +826,8 @@ u32 normalize_cs(const u32& text) {
     }
     {
         const u32 in = s;
-        s = t.re_math_eq.replace_all(in,
-                                     [&](const Match& c) { return U" se rovná " + cs_int_case(I(c, in, 1), CsCase::Dat); });
+        s = t.re_math_eq.replace_all(
+            in, [&](const Match& c) { return U" se rovná " + cs_int_case(I(c, in, 1), CsCase::Dat); });
     }
     {
         const u32 in = s;
@@ -842,8 +838,8 @@ u32 normalize_cs(const u32& text) {
     {
         const u32 in = s;
         s = t.re_hour_range.replace_all(in, [&](const Match& c) {
-            return U"od " + cs_int_case(I(c, in, 1), CsCase::GenLoc) + U" do " + cs_int_case(I(c, in, 2), CsCase::GenLoc) +
-                   U" hodin";
+            return U"od " + cs_int_case(I(c, in, 1), CsCase::GenLoc) + U" do " +
+                   cs_int_case(I(c, in, 2), CsCase::GenLoc) + U" hodin";
         });
     }
     {
@@ -909,8 +905,8 @@ u32 normalize_cs(const u32& text) {
     // 7. Currencies (`4,90 Kč/kWh`, `2,5 mld. Kč`, `3 mil. $`, `499,-`, `Kč`, `€`, `$`)
     {
         const u32 in = s;
-        s = t.re_kc_per_kwh.replace_all(in,
-                                        [&](const Match& c) { return cs_speak_kc(c.str(in, 1)) + U" za kilowatthodinu"; });
+        s = t.re_kc_per_kwh.replace_all(
+            in, [&](const Match& c) { return cs_speak_kc(c.str(in, 1)) + U" za kilowatthodinu"; });
     }
     {
         const u32 in = s;
@@ -1026,7 +1022,11 @@ u32 normalize_cs(const u32& text) {
         s = t.re_half_unit.replace_all(in, [&](const Match& c) {
             i128 n = I(c, in, 1, 1);
             u32 k = c.str(in, 2);
-            u32 u = k == U"l" ? U"litru" : k == U"km" ? U"kilometru" : k == U"kg" ? U"kilogramu" : k == U"m" ? U"metru" : k;
+            u32 u = k == U"l"    ? U"litru"
+                    : k == U"km" ? U"kilometru"
+                    : k == U"kg" ? U"kilogramu"
+                    : k == U"m"  ? U"metru"
+                                 : k;
             return cs_int_gender(n, CsGender::Masc, true) + U" a půl " + u;
         });
     }
@@ -1084,8 +1084,8 @@ u32 normalize_cs(const u32& text) {
     }
     {
         const u32 in = s;
-        s = t.re_one_of_n.replace_all(in,
-                                      [&](const Match& c) { return U"jeden z " + cs_int_case(I(c, in, 1), CsCase::GenLoc); });
+        s = t.re_one_of_n.replace_all(
+            in, [&](const Match& c) { return U"jeden z " + cs_int_case(I(c, in, 1), CsCase::GenLoc); });
     }
 
     // 12. Preposition + integer declension (`S 5 lidmi`, `Ke 3 domům`, `Bez 2 bodů`, `Před 100 lety`)

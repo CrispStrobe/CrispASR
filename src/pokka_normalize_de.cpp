@@ -15,21 +15,21 @@ using pokka_re::Regex;
 
 namespace {
 
-const char32_t* const DE_ONES[] = {U"null",     U"eins",      U"zwei",     U"drei",     U"vier",
-                                   U"fünf",     U"sechs",     U"sieben",   U"acht",     U"neun",
-                                   U"zehn",     U"elf",       U"zwölf",    U"dreizehn", U"vierzehn",
-                                   U"fünfzehn", U"sechzehn",  U"siebzehn", U"achtzehn", U"neunzehn"};
+const char32_t* const DE_ONES[] = {U"null",     U"eins",     U"zwei",     U"drei",     U"vier",
+                                   U"fünf",     U"sechs",    U"sieben",   U"acht",     U"neun",
+                                   U"zehn",     U"elf",      U"zwölf",    U"dreizehn", U"vierzehn",
+                                   U"fünfzehn", U"sechzehn", U"siebzehn", U"achtzehn", U"neunzehn"};
 const char32_t* const DE_TENS[] = {U"",        U"zehn",    U"zwanzig", U"dreißig", U"vierzig",
                                    U"fünfzig", U"sechzig", U"siebzig", U"achtzig", U"neunzig"};
-const char32_t* const DE_MONTHS[] = {U"",     U"Januar", U"Februar",   U"März",    U"April",    U"Mai",
-                                     U"Juni", U"Juli",   U"August",    U"September", U"Oktober", U"November",
-                                     U"Dezember"};
-const char* const DE_LETTERS[26] = {"A",  "Be", "Ce", "De", "E",  "Ef", "Ge", "Ha", "I",  "Jott", "Ka", "El",      "Em",
-                                    "En", "O",  "Pe", "Ku", "Er", "Es", "Te", "U",  "Vau", "We",  "Ix", "Ypsilon", "Zett"};
+const char32_t* const DE_MONTHS[] = {U"",     U"Januar", U"Februar",   U"März",    U"April",    U"Mai",     U"Juni",
+                                     U"Juli", U"August", U"September", U"Oktober", U"November", U"Dezember"};
+const char* const DE_LETTERS[26] = {"A",    "Be", "Ce", "De",  "E",  "Ef", "Ge",      "Ha",  "I",
+                                    "Jott", "Ka", "El", "Em",  "En", "O",  "Pe",      "Ku",  "Er",
+                                    "Es",   "Te", "U",  "Vau", "We", "Ix", "Ypsilon", "Zett"};
 
 const std::vector<u32>& de_oblique_date_preps() {
-    static const std::vector<u32> v = {U"am", U"zum", U"vom", U"im",  U"dem", U"den",
-                                       U"seit", U"ab", U"bis", U"nach", U"vor"};
+    static const std::vector<u32> v = {U"am",   U"zum", U"vom", U"im",   U"dem", U"den",
+                                       U"seit", U"ab",  U"bis", U"nach", U"vor"};
     return v;
 }
 
@@ -219,17 +219,16 @@ struct DeTables {
 
     static std::string ip() { return R"((?:\d{1,3}(?:[.\s\u{00a0}]\d{3})+|\d+))"; }
 
-    DeTables() :
-        re_million_euro("(-?" + ip() + R"((?:,\d+)?)\s*(?:(Mio\.|Mrd\.|Tsd\.)\s*(€|US\$|\$|£|CHF)|(M€|Md€|k€)))"),
-        re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
-        re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
-        re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
-        re_chf("(-?" + ip() + R"((?:[,.]\d+)?)\s*CHF\b)"),
-        re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
-        re_num_unit(
-            "(-?" + ip() +
-            R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms|Std\.|Min\.|Sek\.)|\s+(m)))"),
-        re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
+    DeTables()
+        : re_million_euro("(-?" + ip() + R"((?:,\d+)?)\s*(?:(Mio\.|Mrd\.|Tsd\.)\s*(€|US\$|\$|£|CHF)|(M€|Md€|k€)))"),
+          re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
+          re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
+          re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
+          re_chf("(-?" + ip() + R"((?:[,.]\d+)?)\s*CHF\b)"), re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
+          re_num_unit(
+              "(-?" + ip() +
+              R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms|Std\.|Min\.|Sek\.)|\s+(m)))"),
+          re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
         units_sp = {
             {U"°C", {U"Grad Celsius", U"Grad Celsius"}},
             {U"℃", {U"Grad Celsius", U"Grad Celsius"}},
@@ -265,10 +264,9 @@ struct DeTables {
             {U"m", {U"Meter", U"Meter"}},
         };
         const std::pair<const char*, const char32_t*> abbrevs[] = {
-            {R"(\bUS\$)", U"US-Dollar"},       {R"(\bDr\.)", U"Doktor"},
-            {R"(\bProf\.)", U"Professor"},     {R"(\bz\.\s*B\.)", U"zum Beispiel"},
-            {R"(\bca\.)", U"circa"},           {R"(\busw\.)", U"und so weiter"},
-            {R"(\bbzw\.)", U"beziehungsweise"}, {R"(\bd\.\s*h\.)", U"das heißt"},
+            {R"(\bUS\$)", U"US-Dollar"},         {R"(\bDr\.)", U"Doktor"},         {R"(\bProf\.)", U"Professor"},
+            {R"(\bz\.\s*B\.)", U"zum Beispiel"}, {R"(\bca\.)", U"circa"},          {R"(\busw\.)", U"und so weiter"},
+            {R"(\bbzw\.)", U"beziehungsweise"},  {R"(\bd\.\s*h\.)", U"das heißt"},
         };
         for (const auto& a : abbrevs) {
             re_abbrevs.emplace_back(std::make_unique<Regex>(a.first), u32(a.second));
@@ -369,7 +367,8 @@ u32 normalize_de(const u32& text) {
         s = replace_bounded(
             t.re_day_month, in,
             [](const u32& src, size_t st, size_t) {
-                return !some_and(prev_char(src, st), [](uint32_t c) { return pokka_uc::is_alphanumeric(c) || c == '.'; });
+                return !some_and(prev_char(src, st),
+                                 [](uint32_t c) { return pokka_uc::is_alphanumeric(c) || c == '.'; });
             },
             [&](const Match& c) {
                 uint32_t d = parse_u32_or(c.str(in, 1), 1);
@@ -443,7 +442,9 @@ u32 normalize_de(const u32& text) {
             u32 num_w = de_decimal_to_words(c.str(in, 1));
             if (c.has(4)) {
                 u32 k = c.str(in, 4);
-                const char32_t* suf = k == U"M€" ? U"Millionen Euro" : k == U"Md€" ? U"Milliarden Euro" : U"tausend Euro";
+                const char32_t* suf = k == U"M€"    ? U"Millionen Euro"
+                                      : k == U"Md€" ? U"Milliarden Euro"
+                                                    : U"tausend Euro";
                 return num_w + U" " + suf;
             }
             u32 k2 = c.str(in, 2), k3 = c.str(in, 3);
@@ -517,7 +518,7 @@ u32 normalize_de(const u32& text) {
         const u32 in = s;
         s = t.re_unit_standalone.replace_all(in, [&](const Match& c) {
             return eq_ignore_ascii_case(c.str(in, 1), U"km/h") ? u32(U"Kilometer pro Stunde")
-                                                                : u32(U"Meter pro Sekunde");
+                                                               : u32(U"Meter pro Sekunde");
         });
     }
 

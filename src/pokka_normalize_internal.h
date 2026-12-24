@@ -76,8 +76,8 @@ struct i128 {
     }
 
     // unsigned 128-bit divmod (shift-subtract)
-    static void udivmod(uint64_t nh, uint64_t nl, uint64_t dh, uint64_t dl, uint64_t& qh, uint64_t& ql,
-                        uint64_t& rh, uint64_t& rl) {
+    static void udivmod(uint64_t nh, uint64_t nl, uint64_t dh, uint64_t dl, uint64_t& qh, uint64_t& ql, uint64_t& rh,
+                        uint64_t& rl) {
         qh = ql = rh = rl = 0;
         for (int i = 127; i >= 0; i--) {
             rh = (rh << 1) | (rl >> 63);

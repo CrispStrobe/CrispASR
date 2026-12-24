@@ -16,14 +16,12 @@ using pokka_re::Regex;
 
 namespace {
 
-const char32_t* const FR_UNITS[] = {U"zéro",   U"un",       U"deux",     U"trois",    U"quatre",
-                                    U"cinq",   U"six",      U"sept",     U"huit",     U"neuf",
-                                    U"dix",    U"onze",     U"douze",    U"treize",   U"quatorze",
-                                    U"quinze", U"seize",    U"dix-sept", U"dix-huit", U"dix-neuf"};
+const char32_t* const FR_UNITS[] = {U"zéro",     U"un",     U"deux",  U"trois",    U"quatre",   U"cinq",    U"six",
+                                    U"sept",     U"huit",   U"neuf",  U"dix",      U"onze",     U"douze",   U"treize",
+                                    U"quatorze", U"quinze", U"seize", U"dix-sept", U"dix-huit", U"dix-neuf"};
 const char32_t* const FR_TENS[] = {U"", U"dix", U"vingt", U"trente", U"quarante", U"cinquante", U"soixante"};
-const char32_t* const FR_MONTHS[] = {U"",     U"janvier", U"février",   U"mars",    U"avril",    U"mai",
-                                     U"juin", U"juillet", U"août",      U"septembre", U"octobre", U"novembre",
-                                     U"décembre"};
+const char32_t* const FR_MONTHS[] = {U"",        U"janvier", U"février",   U"mars",    U"avril",    U"mai",     U"juin",
+                                     U"juillet", U"août",    U"septembre", U"octobre", U"novembre", U"décembre"};
 
 u32 fr_digits_to_words(const u32& s) {
     std::vector<u32> parts;
@@ -138,17 +136,16 @@ struct FrTables {
 
     static std::string ip() { return R"((?:\d{1,3}(?:[ \u{00a0}\u{202f}]\d{3})+|\d+))"; }
 
-    FrTables() :
-        re_million_euro("(-?" + ip() + R"((?:[,.]\d+)?)\s*(M€|Md€|k€|M\$|US\$))"),
-        re_euro("(-?" + ip() + R"((?:[,.]\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:[,.]\d+)?))"),
-        re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
-        re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
-        re_chf("(-?" + ip() + R"((?:[,.]\d+)?)\s*CHF\b)"),
-        re_percent("(-?" + ip() + R"()(?:[,.](\d+))?\s*%)"),
-        re_num_unit(
-            "(-?" + ip() +
-            R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|Go|Mo|Ko|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
-        re_num("(-?" + ip() + R"()(?:[,.](\d+))?)") {
+    FrTables()
+        : re_million_euro("(-?" + ip() + R"((?:[,.]\d+)?)\s*(M€|Md€|k€|M\$|US\$))"),
+          re_euro("(-?" + ip() + R"((?:[,.]\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:[,.]\d+)?))"),
+          re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
+          re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
+          re_chf("(-?" + ip() + R"((?:[,.]\d+)?)\s*CHF\b)"), re_percent("(-?" + ip() + R"()(?:[,.](\d+))?\s*%)"),
+          re_num_unit(
+              "(-?" + ip() +
+              R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|Go|Mo|Ko|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
+          re_num("(-?" + ip() + R"()(?:[,.](\d+))?)") {
         initialisms = {U"SNCF", U"TGV", U"RATP", U"ONU", U"UE",  U"PDG", U"TVA", U"PIB", U"SMIC", U"RSA",
                        U"CAF",  U"EDF", U"GDF",  U"AFP", U"TF1", U"BFM", U"FBI", U"CIA", U"API",  U"GPU",
                        U"CPU",  U"URL", U"PDF",  U"USB", U"GPS", U"ADN", U"IRM", U"VIP", U"USA",  U"UK",
@@ -188,8 +185,8 @@ struct FrTables {
             {U"m", {U"mètre", U"mètres"}},
         };
         const std::pair<const char*, const char32_t*> abbrevs[] = {
-            {R"(\bM\.)", U"Monsieur"},   {R"(\bMme\.?)", U"Madame"},     {R"(\bMlle\.?)", U"Mademoiselle"},
-            {R"(\bDr\.)", U"Docteur"},   {R"(\bProf\.)", U"Professeur"}, {R"(\bSt\.)", U"Saint"},
+            {R"(\bM\.)", U"Monsieur"}, {R"(\bMme\.?)", U"Madame"},     {R"(\bMlle\.?)", U"Mademoiselle"},
+            {R"(\bDr\.)", U"Docteur"}, {R"(\bProf\.)", U"Professeur"}, {R"(\bSt\.)", U"Saint"},
             {R"(\bSte\.)", U"Sainte"},
         };
         for (const auto& a : abbrevs) {
@@ -386,9 +383,7 @@ u32 normalize_fr(const u32& text) {
                 auto bad = [](uint32_t c) { return pokka_uc::is_alphanumeric(c) || c == ':'; };
                 return !some_and(prev_char(src, st), bad) && !some_and(next_char(src, en), bad);
             },
-            [&](const Match& c) {
-                return fr_speak_hm(parse_i128_or(c.str(in, 1)), parse_i128_or(c.str(in, 2)));
-            });
+            [&](const Match& c) { return fr_speak_hm(parse_i128_or(c.str(in, 1)), parse_i128_or(c.str(in, 2))); });
     }
     {
         const u32 in = s;
@@ -499,7 +494,7 @@ u32 normalize_fr(const u32& text) {
         const u32 in = s;
         s = t.re_unit.replace_all(in, [&](const Match& c) {
             return eq_ignore_ascii_case(c.str(in, 1), U"km/h") ? u32(U"kilomètres par heure")
-                                                                : u32(U"mètres par seconde");
+                                                               : u32(U"mètres par seconde");
         });
     }
     {

@@ -15,20 +15,18 @@ using pokka_re::Regex;
 
 namespace {
 
-const char32_t* const PT_ONES[] = {U"zero",     U"um",        U"dois",      U"três",   U"quatro",
-                                   U"cinco",    U"seis",      U"sete",      U"oito",   U"nove",
-                                   U"dez",      U"onze",      U"doze",      U"treze",  U"quatorze",
-                                   U"quinze",   U"dezesseis", U"dezessete", U"dezoito", U"dezenove"};
-const char32_t* const PT_TENS[] = {U"",          U"dez",     U"vinte",   U"trinta",  U"quarenta",
+const char32_t* const PT_ONES[] = {U"zero",     U"um",     U"dois",      U"três",      U"quatro",  U"cinco",   U"seis",
+                                   U"sete",     U"oito",   U"nove",      U"dez",       U"onze",    U"doze",    U"treze",
+                                   U"quatorze", U"quinze", U"dezesseis", U"dezessete", U"dezoito", U"dezenove"};
+const char32_t* const PT_TENS[] = {U"",          U"dez",      U"vinte",   U"trinta",  U"quarenta",
                                    U"cinquenta", U"sessenta", U"setenta", U"oitenta", U"noventa"};
-const char32_t* const PT_HUNDREDS[] = {U"",          U"cento",      U"duzentos",   U"trezentos", U"quatrocentos",
+const char32_t* const PT_HUNDREDS[] = {U"",           U"cento",      U"duzentos",   U"trezentos",  U"quatrocentos",
                                        U"quinhentos", U"seiscentos", U"setecentos", U"oitocentos", U"novecentos"};
-const char32_t* const PT_MONTHS[] = {U"",      U"janeiro", U"fevereiro", U"março",   U"abril",
-                                     U"maio",  U"junho",   U"julho",     U"agosto",  U"setembro",
-                                     U"outubro", U"novembro", U"dezembro"};
-const char* const PT_LETTERS[26] = {"á",  "bê", "cê", "dê",   "é",   "efe",    "gê",      "agá", "i",
-                                    "jota", "cá", "ele", "eme", "ene", "ó",      "pê",      "quê", "erre",
-                                    "esse", "tê", "u",  "vê",  "dáblio", "xis", "ípsilon", "zê"};
+const char32_t* const PT_MONTHS[] = {U"",      U"janeiro", U"fevereiro", U"março",   U"abril",    U"maio",    U"junho",
+                                     U"julho", U"agosto",  U"setembro",  U"outubro", U"novembro", U"dezembro"};
+const char* const PT_LETTERS[26] = {"á",    "bê", "cê",  "dê",  "é",      "efe", "gê",      "agá", "i",
+                                    "jota", "cá", "ele", "eme", "ene",    "ó",   "pê",      "quê", "erre",
+                                    "esse", "tê", "u",   "vê",  "dáblio", "xis", "ípsilon", "zê"};
 
 u32 pt_digits_to_words(const u32& s) {
     std::vector<u32> parts;
@@ -207,17 +205,17 @@ struct PtTables {
 
     static std::string ip() { return R"((?:\d{1,3}(?:[.\s\u{00a0}]\d{3})+|\d+))"; }
 
-    PtTables() :
-        re_brl_range(R"(R\$\s*()" + ip() + R"((?:,\d+)?)\s*[-–—]\s*()" + ip() + R"((?:,\d+)?))"),
-        re_brl(R"((-?)R\$\s*()" + ip() + R"((?:,\d+)?))"),
-        re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
-        re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
-        re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
-        re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
-        re_num_unit(
-            "(-?" + ip() +
-            R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
-        re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
+    PtTables()
+        : re_brl_range(R"(R\$\s*()" + ip() + R"((?:,\d+)?)\s*[-–—]\s*()" + ip() + R"((?:,\d+)?))"),
+          re_brl(R"((-?)R\$\s*()" + ip() + R"((?:,\d+)?))"),
+          re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
+          re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
+          re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
+          re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
+          re_num_unit(
+              "(-?" + ip() +
+              R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
+          re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
         units_sp = {
             {U"°C", {U"grau Celsius", U"graus Celsius"}},
             {U"℃", {U"grau Celsius", U"graus Celsius"}},
@@ -250,8 +248,9 @@ struct PtTables {
             {U"m", {U"metro", U"metros"}},
         };
         const std::pair<const char*, const char32_t*> abbrevs[] = {
-            {R"(\bUS\$)", U"dólares americanos"}, {R"(\bSr\.)", U"Senhor"},   {R"(\bSra\.)", U"Senhora"},
-            {R"(\bDr\.)", U"Doutor"},             {R"(\bDra\.)", U"Doutora"}, {R"((?i)\betc\.)", U"etcétera"},
+            {R"(\bUS\$)", U"dólares americanos"}, {R"(\bSr\.)", U"Senhor"},
+            {R"(\bSra\.)", U"Senhora"},           {R"(\bDr\.)", U"Doutor"},
+            {R"(\bDra\.)", U"Doutora"},           {R"((?i)\betc\.)", U"etcétera"},
         };
         for (const auto& a : abbrevs) {
             re_abbrevs.emplace_back(std::make_unique<Regex>(a.first), u32(a.second));
@@ -344,8 +343,8 @@ u32 pt_decimal_to_words(const u32& num_s) {
     u32 val;
     if (sn.fp) {
         const u32& fp = *sn.fp;
-        u32 tail = (fp.size() <= 2 && !starts_with(fp, U"0")) ? pt_int_to_words(parse_i128_or(fp))
-                                                                : pt_digits_to_words(fp);
+        u32 tail =
+            (fp.size() <= 2 && !starts_with(fp, U"0")) ? pt_int_to_words(parse_i128_or(fp)) : pt_digits_to_words(fp);
         val = head + U" vírgula " + tail;
     } else {
         val = head;
@@ -397,8 +396,8 @@ u32 normalize_pt(const u32& text) {
     {
         const u32 in = s;
         s = t.re_h_range.replace_all(in, [&](const Match& c) {
-            return pt_int_to_words(parse_i128_or(c.str(in, 1))) + U" a " + pt_int_to_words(parse_i128_or(c.str(in, 2))) +
-                   U" horas";
+            return pt_int_to_words(parse_i128_or(c.str(in, 1))) + U" a " +
+                   pt_int_to_words(parse_i128_or(c.str(in, 2))) + U" horas";
         });
     }
     {
@@ -444,20 +443,9 @@ u32 normalize_pt(const u32& text) {
 
     // Numeric ranges & fractions/math
     s = normalize_numeric_ranges(s, U"a", false, pt_decimal_to_words);
-    static const MathFracWords PT_MATH = {"e meio",
-                                          "meio",
-                                          "um quarto",
-                                          "três quartos",
-                                          "um terço",
-                                          "dois terços",
-                                          "mais",
-                                          "menos",
-                                          "vezes",
-                                          "por",
-                                          "igual a",
-                                          "mais ou menos",
-                                          "maior ou igual a",
-                                          "menor ou igual a"};
+    static const MathFracWords PT_MATH = {
+        "e meio", "meio",  "um quarto", "três quartos", "um terço",      "dois terços",      "mais",
+        "menos",  "vezes", "por",       "igual a",      "mais ou menos", "maior ou igual a", "menor ou igual a"};
     s = normalize_fractions_and_math(s, PT_MATH, true);
 
     // Currencies (R$ before $!)
@@ -530,7 +518,7 @@ u32 normalize_pt(const u32& text) {
         const u32 in = s;
         s = t.re_unit_standalone.replace_all(in, [&](const Match& c) {
             return eq_ignore_ascii_case(c.str(in, 1), U"km/h") ? u32(U"quilômetros por hora")
-                                                                : u32(U"metros por segundo");
+                                                               : u32(U"metros por segundo");
         });
     }
 

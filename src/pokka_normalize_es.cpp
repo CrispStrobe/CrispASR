@@ -15,23 +15,22 @@ using pokka_re::Regex;
 
 namespace {
 
-const char32_t* const ES_ONES[] = {
-    U"cero",       U"uno",          U"dos",         U"tres",       U"cuatro",     U"cinco",
-    U"seis",       U"siete",        U"ocho",        U"nueve",      U"diez",       U"once",
-    U"doce",       U"trece",        U"catorce",     U"quince",     U"dieciséis",  U"diecisiete",
-    U"dieciocho",  U"diecinueve",   U"veinte",      U"veintiuno",  U"veintidós",  U"veintitrés",
-    U"veinticuatro", U"veinticinco", U"veintiséis", U"veintisiete", U"veintiocho", U"veintinueve"};
+const char32_t* const ES_ONES[] = {U"cero",        U"uno",        U"dos",         U"tres",       U"cuatro",
+                                   U"cinco",       U"seis",       U"siete",       U"ocho",       U"nueve",
+                                   U"diez",        U"once",       U"doce",        U"trece",      U"catorce",
+                                   U"quince",      U"dieciséis",  U"diecisiete",  U"dieciocho",  U"diecinueve",
+                                   U"veinte",      U"veintiuno",  U"veintidós",   U"veintitrés", U"veinticuatro",
+                                   U"veinticinco", U"veintiséis", U"veintisiete", U"veintiocho", U"veintinueve"};
 const char32_t* const ES_TENS[] = {U"",          U"diez",    U"veinte",  U"treinta", U"cuarenta",
                                    U"cincuenta", U"sesenta", U"setenta", U"ochenta", U"noventa"};
-const char32_t* const ES_HUNDREDS[] = {U"",           U"ciento",       U"doscientos", U"trescientos",
-                                       U"cuatrocientos", U"quinientos", U"seiscientos", U"setecientos",
-                                       U"ochocientos", U"novecientos"};
-const char32_t* const ES_MONTHS[] = {U"",      U"enero",   U"febrero",    U"marzo",   U"abril",
-                                     U"mayo",  U"junio",   U"julio",      U"agosto",  U"septiembre",
+const char32_t* const ES_HUNDREDS[] = {U"",           U"ciento",      U"doscientos",  U"trescientos", U"cuatrocientos",
+                                       U"quinientos", U"seiscientos", U"setecientos", U"ochocientos", U"novecientos"};
+const char32_t* const ES_MONTHS[] = {U"",        U"enero",     U"febrero",  U"marzo",  U"abril",
+                                     U"mayo",    U"junio",     U"julio",    U"agosto", U"septiembre",
                                      U"octubre", U"noviembre", U"diciembre"};
-const char* const ES_LETTERS[26] = {"a",  "be", "ce", "de",   "e",   "efe",  "ge",        "hache", "i",
-                                    "jota", "ka", "ele", "eme", "ene", "o",    "pe",        "cu",    "erre",
-                                    "ese",  "te", "u",  "uve", "doble uve", "equis", "i griega", "zeta"};
+const char* const ES_LETTERS[26] = {"a",    "be", "ce",  "de",  "e",         "efe",   "ge",       "hache", "i",
+                                    "jota", "ka", "ele", "eme", "ene",       "o",     "pe",       "cu",    "erre",
+                                    "ese",  "te", "u",   "uve", "doble uve", "equis", "i griega", "zeta"};
 
 u32 es_apocopate(const u32& w) {
     if (ends_with(w, U"veintiuno")) {
@@ -229,16 +228,16 @@ struct EsTables {
 
     static std::string ip() { return R"((?:\d{1,3}(?:[.\s\u{00a0}]\d{3})+|\d+))"; }
 
-    EsTables() :
-        re_million_euro("(-?" + ip() + R"((?:,\d+)?)\s*(M€|Md€|k€))"),
-        re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
-        re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
-        re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
-        re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
-        re_num_unit(
-            "(-?" + ip() +
-            R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
-        re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
+    EsTables()
+        : re_million_euro("(-?" + ip() + R"((?:,\d+)?)\s*(M€|Md€|k€))"),
+          re_euro("(-?" + ip() + R"((?:,\d+)?)\s*€|(-?)€\s*()" + ip() + R"((?:,\d+)?))"),
+          re_dollar(R"((-?)(?:US)?\$\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*(?:US)?\$)"),
+          re_pound(R"((-?)£\s*()" + ip() + R"((?:[,.]\d+)?)|(-?)" + ip() + R"((?:[,.]\d+)?)\s*£)"),
+          re_percent("(-?" + ip() + R"((?:[,.]\d+)?)\s*%)"),
+          re_num_unit(
+              "(-?" + ip() +
+              R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
+          re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
         units_sp = {
             {U"°C", {U"grado Celsius", U"grados Celsius"}},
             {U"℃", {U"grado Celsius", U"grados Celsius"}},
@@ -354,8 +353,8 @@ u32 es_decimal_to_words(const u32& num_s) {
     u32 val;
     if (sn.fp) {
         const u32& fp = *sn.fp;
-        u32 tail = (fp.size() <= 2 && !starts_with(fp, U"0")) ? es_int_to_words(parse_i128_or(fp))
-                                                                : es_digits_to_words(fp);
+        u32 tail =
+            (fp.size() <= 2 && !starts_with(fp, U"0")) ? es_int_to_words(parse_i128_or(fp)) : es_digits_to_words(fp);
         val = head + U" coma " + tail;
     } else {
         val = head;
@@ -407,8 +406,8 @@ u32 normalize_es(const u32& text) {
     {
         const u32 in = s;
         s = t.re_h_range.replace_all(in, [&](const Match& c) {
-            return es_int_to_words(parse_i128_or(c.str(in, 1))) + U" a " + es_int_to_words(parse_i128_or(c.str(in, 2))) +
-                   U" horas";
+            return es_int_to_words(parse_i128_or(c.str(in, 1))) + U" a " +
+                   es_int_to_words(parse_i128_or(c.str(in, 2))) + U" horas";
         });
     }
     {
@@ -443,20 +442,9 @@ u32 normalize_es(const u32& text) {
 
     // Numeric ranges & fractions/math
     s = normalize_numeric_ranges(s, U"a", false, es_decimal_to_words);
-    static const MathFracWords ES_MATH = {"y medio",
-                                          "medio",
-                                          "un cuarto",
-                                          "tres cuartos",
-                                          "un tercio",
-                                          "dos tercios",
-                                          "más",
-                                          "menos",
-                                          "por",
-                                          "por",
-                                          "es igual a",
-                                          "más menos",
-                                          "mayor o igual a",
-                                          "menor o igual a"};
+    static const MathFracWords ES_MATH = {
+        "y medio", "medio", "un cuarto", "tres cuartos", "un tercio", "dos tercios",     "más",
+        "menos",   "por",   "por",       "es igual a",   "más menos", "mayor o igual a", "menor o igual a"};
     s = normalize_fractions_and_math(s, ES_MATH, true);
 
     // Currencies
@@ -534,7 +522,7 @@ u32 normalize_es(const u32& text) {
         const u32 in = s;
         s = t.re_unit_standalone.replace_all(in, [&](const Match& c) {
             return eq_ignore_ascii_case(c.str(in, 1), U"km/h") ? u32(U"kilómetros por hora")
-                                                                : u32(U"metros por segundo");
+                                                               : u32(U"metros por segundo");
         });
     }
 

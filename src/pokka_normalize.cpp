@@ -1376,7 +1376,9 @@ u32 normalize_short_model_codes(const u32& text, const HardTextLang& cfg) {
             auto bad = [](uint32_t c) { return pokka_uc::is_alphanumeric(c); };
             return !some_and(prev_char(src, st), bad) && !some_and(next_char(src, en), bad);
         },
-        [&](const Match& c) { return cfg.spell_letters(c.str(text, 1)) + U" " + cfg.int_to_words(parse_i128_or(c.str(text, 2))); });
+        [&](const Match& c) {
+            return cfg.spell_letters(c.str(text, 1)) + U" " + cfg.int_to_words(parse_i128_or(c.str(text, 2)));
+        });
 }
 
 } // namespace norm

@@ -117,7 +117,8 @@ bool cjk_num_boundary_ok(const u32& src, size_t start, size_t end) {
     bool bad_prev_char =
         some_and(prev_char(src, start), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c) || c == '.'; });
     bool bad_prev_latin_sp = start >= 2 && ws(src[start - 1]) && pokka_uc::is_ascii_alpha(src[start - 2]);
-    bool bad_next_char = some_and(next_char(src, end), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c) || c == '.'; });
+    bool bad_next_char =
+        some_and(next_char(src, end), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c) || c == '.'; });
     bool bad_next_sp_latin = end + 1 < src.size() && ws(src[end]) && pokka_uc::is_ascii_alpha(src[end + 1]);
     return !bad_prev_char && !bad_prev_latin_sp && !bad_next_char && !bad_next_sp_latin;
 }
@@ -154,9 +155,8 @@ u32 normalize_cjk_chinese(const u32& text, bool is_yue) {
     auto W = [&](const i128& v) { return cjk_int_to_words(v, is_yue); };
 
     // 1. Year ranges & ISO dates & 4-digit years
-    u32 s = re.yr_range.replace_all(text, [&](const Match& c) {
-        return digits_str(c.str(text, 1)) + U"到" + digits_str(c.str(text, 2)) + U"年";
-    });
+    u32 s = re.yr_range.replace_all(
+        text, [&](const Match& c) { return digits_str(c.str(text, 1)) + U"到" + digits_str(c.str(text, 2)) + U"年"; });
     {
         const u32 in = s;
         s = replace_bounded(
@@ -256,8 +256,9 @@ u32 normalize_cjk_chinese(const u32& text, bool is_yue) {
         s = replace_bounded(
             re.unit, in,
             [](const u32& src, size_t st, size_t en) {
-                return !some_and(prev_char(src, st), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c) || c == '.'; }) &&
-                       !some_and(next_char(src, en), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c); });
+                return !some_and(prev_char(src, st), [](uint32_t c) {
+                    return pokka_uc::is_ascii_alnum(c) || c == '.';
+                }) && !some_and(next_char(src, en), [](uint32_t c) { return pokka_uc::is_ascii_alnum(c); });
             },
             [&](const Match& c) {
                 u32 k = c.str(in, 2);
@@ -310,9 +311,7 @@ u32 normalize_cjk_chinese(const u32& text, bool is_yue) {
                 auto bad = [](uint32_t c) { return pokka_uc::is_ascii_alnum(c) || c == '/' || c == '.'; };
                 return !some_and(prev_char(src, st), bad) && !some_and(next_char(src, en), bad);
             },
-            [&](const Match& c) {
-                return W(parse_i128_or(c.str(in, 2))) + U"分之" + W(parse_i128_or(c.str(in, 1)));
-            });
+            [&](const Match& c) { return W(parse_i128_or(c.str(in, 2))) + U"分之" + W(parse_i128_or(c.str(in, 1))); });
     }
 
     // 8. Numeric ranges (10-20 -> 十到二十)
