@@ -127,3 +127,19 @@ features with absolute magnitude above 1024. This prevents extreme
 finite values from overflowing intermediate float32 operations. Normal
 teacher final-norm features and trained head weights should be far below
 that bound; failure should be investigated, not silently clipped.
+
+## Exercising native correction without training
+
+For a known public test clip, append `--correction-fixture correction.gguf`
+to the extractor's `probe` command. This opt-in fixture encodes the first two
+teacher IDs in its weights. Keep it private for private audio. It needs at
+least three frames, three teacher tokens and a permitted token outside the
+first three IDs. It uses no learned parameters. A fixed convolution emits
+the prefill seed, a matching proposal and a deliberately wrong proposal,
+with blanks separating the IDs. All subsequent rows predict blank.
+
+Run the same clip and teacher with the benchmark's
+`--draft head --head correction.gguf --widths 8` flags. The CI check requires
+the entire shadow replay to match greedy, including EOS, and all four pairs
+to show three draft IDs, two proposals, one acceptance and one correction.
+The all-blank smoke runs separately. Neither run measures generalization.

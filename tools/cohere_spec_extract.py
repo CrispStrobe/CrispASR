@@ -429,6 +429,8 @@ def parse_args(argv=None):
         if cmd == "probe":
             p.add_argument("--audio", type=Path, required=True, help="local PCM WAV for qualification only")
             p.add_argument("--audio-sha256", required=True)
+            p.add_argument("--correction-fixture", type=Path,
+                           help="write a synthetic shadow head encoding two probe IDs and a deliberate error")
         if cmd == "extract":
             p.add_argument("--manifest", type=Path, required=True)
             p.add_argument("--output", type=Path, required=True, help="new private output directory")
@@ -475,6 +477,9 @@ def main(argv=None):
                 base.update(qualification_only=True, audio_sha256=args.audio_sha256,
                             frames=len(features), tokens=len(targets),
                             eos_verified=True, ctc_feasible=True)
+                if args.correction_fixture:
+                    from cohere_spec_draft import correction_fixture
+                    base["correction_fixture"] = correction_fixture(base, targets, args.correction_fixture)
                 print(json.dumps(base, indent=2, allow_nan=False))
             else:
                 extract(args, native, base, loaded)

@@ -457,6 +457,35 @@ def synthetic_head(manifest, output):
     return {"head_sha256": digest_file(output), "synthetic_only": True, "description": "all blank, not trained"}
 
 
+def correction_fixture(identity, targets, output):
+    """Emit [seed, match, mismatch] for one known probe, independent of audio."""
+    require(len(targets) >= 3 and identity["frames"] >= 3, "probe needs at least three tokens and frames")
+    v = identity["vocab_size"]
+    forbidden = set(identity["forbidden_ids"])
+    prefix = [int(x) for x in targets[:3]]
+    require(all(0 <= x < v and x not in forbidden for x in prefix), "invalid probe prefix")
+    wrong = next((x for x in range(v) if x not in forbidden and x not in prefix), None)
+    require(wrong is not None, "no distinct allowed correction test token")
+    ids = prefix[:2] + [wrong]
+    provenance = json.dumps([identity, ids], sort_keys=True).encode()
+    c = Contract(identity["input_dim"], 4, 1, 11, v, identity["teacher_sha256"],
+                 identity["tokenizer_sha256"], hashlib.sha256(provenance).hexdigest(), "MIT").validate()
+    w = {k: np.zeros(s, dtype=np.float32) for k, s in c.shapes().items()}
+    # A constant input with left zero padding has a single rising edge.
+    # Delay that edge by 0, 2 and 4 rows, keeping blanks between repeated IDs.
+    w["input.bias"].fill(1)
+    w["blk.0.norm.weight"].fill(1)
+    w["blk.0.pw.bias"].fill(-1)  # cancel residual
+    w["output.bias"][v] = 1
+    for channel, token in enumerate(ids):
+        center = c.kernel_size // 2 - 2 * channel
+        w["blk.0.dw.weight"][channel, center - 1:center + 1] = [-1, 1]
+        w["blk.0.pw.weight"][channel, channel] = 4
+        w["output.weight"][token, channel] = 1
+    write_gguf(output, c, w, synthetic=True)
+    return {"head_sha256": digest_file(output), "synthetic_only": True, "pattern": "seed-match-mismatch"}
+
+
 def read_weights_npz(path, c):
     # Exact expected names and headers, no untrusted pickle.
     expected = c.validate().shapes()

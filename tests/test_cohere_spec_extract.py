@@ -169,6 +169,10 @@ class ExtractTest(unittest.TestCase):
         self.assertTrue(result["eos_verified"])
         self.assertEqual(result["frames"], 2)
         self.assertEqual(result["tokens"], 2)
+        self.assertNotIn("correction_fixture", result)
+        failed = self.run_tool("probe", ["--audio", str(path), "--audio-sha256", row["audio_sha256"],
+                                         "--correction-fixture", str(self.output)], success=False)
+        self.assertIn("at least three tokens", failed.stderr)
         self.assertFalse(self.output.exists())
 
     def test_known_exclusions(self):

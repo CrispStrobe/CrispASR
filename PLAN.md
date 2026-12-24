@@ -1,6 +1,6 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
+**Claimed by Codex — SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
 live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -120,8 +120,13 @@ unchanged. No external weights are included or fetched.
   exact shadow pairs each at K=8, all-blank head, zero proposals), linked
   independent fixture parity, oracle/alignment regression and actual
   one-epoch PyTorch synthetic training/export. See
-  [receipt](docs/validation/cohere-spec-head-20261223.md). Re-run after the
-  overflow bound, corpus preparation and actual stage-API probe changes.
+  [receipt](docs/validation/cohere-spec-head-20261223.md). The [follow-up on 12486cc8](https://github.com/CrispStrobe/CrispASR/actions/runs/51478060579)
+  passed all three jobs after the overflow bound, corpus preparation and
+  stage-API probe changes. This covers the focused build and all-blank path.
+- [ ] SPEC-04/05 nonblank qualification. The synthetic correction fixture
+  must produce exactly two proposals, one acceptance and one correction,
+  with greedy token and EOS parity on both teachers at K=8. Keep this
+  separate from held-out draft quality and production timing.
 - [x] Add real-audio, non-training stage-API probe and strict Mini LibriSpeech
   local manifest preparation with speaker-disjoint split gate; six synthetic
   FFmpeg tests pass. See [pilot plan and documented rights sources](docs/validation/cohere-spec-data-pilot.md)

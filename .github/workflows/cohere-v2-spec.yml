@@ -118,19 +118,27 @@ jobs:
           audio_sha="$(sha256sum samples/jfk.wav | cut -d' ' -f1)"
           python3 tools/cohere_spec_extract.py probe --lib build/lib/libcohere-v2-spec-probe.so \
             --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
-            --audio samples/jfk.wav --audio-sha256 "$audio_sha" > spec-results/extraction-probe.json
+            --audio samples/jfk.wav --audio-sha256 "$audio_sha" --correction-fixture correction.gguf > spec-results/extraction-probe.json
           python3 tools/cohere_spec_draft.py synthetic-head --manifest spec-results/teacher-identity.json \
             --output synthetic-head.gguf
           build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
           device_label="$(lscpu | grep -m1 '^Model name:' | cut -d: -f2-)"
-          python3 tools/benchmark_cohere_spec.py --lib build/lib/libcohere-v2-spec-probe.so \
-            --model "$MODEL" --model-revision "$REV" --build-revision "$(git rev-parse HEAD)" \
-            --build-label "$build_label" --device cpu --device-label "$device_label" --quant q8_0 \
-            --language en --threads 4 --audio samples/jfk.wav --runs 3 --warmups 1 \
-            --draft head --head synthetic-head.gguf --widths 8 --output spec-results/synthetic-head
+          benchmark_head() {
+            python3 tools/benchmark_cohere_spec.py --lib build/lib/libcohere-v2-spec-probe.so \
+              --model "$MODEL" --model-revision "$REV" --build-revision "$(git rev-parse HEAD)" \
+              --build-label "$build_label" --device cpu --device-label "$device_label" --quant q8_0 \
+              --language en --threads 4 --audio samples/jfk.wav --runs 3 --warmups 1 \
+              --draft head --head "$1.gguf" --widths 8 --output "spec-results/$1"
+          }
+          benchmark_head synthetic-head
           # An all-blank head only validates compatibility and fallback, not acceleration.
           jq -e '.complete and .pass and all(.pairs[]; .assessment.draft_tokens == 0 and .assessment.accepted == 0)' \
             spec-results/synthetic-head/report.json
+          benchmark_head correction
+          # Seed comes from prefill. Accept one proposal, reject the next, then resume greedy.
+          jq -e '.complete and .pass and (.pairs | length == 4) and all(.pairs[];
+            .assessment | .draft_tokens == 3 and .proposed == 2 and .accepted == 1 and .corrections == 1)' \
+            spec-results/correction/report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

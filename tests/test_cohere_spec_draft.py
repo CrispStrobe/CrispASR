@@ -154,6 +154,28 @@ class ContractTests(unittest.TestCase):
             self.assertTrue(np.all(y.argmax(-1) == 5))
             self.assertEqual(draft.ctc_collapse(y.argmax(-1), 5), [])
 
+    def test_correction_fixture(self):
+        identity = dict(input_dim=4, vocab_size=6, teacher_sha256="11"*32, tokenizer_sha256="22"*32,
+                        forbidden_ids=[0, 1, 5], frames=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "correction.gguf"
+            for targets in ([2, 3], [2, 3, 5], [2, 3, 4]):
+                with self.assertRaises(ValueError):
+                    draft.correction_fixture(identity, targets, path)
+                self.assertFalse(path.exists())
+            result = draft.correction_fixture(identity, [2, 2, 3], path)
+            self.assertEqual(result["head_sha256"], draft.digest_file(path))
+            meta, w = parse_gguf(path)
+            self.assertEqual(meta[draft.PREFIX + "synthetic_only"], 1)
+            c = draft.Contract(4, 4, 1, 11, 6, "11"*32, "22"*32,
+                               meta[draft.PREFIX + "provenance_sha256"], "MIT")
+            for n in (3, 20, 1024):
+                features = np.random.default_rng(n).normal(size=(n, 4))
+                ids = draft.reference(c, w, features).argmax(-1)
+                self.assertEqual(draft.ctc_collapse(ids, 6), [2, 2, 4])
+            with self.assertRaises(FileExistsError):
+                draft.correction_fixture(identity, [2, 2, 3], path)
+
 
 class ManifestTests(unittest.TestCase):
     def setUp(self):
