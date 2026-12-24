@@ -46,6 +46,8 @@ TEST_CASE("moss_tts setters/accessors tolerate a NULL context", "[unit][moss-tts
     REQUIRE(moss_tts_audio_vocab_size(nullptr) == 0);
     REQUIRE(moss_tts_sampling_rate(nullptr) == 0);
     REQUIRE(moss_tts_codec_loaded(nullptr) == false);
+    REQUIRE(moss_tts_is_voice_generator(nullptr) == false);
+    REQUIRE(moss_tts_model_synth_params(nullptr).audio_repetition_penalty == 1.0f);
     SUCCEED("moss_tts setters/accessors tolerated a NULL ctx.");
 }
 

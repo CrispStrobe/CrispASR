@@ -1,4 +1,5 @@
-// crispasr_backend_moss_tts.cpp — CLI adapter for MOSS-TTS-v1.5 (MossTTSDelay).
+// crispasr_backend_moss_tts.cpp — CLI adapter for MOSS-TTS-v1.5 and
+// MOSS-VoiceGenerator (both MossTTSDelay).
 //
 // Two-GGUF runtime: the Qwen3-8B backbone (from --model) plus a companion
 // transformer RVQ codec (from --codec-model, or a sibling "<stem>-codec.gguf",
@@ -163,7 +164,7 @@ public:
         if (!ctx_ || text.empty())
             return {};
         prepare_voice(params);
-        moss_tts_synth_params sp = moss_tts_synth_default_params();
+        moss_tts_synth_params sp = moss_tts_model_synth_params(ctx_);
         sp.seed = params.seed;
         // A single --temperature knob scales both text and audio sampling when set.
         if (params.temperature > 0.0f) {
@@ -208,12 +209,17 @@ public:
         if (params.tts_repetition_penalty >= 0.0f)
             sp.audio_repetition_penalty = params.tts_repetition_penalty;
         std::string lang;
-        if (!params.language.empty() && params.language != "auto") {
+        // MOSS-VoiceGenerator has no language input; it reads the text's.
+        const bool voice_generator = moss_tts_is_voice_generator(ctx_);
+        if (!voice_generator && !params.language.empty() && params.language != "auto") {
             lang = crispasr_iso_to_english_lang(params.language);
             sp.language = lang.c_str();
         }
         if (!params.tts_instruct.empty())
             sp.instruction = params.tts_instruct.c_str();
+        else if (voice_generator && !params.no_prints)
+            fprintf(stderr, "crispasr[moss-tts]: MOSS-VoiceGenerator needs a voice description: pass --instruct "
+                            "\"...\", or every run picks another voice\n");
 
         int n = 0;
         float* pcm = moss_tts_synthesize(ctx_, text.c_str(), &sp, &n);

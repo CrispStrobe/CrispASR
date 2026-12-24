@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "unicode_categ.h"
+
 namespace core_bpe {
 
 // GPT-2 byte → unicode codepoint table. Built lazily on first call.
@@ -435,6 +437,89 @@ inline std::vector<std::string> qwen_pretokenize(const std::string& text, int ma
         }
         out.push_back(text.substr(i, 1));
         ++i;
+    }
+    return out;
+}
+
+// Qwen2/3's pre-tokenizer regex over Unicode codepoints:
+//   (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|
+//    ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+// qwen_pretokenize() above counts every non-ASCII byte as a letter, which joins
+// CJK and typographic punctuation, full-width digits and combining marks to the
+// word before them. The tokenizer's NFC step is not applied here.
+inline std::vector<std::string> qwen_pretokenize_unicode(const std::string& text) {
+    struct sym {
+        size_t pos;
+        uint32_t cp;
+        uint8_t cat;
+    };
+    std::vector<sym> cps;
+    cps.reserve(text.size() + 1);
+    for (size_t i = 0; i < text.size();) {
+        const size_t pos = i;
+        const uint32_t cp = core_unicode::utf8_next(text.data(), text.size(), i);
+        cps.push_back({pos, cp, core_unicode::category(cp)});
+    }
+    const size_t n = cps.size();
+    cps.push_back({text.size(), 0, core_unicode::CAT_C});
+
+    auto letter = [&](size_t k) { return k < n && core_unicode::is_letter(cps[k].cat); };
+    auto number = [&](size_t k) { return k < n && core_unicode::is_number(cps[k].cat); };
+    auto space = [&](size_t k) { return k < n && core_unicode::is_space(cps[k].cat); };
+    auto newline = [&](size_t k) { return k < n && (cps[k].cp == '\r' || cps[k].cp == '\n'); };
+    auto lower = [&](size_t k) { return k < n && cps[k].cp < 0x80 ? std::tolower((int)cps[k].cp) : 0; };
+
+    std::vector<std::string> out;
+    size_t i = 0;
+    auto take = [&](size_t end) {
+        out.push_back(text.substr(cps[i].pos, cps[end].pos - cps[i].pos));
+        i = end;
+    };
+    while (i < n) {
+        if (cps[i].cp == '\'') {
+            const int a = lower(i + 1), b = lower(i + 2);
+            if (a == 's' || a == 't' || a == 'm' || a == 'd') {
+                take(i + 2);
+                continue;
+            }
+            if ((a == 'r' && b == 'e') || (a == 'v' && b == 'e') || (a == 'l' && b == 'l')) {
+                take(i + 3);
+                continue;
+            }
+        }
+        size_t j = i;
+        if (!newline(j) && !letter(j) && !number(j))
+            ++j;
+        if (letter(j)) {
+            while (letter(j))
+                ++j;
+            take(j);
+            continue;
+        }
+        if (number(i)) {
+            take(i + 1);
+            continue;
+        }
+        j = cps[i].cp == ' ' ? i + 1 : i;
+        const size_t punctuation = j;
+        while (j < n && !space(j) && !letter(j) && !number(j))
+            ++j;
+        if (j > punctuation) {
+            while (newline(j))
+                ++j;
+            take(j);
+            continue;
+        }
+        // Only whitespace is left: up to its last newline, else all but the last
+        // character when a word follows, else all of it.
+        size_t last_newline = n;
+        for (j = i; space(j); ++j)
+            if (newline(j))
+                last_newline = j;
+        if (last_newline < n)
+            take(last_newline + 1);
+        else
+            take(j < n && j - i >= 2 ? j - 1 : j);
     }
     return out;
 }

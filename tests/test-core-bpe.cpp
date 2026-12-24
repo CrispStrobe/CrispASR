@@ -204,8 +204,8 @@ struct SpmFixture {
     std::unordered_map<std::string, int32_t> vocab;
     std::unordered_map<std::string, int32_t> merges;
     SpmFixture() {
-        vocab = {{"a", 1}, {"b", 2}, {"c", 3}, {kLower, 10}, {kLower + "a", 11},
-                 {"ab", 20}, {kLower + "ab", 21}, {"abc", 30}};
+        vocab = {{"a", 1},   {"b", 2}, {"c", 3}, {kLower, 10}, {kLower + "a", 11}, {"ab", 20}, {kLower + "ab", 21},
+                 {"abc", 30}};
         // "left right", lowest rank merges first.
         merges = {{kLower + " a", 0}, {"a b", 1}, {kLower + "a b", 2}, {"ab c", 3}};
     }
@@ -291,5 +291,27 @@ TEST_CASE("qwen_pretokenize matches the Qwen2 / Llama-3 regex", "[bpe][pretokeni
         INFO(c.in);
         CHECK(core_bpe::qwen_pretokenize(c.in) == c.qwen);
         CHECK(core_bpe::qwen_pretokenize(c.in, 3) == c.llama3);
+    }
+}
+
+// Pieces from the published Qwen3 tokenizer.json (Hugging Face `tokenizers`).
+// The byte version joins the punctuation, digits and marks below to the word
+// before them, which gave MOSS-TTS other prompt ids than the original.
+TEST_CASE("qwen_pretokenize_unicode splits non-ASCII text like the Qwen regex", "[bpe][pretokenize]") {
+    using V = std::vector<std::string>;
+    const std::pair<const char*, V> cases[] = {
+        {"不行了。\n</user_inst>", {"不行了", "。\n", "</", "user", "_inst", ">"}},
+        {"「大」、了", {"「大", "」、", "了"}},
+        {"„Größe“ – 5 €", {"„Größe", "“", " –", " ", "5", " €"}},
+        {"２０年", {"２", "０", "年"}},
+        {"حالك؟", {"حالك", "؟"}},
+        {"a  \n \n  b", {"a", "  \n \n", " ", " b"}},
+        {"I'LL don't 'x", {"I", "'LL", " don", "'t", " '", "x"}},
+        {"tail  ", {"tail", "  "}},
+        {"", {}},
+    };
+    for (const auto& c : cases) {
+        INFO(c.first);
+        CHECK(core_bpe::qwen_pretokenize_unicode(c.first) == c.second);
     }
 }

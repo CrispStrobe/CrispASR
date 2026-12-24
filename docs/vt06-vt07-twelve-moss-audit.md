@@ -32,3 +32,20 @@ VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EO
 - Ships as a single unsharded `model.safetensors` with the same `configuration_moss_tts.py` / `modeling_moss_tts.py` delay-transformer family already implemented in CrispASR's MOSS-TTS runtime.
 - Separate model lane from voice-cloning TTS: takes natural-language voice descriptions to generate synthetic reference audio (must keep EU AI Act Art. 50(4) synthetic-voice provenance/watermarking intact and expose zero emotion-recognition heads).
 - **Conversion & publication receipt (2026-12-21, VPS)**: converted via `models/convert-moss-tts-to-gguf.py` with **343/343** exact tensor accounting (`backbone: 310`, `audio_embed: 16`, `audio_head: 16`, `text_head: 1`) → `moss-voicegenerator-f16.gguf` (`3.94 GB`), published at [`cstr/MOSS-VoiceGenerator-GGUF`](https://huggingface.co/cstr/MOSS-VoiceGenerator-GGUF).
+- **F16 parity (2026-12-24, Linux x86_64, 4 vCPUs, CPU only)**, published F16 against the original in PyTorch float32, two English prompts and one Chinese:
+  - Prompt ids are the same, plus the audio-start token that the runtime appends and the original generates first. The Chinese prompt first came out two ids longer: the tokenizer took every non-ASCII byte for a letter, so `。` before a line break was split differently. Fixed for this model, MOSS-TTS v1.5 and MOSS-TTS-Local; the new splitter agrees with the published tokenizer's regex on 60,000 random texts of characters assigned up to Unicode 3.2.
+  - Fed the original's own codes for 60 steps per prompt: last hidden state cosine at least 0.9999998, largest logit difference 0.015, the same top choice in 180/180 text and 2,879/2,880 audio decisions.
+  - Free greedy generation with the model's repetition penalty of 1.1, 183 frames each: the English prompts give identical codes. The Chinese one is identical for 29 frames and then splits on a near-tie (17.7929 against 17.7923).
+  - Sampling: on the original's logits, 200,000 draws per case match its probabilities to 0.2 percentage points in six cases.
+- **Sampling defaults**: this model gets its authors' settings (1.5 / 0.6 / 50 / 1.1). Before, it ran with those of MOSS-TTS v1.5. The repetition penalty now counts codebooks 2 to 16 together, as in the original.
+- **Voice descriptions (F16, CPU, seed 7)**, transcribed with Whisper tiny:
+
+| Description | Median pitch | Length (speech) | Transcript |
+|---|---|---|---|
+| Tavern owner, loud and deep older man | 250 Hz | 12.9 s (4.2 s) | `stranger` heard as `strainer`, `tale` as `tail` |
+| Bright, high-pitched young girl | 381 Hz | 12.8 s (4.0 s) | `tale` heard as `tail` |
+| Clear, neutral | 179 Hz | 2.7 s (2.3 s) | exact |
+| Tired, hoarse old voice (Chinese) | 226 Hz | 5.9 s (3.9 s) | one wrong character (`妖` for `腰`) |
+
+  One take each, so this shows that the description changes the voice and the words come out, not how well a description is met. Takes can hold long pauses. Lengths vary a lot between seeds for the same text: 88 frames on average over 32 seeds here (standard deviation 26), 74 over 11 seeds of the original (25).
+- **Not checked**: Metal and CUDA, the Q8_0 and Q4_K files, and cloning a generated voice with another backend.

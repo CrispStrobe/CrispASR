@@ -1121,6 +1121,15 @@ constexpr Entry k_registry[] = {
      "moss-tts-v1.5-codec.gguf",
      "https://huggingface.co/cstr/moss-tts-v1.5-GGUF/resolve/main/moss-tts-v1.5-codec.gguf",
      "~3.4 GB"},
+    // MOSS-VoiceGenerator (1.7B, arch "moss-tts"): makes up a voice from
+    // --instruct. Apache-2.0, same codec as MOSS-TTS-v1.5. F16 is what was
+    // compared with the original.
+    {"moss-voicegenerator", "moss-voicegenerator-f16.gguf",
+     "https://huggingface.co/cstr/MOSS-VoiceGenerator-GGUF/resolve/main/moss-voicegenerator-f16.gguf",
+     "~4.2 GB",
+     "moss-tts-v1.5-codec.gguf",
+     "https://huggingface.co/cstr/moss-tts-v1.5-GGUF/resolve/main/moss-tts-v1.5-codec.gguf",
+     "~3.4 GB"},
     // MOSS-TTS-Local-Transformer-v1.5 (4B, arch "moss-tts-local"): Qwen3-4B
     // backbone + MOSS-Audio-Tokenizer-v2 codec (48 kHz stereo, decode-only
     // companion). Apache-2.0. Default = F16 backbone: the acceptance target

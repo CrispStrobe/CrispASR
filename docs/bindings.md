@@ -438,7 +438,7 @@ so there is nothing TTS-specific per wrapper:
   owned by the call; copy it in the callback if you need to keep it.
 - `set_voice(path, ref_text?)` — `path` is a preset/baked-voice name
   **or** a `*.wav` clone reference (`ref_text` required for a WAV);
-  `set_instruct(...)` for qwen3-tts VoiceDesign.
+  `set_instruct(...)` for qwen3-tts VoiceDesign and MOSS-VoiceGenerator.
 
 For cloning backends whose reference encode is expensive (irodori, indextts),
 the encoded conditioning is cached automatically (content-addressed on the

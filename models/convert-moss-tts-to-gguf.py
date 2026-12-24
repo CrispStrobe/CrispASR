@@ -260,7 +260,7 @@ def write_backbone_gguf(model_dir: Path, config: dict, out_path: Path,
     print(f"  Audio: n_vq={n_vq}, audio_vocab={audio_vocab_size}(+1 pad), vocab={vocab_size}")
 
     writer = GGUFWriter(str(out_path), "moss-tts", use_temp_file=True)
-    writer.add_name("MOSS-TTS-v1.5")
+    writer.add_name("MOSS-VoiceGenerator" if n_vq == 16 and lc.get("hidden_size") == 2048 else "MOSS-TTS-v1.5")
 
     # Backbone (Qwen3) hparams
     writer.add_uint32("moss_tts.llm.hidden_size", int(lc.get("hidden_size", 4096)))
