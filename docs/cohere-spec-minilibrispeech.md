@@ -78,8 +78,43 @@ selecting the final checkpoint with validation, follow the
 [separate evaluation protocol](cohere-spec-draft-training.md#independent-test-evaluation).
 Do not tune hyperparameters or repeatedly select checkpoints on test metrics.
 
-Only expand to [full LibriSpeech](https://openslr.org/12/) train-clean-100
-if the pilot yields credible real accept/replay improvements. Keep untouched
+## Larger training corpus and learning curves
+
+Every held-out utterance in the first pilot contained tokens absent from its
+compact training vocabulary. `--corpus librispeech-100` replaces the two Mini
+LibriSpeech trees with [LibriSpeech](https://openslr.org/12/) train-clean-100
+(251 readers) and dev-clean. Mini LibriSpeech is a subset of LibriSpeech, so
+do not combine the two corpora. Verify the archives against the publisher's
+`md5sum.txt` before computing the SHA-256 pins.
+
+Reserve test readers that no earlier run has used. `--exclude-test-speakers`
+takes a comma-separated list and fails if a listed reader is absent. The
+first pilot used readers 61, 121, 237, 260, 672 and 908.
+
+```sh
+python3 tools/prepare_cohere_minilibrispeech.py --corpus librispeech-100 \
+  --train-dir /data/LibriSpeech/train-clean-100 \
+  --val-dir /data/LibriSpeech/dev-clean \
+  --test-dir /data/LibriSpeech/test-clean \
+  --train-archive-sha256 "$TRAIN_ARCHIVE_SHA256" \
+  --val-archive-sha256 "$DEV_ARCHIVE_SHA256" \
+  --test-archive-sha256 "$TEST_ARCHIVE_SHA256" \
+  --exclude-test-speakers 61,121,237,260,672,908 \
+  --teacher-sha256 "$TEACHER_SHA256" --rights-attestation "$RIGHTS_REVIEW" \
+  --ffmpeg /usr/bin/ffmpeg --output local-private-100 \
+  --max-train 4000 --max-val 80 --max-test 68
+```
+
+Extract the teacher features once, then cut nested training subsets. Each
+subset keeps all validation and test rows and records its parent digest.
+Train one head per manifest and compare them on validation only.
+
+```sh
+python3 tools/cohere_spec_subset.py --manifest local-private-corpus/manifest.json \
+  --train 128 500 1500
+```
+
+Keep untouched
 LibriSpeech test sets and an out-of-domain holdout, e.g. separately licensed
 meeting speech [AMI](https://groups.inf.ed.ac.uk/ami/corpus/) (CC BY 4.0) or
 owner-consented conversational audio. Separate all recording/speaker groups,
