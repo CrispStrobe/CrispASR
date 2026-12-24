@@ -144,6 +144,19 @@ TEST_CASE("num2words-es: expansion and separators", "[unit][num2words-es]") {
     REQUIRE(core_num2words_es::expand("Hola") == "Hola");
 }
 
+TEST_CASE("num2words-fr: numbers past the largest scale word are read digit by digit", "[unit][num2words-fr]") {
+    // 13 to 15 digits (ISBN, EAN) used to read past the end of the word table.
+    CHECK(core_num2words_fr::expand("9783161484100") ==
+          "neuf sept huit trois un six un quatre huit quatre un zéro zéro");
+    CHECK(core_num2words_fr::expand("200000000000") == "deux cent milliards");
+}
+
+TEST_CASE("num2words-es: numbers past the largest scale word are read digit by digit", "[unit][num2words-es]") {
+    CHECK(core_num2words_es::expand("9783161484100") ==
+          "nueve siete ocho tres uno seis uno cuatro ocho cuatro uno cero cero");
+    CHECK(core_num2words_es::expand("200000000000") == "doscientos mil millones");
+}
+
 TEST_CASE("num2words-fr: the currency unit is spoken", "[unit][num2words-fr]") {
     REQUIRE(core_num2words_fr::expand("\u20ac50") == "cinquante euros");
     REQUIRE(core_num2words_fr::expand("50\u20ac") == "cinquante euros");
