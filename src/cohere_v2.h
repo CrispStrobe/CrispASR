@@ -117,6 +117,12 @@ int cohere_v2_build_prompt(struct cohere_v2_context* ctx, const char* language, 
 int32_t* cohere_v2_decode_greedy(struct cohere_v2_context* ctx, const float* enc, int T_enc, const int32_t* prompt,
                                  int n_prompt, int max_new_tokens, int* out_n, float** out_logits, int* out_n_steps);
 
+// Test/benchmark entry point for an independently produced UTF-8 draft.
+struct crispasr_spec_external_result;
+bool cohere_v2_spec_external(struct cohere_v2_context* ctx, const float* pcm, int n_samples,
+                             const char* language, const char* text, int width,
+                             struct crispasr_spec_external_result* result);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,6 +1,6 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-10 independent test split and checkpoint-bound evaluation; SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
+**Claimed by Codex — SPEC-08 external draft qualification (four combinations); SPEC-10 independent test split and checkpoint-bound evaluation; SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
 live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -36,8 +36,10 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   cancellation. Test mixed lengths, early EOS and divergent rejections vs
   isolated runs. Measure throughput, tail latency and peak memory.
 - [ ] **SPEC-08 — External drafts.** Independently implement text retokenization
-  for Parakeet v3 → Qwen3-ASR. Check model attribution, EN/DE parity and total
-  cost including both encoders. No AGPL code or runtime dependency.
+  for Parakeet v3 and Granite TurboCTC → Qwen3-ASR 1.7B and Cohere 2B.
+  Check model attribution, EN/DE parity and total cost including both encoders.
+  Granite TurboCTC may use the official Apache-2.0 reference in qualification
+  until a native port is available. No AGPL code or runtime dependency.
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.
@@ -48,6 +50,21 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
   and an immediate opt-out. Keep unmeasured combinations off.
+
+**SPEC-08 implementation (2026-12-24).** Added a qualification-only native
+external transcript adapter, bounded target retokenization with lossless
+round-trip and control-token exclusion, existing Cohere shadow verification,
+and a separate Qwen multi-row causal verifier using the existing KV graph.
+Keep the production last-row Qwen path unchanged. All four combinations run
+against model-free mock stages in local tests; schedule a four-way resident
+EN/DE CPU matrix on the pinned registered Qwen3-ASR 1.7B Q4_K and Cohere 2B
+Q8_0 checkpoints. Parakeet v3 uses the native CC BY 4.0 checkpoint;
+Granite TurboCTC uses the official Apache-2.0 Transformers reference only
+until a native TurboCTC port exists. The test records the two encoders' costs,
+target token/EOS parity, accepted/proposed rows, corrections, immutable
+model/data revision and file hashes. Native Granite port, wider real corpus,
+tuned A/B and actual production end-to-end timings remain open. No SpecSpeech
+source or AGPL dependency used. See [protocol](docs/spec-external.md).
 
 **SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
 `CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
