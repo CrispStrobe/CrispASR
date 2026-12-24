@@ -316,6 +316,18 @@ inline bool continues_number(const std::string& text, size_t i) {
     return i + 1 < text.size() && (text[i] == '.' || text[i] == ',' || text[i] == ':') && is_digit(text[i + 1]);
 }
 
+// A capitalised word comes next, which in German is a noun.
+inline bool noun_follows(const std::string& text, size_t i) {
+    if (i + 1 >= text.size() || text[i] != ' ')
+        return false;
+    const unsigned char c = (unsigned char)text[i + 1];
+    if (c == 0xC3 && i + 2 < text.size()) {
+        const unsigned char d = (unsigned char)text[i + 2]; // Ä Ö Ü
+        return d == 0x84 || d == 0x96 || d == 0x9C;
+    }
+    return c >= 'A' && c <= 'Z';
+}
+
 inline void append_token(std::string& out, const std::string& words) {
     if (!out.empty() && out.back() != ' ')
         out += ' ';
@@ -524,8 +536,10 @@ inline std::string expand(const std::string& text) {
                     const int dy = detail::parse_uint(text, i, dlen);
                     const int mo = detail::parse_uint(text, mstart, mlen);
                     const std::string w = detail::last_word(out);
-                    const bool cue = w == "am" || w == "vom" || w == "zum" || w == "dem" || w == "den" || w == "der" ||
-                                     w == "bis" || continues_ordinal();
+                    // "der 2.4. Version": a noun follows, so the number belongs to it.
+                    const bool article = w == "dem" || w == "den" || w == "der";
+                    const bool cue = w == "am" || w == "vom" || w == "zum" || w == "bis" || continues_ordinal() ||
+                                     (article && !detail::noun_follows(text, mp + 1));
                     if (cue && mo >= 1 && mo <= 12 && dy >= 1 && dy <= kDays[mo]) {
                         append_date(dy, mo, 0);
                         i = mp + 1;

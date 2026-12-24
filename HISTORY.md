@@ -3,6 +3,8 @@
 - `expand()` in `num2words_de.h`, `num2words_fr.h` and `num2words_es.h` read past the
   end of the word table for them, for example for an ISBN. They are now read digit
   by digit, like longer ones and like Russian.
+- German reads dates, times, ranges, fractions and prices naturally (#753). A
+  noun after "der 2.4." keeps it from being read as a date.
 
 ## 2026-12-23 — Faster matrix products in browser builds, default off
 

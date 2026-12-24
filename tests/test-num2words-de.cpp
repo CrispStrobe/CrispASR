@@ -221,6 +221,8 @@ TEST_CASE("num2words-de: dates without a year", "[unit][num2words-de]") {
         CHECK(expand(s).find("Dezember") == std::string::npos);
     CHECK(expand("Kapitel 3.4. lesen").find("April") == std::string::npos);
     CHECK(expand("ab 1.2.3").find("Februar") == std::string::npos);
+    CHECK(expand("in der 2.4. Version").find("April") == std::string::npos);
+    CHECK(expand("der 3.4. Übung").find("April") == std::string::npos);
 }
 
 TEST_CASE("num2words-de: dates and fractions before punctuation", "[unit][num2words-de]") {
