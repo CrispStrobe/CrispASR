@@ -3458,7 +3458,11 @@ extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float
     draft.tag = "spec-external";
     draft.external_result = result;
     auto encode = [&](const std::string& str) {
-        return core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), c->m.spm_tok2id, c->m.merge_rank);
+        const auto& m = c->m;
+        auto ids = core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), m.spm_tok2id, m.merge_rank);
+        if (m.hp.start_token != m.hp.bos && m.hp.start_token != m.hp.eos)
+            escape_start_space(ids, m.hp.start_token, m.vocab, m.spm_vocab_types, m.spm_tok2id);
+        return ids;
     };
     auto decode = [&](const core_spec_decode::Tokens& ids) {
         std::vector<std::string> pieces;

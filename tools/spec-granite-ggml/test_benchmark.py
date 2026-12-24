@@ -32,6 +32,7 @@ class TestNativeGranite(unittest.TestCase):
 #include <cstdlib>
 static int ctx;
 extern "C" void* granite5_open(const char*, int t) { return t == 4 ? &ctx : nullptr; }
+extern "C" int granite5_repacked(void*) { return 147; }
 extern "C" void granite5_close(void*) {}
 extern "C" const char* granite5_transcribe(void* p, const float* pcm, int n) {
     if (p != &ctx || !pcm || n <= 0 || std::getenv("MOCK_NULL")) return nullptr;
@@ -64,6 +65,7 @@ extern "C" const char* granite5_transcribe(void* p, const float* pcm, int n) {
             self.assertEqual(runner.main(self.args), 0)
         report = self.report()
         self.assertTrue(report["complete"] and report["pass"])
+        self.assertEqual(report["granite_repacked"], 147)
         self.assertEqual(len(report["pairs"]), 32)
         self.assertEqual({(s["target"], s["language"], s["width"]) for s in report["summary"]},
                          {(t, l, w) for t in ("qwen", "cohere") for l in ("en", "de") for w in (8, 16)})

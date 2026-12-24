@@ -5,6 +5,7 @@
 #include "decode.h"
 #include "frontend.h"
 
+#include "core/gguf_loader.h"
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -29,20 +30,22 @@ constexpr int hidden = 1024, heads = 8, dim = 128, window = 128, vocab = 16384;
 constexpr size_t nodes = 4096;
 
 struct Model {
-    Context weights{nullptr, ggml_free};
     std::unique_ptr<gguf_context, decltype(&gguf_free)> file{nullptr, gguf_free};
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu{nullptr, ggml_backend_free};
     std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> arena{nullptr, ggml_gallocr_free};
+    struct Weights {
+        core_gguf::WeightLoad load;
+        ~Weights() { core_gguf::free_weights(load); }
+    } weights;
+    int repacked = 0;
     int threads;
     std::string result;
 
     Model(const char* path, int n) : threads(n) {
         if (!path || n < 1 || n > 64 || std::ifstream(path, std::ios::binary | std::ios::ate).tellg() != 505663136)
             throw std::invalid_argument("expected the pinned multilingual Q8_0 model and 1..64 threads");
-        ggml_context* ctx = nullptr;
-        file.reset(gguf_init_from_file(path, {false, &ctx}));
-        weights.reset(ctx);
-        if (!file || !weights || gguf_get_n_tensors(file.get()) != 520)
+        file.reset(core_gguf::open_metadata(path));
+        if (!file || gguf_get_n_tensors(file.get()) != 520)
             throw std::runtime_error("invalid Granite GGUF");
         auto key = gguf_find_key(file.get(), "general.architecture");
         if (key < 0 || gguf_get_kv_type(file.get(), key) != GGUF_TYPE_STRING ||
@@ -53,10 +56,29 @@ struct Model {
         if (!cpu || !arena)
             throw std::runtime_error("CPU initialization failed");
         ggml_backend_cpu_set_n_threads(cpu.get(), n);
+        // Only 2-D linear operands are safe to repack. In particular Shaw's
+        // Q8 table is read by get_rows and must retain its original layout.
+        auto linear_only = [](const char* name, void*) {
+            const std::string key(name);
+            if (key == "enc.input_linear.weight" || key == "enc.ctc_proj.weight" || key == "enc.ctc_bypass.weight")
+                return true;
+            if (key.rfind("enc.blocks.", 0) != 0)
+                return false;
+            for (const char* suffix : {".linear1.weight", ".linear2.weight", ".attn.q.weight", ".attn.kv.weight",
+                                       ".attn.out.weight", ".conv.pointwise1.weight", ".conv.pointwise2.weight"}) {
+                const size_t n = std::strlen(suffix);
+                if (key.size() >= n && key.compare(key.size() - n, n, suffix) == 0)
+                    return true;
+            }
+            return false;
+        };
+        if (!core_gguf::load_weights_repack(path, cpu.get(), linear_only, nullptr, "granite5", weights.load, &repacked))
+            throw std::runtime_error("Granite weights failed to load");
     }
 
     Tensor get(const std::string& name, int a, int b = 1, int c = 1, ggml_type type = GGML_TYPE_F32) const {
-        auto* t = ggml_get_tensor(weights.get(), name.c_str());
+        auto it = weights.load.tensors.find(name);
+        auto* t = it == weights.load.tensors.end() ? nullptr : it->second;
         if (!t || !t->data || t->type != type || t->ne[0] != a || t->ne[1] != b || t->ne[2] != c || t->ne[3] != 1)
             throw std::runtime_error("missing or incompatible tensor " + name);
         return t;
@@ -249,6 +271,10 @@ extern "C" void* granite5_open(const char* path, int threads) {
         std::fprintf(stderr, "granite5_open: %s\n", e.what());
         return nullptr;
     }
+}
+
+extern "C" int granite5_repacked(void* handle) {
+    return handle ? static_cast<Model*>(handle)->repacked : -1;
 }
 
 extern "C" void granite5_close(void* handle) {

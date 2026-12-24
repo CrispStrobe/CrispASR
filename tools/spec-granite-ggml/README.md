@@ -1,0 +1,80 @@
+# Granite Speech 5 TurboCTC CPU qualification
+
+This standalone library implements the multilingual IBM 470M TurboCTC encoder and greedy
+CTC decoding on CrispASR's ggml submodule. It runs only in the SPEC-08 tests. It does
+not change the product ABI, model registry, or the default greedy transcription path.
+
+The graph consumes stacked log-mel and delta features, runs 16 Conformer blocks with
+128-frame local Shaw attention, downsamples in the first two blocks and feeds back
+the tied CTC posterior after block eight. The GGUF tokenizer supplies the special
+token types and byte fallback alphabet. The CPU loader repacks eligible linear weights
+when available. Relative position tables must stay in their ordinary layout for
+`get_rows`. The model, backend and graph allocation arena remain resident.
+A single handle processes one clip at a time. Use 16 kHz mono float PCM from
+1,120 through 560,000 samples.
+
+## Inputs and licences
+
+- [IBM Granite Speech 5 TurboCTC](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc/tree/1dd23f46f6d4e6eae2531982ba2e33220086dd97)
+  and the [vladers multilingual conversion](https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF/tree/88845afaa7beadca4b9ec545df0dd7332349ab88)
+  declare Apache-2.0. Only the exact Q8_0 file is tested. The Python entry points verify
+  the checkpoint hash before handing its path to the test library.
+- The [#754 probe](https://github.com/CrispStrobe/CrispASR/tree/ba9e624d5c69228d720cf6f4e3212377b2fdc1a4/tools/spec-granite-native)
+  builds MIT transcribe.cpp separately. No third-party implementation or model weights
+  are copied into this graph. The reference stays in its own process.
+- See the [external draft receipt](../../docs/validation/spec-external-cpu-20261224.md)
+  for Qwen, Cohere and the JFK and German test inputs. Additional speech comes from
+  [Google FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd)
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The input conversion
+  stores the float WAVs as PCM16. Reports record the original and converted identities.
+
+## Running
+
+Start from a recursive checkout on Linux. The [focused workflow](../../.github/workflows/spec-granite-ggml.yml)
+has the complete acquisition, build, and verification commands. Model-free controls
+only need the checked-out sources, C++17, CMake, Ninja, Python and NumPy.
+
+```sh
+PORT=tools/spec-granite-ggml
+cmake -S "$PORT" -B native-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
+cmake --build native-build -j 4
+ctest --test-dir native-build --output-on-failure --no-tests=error
+python "$PORT/test_parity.py"
+python "$PORT/test_benchmark.py"
+```
+
+With the models and audio from that workflow, run these checks separately.
+
+1. `parity.py` requires a passing IBM comparison bound to the same reference
+   executable. It replays the pinned English and German FLEURS clips, comparing
+   the 320-channel features, input projection, every block output, intermediate
+   logits and injection, and final logits. The temporary dumps are deleted.
+   The numerical regression limits are 0.0001 maximum absolute feature error and
+   5% relative RMS error at each subsequent stage. Quantized matmuls can differ
+   between kernels. Collapsed IDs must match exactly, and text must match both
+   references after trimming outer whitespace. The report also counts frame argmax
+   differences. Dumping never occurs during the timed comparison.
+2. `benchmark.py` uses the pinned JFK and German WAVs and the #748 verification
+   library. It checks every target token and termination against the greedy run,
+   and rejects fallback-only runs, changing drafts, and missing measurements.
+   It times the whole draft including features and decoding. The ratio is greedy
+   stage time divided by speculative stage time, including both encoders and
+   retokenization. A value above one favors speculation. The duplicate prefill
+   used to reset Qwen for the comparison is excluded. No production path is timed.
+3. For an optional broader diagnostic, download the two pinned FLEURS test Parquet
+   shards under `parquet-data/{en_us,de_de}/test-00000-of-00001.parquet`, naming
+   the local files `en_us.parquet` and `de_de.parquet`. Run `audit.py --help` for the
+   local paths. It selects eight more distinct short recordings per language in
+   file order, excluding the two qualification IDs. It compares all three draft
+   transcripts, retaining mismatches for inspection. It measures agreement,
+   independently of ground-truth accuracy. It never qualifies a target or changes a gate.
+4. The workflow runs `check_targets.py` on those 16 clips once per target at K=16.
+   The test requires actual proposals, matching IDs and EOS. A fallback-only
+   replay fails even if the final tokens match. The script checks the hashes of
+   both Parquet shards before reading them with PyArrow. There is no latency
+   acceptance criterion for these single runs. See the
+   [local measurements](../../docs/validation/spec-granite-cpu-20261224.md).
+
+For debugging only, `CRISPASR_GGUF_REPACK=0` disables the shared loader's packing.
+It affects the target as well, so use the initial unpacked draft build with the
+same target probe to isolate the effect of the draft loader.

@@ -27,6 +27,8 @@ def granite_library(path):
     lib = C.CDLL(str(path.resolve()))
     lib.granite5_open.argtypes = [C.c_char_p, C.c_int]
     lib.granite5_open.restype = C.c_void_p
+    lib.granite5_repacked.argtypes = [C.c_void_p]
+    lib.granite5_repacked.restype = C.c_int
     lib.granite5_close.argtypes = [C.c_void_p]
     lib.granite5_close.restype = None
     lib.granite5_transcribe.argtypes = [C.c_void_p, C.POINTER(C.c_float), C.c_int]
@@ -115,6 +117,7 @@ def main(argv=None):
         if not drafter:
             raise RuntimeError("Granite load failed")
         try:
+            report["granite_repacked"] = lib.granite5_repacked(drafter)
             for kind in ("qwen", "cohere"):
                 run_target(kind, paths[kind], lib, drafter, native, clips, report, save)
         finally:
