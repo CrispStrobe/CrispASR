@@ -61,6 +61,7 @@ public:
     std::vector<std::string> tokens(const std::string& span, bool use_vanilla = false, const Options& opt = {});
 
 private:
+    void process_odori_features(std::vector<Feature>& features); // utils.py, needs re-analysis
     struct Impl;
     std::unique_ptr<Impl> d_;
 };

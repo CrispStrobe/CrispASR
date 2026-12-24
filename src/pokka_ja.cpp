@@ -758,12 +758,7 @@ void modify_acc_after_chaining(std::vector<Feature>& fs) {
 }
 
 // Passes not ported yet: always identity. The parity tool runs the oracle with the same set disabled.
-// clang-format off
-const char* const kUnported[] = {
-    "process_odori_features",
-    "kaomoji",
-};
-// clang-format on
+const char* const kUnported[] = {""}; // every pass is ported (kept as an explicit, empty list)
 
 // ---- P: _apply_original_rule_before_chaining ---------------------------------------------------------------
 void apply_original_rule_before_chaining(std::vector<Feature>& njd, bool modify_numeral_reading) {
@@ -1088,7 +1083,11 @@ std::string lower_ascii(std::string s) {
 } // namespace
 
 std::vector<std::string> unported_passes() {
-    return std::vector<std::string>(std::begin(kUnported), std::end(kUnported));
+    std::vector<std::string> out;
+    for (const char* p : kUnported)
+        if (*p)
+            out.push_back(p);
+    return out;
 }
 
 std::vector<std::string> fullcontext_tokens(const std::vector<std::string>& labels) {
@@ -1317,6 +1316,50 @@ u32 normalize_unknown_itaiji(Mecab* mecab, const u32& text) {
     return text;
 }
 
+// U: detect_odori_unit (-1 = None)
+int detect_odori_unit(const std::string& read) {
+    std::string seion;
+    for (char32_t c : U(read)) {
+        const std::string ch = S(u32(1, c));
+        auto it = tables::map_seion_char_map().find(ch);
+        seion += it == tables::map_seion_char_map().end() ? ch : it->second;
+    }
+    const auto moras = split_kana_mora(seion);
+    const int n = (int)moras.size();
+    if (n < 2)
+        return -1;
+    for (int period = 1; period <= n / 2; period++) {
+        bool eq = true;
+        for (int k = 0; k < period; k++)
+            eq &= moras[n - period * 2 + k] == moras[n - period + k];
+        if (eq)
+            return period;
+    }
+    return -1;
+}
+
+std::string repeat(const std::string& s, size_t n) {
+    std::string out;
+    for (size_t k = 0; k < n; k++)
+        out += s;
+    return out;
+}
+
+void make_plain_noun(Feature& f) {
+    f.pos = "名詞";
+    f.pos_group1 = "一般";
+    f.pos_group2 = f.pos_group3 = f.ctype = f.cform = "*";
+}
+
+// _kaomoji.py find_kaomoji_parts only starts at characters outside the Han / Hiragana / Katakana scripts (">＞눈ᓀ/(（ʕ"
+// and the _PAIRS openers "(（⎛꒰₍ʕ∪⎝|｜"), so for Pokka's Japanese-script spans it never finds a kaomoji and the
+// kaomoji path of run_frontend is not taken. Guard the assumption instead of silently diverging.
+void assert_no_kaomoji_trigger(const u32& text) {
+    for (char32_t c : text)
+        if (in_set(c, U">＞눈ᓀ/(（ʕ⎛꒰₍∪⎝|｜"))
+            throw std::logic_error("pokka_ja: kaomoji detection is not ported (input outside Japanese script)");
+}
+
 // ---- Analyzer ----------------------------------------------------------------------------------------------
 struct Analyzer::Impl {
     Mecab mecab;
@@ -1490,6 +1533,7 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
     // I: run_frontend -- the pre-normalizers and the kaomoji path are not ported yet (kUnported); for Pokka's
     // Japanese-script spans they are verified not to fire (tools/pokka_ja_parity.py corpus run).
     u32 t = U(text);
+    assert_no_kaomoji_trigger(t);
     if (!skipped(&opt, "normalize_kanji_iteration_marks"))
         t = normalize_kanji_iteration_marks(t);
     if (!skipped(&opt, "normalize_unknown_itaiji"))
@@ -1555,7 +1599,259 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         retreat_acc_nuc(f);
     if (!skipped(&opt, "modify_acc_after_chaining"))
         modify_acc_after_chaining(f);
+    if (!skipped(&opt, "process_odori_features"))
+        process_odori_features(f);
     return f;
+}
+
+// U: process_odori_features (with jtalk: the re-analysis runs OpenJTalk.run_frontend(kanji), i.e. restore_unknown_
+// katakana=False, modify_numeral_reading=True)
+void Analyzer::process_odori_features(std::vector<Feature>& f) {
+    auto is_dancing = [](const std::string& orig) {
+        if (orig.empty())
+            return false;
+        for (char32_t c : U(orig))
+            if (c != U'々')
+                return false;
+        return true;
+    };
+    auto is_odoriji = [](const std::string& orig) { // set(orig) <= {...}: "" is True
+        for (char32_t c : U(orig))
+            if (!in_set(c, U"ゝゞヽヾ"))
+                return false;
+        return true;
+    };
+    auto is_kanji_token = [](const Feature& t) {
+        if (t.pos == "記号")
+            return false;
+        for (char32_t c : U(t.orig))
+            if (is_cjk_ideograph(c))
+                return true;
+        return false;
+    };
+    auto is_single_kanji_token = [](const Feature& t) {
+        const u32 o = U(t.orig);
+        return t.pos != "記号" && o.size() == 1 && is_cjk_ideograph(o[0]);
+    };
+    auto reanalyze = [&](const std::string& kanji) { return run_njd_from_mecab(run_mecab(kanji), false, true); };
+    auto split_small = [](const std::string& s) { // the odoriji helper's own split: ャュョァィゥェォ (no ヮ)
+        const u32 c = U(s);
+        std::vector<std::string> out;
+        for (size_t k = 0; k < c.size();) {
+            if (k + 1 < c.size() && in_set(c[k + 1], U"ャュョァィゥェォ")) {
+                out.push_back(S(c.substr(k, 2)));
+                k += 2;
+            } else {
+                out.push_back(S(u32(1, c[k])));
+                k++;
+            }
+        }
+        return out;
+    };
+    auto process_odoriji = [&](Feature& odori, const Feature& prev) {
+        static const std::map<std::string, std::string> dakuten = {
+            {"カ", "ガ"},     {"キ", "ギ"},     {"ク", "グ"},     {"ケ", "ゲ"},     {"コ", "ゴ"},     {"サ", "ザ"},
+            {"シ", "ジ"},     {"ス", "ズ"},     {"セ", "ゼ"},     {"ソ", "ゾ"},     {"タ", "ダ"},     {"チ", "ヂ"},
+            {"ツ", "ヅ"},     {"テ", "デ"},     {"ト", "ド"},     {"ハ", "バ"},     {"ヒ", "ビ"},     {"フ", "ブ"},
+            {"ヘ", "ベ"},     {"ホ", "ボ"},     {"か", "が"},     {"き", "ぎ"},     {"く", "ぐ"},     {"け", "げ"},
+            {"こ", "ご"},     {"さ", "ざ"},     {"し", "じ"},     {"す", "ず"},     {"せ", "ぜ"},     {"そ", "ぞ"},
+            {"た", "だ"},     {"ち", "ぢ"},     {"つ", "づ"},     {"て", "で"},     {"と", "ど"},     {"は", "ば"},
+            {"ひ", "び"},     {"ふ", "ぶ"},     {"へ", "べ"},     {"ほ", "ぼ"},     {"キャ", "ギャ"}, {"キュ", "ギュ"},
+            {"キョ", "ギョ"}, {"シャ", "ジャ"}, {"シュ", "ジュ"}, {"ショ", "ジョ"}, {"チャ", "ヂャ"}, {"チュ", "ヂュ"},
+            {"チョ", "ヂョ"}, {"ヒャ", "ビャ"}, {"ヒュ", "ビュ"}, {"ヒョ", "ビョ"}, {"きゃ", "ぎゃ"}, {"きゅ", "ぎゅ"},
+            {"きょ", "ぎょ"}, {"しゃ", "じゃ"}, {"しゅ", "じゅ"}, {"しょ", "じょ"}, {"ちゃ", "ぢゃ"}, {"ちゅ", "ぢゅ"},
+            {"ちょ", "ぢょ"}, {"ひゃ", "びゃ"}, {"ひゅ", "びゅ"}, {"ひょ", "びょ"}};
+        static const std::map<std::string, std::string> reverse = [] {
+            std::map<std::string, std::string> r;
+            for (const auto& kv : dakuten)
+                r[kv.second] = kv.first;
+            return r;
+        }();
+        const auto read_chars = split_small(prev.read);
+        std::string pron_src = detail::strip_all(prev.pron, "’");
+        if (pron_src.empty())
+            pron_src = prev.read;
+        const auto pron_chars = split_small(pron_src);
+        if (read_chars.empty())
+            throw std::domain_error("process_odoriji: empty reading"); // Python ZeroDivisionError
+        const double mora_per_char = (double)prev.mora_size / (double)read_chars.size();
+        const std::string prev_read = read_chars.back();
+        const std::string prev_pron = pron_chars.empty() ? "" : pron_chars.back();
+        bool forced_voiced = false;
+        for (char32_t c : U(odori.orig)) {
+            if (c == U'ゞ' || c == U'ヾ') {
+                forced_voiced = true;
+                break;
+            }
+            if (c == U'ゝ' || c == U'ヽ')
+                break;
+        }
+        bool single_grapheme = true;
+        for (char32_t c : U(prev_read))
+            single_grapheme &= !tables::set_small_kana().count(S(u32(1, c)));
+        auto get_or = [](const std::map<std::string, std::string>& m, const std::string& k) {
+            auto it = m.find(k);
+            return it == m.end() || it->second.empty() ? k : it->second;
+        };
+        if (forced_voiced) {
+            odori.read = get_or(dakuten, prev_read);
+            odori.pron = get_or(dakuten, prev_pron);
+        } else if (single_grapheme) {
+            odori.read = get_or(reverse, prev_read);
+            odori.pron = get_or(reverse, prev_pron);
+        } else {
+            odori.read = prev_read;
+            odori.pron = prev_pron;
+        }
+        odori.mora_size = (int)mora_per_char; // int() truncates
+        if (odori.pos == "記号")
+            make_plain_noun(odori);
+    };
+    long i = 0;
+    while (i < (long)f.size()) {
+        if (f[i].is_reading_protected) {
+            i++;
+            continue;
+        }
+        if (is_dancing(f[i].orig)) {
+            const long start = i;
+            long end = i;
+            size_t total = 0;
+            while (end < (long)f.size() && is_dancing(f[end].orig) && !f[end].is_reading_protected) {
+                total += U(f[end].orig).size();
+                end++;
+            }
+            if (total == 1 && i > 0) {
+                const Feature* next = i + 1 < (long)f.size() ? &f[i + 1] : nullptr;
+                if (next && next->is_reading_protected)
+                    next = nullptr;
+                // needs_reanalysis(f[i], f[i-1], next)
+                bool flag = false;
+                std::string target, next_kanji;
+                bool has_next_kanji = false;
+                const Feature& prev = f[i - 1];
+                if (U(f[i].orig).size() == 1 && is_kanji_token(prev) && U(prev.orig).size() > 1) {
+                    const u32 po = U(prev.orig);
+                    if (is_cjk_ideograph(po.back())) {
+                        flag = true;
+                        target = S(u32(1, po.back()));
+                        if (next && is_single_kanji_token(*next)) {
+                            has_next_kanji = true;
+                            next_kanji = next->orig;
+                        }
+                    }
+                }
+                if (flag) {
+                    if (has_next_kanji) {
+                        std::vector<Feature> analyzed = reanalyze(target + next_kanji);
+                        if (!analyzed.empty())
+                            analyzed[0].chain_flag = 1;
+                        const long stop = std::min<long>(i + 2, (long)f.size());
+                        f.erase(f.begin() + i, f.begin() + stop);
+                        f.insert(f.begin() + i, analyzed.begin(), analyzed.end());
+                        i += (long)analyzed.size();
+                        continue;
+                    }
+                    std::vector<Feature> analyzed = reanalyze(target);
+                    if (analyzed.empty())
+                        throw std::out_of_range("process_odori_features: empty re-analysis"); // Python IndexError
+                    f[i] = analyzed[0];
+                    f[i].chain_flag = 1;
+                    make_plain_noun(f[i]);
+                    i++;
+                    continue;
+                }
+            }
+            if (i > 0 && ends_with(f[i - 1].orig, "々")) {
+                const Feature prev = f[i - 1];
+                const int period = detect_odori_unit(prev.read);
+                if (period >= 0) {
+                    const auto rr = split_kana_mora(prev.read);
+                    const auto rp = split_kana_mora(prev.pron);
+                    if ((int)rr.size() >= period && !rr.empty()) {
+                        std::string unit_read, unit_pron;
+                        for (size_t k = rr.size() - period; k < rr.size(); k++)
+                            unit_read += rr[k];
+                        for (size_t k = rp.size() >= (size_t)period ? rp.size() - period : 0; k < rp.size(); k++)
+                            unit_pron += rp[k];
+                        const int unit_mora = (prev.mora_size / (int)rr.size()) * period;
+                        for (long k = start; k < end; k++) {
+                            Feature& cur = f[k];
+                            const size_t n = U(cur.orig).size();
+                            cur.read = repeat(unit_read, n);
+                            cur.pron = repeat(unit_pron, n);
+                            cur.mora_size = unit_mora * (int)n;
+                            cur.acc = prev.acc;
+                            cur.chain_flag = 1;
+                            if (cur.pos == "記号")
+                                make_plain_noun(cur);
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            std::vector<long> normal;
+            size_t collected = 0;
+            const size_t needed = std::min<size_t>(total, 8);
+            for (long j = start - 1; j >= 0; j--) {
+                const Feature& t = f[j];
+                if (detail::one_of(t.pos, {"記号", "フィラー", "感動詞"}))
+                    break;
+                if (!is_kanji_token(t))
+                    break;
+                normal.push_back(j);
+                collected += U(t.orig).size();
+                if (collected >= needed)
+                    break;
+            }
+            std::reverse(normal.begin(), normal.end());
+            if (normal.empty()) {
+                i = end;
+                continue;
+            }
+            const bool single = normal.size() == 1 && U(f[normal[0]].orig).size() == 1;
+            std::string base_read, base_pron;
+            int base_mora = 0;
+            for (long j : normal) {
+                base_read += f[j].read;
+                base_pron += f[j].pron;
+                base_mora += f[j].mora_size;
+            }
+            const int base_acc = f[normal[0]].acc;
+            for (long j = start; j < end; j++) {
+                const size_t n = U(f[j].orig).size();
+                if (single) {
+                    f[j].read = repeat(base_read, n);
+                    f[j].pron = repeat(base_pron, n);
+                    f[j].mora_size = base_mora * (int)n;
+                } else {
+                    f[j].read = base_read;
+                    f[j].pron = base_pron;
+                    f[j].mora_size = base_mora;
+                }
+                f[j].acc = base_acc;
+                f[j].chain_flag = 1;
+                if (f[j].pos == "記号")
+                    make_plain_noun(f[j]);
+            }
+            i = end;
+        } else if (is_odoriji(f[i].orig)) {
+            if (i > 0 && f[i - 1].pos != "記号") {
+                long pi = i - 1;
+                while (pi >= 0) {
+                    if (f[pi].pos != "記号" && f[pi].mora_size > 0)
+                        break;
+                    pi--;
+                }
+                if (pi >= 0)
+                    process_odoriji(f[i], f[pi]);
+            }
+            i++;
+        } else {
+            i++;
+        }
+    }
 }
 
 std::vector<Feature> Analyzer::set_unvoiced_vowel(const std::vector<Feature>& features) {
