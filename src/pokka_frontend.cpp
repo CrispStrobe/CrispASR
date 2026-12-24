@@ -1193,19 +1193,18 @@ const char* const LATIN_LANGS[][3] = {
     {"sv", "att den det för har inte med och som till var", "äåö"},
     {"tr", "ama bir bu daha gibi ile için olan ve çok", "ğİış"},
     {"id", "adalah akan dan dari dengan ini pada tidak untuk yang", ""},
-    {"vi", "các của không một người những này trong với được",
-     "âêôăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"},
+    {"vi", "các của không một người những này trong với được", "âêôăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"},
 };
 
 const char* const FR_SKIP[] = {
-    "les",      "des",       "ces",       "mes",       "tes",      "ses",       "nos",      "vos",     "leurs",
-    "un",       "aux",       "en",        "on",        "est",      "sont",      "était",    "étaient", "nous",
-    "vous",     "ils",       "elles",     "très",      "tout",     "tous",      "dans",     "sans",    "sous",
-    "chez",     "mais",      "plus",      "moins",     "bien",     "trop",      "quand",    "dont",    "deux",
-    "trois",    "six",       "dix",       "grand",     "petit",    "bon",       "fils",     "sens",    "os",
-    "but",      "soit",      "as",        "vis",       "fier",     "fiers",     "lions",    "couvent", "président",
-    "résident", "parent",    "violent",   "négligent", "excellent", "content",  "absent",   "urgent",  "portions",
-    "éditions", "mentions",  "convient",  "affluent",  "influent", "équivalent", "coïncident", "expédient",
+    "les",      "des",      "ces",      "mes",       "tes",       "ses",        "nos",        "vos",       "leurs",
+    "un",       "aux",      "en",       "on",        "est",       "sont",       "était",      "étaient",   "nous",
+    "vous",     "ils",      "elles",    "très",      "tout",      "tous",       "dans",       "sans",      "sous",
+    "chez",     "mais",     "plus",     "moins",     "bien",      "trop",       "quand",      "dont",      "deux",
+    "trois",    "six",      "dix",      "grand",     "petit",     "bon",        "fils",       "sens",      "os",
+    "but",      "soit",     "as",       "vis",       "fier",      "fiers",      "lions",      "couvent",   "président",
+    "résident", "parent",   "violent",  "négligent", "excellent", "content",    "absent",     "urgent",    "portions",
+    "éditions", "mentions", "convient", "affluent",  "influent",  "équivalent", "coïncident", "expédient",
 };
 
 const char* const FR_ELISIONS[][2] = {
@@ -1236,9 +1235,10 @@ std::vector<std::string> split_fr_ipa(const std::string& ipa) {
 }
 
 std::vector<u32> tokenize_latin_items_fr(const u32& s) {
-    static const Regex re("\\[[^\\[\\]]+\\]\\(/[^/]+/"
-                          "\\)|<[^>\\s]{1,32}>|[A-Za-zÀ-ÖØ-öø-ÿŒœ]+(?:['-][A-Za-zÀ-ÖØ-öø-ÿŒœ]+)*|[^A-Za-zÀ-ÖØ-öø-ÿŒœ\\[<]+|"
-                          ".");
+    static const Regex re(
+        "\\[[^\\[\\]]+\\]\\(/[^/]+/"
+        "\\)|<[^>\\s]{1,32}>|[A-Za-zÀ-ÖØ-öø-ÿŒœ]+(?:['-][A-Za-zÀ-ÖØ-öø-ÿŒœ]+)*|[^A-Za-zÀ-ÖØ-öø-ÿŒœ\\[<]+|"
+        ".");
     std::vector<u32> out;
     for (const auto& m : re.find_all(s)) {
         out.push_back(m.str(s, 0));

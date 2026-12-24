@@ -150,6 +150,7 @@ struct pokka_tts_context {
     std::map<std::string, std::string> default_by_lang, default_by_variety;
     std::vector<float> cur_voice; // [T, 32]
     std::string cur_voice_id;
+    bool voice_explicit = false; // false: each synthesis uses its language / variety default preset
     std::string voice_info_buf;
     pokka_fe::Frontend fe;
     bool fe_ok = false;
@@ -1216,7 +1217,7 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
 }
 
 static void split_lang(const char* language, const char* variety, std::string& lang, std::string& var) {
-    lang = (language && *language && std::strcmp(language, "auto") != 0) ? language : "en";
+    lang = (language && *language) ? language : "en"; // "auto" is kept: the frontend detects per chunk
     var = variety ? variety : "";
     const size_t dash = lang.find_first_of("-_");
     if (dash != std::string::npos) {
@@ -1255,7 +1256,25 @@ static const voice_preset* resolve_voice(pokka_tts_context* c, const std::string
     auto it = c->default_by_lang.find(lang);
     if (it != c->default_by_lang.end())
         return find_voice(c, it->second);
-    return c->voices.empty() ? nullptr : &c->voices.front();
+    return nullptr; // like model.rs resolve_voice: no silent fallback to another language's voice
+}
+
+// Default voice for a synthesis in `lang` / `var` when no voice was chosen explicitly (PokkaTTS._resolve_voice:
+// voice None -> the language, "auto" -> detect_language(text)).
+static const voice_preset* auto_voice(pokka_tts_context* c, const std::string& lang, const std::string& var,
+                                      const char* text) {
+    const std::string key = lang == "auto" ? pokka_fe::detect_language(text ? text : "") : lang;
+    const voice_preset* v = resolve_voice(c, key, var);
+    if (!v) {
+        std::string have;
+        for (const auto& kv : c->default_by_lang)
+            have += (have.empty() ? "" : " ") + kv.first;
+        fprintf(stderr,
+                "pokka-tts: this model has no preset voice for language '%s' (preset languages: %s); pass a preset "
+                "id or clone a voice from a recording\n",
+                key.c_str(), have.c_str());
+    }
+    return v;
 }
 
 static float* to_malloc(const std::vector<float>& v, int* n) {
@@ -1285,7 +1304,7 @@ struct pokka_tts_context_params pokka_tts_context_default_params(void) {
     p.min_steps_before_eos = 6;
     p.steps_after_eos = 2;
     p.max_steps = 300;
-    p.max_tokens_per_chunk = 280;
+    p.max_tokens_per_chunk = 0; // 0: per language (default_max_tokens: 110 for yue, else 280)
     p.min_tokens_per_chunk = 25;
     p.trim_silence = true;
     p.pause_samples = 5280;
@@ -1365,11 +1384,23 @@ const char* pokka_tts_voice_info(struct pokka_tts_context* c, int i) {
 int pokka_tts_set_voice(struct pokka_tts_context* c, const char* voice, const char* variety) {
     if (!c)
         return -1;
-    const voice_preset* v = resolve_voice(c, voice ? voice : "en", variety ? variety : "");
+    if (!voice || !*voice) { // back to the per-synthesis language default
+        c->voice_explicit = false;
+        return 0;
+    }
+    std::string lang, var;
+    split_lang(voice, variety, lang, var); // "pt-BR" -> language pt + variety pt-BR
+    const voice_preset* v = find_voice(c, voice);
     if (!v)
+        v = resolve_voice(c, lang, var);
+    if (!v) {
+        fprintf(stderr, "pokka-tts: unknown voice '%s' (not a preset id, nor a language with a default voice)\n",
+                voice);
         return -1;
+    }
     c->cur_voice = v->lat;
     c->cur_voice_id = v->id;
+    c->voice_explicit = true;
     return 0;
 }
 
@@ -1406,6 +1437,7 @@ int pokka_tts_set_voice_latents(struct pokka_tts_context* c, const float* latent
         return -1;
     c->cur_voice.assign(latents, latents + (size_t)n_frames * c->LAT);
     c->cur_voice_id = "(custom)";
+    c->voice_explicit = true;
     return 0;
 }
 
@@ -1452,6 +1484,13 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         return nullptr;
     std::string lang, var;
     split_lang(language, variety, lang, var);
+    const std::vector<float>* voice = &c->cur_voice;
+    if (!c->voice_explicit) {
+        const voice_preset* v = auto_voice(c, lang, var, text);
+        if (!v)
+            return nullptr;
+        voice = &v->lat;
+    }
     std::vector<std::pair<std::string, bool>> plan;
     try {
         const size_t max_tok =
@@ -1471,7 +1510,7 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
             return nullptr;
         }
         std::vector<float> w;
-        if (!run_chunk(c, ids, c->cur_voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
+        if (!run_chunk(c, ids, *voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
             return nullptr;
         if (c->p.trim_silence)
             w = pokka_fe::trim_chunk_silence(w.data(), w.size());
