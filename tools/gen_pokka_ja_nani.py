@@ -5,7 +5,8 @@ nani_enc.onnx = six OneHotEncoders (zeros=1: unknown -> all zero) over X_COLS of
 nani_model.onnx = TreeEnsembleClassifier (BRANCH_LEQ only, post_transform NONE): per-class leaf weights summed over
 the trees, argmax. Read with the `onnx` package; the files' sha256 are pinned.
 
-  PYTHONPATH=<onnx>:<pyopenjtalk-plus> python tools/gen_pokka_ja_nani.py > src/pokka_ja_nani.h
+  PYTHONPATH=<onnx>:<pyopenjtalk-plus> python tools/gen_pokka_ja_nani.py > src/pokka_ja_nani.h &&
+      tools/format.sh --fix src/pokka_ja_nani.h
 """
 import hashlib
 import sys

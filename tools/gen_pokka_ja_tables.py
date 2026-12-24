@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate src/pokka_ja_tables.h from the installed pyopenjtalk-plus 0.4.1.post11 modules (exact by construction).
 
-  PYTHONPATH=<dir with pyopenjtalk-plus> python tools/gen_pokka_ja_tables.py > src/pokka_ja_tables.h
+  PYTHONPATH=<dir with pyopenjtalk-plus> python tools/gen_pokka_ja_tables.py > src/pokka_ja_tables.h &&
+      tools/format.sh --fix src/pokka_ja_tables.h
 
 Every module-level constant the C++ port (src/pokka_ja.cpp) reads is listed in CONSTANTS and emitted verbatim:
 frozenset[str] -> set_<name>(), dict[str, str] -> map_<name>(); special shapes have their own emitters.
