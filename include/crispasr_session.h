@@ -500,7 +500,10 @@ CRISPASR_SESSION_API int crispasr_session_set_audio_ctx(crispasr_session* s, int
 // Returns 0 on success.
 CRISPASR_SESSION_API int crispasr_session_set_hikari_refresh_stride(crispasr_session* s, int stride);
 // Set the active backend's companion codec/tokenizer model. For OmniVoice this
-// is its HiggsAudioV2 tokenizer; for Chatterbox it is S3Gen.
+// is its HiggsAudioV2 tokenizer; for Chatterbox it is S3Gen; for Pokka the Japanese
+// companions from cstr/pokka-ja-dict (call once per file: pokka-ja-dict.gguf, the
+// Open JTalk dictionary, and pokka-ja-sudachi.gguf; also found via
+// CRISPASR_POKKA_JA_DICT / CRISPASR_POKKA_JA_SUDACHI or next to the model).
 CRISPASR_SESSION_API int crispasr_session_set_codec_path(crispasr_session* s, const char* path);
 // Set the active TTS backend's voice from its native format. Chatterbox accepts
 // a conditioning GGUF or reference WAV; Pocket-TTS accepts a reference WAV or

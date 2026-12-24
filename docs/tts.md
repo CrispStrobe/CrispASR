@@ -1369,8 +1369,9 @@ fetches only for Japanese text (`--auto-download`, or an interactive yes) or whi
 readings such as 風 カゼ / フウ, word readings for kanji Open JTalk lacks) use SudachiPy 0.7.0 ported to C++ and the
 second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA_SUDACHI`), fetched together with
 the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
-sentences differ). Both companions load only on the first Japanese text. WebAssembly builds leave Japanese out to stay small;
-`-DCRISPASR_POKKA_JA=ON` adds it. Voice presets
+sentences differ). Both companions load only on the first Japanese text. Library users (C API sessions and every binding)
+pass each companion with `set_codec_path` (`crispasr_session_set_codec_path`), or use the variables / sibling
+files; only the CLI downloads. Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.
@@ -1380,6 +1381,8 @@ encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all fr
     --tts "In 2026, lightweight speech models can finally run locally." \
     -l en-GB --voice en-gb-m --seed 470 --tts-output pokka.wav
 ```
+
+WebAssembly builds leave Japanese out to stay small; `-DCRISPASR_POKKA_JA=ON` adds it.
 
 - `-l <lang>[-<VARIETY>]` — `de`, `pt-BR`, `ar-EG`, `en-GB`, …: the `<|lang|>` / `<|var|>` tokens and the default
   voice; `auto` (the default) detects the language once from the whole text (upstream: again for every chunk),
