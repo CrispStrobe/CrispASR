@@ -1311,9 +1311,10 @@ ggml_cgraph* build_graph_code_pred_kv(qwen3_tts_context* c, int n_past, int n_to
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         n_q, n_kv, hd, n_kv_grp, (int)hp.max_pos, theta, 32.0f, 1.0f, attn_scale, eps, core_attn::GQA_NATIVE,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* cur = embeds_proj;
     for (uint32_t il = 0; il < hp.cp_n_layers; il++) {
@@ -1461,7 +1462,7 @@ ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_token
     // RoPE matches HF apply_interleaved_mrope element-for-element.
     // The diff harness will flag this if the assumption is wrong on
     // a real prompt — at that point swap to ggml_rope_multi.
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1474,6 +1475,7 @@ ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_token
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_NATIVE,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     // Bucketed mode: pin K/V cache write index to runtime `positions` (via
     // ggml_set_rows) so the cached graph is correct across n_past values.

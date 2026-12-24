@@ -133,6 +133,7 @@ TEST_CASE("view-KV is on by default on every CPU, and the variables override it"
     ggml_backend_t cpu = ggml_backend_cpu_init();
     REQUIRE(cpu != nullptr);
     CHECK(core_attn::view_kv_enabled(cpu));
+    CHECK(core_attn::view_kv_enabled(cpu, nullptr, false)); // off on GPUs only
     CHECK_FALSE(core_attn::view_kv_enabled(nullptr));
     set_env("CRISPASR_VIEW_KV", "0");
     CHECK_FALSE(core_attn::view_kv_enabled(cpu));
@@ -140,6 +141,17 @@ TEST_CASE("view-KV is on by default on every CPU, and the variables override it"
     set_env("CRISPASR_TEST_VIEW_KV", "1"); // a backend's own variable wins
     CHECK(core_attn::view_kv_enabled(cpu, "CRISPASR_TEST_VIEW_KV"));
     ggml_backend_free(cpu);
+}
+
+TEST_CASE("kv_history copies the cache only when it has to", "[unit][view_kv]") {
+    ggml_context* g = ggml_init({ggml_tensor_overhead() * 16, nullptr, true});
+    for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0}) {
+        ggml_tensor* cache = ggml_new_tensor_3d(g, type, 32, 8, 2);
+        ggml_tensor* view = ggml_view_3d(g, cache, 32, 5, 2, cache->nb[1], cache->nb[2], 0);
+        CHECK((core_attn::kv_history(g, view, true) == view) == (type != GGML_TYPE_Q8_0));
+        CHECK(core_attn::kv_history(g, view, false)->op == GGML_OP_CONT);
+    }
+    ggml_free(g);
 }
 
 TEST_CASE("view-KV matches the repeated and copied K/V history bit for bit", "[unit][view_kv]") {

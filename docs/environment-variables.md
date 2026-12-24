@@ -1762,8 +1762,10 @@ end-to-end cosine cannot do.
   every CPU, off on Vulkan. Covers voxtral, voxtral4b, qwen3,
   canary-qwen, glm-asr, mimo-asr, funasr, higgs-stt, hojo-asr, ark-asr,
   moss-transcribe, moss-transcribe-diarize, moss-audio, mini-omni2 and the
-  vibevoice ASR decoder.
-  Transcripts byte-identical on and off. x86 timings for each are in
+  vibevoice ASR decoder. On CPUs only (untested on GPUs, so off there unless
+  set to `1`) also omniasr-llm, kyutai-stt, qwen3-tts, chatterbox, csm, zonos,
+  miotts and bark.
+  Transcripts and speech byte-identical on and off. x86 timings for each are in
   [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into

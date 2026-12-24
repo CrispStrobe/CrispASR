@@ -1,3 +1,13 @@
+## 2026-12-24 — Decoder K/V views for speech synthesis on CPU
+
+- zonos, bark, qwen3-tts, csm, chatterbox, miotts, omniasr-llm and kyutai-stt
+  also read their K/V history in place on CPUs instead of copying it each step.
+  Audio samples and transcripts are byte-identical on one sentence or clip each.
+- zonos runs in about 0.8 of the time; the others gain 10 % or less, or nothing
+  measurable. [Timings](PERFORMANCE.md).
+- GPUs keep the old path for these (`gpu_default` in `view_kv_enabled()`): none
+  was available to test. `CRISPASR_VIEW_KV=1` turns it on.
+
 ## 2026-12-24 — VibeVoice-ASR: 1.2–1.8× faster on CPU
 
 - The 7B decoder reads its K/V cache through views and drafts the JSON around the

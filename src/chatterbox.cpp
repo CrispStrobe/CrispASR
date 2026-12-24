@@ -1402,7 +1402,7 @@ static ggml_cgraph* build_graph_t3_kv(chatterbox_context* c, int n_past, int n_t
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1419,6 +1419,7 @@ static ggml_cgraph* build_graph_t3_kv(chatterbox_context* c, int n_past, int n_t
         /*v_rms_norm*/ false,
         /*rope_freq_factors*/ rope_freq_factors,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* cur = embeds;
     for (uint32_t il = 0; il < hp.n_layers; il++) {

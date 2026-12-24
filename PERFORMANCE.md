@@ -21,6 +21,28 @@ seconds, one run each. "Before" sets `CRISPASR_VIEW_KV=0`,
   4 and 0. Averaged over 32 such inputs the two encoders agree within noise.
 - Not run: GPU, ARM, F16 weights.
 
+## Decoder K/V views, speech synthesis and more ASR, on x86 CPU — 24 December 2026
+
+`CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
+including model load, in seconds. One English sentence of 210 characters at seed
+7, or a 60 s English clip for the two ASR backends. Order off, on, on, off; the
+first run also downloaded the model, so only the last "off" counts (miotts: both).
+Audio samples and transcripts are byte-identical on and off.
+
+| Backend | off | on |
+|---|---:|---:|
+| zonos Q8_0 | 228.9 | 183.5, 186.5 |
+| bark-small Q8_0 | 24.4 | 22.6, 21.4 |
+| omniasr-llm 300M Q4_K | 140.0 | 133.4, 131.5 |
+| qwen3-tts 0.6B CustomVoice Q8_0 | 36.7 | 35.4, 33.8 |
+| csm 1B Q4_K | 78.1 | 74.5, 78.3 |
+| chatterbox v3 Q8_0 | 40.3 | 40.0, 39.8 |
+| kyutai-stt 1B Q4_K | 39.0 | 39.5, 39.2 |
+| miotts 0.6B Q8_0 | 16.7, 15.9 | 16.2, 16.3 |
+
+- With a single usable "off" run each, differences under about 5 % are noise.
+- Not run: GPU, long passages, F16 weights.
+
 ## Decoder K/V views on x86 CPU — 24 December 2026
 
 `CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
@@ -1138,9 +1160,9 @@ the §232 campaign. Verified against current code, not carried from this doc.
 
 | P | Area | Gap | Impact |
 |---|---|---|---|
-| **P0** | firered_asr | Decoder self-attention has **no KV cache** — growing vector, O(T²) recompute (`firered_asr.cpp:2697`) | Highest-impact ASR gap |
+| **CLOSED** | firered_asr | The decoder has a self-attention K/V cache, and a matvec graph cache since 2026-07-12 (HISTORY §176k) | None |
 | ~~P0 relpos~~ → ~~P0 hifigan~~ → **RESOLVED ~2× (im2col batch-1 occupancy)** | melotts / piper | relpos is a MEASURED DUD (`2026-07-11`): already GEMM'd, ~1.5% of synthesis. **hifigan_decode is 73–92%**. The prior "99.7% GPU-compute-bound, no cheap lever, do not fund without a new kernel insight" verdict was based on the IDEAL roofline (im2col ≈ 1%) — **wrong**. Per-node profiling (new `CRISPASR_METAL_PROFILE=2`) on a **quiet** M1 (`2026-07-11`) showed **IM2COL = 58%**, CONT 22%, MUL_MAT only 12% (the earlier 4.02e6 gpu_us was ~2× load-inflated; true quiet ≈ 1.75e6 = 13× off roofline). **Root cause:** `ggml-metal-ops.cpp` sized im2col thread-dim0 from batch N — at inference **N=1**, threadgroups ran only KH·KW (3–11) threads = ~10–34% of one simdgroup → im2col ~40× below BW. **Fix (ggml fork, `CRISPASR_METAL_IM2COL_OCC`, auto-on N==1):** block OW across thread-dim0 → threadgroups fill. **Bit-exact** (moonshine ASR occ-on==occ-off byte-identical; melotts ASR roundtrip valid), **~2–3× on hifigan** (gpu 1.88→0.83 s quiet) + **1.65× moonshine, no regression across paraformer/melotts**. A general batch-1 Metal conv win (whisper/all vocoders); CUDA unaffected (parallelizes threads over IC·KH·KW, not N). The existing `ggml_conv_2d_direct` is a **dud** (2.25× slower, naive scalar). Teardown assert FIXED (`119ec75a`). | Was "compute floor"; the floor was a Metal occupancy bug — fixed |
-| **P0** | voxcpm2_tts | CPU-only (Metal SIGSEGV), manual per-step host KV re-upload (`voxcpm2_tts.cpp:106-111`) | GPU-locked-out |
+| **CLOSED** | voxcpm2_tts | Runs on Metal, ~3.75× faster than its CPU path (2026-07-12, HISTORY §176n) | None |
 | ~~P0~~ | openvoice2 | STFT scalar O(bins·win) DFT → shared radix-2 FFT: **1182 ms → 10.7 ms** (110×, ~26% of convert) `2026-07-11`. WaveNet already GEMM'd (§176d); ref-enc is 4% one-time. **Remaining: hifigan_decode is 67% of convert** — next target | STFT fixed; vocoder dominant |
 | **P1** | voxtral/voxtral4b enc, mimo LLM decoder | Attention not on flash_attn_ext (O(T²) manual softmax) | Enc mem+dispatch; mimo dispatch-bound |
 | **P1** | dia / speecht5 / parler | Manual soft_max + host KV re-uploaded per step | Long outputs |
@@ -1151,7 +1173,7 @@ the §232 campaign. Verified against current code, not carried from this doc.
 | ~~P2~~ **CLOSED** | parakeet | Batched TDT decode validated on Kaggle CPU (#81, 2026-07-18): **0.73–0.80× = SLOWER**, byte-identical → keep default OFF, do NOT flip | Predicted win, measured a loss |
 | **OPEN** | parakeet CPU vs onnx-asr | crispasr parakeet-tdt CPU 4.0×/3.0× vs onnx-asr int8 8.6×/5.8× ⇒ **~2.1× slower on CPU** (the real #81 residual). Needs a CPU BLAS/kernel lever — batched decode is ruled out | GPU is fine (P100 36.9×/50.9×) |
 | **DONE** | align_wav2vec2_ctc | Current shared §176e context cache reuses the model by path; the old per-call reload warning is superseded. CPU CTC workspace experiment: see the 2026-10-18 receipt above. | No reload fix remains to implement |
-| **P2** | paraformer / voxcpm2 | CPU-only, no GPU backend (paraformer leaks 256MB buffer) | GPU offload available |
+| **P2** | paraformer | CPU-only, no GPU backend (leaks 256MB buffer) | GPU offload available |
 | **P3** | Threading | Hardcoded default 4 threads in ~90 sites; only whisper-core caps to `min(4, hw)` | Idle cores on big hosts |
 | **P3** | Misc | pyannote per-slice not once-over-audio (#107); RNNoise recreates state+resamplers/call; glm mel padded to 3000 always | Localized |
 

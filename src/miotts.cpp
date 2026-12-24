@@ -634,7 +634,7 @@ static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens)
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -647,6 +647,7 @@ static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens)
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_NATIVE,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* cur = embeds;
     for (uint32_t il = 0; il < hp.n_layers; il++) {
