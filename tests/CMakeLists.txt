@@ -1,6 +1,38 @@
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_executable(test-spec-decode test-spec-decode.cpp)
+add_test(NAME spec-decode COMMAND test-spec-decode)
+set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
+
+add_executable(test-spec-ctc test-spec-ctc.cpp)
+add_test(NAME spec-ctc COMMAND test-spec-ctc)
+set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
+
+add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
+target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
+add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)
+set_tests_properties(cohere-spec-head PROPERTIES LABELS "unit;cohere_v2")
+
+add_executable(test-cohere-spec-fingerprint test-cohere-spec-fingerprint.cpp)
+target_compile_features(test-cohere-spec-fingerprint PRIVATE cxx_std_17)
+target_include_directories(test-cohere-spec-fingerprint PRIVATE
+    ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
+add_test(NAME cohere-spec-fingerprint COMMAND test-cohere-spec-fingerprint)
+set_tests_properties(cohere-spec-fingerprint PROPERTIES LABELS "unit;cohere_v2")
+
+# Opt-in resident benchmark library; no dependency on unrelated backends.
+if(UNIX AND NOT EMSCRIPTEN)
+    add_library(spec-external-probe SHARED EXCLUDE_FROM_ALL spec-external-probe.cpp)
+    target_link_libraries(spec-external-probe PRIVATE cohere_v2 qwen3_asr parakeet)
+    target_compile_features(spec-external-probe PRIVATE cxx_std_17)
+    set_target_properties(spec-external-probe PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+    add_library(cohere-v2-spec-probe SHARED EXCLUDE_FROM_ALL cohere-v2-spec-probe.cpp)
+    target_link_libraries(cohere-v2-spec-probe PRIVATE cohere_v2)
+    set_target_properties(cohere-v2-spec-probe PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif()
+
 # ─── Catch2 — unit - test framework(pytest analogue) ──────────────────────────
 #Fetched at configure time; pinned to a specific tag for reproducibility.
 #The resulting targets(Catch2::Catch2WithMain, Catch2::Catch2) are then
@@ -4089,7 +4121,9 @@ catch_discover_tests(test-utterance-stream
 
 # These probes inspect private Cohere v2 allocation state. Each builds the
 # implementation once, without exporting test hooks or linking cohere_v2.
-add_executable(test-cohere-v2-memory test-cohere-v2-memory.cpp)
+add_executable(test-cohere-v2-memory test-cohere-v2-memory.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/cohere_spec_head.cpp)
+target_include_directories(test-cohere-v2-memory PRIVATE ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
 target_link_libraries(test-cohere-v2-memory PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 add_test(NAME cohere-v2-memory COMMAND test-cohere-v2-memory)
 set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
@@ -4097,7 +4131,9 @@ set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
 # The optional reference directory contains the base revision's cohere_v2.cpp.
 # Keep the ggml revision, compiler flags and harness identical across both arms.
 function(cohere_v2_benchmark target)
-    add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp)
+    add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/cohere_spec_head.cpp)
+    target_include_directories(${target} PRIVATE ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
     target_link_libraries(${target} PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 endfunction()
 cohere_v2_benchmark(cohere-v2-memory-bench)

@@ -90,6 +90,12 @@ int cohere_v2_d_enc(struct cohere_v2_context* ctx);
 int cohere_v2_d_dec(struct cohere_v2_context* ctx);
 int cohere_v2_vocab_size(struct cohere_v2_context* ctx);
 const char* cohere_v2_token_text(struct cohere_v2_context* ctx, int id);
+// Exact ordered token bytes (including possible NULs); borrowed by the caller
+// until context destruction. Invalid ID/args return NULL. Used by offline
+// draft-head corpus extraction and teacher/tokenizer identity verification.
+const char* cohere_v2_token_bytes(struct cohere_v2_context* ctx, int id, int* n_bytes);
+bool cohere_v2_token_is_draft_allowed(struct cohere_v2_context* ctx, int id);
+int cohere_v2_eos_id(struct cohere_v2_context* ctx);
 
 // ---- stages (crispasr-diff) ----
 // Log-mel features, time-major (T, n_mels).
@@ -110,6 +116,11 @@ int cohere_v2_build_prompt(struct cohere_v2_context* ctx, const char* language, 
 // out_logits (optional) receives n_steps * vocab raw logits, one row per step (row 0 = after the prompt).
 int32_t* cohere_v2_decode_greedy(struct cohere_v2_context* ctx, const float* enc, int T_enc, const int32_t* prompt,
                                  int n_prompt, int max_new_tokens, int* out_n, float** out_logits, int* out_n_steps);
+
+// Test/benchmark entry point for an independently produced UTF-8 draft.
+struct crispasr_spec_external_result;
+bool cohere_v2_spec_external(struct cohere_v2_context* ctx, const float* pcm, int n_samples, const char* language,
+                             const char* text, int width, struct crispasr_spec_external_result* result);
 
 #ifdef __cplusplus
 }

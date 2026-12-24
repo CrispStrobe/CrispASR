@@ -2139,15 +2139,16 @@ extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
         ctx->kv_n_used = 0;
 }
 
-extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
-                                       int* out_n_tokens, int* out_vocab_size) {
-    if (!ctx || !inputs_embeds || n_tokens <= 0)
+static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                        int* out_n_tokens, int* out_vocab_size, bool last_token_only) {
+    if (!ctx || !inputs_embeds || n_tokens <= 0 || n_past < 0 ||
+        (!last_token_only && (n_tokens > 32 || ctx->model.hparams.raon_speech)))
         return nullptr;
     if (!ctx->kv_k) {
         fprintf(stderr, "qwen3_asr: kv cache not initialized — call qwen3_asr_kv_init first\n");
         return nullptr;
     }
-    if (n_past + n_tokens > ctx->kv_max_ctx) {
+    if (n_past > ctx->kv_max_ctx || n_tokens > ctx->kv_max_ctx - n_past) {
         fprintf(stderr, "qwen3_asr: kv overflow (n_past=%d + n_tokens=%d > max_ctx=%d)\n", n_past, n_tokens,
                 ctx->kv_max_ctx);
         return nullptr;
@@ -2181,7 +2182,7 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
         }
     }
 
-    ggml_cgraph* gf = qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens);
+    ggml_cgraph* gf = qwen3_asr_build_graph_llm_kv(ctx, n_past, n_tokens, last_token_only);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
         fprintf(stderr, "qwen3_asr: failed to alloc llm_kv graph\n");
@@ -2207,17 +2208,31 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
     if (!out)
         return nullptr;
     ctx->kv_n_used = n_past + n_tokens;
-    // Output is only the last token's logits — see lm_head slice in build_graph_llm_kv.
+    // Existing prefill/greedy callers retain last-row-only output. External
+    // verification needs all causal rows, bounded to 32 at entry.
+    const int rows = last_token_only ? 1 : n_tokens;
     if (out_n_tokens)
-        *out_n_tokens = 1;
+        *out_n_tokens = rows;
     if (out_vocab_size)
         *out_vocab_size = vocab;
-    float* result = (float*)malloc((size_t)vocab * sizeof(float));
-    ggml_backend_tensor_get(out, result, 0, (size_t)vocab * sizeof(float));
+    float* result = (float*)malloc((size_t)rows * vocab * sizeof(float));
+    if (!result)
+        return nullptr;
+    ggml_backend_tensor_get(out, result, 0, (size_t)rows * vocab * sizeof(float));
     // Raon masks <|audio_output_pad|> at every step (text-only STT output).
     if (hp.raon_speech && hp.raon_audio_output_pad_id < (uint32_t)vocab)
         result[hp.raon_audio_output_pad_id] = -INFINITY;
     return result;
+}
+
+extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                       int* out_n_tokens, int* out_vocab_size) {
+    return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, true);
+}
+
+extern "C" float* qwen3_asr_run_llm_kv_rows(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens,
+                                            int n_past, int* out_n_tokens, int* out_vocab_size) {
+    return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, false);
 }
 
 extern "C" float* qwen3_asr_embed_tokens(qwen3_asr_context* ctx, const int32_t* input_ids, int n_tokens) {
