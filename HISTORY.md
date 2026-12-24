@@ -1,3 +1,28 @@
+## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 17 more runtimes
+
+- **Gemma 4 E2B/E4B** (same code). Four faults fixed, the published GGUF files stay valid:
+  every prompt was split into wrong tokens; the full-attention layers used the
+  wrong position encoding; the sliding layers had no window; audio frames saw
+  frames they must not see. Against the original in Python (E2B, Q8_0, CPU): text
+  layers average cosine 0.9994 or better, audio encoder layers 0.9993 or better (the last was
+  0.969). With Q4_K:
+
+  | Input | Before | Now |
+  |---|---|---|
+  | Korean clip, `-l ko` | `1.7 3？` | the spoken sentence |
+  | Chinese clip, `-l zh` | nothing | the spoken text |
+  | "Der Zug nach Hamburg fährt heute leider zwanzig Minuten später ab, …" to English | "The leader of the group was the minute before the beach." | "The train to Hamburg unfortunately departs twenty minutes later today, …" |
+  | `samples/jfk.wav` | correct | the same text |
+
+  Translations longer than 256 tokens are no longer cut off. Not run: E4B, any GPU.
+- **Text splitting** equal to the published tokenizers in Granite Speech, Granite NLE,
+  ArkTTS, ArkASR, FireRedTTS 3, VibeVoice, LFM3 Audio, MioTTS, Qwen3-TTS, CosyVoice 3,
+  OmniVoice, dots.tts, CSM, Orpheus, TADA and Mini-Omni 2. Up to 11 % of the sentences
+  of a language had other token ids, mostly around punctuation and numbers; now 0
+  of 12,800 in 8 languages. The speech models were not listened to again.
+- Builds repaired after the Japanese frontend: Windows, the Go bindings, and the browser
+  build, which leaves Japanese for Pokka out by default to stay within its size limit.
+
 ## 2026-12-24 — MOSS speech models now match their originals (VT06, VT07)
 
 - MOSS-TTS-Local v1.5 and `twelve-demo-voice`: the transformer that writes the 12

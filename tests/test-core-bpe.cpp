@@ -356,3 +356,30 @@ TEST_CASE("tokenize_spm_bpe keeps spaces and newlines as Gemma does", "[bpe][spm
     std::unordered_map<std::string, int32_t> merges = {{"\xe2\x96\x81 b", 0}};
     CHECK(core_bpe::tokenize_spm_bpe(vocab, merges, "a b\nb") == std::vector<int32_t>{1, 4, 5, 2});
 }
+
+TEST_CASE("tokenize_spm_vocab takes the merge order from the token ids", "[bpe][spm]") {
+    const std::unordered_map<std::string, int32_t> vocab = {{"<0xC3>", 1},
+                                                            {"<0xA9>", 2},
+                                                            {"ab", 10},
+                                                            {"bc", 11},
+                                                            {"\xe2\x96\x81"
+                                                             "ab",
+                                                             12},
+                                                            {"abc", 13},
+                                                            {"\n\n", 14},
+                                                            {"a", 20},
+                                                            {"b", 21},
+                                                            {"c", 22},
+                                                            {"\n", 23},
+                                                            {"\xe2\x96\x81", 24}};
+    using ids = std::vector<int32_t>;
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "").empty());
+    // "ab" has the lower id than "bc", then "abc" can form.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "abc") == ids{13});
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "bcab") == ids{11, 10});
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, " ab\n\nc") == ids{12, 14, 22});
+    // Leftmost pair first among equals.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "\n\n\n") == ids{14, 23});
+    // Not in the vocabulary: byte tokens.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "a\xc3\xa9") == ids{20, 1, 2});
+}

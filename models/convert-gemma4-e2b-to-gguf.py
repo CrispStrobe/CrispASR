@@ -327,10 +327,9 @@ def main():
                 if idx < len(tokens):
                     tokens[idx] = token
             writer.add_token_list(tokens)
-            # NOTE: merges skipped — add_token_merges produces GGUF type 9
-            # which our C reader rejects ("invalid GGUF type 9"). The BPE
-            # decoder in core/bpe.h works from vocab alone. 514K merges
-            # would also bloat the header by ~30 MB.
+            # No merge list: Gemma numbers its tokens in merge order, so
+            # core_bpe::tokenize_spm_vocab() gets the same ids from the
+            # vocabulary alone. The 514K merges would add about 30 MB.
             print(f"  Tokenizer: {len(tokens)} tokens (merges skipped)")
 
     # Generate and store mel filterbank + Hann window (same as qwen3/voxtral)

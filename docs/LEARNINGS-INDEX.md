@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (346 lessons)
+## Index by topic (347 lessons)
 
 **Security & untrusted input** (2)
 
@@ -145,7 +145,7 @@ cross-reference when you already know which model you are touching.
 - L19536 — 314. Index-Echo 9B: preload functional child weights before trusting offloaded cache references
 - L19864 — 2026-10-25 — CSM CPU differences exposed dropped RoPE metadata; compare the original reference before changing sampling
 
-**ggml graphs, allocation & caching** (52)
+**ggml graphs, allocation & caching** (53)
 
 - L211 — A float `--tensor-type` override must not reach 1-D tensors (2026-09-29, #461)
 - L1388 — Reusing a cached scheduler graph across `sched_reset`/`alloc` cycles is CPU-safe but SIGSEGVs on GPU — the reused input tensor is bound to the prior cycle's freed buffer
@@ -199,6 +199,7 @@ cross-reference when you already know which model you are touching.
 - L19716 — 2026-10-06 — A graph allocated twice keeps its first addresses (nemotron GPU graph reuse)
 - L19743 — 2026-10-09 — Output flags do not invalidate a cached graph allocation plan (Nemotron layer diagnostics)
 - L19981 — 2026-12-08 — a synchronous graph_compute hides idle GPU time; pipeline K-step blocks with a device-side carry
+- L20038 — 2026-12-24 — Gemma 4: three graph errors behind a correct JFK transcript
 
 **GPU portability — Metal / CUDA / Vulkan** (30)
 

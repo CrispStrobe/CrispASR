@@ -19,9 +19,11 @@
 #pragma once
 
 #include <climits>
+#include <cstdio>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -332,6 +334,85 @@ inline std::vector<int32_t> tokenize_spm_bpe(const std::unordered_map<std::strin
     }
     bpe_one(token_to_id, merge_rank, norm, result);
     return result;
+}
+
+// The same tokenizer for a GGUF without a merge list. SentencePiece numbers its
+// pieces in merge order, so the id of the joined piece is the rank of the merge.
+// Unknown characters become their "<0xXX>" byte tokens, as in the original.
+inline std::vector<int32_t> tokenize_spm_vocab(const std::unordered_map<std::string, int32_t>& token_to_id,
+                                               const std::string& text) {
+    std::string norm;
+    norm.reserve(text.size() + text.size() / 4);
+    for (char ch : text) {
+        if (ch == ' ')
+            norm += "\xe2\x96\x81"; // U+2581
+        else
+            norm.push_back(ch);
+    }
+
+    struct sym {
+        size_t pos, len;
+        int prev, next;
+    };
+    std::vector<sym> syms;
+    for (size_t i = 0; i < norm.size();) {
+        const size_t pos = i;
+        core_unicode::utf8_next(norm.data(), norm.size(), i);
+        syms.push_back({pos, i - pos, (int)syms.size() - 1, (int)syms.size() + 1});
+    }
+    if (syms.empty())
+        return {};
+    syms.back().next = -1;
+
+    struct merge {
+        int32_t id;
+        int left, right;
+        size_t len;
+        bool operator<(const merge& o) const { return id != o.id ? id > o.id : left > o.left; }
+    };
+    std::priority_queue<merge> queue;
+    auto offer = [&](int left, int right) {
+        if (left < 0 || right < 0)
+            return;
+        const size_t len = syms[left].len + syms[right].len;
+        auto it = token_to_id.find(norm.substr(syms[left].pos, len));
+        if (it != token_to_id.end())
+            queue.push({it->second, left, right, len});
+    };
+    for (int i = 0; i + 1 < (int)syms.size(); i++)
+        offer(i, i + 1);
+    while (!queue.empty()) {
+        const merge m = queue.top();
+        queue.pop();
+        sym& l = syms[m.left];
+        sym& r = syms[m.right];
+        if (l.len == 0 || r.len == 0 || l.len + r.len != m.len)
+            continue; // one side has been merged since
+        l.len = m.len;
+        r.len = 0;
+        l.next = r.next;
+        if (r.next >= 0)
+            syms[r.next].prev = m.left;
+        offer(l.prev, m.left);
+        offer(m.left, l.next);
+    }
+
+    std::vector<int32_t> ids;
+    for (int i = 0; i >= 0; i = syms[i].next) {
+        auto it = token_to_id.find(norm.substr(syms[i].pos, syms[i].len));
+        if (it != token_to_id.end()) {
+            ids.push_back(it->second);
+            continue;
+        }
+        for (size_t k = 0; k < syms[i].len; k++) {
+            char name[8];
+            std::snprintf(name, sizeof(name), "<0x%02X>", (unsigned char)norm[syms[i].pos + k]);
+            auto byte = token_to_id.find(name);
+            if (byte != token_to_id.end())
+                ids.push_back(byte->second);
+        }
+    }
+    return ids;
 }
 
 // Qwen2/3's pre-tokenizer regex over Unicode codepoints:
