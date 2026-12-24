@@ -207,6 +207,7 @@ struct cohere_v2_context {
     float boundary_lead_s = 4.0f, boundary_tail_s = 3.0f;
     // Experimental overlapping windows, merged using word timestamps.
     float overlap_s = 0.0f;
+    float overlap_search_s = 0.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -2248,12 +2249,35 @@ int chunk_seconds(const char* value, int model_max) {
     return *end == '\0' && seconds > 0 && seconds < model_max ? (int)seconds : model_max;
 }
 
+// Search backwards from the nominal start for the nearest quiet window.
+// Compare mean-square energy against the search region (half its RMS).
+int quiet_overlap_start(const float* samples, int earliest, int nominal, int sr) {
+    if (earliest >= nominal)
+        return nominal;
+    const int window = sr / 10;
+    const int step = std::max(1, sr / 100);
+    auto energy = [&](int start, int end) {
+        double sum = 0.0;
+        for (int i = start; i < end; i++)
+            sum += (double)samples[i] * samples[i];
+        return sum / (end - start);
+    };
+    const double threshold = 0.25 * energy(earliest, nominal + window);
+    for (int start = nominal;; start = std::max(earliest, start - step)) {
+        if (energy(start, start + window) <= threshold)
+            return start;
+        if (start == earliest)
+            return nominal;
+    }
+}
+
 // Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: each
 // chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
 // 1600-sample window within its last `search_s` seconds. The experimental
-// overlap starts the next chunk that many samples before the cut.
+// overlap starts the next chunk that many samples before the cut, optionally
+// extending the overlap to start on quieter audio.
 std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s,
-                                       int overlap = 0) {
+                                       int overlap = 0, int overlap_search = 0) {
     const int chunk = std::max(1, max_clip_s * sr), win = 1600;
     overlap = std::max(0, std::min(overlap, chunk / 4));
     // Searching a whole short clip would pick its first sample on silence,
@@ -2292,7 +2316,11 @@ std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_c
         }
         split = std::max(idx + 1, std::min(split, n));
         out.emplace_back(idx, split);
-        idx = std::max(idx + 1, split - overlap);
+        const int nominal = std::max(idx + 1, split - overlap);
+        const int extra = overlap >= sr / 10 && overlap > 0
+                              ? std::min(overlap_search, chunk / 4 - overlap) : 0;
+        const int earliest = std::max(idx + 1, nominal - extra);
+        idx = quiet_overlap_start(s, earliest, nominal, sr);
     }
     return out;
 }
@@ -3194,6 +3222,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->boundary_lead_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_LEAD", c->boundary_lead_s);
     c->boundary_tail_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_TAIL", c->boundary_tail_s);
     c->overlap_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP", c->overlap_s);
+    c->overlap_search_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP_SEARCH", c->overlap_search_s);
     // Defaults measured on Metal (M1, docs/cohere_v2/results-2026-11-27-metal): direct subsampling convs,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
@@ -3454,7 +3483,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     const int overlap = want_words && n > clip_s * hp.sample_rate
                             ? std::min((int)(ctx->overlap_s * hp.sample_rate), clip_s * hp.sample_rate / 4)
                             : 0;
-    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap);
+    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap,
+                              (int)(ctx->overlap_search_s * hp.sample_rate));
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
