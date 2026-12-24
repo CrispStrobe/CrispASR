@@ -1,7 +1,7 @@
 #include "cohere_spec_head.h"
 
 #include "ggml-alloc.h"
-#include "ggml_cpu_backend.h"
+#include "core/ggml_cpu_backend.h"
 #include "gguf.h"
 
 #include <algorithm>
