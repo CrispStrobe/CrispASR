@@ -12,6 +12,11 @@ German clip to break even. Cohere would need roughly 112 and 143 ms.
 
 ## Local same-host comparison
 
+> **Correction, 24 December 2026.** The Qwen verifier used here could round
+> differently from greedy, and on another clip that changed the output. With the
+> [exact verifier](spec-qwen-exact-rows-20261224.md), Granite → Qwen is slower
+> than greedy. Do not use the Qwen speed ratios below. Cohere is unaffected.
+
 Four threads on a virtualized AMD EPYC 9V74, Linux x86-64, GCC 14.2.0,
 Release, native CPU kernels, no BLAS. The probe comes from #748 at
 `61bd511112c87024c244f39537bc07d059f96943` with ggml
