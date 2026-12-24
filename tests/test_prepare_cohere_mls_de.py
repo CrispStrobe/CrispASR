@@ -43,6 +43,7 @@ class PrepareGerman(unittest.TestCase):
         self.output = root / "out"
         self.args = argparse.Namespace(source_dir=self.source, output=self.output, download=False,
                                        rights_attestation="Test only", per_train_speaker=1,
+                                       per_heldout_speaker=1, shards=None,
                                        teacher_sha256="b" * 64, ffmpeg=Path(shutil.which("ffmpeg") or sys.executable))
 
     def test_pins_bounded_and_disjoint(self):
@@ -59,6 +60,30 @@ class PrepareGerman(unittest.TestCase):
             self.assertGreater(size, 0)
         self.assertEqual(len(readers), 15)
         self.assertLess(sum(item[-2] for item in (*mls.SHARDS, *mls.DOCUMENTS)), 42_300_000)
+
+    def test_larger_pinned_selection(self):
+        path = ROOT / "tools/cohere_mls_de_shards.json"
+        shards = mls.load_shards(path)
+        pilot_test = {name.split("_")[0] for split, name, _, _ in mls.SHARDS if split == "test"}
+        readers = [name.split("_")[0] for _, name, _, _ in shards]
+        books = [name.split("_")[1] for _, name, _, _ in shards]
+        self.assertEqual(len(set(readers)), len(readers))
+        self.assertEqual(len(set(books)), len(books))
+        self.assertFalse(pilot_test.intersection(readers))  # already used to debug and choose K
+        self.assertEqual({split for split, *_ in shards}, set(mls.SPLIT))
+        good = json.loads(path.read_text())
+        bad = Path(self.source.parent) / "shards.json"
+        for field, value in (("split", "all"), ("name", "../1_2_000.tar.gz"), ("bytes", 0), ("sha256", "A" * 64)):
+            data = dict(good, shards=[dict(good["shards"][0], **{field: value})])
+            bad.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "invalid shard pin"):
+                mls.load_shards(bad)
+        bad.write_text(json.dumps(dict(good, revision="0" * 40)))
+        with self.assertRaisesRegex(ValueError, "revision"):
+            mls.load_shards(bad)
+        for name in ("per_train_speaker", "per_heldout_speaker"):  # built-in pins stay bounded
+            with self.assertRaisesRegex(ValueError, "with --shards"):
+                mls.prepare(argparse.Namespace(**{**vars(self.args), name: 9}))
 
     def test_download_is_opt_in_bounded_and_pinned(self):
         raw = b"fixture"
