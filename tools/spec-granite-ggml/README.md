@@ -72,7 +72,9 @@ With the models and audio from that workflow, run these checks separately.
    independently of ground-truth accuracy. It never qualifies a target or changes a gate.
 4. The workflow runs `check_targets.py` on those 16 clips once per target at K=16.
    The test requires actual proposals, matching IDs and EOS. A fallback-only
-   replay fails even if the final tokens match. The script checks the hashes of
+   replay fails even if the final tokens match. It also requires 96 Qwen
+   verification rows, spanning 512 cache positions, to equal one-row greedy logits
+   bit for bit. The script checks the hashes of
    both Parquet shards before reading them with PyArrow. There is no latency
    acceptance criterion for these single runs. See the
    [local measurements](../../docs/validation/spec-granite-cpu-20261224.md).

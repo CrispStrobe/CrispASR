@@ -65,7 +65,10 @@ and the official Granite TurboCTC Transformers reference (Apache-2.0)
 each drafted for Qwen3-ASR 1.7B Q4_K and Cohere 2B Q8_0. Only Granite → Qwen
 beat the scalar baseline in estimated stage time, with K=16 ratios of
 1.224× EN and 1.234× DE including both encoders. The hosted jobs ran
-separately. See the same-host native results below.
+separately. See the same-host native results below. Those Qwen ratios relied on
+a verifier that rounded differently from greedy and changed one later clip's
+output. The [exact verifier](docs/validation/spec-qwen-exact-rows-20261224.md)
+matches bit for bit and loses time: 0.903× EN and 0.857× DE at K=16.
 No SpecSpeech source or AGPL dependency used. See the
 [protocol](docs/spec-external.md) and [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
 
