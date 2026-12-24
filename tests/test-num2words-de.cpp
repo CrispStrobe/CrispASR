@@ -112,6 +112,14 @@ TEST_CASE("num2words-de: signs, percent and non-numeric tokens", "[unit][num2wor
     REQUIRE(expand("") == "");
 }
 
+TEST_CASE("num2words-de: numbers past the largest scale word are read digit by digit", "[unit][num2words-de]") {
+    // 13 to 15 digits (ISBN, EAN) used to read past the end of the word table.
+    CHECK(expand("ISBN 9783161484100.") == "ISBN neun sieben acht drei eins sechs eins vier acht vier eins null null.");
+    CHECK(expand("1000000000000") == "eins null null null null null null null null null null null null");
+    CHECK(expand("999999999999999") == "neun neun neun neun neun neun neun neun neun neun neun neun neun neun neun");
+    CHECK(expand("200000000000") == "zweihundert Milliarden");
+}
+
 TEST_CASE("num2words-de: the currency unit is spoken, and is invariable", "[unit][num2words-de]") {
     // The unit vanished exactly like the digits did — it is in no dictionary
     // and no letter-to-sound rule. Both written forms occur.

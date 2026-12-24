@@ -263,7 +263,9 @@ inline std::string expand(const std::string& text) {
             }
         }
 
-        if (int_part.size() > 15) {
+        // cardinal() stops below 10^12. Longer runs are ids such as an ISBN, which
+        // read better digit by digit anyway.
+        if (int_part.size() > 12) {
             if (!out.empty() && out.back() != ' ')
                 out += ' ';
             out += detail::digits_each(int_part);

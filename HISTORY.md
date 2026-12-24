@@ -1,3 +1,9 @@
+## 2026-12-24 — Numbers of 13 to 15 digits no longer crash German, French and Spanish speech
+
+- `expand()` in `num2words_de.h`, `num2words_fr.h` and `num2words_es.h` read past the
+  end of the word table for them, for example for an ISBN. They are now read digit
+  by digit, like longer ones and like Russian.
+
 ## 2026-12-23 — Faster matrix products in browser builds, default off
 
 - `src/wasm_matmul.cpp` answers ggml's calls to `llamafile_sgemm()` in the
