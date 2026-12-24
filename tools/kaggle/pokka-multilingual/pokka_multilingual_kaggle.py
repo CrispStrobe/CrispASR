@@ -12,16 +12,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_VERSION = "pokka-multilingual-v2"
-JOB_ARGS = ["--stage"]  # seed sweep used on 2026-12-24: ["--sweep", "mini:hi,flagship:hi,flagship:bn,mini:de"]
-REF = os.environ.get("CRISPASR_BRANCH", "feat/pokka-multilingual")
+SCRIPT_VERSION = "pokka-ja-v1"
+JOB_ARGS = ["--sweep", "mini:ja,flagship:ja", "--seeds", "5", "--revision", "main"]  # Japanese (Open JTalk) check
+REF = os.environ.get("CRISPASR_BRANCH", "feat/pokka-ja")
 OUT = Path("/kaggle/working/out")
 OUT.mkdir(parents=True, exist_ok=True)
 
 # pip BEFORE importing anything that pulls transformers (kaggle_harness included).
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pokka-tts==1.0.5", "gguf==0.17.1", "safetensors",
                 "pyyaml", "pydantic>=2", "sentencepiece", "tokenizers<1", "einops", "typing_extensions",
-                "huggingface_hub", "requests", "soundfile", "scipy", "opencc-python-reimplemented"], check=True)
+                "huggingface_hub", "requests", "soundfile", "scipy", "opencc-python-reimplemented",
+                "pyopenjtalk-plus==0.4.1.post11", "sudachipy", "sudachidict_core"], check=True)
 vers = subprocess.run([sys.executable, "-c", "import torch, pokka._native as n; print(torch.__version__, 'pokka', "
                        "n.__version__)"], capture_output=True, text=True)
 print(f"{SCRIPT_VERSION}: {vers.stdout.strip()} {vers.stderr.strip()[-400:]}", flush=True)

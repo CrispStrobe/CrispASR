@@ -6968,6 +6968,10 @@ catch_discover_tests(test-pokka-frontend
 add_executable(pokka-frontend-dump pokka-frontend-dump.cpp)
 target_link_libraries(pokka-frontend-dump PRIVATE pokka-frontend)
 if (TARGET pokka-ja)
+    target_link_libraries(pokka-frontend-dump PRIVATE pokka-ja)
+    target_compile_definitions(pokka-frontend-dump PRIVATE POKKA_HAVE_JA)
+endif()
+if (TARGET pokka-ja)
 # pokka-ja-dump: Japanese spans -> JSON lines of MeCab features / NJD / labels / tokens (tools/pokka_ja_parity.py).
 add_executable(pokka-ja-dump pokka-ja-dump.cpp)
 target_link_libraries(pokka-ja-dump PRIVATE pokka-ja)

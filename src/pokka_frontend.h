@@ -155,6 +155,12 @@ const char* detect_language(const std::string& text);
 // ---- frontend ----------------------------------------------------------------------------------------
 class Frontend {
 public:
+    // Japanese contextual readings: span of Japanese script -> "<ja:..>" units (pokka.frontend.cjk.openjtalk_tokens;
+    // src/pokka_ja). Without a reader, encode("ja") throws (the Open JTalk dictionary is a separate download).
+    using JapaneseReader = std::function<std::vector<std::string>(const std::string& span)>;
+    void set_japanese_reader(JapaneseReader reader) { ja_reader_ = std::move(reader); }
+    bool has_japanese_reader() const { return static_cast<bool>(ja_reader_); }
+
     // Load the tokenizer + frontend assets from a pokka GGUF. Returns false (and sets *err) on failure.
     // The English assets are required; fr_ipa / ru_stress / zh_phrases / readings.{zh,yue} are optional
     // (GGUFs converted before the multilingual frontend lack them) and encode() of a language whose
@@ -181,6 +187,8 @@ public:
     bool has_english() const { return en_us_ != nullptr; }
 
 private:
+    JapaneseReader ja_reader_;
+    std::vector<int32_t> encode_japanese(const std::string& text) const;
     BpeTokenizer tok_;
     std::unique_ptr<EnDict> en_us_, en_gb_;
     std::unique_ptr<EnPosTagger> pos_;

@@ -67,6 +67,7 @@ SENT = {
     "yue": "今日天氣好好，所以我哋去公園散步。",
     "ko": "오늘 날씨가 아주 좋아서 우리는 공원에 산책하러 갑니다.",
     "sv": "Vädret är fint idag, så vi går på promenad i parken.",
+    "ja": "今日はいい天気なので、公園へ散歩に行きます。",
 }
 WHISPER_LANG = {"yue": "cantonese", "fa": "persian"}
 # second sentence per language for --sweep (more text per seed)
@@ -75,6 +76,7 @@ SENT2 = {
     "bn": "আমার ভাই গতকাল সন্ধ্যায় বাজার থেকে তাজা সবজি আর ফল কিনেছে।",
     "en": "My brother bought fresh vegetables and fruit at the market yesterday evening.",
     "de": "Mein Bruder hat gestern Abend frisches Gemüse und Obst auf dem Markt gekauft.",
+    "ja": "兄は昨日の夕方、市場で新鮮な野菜と果物を買いました。",
 }
 
 
@@ -295,6 +297,14 @@ def sweep(bindir, spec, seeds, revision, res):
     from transformers import pipeline
     torch.set_num_threads(os.cpu_count() or 4)
     root = snapshot()
+    env = dict(os.environ)
+    if any(lang == "ja" for _, lang in (x.split(":") for x in spec.split(","))):
+        # Japanese: the Open JTalk dictionary companion, built from the installed pyopenjtalk-plus 0.4.1.post11
+        # (every file sha256-pinned by tools/make_pokka_ja_dict.py)
+        dict_gguf = SCR / "pokka-ja-dict.gguf"
+        run([sys.executable, ROOT / "tools" / "make_pokka_ja_dict.py", "--from-installed", "--output", dict_gguf],
+            log=OUT / "make_pokka_ja_dict.log")
+        env["CRISPASR_POKKA_JA_DICT"] = str(dict_gguf)
     d = OUT / "sweep"
     d.mkdir(parents=True, exist_ok=True)
     pairs = [x.split(":") for x in spec.split(",")]
@@ -318,7 +328,7 @@ def sweep(bindir, spec, seeds, revision, res):
                             subprocess.run([str(bindir / "crispasr"), "--backend", "pokka-tts", "-m", str(ggufs[arm]),
                                             "-l", lang, "--tts", text, "--tts-output", str(wav), "--seed", str(seed),
                                             "-t", str(os.cpu_count() or 4), "--speaker-identity", "synthetic"],
-                                           capture_output=True, text=True, timeout=1800)
+                                           capture_output=True, text=True, timeout=1800, env=env)
                         rows.append({"model": key, "lang": lang, "sentence": si, "seed": seed, "arm": arm,
                                      "wav": str(wav), "text": text})
         del tts

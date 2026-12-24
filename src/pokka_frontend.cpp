@@ -1775,6 +1775,55 @@ std::vector<int32_t> Frontend::encode_readings(const std::string& lang, const u3
     return out;
 }
 
+// frontend.rs PokkaFrontend::encode_japanese + readings.rs japanese(): [<|lang:ja|>] (no variety token), then runs of
+// Han / Hiragana / Katakana script or ー / 々 read by the host reader (all units must be tokens, else the run is
+// encoded literally), literal BPE in between.
+std::vector<int32_t> Frontend::encode_japanese(const std::string& text) const {
+    if (!ja_reader_)
+        throw std::runtime_error("pokka frontend: Japanese needs the Open JTalk dictionary (pokka-ja-dict); see "
+                                 "docs/tts.md (Pokka TTS, Japanese)");
+    std::vector<int32_t> ids;
+    const int32_t lid = tok_.token_to_id("<|lang:ja|>");
+    if (lid >= 0)
+        ids.push_back(lid);
+    const std::u32string norm = pokka_uc::from_utf8(normalize("ja", text, ""));
+    auto japanese = [](uint32_t c) {
+        const uint8_t sc = script_of(c);
+        return sc == pokka_fe_data::SC_HAN || sc == pokka_fe_data::SC_HIRAGANA || sc == pokka_fe_data::SC_KATAKANA ||
+               c == U'ー' || c == U'々';
+    };
+    size_t i = 0;
+    while (i < norm.size()) {
+        size_t start = i;
+        while (start < norm.size() && !japanese(norm[start]))
+            start++;
+        for (int32_t id : tok_.encode_literal(pokka_uc::to_utf8(norm.substr(i, start - i))))
+            ids.push_back(id);
+        if (start >= norm.size())
+            break;
+        size_t end = start;
+        while (end < norm.size() && japanese(norm[end]))
+            end++;
+        const std::string span = pokka_uc::to_utf8(norm.substr(start, end - start));
+        const std::vector<std::string> units = ja_reader_(span);
+        std::vector<int32_t> unit_ids;
+        bool ok = !units.empty();
+        for (const auto& u : units) {
+            const int32_t id = tok_.token_to_id(u);
+            if (id < 0) {
+                ok = false;
+                break;
+            }
+            unit_ids.push_back(id);
+        }
+        if (!ok)
+            unit_ids = tok_.encode_literal(span);
+        ids.insert(ids.end(), unit_ids.begin(), unit_ids.end());
+        i = end;
+    }
+    return ids;
+}
+
 std::string Frontend::normalize(const std::string& language, const std::string& text,
                                 const std::string& variety) const {
     const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
@@ -1786,11 +1835,8 @@ std::string Frontend::normalize(const std::string& language, const std::string& 
 std::vector<int32_t> Frontend::encode(const std::string& language, const std::string& text,
                                       const std::string& variety) const {
     const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
-    if (lang == "ja") {
-        // pokka._native routes ja to the host's Open JTalk reader (pokka.frontend.cjk.openjtalk_tokens)
-        throw std::runtime_error("pokka frontend: Japanese needs Open JTalk readings (contextual kana + pitch "
-                                 "accent), which are not supported yet");
-    }
+    if (lang == "ja") // pokka-py processing.rs: ja goes to encode_japanese with the Open JTalk reader
+        return encode_japanese(text);
     std::vector<int32_t> ids;
     int32_t lid = tok_.token_to_id("<|lang:" + lang + "|>");
     if (lid >= 0) {

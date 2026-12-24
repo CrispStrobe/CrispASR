@@ -81,6 +81,15 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* ctx, const float* pcm_24
 typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);
 float* pokka_tts_encode_voice_staged(struct pokka_tts_context* ctx, const float* pcm_24k, int n_samples,
                                      pokka_tts_stage_cb cb, void* userdata, int* out_n_frames);
+// ---- Japanese ------------------------------------------------------------------------------------------
+// Japanese text needs the Open JTalk dictionary companion (pokka-ja-dict.gguf, ~103 MB, or its extracted
+// directory). It is looked up at init in CRISPASR_POKKA_JA_DICT and next to the model; this sets it explicitly
+// (a .gguf is extracted once, sha256-checked, into "<stem>-<sha12>/" beside it). Returns 0 on success.
+int pokka_tts_set_ja_dict(struct pokka_tts_context* ctx, const char* path);
+// 1 when synthesizing `text` in `language` ("ja", or "auto" detecting Japanese) needs the dictionary and none is
+// loaded -- callers that can download (the CLI) fetch it then; 0 otherwise.
+int pokka_tts_needs_japanese_dict(struct pokka_tts_context* ctx, const char* text, const char* language);
+
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);
 // variety "en-US" | "en-GB" | "en-AU" | NULL. NULL = no <|var|> token + the en-US lexicon, exactly what the
