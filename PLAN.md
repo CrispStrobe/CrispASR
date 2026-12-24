@@ -1,14 +1,13 @@
 ### Translation LLM throughput: longest message first in a batch (2026-12-24)
 
-- [ ] **XLB01 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, needs PR #751).**
-  `crispasr_chat_generate_many` (`--translate-batch N`) answers messages in file
-  order, so the batch runs part empty once the queue is used up. Start the
-  longest prompts first; replies keep the caller's order and the C ABI does not
-  change. Prototype (sorted input, Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences,
-  4 vCPUs, two alternating pairs): 33.1/32.8 s → 27.5/28.6 s at 16; 41.5 →
-  40.5 s at 8 (one pair, within noise).
-  **DoD:** reply order, over-long messages and aborts covered by
-  `test-chat-ggml`; time and chrF against file order at 8 and 16.
+- [x] **XLB01 (P2; done on `claude/zealous-davinci-fciib8`, PR #751).**
+  `crispasr_chat_generate_many` (`--translate-batch N`) starts the longest
+  prompts first, so the batch stays full to the end; replies keep the caller's
+  order. Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences, 4 vCPUs, alternating
+  runs: at 16, 130 → 108 decodes and 7 % less time (mean of five pairs, faster
+  in each); at 8, 5 % (two pairs). chrF 63.5 → 63.5 at 16, 63.6 → 63.7 at 8. The
+  first estimate here, about 15 %, came from two pairs with pre-sorted input and
+  did not hold. A GPU run is open.
 - **Measured on the same path and not taken up (CPU only; nothing was run on a GPU):**
   - A persistent CPU threadpool, as Whisper has: no gain above noise, with or
     without OpenMP.

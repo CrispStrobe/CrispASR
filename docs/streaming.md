@@ -546,6 +546,10 @@ the human reference:
 | 8 | 38.1 s | 63.6 | 3 | 3.1 GB |
 | 16 | 28.4 s | 63.5 | 6 | 3.7 GB |
 
+These times are from before the longest segments were started first, which saves
+another 5 % at 8 (two paired runs) and 7 % at 16 (five; 130 → 108 decodes).
+Subtitles stay in order.
+
 The differences come from rounding in larger matrix products. Live translation
 works on one sentence at a time and gains nothing. Not measured on a GPU or
 with the 7B and 30B. Models with a recurrent or sliding-window cache fall back

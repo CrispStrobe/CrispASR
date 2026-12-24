@@ -17,7 +17,8 @@
   no clear gain in the live pipeline there; a GPU run decides the default.
 - `--translate-batch N` (default 1): a translation LLM works on N segments of a
   file's transcript at once, through the new `crispasr_chat_generate_many`. 2.9x
-  faster at 8 and 3.9x at 16 on 4 vCPUs, chrF unchanged.
+  faster at 8 and 3.9x at 16 on 4 vCPUs, chrF unchanged. The longest segments
+  start first, which saves another 5–7 %.
   [Details](docs/streaming.md#translating-a-transcript-in-batches).
 - `-t` now also sets a translation LLM's prompt and batch threads, which used up
   to 8 whatever it said.
