@@ -1,3 +1,14 @@
+## 2026-12-24 — VibeVoice-ASR: 1.2–1.8× faster on CPU
+
+- The 7B decoder reads its K/V cache through views and drafts the JSON around the
+  transcript, checking several tokens per pass (`src/core/vibevoice_draft.h`).
+  Tokens are identical on four clips.
+- Its two audio encoders convolve in place and use a vectorized `erf` GELU
+  (`src/core/cpu_convnext.h`), in 0.55–0.63 of the time. Transcripts change by a
+  few words, as they do for inaudible changes of the input: the 4-bit encoder
+  amplifies rounding. [Timings](PERFORMANCE.md).
+- GPU backends keep the ggml encoder ops; not run on a GPU.
+
 ## 2026-12-24 — Decoder K/V views on by default on x86 and other CPUs
 
 - `view_kv_enabled()` now defaults to on for every CPU, not only Apple's. Each

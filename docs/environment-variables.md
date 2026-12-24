@@ -1631,6 +1631,10 @@ end-to-end cosine cannot do.
 
 ### VibeVoice
 
+- `CRISPASR_VIBEVOICE_ASR_DRAFT` — `0` decodes the JSON answer of file
+  transcription one token per pass. By default the keys, punctuation, second
+  digits and repeated text are guessed and checked several per pass; only tokens
+  equal to the greedy pick are kept. Streaming is not drafted.
 - `CRISPASR_VIBEVOICE_ASR_PROMPT`
 - `CRISPASR_VIBEVOICE_ASR_SAMPLE` — streaming ASR samples the acoustic
   posterior by default, matching upstream. Set `0` for deterministic
@@ -1647,6 +1651,10 @@ end-to-end cosine cannot do.
   (issue #418 — the ASR twin of the decoder's #52 fallback,
   `CRISPASR_VIBEVOICE_VAE_BACKEND`). `gpu` forces the active backend (the
   repro arm); `cpu` forces the fallback anywhere.
+- `CRISPASR_VIBEVOICE_ENC_CPU_OPS` — `0` runs encoders placed on the CPU with
+  ggml's own depthwise convolution and `erf` GELU instead of the ops in
+  `src/core/cpu_convnext.h`. GPU encoders and the frame-by-frame
+  encoder of TTS always use ggml's.
 - `CRISPASR_VIBEVOICE_ENCODER_CHUNK_SECONDS`
 - `CRISPASR_VIBEVOICE_ENCODER_CONTEXT_SECONDS`
 - `CRISPASR_VIBEVOICE_GELU_TANH`
@@ -1672,6 +1680,8 @@ end-to-end cosine cannot do.
 - `CRISPASR_VIBEVOICE_TTS_TRACE`
 - `CRISPASR_VIBEVOICE_TTS_TRACE_FRAME`
 - `CRISPASR_VIBEVOICE_VAE_BACKEND`
+- `CRISPASR_VIBEVOICE_VIEW_KV` — `0`/`1` for the ASR decoder; wins over
+  `CRISPASR_VIEW_KV`.
 - `CRISPASR_VIBEVOICE_VOICE_AUDIO`
 
 ### VoxCPM2
@@ -1751,7 +1761,8 @@ end-to-end cosine cannot do.
   `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and
   every CPU, off on Vulkan. Covers voxtral, voxtral4b, qwen3,
   canary-qwen, glm-asr, mimo-asr, funasr, higgs-stt, hojo-asr, ark-asr,
-  moss-transcribe, moss-transcribe-diarize, moss-audio and mini-omni2.
+  moss-transcribe, moss-transcribe-diarize, moss-audio, mini-omni2 and the
+  vibevoice ASR decoder.
   Transcripts byte-identical on and off. x86 timings for each are in
   [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so

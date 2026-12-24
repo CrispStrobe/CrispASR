@@ -1,3 +1,26 @@
+## VibeVoice-ASR 7B on x86 CPU — 24 December 2026
+
+Q4_K, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run including model load, in
+seconds, one run each. "Before" sets `CRISPASR_VIEW_KV=0`,
+`CRISPASR_VIBEVOICE_ASR_DRAFT=0` and `CRISPASR_VIBEVOICE_ENC_CPU_OPS=0`.
+
+| Clip | before | after | encoders¹ | decode | tokens → passes |
+|---|---:|---:|---:|---:|---:|
+| English, 26 s | 87.3 | 47.8 | 29.4 → 17.4 | 51.3 → 23.5 | 245 → 49 |
+| Mandarin, 47 s | 151.3 | 118.5 | 54.9 → 34.6 | 84.6 → 72.7 | 442 → 307 |
+| Mandarin, 56 s | 167.8 | 126.3 | 77.1 → 42.4 | 73.8 → 68.5 | 377 → 302 |
+| English, 60 s | 246.9 | 197.8 | 80.3 → 44.1 | 148.6 → 138.1 | 741 → 653 |
+
+¹ Everything but prefill and decode.
+
+- K/V views and drafting leave the tokens unchanged on all four clips. The 26 s
+  clip is a best case for drafting: its answer is mostly a repeated "yeah".
+- The encoder ops do change them: 0, 3, 4 and 6 of 27, 225, 346 and 320 words and
+  marks. The 4-bit encoder amplifies any rounding change; multiplying the input
+  samples by 1 ± 1.2e-7 moves the old encoder's output by 1–2 % and changed 0, 1,
+  4 and 0. Averaged over 32 such inputs the two encoders agree within noise.
+- Not run: GPU, ARM, F16 weights.
+
 ## Decoder K/V views on x86 CPU — 24 December 2026
 
 `CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
@@ -27,7 +50,8 @@ Mandarin has one run each. Every transcript is byte-identical on and off.
 - The gain grows with the number of decoded tokens and with the context, so
   short answers show little of it.
 - Treat two values as inflated: the very first qwen3 run (5.4), and the first
-  glm-asr run (41.4), which had a compile beside it. ark-asr's English answer is only "Yeah." in both arms.
+  glm-asr run (41.4), which had a compile beside it. ark-asr's English answer is
+  only "Yeah." in both arms.
 - ARM CPUs other than Apple's are unmeasured.
 
 ## dots.scribe-mini on x86 CPU — 24 December 2026

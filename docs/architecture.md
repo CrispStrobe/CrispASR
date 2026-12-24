@@ -868,6 +868,17 @@ single-segment behaviour for callers that parse the blob themselves. Because the
 model punctuates and sentence-cases its own Content, the adapter declares
 `CAP_PUNCTUATION_NATIVE` so the CLI's FireRedPunc pass does not run over it.
 
+**Drafting.** `core_vibevoice::AnswerDrafter` (`src/core/vibevoice_draft.h`)
+guesses the parts of that JSON which follow from what is already written: keys
+and punctuation, the leading digits of `End` from `Start`, and text that repeats
+an earlier passage. The decoder runs the newest token and the guesses in one
+pass and keeps guesses only while they equal its own greedy pick, so the answer
+is unchanged. The cache entries of rejected guesses are overwritten next pass.
+
+**Encoders on the CPU** use `src/core/cpu_convnext.h`: a depthwise convolution
+that works on the `[C, T]` rows in place, and a vectorized `erf` GELU. GPU
+backends keep the ggml ops.
+
 ### mimo-asr
 
 6L input_local_transformer (1024d) + 36L Qwen2 LM (4096d, 32Q/8KV);
