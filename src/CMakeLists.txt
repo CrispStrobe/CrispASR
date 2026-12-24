@@ -2472,11 +2472,12 @@ if (CRISPASR_POKKA_JA)
         add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)
     endif()
     add_library(pokka-ja STATIC pokka_ja.h pokka_ja.cpp pokka_ja_internal.h pokka_ja_context.cpp pokka_ja_tables.h
-                         pokka_ja_nani.h)
+                         pokka_ja_nani.h pokka_ja_sudachi.h pokka_ja_sudachi.cpp pokka_ja_sudachi_norm.h)
     set_target_properties(pokka-ja PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(pokka-ja PUBLIC .)
     target_compile_features(pokka-ja PUBLIC cxx_std_17)
     target_link_libraries(pokka-ja PUBLIC openjtalk pokka-frontend)
+    target_include_directories(pokka-ja PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
     if (MSVC)
         target_compile_options(pokka-ja PRIVATE /utf-8) # Japanese string literals
     endif()

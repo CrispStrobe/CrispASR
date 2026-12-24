@@ -1364,8 +1364,11 @@ upstream does (pyopenjtalk-plus 0.4.1.post11 ported to C++ on the vendored Open 
 token ids identical on 5145 sentences, tools/pokka_ja_parity.py); it needs the Open JTalk dictionary companion
 `pokka-ja-dict.gguf` (~103 MB, [`cstr/pokka-ja-dict`](https://huggingface.co/cstr/pokka-ja-dict)), which the CLI
 fetches only for Japanese text (`--auto-download`, or an interactive yes) or which you point to with
-`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's optional Sudachi homograph
-pass is not ported (it changes 0.3 % of spans). Voice presets
+`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's Sudachi passes (homograph
+readings such as 風 カゼ / フウ, word readings for kanji Open JTalk lacks) use SudachiPy 0.7.0 ported to C++ and the
+second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA_SUDACHI`), fetched together with
+the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
+sentences differ). Both companions load only on the first Japanese text. Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.

@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <chrono>
 #include <cmath>
@@ -111,7 +112,8 @@ struct pokka_tts_context {
 #ifdef POKKA_HAVE_JA
     std::unique_ptr<pokka_ja::Analyzer> ja; // Japanese readings (Open JTalk dictionary companion)
 #endif
-    std::string ja_dict;
+    std::string ja_dict, ja_sudachi;                 // extracted companion directories
+    std::string ja_dict_pending, ja_sudachi_pending; // discovered at init, loaded on the first Japanese text
     pokka_tts_context_params p;
     ggml_backend_t backend = nullptr;
     ggml_context* wctx = nullptr;
@@ -1342,36 +1344,36 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
     if (!c->fe_ok)
         fprintf(stderr, "pokka-tts: text frontend unavailable (%s); token-id synthesis only\n", err.c_str());
 #ifdef POKKA_HAVE_JA
-    // Japanese dictionary companion: CRISPASR_POKKA_JA_DICT, else pokka-ja-dict.gguf / pokka-ja-dict/ next to the
-    // model. Optional: without it only Japanese text fails (pokka_tts_set_ja_dict can provide it later).
+    // Japanese companions, each optional (pokka_tts_set_ja_dict / pokka_tts_set_ja_sudachi can provide them later):
+    // the Open JTalk dictionary (without it Japanese text fails) and Sudachi (without it the readings follow
+    // pyopenjtalk-plus with use_sudachi_kanji_yomi=False). Looked up in the env variable, else next to the model;
+    // only recorded here -- extracted, hash-checked and loaded on the first Japanese text (ensure_japanese).
     {
-        std::vector<std::string> cands;
-        if (const char* e = std::getenv("CRISPASR_POKKA_JA_DICT"))
-            if (*e)
-                cands.push_back(e);
         const std::string dir = c->path.find_last_of("/\\") == std::string::npos
                                     ? std::string()
                                     : c->path.substr(0, c->path.find_last_of("/\\") + 1);
-        cands.push_back(dir + "pokka-ja-dict.gguf");
-        cands.push_back(dir + "pokka-ja-dict");
-        for (const auto& cand : cands) {
-            FILE* fp = std::fopen(cand.c_str(), "rb");
-            bool exists = fp != nullptr;
-            if (fp)
-                std::fclose(fp);
-            if (!exists && cand.find(".gguf") == std::string::npos) {
-                std::string probe = cand + "/sys.dic";
-                if (FILE* q = std::fopen(probe.c_str(), "rb")) {
+        auto discover = [&](const char* env, const char* stem, const char* probe_file, std::string& pending) {
+            std::vector<std::string> cands;
+            if (const char* e = std::getenv(env))
+                if (*e)
+                    cands.push_back(e);
+            cands.push_back(dir + stem + ".gguf");
+            cands.push_back(dir + stem);
+            for (const auto& cand : cands) {
+                bool exists = false;
+                if (FILE* fp = std::fopen(
+                        (cand.find(".gguf") == std::string::npos ? cand + "/" + probe_file : cand).c_str(), "rb")) {
                     exists = true;
-                    std::fclose(q);
+                    std::fclose(fp);
+                }
+                if (exists) {
+                    pending = cand;
+                    break;
                 }
             }
-            if (exists) {
-                if (pokka_tts_set_ja_dict(c, cand.c_str()) != 0)
-                    fprintf(stderr, "pokka-tts: Japanese dictionary '%s' unusable\n", cand.c_str());
-                break;
-            }
-        }
+        };
+        discover("CRISPASR_POKKA_JA_SUDACHI", "pokka-ja-sudachi", "system.dic", c->ja_sudachi_pending);
+        discover("CRISPASR_POKKA_JA_DICT", "pokka-ja-dict", "sys.dic", c->ja_dict_pending);
     }
 #endif
     if (const voice_preset* v = resolve_voice(c, "en", "")) {
@@ -1447,11 +1449,46 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         std::fclose(fp);
         return hex(crispasr::sha::sha256(buf)) == sha;
     };
+    // After one full sha256 check a stamp records every file's hash, size and mtime; while all three still match,
+    // later runs skip re-hashing (~200 MB for the Sudachi companion).
+    auto stamp = [&]() {
+        std::string st;
+        for (size_t k = 0; k < files.size(); k++) {
+            std::error_code e1, e2;
+            const std::string fp = dir_out + "/" + files[k];
+            const auto sz = std::filesystem::file_size(fp, e1);
+            const auto mt = std::filesystem::last_write_time(fp, e2);
+            if (e1 || e2)
+                return std::string();
+            st += files[k] + " " + shas[k] + " " + std::to_string(sz) + " " +
+                  std::to_string((long long)mt.time_since_epoch().count()) + "\n";
+        }
+        return st;
+    };
+    const std::string stamp_path = dir_out + "/.pokka-verified";
+    auto read_file = [](const std::string& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    };
+    auto write_stamp = [&]() {
+        const std::string st = stamp();
+        if (st.empty())
+            return;
+        std::ofstream f(stamp_path, std::ios::binary | std::ios::trunc);
+        f << st;
+    };
+    {
+        const std::string st = stamp();
+        if (!st.empty() && read_file(stamp_path) == st)
+            return true;
+    }
     bool all_ok = true;
     for (size_t k = 0; k < files.size() && all_ok; k++)
         all_ok = file_ok(dir_out + "/" + files[k], shas[k]);
-    if (all_ok)
+    if (all_ok) {
+        write_stamp();
         return true;
+    }
     std::error_code ec;
     std::filesystem::create_directories(dir_out, ec);
     ggml_context* meta = nullptr;
@@ -1482,6 +1519,8 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
     }
     gguf_free(gc);
     ggml_free(meta);
+    if (ok)
+        write_stamp();
     return ok;
 }
 #endif
@@ -1499,6 +1538,8 @@ extern "C" int pokka_tts_set_ja_dict(struct pokka_tts_context* c, const char* pa
         fprintf(stderr, "pokka-tts: %s\n", err.c_str());
         return -1;
     }
+    if (!c->ja_sudachi.empty() && !a->load_sudachi(c->ja_sudachi, &err))
+        fprintf(stderr, "pokka-tts: %s\n", err.c_str());
     c->ja = std::move(a);
     c->ja_dict = dir;
     pokka_ja::Analyzer* an = c->ja.get();
@@ -1512,8 +1553,41 @@ extern "C" int pokka_tts_set_ja_dict(struct pokka_tts_context* c, const char* pa
 #endif
 }
 
+extern "C" int pokka_tts_set_ja_sudachi(struct pokka_tts_context* c, const char* path) {
+#ifdef POKKA_HAVE_JA
+    if (!c || !path || !*path)
+        return -1;
+    std::string dir = path;
+    if (dir.size() > 5 && dir.compare(dir.size() - 5, 5, ".gguf") == 0 && !extract_ja_dict(path, dir))
+        return -1;
+    if (c->ja) { // the analyzer exists already: load into it now
+        std::string err;
+        if (!c->ja->load_sudachi(dir, &err)) {
+            fprintf(stderr, "pokka-tts: %s\n", err.c_str());
+            return -1;
+        }
+    }
+    c->ja_sudachi = dir;
+    return 0;
+#else
+    (void)c;
+    (void)path;
+    return -1;
+#endif
+}
+
+extern "C" int pokka_tts_needs_japanese_sudachi(struct pokka_tts_context* c, const char* text, const char* language) {
+    if (!c || !c->fe_ok || !c->ja_sudachi.empty() || !c->ja_sudachi_pending.empty())
+        return 0;
+    std::string lang, var;
+    split_lang(language, nullptr, lang, var);
+    if (lang == "auto")
+        lang = pokka_fe::detect_language(text ? text : "");
+    return lang == "ja" ? 1 : 0;
+}
+
 extern "C" int pokka_tts_needs_japanese_dict(struct pokka_tts_context* c, const char* text, const char* language) {
-    if (!c || !c->fe_ok || c->fe.has_japanese_reader())
+    if (!c || !c->fe_ok || c->fe.has_japanese_reader() || !c->ja_dict_pending.empty())
         return 0;
     std::string lang, var;
     split_lang(language, nullptr, lang, var);
@@ -1602,12 +1676,28 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* c, const float* pcm_24k,
     return pokka_tts_encode_voice_staged(c, pcm_24k, n_samples, nullptr, nullptr, out_n_frames);
 }
 
+// Loads the Japanese companions discovered at init, the first time Japanese text is encoded.
+static void ensure_japanese(struct pokka_tts_context* c, const char* text, const std::string& lang) {
+    if (c->ja_dict_pending.empty() && c->ja_sudachi_pending.empty())
+        return;
+    if ((lang == "auto" ? pokka_fe::detect_language(text ? text : "") : lang) != "ja")
+        return;
+    const std::string su = std::move(c->ja_sudachi_pending), di = std::move(c->ja_dict_pending);
+    c->ja_sudachi_pending.clear();
+    c->ja_dict_pending.clear();
+    if (!su.empty() && c->ja_sudachi.empty() && pokka_tts_set_ja_sudachi(c, su.c_str()) != 0)
+        fprintf(stderr, "pokka-tts: Sudachi dictionary '%s' unusable\n", su.c_str());
+    if (!di.empty() && !c->fe.has_japanese_reader() && pokka_tts_set_ja_dict(c, di.c_str()) != 0)
+        fprintf(stderr, "pokka-tts: Japanese dictionary '%s' unusable\n", di.c_str());
+}
+
 int pokka_tts_encode_text(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
                           int32_t* out_ids, int max_ids) {
     if (!c || !text || !c->fe_ok)
         return -1;
     std::string lang, var;
     split_lang(language, variety, lang, var);
+    ensure_japanese(c, text, lang);
     try {
         auto ids = c->fe.encode(lang, text, var);
         if (out_ids)
@@ -1641,6 +1731,7 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         return nullptr;
     std::string lang, var;
     split_lang(language, variety, lang, var);
+    ensure_japanese(c, text, lang);
     const std::vector<float>* voice = &c->cur_voice;
     if (!c->voice_explicit) {
         const voice_preset* v = auto_voice(c, lang, var, text);

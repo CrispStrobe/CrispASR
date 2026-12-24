@@ -20,6 +20,7 @@ CONSTANTS = [
     ("pyopenjtalk.utils", "_OLD_PROVINCE_NAMES", "old_province_names"),
     ("pyopenjtalk.utils", "_SEION_CHAR_MAP", "seion_char_map"),
     ("pyopenjtalk._unihan_readings_map", "UNIHAN_READINGS", "unihan_readings"),
+    ("pyopenjtalk", "_MULTI_READ_KANJI_SET_EXCLUDING_NANI", "multi_read_kanji_excluding_nani"),
     ("pyopenjtalk._unknown_kanji", "_VOWEL_BY_LAST_KANA", "vowel_by_last_kana"),
     ("pyopenjtalk.utils", "_VARIANT_MAP", "variant_map"),
     ("pyopenjtalk._context_reading", "_ABSTRACT_NO_PREDECESSORS", "ctx_abstract_no_predecessors"),

@@ -22,7 +22,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pokka-tts==1.0.5", "gguf==0.17.1", "safetensors",
                 "pyyaml", "pydantic>=2", "sentencepiece", "tokenizers<1", "einops", "typing_extensions",
                 "huggingface_hub", "requests", "soundfile", "scipy", "opencc-python-reimplemented",
-                "pyopenjtalk-plus==0.4.1.post11", "sudachipy", "sudachidict_core"], check=True)
+                "pyopenjtalk-plus==0.4.1.post11", "sudachipy==0.7.0", "sudachidict_core==20261015"], check=True)
 vers = subprocess.run([sys.executable, "-c", "import torch, pokka._native as n; print(torch.__version__, 'pokka', "
                        "n.__version__)"], capture_output=True, text=True)
 print(f"{SCRIPT_VERSION}: {vers.stdout.strip()} {vers.stderr.strip()[-400:]}", flush=True)

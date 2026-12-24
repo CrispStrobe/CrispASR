@@ -6,6 +6,7 @@
 #include "pokka_ja_internal.h"
 
 #include "pokka_ja_nani.h"
+#include "pokka_ja_sudachi.h"
 #include "pokka_ja_tables.h"
 #include "pokka_unicode.h"
 
@@ -26,6 +27,7 @@
 // clang-format on
 
 #include <algorithm>
+#include <functional>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -570,9 +572,9 @@ bool is_unknown_kanji_char(char32_t c) { // _unknown_kanji.py _is_kanji
            (c >= 0x20000 && c <= 0x3FFFF);
 }
 
-// _unknown_kanji.py read_unknown_kanji, without Sudachi: the word reading that pyopenjtalk-plus looks up with
-// Sudachi first (2 of 18807 Wikipedia spans) is not ported; the per-character Unihan kJapanese readings are.
-void read_unknown_kanji(std::vector<Feature>& fs) {
+// _unknown_kanji.py read_unknown_kanji(njd_features, text): a word reading from Sudachi first (sudachi == nullptr:
+// text=None, the Unihan-only behaviour), else the per-character Unihan kJapanese readings.
+void read_unknown_kanji(std::vector<Feature>& fs, const Sudachi* sudachi, const u32& text) {
     auto to_pron = [](const std::string& reading) { // _reading_to_pronunciation
         std::string out;
         std::string prev; // previous vowel, "" = None
@@ -590,26 +592,84 @@ void read_unknown_kanji(std::vector<Feature>& fs) {
         }
         return out;
     };
-    for (auto& f : fs) {
+    std::vector<size_t> unknown; // NJD turned them into 記号,読点; real punctuation and known words stay
+    for (size_t i = 0; i < fs.size(); i++) {
+        const Feature& f = fs[i];
         if (f.pos != "記号" || f.pos_group1 != "読点")
             continue;
         bool has_kanji = false;
         for (char32_t c : U(f.string))
             has_kanji |= is_unknown_kanji_char(c);
-        if (!has_kanji)
-            continue;
-        std::string reading;
-        bool ok = true;
-        for (char32_t c : U(f.string)) {
-            const std::string ch = S(u32(1, c));
-            auto it = tables::map_unihan_readings().find(ch);
-            if (it != tables::map_unihan_readings().end())
-                reading += it->second;
-            else if (!is_unknown_kanji_char(c))
-                reading += ch;
-            else {
-                ok = false;
+        if (has_kanji)
+            unknown.push_back(i);
+    }
+    if (unknown.empty())
+        return;
+    // surface -> readings of Sudachi's mode C morphemes whose reading differs from the surface (set semantics)
+    std::map<u32, std::set<u32>> by_surface;
+    if (sudachi)
+        for (const auto& m : sudachi->tokenize(S(text)))
+            if (m.reading != m.surface)
+                by_surface[U(m.surface)].insert(U(m.reading));
+    auto find_sudachi_reading = [&](size_t fi) -> u32 { // _find_sudachi_reading ("" = None)
+        const u32 unknown_surface = U(fs[fi].string);
+        size_t max_len = 0;
+        for (const auto& kv : by_surface)
+            if (kv.first.find(unknown_surface) != u32::npos)
+                max_len = std::max(max_len, kv.first.size());
+        if (max_len == 0)
+            return u32();
+        for (long cs = (long)fi; cs >= 0; cs--) {
+            u32 preceding_surface, preceding_read;
+            for (size_t k = (size_t)cs; k < fi; k++) {
+                preceding_surface += U(fs[k].string);
+                preceding_read += U(fs[k].read);
+            }
+            if (preceding_surface.size() + unknown_surface.size() > max_len)
                 break;
+            u32 cand = preceding_surface;
+            for (size_t ce = fi + 1; ce <= fs.size(); ce++) {
+                cand += U(fs[ce - 1].string);
+                if (cand.size() > max_len)
+                    break;
+                auto it = by_surface.find(cand);
+                if (it == by_surface.end() || it->second.size() != 1)
+                    continue;
+                u32 following_read;
+                for (size_t k = fi + 1; k < ce; k++)
+                    following_read += U(fs[k].read);
+                const u32& r = *it->second.begin();
+                if (r.compare(0, preceding_read.size(), preceding_read) != 0 || r.size() < preceding_read.size())
+                    continue;
+                if (!following_read.empty() &&
+                    (r.size() < following_read.size() ||
+                     r.compare(r.size() - following_read.size(), following_read.size(), following_read) != 0))
+                    continue;
+                // candidate_reading[len(preceding_read) : len(candidate_reading) - len(following_read)]
+                const long b = (long)preceding_read.size(), e = (long)r.size() - (long)following_read.size();
+                const u32 extracted = e > b ? r.substr((size_t)b, (size_t)(e - b)) : u32();
+                if (!extracted.empty())
+                    return extracted;
+            }
+        }
+        return u32();
+    };
+    for (size_t fi : unknown) {
+        Feature& f = fs[fi];
+        std::string reading = S(find_sudachi_reading(fi));
+        bool ok = true;
+        if (reading.empty()) { // no word reading: only when every character has a unique Unihan reading
+            for (char32_t c : U(f.string)) {
+                const std::string ch = S(u32(1, c));
+                auto it = tables::map_unihan_readings().find(ch);
+                if (it != tables::map_unihan_readings().end())
+                    reading += it->second;
+                else if (!is_unknown_kanji_char(c))
+                    reading += ch;
+                else {
+                    ok = false;
+                    break;
+                }
             }
         }
         if (!ok || reading.empty())
@@ -1365,6 +1425,7 @@ struct Analyzer::Impl {
     Mecab mecab;
     NJD njd;
     JPCommon jpcommon;
+    std::unique_ptr<Sudachi> sudachi; // optional: without it, use_sudachi_kanji_yomi=False and Unihan-only kanji
     bool ok = false;
     Impl() {
         Mecab_initialize(&mecab);
@@ -1380,6 +1441,18 @@ struct Analyzer::Impl {
 
 Analyzer::Analyzer() : d_(new Impl) {}
 Analyzer::~Analyzer() = default;
+
+bool Analyzer::load_sudachi(const std::string& dir, std::string* err) {
+    auto s = std::make_unique<Sudachi>();
+    if (!s->load(dir, err))
+        return false;
+    d_->sudachi = std::move(s);
+    return true;
+}
+
+bool Analyzer::has_sudachi() const {
+    return d_->sudachi != nullptr;
+}
 
 bool Analyzer::load(const std::string& dict_dir, std::string* err) {
     d_->ok = Mecab_load(&d_->mecab, dict_dir.c_str()) == 1;
@@ -1527,6 +1600,120 @@ std::vector<Feature> Analyzer::run_njd_from_mecab(const std::vector<std::string>
     return njd2feature(njd);
 }
 
+// utils.py modify_kanji_yomi(text, njd, _MULTI_READ_KANJI_SET_EXCLUDING_NANI): Sudachi's mode C readings of the
+// multi-reading kanji, matched to the NJD morphemes from the end; any mismatch leaves the features unchanged.
+static void modify_kanji_yomi(Mecab* mecab, const Sudachi& sudachi, const u32& text, std::vector<Feature>& fs,
+                              const std::function<std::vector<Feature>(const std::vector<std::string>&)>& njd) {
+    const auto& targets = tables::set_multi_read_kanji_excluding_nani();
+    bool any = false;
+    for (const auto& f : fs)
+        any |= targets.count(f.orig) > 0;
+    if (!any)
+        return;
+    // sudachi_analyze: text.replace("ー", "") -> [[surface, reading_form]] of morphemes whose surface is a target
+    u32 t2;
+    for (char32_t c : text)
+        if (c != U'ー')
+            t2.push_back(c);
+    std::vector<SudachiMorpheme> yomi;
+    for (auto& m : sudachi.tokenize(S(t2)))
+        if (targets.count(m.surface))
+            yomi.push_back(std::move(m));
+    std::vector<Feature> corrected = fs;
+    for (long i = (long)corrected.size() - 1; i >= 0; i--) {
+        Feature& f = corrected[(size_t)i];
+        if (!targets.count(f.orig))
+            continue;
+        if (yomi.empty())
+            return;
+        const SudachiMorpheme cy = yomi.back();
+        yomi.pop_back();
+        if (cy.surface != f.orig)
+            return;
+        // a reading Open JTalk fixed as a suffix (接尾) reflects the joined word: keep it, but consume the candidate
+        if (f.pos_group1 == "接尾")
+            continue;
+        std::string corrected_pron = cy.reading;
+        if (f.read != cy.reading && f.mora_size != (int)split_kana_mora(cy.reading).size() && f.chain_flag != 1) {
+            // a phrase head whose mora count changes takes a fresh dictionary row: its pronunciation, and the
+            // accent NJD computes for it with the following chained words
+            const std::string surface = text2mecab_str(f.orig); // normalize_for_mecab
+            struct Refresh {
+                Mecab* m;
+                ~Refresh() { Mecab_refresh(m); }
+            } guard{mecab};
+            if (Mecab_analysis(mecab, surface.c_str()) != 1 || !mecab->lattice)
+                throw std::runtime_error("Failed to run MeCab Lattice analysis");
+            mecab_lattice_t* lattice = (mecab_lattice_t*)mecab->lattice;
+            // analyze_mecab_candidates(surface, ((0, len(surface)),)): every node spanning the whole input, in
+            // begin_nodes order (all of them connect to BOS and EOS); "nodes" keeps those with > 9 columns
+            const mecab_node_t* best = nullptr;
+            std::vector<std::string> best_cols;
+            bool best_mismatch = true;
+            long best_cost = 0;
+            for (const mecab_node_t* node = mecab_lattice_get_begin_nodes(lattice, 0); node; node = node->bnext) {
+                if (node->stat == 2 || node->stat == 3 || node->stat == 4 || node->stat == 1) // BOS/EOS/EON, unknown
+                    continue;
+                const std::string node_surface(node->surface, node->length);
+                if (node_surface != surface)
+                    continue;
+                std::vector<std::string> cols;
+                {
+                    const std::string all = node_surface + "," + (node->feature ? node->feature : "");
+                    size_t st = 0;
+                    for (;;) {
+                        const size_t c = all.find(',', st);
+                        cols.push_back(all.substr(st, c == std::string::npos ? std::string::npos : c - st));
+                        if (c == std::string::npos)
+                            break;
+                        st = c + 1;
+                    }
+                }
+                if (cols.size() <= 9 || cols[8] != cy.reading)
+                    continue;
+                const bool mismatch = !(cols[1] == f.pos && cols[2] == f.pos_group1 && cols[3] == f.pos_group2 &&
+                                        cols[4] == f.pos_group3);
+                const long cost = node->wcost;
+                if (!best || std::make_pair(mismatch, cost) < std::make_pair(best_mismatch, best_cost)) {
+                    best = node;
+                    best_cols = cols;
+                    best_mismatch = mismatch;
+                    best_cost = cost;
+                }
+            }
+            if (best) {
+                corrected_pron = best_cols[9];
+                std::string joined;
+                for (size_t k = 0; k < best_cols.size(); k++)
+                    joined += (k ? "," : "") + best_cols[k];
+                std::vector<std::string> phrase{joined};
+                for (size_t k = (size_t)i + 1; k < corrected.size(); k++) {
+                    const Feature& g = corrected[k];
+                    if (g.chain_flag != 1)
+                        break;
+                    phrase.push_back(g.string + "," + g.pos + "," + g.pos_group1 + "," + g.pos_group2 + "," +
+                                     g.pos_group3 + "," + g.ctype + "," + g.cform + "," + g.orig + "," + g.read + "," +
+                                     g.pron + "," + std::to_string(g.acc) + "/" + std::to_string(g.mora_size) + "," +
+                                     g.chain_rule + "," + std::to_string(g.chain_flag));
+                }
+                f.acc = njd(phrase).at(0).acc;
+            }
+        }
+        // Sudachi's ホウ stays the orthographic reading; only the pronunciation becomes the long vowel ホー
+        if (cy.surface == "方" && cy.reading == "ホウ") {
+            f.read = "ホウ";
+            f.pron = "ホー";
+        } else {
+            f.read = cy.reading;
+            f.pron = corrected_pron;
+        }
+        f.mora_size = (int)split_kana_mora(f.pron).size();
+    }
+    if (!yomi.empty()) // targets left over on the Sudachi side: the boundaries do not match
+        return;
+    fs = std::move(corrected);
+}
+
 std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_vanilla, const Options& opt) {
     if (use_vanilla) // I: run_frontend(use_vanilla=True): no normalizers, no restore / numeral rules, no passes
         return run_njd_from_mecab(run_mecab(text), false, false);
@@ -1561,6 +1748,9 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
         modify_filler_accent(f);
     if (!skipped(&opt, "predict_nani_reading"))
         predict_nani_reading(f);
+    if (d_->sudachi && !skipped(&opt, "modify_kanji_yomi"))
+        modify_kanji_yomi(&d_->mecab, *d_->sudachi, t, f,
+                          [this](const std::vector<std::string>& ph) { return run_njd_from_mecab(ph, false, true); });
     if (!skipped(&opt, "suppress_unnatural_auxiliary_u_long_vowel"))
         suppress_unnatural_auxiliary_u_long_vowel(f);
     if (!skipped(&opt, "modify_context_reading"))
@@ -1570,7 +1760,7 @@ std::vector<Feature> Analyzer::run_frontend(const std::string& text, bool use_va
     if (!skipped(&opt, "restore_loanword_kana"))
         restore_loanword_kana(f);
     if (!skipped(&opt, "read_unknown_kanji"))
-        read_unknown_kanji(f);
+        read_unknown_kanji(f, d_->sudachi.get(), t);
     std::vector<size_t> rewritten;
     for (size_t i = 0; i < f.size(); i++) {
         auto it = before.find(f[i].uid);

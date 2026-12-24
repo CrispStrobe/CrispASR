@@ -7,9 +7,9 @@
 //        -> mecab2njd -> njd_set_pronunciation -> [unknown katakana restore] -> pre-chaining rules
 //        -> njd_set_digit -> accent phrase / accent type / unvoiced vowel / long vowel -> post-processing
 //        -> njd2jpcommon -> full-context labels -> Pokka <ja:カナ> / <ja:↓> / <ja:/> tokens (cjk.py)
-// Parity target: pyopenjtalk.extract_fullcontext(span, use_sudachi_kanji_yomi=False) (the Sudachi homograph pass
-// changes ~0.3 % of spans; the ONNX 何 model is inactive in upstream's default install). Checked span by span
-// against tools/reference oracle dumps (tools/pokka_ja_parity.py).
+// Parity target: pyopenjtalk.extract_fullcontext(span) with its defaults -- Sudachi (SudachiPy 0.7.0 +
+// sudachidict_core, ported in pokka_ja_sudachi.*) when load_sudachi() was given the dictionary, else
+// use_sudachi_kanji_yomi=False. Checked span by span against oracle dumps (tools/pokka_ja_parity.py).
 #pragma once
 
 #include <memory>
@@ -44,6 +44,11 @@ public:
     // dict_dir: the compiled Open JTalk / MeCab dictionary (sys.dic, matrix.bin, char.bin, unk.dic, ...).
     bool load(const std::string& dict_dir, std::string* err);
     bool loaded() const;
+    // Optional Sudachi (pokka_ja_sudachi.h: system.dic + char.def / unk.def / rewrite.def). With it the frontend is
+    // pyopenjtalk-plus's default (use_sudachi_kanji_yomi=True, Sudachi word readings for unknown kanji);
+    // without it, use_sudachi_kanji_yomi=False and Unihan-only unknown kanji.
+    bool load_sudachi(const std::string& dir, std::string* err);
+    bool has_sudachi() const;
 
     // openjtalk.pyx OpenJTalk._run_mecab: MeCab feature strings ("記号,空白" removed, numeral-space boundaries).
     std::vector<std::string> run_mecab(const std::string& text);

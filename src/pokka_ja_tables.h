@@ -51880,6 +51880,16 @@ inline const std::unordered_map<std::string, std::string>& map_unihan_readings()
     return m;
 }
 
+// pyopenjtalk._MULTI_READ_KANJI_SET_EXCLUDING_NANI
+inline const std::unordered_set<std::string>& set_multi_read_kanji_excluding_nani() {
+    static const std::unordered_set<std::string> s = {
+        "上", "下", "中", "主", "人", "低", "体", "値", "入", "出", "前", "労", "包", "君", "堪", "塗", "大",
+        "嫌", "家", "対", "小", "床", "弾", "後", "怒", "性", "手", "抱", "捩", "捻", "支", "方", "時", "来",
+        "棚", "止", "気", "水", "潜", "片", "生", "直", "種", "空", "筆", "等", "糞", "緒", "縁", "色", "行",
+        "術", "表", "被", "要", "観", "角", "訳", "退", "金", "開", "間", "降", "面", "頭", "風", "高"};
+    return s;
+}
+
 // pyopenjtalk._unknown_kanji._VOWEL_BY_LAST_KANA
 inline const std::unordered_map<std::string, std::string>& map_vowel_by_last_kana() {
     static const std::unordered_map<std::string, std::string> m = {
