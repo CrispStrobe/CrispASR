@@ -191,7 +191,10 @@ No external draft weights are included or fetched.
 - [x] Train and evaluate separate Nano and 2B EN and DE heads on the
   bounded CPU pilot. Record checkpoint hashes, exclusions, validation logits,
   held-out token error, acceptance, WER and end-to-end greedy comparisons.
-- [ ] Expand the training set and reserve fresh test speakers. Review derivative
+- [x] German Nano on a larger corpus with 18 fresh test speakers: 1.046x total
+  time at K=3, all 280 pairs exact. See the
+  [corpus results](docs/validation/cohere-spec-corpus-20261224.md).
+- [ ] Repeat for English Nano and 2B and against tuned greedy. Review derivative
   and redistribution terms and require quality and speed evidence before
   publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
