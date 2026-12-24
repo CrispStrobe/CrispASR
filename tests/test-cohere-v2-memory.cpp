@@ -71,16 +71,15 @@ static void check_chunks() {
     GGML_ASSERT(overlap[1].second - overlap[1].first <= 35 * sr);
 
     std::vector<float> speech(n, 0.1f);
-    const auto fixed = chunks(speech.data(), n, sr, 35, 5, 4 * sr);
-    GGML_ASSERT(chunks(speech.data(), n, sr, 35, 5, 4 * sr, 2 * sr) == fixed);
-    GGML_ASSERT(chunks(speech.data(), n, sr, 35, 5, 0, 2 * sr) == chunks(speech.data(), n, sr, 35, 5));
+    const auto continuous = chunks(speech.data(), n, sr, 35, 5, 4 * sr);
+    GGML_ASSERT(continuous.size() == 2 && continuous.front().second == 30 * sr);
+    GGML_ASSERT(continuous[1].first == 26 * sr);
 
     // The nearer gap qualifies even though the farther one has lower energy.
     std::fill(speech.begin() + 25 * sr, speech.begin() + 25 * sr + sr / 5, 0.01f);
     std::fill(speech.begin() + 24 * sr, speech.begin() + 24 * sr + sr / 5, 0.0f);
-    const auto adjusted = chunks(speech.data(), n, sr, 35, 5, 4 * sr, 2 * sr);
-    GGML_ASSERT(chunks(speech.data(), n, sr, 35, 5, 4 * sr) == fixed);
-    GGML_ASSERT(adjusted.size() == 2 && adjusted.front() == fixed.front());
+    const auto adjusted = chunks(speech.data(), n, sr, 35, 5, 4 * sr);
+    GGML_ASSERT(adjusted.size() == 2 && adjusted.front() == continuous.front());
     GGML_ASSERT(adjusted[1].first >= 25 * sr && adjusted[1].first < 25 * sr + sr / 5);
     GGML_ASSERT(adjusted[1].second == n && adjusted[1].second - adjusted[1].first <= 35 * sr);
 }

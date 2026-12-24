@@ -205,9 +205,8 @@ struct cohere_v2_context {
     // (CRISPASR_COHERE_V2_BOUNDARY_LEAD / _TAIL). CRISPASR_COHERE_V2_DEBUG=1 logs every candidate boundary.
     bool boundary_fix = false, debug = false;
     float boundary_lead_s = 4.0f, boundary_tail_s = 3.0f;
-    // Experimental overlapping windows, merged using word timestamps.
+    // Nominal chunk overlap, extended to a nearby quiet start when possible.
     float overlap_s = 0.0f;
-    float overlap_search_s = 0.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -2273,13 +2272,14 @@ int quiet_overlap_start(const float* samples, int earliest, int nominal, int sr)
 
 // Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: each
 // chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
-// 1600-sample window within its last `search_s` seconds. The experimental
-// overlap starts the next chunk that many samples before the cut, optionally
-// extending the overlap to start on quieter audio.
+// 1600-sample window within its last `search_s` seconds. With overlap enabled,
+// the next chunk can start up to two seconds before its nominal start to
+// begin on quieter audio.
 std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s,
-                                       int overlap = 0, int overlap_search = 0) {
+                                       int overlap = 0) {
     const int chunk = std::max(1, max_clip_s * sr), win = 1600;
     overlap = std::max(0, std::min(overlap, chunk / 4));
+    const int extra = overlap >= sr / 10 && overlap > 0 ? std::min(2 * sr, chunk / 4 - overlap) : 0;
     // Searching a whole short clip would pick its first sample on silence,
     // advancing only one sample per chunk. Keep at least half the window.
     const int context = std::min(chunk / 2, std::max(1, search_s * sr));
@@ -2317,8 +2317,6 @@ std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_c
         split = std::max(idx + 1, std::min(split, n));
         out.emplace_back(idx, split);
         const int nominal = std::max(idx + 1, split - overlap);
-        const int extra = overlap >= sr / 10 && overlap > 0
-                              ? std::min(overlap_search, chunk / 4 - overlap) : 0;
         const int earliest = std::max(idx + 1, nominal - extra);
         idx = quiet_overlap_start(s, earliest, nominal, sr);
     }
@@ -3222,7 +3220,6 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->boundary_lead_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_LEAD", c->boundary_lead_s);
     c->boundary_tail_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_TAIL", c->boundary_tail_s);
     c->overlap_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP", c->overlap_s);
-    c->overlap_search_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP_SEARCH", c->overlap_search_s);
     // Defaults measured on Metal (M1, docs/cohere_v2/results-2026-11-27-metal): direct subsampling convs,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
@@ -3483,8 +3480,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     const int overlap = want_words && n > clip_s * hp.sample_rate
                             ? std::min((int)(ctx->overlap_s * hp.sample_rate), clip_s * hp.sample_rate / 4)
                             : 0;
-    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap,
-                              (int)(ctx->overlap_search_s * hp.sample_rate));
+    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap);
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
