@@ -1136,6 +1136,10 @@ void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_
 bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n_past, std::vector<int32_t>& dev,
                     std::vector<std::vector<float>>* rows) {
     const int T = (int)ids.size(), V = c->m.hp.vocab;
+    constexpr int tile_rows = 3;
+    const bool tiled = rows && c->backend == c->backend_cpu && T > tile_rows;
+    if (tiled && (T > 32 || c->m.hp.dec_layers > 8))
+        return false;
     graph_ctx r = new_graph(c);
     ggml_tensor* tid = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(tid, "ids");
@@ -1146,7 +1150,39 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
     ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
     ggml_set_name(mask, "mask");
     ggml_set_input(mask);
-    ggml_tensor* y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    ggml_tensor* y = nullptr;
+    if (tiled) {
+        // ggml's CPU repack path switches from GEMV to GEMM at four
+        // activation rows. The change in reduction order can perturb later
+        // quantized layers enough to change a committed token's confidence.
+        // Keep one verification graph, tiling its known inputs independently
+        // of any predicted IDs. Each tile reads all earlier causal KV slots.
+        const auto start = ggml_used_mem(r.g);
+        const int tiles = (T + tile_rows - 1) / tile_rows;
+        for (int offset = 0; offset < T; offset += tile_rows) {
+            const int count = std::min(T - offset, tile_rows);
+            auto* ids_tile = ggml_view_1d(r.g, tid, count, (size_t)offset * tid->nb[0]);
+            auto* pos_tile = ggml_view_1d(r.g, pos, count, (size_t)offset * pos->nb[0]);
+            auto* mk =
+                ggml_view_2d(r.g, mask, n_past + offset + count, count, mask->nb[1], (size_t)offset * mask->nb[1]);
+            auto* tile =
+                decoder_forward(c, r.g, r.gf, ids_tile, pos_tile, ggml_cont(r.g, mk), count, n_past + offset, 0, true);
+            // Finish expanding this tile's KV writes and reads before the next
+            // tile reads that prefix. No pending decoder result feeds the next tile.
+            ggml_build_forward_expand(r.gf, tile);
+            // The first full tile bounds the remaining (possibly shorter) ones.
+            // Reserve room per tile for concatenation and the final argmax.
+            if (offset == 0 && ((ggml_used_mem(r.g) - start + 8 * ggml_tensor_overhead()) * (size_t)tiles >
+                                    c->compute_meta.size() - start ||
+                                (ggml_graph_n_nodes(r.gf) + 8) * tiles > ggml_graph_size(r.gf))) {
+                ggml_free(r.g);
+                return false;
+            }
+            y = y ? ggml_concat(r.g, y, tile, 1) : tile;
+        }
+    } else {
+        y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    }
     ggml_set_name(y, "logits");
     ggml_set_output(y);
     ggml_tensor* am = ggml_argmax(r.g, y);

@@ -1,14 +1,16 @@
-// Model-free native GGUF loader and inference regression. Optional argument:
-// fixture directory emitted by tools/cohere_spec_draft.py fixture.
+// Model-free loader tests, an optional synthetic export fixture and a
+// separate --parity mode driven by tools/check_cohere_spec_head.py.
 #include "../src/core/cohere_spec_head.h"
 #include "../src/core/ggml_cpu_backend.h"
 #include "gguf.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -60,7 +62,7 @@ constexpr std::array<float, 2> pw_bias{.05f, -.02f};
 constexpr std::array<float, 6> output{1, 0, -1, 0, 0, 0};
 constexpr std::array<float, 3> output_bias{0, 0, .5f};
 
-bool make_head(const fs::path& path, Defect defect) {
+bool make_head(const fs::path& path, Defect defect, const char* language = "en") {
     std::unique_ptr<gguf_context, decltype(&gguf_free)> g(gguf_init_empty(), gguf_free);
     std::unique_ptr<ggml_context, decltype(&ggml_free)> ctx(
         ggml_init({32 * ggml_tensor_overhead() + 4096, nullptr, false}), ggml_free);
@@ -87,7 +89,7 @@ bool make_head(const fs::path& path, Defect defect) {
     str("tokenizer_sha256", tokenizer);
     str("provenance_sha256", defect == Defect::digest ? std::string(64, 'Z') : provenance);
     str("tap", "final_norm");
-    str("language", "en");
+    str("language", language);
     str("mode", "verbatim");
     u32("synthetic_only", 1);
     auto tensor = [&](const char* name, int64_t n0, int64_t n1, const auto& weights) {
@@ -189,6 +191,15 @@ bool self_test(ggml_backend_t cpu) {
     CHECK(model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error) ||
           (std::fprintf(stderr, "load: %s\n", error.c_str()), false));
     CHECK(model.ready() && error.empty());
+    CHECK(model.supports("en") && !model.supports("de"));
+    CHECK(make_head(path, Defect::none, "de"));
+    CHECK(model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
+    CHECK(model.supports("de") && !model.supports("en"));
+    CHECK(make_head(path, Defect::none, "fr"));
+    CHECK(!model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
+    CHECK(!model.ready() && !model.supports("fr") && !model.supports("de"));
+    CHECK(make_head(path, Defect::none));
+    CHECK(model.load(file.c_str(), cpu, 2, 2, teacher, tokenizer, error));
     CHECK(model.infer(features.data(), 4, ids, error, &logits) ||
           (std::fprintf(stderr, "infer: %s\n", error.c_str()), false));
     CHECK(error.empty());
@@ -276,11 +287,70 @@ bool exported_test(ggml_backend_t cpu, const fs::path& fixture) {
     CHECK(ids == reference_ids);
     return true;
 }
+
+bool bounded(const char* s, int maximum, int& value) {
+    const char* end = s + std::strlen(s);
+    auto result = std::from_chars(s, end, value);
+    return result.ec == std::errc{} && result.ptr == end && value >= 1 && value <= maximum;
+}
+
+// Check every exported logit at the same tolerance as exported_test. GGML
+// and NumPy can use different F32 reduction orders. CTC IDs stay exact.
+bool check_parity(ggml_backend_t cpu, char** args) {
+    const fs::path fixture(args[0]), head(args[1]);
+    const std::string language(args[4]);
+    int input = 0, vocab = 0, frames = 0;
+    CHECK(bounded(args[5], 4096, input) && bounded(args[6], 65536, vocab) && bounded(args[7], 1024, frames));
+    const size_t count = size_t(2 * frames) * (vocab + 1);
+    CHECK(count <= 32 * 1024 * 1024);
+    CHECK(language == "en" || language == "de");
+    const auto id_file = fixture / "ids.i32";
+    CHECK(fs::is_regular_file(head) && fs::is_regular_file(id_file) &&
+          fs::is_regular_file(fixture / "features.f32") && fs::is_regular_file(fixture / "logits.f32"));
+    const auto n_bytes = fs::file_size(id_file);
+    CHECK(n_bytes % sizeof(int32_t) == 0 && n_bytes <= size_t(2 * frames) * sizeof(int32_t));
+    std::vector<int32_t> expected_ids(n_bytes / sizeof(int32_t));
+    std::ifstream stream(id_file, std::ios::binary);
+    if (n_bytes) {
+        stream.read(reinterpret_cast<char*>(expected_ids.data()), std::streamsize(n_bytes));
+    }
+    CHECK(stream.good() && stream.peek() == std::char_traits<char>::eof());
+    CHECK(std::all_of(expected_ids.begin(), expected_ids.end(), [vocab](int32_t id) { return id >= 0 && id < vocab; }));
+    std::vector<float> features, expected, actual;
+    CHECK(read_f32(fixture / "features.f32", features, size_t(input) * frames));
+    CHECK(read_f32(fixture / "logits.f32", expected, count));
+    std::string error;
+    Model model;
+    CHECK(model.load(head.string().c_str(), cpu, input, vocab, args[2], args[3], error));
+    CHECK(model.supports(language));
+    std::vector<int32_t> ids;
+    CHECK(model.infer(features.data(), frames, ids, error, &actual) && actual.size() == count);
+    double peak = 0, relative = 0, scaled = 0;
+    size_t errors = 0;
+    for (size_t i = 0; i < count; ++i) {
+        CHECK(std::isfinite(expected[i]) && std::isfinite(actual[i]));
+        const double diff = std::abs(double(actual[i]) - expected[i]);
+        const double ref = std::abs(double(expected[i]));
+        peak = std::max(peak, diff);
+        if (ref > 0) {
+            relative = std::max(relative, diff / ref);
+        }
+        scaled = std::max(scaled, diff / (1.0 + ref));
+        errors += !near(actual[i], expected[i]);
+    }
+    std::printf("{\"logits\":%zu,\"max_abs\":%.17g,\"max_relative_nonzero\":%.17g,"
+                "\"max_scaled\":%.17g,\"outside_tolerance\":%zu,\"native_ids\":%zu,\"ids_exact\":%s}\n",
+                count, peak, relative, scaled, errors, ids.size(), ids == expected_ids ? "true" : "false");
+    return errors == 0 && ids == expected_ids;
+}
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 2) {
-        std::fprintf(stderr, "usage: %s [exported-fixture-dir]\n", argv[0]);
+    const bool parity = argc > 1 && std::strcmp(argv[1], "--parity") == 0;
+    if (parity ? argc != 10 : argc > 2) {
+        std::fprintf(stderr, "usage: test-cohere-spec-head [exported-fixture-dir]\n"
+                             "       test-cohere-spec-head --parity DIR HEAD TEACHER_SHA TOKENIZER_SHA "
+                             "LANG DIM VOCAB FRAMES\n");
         return 2;
     }
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu(core_cpu_backend::init(), ggml_backend_free);
@@ -289,6 +359,14 @@ int main(int argc, char** argv) {
         return 1;
     }
     core_cpu_backend::set_n_threads(cpu.get(), 1);
+    if (parity) {
+        try {
+            return check_parity(cpu.get(), argv + 2) ? 0 : 1;
+        } catch (const std::exception&) {
+            std::fputs("invalid parity inputs\n", stderr);
+            return 1;
+        }
+    }
     const bool ok = self_test(cpu.get()) && (argc == 1 || exported_test(cpu.get(), argv[1]));
     if (ok) {
         std::puts("Cohere draft head tests passed");
