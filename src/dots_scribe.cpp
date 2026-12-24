@@ -400,8 +400,16 @@ extern "C" dots_scribe_result* dots_scribe_transcribe(dots_scribe_context* ctx, 
         if (n < (size_t)kSampleRate / 100) // shorter than one mel frame
             continue;
         std::string json;
-        if (!decode_window(ctx, samples + begin, (int)n, json))
-            return nullptr;
+        if (!decode_window(ctx, samples + begin, (int)n, json)) {
+            if (r->answers.empty())
+                return nullptr;
+            r->truncated = true;
+            fprintf(stderr,
+                    "dots_scribe: pass %zu of %zu failed; keeping the passes before it. Nothing after %.0f s "
+                    "is transcribed\n",
+                    w + 1, windows.size(), (double)begin / kSampleRate);
+            break;
+        }
         fmt::Transcript t = fmt::parse(json, (double)n / kSampleRate);
         if (!t.complete) {
             r->truncated = true;
