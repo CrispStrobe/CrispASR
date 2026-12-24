@@ -38,7 +38,7 @@ struct pokka_tts_context_params {
     int steps_after_eos;      // frames generated after the EOS frame, EOS frame included. Default 2.
     int max_steps;            // hard cap per chunk. Default 300.
     // Long-text handling (split_text_for_tts + post-processing).
-    int max_tokens_per_chunk;    // default 280 (110 for yue)
+    int max_tokens_per_chunk;    // 0 (default) = per language: 280, 110 for yue
     int min_tokens_per_chunk;    // short sentences are merged below this many tokens. Default 25.
     bool trim_silence;           // trim_chunk_silence() per chunk. Default true.
     int pause_samples;           // silence between sentence chunks. Default 5280 (0.22 s).
@@ -60,7 +60,9 @@ const char* pokka_tts_voice_id(struct pokka_tts_context* ctx, int i);   // e.g. 
 const char* pokka_tts_voice_info(struct pokka_tts_context* ctx, int i); // "name\tlang\tvariety\tgender\tlicense"
 
 // Select the voice for subsequent synthesis. `voice` is a preset id ("en-gb-m"), a language ("en") or a
-// variety ("en-GB"), resolved like rust/pokka-core/src/model.rs resolve_voice + voices.json defaults.
+// variety ("en-GB", "pt-BR"), resolved like rust/pokka-core/src/model.rs resolve_voice + voices.json defaults.
+// voice NULL / "" (the default state): every pokka_tts_synthesize uses the default preset of ITS language /
+// variety ("auto": detected from the text), and fails when the model has no voice for that language.
 // Returns 0 on success.
 int pokka_tts_set_voice(struct pokka_tts_context* ctx, const char* voice, const char* variety);
 

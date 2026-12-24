@@ -80,13 +80,13 @@ public:
         if (params.seed != 0)
             pokka_tts_set_seed(ctx_, params.seed);
 
-        // -l carries language and optional variety ("en", "en-GB"); "auto" means English in stage 1.
-        const std::string lang = (params.language.empty() || params.language == "auto") ? "en" : params.language;
+        // -l carries language and optional variety ("de", "pt-BR", "en-GB"); "auto" detects it from the text.
+        const std::string lang = params.language.empty() ? "auto" : params.language;
 
         if (params.tts_voice != last_voice_key_) {
             int rc = 0;
             if (params.tts_voice.empty()) {
-                rc = pokka_tts_set_voice(ctx_, lang.c_str(), nullptr); // language / variety default preset
+                rc = pokka_tts_set_voice(ctx_, nullptr, nullptr); // per-synthesis language / variety default
             } else if (ends_with_ci(params.tts_voice, ".wav")) {
                 std::vector<float> ref;
                 int sr = 0;

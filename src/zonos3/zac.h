@@ -37,10 +37,10 @@ struct zac_model {
     // graphs then run through `sched` instead of a plain CPU allocator.
     ggml_backend_t accel = nullptr;
     ggml_backend_sched_t sched = nullptr;
-    // GPU only: decode graphs cached per (width, valid frames), built on first use (decode_chunk); a graph binds
+    // GPU only: decode graphs cached per ladder width, built on first use (decode_chunk); a graph binds
     // one stream's K/V caches and is rebuilt for another stream. One thread per zac_model.
     struct zac_graph;
-    mutable std::map<std::pair<int, int>, std::shared_ptr<zac_graph>> graphs;
+    mutable std::map<int, std::shared_ptr<zac_graph>> graphs;
     // zac_encoder graphs: allocator reused across calls.
     mutable ggml_gallocr_t galloc = nullptr;
     bool owns_weights = true; // false for zac_clone copies sharing another model's weights

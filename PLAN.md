@@ -1,7 +1,9 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-08 external draft qualification (four combinations); SPEC-10 independent test split and checkpoint-bound evaluation; SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
-live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
+**Claimed by Codex — SPEC-08 native Granite follow-up.** The four external
+draft pairs and SPEC-04/05 synthetic correction control passed short CPU
+tests. SPEC-01/03 broader measurements and SPEC-10 training remain open.
+Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
 token, including EOS. KSTEP chains dependent steps and remains a baseline.
@@ -55,16 +57,16 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
 external transcript adapter, bounded target retokenization with lossless
 round-trip and control-token exclusion, existing Cohere shadow verification,
 and a separate Qwen multi-row causal verifier using the existing KV graph.
-Keep the production last-row Qwen path unchanged. All four combinations run
-against model-free mock stages in local tests; schedule a four-way resident
-EN/DE CPU matrix on the pinned registered Qwen3-ASR 1.7B Q4_K and Cohere 2B
-Q8_0 checkpoints. Parakeet v3 uses the native CC BY 4.0 checkpoint;
-Granite TurboCTC uses the official Apache-2.0 Transformers reference only
-until a native TurboCTC port exists. The test records the two encoders' costs,
-target token/EOS parity, accepted/proposed rows, corrections, immutable
-model/data revision and file hashes. Native Granite port, wider real corpus,
-tuned A/B and actual production end-to-end timings remain open. No SpecSpeech
-source or AGPL dependency used. See [protocol](docs/spec-external.md).
+The production last-row Qwen path is unchanged. The [four-way CPU run](https://github.com/CrispStrobe/CrispASR/actions/runs/51539085094)
+at `440a7d4e` passed 64/64 target token and EOS comparisons, including 16
+warmups, on one EN and one DE clip at K=8/16. Native Parakeet v3 (CC BY 4.0)
+and the official Granite TurboCTC Transformers reference (Apache-2.0)
+each drafted for Qwen3-ASR 1.7B Q4_K and Cohere 2B Q8_0. Only Granite → Qwen
+beat the scalar baseline in estimated stage time, with K=16 ratios of
+1.224× EN and 1.234× DE including both encoders. Rerun with native Granite
+on the same host, then broaden the corpus and measure tuned production
+wall time. No SpecSpeech source or AGPL dependency used. See the
+[protocol](docs/spec-external.md) and [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
 
 **SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
 `CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
@@ -140,10 +142,11 @@ unchanged. No external weights are included or fetched.
   [receipt](docs/validation/cohere-spec-head-20261223.md). The [follow-up on 12486cc8](https://github.com/CrispStrobe/CrispASR/actions/runs/51478060579)
   passed all three jobs after the overflow bound, corpus preparation and
   stage-API probe changes. This covers the focused build and all-blank path.
-- [ ] SPEC-04/05 nonblank qualification. The synthetic correction fixture
-  must produce exactly two proposals, one acceptance and one correction,
-  with greedy token and EOS parity on both teachers at K=8. Keep this
-  separate from held-out draft quality and production timing.
+- [x] SPEC-04/05 synthetic nonblank control. On `440a7d4e`, each teacher
+  passed 4/4 K=8 JFK runs with two proposals, one acceptance and one
+  correction per run and exact greedy tokens and EOS. See the
+  [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
+  Held-out speech quality and production timing remain open.
 - [x] Add real-audio, non-training stage-API probe and strict Mini LibriSpeech
   local manifest preparation with speaker-disjoint split gate; six synthetic
   FFmpeg tests pass. See [pilot plan and documented rights sources](docs/validation/cohere-spec-data-pilot.md)
@@ -177,6 +180,26 @@ References: [Cohere draft](https://github.com/hitmannoob/cohere-transcribe-ctc-s
 (Apache-2.0 code), [weights](https://huggingface.co/d-s-b/cohere-transcribe-ctc-spec),
 [SpecSpeech](https://github.com/yaya-sy/specspeech) (published results only).
 Server throughput figures are not local latency targets.
+
+### Translation LLM throughput: longest message first in a batch (2026-12-24)
+
+- [ ] **XLB01 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, needs PR #751).**
+  `crispasr_chat_generate_many` (`--translate-batch N`) answers messages in file
+  order, so the batch runs part empty once the queue is used up. Start the
+  longest prompts first; replies keep the caller's order and the C ABI does not
+  change. Prototype (sorted input, Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences,
+  4 vCPUs, two alternating pairs): 33.1/32.8 s → 27.5/28.6 s at 16; 41.5 →
+  40.5 s at 8 (one pair, within noise).
+  **DoD:** reply order, over-long messages and aborts covered by
+  `test-chat-ggml`; time and chrF against file order at 8 and 16.
+- **Measured on the same path and not taken up (CPU only; nothing was run on a GPU):**
+  - A persistent CPU threadpool, as Whisper has: no gain above noise, with or
+    without OpenMP.
+  - Plain argmax in place of the sampler chain: sampling is 0.12 ms of a
+    60–100 ms step.
+  - Hy-MT3-1.8B drafting for the 7B: same output on all 7 sentences tried,
+    only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
+    differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
 
 ### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
 

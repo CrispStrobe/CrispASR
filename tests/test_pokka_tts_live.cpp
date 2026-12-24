@@ -174,3 +174,51 @@ TEST_CASE("pokka-tts: voice cloning encodes 5 s to 63 latent frames and synthesi
     pokka_tts_pcm_free(pcm);
     pokka_tts_free(ctx);
 }
+
+TEST_CASE("pokka-tts: per-language default voices and missing-voice errors", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    std::vector<int32_t> ids(256);
+    const int n_de = pokka_tts_encode_text(ctx, "Guten Morgen.", "de", nullptr, ids.data(), (int)ids.size());
+    if (n_de < 0) {
+        pokka_tts_free(ctx);
+        SKIP("GGUF converted before the multilingual frontend (no frontend.fr_ipa / readings blobs)");
+        return;
+    }
+    // German text, no explicit voice: the German default preset, not the English one
+    REQUIRE(pokka_tts_set_voice(ctx, nullptr, nullptr) == 0);
+    int n = 0;
+    float* pcm = pokka_tts_synthesize(ctx, "Guten Morgen.", "de", nullptr, &n);
+    REQUIRE(pcm != nullptr);
+    CHECK(n > 0);
+    pokka_tts_pcm_free(pcm);
+    // a language without a preset in this model must fail instead of borrowing another language's voice
+    bool has_nl = false;
+    for (int i = 0; i < pokka_tts_n_voices(ctx); i++) {
+        const std::string info = pokka_tts_voice_info(ctx, i);
+        has_nl |= info.find("\tnl\t") != std::string::npos;
+    }
+    if (!has_nl) {
+        n = 0;
+        CHECK(pokka_tts_synthesize(ctx, "Goedemorgen.", "nl", nullptr, &n) == nullptr);
+    }
+    // an explicit preset still works for any language token
+    REQUIRE(pokka_tts_set_voice(ctx, pokka_tts_voice_id(ctx, 0), nullptr) == 0);
+    pcm = pokka_tts_synthesize(ctx, "Goedemorgen.", "nl", nullptr, &n);
+    REQUIRE(pcm != nullptr);
+    pokka_tts_pcm_free(pcm);
+    pokka_tts_free(ctx);
+}

@@ -10,7 +10,8 @@ ONE file per model variant (Mini / flagship) carrying everything synthesis needs
   vocos.*     Pokka Vocos ConvNeXt + iSTFT vocoder            (pokka-vocos/pokka-vocos.safetensors)
   mimi.*      Mimi ENCODER only (voice cloning; the Mimi decoder is unused: Vocos replaces it)
   voice.<id>  the built-in voice presets [T, 32] (raw Mimi latents, pre-speaker_proj)
-  frontend.*  English frontend assets (POS tagger, en-US / en-GB lexicons) as byte blobs
+  frontend.*  text frontend assets as byte blobs: POS tagger, en-US / en-GB lexicons, fr_ipa, ru_stress,
+              zh_phrases, readings.{zh,yue} (the latter from the pinned upstream Rust crate data)
   pokka.*     hyper-parameters, generation defaults, tokenizer-v5 vocab + merges, voice registry
 
 Why one file (and not model + vocoder companion): every upstream bundle (pokka-q8,
@@ -74,7 +75,16 @@ VARIANTS = {
 }
 VOCOS_DIR = "pokka-vocos"
 FRONTEND_DIR = "frontend"
-FRONTEND_ASSETS = ("en_us.json.gz", "en_gb.json.gz", "en_pos.bin.gz")
+FRONTEND_ASSETS = ("en_us.json.gz", "en_gb.json.gz", "en_pos.bin.gz", "fr_ipa.json.gz", "ru_stress.json.gz",
+                   "zh_phrases.json.gz", "READINGS-LICENSES.txt")
+# The zh / yue character readings are compiled into the upstream Rust crate (rust/pokka-core/src/readings.rs
+# include_bytes!), not shipped in the HF frontend bundle: take them from the pinned upstream commit.
+READINGS_GIT_COMMIT = "cc510aed41cac4375d09ba1226493b75f26af56d"
+READINGS_SHA256 = {
+    "zh": "660f95091bd6c7cf66b20753eeac6e8d224181159d2dd2b2a7d8ba5ee35d976f",  # pypinyin 0.55.0, MIT
+    "yue": "7d506a3ab3bdcb3b0ae2cfe6d377d2e5d949ea928b928d0c291c012b64231f62",  # ToJyutping 3.2.0, BSD-2
+}
+READINGS_LICENSES_SHA256 = "8b7ba498bd23943bc21c371ff73086cb40c43b8261a3012d3488975e7a368b53"
 
 
 class ContractError(RuntimeError):
@@ -408,6 +418,9 @@ def build_plan(model_hdr: dict, vocos_hdr: dict, hp: PokkaHP, dtype: str) -> lis
 
 LEX_SEP_KV = b"\x1f"
 LEX_SEP_REC = b"\x1e"
+READING_SEP = "\x1d"
+FRONTEND_LANGUAGES = ("en", "cs", "es", "ar", "ru", "fr", "pt", "de", "it", "zh", "ko", "hi", "tr", "id", "pl", "nl",
+                      "vi", "fa", "uk", "yue", "sv", "ur", "th", "bn")  # between the per-character readings of a readings.{zh,yue} row
 
 
 def encode_lexicon(lex: dict) -> bytes:
@@ -445,6 +458,112 @@ def decode_lexicon(blob: bytes) -> dict:
         k, v = rec.split(LEX_SEP_KV, 1)
         vs = v.decode("utf-8")
         out[k.decode("utf-8")] = json.loads(vs) if vs.startswith("{") else vs
+    return out
+
+
+def encode_str_map(pairs: list, what: str) -> bytes:
+    """[(key, str value)] -> the same sorted `key 0x1F value 0x1E` blob (runtime pokka_fe::BlobMap)."""
+    seen = set()
+    recs = []
+    for k, v in pairs:
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ContractError(f"{what}: non-string entry {k!r}")
+        if k in seen:
+            raise ContractError(f"{what}: duplicate key {k!r}")
+        seen.add(k)
+        kb, vb = k.encode("utf-8"), v.encode("utf-8")
+        if any(c in kb + vb for c in (0x1E, 0x1F)):
+            raise ContractError(f"{what}: entry contains a separator byte: {k!r}")
+        recs.append((kb, vb))
+    recs.sort(key=lambda r: r[0])
+    return b"".join(k + LEX_SEP_KV + v + LEX_SEP_REC for k, v in recs)
+
+
+def decode_str_map(blob: bytes) -> dict:
+    out = {}
+    for rec in blob.split(LEX_SEP_REC):
+        if rec:
+            k, v = rec.split(LEX_SEP_KV, 1)
+            out[k.decode("utf-8")] = v.decode("utf-8")
+    return out
+
+
+def _json_pairs(raw_gz: bytes, what: str) -> list:
+    """Decompress + parse keeping every (key, value) pair, so a duplicate key cannot silently collapse."""
+    return json.loads(gzip.decompress(raw_gz), object_pairs_hook=lambda kv: kv) if raw_gz else []
+
+
+def multilingual_blobs(fe_dir: Path, pin: dict | None, readings_gz: dict) -> tuple:
+    """fr_ipa / ru_stress / zh_phrases (HF frontend/assets, sha256-pinned by frontend-pin.json) and the zh / yue
+    character readings (upstream Rust crate data, sha256-pinned here) -> (metadata, {tensor: blob bytes})."""
+    meta, blobs = {}, {}
+    pins = (pin or {}).get("asset_sha256", {})
+    for key in ("fr_ipa", "ru_stress", "zh_phrases"):
+        path = fe_dir / "assets" / f"{key}.json.gz"
+        if not path.is_file():
+            raise ContractError(f"missing frontend asset {path}")
+        raw = path.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if not pins.get(key):
+            raise ContractError(f"frontend-pin.json has no asset_sha256.{key}")
+        if pins[key] != sha:
+            raise ContractError(f"{path.name} sha256 {sha} != frontend-pin {pins[key]}")
+        pairs = _json_pairs(raw, key)
+        if key == "ru_stress":
+            # CompactU16Map: word -> stressed-vowel char index (u16)
+            for k, v in pairs:
+                if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 0xFFFF:
+                    raise ContractError(f"ru_stress[{k!r}] = {v!r} is not a u16")
+            pairs = [(k, str(v)) for k, v in pairs]
+        blob = encode_str_map(pairs, key)
+        if decode_str_map(blob) != dict(pairs):
+            raise ContractError(f"{key}: blob does not round-trip")
+        blobs[f"frontend.{key}"] = blob
+        meta[f"pokka.frontend.{key}.sha256_gz"] = sha
+    for lang in ("zh", "yue"):
+        raw = readings_gz[lang]
+        sha = hashlib.sha256(raw).hexdigest()
+        if sha != READINGS_SHA256[lang]:
+            raise ContractError(f"{lang}.json.gz sha256 {sha} != pinned {READINGS_SHA256[lang]}")
+        rows = []
+        for k, v in _json_pairs(raw, lang):
+            if not isinstance(v, list) or len(v) != len(k) or not all(isinstance(r, str) for r in v):
+                raise ContractError(f"readings.{lang}[{k!r}]: expected one reading string per character")
+            if any(READING_SEP in r for r in v):
+                raise ContractError(f"readings.{lang}[{k!r}] contains the 0x1D separator")
+            rows.append((k, READING_SEP.join(v)))
+        blob = encode_str_map(rows, f"readings.{lang}")
+        blobs[f"frontend.readings.{lang}"] = blob
+        meta[f"pokka.frontend.readings.{lang}.sha256_gz"] = sha
+    lic = fe_dir / "assets" / "READINGS-LICENSES.txt"
+    if not lic.is_file():
+        raise ContractError(f"missing {lic} (pypinyin MIT / ToJyutping BSD-2 notice for the readings tables)")
+    lic_bytes = lic.read_bytes()
+    if hashlib.sha256(lic_bytes).hexdigest() != READINGS_LICENSES_SHA256:
+        raise ContractError("READINGS-LICENSES.txt sha256 != pinned")
+    meta["pokka.frontend.readings_licenses_txt"] = lic_bytes.decode("utf-8")
+    meta["pokka.frontend.readings_source"] = (f"github.com/bgub/pokka@{READINGS_GIT_COMMIT} "
+                                              "rust/pokka-core/data/{zh,yue}.json.gz")
+    return meta, blobs
+
+
+def load_readings(readings_src: str | None) -> dict:
+    """{lang: zh/yue .json.gz bytes} from a local upstream checkout (or its rust/pokka-core/data dir), else
+    downloaded from the pinned commit. The sha256 pin is checked by multilingual_blobs either way."""
+    out = {}
+    for lang in ("zh", "yue"):
+        if readings_src:
+            base = Path(readings_src)
+            cands = [base / f"{lang}.json.gz", base / "rust" / "pokka-core" / "data" / f"{lang}.json.gz"]
+            hit = next((c for c in cands if c.is_file()), None)
+            if hit is None:
+                raise ContractError(f"--readings-src {base}: no {lang}.json.gz (tried {', '.join(map(str, cands))})")
+            out[lang] = hit.read_bytes()
+        else:
+            url = (f"https://raw.githubusercontent.com/bgub/pokka/{READINGS_GIT_COMMIT}/rust/pokka-core/data/"
+                   f"{lang}.json.gz")
+            with urllib.request.urlopen(url, timeout=120) as r:
+                out[lang] = r.read()
     return out
 
 
@@ -566,7 +685,7 @@ def build_metadata(hp: PokkaHP, variant: str, version: str) -> dict:
     return meta
 
 
-def frontend_payload(fe_dir: Path, pin: dict | None) -> tuple:
+def frontend_payload(fe_dir: Path, pin: dict | None, readings_gz: dict) -> tuple:
     """-> (metadata dict, {tensor name: np.int8 blob})"""
     tok_bytes = (fe_dir / "tokenizer-v5.json").read_bytes()
     tok_sha = hashlib.sha256(tok_bytes).hexdigest()
@@ -582,7 +701,8 @@ def frontend_payload(fe_dir: Path, pin: dict | None) -> tuple:
         "pokka.tokenizer.special_ids": special,
         "pokka.tokenizer.sha256": tok_sha,
         "pokka.frontend.normalizer_version": str((pin or {}).get("normalizer_version", "5.0.2")),
-        "pokka.frontend.languages": ["en"],
+        # every <|lang|> language except ja (Open JTalk readings are not ported)
+        "pokka.frontend.languages": [l for l in FRONTEND_LANGUAGES],
     }
     blobs = {}
     for fname, tname in (("en_us.json.gz", "frontend.lex.en_us"), ("en_gb.json.gz", "frontend.lex.en_gb")):
@@ -601,6 +721,10 @@ def frontend_payload(fe_dir: Path, pin: dict | None) -> tuple:
         raise ContractError("en_pos.bin: expected PPOS v1 flags 0")
     blobs["frontend.en_pos"] = np.frombuffer(pos, dtype=np.int8).copy()
     meta["pokka.frontend.en_pos.sha256"] = hashlib.sha256(pos).hexdigest()
+    ml_meta, ml_blobs = multilingual_blobs(fe_dir, pin, readings_gz)
+    meta.update(ml_meta)
+    for name, blob in ml_blobs.items():
+        blobs[name] = np.frombuffer(blob, dtype=np.int8).copy()
     return meta, blobs
 
 
@@ -675,14 +799,14 @@ def compute_t_const(get, hp: PokkaHP):
     return y.reshape(-1)
 
 
-def convert_frontend_only(spec: str, variant: str, out_path: Path, revision: str) -> None:
-    """Weight-free GGUF with only the tokenizer + English frontend assets (tests / token-id parity)."""
+def convert_frontend_only(spec: str, variant: str, out_path: Path, revision: str, readings_src: str | None) -> None:
+    """Weight-free GGUF with only the tokenizer + frontend assets (tests / token-id parity)."""
     import gguf
 
     root = resolve_root(spec, variant, revision, weights=False)
     pin_path = root / FRONTEND_DIR / "frontend-pin.json"
     pin = json.loads(pin_path.read_text()) if pin_path.is_file() else None
-    meta, blobs = frontend_payload(root / FRONTEND_DIR, pin)
+    meta, blobs = frontend_payload(root / FRONTEND_DIR, pin, load_readings(readings_src))
     meta["pokka.frontend_only"] = True
     out_path.parent.mkdir(parents=True, exist_ok=True)
     w = gguf.GGUFWriter(str(out_path), arch="pokka")
@@ -702,7 +826,8 @@ def convert_frontend_only(spec: str, variant: str, out_path: Path, revision: str
     print(f"wrote {out_path} ({out_path.stat().st_size / 2**20:.1f} MiB): tokenizer + {len(blobs)} frontend blobs")
 
 
-def convert(spec: str, variant: str, out_path: Path, revision: str, dtype: str, no_mimi: bool) -> None:
+def convert(spec: str, variant: str, out_path: Path, revision: str, dtype: str, no_mimi: bool,
+            readings_src: str | None) -> None:
     import gguf
     import torch
     from safetensors import safe_open
@@ -725,7 +850,7 @@ def convert(spec: str, variant: str, out_path: Path, revision: str, dtype: str, 
         meta["pokka.has_voice_cloning"] = False
     pin_path = root / FRONTEND_DIR / "frontend-pin.json"
     pin = json.loads(pin_path.read_text()) if pin_path.is_file() else None
-    fe_meta, blobs = frontend_payload(root / FRONTEND_DIR, pin)
+    fe_meta, blobs = frontend_payload(root / FRONTEND_DIR, pin, load_readings(readings_src))
     meta.update(fe_meta)
     reg = json.loads((root / vbundle / "voices" / "voices.json").read_text())
     meta.update(voice_metadata(reg))
@@ -807,7 +932,7 @@ def _expect_fail(what: str, fn) -> None:
     raise SystemExit(f"self-test FAILED: fault injection '{what}' was accepted")
 
 
-def self_test(spec: str, variant: str, revision: str) -> None:
+def self_test(spec: str, variant: str, revision: str, readings_src: str | None) -> None:
     import gguf
 
     root = resolve_root(spec, variant, revision, weights=False)
@@ -848,13 +973,26 @@ def self_test(spec: str, variant: str, revision: str) -> None:
     # metadata + frontend + voices written to a real GGUF (no weights) and read back
     pin = json.loads((root / FRONTEND_DIR / "frontend-pin.json").read_text())
     meta = build_metadata(hp, variant, "self-test")
-    fe_meta, blobs = frontend_payload(root / FRONTEND_DIR, pin)
+    fe_meta, blobs = frontend_payload(root / FRONTEND_DIR, pin, load_readings(readings_src))
     meta.update(fe_meta)
     reg = json.loads((root / vbundle / "voices" / "voices.json").read_text())
     meta.update(voice_metadata(reg))
     print(f"  ok   tokenizer {len(meta['pokka.tokenizer.tokens'])} tokens / {len(meta['pokka.tokenizer.merges'])} merges;"
           f" lexicon blobs {[f'{k}:{v.size >> 10}KiB' for k, v in blobs.items()]}; {len(meta['pokka.voices.ids'])} voices")
     _expect_fail("lexicon separator byte", lambda: encode_lexicon({"a\x1fb": "x"}))
+    rd = load_readings(readings_src)
+    _expect_fail("readings sha256 pin", lambda: multilingual_blobs(root / FRONTEND_DIR, pin, {**rd, "yue": rd["zh"]}))
+    _expect_fail("frontend asset sha256 pin",
+                 lambda: multilingual_blobs(root / FRONTEND_DIR, {**pin, "asset_sha256": {
+                     **pin["asset_sha256"], "ru_stress": "0" * 64}}, rd))
+    _expect_fail("duplicate key", lambda: encode_str_map([("a", "x"), ("a", "y")], "t"))
+    for name in ("frontend.fr_ipa", "frontend.ru_stress", "frontend.zh_phrases", "frontend.readings.zh",
+                 "frontend.readings.yue"):
+        if name not in blobs:
+            raise SystemExit(f"self-test FAILED: {name} missing")
+    rz = decode_str_map(blobs["frontend.readings.yue"].tobytes())
+    print(f"  ok   multilingual blobs: readings.zh {len(decode_str_map(blobs['frontend.readings.zh'].tobytes()))}, "
+          f"readings.yue {len(rz)} rows; licence text {len(meta['pokka.frontend.readings_licenses_txt'])} chars")
     _expect_fail("bad voice default", lambda: voice_metadata({**reg, "default_by_lang": {"en": "nope"}}))
     bad_v = dict(vcfg["config"], lookahead_frames=3)
     _expect_fail("vocos lookahead mismatch", lambda: build_metadata(pokka_hparams(cfg, bad_v), variant, "x"))
@@ -908,18 +1046,22 @@ def main() -> int:
     ap.add_argument("--no-mimi-encoder", action="store_true", help="drop the Mimi encoder (no voice cloning)")
     ap.add_argument("--self-test", action="store_true", help="weight-free mapping / metadata / frontend checks")
     ap.add_argument("--frontend-only", action="store_true",
-                    help="write only the tokenizer + English frontend assets (no weights; tests / parity)")
+                    help="write only the tokenizer + frontend assets (no weights; tests / parity)")
+    ap.add_argument("--readings-src", default=None,
+                    help="local bgub/pokka checkout (or its rust/pokka-core/data dir) holding zh.json.gz / "
+                         "yue.json.gz; default: download them from the pinned upstream commit (sha256-checked)")
     args = ap.parse_args()
     try:
         if args.self_test:
-            self_test(args.model_dir, args.variant, args.revision)
+            self_test(args.model_dir, args.variant, args.revision, args.readings_src)
             return 0
         if not args.output:
             ap.error("--output is required unless --self-test")
         if args.frontend_only:
-            convert_frontend_only(args.model_dir, args.variant, args.output, args.revision)
+            convert_frontend_only(args.model_dir, args.variant, args.output, args.revision, args.readings_src)
             return 0
-        convert(args.model_dir, args.variant, args.output, args.revision, args.dtype, args.no_mimi_encoder)
+        convert(args.model_dir, args.variant, args.output, args.revision, args.dtype, args.no_mimi_encoder,
+                args.readings_src)
     except ContractError as e:
         print(f"convert-pokka-to-gguf: CONTRACT ERROR: {e}", file=sys.stderr)
         return 2
