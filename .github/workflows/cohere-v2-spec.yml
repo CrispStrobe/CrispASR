@@ -72,6 +72,7 @@ jobs:
           ctest --test-dir build --output-on-failure --no-tests=error -R '^(spec-(decode|ctc)|cohere-spec-(head|fingerprint))$'
           python3 tests/test_cohere_spec_benchmark.py
           python3 tests/test_cohere_spec_extract.py
+          python3 tests/test_cohere_spec_holdout.py
           python3 tests/test_cohere_spec_draft.py
           python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture
           build/bin/test-cohere-spec-head spec-fixture

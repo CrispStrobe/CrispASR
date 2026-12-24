@@ -19,6 +19,7 @@ import wave
 
 
 URL = "https://openslr.org/31/"
+TEST_URL = "https://openslr.org/12/"
 LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 ATTRIBUTION = ("Mini LibriSpeech (OpenSLR SLR31), subset of LibriSpeech prepared by "
                "Vassil Panayotov with assistance from Daniel Povey, derived from LibriVox audiobooks; CC BY 4.0.")
@@ -133,24 +134,32 @@ def write_json(path, obj):
 
 
 def prepare(args):
-    train, val = local_dir(args.train_dir, "train-clean-5"), local_dir(args.val_dir, "dev-clean-2")
-    if train in val.parents or val in train.parents:
-        raise ValueError("input directories must be separate dataset splits")
-    if args.train_archive_sha256 == args.val_archive_sha256:
-        raise ValueError("train and dev archive hashes must differ")
+    splits = [("train", local_dir(args.train_dir, "train-clean-5"), args.train_archive_sha256, args.max_train),
+              ("val", local_dir(args.val_dir, "dev-clean-2"), args.val_archive_sha256, args.max_val)]
+    if bool(args.test_dir) != bool(args.test_archive_sha256):
+        raise ValueError("test-dir and test-archive-sha256 must be supplied together")
+    if args.test_dir:
+        splits.append(("test", local_dir(args.test_dir, "test-clean"), args.test_archive_sha256, args.max_test))
+    if len({archive for _, _, archive, _ in splits}) != len(splits):
+        raise ValueError("split archive hashes must differ")
     if not args.rights_attestation.strip():
         raise ValueError("explicit rights/attribution attestation required")
-    train_rows, val_rows = discover(train), discover(val)
-    shared = train_rows.keys() & val_rows.keys()
-    if shared:
-        raise ValueError(f"train/dev speaker leakage: {', '.join(sorted(shared))}")
+    speakers = {}
+    discovered = []
+    for split, root, archive, cap in splits:
+        rows = discover(root)
+        for speaker in rows:
+            if speaker in speakers:
+                raise ValueError(f"{speakers[speaker]}/{split} speaker leakage: {speaker}")
+            speakers[speaker] = split
+        discovered.append((split, rows, archive, cap))
     ffmpeg = args.ffmpeg.resolve(strict=True)
     if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
         raise ValueError("--ffmpeg must identify an executable local file")
     ffmpeg_sha = sha256(ffmpeg)
     output = args.output.resolve()
-    if output == train or output == val or train in output.parents or val in output.parents:
-        raise ValueError("output must be separate from both source trees")
+    if any(output == root or root in output.parents for _, root, _, _ in splits):
+        raise ValueError("output must be separate from source trees")
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     (output / "clips").mkdir(mode=0o700)
     samples, excluded = [], []
@@ -163,10 +172,12 @@ def prepare(args):
                                "selection": "ascending numeric speaker round-robin, lexicographic utterance within speaker",
                                "max_train": args.max_train, "max_val": args.max_val,
                                "conversion": "FLAC to mono 16000 Hz PCM16 WAV; metadata removed; max 35 s; no text reused"})
+    if args.test_dir:
+        record["preparation"].update(test_source=TEST_URL, test_archive_sha256=args.test_archive_sha256,
+                                     max_test=args.max_test)
     source_hashes, audio_hashes, pcm_hashes = set(), set(), set()
     try:
-        for split, rows, archive, cap in (("train", train_rows, args.train_archive_sha256, args.max_train),
-                                          ("val", val_rows, args.val_archive_sha256, args.max_val)):
+        for split, rows, archive, cap in discovered:
             # Cap attempted conversions, not only successful ones, so runtime
             # remains bounded even if every clip is invalid or too long.
             for i, (speaker, chapter, ident, file) in enumerate(round_robin(rows)):
@@ -181,13 +192,15 @@ def prepare(args):
                 info = convert(ffmpeg, file, dest)
                 if sha256(file) != original:
                     raise RuntimeError("source FLAC changed during conversion")
-                provenance = (f"{URL}; {file.parent.parent.parent.name}/{speaker}/{chapter}/{file.name}; "
+                source_url = TEST_URL if split == "test" else URL
+                attribution = ATTRIBUTION if split != "test" else "LibriSpeech (OpenSLR SLR12), Vassil Panayotov et al.; derived from LibriVox audiobooks; CC BY 4.0."
+                provenance = (f"{source_url}; {file.parent.parent.parent.name}/{speaker}/{chapter}/{file.name}; "
                               f"operator-attested archive SHA256={archive}; original FLAC SHA256={original}")
                 row = dict(id=ident, split=split, group=f"librispeech-speaker-{speaker}",
                            speaker_id=speaker, chapter_id=chapter, source=provenance,
                            source_archive_sha256=archive, source_flac_sha256=original,
                            license="CC-BY-4.0",
-                           rights=f"{ATTRIBUTION} {LICENSE}; converted to PCM16 WAV; curator attestation: {args.rights_attestation}",
+                           rights=f"{attribution} {LICENSE}; converted to PCM16 WAV; curator attestation: {args.rights_attestation}",
                            language="en", mode="verbatim")
                 if info is None:
                     dest.unlink()
@@ -200,8 +213,8 @@ def prepare(args):
                 audio_hashes.add(audio_sha)
                 pcm_hashes.add(pcm_sha)
                 samples.append(dict(row, path=relative, audio_sha256=audio_sha, audio_samples=count))
-        if {row["split"] for row in samples} != {"train", "val"}:
-            raise ValueError("both train and validation must retain at least one prepared clip")
+        if {row["split"] for row in samples} != {split for split, _, _, _ in splits}:
+            raise ValueError("every requested split must retain at least one prepared clip")
         if sha256(ffmpeg) != ffmpeg_sha:
             raise RuntimeError("ffmpeg changed during conversion")
         write_json(output / "audio.json", record)
@@ -223,8 +236,11 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, required=True, help="fresh private directory")
     parser.add_argument("--max-train", type=int, default=2000)
     parser.add_argument("--max-val", type=int, default=500)
+    parser.add_argument("--test-dir", type=Path, help="optional unpacked full LibriSpeech test-clean tree")
+    parser.add_argument("--test-archive-sha256", type=digest_arg)
+    parser.add_argument("--max-test", type=int, default=100)
     args = parser.parse_args(argv)
-    if not 1 <= args.max_train <= 10000 or not 1 <= args.max_val <= 2000:
+    if not 1 <= args.max_train <= 10000 or not 1 <= args.max_val <= 2000 or not 1 <= args.max_test <= 2000:
         parser.error("max-train must be 1..10000, max-val 1..2000")
     try:
         prepare(args)

@@ -29,7 +29,7 @@ The extractor yields a manifest JSON with `schema_version: 1`,
 `teacher_sha256`, `tokenizer_sha256`, `input_dim`, `vocab_size`, a list of
 `forbidden_ids` (teacher prompt, EOS and special IDs), `tap: "final_norm"`,
 `language: "en"`, `mode: "verbatim"`, and `samples`. Each sample provides `id`,
-`split` (`train` or `val`), a relative `.npz` `path`, `audio_sha256`,
+`split` (`train`, `val`, or optional `test`), a relative `.npz` `path`, `audio_sha256`,
 `feature_sha256`, `license`, `source`, `rights`, `language` and `mode`.
 The NPZ contains only the C-order `features` F32 array `[T,D]` and the integer
 `target_ids` vector `[L]`, with no CTC blank or teacher prompt/control/EOS IDs.
@@ -143,3 +143,54 @@ Run the same clip and teacher with the benchmark's
 the entire shadow replay to match greedy, including EOS, and all four pairs
 to show three draft IDs, two proposals, one acceptance and one correction.
 The all-blank smoke runs separately. Neither run measures generalization.
+
+## Independent test evaluation
+
+Use the optional third split from the local corpus preparation guide or an
+equivalent rights-reviewed manifest. For a three-way corpus, every row must
+have a speaker/recording group and every extracted row a decoded-PCM hash.
+All group and duplicate checks apply across the three splits. The trainer
+checks test-file integrity, records the reserved count and binds the entire
+manifest hash. It computes training and validation metrics only.
+
+After training and selecting the checkpoint, run this once on the final
+checkpoint. Keep held-out results private if they contain private data.
+
+```sh
+python3 tools/cohere_spec_draft.py evaluate-test \
+  --manifest local-private-corpus/manifest.json --training-dir trained-head \
+  > test-reference-report.json
+```
+
+This checks the training receipt, exact manifest, teacher and tokenizer pins,
+all feature digests, numeric weight archive and native GGUF hash. It regenerates
+the GGUF from the numeric arrays to ensure the actual head matches the one
+evaluated by the independent reference. The result reports teacher-ID error,
+matching prefix, exact sequence rate and empty/forbidden draft counts. Any
+forbidden token makes the whole draft unusable, as in the native runtime.
+
+For native testing use the existing benchmark runner with these switches
+instead of individual `--audio` arguments:
+
+```sh
+python3 tools/benchmark_cohere_spec.py \
+  --lib /path/to/libcohere-v2-spec-probe.so --model /path/to/teacher.gguf \
+  --model-revision "$MODEL_REV" --build-revision "$BUILD_REV" \
+  --build-label "$BUILD_LABEL" --quant q8_0 --device cpu --device-label "$CPU" \
+  --language en --threads 4 --draft head --head trained-head/head.gguf \
+  --training-dir trained-head --heldout-features local-private-corpus/manifest.json \
+  --heldout-audio-manifest local-private-mini/audio.json \
+  --widths 4 8 16 --runs 3 --warmups 1 --output test-native-results
+```
+
+This runs only successfully extracted test clips, with explicit counts of
+excluded test clips. It validates their source WAV and decoded PCM hashes
+against the original pinned audio manifest and extracted features. Every
+native baseline must also match the extracted teacher target IDs, in addition
+to the existing exact shadow/greedy/EOS gates. A different native decode or
+chunking policy is visible as a failed pair, rather than combined with the
+reference test metrics. The benchmark report includes the reference metrics
+and actual shadow acceptance/timing. These are separate measures, and do not
+establish human-reference WER or a production end-to-end speedup. The test
+suite uses synthetic arrays, tiny local FLAC/WAV fixtures and mock C libraries
+to exercise these gates; actual held-out speech evaluation remains required.

@@ -123,6 +123,9 @@ def load_input(path, teacher_sha):
     samples = data.get("samples")
     if not isinstance(samples, list) or not 2 <= len(samples) <= MAX_SAMPLES:
         raise ValueError("manifest needs 2..200000 samples")
+    if data.get("complete", True) is not True:
+        raise ValueError("incomplete audio manifest")
+    has_test = any(isinstance(row, dict) and row.get("split") == "test" for row in samples)
     ids, audio, pcm_hashes, splits, groups = set(), set(), set(), set(), {}
     result = []
     for ix, row in enumerate(samples):
@@ -134,13 +137,13 @@ def load_input(path, teacher_sha):
             raise ValueError(f"{label}: duplicate id")
         ids.add(ident)
         split = row.get("split")
-        if split not in ("train", "val"):
-            raise ValueError(f"{label}: split must be train or val")
+        if split not in ("train", "val", "test"):
+            raise ValueError(f"{label}: split must be train, val or test")
         splits.add(split)
         # Optional curator-supplied speaker/recording group, where available.
         # Hash checks below also guard duplicates even when groups are omitted.
-        if "group" in row:
-            group = require_text(row["group"], label + " group")
+        if has_test or "group" in row:
+            group = require_text(row.get("group"), label + " group")
             if groups.setdefault(group, split) != split:
                 raise ValueError(f"{label}: group appears in both splits")
         if row.get("language") != "en" or row.get("mode") != "verbatim":
@@ -168,7 +171,7 @@ def load_input(path, teacher_sha):
             raise ValueError(f"{label}: duplicate decoded PCM")
         pcm_hashes.add(pcm_hash)
         result.append((row, source, pcm_hash))
-    if splits != {"train", "val"}:
+    if not {"train", "val"} <= splits:
         raise ValueError("both train and val splits are required")
     return data, result
 
@@ -381,7 +384,8 @@ def extract(args, native, base, loaded):
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     (output / "features").mkdir(mode=0o700)
     samples, excluded, feature_hashes = [], [], set()
-    base.update(samples=samples, excluded=excluded)
+    manifest_sha = args.manifest_sha
+    base.update(samples=samples, excluded=excluded, audio_manifest_sha256=manifest_sha)
     try:
         for ix, (row, source, pcm_hash) in enumerate(rows):
             audit = {k: row[k] for k in ("id", "split", "audio_sha256", "license", "source", "rights", "language", "mode")}
@@ -402,8 +406,9 @@ def extract(args, native, base, loaded):
             feature_hashes.add(feature_hash)
             samples.append(dict(audit, path=relative, pcm_sha256=pcm_hash, feature_sha256=feature_hash,
                                 frames=len(features), tokens=len(targets)))
-        if {s["split"] for s in samples} != {"train", "val"}:
-            raise RuntimeError("extraction excluded every sample in train or val")
+        if {s["split"] for s in samples} != {row["split"] for row, _, _ in rows}:
+            raise RuntimeError("extraction excluded every sample in a required split")
+        check_pin(args.manifest, manifest_sha, "audio manifest after extraction")
         check_pin(args.teacher, base["teacher_sha256"], "teacher after extraction")
         check_pin(args.lib, base["extraction"]["library_sha256"], "library after extraction")
         write_json(output / "manifest.json", dict(base, complete=True))
@@ -451,7 +456,10 @@ def main(argv=None):
         lib_sha = sha256(args.lib)
         loaded = None
         if args.command == "extract":
-            loaded = load_input(local_file(args.manifest), args.teacher_sha256)
+            args.manifest = local_file(args.manifest)
+            args.manifest_sha = sha256(args.manifest)
+            loaded = load_input(args.manifest, args.teacher_sha256)
+            check_pin(args.manifest, args.manifest_sha, "audio manifest after validation")
         with teacher_env():
             native = Native(args.lib)
             native.open(args.teacher, args.device, args.threads, args.max_new_tokens)

@@ -1,6 +1,6 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
+**Claimed by Codex — SPEC-10 independent test split and checkpoint-bound evaluation; SPEC-04/05 nonblank native verifier qualification and SPEC-04/10 independently trained head infrastructure; SPEC-01/03 measurement tooling and shadow CTC implemented;
 live measurements open. SPEC-02 hardened and tested.** Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -134,6 +134,14 @@ unchanged. No external weights are included or fetched.
 - [ ] Build a source-audited, permissively licensed EN verbatim training corpus;
   group by recording/speaker, deduplicate, pin audio and teacher hashes, reject
   truncated or CTC-infeasible targets. Keep held-out data independent.
+- [x] Add optional third speaker-disjoint test partition from the local
+  LibriSpeech test-clean archive, extraction/manifest integrity checks,
+  checkpoint-bound independent reference evaluation and selective native
+  shadow benchmark. Validate original audio, PCM and feature digests,
+  teacher/weight identity, native baseline IDs, EOS and test exclusions.
+  Test clips are not used in optimization or epoch selection. Local
+  synthetic and mock-native tests qualify the workflow; no real corpus
+  or trained speech head was evaluated here.
 - [ ] Train and evaluate distinct Nano and 2B heads; publish original weight
   artifacts only with verified training rights, pinned inputs, held-out token
   error/acceptance, and reproducible training/export receipts.

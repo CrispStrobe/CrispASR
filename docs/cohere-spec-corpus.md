@@ -63,7 +63,8 @@ one clearly separated train and held-out validation clip):
 ```
 
 Paths must be relative to and contained by the manifest directory; `group` is
-optional and, when provided, cannot appear in both splits. On Linux/macOS, with
+optional for two-way manifests and cannot appear in multiple splits. If a third
+`test` split is supplied, all rows must declare a speaker/recording group. On Linux/macOS, with
 NumPy and a current shared build exposing the Cohere v2 stage APIs:
 
 ```sh
@@ -91,13 +92,14 @@ retry policy or a throughput benchmark.
 The fresh output directory contains per-clip `.npz` files (`features` float32
 `[T,D]`, `target_ids` int32 `[L]`) and `manifest.json` for the trainer. The
 manifest records hashes of the teacher, shared library, tokenizer, source WAV,
-and feature file, together with the declared rights, split and actual backend.
+and feature file, together with the original audio manifest SHA256, declared
+rights, split and actual backend.
 The decoder API excludes prompt and EOS; the extractor additionally checks each
 returned ID against the corresponding native logit argmax and verifies the final
 EOS logit, and rejects reserved IDs. Clips with no observed EOS, empty targets,
 forbidden targets, or insufficient CTC frames (target length plus adjacent
 repeats exceeds `2*T`) are explicitly listed in `excluded`. If the remaining
-clips do not have both train and val, or any native or pin validation fails
+clips do not retain every requested split, or any native or pin validation fails
 mid-extraction, only `incomplete.json` is created, never a usable trainer
 manifest. No labels are rewritten to rescue unsuitable clips.
 

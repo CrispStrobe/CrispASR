@@ -57,6 +57,27 @@ source and WAV hashes, attribution, rights declaration and conversion notes.
 Hard errors cannot produce `audio.json`; inspect `incomplete.json` if present.
 It is compatible with the extractor described in [cohere-spec-corpus.md](cohere-spec-corpus.md).
 
+## Independent test split
+
+To reserve an untouched read-speech test set, obtain and review the separate
+[LibriSpeech test-clean archive (SLR12)](https://openslr.org/12/) under CC BY 4.0.
+Add these options to the preparation command above:
+
+```sh
+--test-dir /data/LibriSpeech/test-clean \
+--test-archive-sha256 "$TEST_ARCHIVE_SHA256" --max-test 100
+```
+
+All three unpacked trees must have mutually disjoint speakers and different
+archive hashes, even for readers outside the selected caps. The same
+rights-attestation and source retention requirements apply to the additional
+archive. The extractor retains the `test` partition in its feature manifest
+and pins the original audio manifest. The trainer checks its integrity but
+does not use its examples for gradient updates or epoch selection. After
+selecting the final checkpoint with validation, follow the
+[separate evaluation protocol](cohere-spec-draft-training.md#independent-test-evaluation).
+Do not tune hyperparameters or repeatedly select checkpoints on test metrics.
+
 Only expand to [full LibriSpeech](https://openslr.org/12/) train-clean-100
 if the pilot yields credible real accept/replay improvements. Keep untouched
 LibriSpeech test sets and an out-of-domain holdout, e.g. separately licensed

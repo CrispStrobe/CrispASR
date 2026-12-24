@@ -308,6 +308,78 @@ def summarise(pairs):
     return result
 
 
+def summarise_holdout(pairs, widths, clips, runs, warmups):
+    """Corpus-wide micro-averages by width, gated on all expected passing pairs."""
+    summaries = []
+    for width in widths:
+        group = [p for p in pairs if p["width"] == width]
+        measured = [p["assessment"] for p in group if not p["warmup"]]
+        expected = {(clip, rep) for clip in range(clips) for rep in range(runs + warmups)}
+        summary = dict(width=width, clips=clips, measured_pairs=len(measured))
+        if (len(group) != len(expected) or {(p["clip"], p["rep"]) for p in group} != expected or
+                len(measured) != clips * runs or not all(p["assessment"]["pass"] for p in group)):
+            summaries.append(dict(summary, passed=False))
+            continue
+        sums = {field: sum(row[field] for row in measured)
+                for field in ("tokens", "forwards", "accepted", "proposed", "corrections", "draft_tokens",
+                              "shadow_greedy_ms", "replay_ms", "draft_ms")}
+        verify_cost = sums["replay_ms"] + sums["draft_ms"]
+        delta = sum(max(0, row["encoder_delta_ms"]) for row in measured)
+        summaries.append(dict(summary, passed=True, **sums,
+                              proposal_acceptance=sums["accepted"] / sums["proposed"] if sums["proposed"] else None,
+                              accepted_per_forward=sums["accepted"] / sums["forwards"] if sums["forwards"] else None,
+                              loop_ratio=sums["shadow_greedy_ms"] / verify_cost,
+                              loop_ratio_with_encoder_delta=sums["shadow_greedy_ms"] / (verify_cost + delta)))
+    return summaries
+
+
+def bind_holdout(args):
+    """Select only extracted test clips, with exact audio and trained-head provenance."""
+    from cohere_spec_draft import evaluate_test
+    from cohere_spec_extract import load_input, local_file
+
+    manifest = local_file(args.heldout_features)
+    audio = local_file(args.heldout_audio_manifest)
+    training = args.training_dir.resolve()
+    targets = {}
+    result = evaluate_test(manifest, training, targets)
+    if sha256(args.model) != result["teacher_sha256"] or sha256(args.head) != result["head_sha256"]:
+        raise ValueError("benchmark teacher/head does not match test checkpoint")
+    metadata = json.loads(manifest.read_text())
+    audio_sha = sha256(audio)
+    if sha256(manifest) != result["manifest_sha256"] or metadata.get("audio_manifest_sha256") != audio_sha:
+        raise ValueError("test feature/audio manifest digest mismatch")
+    _, rows = load_input(audio, result["teacher_sha256"])
+    if sha256(audio) != audio_sha:
+        raise ValueError("audio manifest changed during validation")
+    selected = {row["id"]: row for row in metadata["samples"] if row["split"] == "test"}
+    excluded = {row["id"]: row for row in metadata.get("excluded", []) if row["split"] == "test"}
+    if selected.keys() & excluded.keys():
+        raise ValueError("test sample also marked excluded")
+    args.audio = []
+    pins = {}
+    seen = set()
+    for row, path, pcm in rows:
+        if row["split"] != "test":
+            continue
+        ident = row["id"]
+        match = selected.get(ident) or excluded.get(ident)
+        if match is None or any(row[k] != match.get(k) for k in ("audio_sha256", "group")):
+            raise ValueError("test clip missing from extracted feature/exclusion manifest")
+        if ident in selected:
+            if pcm != match.get("pcm_sha256"):
+                raise ValueError("test clip PCM digest differs from extracted features")
+            args.audio.append(path)
+            pins[path] = (row["audio_sha256"], targets[ident])
+        elif not match.get("reason"):
+            raise ValueError("test exclusion lacks reason")
+        seen.add(ident)
+    if seen != selected.keys() | excluded.keys() or len(args.audio) != result["samples"]:
+        raise ValueError("test split selection mismatch")
+    return dict(reference_test=result, audio_manifest_sha256=audio_sha,
+                test_audio_eligible=len(selected), test_audio_excluded=len(excluded)), pins
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lib", type=Path, required=True, help="local native libcrispasr shared library")
@@ -324,8 +396,12 @@ def parse_args(argv=None):
     p.add_argument("--timestamps", action="store_true")
     p.add_argument("--draft", choices=("oracle", "ctc", "head"), default="oracle")
     p.add_argument("--head", type=Path, help="local independent draft GGUF (head mode only)")
-    p.add_argument("--audio", type=Path, action="append", required=True,
-                   help="repeat for short and long speech WAVs")
+    audio_group = p.add_mutually_exclusive_group(required=True)
+    audio_group.add_argument("--audio", type=Path, action="append", help="repeat for short and long speech WAVs")
+    audio_group.add_argument("--heldout-audio-manifest", type=Path,
+                             help="select the reserved test split from an extracted corpus")
+    p.add_argument("--heldout-features", type=Path, help="exact feature manifest used by the trainer")
+    p.add_argument("--training-dir", type=Path, help="directory with the pinned trained checkpoint and receipt")
     p.add_argument("--widths", type=int, nargs="+", choices=WIDTHS, default=list(WIDTHS))
     p.add_argument("--runs", type=int, default=5)
     p.add_argument("--warmups", type=int, default=1)
@@ -338,7 +414,12 @@ def parse_args(argv=None):
         p.error("this native stderr capture path supports Linux/macOS only")
     if (args.draft == "head") != (args.head is not None) or (args.head is not None and args.language != "en"):
         p.error("--head is required only with --draft head and --language en")
-    for path in [args.lib, args.model, *args.audio, *([args.head] if args.head else [])]:
+    if args.heldout_audio_manifest:
+        if not (args.heldout_features and args.training_dir and args.draft == "head" and not args.timestamps):
+            p.error("heldout mode needs --heldout-features, --training-dir, --draft head and plain decoding")
+    elif args.heldout_features or args.training_dir:
+        p.error("heldout options require --heldout-audio-manifest")
+    for path in [args.lib, args.model, *(args.audio or []), *([args.head] if args.head else [])]:
         if not path.is_file():
             p.error(f"not a local file: {path}")
     return args
@@ -353,6 +434,10 @@ def run(args):
     os.environ[PREFIX + "BATCH"] = "1"
     safe_tuning = [name for name in os.environ if name.startswith(PREFIX)
                    and re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", os.environ[name])]
+    holdout = None
+    holdout_pins = {}
+    if args.heldout_audio_manifest:
+        holdout, holdout_pins = bind_holdout(args)
     output = args.output
     output.mkdir(parents=True, exist_ok=False)
     report = {
@@ -372,6 +457,11 @@ def run(args):
         "head": {"name": args.head.name, "sha256": sha256(args.head)} if args.head else None,
         "clips": [], "pairs": [], "summary": [], "complete": False,
     }
+
+    if holdout is not None:
+        report["heldout"] = holdout
+        if report["model"]["sha256"] != holdout["reference_test"]["teacher_sha256"] or report["head"]["sha256"] != holdout["reference_test"]["head_sha256"]:
+            raise ValueError("teacher or head changed after test qualification")
 
     def save():
         tmp = output / "report.json.tmp"
@@ -402,7 +492,11 @@ def run(args):
             raise RuntimeError(f"requested {args.device}, observed {actual}")
         save()
         for clip, path in enumerate(args.audio):
+            if holdout_pins and sha256(path) != holdout_pins[path][0]:
+                raise ValueError("test audio changed before benchmark")
             pcm = read_pcm(path)
+            if holdout_pins and sha256(path) != holdout_pins[path][0]:
+                raise ValueError("test audio changed during read")
             duration = len(pcm) / 16000
             report["clips"].append({"id": clip, "name": path.name, "sha256": sha256(path),
                                     "seconds": duration, "long": duration > 35})
@@ -426,6 +520,9 @@ def run(args):
                         arms[arm] = result
                     assessment = measure_pair(arms["baseline"], arms["shadow"], width, tag,
                                               duration, args.timestamps)
+                    if holdout_pins and arms["baseline"]["tokens"] != holdout_pins[path][1]:
+                        assessment = {"pass": False, "reasons": assessment.get("reasons", []) +
+                                      ["native greedy IDs differ from extracted test targets"]}
                     # Raw C stderr is retained in dedicated files (no duplicates in JSON).
                     for arm in arms.values():
                         del arm["native_log"]
@@ -436,6 +533,13 @@ def run(args):
                     save()
                     print(f"clip{clip} K={width} rep={n} {'PASS' if assessment['pass'] else 'FAIL'}",
                           file=sys.stderr, flush=True)
+        if holdout:
+            if (sha256(args.model) != report["model"]["sha256"] or sha256(args.head) != report["head"]["sha256"] or
+                    sha256(args.lib) != report["build"]["sha256"] or
+                    sha256(args.heldout_features) != holdout["reference_test"]["manifest_sha256"] or
+                    sha256(args.heldout_audio_manifest) != holdout["audio_manifest_sha256"] or
+                    any(sha256(path) != pin[0] for path, pin in holdout_pins.items())):
+                raise ValueError("heldout benchmark inputs changed")
     except Exception as e:
         report["error"] = str(e)
         save()
@@ -448,6 +552,10 @@ def run(args):
     # Do not publish a passing table when any warmup or measured pair failed.
     report["complete"] = True
     report["pass"] = all(p["assessment"]["pass"] for p in report["pairs"])
+    if holdout is not None:
+        report["heldout"]["by_width"] = summarise_holdout(
+            report["pairs"], args.widths, len(args.audio), args.runs, args.warmups)
+        report["pass"] = report["pass"] and all(row["passed"] for row in report["heldout"]["by_width"])
     save()
     return 0 if report["pass"] else 1
 

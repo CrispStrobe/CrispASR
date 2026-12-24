@@ -83,6 +83,21 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("speaker leakage", cp.stderr)
         self.assertFalse(self.out.exists())
 
+    def test_independent_test_clean_split(self):
+        test = self.root / "test-clean"
+        test.mkdir()
+        self.clip(test, 4, 400, 0, 414)
+        args = ["--test-dir", str(test), "--test-archive-sha256", "d" * 64]
+        self.clip(test, 12, 999, 0, 555)
+        self.assertIn("speaker leakage", self.run_tool(args + ["--max-test", "1"], False).stderr)
+        shutil.rmtree(test / "12")
+        self.run_tool(args)
+        result = json.loads((self.out / "audio.json").read_text())
+        self.assertEqual(result["preparation"]["test_archive_sha256"], "d" * 64)
+        rows = [r for r in result["samples"] if r["split"] == "test"]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("https://openslr.org/12/", rows[0]["source"])
+
     def test_bad_path_identity(self):
         p = self.train / "12/100/12-100-0001.flac"
         p.rename(p.with_name("99-100-0001.flac"))

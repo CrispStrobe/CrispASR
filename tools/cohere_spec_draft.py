@@ -350,7 +350,8 @@ def manifest_dataset(path, validate_arrays=True):
             len(set(forbidden)) == len(forbidden), "manifest must declare unique forbidden_ids")
     forbidden = frozenset(forbidden)
     rows = obj.get("samples")
-    require(isinstance(rows, list) and 2 <= len(rows) <= 200_000, "expected bounded list of train/val samples")
+    require(isinstance(rows, list) and 2 <= len(rows) <= 200_000, "expected bounded list of train/val/test samples")
+    has_test = any(isinstance(row, dict) and row.get("split") == "test" for row in rows)
     samples = []
     seen_ids, seen_audio, seen_feature, seen_paths, seen_pcm = set(), set(), set(), set(), set()
     group_splits = {}
@@ -361,13 +362,13 @@ def manifest_dataset(path, validate_arrays=True):
         require(isinstance(sample_id, str) and sample_id.strip() and sample_id not in seen_ids, "duplicate/empty ID")
         seen_ids.add(sample_id)
         split = row.get("split")
-        require(split in ("train", "val"), f"invalid split for {sample_id}")
-        if "group" in row:
-            group = row["group"]
+        require(split in ("train", "val", "test"), f"invalid split for {sample_id}")
+        if has_test or "group" in row:
+            group = row.get("group")
             require(isinstance(group, str) and group.strip(), f"invalid recording/speaker group for {sample_id}")
             require(group_splits.setdefault(group, split) == split, f"recording/speaker group split leakage for {sample_id}")
-        if "pcm_sha256" in row:
-            pcm_sha = row["pcm_sha256"]
+        if has_test or "pcm_sha256" in row:
+            pcm_sha = row.get("pcm_sha256")
             require(valid_digest(pcm_sha) and pcm_sha not in seen_pcm, f"duplicate/invalid decoded PCM SHA for {sample_id}")
             seen_pcm.add(pcm_sha)
         require(row.get("language") == "en" and row.get("mode") == "verbatim", f"wrong scope for {sample_id}")
@@ -393,7 +394,7 @@ def manifest_dataset(path, validate_arrays=True):
             frames += len(x)
             tokens += len(y)
         samples.append(Sample(sample_id, split, p, feature_sha, audio_sha))
-    require({s.split for s in samples} == {"train", "val"}, "both train and held-out val splits are required")
+    require({"train", "val"} <= {s.split for s in samples}, "both train and held-out val splits are required")
     return Dataset(path, hashlib.sha256(raw).hexdigest(), obj["teacher_sha256"], obj["tokenizer_sha256"],
                    dim, vocab, forbidden, tuple(samples), frames, tokens)
 
@@ -577,6 +578,7 @@ def train(args):
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     train_samples = [s for s in dataset.samples if s.split == "train"]
     val_samples = [s for s in dataset.samples if s.split == "val"]
+    test_samples = [s for s in dataset.samples if s.split == "test"]
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=False)
 
@@ -636,7 +638,8 @@ def train(args):
               "manifest_sha256": dataset.sha256, "head_sha256": digest_file(out / "head.gguf"),
               "contract": dataclasses.asdict(c), "operator_attested_derivative_rights": True,
               "weights_sha256": digest_file(out / "weights.npz"), "license": c.license,
-              "train_samples": len(train_samples), "val_samples": len(val_samples), "epochs": history,
+              "train_samples": len(train_samples), "val_samples": len(val_samples),
+              "test_samples_reserved": len(test_samples), "epochs": history,
               "best_epoch": best_epoch, "seed": args.seed, "device": str(device), "threads": args.threads,
               "torch_version": str(torch.__version__), "numpy_version": np.__version__, "python_version": sys.version,
               "lr": args.lr, "weight_decay": args.weight_decay, "deterministic_algorithms": True,
@@ -645,11 +648,81 @@ def train(args):
     return report
 
 
+def verified_test_checkpoint(manifest, directory):
+    """Match the exact trained checkpoint and manifest; no validation-set substitution."""
+    import tempfile
+    dataset = manifest_dataset(manifest)
+    test = [sample for sample in dataset.samples if sample.split == "test"]
+    require(test, "independent test split required (train and val are not test)")
+    directory = Path(directory)
+    receipt_path = directory / "training-report.json"
+    require(receipt_path.stat().st_size <= 16 * 1024 * 1024, "oversized training report")
+    receipt_raw = receipt_path.read_bytes()
+    receipt = json.loads(receipt_raw)
+    require(isinstance(receipt, dict) and receipt.get("schema_version") == 1 and
+            receipt.get("operator_attested_derivative_rights") is True, "invalid training receipt")
+    require(receipt.get("manifest_sha256") == dataset.sha256 and
+            receipt.get("teacher_sha256") == dataset.teacher_sha256 and
+            receipt.get("tokenizer_sha256") == dataset.tokenizer_sha256, "training identity mismatch")
+    for split, key in (("train", "train_samples"), ("val", "val_samples"), ("test", "test_samples_reserved")):
+        require(receipt.get(key) == sum(s.split == split for s in dataset.samples), "training split count mismatch")
+    c = Contract(**receipt["contract"]).validate()
+    require(c == _contract_for(dataset, c.hidden_dim, c.layers, c.kernel_size, c.license)
+            and receipt.get("license") == c.license, "checkpoint contract mismatch")
+    weights_path, head_path = directory / "weights.npz", directory / "head.gguf"
+    require(digest_file(weights_path) == receipt.get("weights_sha256"), "weights digest mismatch")
+    require(digest_file(head_path) == receipt.get("head_sha256"), "head digest mismatch")
+    weights = read_weights_npz(weights_path, c)
+    # Bind the actual native GGUF to the independently evaluated arrays. A
+    # swapped or synthetic-labeled GGUF cannot pass this byte comparison.
+    with tempfile.TemporaryDirectory() as tmp:
+        regenerated = Path(tmp) / "head.gguf"
+        write_gguf(regenerated, c, weights)
+        require(digest_file(regenerated) == receipt["head_sha256"], "GGUF does not match trained arrays")
+    require(digest_file(weights_path) == receipt["weights_sha256"] and
+            digest_file(head_path) == receipt["head_sha256"] and
+            digest_file(dataset.path) == dataset.sha256, "checkpoint or manifest changed")
+    return dataset, c, weights, dict(training_report_sha256=hashlib.sha256(receipt_raw).hexdigest(),
+                                    head_sha256=receipt["head_sha256"], weights_sha256=receipt["weights_sha256"])
+
+
+def evaluate_test(manifest, directory, expected_targets=None):
+    dataset, c, weights, pins = verified_test_checkpoint(manifest, directory)
+    totals = dict(samples=0, exact=0, target_tokens=0, draft_tokens=0,
+                  edit_operations=0, matching_prefix_tokens=0)
+    forbidden_drafts = 0
+    blank_drafts = 0
+    for sample in dataset.samples:
+        if sample.split != "test":
+            continue
+        x, y = read_sample(dataset, sample)
+        if expected_targets is not None:
+            expected_targets[sample.id] = y.tolist()
+        ids = ctc_collapse(reference(c, weights, x).argmax(-1), c.vocab_size)
+        # Native inference rejects the entire draft if even one ID is forbidden.
+        if dataset.forbidden_ids.intersection(ids):
+            forbidden_drafts += 1
+            ids = []
+        blank_drafts += int(not ids)
+        metrics = metrics_totals([y.tolist()], [ids])
+        for key in totals:
+            totals[key] += metrics[key]
+    require(digest_file(dataset.path) == dataset.sha256, "manifest changed during evaluation")
+    return dict(schema_version=1, split="test", manifest_sha256=dataset.sha256,
+                teacher_sha256=dataset.teacher_sha256, tokenizer_sha256=dataset.tokenizer_sha256,
+                **pins, **totals, forbidden_drafts=forbidden_drafts, empty_drafts=blank_drafts,
+                exact_rate=totals["exact"] / totals["samples"],
+                token_error_rate=totals["edit_operations"] / totals["target_tokens"],
+                matching_prefix_fraction=totals["matching_prefix_tokens"] / totals["target_tokens"],
+                note="Independent test teacher-ID metrics using the NumPy reference and native allowed-ID policy; not WER or native acceptance/timing.")
+
+
 def _dataset_summary(dataset):
     return {"manifest_sha256": dataset.sha256, "teacher_sha256": dataset.teacher_sha256,
             "tokenizer_sha256": dataset.tokenizer_sha256, "input_dim": dataset.input_dim, "vocab_size": dataset.vocab_size,
             "train_samples": sum(s.split == "train" for s in dataset.samples),
             "val_samples": sum(s.split == "val" for s in dataset.samples),
+            "test_samples_reserved": sum(s.split == "test" for s in dataset.samples),
             "total_frames": dataset.total_frames, "total_tokens": dataset.total_tokens,
             "note": "Hashes, scope, shape and user-attested data rights checked; underlying rights not independently established."}
 
@@ -689,6 +762,9 @@ def main(argv=None):
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=.01)
+    p = commands.add_parser("evaluate-test", help="evaluate the reserved test split with the pinned trained checkpoint")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--training-dir", required=True)
     p = commands.add_parser("export", help="export a numeric-only NPZ according to its contract")
     p.add_argument("--weights", required=True)
     p.add_argument("--contract", required=True)
@@ -704,9 +780,11 @@ def main(argv=None):
             result = _dataset_summary(manifest_dataset(args.manifest))
         elif args.command == "train":
             result = train(args)
+        elif args.command == "evaluate-test":
+            result = evaluate_test(args.manifest, args.training_dir)
         else:
             result = export(args)
-    except (ValueError, TypeError, OSError, zipfile.BadZipFile, RuntimeError) as e:
+    except (ValueError, TypeError, KeyError, OSError, zipfile.BadZipFile, RuntimeError) as e:
         parser.exit(2, f"error: {e}\n")
     print(json.dumps(result, indent=2, allow_nan=False, sort_keys=True))
     return 0

@@ -281,6 +281,28 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def add_test_sample(self):
+        path = self.root / "test.npz"
+        np.savez(path, features=np.ones((3, 4), dtype=np.float32), target_ids=np.array([2], dtype=np.int32))
+        row = dict(self.obj["samples"][0], id="clip2", split="test", path=path.name,
+                   audio_sha256="ab" * 32, feature_sha256=draft.digest_file(path))
+        self.obj["samples"].append(row)
+        for i, sample in enumerate(self.obj["samples"]):
+            sample.update(group=f"g{i}", pcm_sha256=f"{i:064x}")
+        return self.check()
+
+    def test_test_split_requires_groups_and_pcm(self):
+        d = self.add_test_sample()
+        self.assertEqual(draft._dataset_summary(d)["test_samples_reserved"], 1)
+        row = self.obj["samples"][-1]
+        row["group"] = self.obj["samples"][0]["group"]
+        with self.assertRaisesRegex(ValueError, "group split leakage"):
+            self.check()
+        row["group"] = "test"
+        row.pop("pcm_sha256")
+        with self.assertRaisesRegex(ValueError, "PCM"):
+            self.check()
+
     def test_metrics_count_exact_prefix_and_error(self):
         m = draft.metrics_totals([[1, 2], [1, 2, 3]], [[1, 2], [1, 4]])
         self.assertEqual(m["exact_rate"], .5)
@@ -290,7 +312,7 @@ class ManifestTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("torch"), "optional PyTorch not installed")
     def test_optional_torch_train_and_reference(self):
         import torch
-        d = self.check()
+        d = self.add_test_sample()
         c = draft._contract_for(d, 3, 1, 3, "MIT")
         torch.manual_seed(3)
         h = draft.torch_model(c).eval()
@@ -303,6 +325,11 @@ class ManifestTests(unittest.TestCase):
                                weight_decay=0., device="cpu", output_dir=self.root / "trained")
         report = draft.train(a)
         self.assertEqual(report["best_epoch"], 1)
+        self.assertEqual(report["test_samples_reserved"], 1)
+        result = draft.evaluate_test(self.path, a.output_dir)
+        self.assertEqual(result["samples"], 1)
+        self.assertEqual(result["target_tokens"], 1)
+
         self.assertEqual(report["head_sha256"], draft.digest_file(a.output_dir / "head.gguf"))
         meta, w = parse_gguf(a.output_dir / "head.gguf")
         self.assertNotIn(draft.PREFIX + "synthetic_only", meta)

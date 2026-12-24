@@ -199,6 +199,24 @@ class ExtractTest(unittest.TestCase):
         self.assertIn("do not match", self.run_tool(success=False).stderr)
         self.assertFalse((self.output / "manifest.json").exists())
 
+    def test_test_split_and_manifest_pin(self):
+        self.rows.append(self.row(9, "test"))
+        self.write_manifest()
+        self.run_tool()
+        result = json.loads((self.output / "manifest.json").read_text())
+        self.assertEqual([r["split"] for r in result["samples"]], ["train", "val", "test"])
+        self.assertEqual(result["audio_manifest_sha256"], extract.sha256(self.manifest))
+
+    def test_test_split_requires_groups_and_must_not_vanish(self):
+        self.rows.append(self.row(4, "test"))
+        del self.rows[0]["group"]
+        self.write_manifest()
+        self.assertIn("group", self.run_tool(success=False).stderr)
+        self.rows[0]["group"] = "group1"
+        self.write_manifest()
+        self.assertIn("excluded every sample", self.run_tool(success=False).stderr)
+        self.assertFalse((self.output / "manifest.json").exists())
+
     def test_split_vanishes(self):
         self.rows = [self.rows[0], self.row(4, "val")]
         self.write_manifest()
