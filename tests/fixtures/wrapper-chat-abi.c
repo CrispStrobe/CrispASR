@@ -100,6 +100,33 @@ char* crispasr_chat_generate(crispasr_chat_session_t s, const crispasr_chat_mess
     ++live_strings;
     return out;
 }
+// Replies "<index>:<content>"; a message "too long" gets none.
+int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* m, size_t n,
+                                    int32_t n_parallel, const crispasr_chat_generate_params* p, char** out,
+                                    crispasr_chat_error* e) {
+    for (size_t i = 0; i < n; ++i)
+        out[i] = NULL;
+    if (n_parallel < 1 || n_parallel > 64) {
+        error(e, 1, "n_parallel must be 1-64");
+        return 1;
+    }
+    if (!ready(s, e))
+        return 40;
+    if (p && p->n_stop && (p->n_stop != 1 || strcmp(p->stop[0], "STOP") || p->max_tokens != 7)) {
+        error(e, 10, "generate_many layout mismatch");
+        return 10;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!strcmp(m[i].content, "too long"))
+            continue;
+        out[i] = malloc(strlen(m[i].content) + 3);
+        out[i][0] = (char)('0' + i);
+        out[i][1] = ':';
+        strcpy(out[i] + 2, m[i].content);
+        ++live_strings;
+    }
+    return 0;
+}
 int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, const crispasr_chat_message* m, size_t n,
                                       const crispasr_chat_generate_params* p, crispasr_chat_on_token cb, void* user,
                                       crispasr_chat_error* e) {

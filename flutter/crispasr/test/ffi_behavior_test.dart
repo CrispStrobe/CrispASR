@@ -1242,6 +1242,32 @@ void main() {
     });
   });
 
+  group('chat generateMany', () {
+    const many = [
+      ChatMessage(role: 'user', content: '日本語'),
+      ChatMessage(role: 'user', content: 'too long'),
+      ChatMessage(role: 'user', content: 'b'),
+    ];
+    test('keeps the order and reports a message that does not fit as null',
+        () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      expect(
+          await chat.generateMany(many, 2,
+              params: const ChatGenerateParams(maxTokens: 7, stop: ['STOP'])),
+          ['0:日本語', null, '2:b']);
+      expect(await chat.generateMany(const [], 2), isEmpty);
+    });
+    test('a bad parallel is the ABI error, an abort is ChatAborted', () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      await expectLater(chat.generateMany(many, 65),
+          throwsA(isA<ChatException>().having((e) => e.code, 'code', 1)));
+      await expectLater(chat.generateMany(many, 2, shouldContinue: () => false),
+          throwsA(isA<ChatAborted>()));
+    });
+  });
+
   group('chat completeStream', () {
     const prompt = '<|plamo:op|>input lang=English\n日本語';
     test('passes the prompt verbatim and reassembles split characters',

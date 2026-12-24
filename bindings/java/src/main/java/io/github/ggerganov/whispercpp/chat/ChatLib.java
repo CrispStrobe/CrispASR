@@ -210,6 +210,13 @@ public interface ChatLib extends Library {
     Pointer crispasr_chat_generate(Pointer session, CMessage[] messages, SizeT nMessages,
             CGenerateParams params, ChatError err);
 
+    /**
+     * Many one-turn conversations at once; 0 on success. {@code out} receives
+     * one malloc'd string per message, NULL where a message does not fit.
+     */
+    int crispasr_chat_generate_many(Pointer session, CMessage[] messages, SizeT nMessages,
+            int nParallel, CGenerateParams params, Pointer[] out, ChatError err);
+
     /** Streaming generate; 0 on clean completion. */
     int crispasr_chat_generate_stream(Pointer session, CMessage[] messages, SizeT nMessages,
             CGenerateParams params, OnTokenCallback onToken, Pointer user, ChatError err);
