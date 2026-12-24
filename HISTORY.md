@@ -1,3 +1,14 @@
+## 2026-12-24 — Parler TTS and SpeechT5 read their decoder caches in place on CPU
+
+- Both rebuilt and transposed their caches from host memory on every step, as Dia
+  did, and now share `src/core/decoder_kv_views.h` with it. Audio samples are
+  byte-identical.
+- Parler Mini decodes a 30 s utterance in 105–111 s instead of 676. SpeechT5
+  takes 1.7–1.8 s instead of 2.4 for 5 s of audio.
+  [Timings](PERFORMANCE.md#parler-tts-and-speecht5-on-x86-cpu--24-december-2026).
+- `CRISPASR_VIEW_KV=0` restores the host path, which GPUs still use. Parler's
+  opt-in `CRISPASR_PARLER_BUCKET=1` is unchanged and wins over the views.
+
 ## 2026-12-24 — Dia: 2.4× faster on CPU, with 2 GB less memory
 
 - Dia kept both decoder caches in host memory and rebuilt, uploaded, repeated

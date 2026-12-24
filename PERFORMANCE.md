@@ -21,6 +21,24 @@ seconds, one run each. "Before" sets `CRISPASR_VIEW_KV=0`,
   4 and 0. Averaged over 32 such inputs the two encoders agree within noise.
 - Not run: GPU, ARM, F16 weights.
 
+## Parler TTS and SpeechT5 on x86 CPU — 24 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), one English sentence of 210 characters at seed 7.
+"Before" is the build without the change. Seconds, from the in-process timers, so
+model load and download are not included. Audio samples are byte-identical.
+
+| | before | after |
+|---|---:|---:|
+| Parler Mini v1.1 Q8_0, decoder (30 s of audio) | 675.5 | 105.4, 110.7 |
+| Parler Mini v1.1 Q8_0, whole synthesis | 733.6 | 165.5, 168.7 |
+| SpeechT5 F16, whole synthesis (5 s of audio) | 2.41, 2.43 | 1.72, 1.83 |
+
+- Parler ran once before and twice after. It decodes to its length limit on this
+  sentence, so the history is as long as it gets; short utterances gain less
+  (the 3.2 s spoken disclaimer: 11.9 → 8.4–9.0 s).
+- Peak memory does not change: Parler's peak is in its codec.
+- Not run: GPU, where the old path stays the default.
+
 ## Dia on x86 CPU — 24 December 2026
 
 Dia 1.6B F16, 4 threads (AVX-512 VNNI Xeon VM), one 12.3 s utterance (1,074

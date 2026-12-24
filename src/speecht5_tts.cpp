@@ -26,7 +26,9 @@
 #include "core/gguf_loader.h"
 #include "core/hifigan.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
+#include "core/attention.h"
 #include "core/crispasr_env.h"
+#include "core/decoder_kv_views.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -271,7 +273,12 @@ struct speecht5_tts_context {
         }
     } self_kv_cache;
 
+    // Both decoder caches for the in-place path (core/decoder_kv_views.h).
+    core_attn::DecoderKvViews kv_views;
+    bool use_views = false;
+
     ~speecht5_tts_context() {
+        kv_views.reset();
         core_gguf::free_weights(wl);
         if (ctx_cross_kv)
             ggml_free(ctx_cross_kv);
@@ -812,74 +819,81 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
         if (sv_b)
             sv_cur = ggml_add(gc, sv_cur, sv_b);
 
-        // Create copies for readback (originals may have buffers reused by later ops)
-        ggml_tensor* sk_cur_copy = ggml_dup(gc, sk_cur);
-        ggml_tensor* sv_cur_copy = ggml_dup(gc, sv_cur);
-        std::string k_name = "sa_k_" + std::to_string(i);
-        std::string v_name = "sa_v_" + std::to_string(i);
-        ggml_set_name(sk_cur_copy, k_name.c_str());
-        ggml_set_name(sv_cur_copy, v_name.c_str());
-
-        // Build full K and V by concatenating past cache with current
-        ggml_tensor* full_k;
-        ggml_tensor* full_v;
-
-        if (dec_step > 0) {
-            // Past K/V input tensors: (hidden_size, dec_step)
-            ggml_tensor* past_k = ggml_new_tensor_2d(gc, GGML_TYPE_F32, hp.hidden_size, dec_step);
-            std::string pk_name = "past_k_" + std::to_string(i);
-            ggml_set_name(past_k, pk_name.c_str());
-            ggml_set_input(past_k);
-
-            ggml_tensor* past_v = ggml_new_tensor_2d(gc, GGML_TYPE_F32, hp.hidden_size, dec_step);
-            std::string pv_name = "past_v_" + std::to_string(i);
-            ggml_set_name(past_v, pv_name.c_str());
-            ggml_set_input(past_v);
-
-            layer_kv[i].past_k_input = past_k;
-            layer_kv[i].past_v_input = past_v;
-
-            // Concat: past (hidden_size, dec_step) + cur (hidden_size, 1) -> (hidden_size, T_kv)
-            full_k = ggml_concat(gc, past_k, sk_cur, 1); // concat along dim 1 (sequence)
-            full_v = ggml_concat(gc, past_v, sv_cur, 1);
-        } else {
-            // First step: K/V is just current
-            full_k = sk_cur;
-            full_v = sv_cur;
-            layer_kv[i].past_k_input = nullptr;
-            layer_kv[i].past_v_input = nullptr;
-        }
-
-        layer_kv[i].cur_k_out = sk_cur_copy;
-        layer_kv[i].cur_v_out = sv_cur_copy;
-
-        // Multi-head attention: Q (1 pos) attending to full K/V (T_kv pos)
         int n_heads = hp.decoder_attention_heads;
         int hd = hp.head_dim();
+        ggml_tensor* self_out;
+        if (ctx->use_views) {
+            // Writes this step into the cache, then attends over views of it
+            self_out =
+                ctx->kv_views.self_attend(gc, i, dec_step, ggml_reshape_4d(gc, sq, hd, n_heads, 1, 1), sk_cur, sv_cur);
+            self_out = ggml_reshape_2d(gc, self_out, hp.hidden_size, 1);
+        } else {
+            // Create copies for readback (originals may have buffers reused by later ops)
+            ggml_tensor* sk_cur_copy = ggml_dup(gc, sk_cur);
+            ggml_tensor* sv_cur_copy = ggml_dup(gc, sv_cur);
+            std::string k_name = "sa_k_" + std::to_string(i);
+            std::string v_name = "sa_v_" + std::to_string(i);
+            ggml_set_name(sk_cur_copy, k_name.c_str());
+            ggml_set_name(sv_cur_copy, v_name.c_str());
 
-        // Q: (hidden_size, 1) -> (hd, n_heads, 1)
-        ggml_tensor* q_mh = ggml_reshape_3d(gc, sq, hd, n_heads, 1);
-        // K: (hidden_size, T_kv) -> (hd, n_heads, T_kv)
-        ggml_tensor* k_mh = ggml_reshape_3d(gc, full_k, hd, n_heads, T_kv);
-        // V: (hidden_size, T_kv) -> (hd, n_heads, T_kv)
-        ggml_tensor* v_mh = ggml_reshape_3d(gc, full_v, hd, n_heads, T_kv);
+            // Build full K and V by concatenating past cache with current
+            ggml_tensor* full_k;
+            ggml_tensor* full_v;
 
-        // Permute for batched matmul: (hd, seq, n_heads)
-        q_mh = ggml_cont(gc, ggml_permute(gc, q_mh, 0, 2, 1, 3)); // (hd, 1, n_heads)
-        k_mh = ggml_cont(gc, ggml_permute(gc, k_mh, 0, 2, 1, 3)); // (hd, T_kv, n_heads)
-        v_mh = ggml_cont(gc, ggml_permute(gc, v_mh, 0, 2, 1, 3)); // (hd, T_kv, n_heads)
+            if (dec_step > 0) {
+                // Past K/V input tensors: (hidden_size, dec_step)
+                ggml_tensor* past_k = ggml_new_tensor_2d(gc, GGML_TYPE_F32, hp.hidden_size, dec_step);
+                std::string pk_name = "past_k_" + std::to_string(i);
+                ggml_set_name(past_k, pk_name.c_str());
+                ggml_set_input(past_k);
 
-        // attn_w = Q @ K^T: mul_mat(K, Q) -> (T_kv, 1, n_heads)
-        ggml_tensor* attn_w = ggml_mul_mat(gc, k_mh, q_mh); // (T_kv, 1, n_heads)
-        attn_w = ggml_soft_max(gc, attn_w);
+                ggml_tensor* past_v = ggml_new_tensor_2d(gc, GGML_TYPE_F32, hp.hidden_size, dec_step);
+                std::string pv_name = "past_v_" + std::to_string(i);
+                ggml_set_name(past_v, pv_name.c_str());
+                ggml_set_input(past_v);
 
-        // Output: attn_w @ V
-        // V transposed: (T_kv, hd, n_heads)
-        ggml_tensor* v_t = ggml_cont(gc, ggml_permute(gc, v_mh, 1, 0, 2, 3)); // (T_kv, hd, n_heads)
-        ggml_tensor* self_out = ggml_mul_mat(gc, v_t, attn_w);                // (hd, 1, n_heads)
+                layer_kv[i].past_k_input = past_k;
+                layer_kv[i].past_v_input = past_v;
 
-        // Reshape to (hidden_size, 1)
-        self_out = ggml_reshape_2d(gc, ggml_cont(gc, self_out), hp.hidden_size, 1);
+                // Concat: past (hidden_size, dec_step) + cur (hidden_size, 1) -> (hidden_size, T_kv)
+                full_k = ggml_concat(gc, past_k, sk_cur, 1); // concat along dim 1 (sequence)
+                full_v = ggml_concat(gc, past_v, sv_cur, 1);
+            } else {
+                // First step: K/V is just current
+                full_k = sk_cur;
+                full_v = sv_cur;
+                layer_kv[i].past_k_input = nullptr;
+                layer_kv[i].past_v_input = nullptr;
+            }
+
+            layer_kv[i].cur_k_out = sk_cur_copy;
+            layer_kv[i].cur_v_out = sv_cur_copy;
+
+            // Multi-head attention: Q (1 pos) attending to full K/V (T_kv pos)
+            // Q: (hidden_size, 1) -> (hd, n_heads, 1)
+            ggml_tensor* q_mh = ggml_reshape_3d(gc, sq, hd, n_heads, 1);
+            // K: (hidden_size, T_kv) -> (hd, n_heads, T_kv)
+            ggml_tensor* k_mh = ggml_reshape_3d(gc, full_k, hd, n_heads, T_kv);
+            // V: (hidden_size, T_kv) -> (hd, n_heads, T_kv)
+            ggml_tensor* v_mh = ggml_reshape_3d(gc, full_v, hd, n_heads, T_kv);
+
+            // Permute for batched matmul: (hd, seq, n_heads)
+            q_mh = ggml_cont(gc, ggml_permute(gc, q_mh, 0, 2, 1, 3)); // (hd, 1, n_heads)
+            k_mh = ggml_cont(gc, ggml_permute(gc, k_mh, 0, 2, 1, 3)); // (hd, T_kv, n_heads)
+            v_mh = ggml_cont(gc, ggml_permute(gc, v_mh, 0, 2, 1, 3)); // (hd, T_kv, n_heads)
+
+            // attn_w = Q @ K^T: mul_mat(K, Q) -> (T_kv, 1, n_heads)
+            ggml_tensor* attn_w = ggml_mul_mat(gc, k_mh, q_mh); // (T_kv, 1, n_heads)
+            attn_w = ggml_soft_max(gc, attn_w);
+
+            // Output: attn_w @ V
+            // V transposed: (T_kv, hd, n_heads)
+            ggml_tensor* v_t = ggml_cont(gc, ggml_permute(gc, v_mh, 1, 0, 2, 3)); // (T_kv, hd, n_heads)
+            self_out = ggml_mul_mat(gc, v_t, attn_w);                             // (hd, 1, n_heads)
+
+            // Reshape to (hidden_size, 1)
+            self_out = ggml_reshape_2d(gc, ggml_cont(gc, self_out), hp.hidden_size, 1);
+        }
 
         // Output projection
         self_out = ggml_mul_mat(gc, so_w, self_out);
@@ -910,39 +924,45 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
             cq = ggml_add(gc, cq, cq_b);
         cq = ggml_scale(gc, cq, 1.0f / sqrtf((float)hp.head_dim()));
 
-        // K, V: pre-computed device tensors — no per-step matmul needed
-        ggml_tensor* ck = ctx->cross_kv_k[i]; // (hidden_size, T_enc)
-        ggml_tensor* cv = ctx->cross_kv_v[i]; // (hidden_size, T_enc)
+        ggml_tensor* cross_out;
+        if (ctx->use_views) {
+            cross_out = ctx->kv_views.cross_attend(gc, i, ggml_reshape_4d(gc, cq, hd, n_heads, 1, 1));
+            cross_out = ggml_reshape_2d(gc, cross_out, hp.hidden_size, 1);
+        } else {
+            // K, V: pre-computed device tensors — no per-step matmul needed
+            ggml_tensor* ck = ctx->cross_kv_k[i]; // (hidden_size, T_enc)
+            ggml_tensor* cv = ctx->cross_kv_v[i]; // (hidden_size, T_enc)
 
-        // Multi-head cross-attention
-        // (n_heads and hd already declared above in self-attention)
+            // Multi-head cross-attention
+            // (n_heads and hd already declared above in self-attention)
 
-        // Q: (hidden_size, 1) -> (hd, n_heads, 1)
-        ggml_tensor* cq_mh = ggml_reshape_3d(gc, cq, hd, n_heads, 1);
-        // K: (hidden_size, T_enc) -> (hd, n_heads, T_enc)
-        ggml_tensor* ck_mh = ggml_reshape_3d(gc, ck, hd, n_heads, T_enc);
-        // V: (hidden_size, T_enc) -> (hd, n_heads, T_enc)
-        ggml_tensor* cv_mh = ggml_reshape_3d(gc, cv, hd, n_heads, T_enc);
+            // Q: (hidden_size, 1) -> (hd, n_heads, 1)
+            ggml_tensor* cq_mh = ggml_reshape_3d(gc, cq, hd, n_heads, 1);
+            // K: (hidden_size, T_enc) -> (hd, n_heads, T_enc)
+            ggml_tensor* ck_mh = ggml_reshape_3d(gc, ck, hd, n_heads, T_enc);
+            // V: (hidden_size, T_enc) -> (hd, n_heads, T_enc)
+            ggml_tensor* cv_mh = ggml_reshape_3d(gc, cv, hd, n_heads, T_enc);
 
-        // For each head: attn_w = Q @ K^T -> (1, T_enc)
-        // ggml: mul_mat(K, Q) with K as (hd, T_enc, n_heads), Q as (hd, 1, n_heads)
-        // But we need to permute for the batched matmul.
-        cq_mh = ggml_cont(gc, ggml_permute(gc, cq_mh, 0, 2, 1, 3)); // (hd, 1, n_heads)
-        ck_mh = ggml_cont(gc, ggml_permute(gc, ck_mh, 0, 2, 1, 3)); // (hd, T_enc, n_heads)
-        cv_mh = ggml_cont(gc, ggml_permute(gc, cv_mh, 0, 2, 1, 3)); // (hd, T_enc, n_heads)
+            // For each head: attn_w = Q @ K^T -> (1, T_enc)
+            // ggml: mul_mat(K, Q) with K as (hd, T_enc, n_heads), Q as (hd, 1, n_heads)
+            // But we need to permute for the batched matmul.
+            cq_mh = ggml_cont(gc, ggml_permute(gc, cq_mh, 0, 2, 1, 3)); // (hd, 1, n_heads)
+            ck_mh = ggml_cont(gc, ggml_permute(gc, ck_mh, 0, 2, 1, 3)); // (hd, T_enc, n_heads)
+            cv_mh = ggml_cont(gc, ggml_permute(gc, cv_mh, 0, 2, 1, 3)); // (hd, T_enc, n_heads)
 
-        ggml_tensor* cross_attn_w = ggml_mul_mat(gc, ck_mh, cq_mh); // (T_enc, 1, n_heads)
-        cross_attn_w = ggml_soft_max(gc, cross_attn_w);
+            ggml_tensor* cross_attn_w = ggml_mul_mat(gc, ck_mh, cq_mh); // (T_enc, 1, n_heads)
+            cross_attn_w = ggml_soft_max(gc, cross_attn_w);
 
-        // Output: cross_attn_w @ V
-        // cross_attn_w: (T_enc, 1, n_heads), cv_mh: (hd, T_enc, n_heads)
-        // Transpose V to (T_enc, hd, n_heads), then mul_mat contracts on T_enc
-        ggml_tensor* cv_t = ggml_cont(gc, ggml_permute(gc, cv_mh, 1, 0, 2, 3)); // (T_enc, hd, n_heads)
-        ggml_tensor* cross_out = ggml_mul_mat(gc, cv_t, cross_attn_w);          // (hd, 1, n_heads)
+            // Output: cross_attn_w @ V
+            // cross_attn_w: (T_enc, 1, n_heads), cv_mh: (hd, T_enc, n_heads)
+            // Transpose V to (T_enc, hd, n_heads), then mul_mat contracts on T_enc
+            ggml_tensor* cv_t = ggml_cont(gc, ggml_permute(gc, cv_mh, 1, 0, 2, 3)); // (T_enc, hd, n_heads)
+            cross_out = ggml_mul_mat(gc, cv_t, cross_attn_w);                       // (hd, 1, n_heads)
 
-        // Permute (hd, 1, n_heads) -> (hd, n_heads, 1) then reshape to (hidden, 1)
-        cross_out = ggml_cont(gc, ggml_permute(gc, cross_out, 0, 2, 1, 3));
-        cross_out = ggml_reshape_2d(gc, cross_out, hp.hidden_size, 1);
+            // Permute (hd, 1, n_heads) -> (hd, n_heads, 1) then reshape to (hidden, 1)
+            cross_out = ggml_cont(gc, ggml_permute(gc, cross_out, 0, 2, 1, 3));
+            cross_out = ggml_reshape_2d(gc, cross_out, hp.hidden_size, 1);
+        }
 
         // Output projection
         cross_out = ggml_mul_mat(gc, co_w, cross_out);
@@ -1008,10 +1028,11 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
 
     // Compute
     ggml_cgraph* gf = ggml_new_graph_custom(gc, 32768, false);
+    ctx->kv_views.expand_writes(gf); // none on the host path
     ggml_build_forward_expand(gf, mel_out);
     ggml_build_forward_expand(gf, prob_out);
     // Also expand K/V output copy tensors so they get computed and preserved
-    for (int i = 0; i < hp.decoder_layers; i++) {
+    for (int i = 0; i < hp.decoder_layers && !ctx->use_views; i++) {
         ggml_build_forward_expand(gf, layer_kv[i].cur_k_out);
         ggml_build_forward_expand(gf, layer_kv[i].cur_v_out);
     }
@@ -1040,7 +1061,7 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     mg.set_input(dec_pe, dec_pe_step, hp.hidden_size * sizeof(float));
 
     // Set past KV cache inputs
-    for (int i = 0; i < hp.decoder_layers; i++) {
+    for (int i = 0; i < hp.decoder_layers && !ctx->use_views; i++) {
         if (dec_step > 0 && layer_kv[i].past_k_input) {
             mg.set_input(layer_kv[i].past_k_input, ctx->self_kv_cache.k[i].data(),
                          dec_step * hp.hidden_size * sizeof(float));
@@ -1083,7 +1104,7 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     }
 
     // Read back current K/V and append to cache
-    for (int i = 0; i < hp.decoder_layers; i++) {
+    for (int i = 0; i < hp.decoder_layers && !ctx->use_views; i++) {
         std::vector<float> k_cur(hp.hidden_size);
         std::vector<float> v_cur(hp.hidden_size);
         ggml_backend_tensor_get(layer_kv[i].cur_k_out, k_cur.data(), 0, hp.hidden_size * sizeof(float));
@@ -1512,6 +1533,21 @@ float* speecht5_tts_synthesize(struct speecht5_tts_context* ctx, const char* tex
 
     // Pre-compute cross-attention K/V once (§202)
     precompute_cross_kv(ctx, encoder_out, T_enc);
+
+    // In-place caches, unless the per-step dumps need the host path's copies
+    ctx->use_views = !crispasr_env::get("CRISPASR_SPEECHT5_DUMP_DIR") &&
+                     core_attn::view_kv_enabled(ctx->backend, nullptr, false) &&
+                     ctx->kv_views.init(ctx->backend, hp.decoder_layers, hp.head_dim(), hp.decoder_attention_heads,
+                                        hp.decoder_attention_heads, max_steps, T_enc, GGML_TYPE_F16, 1,
+                                        /*score_scale*/ 1.0f); // the queries are scaled instead
+    if (ctx->use_views) {
+        std::vector<ggml_fp16_t> k((size_t)hp.hidden_size * T_enc), v(k.size());
+        for (int l = 0; l < hp.decoder_layers; l++) {
+            ggml_backend_tensor_get(ctx->cross_kv_k[l], k.data(), 0, ggml_nbytes(ctx->cross_kv_k[l]));
+            ggml_backend_tensor_get(ctx->cross_kv_v[l], v.data(), 0, ggml_nbytes(ctx->cross_kv_v[l]));
+            ctx->kv_views.set_cross(l, k.data(), v.data());
+        }
+    }
 
     // Pre-compute sinusoidal PE table for all steps
     auto dec_pe_table = make_sinusoidal_pe(max_steps + 1, hp.hidden_size);
