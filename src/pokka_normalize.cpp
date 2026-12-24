@@ -1,11 +1,13 @@
-// pokka_normalize.cpp -- Pokka text normalizer 5.0.2, English path.
+// pokka_normalize.cpp -- Pokka text normalizer 5.0.2: dispatch, shared passes and the English path.
 //
 // Line-by-line port of bgub/pokka rust/pokka-core/src/normalizer/{mod.rs, common.rs, en.rs} @ cc510aed.
+// The other languages live in pokka_normalize_{fr,es,pt,de,cs,zh}.cpp (pokka_normalize_internal.h).
 // Function names and pass order follow the Rust source so a diff against it stays readable; each Rust
 // regex is reproduced verbatim (pokka_regex implements the regex-crate semantics they rely on).
 
 #include "pokka_frontend.h"
 #include "pokka_frontend_util.h"
+#include "pokka_normalize_internal.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +19,7 @@
 namespace pokka_fe {
 
 using namespace util;
+using namespace norm;
 using pokka_re::Match;
 using pokka_re::Regex;
 
@@ -296,68 +299,107 @@ u32 en_int_default(const I128& n) {
     return W(int_words(n, "negative"));
 }
 
+} // namespace
+
+namespace norm {
+
+// ---- boundary & string helpers (common.rs) ---------------------------------------------------------------
+
+bool is_latin_alnum_or_slash(uint32_t c) {
+    return pokka_uc::is_alphanumeric(c) || c == '/';
+}
+bool is_fr_alnum_or_slash(uint32_t c) {
+    return pokka_uc::is_ascii_alnum(c) || c == '/' || (c >= 0x00C0 && c <= 0x00FF);
+}
+bool is_fr_alnum_dot_comma(uint32_t c) {
+    return pokka_uc::is_ascii_alnum(c) || c == '.' || c == ',' || (c >= 0x00C0 && c <= 0x00FF);
+}
+u32 spell_out(const u32& w) {
+    u32 s;
+    for (size_t i = 0; i < w.size(); i++) {
+        if (i > 0) {
+            s.push_back(' ');
+        }
+        s.push_back(w[i]);
+    }
+    return s;
+}
+u32 normalize_unicode_minus(const u32& text) {
+    if (!contains(text, (uint32_t)0x2212)) {
+        return text;
+    }
+    return replace_all_str(text, U"\u2212", U"-");
+}
+u32 strip_space_seps(const u32& s) {
+    u32 o;
+    for (auto c : s) {
+        if (c != ' ' && c != 0x00A0 && c != 0x202F) {
+            o.push_back(c);
+        }
+    }
+    return o;
+}
+u32 strip_dot_space_seps(const u32& s) {
+    u32 o;
+    for (auto c : s) {
+        if (c != '.' && c != ' ' && c != 0x00A0 && c != 0x202F) {
+            o.push_back(c);
+        }
+    }
+    return o;
+}
+
 // ============================================================================
 // common.rs
 // ============================================================================
 
-struct HardTextLang {
-    const char* dot;
-    const char* version_dot;
-    const char* slash;
-    const char* at;
-    const char* dash;
-    const char* underscore;
-    const char* colon;
-    const char* plus;
-    const char* number_word;
-    const char* const* digits;
-    std::vector<u32> date_preps;
-    std::vector<u32> phone_preps;
-    u32 (*int_to_words)(const I128&);
-    u32 (*format_date)(uint32_t day, uint32_t month, const long long* year, const u32& prefix);
-
-    u32 digit_words(const u32& s) const {
-        std::vector<u32> parts;
-        for (auto c : s) {
-            if (pokka_uc::is_ascii_digit(c)) {
-                parts.push_back(W(digits[c - '0']));
-            }
+u32 HardTextLang::digit_words(const u32& s) const {
+    std::vector<u32> parts;
+    for (auto c : s) {
+        if (pokka_uc::is_ascii_digit(c)) {
+            parts.push_back(W(digits[c - '0']));
         }
-        return join(parts, U" ");
     }
-    u32 letter_name(uint32_t ch) const { return u32(1, (char32_t)pokka_uc::ascii_upper(ch)); }
-    u32 spell_letters(const u32& s) const {
-        std::vector<u32> parts;
-        for (auto c : s) {
-            if (pokka_uc::is_ascii_alpha(c)) {
-                parts.push_back(letter_name(c));
-            }
+    return join(parts, U" ");
+}
+u32 HardTextLang::letter_name(uint32_t ch) const {
+    uint32_t up = pokka_uc::ascii_upper(ch);
+    if (letters != nullptr && pokka_uc::is_ascii_upper(up)) {
+        return W(letters[up - 'A']);
+    }
+    return u32(1, (char32_t)up);
+}
+u32 HardTextLang::spell_letters(const u32& s) const {
+    std::vector<u32> parts;
+    for (auto c : s) {
+        if (pokka_uc::is_ascii_alpha(c)) {
+            parts.push_back(letter_name(c));
         }
-        return join(parts, U" ");
     }
-    u32 speak_code_segment(const u32& seg) const {
-        std::vector<u32> parts;
-        size_t i = 0;
-        while (i < seg.size()) {
-            if (pokka_uc::is_ascii_digit(seg[i])) {
-                size_t st = i;
-                while (i < seg.size() && pokka_uc::is_ascii_digit(seg[i])) {
-                    i++;
-                }
-                parts.push_back(digit_words(seg.substr(st, i - st)));
-            } else if (pokka_uc::is_ascii_alpha(seg[i])) {
-                size_t st = i;
-                while (i < seg.size() && pokka_uc::is_ascii_alpha(seg[i])) {
-                    i++;
-                }
-                parts.push_back(spell_letters(seg.substr(st, i - st)));
-            } else {
+    return join(parts, U" ");
+}
+u32 HardTextLang::speak_code_segment(const u32& seg) const {
+    std::vector<u32> parts;
+    size_t i = 0;
+    while (i < seg.size()) {
+        if (pokka_uc::is_ascii_digit(seg[i])) {
+            size_t st = i;
+            while (i < seg.size() && pokka_uc::is_ascii_digit(seg[i])) {
                 i++;
             }
+            parts.push_back(digit_words(seg.substr(st, i - st)));
+        } else if (pokka_uc::is_ascii_alpha(seg[i])) {
+            size_t st = i;
+            while (i < seg.size() && pokka_uc::is_ascii_alpha(seg[i])) {
+                i++;
+            }
+            parts.push_back(spell_letters(seg.substr(st, i - st)));
+        } else {
+            i++;
         }
-        return join(parts, U" ");
     }
-};
+    return join(parts, U" ");
+}
 
 bool is_pronounceable_tld_or_ext(const u32& s) {
     static const std::set<std::string> k = {
@@ -390,7 +432,7 @@ u32 speak_identifier_token(const u32& tok, const HardTextLang& cfg, bool is_tld_
         if (tok[0] == '0' || tok.size() >= 4) {
             return cfg.digit_words(tok);
         }
-        return cfg.int_to_words(P(tok));
+        return cfg.int_to_words(parse_i128_or(tok));
     }
     bool has_dig = false, has_alpha = false;
     for (auto c : tok) {
@@ -417,7 +459,7 @@ u32 speak_identifier_token(const u32& tok, const HardTextLang& cfg, bool is_tld_
                 if (d[0] == '0' || d.size() >= 4) {
                     parts.push_back(cfg.digit_words(d));
                 } else {
-                    parts.push_back(cfg.int_to_words(P(d)));
+                    parts.push_back(cfg.int_to_words(parse_i128_or(d)));
                 }
             } else {
                 size_t s = i;
@@ -604,7 +646,7 @@ u32 speak_version_parts(const u32& ver, const HardTextLang& cfg) {
         if (part.size() > 1 && part[0] == '0') {
             parts.push_back(cfg.digit_words(part));
         } else {
-            parts.push_back(cfg.int_to_words(P(part)));
+            parts.push_back(cfg.int_to_words(parse_i128_or(part)));
         }
         if (j == u32::npos) {
             break;
@@ -970,7 +1012,7 @@ u32 normalize_codes_and_phones(const u32& text, const HardTextLang& cfg) {
                     if (body.size() >= 5 || (body.size() >= 2 && body[0] == '0')) {
                         spoken = cfg.digit_words(body);
                     } else {
-                        spoken = cfg.int_to_words(P(body));
+                        spoken = cfg.int_to_words(parse_i128_or(body));
                     }
                 } else {
                     std::vector<u32> segs;
@@ -1245,22 +1287,6 @@ u32 normalize_numeric_ranges(const u32& text, const u32& range_word, bool score_
         });
 }
 
-struct MathFracWords {
-    const char* and_half;
-    const char* half;
-    const char* quarter;
-    const char* three_quarters;
-    const char* third;
-    const char* two_thirds;
-    const char* plus;
-    const char* minus;
-    const char* times;
-    const char* by;
-    const char* equals;
-    const char* plus_minus;
-    const char* gte;
-    const char* lte;
-};
 
 u32 normalize_fractions_and_math(const u32& text, const MathFracWords& w, bool expand_ascii_fracs) {
     static const Regex mixed_half(R"((\d+)½)");
@@ -1350,8 +1376,12 @@ u32 normalize_short_model_codes(const u32& text, const HardTextLang& cfg) {
             auto bad = [](uint32_t c) { return pokka_uc::is_alphanumeric(c); };
             return !some_and(prev_char(src, st), bad) && !some_and(next_char(src, en), bad);
         },
-        [&](const Match& c) { return cfg.spell_letters(c.str(text, 1)) + U" " + cfg.int_to_words(P(c.str(text, 2))); });
+        [&](const Match& c) { return cfg.spell_letters(c.str(text, 1)) + U" " + cfg.int_to_words(parse_i128_or(c.str(text, 2))); });
 }
+
+} // namespace norm
+
+namespace {
 
 // ============================================================================
 // en.rs
@@ -1368,6 +1398,10 @@ u32 en_format_date(uint32_t day, uint32_t month, const long long* year, const u3
 
 const char* const EN_DIGITS[10] = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
 
+u32 en_int_cfg(const i128& n) {
+    return en_int_default(parse_i128_or0(n.to_string()));
+}
+
 const HardTextLang& en_hard_cfg() {
     static const HardTextLang cfg = {
         "dot",
@@ -1382,7 +1416,7 @@ const HardTextLang& en_hard_cfg() {
         EN_DIGITS,
         {U"on", U"by", U"until", U"before", U"after", U"since", U"from", U"dated", U"due"},
         {U"call", U"dial", U"phone", U"text", U"ring", U"at", U"number"},
-        en_int_default,
+        en_int_cfg,
         en_format_date,
     };
     return cfg;
@@ -2448,11 +2482,6 @@ std::string clean_text(const std::string& text, const std::string& language) {
 std::string normalize_text(const std::string& text, const std::string& language,
                            const std::function<bool(const std::string&)>& en_is_known, const std::string& variety,
                            bool preserve_overrides) {
-    static const std::set<std::string> unported = {"fr", "es", "pt", "de", "cs", "zh", "yue"};
-    if (unported.count(language)) {
-        throw std::runtime_error("pokka frontend: the '" + language +
-                                 "' normalizer is not ported yet (stage 1 = English)");
-    }
     static const Regex re_reserved(R"(<(?:\||zh:|ja:|ko:|yue:|en:|fr:)[^>\s]{1,32}>)");
     static const Regex re_en_fr_ov(R"(\[[^\[\]]+\]\(/[^/]+/\))");
     static const Regex re_cjk_ov(R"(\[(?:[a-züê:]+[1-6]|[ぁ-ゖァ-ヺー]+)\])");
@@ -2489,6 +2518,20 @@ std::string normalize_text(const std::string& text, const std::string& language,
     }
     if (language == "en") {
         s = normalize_en(s, en_is_known, variety);
+    } else if (language == "fr") {
+        s = normalize_fr(s);
+    } else if (language == "es") {
+        s = normalize_es(s);
+    } else if (language == "pt") {
+        s = normalize_pt(s);
+    } else if (language == "de") {
+        s = normalize_de(s);
+    } else if (language == "cs") {
+        s = normalize_cs(s);
+    } else if (language == "zh") {
+        s = normalize_zh(s);
+    } else if (language == "yue") {
+        s = normalize_yue(s);
     } else if (language == "it" || language == "ru") {
         s = normalize_conservative_percent_units(s, language);
     }
