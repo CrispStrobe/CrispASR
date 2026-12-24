@@ -1641,6 +1641,8 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
         /*rope_type*/ GGML_ROPE_TYPE_NEOX, // Qwen2 uses NEOX RoPE
     };
 
+    const bool view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_VIBEVOICE_VIEW_KV");
+
     ggml_tensor* cur = embeds;
     for (int il = 0; il < hp.n_lm_layers; il++) {
         char p[64];
@@ -1705,16 +1707,22 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
             ggml_build_forward_expand(gf, ggml_cpy(ctx0, K_perm, k_view));
             ggml_build_forward_expand(gf, ggml_cpy(ctx0, V_perm, v_view));
 
-            // Read full K, V from cache
-            ggml_tensor* Kfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, ctx->kv_k, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_k->nb[1],
-                                             ctx->kv_k->nb[2], (size_t)il * ctx->kv_k->nb[3]));
-            ggml_tensor* Vfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, ctx->kv_v, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_v->nb[1],
-                                             ctx->kv_v->nb[2], (size_t)il * ctx->kv_v->nb[3]));
+            // Read full K, V from cache. flash_attn_ext takes the strided
+            // views as they are; without view_kv every step copies the whole
+            // history of every layer first.
+            ggml_tensor* Kfull = ggml_view_3d(ctx0, ctx->kv_k, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_k->nb[1],
+                                              ctx->kv_k->nb[2], (size_t)il * ctx->kv_k->nb[3]);
+            ggml_tensor* Vfull = ggml_view_3d(ctx0, ctx->kv_v, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_v->nb[1],
+                                              ctx->kv_v->nb[2], (size_t)il * ctx->kv_v->nb[3]);
+            if (!view_kv) {
+                Kfull = ggml_cont(ctx0, Kfull);
+                Vfull = ggml_cont(ctx0, Vfull);
+            }
 
-            // Permute Q for flash-attn: [hd, T, nh]
-            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+            // Permute Q for flash-attn: [hd, T, nh]. One row has the same
+            // layout either way, so it needs no copy.
+            Q = view_kv && T_cur == 1 ? ggml_reshape_3d(ctx0, Q, kvp.head_dim, 1, kvp.n_heads)
+                                      : ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
 
             // Flash attention (native GQA).
             //
