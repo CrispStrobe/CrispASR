@@ -1017,7 +1017,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   multi-paragraph synthesis with drift and resource metrics. Never bypass
   existing cloning authorization or expose reference audio in diagnostics.
 
-- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(F16 parity and fixed-text smoke tests passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: registering the model, which needs the maintainer's approval; the voice presets as attributed references; Q8_0/Q4_K, here and for MOSS-TTS-Local v1.5, after the position-encoding fix.)*
   Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
   and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
   separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
@@ -1031,7 +1031,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   artifacts with notices, no automatic download/default switch before
   approval. Unreleased production fine-tune is out of scope.
 
-- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(F16 parity, sampling, registration and four voice descriptions passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: Metal samples, feeding a generated voice into cloning, quantized files.)*
   Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
   architecture/config and codec compatibility; reuse native MOSS delay
   transformer and codec primitives where actually equivalent. Implement
@@ -1042,6 +1042,14 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   descriptions; mixed quant only after quality gates. Register model,
   document CLI/C ABI and test architecture-based autodetection; no claim
   of CUDA or description fidelity without measured evidence.
+
+- [ ] **VT07a — Exact Qwen text splitting in the other Qwen-based runtimes (P3).**
+  `core_bpe::qwen_pretokenize` takes every non-ASCII byte for a letter, so text
+  around non-ASCII punctuation can get other ids than the original (seen in
+  Chinese). `core_bpe::qwen_pretokenize_unicode` is exact and in use by the MOSS
+  speech models. Still on the old one: `granite_speech`, `arktts`, `fireredtts3`,
+  `vibevoice`, `lfm3_audio`, and a private copy in `miotts`.
+  **DoD:** per model, compare ids with the published tokenizer first, then switch.
 
 - [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
   short and multi-paragraph EN/DE/one additional supported language corpus;

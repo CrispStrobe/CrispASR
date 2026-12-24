@@ -1133,8 +1133,9 @@ constexpr Entry k_registry[] = {
     // MOSS-TTS-Local-Transformer-v1.5 (4B, arch "moss-tts-local"): Qwen3-4B
     // backbone + MOSS-Audio-Tokenizer-v2 codec (48 kHz stereo, decode-only
     // companion). Apache-2.0. Default = F16 backbone: the acceptance target
-    // (P5 round-trip overlap 0.969). Q4_K exists but its long trajectory runs away
-    // (intrinsic quantized-AR drift) — F16 is the reliable config, fits a 16 GB GPU.
+    // (same codes as the original, docs/vt06-vt07-twelve-moss-audit.md), fits a
+    // 16 GB GPU. Q4_K ran away on long texts before the depth-transformer RoPE fix
+    // of 2026-12-24 and was not measured again since.
     {"moss-tts-local", "moss-tts-local-v1.5-f16.gguf",
      "https://huggingface.co/cstr/moss-tts-local-v1.5-GGUF/resolve/main/moss-tts-local-v1.5-f16.gguf",
      "~9.1 GB",

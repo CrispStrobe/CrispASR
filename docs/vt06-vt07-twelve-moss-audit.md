@@ -20,7 +20,22 @@
 | `twelve-demo-voice-q4_k` (VT04 mixed) | DE (`"Der schnelle braune Fuchs..."`) | **YES** | **`40`** (3.20 s, 0 OOR) | `322, 473` / `794, 447` | `37.93 s` (warm) | `2.59 GiB` |
 | `twelve-demo-voice-q8_0` | EN (`"The quick brown fox..."`) | **YES** | **`37`** (2.96 s, 0 OOR) | `470, 627` / `1012, 421` | `491.08 s` (swap) | `3.91 GiB` |
 
-VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EOS termination, and initial semantic codebook tokens (`470, 627` / `1012, 421`) while using `1.32 GiB` less peak RSS and avoiding swap on 8 GB hosts. CUDA/Metal remain explicitly unqualified until run.
+VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EOS termination, and initial semantic codebook tokens (`470, 627` / `1012, 421`) while using `1.32 GiB` less peak RSS and avoiding swap on 8 GB hosts. CUDA/Metal remain explicitly unqualified until run. These codes and frame counts predate the position-encoding fix below, so they no longer reproduce.
+
+- **F16 parity (2026-12-24, Linux x86_64, 4 vCPUs, CPU only)**: published F16 against the original at the pinned revision (hash-checked, computed in float32), three English texts:
+  - **A bug found and fixed, which also affected MOSS-TTS-Local v1.5**: the small transformer that writes the 12 codes of each frame rotated the wrong pairs of values for its position encoding (first half with second half; the original pairs neighbours). The first code of a frame was right and later ones drifted off. The GGUF files are not affected.
+  - With the fix, greedy generation gives the original's codes in all 188 frames (33, 79 and 76; 2,256 codes) and stops at the same frame. Before, no text got past its first frame.
+  - Prompt ids are the same (69, 83, 84). First-frame hidden state: largest difference 0.00003. Same continue/stop decision in 188/188 frames.
+- **Sampling, checked with MOSS-TTS-Local v1.5** (F16, 32 takes of one German and one English sentence, recommended settings, each take scored by the original code with the same weights):
+
+| | Codes the original's settings rule out | Takes that never stopped (cap 200 frames) |
+|---|---|---|
+| Before | 6,725 of 34,020 (20%) | 2 of 32 |
+| After | 0 of 34,440 | 2 of 32 |
+
+  After the fix the codes are also as likely under the original as its own would be on average (2.719 against 2.719 nats per code in German, 2.757 against 2.752 in English). In both takes that never stopped, the original too gives a stop chance near zero in every frame, so this is the model's behaviour. `--tts-max-speech-tokens` bounds such a take. Whisper understood nearly every take before and after, so the fix brings the voice closer to the original rather than making unclear speech clear.
+- **Fixed texts (F16, CPU, recommended sampling, seed 1)**, transcribed with Whisper tiny: 2.8, 5.2 and 4.4 s of speech. Transcript errors: `brown` as `round`; `Wait, you are` as `way you were`; `in` as `and`. The storm text is exact.
+- **Not checked**: Metal, CUDA, the Q8_0 and Q4_K files after the fix, and the voice presets.
 
 ## 2. VT07 — MOSS VoiceGenerator (`OpenMOSS-Team/MOSS-VoiceGenerator`)
 

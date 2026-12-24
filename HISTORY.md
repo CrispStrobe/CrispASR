@@ -1,3 +1,19 @@
+## 2026-12-24 — MOSS speech models now match their originals (VT06, VT07)
+
+- MOSS-TTS-Local v1.5 and `twelve-demo-voice`: the transformer that writes the 12
+  codes of each audio frame used the wrong position encoding, so only the first
+  code of a frame was right. Greedy output now equals the original's in all 188
+  frames tested; with sampling, 20% of the codes used to be ones the original
+  never picks, now none. Existing GGUF files stay valid; a given seed gives
+  different audio than before.
+- MOSS-VoiceGenerator is available as `-m auto --backend moss-voicegenerator
+  --instruct "<voice description>"`, with its authors' sampling settings, and takes
+  the description through `crispasr_session_set_instruct` too.
+- All three MOSS speech runtimes split non-ASCII text like the published
+  tokenizer; Chinese prompts used to get other token ids.
+- CPU only; Metal, CUDA and the quantized files were not measured.
+  [Details](docs/vt06-vt07-twelve-moss-audit.md).
+
 ## 2026-12-24 — Batched translation with PLaMo 3 Translate
 
 - `--translate-batch N` now also works with `plamo-3-translate`: 3.5 to 4.2x
