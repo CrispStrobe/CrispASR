@@ -68,6 +68,11 @@ on the same host, then broaden the corpus and measure tuned production
 wall time. No SpecSpeech source or AGPL dependency used. See the
 [protocol](docs/spec-external.md) and [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
 
+**SPEC-08 native Granite / SPEC-06 CPU measurement (2026-12-24, Codex).**
+Independent test-only GGML encoder, frontend and CTC path implemented.
+Validate against the #754 reference and measure both targets with the
+same CPU and weights. Keep the production path disabled.
+
 **SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
 `CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
 Use a numeric K for isolated repeats. K counts verification input rows
