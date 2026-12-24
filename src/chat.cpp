@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -1100,20 +1101,28 @@ int32_t generate_many(crispasr_chat_session* s, const std::vector<std::vector<ll
         }
     }
 
+    // Longest first, as a longer message usually has the longer reply: started
+    // last, it would run on alone in an otherwise empty batch.
+    std::vector<size_t> queue(prompts.size());
+    std::iota(queue.begin(), queue.end(), (size_t)0);
+    std::stable_sort(queue.begin(), queue.end(),
+                     [&](size_t a, size_t b) { return prompts[a].size() > prompts[b].size(); });
+
     std::vector<many_slot> slots((size_t)n_parallel);
-    size_t next_msg = 0;
+    size_t next = 0; // in `queue`
     int32_t free_cells = s->n_ctx - (int32_t)shared;
     for (;;) {
-        // Fill free slots in order. A prompt waits until its whole reply fits;
+        // Fill free slots from the queue. A prompt waits until its whole reply fits;
         // one too long for that runs alone, up to the end of the window.
         bool active = false;
         for (size_t q = 0; q < slots.size(); ++q) {
             many_slot& sl = slots[q];
-            while (sl.msg == SIZE_MAX && next_msg < prompts.size()) {
-                const int32_t n_prompt = (int32_t)prompts[next_msg].size() - (int32_t)shared;
+            while (sl.msg == SIZE_MAX && next < queue.size()) {
+                const std::vector<llama_token>& p = prompts[queue[next]];
+                const int32_t n_prompt = (int32_t)p.size() - (int32_t)shared;
                 const int32_t window = s->n_ctx - (int32_t)shared;
-                if (prompts[next_msg].empty() || n_prompt >= window) {
-                    ++next_msg; // cannot be answered at all: `ok` stays 0
+                if (p.empty() || n_prompt >= window) {
+                    ++next; // cannot be answered at all: `ok` stays 0
                     continue;
                 }
                 const int32_t need = n_prompt + std::min(max_tokens, window - n_prompt);
@@ -1131,7 +1140,7 @@ int32_t generate_many(crispasr_chat_session* s, const std::vector<std::vector<ll
                 sl.fed = shared;
                 sl.n_past = (int32_t)shared;
                 sl.n_out = 0;
-                sl.msg = next_msg++;
+                sl.msg = queue[next++];
             }
             active = active || sl.msg != SIZE_MAX;
         }
