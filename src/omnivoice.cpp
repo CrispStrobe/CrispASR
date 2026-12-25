@@ -1374,7 +1374,7 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
 // replaces with their IDs, then BPE-tokenizes the remaining text segments.
 static std::vector<int32_t> tokenize(const ov_vocab& vocab, const std::string& text) {
     if (vocab.special_tokens.empty()) {
-        return core_bpe::tokenize_simple(vocab.token_to_id, vocab.merge_rank, text);
+        return core_bpe::tokenize_qwen_text(vocab.token_to_id, vocab.merge_rank, text);
     }
     std::vector<int32_t> result;
     size_t pos = 0;
@@ -1399,7 +1399,7 @@ static std::vector<int32_t> tokenize(const ov_vocab& vocab, const std::string& t
             next = text.size();
         std::string segment = text.substr(pos, next - pos);
         if (!segment.empty()) {
-            auto seg_tokens = core_bpe::tokenize_simple(vocab.token_to_id, vocab.merge_rank, segment);
+            auto seg_tokens = core_bpe::tokenize_qwen_text(vocab.token_to_id, vocab.merge_rank, segment);
             result.insert(result.end(), seg_tokens.begin(), seg_tokens.end());
         }
         pos = next;

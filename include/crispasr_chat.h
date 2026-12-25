@@ -251,8 +251,8 @@ CRISPASR_CHAT_API int32_t crispasr_chat_generate_stream(crispasr_chat_session_t 
 // Clears the session's conversation. The first call with a larger
 // `n_parallel` rebuilds the session's context. Returns 0, or non-zero with
 // every `out` entry NULL: `CRISPASR_CHAT_ERR_ABORTED` after a cancel,
-// `CRISPASR_CHAT_ERR_UNSUPPORTED` for models with a recurrent or
-// sliding-window cache, which have to be called one message at a time.
+// `CRISPASR_CHAT_ERR_UNSUPPORTED` for models with a recurrent cache, which
+// have to be called one message at a time.
 #define CRISPASR_CHAT_ERR_UNSUPPORTED 41
 
 CRISPASR_CHAT_API int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages,
@@ -277,6 +277,14 @@ CRISPASR_CHAT_API int32_t crispasr_chat_complete_stream(crispasr_chat_session_t 
                                                         const crispasr_chat_generate_params* params,
                                                         crispasr_chat_on_token on_token, void* user,
                                                         crispasr_chat_error* err);
+
+// Many independent raw completions at once: `crispasr_chat_generate_many` for
+// prompts as `crispasr_chat_complete_stream` takes them. `out`, `n_parallel`
+// and the return codes are as there; a null or empty prompt is an error (21).
+CRISPASR_CHAT_API int32_t crispasr_chat_complete_many(crispasr_chat_session_t s, const char* const* prompts,
+                                                      size_t n_prompts, int32_t n_parallel,
+                                                      const crispasr_chat_generate_params* params, char** out,
+                                                      crispasr_chat_error* err);
 
 // ---------------------------------------------------------------------------
 // Cancellation

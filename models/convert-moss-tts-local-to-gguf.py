@@ -9,7 +9,7 @@ docs/moss-tts/STUDY-4B.md. NO C++/GGUF reference exists (openmoss did only the 8
               head_dim 128, SwiGLU intermediate 9728, QK-norm, RoPE (NEOX) theta
               1e6, rms_eps 1e-6, vocab 151936, TIED word embeddings.
   Local     : a 1-layer depth transformer (GPT2-style: LayerNorm+bias, fused-QKV
-              c_attn/c_proj+bias, RoPE NEOX base 1e6, MLP fc_in->SiLU->fc_out,
+              c_attn/c_proj+bias, RoPE on neighbouring pairs, base 1e6, MLP fc_in->SiLU->fc_out,
               n_inner 9728, 32 heads head_dim 80) that AR-generates the 12
               codebooks *within* each frame — replaces the 8B's delay pattern.
   Audio     : 12 RVQ codebooks (audio_vocab 1024 + pad 1024). Input embedding =

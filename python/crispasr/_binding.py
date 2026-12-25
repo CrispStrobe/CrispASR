@@ -4863,6 +4863,11 @@ def _chat_lib(lib_path: Optional[str] = None):
         ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), err_p,
     ]
     lib.crispasr_chat_generate_many.restype = ctypes.c_int32
+    lib.crispasr_chat_complete_many.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t, ctypes.c_int32, gen_p,
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), err_p,
+    ]
+    lib.crispasr_chat_complete_many.restype = ctypes.c_int32
     lib.crispasr_chat_string_free.argtypes = [ctypes.POINTER(ctypes.c_char)]
     lib.crispasr_chat_string_free.restype = None
 
@@ -5383,8 +5388,8 @@ class ChatSession:
         differ in wording from :meth:`generate`, because batched arithmetic
         rounds differently.
 
-        Raises :class:`RuntimeError` for a model with a recurrent or
-        sliding-window cache; :class:`ChatAborted`, ``should_continue`` and
+        Raises :class:`RuntimeError` for a model with a recurrent cache;
+        :class:`ChatAborted`, ``should_continue`` and
         the one-call-at-a-time rule are as on :meth:`generate`.
         """
         params, _keep = _chat_generate_params(
@@ -5393,17 +5398,56 @@ class ChatSession:
             repeat_penalty=repeat_penalty, repeat_last_n=repeat_last_n,
             seed=seed, stop=stop, prefill_only=None)
         msgs, _msg_keep = _chat_messages(messages)
-        out = (ctypes.POINTER(ctypes.c_char) * len(msgs))()
+        return self._many(
+            "generate_many", "crispasr_chat_generate_many", len(msgs), should_continue,
+            lambda handle, out, err: self._lib.crispasr_chat_generate_many(
+                handle, msgs, len(msgs), parallel, ctypes.byref(params), out, ctypes.byref(err)))
+
+    def complete_many(
+        self, prompts: List[str], parallel: int, *,
+        should_continue: Optional[Callable[[], bool]] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        top_k: Optional[int] = None,
+        top_p: Optional[float] = None,
+        min_p: Optional[float] = None,
+        repeat_penalty: Optional[float] = None,
+        repeat_last_n: Optional[int] = None,
+        seed: Optional[int] = None,
+        stop: Optional[List[str]] = None,
+    ) -> List[Optional[str]]:
+        """:meth:`generate_many` for raw prompts, each continued with no chat
+        template as by :meth:`complete_stream`.
+
+        Special tokens written in a prompt are parsed as such, so text from
+        users must not be pasted in unescaped. An empty prompt raises
+        :class:`RuntimeError`, an interior NUL :class:`ValueError`.
+        """
+        params, _keep = _chat_generate_params(
+            self._lib, max_tokens=max_tokens, temperature=temperature,
+            top_k=top_k, top_p=top_p, min_p=min_p,
+            repeat_penalty=repeat_penalty, repeat_last_n=repeat_last_n,
+            seed=seed, stop=stop, prefill_only=None)
+        texts = (ctypes.c_char_p * len(prompts))(
+            *[_chat_cstr(p, f"prompts[{i}]") for i, p in enumerate(prompts)])
+        return self._many(
+            "complete_many", "crispasr_chat_complete_many", len(prompts), should_continue,
+            lambda handle, out, err: self._lib.crispasr_chat_complete_many(
+                handle, texts, len(prompts), parallel, ctypes.byref(params), out, ctypes.byref(err)))
+
+    def _many(self, method: str, c_name: str, n: int, should_continue, invoke) -> List[Optional[str]]:
+        """Shared body of the batched entry points: ``invoke(handle, out, err)``
+        makes the native call and fills ``out`` with ``n`` strings to free."""
+        out = (ctypes.POINTER(ctypes.c_char) * n)()
         err = _ChatErrorAbi()
         state = _ChatCallbackState()
 
-        with self._use("generate_many") as handle:
-            self._enter_call("generate_many")
+        with self._use(method) as handle:
+            self._enter_call(method)
             try:
                 abort_cb = self._register_abort(handle, should_continue, state)
                 try:
-                    rc = self._lib.crispasr_chat_generate_many(
-                        handle, msgs, len(msgs), parallel, ctypes.byref(params), out, ctypes.byref(err))
+                    rc = invoke(handle, out, err)
                 finally:
                     self._clear_abort(handle, should_continue)
                     del abort_cb
@@ -5413,7 +5457,7 @@ class ChatSession:
             if state.error is not None:
                 raise state.error
             if rc != 0:
-                _chat_raise(err, "crispasr_chat_generate_many failed", rc)
+                _chat_raise(err, f"{c_name} failed", rc)
             return [ctypes.cast(p, ctypes.c_char_p).value.decode("utf-8", "replace") if p else None for p in out]
         finally:
             for p in out:

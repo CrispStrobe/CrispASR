@@ -413,7 +413,7 @@ struct dots_tts_context {
     dots_vocoder voc;
     dots_latent_stats latent_stats;
 
-    // Tokenizer (BPE via core_bpe::tokenize_simple)
+    // Tokenizer (BPE via core_bpe::tokenize_qwen_text)
     std::unordered_map<std::string, int32_t> token_to_id;
     std::unordered_map<std::string, int32_t> merge_rank;
     std::vector<std::string> id_to_token;
@@ -2104,7 +2104,7 @@ static void dots_embed_tokens(dots_tts_context* ctx, const int32_t* token_ids, i
 // ===========================================================================
 
 static std::vector<int32_t> dots_tokenize(dots_tts_context* ctx, const std::string& text) {
-    return core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, text);
+    return core_bpe::tokenize_qwen_text(ctx->token_to_id, ctx->merge_rank, text);
 }
 
 // ===========================================================================

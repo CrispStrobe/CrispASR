@@ -2351,6 +2351,7 @@ struct crispasr_session {
 #ifdef CA_HAVE_BT2_TTS
     breeze_tts_2_context* bt2_ctx = nullptr;
     std::string bt2_instruct;
+    std::string moss_tts_instruct;  // voice description, passed per call
     float bt2_cfg_scale = 1.0f;     // upstream's default: the instruction prompt alone
     std::vector<float> bt2_ref_pcm; // ref pcm data from  *.wav (set_voice)
     std::string bt2_ref_text;       // ref transcription for *.wav cloning
@@ -3596,7 +3597,8 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 #ifdef CA_HAVE_MOSS_TTS
-    if (s->backend == "moss-tts" || s->backend == "moss_tts" || s->backend == "mosstts") {
+    if (s->backend == "moss-tts" || s->backend == "moss_tts" || s->backend == "mosstts" ||
+        s->backend == "moss-voicegenerator") {
         moss_tts_context_params p = moss_tts_context_default_params();
         p.n_threads = s->n_threads;
         p.verbosity = g_open_verbosity_tls;
@@ -11245,7 +11247,7 @@ CA_EXPORT const char* crispasr_session_get_speaker_name(crispasr_session* s, int
 // backends: qwen3-tts VoiceDesign, parler-tts, omnivoice, bt2-tts. Required
 // before crispasr_session_synthesize when the loaded backend is VoiceDesign.
 //
-// ⚠ The contract differs by backend. qwen3-tts, parler and bt2-tts take free
+// ⚠ The contract differs by backend. qwen3-tts, parler, bt2-tts and moss-tts take free
 // natural-language prose; **omnivoice takes a closed 48-item vocabulary**
 // ("male", "elderly", "british accent", "河南话", …, comma-separated, at most
 // one per category) and REJECTS anything else, because the string reaches its
@@ -11287,6 +11289,12 @@ CA_EXPORT int crispasr_session_set_instruct(crispasr_session* s, const char* ins
     // Free prose, held on the session because the backend takes it per call.
     if (s->bt2_ctx) {
         s->bt2_instruct = instruct;
+        return 0;
+    }
+#endif
+#ifdef CA_HAVE_MOSS_TTS
+    if (s->moss_tts_ctx) {
+        s->moss_tts_instruct = instruct;
         return 0;
     }
 #endif
@@ -11440,15 +11448,17 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_MOSS_TTS
     if (s->moss_tts_ctx) {
-        moss_tts_synth_params p = moss_tts_synth_default_params();
+        moss_tts_synth_params p = moss_tts_model_synth_params(s->moss_tts_ctx);
         if (s->tts_min_speech_tokens >= 0)
             p.min_audio_frames = s->tts_min_speech_tokens;
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
         std::string lang_en;
-        if (!tts_lang.empty() && tts_lang != "auto") {
+        if (!tts_lang.empty() && tts_lang != "auto" && !moss_tts_is_voice_generator(s->moss_tts_ctx)) {
             lang_en = ca_iso_to_english_lang(tts_lang);
             p.language = lang_en.c_str();
         }
+        if (!s->moss_tts_instruct.empty())
+            p.instruction = s->moss_tts_instruct.c_str();
         float* pcm = moss_tts_synthesize(s->moss_tts_ctx, text, &p, out_n_samples);
         if (!pcm && s->last_synth_error.empty()) {
             s->last_synth_error = "moss-tts synthesis failed — ensure the companion codec GGUF is loaded "

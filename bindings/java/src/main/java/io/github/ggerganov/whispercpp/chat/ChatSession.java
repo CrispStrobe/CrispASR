@@ -1,6 +1,7 @@
 package io.github.ggerganov.whispercpp.chat;
 
 import com.sun.jna.Memory;
+import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 
 import java.util.ArrayList;
@@ -377,8 +378,7 @@ public final class ChatSession implements AutoCloseable {
      * @return one reply per message, in order; null where that message alone
      *         does not fit the context window
      * @throws ChatException            if the C side reports a failure, or the
-     *                                  model has a recurrent or sliding-window
-     *                                  cache (code 41)
+     *                                  model has a recurrent cache (code 41)
      * @throws ChatAbortedException     if a registered predicate cancelled the run
      * @throws IllegalStateException    if the session is closed
      * @throws IllegalArgumentException if a role, content or stop sequence holds
@@ -387,44 +387,63 @@ public final class ChatSession implements AutoCloseable {
     public List<String> generateMany(List<ChatMessage> messages, int parallel,
             ChatGenerateParams params) {
         synchronized (lock) {
-            Pointer h = requireOpen("crispasr_chat_generate_many");
-            List<String> replies = new ArrayList<String>();
+            final Pointer h = requireOpen("crispasr_chat_generate_many");
             if (messages == null || messages.isEmpty()) {
-                return replies;
+                return new ArrayList<String>();
             }
             List<Memory> owned = new ArrayList<Memory>();
-            ChatLib.CMessage[] cmsgs = toNative(messages, owned);
-            ChatLib.CGenerateParams cp =
-                    (params == null ? new ChatGenerateParams() : params).toNative(owned);
+            final ChatLib.CMessage[] cmsgs = toNative(messages, owned);
+            final ChatLib.SizeT n = size(messages);
+            return many(h, messages.size(), parallel, params, owned, "crispasr_chat_generate_many failed",
+                    new NativeMany() {
+                @Override
+                public int call(int nParallel, ChatLib.CGenerateParams cp, Pointer[] out, ChatLib.ChatError err) {
+                    return ChatLib.INSTANCE.crispasr_chat_generate_many(h, cmsgs, n, nParallel, cp, out, err);
+                }
+            });
+        }
+    }
 
-            CallState state = new CallState(null, predicate);
-            ChatLib.ChatError err = new ChatLib.ChatError();
-            Pointer[] out = new Pointer[messages.size()];
-            int rc;
-            try {
-                arm(h, state);
-                rc = ChatLib.INSTANCE.crispasr_chat_generate_many(h, cmsgs, size(messages), parallel,
-                        cp, out, err);
-            } finally {
-                disarm(h);
-                owned.clear();
+    /**
+     * {@link #generateMany(List, int, ChatGenerateParams)} for raw prompts, each
+     * continued with no chat template as by
+     * {@link #completeStream(String, ChatGenerateParams, TokenListener)}: special
+     * tokens written in a prompt are parsed as such, so text from users must not
+     * be pasted in unescaped.
+     *
+     * @param prompts  independent raw prompts, in the model's own format
+     * @param parallel how many to work on at once, 1-64
+     * @param params   sampler options, or null for the ABI defaults
+     * @return one text per prompt, in order; null where that prompt alone does
+     *         not fit the context window
+     * @throws ChatException            if the C side reports a failure,
+     *                                  including an empty prompt (code 21)
+     * @throws ChatAbortedException     if a registered predicate cancelled the run
+     * @throws IllegalStateException    if the session is closed
+     * @throws IllegalArgumentException if a prompt or stop sequence holds an
+     *                                  interior NUL
+     */
+    public List<String> completeMany(List<String> prompts, int parallel, ChatGenerateParams params) {
+        synchronized (lock) {
+            final Pointer h = requireOpen("crispasr_chat_complete_many");
+            if (prompts == null || prompts.isEmpty()) {
+                return new ArrayList<String>();
             }
-            try {
-                for (Pointer p : out) {
-                    replies.add(p == null ? null : ChatNative.readString(p));
+            List<Memory> owned = new ArrayList<Memory>();
+            final Memory cprompts = new Memory((long) prompts.size() * Native.POINTER_SIZE);
+            owned.add(cprompts);
+            for (int i = 0; i < prompts.size(); i++) {
+                cprompts.setPointer((long) i * Native.POINTER_SIZE,
+                        ChatNative.cstring(prompts.get(i), "prompt", owned));
+            }
+            final ChatLib.SizeT n = new ChatLib.SizeT(prompts.size());
+            return many(h, prompts.size(), parallel, params, owned, "crispasr_chat_complete_many failed",
+                    new NativeMany() {
+                @Override
+                public int call(int nParallel, ChatLib.CGenerateParams cp, Pointer[] out, ChatLib.ChatError err) {
+                    return ChatLib.INSTANCE.crispasr_chat_complete_many(h, cprompts, n, nParallel, cp, out, err);
                 }
-            } finally {
-                for (Pointer p : out) {
-                    if (p != null) {
-                        ChatLib.INSTANCE.crispasr_chat_string_free(p);
-                    }
-                }
-            }
-            state.rethrow();
-            if (rc != 0) {
-                throw ChatNative.error("crispasr_chat_generate_many failed", err, rc);
-            }
-            return replies;
+            });
         }
     }
 
@@ -522,6 +541,46 @@ public final class ChatSession implements AutoCloseable {
     }
 
     // ----- private -----
+
+    /** One batched native call, which fills {@code out} with strings to free. */
+    private interface NativeMany {
+        int call(int nParallel, ChatLib.CGenerateParams cp, Pointer[] out, ChatLib.ChatError err);
+    }
+
+    /** Shared body of the batched entry points; the caller holds {@code lock}. */
+    private List<String> many(Pointer h, int n, int parallel, ChatGenerateParams params,
+            List<Memory> owned, String failure, NativeMany call) {
+        ChatLib.CGenerateParams cp =
+                (params == null ? new ChatGenerateParams() : params).toNative(owned);
+        CallState state = new CallState(null, predicate);
+        ChatLib.ChatError err = new ChatLib.ChatError();
+        Pointer[] out = new Pointer[n];
+        int rc;
+        try {
+            arm(h, state);
+            rc = call.call(parallel, cp, out, err);
+        } finally {
+            disarm(h);
+            owned.clear();
+        }
+        List<String> replies = new ArrayList<String>();
+        try {
+            for (Pointer p : out) {
+                replies.add(p == null ? null : ChatNative.readString(p));
+            }
+        } finally {
+            for (Pointer p : out) {
+                if (p != null) {
+                    ChatLib.INSTANCE.crispasr_chat_string_free(p);
+                }
+            }
+        }
+        state.rethrow();
+        if (rc != 0) {
+            throw ChatNative.error(failure, err, rc);
+        }
+        return replies;
+    }
 
     /** One streaming native call, handed the token trampoline and error struct. */
     private interface NativeStream {

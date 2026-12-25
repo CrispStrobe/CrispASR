@@ -100,6 +100,7 @@ continues `prompt` as written: no template, the model's BOS added when its GGUF
 asks for it, and special tokens in the text parsed as such — so never paste
 user text into it unescaped. It stops at an end-of-generation token, a stop
 sequence or `MaxTokens`, and reuses the prompt prefix it already holds.
+`sess.CompleteMany(prompts, 8, &params)` is `GenerateMany` for such prompts.
 
 `whisper.ChatAIDisclosureText()` returns the canonical "you are talking to an
 AI" wording. Show it visibly at or before the first turn of anything

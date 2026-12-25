@@ -1196,22 +1196,21 @@ int32_t generate_many(crispasr_chat_session* s, const std::vector<std::vector<ll
     }
 }
 
-} // namespace
-
-extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages,
-                                               size_t n_messages, int32_t n_parallel,
-                                               const crispasr_chat_generate_params* params, char** out,
-                                               crispasr_chat_error* err) {
+// Both batched entry points: `render(i, text)` writes the i-th prompt as text.
+template <typename Render>
+int32_t answer_many(crispasr_chat_session* s, const void* inputs, size_t n, int32_t n_parallel,
+                    const crispasr_chat_generate_params* params, char** out, crispasr_chat_error* err,
+                    const Render& render) {
     if (out) {
-        for (size_t i = 0; i < n_messages; ++i)
+        for (size_t i = 0; i < n; ++i)
             out[i] = nullptr;
     }
     if (!s) {
         set_err(err, 1, "session is null");
         return 1;
     }
-    if (n_messages > 0 && (!messages || !out)) {
-        set_err(err, 1, "messages or out is null but n_messages > 0");
+    if (n > 0 && (!inputs || !out)) {
+        set_err(err, 1, "input or out array is null but its count is > 0");
         return 1;
     }
     if (n_parallel < 1 || n_parallel > 64) {
@@ -1224,7 +1223,10 @@ extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const 
         return 5;
     }
     std::lock_guard<std::mutex> guard(s->mu);
-    if (llama_model_is_recurrent(s->model) || llama_model_is_hybrid(s->model) || llama_model_n_swa(s->model) > 0) {
+    // A sliding-window cache is fine: swa_full keeps it at full size, and
+    // generate_many only ever drops whole sequences.
+    if (llama_model_is_recurrent(s->model) || llama_model_is_hybrid(s->model) ||
+        (llama_model_n_swa(s->model) > 0 && !s->cparams.swa_full)) {
         set_err(err, CRISPASR_CHAT_ERR_UNSUPPORTED, "this model's cache cannot be shared between conversations");
         return CRISPASR_CHAT_ERR_UNSUPPORTED;
     }
@@ -1232,23 +1234,20 @@ extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const 
     crispasr_chat_generate_params_default(&gp);
     if (params)
         gp = *params;
-    if (n_messages == 0)
+    if (n == 0)
         return 0;
 
-    std::vector<std::vector<llama_token>> prompts(n_messages);
-    for (size_t i = 0; i < n_messages; ++i) {
-        std::string formatted;
-        if (!apply_chat_template(s->tmpl.c_str(), &messages[i], 1, /*add_ass=*/true, formatted)) {
-            set_err(err, 20, "llama_chat_apply_template failed for template '%s'", s->tmpl.c_str());
-            return 20;
-        }
-        prompts[i] =
-            tokenize(s->vocab, s->prefix + formatted + s->gen_suffix, /*add_special=*/true, /*parse_special=*/true);
+    std::vector<std::vector<llama_token>> prompts(n);
+    for (size_t i = 0; i < n; ++i) {
+        std::string text;
+        if (const int32_t rc = render(i, text); rc != 0)
+            return rc;
+        prompts[i] = tokenize(s->vocab, text, /*add_special=*/true, /*parse_special=*/true);
         if (dump_tokens_enabled())
             dump_tokens("prompt", prompts[i]);
     }
 
-    n_parallel = (int32_t)std::min((size_t)n_parallel, n_messages);
+    n_parallel = (int32_t)std::min((size_t)n_parallel, n);
     if (!ensure_sequences(s, (uint32_t)n_parallel + 1)) {
         set_err(err, 3, "llama_init_from_model failed for %d sequences", (int)n_parallel + 1);
         return 3;
@@ -1256,13 +1255,13 @@ extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const 
     llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
     s->history.clear();
     s->last_output.clear();
-    std::vector<std::string> texts(n_messages);
-    std::vector<char> ok(n_messages, 0);
+    std::vector<std::string> texts(n);
+    std::vector<char> ok(n, 0);
     const int32_t rc = generate_many(s, prompts, n_parallel, gp, texts, ok, err);
     llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
     if (rc != 0)
         return rc;
-    for (size_t i = 0; i < n_messages; ++i) {
+    for (size_t i = 0; i < n; ++i) {
         if (!ok[i])
             continue;
         out[i] = (char*)std::malloc(texts[i].size() + 1);
@@ -1277,6 +1276,36 @@ extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const 
         std::memcpy(out[i], texts[i].c_str(), texts[i].size() + 1);
     }
     return 0;
+}
+
+} // namespace
+
+extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages,
+                                               size_t n_messages, int32_t n_parallel,
+                                               const crispasr_chat_generate_params* params, char** out,
+                                               crispasr_chat_error* err) {
+    return answer_many(s, messages, n_messages, n_parallel, params, out, err, [&](size_t i, std::string& text) {
+        std::string formatted;
+        if (!apply_chat_template(s->tmpl.c_str(), &messages[i], 1, /*add_ass=*/true, formatted)) {
+            set_err(err, 20, "llama_chat_apply_template failed for template '%s'", s->tmpl.c_str());
+            return 20;
+        }
+        text = s->prefix + formatted + s->gen_suffix;
+        return 0;
+    });
+}
+
+extern "C" int32_t crispasr_chat_complete_many(crispasr_chat_session_t s, const char* const* prompts, size_t n_prompts,
+                                               int32_t n_parallel, const crispasr_chat_generate_params* params,
+                                               char** out, crispasr_chat_error* err) {
+    return answer_many(s, prompts, n_prompts, n_parallel, params, out, err, [&](size_t i, std::string& text) {
+        if (!prompts[i] || !*prompts[i]) {
+            set_err(err, 21, "prompt %d is null or empty", (int)i);
+            return 21;
+        }
+        text = prompts[i];
+        return 0;
+    });
 }
 
 extern "C" int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,

@@ -1005,7 +1005,7 @@ int tada_encoder_encode(tada_encoder_context* ctx, const char* aligner_gguf, con
     }
 
     std::string norm = normalize_text(std::string(transcript));
-    std::vector<int32_t> text_tokens = core_bpe::tokenize_simple(token_to_id, merge_rank, norm);
+    std::vector<int32_t> text_tokens = core_bpe::tokenize_qwen_text(token_to_id, merge_rank, norm, 3);
 
     if (text_tokens.empty()) {
         fprintf(stderr, "[tada-encoder] tokenization produced 0 tokens for '%s'\n", transcript);

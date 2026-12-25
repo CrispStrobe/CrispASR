@@ -1268,6 +1268,22 @@ void main() {
     });
   });
 
+  group('chat completeMany', () {
+    test('keeps the order; empty prompts and NULs are refused', () async {
+      final chat = CrispasrChatSession.open('probe', libPath: chatProbePath);
+      addTearDown(chat.close);
+      expect(
+          await chat.completeMany(['<|plamo:tag|>日本語', 'too long', 'b'], 2,
+              params: const ChatGenerateParams(maxTokens: 7, stop: ['STOP'])),
+          ['0:<|plamo:tag|>日本語', null, '2:b']);
+      expect(await chat.completeMany(const [], 2), isEmpty);
+      await expectLater(chat.completeMany([''], 2),
+          throwsA(isA<ChatException>().having((e) => e.code, 'code', 21)));
+      await expectLater(
+          chat.completeMany(['a\u0000b'], 2), throwsA(isA<ArgumentError>()));
+    });
+  });
+
   group('chat completeStream', () {
     const prompt = '<|plamo:op|>input lang=English\n日本語';
     test('passes the prompt verbatim and reassembles split characters',

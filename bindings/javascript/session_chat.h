@@ -242,23 +242,17 @@ public:
         out.set("error", callbacks["error"]);
         return out;
     }
-    // Many one-turn conversations at once (crispasr_chat_generate_many), up to
-    // `parallel` (1-64) in shared decodes. Clears the session's conversation.
-    // `texts` holds one reply per message, null where that message alone does
-    // not fit the context window; it is empty when `status` is not 0. The other
-    // fields are as for generate().
-    val generate_many(const val& messages, int parallel, const val& options) {
-        auto s = checked();
-        Messages m(messages);
+    // Shared body of the batched calls: `call(params, out, err)` makes the native
+    // call, which fills `out` with `n` strings to free.
+    template <typename Call> static val many(State& s, size_t n, const val& options, const Call& call) {
         GenerateOptions p(options);
-        auto callbacks = s->callbacks;
+        auto callbacks = s.callbacks;
         callbacks.set("failed", false);
         callbacks.set("error", val::undefined());
         callbacks.set("token", val::undefined());
         crispasr_chat_error err{};
-        std::vector<char*> replies(m.native.size(), nullptr);
-        const int rc = crispasr_chat_generate_many(s->native, m.native.data(), m.native.size(), parallel, &p.native,
-                                                   replies.data(), &err);
+        std::vector<char*> replies(n, nullptr);
+        const int rc = call(&p.native, replies.data(), &err);
         auto texts = val::array();
         for (size_t i = 0; i < replies.size(); ++i) {
             if (rc == 0)
@@ -272,6 +266,33 @@ public:
         out.set("failed", callbacks["failed"]);
         out.set("error", callbacks["error"]);
         return out;
+    }
+    // Many one-turn conversations at once (crispasr_chat_generate_many), up to
+    // `parallel` (1-64) in shared decodes. Clears the session's conversation.
+    // `texts` holds one reply per message, null where that message alone does
+    // not fit the context window; it is empty when `status` is not 0. The other
+    // fields are as for generate().
+    val generate_many(const val& messages, int parallel, const val& options) {
+        auto s = checked();
+        Messages m(messages);
+        return many(*s, m.native.size(), options, [&](const auto* p, char** out, crispasr_chat_error* err) {
+            return crispasr_chat_generate_many(s->native, m.native.data(), m.native.size(), parallel, p, out, err);
+        });
+    }
+    // generateMany() for raw prompts (crispasr_chat_complete_many), each
+    // continued with NO chat template as by complete(); an empty prompt reports
+    // status 21.
+    val complete_many(const val& prompts, int parallel, const val& options) {
+        auto s = checked();
+        std::vector<std::string> owned;
+        for (int i = 0, n = prompts["length"].as<int>(); i < n; ++i)
+            owned.push_back(string(prompts[i]));
+        std::vector<const char*> texts;
+        for (const auto& text : owned)
+            texts.push_back(text.c_str());
+        return many(*s, texts.size(), options, [&](const auto* p, char** out, crispasr_chat_error* err) {
+            return crispasr_chat_complete_many(s->native, texts.data(), texts.size(), parallel, p, out, err);
+        });
     }
     // Raw completion (crispasr_chat_complete_stream): `prompt` is continued with
     // NO chat template. The model's BOS is prepended when its GGUF asks for it
@@ -335,6 +356,7 @@ static void binding_register_chat() {
         .function("countTokens", &binding_chat::Session::count_tokens)
         .function("generate", &binding_chat::Session::generate)
         .function("generateMany", &binding_chat::Session::generate_many)
+        .function("completeMany", &binding_chat::Session::complete_many)
         .function("complete", &binding_chat::Session::complete);
 }
 #endif
