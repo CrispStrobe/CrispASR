@@ -63,6 +63,12 @@ const char* native_voice(const std::string& lang) {
     return base == "fr" ? "ff_siwis" : base == "es" ? "ef_dora" : nullptr;
 }
 
+// KittenTTS runs on this backend with voices of its own; Kokoro's make it babble.
+bool is_kitten(const std::string& model_path) {
+    const size_t slash = model_path.find_last_of("/\\");
+    return model_path.compare(slash == std::string::npos ? 0 : slash + 1, 6, "kitten") == 0;
+}
+
 class KokoroBackend : public CrispasrBackend {
 public:
     KokoroBackend() = default;
@@ -112,7 +118,8 @@ public:
         // kokoro-voice-ff_siwis.gguf (French), -ef_dora.gguf (Spanish) or
         // -af_heart.gguf (auto-download companions).
         std::string voice_path = crispasr_voice::resolve_voice_path(params.tts_voice, params.tts_voice_dir);
-        if (voice_path.empty() && !params.language.empty() && params.language != "auto" &&
+        const bool kitten = is_kitten(params.model);
+        if (voice_path.empty() && !kitten && !params.language.empty() && params.language != "auto" &&
             !crispasr_kokoro_lang_has_native_voice(params.language.c_str())) {
             std::string picked;
             voice_path = kokoro_resolve_fallback_voice(params.language, params.model, &picked);
@@ -158,8 +165,9 @@ public:
             const std::string& mp = params.model;
             auto slash = mp.find_last_of("/\\");
             std::string dir = (slash == std::string::npos) ? "." : mp.substr(0, slash);
-            for (const char* name : {native_voice(params.language), "af_heart"}) {
-                std::string candidate = name ? dir + "/kokoro-voice-" + name + ".gguf" : std::string();
+            const std::string prefix = dir + (kitten ? "/kitten-voice-" : "/kokoro-voice-");
+            for (const char* name : {native_voice(params.language), kitten ? "bella" : "af_heart"}) {
+                std::string candidate = name ? prefix + name + ".gguf" : std::string();
                 FILE* tf = name ? fopen(candidate.c_str(), "rb") : nullptr;
                 if (tf) {
                     fclose(tf);
@@ -192,6 +200,10 @@ public:
         // across consecutive requests on the shared context.
         const float length_scale = (params.tts_speed > 0.0f) ? (1.0f / params.tts_speed) : 1.0f;
         kokoro_set_length_scale(ctx_, length_scale);
+
+        // A server request can name another language than the one at start.
+        const bool auto_language = params.language.empty() || params.language == "auto";
+        kokoro_set_language(ctx_, auto_language ? "en-us" : params.language.c_str());
 
         // #316: --tts-phonemes drives the acoustic model directly, skipping the
         // G2P. This is the seam a pronunciation bug lives on — feeding another

@@ -165,15 +165,6 @@ public:
             }
         }
 
-        // Language: FireRed tag from --language (warn on unsupported).
-        const std::string tag = frt_language_tag(p.language);
-        if (!tag.empty())
-            fireredtts3_tts_set_language(ctx_, tag.c_str());
-        else if (!p.language.empty() && p.language != "auto" && p.language != "en")
-            fprintf(stderr,
-                    "crispasr[fireredtts3]: language '%s' is not a FireRedTTS3 tag — using the prompt "
-                    "default\n",
-                    p.language.c_str());
         return true;
     }
 
@@ -182,6 +173,14 @@ public:
             return {};
         if (params.seed != 0)
             fireredtts3_tts_set_seed(ctx_, params.seed);
+        // FireRed tag from --language, empty for the prompt's own. A server request may differ from the last one.
+        const std::string tag = frt_language_tag(params.language);
+        fireredtts3_tts_set_language(ctx_, tag.c_str());
+        if (tag.empty() && !params.language.empty() && params.language != "auto" && params.language != "en")
+            fprintf(stderr,
+                    "crispasr[fireredtts3]: language '%s' is not a FireRedTTS3 tag — using the prompt "
+                    "default\n",
+                    params.language.c_str());
         int n = 0;
         float* pcm = fireredtts3_tts_synthesize(ctx_, text.c_str(), &n);
         if (!pcm || n <= 0)

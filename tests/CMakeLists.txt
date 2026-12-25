@@ -24,6 +24,11 @@ target_link_libraries(test-hifigan-final-slope PRIVATE crispasr-core)
 add_test(NAME hifigan-final-slope COMMAND test-hifigan-final-slope)
 set_tests_properties(hifigan-final-slope PROPERTIES LABELS "unit;tts")
 
+add_executable(test-espeak-command test-espeak-command.cpp)
+target_link_libraries(test-espeak-command PRIVATE crispasr-core)
+add_test(NAME espeak-command COMMAND test-espeak-command)
+set_tests_properties(espeak-command PROPERTIES LABELS "unit;tts;espeak")
+
 add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
 target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
 add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)

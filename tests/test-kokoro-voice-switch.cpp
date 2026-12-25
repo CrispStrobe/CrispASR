@@ -8,6 +8,7 @@
 #define kokoro_free test634_free
 #define kokoro_load_voice_pack test634_load_voice_pack
 #define kokoro_set_length_scale test634_set_length_scale
+#define kokoro_set_language test634_set_language
 #define kokoro_synthesize test634_synthesize
 #define kokoro_synthesize_phonemes test634_synthesize_phonemes
 #define kokoro_pcm_free test634_pcm_free
@@ -32,6 +33,7 @@ namespace {
 int loads = 0;
 int syntheses = 0;
 std::string last_path;
+std::string last_language;
 
 struct TempVoices {
     std::filesystem::path dir;
@@ -78,6 +80,10 @@ extern "C" int test634_load_voice_pack(test634_context* ctx, const char* path) {
     return 0;
 }
 extern "C" void test634_set_length_scale(test634_context*, float) {}
+extern "C" int test634_set_language(test634_context*, const char* lang) {
+    last_language = lang;
+    return 0;
+}
 extern "C" float* test634_synthesize(test634_context* ctx, const char*, int* n) {
     ++syntheses;
     auto* pcm = static_cast<float*>(std::malloc(sizeof(float)));
@@ -165,11 +171,27 @@ TEST_CASE("Kokoro without --voice speaks French and Spanish with their own voice
     for (const char* lang : {"en", "it", ""}) {
         p.language = lang;
         CHECK(backend->synthesize("x", p) == std::vector<float>{1.0f});
+        CHECK(last_language == (*lang ? lang : "en-us")); // each request's own, not the one at start
     }
     // Older downloads lack the pack.
     std::filesystem::remove(files.dir / "kokoro-voice-ff_siwis.gguf");
     p.language = "fr";
     CHECK(backend->synthesize("x", p) == std::vector<float>{1.0f});
+}
+
+TEST_CASE("KittenTTS without --voice speaks with its own voice, not Kokoro's", "[unit][kokoro]") {
+    TempVoices files;
+    files.write("kokoro-voice-af_heart.gguf", "1");
+    files.write("kokoro-voice-ff_siwis.gguf", "2");
+    files.write("kitten-voice-bella.gguf", "3");
+    whisper_params p;
+    p.model = (files.dir / "kitten-tts-nano-0.8-f16.gguf").string();
+    auto backend = test634_make_backend();
+    REQUIRE(backend->init(p));
+    for (const char* lang : {"en", "fr", "de", ""}) {
+        p.language = lang;
+        CHECK(backend->synthesize("x", p) == std::vector<float>{3.0f});
+    }
 }
 
 TEST_CASE("#634 Kokoro rejects failed and missing packs rather than reusing the last voice", "[unit][kokoro]") {
