@@ -10,8 +10,8 @@ In this order. Other lanes stay with the sessions that hold them.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
 - [ ] **CI02 — The remaining long jobs (in progress).** clang-tidy (13 to 21
-  minutes) now keeps the reports of unchanged files; read its time after the
-  first runs on `main`. Open: one build for the two Windows jobs that use the
+  minutes) now keeps the reports and objects of unchanged files (774 to 28
+  seconds locally); read its time after the first runs on `main`. Open: one build for the two Windows jobs that use the
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
   eight GPU targets). **DoD:** each shortened or the reason recorded here.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**

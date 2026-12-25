@@ -41,7 +41,8 @@ Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac
 - Lint is two jobs instead of eleven, the browser build two instead of five, the binding contracts one instead
   of six, the Metal cache test one Mac job instead of two. Seven gate jobs that always said "yes" are gone.
 - cppcheck and clang-tidy keep the reports of unchanged files (`.github/scripts/cached_clang_tidy.py`: the
-  preprocessed source with comments and macros, settings, options and version have to match).
+  preprocessed source with comments and macros, settings, options and version have to match). The clang-tidy build with nothing changed: 774 to 28 seconds on
+  four cores, with the same 56,994 warnings.
 - `models/download-ggml-model.sh` resumes a broken transfer. One stalled download had failed an ARM job before
   it compiled anything.
 

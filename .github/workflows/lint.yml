@@ -581,11 +581,14 @@ jobs:
         # The `tidy` preset sets CMAKE_CXX_CLANG_TIDY so every TU is analysed
         # during the build step.  We use Clang as the compiler so that clang-tidy
         # gets the same diagnostics as the compiler it was built alongside.
+        # The presets switch ggml's own use of ccache off, hence the launchers.
         run: |
           tidy="python3;$PWD/.github/scripts/cached_clang_tidy.py;clang-tidy;--use-color"
           cmake --preset tidy \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             "-DCMAKE_C_CLANG_TIDY=$tidy" \
             "-DCMAKE_CXX_CLANG_TIDY=$tidy" \
             -G Ninja \
