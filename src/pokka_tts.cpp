@@ -1737,12 +1737,13 @@ float* pokka_tts_synthesize_tokens(struct pokka_tts_context* c, const int32_t* i
     return to_malloc(audio, out_n_samples);
 }
 
-float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
-                            int* out_n_samples) {
-    if (out_n_samples)
-        *out_n_samples = 0;
+// Upstream's generate_text plan: language / voice settled once for the whole text, then chunk by chunk (trim,
+// edge fade, pause after it). `emit` gets each chunk's audio with its trailing pause as soon as it is done, so the
+// pieces concatenate to exactly what pokka_tts_synthesize returns; a false return stops the synthesis.
+static bool synthesize_plan(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
+                            const std::function<bool(std::vector<float>&, bool)>& emit) {
     if (!c || !text || !c->fe_ok)
-        return nullptr;
+        return false;
     std::string lang, var;
     split_lang(language, variety, lang, var);
     settle_language(c, text, var, lang);
@@ -1751,7 +1752,7 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
     if (!c->voice_explicit) {
         const voice_preset* v = auto_voice(c, lang, var);
         if (!v)
-            return nullptr;
+            return false;
         voice = &v->lat;
     }
     std::vector<std::pair<std::string, bool>> plan;
@@ -1761,29 +1762,59 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         plan = c->fe.split_text_for_tts(text, lang, var, max_tok, (size_t)std::max(1, c->p.min_tokens_per_chunk));
     } catch (const std::exception& e) {
         fprintf(stderr, "pokka-tts: %s\n", e.what());
-        return nullptr;
+        return false;
     }
-    std::vector<float> all;
     for (size_t ci = 0; ci < plan.size(); ci++) {
         std::vector<int32_t> ids;
         try {
             ids = c->fe.encode(lang, plan[ci].first, var);
         } catch (const std::exception& e) {
             fprintf(stderr, "pokka-tts: %s\n", e.what());
-            return nullptr;
+            return false;
         }
         std::vector<float> w;
         if (!run_chunk(c, ids, *voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
-            return nullptr;
+            return false;
         if (c->p.trim_silence)
             w = pokka_fe::trim_chunk_silence(w.data(), w.size());
         pokka_fe::apply_edge_fade(w.data(), w.size(), (size_t)std::max(0, c->p.edge_fade_samples));
-        all.insert(all.end(), w.begin(), w.end());
-        if (ci + 1 < plan.size())
-            all.resize(all.size() + (size_t)(plan[ci].second ? c->p.paragraph_pause_samples : c->p.pause_samples),
-                       0.0f);
+        const bool last = ci + 1 == plan.size();
+        if (!last)
+            w.resize(w.size() + (size_t)(plan[ci].second ? c->p.paragraph_pause_samples : c->p.pause_samples), 0.0f);
+        if (!emit(w, last))
+            return false;
     }
+    return true;
+}
+
+float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
+                            int* out_n_samples) {
+    if (out_n_samples)
+        *out_n_samples = 0;
+    std::vector<float> all;
+    if (!synthesize_plan(c, text, language, variety, [&](std::vector<float>& w, bool) {
+            all.insert(all.end(), w.begin(), w.end());
+            return true;
+        }))
+        return nullptr;
     return to_malloc(all, out_n_samples);
+}
+
+int pokka_tts_synthesize_chunked(struct pokka_tts_context* c, const char* text, const char* language,
+                                 const char* variety, pokka_tts_chunk_cb cb, void* user_data) {
+    if (!cb)
+        return -1;
+    int n_chunks = 0;
+    bool stopped = false;
+    const bool ok = synthesize_plan(c, text, language, variety, [&](std::vector<float>& w, bool last) {
+        n_chunks++;
+        if (cb(w.data(), (int)w.size(), last ? 1 : 0, user_data) != 0) {
+            stopped = true;
+            return false;
+        }
+        return true;
+    });
+    return ok || stopped ? n_chunks : -1;
 }
 
 void pokka_tts_pcm_free(float* pcm) {

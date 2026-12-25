@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <cstring>
 #include <vector>
 
 #ifndef POKKA_TEST_DATA_DIR
@@ -315,5 +316,54 @@ TEST_CASE("pokka-tts: Japanese homographs through the Sudachi companion", "[pokk
     REQUIRE(n == (int)expected.size());
     ids.resize((size_t)n);
     CHECK(ids == expected);
+    pokka_tts_free(ctx);
+}
+
+TEST_CASE("pokka-tts: chunked synthesis concatenates to the one-shot output", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    // two sentences over the chunk minimum -> a plan of two chunks with a pause between them
+    const char* text = "The morning train was late again, so we walked along the river to the old bridge. "
+                       "By the time we reached the station, the sun had already risen over the hills.";
+    int n_one = 0;
+    float* one = pokka_tts_synthesize(ctx, text, "en", nullptr, &n_one);
+    REQUIRE(one != nullptr);
+    struct Collect {
+        std::vector<float> pcm;
+        std::vector<int> sizes;
+        int finals = 0, stop_after = 0;
+    } all;
+    auto cb = [](const float* pcm, int n, int is_final, void* u) -> int {
+        auto* c = (Collect*)u;
+        c->pcm.insert(c->pcm.end(), pcm, pcm + n);
+        c->sizes.push_back(n);
+        c->finals += is_final;
+        return c->stop_after > 0 && (int)c->sizes.size() >= c->stop_after ? 1 : 0;
+    };
+    const int n_chunks = pokka_tts_synthesize_chunked(ctx, text, "en", nullptr, cb, &all);
+    REQUIRE(n_chunks >= 2);
+    CHECK(n_chunks == (int)all.sizes.size());
+    CHECK(all.finals == 1);
+    REQUIRE((int)all.pcm.size() == n_one);
+    CHECK(std::memcmp(all.pcm.data(), one, sizeof(float) * (size_t)n_one) == 0); // bit for bit
+    CHECK(all.sizes[0] < n_one);                                                 // the first chunk arrived alone
+    Collect first;
+    first.stop_after = 1; // a nonzero return stops after the first chunk
+    CHECK(pokka_tts_synthesize_chunked(ctx, text, "en", nullptr, cb, &first) == 1);
+    CHECK(first.sizes.size() == 1);
+    pokka_tts_pcm_free(one);
     pokka_tts_free(ctx);
 }
