@@ -737,7 +737,7 @@ struct parler_tts_context_params parler_tts_context_default_params(void) {
         /*.temperature     =*/1.0f,
         /*.seed            =*/0,
         /*.max_audio_tokens=*/0,
-        /*.top_k           =*/0,
+        /*.top_k           =*/50, // what the original generates with
         /*.flash_attn      =*/false,
     };
 }

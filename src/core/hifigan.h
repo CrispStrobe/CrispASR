@@ -20,7 +20,7 @@
 //          h = LeakyReLU(h, slope) -> Conv1d(ch, ch, k, d=d, p=d*(k-1)/2)
 //          h = LeakyReLU(h, slope) -> Conv1d(ch, ch, k, d=1, p=(k-1)/2)
 //          h = h + residual
-//   4. h = LeakyReLU(h)
+//   4. h = LeakyReLU(h, final slope)
 //   5. h = Conv1d(ch_last, 1, k=7, s=1, p=3)
 //   6. h = tanh(h)
 //
@@ -49,6 +49,9 @@ struct hparams {
     int model_in_dim = 80;
     int upsample_initial_ch = 512;
     float leaky_relu_slope = 0.1f;
+    // Before conv_post. HiFi-GAN calls leaky_relu(x) there without its slope, which is PyTorch's
+    // default. A wrong one adds a constant offset and changes the level; the words stay readable.
+    float final_leaky_relu_slope = 0.01f;
     bool normalize_before = true;
 
     std::vector<int> upsample_rates;                       // e.g. [4,4,4,4]
@@ -297,7 +300,7 @@ static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
     }
 
     // Final activation + conv_post + tanh
-    x = leaky_relu(ctx, x, hp.leaky_relu_slope);
+    x = leaky_relu(ctx, x, hp.final_leaky_relu_slope);
     x = conv1d(ctx, x, T(tensors, prefix + ".conv_post.weight"), T(tensors, prefix + ".conv_post.bias"), 1, 3, 1, fc);
     x = ggml_tanh(ctx, x);
 
