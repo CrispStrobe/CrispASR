@@ -14,12 +14,15 @@
   | "Der Zug nach Hamburg fährt heute leider zwanzig Minuten später ab, …" to English | "The leader of the group was the minute before the beach." | "The train to Hamburg unfortunately departs twenty minutes later today, …" |
   | `samples/jfk.wav` | correct | the same text |
 
-  Translations longer than 256 tokens are no longer cut off. Not run: E4B, any GPU.
+  Translations longer than 256 tokens are no longer cut off, also after a shorter one in
+  the same session: the K/V cache grows. Not run: E4B, any GPU.
 - **Text splitting** equal to the published tokenizers in Granite Speech, Granite NLE,
   ArkTTS, ArkASR, FireRedTTS 3, VibeVoice, LFM3 Audio, MioTTS, Qwen3-TTS, CosyVoice 3,
   OmniVoice, dots.tts, CSM, Orpheus, TADA and Mini-Omni 2. Up to 11 % of the sentences
   of a language had other token ids, mostly around punctuation and numbers; now 0
   of 12,800 in 8 languages. The speech models were not listened to again.
+  TADA references made with `--make-ref` before this keep working: their transcript is
+  split as it was then where only that fits their rows. All ten published ones fit both ways.
 - Builds repaired after the Japanese frontend: Windows, the Go bindings, and the browser
   build, which leaves Japanese for Pokka out by default to stay within its size limit.
 

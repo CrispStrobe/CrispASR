@@ -631,11 +631,23 @@ static void g4e_compute_kv_share_donor(g4e_llm_hp& lhp) {
 
 // ── KV cache init ──────────────────────────────────────────────────────────
 
+static void g4e_kv_free(gemma4_e2b_context* ctx) {
+    ggml_backend_buffer_free(ctx->kv_buf);
+    ggml_free(ctx->kv_ctx);
+    ctx->kv_buf = nullptr;
+    ctx->kv_ctx = nullptr;
+    ctx->kv_k = ctx->kv_v = ctx->kv_k_full = ctx->kv_v_full = nullptr;
+    ctx->kv_max_ctx = 0;
+}
+
+// Makes room for `max_ctx` positions. A cache that is too small is replaced, and
+// loses its contents, so this is for the start of a request only.
 static bool g4e_kv_init(gemma4_e2b_context* ctx, int max_ctx) {
     if (!ctx || max_ctx <= 0)
         return false;
-    if (ctx->kv_k)
+    if (ctx->kv_k && max_ctx <= ctx->kv_max_ctx)
         return true;
+    g4e_kv_free(ctx);
 
     const auto& lhp = ctx->model.llm_hp;
     const int hd = (int)lhp.head_dim;
@@ -679,6 +691,7 @@ static bool g4e_kv_init(gemma4_e2b_context* ctx, int max_ctx) {
     ctx->kv_buf = ggml_backend_alloc_buffer(kv_backend, kbytes + vbytes + kfbytes + vfbytes);
     if (!ctx->kv_buf) {
         fprintf(stderr, "gemma4_e2b: failed to alloc kv buffer\n");
+        g4e_kv_free(ctx);
         return false;
     }
     char* base = (char*)ggml_backend_buffer_get_base(ctx->kv_buf);
@@ -2716,10 +2729,7 @@ extern "C" float* gemma4_e2b_run_encoder(struct gemma4_e2b_context* ctx, const f
 extern "C" void gemma4_e2b_free(struct gemma4_e2b_context* ctx) {
     if (!ctx)
         return;
-    if (ctx->kv_buf)
-        ggml_backend_buffer_free(ctx->kv_buf);
-    if (ctx->kv_ctx)
-        ggml_free(ctx->kv_ctx);
+    g4e_kv_free(ctx);
     if (ctx->sched)
         ggml_backend_sched_free(ctx->sched);
     if (ctx->model.buf_w)

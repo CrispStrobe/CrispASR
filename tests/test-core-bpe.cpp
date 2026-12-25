@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/bpe.h"
+#include "core/tada_prompt.h"
 
 #include <string>
 #include <unordered_map>
@@ -382,4 +383,26 @@ TEST_CASE("tokenize_spm_vocab takes the merge order from the token ids", "[bpe][
     CHECK(core_bpe::tokenize_spm_vocab(vocab, "\n\n\n") == ids{14, 23});
     // Not in the vocabulary: byte tokens.
     CHECK(core_bpe::tokenize_spm_vocab(vocab, "a\xc3\xa9") == ids{20, 1, 2});
+}
+
+TEST_CASE("a TADA transcript is split into as many tokens as its reference has rows", "[bpe][tada]") {
+    // "\xc4\xa0" is the space of GPT-2's alphabet.
+    const std::unordered_map<std::string, int32_t> vocab = {{"a", 1},
+                                                            {"b", 2},
+                                                            {",", 3},
+                                                            {"b,", 4},
+                                                            {"\xc4\xa0", 5},
+                                                            {"c", 6},
+                                                            {"\xc4\xa0"
+                                                             "c",
+                                                             7}};
+    const std::unordered_map<std::string, int32_t> merges = {{"b ,", 0}, {"\xc4\xa0 c", 1}};
+    using ids = std::vector<int32_t>;
+    // As the published tokenizer does it: the comma is a piece of its own.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 4) == ids{1, 2, 3, 7});
+    // As files made before were counted: split at spaces only.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 3) == ids{1, 4, 7});
+    // Another text, or another tokenizer.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 5).empty());
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "", 5).empty());
 }
