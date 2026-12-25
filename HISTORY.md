@@ -1,3 +1,25 @@
+## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
+
+`tools/tts_asr_roundtrip.py` speaks fixed sentences, transcribes them and compares builds. It is now
+required for changes to TTS (AGENTS.md). Its first runs found:
+
+- **Qwen3-TTS ignored `-l`** (and the session's language) with the published 0.6B Base file, which has no
+  language table. The ids are the same in all released models and are now built in. Word or character
+  errors, before → after: Russian 100 → 0 %, Japanese 48 → 0 %, German 23.5 → 0 %.
+- **Qwen3-TTS kept the language of the request before** in a server or session, and the dialect of a
+  CustomVoice speaker after switching to another. Explicit Chinese now also selects the dialect, as upstream.
+- **The spoken AI disclosure was always English**, read with the sounds of the output's language: German
+  Kokoro said "Das Audio war es generaktet, begattifical intelligent". It is now in that language, for 23
+  languages (`src/core/ai_disclosure.h`). Read back without a fault in German, Spanish, Italian, Korean,
+  Polish, Hungarian and Romanian, nearly so in French, Portuguese, Chinese, Turkish and Ukrainian; the
+  others are not confirmed by ASR.
+- **German Kokoro from `-m auto`** downloaded the German model in Q8_0 but looked for F16, and used the
+  English one. Word errors are about the same with both (37 and 40 of 306).
+- **Two processes at once** no longer block each other on Linux: two Kokoro commands took over 40 s where
+  one takes 2.3 s, now 8 s. `ggml_barrier()` sleeps instead of spinning.
+- Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
+  differently, which the check for exact blocks missed.
+
 ## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
 
 - **Q8_0 and Q4_0 weights** run 3–6× faster where many columns are computed at once:
