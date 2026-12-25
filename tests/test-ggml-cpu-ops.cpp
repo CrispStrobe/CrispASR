@@ -75,6 +75,44 @@ TEST_CASE("ggml CPU: matrix product with any number of rows", "[unit][ggml-ops]"
     }
 }
 
+TEST_CASE("ggml CPU: quantized product with many columns is the one with each column alone", "[unit][ggml-ops]") {
+    for (const ggml_type type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
+        for (const int threads : {1, 3, 4}) {
+            for (const int64_t m : {31, 33, 64, 129, 143}) {
+                for (const int64_t n : {8, 13, 259}) { // 259: more than one group of columns
+                    Graph G;
+                    const int64_t k = 96;
+                    ggml_tensor* f = G.random(GGML_TYPE_F32, k, m * 2);
+                    ggml_tensor* a = ggml_new_tensor_3d(G.g, type, k, m, 2);
+                    ggml_quantize_chunk(type, (const float*)f->data, a->data, 0, m * 2, k, nullptr);
+                    ggml_tensor* b = G.random(GGML_TYPE_F32, k, n, 2);
+                    ggml_tensor* y = G.run(ggml_mul_mat(G.g, a, b), threads);
+                    // the reference splits off every column
+                    ggml_cgraph* gf = ggml_new_graph(G.g);
+                    std::vector<ggml_tensor*> alone;
+                    for (int64_t q = 0; q < 2; q++)
+                        for (int64_t j = 0; j < n; j += n > 100 ? 29 : 1) {
+                            ggml_tensor* w = ggml_view_2d(G.g, a, k, m, a->nb[1], q * a->nb[2]);
+                            ggml_tensor* x = ggml_view_2d(G.g, b, k, 1, b->nb[1], (q * n + j) * b->nb[1]);
+                            alone.push_back(ggml_mul_mat(G.g, w, x));
+                            ggml_build_forward_expand(gf, alone.back());
+                        }
+                    REQUIRE(core_cpu_backend::compute(G.g, gf, threads) == GGML_STATUS_SUCCESS);
+                    double worst = 0;
+                    size_t at_col = 0;
+                    for (int64_t q = 0; q < 2; q++)
+                        for (int64_t j = 0; j < n; j += n > 100 ? 29 : 1, at_col++)
+                            for (int64_t i = 0; i < m; i++)
+                                worst = std::max(worst,
+                                                 (double)std::fabs(at(y, (q * n + j) * m + i) - at(alone[at_col], i)));
+                    CAPTURE(ggml_type_name(type), threads, m, n, worst);
+                    REQUIRE(worst < 1e-4); // the products are of the size of sqrt(k)
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("ggml CPU: transposed and permuted copies", "[unit][ggml-ops]") {
     for (const ggml_type type : {GGML_TYPE_F32, GGML_TYPE_F16}) {
         const size_t size = ggml_type_size(type);

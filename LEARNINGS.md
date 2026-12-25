@@ -8187,15 +8187,16 @@ F0N predictor. Also reproduces in any model whose graph runs
 `ggml_conv_1d`/`ggml_conv_2d` with F16 weights against F32 (or no-cast)
 input on the CPU backend with patch (1) applied.
 
-### 6. CPU kernels that sound decoders spend their time in (`ggml/src/ggml-cpu/`)
+### 6. CPU kernels for convolutions and 8-bit weights (`ggml/src/ggml-cpu/`)
 
-Five speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
+Six speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
 checks each against its definition, so **losing one shows only as lost speed**.
 4 threads, AVX-512:
 
 | Marker | File | Upstream | Speedup |
 |---|---|---|---|
 | tinyBLAS leftover rows | `llamafile/sgemm.cpp` | F32/F16/BF16 products with `ne01 % 4 != 0` leave the fast path | 3× (38 → 115 G/s) |
+| q8_0/q4_0 panels | `llamafile/sgemm.cpp` | 4 rows at a time with sums inside the registers | 3–6× from 32 columns on (81 → 360 G/s); needs VNNI and 8 columns |
 | blocked transposed copy | `ops.cpp` | `cont(transpose(x))` copies one element at a time across memory | 5–9× |
 | im2col by rows | `ops.cpp` | threads interleave inside each row, bounds are tested per element | 1.3–2× |
 | threaded unary ops, vectorized sin/cos | `ggml-cpu.c`, `unary-ops.cpp` | SQR, SQRT, LOG, SIN, COS run on one thread, sin/cos through libm | 9× (sin) |
@@ -8212,6 +8213,12 @@ samples change by rounding. A sentence of Kokoro differs from the old output by
 38 dB, which looks like a fault and is not: against a build that computes these
 products in double precision, old is at 35.1 dB and new at 34.9. Kokoro adds its
 pitch up over time, so a rounding difference becomes a phase drift.
+
+Quantized products react more strongly: activations are rounded to 8 bits before every
+product, so a difference in the last digit moves some of them by a whole step.
+Irodori Q4_K is 13.2 dB from the double-precision build before and after; Kokoro Q8_0
+may give a sound one frame more or less. **Compare such changes with an exact build,
+never with the old output**, and read the audio back.
 
 ### Bump procedure
 

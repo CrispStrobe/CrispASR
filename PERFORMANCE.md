@@ -1,29 +1,37 @@
-## Sound decoders on x86 CPU, faster ggml kernels — 25 December 2026
+## Faster ggml kernels on x86 CPU — 25 December 2026
 
 4 threads (AVX-512 VNNI Xeon VM), whole command including model load, one sentence
-at seed 7, order before, after, after, before. Only the ggml CPU library differs.
+at seed 7 or `samples/jfk.wav`. Only the ggml CPU library differs.
 
 | | before, s | after, s |
 |---|---:|---:|
-| Kokoro Q8_0, 5.7 s of audio | 12.4, 12.7 | 6.3, 6.3 |
-| Qwen3-TTS 0.6B Q8_0, 5.0 s | 10.6, 9.4 | 8.8, 8.0 |
-| Irodori-TTS Q4_K, 4.5 s | 20.2, 20.1 | 18.2, 16.9 |
-| Zonos Q8_0 | 81–96 | 85 (one run) |
+| dots.scribe mini Q8_0, 11 s of speech | 25.7, 24.9 | 12.1, 11.9 |
+| Kokoro Q8_0, 5.7 s of audio | 14.9, 14.1 | 7.1, 6.8 |
+| Irodori-TTS Q4_K, 4.5 s | 21.3, 20.9 | 13.8, 14.5 |
+| Qwen3-TTS 0.6B Q8_0, 5.0 s before, 4.8 s after | 10.6, 11.9 | 7.3, 8.7 |
 
-- Zonos, and by its profile MioTTS too, spends its time in the language model, not in the
-  sound decoder: no gain beyond the noise.
-- The largest part is one case: matrix products whose row count is not a multiple of
-  4, which most convolutions are, ran at 38 G multiply-adds per second and now at 115.
-  The list is in LEARNINGS.md, "ggml fork patches we carry", (6).
-- Samples change by rounding: Qwen3-TTS agrees with the old output to 104 dB, Irodori to
-  99 dB, Kokoro to 38 dB. For Kokoro both are as far from a build that computes these
-  products in double precision: old 35.1 dB, new 34.9 dB. The three read back as the
-  input text.
+Products of 2048 × 2048 weights with 200 columns, billion multiply-adds per second:
+
+| | before | AVX-VNNI, 256 bit | AVX-512 VNNI |
+|---|---:|---:|---:|
+| Q8_0 | 81 | 292 | 272–418 |
+| Q4_0 | 91 | 338 | 441–455 |
+| F32, 27,481 rows (not a multiple of 4) | 38 | | 114 |
+
+- Q4_K files hold Q4_0 weights wherever a row is not a multiple of 256 long.
+- One column at a time, as in the decode loop of a language model, is as before: Zonos,
+  which spends its time there, does not gain (81–96 s before, 85 s after the first of
+  the two rounds).
+- The list of changes is in LEARNINGS.md, "ggml fork patches we carry", (6).
+- The transcript is the same. The voices read back as the input text, but their samples
+  differ, for Kokoro and Qwen3-TTS also in length: with quantized weights rounding decides
+  timing. Against a build with these products in double precision nothing is lost:
+  Irodori is at 13.2 dB before and after.
 - Irodori-TTS decodes long audio in pieces of 400 latent frames with 32 of context on
   each side. 22.4 s of audio in pieces is sample for sample the one-piece decode, at
   4.0 instead of 5.0 GB. 8 frames of context are enough; with 4 the seams show (60 dB).
-- Not run: ARM, where the same code applies, and RISC-V and POWER, whose matrix kernels
-  are separate and unchanged.
+- The quantized kernels need VNNI: AVX2 alone keeps the old ones, and so do ARM and the
+  others. The rest applies everywhere, except the F32 products on RISC-V and POWER. Not run: ARM.
 
 ## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026
 

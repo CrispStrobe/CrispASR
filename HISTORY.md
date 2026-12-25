@@ -1,10 +1,12 @@
-## 2026-12-25 — Sound decoders: faster ggml kernels on CPU, Kokoro 2×
+## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
 
-- Convolutions whose length is not a multiple of 4 took a path three times slower than
-  the others. Fixed in ggml, with faster transposed copies, `im2col`, sine and
-  transposed convolutions. Kokoro 12.5 → 6.3 s for a sentence, Qwen3-TTS and
-  Irodori-TTS 10–20 % less. [Timings](PERFORMANCE.md).
-- Every backend that runs convolutions on the CPU uses these kernels. Samples change by rounding.
+- **Q8_0 and Q4_0 weights** run 3–6× faster where many columns are computed at once:
+  audio encoders, prompts, diffusion steps. Needs a CPU with VNNI and a build that uses it.
+- **Convolutions** whose length is not a multiple of 4 took a path three times slower than
+  the others. Fixed, with faster transposed copies, `im2col`, sine and transposed convolutions.
+- dots.scribe mini Q8_0 25 → 12 s, Kokoro 14.5 → 7 s, Irodori-TTS 21 → 14 s,
+  Qwen3-TTS 11 → 8 s. [Timings](PERFORMANCE.md).
+- Voices with quantized weights read the same text with slightly different timing.
 - Irodori-TTS: decoding long audio in pieces checked against one piece, no difference.
 
 ## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
