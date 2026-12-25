@@ -1,3 +1,50 @@
+## 2026-12-25 — MOSS-TTS-Local: 9–21 % faster on CPU, and its smaller files measured
+
+Same audio samples as before in F16, Q8_0 and Q4_K. Whole command, 4 vCPUs (AVX-512 VNNI):
+
+| | Before | After |
+|---|---|---|
+| Q4_K, 39 s of speech | 153 s | 121 s |
+| Q4_K, 4 s of speech | 15.2–16.2 s | 13.7–14.5 s |
+| Q8_0, 4 s | 17.7–18.3 s | 14.8–15.7 s |
+| F16, 4 s | 24.1–26.7 s | 22.7–23.7 s |
+
+- The transformer that writes the 12 codes of a frame computed the frame so far again for each code. It now
+  keeps its keys and values (`core/decoder_kv_views.h`), and embedding, transformer and heads are one graph
+  instead of three. `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV=0` is the old way; a test on a small random model
+  compares both.
+- The backbone reads its K/V cache in place, like the other backends (`CRISPASR_VIEW_KV`, on for CPUs only).
+- The generation steps have their own small graph scheduler. The one they shared is sized for the codec, and
+  its tables were cleared for every graph.
+- `CRISPASR_MOSS_TTS_LOCAL_BENCH=1` prints seconds per stage. What is left is mostly the backbone, limited by
+  memory bandwidth.
+
+**The smaller files are usable since the position-encoding fix of 2026-12-24.** Read back with Qwen3-ASR, fixed
+seeds, one paragraph three times and 6–8 short sentences per language; every take stopped by itself:
+
+| File | Size | English errors, 437 words | German errors, 408 words | Peak memory |
+|---|---|---|---|---|
+| F16 | 9.1 GB | 3 | 0 | 9.4 GiB |
+| Q8_0 | 5.7 GB | 3 | 3 | 6.2 GiB |
+| Q4_K | 3.9 GB | 4 | 6 | 4.5 GiB |
+
+MOSS-VoiceGenerator, two seeds: no English errors in 220 words with any file; Chinese 0 (F16), 1 (Q8_0) and
+2 (Q4_K) in 104 characters. 3.0, 2.5 and 2.0 seconds of work per second of speech, 5.1, 3.9 and 3.2 GiB.
+Nobody has listened to any of these yet, so F16 stays the default for both. Not measured: Metal, CUDA.
+
+## 2026-12-25 — CI: fewer jobs, less compiling
+
+Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac. No test was removed.
+
+- Compiler cache for Linux jobs: 486 to 9 seconds with the same sources, 168 after a source PR, 290 after a new
+  ggml.
+- Lint is two jobs instead of eleven, the browser build two instead of five, the binding contracts one instead
+  of six, the Metal cache test one Mac job instead of two. Seven gate jobs that always said "yes" are gone.
+- cppcheck and clang-tidy keep the reports of unchanged files (`.github/scripts/cached_clang_tidy.py`: the
+  preprocessed source with comments and macros, settings, options and version have to match).
+- `models/download-ggml-model.sh` resumes a broken transfer. One stalled download had failed an ARM job before
+  it compiled anything.
+
 ## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
 
 `tools/tts_asr_roundtrip.py` speaks fixed sentences, transcribes them and compares builds. It is now

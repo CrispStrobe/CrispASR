@@ -1143,8 +1143,8 @@ constexpr Entry k_registry[] = {
     // backbone + MOSS-Audio-Tokenizer-v2 codec (48 kHz stereo, decode-only
     // companion). Apache-2.0. Default = F16 backbone: the acceptance target
     // (same codes as the original, docs/vt06-vt07-twelve-moss-audit.md), fits a
-    // 16 GB GPU. Q4_K ran away on long texts before the depth-transformer RoPE fix
-    // of 2026-12-24 and was not measured again since.
+    // 16 GB GPU. Q8_0 and Q4_K read back nearly as well since the depth-transformer
+    // RoPE fix of 2026-12-24 (HISTORY, 2026-12-25), but nobody has listened to them.
     {"moss-tts-local", "moss-tts-local-v1.5-f16.gguf",
      "https://huggingface.co/cstr/moss-tts-local-v1.5-GGUF/resolve/main/moss-tts-local-v1.5-f16.gguf",
      "~9.1 GB",

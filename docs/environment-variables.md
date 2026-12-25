@@ -1781,7 +1781,7 @@ end-to-end cosine cannot do.
   moss-transcribe, moss-transcribe-diarize, moss-audio, mini-omni2 and the
   vibevoice ASR decoder. On CPUs only (untested on GPUs, so off there unless
   set to `1`) also omniasr-llm, kyutai-stt, qwen3-tts, chatterbox, csm, zonos,
-  miotts, bark, cosyvoice3-tts, moss-tts, jais-asr, orpheus, tada, outetts,
+  miotts, bark, cosyvoice3-tts, moss-tts, moss-tts-local, jais-asr, orpheus, tada, outetts,
   voxtral-tts, lfm2-audio, gemma4-e2b, dia, parler-tts, speecht5, pocket-tts and
   arktts (the diagnostic dumps of dia and speecht5 always use the old path).
   Transcripts and speech byte-identical on and off, except arktts (4-bit weights) and

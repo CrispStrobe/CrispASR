@@ -1,4 +1,4 @@
-### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
+### Runner queue, then MOSS-TTS-Local on a GPU (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
 In this order. Other lanes stay with the sessions that hold them.
 
@@ -6,42 +6,19 @@ In this order. Other lanes stay with the sessions that hold them.
   25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
   (median). Fewer than half of the jobs the account starts belong to CrispASR
   and CrispEmbed. The rest is other repositories in the same pool, which
-  changes here cannot help. Done on the branch: compiler cache for Linux jobs
-  (same sources: 486 to 9 seconds; #766: 168 seconds; #762 with a new ggml:
-  290 seconds), cppcheck
-  on four cores with stored results, parallel Go and Ruby builds, one Mac job
-  instead of two for the Metal cache test, fewer waits in the regression
-  workflow, and CrispEmbed's format check on Linux.
+  changes here cannot help. The changes are in HISTORY.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
-- [ ] **CI02 — The remaining long jobs (in progress).** Done on the branch: the
-  browser build is two jobs instead of five (three variants only link again),
-  seven gate jobs that always answered "yes" are gone with the queue wait
-  each added, two Windows jobs compile on all four cores instead of two, and
-  Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
-  each and waited about 90 minutes, each for a runner of its own. The six
-  binding contracts (27 to 77 seconds each) are one job for the same reason.
-  Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
+- [ ] **CI02 — The remaining long jobs (in progress).** clang-tidy (13 to 21
+  minutes) now keeps the reports of unchanged files; read its time after the
+  first runs on `main`. Open: one build for the two Windows jobs that use the
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
-  eight GPU targets). **DoD:** each shortened or the reason
-  recorded here.
-- [ ] **INT01 — Bring in the open PRs of 25 December (in progress).** #762 and
-  #766 are merged into this branch, so that one round of checks covers them with
-  #763. #765 waits for its own session: nine checks failed (a Windows compile
-  error in `sgemm.cpp`, an illegal instruction, other draft counts than its tests
-  expect). The ggml pin `fe16ad88` of this branch already contains its ggml
-  commits.
-- [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
-  coding lane).** The published Q8_0 and Q4_K files were judged before the
-  position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
-  seeds on short and long English and German text. Report endings, word errors
-  from native ASR, speed and memory. Keep the current default until the numbers
-  are in. **DoD:** the lists under VT04 and VT06 below, CPU part.
-  MOSS-VoiceGenerator is done (2026-12-25, 4 CPU threads, two seeds, words read
-  back with Qwen3-ASR): no English errors in 220 words with any file; Chinese 0
-  (F16), 1 (Q8_0) and 2 (Q4_K) in 104 characters; no clip ran on. Synthesis took
-  3.0, 2.5 and 2.0 seconds per second of speech and 5.1, 3.9 and 3.2 GiB of
-  memory. Nobody has listened to them, so F16 stays the default.
+  eight GPU targets). **DoD:** each shortened or the reason recorded here.
+- [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
+  The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
+  the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
+  three, then decide whether Q8_0 (5.7 instead of 9.1 GB) becomes the default;
+  Metal and CUDA; Twelve's own files.
 
 ### Native speculative ASR decoding (2026-12-23)
 
