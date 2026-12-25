@@ -1196,6 +1196,21 @@ const char* const LATIN_LANGS[][3] = {
     {"vi", "các của không một người những này trong với được", "âêôăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"},
 };
 
+// Greetings and other frequent words that are neither English nor stop words above, for short texts.
+const char* const SHORT_TEXT_WORDS[][2] = {
+    {"fr", "bonjour bonsoir merci salut oui je tu il elle demain revoir s'il c'était j'ai"},
+    {"es", "hola gracias buenos buenas días adiós sí tengo quiero hasta mañana muy"},
+    {"de", "guten hallo danke bitte heute gestern wir sind wie wo wann warum ja nein uhr kein keine morgen"},
+    {"it", "ciao buongiorno buonasera grazie prego sì arrivederci è domani sei"},
+    {"pt", "olá obrigado obrigada bom boa tudo tchau eu amanhã"},
+    {"nl", "hallo goedemorgen goedemiddag goedenavond dank bedankt ik je morgen ja nee"},
+    {"cs", "ahoj dobrý den ano"},
+    {"pl", "dobry dzień dobranoc"},
+    {"sv", "hej tack morgon jag ja nej"},
+    {"tr", "merhaba evet nasılsın"},
+    {"id", "halo selamat terima kasih pagi saya"},
+};
+
 const char* const FR_SKIP[] = {
     "les",      "des",      "ces",      "mes",       "tes",       "ses",        "nos",        "vos",       "leurs",
     "un",       "aux",      "en",       "on",        "est",       "sont",       "était",      "étaient",   "nous",
@@ -1253,6 +1268,28 @@ std::vector<u32> tokenize_latin_items_fr(const u32& s) {
 
 } // namespace
 
+// The words of a lower-cased Latin text as language.rs cuts them (a-z, Latin-1 letters, œ, ').
+static std::unordered_set<u32> latin_words(const u32& lower) {
+    std::unordered_set<u32> words;
+    auto keep = [](uint32_t c) {
+        return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF6) || (c >= 0xF8 && c <= 0xFF) || c == 0x153 ||
+               c == '\'';
+    };
+    size_t i = 0;
+    while (true) { // str::split: every separator ends a piece (empty pieces included)
+        size_t j = i;
+        while (j < lower.size() && keep(lower[j])) {
+            j++;
+        }
+        words.insert(lower.substr(i, j - i));
+        if (j >= lower.size()) {
+            break;
+        }
+        i = j + 1;
+    }
+    return words;
+}
+
 const char* detect(const std::string& text) {
     using namespace pokka_fe_data;
     const u32 t = U(text);
@@ -1296,25 +1333,7 @@ const char* detect(const std::string& text) {
         return has("ٹڈڑںےھہ") ? "ur" : has("پچژگکی") ? "fa" : "ar";
     }
     const u32 lower = pokka_uc::to_lower(t);
-    std::unordered_set<u32> words;
-    {
-        auto keep = [](uint32_t c) {
-            return (c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xF6) || (c >= 0xF8 && c <= 0xFF) || c == 0x153 ||
-                   c == '\'';
-        };
-        size_t i = 0;
-        while (true) { // str::split: every separator ends a piece (empty pieces included)
-            size_t j = i;
-            while (j < lower.size() && keep(lower[j])) {
-                j++;
-            }
-            words.insert(lower.substr(i, j - i));
-            if (j >= lower.size()) {
-                break;
-            }
-            i = j + 1;
-        }
-    }
+    const std::unordered_set<u32> words = latin_words(lower);
     const char* best = nullptr;
     size_t score = 0;
     for (const auto& row : LATIN_LANGS) {
@@ -1338,6 +1357,28 @@ const char* detect(const std::string& text) {
 const char* detect_language(const std::string& text) {
     const char* l = detect(text);
     return l ? l : "en";
+}
+
+const char* text_language(const std::string& text) {
+    if (const char* l = detect(text)) {
+        return l;
+    }
+    const std::unordered_set<u32> words = latin_words(pokka_uc::to_lower(U(text)));
+    const char* best = "en";
+    size_t score = 0;
+    for (const auto& row : SHORT_TEXT_WORDS) {
+        size_t found = 0;
+        for (const auto& w : split_whitespace(U(row[1]))) {
+            found += words.count(w);
+        }
+        if (found > score) {
+            best = row[0];
+            score = found;
+        } else if (found == score && score > 0) {
+            best = "en"; // two languages fit equally well
+        }
+    }
+    return best;
 }
 
 bool Frontend::set_asset(const std::string& which, std::vector<uint8_t> blob, std::string* err) {
@@ -1775,6 +1816,55 @@ std::vector<int32_t> Frontend::encode_readings(const std::string& lang, const u3
     return out;
 }
 
+// frontend.rs PokkaFrontend::encode_japanese + readings.rs japanese(): [<|lang:ja|>] (no variety token), then runs of
+// Han / Hiragana / Katakana script or ー / 々 read by the host reader (all units must be tokens, else the run is
+// encoded literally), literal BPE in between.
+std::vector<int32_t> Frontend::encode_japanese(const std::string& text) const {
+    if (!ja_reader_)
+        throw std::runtime_error("pokka frontend: Japanese needs the Open JTalk dictionary (pokka-ja-dict); see "
+                                 "docs/tts.md (Pokka TTS, Japanese)");
+    std::vector<int32_t> ids;
+    const int32_t lid = tok_.token_to_id("<|lang:ja|>");
+    if (lid >= 0)
+        ids.push_back(lid);
+    const std::u32string norm = pokka_uc::from_utf8(normalize("ja", text, ""));
+    auto japanese = [](uint32_t c) {
+        const uint8_t sc = script_of(c);
+        return sc == pokka_fe_data::SC_HAN || sc == pokka_fe_data::SC_HIRAGANA || sc == pokka_fe_data::SC_KATAKANA ||
+               c == U'ー' || c == U'々';
+    };
+    size_t i = 0;
+    while (i < norm.size()) {
+        size_t start = i;
+        while (start < norm.size() && !japanese(norm[start]))
+            start++;
+        for (int32_t id : tok_.encode_literal(pokka_uc::to_utf8(norm.substr(i, start - i))))
+            ids.push_back(id);
+        if (start >= norm.size())
+            break;
+        size_t end = start;
+        while (end < norm.size() && japanese(norm[end]))
+            end++;
+        const std::string span = pokka_uc::to_utf8(norm.substr(start, end - start));
+        const std::vector<std::string> units = ja_reader_(span);
+        std::vector<int32_t> unit_ids;
+        bool ok = !units.empty();
+        for (const auto& u : units) {
+            const int32_t id = tok_.token_to_id(u);
+            if (id < 0) {
+                ok = false;
+                break;
+            }
+            unit_ids.push_back(id);
+        }
+        if (!ok)
+            unit_ids = tok_.encode_literal(span);
+        ids.insert(ids.end(), unit_ids.begin(), unit_ids.end());
+        i = end;
+    }
+    return ids;
+}
+
 std::string Frontend::normalize(const std::string& language, const std::string& text,
                                 const std::string& variety) const {
     const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
@@ -1786,11 +1876,8 @@ std::string Frontend::normalize(const std::string& language, const std::string& 
 std::vector<int32_t> Frontend::encode(const std::string& language, const std::string& text,
                                       const std::string& variety) const {
     const std::string lang = language == "auto" ? std::string(detect_language(text)) : language;
-    if (lang == "ja") {
-        // pokka._native routes ja to the host's Open JTalk reader (pokka.frontend.cjk.openjtalk_tokens)
-        throw std::runtime_error("pokka frontend: Japanese needs Open JTalk readings (contextual kana + pitch "
-                                 "accent), which are not supported yet");
-    }
+    if (lang == "ja") // pokka-py processing.rs: ja goes to encode_japanese with the Open JTalk reader
+        return encode_japanese(text);
     std::vector<int32_t> ids;
     int32_t lid = tok_.token_to_id("<|lang:" + lang + "|>");
     if (lid >= 0) {

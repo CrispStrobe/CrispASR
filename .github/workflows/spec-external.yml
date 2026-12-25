@@ -1,0 +1,82 @@
+name: SPEC-08 external draft qualification
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - src/cohere_v2.cpp
+      - src/cohere_v2.h
+      - src/qwen3_asr.cpp
+      - src/qwen3_asr.h
+      - src/parakeet.cpp
+      - src/parakeet.h
+      - src/core/spec_*.h
+      - tests/spec-external-probe.cpp
+      - tests/fixtures/spec-external-stub.cpp
+      - tests/test_spec_external.py
+      - tests/CMakeLists.txt
+      - tools/benchmark_spec_external.py
+      - tools/fetch_spec_external_inputs.py
+      - .github/workflows/spec-external.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: spec-external-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  external:
+    name: ${{ matrix.draft }} → ${{ matrix.target }} (EN/DE CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        draft: [parakeet, granite]
+        target: [cohere, qwen]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install qualification dependencies
+        run: |
+          python -m pip install numpy==2.2.6 huggingface_hub datasets
+          if [[ "${{ matrix.draft }}" == granite ]]; then
+            python -m pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+            python -m pip install transformers==5.16.0
+          fi
+          python -m pip freeze
+      - name: Native and model-free controls
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_SERVER=OFF \
+            -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=ON \
+            -DGGML_NATIVE=ON -DGGML_BLAS=OFF
+          cmake --build build --target spec-external-probe test-spec-decode -j 4
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^spec-decode$'
+          python tests/test_spec_external.py
+      - name: Fetch and verify permissive model and German audio revisions
+        run: |
+          python tools/fetch_spec_external_inputs.py \
+            --target "${{ matrix.target }}" --draft "${{ matrix.draft }}" --output spec-inputs
+      - name: Resident native target qualification
+        run: |
+          python tools/benchmark_spec_external.py \
+            --lib build/lib/libspec-external-probe.so \
+            --target "${{ matrix.target }}" --target-model "$(jq -er .target.path spec-inputs/pins.json)" \
+            --draft "${{ matrix.draft }}" --draft-model "$(jq -er .draft.path spec-inputs/pins.json)" \
+            --pins spec-inputs/pins.json --audio en samples/jfk.wav \
+            --audio de spec-inputs/fleurs-de.wav --widths 8 16 --runs 3 --warmups 1 --output spec-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spec-external-${{ matrix.target }}-${{ matrix.draft }}-${{ github.sha }}
+          path: |
+            spec-results/
+            spec-inputs/pins.json
+            build/Testing/Temporary/LastTest.log
+          retention-days: 14

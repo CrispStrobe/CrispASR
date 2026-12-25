@@ -10272,6 +10272,27 @@ CA_EXPORT int crispasr_session_set_codec_path(crispasr_session* s, const char* p
     }
 #endif
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        // Japanese companions (cstr/pokka-ja-dict): pokka-ja-sudachi.gguf (or its extracted directory, with
+        // system.dic) sets Sudachi; anything else the Open JTalk dictionary (pokka-ja-dict.gguf / directory).
+        const std::string p = path;
+        bool sudachi = false;
+        if (p.size() > 5 && p.compare(p.size() - 5, 5, ".gguf") == 0) {
+            gguf_init_params gp{true, nullptr};
+            if (gguf_context* g = gguf_init_from_file(path, gp)) {
+                const int64_t k = gguf_find_key(g, "general.architecture");
+                sudachi = k >= 0 && std::string(gguf_get_val_str(g, k)) == "pokka-ja-sudachi";
+                gguf_free(g);
+            }
+        } else if (FILE* f = fopen((p + "/system.dic").c_str(), "rb")) {
+            fclose(f);
+            sudachi = true;
+        }
+        return sudachi ? pokka_tts_set_ja_sudachi(s->pokka_tts_ctx, path)
+                       : pokka_tts_set_ja_dict(s->pokka_tts_ctx, path);
+    }
+#endif
 #ifdef CA_HAVE_QWEN3_TTS
     if (s->qwen3_tts_ctx)
         return qwen3_tts_set_codec_path(s->qwen3_tts_ctx, path);
@@ -11666,7 +11687,7 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         // "en-GB" carries the variety, which pokka_tts_synthesize splits itself. Chunking / pauses / fades
         // happen inside the library, identical to the CLI path.
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
-        const char* lang = (tts_lang.empty() || tts_lang == "auto") ? "en" : tts_lang.c_str();
+        const char* lang = tts_lang.empty() ? "en" : tts_lang.c_str(); // "auto": detected from the text
         return pokka_tts_synthesize(s->pokka_tts_ctx, text, lang, nullptr, out_n_samples);
     }
 #endif

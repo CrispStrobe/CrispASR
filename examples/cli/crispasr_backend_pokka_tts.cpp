@@ -11,12 +11,18 @@
 #include "crispasr_model_mgr_cli.h"
 #include "whisper_params.h"
 
+#include "crispasr_cache.h"
 #include "pokka_tts.h"
 
 #include "core/audio_resample.h"
 #include "core/wav_reader.h"
 
 #include <cctype>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -72,6 +78,63 @@ public:
         return true;
     }
 
+    // Japanese companions from cstr/pokka-ja-dict: the Open JTalk dictionary (required) and Sudachi (upstream's
+    // homograph readings; without it ~0.3 % of spans read differently). Same consent rule as models (#570): cached
+    // files are used as-is, missing ones download only with --auto-download or an interactive "yes".
+    bool fetch_ja(const whisper_params& p, bool need_dict, bool need_sudachi) {
+        struct Companion {
+            const char* file;
+            const char* size;
+            int (*set)(struct pokka_tts_context*, const char*);
+            bool need;
+            std::string path;
+        };
+        static const char* kBase = "https://huggingface.co/cstr/pokka-ja-dict/resolve/main/";
+        static const char* kTag = "crispasr[pokka-tts]";
+        Companion cs[] = {{"pokka-ja-sudachi.gguf", "~193 MB", pokka_tts_set_ja_sudachi, need_sudachi, {}},
+                          {"pokka-ja-dict.gguf", "~103 MB", pokka_tts_set_ja_dict, need_dict, {}}};
+        std::string missing;
+        for (auto& c : cs)
+            if (c.need && crispasr_cache::probe_cached_file(c.file, p.cache_dir).empty())
+                missing += std::string(missing.empty() ? "" : ", ") + c.file + " (" + c.size + ")";
+        bool consent = missing.empty() || p.auto_download;
+        if (!consent) {
+#ifdef _WIN32
+            const bool tty = _isatty(_fileno(stdin)) != 0;
+#else
+            const bool tty = isatty(fileno(stdin)) != 0;
+#endif
+            if (tty) {
+                fprintf(stderr, "%s: Japanese needs %s, not cached.\n  Download now? [Y/n] ", kTag, missing.c_str());
+                fflush(stderr);
+                char line[16] = {0};
+                consent = fgets(line, sizeof(line), stdin) && (line[0] == '\n' || line[0] == 'y' || line[0] == 'Y');
+            }
+        }
+        for (auto& c : cs) {
+            if (!c.need)
+                continue;
+            if (!crispasr_cache::probe_cached_file(c.file, p.cache_dir).empty() || consent)
+                c.path = crispasr_cache::ensure_cached_file(c.file, (std::string(kBase) + c.file).c_str(), p.no_prints,
+                                                            kTag, p.cache_dir);
+            if (!c.path.empty() && c.set(ctx_, c.path.c_str()) != 0)
+                c.path.clear();
+        }
+        if (need_sudachi && cs[0].path.empty())
+            fprintf(stderr,
+                    "%s: Sudachi companion %s not available: Japanese readings follow pyopenjtalk-plus without its "
+                    "Sudachi pass (CRISPASR_POKKA_JA_SUDACHI, or --auto-download).\n",
+                    kTag, cs[0].file);
+        if (need_dict && cs[1].path.empty()) {
+            fprintf(stderr,
+                    "%s: Japanese text needs the Open JTalk dictionary %s. Pass --auto-download to fetch it, or set "
+                    "CRISPASR_POKKA_JA_DICT to a downloaded copy (%s%s).\n",
+                    kTag, cs[1].file, kBase, cs[1].file);
+            return false;
+        }
+        return true;
+    }
+
     std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
         if (!ctx_ || text.empty())
             return {};
@@ -106,6 +169,13 @@ public:
                 return {};
             }
             last_voice_key_ = params.tts_voice;
+        }
+
+        {
+            const bool need_dict = pokka_tts_needs_japanese_dict(ctx_, text.c_str(), lang.c_str()) != 0;
+            const bool need_sudachi = pokka_tts_needs_japanese_sudachi(ctx_, text.c_str(), lang.c_str()) != 0;
+            if ((need_dict || need_sudachi) && !fetch_ja(params, need_dict, need_sudachi))
+                return {};
         }
 
         int n = 0;

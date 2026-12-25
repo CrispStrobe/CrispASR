@@ -3,6 +3,7 @@ package io.github.ggerganov.whispercpp.chat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -237,6 +238,23 @@ class ChatSessionTest {
         assertFalse(chunks.isEmpty(), "the stream delivered nothing");
         assertEquals(oneShot, streamed.toString(), "streamed text must match the one-shot text");
         assertArrayEqualsBytes(oneShot, streamed.toString());
+    }
+
+    /** Independent messages come back in order; one too long has no reply. */
+    @Test
+    void generateManyKeepsOrderAndIsolatesAFailure() {
+        StringBuilder tooLong = new StringBuilder();
+        for (int i = 0; i < session.nCtx() * 2; i++) {
+            tooLong.append("word ");
+        }
+        List<ChatMessage> messages = Arrays.asList(ChatMessage.user("Say hello."),
+                ChatMessage.user(tooLong.toString()), ChatMessage.user("Name a colour."));
+        List<String> replies = session.generateMany(messages, 2, greedy(8));
+        assertEquals(3, replies.size());
+        assertNotNull(replies.get(0));
+        assertNull(replies.get(1));
+        assertNotNull(replies.get(2));
+        assertThrows(ChatException.class, () -> session.generateMany(messages, 65, greedy(8)));
     }
 
     /**

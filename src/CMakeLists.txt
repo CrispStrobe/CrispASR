@@ -1274,8 +1274,9 @@ endif()
 add_library(cohere_v2 STATIC
             cohere_v2.h
             cohere_v2.cpp
+            core/cohere_spec_head.cpp
             )
-target_include_directories(cohere_v2 PUBLIC . ../include)
+target_include_directories(cohere_v2 PUBLIC . ../include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
 target_compile_features   (cohere_v2 PUBLIC cxx_std_17)
 set_target_properties(cohere_v2 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries     (cohere_v2 PUBLIC ggml ggml-base Threads::Threads crispasr-core ctc-align)
@@ -2464,6 +2465,24 @@ add_library(pokka-frontend STATIC
 set_target_properties(pokka-frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-frontend PUBLIC .)
 target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
+# pokka-ja: Japanese readings (pyopenjtalk-plus 0.4.1.post11 port) on the vendored Open JTalk 1.11 text analysis
+# (third_party/open_jtalk). CRISPASR_POKKA_JA=OFF builds Pokka without Japanese.
+option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk)" ON)
+if (CRISPASR_POKKA_JA)
+    if (NOT TARGET openjtalk)
+        add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)
+    endif()
+    add_library(pokka-ja STATIC pokka_ja.h pokka_ja.cpp pokka_ja_internal.h pokka_ja_context.cpp pokka_ja_tables.h
+                         pokka_ja_nani.h pokka_ja_sudachi.h pokka_ja_sudachi.cpp pokka_ja_sudachi_norm.h)
+    set_target_properties(pokka-ja PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(pokka-ja PUBLIC .)
+    target_compile_features(pokka-ja PUBLIC cxx_std_17)
+    target_link_libraries(pokka-ja PUBLIC openjtalk pokka-frontend)
+    target_include_directories(pokka-ja PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
+    if (MSVC)
+        target_compile_options(pokka-ja PRIVATE /utf-8) # Japanese string literals
+    endif()
+endif()
 if(NOT MSVC)
     target_compile_options(pokka-frontend PRIVATE -O2)
 endif()
@@ -2472,6 +2491,11 @@ set_target_properties(pokka-tts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-tts PUBLIC .)
 target_compile_features   (pokka-tts PUBLIC cxx_std_17)
 target_link_libraries     (pokka-tts PUBLIC pokka-frontend crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+if (TARGET pokka-ja)
+    target_link_libraries(pokka-tts PUBLIC pokka-ja)
+    target_compile_definitions(pokka-tts PRIVATE POKKA_HAVE_JA)
+    target_include_directories(pokka-tts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
+endif()
 if(NOT MSVC)
     target_compile_options(pokka-tts PRIVATE -O3)
 endif()

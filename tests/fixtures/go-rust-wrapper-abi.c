@@ -1972,6 +1972,12 @@ char* crispasr_chat_generate(crispasr_chat_session_t s, const crispasr_chat_mess
     STUB_ABORT();
     return 0;
 }
+int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages, size_t n_messages,
+                                    int32_t n_parallel, const crispasr_chat_generate_params* params, char** out,
+                                    crispasr_chat_error* err) {
+    STUB_ABORT();
+    return 0;
+}
 int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, const crispasr_chat_message* messages,
                                       size_t n_messages, const crispasr_chat_generate_params* params,
                                       crispasr_chat_on_token on_token, void* user, crispasr_chat_error* err) {

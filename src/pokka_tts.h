@@ -81,6 +81,22 @@ float* pokka_tts_encode_voice(struct pokka_tts_context* ctx, const float* pcm_24
 typedef void (*pokka_tts_stage_cb)(const char* stage_name, const float* data, int rows, int cols, void* userdata);
 float* pokka_tts_encode_voice_staged(struct pokka_tts_context* ctx, const float* pcm_24k, int n_samples,
                                      pokka_tts_stage_cb cb, void* userdata, int* out_n_frames);
+// ---- Japanese ------------------------------------------------------------------------------------------
+// Japanese text needs the Open JTalk dictionary companion (pokka-ja-dict.gguf, ~103 MB, or its extracted
+// directory). It is looked up at init in CRISPASR_POKKA_JA_DICT and next to the model; this sets it explicitly
+// (a .gguf is extracted once, sha256-checked, into "<stem>-<sha12>/" beside it). Returns 0 on success.
+int pokka_tts_set_ja_dict(struct pokka_tts_context* ctx, const char* path);
+// 1 when synthesizing `text` in `language` ("ja", or "auto" detecting Japanese) needs the dictionary and none is
+// loaded -- callers that can download (the CLI) fetch it then; 0 otherwise.
+int pokka_tts_needs_japanese_dict(struct pokka_tts_context* ctx, const char* text, const char* language);
+// The Sudachi companion (pokka-ja-sudachi.gguf, ~193 MB: sudachidict_core + SudachiPy resources; looked up in
+// CRISPASR_POKKA_JA_SUDACHI and next to the model) makes the readings follow upstream exactly: pyopenjtalk-plus's
+// Sudachi homograph pass and unknown-kanji word readings. Without it they follow pyopenjtalk-plus with
+// use_sudachi_kanji_yomi=False (differs on ~0.3 % of spans). Same path rules as the dictionary; returns 0 on success.
+int pokka_tts_set_ja_sudachi(struct pokka_tts_context* ctx, const char* path);
+// 1 when `text` in `language` is Japanese and no Sudachi companion is set; 0 otherwise.
+int pokka_tts_needs_japanese_sudachi(struct pokka_tts_context* ctx, const char* text, const char* language);
+
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);
 // variety "en-US" | "en-GB" | "en-AU" | NULL. NULL = no <|var|> token + the en-US lexicon, exactly what the
@@ -93,8 +109,8 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 // Full text -> 24 kHz mono PCM: split_text_for_tts chunking, per-chunk generation (seed + chunk index),
 // trim_chunk_silence, edge fades, sentence/paragraph pauses. Uses the voice set with pokka_tts_set_voice*
 // (default: the language/variety default preset). Returns malloc'd samples; free with pokka_tts_pcm_free().
-// language: "en" (stage 1), NULL/""/"auto" = "en"; a regional tag carries the variety ("en-GB" == language
-// "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
+// language: "de", "en", ...; NULL/"" = "en"; "auto" = detected once from the whole text, "en" if in doubt or
+// if the model has no voice for it; a regional tag carries the variety ("en-GB" == language "en" + variety "en-GB") so callers that only have one language string (CLI -l, session target language)
 // need no parsing of their own. All long-text orchestration lives here, not in the CLI / C-ABI adapters.
 float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                             int* out_n_samples);

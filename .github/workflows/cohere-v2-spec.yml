@@ -1,0 +1,174 @@
+name: Cohere v2 speculative shadow
+
+# Focused short-clip CPU qualification, including draft PRs. Do not trigger
+# unrelated ASR jobs or infer Metal/CUDA throughput from hosted CPU timings.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - src/cohere_v2.cpp
+      - src/cohere_v2.h
+      - src/core/cohere_spec_*.h
+      - src/core/cohere_spec_*.cpp
+      - src/CMakeLists.txt
+      - tests/CMakeLists.txt
+      - tests/test-cohere-spec-*.cpp
+      - tests/test_cohere_spec_*.py
+      - tools/cohere_spec_*.py
+      - tools/prepare_cohere_minilibrispeech.py
+      - tests/test_prepare_cohere_minilibrispeech.py
+      - src/core/spec_decode.h
+      - src/core/spec_ctc.h
+      - tests/test-spec-decode.cpp
+      - tests/test-spec-ctc.cpp
+      - tests/cohere-v2-spec-probe.cpp
+      - tools/benchmark_cohere_spec.py
+      - .github/workflows/cohere-v2-spec.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cohere-v2-spec-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-short:
+    name: ${{ matrix.size }} Q8_0 short English CPU
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - size: 2B
+            repo: cohere-transcribe-2.0-GGUF
+            rev: 2965d8452a2b9f951439f66bc287ec469a4118af
+            file: cohere-transcribe-2-q8_0.gguf
+          - size: Nano
+            repo: cohere-transcribe-2.0-nano-GGUF
+            rev: 9a191d6b52e9f34aeb69411cb801c0ec4931f857
+            file: cohere-transcribe-2-nano-q8_0.gguf
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reference fixture dependency
+        run: python -m pip install numpy==2.2.6
+      - name: Configure and build only Cohere and verifier probes
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_SERVER=OFF \
+            -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=ON \
+            -DGGML_NATIVE=ON -DGGML_BLAS=OFF
+          cmake --build build --target test-spec-decode test-spec-ctc test-cohere-spec-head test-cohere-spec-fingerprint cohere-v2-spec-probe -j 4
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^(spec-(decode|ctc)|cohere-spec-(head|fingerprint))$'
+          python3 tests/test_cohere_spec_benchmark.py
+          python3 tests/test_cohere_spec_extract.py
+          python3 tests/test_cohere_spec_holdout.py
+          python3 tests/test_cohere_spec_draft.py
+          python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture
+          build/bin/test-cohere-spec-head spec-fixture
+      - name: Fetch and hash-check the existing registered GGUF
+        env:
+          MODEL: ${{ matrix.file }}
+          REPO: ${{ matrix.repo }}
+          REV: ${{ matrix.rev }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 --retry-all-errors --max-time 300 \
+            "https://huggingface.co/cstr/$REPO/resolve/$REV/$MODEL" -o "$MODEL"
+          jq -er --arg name "$MODEL" '.targets[] | select(.file == $name) | .gguf_sha256 + "  " + $name' \
+            tools/cohere_v2_parity_manifest.json | sha256sum --check
+      - name: Run paired resident oracle and CTC shadow benchmarks
+        env:
+          MODEL: ${{ matrix.file }}
+          REV: ${{ matrix.rev }}
+        run: |
+          set -euo pipefail
+          build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
+          device_label="$(lscpu | grep -m1 '^Model name:' | cut -d: -f2-)"
+          common=(--lib build/lib/libcohere-v2-spec-probe.so --model "$MODEL" --model-revision "$REV"
+            --build-revision "$(git rev-parse HEAD)" --build-label "$build_label" --device cpu
+            --device-label "$device_label" --quant q8_0 --language en --threads 4 --audio samples/jfk.wav
+            --runs 3 --warmups 1)
+          rc=0
+          python3 tools/benchmark_cohere_spec.py "${common[@]}" --draft oracle \
+            --output spec-results/oracle || rc=1
+          python3 tools/benchmark_cohere_spec.py "${common[@]}" --draft ctc --widths 8 \
+            --output spec-results/ctc || rc=1
+          exit "$rc"
+      - name: Qualify independent synthetic head (not trained)
+        env:
+          MODEL: ${{ matrix.file }}
+          REV: ${{ matrix.rev }}
+        run: |
+          set -euo pipefail
+          mkdir -p spec-results
+          teacher_sha="$(sha256sum "$MODEL" | cut -d' ' -f1)"
+          python3 tools/cohere_spec_extract.py identity --lib build/lib/libcohere-v2-spec-probe.so \
+            --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
+            > spec-results/teacher-identity.json
+          audio_sha="$(sha256sum samples/jfk.wav | cut -d' ' -f1)"
+          python3 tools/cohere_spec_extract.py probe --lib build/lib/libcohere-v2-spec-probe.so \
+            --teacher "$MODEL" --teacher-sha256 "$teacher_sha" --device cpu --threads 4 \
+            --audio samples/jfk.wav --audio-sha256 "$audio_sha" --correction-fixture correction.gguf > spec-results/extraction-probe.json
+          python3 tools/cohere_spec_draft.py synthetic-head --manifest spec-results/teacher-identity.json \
+            --output synthetic-head.gguf
+          build_label="$(c++ -dumpfullversion); ggml $(git -C ggml rev-parse HEAD); native on; ggml BLAS off"
+          device_label="$(lscpu | grep -m1 '^Model name:' | cut -d: -f2-)"
+          benchmark_head() {
+            python3 tools/benchmark_cohere_spec.py --lib build/lib/libcohere-v2-spec-probe.so \
+              --model "$MODEL" --model-revision "$REV" --build-revision "$(git rev-parse HEAD)" \
+              --build-label "$build_label" --device cpu --device-label "$device_label" --quant q8_0 \
+              --language en --threads 4 --audio samples/jfk.wav --runs 3 --warmups 1 \
+              --draft head --head "$1.gguf" --widths 8 --output "spec-results/$1"
+          }
+          benchmark_head synthetic-head
+          # An all-blank head only validates compatibility and fallback, not acceleration.
+          jq -e '.complete and .pass and all(.pairs[]; .assessment.draft_tokens == 0 and .assessment.accepted == 0)' \
+            spec-results/synthetic-head/report.json
+          benchmark_head correction
+          # Seed comes from prefill. Accept one proposal, reject the next, then resume greedy.
+          jq -e '.complete and .pass and (.pairs | length == 4) and all(.pairs[];
+            .assessment | .draft_tokens == 3 and .proposed == 2 and .accepted == 1 and .corrections == 1)' \
+            spec-results/correction/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cohere-v2-spec-${{ matrix.size }}-${{ github.sha }}
+          path: |
+            spec-results/
+            build/Testing/Temporary/LastTest.log
+          retention-days: 14
+
+  training-smoke:
+    name: Synthetic CPU CTC training and export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned offline-training dependencies
+        run: |
+          python -m pip install numpy==2.2.6
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install ffmpeg (decodes the pilot corpus; not on the runner image)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Exercise one synthetic train/export epoch
+        run: |
+          python -c "import torch; print(torch.__version__)"
+          python tests/test_cohere_spec_draft.py -v
+          command -v ffmpeg
+          python tests/test_prepare_cohere_minilibrispeech.py -v
