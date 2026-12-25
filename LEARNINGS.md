@@ -8189,7 +8189,7 @@ input on the CPU backend with patch (1) applied.
 
 ### 6. CPU kernels for convolutions and 8-bit weights (`ggml/src/ggml-cpu/`)
 
-Nine speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
+Ten speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
 checks each against its definition, so **losing one shows only as lost speed**.
 4 threads, AVX-512:
 
@@ -8203,7 +8203,14 @@ checks each against its definition, so **losing one shows only as lost speed**.
 | threaded conv_transpose_1d setup | `ops.cpp` | one thread permutes the kernel, then clears scratch memory it overwrites | up to 3× |
 | run-time variants of tinyBLAS and `tiled/` | `llamafile/sgemm-*.cpp`, `tiled/tiled-*.cpp`, `CMakeLists.txt` | an AVX2 build never uses VNNI | 3–4× (Q8_0), 2–2.5× (Q4_K–Q6_K) in AVX2 builds |
 | tiled AVX-VNNI | `tiled/tiled-kernel.cpp` | K-quants have no kernel for VNNI without AVX-512 | 1.4–1.6× (Q4_K, Q5_K, IQ4_XS); none for Q2_K, Q3_K, Q6_K |
+| barrier sleeps | `ggml-cpu.c` | "omp barrier" spins for milliseconds after every node | none for one process; over 40 → 8 s for two at once (Linux) |
 | vectorized q8_K | `arch/x86/quants.c` | activations for K-quants are converted one value at a time | 6× (0.43 → 2.6 billion/s) |
+| no vld1_s8_x4 | `arch/arm/repack.cpp` | GCC 11.4 returns its vectors scrambled: wrong results, see below | none |
+
+**GCC 11.4 breaks `vld1_s8_x4`** and the other 64-bit `vld1_*_x4`: its `arm_neon.h` reads them out of a
+union of 128-bit registers. 11.5 is right, `vld1q_*_x4` always was. Ubuntu 22.04 ships 11.4, and the Linux
+ARM releases are built there. When an ARM failure does not reproduce under QEMU, use the exact compiler of
+the runner: the cross packages of the older Ubuntu can be unpacked with `dpkg -x`, `-B` names the assembler.
 
 **Release binaries are AVX2 builds** (`GGML_NATIVE=OFF`), so a kernel behind
 `#if __AVX512VNNI__` reaches nobody who downloads one. `arch/x86/repack-variants.h`
@@ -8217,6 +8224,12 @@ not leave shared inline functions behind that older CPUs could end up with:
 K-quants with 8 columns or more go to upstream's `tiled/` before tinyBLAS sees them. A
 panel kernel for them in `sgemm.cpp` is dead code, and on plain AVX2 a kernel with
 transposed activations was no faster than upstream's: neither was kept.
+
+**Two processes at once** used to take over 20 times as long as one, not twice: each waited
+in OpenMP barriers for threads that the other had pushed off the cores. `ggml_barrier()` now spins
+for some 50 µs and then sleeps on a futex. The spin count is measured: 200 rounds made one process 20 %
+slower, 20,000 made two processes 80 % slower than 2,000. What still spins is libgomp between graphs;
+`OMP_WAIT_POLICY=passive` stops that too (8 → 5 s for two) and costs one process next to nothing.
 
 **The leftover rows matter most.** A convolution is a product with one row per
 output sample, so three of four lengths took the slow path: Kokoro spent

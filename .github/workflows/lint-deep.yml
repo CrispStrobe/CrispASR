@@ -1,13 +1,11 @@
 # Deep static analysis, split out of lint.yml (2026-09-03).
 #
-# Why a separate workflow: lint.yml's concurrency group cancels the previous
-# run on every push, and with the multi-session fleet merging every few
-# minutes the slow cppcheck job never finished — main went 2 days with five
-# consecutive cancelled Lint runs and therefore NO cppcheck verdict at all
-# (a cancelled run is indistinguishable from one that never ran). Here the
-# concurrency group does NOT cancel in progress: one run always completes,
-# and at most one newest pending run queues behind it. The nightly schedule
-# is the backstop so a quiet day still gets a verdict on the final tree.
+# Why a separate workflow: a full pass takes 140 minutes of processor time, and
+# in lint.yml every push cancelled it before it could finish, so main once went
+# two days without a cppcheck verdict. It now uses all four cores and keeps its
+# results between runs: cppcheck analyses a file again only if the file, a header
+# it includes, or an option changed, and reports stored findings (and fails on
+# them) like fresh ones. The nightly run starts without stored results.
 name: Lint Deep
 
 on:
@@ -16,7 +14,7 @@ on:
     # Exactly the trees cppcheck is pointed at below (src/, examples/cli/,
     # crisp_audio/) plus the public headers they include. It used to fire on
     # any .c/.cpp/.h anywhere -- tests/, glint/, tools/ -- none of which this
-    # ~90 min job reads.
+    # job reads.
     paths:
       - 'src/**'
       - 'examples/cli/**'
@@ -27,18 +25,15 @@ on:
     - cron: '20 2 * * *'
   workflow_dispatch:
 
-# Deliberately NOT the run_id-per-main-push convention the other workflows
-# use: cppcheck takes ~90 min, and main lands several C++ pushes a day, so
-# one group that never cancels a running job but keeps only the newest
-# pending one is what lets it finish at all (header above). The nightly
-# backstop covers whatever the coalescing skipped.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+  # One run finishes, and only the newest waiting one is kept. A cancelled run
+  # stores nothing, so the next would start from the beginning again.
+  cancel-in-progress: false
 jobs:
   # Nightly backstop only: skip when cppcheck already passed on this exact
   # commit (a push run on the same main tip). The tree is identical, so a
-  # second ~90 min run cannot find anything new. Push and manual runs never
+  # second run cannot find anything new. Push and manual runs never
   # skip; any lookup error runs it.
   already-verified:
     if: github.event_name == 'schedule'
@@ -82,13 +77,24 @@ jobs:
           sudo apt-get install -y --no-install-recommends cppcheck
           cppcheck --version   # record the pinned version in the log
 
+      - name: Restore earlier results
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cppcheck
+          key: cppcheck-ubuntu-22.04-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cppcheck-ubuntu-22.04-
+
       - name: Run cppcheck
         # --error-exitcode=1: fail on any error-level finding.
         # --enable=warning,style,performance,portability: broad coverage.
         # --suppress=*:ggml/*: skip third-party ggml code.
         # --std=c++17: match the codebase standard.
         run: |
+          mkdir -p .cppcheck
           cppcheck \
+            -j "$(nproc)" \
+            --cppcheck-build-dir=.cppcheck \
             --error-exitcode=1 \
             --enable=warning,performance,portability \
             --inline-suppr \
@@ -113,3 +119,10 @@ jobs:
             --quiet \
             src/ examples/cli/ crisp_audio/
 
+      # Also after findings: the files without any need not be read again.
+      - name: Store results
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cppcheck
+          key: cppcheck-ubuntu-22.04-${{ github.run_id }}-${{ github.run_attempt }}

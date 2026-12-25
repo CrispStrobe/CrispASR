@@ -149,6 +149,29 @@ TEST_CASE("#634 Kokoro resolves and switches requested voice packs on one backen
     CHECK(streamed == std::vector<float>{1.0f});
 }
 
+TEST_CASE("Kokoro without --voice speaks French and Spanish with their own voices", "[unit][kokoro]") {
+    TempVoices files;
+    files.write("kokoro-voice-af_heart.gguf", "1");
+    files.write("kokoro-voice-ff_siwis.gguf", "2");
+    files.write("kokoro-voice-ef_dora.gguf", "3");
+    whisper_params p;
+    p.model = (files.dir / "model.gguf").string();
+    p.language = "fr";
+    auto backend = test634_make_backend();
+    REQUIRE(backend->init(p));
+    CHECK(backend->synthesize("x", p) == std::vector<float>{2.0f});
+    p.language = "es-MX";
+    CHECK(backend->synthesize("x", p) == std::vector<float>{3.0f});
+    for (const char* lang : {"en", "it", ""}) {
+        p.language = lang;
+        CHECK(backend->synthesize("x", p) == std::vector<float>{1.0f});
+    }
+    // Older downloads lack the pack.
+    std::filesystem::remove(files.dir / "kokoro-voice-ff_siwis.gguf");
+    p.language = "fr";
+    CHECK(backend->synthesize("x", p) == std::vector<float>{1.0f});
+}
+
 TEST_CASE("#634 Kokoro rejects failed and missing packs rather than reusing the last voice", "[unit][kokoro]") {
     TempVoices files;
     files.write("voice-a.gguf", "1");

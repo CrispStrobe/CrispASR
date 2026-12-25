@@ -147,7 +147,7 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
     REQUIRE(ctx);
     gguf_context* g = gguf_init_empty();
     std::vector<std::string> names;
-    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K})
+    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q1_0})
         for (const int64_t rows : {64, 40, 6}) {
             ggml_tensor* t = ggml_new_tensor_2d(ctx, type, 256, rows);
             names.push_back(std::string(ggml_type_name(type)) + "." + std::to_string(rows));
@@ -179,9 +179,22 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
                 const auto a = core_cpu_exact_rows::mul_rows(backend, plain.tensors.at(name), x.data(), n);
                 const auto b = core_cpu_exact_rows::mul_rows(backend, packed.tensors.at(name), x.data(), n);
                 REQUIRE(a.size() == b.size());
-                float worst = 0;
-                for (size_t i = 0; i < a.size(); ++i)
-                    worst = std::max(worst, std::fabs(a[i] - b[i]));
+                float worst = 0, plain_err = 0, packed_err = 0;
+                size_t at = 0;
+                for (size_t i = 0; i < a.size(); ++i) {
+                    const size_t rows = a.size() / (size_t)n;
+                    double exact = 0; // of the weights before quantization
+                    for (size_t k = 0; k < 256; ++k)
+                        exact += std::sin(0.37f * (float)(i % rows * 256 + k)) * 0.1f * (double)x[i / rows * 256 + k];
+                    plain_err = std::max(plain_err, (float)std::fabs(a[i] - exact));
+                    packed_err = std::max(packed_err, (float)std::fabs(b[i] - exact));
+                    if (std::fabs(a[i] - b[i]) > worst) {
+                        worst = std::fabs(a[i] - b[i]);
+                        at = i;
+                    }
+                }
+                INFO("at " << at << ": plain " << a[at] << " packed " << b[at] << "; largest error plain " << plain_err
+                           << " packed " << packed_err);
                 CHECK(worst < 0.02f);
             }
         core_gguf::free_weights(packed);

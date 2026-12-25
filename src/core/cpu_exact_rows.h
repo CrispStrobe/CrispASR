@@ -51,7 +51,9 @@ inline std::vector<float> mul_rows(ggml_backend_t backend, ggml_tensor* w, const
 
 // True when every row of a `rows`-row block has the same bits as that row alone,
 // for each 2-D weight. Null weights are skipped. The default of 15 rows takes the
-// kernels through their 8, 4 and single-row parts.
+// kernels through their 8, 4 and single-row parts. One row less is tried too: ARM
+// CPUs with i8mm multiply plain Q8_0 and Q4_0 weights by two rows at once, but only
+// if the count is even, and round differently then.
 inline bool blocks_match(ggml_backend_t backend, const std::vector<ggml_tensor*>& weights, int rows = 15) {
     bool any = false;
     for (ggml_tensor* w : weights) {
@@ -66,7 +68,9 @@ inline bool blocks_match(ggml_backend_t backend, const std::vector<ggml_tensor*>
             v = u * u * u * 4.0f;
         }
         const auto block = mul_rows(backend, w, x.data(), rows);
-        if (block.size() != m * rows)
+        const auto less = mul_rows(backend, w, x.data(), std::max(1, rows - 1));
+        if (block.size() != m * rows || less.empty() ||
+            std::memcmp(less.data(), block.data(), less.size() * sizeof(float)) != 0)
             return false;
         for (int i = 0; i < rows; i++) {
             const auto one = mul_rows(backend, w, x.data() + (size_t)i * n, 1);
@@ -86,7 +90,7 @@ inline int block_rows(ggml_backend_t backend, const std::vector<ggml_tensor*>& w
     if (blocks_match(backend, weights))
         return kBlockRows;
     // Unpacked F16 and F32 weights can differ at two rows already.
-    return blocks_match(backend, weights, kSafeRows) && blocks_match(backend, weights, 2) ? kSafeRows : 1;
+    return blocks_match(backend, weights, kSafeRows) ? kSafeRows : 1;
 }
 
 } // namespace core_cpu_exact_rows

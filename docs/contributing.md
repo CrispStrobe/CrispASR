@@ -1003,10 +1003,18 @@ Events and cancellation:
 - On a feature branch without a PR, run what you need by hand:
   `gh workflow run <file>.yml --ref <branch>`. Every push-triggered workflow
   keeps `workflow_dispatch`, and a dispatch skips no jobs.
-- On a PR, a newer push cancels the older run. Pushes to `main` and manual
-  runs each get their own concurrency group (`run_id`), so they are never
-  cancelled. Lint Deep is the exception: its ~90-minute cppcheck keeps one
-  running and one pending run.
+- A newer push to the same PR or to `main` cancels the older run. Lint Deep is
+  the exception: it keeps one running and one pending run, because a cancelled
+  run would store no results for the next.
+- Linux compile jobs share a compiler cache through `.github/actions/ccache`.
+  Only `main` saves it; PRs read what `main` saved last. Give each build
+  configuration its own `key`. The cache is separate per CPU type, so
+  `-march=native` builds are safe.
+- cppcheck keeps its results between runs and analyses only files whose
+  content, headers or options changed. The nightly run starts from nothing.
+- Every job waits for its own runner, and a job with `needs:` waits a second
+  time. Put checks that take seconds into one job, and add `needs:` only where
+  a job uses the result.
 - Jobs are gated by a `changes` job running `.github/scripts/ci_changes.py`.
   It fails open: a dispatch, a schedule, a new or force-pushed base, or any
   error runs everything. To change what counts as relevant, edit the
@@ -1240,7 +1248,20 @@ cmake --build build --target crispasr-lib
 diff before.txt after.txt && echo BIT-IDENTICAL
 ```
 
-For TTS backends the output is audio (not text), and diffusion
+For TTS backends, read the speech back with ASR. This is required for every change
+that can alter the samples:
+
+```bash
+python3 tools/tts_asr_roundtrip.py --backend yourmodel --auto-download \
+    --variant old:LD_LIBRARY_PATH=/path/to/old/libs --variant new:
+```
+
+It speaks fixed sentences (`--lang de`, `--lang ja`, ...), transcribes them and prints the
+error rate of each variant. It fails above 10 % or when the new variant is more than
+3 points worse than the first. A recognizer forgives wrong prosody and a hoarse voice, so
+this comes on top of the numeric comparison and does not replace it.
+
+The output is audio (not text), and diffusion
 samplers are stochastic, so a `diff` of two runs won't compare. The
 regression target is "audio cosine similarity vs the official
 model's output, with the same Gaussian noise pinned in both runs":

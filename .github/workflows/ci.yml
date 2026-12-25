@@ -142,6 +142,10 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-backend-dl
+
       - name: Configure (GGML_BACKEND_DL, as the CUDA packages are built)
         run: |
           cmake -S . -B build-dl -DCMAKE_BUILD_TYPE=Release \
@@ -195,6 +199,10 @@ jobs:
 
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++ libopenblas-dev
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-x86_64
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_OPENBLAS=ON -DCRISPASR_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
@@ -273,6 +281,10 @@ jobs:
 
       # Examples/server stay at their defaults: some tests link `common`, which
       # lives under examples/, so switching them off would break configure.
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-unit
+
       - name: Configure (tests ON)
         run: >
           cmake -S . -B build -G Ninja
@@ -460,6 +472,10 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++ clang libopenblas-dev
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-amr-fetch-${{ matrix.cxx }}
+
       - name: Configure (AMR FetchContent static) + assert gate enabled
         run: |
           cmake -S . -B build-amr \
@@ -501,6 +517,10 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++ libopenblas-dev
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-opus-fetch
+
       - name: Configure (Opus FetchContent static) + assert gate enabled
         run: |
           cmake -S . -B build-opus \
@@ -541,6 +561,10 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++ libopenblas-dev libopusfile-dev
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-asan-audio
+
       - name: Configure (ASan + UBSan)
         run: >
           cmake -S . -B build-asan
@@ -578,6 +602,10 @@ jobs:
 
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake clang libopenblas-dev libopusfile-dev
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-fuzz-smoke
 
       - name: Configure (fuzzer + ASan/UBSan, clang)
         env:
@@ -666,6 +694,10 @@ jobs:
           bash tools/ci-apt.sh install -y cmake g++ libvulkan-dev spirv-headers glslc || \
           bash tools/ci-apt.sh install -y cmake g++ libvulkan-dev spirv-headers glslang-tools || \
           bash tools/ci-apt.sh install -y cmake g++ libvulkan-dev spirv-headers shaderc
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-vulkan
 
       - name: Configure with Vulkan
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_VULKAN=ON -DCRISPASR_BUILD_TESTS=OFF

@@ -36,9 +36,11 @@ def source():
 #include <string>
 #include <sys/stat.h>
 #include <vector>
+#include <map>
+#include "core/ai_disclosure.h"
 #include "core/crispasr_env.h"
 struct whisper_params {
-    std::string tts_voice, tts_voice_dir, model, language, tts_instruct;
+    std::string tts_voice, tts_voice_dir, model, language, target_lang, tts_instruct;
     int tts_steps = 10, seed = 42, tts_speaker_id = 0, n_threads = 1, max_new_tokens = 0;
     bool max_new_tokens_explicit = false, no_prints = true;
     float tts_cfg_scale = 1.3;

@@ -29,34 +29,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
-  # Cheap gate: on a branch push, run the heavy job only when the BRANCH ITSELF
-  # changes a watched path (vs its merge-base with main). A rebase onto a main
-  # that touched CMakeLists.txt no longer queues one heavy run per branch.
-  # main, pull requests and manual dispatch always run. See the script's header.
-  scope:
-    if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    outputs:
-      relevant: ${{ steps.scope.outputs.relevant }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: scope
-        run: |
-          if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            git fetch --no-tags origin main || true   # no base -> script answers true
-            python3 .github/scripts/branch_touches_paths.py "$GITHUB_WORKFLOW_REF_PATH" origin/main >> "$GITHUB_OUTPUT" \
-              || echo "relevant=true" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GITHUB_WORKFLOW_REF_PATH: .github/workflows/win-dump-doc-verify.yml
-
   win-dump-doc-verify:
-    needs: scope
-    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
+    if: github.event.pull_request.draft != true
     runs-on: windows-2022
     timeout-minutes: 30
     steps:

@@ -38,14 +38,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
+  # One job for all languages: each contract takes about a minute, and a job of
+  # its own waited over an hour for a runner. The last step runs every contract
+  # even if one, or an SDK set-up, failed; the runner is strict about missing SDKs.
   contract:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [csharp, java, ruby, dart, wasm, go-rust]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -54,17 +53,13 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/setup-go@v5
-        if: matrix.language == 'go-rust'
         with:
           go-version-file: bindings/go/go.mod
       - uses: dtolnay/rust-toolchain@stable
-        if: matrix.language == 'go-rust'
       - uses: actions/setup-dotnet@v4
-        if: matrix.language == 'csharp'
         with:
           dotnet-version: '8.0.x'
       - uses: actions/setup-java@v4
-        if: matrix.language == 'java'
         with:
           distribution: temurin
           java-version: '17'
@@ -72,13 +67,11 @@ jobs:
       # cached, falls back to Google's Maven Central mirror, and is checked
       # against its pinned SHA-256 whichever source it came from.
       - name: Cache pinned JNA dependency
-        if: matrix.language == 'java'
         uses: actions/cache@v4
         with:
           path: ~/.cache/crispasr-jna
           key: jna-5.13.0
       - name: Fetch pinned JNA dependency
-        if: matrix.language == 'java'
         run: |
           jar="$HOME/.cache/crispasr-jna/jna-5.13.0.jar"
           sha=66d4f819a062a51a1d5627bffc23fac55d1677f0e0a1feba144aabdd670a64bb
@@ -96,26 +89,33 @@ jobs:
           echo "$sha  $jar" | sha256sum -c
           echo "CRISPASR_JNA_JAR=$jar" >> "$GITHUB_ENV"
       - uses: dart-lang/setup-dart@v1
-        if: matrix.language == 'dart'
         with:
           sdk: '3.12.1'
       - uses: ruby/setup-ruby@v1
-        if: matrix.language == 'ruby'
         with:
           ruby-version: '3.3'
       - uses: mymindstorm/setup-emsdk@v14
-        if: matrix.language == 'wasm'
         with:
           version: '6.0.2'
           actions-cache-folder: emsdk-6.0.2
       - name: Locate required browser for pthread dispatch checks
-        if: matrix.language == 'wasm'
         run: |
           browser_path="$(command -v google-chrome || command -v chromium)"
           test -x "$browser_path"
           "$browser_path" --version
           echo "CRISPASR_CHROME=$browser_path" >> "$GITHUB_ENV"
       - name: Compile and exercise actual wrapper adapters
+        if: ${{ !cancelled() }}
         env:
-          CRISPASR_GO_RACE: ${{ matrix.language == 'go-rust' && '1' || '0' }}
-        run: python3 tools/run-wrapper-contract.py ${{ matrix.language }}
+          CRISPASR_GO_RACE: '1'
+        run: |
+          failed=
+          for language in csharp java ruby dart wasm go-rust; do
+            echo "::group::$language"
+            python3 tools/run-wrapper-contract.py "$language" || failed="$failed $language"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::contract failed for:$failed"
+            exit 1
+          fi

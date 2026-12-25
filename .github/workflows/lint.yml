@@ -205,28 +205,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
-  # Per-job path gate. The workflow-level filter above decides whether Lint
-  # starts; this decides which of its jobs a change can actually affect, so a
-  # docs-only push no longer runs the ~15 min clang-tidy build. Fail-open:
-  # schedule / dispatch / new or force-pushed base / any error -> all true.
-  # readme-langs is not gated: it carries the generated-file drift checks.
-  changes:
+  # Every check that takes seconds, in one job. Each used to be a job of its own
+  # and waited about 90 minutes for a runner to work for 10 seconds. A failed
+  # step does not stop the ones after it (`!cancelled()`), so one run still
+  # reports every problem.
+  #
+  # The workflow-level filter above decides whether Lint starts; the filter step
+  # decides which checks a change can affect. Fail-open: schedule / dispatch /
+  # new or force-pushed base / any error -> all true. Checks of generated files
+  # are not gated.
+  checks:
     if: github.event.pull_request.draft != true
+    name: quick checks (style, generated files, bindings, docs)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      cpp: ${{ steps.filter.outputs.cpp }}
-      kaggle: ${{ steps.filter.outputs.kaggle }}
-      docs: ${{ steps.filter.outputs.docs }}
-      workflows: ${{ steps.filter.outputs.workflows }}
-      chat: ${{ steps.filter.outputs.chat }}
-      registry: ${{ steps.filter.outputs.registry }}
-      version: ${{ steps.filter.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           filter: blob:none
+      - name: Fetch the submodules without their history
+        run: git submodule update --init --recursive --depth 1
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install --quiet pyyaml 'huggingface_hub>=0.20'
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -298,20 +301,9 @@ jobs:
               - '.github/scripts/ci_changes.py'
         run: python3 .github/scripts/ci_changes.py >> "$GITHUB_OUTPUT"
 
-  # ---------------------------------------------------------------------------
-  # clang-format: style check (equivalent to black / ruff-format --check)
-  # ---------------------------------------------------------------------------
-  clang-format:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.cpp != 'false') && github.event.pull_request.draft != true }}"
-    name: clang-format (style)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
+      # clang-format: style check (equivalent to black / ruff-format --check)
       - name: Install clang-format
+        if: ${{ !cancelled() && steps.filter.outputs.cpp != 'false' }}
         # Pin the version so the same formatting verdict is produced here and
         # when contributors run `clang-format -i` locally. Version bumps
         # between 14 / 18 / 20 silently flip wrapping decisions and cause
@@ -321,6 +313,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-format-18
 
       - name: Check formatting
+        if: ${{ !cancelled() && steps.filter.outputs.cpp != 'false' }}
         # --dry-run: report diffs without touching files.
         # --Werror:  exit non-zero if any file would change.
         # Scope: project-owned C++ only — skip ggml/ and bindings/ (third-party).
@@ -346,219 +339,71 @@ jobs:
             exit 1
           fi
 
-  # ---------------------------------------------------------------------------
-  # clang-tidy: lint + type-checking + security (ruff-lint + mypy + bandit)
-  #
-  # We run tidy via the CMake `tidy` preset so it uses the same compile flags
-  # and include paths as the real build — this prevents false positives from
-  # missing system headers or wrong C++ standard.
-  # ---------------------------------------------------------------------------
-  clang-tidy:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.cpp != 'false') && github.event.pull_request.draft != true }}"
-    name: clang-tidy (lint / types / security)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - name: Install build tools + clang-tidy
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build clang clang-tidy
-
-      - name: Configure (tidy preset)
-        # The `tidy` preset sets CMAKE_CXX_CLANG_TIDY so every TU is analysed
-        # during the build step.  We use Clang as the compiler so that clang-tidy
-        # gets the same diagnostics as the compiler it was built alongside.
-        run: |
-          cmake --preset tidy \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -G Ninja \
-            -DCRISPASR_BUILD_TESTS=OFF \
-            -DCRISPASR_BUILD_EXAMPLES=ON
-
-      - name: Build (clang-tidy fires on each TU)
-        # tee the output so the full tidy log is visible in the Actions UI even
-        # when the build succeeds; the step fails if cmake --build exits non-zero.
-        run: |
-          set -o pipefail
-          cmake --build build-tidy --target crispasr-lib 2>&1 | tee tidy.log
-          grep -q 'warning:' tidy.log && echo "::warning::clang-tidy warnings found" || true
-  # ---------------------------------------------------------------------------
-  # README language metadata vs upstream model cards (regression catcher
-  # for issue #50: granite-4.1-plus / -nar / -3.3-2b copy-pasted `ja` into
-  # the language column from a base row that DID support Japanese, and
-  # nothing in lint or test caught the drift). Fetches each HF model link
-  # in the README's model table and asserts our language column matches
-  # the upstream card's `language:` frontmatter.
-  # ---------------------------------------------------------------------------
-  # ---------------------------------------------------------------------------
-  # Every tools/kaggle/<kernel>/ bundles its own kaggle_harness.py as the
-  # clone-failure fallback (CPU workers have no internet). Nothing kept them in
-  # sync: on 2026-07-20 there were 4 distinct versions across 53 files. The
-  # drift only bites when the in-kernel git clone fails, so it stays invisible
-  # until the one run that needs the fallback. Pure file hashing — no build.
-  # ---------------------------------------------------------------------------
-  kaggle-harness-sync:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.kaggle != 'false') && github.event.pull_request.draft != true }}"
-    name: kaggle_harness bundled-copy sync
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - name: Check bundled harness copies match canonical
-        run: python tools/check-kaggle-harness-sync.py
-
-  # Markdown anchors rot silently: a heading is reworded, every link to it keeps
-  # rendering, and the only symptom is that clicking does nothing. One pass found
-  # six dead ones — three in the README pointing at a renamed TTS section, two at
-  # content that had moved into docs/, and one that had simply mis-derived the
-  # slug of a heading containing both an em-dash and a `--flag`. That last is why
-  # this is a script and not a careful reader.
-  doc-anchors:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.docs != 'false') && github.event.pull_request.draft != true }}"
-    name: doc anchors resolve
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - name: Every in-repo #fragment points at a real heading
-        run: python tools/check-doc-anchors.py
-
-  # A mechanical rewrite put `#include "core/ggml_cpu_backend.h"` after the
-  # first include already in each file, which in seven of them was inside a
-  # conditional — `#ifndef _WIN32`, `#ifdef __APPLE__`, `HAVE_ACCELERATE`. Every
-  # use of the namespace is at top level, so it compiled on macOS (where all of
-  # those hold) and failed on Windows. No local build can catch that: the guards
-  # hiding it are the ones satisfied on the machine doing the building. This
-  # reads the conditional nesting instead of evaluating it, so one run covers
-  # every platform.
-  cpu-backend-include:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.cpp != 'false') && github.event.pull_request.draft != true }}"
-    name: core_cpu_backend header reachable everywhere
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      # A mechanical rewrite put `#include "core/ggml_cpu_backend.h"` after the
+      # first include already in each file, which in seven of them was inside a
+      # conditional — `#ifndef _WIN32`, `#ifdef __APPLE__`, `HAVE_ACCELERATE`. Every
+      # use of the namespace is at top level, so it compiled on macOS (where all of
+      # those hold) and failed on Windows. No local build can catch that: the guards
+      # hiding it are the ones satisfied on the machine doing the building. This
+      # reads the conditional nesting instead of evaluating it, so one run covers
+      # every platform.
       # Quoted: the '::' followed by a space would otherwise read as a nested
       # YAML mapping and the whole workflow stops parsing.
       - name: 'Every core_cpu_backend:: user includes the header unconditionally'
+        if: ${{ !cancelled() && steps.filter.outputs.cpp != 'false' }}
         run: python tools/check-cpu-backend-include.py
 
-  # #342 asks for the three Windows CUDA runtime DLLs as separate downloads, so
-  # a release that only changed CrispASR does not force everyone to re-fetch
-  # them. It was implemented for the CLI package and missed on the dev-lib one —
-  # which at 874 MB is the largest asset we publish, i.e. exactly the download
-  # the request is about. Two surfaces, one fixed, no way to notice. release.yml
-  # only executes on a tag push, so a packaging mistake first appears IN the
-  # release; this runs at PR time instead.
-  cuda-split-packaging:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.workflows != 'false') && github.event.pull_request.draft != true }}"
-    name: CUDA runtime ships split from every package
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - run: pip install --quiet pyyaml
+      # #342 asks for the three Windows CUDA runtime DLLs as separate downloads, so
+      # a release that only changed CrispASR does not force everyone to re-fetch
+      # them. It was implemented for the CLI package and missed on the dev-lib one —
+      # which at 874 MB is the largest asset we publish, i.e. exactly the download
+      # the request is about. Two surfaces, one fixed, no way to notice. release.yml
+      # only executes on a tag push, so a packaging mistake first appears IN the
+      # release; this runs at PR time instead.
       - name: Every CUDA-bundling job also ships a split archive
+        if: ${{ !cancelled() && steps.filter.outputs.workflows != 'false' }}
         run: python tools/check-cuda-split-packaging.py
 
-  # include/crispasr_chat.h is hand-mirrored into five languages and CI compiles
-  # one of them: bindings-go.yml is the only binding workflow reaching the chat
-  # surface, bindings/java is built only by build.yml (PR filter: ggml /
-  # .gitmodules), and there is no PR-time cargo, dart or Java job. So an entry
-  # point could land bound in Go and missing from the other four with every
-  # required check green. Text-level drift check, no toolchain, runs in seconds.
-  chat-binding-coverage:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.chat != 'false') && github.event.pull_request.draft != true }}"
-    name: chat ABI bound by every binding
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      # include/crispasr_chat.h is hand-mirrored into five languages and CI compiles
+      # one of them: bindings-go.yml is the only binding workflow reaching the chat
+      # surface, bindings/java is built only by build.yml (PR filter: ggml /
+      # .gitmodules), and there is no PR-time cargo, dart or Java job. So an entry
+      # point could land bound in Go and missing from the other four with every
+      # required check green. Text-level drift check, no toolchain, runs in seconds.
       - name: Every chat entry point is bound in all five bindings
+        if: ${{ !cancelled() && steps.filter.outputs.chat != 'false' }}
         run: |
           python tools/check-chat-binding-coverage.py
           python tools/check-python-api-coverage.py
 
-  # The wiring audit checks a registry ROW EXISTS; nothing checked the URL
-  # resolves. A registry entry naming a HuggingFace repo that had never been
-  # created shipped to main and `-m auto` would have 404'd (tabcnn, 2026-07-20).
-  # Network-dependent and third-party, so soft-fire like readme-langs: a flaky
-  # HF API should not block a PR.
-  registry-urls:
-    name: model-registry URLs resolve
-    runs-on: ubuntu-latest
-    needs: changes
-    if: "${{ (!cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.registry != 'false') && github.event.pull_request.draft != true }}"
-    steps:
-      - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
-      - name: HEAD every registry download URL
-        run: python tools/check-registry-urls.py --jobs 8 --timeout 25
-
-  # Release tooling only ever ran at release time, so its bugs stayed invisible
-  # until a release was half-published: v0.8.24 was first tagged with
-  # crispasr.__version__ still reading 0.8.23 (bump-version.sh's staged file list
-  # had drifted from sync-version.py), and 0.8.23 never reached pub.dev at all
-  # because the Flutter CHANGELOG lacked its version. Both are now a red check on
-  # the commit that causes them. No network, no models — a few seconds.
-  release-consistency:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.version != 'false') && github.event.pull_request.draft != true }}"
-    name: version files agree with VERSION
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      # Release tooling only ever ran at release time, so its bugs stayed invisible
+      # until a release was half-published: v0.8.24 was first tagged with
+      # crispasr.__version__ still reading 0.8.23 (bump-version.sh's staged file list
+      # had drifted from sync-version.py), and 0.8.23 never reached pub.dev at all
+      # because the Flutter CHANGELOG lacked its version. Both are now a red check on
+      # the commit that causes them. No network, no models — a few seconds.
       - name: Every versioned file matches VERSION
+        if: ${{ !cancelled() && steps.filter.outputs.version != 'false' }}
         run: python scripts/sync-version.py --check
 
-  readme-langs:
-    if: github.event.pull_request.draft != true
-    name: README language metadata
-    runs-on: ubuntu-latest
-    # Soft-fire on schedule + push to main so a flaky HF API doesn't
-    # block PRs. The job is best-effort: missing upstream metadata or
-    # network errors degrade to "skip" without failing the lint.
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
+      # Every tools/kaggle/<kernel>/ bundles its own kaggle_harness.py as the
+      # clone-failure fallback (CPU workers have no internet). Nothing kept them in
+      # sync: on 2026-07-20 there were 4 distinct versions across 53 files. The
+      # drift only bites when the in-kernel git clone fails, so it stays invisible
+      # until the one run that needs the fallback. Pure file hashing — no build.
+      - name: Check bundled harness copies match canonical
+        if: ${{ !cancelled() && steps.filter.outputs.kaggle != 'false' }}
+        run: python tools/check-kaggle-harness-sync.py
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
+      # Markdown anchors rot silently: a heading is reworded, every link to it keeps
+      # rendering, and the only symptom is that clicking does nothing. One pass found
+      # six dead ones — three in the README pointing at a renamed TTS section, two at
+      # content that had moved into docs/, and one that had simply mis-derived the
+      # slug of a heading containing both an em-dash and a `--flag`. That last is why
+      # this is a script and not a careful reader.
+      - name: 'Every in-repo #fragment points at a real heading'
+        if: ${{ !cancelled() && steps.filter.outputs.docs != 'false' }}
+        run: python tools/check-doc-anchors.py
 
       # BEFORE the network-dependent step on purpose: this check is hermetic, and
       # a flaky HF call in a later step must not be able to stop it from running.
@@ -566,17 +411,19 @@ jobs:
       # section shifts them; an index that silently points at the wrong lesson is
       # worse than no index, so this is a hard gate, not an advisory.
       - name: Check LEARNINGS.md index is current
+        if: ${{ !cancelled() }}
         run: python tools/gen-learnings-index.py --check
 
       - name: Check feature matrix and documentation counts are current
+        if: ${{ !cancelled() }}
         run: python tools/gen-feature-matrix.py --check
 
       # Also hermetic, also before the network step. release.yml is the least
       # exercised code here — a tag push is its first execution — so its static
       # shell errors have to be caught somewhere that runs on every commit.
       - name: Lint shell in workflow run blocks
+        if: ${{ !cancelled() }}
         run: |
-          pip install --quiet pyyaml
           python tools/check-workflow-run-blocks.py
           # #374: the shipped Windows CUDA .exe was built with -march=native on a
           # runner that has AVX-512, so it SIGILL'd on every CPU without it. Nine
@@ -595,6 +442,7 @@ jobs:
       # worse than not exposing them at all. Needs a built crispasr; the step is
       # skipped (loudly) when one is not present in this job.
       - name: Check backend capability table is current
+        if: ${{ !cancelled() }}
         run: |
           if [ -x build/bin/crispasr ]; then
             python tools/gen-backend-caps-table.py --check --crispasr build/bin/crispasr
@@ -603,9 +451,11 @@ jobs:
           fi
 
       - name: Check OmniVoice language table is current
+        if: ${{ !cancelled() }}
         run: python tools/gen-omnivoice-lang-map.py --check
 
       - name: Check OmniVoice instruct table is current
+        if: ${{ !cancelled() }}
         run: python tools/gen-omnivoice-instruct-map.py --check
 
       # The duration weights decide how many frames an utterance gets, and
@@ -613,29 +463,122 @@ jobs:
       # speech rather than erroring. The previous hand-written classifier
       # disagreed with upstream on 1110 codepoints (#363).
       - name: Check OmniVoice duration table is current
+        if: ${{ !cancelled() }}
         run: python tools/gen-omnivoice-duration-table.py --check
-
-      - name: Install huggingface_hub
-        run: pip install --quiet 'huggingface_hub>=0.20'
 
       # Advisory only — prints a NOTE and exits 0 when upstream moves. Whether to
       # take a new revision is a judgement call (a changed id for an existing
       # language would alter what callers synthesise), so it must not auto-fail.
       - name: Report OmniVoice upstream language-map drift
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: python tools/gen-omnivoice-lang-map.py --check-upstream
 
       - name: Report OmniVoice upstream duration-table drift
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: python tools/gen-omnivoice-duration-table.py --check-upstream
 
       - name: Report OmniVoice upstream instruct-map drift
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: python tools/gen-omnivoice-instruct-map.py --check-upstream
 
+      # README language metadata vs upstream model cards (regression catcher
+      # for issue #50: granite-4.1-plus / -nar / -3.3-2b copy-pasted `ja` into
+      # the language column from a base row that DID support Japanese, and
+      # nothing in lint or test caught the drift). Fetches each HF model link
+      # in the README's model table and asserts our language column matches
+      # the upstream card's `language:` frontmatter.
       - name: Check README language columns vs HF cards
+        if: ${{ !cancelled() }}
         env:
           # Authenticated requests get higher rate limits; the secret is
           # optional — anonymous hits work for public repos.
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python tools/check-readme-langs.py
+
+      # The wiring audit checks a registry ROW EXISTS; nothing checked the URL
+      # resolves. A registry entry naming a HuggingFace repo that had never been
+      # created shipped to main and `-m auto` would have 404'd (tabcnn, 2026-07-20).
+      # Network-dependent and third-party, so soft-fire like readme-langs: a flaky
+      # HF API should not block a PR.
+      - name: HEAD every registry download URL
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.filter.outputs.registry != 'false' }}
+        run: python tools/check-registry-urls.py --jobs 8 --timeout 25
+
+  # ---------------------------------------------------------------------------
+  # clang-tidy: lint + type-checking + security (ruff-lint + mypy + bandit)
+  #
+  # We run tidy via the CMake `tidy` preset so it uses the same compile flags
+  # and include paths as the real build — this prevents false positives from
+  # missing system headers or wrong C++ standard.
+  # ---------------------------------------------------------------------------
+  clang-tidy:
+    if: github.event.pull_request.draft != true
+    name: clang-tidy (lint / types / security)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      # The same `cpp` list as in the job above. Reading it from there would make
+      # this job wait for a runner twice.
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          FILTERS: |
+            cpp:
+              - '**.c'
+              - '**.cc'
+              - '**.cpp'
+              - '**.h'
+              - '**.hpp'
+              - '**.m'
+              - '**.mm'
+              - '.clang-format'
+              - '.clang-tidy'
+              - '**/CMakeLists.txt'
+              - 'CMakePresets.json'
+              - 'cmake/**'
+              - 'ggml'
+              - 'tools/check-cpu-backend-include.py'
+              - '.github/workflows/lint.yml'
+              - '.github/scripts/ci_changes.py'
+        run: python3 .github/scripts/ci_changes.py >> "$GITHUB_OUTPUT"
+      - name: Fetch the submodules without their history
+        if: ${{ steps.filter.outputs.cpp != 'false' }}
+        run: git submodule update --init --recursive --depth 1
+
+      - name: Install build tools + clang-tidy
+        if: ${{ steps.filter.outputs.cpp != 'false' }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang clang-tidy
+
+      - name: Configure (tidy preset)
+        if: ${{ steps.filter.outputs.cpp != 'false' }}
+        # The `tidy` preset sets CMAKE_CXX_CLANG_TIDY so every TU is analysed
+        # during the build step.  We use Clang as the compiler so that clang-tidy
+        # gets the same diagnostics as the compiler it was built alongside.
+        run: |
+          cmake --preset tidy \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -G Ninja \
+            -DCRISPASR_BUILD_TESTS=OFF \
+            -DCRISPASR_BUILD_EXAMPLES=ON
+
+      - name: Build (clang-tidy fires on each TU)
+        if: ${{ steps.filter.outputs.cpp != 'false' }}
+        # tee the output so the full tidy log is visible in the Actions UI even
+        # when the build succeeds; the step fails if cmake --build exits non-zero.
+        run: |
+          set -o pipefail
+          cmake --build build-tidy --target crispasr-lib 2>&1 | tee tidy.log
+          grep -q 'warning:' tidy.log && echo "::warning::clang-tidy warnings found" || true
