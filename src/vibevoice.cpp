@@ -18,6 +18,8 @@
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/cpu_convnext.h"
+#include "core/vibevoice_draft.h"
 #include "core/vibevoice_tts_tokenizer.h"
 #include "core/vibevoice_tts_generation.h"
 #include "core/vibevoice_asr_prompt.h"
@@ -740,11 +742,14 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
                                   ggml_tensor* dw_conv_b, ggml_tensor* gamma, ggml_tensor* ffn_norm_w,
                                   ggml_tensor* ffn_up_w, ggml_tensor* ffn_up_b, ggml_tensor* ffn_down_w,
                                   ggml_tensor* ffn_down_b, ggml_tensor* ffn_gamma,
-                                  vibevoice_codec_stream* stream = nullptr) {
+                                  vibevoice_codec_stream* stream = nullptr, bool cpu_ops = false) {
     // Mixer path
     ggml_tensor* residual = x;
     ggml_tensor* h = build_conv_rms_norm(ctx, x, norm_w);
-    h = build_causal_dw_conv1d(ctx, h, dw_conv_w, dw_conv_b, stream);
+    if (cpu_ops && core_cpu_convnext::dw_conv_supported(dw_conv_w, dw_conv_b))
+        h = core_cpu_convnext::causal_dw_conv(ctx, h, dw_conv_w, dw_conv_b);
+    else
+        h = build_causal_dw_conv1d(ctx, h, dw_conv_w, dw_conv_b, stream);
     if (gamma) {
         if (h->ne[0] != gamma->ne[0])
             fprintf(stderr, "  BUG: gamma shape mismatch: h=[%lld,%lld] gamma=[%lld]\n", (long long)h->ne[0],
@@ -788,7 +793,7 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
         const char* v = getenv("CRISPASR_VIBEVOICE_GELU_TANH");
         return v && v[0] == '1';
     }();
-    h = gelu_tanh ? ggml_gelu(ctx, h) : ggml_gelu_erf(ctx, h);
+    h = gelu_tanh ? ggml_gelu(ctx, h) : cpu_ops ? core_cpu_convnext::gelu_erf(ctx, h) : ggml_gelu_erf(ctx, h);
     h = ggml_mul_mat(ctx, ffn_down_w, h); // [C_ffn, C] @ [C_ffn, T] → [C, T]
     if (ffn_down_b)
         h = ggml_add(ctx, h, ffn_down_b);
@@ -808,6 +813,17 @@ static ggml_tensor* build_block1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
 // Input: [1, T] mono audio → Output: [vae_dim, T_out] mean
 // Defined below; used by the per-layer encoder taps.
 static void vibevoice_dump_f32(const char* dir, const char* name, const float* data, size_t n);
+
+static bool vibevoice_enc_should_use_cpu(vibevoice_context* ctx);
+
+// The core/cpu_convnext.h ops, for an encoder graph that runs on the CPU.
+// CRISPASR_VIBEVOICE_ENC_CPU_OPS=0 keeps the ggml ops.
+static bool vibevoice_enc_cpu_ops(vibevoice_context* ctx) {
+    const char* e = crispasr_env::get("CRISPASR_VIBEVOICE_ENC_CPU_OPS");
+    if (e && strcmp(e, "0") == 0)
+        return false;
+    return core_cpu_backend::is_cpu(ctx->backend) || vibevoice_enc_should_use_cpu(ctx);
+}
 
 static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const char* prefix, int n_samples,
                                                   vibevoice_codec_stream* stream = nullptr,
@@ -846,6 +862,7 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
     // Downsample layers + stages
     // ratios are REVERSED in the encoder: config [8,5,5,4,2,2] → encoder [2,2,4,5,5,8]
     std::vector<int> ratios(hp.encoder_ratios.rbegin(), hp.encoder_ratios.rend());
+    const bool cpu_ops = !stream && vibevoice_enc_cpu_ops(ctx);
 
     for (int si = 0; si < hp.n_encoder_stages; si++) {
         // Downsample
@@ -881,7 +898,8 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
                               G(std::string(base) + ".dw_conv.bias"), G(std::string(base) + ".gamma"),
                               G(std::string(base) + ".ffn_ln.weight"), G(std::string(base) + ".ffn.up.weight"),
                               G(std::string(base) + ".ffn.up.bias"), G(std::string(base) + ".ffn.down.weight"),
-                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream);
+                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream,
+                              cpu_ops);
         }
         if (dump_layers) {
             char sn[64];
@@ -1598,7 +1616,8 @@ static std::vector<int32_t> tokenize_text_bpe_vocab_rank(const vibevoice_model& 
 // Shared Qwen2 decoder used by batch ASR and the native streaming session.
 // The active KV tensors belong either to the context (batch) or are swapped in
 // from a stream for the duration of one serialized decoder call.
-static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, int n_tokens, int n_past) {
+// The output holds logits for the last `n_logits` of the n_tokens inputs.
+static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, int n_tokens, int n_past, int n_logits) {
     auto& m = ctx->model;
     auto& hp = m.hp;
     auto G = [&](const std::string& name) -> ggml_tensor* {
@@ -1640,6 +1659,8 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
         /*gqa_mode*/ core_attn::GQA_NATIVE,
         /*rope_type*/ GGML_ROPE_TYPE_NEOX, // Qwen2 uses NEOX RoPE
     };
+
+    const bool view_kv = core_attn::view_kv_enabled(ctx->backend, "CRISPASR_VIBEVOICE_VIEW_KV");
 
     ggml_tensor* cur = embeds;
     for (int il = 0; il < hp.n_lm_layers; il++) {
@@ -1705,16 +1726,22 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
             ggml_build_forward_expand(gf, ggml_cpy(ctx0, K_perm, k_view));
             ggml_build_forward_expand(gf, ggml_cpy(ctx0, V_perm, v_view));
 
-            // Read full K, V from cache
-            ggml_tensor* Kfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, ctx->kv_k, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_k->nb[1],
-                                             ctx->kv_k->nb[2], (size_t)il * ctx->kv_k->nb[3]));
-            ggml_tensor* Vfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, ctx->kv_v, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_v->nb[1],
-                                             ctx->kv_v->nb[2], (size_t)il * ctx->kv_v->nb[3]));
+            // Read full K, V from cache. flash_attn_ext takes the strided
+            // views as they are; without view_kv every step copies the whole
+            // history of every layer first.
+            ggml_tensor* Kfull = ggml_view_3d(ctx0, ctx->kv_k, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_k->nb[1],
+                                              ctx->kv_k->nb[2], (size_t)il * ctx->kv_k->nb[3]);
+            ggml_tensor* Vfull = ggml_view_3d(ctx0, ctx->kv_v, kvp.head_dim, Lk, kvp.n_kv_heads, ctx->kv_v->nb[1],
+                                              ctx->kv_v->nb[2], (size_t)il * ctx->kv_v->nb[3]);
+            if (!view_kv) {
+                Kfull = ggml_cont(ctx0, Kfull);
+                Vfull = ggml_cont(ctx0, Vfull);
+            }
 
-            // Permute Q for flash-attn: [hd, T, nh]
-            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+            // Permute Q for flash-attn: [hd, T, nh]. One row has the same
+            // layout either way, so it needs no copy.
+            Q = view_kv && T_cur == 1 ? ggml_reshape_3d(ctx0, Q, kvp.head_dim, 1, kvp.n_heads)
+                                      : ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
 
             // Flash attention (native GQA).
             //
@@ -1778,10 +1805,8 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
 
     // LM head: VibeVoice-ASR-7B has a SEPARATE lm_head.weight (not tied to tok_emb).
     // Fall back to tok_emb if lm_head is absent (older 1.5B converts may tie).
-    if (n_tokens > 1) {
-        cur = ggml_view_1d(ctx0, cur, hp.d_lm, (size_t)(n_tokens - 1) * hp.d_lm * sizeof(float));
-        cur = ggml_reshape_2d(ctx0, cur, hp.d_lm, 1);
-    }
+    if (n_logits < n_tokens)
+        cur = ggml_view_2d(ctx0, cur, hp.d_lm, n_logits, cur->nb[1], (size_t)(n_tokens - n_logits) * cur->nb[1]);
     ggml_tensor* lm_head_w = G("lm_head.weight");
     if (!lm_head_w)
         lm_head_w = G("lm.tok_emb.weight");
@@ -1793,8 +1818,9 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
     return gf;
 }
 
+// `logits` receives (vocab, n_logits), for the last n_logits inputs.
 static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embeds, int n_tokens, int n_past,
-                                      std::vector<float>& logits) {
+                                      std::vector<float>& logits, int n_logits = 1) {
     auto& hp = ctx->model.hp;
 
     std::vector<int32_t> positions(n_tokens);
@@ -1812,7 +1838,7 @@ static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embed
                     mask[(size_t)q * Lk + k] = neg_inf;
     }
 
-    ggml_cgraph* gf = vibevoice_build_asr_decoder_graph(ctx, n_tokens, n_past);
+    ggml_cgraph* gf = vibevoice_build_asr_decoder_graph(ctx, n_tokens, n_past, n_logits);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
         return false;
@@ -1829,10 +1855,15 @@ static bool vibevoice_run_asr_decoder(vibevoice_context* ctx, const float* embed
         return false;
 
     ggml_tensor* lt = ggml_graph_get_tensor(gf, "logits");
-    int V = (int)lt->ne[0];
-    logits.resize(V);
-    ggml_backend_tensor_get(lt, logits.data(), 0, V * sizeof(float));
+    logits.resize((size_t)ggml_nelements(lt));
+    ggml_backend_tensor_get(lt, logits.data(), 0, logits.size() * sizeof(float));
     return true;
+}
+
+// CRISPASR_VIBEVOICE_ASR_DRAFT=0 decodes one token per pass.
+static bool vibevoice_asr_draft_enabled() {
+    const char* e = crispasr_env::get("CRISPASR_VIBEVOICE_ASR_DRAFT");
+    return !(e && strcmp(e, "0") == 0);
 }
 
 // Internal: shared implementation for `vibevoice_transcribe` and
@@ -1992,7 +2023,7 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
         // `... extra info: {context}` does.
         suffix_tokens = vvp::suffix_context_head(dur_str);
         const std::string spaced = " " + context_trimmed;
-        auto ctx_ids = !m.merge_rank.empty() ? core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, spaced)
+        auto ctx_ids = !m.merge_rank.empty() ? core_bpe::tokenize_qwen(m.token_to_id, m.merge_rank, spaced)
                                              : tokenize_text_bpe_vocab_rank(m, spaced);
         suffix_tokens.insert(suffix_tokens.end(), ctx_ids.begin(), ctx_ids.end());
         const auto tail = plain_prompt ? vvp::suffix_context_tail_plain() : vvp::suffix_context_tail();
@@ -2083,8 +2114,9 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     ctx->kv_n_used = 0;
 
     // 8. Qwen2 decoder graph is shared with native streaming.
-    auto run_decoder = [&](const float* embeds, int n_tokens, int n_past, std::vector<float>& logits) {
-        return vibevoice_run_asr_decoder(ctx, embeds, n_tokens, n_past, logits);
+    auto run_decoder = [&](const float* embeds, int n_tokens, int n_past, std::vector<float>& logits,
+                           int n_logits = 1) {
+        return vibevoice_run_asr_decoder(ctx, embeds, n_tokens, n_past, logits, n_logits);
     };
 
     // 9. Prefill
@@ -2092,9 +2124,12 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
         fprintf(stderr, "vibevoice: prefilling %d tokens...\n", prefix_len);
 
     std::vector<float> logits;
-    if (!run_decoder(prefix_embeds.data(), prefix_len, 0, logits)) {
-        fprintf(stderr, "vibevoice: prefill failed\n");
-        return nullptr;
+    {
+        vibevoice_bench_stage _bs("asr_prefill");
+        if (!run_decoder(prefix_embeds.data(), prefix_len, 0, logits)) {
+            fprintf(stderr, "vibevoice: prefill failed\n");
+            return nullptr;
+        }
     }
     ctx->kv_n_used = prefix_len;
     vibevoice_dump_f32(dump_dir, "prefill_logits", logits.data(), logits.size());
@@ -2164,31 +2199,63 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     if (ctx->params.verbosity >= 2)
         fprintf(stderr, "  prefill → token=%d\n", cur_token);
 
-    for (int step = 0; step < max_gen && !is_stop(cur_token); step++) {
-        const int32_t tid = cur_token;
-        std::vector<float> tok_emb = run_token_embedding_lookup(ctx, &tid, 1);
-        if (tok_emb.size() != (size_t)hp.d_lm)
-            break;
+    // Each pass takes the newest token plus a guess at what follows it, and
+    // returns logits after every one of them. Rows are picked in order; the
+    // first that disagrees with the guess ends the pass, and the next pass
+    // overwrites the cache behind it.
+    const bool use_draft = vibevoice_asr_draft_enabled();
+    core_vibevoice::AnswerDrafter drafter(m.token_to_id);
+    auto feed_drafter = [&](int tok) {
+        if (use_draft && tok >= 0 && tok < (int)m.vocab.size())
+            drafter.accept(tok, m.vocab[tok]);
+    };
+    if (!is_stop(cur_token))
+        feed_drafter(cur_token);
 
-        int n_past = prefix_len + step;
-        if (!run_decoder(tok_emb.data(), 1, n_past, logits))
-            break;
-        if (step < 4) {
-            char name[64];
-            snprintf(name, sizeof(name), "step_%03d_logits", step);
-            vibevoice_dump_f32(dump_dir, name, logits.data(), logits.size());
+    int n_passes = 0;
+    {
+        vibevoice_bench_stage _bs("asr_decode");
+        std::vector<float> row;
+        for (int step = 0; step < max_gen && !is_stop(cur_token);) {
+            std::vector<int32_t> batch = {cur_token};
+            if (use_draft) {
+                const std::vector<int32_t> guess = drafter.draft();
+                batch.insert(batch.end(), guess.begin(), guess.end());
+                batch.resize(std::min(batch.size(), (size_t)(max_gen - step)));
+            }
+            const int n_batch = (int)batch.size();
+            std::vector<float> tok_emb = run_token_embedding_lookup(ctx, batch.data(), n_batch);
+            if (tok_emb.size() != (size_t)n_batch * hp.d_lm)
+                break;
+            if (!run_decoder(tok_emb.data(), n_batch, prefix_len + step, logits, n_batch))
+                break;
+            n_passes++;
+
+            const size_t n_vocab = logits.size() / (size_t)n_batch;
+            for (int r = 0; r < n_batch; r++) {
+                row.assign(logits.begin() + (ptrdiff_t)(r * n_vocab), logits.begin() + (ptrdiff_t)((r + 1) * n_vocab));
+                if (step < 4) {
+                    char name[64];
+                    snprintf(name, sizeof(name), "step_%03d_logits", step);
+                    vibevoice_dump_f32(dump_dir, name, row.data(), row.size());
+                }
+
+                cur_token = pick(row, capture_probs ? &prob : nullptr);
+                step++;
+                if (is_stop(cur_token))
+                    break;
+                output_tokens.push_back(cur_token);
+                count_token(cur_token);
+                feed_drafter(cur_token);
+                if (capture_probs)
+                    output_probs.push_back(prob);
+
+                if (ctx->params.verbosity >= 2 && step <= 5)
+                    fprintf(stderr, "  gen %d: token=%d\n", step - 1, cur_token);
+                if (r + 1 < n_batch && cur_token != batch[r + 1])
+                    break;
+            }
         }
-
-        cur_token = pick(logits, capture_probs ? &prob : nullptr);
-        if (is_stop(cur_token))
-            break;
-        output_tokens.push_back(cur_token);
-        count_token(cur_token);
-        if (capture_probs)
-            output_probs.push_back(prob);
-
-        if (ctx->params.verbosity >= 2 && step < 5)
-            fprintf(stderr, "  gen %d: token=%d\n", step, cur_token);
     }
     if (capture_probs) {
         out_token_ids->assign(output_tokens.begin(), output_tokens.end());
@@ -2196,7 +2263,7 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
     }
 
     if (ctx->params.verbosity >= 1)
-        fprintf(stderr, "vibevoice: generated %d tokens\n", (int)output_tokens.size());
+        fprintf(stderr, "vibevoice: generated %d tokens in %d passes\n", (int)output_tokens.size(), n_passes);
     if (!output_tokens.empty()) {
         std::vector<int32_t> output_ids(output_tokens.begin(), output_tokens.end());
         vibevoice_dump_i32(dump_dir, "generated_ids", output_ids.data(), output_ids.size());
@@ -3828,7 +3895,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
     std::vector<int32_t> text_ids;
     if (!m.token_to_id.empty()) {
         if (!m.merge_rank.empty())
-            text_ids = core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, std::string(text));
+            text_ids = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, std::string(text));
         else
             text_ids = tokenize_text_bpe_vocab_rank(m, std::string(text));
         std::string nl = core_bpe::bytes_to_unicode("\n", 1);

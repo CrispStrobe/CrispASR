@@ -119,7 +119,15 @@ struct moss_tts_synth_params {
     const char* language;    // may be null
     const char* instruction; // may be null
 };
+// MOSS-TTS-v1.5's settings, whatever model is loaded.
 struct moss_tts_synth_params moss_tts_synth_default_params(void);
+
+// True for MOSS-VoiceGenerator (1.7B, 16 codebooks): it makes up a voice from
+// moss_tts_synth_params.instruction and has no language input.
+bool moss_tts_is_voice_generator(const struct moss_tts_context* ctx);
+
+// The settings the loaded model's authors recommend.
+struct moss_tts_synth_params moss_tts_model_synth_params(const struct moss_tts_context* ctx);
 
 // Synthesize speech for `text`. Returns a malloc'd F32 mono waveform @
 // sampling_rate and sets *out_n_samples. Requires a codec (returns null with

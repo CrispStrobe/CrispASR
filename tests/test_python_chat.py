@@ -114,9 +114,11 @@ class TestChatSymbols(unittest.TestCase):
     SYMBOLS = [
         "crispasr_chat_ai_disclosure_text",
         "crispasr_chat_close",
+        "crispasr_chat_complete_many",
         "crispasr_chat_complete_stream",
         "crispasr_chat_count_tokens",
         "crispasr_chat_generate",
+        "crispasr_chat_generate_many",
         "crispasr_chat_generate_params_default",
         "crispasr_chat_generate_stream",
         "crispasr_chat_memory_estimate",
@@ -410,6 +412,77 @@ class TestChatCallbackLifetime(unittest.TestCase):
         chat.generate_stream(USER, lambda _t: None, should_continue=lambda: True)
         chat.generate_stream(USER, lambda _t: None, should_continue=lambda: True)
         self.assertEqual(lib.calls, 2)
+
+
+class _ManyChatLib(_FakeChatLib):
+    """A fake batched entry point: replies ``<index>:<content>``, gives a
+    message "too long" no reply, and counts the strings still to be freed."""
+
+    def __init__(self):
+        super().__init__()
+        self.live = {}
+        self.parallel = []
+
+    def crispasr_chat_generate_many(self, _handle, msgs, n, parallel, params, out, err):
+        return self._answer([msgs[i].content for i in range(n)], parallel, out, err)
+
+    def crispasr_chat_complete_many(self, _handle, prompts, n, parallel, params, out, err):
+        if any(not prompts[i] for i in range(n)):
+            err._obj.code = 21
+            err._obj.message = b"empty prompt"
+            return 21
+        return self._answer([prompts[i] for i in range(n)], parallel, out, err)
+
+    def _answer(self, texts, parallel, out, err):
+        self.parallel.append(parallel)
+        if not 1 <= parallel <= 64:
+            err._obj.code = 1
+            err._obj.message = b"n_parallel must be 1-64"
+            return 1
+        for i, text in enumerate(texts):
+            if text == b"too long":
+                continue
+            buf = ctypes.create_string_buffer(b"%d:%s" % (i, text))
+            out[i] = ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))
+            self.live[ctypes.addressof(buf)] = buf
+        return 0
+
+    def crispasr_chat_string_free(self, p):
+        del self.live[ctypes.addressof(p.contents)]
+
+
+class TestChatGenerateMany(unittest.TestCase):
+    """generate_many marshalling, without a model."""
+
+    MANY = [{"role": "user", "content": c} for c in ("\u65e5\u672c", "too long", "b")]
+
+    def test_order_is_kept_and_every_string_is_freed(self):
+        lib = _ManyChatLib()
+        chat = _fake_session(lib)
+        self.assertEqual(chat.generate_many(self.MANY, 2), ["0:\u65e5\u672c", None, "2:b"])
+        self.assertEqual(lib.parallel, [2])
+        self.assertEqual(lib.live, {})
+        self.assertEqual(chat.generate_many([], 2), [])
+
+    def test_a_failure_carries_the_abi_message_and_releases_the_session(self):
+        chat = _fake_session(_ManyChatLib())
+        with self.assertRaises(RuntimeError) as caught:
+            chat.generate_many(self.MANY, 65)
+        self.assertIn("1-64", str(caught.exception))
+        self.assertEqual(len(chat.generate_many(self.MANY, 64)), 3)
+
+    def test_complete_many_passes_the_prompts_verbatim(self):
+        lib = _ManyChatLib()
+        chat = _fake_session(lib)
+        prompts = ["<|plamo:tag|>\u65e5\u672c", "too long", "b"]
+        self.assertEqual(chat.complete_many(prompts, 2), ["0:<|plamo:tag|>\u65e5\u672c", None, "2:b"])
+        self.assertEqual(lib.live, {})
+        self.assertEqual(chat.complete_many([], 2), [])
+        with self.assertRaises(ValueError):
+            chat.complete_many(["a\x00b"], 2)
+        with self.assertRaises(RuntimeError) as caught:
+            chat.complete_many([""], 2)
+        self.assertIn("empty prompt", str(caught.exception))
 
 
 class _CompletionChatLib(_FakeChatLib):

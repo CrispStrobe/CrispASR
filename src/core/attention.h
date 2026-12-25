@@ -678,9 +678,10 @@ struct KvSelfAttnParams {
 
 // Default for the decoder view-KV path (fa_view_kv + GQA_NATIVE). A backend-specific variable
 // (`backend_env`, e.g. CRISPASR_VOXTRAL_VIEW_KV) wins, then CRISPASR_VIEW_KV; "0" turns it off, any
-// other non-empty value on. Unset: on for CUDA, Metal and the CPU on Apple, where it was measured
+// other non-empty value on. Unset: on for CUDA, Metal and every CPU, where it was measured
 // (byte-identical transcripts; voxtral 1.8x faster on a 121 s clip on an NVIDIA L4), off elsewhere.
-inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nullptr) {
+// `gpu_default` = false leaves GPUs off as well, for backends that were only measured on a CPU.
+inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nullptr, bool gpu_default = true) {
     for (const char* name : {backend_env, "CRISPASR_VIEW_KV"}) {
         const char* v = name ? std::getenv(name) : nullptr;
         if (v && *v)
@@ -692,14 +693,12 @@ inline bool view_kv_enabled(ggml_backend_t backend, const char* backend_env = nu
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
     const char* reg_name = reg ? ggml_backend_reg_name(reg) : nullptr;
     if (reg_name && std::strcmp(reg_name, "CUDA") == 0)
-        return true;
+        return gpu_default;
 #if defined(__APPLE__)
     if (reg_name && std::strcmp(reg_name, "MTL") == 0)
-        return true;
-    if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU)
-        return true;
+        return gpu_default;
 #endif
-    return false;
+    return ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU;
 }
 
 // Switch a decoder's self-attention to the view-KV path: native GQA in flash_attn_ext, fed the strided
@@ -709,6 +708,12 @@ inline void use_view_kv(KvSelfAttnParams& p, bool on) {
         p.gqa_mode = GQA_NATIVE;
         p.fa_view_kv = true;
     }
+}
+
+// One layer's cached K or V history for flash_attn_ext: the strided view itself, or a contiguous copy. For
+// decoders that build their own attention; a quantized cache is always copied.
+inline ggml_tensor* kv_history(ggml_context* ctx0, ggml_tensor* layer_view, bool view_kv) {
+    return view_kv && !ggml_is_quantized(layer_view->type) ? layer_view : ggml_cont(ctx0, layer_view);
 }
 
 // KV-cached self-attention. Writes the new K/V into the persistent cache

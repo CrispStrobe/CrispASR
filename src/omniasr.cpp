@@ -1067,7 +1067,7 @@ static ggml_tensor* omniasr_build_dec_body(omniasr_context* ctx, ggml_context* c
     int hd = hp.head_dim_dec;
     int n_layers = hp.n_dec;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ nh,
         /*n_kv_heads*/ nh, // MHA (same as query heads)
         /*head_dim*/ hd,
@@ -1081,6 +1081,7 @@ static ggml_tensor* omniasr_build_dec_body(omniasr_context* ctx, ggml_context* c
         /*gqa_mode*/ core_attn::GQA_NATIVE,
         /*rope_type*/ GGML_ROPE_TYPE_NORMAL, // fairseq2 interleaved
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
     for (int il = 0; il < n_layers; il++) {
         auto& b = ctx->dec_blocks[il];

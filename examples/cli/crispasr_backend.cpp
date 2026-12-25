@@ -114,6 +114,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_pokka_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_speecht5_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_dia_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_dots_tts_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_dots_scribe_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_fireredtts3_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_confucius4_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_parler_tts_backend();
@@ -249,7 +250,7 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "mosstts-local" || name == "moss-tts-local-transformer")
         return crispasr_make_moss_tts_local_backend();
     if (name == "moss-tts" || name == "moss_tts" || name == "mosstts" || name == "moss-tts-v1.5" ||
-        name == "moss-tts-delay")
+        name == "moss-tts-delay" || name == "moss-voicegenerator")
         return crispasr_make_moss_tts_backend();
     if (name == "orpheus" || name == "orpheus-tts" || name == "orpheus3b" || name == "kartoffel-orpheus" ||
         name == "kartoffel_orpheus" || name == "kartoffel-orpheus-de-natural" ||
@@ -393,6 +394,9 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         return crispasr_make_speecht5_backend();
     if (name == "dia" || name == "dia-tts" || name == "dia-1.6b" || name == "dia_tts")
         return crispasr_make_dia_backend();
+    if (name == "dots-scribe" || name == "dots_scribe" || name == "dots.scribe" || name == "dots-scribe-mini" ||
+        name == "dots.scribe-mini")
+        return crispasr_make_dots_scribe_backend();
     if (name == "dots-tts" || name == "dots_tts" || name == "dots" || name == "dots.tts")
         return crispasr_make_dots_tts_backend();
     if (name == "fireredtts3" || name == "fireredtts3-tts" || name == "firered-tts3" || name == "fireredtts-3")
@@ -533,6 +537,7 @@ std::vector<std::string> crispasr_list_backends() {
         "moss-audio",
         "moss-transcribe",
         "moss-diarize",
+        "dots-scribe",
         "jais-asr",
         "funasr",
         "fun-asr-mlt-nano",
@@ -990,6 +995,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         const std::string by_arch = gguf_arch_backend(model_path);
         return by_arch.empty() ? "confucius4-tts" : by_arch;
     }
+    if (contains_ci("dots-scribe") || contains_ci("dots_scribe") || contains_ci("dots.scribe"))
+        return "dots-scribe";
     if (contains_ci("dots-tts") || contains_ci("dots_tts") || contains_ci("dots.tts"))
         return "dots-tts";
     if (contains_ci("fireredtts3"))
@@ -1012,7 +1019,7 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "moss-transcribe";
     if (contains_ci("moss") && contains_ci("tts") && contains_ci("local"))
         return "moss-tts-local";
-    if (contains_ci("moss") && contains_ci("tts"))
+    if (contains_ci("moss") && (contains_ci("tts") || contains_ci("voicegenerator")))
         return "moss-tts";
     if (contains_ci("moss") && contains_ci("audio"))
         return "moss-audio";

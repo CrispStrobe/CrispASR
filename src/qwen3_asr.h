@@ -129,6 +129,12 @@ float* qwen3_asr_run_llm_from_embeds(struct qwen3_asr_context* ctx, const float*
 // Allocate the KV cache. Call once per context, before the first kv call.
 bool qwen3_asr_kv_init(struct qwen3_asr_context* ctx, int max_ctx);
 
+// Grow the cache to at least max_ctx positions and keep what it holds, so a
+// long decode can start small instead of allocating its worst case up front
+// (qwen3_asr_kv_init discards the contents when it grows). On failure the old
+// cache stays valid and false is returned.
+bool qwen3_asr_kv_grow(struct qwen3_asr_context* ctx, int max_ctx);
+
 // Reset the cache pointer to 0 (does NOT zero memory). Call at the start of
 // each new utterance.
 void qwen3_asr_kv_reset(struct qwen3_asr_context* ctx);
@@ -136,6 +142,15 @@ void qwen3_asr_kv_reset(struct qwen3_asr_context* ctx);
 // Run the LLM forward writing into the persistent KV cache.
 float* qwen3_asr_run_llm_kv(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                             int* out_n_tokens, int* out_vocab_size);
+
+// Most input tokens of one qwen3_asr_run_llm_kv_all / _rows call; more return nullptr.
+#define QWEN3_ASR_KV_ROWS_MAX 32
+
+// As qwen3_asr_run_llm_kv, but returns the logits after every one of the
+// n_tokens inputs, (n_tokens, vocab) row-major: the verify pass of drafted
+// tokens. To drop rejected ones, continue with a smaller n_past.
+float* qwen3_asr_run_llm_kv_all(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                int* out_vocab_size);
 
 // Qualification-only causal verifier: returns all input rows (1..32).
 // Same KV write/overwrite contract as run_llm_kv; normal callers keep its

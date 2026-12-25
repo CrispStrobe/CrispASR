@@ -868,6 +868,17 @@ single-segment behaviour for callers that parse the blob themselves. Because the
 model punctuates and sentence-cases its own Content, the adapter declares
 `CAP_PUNCTUATION_NATIVE` so the CLI's FireRedPunc pass does not run over it.
 
+**Drafting.** `core_vibevoice::AnswerDrafter` (`src/core/vibevoice_draft.h`)
+guesses the parts of that JSON which follow from what is already written: keys
+and punctuation, the leading digits of `End` from `Start`, and text that repeats
+an earlier passage. The decoder runs the newest token and the guesses in one
+pass and keeps guesses only while they equal its own greedy pick, so the answer
+is unchanged. The cache entries of rejected guesses are overwritten next pass.
+
+**Encoders on the CPU** use `src/core/cpu_convnext.h`: a depthwise convolution
+that works on the `[C, T]` rows in place, and a vectorized `erf` GELU. GPU
+backends keep the ggml ops.
+
 ### mimo-asr
 
 6L input_local_transformer (1024d) + 36L Qwen2 LM (4096d, 32Q/8KV);
@@ -1180,6 +1191,50 @@ Encoder output padded to 3000 frames (Whisper 30s convention).
 at fixed intervals between audio frame embeddings. Supports custom prompts
 via `--prompt` / `set_ask()` for audio understanding tasks beyond ASR.
 
+### dots-scribe
+
+dots.scribe-mini (dots-studio/dots.scribe-mini, Apache-2.0): speaker-attributed,
+timestamped transcription of Mandarin and English meetings, overlapping speech
+included, in one pass. The network is Qwen3-ASR-1.7B (audio 24L d=1024, Qwen3
+LLM 28L d=2048, own `lm_head`, 81 920-token context) and runs on
+`src/qwen3_asr.cpp` with 8 s encoder attention windows. `src/dots_scribe.cpp`
+and the weight-free `src/core/dots_scribe_format.h` add the rest:
+
+- **Second markers.** Every 2 s a bare integer ("0", "2", "4", ...) stands
+  between the audio placeholders, before slot `ceil(s / (duration / slots))`.
+- **Fixed prompt.** A Chinese system and user turn, stored in the GGUF as token
+  ids because the C++ pre-tokenizer splits Chinese punctuation differently from
+  Qwen's. `--ask`, `--hotwords` and `-l` have no effect.
+- **Constrained greedy decode.** A byte-level state machine admits only
+  `{"speaker_count":N,"segments":[{"speaker":"speaker_K","start_s":..,"end_s":..,"text":".."},..]}`
+  and upstream's loop suppressor lowers the logit of a token that would continue
+  a repetition inside a text value, or a third identical segment.
+- **Drafted scaffolding.** About half of an answer is JSON between two texts.
+  `Drafter` guesses it and one pass checks several tokens, keeping those that
+  are the greedy choice. That takes 313 passes for 737 tokens on the English
+  test clip. F16 answers are byte-identical with and without it. Q8_0 can settle
+  a near-tie differently, as it also can between thread counts: ggml sums
+  single-query attention over 512 or more cached tokens per thread, and 8-bit
+  activations amplify that rounding. `CRISPASR_DOTS_SCRIBE_DRAFT=0` turns it off.
+- **Whole-clip input.** Speakers are numbered within one pass, so the CLI does
+  not slice the audio. A pass takes up to 40 minutes (upstream recommends 20).
+  Longer audio is split at quiet points into passes of at most 20 minutes, and
+  each pass numbers its speakers on from the one before: one person gets a new
+  number in each.
+
+Convert with `models/convert-dots-scribe-to-gguf.py`; `crispasr-quantize`
+applies the Qwen3-ASR recipe. Q8_0 is the one to use: Q4_K merged
+overlapping turns and mislabelled a speaker on one of two test clips. Reference: `tools/dump_reference.py --backend
+dots-scribe`, compared by `crispasr-diff dots-scribe`.
+`CRISPASR_DOTS_SCRIBE_BENCH=1` prints stage times.
+
+```bash
+hf download dots-studio/dots.scribe-mini --local-dir dots.scribe-mini
+python models/convert-dots-scribe-to-gguf.py --input dots.scribe-mini --output dots-scribe-mini-f16.gguf
+crispasr-quantize dots-scribe-mini-f16.gguf dots-scribe-mini-q8_0.gguf q8_0
+crispasr -m dots-scribe-mini-q8_0.gguf -f meeting.wav -osrt
+```
+
 ### moss-diarize
 
 Joint ASR + speaker diarization + timestamps in a single 0.9B model
@@ -1428,6 +1483,10 @@ decoded by a **1.6B pure-transformer codec** to 24 kHz mono.
   residual LFQ with cosine-sim argmax) encodes the reference to codes, which are
   delay-pattern-spliced into the prompt's reference block. The 4B `MossTTSLocal`
   variant (48 kHz stereo, depth-transformer) is a follow-up.
+- **MOSS-VoiceGenerator** is the same architecture with a Qwen3-1.7B backbone
+  and 16 codebooks, prompted with a voice description. The runtime recognizes it
+  by that shape and takes its authors' sampling (audio 1.5 / 0.6 / 50, repetition
+  penalty 1.1), where the penalty counts codebooks 2 to 16 together.
 
 ### omnivoice
 

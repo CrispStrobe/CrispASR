@@ -1089,6 +1089,59 @@ fn chat_stream_matches_one_shot() {
     assert_eq!(streamed, one_shot, "streamed chunks must rebuild the reply");
 }
 
+/// Independent messages come back in order; one too long for the context has
+/// no reply without failing the rest.
+#[test]
+fn chat_generate_many_keeps_order_and_isolates_a_failure() {
+    let model_path = match chat_model() {
+        Some(p) => p,
+        None => {
+            eprintln!("SKIP: chat model not found (set CRISPASR_CHAT_MODEL)");
+            return;
+        }
+    };
+    let chat = open_chat(&model_path);
+    let params = greedy(8);
+    let messages = [
+        ChatMessage::user("Say hello."),
+        ChatMessage::user(&"word ".repeat(chat.n_ctx() as usize * 2)),
+        ChatMessage::user("Name a colour."),
+    ];
+    let replies = chat
+        .generate_many(&messages, 2, &params)
+        .expect("generate_many");
+    assert_eq!(replies.len(), 3);
+    assert!(replies[0].is_some());
+    assert!(replies[1].is_none());
+    assert!(replies[2].is_some());
+    assert!(chat.generate_many(&messages, 65, &params).is_err());
+}
+
+/// Raw prompts come back in order; an empty one or an interior NUL is refused.
+#[test]
+fn chat_complete_many_keeps_order() {
+    let model_path = match chat_model() {
+        Some(p) => p,
+        None => {
+            eprintln!("SKIP: chat model not found (set CRISPASR_CHAT_MODEL)");
+            return;
+        }
+    };
+    let chat = open_chat(&model_path);
+    let params = greedy(6);
+    let too_long = "word ".repeat(chat.n_ctx() as usize * 2);
+    let prompts = ["One, two, three, four,", &too_long, "Monday, Tuesday,"];
+    let texts = chat
+        .complete_many(&prompts, 2, &params)
+        .expect("complete_many");
+    assert_eq!(texts.len(), 3);
+    assert!(texts[0].is_some());
+    assert!(texts[1].is_none());
+    assert!(texts[2].is_some());
+    assert!(chat.complete_many(&[""], 2, &params).is_err());
+    assert!(chat.complete_many(&["a\0b"], 2, &params).is_err());
+}
+
 /// The raw-completion path: no chat template, the prompt continued as
 /// written. Greedy output is the same whether the session reuses the prompt
 /// prefix it already holds or re-prefills after a reset, and an empty prompt

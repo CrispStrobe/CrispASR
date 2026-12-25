@@ -413,6 +413,10 @@
 #include "core/moss_diarize_segments.h"
 #define CA_HAVE_MOSS_DIARIZE 1
 #endif
+#if __has_include("dots_scribe.h")
+#include "dots_scribe.h"
+#define CA_HAVE_DOTS_SCRIBE 1
+#endif
 #if __has_include("glm_asr.h")
 #include "glm_asr.h"
 #define CA_HAVE_GLMASR 1
@@ -2351,6 +2355,7 @@ struct crispasr_session {
 #ifdef CA_HAVE_BT2_TTS
     breeze_tts_2_context* bt2_ctx = nullptr;
     std::string bt2_instruct;
+    std::string moss_tts_instruct;  // voice description, passed per call
     float bt2_cfg_scale = 1.0f;     // upstream's default: the instruction prompt alone
     std::vector<float> bt2_ref_pcm; // ref pcm data from  *.wav (set_voice)
     std::string bt2_ref_text;       // ref transcription for *.wav cloning
@@ -2646,6 +2651,9 @@ struct crispasr_session {
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     moss_diarize_context* moss_diarize_ctx = nullptr;
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    dots_scribe_context* dots_scribe_ctx = nullptr;
 #endif
 };
 
@@ -3596,7 +3604,8 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 #ifdef CA_HAVE_MOSS_TTS
-    if (s->backend == "moss-tts" || s->backend == "moss_tts" || s->backend == "mosstts") {
+    if (s->backend == "moss-tts" || s->backend == "moss_tts" || s->backend == "mosstts" ||
+        s->backend == "moss-voicegenerator") {
         moss_tts_context_params p = moss_tts_context_default_params();
         p.n_threads = s->n_threads;
         p.verbosity = g_open_verbosity_tls;
@@ -4865,6 +4874,23 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    if (s->backend == "dots-scribe" || s->backend == "dots_scribe" || s->backend == "dots.scribe" ||
+        s->backend == "dots-scribe-mini" || s->backend == "dots.scribe-mini") {
+        s->backend = "dots-scribe";
+        dots_scribe_params p = dots_scribe_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        p.flash_attn = g_open_flash_attn_tls;
+        s->dots_scribe_ctx = dots_scribe_init_from_file(model_path, p);
+        if (!s->dots_scribe_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 
     // Unknown or unsupported-in-this-build backend.
     delete s;
@@ -5731,6 +5757,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     list += ",moss-diarize";
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    list += ",dots-scribe";
 #endif
 #ifdef CA_HAVE_QWEN3
     // mega-asr is a Qwen3-ASR variant (LoRA merged offline) — dispatch
@@ -9147,6 +9176,27 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             need_free = true;
         }
 #endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+        if (!text && s->dots_scribe_ctx) {
+            // Fixed prompt and greedy decoding: language, ask and sampling do not apply.
+            dots_scribe_set_max_new_tokens(s->dots_scribe_ctx, s->max_new_tokens);
+            dots_scribe_result* ds = dots_scribe_transcribe(s->dots_scribe_ctx, pcm, n_samples);
+            if (!ds) {
+                delete r;
+                return nullptr;
+            }
+            for (int i = 0; i < ds->n_segments; i++) {
+                crispasr_session_seg seg;
+                seg.text = ds->segments[i].text;
+                seg.t0 = ds->segments[i].t0_cs;
+                seg.t1 = ds->segments[i].t1_cs;
+                seg.speaker = "(Speaker " + std::to_string(ds->segments[i].speaker_id) + ") ";
+                r->segments.push_back(std::move(seg));
+            }
+            dots_scribe_result_free(ds);
+            return r;
+        }
+#endif
 #ifdef CA_HAVE_MOSS_DIARIZE
         if (!text && s->moss_diarize_ctx) {
             if (!s->ask.empty()) {
@@ -10272,6 +10322,27 @@ CA_EXPORT int crispasr_session_set_codec_path(crispasr_session* s, const char* p
     }
 #endif
 #endif
+#ifdef CA_HAVE_POKKA
+    if (s->pokka_tts_ctx) {
+        // Japanese companions (cstr/pokka-ja-dict): pokka-ja-sudachi.gguf (or its extracted directory, with
+        // system.dic) sets Sudachi; anything else the Open JTalk dictionary (pokka-ja-dict.gguf / directory).
+        const std::string p = path;
+        bool sudachi = false;
+        if (p.size() > 5 && p.compare(p.size() - 5, 5, ".gguf") == 0) {
+            gguf_init_params gp{true, nullptr};
+            if (gguf_context* g = gguf_init_from_file(path, gp)) {
+                const int64_t k = gguf_find_key(g, "general.architecture");
+                sudachi = k >= 0 && std::string(gguf_get_val_str(g, k)) == "pokka-ja-sudachi";
+                gguf_free(g);
+            }
+        } else if (FILE* f = fopen((p + "/system.dic").c_str(), "rb")) {
+            fclose(f);
+            sudachi = true;
+        }
+        return sudachi ? pokka_tts_set_ja_sudachi(s->pokka_tts_ctx, path)
+                       : pokka_tts_set_ja_dict(s->pokka_tts_ctx, path);
+    }
+#endif
 #ifdef CA_HAVE_QWEN3_TTS
     if (s->qwen3_tts_ctx)
         return qwen3_tts_set_codec_path(s->qwen3_tts_ctx, path);
@@ -11224,7 +11295,7 @@ CA_EXPORT const char* crispasr_session_get_speaker_name(crispasr_session* s, int
 // backends: qwen3-tts VoiceDesign, parler-tts, omnivoice, bt2-tts. Required
 // before crispasr_session_synthesize when the loaded backend is VoiceDesign.
 //
-// ⚠ The contract differs by backend. qwen3-tts, parler and bt2-tts take free
+// ⚠ The contract differs by backend. qwen3-tts, parler, bt2-tts and moss-tts take free
 // natural-language prose; **omnivoice takes a closed 48-item vocabulary**
 // ("male", "elderly", "british accent", "河南话", …, comma-separated, at most
 // one per category) and REJECTS anything else, because the string reaches its
@@ -11266,6 +11337,12 @@ CA_EXPORT int crispasr_session_set_instruct(crispasr_session* s, const char* ins
     // Free prose, held on the session because the backend takes it per call.
     if (s->bt2_ctx) {
         s->bt2_instruct = instruct;
+        return 0;
+    }
+#endif
+#ifdef CA_HAVE_MOSS_TTS
+    if (s->moss_tts_ctx) {
+        s->moss_tts_instruct = instruct;
         return 0;
     }
 #endif
@@ -11419,15 +11496,17 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_MOSS_TTS
     if (s->moss_tts_ctx) {
-        moss_tts_synth_params p = moss_tts_synth_default_params();
+        moss_tts_synth_params p = moss_tts_model_synth_params(s->moss_tts_ctx);
         if (s->tts_min_speech_tokens >= 0)
             p.min_audio_frames = s->tts_min_speech_tokens;
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
         std::string lang_en;
-        if (!tts_lang.empty() && tts_lang != "auto") {
+        if (!tts_lang.empty() && tts_lang != "auto" && !moss_tts_is_voice_generator(s->moss_tts_ctx)) {
             lang_en = ca_iso_to_english_lang(tts_lang);
             p.language = lang_en.c_str();
         }
+        if (!s->moss_tts_instruct.empty())
+            p.instruction = s->moss_tts_instruct.c_str();
         float* pcm = moss_tts_synthesize(s->moss_tts_ctx, text, &p, out_n_samples);
         if (!pcm && s->last_synth_error.empty()) {
             s->last_synth_error = "moss-tts synthesis failed — ensure the companion codec GGUF is loaded "
@@ -11666,7 +11745,7 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         // "en-GB" carries the variety, which pokka_tts_synthesize splits itself. Chunking / pauses / fades
         // happen inside the library, identical to the CLI path.
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
-        const char* lang = (tts_lang.empty() || tts_lang == "auto") ? "en" : tts_lang.c_str();
+        const char* lang = tts_lang.empty() ? "en" : tts_lang.c_str(); // "auto": detected from the text
         return pokka_tts_synthesize(s->pokka_tts_ctx, text, lang, nullptr, out_n_samples);
     }
 #endif
@@ -14140,6 +14219,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_MOSS_DIARIZE
     if (s->moss_diarize_ctx)
         moss_diarize_free(s->moss_diarize_ctx);
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    if (s->dots_scribe_ctx)
+        dots_scribe_free(s->dots_scribe_ctx);
 #endif
     delete s;
 }

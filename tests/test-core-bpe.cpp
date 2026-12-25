@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/bpe.h"
+#include "core/tada_prompt.h"
 
 #include <string>
 #include <unordered_map>
@@ -204,8 +205,8 @@ struct SpmFixture {
     std::unordered_map<std::string, int32_t> vocab;
     std::unordered_map<std::string, int32_t> merges;
     SpmFixture() {
-        vocab = {{"a", 1}, {"b", 2}, {"c", 3}, {kLower, 10}, {kLower + "a", 11},
-                 {"ab", 20}, {kLower + "ab", 21}, {"abc", 30}};
+        vocab = {{"a", 1},   {"b", 2}, {"c", 3}, {kLower, 10}, {kLower + "a", 11}, {"ab", 20}, {kLower + "ab", 21},
+                 {"abc", 30}};
         // "left right", lowest rank merges first.
         merges = {{kLower + " a", 0}, {"a b", 1}, {kLower + "a b", 2}, {"ab c", 3}};
     }
@@ -292,4 +293,116 @@ TEST_CASE("qwen_pretokenize matches the Qwen2 / Llama-3 regex", "[bpe][pretokeni
         CHECK(core_bpe::qwen_pretokenize(c.in) == c.qwen);
         CHECK(core_bpe::qwen_pretokenize(c.in, 3) == c.llama3);
     }
+}
+
+// Pieces from the published Qwen3 tokenizer.json (Hugging Face `tokenizers`).
+// The byte version joins the punctuation, digits and marks below to the word
+// before them, which gave MOSS-TTS other prompt ids than the original.
+TEST_CASE("qwen_pretokenize splits non-ASCII text like the Qwen regex", "[bpe][pretokenize]") {
+    using V = std::vector<std::string>;
+    const std::pair<const char*, V> cases[] = {
+        {"不行了。\n</user_inst>", {"不行了", "。\n", "</", "user", "_inst", ">"}},
+        {"「大」、了", {"「大", "」、", "了"}},
+        {"„Größe“ – 5 €", {"„Größe", "“", " –", " ", "5", " €"}},
+        {"２０年", {"２", "０", "年"}},
+        {"حالك؟", {"حالك", "؟"}},
+        {"a  \n \n  b", {"a", "  \n \n", " ", " b"}},
+        {"I'LL don't 'x", {"I", "'LL", " don", "'t", " '", "x"}},
+        {"tail  ", {"tail", "  "}},
+        {"", {}},
+    };
+    for (const auto& c : cases) {
+        INFO(c.first);
+        CHECK(core_bpe::qwen_pretokenize(c.first) == c.second);
+    }
+}
+
+TEST_CASE("tokenize_qwen_text cleans whitespace and splits like the published tokenizers", "[bpe][pretokenize]") {
+    // Every byte is a token; "9," and "2" + "0" exist as merges a real tokenizer
+    // cannot reach across its split points.
+    std::unordered_map<std::string, int32_t> vocab, merges;
+    for (int b = 0; b < 256; b++) {
+        const char ch = (char)b;
+        vocab.emplace(core_bpe::bytes_to_unicode(&ch, 1), b);
+    }
+    vocab["0,"] = 1000;
+    vocab["19"] = 1001;
+    vocab["20"] = 1002;
+    vocab["\xc4\xa0"
+          "ab"] = 1003; // " ab"
+    merges["0 ,"] = 0;
+    merges["2 0"] = 1;
+    merges["1 9"] = 2;
+    merges["a b"] = 3;
+    merges["\xc4\xa0 ab"] = 4;
+    vocab["ab"] = 1004;
+
+    using ids = std::vector<int32_t>;
+    CHECK(core_bpe::tokenize_simple(vocab, merges, "20,") == ids{'2', 1000});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "20,", 3) == ids{1002, ','});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "1920", 3) == ids{1001, '2', '0'}); // 192|0
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, "1920") == ids{'1', '9', '2', '0'});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, " \t ab\n\n  ab \n") == ids{1004, 1003});
+    CHECK(core_bpe::tokenize_qwen_text(vocab, merges, " \n").empty());
+}
+
+TEST_CASE("tokenize_spm_bpe keeps spaces and newlines as Gemma does", "[bpe][spm]") {
+    std::unordered_map<std::string, int32_t> vocab = {{"a", 1},
+                                                      {"b", 2},
+                                                      {"\xe2\x96\x81", 3},
+                                                      {"\xe2\x96\x81"
+                                                       "b",
+                                                       4},
+                                                      {"\n", 5}};
+    std::unordered_map<std::string, int32_t> merges = {{"\xe2\x96\x81 b", 0}};
+    CHECK(core_bpe::tokenize_spm_bpe(vocab, merges, "a b\nb") == std::vector<int32_t>{1, 4, 5, 2});
+}
+
+TEST_CASE("tokenize_spm_vocab takes the merge order from the token ids", "[bpe][spm]") {
+    const std::unordered_map<std::string, int32_t> vocab = {{"<0xC3>", 1},
+                                                            {"<0xA9>", 2},
+                                                            {"ab", 10},
+                                                            {"bc", 11},
+                                                            {"\xe2\x96\x81"
+                                                             "ab",
+                                                             12},
+                                                            {"abc", 13},
+                                                            {"\n\n", 14},
+                                                            {"a", 20},
+                                                            {"b", 21},
+                                                            {"c", 22},
+                                                            {"\n", 23},
+                                                            {"\xe2\x96\x81", 24}};
+    using ids = std::vector<int32_t>;
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "").empty());
+    // "ab" has the lower id than "bc", then "abc" can form.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "abc") == ids{13});
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "bcab") == ids{11, 10});
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, " ab\n\nc") == ids{12, 14, 22});
+    // Leftmost pair first among equals.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "\n\n\n") == ids{14, 23});
+    // Not in the vocabulary: byte tokens.
+    CHECK(core_bpe::tokenize_spm_vocab(vocab, "a\xc3\xa9") == ids{20, 1, 2});
+}
+
+TEST_CASE("a TADA transcript is split into as many tokens as its reference has rows", "[bpe][tada]") {
+    // "\xc4\xa0" is the space of GPT-2's alphabet.
+    const std::unordered_map<std::string, int32_t> vocab = {{"a", 1},
+                                                            {"b", 2},
+                                                            {",", 3},
+                                                            {"b,", 4},
+                                                            {"\xc4\xa0", 5},
+                                                            {"c", 6},
+                                                            {"\xc4\xa0"
+                                                             "c",
+                                                             7}};
+    const std::unordered_map<std::string, int32_t> merges = {{"b ,", 0}, {"\xc4\xa0 c", 1}};
+    using ids = std::vector<int32_t>;
+    // As the published tokenizer does it: the comma is a piece of its own.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 4) == ids{1, 2, 3, 7});
+    // As files made before were counted: split at spaces only.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 3) == ids{1, 4, 7});
+    // Another text, or another tokenizer.
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 5).empty());
+    CHECK(core_tada::prompt_text_ids(vocab, merges, "", 5).empty());
 }

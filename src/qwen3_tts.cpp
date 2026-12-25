@@ -1311,9 +1311,10 @@ ggml_cgraph* build_graph_code_pred_kv(qwen3_tts_context* c, int n_past, int n_to
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         n_q, n_kv, hd, n_kv_grp, (int)hp.max_pos, theta, 32.0f, 1.0f, attn_scale, eps, core_attn::GQA_NATIVE,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* cur = embeds_proj;
     for (uint32_t il = 0; il < hp.cp_n_layers; il++) {
@@ -1461,7 +1462,7 @@ ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_token
     // RoPE matches HF apply_interleaved_mrope element-for-element.
     // The diff harness will flag this if the assumption is wrong on
     // a real prompt — at that point swap to ggml_rope_multi.
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1474,6 +1475,7 @@ ggml_cgraph* build_graph_talker_kv(qwen3_tts_context* c, int n_past, int n_token
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_NATIVE,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     // Bucketed mode: pin K/V cache write index to runtime `positions` (via
     // ggml_set_rows) so the cached graph is correct across n_past values.
@@ -2756,16 +2758,10 @@ void push_special(const g3t_vocab& v, std::vector<int32_t>& ids, const char* tok
     }
 }
 
-// Tokenise a user-supplied free-text fragment. Splits on whitespace
-// (matching `core_bpe::tokenize_simple`) and BPE-merges each word,
-// pre-pending a leading space to all but the first word. The
-// official Qwen tokenizer uses a fuller GPT-2 regex pre-tokeniser
-// — for the simple TTS prompts we synthesise (mostly Latin
-// letters + punctuation), the whitespace-splitter is sufficient
-// and produces matching ids on the smoke prompts. If we ever hit
-// a divergence, drop in a regex-based pre-tokenizer here.
+// Tokenise a user-supplied free-text fragment like the official Qwen
+// tokenizer, after trimming it and collapsing its whitespace.
 void push_text_block(const g3t_vocab& v, std::vector<int32_t>& ids, const std::string& s) {
-    auto out = core_bpe::tokenize_simple(v.token_to_id, v.merge_rank, s);
+    auto out = core_bpe::tokenize_qwen_text(v.token_to_id, v.merge_rank, s);
     ids.insert(ids.end(), out.begin(), out.end());
 }
 

@@ -890,13 +890,9 @@ static void ark_push_instruction(ark_asr_context* ctx, std::vector<int32_t>& ids
     const std::string& instruction = s_env_set ? s_env : (!ctx->ask.empty() ? ctx->ask : s_default);
     if (instruction.empty())
         return;
-    const std::vector<int32_t> tids = core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, instruction);
+    const std::vector<int32_t> tids = core_bpe::tokenize_qwen_text(ctx->token_to_id, ctx->merge_rank, instruction);
     if (std::getenv("CRISPASR_ARKASR_DEBUG_GEN")) {
-        // tokenize_simple does NOT do GPT-2 regex pre-tokenization (its own
-        // docstring says so): it splits on whitespace only, so a trailing "."
-        // stays glued to the last word and can BPE-merge across a boundary the
-        // reference tokenizer would have split. Print what we actually feed the
-        // model so a non-canonical prompt is visible rather than inferred.
+        // Print what the model is fed.
         fprintf(stderr, "[ark-instr] \"%s\" -> %zu tokens:", instruction.c_str(), tids.size());
         for (int32_t t : tids)
             fprintf(stderr, " %d(%s)", t,
@@ -1241,7 +1237,7 @@ static std::string ark_transcribe_chunked(ark_asr_context* ctx, const float* pcm
             full += seg;
             if (ctx_carry) {
                 // Seed the next window with the tail of this chunk's transcript.
-                std::vector<int32_t> toks = core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, seg);
+                std::vector<int32_t> toks = core_bpe::tokenize_qwen_text(ctx->token_to_id, ctx->merge_rank, seg);
                 const int keep = std::min((int)toks.size(), kPrefixTokens);
                 prefix.assign(toks.end() - keep, toks.end());
             }

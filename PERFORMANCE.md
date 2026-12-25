@@ -1,3 +1,148 @@
+## VibeVoice-ASR 7B on x86 CPU — 24 December 2026
+
+Q4_K, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run including model load, in
+seconds, one run each. "Before" sets `CRISPASR_VIEW_KV=0`,
+`CRISPASR_VIBEVOICE_ASR_DRAFT=0` and `CRISPASR_VIBEVOICE_ENC_CPU_OPS=0`.
+
+| Clip | before | after | encoders¹ | decode | tokens → passes |
+|---|---:|---:|---:|---:|---:|
+| English, 26 s | 87.3 | 47.8 | 29.4 → 17.4 | 51.3 → 23.5 | 245 → 49 |
+| Mandarin, 47 s | 151.3 | 118.5 | 54.9 → 34.6 | 84.6 → 72.7 | 442 → 307 |
+| Mandarin, 56 s | 167.8 | 126.3 | 77.1 → 42.4 | 73.8 → 68.5 | 377 → 302 |
+| English, 60 s | 246.9 | 197.8 | 80.3 → 44.1 | 148.6 → 138.1 | 741 → 653 |
+
+¹ Everything but prefill and decode.
+
+- K/V views and drafting leave the tokens unchanged on all four clips. The 26 s
+  clip is a best case for drafting: its answer is mostly a repeated "yeah".
+- The encoder ops do change them: 0, 3, 4 and 6 of 27, 225, 346 and 320 words and
+  marks. The 4-bit encoder amplifies any rounding change; multiplying the input
+  samples by 1 ± 1.2e-7 moves the old encoder's output by 1–2 % and changed 0, 1,
+  4 and 0. Averaged over 32 such inputs the two encoders agree within noise.
+- Not run: GPU, ARM, F16 weights.
+
+## Parler TTS and SpeechT5 on x86 CPU — 24 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), one English sentence of 210 characters at seed 7.
+"Before" is the build without the change. Seconds, from the in-process timers, so
+model load and download are not included. Audio samples are byte-identical.
+
+| | before | after |
+|---|---:|---:|
+| Parler Mini v1.1 Q8_0, decoder (30 s of audio) | 675.5 | 105.4, 110.7 |
+| Parler Mini v1.1 Q8_0, whole synthesis | 733.6 | 165.5, 168.7 |
+| SpeechT5 F16, whole synthesis (5 s of audio) | 2.41, 2.43 | 1.72, 1.83 |
+
+- Parler ran once before and twice after. It decodes to its length limit on this
+  sentence, so the history is as long as it gets; short utterances gain less
+  (the 3.2 s spoken disclaimer: 11.9 → 8.4–9.0 s).
+- Peak memory does not change: Parler's peak is in its codec.
+- Not run: GPU, where the old path stays the default.
+
+## Dia on x86 CPU — 24 December 2026
+
+Dia 1.6B F16, 4 threads (AVX-512 VNNI Xeon VM), one 12.3 s utterance (1,074
+decoder steps, seed 7), order before, after, after, before. "Before" is the build
+without the change. The logits of every step are byte-identical.
+
+| | before | after |
+|---|---:|---:|
+| Whole CLI run, s | 357.1, 363.0 | 152.4, 146.0 |
+| Decoder, s | 334.5, 339.4 | 130.2, 123.4 |
+| Peak memory, MB | 7587 | 5606 |
+
+- Uploading the history took 40 s of the old decoder time; most of the rest of the
+  gain is copies, repeats and transposes of the self- and cross-attention caches.
+- Not run: GPU, where the old path stays the default.
+
+## Decoder K/V views, speech synthesis and more ASR, on x86 CPU — 24 December 2026
+
+`CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
+including model load, in seconds. One English sentence of 210 characters at seed
+7, or a 60 s English clip for the three ASR backends. Order off, on, on, off; the
+first run also downloaded the model, so only the later "off" runs count (miotts: both).
+Audio samples and transcripts are byte-identical on and off.
+
+| Backend | off | on |
+|---|---:|---:|
+| zonos Q8_0 | 228.9 | 183.5, 186.5 |
+| bark-small Q8_0 | 24.4 | 22.6, 21.4 |
+| jais-asr Q4_K | 81.0 | 70.8, 69.5 |
+| moss-tts v1.5 Q4_K | 77.3 | 70.7, 70.2 |
+| omniasr-llm 300M Q4_K | 140.0 | 133.4, 131.5 |
+| qwen3-tts 0.6B CustomVoice Q8_0 | 36.7 | 35.4, 33.8 |
+| csm 1B Q4_K | 78.1 | 74.5, 78.3 |
+| chatterbox v3 Q8_0 | 40.3 | 40.0, 39.8 |
+| kyutai-stt 1B Q4_K | 39.0 | 39.5, 39.2 |
+| cosyvoice3-tts Q4_K | 52.8, 53.8, 55.1 | 54.9, 52.1, 54.7, 50.9 |
+| miotts 0.6B Q8_0 | 16.7, 15.9 | 16.2, 16.3 |
+
+- With a single usable "off" run for most, differences under about 5 % are noise.
+- Not run: GPU, long passages, F16 weights.
+
+## Decoder K/V views on x86 CPU — 24 December 2026
+
+`CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
+including model load, in seconds. English runs were ordered off, on, on, off;
+Mandarin has one run each. Every transcript is byte-identical on and off.
+
+| Backend | English 26 s, off | on | Mandarin 47 s, off | on |
+|---|---:|---:|---:|---:|
+| qwen3 0.6B Q4_K | 5.4, 3.7 | 3.2, 3.1 | 9.2 | 6.9 |
+| funasr Nano Q8_0 | 21.3, 22.7 | 15.5, 15.5 | 8.5 | 7.3 |
+| glm-asr Nano Q4_K | 41.4, 37.9 | 30.5, 29.0 | 21.2 | 19.6 |
+| moss-diarize 0.9B Q4_K | 62.6, 71.4 | 40.3, 41.6 | 53.9 | 32.3 |
+| mini-omni2 Q4_K | 13.3, 10.6 | 11.4, 9.3 | 59.2 | 40.7 |
+| voxtral 3B Q4_K | 22.7, 19.9 | 21.0, 17.9 | 60.1 | 54.0 |
+| higgs-stt Q4_K | 14.3, 14.9 | 13.7, 13.2 | 23.1 | 21.0 |
+| moss-transcribe 2B Q4_K | 11.1, 9.9 | 9.8, 10.1 | — | — |
+| voxtral4b Q4_K | 46.9, 44.3 | 42.3, 42.0 | 96.2 | 83.7 |
+| canary-qwen 2.5B Q8_0 | 39.1, 35.8 | 31.6, 32.0 | 55.5 | 55.8 |
+| ark-asr 3B Q4_K | 61.2, 62.0 | 50.2, 53.2 | 42.2 | 38.0 |
+| moss-audio 4B Q4_K | 21.6, 21.4 | 16.4, 17.5 | 40.9 | 35.7 |
+| hojo-asr Q4_K | 29.6, 33.2 | 24.8, 26.8 | 104.3 | 91.1 |
+| mimo-asr Q4_K | 34.3, 32.4 | 31.9, 31.9 | 60.2 | 55.6 |
+
+- moss-transcribe and canary-qwen are English-only, so they also ran on 171 s of
+  English (off, on, on, off): moss-transcribe 138.4, 130.8 → 103.3, 99.2 s;
+  canary-qwen 106.5, 105.9 → 98.6, 99.6 s. Ignore canary-qwen's Mandarin column.
+- The gain grows with the number of decoded tokens and with the context, so
+  short answers show little of it.
+- Treat two values as inflated: the very first qwen3 run (5.4), and the first
+  glm-asr run (41.4), which had a compile beside it. ark-asr's English answer is
+  only "Yeah." in both arms.
+- ARM CPUs other than Apple's are unmeasured.
+
+## dots.scribe-mini on x86 CPU — 24 December 2026
+
+Q8_0, 4 threads (AVX-512 VNNI Xeon VM), CLI. The two right columns are
+interleaved runs; the copied K/V column is one earlier run. The second Mandarin
+run with drafting is left out: a build ran beside it (268 s). Decode seconds:
+
+| Clip | copied K/V, one token per pass | K/V views | K/V views + drafting (default) |
+|---|---:|---:|---:|
+| English, 26 s | 90.8 | 54.0, 58.3 | 33.9, 32.9 |
+| Mandarin, 47 s | not timed | 54.0, 54.5 | 37.8 |
+
+Whole run with drafting, model loaded: 46–50 s (English) and 54 s (Mandarin),
+against 66–70 and 71–74 without. F16 decode on the English clip: 100.6 → 67.9 →
+35.1 s, answers byte-identical.
+
+- Q8_0 answers differ slightly with drafting, from rounding. Characters that
+  differ from the fp32 reference: 5.2% without and 6.7% with (English), 1.1% and
+  1.8% (Mandarin). Two clips cannot tell whether that is a loss.
+- One pass costs about 58 ms plus 14 ms per token at 1k tokens of context, so
+  checking a drafted run is cheap. Each query reads the whole cache, so the
+  second part grows: ~60 ms at 12k and ~125 ms at 30k. By that model drafting
+  gains 1.3× at 12k and 1.2× at 30k. No recording that long was run.
+- Tried without gain: prefill batches of 256 to 2048 tokens (22–24 s per 2048
+  tokens at any size). Not tried: a cached step graph, which gained nothing on Voxtral
+  because the graph is ~1% of a step this size; repacked weights, because ggml
+  has no x86 kernel for Q8_0.
+- Q4_K with drafting decodes in 22.1 s (English, 581 tokens) and 31.1 s
+  (Mandarin, 762 tokens), one run each. Its English answer is too poor to use.
+- Unmeasured: GPU and ARM.
+
 ## WASM matrix products (`CRISPASR_WASM_MATMUL`, default off) — 23 December 2026
 
 One thread, emsdk 6.0.2, shared 4-core Linux machine, so read the ratios. Time per
@@ -1052,9 +1197,9 @@ the §232 campaign. Verified against current code, not carried from this doc.
 
 | P | Area | Gap | Impact |
 |---|---|---|---|
-| **P0** | firered_asr | Decoder self-attention has **no KV cache** — growing vector, O(T²) recompute (`firered_asr.cpp:2697`) | Highest-impact ASR gap |
+| **CLOSED** | firered_asr | The decoder has a self-attention K/V cache, and a matvec graph cache since 2026-07-12 (HISTORY §176k) | None |
 | ~~P0 relpos~~ → ~~P0 hifigan~~ → **RESOLVED ~2× (im2col batch-1 occupancy)** | melotts / piper | relpos is a MEASURED DUD (`2026-07-11`): already GEMM'd, ~1.5% of synthesis. **hifigan_decode is 73–92%**. The prior "99.7% GPU-compute-bound, no cheap lever, do not fund without a new kernel insight" verdict was based on the IDEAL roofline (im2col ≈ 1%) — **wrong**. Per-node profiling (new `CRISPASR_METAL_PROFILE=2`) on a **quiet** M1 (`2026-07-11`) showed **IM2COL = 58%**, CONT 22%, MUL_MAT only 12% (the earlier 4.02e6 gpu_us was ~2× load-inflated; true quiet ≈ 1.75e6 = 13× off roofline). **Root cause:** `ggml-metal-ops.cpp` sized im2col thread-dim0 from batch N — at inference **N=1**, threadgroups ran only KH·KW (3–11) threads = ~10–34% of one simdgroup → im2col ~40× below BW. **Fix (ggml fork, `CRISPASR_METAL_IM2COL_OCC`, auto-on N==1):** block OW across thread-dim0 → threadgroups fill. **Bit-exact** (moonshine ASR occ-on==occ-off byte-identical; melotts ASR roundtrip valid), **~2–3× on hifigan** (gpu 1.88→0.83 s quiet) + **1.65× moonshine, no regression across paraformer/melotts**. A general batch-1 Metal conv win (whisper/all vocoders); CUDA unaffected (parallelizes threads over IC·KH·KW, not N). The existing `ggml_conv_2d_direct` is a **dud** (2.25× slower, naive scalar). Teardown assert FIXED (`119ec75a`). | Was "compute floor"; the floor was a Metal occupancy bug — fixed |
-| **P0** | voxcpm2_tts | CPU-only (Metal SIGSEGV), manual per-step host KV re-upload (`voxcpm2_tts.cpp:106-111`) | GPU-locked-out |
+| **CLOSED** | voxcpm2_tts | Runs on Metal, ~3.75× faster than its CPU path (2026-07-12, HISTORY §176n) | None |
 | ~~P0~~ | openvoice2 | STFT scalar O(bins·win) DFT → shared radix-2 FFT: **1182 ms → 10.7 ms** (110×, ~26% of convert) `2026-07-11`. WaveNet already GEMM'd (§176d); ref-enc is 4% one-time. **Remaining: hifigan_decode is 67% of convert** — next target | STFT fixed; vocoder dominant |
 | **P1** | voxtral/voxtral4b enc, mimo LLM decoder | Attention not on flash_attn_ext (O(T²) manual softmax) | Enc mem+dispatch; mimo dispatch-bound |
 | **P1** | dia / speecht5 / parler | Manual soft_max + host KV re-uploaded per step | Long outputs |
@@ -1065,7 +1210,7 @@ the §232 campaign. Verified against current code, not carried from this doc.
 | ~~P2~~ **CLOSED** | parakeet | Batched TDT decode validated on Kaggle CPU (#81, 2026-07-18): **0.73–0.80× = SLOWER**, byte-identical → keep default OFF, do NOT flip | Predicted win, measured a loss |
 | **OPEN** | parakeet CPU vs onnx-asr | crispasr parakeet-tdt CPU 4.0×/3.0× vs onnx-asr int8 8.6×/5.8× ⇒ **~2.1× slower on CPU** (the real #81 residual). Needs a CPU BLAS/kernel lever — batched decode is ruled out | GPU is fine (P100 36.9×/50.9×) |
 | **DONE** | align_wav2vec2_ctc | Current shared §176e context cache reuses the model by path; the old per-call reload warning is superseded. CPU CTC workspace experiment: see the 2026-10-18 receipt above. | No reload fix remains to implement |
-| **P2** | paraformer / voxcpm2 | CPU-only, no GPU backend (paraformer leaks 256MB buffer) | GPU offload available |
+| **P2** | paraformer | CPU-only, no GPU backend (leaks 256MB buffer) | GPU offload available |
 | **P3** | Threading | Hardcoded default 4 threads in ~90 sites; only whisper-core caps to `min(4, hw)` | Idle cores on big hosts |
 | **P3** | Misc | pyannote per-slice not once-over-audio (#107); RNNoise recreates state+resamplers/call; glm mel padded to 3000 always | Localized |
 

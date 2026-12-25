@@ -42,6 +42,8 @@ namespace CrispASR
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern void crispasr_chat_close(IntPtr session);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_reset(IntPtr session, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern IntPtr crispasr_chat_generate(IntPtr session, IntPtr messages, UIntPtr n, ref GenerateParams options, ref Error error);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_generate_many(IntPtr session, IntPtr messages, UIntPtr n, int parallel, ref GenerateParams options, [In, Out] IntPtr[] output, ref Error error);
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_complete_many(IntPtr session, IntPtr prompts, UIntPtr n, int parallel, ref GenerateParams options, [In, Out] IntPtr[] output, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_generate_stream(IntPtr session, IntPtr messages, UIntPtr n, ref GenerateParams options, TokenCallback callback, IntPtr user, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern int crispasr_chat_complete_stream(IntPtr session, IntPtr prompt, ref GenerateParams options, TokenCallback callback, IntPtr user, ref Error error);
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)] internal static extern void crispasr_chat_set_abort_callback(IntPtr session, AbortCallback? callback, IntPtr user);
@@ -187,6 +189,44 @@ namespace CrispASR
                 var output = IntPtr.Zero;
                 try { output = ChatNative.crispasr_chat_generate(handle, values.Pointer, (UIntPtr)messages.Count, ref p, ref e); ThrowCallback(); Error(output == IntPtr.Zero ? -1 : 0, e); return NativeMethods.PtrToUtf8(output) ?? ""; }
                 finally { if (output != IntPtr.Zero) ChatNative.crispasr_chat_string_free(output); cancellation = default; GC.KeepAlive(abortNative); }
+            }
+        }
+        /// <summary>
+        /// Answer each message as a one-turn conversation of its own, up to <paramref name="parallel"/> (1-64) at a time in shared decodes: bulk work such as
+        /// translating many sentences. One entry per message, in order; null where that message alone does not fit the context window. Clears the session's
+        /// conversation. Greedy replies can differ in wording from <see cref="Generate"/>, because batched arithmetic rounds differently. A model with a
+        /// recurrent cache fails with native code 41. Cancellation is as for <see cref="Generate"/>.
+        /// </summary>
+        public string?[] GenerateMany(IReadOnlyList<ChatMessage> messages, int parallel, ChatGenerateOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            Check(); using var values = Utf8Pointers.Messages(messages);
+            return Many(values.Pointer, messages.Count, parallel, options, ChatNative.crispasr_chat_generate_many, cancellationToken);
+        }
+        /// <summary>
+        /// <see cref="GenerateMany"/> for raw prompts, each continued with NO chat template as by <see cref="CompleteStreaming"/>: special tokens written in a
+        /// prompt are parsed as such, so never paste user text in unescaped. An empty prompt fails with native code 21; an embedded NUL throws
+        /// <see cref="ArgumentException"/>.
+        /// </summary>
+        public string?[] CompleteMany(IReadOnlyList<string> prompts, int parallel, ChatGenerateOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            Check(); using var values = new Utf8Pointers(prompts);
+            return Many(values.Pointer, prompts.Count, parallel, options, ChatNative.crispasr_chat_complete_many, cancellationToken);
+        }
+        private delegate int ManyCall(IntPtr session, IntPtr inputs, UIntPtr n, int parallel, ref ChatNative.GenerateParams options, IntPtr[] output, ref ChatNative.Error error);
+        private string?[] Many(IntPtr inputs, int count, int parallel, ChatGenerateOptions? options, ManyCall call, CancellationToken cancellationToken)
+        {
+            lock (gate)
+            {
+                Check(); options ??= new ChatGenerateOptions(); using var stops = new Utf8Pointers(options.Stop);
+                var p = options.Native(stops); var e = ChatNative.Error.Empty; cancellation = cancellationToken;
+                ChatNative.crispasr_chat_set_abort_callback(handle, abortNative, IntPtr.Zero);
+                var output = new IntPtr[count];
+                try
+                {
+                    int rc = call(handle, inputs, (UIntPtr)count, parallel, ref p, output, ref e); ThrowCallback(); Error(rc, e);
+                    return Array.ConvertAll(output, text => text == IntPtr.Zero ? null : NativeMethods.PtrToUtf8(text));
+                }
+                finally { foreach (var text in output) if (text != IntPtr.Zero) ChatNative.crispasr_chat_string_free(text); cancellation = default; GC.KeepAlive(abortNative); }
             }
         }
         /// <summary>Deliver owned raw UTF-8 chunks. Join bytes before decoding when pieces split a character. Callback errors propagate after native returns.</summary>

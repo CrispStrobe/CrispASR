@@ -220,15 +220,14 @@ Server throughput figures are not local latency targets.
 
 ### Translation LLM throughput: longest message first in a batch (2026-12-24)
 
-- [ ] **XLB01 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, needs PR #751).**
-  `crispasr_chat_generate_many` (`--translate-batch N`) answers messages in file
-  order, so the batch runs part empty once the queue is used up. Start the
-  longest prompts first; replies keep the caller's order and the C ABI does not
-  change. Prototype (sorted input, Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences,
-  4 vCPUs, two alternating pairs): 33.1/32.8 s → 27.5/28.6 s at 16; 41.5 →
-  40.5 s at 8 (one pair, within noise).
-  **DoD:** reply order, over-long messages and aborts covered by
-  `test-chat-ggml`; time and chrF against file order at 8 and 16.
+- [x] **XLB01 (P2; done on `claude/zealous-davinci-fciib8`, PR #751).**
+  `crispasr_chat_generate_many` (`--translate-batch N`) starts the longest
+  prompts first, so the batch stays full to the end; replies keep the caller's
+  order. Hy-MT3-1.8B Q4_K_M, 48 WMT19 en→de sentences, 4 vCPUs, alternating
+  runs: at 16, 130 → 108 decodes and 7 % less time (mean of five pairs, faster
+  in each); at 8, 5 % (two pairs). chrF 63.5 → 63.5 at 16, 63.6 → 63.7 at 8. The
+  first estimate here, about 15 %, came from two pairs with pre-sorted input and
+  did not hold. A GPU run is open.
 - **Measured on the same path and not taken up (CPU only; nothing was run on a GPU):**
   - A persistent CPU threadpool, as Whisper has: no gain above noise, with or
     without OpenMP.
@@ -237,6 +236,35 @@ Server throughput figures are not local latency targets.
   - Hy-MT3-1.8B drafting for the 7B: same output on all 7 sentences tried,
     only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
     differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
+
+### SPEC-08 companion — native Granite qualification (2026-12-24)
+
+**Claimed by Codex for #754 build, audio and parity checks.** Keep PR #748's four-way exact-head test gate independent.
+Add an isolated native Granite TurboCTC CPU reference using the reviewed MIT
+transcribe.cpp runtime and the Apache-2.0 multilingual Q8_0 conversion.
+Production CrispASR is unchanged; no third-party source or weights are vendored.
+
+- [x] Add standalone resident ABI probe, model/source/licence integrity gates,
+  EN/DE input attribution, exact transcript comparison and CI workflow.
+  Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
+- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
+  actual source/model digests. Never treat a failed or missing result as green.
+- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
+  port and repeat both Granite-target combinations; measure total cost.
+  See [native reference protocol](tools/spec-granite-native/README.md).
+
+### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
+
+- [x] **XLB02 (P2; done on `claude/zealous-davinci-fciib8`).** `--translate-batch`
+  for PLaMo 3 Translate, through `crispasr_chat_complete_many` (all eight
+  bindings). The sliding window was no obstacle: the cache is full-size and only
+  whole sequences are dropped. Figures: [HISTORY](HISTORY.md). Not run: the 2B, 8B
+  and 31B, and any GPU.
+- [ ] **XLB03 (P2; needs a run on the maintainer's M1, 16 GB).** Measure
+  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU:
+  `python tools/bench_hy_mt3.py` (setup in its header).
+  **DoD:** time and text against the defaults, live drafts and files; decides
+  whether reuse becomes the default.
 
 ### Permissive generative audio policy and future CrispASR model ports (2026-12-20)
 
@@ -1226,7 +1254,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   multi-paragraph synthesis with drift and resource metrics. Never bypass
   existing cloning authorization or expose reference audio in diagnostics.
 
-- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(F16 parity and fixed-text smoke tests passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: registering the model, which needs the maintainer's approval; the voice presets as attributed references; Q8_0/Q4_K, here and for MOSS-TTS-Local v1.5, after the position-encoding fix.)*
   Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
   and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
   separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
@@ -1240,7 +1268,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   artifacts with notices, no automatic download/default switch before
   approval. Unreleased production fine-tune is out of scope.
 
-- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(F16 parity, sampling, registration and four voice descriptions passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: Metal samples, feeding a generated voice into cloning, quantized files.)*
   Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
   architecture/config and codec compatibility; reuse native MOSS delay
   transformer and codec primitives where actually equivalent. Implement
@@ -1251,6 +1279,15 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   descriptions; mixed quant only after quality gates. Register model,
   document CLI/C ABI and test architecture-based autodetection; no claim
   of CUDA or description fidelity without measured evidence.
+
+- [ ] **VT07b — Remaining runtimes on whitespace-only text splitting (P3).**
+  OuteTTS needs the GPT-2 split rule; the Granite 3.x path has not been compared
+  with its published tokenizer. **DoD:** ids equal on the 8-language sentences.
+
+- [ ] **GM01 — Gemma 4 on E4B and a GPU (P2).** The fixes of 2026-12-24 were
+  measured on E2B, CPU only. **DoD:** `samples/ko-369.wav` and
+  `samples/paraformer_zh.wav` transcribed correctly with E4B, and with E2B on Metal
+  or CUDA.
 
 - [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
   short and multi-paragraph EN/DE/one additional supported language corpus;

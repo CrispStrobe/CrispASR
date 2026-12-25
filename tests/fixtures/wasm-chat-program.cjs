@@ -11,6 +11,11 @@ require(process.argv[2])().then(m=>{
  let chunks=[];r=s.generate(msgs,opts,p=>chunks.push(p));eq(r.status,0);eq(r.failed,false);eq(chunks.length,2);eq(Array.from(chunks[0]),[0xe6,0x97]);
  eq(new TextDecoder().decode(new Uint8Array([...chunks[0],...chunks[1]])),'日');
  const error=new Error('token');r=s.generate(msgs,opts,()=>{throw error});eq(r.failed,true);eq(r.error,error);eq(r.status,40);
+ const many=['日本語','too long','b'].map(content=>({role:'user',content}));
+ r=s.generateMany(many,2,opts);eq(r.status,0);eq(r.texts,['0:日本語',null,'2:b']);eq(r.failed,false);eq(m.chatLiveStrings(),0);
+ r=s.generateMany(many,65,{});eq(r.status,1);eq(r.texts,[]);eq(s.generateMany([],2,{}).texts,[]);
+ r=s.completeMany(['<|plamo:tag|>日本語','too long','b'],2,opts);eq(r.status,0);eq(r.texts,['0:<|plamo:tag|>日本語',null,'2:b']);eq(m.chatLiveStrings(),0);
+ r=s.completeMany([''],2,{});eq(r.status,21);eq(r.texts,[]);eq(s.completeMany([],2,{}).texts,[]);
  const raw='<|plamo:op|>input lang=English\n日本語';
  r=s.complete(raw,opts,null);eq(r.status,0);eq(r.text,'Raw 日');eq(r.failed,false);
  chunks=[];r=s.complete(raw,opts,p=>chunks.push(p));eq(r.status,0);eq(chunks.length,2);eq(new TextDecoder().decode(new Uint8Array([...chunks[0],...chunks[1]])),'Raw 日');

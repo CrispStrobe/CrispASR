@@ -100,6 +100,50 @@ char* crispasr_chat_generate(crispasr_chat_session_t s, const crispasr_chat_mess
     ++live_strings;
     return out;
 }
+// Replies "<index>:<text>"; the text "too long" gets no reply.
+static int32_t answer_many(crispasr_chat_session_t s, const char* const* texts, size_t n, int32_t n_parallel,
+                           const crispasr_chat_generate_params* p, char** out, crispasr_chat_error* e) {
+    for (size_t i = 0; i < n; ++i)
+        out[i] = NULL;
+    if (n_parallel < 1 || n_parallel > 64) {
+        error(e, 1, "n_parallel must be 1-64");
+        return 1;
+    }
+    if (!ready(s, e))
+        return 40;
+    if (p && p->n_stop && (p->n_stop != 1 || strcmp(p->stop[0], "STOP") || p->max_tokens != 7)) {
+        error(e, 10, "batch layout mismatch");
+        return 10;
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!strcmp(texts[i], "too long"))
+            continue;
+        out[i] = malloc(strlen(texts[i]) + 3);
+        out[i][0] = (char)('0' + i);
+        out[i][1] = ':';
+        strcpy(out[i] + 2, texts[i]);
+        ++live_strings;
+    }
+    return 0;
+}
+int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* m, size_t n,
+                                    int32_t n_parallel, const crispasr_chat_generate_params* p, char** out,
+                                    crispasr_chat_error* e) {
+    const char* texts[64];
+    for (size_t i = 0; i < n; ++i)
+        texts[i] = m[i].content;
+    return answer_many(s, texts, n, n_parallel, p, out, e);
+}
+int32_t crispasr_chat_complete_many(crispasr_chat_session_t s, const char* const* prompts, size_t n, int32_t n_parallel,
+                                    const crispasr_chat_generate_params* p, char** out, crispasr_chat_error* e) {
+    for (size_t i = 0; i < n; ++i) {
+        if (!*prompts[i]) {
+            error(e, 21, "empty prompt");
+            return 21;
+        }
+    }
+    return answer_many(s, prompts, n, n_parallel, p, out, e);
+}
 int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, const crispasr_chat_message* m, size_t n,
                                       const crispasr_chat_generate_params* p, crispasr_chat_on_token cb, void* user,
                                       crispasr_chat_error* e) {

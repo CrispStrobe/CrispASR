@@ -1052,10 +1052,15 @@ static ggml_tensor* build_lm_step(ggml_context* ctx, ggml_cgraph* gf, kyutai_stt
 
         // Read full K, V from cache [head_dim, n_past+1, n_heads]
         int kv_len = n_past + 1;
-        ggml_tensor* K_full = ggml_cont(ctx, ggml_view_3d(ctx, sctx->kv_k, hd, kv_len, nh, sctx->kv_k->nb[1],
-                                                          sctx->kv_k->nb[2], (size_t)li * sctx->kv_k->nb[3]));
-        ggml_tensor* V_full = ggml_cont(ctx, ggml_view_3d(ctx, sctx->kv_v, hd, kv_len, nh, sctx->kv_v->nb[1],
-                                                          sctx->kv_v->nb[2], (size_t)li * sctx->kv_v->nb[3]));
+        const bool view_kv = core_attn::view_kv_enabled(sctx->backend, nullptr, false);
+        ggml_tensor* K_full = core_attn::kv_history(ctx,
+                                                    ggml_view_3d(ctx, sctx->kv_k, hd, kv_len, nh, sctx->kv_k->nb[1],
+                                                                 sctx->kv_k->nb[2], (size_t)li * sctx->kv_k->nb[3]),
+                                                    view_kv);
+        ggml_tensor* V_full = core_attn::kv_history(ctx,
+                                                    ggml_view_3d(ctx, sctx->kv_v, hd, kv_len, nh, sctx->kv_v->nb[1],
+                                                                 sctx->kv_v->nb[2], (size_t)li * sctx->kv_v->nb[3]),
+                                                    view_kv);
 
         // Permute Q to (hd, 1, nh) for flash-attn
         Q = ggml_cont(ctx, ggml_permute(ctx, Q, 0, 2, 1, 3));

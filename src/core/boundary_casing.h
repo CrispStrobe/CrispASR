@@ -14,7 +14,7 @@
 //   ends_sentence(prev)          does the text before the cut end a sentence?
 //   starts_capitalized(next)     does the text after it start with a capital?
 //   adopt_boundary_casing(...)   find the word in the overlap decode, anchored by
-//                                the word before the cut, and return the original
+//                                its surrounding words, and return the original
 //                                word with the overlap's letter case.
 //
 // Invariant (tests/test-boundary-casing.cpp): the result differs from the
@@ -194,6 +194,10 @@ inline bool cores_equal(const std::string& a, const std::string& b) {
     return xb > xa && yb > ya && units_equal(x, xa, xb, y, ya, yb);
 }
 
+inline bool matching_pair(const std::vector<std::string>& a, size_t i, const std::vector<std::string>& b, size_t j) {
+    return cores_equal(a[i], b[j]) && cores_equal(a[i + 1], b[j + 1]);
+}
+
 } // namespace detail
 
 // Text before a cut ends a sentence: its last non-space character, behind any
@@ -331,16 +335,20 @@ inline std::string last_word(const std::string& text) {
     return w.empty() ? std::string() : w.back();
 }
 
-// The repaired first word after a cut. `next_first` is the first word after the
-// cut, `prev_last` the last word before it, `overlap_words` the words of a
-// decode of audio spanning the cut. The word is located in the overlap as an
-// adjacent pair (prev_last, next_first), compared without case or surrounding
-// punctuation; every such occurrence must agree on the casing, else (or when
-// there is none) `next_first` comes back unchanged.
-inline std::string adopt_boundary_casing(const std::string& next_first, const std::string& prev_last,
+// First try an exact adjacent pair across the cut, ignoring case and surrounding
+// punctuation. If no pair matches, allow one insertion, deletion or substitution
+// immediately before the target in the overlap, backed by two matching words on
+// either side. The target itself must still match exactly, and all candidates
+// at the chosen level of matching must agree on its casing.
+inline std::string adopt_boundary_casing(const std::vector<std::string>& next_words,
+                                         const std::vector<std::string>& prev_words,
                                          const std::vector<std::string>& overlap_words) {
-    if (next_first.empty() || prev_last.empty())
+    if (next_words.empty())
+        return {};
+    const auto& next_first = next_words.front();
+    if (prev_words.empty())
         return next_first;
+    const auto& prev_last = prev_words.back();
     std::string result;
     bool found = false;
     for (size_t j = 1; j < overlap_words.size(); j++) {
@@ -349,6 +357,29 @@ inline std::string adopt_boundary_casing(const std::string& next_first, const st
         const std::string cand = adopt_casing(next_first, overlap_words[j]);
         if (found && cand != result)
             return next_first; // ambiguous
+        result = cand;
+        found = true;
+    }
+    if (found)
+        return result;
+
+    const size_t n = prev_words.size();
+    if (n < 2 || next_words.size() < 3)
+        return next_first;
+    for (size_t j = 2; j + 2 < overlap_words.size(); j++) {
+        if (!detail::cores_equal(overlap_words[j], next_first) ||
+            !detail::matching_pair(next_words, 1, overlap_words, j + 1))
+            continue;
+        // The extra or changed word must be next to the cut. Compare the two
+        // still-matching words immediately before that edit.
+        const bool inserted = j >= 3 && detail::matching_pair(prev_words, n - 2, overlap_words, j - 3);
+        const bool deleted = n >= 3 && detail::matching_pair(prev_words, n - 3, overlap_words, j - 2);
+        const bool substituted = n >= 3 && j >= 3 && detail::matching_pair(prev_words, n - 3, overlap_words, j - 3);
+        if (!inserted && !deleted && !substituted)
+            continue;
+        const std::string cand = adopt_casing(next_first, overlap_words[j]);
+        if (found && cand != result)
+            return next_first;
         result = cand;
         found = true;
     }

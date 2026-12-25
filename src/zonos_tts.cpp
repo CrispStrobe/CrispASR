@@ -1654,6 +1654,7 @@ static ggml_cgraph* build_graph_backbone(zonos_tts_context* ctx, int n_past, int
         /*qk_norm_eps*/ 0.0f,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     // Zonos uses consecutive-pair RoPE (x[2i],x[2i+1]) not half-split (x[i],x[i+d/2]).
     kvp.rope_type = GGML_ROPE_TYPE_NORMAL;
 

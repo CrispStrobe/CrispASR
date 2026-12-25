@@ -309,6 +309,15 @@ class ChatProbe {
             var chunks=new List<byte[]>();chat.GenerateStreaming(messages,x=>chunks.Add(x));Eq(chunks.Count,2);Eq(chunks[0][0],(byte)0xe6);Eq(System.Text.Encoding.UTF8.GetString(new[]{chunks[0][0],chunks[0][1],chunks[1][0]}),"日");
             Reject<ArgumentException>(()=>chat.GenerateStreaming(messages,x=>throw new ArgumentException("sentinel")));
             Reject<InvalidOperationException>(()=>chat.GenerateStreaming(messages,x=>chat.Dispose()));
+            var many=new[]{new ChatMessage("user","日本語"),new ChatMessage("user","too long"),new ChatMessage("user","b")};
+            var replies=chat.GenerateMany(many,2,new ChatGenerateOptions{MaxTokens=7,Stop=new[]{"STOP"}});Eq(replies.Length,3);Eq(replies[0],"0:日本語");Eq(replies[1],null);Eq(replies[2],"2:b");Eq(probe_chat_strings(),0);
+            Eq(chat.GenerateMany(Array.Empty<ChatMessage>(),2).Length,0);Reject<ChatException>(()=>chat.GenerateMany(many,65));
+            using(var token=new CancellationTokenSource()){token.Cancel();Reject<OperationCanceledException>(()=>chat.GenerateMany(many,2,cancellationToken:token.Token));}
+            var prompts=new[]{"<|plamo:tag|>日本語","too long","b"};
+            replies=chat.CompleteMany(prompts,2,new ChatGenerateOptions{MaxTokens=7,Stop=new[]{"STOP"}});Eq(replies.Length,3);Eq(replies[0],"0:<|plamo:tag|>日本語");Eq(replies[1],null);Eq(replies[2],"2:b");Eq(probe_chat_strings(),0);
+            Eq(chat.CompleteMany(Array.Empty<string>(),2).Length,0);Reject<ArgumentException>(()=>chat.CompleteMany(new[]{"a\0b"},2));
+            try{chat.CompleteMany(new[]{""},2);throw new Exception("empty prompt accepted");}catch(ChatException e){Eq(e.NativeCode,21);checks++;}
+            using(var token=new CancellationTokenSource()){token.Cancel();Reject<OperationCanceledException>(()=>chat.CompleteMany(prompts,2,cancellationToken:token.Token));}
             const string raw="<|plamo:op|>input lang=English\n日本語";
             var rawChunks=new List<byte[]>();chat.CompleteStreaming(raw,x=>rawChunks.Add(x),new ChatGenerateOptions{MaxTokens=7,Stop=new[]{"STOP"}});Eq(rawChunks.Count,2);
             var rawBytes=new List<byte>();foreach(var c in rawChunks)rawBytes.AddRange(c);Eq(System.Text.Encoding.UTF8.GetString(rawBytes.ToArray()),"Raw 日");

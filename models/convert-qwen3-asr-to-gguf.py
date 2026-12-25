@@ -401,7 +401,11 @@ def _compute_mel_filters(sr: int = 16000, n_fft: int = 400, n_mels: int = 128) -
 # ---------------------------------------------------------------------------
 
 
-def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "") -> None:
+def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "", arch: str = "qwen3asr",
+            windowed_attention: bool = False, add_metadata=None) -> None:
+    """arch / windowed_attention / add_metadata(writer, tokens) let a fine-tune with its own
+    prompt and output contract (models/convert-dots-scribe-to-gguf.py) reuse this converter;
+    the tensors and the qwen3asr.* keys are the same."""
     print(f"Loading: {input_dir}")
     with open(input_dir / "config.json", "r", encoding="utf-8") as f:
         cfg = json.load(f)
@@ -466,7 +470,7 @@ def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "") -> None
 
     # ----- write GGUF -----
     print(f"Writing: {out_path}")
-    writer = gguf.GGUFWriter(str(out_path), arch="qwen3asr", use_temp_file=True)
+    writer = gguf.GGUFWriter(str(out_path), arch=arch, use_temp_file=True)
 
     # Audio params
     writer.add_uint32("qwen3asr.sample_rate", 16000)
@@ -528,6 +532,9 @@ def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "") -> None
     if all(t in tok_index for t in ("<digits>", "<nofiller>", "<verbatim>")):
         writer.add_string("qwen3asr.variant", "rumble")
         writer.add_string("qwen3asr.system_prefix", "<digits><nofiller><verbatim>")
+        windowed_attention = True
+        print("  variant: rumble (Reson8 control tokens in the system turn)")
+    if windowed_attention:
         # The model was trained with, and transformers/vLLM always run, the
         # n_window_infer (8 s = 104 frames) block-diagonal encoder attention
         # (Qwen3ASRAudioAttention splits on cu_seqlens in every attention
@@ -536,7 +543,6 @@ def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "") -> None
         writer.add_uint32("qwen3asr.n_window", int(audio.get("n_window", 50)))
         writer.add_uint32("qwen3asr.n_window_infer", int(audio.get("n_window_infer", 800)))
         writer.add_uint32("qwen3asr.audio.attn_window_mode", 1)
-        print("  variant: rumble (Reson8 control tokens in the system turn)")
     if raon:
         writer.add_string("qwen3asr.variant", "raon-speech")
         writer.add_float32("qwen3asr.adaptor.norm_eps", float(adaptor_cfg.get("norm_eps", 1e-6)))
@@ -545,6 +551,9 @@ def convert(input_dir: Path, out_path: Path, streaming_recipe: str = "") -> None
         writer.add_uint32("qwen3asr.raon.chunk_samples", 192000)
         writer.add_uint32("qwen3asr.raon.samples_per_frame", 1920)
         writer.add_uint32("qwen3asr.raon.audio_output_pad_id", 151677)
+
+    if add_metadata:
+        add_metadata(writer, tokens)
 
     # Tokenizer
     writer.add_tokenizer_model("gpt2")

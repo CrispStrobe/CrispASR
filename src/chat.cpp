@@ -26,6 +26,7 @@
 
 #include "crispasr_chat.h"
 
+#include "core/env_gate.h"
 #include "llama.h"
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -207,6 +209,21 @@ std::string generation_suffix(const llama_model* model, const char* override_tmp
     return {};
 }
 
+// The converse of generation_suffix: BOS, where the model's template writes it
+// out itself but neither the built-in renderer nor the tokenizer adds it.
+// Tencent's Hy templates (Hy-MT2 / Hy-MT3) open every prompt with
+// `<｜hy_begin▁of▁sentence｜>`; the renderer leaves that to the tokenizer, and
+// the GGUFs carry add_bos_token = false because the template has it — so the
+// prompt lost its first token. A caller's template override is taken as
+// written.
+std::string prompt_prefix(const llama_model* model, const llama_vocab* vocab, const char* override_tmpl) {
+    if ((override_tmpl && *override_tmpl) || llama_vocab_get_add_bos(vocab))
+        return {};
+    static const char kHyBos[] = "<｜hy_begin▁of▁sentence｜>";
+    const char* baked = llama_model_chat_template(model, /*name=*/nullptr);
+    return baked && std::strstr(baked, kHyBos) ? kHyBos : std::string();
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -218,15 +235,20 @@ struct crispasr_chat_session {
     const llama_vocab* vocab = nullptr;
 
     std::string tmpl;       // resolved chat template name
+    std::string prefix;     // put before the rendered template (prompt_prefix)
     std::string gen_suffix; // appended after the assistant opening (generation_suffix)
     int32_t n_ctx = 0;
     int32_t n_threads = 1;
     int32_t n_threads_batch = 1;
+    llama_context_params cparams{}; // what `ctx` was made with (ensure_sequences)
 
     // History of tokens already in the KV cache for this conversation.
     // We tokenise + decode only the NEW suffix on each _generate call;
     // a divergent history is truncated back to the shared prefix.
     std::vector<llama_token> history;
+
+    // The previous call's output, the guess for this one (output_guess).
+    std::vector<llama_token> last_output;
 
     // Caller's cancellation hook, consulted between prompt batches and
     // before each sampled token. Also handed to llama_set_abort_callback,
@@ -406,11 +428,13 @@ extern "C" crispasr_chat_session_t crispasr_chat_open(const char* model_path, co
     }
     s->model = model;
     s->ctx = ctx;
+    s->cparams = cparams;
     s->vocab = llama_model_get_vocab(model);
     s->n_ctx = (int32_t)llama_n_ctx(ctx);
     s->n_threads = cparams.n_threads;
     s->n_threads_batch = cparams.n_threads_batch;
     (void)resolve_template(model, p.chat_template, s->tmpl);
+    s->prefix = prompt_prefix(model, s->vocab, p.chat_template);
     s->gen_suffix = generation_suffix(model, p.chat_template);
     return s;
 }
@@ -506,7 +530,7 @@ extern "C" int32_t crispasr_chat_count_tokens(crispasr_chat_session_t s, const c
         // inventing a token would count one the model never sees.
         return 0;
     }
-    formatted += s->gen_suffix;
+    formatted = s->prefix + formatted + s->gen_suffix;
     const std::vector<llama_token> tokens = tokenize(s->vocab, formatted, /*add_special=*/true, /*parse_special=*/true);
     if (tokens.empty()) {
         set_err(err, 21, "tokenize produced no tokens for a non-empty prompt");
@@ -572,6 +596,51 @@ llama_sampler* build_sampler_chain(const llama_vocab* vocab, const crispasr_chat
     (void)vocab;
     return chain;
 }
+
+// CRISPASR_CHAT_REUSE_OUTPUT=1: guess that a greedy generation repeats the
+// previous one, and check several guessed tokens in one decode. Made for live
+// translation, which translates a growing sentence again and again. Every token
+// is still the model's own choice, so a wrong guess costs time only. Batched and
+// single decodes may round differently, which can tip a near-tie.
+bool reuse_output_enabled(const crispasr_chat_session* s, const crispasr_chat_generate_params& gp) {
+    // Dropping a wrong guess needs a cache that can forget its newest tokens,
+    // which recurrent and sliding-window caches cannot promise.
+    return core_env::on("CRISPASR_CHAT_REUSE_OUTPUT") && gp.temperature <= 0.0f && gp.repeat_penalty == 1.0f &&
+           !llama_model_is_recurrent(s->model) && !llama_model_is_hybrid(s->model) && llama_model_n_swa(s->model) == 0;
+}
+
+// Follows a generation through the previous output and proposes what comes next.
+struct output_guess {
+    std::vector<llama_token> prev;
+    size_t next = 0;    // where in `prev` the generation is
+    bool synced = true; // the newest token was found there
+    int32_t len = 7;    // tokens to propose; more once a whole proposal held
+
+    void accept(llama_token prior, llama_token tok) {
+        if (next < prev.size() && prev[next] == tok) {
+            ++next;
+            synced = true;
+            return;
+        }
+        // Reworded: pick the thread up again at the nearest place with the same
+        // two tokens. One token alone matches commas and articles anywhere.
+        size_t best = 0;
+        for (size_t i = 1; i < prev.size(); ++i) {
+            const size_t at = i + 1;
+            if (prev[i] == tok && prev[i - 1] == prior &&
+                (!best || std::max(at, next) - std::min(at, next) < std::max(best, next) - std::min(best, next)))
+                best = at;
+        }
+        synced = best != 0;
+        if (synced)
+            next = best;
+        len = 7;
+    }
+    std::vector<llama_token> propose(int32_t room) const {
+        const size_t n = synced && room > 0 ? std::min(prev.size() - next, (size_t)std::min(len, room)) : 0;
+        return {prev.begin() + (ptrdiff_t)next, prev.begin() + (ptrdiff_t)(next + n)};
+    }
+};
 
 // Common generation loop. `on_token`, if non-null, fires once per
 // detokenised piece. `out` accumulates the full text. Returns 0 on
@@ -642,6 +711,25 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
                 dump_tokens("generated", ids);
         }
     } dump_guard{sampled};
+    const bool reuse = reuse_output_enabled(s, gp);
+    output_guess guess;
+    if (reuse)
+        guess.prev = std::move(s->last_output);
+    s->last_output.clear();
+    std::vector<llama_token> ahead; // guessed tokens already in the cache
+    size_t n_held = 0;              // how many of them the model has confirmed
+    llama_token prior = -1;
+    int32_t logits_at = -1;
+    // The cache may hold guesses past the history when generation ends.
+    auto drop_ahead = [&]() {
+        if (ahead.empty())
+            return;
+        ahead.clear();
+        if (!llama_memory_seq_rm(llama_get_memory(s->ctx), 0, (llama_pos)s->history.size(), -1)) {
+            llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+            s->history.clear();
+        }
+    };
     for (int32_t i = 0; i < max_tokens; ++i) {
         // Before sampling, and outside the piece branch below: on Metal and
         // CUDA a running batch cannot be interrupted, so this is the only
@@ -656,7 +744,7 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             return CRISPASR_CHAT_ERR_ABORTED;
         }
 
-        new_token = llama_sampler_sample(smpl.get(), s->ctx, -1);
+        new_token = llama_sampler_sample(smpl.get(), s->ctx, logits_at);
         if (dump_tokens_enabled())
             sampled.push_back(new_token);
 
@@ -672,6 +760,11 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             }
         }
         s->history.push_back(new_token);
+        if (reuse) {
+            s->last_output.push_back(new_token);
+            guess.accept(prior, new_token);
+            prior = new_token;
+        }
 
         // Stop-sequence handling: truncate to the match boundary, fire
         // no further callbacks, and exit cleanly. Honour even if the
@@ -681,13 +774,57 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             const size_t pos = find_first_stop(out, gp.stop, gp.n_stop, &which);
             if (pos != std::string::npos) {
                 out.resize(pos);
+                // This token was never decoded, so it is not in the cache.
+                s->history.pop_back();
                 break;
             }
         }
 
-        // Decode the just-sampled token to advance the KV cache.
-        llama_batch batch = llama_batch_get_one(&new_token, 1);
-        if (llama_decode(s->ctx, batch) != 0) {
+        if (n_held < ahead.size() && ahead[n_held] == new_token) {
+            // Guessed right: decoded already, its logits are waiting.
+            logits_at = (int32_t)++n_held;
+            continue;
+        }
+        if (!ahead.empty()) {
+            if (n_held == ahead.size()) {
+                guess.len = 15;
+            } else if (!llama_memory_seq_rm(llama_get_memory(s->ctx), 0, (llama_pos)s->history.size() - 1, -1)) {
+                llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+                s->history.clear();
+                set_err(err, 12, "could not drop guessed tokens from the cache");
+                return 12;
+            }
+            ahead.clear();
+        }
+        n_held = 0;
+        logits_at = -1;
+
+        // Decode the just-sampled token to advance the KV cache, and with it
+        // what is expected to follow.
+        int32_t rc = 0;
+        if (reuse) {
+            const int32_t room = std::min(
+                {max_tokens - i - 1, s->n_ctx - (int32_t)s->history.size(), (int32_t)llama_n_batch(s->ctx) - 1});
+            ahead = guess.propose(room);
+        }
+        if (ahead.empty()) {
+            rc = llama_decode(s->ctx, llama_batch_get_one(&new_token, 1));
+        } else {
+            const int32_t n = 1 + (int32_t)ahead.size();
+            llama_batch batch = llama_batch_init(n, 0, 1);
+            batch.n_tokens = n;
+            for (int32_t k = 0; k < n; ++k) {
+                batch.token[k] = k == 0 ? new_token : ahead[(size_t)k - 1];
+                batch.pos[k] = (llama_pos)s->history.size() - 1 + k;
+                batch.n_seq_id[k] = 1;
+                batch.seq_id[k][0] = 0;
+                batch.logits[k] = 1;
+            }
+            rc = llama_decode(s->ctx, batch);
+            llama_batch_free(batch);
+            logits_at = 0;
+        }
+        if (rc != 0) {
             // As in prefill: an in-graph abort on the CPU backend surfaces
             // here as a failed decode, and is a cancel rather than a fault.
             const bool cancelled = abort_requested(s);
@@ -703,6 +840,7 @@ int32_t generate_loop(crispasr_chat_session* s, const std::vector<llama_token>& 
             return 12;
         }
     }
+    drop_ahead();
     return 0;
 }
 
@@ -726,7 +864,7 @@ int32_t prepare_prompt(crispasr_chat_session* s, const crispasr_chat_message* me
         set_err(err, 20, "llama_chat_apply_template failed for template '%s'", s->tmpl.c_str());
         return 20;
     }
-    formatted += s->gen_suffix;
+    formatted = s->prefix + formatted + s->gen_suffix;
     return prepare_text(s, formatted, out_new, err);
 }
 
@@ -868,6 +1006,306 @@ extern "C" int32_t crispasr_chat_generate_stream(crispasr_chat_session_t s, cons
     }
     std::string sink;
     return generate_loop(s, prompt_new, gp, on_token, user, sink, err);
+}
+
+namespace {
+
+// Make sure the session's context can hold `n_seq` sequences. The cache is
+// unified, so a single conversation keeps the whole window either way.
+bool ensure_sequences(crispasr_chat_session* s, uint32_t n_seq) {
+    if (llama_n_seq_max(s->ctx) >= n_seq)
+        return true;
+    llama_context_params cp = s->cparams;
+    cp.n_ctx = (uint32_t)s->n_ctx;
+    cp.n_seq_max = n_seq;
+    cp.kv_unified = true;
+    llama_context* ctx = llama_init_from_model(s->model, cp);
+    if (!ctx)
+        return false; // the old one is untouched
+    llama_free(s->ctx);
+    s->ctx = ctx;
+    s->cparams = cp;
+    s->n_ctx = (int32_t)llama_n_ctx(ctx);
+    llama_set_abort_callback(s->ctx, s->abort_cb ? &abort_trampoline : nullptr, s->abort_cb ? s : nullptr);
+    return true;
+}
+
+struct batch_deleter {
+    void operator()(llama_batch* b) const {
+        llama_batch_free(*b);
+        delete b;
+    }
+};
+
+// One conversation of generate_many while it is being answered.
+struct many_slot {
+    size_t msg = SIZE_MAX; // SIZE_MAX = free
+    size_t fed = 0;        // prompt tokens decoded or queued
+    int32_t n_past = 0;
+    int32_t n_out = 0;
+    int32_t reserved = 0; // cells it may still come to use
+    int32_t logits_at = -1;
+    llama_token next = 0; // sampled, not decoded yet
+    std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> smpl{nullptr, &llama_sampler_free};
+};
+
+int32_t generate_many(crispasr_chat_session* s, const std::vector<std::vector<llama_token>>& prompts,
+                      int32_t n_parallel, const crispasr_chat_generate_params& gp, std::vector<std::string>& texts,
+                      std::vector<char>& ok, crispasr_chat_error* err) {
+    llama_memory_t mem = llama_get_memory(s->ctx);
+    const int32_t n_batch = std::max<int32_t>(1, (int32_t)llama_n_batch(s->ctx));
+    const int32_t max_tokens = gp.max_tokens > 0 ? gp.max_tokens : 256;
+
+    // What every prompt starts with (template and instruction) is decoded once,
+    // in a sequence of its own, and shared from there. Each prompt keeps at
+    // least one token to decode, whose logits start its reply.
+    const llama_seq_id shared_seq = n_parallel;
+    size_t shared = prompts.size() > 1 ? prompts[0].size() : 0;
+    for (const auto& p : prompts) {
+        shared = std::min(shared, p.empty() ? (size_t)0 : p.size() - 1);
+        for (size_t i = 0; i < shared; ++i) {
+            if (p[i] != prompts[0][i])
+                shared = i;
+        }
+    }
+    if ((int32_t)shared >= s->n_ctx)
+        shared = 0;
+
+    std::unique_ptr<llama_batch, batch_deleter> batch(new llama_batch(llama_batch_init(n_batch, 0, 1)));
+    auto add = [&](llama_token tok, int32_t pos, llama_seq_id seq, bool logits) {
+        const int32_t k = batch->n_tokens++;
+        batch->token[k] = tok;
+        batch->pos[k] = pos;
+        batch->n_seq_id[k] = 1;
+        batch->seq_id[k][0] = seq;
+        batch->logits[k] = logits ? 1 : 0;
+        return k;
+    };
+    auto decode = [&]() -> int32_t {
+        int32_t rc = abort_requested(s) ? CRISPASR_CHAT_ERR_ABORTED : 0;
+        if (rc == 0 && llama_decode(s->ctx, *batch) != 0)
+            rc = abort_requested(s) ? CRISPASR_CHAT_ERR_ABORTED : 12; // the CPU backend aborts inside the graph
+        if (rc == CRISPASR_CHAT_ERR_ABORTED)
+            set_err(err, rc, "generation aborted by callback");
+        else if (rc != 0)
+            set_err(err, rc, "llama_decode failed for %d tokens", (int)batch->n_tokens);
+        batch->n_tokens = 0;
+        return rc;
+    };
+
+    for (size_t i = 0; i < shared; ++i) {
+        add(prompts[0][i], (int32_t)i, shared_seq, false);
+        if (batch->n_tokens == n_batch || i + 1 == shared) {
+            if (const int32_t rc = decode(); rc != 0)
+                return rc;
+        }
+    }
+
+    // Longest first, as a longer message usually has the longer reply: started
+    // last, it would run on alone in an otherwise empty batch.
+    std::vector<size_t> queue(prompts.size());
+    std::iota(queue.begin(), queue.end(), (size_t)0);
+    std::stable_sort(queue.begin(), queue.end(),
+                     [&](size_t a, size_t b) { return prompts[a].size() > prompts[b].size(); });
+
+    std::vector<many_slot> slots((size_t)n_parallel);
+    size_t next = 0; // in `queue`
+    int32_t free_cells = s->n_ctx - (int32_t)shared;
+    for (;;) {
+        // Fill free slots from the queue. A prompt waits until its whole reply fits;
+        // one too long for that runs alone, up to the end of the window.
+        bool active = false;
+        for (size_t q = 0; q < slots.size(); ++q) {
+            many_slot& sl = slots[q];
+            while (sl.msg == SIZE_MAX && next < queue.size()) {
+                const std::vector<llama_token>& p = prompts[queue[next]];
+                const int32_t n_prompt = (int32_t)p.size() - (int32_t)shared;
+                const int32_t window = s->n_ctx - (int32_t)shared;
+                if (p.empty() || n_prompt >= window) {
+                    ++next; // cannot be answered at all: `ok` stays 0
+                    continue;
+                }
+                const int32_t need = n_prompt + std::min(max_tokens, window - n_prompt);
+                if (need > free_cells)
+                    break;
+                sl.smpl.reset(build_sampler_chain(s->vocab, gp));
+                if (!sl.smpl) {
+                    set_err(err, 11, "sampler chain init failed");
+                    return 11;
+                }
+                if (shared > 0)
+                    llama_memory_seq_cp(mem, shared_seq, (llama_seq_id)q, 0, (llama_pos)shared);
+                free_cells -= need;
+                sl.reserved = need;
+                sl.fed = shared;
+                sl.n_past = (int32_t)shared;
+                sl.n_out = 0;
+                sl.msg = queue[next++];
+            }
+            active = active || sl.msg != SIZE_MAX;
+        }
+        if (!active)
+            return 0;
+
+        // Replies under way first, one token each; prompts fill the rest.
+        for (size_t q = 0; q < slots.size(); ++q) {
+            many_slot& sl = slots[q];
+            sl.logits_at = -1;
+            if (sl.msg != SIZE_MAX && sl.n_out > 0 && batch->n_tokens < n_batch)
+                sl.logits_at = add(sl.next, sl.n_past++, (llama_seq_id)q, true);
+        }
+        for (size_t q = 0; q < slots.size(); ++q) {
+            many_slot& sl = slots[q];
+            if (sl.msg == SIZE_MAX || sl.n_out > 0)
+                continue;
+            const auto& p = prompts[sl.msg];
+            for (; sl.fed < p.size() && batch->n_tokens < n_batch; ++sl.fed) {
+                const bool last = sl.fed + 1 == p.size();
+                const int32_t at = add(p[sl.fed], sl.n_past++, (llama_seq_id)q, last);
+                if (last)
+                    sl.logits_at = at;
+            }
+        }
+        if (const int32_t rc = decode(); rc != 0)
+            return rc;
+
+        for (size_t q = 0; q < slots.size(); ++q) {
+            many_slot& sl = slots[q];
+            if (sl.msg == SIZE_MAX || sl.logits_at < 0)
+                continue;
+            std::string& text = texts[sl.msg];
+            sl.next = llama_sampler_sample(sl.smpl.get(), s->ctx, sl.logits_at);
+            bool done = llama_vocab_is_eog(s->vocab, sl.next);
+            if (!done) {
+                text += piece_to_string(s->vocab, sl.next, /*special=*/false);
+                size_t which = 0;
+                const size_t pos =
+                    gp.n_stop > 0 && gp.stop ? find_first_stop(text, gp.stop, gp.n_stop, &which) : std::string::npos;
+                if (pos != std::string::npos)
+                    text.resize(pos);
+                ++sl.n_out;
+                done = pos != std::string::npos || sl.n_out >= max_tokens || sl.n_past - (int32_t)shared >= sl.reserved;
+            }
+            if (done) {
+                ok[sl.msg] = 1;
+                llama_memory_seq_rm(mem, (llama_seq_id)q, -1, -1);
+                free_cells += sl.reserved;
+                sl.msg = SIZE_MAX;
+            }
+        }
+    }
+}
+
+// Both batched entry points: `render(i, text)` writes the i-th prompt as text.
+template <typename Render>
+int32_t answer_many(crispasr_chat_session* s, const void* inputs, size_t n, int32_t n_parallel,
+                    const crispasr_chat_generate_params* params, char** out, crispasr_chat_error* err,
+                    const Render& render) {
+    if (out) {
+        for (size_t i = 0; i < n; ++i)
+            out[i] = nullptr;
+    }
+    if (!s) {
+        set_err(err, 1, "session is null");
+        return 1;
+    }
+    if (n > 0 && (!inputs || !out)) {
+        set_err(err, 1, "input or out array is null but its count is > 0");
+        return 1;
+    }
+    if (n_parallel < 1 || n_parallel > 64) {
+        set_err(err, 1, "n_parallel must be 1-64, not %d", (int)n_parallel);
+        return 1;
+    }
+    session_hold hold(s);
+    if (!hold.held()) {
+        set_err(err, 5, "session is closing");
+        return 5;
+    }
+    std::lock_guard<std::mutex> guard(s->mu);
+    // A sliding-window cache is fine: swa_full keeps it at full size, and
+    // generate_many only ever drops whole sequences.
+    if (llama_model_is_recurrent(s->model) || llama_model_is_hybrid(s->model) ||
+        (llama_model_n_swa(s->model) > 0 && !s->cparams.swa_full)) {
+        set_err(err, CRISPASR_CHAT_ERR_UNSUPPORTED, "this model's cache cannot be shared between conversations");
+        return CRISPASR_CHAT_ERR_UNSUPPORTED;
+    }
+    crispasr_chat_generate_params gp;
+    crispasr_chat_generate_params_default(&gp);
+    if (params)
+        gp = *params;
+    if (n == 0)
+        return 0;
+
+    std::vector<std::vector<llama_token>> prompts(n);
+    for (size_t i = 0; i < n; ++i) {
+        std::string text;
+        if (const int32_t rc = render(i, text); rc != 0)
+            return rc;
+        prompts[i] = tokenize(s->vocab, text, /*add_special=*/true, /*parse_special=*/true);
+        if (dump_tokens_enabled())
+            dump_tokens("prompt", prompts[i]);
+    }
+
+    n_parallel = (int32_t)std::min((size_t)n_parallel, n);
+    if (!ensure_sequences(s, (uint32_t)n_parallel + 1)) {
+        set_err(err, 3, "llama_init_from_model failed for %d sequences", (int)n_parallel + 1);
+        return 3;
+    }
+    llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+    s->history.clear();
+    s->last_output.clear();
+    std::vector<std::string> texts(n);
+    std::vector<char> ok(n, 0);
+    const int32_t rc = generate_many(s, prompts, n_parallel, gp, texts, ok, err);
+    llama_memory_clear(llama_get_memory(s->ctx), /*data=*/true);
+    if (rc != 0)
+        return rc;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ok[i])
+            continue;
+        out[i] = (char*)std::malloc(texts[i].size() + 1);
+        if (!out[i]) {
+            for (size_t k = 0; k < i; ++k) {
+                std::free(out[k]);
+                out[k] = nullptr;
+            }
+            set_err(err, 30, "out of memory");
+            return 30;
+        }
+        std::memcpy(out[i], texts[i].c_str(), texts[i].size() + 1);
+    }
+    return 0;
+}
+
+} // namespace
+
+extern "C" int32_t crispasr_chat_generate_many(crispasr_chat_session_t s, const crispasr_chat_message* messages,
+                                               size_t n_messages, int32_t n_parallel,
+                                               const crispasr_chat_generate_params* params, char** out,
+                                               crispasr_chat_error* err) {
+    return answer_many(s, messages, n_messages, n_parallel, params, out, err, [&](size_t i, std::string& text) {
+        std::string formatted;
+        if (!apply_chat_template(s->tmpl.c_str(), &messages[i], 1, /*add_ass=*/true, formatted)) {
+            set_err(err, 20, "llama_chat_apply_template failed for template '%s'", s->tmpl.c_str());
+            return 20;
+        }
+        text = s->prefix + formatted + s->gen_suffix;
+        return 0;
+    });
+}
+
+extern "C" int32_t crispasr_chat_complete_many(crispasr_chat_session_t s, const char* const* prompts, size_t n_prompts,
+                                               int32_t n_parallel, const crispasr_chat_generate_params* params,
+                                               char** out, crispasr_chat_error* err) {
+    return answer_many(s, prompts, n_prompts, n_parallel, params, out, err, [&](size_t i, std::string& text) {
+        if (!prompts[i] || !*prompts[i]) {
+            set_err(err, 21, "prompt %d is null or empty", (int)i);
+            return 21;
+        }
+        text = prompts[i];
+        return 0;
+    });
 }
 
 extern "C" int32_t crispasr_chat_complete_stream(crispasr_chat_session_t s, const char* prompt,

@@ -362,6 +362,49 @@ func Test_Chat_GenerateStream(t *testing.T) {
 	assert.Equal(oneShot, streamed.String(), "streamed text != one-shot text")
 }
 
+// Test_Chat_GenerateMany checks that independent messages come back in order,
+// that one too long for the context has no reply without failing the rest, and
+// that a parallel count out of range is refused.
+func Test_Chat_GenerateMany(t *testing.T) {
+	assert := assert.New(t)
+	sess := openChatSession(t)
+	params := greedyChatParams(8)
+	messages := []whisper.ChatMessage{
+		{Role: "user", Content: "Say hello."},
+		{Role: "user", Content: strings.Repeat("word ", sess.NCtx()*2)},
+		{Role: "user", Content: "Name a colour."},
+	}
+	replies, err := sess.GenerateMany(messages, 2, params)
+	assert.NoError(err)
+	if assert.Len(replies, 3) {
+		assert.NotNil(replies[0])
+		assert.Nil(replies[1])
+		assert.NotNil(replies[2])
+	}
+	_, err = sess.GenerateMany(messages, 65, params)
+	assert.Error(err)
+}
+
+// Test_Chat_CompleteMany checks that raw prompts come back in order, and that
+// an empty prompt or an interior NUL is refused.
+func Test_Chat_CompleteMany(t *testing.T) {
+	assert := assert.New(t)
+	sess := openChatSession(t)
+	params := greedyChatParams(6)
+	texts, err := sess.CompleteMany([]string{
+		"One, two, three, four,", strings.Repeat("word ", sess.NCtx()*2), "Monday, Tuesday,"}, 2, params)
+	assert.NoError(err)
+	if assert.Len(texts, 3) {
+		assert.NotNil(texts[0])
+		assert.Nil(texts[1])
+		assert.NotNil(texts[2])
+	}
+	_, err = sess.CompleteMany([]string{""}, 2, params)
+	assert.Error(err)
+	_, err = sess.CompleteMany([]string{"a\x00b"}, 2, params)
+	assert.Error(err)
+}
+
 // Test_Chat_CompleteStream exercises the raw-completion path: no chat
 // template, the prompt continued as written. Greedy decoding of the same
 // prompt is reproducible whether the session re-prefills from scratch (after

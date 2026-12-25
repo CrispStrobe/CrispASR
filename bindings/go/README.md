@@ -89,12 +89,18 @@ prompt against the tokens it already holds and decodes only what is new.
 `sess.CountTokens(messages)` reports how long that prompt is, to compare
 against `sess.NCtx()`.
 
+For many independent messages, such as sentences to translate,
+`sess.GenerateMany(messages, 8, &params)` answers each as its own one-turn
+conversation, eight at a time. An entry is nil where that message does not fit
+the context window.
+
 For a model driven by a prompt format of its own rather than a chat template
 (PLaMo 3 Translate's PFML3), `sess.CompleteStream(prompt, &params, onToken)`
 continues `prompt` as written: no template, the model's BOS added when its GGUF
 asks for it, and special tokens in the text parsed as such — so never paste
 user text into it unescaped. It stops at an end-of-generation token, a stop
 sequence or `MaxTokens`, and reuses the prompt prefix it already holds.
+`sess.CompleteMany(prompts, 8, &params)` is `GenerateMany` for such prompts.
 
 `whisper.ChatAIDisclosureText()` returns the canonical "you are talking to an
 AI" wording. Show it visibly at or before the first turn of anything

@@ -56,8 +56,8 @@ bool only_case_differs(const std::string& a, const std::string& b) {
     return true;
 }
 
-std::string boundary(const std::string& next_first, const std::string& prev_last, const std::string& overlap) {
-    return adopt_boundary_casing(next_first, prev_last, split_words(overlap));
+std::string boundary(const std::string& next, const std::string& prev, const std::string& overlap) {
+    return adopt_boundary_casing(split_words(next), split_words(prev), split_words(overlap));
 }
 
 } // namespace
@@ -247,6 +247,43 @@ TEST_CASE("adopt_boundary_casing handles multi-byte letters and non-Latin cased 
                    "\xD0\xBE\xD0\xBD \xD1\x81\xD0\xBA\xD0\xB0\xD0\xB7\xD0\xB0\xD0\xBB, \xD1\x8D\xD1\x82\xD0\xBE "
                    "\xD0\xBF\xD1\x80\xD0\xB0\xD0\xB2\xD0\xB4\xD0\xB0") ==
           "\xD1\x8D\xD1\x82\xD0\xBE"); // он сказал, это правда: Это -> это
+}
+
+TEST_CASE("boundary casing tolerates one edit immediately before the target", "[unit][boundary-casing]") {
+    // The overlap inserted a pronoun or article.
+    CHECK(boundary("Das selbst machen können", "selbstständig sein kann, dass",
+                   "sein kann, dass sie das selbst machen können") == "das");
+    CHECK(boundary("Bisschen mehr als", "ich glaube jetzt,", "ich glaube jetzt, ein bisschen mehr als") == "bisschen");
+    // The overlap shortened a false start or removed a repeated article.
+    CHECK(boundary("Die Möglichkeit nutzen", "der Austausch oder der Partizipation",
+                   "oder der Parti die Möglichkeit nutzen") == "die");
+    CHECK(boundary("Einen eigenen Verein gründen", "zusammen mit Jugendlichen ein",
+                   "mit Jugendlichen einen eigenen Verein gründen") == "einen");
+    CHECK(boundary("Schule besuchen können", "und dann die", "und dann vielleicht die Schule besuchen können") ==
+          "Schule");
+    CHECK(boundary("Schule besuchen können", "und dann", "und dann die Schule besuchen können") == "Schule");
+    CHECK(boundary("Das, selbst machen", "sein kann, dass", "sein kann, dass sie das selbst machen") == "das,");
+}
+
+TEST_CASE("boundary casing fallback requires context on both sides and an unambiguous target",
+          "[unit][boundary-casing]") {
+    // The overlap deleted the target altogether.
+    CHECK(boundary("Ja, ein Gespräch führen", "und dann", "und dann ein Gespräch führen") == "Ja,");
+    // The overlap lacks two matching words on either side or has two intervening edits.
+    CHECK(boundary("Das selbst machen", "dass", "dass sie das selbst machen") == "Das");
+    CHECK(boundary("Das selbst machen", "sein kann, dass", "sein kann, dass sie das selbst") == "Das");
+    CHECK(boundary("Das selbst machen", "sein kann, dass", "sein kann, dass sie also das selbst machen") == "Das");
+    CHECK(boundary("Das selbst machen", "sein kann, dass", "sein kann, dass sie dass selbst machen") == "Das");
+    // Two qualifying occurrences disagree, so no change.
+    CHECK(boundary("Das selbst machen", "sein kann, dass",
+                   "sein kann, dass sie das selbst machen, sein kann, dass sie Das selbst machen") == "Das");
+    // A confident adjacent match takes precedence over a fallback match.
+    CHECK(boundary("Das selbst machen", "sein kann, dass",
+                   "sein kann, dass Das selbst machen, sein kann, dass sie das selbst machen") == "Das");
+    CHECK(boundary("Das ist gut", "der zweite Punkt war,", "der zweite Punkt war: Das ist gut") == "Das");
+    CHECK(boundary("Die kommen wieder", "die Leute, die kommen,", "die Leute, die kommen. Die kommen wieder") ==
+          "Die");
+    CHECK(boundary("Ist eben schwierig", "das aber nicht gut ist,", "das aber nicht. Ist eben schwierig") == "Ist");
 }
 
 TEST_CASE("adopt_boundary_casing never touches scripts without case", "[unit][boundary-casing]") {

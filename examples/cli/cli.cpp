@@ -22,10 +22,11 @@
 #include "crispasr_model_mgr_cli.h"
 #include "crispasr_model_registry.h"
 #include "crispasr_suitability.h"
-#include "crispasr_output.h"   // crispasr_make_disp_segments — split-on-punct (#29)
-#include "crispasr_server.h"   // crispasr_run_server()
-#include "crispasr_vad_cli.h"  // crispasr_resolve_vad_model — auto-DL silero (#33)
-#include "text_lid_dispatch.h" // text LID dispatcher for --lid-on-transcript (fastText or CLD3)
+#include "crispasr_translate_llm.h" // translation-LLM names (--translate-model)
+#include "crispasr_output.h"        // crispasr_make_disp_segments — split-on-punct (#29)
+#include "crispasr_server.h"        // crispasr_run_server()
+#include "crispasr_vad_cli.h"       // crispasr_resolve_vad_model — auto-DL silero (#33)
+#include "text_lid_dispatch.h"      // text LID dispatcher for --lid-on-transcript (fastText or CLD3)
 
 #include <cmath>
 #include <algorithm>
@@ -1121,6 +1122,12 @@ static bool whisper_params_parse_arg_translate(int argc, char** argv, int& i, wh
             fprintf(stderr, "crispasr: --translate-beam must be >= 0\n");
             exit(2);
         }
+    } else if (arg == "--translate-batch") {
+        params.translate_batch = std::stoi(ARGV_NEXT);
+        if (params.translate_batch < 1 || params.translate_batch > 64) {
+            fprintf(stderr, "crispasr: --translate-batch must be 1-64\n");
+            exit(2);
+        }
     } else if (arg == "--no-translate-drafts") {
         params.translate_drafts = false;
     } else {
@@ -1567,15 +1574,16 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     fprintf(
         out,
         "  --translate-model FNAME           [%-7s] text translator (m2m100 / marian / madlad GGUF, a translation LLM "
-        "hy-mt2 / index-translate / plamo-3-translate, or 'auto') run behind a streaming recogniser; enables "
+        "hy-mt2 / hy-mt3 / index-translate / plamo-3-translate, or 'auto') run behind a streaming recogniser; enables "
         "translation on --stream / --mic too, and serves --text when it is a translation LLM\n",
         params.translate_model.c_str());
     fprintf(
         out,
         "  --translate-backend NAME          [%-7s] translator: m2m100, marian, madlad, or llm (a translation chat LLM "
-        "GGUF such as Hy-MT2); default: detect from the model\n",
+        "GGUF such as Hy-MT3); default: detect from the model\n",
         params.translate_backend.c_str());
-    fprintf(out, "  --translate-prompt TEXT                     llm translator prompt: hy-mt2, index-translate, plamo "
+    fprintf(out, "  --translate-prompt TEXT                     llm translator prompt: hy-mt2 (also Hy-MT3), "
+                 "index-translate, plamo "
                  "(PLaMo 3 Translate, PFML3), or a template with {src} {tgt} {text} (default: by model file name, "
                  "else hy-mt2)\n");
     fprintf(out, "  --translate-context TEXT|@FILE              PLaMo 3 Translate: reference context for the source "
@@ -1590,9 +1598,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "translated sentences (source + translation) as history; live: committed sentences only; a file "
             "transcript: the previous segments; --text: one segment per line (0 = off)\n",
             params.translate_history);
-    fprintf(out, "  --translate-revise MODEL                    live translation slow pass: re-translate each finished "
-                 "paragraph with this translation LLM (hy-mt2, index-translate, plamo-3-translate, or a GGUF) and "
-                 "replace the fast translations\n");
+    fprintf(out,
+            "  --translate-revise MODEL                    live translation slow pass: re-translate each finished "
+            "paragraph with this translation LLM (hy-mt2, hy-mt3, index-translate, plamo-3-translate, or a GGUF) and "
+            "replace the fast translations\n");
     fprintf(out, "  --translate-revise-asr MODEL                with --translate-revise: re-transcribe each finished "
                  "utterance with this slower recogniser first (a GGUF or a registry name, e.g. canary)\n");
     fprintf(out,
@@ -1606,6 +1615,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "  --translate-beam N                [%-7d] translator beam size (1 = greedy, fastest); 0 = the "
             "translator's default\n",
             params.translate_beam);
+    fprintf(out,
+            "  --translate-batch N               [%-7d] file input with a translation LLM: translate up to N "
+            "segments at once (1 = one by one)\n",
+            params.translate_batch);
     fprintf(out,
             "  --no-translate-drafts             [%-7s] translate committed sentences only, no draft of the open "
             "one\n",
@@ -1874,9 +1887,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.tts_play_device);
     // Text-to-text translation (m2m100)
     fprintf(out, "\nText-to-text translation (m2m100) options:\n");
-    fprintf(out, "             --text \"TEXT\"           translate TEXT and write result to stdout "
-                 "(use with --backend m2m100, or --translate-model hy-mt2 / index-translate / plamo-3-translate; "
-                 "pair with -sl / -tl)\n");
+    fprintf(out,
+            "             --text \"TEXT\"           translate TEXT and write result to stdout "
+            "(use with --backend m2m100, or --translate-model hy-mt2 / hy-mt3 / index-translate / plamo-3-translate; "
+            "pair with -sl / -tl)\n");
     fprintf(out, "             --tr-sl LANG / --tr-tl LANG\n"
                  "                                        translator-stage source/target language "
                  "(falls back to -sl / -tl); only needed for 2-stage pipelines where the primary "
@@ -3053,13 +3067,11 @@ int main(int argc, char** argv) {
         return crispasr_run_backend(params);
     }
 
-    // `--text` through a translation LLM (--translate-model hy-mt2 /
+    // `--text` through a translation LLM (--translate-model hy-mt2 / hy-mt3 /
     // index-translate / plamo-3-translate, or --translate-backend llm): no
     // recogniser model, so route before any ASR backend detection.
-    if (!params.text_input.empty() &&
-        (params.translate_model == "hy-mt2" || params.translate_model == "index-translate" ||
-         params.translate_model == "plamo-3-translate" || params.translate_backend == "llm" ||
-         params.translate_backend == "chat")) {
+    if (!params.text_input.empty() && (crispasr_translate_llm::is_registry_name(params.translate_model) ||
+                                       params.translate_backend == "llm" || params.translate_backend == "chat")) {
         return crispasr_run_backend(params);
     }
 

@@ -283,6 +283,26 @@ chat.generate_stream(ch, msg, {}){|chunk| GC.compact if GC.respond_to?(:compact)
 eq(chunks2.size, 2)
 eq(chunks2.first.bytes, [0xe6,0x97])
 eq(chunks2.last, "\xA5")
+# many one-turn conversations: order kept, nil for a message that does not fit
+many=[{'role'=>'user','content'=>'日本語'},{'role'=>'user','content'=>'too long'},{'role'=>'user','content'=>'b'}]
+eq(chat.generate_many(ch, many, {'parallel'=>2,'max_tokens'=>7,'stop'=>['STOP']}), ["0:日本語",nil,"2:b"])
+eq(chat.generate_many(ch, [], {}), [])
+begin
+  chat.generate_many(ch, many, {'parallel'=>65})
+  raise "should fail"
+rescue RuntimeError => e
+  eq(e.message.include?('rc=1)'), true)
+end
+prompts=['<|plamo:tag|>日本語','too long','b']
+eq(chat.complete_many(ch, prompts, {'parallel'=>2,'max_tokens'=>7,'stop'=>['STOP']}), ["0:<|plamo:tag|>日本語",nil,"2:b"])
+eq(chat.complete_many(ch, [], {}), [])
+reject(ArgumentError){ chat.complete_many(ch, ["a\0b"], {}) }
+begin
+  chat.complete_many(ch, [''], {})
+  raise "should fail"
+rescue RuntimeError => e
+  eq(e.message.include?('rc=21)'), true)
+end
 # raw completion: prompt reaches C verbatim, raw byte chunks as generate_stream
 raw="<|plamo:op|>input lang=English\n日本語"
 raw_chunks=[]

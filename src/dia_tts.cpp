@@ -44,6 +44,8 @@
 #include "core/dac_decoder.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (§232 dia GPU path)
+#include "core/attention.h"
+#include "core/decoder_kv_views.h"
 #include "core/crispasr_env.h"
 #if defined(GGML_USE_METAL)
 #include "ggml-metal.h" // core_cpu_backend::is_metal(§232 Metal-only GPU default)
@@ -184,31 +186,13 @@ struct dia_model {
 };
 
 // -----------------------------------------------------------------------
-// KV cache
-// -----------------------------------------------------------------------
-
-struct dia_kv_cache {
-    // Self-attention KV cache (per decoder layer)
-    std::vector<ggml_tensor*> k_l; // (head_dim * n_heads, max_gen * 2)
-    std::vector<ggml_tensor*> v_l;
-
-    // Cross-attention KV cache (per decoder layer, computed once)
-    std::vector<ggml_tensor*> cross_k_l;
-    std::vector<ggml_tensor*> cross_v_l;
-
-    ggml_context* ctx = nullptr;
-    ggml_backend_buffer_t buf = nullptr;
-    bool cross_cached = false;
-};
-
-// -----------------------------------------------------------------------
 // Context
 // -----------------------------------------------------------------------
 
 struct dia_tts_context {
     dia_tts_context_params params;
     dia_model model;
-    dia_kv_cache kv;
+    core_attn::DecoderKvViews kv;
 
     // Backends
     ggml_backend_t backend_cpu = nullptr;
@@ -458,52 +442,6 @@ static void dia_assign_weight(dia_model& m, const std::string& name, ggml_tensor
                 fprintf(stderr, "dia: unknown decoder layer part '%s'\n", part.c_str());
         }
     }
-}
-
-// -----------------------------------------------------------------------
-// KV cache initialization
-// -----------------------------------------------------------------------
-
-static bool dia_kv_cache_init(dia_kv_cache& cache, const dia_model& m) {
-    const int n_layers = (int)m.n_decoder_layers;
-    const int64_t attn_size = (int64_t)m.head_dim * m.decoder_attn_heads;
-
-    size_t n_tensors = 4 * n_layers;
-    ggml_init_params params = {
-        n_tensors * ggml_tensor_overhead(),
-        nullptr,
-        true,
-    };
-    cache.ctx = ggml_init(params);
-    if (!cache.ctx)
-        return false;
-
-    cache.k_l.resize(n_layers);
-    cache.v_l.resize(n_layers);
-    cache.cross_k_l.resize(n_layers);
-    cache.cross_v_l.resize(n_layers);
-
-    for (int i = 0; i < n_layers; i++) {
-        // Self-attention: (attn_size, max_gen) * 2 for conditional + unconditional
-        cache.k_l[i] = ggml_new_tensor_1d(cache.ctx, GGML_TYPE_F32, attn_size * m.max_generation_size * 2);
-        cache.v_l[i] = ggml_new_tensor_1d(cache.ctx, GGML_TYPE_F32, attn_size * m.max_generation_size * 2);
-
-        // Cross-attention: (attn_size, max_enc_ctx) * 2 — F16 (§176i: read-only after projection)
-        cache.cross_k_l[i] = ggml_new_tensor_1d(cache.ctx, GGML_TYPE_F16, attn_size * m.max_encoder_context * 2);
-        cache.cross_v_l[i] = ggml_new_tensor_1d(cache.ctx, GGML_TYPE_F16, attn_size * m.max_encoder_context * 2);
-
-        ggml_format_name(cache.k_l[i], "cache_k_l%d", i);
-        ggml_format_name(cache.v_l[i], "cache_v_l%d", i);
-        ggml_format_name(cache.cross_k_l[i], "cache_cross_k_l%d", i);
-        ggml_format_name(cache.cross_v_l[i], "cache_cross_v_l%d", i);
-    }
-
-    cache.buf = ggml_backend_alloc_ctx_tensors_from_buft(cache.ctx, core_cpu_backend::buffer_type());
-    if (!cache.buf)
-        return false;
-    ggml_backend_buffer_clear(cache.buf, 0);
-
-    return true;
 }
 
 // -----------------------------------------------------------------------
@@ -814,14 +752,6 @@ struct dia_tts_context* dia_tts_init_from_file(const char* path_model, struct di
     }
     m.ctx_w = wl.ctx;
     m.buf_w = wl.buf;
-
-    // Initialize KV cache
-    if (!dia_kv_cache_init(ctx->kv, m)) {
-        fprintf(stderr, "dia_tts: failed to init KV cache\n");
-        gguf_free(meta);
-        delete ctx;
-        return nullptr;
-    }
 
     if (params.verbosity >= 1) {
         fprintf(stderr, "dia_tts: model loaded from '%s'\n", path_model);
@@ -1674,6 +1604,27 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
     std::vector<std::vector<float>> self_k(m.n_decoder_layers);
     std::vector<std::vector<float>> self_v(m.n_decoder_layers);
 
+    // View path (core/decoder_kv_views.h): the caches stay on the backend and are read in place. The host path below is
+    // the reference, and the diagnostic dumps always use it.
+    const bool view_kv = !dia_dump_dir && core_attn::view_kv_enabled(ctx->backend, nullptr, false);
+    if (view_kv) {
+        if (!ctx->kv.init(ctx->backend, (int)m.n_decoder_layers, head_dim, n_heads, n_kv_heads, (int)max_gen, T_enc,
+                          cross_type, B, /*score_scale*/ 1.0f)) { // Dia was trained without 1/sqrt(d)
+            fprintf(stderr, "dia_tts: failed to init KV cache\n");
+            return nullptr;
+        }
+        for (int l = 0; l < (int)m.n_decoder_layers; l++) {
+            if (cross_f32)
+                ctx->kv.set_cross(l, cross_k_f32[l].data(), cross_v_f32[l].data());
+            else
+                ctx->kv.set_cross(l, cross_k[l].data(), cross_v[l].data());
+            cross_k[l] = {};
+            cross_v[l] = {};
+            cross_k_f32[l] = {};
+            cross_v_f32[l] = {};
+        }
+    }
+
     {
         dia_bench_stage _b("decoder_ar");
         // §176c measurement: isolate the host<->device self-attn KV round-trip
@@ -1735,7 +1686,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
             std::vector<ggml_tensor*> cross_k_inputs(m.n_decoder_layers);
             std::vector<ggml_tensor*> cross_v_inputs(m.n_decoder_layers);
 
-            for (int l = 0; l < (int)m.n_decoder_layers; l++) {
+            for (int l = 0; l < (int)m.n_decoder_layers && !view_kv; l++) {
                 if (T_past > 0) {
                     past_k_inputs[l] = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, kv_dim, T_past, B);
                     past_v_inputs[l] = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, kv_dim, T_past, B);
@@ -1812,83 +1763,87 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
                     K_cur = ggml_reshape_4d(ctx0, K_cur, head_dim, n_kv_heads, T_cur, B);
                     K_cur = ggml_rope(ctx0, K_cur, dec_pos, head_dim, DIA_ROPE_MODE);
 
-                    // Store new K/V for cache (flatten back)
-                    ggml_tensor* k_out = ggml_reshape_3d(ctx0, ggml_cont(ctx0, K_cur), kv_dim, T_cur, B);
-                    ggml_tensor* v_out = V_cur; // already (kv_dim, 1, B)
-                    std::string kon = "new_k_" + std::to_string(l);
-                    std::string von = "new_v_" + std::to_string(l);
-                    ggml_set_name(k_out, kon.c_str());
-                    ggml_set_output(k_out);
-                    ggml_set_name(v_out, von.c_str());
-                    ggml_set_output(v_out);
-                    new_k_outputs[l] = k_out;
-                    new_v_outputs[l] = v_out;
-
-                    // Concatenate past K/V with current for attention
-                    // Full K: (head_dim, n_kv_heads, T_past+1, B)
-                    ggml_tensor* K_full;
-                    ggml_tensor* V_full;
-                    if (T_past > 0) {
-                        // past_k: (kv_dim, T_past, B) -> reshape to (head_dim, n_kv_heads, T_past, B)
-                        ggml_tensor* past_k_4d =
-                            ggml_reshape_4d(ctx0, past_k_inputs[l], head_dim, n_kv_heads, T_past, B);
-                        // Apply RoPE to past K with past positions - NO, past K already has RoPE applied
-                        // Actually we need to store post-RoPE K in cache. K_cur already has RoPE.
-                        // Concat on T dimension
-                        K_full = ggml_concat(
-                            ctx0, past_k_4d,
-                            ggml_reshape_4d(ctx0, ggml_cont(ctx0, K_cur), head_dim, n_kv_heads, T_cur, B), 2);
-                        ggml_tensor* past_v_4d =
-                            ggml_reshape_4d(ctx0, past_v_inputs[l], head_dim, n_kv_heads, T_past, B);
-                        ggml_tensor* v_cur_4d = ggml_reshape_4d(ctx0, V_cur, head_dim, n_kv_heads, T_cur, B);
-                        V_full = ggml_concat(ctx0, past_v_4d, v_cur_4d, 2);
+                    if (view_kv) {
+                        cur = ctx->kv.self_attend(ctx0, l, T_past, Q, K_cur, V_cur);
                     } else {
-                        K_full = ggml_reshape_4d(ctx0, ggml_cont(ctx0, K_cur), head_dim, n_kv_heads, T_cur, B);
-                        V_full = ggml_reshape_4d(ctx0, V_cur, head_dim, n_kv_heads, T_cur, B);
+                        // Store new K/V for cache (flatten back)
+                        ggml_tensor* k_out = ggml_reshape_3d(ctx0, ggml_cont(ctx0, K_cur), kv_dim, T_cur, B);
+                        ggml_tensor* v_out = V_cur; // already (kv_dim, 1, B)
+                        std::string kon = "new_k_" + std::to_string(l);
+                        std::string von = "new_v_" + std::to_string(l);
+                        ggml_set_name(k_out, kon.c_str());
+                        ggml_set_output(k_out);
+                        ggml_set_name(v_out, von.c_str());
+                        ggml_set_output(v_out);
+                        new_k_outputs[l] = k_out;
+                        new_v_outputs[l] = v_out;
+
+                        // Concatenate past K/V with current for attention
+                        // Full K: (head_dim, n_kv_heads, T_past+1, B)
+                        ggml_tensor* K_full;
+                        ggml_tensor* V_full;
+                        if (T_past > 0) {
+                            // past_k: (kv_dim, T_past, B) -> reshape to (head_dim, n_kv_heads, T_past, B)
+                            ggml_tensor* past_k_4d =
+                                ggml_reshape_4d(ctx0, past_k_inputs[l], head_dim, n_kv_heads, T_past, B);
+                            // Apply RoPE to past K with past positions - NO, past K already has RoPE applied
+                            // Actually we need to store post-RoPE K in cache. K_cur already has RoPE.
+                            // Concat on T dimension
+                            K_full = ggml_concat(
+                                ctx0, past_k_4d,
+                                ggml_reshape_4d(ctx0, ggml_cont(ctx0, K_cur), head_dim, n_kv_heads, T_cur, B), 2);
+                            ggml_tensor* past_v_4d =
+                                ggml_reshape_4d(ctx0, past_v_inputs[l], head_dim, n_kv_heads, T_past, B);
+                            ggml_tensor* v_cur_4d = ggml_reshape_4d(ctx0, V_cur, head_dim, n_kv_heads, T_cur, B);
+                            V_full = ggml_concat(ctx0, past_v_4d, v_cur_4d, 2);
+                        } else {
+                            K_full = ggml_reshape_4d(ctx0, ggml_cont(ctx0, K_cur), head_dim, n_kv_heads, T_cur, B);
+                            V_full = ggml_reshape_4d(ctx0, V_cur, head_dim, n_kv_heads, T_cur, B);
+                        }
+
+                        mark_sa(Q, l, "q");
+                        mark_sa(K_full, l, "k");
+                        mark_sa(V_full, l, "v");
+
+                        // GQA: repeat_interleave K/V heads to match Q heads
+                        // n_heads=16, n_kv_heads=4 -> each KV head maps to 4 consecutive Q heads
+                        // Pattern: insert unit dim before n_kv, repeat, flatten
+                        // (hd, n_kv, T, B) -> (hd, 1, n_kv, T*B) -> repeat -> (hd, n_rep, n_kv, T*B) -> (hd, n_heads, T, B)
+                        int n_rep = n_heads / n_kv_heads;
+                        if (n_rep > 1) {
+                            int T_full = T_past + T_cur;
+                            K_full = ggml_reshape_4d(ctx0, K_full, head_dim, 1, n_kv_heads, T_full * B);
+                            K_full = ggml_repeat_4d(ctx0, K_full, head_dim, n_rep, n_kv_heads, T_full * B);
+                            K_full = ggml_cont(ctx0, ggml_reshape_4d(ctx0, K_full, head_dim, n_heads, T_full, B));
+                            V_full = ggml_reshape_4d(ctx0, V_full, head_dim, 1, n_kv_heads, T_full * B);
+                            V_full = ggml_repeat_4d(ctx0, V_full, head_dim, n_rep, n_kv_heads, T_full * B);
+                            V_full = ggml_cont(ctx0, ggml_reshape_4d(ctx0, V_full, head_dim, n_heads, T_full, B));
+                        }
+
+                        // Attention: Q @ K^T / sqrt(d)
+                        // Q: (head_dim, n_heads, 1, B)
+                        // K: (head_dim, n_heads, T_full, B)
+                        // Permute Q to (head_dim, 1, n_heads, B) and K to (head_dim, T_full, n_heads, B)
+                        ggml_tensor* q_perm = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+                        ggml_tensor* k_perm = ggml_cont(ctx0, ggml_permute(ctx0, K_full, 0, 2, 1, 3));
+                        // kq: (T_full, 1, n_heads, B) — dot product contracts on head_dim
+                        ggml_tensor* kq = ggml_mul_mat(ctx0, k_perm, q_perm);
+                        // Scale by 1/sqrt(head_dim)
+                        // Dia uses scale=1.0 (no 1/sqrt(d) scaling) — matching Python SelfAttention/CrossAttention
+                        // Softmax (no mask needed for causal since we only have past + current)
+                        kq = ggml_soft_max(ctx0, kq);
+
+                        // V @ attn_weights
+                        // V: (head_dim, n_heads, T_full, B) -> permute to (head_dim, T_full, n_heads, B)
+                        ggml_tensor* v_perm = ggml_cont(ctx0, ggml_permute(ctx0, V_full, 0, 2, 1, 3));
+                        // v_perm transposed: (T_full, head_dim, n_heads, B)
+                        ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, v_perm));
+                        // kqv: mul_mat(v_t, kq) contracts on T_full -> (head_dim, 1, n_heads, B)
+                        ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq);
+                        // Permute to (head_dim, n_heads, 1, B) then reshape to (dec_hidden, 1, B)
+                        kqv = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
+                        cur = ggml_reshape_3d(ctx0, kqv, dec_hidden, T_cur, B);
                     }
-
-                    mark_sa(Q, l, "q");
-                    mark_sa(K_full, l, "k");
-                    mark_sa(V_full, l, "v");
-
-                    // GQA: repeat_interleave K/V heads to match Q heads
-                    // n_heads=16, n_kv_heads=4 -> each KV head maps to 4 consecutive Q heads
-                    // Pattern: insert unit dim before n_kv, repeat, flatten
-                    // (hd, n_kv, T, B) -> (hd, 1, n_kv, T*B) -> repeat -> (hd, n_rep, n_kv, T*B) -> (hd, n_heads, T, B)
-                    int n_rep = n_heads / n_kv_heads;
-                    if (n_rep > 1) {
-                        int T_full = T_past + T_cur;
-                        K_full = ggml_reshape_4d(ctx0, K_full, head_dim, 1, n_kv_heads, T_full * B);
-                        K_full = ggml_repeat_4d(ctx0, K_full, head_dim, n_rep, n_kv_heads, T_full * B);
-                        K_full = ggml_cont(ctx0, ggml_reshape_4d(ctx0, K_full, head_dim, n_heads, T_full, B));
-                        V_full = ggml_reshape_4d(ctx0, V_full, head_dim, 1, n_kv_heads, T_full * B);
-                        V_full = ggml_repeat_4d(ctx0, V_full, head_dim, n_rep, n_kv_heads, T_full * B);
-                        V_full = ggml_cont(ctx0, ggml_reshape_4d(ctx0, V_full, head_dim, n_heads, T_full, B));
-                    }
-
-                    // Attention: Q @ K^T / sqrt(d)
-                    // Q: (head_dim, n_heads, 1, B)
-                    // K: (head_dim, n_heads, T_full, B)
-                    // Permute Q to (head_dim, 1, n_heads, B) and K to (head_dim, T_full, n_heads, B)
-                    ggml_tensor* q_perm = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-                    ggml_tensor* k_perm = ggml_cont(ctx0, ggml_permute(ctx0, K_full, 0, 2, 1, 3));
-                    // kq: (T_full, 1, n_heads, B) — dot product contracts on head_dim
-                    ggml_tensor* kq = ggml_mul_mat(ctx0, k_perm, q_perm);
-                    // Scale by 1/sqrt(head_dim)
-                    // Dia uses scale=1.0 (no 1/sqrt(d) scaling) — matching Python SelfAttention/CrossAttention
-                    // Softmax (no mask needed for causal since we only have past + current)
-                    kq = ggml_soft_max(ctx0, kq);
-
-                    // V @ attn_weights
-                    // V: (head_dim, n_heads, T_full, B) -> permute to (head_dim, T_full, n_heads, B)
-                    ggml_tensor* v_perm = ggml_cont(ctx0, ggml_permute(ctx0, V_full, 0, 2, 1, 3));
-                    // v_perm transposed: (T_full, head_dim, n_heads, B)
-                    ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, v_perm));
-                    // kqv: mul_mat(v_t, kq) contracts on T_full -> (head_dim, 1, n_heads, B)
-                    ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq);
-                    // Permute to (head_dim, n_heads, 1, B) then reshape to (dec_hidden, 1, B)
-                    kqv = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
-                    cur = ggml_reshape_3d(ctx0, kqv, dec_hidden, T_cur, B);
                     mark_sa(cur, l, "attention");
                     mark_boundary(cur, l, "sa_attention");
                     cur = ggml_mul_mat(ctx0, layer.self_o_proj, cur);
@@ -1911,24 +1866,28 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
                     Q = ggml_rope(ctx0, ggml_cont(ctx0, Q), dec_pos, head_dim, DIA_ROPE_MODE);
                     mark_boundary(Q, l, "cross_q");
 
-                    // K/V from precomputed cross-attention cache
-                    // cross_k: (cross_kv_dim=2048, T_enc, B) -> (hd, n_heads, T_enc, B)
-                    // MHA (16q, 16kv) — no GQA repeat needed
-                    ggml_tensor* K_cross = ggml_reshape_4d(ctx0, cross_k_inputs[l], head_dim, n_heads, T_enc, B);
-                    ggml_tensor* V_cross = ggml_reshape_4d(ctx0, cross_v_inputs[l], head_dim, n_heads, T_enc, B);
+                    if (view_kv) {
+                        cur = ctx->kv.cross_attend(ctx0, l, Q);
+                    } else {
+                        // K/V from precomputed cross-attention cache
+                        // cross_k: (cross_kv_dim=2048, T_enc, B) -> (hd, n_heads, T_enc, B)
+                        // MHA (16q, 16kv) — no GQA repeat needed
+                        ggml_tensor* K_cross = ggml_reshape_4d(ctx0, cross_k_inputs[l], head_dim, n_heads, T_enc, B);
+                        ggml_tensor* V_cross = ggml_reshape_4d(ctx0, cross_v_inputs[l], head_dim, n_heads, T_enc, B);
 
-                    // Attention
-                    ggml_tensor* q_perm = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-                    ggml_tensor* k_perm = ggml_cont(ctx0, ggml_permute(ctx0, K_cross, 0, 2, 1, 3));
-                    ggml_tensor* kq = ggml_mul_mat(ctx0, k_perm, q_perm);
-                    // Dia uses scale=1.0 (no 1/sqrt(d) scaling) — matching Python SelfAttention/CrossAttention
-                    kq = ggml_soft_max(ctx0, kq);
+                        // Attention
+                        ggml_tensor* q_perm = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+                        ggml_tensor* k_perm = ggml_cont(ctx0, ggml_permute(ctx0, K_cross, 0, 2, 1, 3));
+                        ggml_tensor* kq = ggml_mul_mat(ctx0, k_perm, q_perm);
+                        // Dia uses scale=1.0 (no 1/sqrt(d) scaling) — matching Python SelfAttention/CrossAttention
+                        kq = ggml_soft_max(ctx0, kq);
 
-                    ggml_tensor* v_perm = ggml_cont(ctx0, ggml_permute(ctx0, V_cross, 0, 2, 1, 3));
-                    ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, v_perm));
-                    ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq);
-                    kqv = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
-                    cur = ggml_reshape_3d(ctx0, kqv, dec_hidden, T_cur, B);
+                        ggml_tensor* v_perm = ggml_cont(ctx0, ggml_permute(ctx0, V_cross, 0, 2, 1, 3));
+                        ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, v_perm));
+                        ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq);
+                        kqv = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
+                        cur = ggml_reshape_3d(ctx0, kqv, dec_hidden, T_cur, B);
+                    }
                     mark_boundary(cur, l, "cross_attention");
                     cur = ggml_mul_mat(ctx0, layer.cross_o_proj, cur);
                     mark_boundary(cur, l, "cross_output");
@@ -1988,10 +1947,12 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
 
             // Build and compute graph
             ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
+            if (view_kv)
+                ctx->kv.expand_writes(gf);
             for (int h = 0; h < (int)m.n_output_heads; h++) {
                 ggml_build_forward_expand(gf, head_logits[h]);
             }
-            for (int l = 0; l < (int)m.n_decoder_layers; l++) {
+            for (int l = 0; l < (int)m.n_decoder_layers && !view_kv; l++) {
                 ggml_build_forward_expand(gf, new_k_outputs[l]);
                 ggml_build_forward_expand(gf, new_v_outputs[l]);
             }
@@ -2027,7 +1988,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
             //   [b0: t0,t1,..,t_{T-1}][b1: t0,t1,...].
             // These coincide only at T_past==1, so without reordering the cache the
             // self-attention silently corrupts from the 3rd decode step on. Reorder here.
-            for (int l = 0; l < (int)m.n_decoder_layers; l++) {
+            for (int l = 0; l < (int)m.n_decoder_layers && !view_kv; l++) {
                 if (T_past > 0) {
                     const int64_t _kt0 = kv_bench ? ggml_time_us() : 0;
                     std::string kn = "past_k_" + std::to_string(l);
@@ -2165,7 +2126,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
             }
 
             // Read new K/V and append to self-attention cache
-            {
+            if (!view_kv) {
                 const int64_t _rt0 = kv_bench ? ggml_time_us() : 0;
                 for (int l = 0; l < (int)m.n_decoder_layers; l++) {
                     std::string kon = "new_k_" + std::to_string(l);
@@ -2337,6 +2298,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
                     kv_up_us / 1e3, kv_rb_us / 1e3, (kv_up_us + kv_rb_us) / 1e3);
         }
     } // decoder_ar bench scope
+    ctx->kv.reset();
 
     if (p.verbosity >= 1) {
         fprintf(stderr, "dia_tts: generated %zu raw tokens (%zu steps)\n", ctx->output_tokens.size(),
@@ -2391,12 +2353,7 @@ void dia_tts_free(struct dia_tts_context* ctx) {
     if (!ctx)
         return;
 
-    if (ctx->kv.buf) {
-        ggml_backend_buffer_free(ctx->kv.buf);
-    }
-    if (ctx->kv.ctx) {
-        ggml_free(ctx->kv.ctx);
-    }
+    ctx->kv.reset();
     if (ctx->buf_output) {
         ggml_backend_buffer_free(ctx->buf_output);
     }

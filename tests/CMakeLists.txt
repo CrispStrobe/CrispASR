@@ -1049,6 +1049,25 @@ catch_discover_tests(test-plamo-translate-prompt
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;plamo"
 )
+# The translation chat LLMs (Hy-MT2 / Hy-MT3 / Index-Translate): registry names,
+# instruction wording, language names, and the Hy-MT3 chat templates as the
+# vendored llama.cpp renders them. No weights.
+add_executable(test-translate-llm-prompt test-translate-llm-prompt.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_model_registry.cpp
+    ${PROJECT_SOURCE_DIR}/src/crispasr_cache.cpp
+)
+target_include_directories(test-translate-llm-prompt PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-translate-llm-prompt PRIVATE Catch2::Catch2WithMain crispasr-llama-core)
+if(WIN32)
+    target_link_libraries(test-translate-llm-prompt PRIVATE winhttp)
+endif()
+catch_discover_tests(test-translate-llm-prompt
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;live-translate"
+)
 # `--translate-history N` (#745 follow-up): the history window, the live
 # sink's draft/commit handling of it, and the PLaMo prompts it yields.
 add_executable(test-translate-history test-translate-history.cpp)
@@ -4977,6 +4996,20 @@ catch_discover_tests(test-vibevoice-transcript
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-vibevoice-draft — core/vibevoice_draft.h guesses for the JSON around
+# VibeVoice-ASR's text. No model, no audio.
+add_executable(test-vibevoice-draft test-vibevoice-draft.cpp)
+target_include_directories(test-vibevoice-draft PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-vibevoice-draft PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-vibevoice-draft
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test_watermark — Catch2 unit tests for the spread-spectrum audio
 #watermark (embed + detect round-trip, SNR, robustness).
 #Pure CPU, no model dependencies — ~10 ms total.
@@ -5696,6 +5729,51 @@ target_link_libraries(test-flash-attn-kv-view PRIVATE
 catch_discover_tests(test-flash-attn-kv-view
     TEST_SPEC "[unit][chatterbox][attention],[unit][whisper][attention]"
     PROPERTIES LABELS "unit;chatterbox;attention"
+)
+
+# ─── test-cpu-convnext — core/cpu_convnext.h GELU and depthwise convolution ───
+add_executable(test-cpu-convnext test-cpu-convnext.cpp)
+target_include_directories(test-cpu-convnext PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-convnext PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-convnext
+    TEST_SPEC "[unit][convnext]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
+add_executable(test-view-kv test-view-kv.cpp)
+target_include_directories(test-view-kv PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-view-kv PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-view-kv
+    TEST_SPEC "[unit][view_kv]"
+    PROPERTIES LABELS "unit;attention"
+)
+
+# ─── test-decoder-kv-views — core/decoder_kv_views.h: in-place caches, parity ─
+add_executable(test-decoder-kv-views test-decoder-kv-views.cpp)
+target_include_directories(test-decoder-kv-views PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-decoder-kv-views PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-decoder-kv-views
+    TEST_SPEC "[unit][decoder_kv_views]"
+    PROPERTIES LABELS "unit;attention"
 )
 
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
@@ -6936,6 +7014,19 @@ target_link_libraries(test-mt-sidon-plan PRIVATE Catch2::Catch2WithMain)
 target_compile_features(test-mt-sidon-plan PRIVATE cxx_std_17)
 catch_discover_tests(test-mt-sidon-plan PROPERTIES LABELS "unit")
 
+# ─── test-dots-scribe-format — prompt markers, JSON grammar, loop guard, parser (hermetic, unit)
+add_executable(test-dots-scribe-format test-dots-scribe-format.cpp)
+target_include_directories(test-dots-scribe-format PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-format PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-dots-scribe-format PROPERTIES LABELS "unit")
+
+add_executable(test-dots-scribe-live test_dots_scribe_live.cpp)
+target_include_directories(test-dots-scribe-live PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-live PRIVATE Catch2::Catch2WithMain qwen3_asr crispasr-lib)
+catch_discover_tests(test-dots-scribe-live
+    TEST_SPEC "[dots-scribe-live]"
+    PROPERTIES LABELS live SKIP_RETURN_CODE 4 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+
 # ─── test-arch-backend-map — general.architecture → backend table (hermetic, unit)
 # Guards issue #335: the C ABI and the CLI each had their own copy of this map
 # and they drifted, so Session::open() could not open models the CLI could.
@@ -7003,6 +7094,18 @@ catch_discover_tests(test-pokka-frontend
 # pokka-frontend-dump: corpus -> JSON lines of ids (tools/pokka_frontend_parity.py drives it).
 add_executable(pokka-frontend-dump pokka-frontend-dump.cpp)
 target_link_libraries(pokka-frontend-dump PRIVATE pokka-frontend)
+if (TARGET pokka-ja)
+    target_link_libraries(pokka-frontend-dump PRIVATE pokka-ja)
+    target_compile_definitions(pokka-frontend-dump PRIVATE POKKA_HAVE_JA)
+endif()
+if (TARGET pokka-ja)
+# pokka-ja-dump: Japanese spans -> JSON lines of MeCab features / NJD / labels / tokens (tools/pokka_ja_parity.py).
+add_executable(pokka-ja-dump pokka-ja-dump.cpp)
+target_link_libraries(pokka-ja-dump PRIVATE pokka-ja)
+# pokka-ja-sudachi-dump: lines -> JSON of the Sudachi port's mode C morphemes (tools/pokka_ja_parity.py --sudachi).
+add_executable(pokka-ja-sudachi-dump pokka-ja-sudachi-dump.cpp)
+target_link_libraries(pokka-ja-sudachi-dump PRIVATE pokka-ja)
+endif()
 endif()
 if (TARGET pokka-tts)
 add_executable(test-pokka-tts-params test-pokka-tts-params.cpp)
@@ -7593,7 +7696,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache meanvc2-conditioning)
+foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain

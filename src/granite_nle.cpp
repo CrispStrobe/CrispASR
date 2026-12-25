@@ -1955,7 +1955,7 @@ extern "C" char* granite_nle_transcribe(struct granite_nle_context* ctx, const f
         fprintf(stderr, "  transcribe: ctc_text=%.200s\n", ctc_text.c_str());
 
     // 6. Re-tokenize the CTC text with the LLM tokenizer.
-    auto llm_ids = core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, ctc_text);
+    auto llm_ids = core_bpe::tokenize_qwen_text(ctx->token_to_id, ctx->merge_rank, ctc_text, 3);
 
     // 7. add_insertion_slots: total_len = max(2*n+1, 8); positions
     //    [eos, t0, eos, t1, ..., t_{n-1}, eos, ..., eos].
@@ -2040,7 +2040,7 @@ extern "C" int32_t* granite_nle_tokenize(struct granite_nle_context* ctx, const 
             *out_n = 0;
         return nullptr;
     }
-    auto ids = core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, std::string(text));
+    auto ids = core_bpe::tokenize_qwen_text(ctx->token_to_id, ctx->merge_rank, std::string(text), 3);
     int32_t* arr = (int32_t*)malloc(ids.size() * sizeof(int32_t));
     if (!arr) {
         if (out_n)

@@ -930,7 +930,7 @@ static std::vector<int32_t> tokenize_text(const csm_model& m, const std::string&
     // The original repo: tokenizer.encode(f"[{speaker}]{text}")
     // With Llama-3.2 BPE template: [BOS] tokens [EOS]
     std::string formatted = "[" + std::to_string(speaker) + "]" + text;
-    std::vector<int32_t> tokens = core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, formatted);
+    std::vector<int32_t> tokens = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, formatted, 3);
 
     // Add BOS (128000) at start and EOS (128001) at end
     const int32_t bos_id = 128000;
@@ -1534,6 +1534,7 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
             /*qk_norm_eps*/ 0.0f,
             /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
         };
+        core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
         kvp.rope_freq_factors = rope_factors;
 
         ggml_tensor* cur = embeds;
@@ -1618,6 +1619,7 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
             /*qk_norm_eps*/ 0.0f,
             /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
         };
+        core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
         kvp.rope_freq_factors = rope_factors;
 
         ggml_tensor* cur = embeds;
@@ -2328,6 +2330,7 @@ extern "C" int csm_tts_run_backbone_dump(struct csm_tts_context* ctx, const char
         /*qk_norm_eps*/ 0.0f,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     kvp.rope_freq_factors = rope_factors;
 
     ggml_backend_buffer_clear(ctx->bb_kv_buf, 0);
@@ -2501,6 +2504,7 @@ extern "C" int csm_tts_run_depth_dump(struct csm_tts_context* ctx, const float* 
         /*qk_norm_eps*/ 0.0f,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     kvp.rope_freq_factors = rope_factors;
 
     ggml_backend_buffer_clear(ctx->dd_kv_buf, 0);

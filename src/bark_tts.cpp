@@ -36,6 +36,7 @@
 #include "bark_tts.h"
 #include "core/gguf_loader.h"
 #include "core/wordpiece.h"
+#include "core/attention.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
@@ -574,6 +575,7 @@ static ggml_cgraph* build_gpt2_graph(bark_context* c, const bark_gpt_model& m, c
     const float ln_eps = 1e-5f;
     const int T = n_tokens;
     const int Lk = n_past + T;
+    const bool view_kv = core_attn::view_kv_enabled(c->backend, nullptr, false);
 
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
@@ -636,10 +638,10 @@ static ggml_cgraph* build_gpt2_graph(bark_context* c, const bark_gpt_model& m, c
         ggml_build_forward_expand(gf, ggml_cpy(ctx0, V_perm, v_view));
 
         // Read full K/V
-        ggml_tensor* Kfull =
-            ggml_cont(ctx0, ggml_view_3d(ctx0, kv.k, hd, Lk, n_h, kv.k->nb[1], kv.k->nb[2], (size_t)il * kv.k->nb[3]));
-        ggml_tensor* Vfull =
-            ggml_cont(ctx0, ggml_view_3d(ctx0, kv.v, hd, Lk, n_h, kv.v->nb[1], kv.v->nb[2], (size_t)il * kv.v->nb[3]));
+        ggml_tensor* Kfull = core_attn::kv_history(
+            ctx0, ggml_view_3d(ctx0, kv.k, hd, Lk, n_h, kv.k->nb[1], kv.k->nb[2], (size_t)il * kv.k->nb[3]), view_kv);
+        ggml_tensor* Vfull = core_attn::kv_history(
+            ctx0, ggml_view_3d(ctx0, kv.v, hd, Lk, n_h, kv.v->nb[1], kv.v->nb[2], (size_t)il * kv.v->nb[3]), view_kv);
 
         // Permute Q to (hd, T, n_h)
         Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));

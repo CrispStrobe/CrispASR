@@ -16,6 +16,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -205,6 +206,18 @@ TEST_CASE("pokka-tts: per-language default voices and missing-voice errors", "[p
     REQUIRE(pcm != nullptr);
     CHECK(n > 0);
     pokka_tts_pcm_free(pcm);
+    // "auto" decides once: the second chunk has no German stop word, and upstream would read it as English
+    const char* room = "Das Zimmer ist frei und wir vermieten es auch f\u00fcr eine kurze Zeit.\n\n"
+                       "Raum 12, 25 Euro pro Monat.";
+    int n_german = 0, n_auto = 0;
+    float* de = pokka_tts_synthesize(ctx, room, "de", nullptr, &n_german);
+    float* detected = pokka_tts_synthesize(ctx, room, "auto", nullptr, &n_auto);
+    REQUIRE(de != nullptr);
+    REQUIRE(detected != nullptr);
+    CHECK(n_german == n_auto);
+    CHECK(std::equal(de, de + n_german, detected, detected + n_auto));
+    pokka_tts_pcm_free(de);
+    pokka_tts_pcm_free(detected);
     // a language without a preset in this model must fail instead of borrowing another language's voice
     bool has_nl = false;
     for (int i = 0; i < pokka_tts_n_voices(ctx); i++) {
@@ -220,5 +233,87 @@ TEST_CASE("pokka-tts: per-language default voices and missing-voice errors", "[p
     pcm = pokka_tts_synthesize(ctx, "Goedemorgen.", "nl", nullptr, &n);
     REQUIRE(pcm != nullptr);
     pokka_tts_pcm_free(pcm);
+    pokka_tts_free(ctx);
+}
+
+TEST_CASE("pokka-tts: Japanese through the Open JTalk dictionary companion", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    std::vector<int32_t> probe(8);
+    if (pokka_tts_encode_text(ctx, "Guten Morgen.", "de", nullptr, probe.data(), (int)probe.size()) < 0) {
+        pokka_tts_free(ctx);
+        SKIP("GGUF converted before the multilingual frontend");
+        return;
+    }
+    const char* text = "東京駅から新幹線に乗って大阪へ行きました。";
+    const char* dict = std::getenv("CRISPASR_POKKA_JA_DICT");
+    if (!dict || !*dict || !exists(dict)) {
+        // without the companion, Japanese is reported as needing it (and encoding fails rather than guessing)
+        if (pokka_tts_needs_japanese_dict(ctx, text, "ja") == 1)
+            CHECK(pokka_tts_encode_text(ctx, text, "ja", nullptr, nullptr, 0) < 0);
+        pokka_tts_free(ctx);
+        SKIP("CRISPASR_POKKA_JA_DICT (pokka-ja-dict.gguf) not set / not present");
+        return;
+    }
+    CHECK(pokka_tts_needs_japanese_dict(ctx, text, "ja") == 0); // found at init through the environment
+    std::vector<int32_t> ids(512);
+    const int n_ids = pokka_tts_encode_text(ctx, text, "auto", nullptr, ids.data(), (int)ids.size());
+    REQUIRE(n_ids > 10);
+    // <|lang:ja|> first, then Open JTalk mora tokens (<ja:..>, not literal BPE of the kanji)
+    CHECK(ids[0] == 11978);
+    int phonetic = 0;
+    for (int i = 1; i < n_ids; i++)
+        phonetic += ids[i] >= 11806 && ids[i] <= 11900; // the 95 <ja:..> tokens of tokenizer-v5 (frontend-pin.json)
+    CHECK(phonetic > n_ids / 2);
+    int n = 0;
+    float* pcm = pokka_tts_synthesize(ctx, text, "ja", nullptr, &n);
+    REQUIRE(pcm != nullptr);
+    CHECK(n > 24000);
+    pokka_tts_pcm_free(pcm);
+    pokka_tts_free(ctx);
+}
+
+TEST_CASE("pokka-tts: Japanese homographs through the Sudachi companion", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    const char* dict = std::getenv("CRISPASR_POKKA_JA_DICT");
+    const char* sudachi = std::getenv("CRISPASR_POKKA_JA_SUDACHI");
+    if (!model || !*model || !exists(model) || !dict || !*dict || !exists(dict) || !sudachi || !*sudachi ||
+        !exists(sudachi)) {
+        SKIP("CRISPASR_MODEL_POKKA / CRISPASR_POKKA_JA_DICT / CRISPASR_POKKA_JA_SUDACHI not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    CHECK(pokka_tts_needs_japanese_sudachi(ctx, "風", "ja") == 0); // discovered through the environment
+    // upstream (pokka 1.0.5 + pyopenjtalk-plus 0.4.1.post11 + SudachiPy 0.7.0) reads the second 風 as フウ: Sudachi's
+    // homograph pass; without Sudachi it would stay カゼ (…, 11816, 11833, 11848, …)
+    const std::vector<int32_t> expected = {11978, 11816, 11833, 11817, 11900, 11824, 11888, 11847, 11900,
+                                           11858, 11811, 11848, 11900, 11858, 11899, 11820, 11900};
+    std::vector<int32_t> ids(64);
+    const int n = pokka_tts_encode_text(ctx, "風がこんな風に吹く", "ja", nullptr, ids.data(), (int)ids.size());
+    REQUIRE(n == (int)expected.size());
+    ids.resize((size_t)n);
+    CHECK(ids == expected);
     pokka_tts_free(ctx);
 }

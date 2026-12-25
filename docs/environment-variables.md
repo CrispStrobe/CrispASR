@@ -157,8 +157,9 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_ALIGN_SENTINEL_REDISTRIBUTE` | `1` opts into repair: respace the words across the clip in proportion to character count. Off by default — a wrong auto-repair would be just as invisible as the collapse. |
 | `CRISPASR_VAD_FAILOVER` | `0` disables the VAD sanity check. On by default: if a clip over 120 s comes back with under 1% speech coverage (or a couple of segments covering under 10% of a very long clip), the VAD is wrong and the run falls back to fixed full-clip chunks rather than losing the transcript. Not on digital silence (peak under two 16-bit steps, e.g. a muted microphone): there the empty result stands. |
 | `CRISPASR_COHERE_V2_DITHER` | Cohere Transcribe 2: the Gaussian dither added to each chunk before the mel, as the reference feature extractor does (default: the GGUF's `audio.dither`, 1e-5). Without it digital silence is transcribed as a looping invented sentence (#643). `0` turns it off. |
-| `CRISPASR_COHERE_V2_BOUNDARY_FIX` | Cohere Transcribe 2, `1` (opt-in, #746): long audio is decoded in independent <= 35 s chunks with the same prompt, so the first word after a cut that falls into a mid-sentence pause comes out capitalized ("in einem Netzwerk, Das hieß"). Where the text before a cut does not end a sentence and the text after it starts with a capital, a window across the cut is decoded once more with the same prompt and decoder settings, the word is found there (anchored by the word before the cut) and only its letter case is taken over; nouns and names the model capitalizes stay capitalized, words, word times and other text are unchanged. Costs one encode + decode of the window per such cut. `CRISPASR_COHERE_V2_BOUNDARY_LEAD` / `_TAIL` set the window (seconds before / after the cut, default 4 / 3, 0.5-15). Not repaired: a cut where the model also ended the first chunk with a period ("Nyiragongo. Sowie"), since only case may change. Measured (Kaggle CPU, 4 threads): ~4.6-7.2 s per repaired cut on the 2B Q5_K, ~1.1-2.4 s on Nano Q5_K. |
-| `CRISPASR_COHERE_V2_DEBUG` | Cohere Transcribe 2, `1`: log every internal chunk cut the boundary repair considers, with the overlap transcript and its time. |
+| `CRISPASR_COHERE_V2_BOUNDARY_FIX` | Cohere Transcribe 2, `1` (opt-in, #746): long audio is decoded in independent <= 35 s chunks with the same prompt, so the first word after a cut that falls into a mid-sentence pause comes out capitalized ("in einem Netzwerk, Das hieß"). Where the text before a cut does not end a sentence and the text after it starts with a capital, a window across the cut is decoded once more with the same prompt and decoder settings. The word is matched by the preceding word or, if that pair is absent, by two matching words on each side with one intervening insertion, deletion or substitution before the target. Only its letter case is taken over; nouns and names the model capitalizes stay capitalized, words, word times and other text are unchanged. Costs one encode + decode of the window per such cut. `CRISPASR_COHERE_V2_BOUNDARY_LEAD` / `_TAIL` set the window (seconds before / after the cut, default 4 / 3, 0.5-15). Not repaired: a cut where the model also ended the first chunk with a period ("Nyiragongo. Sowie"), since only case may change. Measured (Kaggle CPU, 4 threads): ~4.6-7.2 s per repaired cut on the 2B Q5_K, ~1.1-2.4 s on Nano Q5_K. |
+| `CRISPASR_COHERE_V2_OVERLAP` | Cohere Transcribe 2 (opt-in, #746). Independent chunks can end a sentence prematurely and capitalize the next word (e.g. “to conduct. Interviews”). Shared audio gives the decoder context on both sides of the join, so the resulting text can preserve the sentence across the cut. Set `4` for a nominal four-second overlap, or leave unset or set `0` to disable. The energy-based end cut still applies. The next chunk can start up to two seconds earlier than its nominal start, at the nearest 100 ms window with at most half the search region’s RMS. If no window qualifies, it keeps the nominal start. The overlap is capped at one quarter of the chunk length and requires word timestamps. The stitcher looks for consecutive words that match in text and absolute time, then keeps the earlier chunk’s prefix and the later chunk’s suffix. It can also join at a shared gap in the word timestamps. If any join fails, the input window is retried with non-overlapping chunks and applies `CRISPASR_COHERE_V2_BOUNDARY_FIX` if enabled. A successful overlap merge skips the separate casing repair pass. |
+| `CRISPASR_COHERE_V2_DEBUG` | Cohere Transcribe 2, `1` logs the cuts considered by the casing repair, the overlap transcript and timing when it re-decodes, and the splice decisions made by overlap stitching. |
 | `CRISPASR_VAD_LEGACY_MAX_SPLIT` | `1` restores the old `--vad-max-speech-duration-s` cut: speech that continues after a forced cut with no silence to cut at is dropped until its probability climbs back over the threshold. Default follows silero-vad v6.3 (#813) and keeps it in the next segment. |
 | `CRISPASR_SILERO_SOURCE_CONTEXT` | `1` runs the `--vad` Silero model with the previous 64 samples as context, as silero-vad's Python does, instead of the whisper.cpp reflect padding. Experimental: off by default until measured. hikari and index-echo always use it. |
 | `CRISPASR_NGRAM_LOOPFIX_OFF` | `1` disables the repeated-n-gram collapse entirely, exposing the RAW decoded text. Diagnostic: for telling whether a loop originates in the decode itself or is merely being masked. |
@@ -171,6 +172,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 
 | Variable | Purpose |
 |----------|---------|
+| `CRISPASR_CHAT_REUSE_OUTPUT` | `=1` lets a chat session guess that a greedy generation (temperature 0, repeat penalty 1.0) repeats its previous output, and check several guessed tokens per decode. For live translation, which translates a growing sentence repeatedly. Off by default; no effect on models with a recurrent or sliding-window cache. |
 | `CRISPASR_BEAM_SEMANTICS` | `hf` / `legacy`: search semantics of the shared LLM beam decoder (`-bs N` on the autoregressive backends; m2m100/wmt21's default beam 5). **Default `hf`** — transformers `generate(num_beams)`: length-normalised finished hypotheses, a top-2B candidate pool, its early-stopping rule. `legacy` is the original raw-cumulative-log-prob loop, still the default for canary / cohere (NeMo), omniasr (fairseq2) and funasr, whose upstreams run their own beam search. A/B vs each upstream's `generate()`: m2m100 6/6 vs 5/6, madlad 4/4 vs 3/4, moonshine 8/8 vs 7/8. |
 | `CRISPASR_MAES_BETA` / `_MAES_GAMMA` / `_MAES_NUM_STEPS` | MAES beam-search parameters. |
 | `CRISPASR_TDT_BATCH` / `CRISPASR_RNNT_BATCH` | Batch the TDT / RNNT joint decode. |
@@ -631,6 +633,13 @@ suffixes.
   default (3072); no hidden 200-step CPU cap. CLI `--max-new-tokens` and
   C ABI `set_max_new_tokens` also set a bounded limit.
 - `CRISPASR_DIA_TTS_GPU`
+
+### dots.scribe
+
+- `CRISPASR_DOTS_SCRIBE_BENCH` — mel, encoder, prefill and decode times on stderr.
+- `CRISPASR_DOTS_SCRIBE_DRAFT` — `0` decodes one token per pass. By default the
+  JSON scaffolding between two texts is drafted and checked several tokens at a
+  time; a draft is kept only where it is the greedy choice.
 
 ### dots.tts
 
@@ -1624,6 +1633,10 @@ end-to-end cosine cannot do.
 
 ### VibeVoice
 
+- `CRISPASR_VIBEVOICE_ASR_DRAFT` — `0` decodes the JSON answer of file
+  transcription one token per pass. By default the keys, punctuation, second
+  digits and repeated text are guessed and checked several per pass; only tokens
+  equal to the greedy pick are kept. Streaming is not drafted.
 - `CRISPASR_VIBEVOICE_ASR_PROMPT`
 - `CRISPASR_VIBEVOICE_ASR_SAMPLE` — streaming ASR samples the acoustic
   posterior by default, matching upstream. Set `0` for deterministic
@@ -1640,6 +1653,10 @@ end-to-end cosine cannot do.
   (issue #418 — the ASR twin of the decoder's #52 fallback,
   `CRISPASR_VIBEVOICE_VAE_BACKEND`). `gpu` forces the active backend (the
   repro arm); `cpu` forces the fallback anywhere.
+- `CRISPASR_VIBEVOICE_ENC_CPU_OPS` — `0` runs encoders placed on the CPU with
+  ggml's own depthwise convolution and `erf` GELU instead of the ops in
+  `src/core/cpu_convnext.h`. GPU encoders and the frame-by-frame
+  encoder of TTS always use ggml's.
 - `CRISPASR_VIBEVOICE_ENCODER_CHUNK_SECONDS`
 - `CRISPASR_VIBEVOICE_ENCODER_CONTEXT_SECONDS`
 - `CRISPASR_VIBEVOICE_GELU_TANH`
@@ -1665,6 +1682,8 @@ end-to-end cosine cannot do.
 - `CRISPASR_VIBEVOICE_TTS_TRACE`
 - `CRISPASR_VIBEVOICE_TTS_TRACE_FRAME`
 - `CRISPASR_VIBEVOICE_VAE_BACKEND`
+- `CRISPASR_VIBEVOICE_VIEW_KV` — `0`/`1` for the ASR decoder; wins over
+  `CRISPASR_VIEW_KV`.
 - `CRISPASR_VIBEVOICE_VOICE_AUDIO`
 
 ### VoxCPM2
@@ -1730,8 +1749,8 @@ end-to-end cosine cannot do.
   each decode step, so a step grows with the context (Mini 3B: 8 KV heads four
   times over, 30 layers). With `CRISPASR_KV_QUANT` or
   `CRISPASR_CORE_ATTN_EAGER_F32` the cache is still copied, but no longer
-  repeated. Default **on** for Metal, CUDA and the CPU on Apple; opt-in on
-  Vulkan and x86 CPUs (unmeasured). Voxtral Mini 3B Q8_0 on an Apple M4, German
+  repeated. Default **on** for Metal, CUDA and every CPU; opt-in on Vulkan
+  (unmeasured). Voxtral Mini 3B Q8_0 on an Apple M4, German
   speech, interleaved: Metal 120 s 464–554 → 52–58 ms/token (318–373 s → 54–57 s
   total), 60 s 196–252 → 46–52 ms/token; CPU (8 threads) 60 s 116 → 64 ms/token.
   NVIDIA L4 (CUDA, Q4_K, 121 s English, wall incl. load, 2 runs after warm-up):
@@ -1741,16 +1760,23 @@ end-to-end cosine cannot do.
   native GQA in `flash_attn_ext`, fed the strided K/V cache views, instead of
   repeating and copying every layer's whole cache history on each decode step.
   `0` off, `1` on; a backend's own variable (`CRISPASR_VOXTRAL_VIEW_KV`,
-  `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and the
-  CPU on Apple, off on Vulkan and x86 CPUs. Covers voxtral, voxtral4b, qwen3,
+  `CRISPASR_QWEN3_VIEW_KV`) wins over it. Default **on** for CUDA, Metal and
+  every CPU, off on Vulkan. Covers voxtral, voxtral4b, qwen3,
   canary-qwen, glm-asr, mimo-asr, funasr, higgs-stt, hojo-asr, ark-asr,
-  moss-transcribe, moss-transcribe-diarize, moss-audio and mini-omni2.
-  Transcripts byte-identical on and off (x86 CPU in CI).
+  moss-transcribe, moss-transcribe-diarize, moss-audio, mini-omni2 and the
+  vibevoice ASR decoder. On CPUs only (untested on GPUs, so off there unless
+  set to `1`) also omniasr-llm, kyutai-stt, qwen3-tts, chatterbox, csm, zonos,
+  miotts, bark, cosyvoice3-tts, moss-tts, jais-asr, dia, parler-tts and
+  speecht5 (the diagnostic dumps of dia and speecht5 always use the old path).
+  Transcripts and speech byte-identical on and off. x86 timings for each are in
+  [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into
   `flash_attn_ext`. `0` restores the per-step repeat-and-copy. Default **on** for
-  Metal, CUDA and the CPU on Apple; opt-in on Vulkan and x86 CPUs. Transcripts
-  are byte-identical on and off (x86 CPU in CI, NVIDIA L4 CUDA).
+  Metal, CUDA and every CPU; opt-in on Vulkan. With the 1.7B decoder (Q8_0, 4 x86
+  threads), ms per decode step at 1k / 4k / 16k tokens of context: 106–111 /
+  199–208 / 900–1060 off, 70–78 / 80–86 / 127–130 on. Transcripts are byte-identical on and off (x86 CPU in CI,
+  NVIDIA L4 CUDA).
   Transcripts byte-identical with the option on and off: Metal on JFK, 60 s and
   120 s (also with `CRISPASR_VOXTRAL_STEP_CACHE=1`, `CRISPASR_KV_QUANT=q8_0`
   and `CRISPASR_CORE_ATTN_EAGER_F32=1`), CPU on JFK, 30 s and 60 s.

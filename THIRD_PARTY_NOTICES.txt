@@ -431,6 +431,103 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 
 ────────────────────────────────────────────────────────────────────────────────
+dots.scribe (https://huggingface.co/dots-studio/dots.scribe-mini)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+Dots Studio. The published files carry no copyright line of their own.
+
+src/core/dots_scribe_format.h is a C++ port, with changes, of the prompt
+layout, constrained decoding, loop suppression and answer parsing in the
+dots_scribe Python package, taken from the Hugging Face Space
+hugging-apps/dots-scribe-mini (commit
+681c7d7ddffe037988534d874d278d9f52ae3c1f, LICENSE.dots-scribe). Drafting is
+CrispASR's own. models/convert-dots-scribe-to-gguf.py contains the package's
+system and user prompts verbatim.
+
+The model weights are not included in this repository. Dots Studio publishes
+them under the Apache License 2.0 as a modification of Qwen/Qwen3-ASR-1.7B
+(Qwen team, Apache License 2.0). The Apache-2.0 license text is included at
+third_party/omnivoice/LICENSE and is also available at
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
+Pokka text frontend (https://github.com/bgub/pokka)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+src/pokka_frontend.*, src/pokka_normalize* and src/pokka_rng.h are C++ ports of the Rust crate pokka-core from
+github.com/bgub/pokka: the text normalizers, sentence chunking, language
+detection, pronunciation lookup, tokenizer and noise generator. They were
+changed for CrispASR (another language, no dependencies, data read from the GGUF
+file). The parity corpora under tests/data/ include upstream's test inputs.
+src/pokka_tts.cpp runs the model with ggml.
+
+The pronunciation data in the converted models has licences of its own; the GGUF
+files carry them as pokka.frontend.readings_licenses_txt.
+
+License text: third_party/omnivoice/LICENSE (the same licence) and
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
+Open JTalk 1.11 text analysis (https://open-jtalk.sourceforge.net/), as vendored
+by pyopenjtalk-plus 0.4.1.post11 — Modified BSD License
+────────────────────────────────────────────────────────────────────────────────
+
+third_party/open_jtalk carries the Open JTalk text-analysis sources (MeCab, NJD,
+JPCommon, text2mecab) unchanged except for the build files, with their original
+copyright notices; the licence is third_party/open_jtalk/COPYING (MeCab:
+third_party/open_jtalk/mecab/COPYING). The compiled dictionary is not in this
+repository; the pokka-ja-dict.gguf companion carries NAIST-JDIC's licence.
+
+
+────────────────────────────────────────────────────────────────────────────────
+pyopenjtalk-plus 0.4.1.post11 (https://github.com/tsukumijima/pyopenjtalk-plus)
+MIT License — Copyright (c) 2018 Ryuichi Yamamoto, and contributors
+────────────────────────────────────────────────────────────────────────────────
+
+src/pokka_ja.*, src/pokka_ja_context.cpp and src/pokka_ja_internal.h port its
+openjtalk.pyx glue and Python post-processing to C++; src/pokka_ja_tables.h and
+src/pokka_ja_nani.h are generated from its data (tools/gen_pokka_ja_*.py).
+
+Copyright (c) 2018: Ryuichi Yamamoto.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+────────────────────────────────────────────────────────────────────────────────
+Sudachi — sudachi.rs / SudachiPy 0.7.0 (https://github.com/WorksApplications/sudachi.rs)
+Apache License 2.0 — Copyright (c) Works Applications Co., Ltd.
+────────────────────────────────────────────────────────────────────────────────
+
+src/pokka_ja_sudachi.* port the parts of sudachi.rs that split mode C
+tokenization needs (dictionary reader, input text plugins, lattice, OOV and path
+rewrite plugins) to C++; src/pokka_ja_sudachi_norm.h is generated by running
+SudachiPy's TextNormalizer (tools/gen_pokka_ja_sudachi_norm.py). The dictionary
+(SudachiDict, Apache-2.0) is not in this repository; the pokka-ja-sudachi.gguf
+companion carries it. License text: http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
 RUNTIME-ONLY COMPONENTS (not bundled in binaries)
 ────────────────────────────────────────────────────────────────────────────────
 

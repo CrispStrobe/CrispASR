@@ -119,7 +119,7 @@ session tokens or other metadata; see the source audit linked above.
 > here. Use `diarize_segments` / `DiarizeSegments` (§ session-scoped clustering
 > in [`diarization-speakers.md`](diarization-speakers.md)) when you need labels
 > stable across a whole recording. Populated today by `vibevoice`, whose model
-> answers with a Start/End/Speaker/Content array; `moss-diarize` and `granite`
+> answers with a Start/End/Speaker/Content array, and by `dots-scribe`; `moss-diarize` and `granite`
 > in `--diarize` mode populate it on the CLI/server surfaces.
 
 > **Older libraries.** The Python and Dart wrappers probe for
@@ -172,7 +172,8 @@ session tokens or other metadata; see the source audit linked above.
 > moonshine) don't degrade or hang on a single long pass. Disable with
 > `CRISPASR_SESSION_AUTOCHUNK=0`; window via `CRISPASR_SESSION_CHUNK_SECONDS`.
 > `transcribe_chunked` remains the explicit, tunable long-form control (and
-> parakeet has its own internal long-audio handling either way). Voxtral's
+> parakeet has its own internal long-audio handling either way; `dots-scribe`
+> takes the whole clip, so its speaker numbers hold across it). Voxtral's
 > window is 120 s: like the CLI, it encodes 30 s windows and decodes each piece
 > in one LLM context, so a piece comes back as one segment. Its decode budget
 > grows with the audio (`set_max_new_tokens_per_second` sets it,
@@ -438,7 +439,7 @@ so there is nothing TTS-specific per wrapper:
   owned by the call; copy it in the callback if you need to keep it.
 - `set_voice(path, ref_text?)` — `path` is a preset/baked-voice name
   **or** a `*.wav` clone reference (`ref_text` required for a WAV);
-  `set_instruct(...)` for qwen3-tts VoiceDesign.
+  `set_instruct(...)` for qwen3-tts VoiceDesign and MOSS-VoiceGenerator.
 
 For cloning backends whose reference encode is expensive (irodori, indextts),
 the encoded conditioning is cached automatically (content-addressed on the
@@ -689,6 +690,8 @@ rejected. Browser worker scheduling and backend availability still require the
 full WASM build/model gates.
 
 C# text chat is available through `ChatSession.Open`, `Generate`,
+`GenerateMany` (independent one-turn messages, several at a time) and
+`CompleteMany` (the same for raw prompts),
 `GenerateStreaming`, `CompleteStreaming` (raw completion without a chat
 template, for models with their own prompt format such as PLaMo 3 Translate;
 special tokens in the prompt are parsed, so never paste user text in

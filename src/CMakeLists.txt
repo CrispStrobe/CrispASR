@@ -1392,6 +1392,19 @@ if(GGML_CUDA)
 endif()
 
 # ---------------------------------------------------------------------------
+# dots_scribe — dots-studio/dots.scribe-mini (speaker-attributed ASR on the
+#               Qwen3-ASR-1.7B runtime: second markers + guarded JSON decoding)
+# ---------------------------------------------------------------------------
+add_library(dots_scribe STATIC dots_scribe.h dots_scribe.cpp core/dots_scribe_format.h)
+set_target_properties(dots_scribe PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(dots_scribe PUBLIC .)
+target_compile_features   (dots_scribe PUBLIC cxx_std_17)
+target_link_libraries     (dots_scribe PUBLIC qwen3_asr crispasr-core ggml ggml-base)
+if(NOT MSVC)
+    target_compile_options(dots_scribe PRIVATE -O3)
+endif()
+
+# ---------------------------------------------------------------------------
 # FunASR — FunAudioLLM/Fun-ASR-Nano-2512 (SANM encoder + Transformer adaptor
 #          + Qwen3-0.6B LLM decoder)
 # ---------------------------------------------------------------------------
@@ -2465,6 +2478,34 @@ add_library(pokka-frontend STATIC
 set_target_properties(pokka-frontend PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-frontend PUBLIC .)
 target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
+# pokka-ja: Japanese readings (pyopenjtalk-plus 0.4.1.post11 port) on the vendored Open JTalk 1.11 text analysis
+# (third_party/open_jtalk). CRISPASR_POKKA_JA=OFF builds Pokka without Japanese.
+# Off for WebAssembly: it would add ~2 MB to the module (over the wasm size budget) and the browser cannot fetch the
+# ~300 MB dictionary companions anyway.
+if (EMSCRIPTEN)
+    set(_crispasr_pokka_ja_default OFF)
+else()
+    set(_crispasr_pokka_ja_default ON)
+endif()
+option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk + Sudachi)" ${_crispasr_pokka_ja_default})
+if (CRISPASR_POKKA_JA)
+    if (NOT TARGET openjtalk)
+        add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)
+        # Next to the other static libraries (bindings/go links with LIBRARY_PATH = <build>/src), unless the caller
+        # collects all archives in one place itself (bindings/ruby: -D CMAKE_ARCHIVE_OUTPUT_DIRECTORY=<ext dir>).
+        if (NOT CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
+            set_target_properties(openjtalk PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        endif()
+    endif()
+    add_library(pokka-ja STATIC pokka_ja.h pokka_ja.cpp pokka_ja_internal.h pokka_ja_context.cpp pokka_ja_tables.h
+                         pokka_ja_nani.h pokka_ja_sudachi.h pokka_ja_sudachi.cpp pokka_ja_sudachi_norm.h)
+    set_target_properties(pokka-ja PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(pokka-ja PUBLIC .)
+    target_compile_features(pokka-ja PUBLIC cxx_std_17)
+    target_link_libraries(pokka-ja PUBLIC openjtalk pokka-frontend)
+    target_include_directories(pokka-ja PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
+    # MSVC: Japanese string literals need /utf-8, which cmake/build-info.cmake already passes to every target
+endif()
 if(NOT MSVC)
     target_compile_options(pokka-frontend PRIVATE -O2)
 endif()
@@ -2473,6 +2514,11 @@ set_target_properties(pokka-tts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(pokka-tts PUBLIC .)
 target_compile_features   (pokka-tts PUBLIC cxx_std_17)
 target_link_libraries     (pokka-tts PUBLIC pokka-frontend crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+if (TARGET pokka-ja)
+    target_link_libraries(pokka-tts PUBLIC pokka-ja)
+    target_compile_definitions(pokka-tts PRIVATE POKKA_HAVE_JA)
+    target_include_directories(pokka-tts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
+endif()
 if(NOT MSVC)
     target_compile_options(pokka-tts PRIVATE -O3)
 endif()
@@ -3393,6 +3439,9 @@ if (TARGET moss_transcribe)
 endif()
 if (TARGET jais_asr)
     target_link_libraries(crispasr-lib PUBLIC jais_asr)
+endif()
+if (TARGET dots_scribe)
+    target_link_libraries(crispasr-lib PUBLIC dots_scribe)
 endif()
 if (TARGET moss_transcribe_diarize)
     target_link_libraries(crispasr-lib PUBLIC moss_transcribe_diarize)

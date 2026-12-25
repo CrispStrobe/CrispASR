@@ -104,12 +104,17 @@ Points worth knowing:
   leaves the session as if freshly opened, so no `reset()` is needed.
 - **Params keep the ABI defaults.** `new ChatGenerateParams().maxTokens(64)`
   leaves `temperature` at 0.8, not 0.0.
+- **Many at once.** `generateMany(messages, parallel, params)` answers each
+  message as its own one-turn conversation, up to 64 at a time, for bulk work
+  such as translating many sentences. A reply is null where that message does
+  not fit the context window.
 - **Raw completion.** `completeStream(prompt, params, listener)` continues
   `prompt` with no chat template, for models with a prompt format of their own
   (PLaMo 3 Translate's PFML3). Special tokens written in the prompt are parsed
   as such, so never paste user text into it unescaped; the model's BOS is added
   when its GGUF asks for it, and the prefix shared with the previous call stays
-  in the KV cache.
+  in the KV cache. `completeMany(prompts, parallel, params)` is `generateMany`
+  for such prompts.
 - **`maxTokens(0)`** selects the ABI default of 256, not "generate nothing" —
   use `prefillOnly(true)` for that.
 - **`memoryEstimate` over-reports on purpose.** It bills the KV cache at the
