@@ -10,6 +10,11 @@ Nano, 1.08× on English 2B. Greedy itself also got about 1.35× (Nano) and 1.6×
 [Machine-readable summaries](cohere-spec-blocks-20261225.json) hold no audio,
 transcripts, features or weights.
 
+> **Later the same day** plain decoding got faster again, and the
+> [last section](#update-faster-greedy-same-day) has the current figures:
+> speculation is 1.05x to 1.09x of a greedy that is itself about 1.8x (Nano) and
+> 2x (2B) faster than before this work. The pinned ggml now has the kernels.
+
 ## What changed
 
 1. **Realignment.** After a rejection the verifier resumed the draft only at a
@@ -20,9 +25,12 @@ transcripts, features or weights.
    its GEMV, so drafts were checked at most three rows at a time. The runtime
    now tests the loaded weights once (`src/core/cpu_exact_rows.h`) and uses up to
    16 rows if a block has the same bits as single rows, else three, else one.
+   (The last step, one row, was missing until `c6fc70a96`. Without it unpacked
+   F16 and F32 weights could have verified three rows with other bits. The
+   results here use Q8_0 weights, which were not affected.)
 3. **ggml kernels.** The AVX2 GEMM now fuses like GEMV, and AVX-512 VNNI versions
-   of both keep the same rounding. **This is a separate ggml patch. The pinned
-   ggml does not have it**, so an ordinary build falls back to three rows.
+   of both keep the same rounding. This was a separate patch when these runs were
+   made; the pinned ggml has it since `92e7167b0`.
 4. **K/V cache read in place** on x86. Tokens and log probabilities are
    bit-identical to before.
 
@@ -55,7 +63,7 @@ All 1,376 pairs, warmups included, matched live greedy in text, IDs, EOS and
 log probabilities, with no difference in any bit. Word errors are the same as
 before: 32 of 1,663 in English for Nano and for 2B, 101 of 2,254 in German.
 
-With the pinned ggml, 12 English Nano validation clips gave 1.117× at K=3, 1.074×
+With the ggml pinned before that, 12 English Nano validation clips gave 1.117× at K=3, 1.074×
 at K=4 and 1.026× at K=6, also exact. Use K=3 there.
 
 ## The new kernels change greedy slightly
@@ -110,3 +118,49 @@ nobody here has built or measured.
 - Long audio against batched greedy, other CPUs, and conversational speech.
 - Arm keeps the K/V copies, because it was not measured.
 - Greedy stays the default.
+
+## Update: faster greedy, same day
+
+These changes speed up ordinary CPU decoding, with or without a draft head:
+
+| Change | Effect on x86 | Output |
+|---|---|---|
+| AMX instead of AVX-512 for packed weights | total 1.2x (Nano), 1.07x (2B) | same bits, 332 clips |
+| Packed copy of the tied LM head | decoding 1.10x to 1.11x (Nano), 1.06x (2B) | same tokens, 332 clips |
+| Encoder convolutions channels-first | total 1.12x to 1.21x (Nano), 1.01x to 1.07x (2B) | 7 of 332 clips change a token |
+| One V copy per verification block | decoding with drafts 1.04x to 1.05x | same bits |
+
+The channels-first layout also helps with AVX2 alone (Nano 1.08x). Test word errors
+with all of it: 32 of 1,663 for English Nano and 2B, as before, and 100 of 2,254
+in German, one fewer.
+
+Old against new, plain greedy, alternating processes on validation clips (three
+rounds, best of two runs per clip; "old" is the ggml pinned before, with the
+options above off):
+
+| Model | Clips | Old | Now | Ratio per round |
+|---|---:|---:|---:|---:|
+| Nano | 12 | 5.8 to 5.9 s | 2.9 to 3.3 s | 1.75x to 1.99x |
+| 2B | 6 | 8.6 to 9.3 s | 4.1 to 4.5 s | 1.89x to 2.11x |
+
+One pass over all 332 clips, old and new hours apart, gave 1.76x, 1.69x and 1.77x.
+Memory grows by about 5% from AMX, plus one more copy of the embedding.
+
+Speculation with K=4 on the same test clips, one run each:
+
+| Set | Clips faster | Total time ratio | 95% interval over clips | Decoder ratio |
+|---|---:|---:|---:|---:|
+| English Nano | 49/68 | 1.068x | 1.043 to 1.093 | 1.23x |
+| German Nano | 49/70 | 1.047x | 1.022 to 1.073 | 1.18x |
+| English 2B | 57/68 | 1.085x | 1.057 to 1.115 | 1.57x |
+
+All 824 pairs, warmups included, matched live greedy in every bit. The gain on
+Nano is smaller than in the runs above because each greedy step got cheaper, while
+a draft still costs about 11 ms per clip. An earlier run without the convolution
+change gave 1.027x, 1.077x and 1.088x, so read differences of 0.03 as noise.
+
+**Qwen3-ASR 1.7B, Q4_K.** `CRISPASR_QWEN3_ASR_REPACK=1` packs its CPU weights.
+Verifying Granite drafts at K=16 then beats greedy, 1.18x in total on 8 clips,
+where plain weights lose (0.76x). Greedy itself is no faster and peak memory rises from 1.85 to
+3.26 GB, so it is off by default. It passed the exactness check: 0 differing rows
+and 32 of 32 clips.
