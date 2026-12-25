@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -263,7 +264,7 @@ std::string trim(const std::string& s) { // str::trim
 }
 
 std::vector<std::string> read_lines(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(std::filesystem::u8path(path), std::ios::binary); // UTF-8 path, also on Windows
     if (!f)
         throw std::runtime_error("sudachi: cannot open " + path);
     std::vector<std::string> lines;
@@ -434,7 +435,7 @@ struct Bytes {
                 return;
         }
 #endif
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(std::filesystem::u8path(path), std::ios::binary); // UTF-8 path, also on Windows
         if (!f)
             throw std::runtime_error("sudachi: cannot open " + path);
         f.seekg(0, std::ios::end);
@@ -1464,7 +1465,7 @@ bool Sudachi::load(const std::string& dir, std::string* err) {
         // DefaultInputTextPlugin::read_rewrite_lists. The per-character table (pokka_ja_sudachi_norm.h) folds in
         // this file's ignore list, so it must be the rewrite.def that table was generated against.
         {
-            std::ifstream f(dir + "/rewrite.def", std::ios::binary);
+            std::ifstream f(std::filesystem::u8path(dir + "/rewrite.def"), std::ios::binary);
             const std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             static const char* hexd = "0123456789abcdef";
             std::string hex;

@@ -109,6 +109,14 @@ struct voice_preset {
 
 } // namespace
 
+#ifdef POKKA_HAVE_JA
+// Paths are UTF-8 (CLI, C API); on Windows a std::string path would be read in the ANSI code page.
+static std::filesystem::path u8p(const std::string& s) {
+    return std::filesystem::u8path(s);
+}
+
+#endif
+
 struct pokka_tts_context {
 #ifdef POKKA_HAVE_JA
     std::unique_ptr<pokka_ja::Analyzer> ja; // Japanese readings (Open JTalk dictionary companion)
@@ -1370,12 +1378,9 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
             cands.push_back(dir + stem + ".gguf");
             cands.push_back(dir + stem);
             for (const auto& cand : cands) {
-                bool exists = false;
-                if (FILE* fp = std::fopen(
-                        (cand.find(".gguf") == std::string::npos ? cand + "/" + probe_file : cand).c_str(), "rb")) {
-                    exists = true;
-                    std::fclose(fp);
-                }
+                std::error_code ec;
+                const bool exists = std::filesystem::is_regular_file(
+                    u8p(cand.find(".gguf") == std::string::npos ? cand + "/" + probe_file : cand), ec);
                 if (exists) {
                     pending = cand;
                     break;
@@ -1448,15 +1453,10 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         return s;
     };
     auto file_ok = [&](const std::string& p, const std::string& sha) {
-        FILE* fp = std::fopen(p.c_str(), "rb");
-        if (!fp)
+        std::ifstream f(u8p(p), std::ios::binary);
+        if (!f)
             return false;
-        std::vector<uint8_t> buf;
-        uint8_t tmp[1 << 16];
-        size_t n;
-        while ((n = std::fread(tmp, 1, sizeof(tmp), fp)) > 0)
-            buf.insert(buf.end(), tmp, tmp + n);
-        std::fclose(fp);
+        const std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         return hex(crispasr::sha::sha256(buf)) == sha;
     };
     // After one full sha256 check a stamp records every file's hash, size and mtime; while all three still match,
@@ -1466,8 +1466,8 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         for (size_t k = 0; k < files.size(); k++) {
             std::error_code e1, e2;
             const std::string fp = dir_out + "/" + files[k];
-            const auto sz = std::filesystem::file_size(fp, e1);
-            const auto mt = std::filesystem::last_write_time(fp, e2);
+            const auto sz = std::filesystem::file_size(u8p(fp), e1);
+            const auto mt = std::filesystem::last_write_time(u8p(fp), e2);
             if (e1 || e2)
                 return std::string();
             st += files[k] + " " + shas[k] + " " + std::to_string(sz) + " " +
@@ -1477,14 +1477,14 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
     };
     const std::string stamp_path = dir_out + "/.pokka-verified";
     auto read_file = [](const std::string& p) {
-        std::ifstream f(p, std::ios::binary);
+        std::ifstream f(u8p(p), std::ios::binary);
         return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     };
     auto write_stamp = [&]() {
         const std::string st = stamp();
         if (st.empty())
             return;
-        std::ofstream f(stamp_path, std::ios::binary | std::ios::trunc);
+        std::ofstream f(u8p(stamp_path), std::ios::binary | std::ios::trunc);
         f << st;
     };
     {
@@ -1500,7 +1500,7 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         return true;
     }
     std::error_code ec;
-    std::filesystem::create_directories(dir_out, ec);
+    std::filesystem::create_directories(u8p(dir_out), ec);
     ggml_context* meta = nullptr;
     gguf_init_params ip{false, &meta};
     gguf_context* gc = gguf_init_from_file(gguf_path.c_str(), ip);
@@ -1521,11 +1521,15 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
             break;
         }
         const std::string tmp = dir_out + "/" + files[k] + ".tmp";
-        FILE* fp = std::fopen(tmp.c_str(), "wb");
-        ok = fp && std::fwrite(data, 1, n, fp) == n;
-        if (fp)
-            std::fclose(fp);
-        ok = ok && std::rename(tmp.c_str(), (dir_out + "/" + files[k]).c_str()) == 0;
+        {
+            std::ofstream f(u8p(tmp), std::ios::binary | std::ios::trunc);
+            ok = (bool)f && (bool)f.write((const char*)data, (std::streamsize)n);
+        }
+        // std::filesystem::rename replaces an existing (damaged) file on Windows too; std::rename does not
+        std::error_code rc;
+        if (ok)
+            std::filesystem::rename(u8p(tmp), u8p(dir_out + "/" + files[k]), rc);
+        ok = ok && !rc;
     }
     gguf_free(gc);
     ggml_free(meta);
