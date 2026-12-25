@@ -59,7 +59,7 @@ without the change. The logits of every step are byte-identical.
 
 `CRISPASR_VIEW_KV` off and on, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run
 including model load, in seconds. One English sentence of 210 characters at seed
-7, or a 60 s English clip for the three ASR backends. Order off, on, on, off; the
+7, or a 60 s English clip for the five ASR backends. Order off, on, on, off; the
 first run also downloaded the model, so only the later "off" runs count (miotts: both).
 Audio samples and transcripts are byte-identical on and off.
 
@@ -76,6 +76,12 @@ Audio samples and transcripts are byte-identical on and off.
 | kyutai-stt 1B Q4_K | 39.0 | 39.5, 39.2 |
 | cosyvoice3-tts Q4_K | 52.8, 53.8, 55.1 | 54.9, 52.1, 54.7, 50.9 |
 | miotts 0.6B Q8_0 | 16.7, 15.9 | 16.2, 16.3 |
+| gemma4-e2b Q4_K | 52.2 | 45.1, 40.8 |
+| orpheus 3B Q8_0 | 275.2 | 241.6, 247.9 |
+| tada-1b Q4_K | 28.2 | 27.7, 26.3 |
+| voxtral-tts 4B Q4_K | 61.1 | 61.7, 59.0 |
+| lfm2-audio 1.5B Q5_K | 9.8 | 9.8, 10.1 |
+| outetts 0.3 1B Q8_0 | 79.1, 79.9, 76.6, 88.1, 86.0 | 89.4, 83.1, 75.8, 72.2, 76.3, 89.7 |
 
 - With a single usable "off" run for most, differences under about 5 % are noise.
 - Not run: GPU, long passages, F16 weights.

@@ -991,6 +991,7 @@ static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* e
             kvp.attn_scale = 1.0f / sqrtf((float)hd);
             kvp.qk_norm_eps = norm_eps;
             kvp.gqa_mode = core_attn::GQA_NATIVE;
+            core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
             h = core_attn::kv_self_attn(ctx0, gf, h, w.attn_q_proj_w, w.attn_k_proj_w, w.attn_v_proj_w,
                                         w.attn_out_proj_w, w.attn_q_ln_w, w.attn_k_ln_w, positions, causal_mask,
