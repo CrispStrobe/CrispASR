@@ -714,7 +714,7 @@ std::vector<float> compute_mel(const model& m, const float* samples, int n, int&
     std::vector<float> in;
     if (dither > 0.0f && n > 0) {
         in.assign(samples, samples + n);
-        core_dither::add_gaussian(in.data(), n, dither, (uint32_t)n);
+        core_dither::add_gaussian(in.data(), n, dither, (uint32_t)n, n_threads > 0 ? n_threads : 4);
         samples = in.data();
     }
     // Pre-emphasis as in the checkpoint's feature extractor (first sample unchanged).

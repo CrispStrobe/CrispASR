@@ -59,3 +59,24 @@ TEST_CASE("zero sigma, empty input and null are no-ops", "[dither]") {
     core_dither::add_gaussian(x.data(), 0, 1e-5f, 0);
     core_dither::add_gaussian(nullptr, 8, 1e-5f, 8);
 }
+
+TEST_CASE("dither does not depend on the thread count", "[dither]") {
+    for (const int n : {1, 2, 3, 40001, 131072, 300001}) {
+        // The definition: one generator, Box-Muller on consecutive pairs of draws.
+        std::vector<float> expected((size_t)n, 0.25f);
+        std::mt19937 rng((uint32_t)n);
+        auto uniform = [&] { return ((double)rng() + 1.0) / 4294967296.0; };
+        for (int i = 0; i < n; i += 2) {
+            const double r = std::sqrt(-2.0 * std::log(uniform()));
+            const double th = 6.283185307179586 * uniform();
+            expected[(size_t)i] += 1e-5f * (float)(r * std::cos(th));
+            if (i + 1 < n)
+                expected[(size_t)i + 1] += 1e-5f * (float)(r * std::sin(th));
+        }
+        for (const int threads : {1, 3, 8}) {
+            std::vector<float> x((size_t)n, 0.25f);
+            core_dither::add_gaussian(x.data(), n, 1e-5f, (uint32_t)n, threads);
+            CHECK(x == expected);
+        }
+    }
+}

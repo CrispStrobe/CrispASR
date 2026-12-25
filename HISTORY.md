@@ -1,3 +1,12 @@
+## 2026-12-25 — Mel features three times faster, same bits
+
+`core_mel` multiplied every frame by the full mel filterbank, about 98% of it zeros. It now skips the zeros on
+both sides of each band: 39 → 1.4 ms for 28 s of audio (128 bands, one thread). This applies to every backend
+that uses `core_mel::compute` without BLAS or in double precision. The dither of Cohere Transcribe 2 is
+computed on several threads. Together its features take 19 instead of 56 ms for 28 s of audio, next to about
+500 ms for the encoder. Tests compare both with their plain definitions, bit for bit; transcripts and log
+probabilities of the checked clips are unchanged.
+
 ## 2026-12-25 — AMX crashed after PyTorch had run on the same thread
 
 ggml set the AMX tile configuration once per thread and relied on finding it again. PyTorch replaces or
