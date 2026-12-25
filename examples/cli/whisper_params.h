@@ -142,6 +142,13 @@ struct whisper_params {
     // (old Python Sidon serial_speakers=false; faster, K x activation VRAM).
     bool mtsidon_batch_speakers = false;
 
+    // Turn-taking (#764). --turns prints when a voice agent should answer or
+    // stop, from the user's (left) and the agent's (right) channel. Runs the
+    // Euphon VAD-R model alone, no ASR model.
+    bool turns = false;
+    std::string turns_format;               // "text" (default) or "json", one object per line
+    std::vector<std::string> turns_options; // NAME=NUMBER for crispasr_turns_set_option
+
     // Pitch (F0) estimation. --pitch routes to the pitch dispatcher
     // (crispasr_pitch_cli) BEFORE any transcribe backend is built; the model
     // arch (crepe) is auto-detected from the GGUF.

@@ -6701,6 +6701,14 @@ set_tests_properties(test-server-progress PROPERTIES
     LABELS "live;server"
     TIMEOUT 600)
 
+# ─── test-cli-turns — `crispasr --turns` (#764): wrong usage always, a conversation
+# if CRISPASR_MODEL_EUPHON_VADR is set.
+if(CRISPASR_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
+    add_test(NAME test-cli-turns
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-cli-turns.py $<TARGET_FILE:crispasr-cli>)
+    set_tests_properties(test-cli-turns PROPERTIES LABELS "unit;vad;euphon-vadr" TIMEOUT 300)
+endif()
+
 # ─── test-server-turn-taking — live: turn_detection "semantic_vad" on /v1/realtime
 # (#764). Needs CRISPASR_MODEL_EUPHON_VADR and CRISPASR_MODEL; SKIPs otherwise.
 add_test(NAME test-server-turn-taking
