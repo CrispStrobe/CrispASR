@@ -39,6 +39,78 @@ std::vector<float> generate_window(int n_fft) {
 
 } // namespace
 
+// The projection skips the zeros at both ends of a band. It must equal the sum over all frequencies bit for bit.
+TEST_CASE("core_mel projection equals the dense sum", "[mel][unit]") {
+    const int n_fft = 256, n_freqs = n_fft / 2 + 1, n_mels = 7;
+    const auto audio = generate_synthetic_audio(16000);
+    const auto win = generate_window(n_fft);
+    std::vector<float> fb((size_t)n_mels * n_freqs, 0.0f); // band 0 stays empty
+    auto at = [&](int m, int k) -> float& { return fb[(size_t)m * n_freqs + k]; };
+    at(1, 0) = 0.3f;                  // first frequency only
+    at(2, n_freqs - 1) = 0.7f;        // last frequency only
+    for (int k = 0; k < n_freqs; k++) // no zeros at all
+        at(3, k) = 0.01f + 0.001f * (float)k;
+    for (int k = 10; k < 30; k++) // a triangle
+        at(4, k) = 0.1f * (float)std::min(k - 9, 30 - k);
+    at(5, 20) = 0.5f; // a gap inside the band
+    at(5, 90) = 0.25f;
+    for (int k = 40; k < 80; k++) // both signs
+        at(6, k) = k % 2 ? -0.2f : 0.3f;
+
+    core_mel::Params p;
+    p.n_fft = n_fft;
+    p.hop_length = 100;
+    p.win_length = n_fft;
+    p.log_base = core_mel::LogBase::None;
+    p.log_guard = core_mel::LogGuard::AddEpsilon;
+    p.log_eps = 0.0f;
+    p.norm = core_mel::Normalization::None;
+    p.layout = core_mel::Layout::TimeMels;
+    p.center_pad = true;
+    auto run = [&](const std::vector<float>& filters, int bands, core_mel::FbLayout layout,
+                   core_mel::MatmulPrecision precision, int& T) {
+        p.n_mels = bands;
+        p.fb_layout = layout;
+        p.matmul = precision;
+        return core_mel::compute(audio.data(), (int)audio.size(), win.data(), n_fft, filters.data(), n_freqs,
+                                 test_fft_r2c, p, T);
+    };
+    std::vector<float> identity((size_t)n_freqs * n_freqs, 0.0f);
+    for (int k = 0; k < n_freqs; k++)
+        identity[(size_t)k * n_freqs + k] = 1.0f;
+    int T = 0;
+    const auto power = run(identity, n_freqs, core_mel::FbLayout::MelsFreqs, core_mel::MatmulPrecision::Double, T);
+    REQUIRE(T > 64);
+    std::vector<float> transposed(fb.size());
+    for (int m = 0; m < n_mels; m++)
+        for (int k = 0; k < n_freqs; k++)
+            transposed[(size_t)k * n_mels + m] = at(m, k);
+
+    std::vector<float> dense((size_t)T * n_mels);
+    for (int t = 0; t < T; t++)
+        for (int m = 0; m < n_mels; m++) {
+            double s = 0;
+            for (int k = 0; k < n_freqs; k++)
+                s += (double)power[(size_t)t * n_freqs + k] * (double)at(m, k);
+            dense[(size_t)t * n_mels + m] = (float)s;
+        }
+    int T2 = 0;
+    CHECK(run(fb, n_mels, core_mel::FbLayout::MelsFreqs, core_mel::MatmulPrecision::Double, T2) == dense);
+    CHECK(run(transposed, n_mels, core_mel::FbLayout::FreqsMels, core_mel::MatmulPrecision::Double, T2) == dense);
+    // Float sums may go through BLAS, so compare those with a tolerance.
+    for (const auto layout : {core_mel::FbLayout::MelsFreqs, core_mel::FbLayout::FreqsMels}) {
+        const auto single = run(layout == core_mel::FbLayout::MelsFreqs ? fb : transposed, n_mels, layout,
+                                core_mel::MatmulPrecision::Float, T2);
+        REQUIRE(single.size() == dense.size());
+        float peak = 0.0f, worst = 0.0f;
+        for (size_t i = 0; i < dense.size(); i++) {
+            peak = std::max(peak, std::fabs(dense[i]));
+            worst = std::max(worst, std::fabs(single[i] - dense[i]));
+        }
+        CHECK(worst <= 1e-5f * peak);
+    }
+}
+
 TEST_CASE("core_mel PerFeatureZ normalization with pre-emphasis and reflect-padding", "[mel][unit]") {
     const int sr = 16000;
     const int n_fft = 512;
@@ -232,8 +304,8 @@ TEST_CASE("core_mel GlobalClipMax takes the clip ceiling from clip_percentile ov
     p.clip_percentile = 99.0f;
     p.pad_to_T = 2 * T;
     int T_pad = 0;
-    const auto mel =
-        core_mel::compute(audio.data(), (int)audio.size(), win.data(), n_fft, fb.data(), n_freqs, test_fft_r2c, p, T_pad);
+    const auto mel = core_mel::compute(audio.data(), (int)audio.size(), win.data(), n_fft, fb.data(), n_freqs,
+                                       test_fft_r2c, p, T_pad);
     REQUIRE(T_pad == 2 * T);
     const float floor_v = pct - 8.0f;
     float max_diff = 0.0f;

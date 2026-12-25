@@ -14,6 +14,11 @@ target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
 add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
 set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-amx-tile-state test-amx-tile-state.cpp)
+target_link_libraries(test-amx-tile-state PRIVATE crispasr-core)
+add_test(NAME amx-tile-state COMMAND test-amx-tile-state)
+set_tests_properties(amx-tile-state PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-conv-channels-first test-conv-channels-first.cpp)
 target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
@@ -4154,6 +4159,12 @@ function(cohere_v2_benchmark target)
     target_link_libraries(${target} PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 endfunction()
 cohere_v2_benchmark(cohere-v2-memory-bench)
+
+# What checking a draft costs against one decoder step (tools/colab/README.md).
+add_executable(cohere-v2-verify-bench EXCLUDE_FROM_ALL cohere-v2-verify-bench.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/cohere_spec_head.cpp)
+target_include_directories(cohere-v2-verify-bench PRIVATE ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
+target_link_libraries(cohere-v2-verify-bench PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 if(CRISPASR_COHERE_V2_REFERENCE_DIR)
     cohere_v2_benchmark(cohere-v2-memory-base)
     target_include_directories(cohere-v2-memory-base BEFORE PRIVATE "${CRISPASR_COHERE_V2_REFERENCE_DIR}")

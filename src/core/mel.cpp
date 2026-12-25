@@ -255,27 +255,47 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
     int projection_threads = 1;
     auto do_matmul = [&](auto acc_zero) {
         using Acc = decltype(acc_zero);
+        // A mel band covers a few neighbouring frequencies: about one filter value in fifty is not zero.
+        // Leaving out the zeros on both sides changes no bit of the sum (power is finite).
+        struct Band {
+            int lo, hi;   // [lo, hi) holds every non-zero value
+            size_t start; // of its weights in `packed`
+        };
+        std::vector<Band> bands((size_t)nmels);
+        std::vector<float> packed;
+        for (int m = 0; m < nmels; m++) {
+            auto weight = [&](int k) {
+                return p.fb_layout == FbLayout::MelsFreqs ? mel_fb[(size_t)m * n_freqs + k]
+                                                          : mel_fb[(size_t)k * nmels + m];
+            };
+            int lo = 0, hi = n_freqs;
+            while (lo < hi && weight(lo) == 0.0f)
+                lo++;
+            while (hi > lo && weight(hi - 1) == 0.0f)
+                hi--;
+            bands[(size_t)m] = {lo, hi, packed.size()};
+            for (int k = lo; k < hi; k++)
+                packed.push_back(weight(k));
+        }
+        auto project = [&](int t) {
+            const float* pp = power.data() + (size_t)t * n_freqs;
+            float* mp = mel_tn.data() + (size_t)t * nmels;
+            for (int m = 0; m < nmels; m++) {
+                const Band& b = bands[(size_t)m];
+                const float* fb = packed.data() + b.start;
+                Acc s = 0;
+                for (int k = b.lo; k < b.hi; k++)
+                    s += static_cast<Acc>(pp[k]) * static_cast<Acc>(fb[k - b.lo]);
+                mp[m] = (float)s;
+            }
+        };
 #ifdef _OPENMP
         if (projection_parallel && T >= 64) {
             const int omp_nt = p.n_threads > 0 ? p.n_threads : omp_get_max_threads();
             projection_threads = omp_nt;
 #pragma omp parallel for num_threads(omp_nt) schedule(static)
-            for (int t = 0; t < T; t++) {
-                const float* pp = power.data() + (size_t)t * n_freqs;
-                float* mp = mel_tn.data() + (size_t)t * nmels;
-                for (int m = 0; m < nmels; m++) {
-                    Acc s = 0;
-                    if (p.fb_layout == FbLayout::MelsFreqs) {
-                        const float* fb = mel_fb + (size_t)m * n_freqs;
-                        for (int k = 0; k < n_freqs; k++)
-                            s += static_cast<Acc>(pp[k]) * static_cast<Acc>(fb[k]);
-                    } else {
-                        for (int k = 0; k < n_freqs; k++)
-                            s += static_cast<Acc>(pp[k]) * static_cast<Acc>(mel_fb[(size_t)k * nmels + m]);
-                    }
-                    mp[m] = (float)s;
-                }
-            }
+            for (int t = 0; t < T; t++)
+                project(t);
             return;
         }
 #else
@@ -284,44 +304,14 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             const int cap = p.n_threads > 0 ? p.n_threads : (int)((hw == 0) ? 1u : std::min(hw, 8u));
             projection_threads = std::min(cap, T);
             core_parallel::for_each_chunk(T, cap, [&](int t0, int t1) {
-                for (int t = t0; t < t1; t++) {
-                    const float* pp = power.data() + (size_t)t * n_freqs;
-                    float* mp = mel_tn.data() + (size_t)t * nmels;
-                    for (int m = 0; m < nmels; m++) {
-                        Acc s = 0;
-                        if (p.fb_layout == FbLayout::MelsFreqs) {
-                            const float* fb = mel_fb + (size_t)m * n_freqs;
-                            for (int k = 0; k < n_freqs; k++)
-                                s += static_cast<Acc>(pp[k]) * static_cast<Acc>(fb[k]);
-                        } else {
-                            for (int k = 0; k < n_freqs; k++)
-                                s += static_cast<Acc>(pp[k]) * static_cast<Acc>(mel_fb[(size_t)k * nmels + m]);
-                        }
-                        mp[m] = (float)s;
-                    }
-                }
+                for (int t = t0; t < t1; t++)
+                    project(t);
             });
             return;
         }
 #endif
-        for (int t = 0; t < T; t++) {
-            const float* pp = power.data() + (size_t)t * n_freqs;
-            float* mp = mel_tn.data() + (size_t)t * nmels;
-            for (int m = 0; m < nmels; m++) {
-                Acc s = 0;
-                if (p.fb_layout == FbLayout::MelsFreqs) {
-                    const float* fb = mel_fb + (size_t)m * n_freqs;
-                    for (int k = 0; k < n_freqs; k++) {
-                        s += static_cast<Acc>(pp[k]) * static_cast<Acc>(fb[k]);
-                    }
-                } else {
-                    for (int k = 0; k < n_freqs; k++) {
-                        s += static_cast<Acc>(pp[k]) * static_cast<Acc>(mel_fb[(size_t)k * nmels + m]);
-                    }
-                }
-                mp[m] = (float)s;
-            }
-        }
+        for (int t = 0; t < T; t++)
+            project(t);
     };
     if (p.matmul == MatmulPrecision::Double) {
         do_matmul(double{0});
