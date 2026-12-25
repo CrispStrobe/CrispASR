@@ -1,3 +1,25 @@
+## 2026-12-25 — The MOSS audio codecs decode faster and need less memory on CPU
+
+Their transformers look back at most 125 to 1000 positions. The codec of MOSS-TTS v1.5 and MOSS-VoiceGenerator
+computed attention over the whole clip, so its memory grew with the square of the length. The one of MOSS-TTS-Local
+worked in blocks of 2048 queries, larger than its window. Both now share `core/window_attention.h`: blocks of 128
+queries on a CPU, which read keys and values in place, and blocks of 2048 elsewhere. A clip has at most 64 blocks;
+longer ones get larger blocks. Decoding on 4 vCPUs (AVX-512 VNNI):
+
+| | Before | After |
+|---|---|---|
+| MOSS-TTS v1.5, 40 s of audio | 15.0 s, 884 MiB of buffers | 9.8 s, 89 MiB |
+| MOSS-TTS v1.5, 40 s, encoding a voice | 13.4 s | 10.5 s |
+| MOSS-TTS-Local, 4 s of audio | 4.3 s, 175 MiB | 3.3 s, 40 MiB |
+
+- MOSS-TTS-Local, whole command, 4 s of speech with Q4_K: 16.8–17.9 to 14.3–15.2 s together with the entry below
+  (measured on a busier machine than the table there). Samples differ by at most one 16-bit step.
+- MOSS-TTS v1.5: the decoded difference is 65 dB below the signal on real speech, and 6 of 4416 codes of an encoded
+  voice change. The attention agrees to rounding (`tests/test-window-attention.cpp`, against dense attention);
+  ggml's GELU table, which rounds its input to 16 bits, enlarges it. With an exact GELU the difference is 100 times
+  smaller, and with `CRISPASR_MOSS_CODEC_CHUNK=2048` the output is that of the old code.
+- Not measured: Metal, CUDA.
+
 ## 2026-12-25 — MOSS-TTS-Local: 9–21 % faster on CPU, and its smaller files measured
 
 Same audio samples as before in F16, Q8_0 and Q4_K. Whole command, 4 vCPUs (AVX-512 VNNI):
