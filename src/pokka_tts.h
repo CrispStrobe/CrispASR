@@ -115,6 +115,14 @@ int pokka_tts_encode_text(struct pokka_tts_context* ctx, const char* text, const
 float* pokka_tts_synthesize(struct pokka_tts_context* ctx, const char* text, const char* language, const char* variety,
                             int* out_n_samples);
 
+// The same synthesis delivered chunk by chunk (upstream's sentence plan): `cb` gets each chunk's 24 kHz PCM, with
+// the pause that follows it, as soon as the chunk is done -- the pieces concatenate to exactly what
+// pokka_tts_synthesize returns. The PCM is owned by the call (copy it to keep it). `is_final` is 1 on the last
+// chunk; a nonzero return from `cb` stops the synthesis. Returns the number of chunks delivered, -1 on error.
+typedef int (*pokka_tts_chunk_cb)(const float* pcm, int n_samples, int is_final, void* user_data);
+int pokka_tts_synthesize_chunked(struct pokka_tts_context* ctx, const char* text, const char* language,
+                                 const char* variety, pokka_tts_chunk_cb cb, void* user_data);
+
 // One chunk of token ids -> raw audio (no trim / fade): the upstream PokkaModel::synthesize_tokens.
 float* pokka_tts_synthesize_tokens(struct pokka_tts_context* ctx, const int32_t* ids, int n_ids, uint64_t seed,
                                    int* out_n_samples, int* out_n_frames);

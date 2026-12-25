@@ -496,6 +496,25 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 
 ────────────────────────────────────────────────────────────────────────────────
+anyascii (https://github.com/anyascii/anyascii)
+ISC License — Copyright (c) 2020-2023, Hunter WB <hunterwb.com>
+────────────────────────────────────────────────────────────────────────────────
+
+src/core/anyascii_data.inc is a part of its table (Unicode to ASCII), written by
+tools/gen_anyascii_data.py. The licence text is at the top of that file.
+
+
+────────────────────────────────────────────────────────────────────────────────
+outetts 0.3.3 (https://github.com/edwko/OuteTTS)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+src/core/outetts_text.h is a port of the text processing in
+outetts/version/v2/text_processor.py. License text:
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
 Open JTalk 1.11 text analysis (https://open-jtalk.sourceforge.net/), as vendored
 by pyopenjtalk-plus 0.4.1.post11 — Modified BSD License
 ────────────────────────────────────────────────────────────────────────────────

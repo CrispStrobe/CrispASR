@@ -5026,7 +5026,17 @@ int crispasr_run_backend(const whisper_params& params_in) {
             const std::vector<std::string> stream_chunks =
                 crispasr_tts_plan_chunks_for_backend(params.tts_text, backend->name());
             bool any = false;
-            for (size_t ci = 0; ci < stream_chunks.size(); ci++) {
+            // Pokka plans its own chunks (one CLI chunk) and hands each over as it is done, pauses included.
+            const bool library_streams = std::string(backend->name()).rfind("pokka", 0) == 0;
+            if (library_streams)
+                backend->synthesize_streaming(params.tts_text, params, [&](const float* pcm, int n, bool) {
+                    if (n <= 0)
+                        return;
+                    std::vector<float> c(pcm, pcm + n);
+                    emit(c);
+                    any = true;
+                });
+            for (size_t ci = 0; !library_streams && ci < stream_chunks.size(); ci++) {
                 std::vector<float> c = backend->synthesize(stream_chunks[ci], params);
                 if (c.empty())
                     continue;

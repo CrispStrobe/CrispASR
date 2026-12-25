@@ -5377,6 +5377,18 @@ catch_discover_tests(test-core-bpe
     PROPERTIES LABELS "unit;bpe"
 )
 
+# ─── test-outetts-text — core/outetts_text.h what OuteTTS is given to read ───
+# Punctuation tokens, numbers and transliteration. No model load, pure CPU.
+add_executable(test-outetts-text test-outetts-text.cpp)
+target_include_directories(test-outetts-text PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-outetts-text PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-outetts-text
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;outetts"
+)
+
 # ─── test-breeze-cfg — core/breeze_cfg.h bt2-tts guidance plan + combine ─────
 # Pins the prompt branches and the logits combine to upstream breeze-tts.
 # No model load, pure CPU.
@@ -5797,6 +5809,21 @@ target_link_libraries(test-decoder-kv-views PRIVATE
 catch_discover_tests(test-decoder-kv-views
     TEST_SPEC "[unit][decoder_kv_views]"
     PROPERTIES LABELS "unit;attention"
+)
+
+# ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
+add_executable(test-cpu-snake test-cpu-snake.cpp)
+target_include_directories(test-cpu-snake PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-snake PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-snake
+    TEST_SPEC "[unit][snake]"
+    PROPERTIES LABELS "unit;vocoder"
 )
 
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
@@ -7728,7 +7755,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning)
+foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain

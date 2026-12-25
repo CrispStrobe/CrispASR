@@ -385,6 +385,16 @@ TEST_CASE("tokenize_spm_vocab takes the merge order from the token ids", "[bpe][
     CHECK(core_bpe::tokenize_spm_vocab(vocab, "a\xc3\xa9") == ids{20, 1, 2});
 }
 
+TEST_CASE("gpt2_pretokenize splits as tokenizers' ByteLevel does", "[bpe][unit][granite]") {
+    using pieces = std::vector<std::string>;
+    CHECK(core_bpe::gpt2_pretokenize("I can't, 'S 2023x") == pieces{"I", " can", "'t", ",", " '", "S", " 2023", "x"});
+    CHECK(core_bpe::gpt2_pretokenize("a  b\n") == pieces{"a", " ", " b", "\n"});
+    CHECK(core_bpe::gpt2_pretokenize("\n") == pieces{"\n"});
+    CHECK(core_bpe::gpt2_pretokenize("x \n y?\n") == pieces{"x", " \n", " y", "?", "\n"});
+    CHECK(core_bpe::gpt2_pretokenize("\ncan you") == pieces{"\n", "can", " you"});
+    CHECK(core_bpe::gpt2_pretokenize("").empty());
+}
+
 TEST_CASE("a TADA transcript is split into as many tokens as its reference has rows", "[bpe][tada]") {
     // "\xc4\xa0" is the space of GPT-2's alphabet.
     const std::unordered_map<std::string, int32_t> vocab = {{"a", 1},

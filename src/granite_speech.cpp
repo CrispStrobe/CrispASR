@@ -625,9 +625,8 @@ extern "C" struct granite_speech_context_params granite_speech_context_default_p
 
 // Pre-split text at Granite-style special-token markers (<|foo|>) so
 // they resolve to their single vocab id instead of being byte-encoded
-// and BPE-merged. Non-special segments go through tokenize_simple as
-// before, preserving the bit-identical path for granite-4.0 prompts
-// that don't contain any <|...|> markers.
+// and BPE-merged. The text between them is split by the regex of the
+// model's published tokenizer.
 //
 // Markers are picked up from token_to_id: we look for any vocab entry
 // matching "<|...|>" and sort them by length descending so overlapping
@@ -671,10 +670,11 @@ extern "C" int32_t* granite_speech_tokenize(struct granite_speech_context* ctx, 
         // entirely, so every non-default prompt (-l, --hotwords, --ask,
         // translate) differed from transformers' apply_chat_template ids.
         // Verified id-for-id against the HF tokenizer on the backend's prompt
-        // shapes. granite-3.x keeps its GPT-2 path (different regex; unverified).
+        // shapes. granite-3.x has GPT-2's; there the "\n" between two turns
+        // was missing from every prompt.
         auto ids = ctx->model.hparams.audio_token_index >= 50000
                        ? core_bpe::tokenize_qwen(ctx->token_to_id, ctx->merge_rank, seg, 3)
-                       : core_bpe::tokenize_simple(ctx->token_to_id, ctx->merge_rank, seg);
+                       : core_bpe::tokenize_gpt2(ctx->token_to_id, ctx->merge_rank, seg);
         out_ids.insert(out_ids.end(), ids.begin(), ids.end());
     };
 

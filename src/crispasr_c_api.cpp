@@ -12135,6 +12135,44 @@ CA_EXPORT int crispasr_session_synthesize_streaming(crispasr_session* s, const c
     if (!s || !text || !cb)
         return -1;
 
+#ifdef CA_HAVE_POKKA
+    // Pokka plans its own chunks (upstream's sentence plan, token budget, pauses) and settles "auto" language and the
+    // voice once for the whole text; the chunks it hands over concatenate to exactly the non-streaming output.
+    // Session post-processing as on the generic path below: padding on the first chunk, watermark on every chunk.
+    if (s->pokka_tts_ctx) {
+        crispasr_session_warn_unmarked_clone(s);
+        struct Relay {
+            crispasr_session* s;
+            crispasr_pcm_stream_cb cb;
+            void* user_data;
+            int index, pad_ms;
+        } relay{s, cb, user_data, 0, s->tts_pad_silence_ms};
+        const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
+        const int rc = pokka_tts_synthesize_chunked(
+            s->pokka_tts_ctx, text, tts_lang.empty() ? "en" : tts_lang.c_str(), nullptr,
+            [](const float* pcm, int n, int is_final, void* u) -> int {
+                Relay* r = (Relay*)u;
+                int nn = n;
+                float* buf = (float*)malloc((size_t)std::max(1, n) * sizeof(float));
+                if (!buf)
+                    return 1;
+                if (n > 0)
+                    memcpy(buf, pcm, (size_t)n * sizeof(float));
+                r->s->tts_pad_silence_ms = r->index == 0 ? r->pad_ms : 0;
+                crispasr_session_apply_tts_padding(r->s, &buf, &nn);
+                if (nn > 0)
+                    crispasr_watermark_embed(buf, nn, -1.0f);
+                r->cb(nn > 0 ? buf : nullptr, nn, is_final, r->user_data);
+                free(buf);
+                r->index++;
+                return 0;
+            },
+            &relay);
+        s->tts_pad_silence_ms = relay.pad_ms;
+        return rc < 0 ? -1 : 0;
+    }
+#endif
+
     // Sentence split on ASCII (. ! ? newline) and CJK (。！？) terminators; the
     // terminator stays with its sentence; whitespace-only pieces are dropped.
     const std::string t = text;

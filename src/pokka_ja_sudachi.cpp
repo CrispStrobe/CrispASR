@@ -13,13 +13,22 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -255,7 +264,7 @@ std::string trim(const std::string& s) { // str::trim
 }
 
 std::vector<std::string> read_lines(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(std::filesystem::u8path(path), std::ios::binary); // UTF-8 path, also on Windows
     if (!f)
         throw std::runtime_error("sudachi: cannot open " + path);
     std::vector<std::string> lines;
@@ -369,17 +378,47 @@ struct Bytes {
     const uint8_t* ptr = nullptr;
     size_t n = 0;
     std::vector<uint8_t> owned;
-#ifndef _WIN32
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE, mapping = nullptr;
+    const void* view = nullptr;
+#else
     void* map = nullptr;
 #endif
     ~Bytes() {
-#ifndef _WIN32
+#ifdef _WIN32
+        if (view)
+            UnmapViewOfFile(view);
+        if (mapping)
+            CloseHandle(mapping);
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+#else
         if (map)
             munmap(map, n);
 #endif
     }
     void load(const std::string& path) {
-#ifndef _WIN32
+#ifdef _WIN32
+        // UTF-8 path -> wide (the dictionary may sit under a user directory with non-ASCII characters)
+        const int wn = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        std::wstring wpath(wn > 0 ? (size_t)wn : 0, L'\0');
+        if (wn > 0)
+            MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &wpath[0], wn);
+        file = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+        LARGE_INTEGER fsize;
+        if (file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &fsize) && fsize.QuadPart > 0) {
+            mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+            if (mapping)
+                view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+            if (view) {
+                ptr = (const uint8_t*)view;
+                n = (size_t)fsize.QuadPart;
+                return;
+            }
+        }
+        // fall back to reading the file below
+#else
         const int fd = ::open(path.c_str(), O_RDONLY);
         if (fd >= 0) {
             struct stat st;
@@ -396,7 +435,7 @@ struct Bytes {
                 return;
         }
 #endif
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(std::filesystem::u8path(path), std::ios::binary); // UTF-8 path, also on Windows
         if (!f)
             throw std::runtime_error("sudachi: cannot open " + path);
         f.seekg(0, std::ios::end);
@@ -1426,7 +1465,7 @@ bool Sudachi::load(const std::string& dir, std::string* err) {
         // DefaultInputTextPlugin::read_rewrite_lists. The per-character table (pokka_ja_sudachi_norm.h) folds in
         // this file's ignore list, so it must be the rewrite.def that table was generated against.
         {
-            std::ifstream f(dir + "/rewrite.def", std::ios::binary);
+            std::ifstream f(std::filesystem::u8path(dir + "/rewrite.def"), std::ios::binary);
             const std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             static const char* hexd = "0123456789abcdef";
             std::string hex;

@@ -43,6 +43,64 @@ music, or with Whisper tiny.en, the differences are within chance.
 
 Not run: real Arm hardware, macOS, Windows.
 
+## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
+
+- **Japanese for Pokka (Mini and 421M)**: pyopenjtalk-plus 0.4.1.post11 ported to C++ on the
+  vendored Open JTalk 1.11 (`src/pokka_ja*`, `third_party/open_jtalk`), with its Sudachi
+  passes: SudachiPy 0.7.0's mode C tokenizer ported (`src/pokka_ja_sudachi.*`). Token ids equal
+  the unmodified upstream engine on 5145 of 5145 sentences (87 differ without Sudachi); the
+  tokenizer matches SudachiPy on 34881 lines, also on aarch64. Kaggle CPU, whisper-large-v3-turbo:
+  character error rate 0.000 on 60 of 60 samples for Q8_0, F16 and upstream.
+- Two dictionary companions on `cstr/pokka-ja-dict` (103 + 193 MB), fetched by the CLI only for
+  Japanese text, given to sessions and every binding with `set_codec_path`, or found through
+  `CRISPASR_POKKA_JA_DICT` / `CRISPASR_POKKA_JA_SUDACHI` or next to the model; hash-checked once,
+  loaded on the first Japanese text. `CRISPASR_POKKA_JA=OFF` (default under Emscripten) builds
+  without Japanese.
+- **CI**: the first merge left main red on Windows (MSVC D8016 `/utf-8` vs `/source-charset`),
+  wasm (module over 15 MiB), Go (cgo LDFLAGS drift, `libopenjtalk.a` not in `<build>/src`), Ruby
+  (forced archive directory) and cppcheck; all fixed.
+## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
+
+- **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
+  in chunks with too little context, and drifted from the correct signal. The chunks
+  now carry the full context, so longer clips sound different from before.
+- ArkTTS reads its decoder caches in place, scores only the audio tokens, and runs
+  the vocoder's upsampling as matrix products and its Snake activation as one
+  vectorized op (`src/core/cpu_snake.h`). Peak memory falls from 3.4 to 1.3 GB.
+- With 4-bit weights ArkTTS picks another code in a few frames, from rounding; with
+  full-precision weights the codes are the same.
+- Pocket-TTS reads its backbone cache in place and takes the voice and the text in
+  batches. Its flow network is one graph, built once and reused for every frame, also
+  with a GPU. The samples change by rounding.
+- **`--no-gpu` with Pocket-TTS** took a hand-written path that was about 30× slower than
+  the graphs are now. It runs the graphs on the CPU, with the same output as the default.
+- `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
+  bring the old vocoder back. [Timings](PERFORMANCE.md).
+## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
+
+- **OuteTTS 0.3** got the lower-cased text as it stood. The model was trained on a-z
+  words with punctuation as tokens of its own, numbers in English words and other
+  scripts transliterated. `core/outetts_text.h` is a port of the original's text
+  processing: 2,994 of 2,994 whole prompts in English, German, French and Korean have
+  its token ids, with and without a voice (sentences with words over 24 letters left out:
+  the original cuts letters off those, this does not). Chinese and Japanese are cut into
+  words by rule instead of its dictionary; 84 and 86 % of the boundaries agree (F1).
+  Scored with the original weights on the package's 11 recordings in these languages,
+  the new prompt predicts the words and durations between the audio codes much better
+  (mean loss 0.53 lower; French 1.25 to 0.59, Korean 3.22 to 0.61). The codes themselves
+  are predicted equally well except in Korean, so do not expect another sound. 12 short
+  clips each way, transcribed, were too few to tell the two apart; German and French
+  clips were often wrong with both. The runtime scores as the original does (5.129
+  against 5.128 on 50 codes, Q8_0), so that is the model.
+- Speaker files with `\u00e9` for "é", as `outetts_create_speaker.py` writes them, are
+  read correctly.
+- **Granite Speech 3.x**: the line break between two turns was missing from every prompt.
+  `core_bpe::tokenize_gpt2` equals the published tokenizers of 3.2 8B and 3.3 2B on
+  3,200 sentences in 8 languages and 20,000 random strings. With 3.3 2B (Q4_K)
+  `samples/jfk.wav` was "but what you can do for your country" and is now "ask what
+  you can do for your country"; three other inputs gave the same meaning.
+- **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
+  English translation are right after the fixes of 2026-12-24.
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 
 The lavapipe workflow has failed at "qwen3-asr transcript wrong" in all three runs on `main` since the runners
