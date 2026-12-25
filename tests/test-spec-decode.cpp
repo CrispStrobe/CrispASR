@@ -8,7 +8,13 @@
 
 using namespace core_spec_decode;
 
-#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::abort(); } } while (0)
+#define CHECK(expr)                                                                                                    \
+    do {                                                                                                               \
+        if (!(expr)) {                                                                                                 \
+            std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr);                                                    \
+            std::abort();                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 // A wrong cached prefix poisons every subsequent prediction. Write even
 // rejected inputs, as the real multi-position decoder does.
@@ -23,8 +29,8 @@ static Stats check(const Tokens& target, const Tokens& draft, size_t k, size_t l
         for (size_t j = 0; j < ids.size(); ++j) {
             kv[past + j] = ids[j];
             const size_t pos = past + j + 1 - prompt;
-            const bool valid = pos <= target.size() && std::equal(kv.begin() + prompt, kv.begin() + past + j + 1,
-                                                                  target.begin());
+            const bool valid =
+                pos <= target.size() && std::equal(kv.begin() + prompt, kv.begin() + past + j + 1, target.begin());
             predictions.push_back(!valid ? 99 : pos == target.size() ? 0 : target[pos]);
         }
         return true;

@@ -8,6 +8,10 @@
   Qwen3-TTS 11 → 8 s. [Timings](PERFORMANCE.md).
 - Voices with quantized weights read the same text with slightly different timing.
 - Irodori-TTS: decoding long audio in pieces checked against one piece, no difference.
+- ggml now has the newest fork patches: AMX no longer crashes on batches, exact GELU is
+  vectorized, attention over short texts is not padded, and AVX2 builds pick VNNI kernels
+  for packed Q8_0 and 4-bit weights at run time. Packed Q8_0, Q4_0, Q4_K and IQ4_NL
+  products on x86 round a row alone as in a batch, which speculative decoding needs.
 
 ## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
 
