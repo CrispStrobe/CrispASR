@@ -146,10 +146,14 @@ struct FrTables {
               "(-?" + ip() +
               R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|Go|Mo|Ko|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
           re_num("(-?" + ip() + R"()(?:[,.](\d+))?)") {
+        // a table built once, after the regexes above
+        // cppcheck-suppress useInitializationList
         initialisms = {U"SNCF", U"TGV", U"RATP", U"ONU", U"UE",  U"PDG", U"TVA", U"PIB", U"SMIC", U"RSA",
                        U"CAF",  U"EDF", U"GDF",  U"AFP", U"TF1", U"BFM", U"FBI", U"CIA", U"API",  U"GPU",
                        U"CPU",  U"URL", U"PDF",  U"USB", U"GPS", U"ADN", U"IRM", U"VIP", U"USA",  U"UK",
                        U"AI",   U"IA",  U"LLM",  U"TTS", U"TV",  U"CD",  U"DVD", U"SMS"};
+        // a table built once, after the regexes above
+        // cppcheck-suppress useInitializationList
         units_sp = {
             {U"°C", {U"degré Celsius", U"degrés Celsius"}},
             {U"℃", {U"degré Celsius", U"degrés Celsius"}},

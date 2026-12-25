@@ -2467,16 +2467,19 @@ target_include_directories(pokka-frontend PUBLIC .)
 target_compile_features   (pokka-frontend PUBLIC cxx_std_17)
 # pokka-ja: Japanese readings (pyopenjtalk-plus 0.4.1.post11 port) on the vendored Open JTalk 1.11 text analysis
 # (third_party/open_jtalk). CRISPASR_POKKA_JA=OFF builds Pokka without Japanese.
-# Off in the browser: 2.2 MB of tables that need a separate dictionary file.
+# Off for WebAssembly: it would add ~2 MB to the module (over the wasm size budget) and the browser cannot fetch the
+# ~300 MB dictionary companions anyway.
 if (EMSCRIPTEN)
-    set(CRISPASR_POKKA_JA_DEFAULT OFF)
+    set(_crispasr_pokka_ja_default OFF)
 else()
-    set(CRISPASR_POKKA_JA_DEFAULT ON)
+    set(_crispasr_pokka_ja_default ON)
 endif()
-option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk)" ${CRISPASR_POKKA_JA_DEFAULT})
+option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk + Sudachi)" ${_crispasr_pokka_ja_default})
 if (CRISPASR_POKKA_JA)
     if (NOT TARGET openjtalk)
         add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)
+        # next to the other static libraries: bindings/go links with LIBRARY_PATH = <build>/src
+        set_target_properties(openjtalk PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endif()
     add_library(pokka-ja STATIC pokka_ja.h pokka_ja.cpp pokka_ja_internal.h pokka_ja_context.cpp pokka_ja_tables.h
                          pokka_ja_nani.h pokka_ja_sudachi.h pokka_ja_sudachi.cpp pokka_ja_sudachi_norm.h)
@@ -2485,9 +2488,7 @@ if (CRISPASR_POKKA_JA)
     target_compile_features(pokka-ja PUBLIC cxx_std_17)
     target_link_libraries(pokka-ja PUBLIC openjtalk pokka-frontend)
     target_include_directories(pokka-ja PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/c2pa-audio/src)
-    if (MSVC)
-        target_compile_options(pokka-ja PRIVATE /utf-8) # Japanese string literals
-    endif()
+    # MSVC: Japanese string literals need /utf-8, which cmake/build-info.cmake already passes to every target
 endif()
 if(NOT MSVC)
     target_compile_options(pokka-frontend PRIVATE -O2)

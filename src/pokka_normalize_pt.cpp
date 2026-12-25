@@ -216,6 +216,8 @@ struct PtTables {
               "(-?" + ip() +
               R"((?:[,.]\d+)?)(?:\s*(km/h|m/s²|m/s|°C|℃|°F|°|m²|m³|kWh|kHz|MHz|GHz|Hz|KB|MB|GB|TB|kW|MW|dB|km|cm|mm|kg|mg|ml|ms)|\s+(m)))"),
           re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
+        // a table built once, after the regexes above
+        // cppcheck-suppress useInitializationList
         units_sp = {
             {U"°C", {U"grau Celsius", U"graus Celsius"}},
             {U"℃", {U"grau Celsius", U"graus Celsius"}},
