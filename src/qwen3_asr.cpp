@@ -215,6 +215,7 @@ struct qwen3_asr_model {
     // PLAN #69a: optional second buffer for layers spilled to CPU.
     // Non-null only when CRISPASR_N_GPU_LAYERS triggered a split load.
     ggml_backend_buffer_t buf_cpu = nullptr;
+    bool packed = false; // CPU mat-mul weights are in a packed layout and cannot be read back
     std::map<std::string, ggml_tensor*> tensors;
 
     // Sinusoidal positional embedding for the audio encoder, computed once
@@ -295,6 +296,8 @@ struct qwen3_asr_context {
 // Loader helpers
 // ===========================================================================
 
+#include "core/env_gate.h"
+#include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 
 #ifndef M_PI
@@ -426,10 +429,32 @@ static bool qwen3_asr_load_model(qwen3_asr_model& model, qwen3_asr_vocab& vocab,
         }
         fprintf(stderr, "qwen3_asr: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
-    } else {
-        if (!core_gguf::load_weights(path, backend, "qwen3_asr", wl)) {
+    } else if (core_env::on("CRISPASR_QWEN3_ASR_REPACK") && core_cpu_backend::is_cpu(backend)) {
+        // Packed weights: block weights and the LM head are only ever src[0] of a
+        // 2-D mat-mul. Blocks of drafted tokens verify about 3x faster with AMX.
+        // Plain decoding gains nothing (Q4_K, 4 cores), and the zero-copy file
+        // map is lost, so this is opt-in.
+        const auto is_matmul_weight = [](const char* name, void*) {
+            const std::string n = name;
+            if (n == "output.weight")
+                return true;
+            if (n.rfind("blk.", 0) != 0 && n.rfind("audio.blk.", 0) != 0)
+                return false;
+            for (const char* suffix : {".attn_q.weight", ".attn_k.weight", ".attn_v.weight", ".attn_output.weight",
+                                       ".attn_out.weight", ".ffn_gate.weight", ".ffn_up.weight", ".ffn_down.weight"}) {
+                const size_t len = std::strlen(suffix);
+                if (n.size() > len && n.compare(n.size() - len, len, suffix) == 0)
+                    return true;
+            }
             return false;
-        }
+        };
+        int n_packed = 0;
+        if (!core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, "qwen3_asr", wl, &n_packed,
+                                            /*prefer_amx=*/true))
+            return false;
+        model.packed = n_packed > 0;
+    } else if (!core_gguf::load_weights(path, backend, "qwen3_asr", wl)) {
+        return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
@@ -1424,7 +1449,6 @@ extern "C" const char* qwen3_asr_token_text(qwen3_asr_context* ctx, int id) {
 // model gets them for free.
 #include "core/bpe.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
-#include "core/ggml_cpu_backend.h"
 #include "core/qwen3_forced_aligner.h"
 
 #ifndef M_PI
@@ -1586,7 +1610,8 @@ extern "C" qwen3_asr_context* qwen3_asr_init_from_file(const char* path, qwen3_a
     // Opt-out: CRISPASR_QWEN3_ASR_FUSED_QKV=0.
     {
         const char* fuse_env = getenv("CRISPASR_QWEN3_ASR_FUSED_QKV");
-        const bool fuse_enabled = (fuse_env == nullptr) || (atoi(fuse_env) != 0);
+        // Fusing copies the raw rows, and three packed mat-muls beat one plain one.
+        const bool fuse_enabled = !ctx->model.packed && ((fuse_env == nullptr) || (atoi(fuse_env) != 0));
         auto& hp = ctx->model.hparams;
         auto& blocks = ctx->model.llm.blocks;
         bool can_fuse =

@@ -1,10 +1,14 @@
 #include <catch2/catch_test_macros.hpp>
+#include "core/cpu_exact_rows.h"
 #include "core/model_weight_usage.h"
 #include "ggml-cann/weight_layout.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 TEST_CASE("CANN names are bounded suffixes and cover fused projections", "[unit][weight-usage]") {
     ggml_context* ctx = ggml_init({16384, nullptr, true});
@@ -134,4 +138,77 @@ TEST_CASE("CANN chunk coverage rejects holes, overlap counts and invalid ranges"
     coverage.clear();
     CHECK_FALSE(coverage.add(0, 99, 100));
     CHECK(coverage.add(99, 1, 100));
+}
+
+// A packed weight that ggml then cannot multiply is read as an ordinary one.
+TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[unit][weight-usage]") {
+    const char* path = "weight-repack-test.gguf";
+    ggml_context* ctx = ggml_init({1 << 20, nullptr, false});
+    REQUIRE(ctx);
+    gguf_context* g = gguf_init_empty();
+    std::vector<std::string> names;
+    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K})
+        for (const int64_t rows : {64, 40, 6}) {
+            ggml_tensor* t = ggml_new_tensor_2d(ctx, type, 256, rows);
+            names.push_back(std::string(ggml_type_name(type)) + "." + std::to_string(rows));
+            ggml_set_name(t, names.back().c_str());
+            std::vector<float> x((size_t)ggml_nelements(t));
+            for (size_t i = 0; i < x.size(); ++i)
+                x[i] = std::sin(0.37f * (float)i) * 0.1f;
+            ggml_quantize_chunk(type, x.data(), t->data, 0, rows, 256, nullptr);
+            gguf_add_tensor(g, t);
+        }
+    REQUIRE(gguf_write_to_file(g, path, false));
+    gguf_free(g);
+    ggml_free(ctx);
+
+    ggml_backend_t backend = ggml_backend_cpu_init();
+    REQUIRE(backend);
+    std::vector<float> x(256 * 5);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = std::cos(0.11f * (float)i);
+    const auto matmul = [](const char*, void*) { return true; };
+    core_gguf::WeightLoad plain;
+    REQUIRE(core_gguf::load_weights(path, backend, "plain", plain));
+    for (const bool amx : {false, true}) {
+        core_gguf::WeightLoad packed;
+        REQUIRE(core_gguf::load_weights_repack(path, backend, matmul, nullptr, "packed", packed, nullptr, amx));
+        for (const std::string& name : names)
+            for (const int n : {1, 5}) {
+                INFO(name << " rows " << n << " amx " << amx);
+                const auto a = core_cpu_exact_rows::mul_rows(backend, plain.tensors.at(name), x.data(), n);
+                const auto b = core_cpu_exact_rows::mul_rows(backend, packed.tensors.at(name), x.data(), n);
+                REQUIRE(a.size() == b.size());
+                float worst = 0;
+                for (size_t i = 0; i < a.size(); ++i)
+                    worst = std::max(worst, std::fabs(a[i] - b[i]));
+                CHECK(worst < 0.02f);
+            }
+        core_gguf::free_weights(packed);
+
+        // The same through a second copy, which leaves its source alone.
+        for (const std::string& name : names) {
+            INFO(name << " copy, amx " << amx);
+            const ggml_tensor* src = plain.tensors.at(name);
+            ggml_context* copy_ctx = nullptr;
+            ggml_backend_buffer_t copy_buf = nullptr;
+            ggml_tensor* copy = core_gguf::packed_copy(src, backend, amx, copy_ctx, copy_buf);
+            CHECK((copy != nullptr) == core_gguf::repack_buft_accepts(src->type, src->ne[0], src->ne[1], amx));
+            CHECK((copy != nullptr) == (copy_ctx && copy_buf));
+            if (!copy)
+                continue;
+            const auto a = core_cpu_exact_rows::mul_rows(backend, plain.tensors.at(name), x.data(), 5);
+            const auto b = core_cpu_exact_rows::mul_rows(backend, copy, x.data(), 5);
+            REQUIRE(a.size() == b.size());
+            float worst = 0;
+            for (size_t i = 0; i < a.size(); ++i)
+                worst = std::max(worst, std::fabs(a[i] - b[i]));
+            CHECK(worst < 0.02f);
+            ggml_backend_buffer_free(copy_buf);
+            ggml_free(copy_ctx);
+        }
+    }
+    core_gguf::free_weights(plain);
+    ggml_backend_free(backend);
+    std::remove(path);
 }

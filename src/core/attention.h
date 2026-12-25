@@ -956,6 +956,8 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     ggml_tensor* v_read_src = sr_v ? sr_v : kv_v;
     const size_t k_read_off = sr_k ? 0 : (size_t)il * kv_k->nb[3];
     const size_t v_read_off = sr_v ? 0 : (size_t)il * kv_v->nb[3];
+    // rowwise: the transposed V history (Lk, hd, n_kv) of the longest row. Every row reads its own prefix of it.
+    ggml_tensor* rows_Vt = nullptr;
     // Reads the cached history and attends T query rows Q (hd, n_q, T) over Lk keys; returns (hd * n_q, T).
     auto attend = [&](ggml_tensor* Q, const int T, const int Lk) {
         ggml_tensor* k_layer_view = ggml_view_3d(ctx0, k_read_src, hd, Lk, n_kv, kv_k->nb[1], kv_k->nb[2], k_read_off);
@@ -1063,8 +1065,18 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
             ggml_tensor* scores = ggml_mul_mat(ctx0, Kfull, Q); // (Lk, T, n_q)
             ggml_prec_set_acc(scores, GGML_PREC_F32);
             scores = ggml_soft_max_ext(ctx0, scores, causal_mask, p.attn_scale, 0.0f);
-            ggml_tensor* Vt = ggml_cont(ctx0, ggml_transpose(ctx0, Vfull)); // (Lk, hd, n_q)
-            attn = ggml_mul_mat(ctx0, Vt, scores);                          // (hd, T, n_q) = [d, query, head]
+            ggml_tensor* Vt; // (Lk, hd, n_q)
+            if (p.rowwise && x->ne[1] > 1 && view_kv) {
+                if (!rows_Vt) {
+                    ggml_tensor* all = ggml_view_3d(ctx0, v_read_src, hd, n_past + (int)x->ne[1], n_kv, kv_v->nb[1],
+                                                    kv_v->nb[2], v_read_off);
+                    rows_Vt = ggml_cont(ctx0, ggml_transpose(ctx0, all));
+                }
+                Vt = ggml_view_3d(ctx0, rows_Vt, Lk, hd, n_kv, rows_Vt->nb[1], rows_Vt->nb[2], 0);
+            } else {
+                Vt = ggml_cont(ctx0, ggml_transpose(ctx0, Vfull));
+            }
+            attn = ggml_mul_mat(ctx0, Vt, scores); // (hd, T, n_q) = [d, query, head]
             // Match flash_attn_ext's (hd, n_q, T) = [d, head, query] layout so the shared
             // reshape_2d(hd*n_q, T) below packs [head,query] correctly (else it scrambles
             // heads with queries — cos -0.05).

@@ -30,12 +30,12 @@ std::vector<float> noise(size_t n, float scale) {
     return x;
 }
 
-ggml_backend_buffer_type_t repack_type() {
+ggml_backend_buffer_type_t extra_type(const char* name) {
     ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     auto fn = (ggml_backend_dev_get_extra_bufts_t)ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(dev),
                                                                                     "ggml_backend_dev_get_extra_bufts");
     for (ggml_backend_buffer_type_t* b = fn ? fn(dev) : nullptr; b && *b; ++b)
-        if (std::strstr(ggml_backend_buft_name(*b), "REPACK"))
+        if (std::strstr(ggml_backend_buft_name(*b), name))
             return *b;
     return nullptr;
 }
@@ -45,7 +45,7 @@ void check_blocks(ggml_backend_t backend, ggml_type type, ggml_backend_buffer_ty
     ggml_context* g = ggml_init(ip);
     ggml_tensor* w = ggml_new_tensor_2d(g, type, n, m);
     ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors_from_buft(g, buft);
-    if (buft == repack_type() && !w->extra) { // this CPU has no packed layout for the type and shape
+    if (buft == extra_type("REPACK") && !w->extra) { // this CPU has no packed layout for the type and shape
         ggml_backend_buffer_free(buf);
         ggml_free(g);
         return;
@@ -54,11 +54,14 @@ void check_blocks(ggml_backend_t backend, ggml_type type, ggml_backend_buffer_ty
     std::vector<char> data(ggml_nbytes(w));
     if (type == GGML_TYPE_F32)
         std::memcpy(data.data(), values.data(), data.size());
+    else if (type == GGML_TYPE_F16)
+        ggml_fp32_to_fp16_row(values.data(), (ggml_fp16_t*)data.data(), (int64_t)n * m);
     else
         ggml_quantize_chunk(type, values.data(), data.data(), 0, m, n, nullptr);
     ggml_backend_tensor_set(w, data.data(), 0, data.size());
 
     const bool match = core_cpu_exact_rows::blocks_match(backend, {nullptr, w});
+    const int allowed = core_cpu_exact_rows::block_rows(backend, {w}, "CRISPASR_TEST_UNSET_SPEC_ROWS");
     const auto x = noise((size_t)n * core_cpu_exact_rows::kBlockRows, 1.0f);
     int differ = 0;
     for (int rows = 1; rows <= core_cpu_exact_rows::kBlockRows; rows++) {
@@ -69,12 +72,11 @@ void check_blocks(ggml_backend_t backend, ggml_type type, ggml_backend_buffer_ty
             const bool same = one.size() == (size_t)m &&
                               std::memcmp(one.data(), block.data() + (size_t)i * m, m * sizeof(float)) == 0;
             differ += !same;
-            if (rows <= core_cpu_exact_rows::kSafeRows && ggml_is_quantized(type))
-                CHECK(same);
+            CHECK(same || rows > allowed);
         }
     }
-    std::printf("%s %dx%d %s: check says %s, %d differing rows\n", ggml_type_name(type), n, m,
-                ggml_backend_buft_name(buft), match ? "exact" : "not exact", differ);
+    std::printf("%s %dx%d %s: %d rows allowed, %d differing rows\n", ggml_type_name(type), n, m,
+                ggml_backend_buft_name(buft), allowed, differ);
     CHECK(!match || differ == 0);
     ggml_backend_buffer_free(buf);
     ggml_free(g);
@@ -172,12 +174,16 @@ int main() {
         return 1;
     for (const int threads : {1, 4}) {
         core_cpu_backend::set_n_threads(backend, threads);
-        for (const auto type : {GGML_TYPE_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
+        for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
             check_blocks(backend, type, core_cpu_backend::buffer_type(), 256, 72);
-            if (ggml_backend_buffer_type_t repack = ggml_is_quantized(type) ? repack_type() : nullptr) {
+            if (ggml_backend_buffer_type_t repack = ggml_is_quantized(type) ? extra_type("REPACK") : nullptr) {
                 check_blocks(backend, type, repack, 256, 72);
                 check_blocks(backend, type, repack, 1024, 256);
                 check_blocks(backend, type, repack, 96, 36); // four columns left over beside a wider kernel
+            }
+            if (ggml_backend_buffer_type_t amx = ggml_is_quantized(type) ? extra_type("AMX") : nullptr) {
+                check_blocks(backend, type, amx, 256, 64);
+                check_blocks(backend, type, amx, 1024, 256);
             }
         }
         check_attention(backend);
