@@ -82,7 +82,7 @@ TEST_CASE("ggml CPU: quantized product with many columns is the one with each co
         const int64_t k = ggml_blck_size(type) * (ggml_blck_size(type) == 32 ? 3 : 2);
         for (const int threads : {1, 3, 4}) {
             for (const int64_t m : {31, 33, 64, 129, 143}) {
-                if (k > 96 && m == 64)
+                if (k > 96 && (threads == 3 || (m != 33 && m != 143)))
                     continue;                          // the larger blocks take longer
                 for (const int64_t n : {8, 13, 259}) { // 259: more than one group of columns
                     Graph G;

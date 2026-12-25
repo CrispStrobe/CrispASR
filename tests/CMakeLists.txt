@@ -5826,7 +5826,7 @@ catch_discover_tests(test-ggml-cpu-ops
 foreach(_level 0 1)
     add_test(NAME test-ggml-cpu-ops-x86-level-${_level} COMMAND test-ggml-cpu-ops "[unit][ggml-ops]")
     set_tests_properties(test-ggml-cpu-ops-x86-level-${_level} PROPERTIES
-        LABELS "unit;ggml" ENVIRONMENT "GGML_REPACK_X86_LEVEL=${_level}")
+        LABELS "unit;ggml" PROCESSORS 4 ENVIRONMENT "GGML_REPACK_X86_LEVEL=${_level}")
 endforeach()
 
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
