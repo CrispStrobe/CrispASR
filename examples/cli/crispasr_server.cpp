@@ -3197,8 +3197,10 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         }
         if (body.contains("seed") && body["seed"].is_number_integer())
             rp.seed = body["seed"].get<uint64_t>();
-        if (body.contains("temperature") && body["temperature"].is_number())
+        if (body.contains("temperature") && body["temperature"].is_number()) {
             rp.temperature = body["temperature"].get<float>();
+            rp.temperature_explicit = true;
+        }
         if (body.contains("max_new_tokens") && body["max_new_tokens"].is_number_integer()) {
             rp.max_new_tokens = body["max_new_tokens"].get<int>();
             // Backends that only honour a cap the caller chose (bt2-tts, #609)

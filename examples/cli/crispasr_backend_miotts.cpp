@@ -33,7 +33,7 @@ public:
         cp.n_threads = p.n_threads;
         cp.verbosity = p.no_prints ? 0 : (p.verbose ? 2 : 1);
         cp.use_gpu = p.use_gpu;
-        cp.temperature = p.temperature;
+        cp.temperature = temperature(p);
         cp.seed = p.seed;
         cp.max_tokens = 750;
         ctx_ = miotts_init_from_file(p.model.c_str(), cp);
@@ -67,7 +67,7 @@ public:
     std::vector<float> synthesize(const std::string& text, const whisper_params& p) override {
         if (!ctx_)
             return {};
-        miotts_set_temperature(ctx_, p.temperature);
+        miotts_set_temperature(ctx_, temperature(p));
         miotts_set_seed(ctx_, p.seed);
         // A resident server passes voice overrides per request. An empty
         // override restores the startup preset rather than retaining another
@@ -95,6 +95,12 @@ public:
     std::vector<crispasr_segment> transcribe(const float*, int, int64_t, const whisper_params&) override { return {}; }
 
 private:
+    // The model is trained to be sampled; greedy, it can run on after the last word. So 0 counts only if asked for.
+    static float temperature(const whisper_params& p) {
+        return p.temperature > 0.0f || p.temperature_explicit ? p.temperature
+                                                              : miotts_context_default_params().temperature;
+    }
+
     miotts_context* ctx_ = nullptr;
     std::string default_voice_;
     std::string voice_;
