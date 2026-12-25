@@ -45,8 +45,12 @@ struct range {
     uint8_t cat;
 };
 
-// Sorted, disjoint, non-ASCII only. Gaps mean CAT_LO.
-static const range k_ranges[] = {
+// Sorted, disjoint, non-ASCII only. Gaps mean CAT_LO. The table (33 KB) sits in an
+// inline function so that the program holds it once: a namespace-level `static`
+// array is copied into every source file that uses it.
+inline const range* ranges(size_t& n) {
+    // clang-format off
+    static const range table[] = {
     {0x007F, 0x0084, CAT_C},    {0x0085, 0x0085, CAT_WS},   {0x0086, 0x009F, CAT_C},    {0x00A0, 0x00A0, CAT_WS},
     {0x00A1, 0x00A9, CAT_P},    {0x00AB, 0x00AC, CAT_P},    {0x00AD, 0x00AD, CAT_C},    {0x00AE, 0x00B1, CAT_P},
     {0x00B2, 0x00B3, CAT_N},    {0x00B4, 0x00B4, CAT_P},    {0x00B5, 0x00B5, CAT_LL},   {0x00B6, 0x00B8, CAT_P},
@@ -742,8 +746,11 @@ static const range k_ranges[] = {
     {0x1FBF0, 0x1FBF9, CAT_N},  {0x1FBFA, 0x1FFFF, CAT_C},  {0x2A6E0, 0x2A6FF, CAT_C},  {0x2B739, 0x2B73F, CAT_C},
     {0x2B81E, 0x2B81F, CAT_C},  {0x2CEA2, 0x2CEAF, CAT_C},  {0x2EBE1, 0x2F7FF, CAT_C},  {0x2FA1E, 0x2FFFF, CAT_C},
     {0x3134B, 0xE00FF, CAT_C},  {0xE0100, 0xE01EF, CAT_M},  {0xE01F0, 0x10FFFF, CAT_C},
-};
-static const size_t k_nranges = sizeof(k_ranges) / sizeof(k_ranges[0]);
+    };
+    // clang-format on
+    n = sizeof(table) / sizeof(table[0]);
+    return table;
+}
 
 // Non-ASCII P* ranges (punctuation proper, NO symbols). CAT_P above collapses
 // P* | S* because the BPE regex pre-tokenizers never branch on the difference;
@@ -756,7 +763,9 @@ struct cp_range {
     uint32_t hi;
 };
 
-static const cp_range k_punct_nonascii[] = {
+inline const cp_range* punct_ranges(size_t& n) {
+    // clang-format off
+    static const cp_range table[] = {
     {0x00A1, 0x00A1},   {0x00A7, 0x00A7},   {0x00AB, 0x00AB},   {0x00B6, 0x00B7},   {0x00BB, 0x00BB},
     {0x00BF, 0x00BF},   {0x037E, 0x037E},   {0x0387, 0x0387},   {0x055A, 0x055F},   {0x0589, 0x058A},
     {0x05BE, 0x05BE},   {0x05C0, 0x05C0},   {0x05C3, 0x05C3},   {0x05C6, 0x05C6},   {0x05F3, 0x05F4},
@@ -793,8 +802,11 @@ static const cp_range k_punct_nonascii[] = {
     {0x11C41, 0x11C45}, {0x11C70, 0x11C71}, {0x11EF7, 0x11EF8}, {0x11FFF, 0x11FFF}, {0x12470, 0x12474},
     {0x12FF1, 0x12FF2}, {0x16A6E, 0x16A6F}, {0x16AF5, 0x16AF5}, {0x16B37, 0x16B3B}, {0x16B44, 0x16B44},
     {0x16E97, 0x16E9A}, {0x16FE2, 0x16FE2}, {0x1BC9F, 0x1BC9F}, {0x1DA87, 0x1DA8B}, {0x1E95E, 0x1E95F},
-};
-static const size_t k_npunct = sizeof(k_punct_nonascii) / sizeof(k_punct_nonascii[0]);
+    };
+    // clang-format on
+    n = sizeof(table) / sizeof(table[0]);
+    return table;
+}
 
 // True iff cp is a non-ASCII P* codepoint (symbols S* excluded). ASCII is the
 // caller's business — HF's BERT splitter treats ALL ASCII punctuation and
@@ -802,12 +814,13 @@ static const size_t k_npunct = sizeof(k_punct_nonascii) / sizeof(k_punct_nonasci
 inline bool is_punct_nonascii(uint32_t cp) {
     if (cp < 0x80)
         return false;
-    size_t lo = 0, hi = k_npunct;
+    size_t lo = 0, hi = 0;
+    const cp_range* table = punct_ranges(hi);
     while (lo < hi) {
         const size_t mid = (lo + hi) / 2;
-        if (cp < k_punct_nonascii[mid].lo)
+        if (cp < table[mid].lo)
             hi = mid;
-        else if (cp > k_punct_nonascii[mid].hi)
+        else if (cp > table[mid].hi)
             lo = mid + 1;
         else
             return true;
@@ -830,15 +843,16 @@ inline uint8_t category(uint32_t cp) {
             return CAT_C;
         return CAT_P;
     }
-    size_t lo = 0, hi = k_nranges;
+    size_t lo = 0, hi = 0;
+    const range* table = ranges(hi);
     while (lo < hi) {
         const size_t mid = (lo + hi) / 2;
-        if (cp < k_ranges[mid].lo)
+        if (cp < table[mid].lo)
             hi = mid;
-        else if (cp > k_ranges[mid].hi)
+        else if (cp > table[mid].hi)
             lo = mid + 1;
         else
-            return k_ranges[mid].cat;
+            return table[mid].cat;
     }
     return CAT_LO; // unlisted == caseless letter
 }

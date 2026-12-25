@@ -32,12 +32,31 @@ struct word {
     std::string after;
 };
 
+// anyascii writes a Hangul syllable as its letters, the first one capital.
+inline std::string hangul(uint32_t syllable) {
+    static const char* const lead[] = {"G",  "Kk", "N", "D",  "Tt", "L", "M", "B", "Pp", "S",
+                                       "Ss", "",   "J", "Jj", "Ch", "K", "T", "P", "H"};
+    static const char* const vowel[] = {"a",  "ae", "ya", "yae", "eo", "e",  "yeo", "ye", "o",  "wa", "wae",
+                                        "oe", "yo", "u",  "wo",  "we", "wi", "yu",  "eu", "ui", "i"};
+    static const char* const tail[] = {"",   "g",  "kk", "gs", "n",  "nj", "nh", "d", "l",  "lg",
+                                       "lm", "lb", "ls", "lt", "lp", "lh", "m",  "b", "bs", "s",
+                                       "ss", "ng", "j",  "ch", "k",  "t",  "p",  "h"};
+    std::string out = std::string(lead[syllable / 588]) + vowel[syllable / 28 % 21] + tail[syllable % 28];
+    if (out[0] >= 'a')
+        out[0] = (char)(out[0] - 'a' + 'A');
+    return out;
+}
+
 inline std::string anyascii(const std::string& text) {
     std::string out;
     for (size_t i = 0; i < text.size();) {
         const uint32_t cp = core_unicode::utf8_next(text.data(), text.size(), i);
         if (cp < 0x80) {
             out.push_back((char)cp);
+            continue;
+        }
+        if (cp >= 0xAC00 && cp <= 0xD7A3) {
+            out += hangul(cp - 0xAC00);
             continue;
         }
         size_t base = 0;
