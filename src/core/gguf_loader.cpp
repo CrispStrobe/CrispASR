@@ -1339,18 +1339,43 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
 // q8_0 *repack* kernel at all — and measured hFT 1.4–1.5× SLOWER than f32.
 //
 // So select by name, and let the name be overridden for A/B work.
-static ggml_backend_buffer_type_t repack_buft() {
-    static ggml_backend_buffer_type_t chosen = []() -> ggml_backend_buffer_type_t {
-        const char* want = std::getenv("CRISPASR_GGUF_EXTRA_BUFT");
-        const char* name = (want && *want) ? want : "CPU_REPACK";
+static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
+    const auto find = [](const char* name) -> ggml_backend_buffer_type_t {
         for (auto* b : cpu_extra_bufts()) {
             const char* n = ggml_backend_buft_name(b);
             if (n && std::strcmp(n, name) == 0)
                 return b;
         }
         return nullptr;
-    }();
-    return chosen;
+    };
+    const char* want = std::getenv("CRISPASR_GGUF_EXTRA_BUFT");
+    if (want && *want)
+        return find(want);
+    ggml_backend_buffer_type_t amx = prefer_amx ? find("AMX") : nullptr;
+    return amx ? amx : find("CPU_REPACK");
+}
+
+// The AMX buffer type attaches its traits to every tensor and packs whatever
+// quantized weight it is given, but its supports_op() then refuses other shapes.
+// ggml would read the packed bytes as an ordinary tensor, so check the shape here.
+static bool amx_kernel_exists(ggml_type type, int64_t ne0, int64_t ne1) {
+    int64_t block = 0;
+    switch (type) {
+    case GGML_TYPE_Q4_0:
+    case GGML_TYPE_Q4_1:
+    case GGML_TYPE_Q8_0:
+        block = 32;
+        break;
+    case GGML_TYPE_Q4_K:
+    case GGML_TYPE_Q5_K:
+    case GGML_TYPE_Q6_K:
+    case GGML_TYPE_IQ4_XS:
+        block = 256;
+        break;
+    default:
+        return false;
+    }
+    return ne0 % block == 0 && ne1 % 32 == 0;
 }
 
 // Opt-out, so a field failure can be bisected without a rebuild.
@@ -1359,10 +1384,11 @@ static bool repack_enabled() {
     return !(v && (v[0] == '0' || v[0] == 'n' || v[0] == 'N'));
 }
 
-bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1) {
-    ggml_backend_buffer_type_t buft = repack_buft();
+static bool buft_accepts(ggml_backend_buffer_type_t buft, ggml_type type, int64_t ne0, int64_t ne1) {
     if (!buft || ne0 <= 0 || ne1 <= 0)
         return false;
+    if (std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0)
+        return amx_kernel_exists(type, ne0, ne1);
 
     // Ask ggml rather than reimplementing ggml_repack_get_optimal_repack_type,
     // whose table is ISA- and shape-dependent and changes upstream. The buffer
@@ -1385,8 +1411,38 @@ bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1) {
     return ok;
 }
 
+bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1, bool amx) {
+    return buft_accepts(repack_buft(amx), type, ne0, ne1);
+}
+
+ggml_tensor* packed_copy(const ggml_tensor* src, ggml_backend_t cpu_backend, bool prefer_amx, ggml_context*& ctx,
+                         ggml_backend_buffer_t& buf) {
+    ctx = nullptr;
+    buf = nullptr;
+    if (!src || !src->data || !src->buffer || !ggml_backend_buffer_is_host(src->buffer) || ggml_n_dims(src) != 2 ||
+        !ggml_is_contiguous(src) || !repack_enabled() || !core_cpu_backend::is_cpu(cpu_backend))
+        return nullptr;
+    ggml_backend_buffer_type_t buft = repack_buft(prefer_amx);
+    if (!buft_accepts(buft, src->type, src->ne[0], src->ne[1]))
+        return nullptr;
+    ctx = ggml_init({/*.mem_size=*/ggml_tensor_overhead() * 2, /*.mem_buffer=*/nullptr, /*.no_alloc=*/true});
+    if (!ctx)
+        return nullptr;
+    ggml_tensor* t = ggml_new_tensor_2d(ctx, src->type, src->ne[0], src->ne[1]);
+    ggml_format_name(t, "%s (packed)", ggml_get_name(src));
+    buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft);
+    if (!buf) {
+        ggml_free(ctx);
+        ctx = nullptr;
+        return nullptr;
+    }
+    ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    ggml_backend_tensor_set(t, src->data, 0, ggml_nbytes(src));
+    return t;
+}
+
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
-                         const char* model_tag, WeightLoad& out, int* n_repacked) {
+                         const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx) {
     const char* tag = model_tag ? model_tag : "core_gguf";
     if (n_repacked)
         *n_repacked = 0;
@@ -1407,7 +1463,8 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
             const auto& context = *static_cast<UsageContext*>(value);
             return context.classify(name, context.user) ? WeightUsage::MatmulOnly : WeightUsage::General;
         } : nullptr, &usage_context};
-    if (!is_matmul_weight || !repack_enabled() || !repack_buft() || !core_cpu_backend::is_cpu(cpu_backend))
+    ggml_backend_buffer_type_t rbuft = repack_buft(prefer_amx);
+    if (!is_matmul_weight || !repack_enabled() || !rbuft || !core_cpu_backend::is_cpu(cpu_backend))
         return load_weights(path, cpu_backend, model_tag, out, usage);
 
     gguf_init_params gp = {/*.no_alloc=*/true, /*.ctx=*/&out.ctx};
@@ -1419,7 +1476,6 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         return false;
     }
 
-    ggml_backend_buffer_type_t rbuft = repack_buft();
     ggml_backend_buffer_type_t dbuft = ggml_backend_get_default_buffer_type(cpu_backend);
 
     // Pass 1: partition. A tensor is repacked only if the MODEL says it is a
@@ -1440,7 +1496,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
             const auto key = std::make_tuple((int)t->type, t->ne[0], t->ne[1]);
             auto it = accept_cache.find(key);
             if (it == accept_cache.end())
-                it = accept_cache.emplace(key, repack_buft_accepts(t->type, t->ne[0], t->ne[1])).first;
+                it = accept_cache.emplace(key, buft_accepts(rbuft, t->type, t->ne[0], t->ne[1])).first;
             to_repack = it->second;
         }
         if (to_repack) {

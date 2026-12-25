@@ -579,12 +579,13 @@ CRISPASR_SESSION_API int crispasr_session_set_speaker_identity(crispasr_session*
 // Synthesizing with a clone voice set and no accept_marking_responsibility()
 // logs a one-time [MARKING] warning rather than refusing.
 
-// The canonical disclosure string, identical to the CLI's. Static; never NULL.
+// The canonical disclosure string (English), identical to the CLI's. Static; never NULL.
 // Use it for a visible label — Art. 50(5) requires disclosures to meet
 // accessibility requirements, and audio-only is not accessible to a deaf user.
 CRISPASR_SESSION_API const char* crispasr_session_disclaimer_text(void);
 
-// The disclosure synthesized in this session's NEUTRAL voice, for you to
+// The disclosure synthesized in this session's NEUTRAL voice and, where a
+// translation exists, in its target (else source) language, for you to
 // prepend to cloned output. MUST be called BEFORE crispasr_session_set_voice()
 // installs a cloning voice — it returns NULL afterwards (see
 // crispasr_session_last_synth_error), because a disclaimer spoken in the cloned voice

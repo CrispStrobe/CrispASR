@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare a bounded, local Mini LibriSpeech (OpenSLR SLR31) extractor manifest.
+"""Prepare a bounded, local Mini LibriSpeech (OpenSLR SLR31) or LibriSpeech
+(SLR12, --corpus librispeech-100) extractor manifest.
 
 No downloads. The caller attests the archive pins and the source/rights review
-of already-unpacked train-clean-5 and dev-clean-2 trees. Local source FLAC and
+of already-unpacked train and development trees. Local source FLAC and
 converted WAV bytes are hashed independently. Uses an explicit local ffmpeg.
 """
 
@@ -23,6 +24,14 @@ TEST_URL = "https://openslr.org/12/"
 LICENSE = "https://creativecommons.org/licenses/by/4.0/"
 ATTRIBUTION = ("Mini LibriSpeech (OpenSLR SLR31), subset of LibriSpeech prepared by "
                "Vassil Panayotov with assistance from Daniel Povey, derived from LibriVox audiobooks; CC BY 4.0.")
+TEST_ATTRIBUTION = ("LibriSpeech (OpenSLR SLR12), Vassil Panayotov et al.; "
+                    "derived from LibriVox audiobooks; CC BY 4.0.")
+# Training tree, validation tree, source page, attribution. Mini LibriSpeech is a
+# subset of the larger corpus, so one manifest must never combine the two.
+CORPORA = {
+    "mini": ("train-clean-5", "dev-clean-2", URL, ATTRIBUTION),
+    "librispeech-100": ("train-clean-100", "dev-clean", TEST_URL, TEST_ATTRIBUTION),
+}
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 NUMERIC = re.compile(r"[1-9][0-9]{0,9}\Z")
 UTT = re.compile(r"([1-9][0-9]{0,9})-([1-9][0-9]{0,9})-([0-9]{4})\.flac\Z")
@@ -43,6 +52,13 @@ def digest_arg(value):
     if not HASH.fullmatch(value):
         raise argparse.ArgumentTypeError("expected a lowercase 64-digit SHA256")
     return value
+
+
+def speakers_arg(value):
+    speakers = value.split(",")
+    if not all(NUMERIC.fullmatch(s) for s in speakers) or len(set(speakers)) != len(speakers):
+        raise argparse.ArgumentTypeError("expected unique comma-separated numeric reader IDs")
+    return speakers
 
 
 def local_dir(path, expected):
@@ -134,10 +150,13 @@ def write_json(path, obj):
 
 
 def prepare(args):
-    splits = [("train", local_dir(args.train_dir, "train-clean-5"), args.train_archive_sha256, args.max_train),
-              ("val", local_dir(args.val_dir, "dev-clean-2"), args.val_archive_sha256, args.max_val)]
+    train_name, val_name, corpus_url, corpus_attribution = CORPORA[args.corpus]
+    splits = [("train", local_dir(args.train_dir, train_name), args.train_archive_sha256, args.max_train),
+              ("val", local_dir(args.val_dir, val_name), args.val_archive_sha256, args.max_val)]
     if bool(args.test_dir) != bool(args.test_archive_sha256):
         raise ValueError("test-dir and test-archive-sha256 must be supplied together")
+    if args.exclude_test_speakers and not args.test_dir:
+        raise ValueError("exclude-test-speakers requires a test split")
     if args.test_dir:
         splits.append(("test", local_dir(args.test_dir, "test-clean"), args.test_archive_sha256, args.max_test))
     if len({archive for _, _, archive, _ in splits}) != len(splits):
@@ -152,6 +171,14 @@ def prepare(args):
             if speaker in speakers:
                 raise ValueError(f"{speakers[speaker]}/{split} speaker leakage: {speaker}")
             speakers[speaker] = split
+        if split == "test":
+            # Readers already used to debug or tune an earlier model. Require each
+            # to exist so that a typo cannot silently leave a used reader in place.
+            for speaker in args.exclude_test_speakers:
+                if rows.pop(speaker, None) is None:
+                    raise ValueError(f"excluded test speaker not found: {speaker}")
+            if not rows:
+                raise ValueError("every test speaker was excluded")
         discovered.append((split, rows, archive, cap))
     ffmpeg = args.ffmpeg.resolve(strict=True)
     if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
@@ -164,7 +191,8 @@ def prepare(args):
     (output / "clips").mkdir(mode=0o700)
     samples, excluded = [], []
     record = dict(schema_version=1, teacher_sha256=args.teacher_sha256, samples=samples, excluded=excluded,
-                  preparation={"source": URL, "license": "CC-BY-4.0", "attribution": ATTRIBUTION,
+                  preparation={"corpus": args.corpus, "source": corpus_url, "license": "CC-BY-4.0",
+                               "attribution": corpus_attribution,
                                "license_url": LICENSE, "archive_hash_basis": "operator-attested unpacked source archives",
                                "train_archive_sha256": args.train_archive_sha256,
                                "val_archive_sha256": args.val_archive_sha256,
@@ -174,7 +202,8 @@ def prepare(args):
                                "conversion": "FLAC to mono 16000 Hz PCM16 WAV; metadata removed; max 35 s; no text reused"})
     if args.test_dir:
         record["preparation"].update(test_source=TEST_URL, test_archive_sha256=args.test_archive_sha256,
-                                     max_test=args.max_test)
+                                     max_test=args.max_test,
+                                     excluded_test_speakers=args.exclude_test_speakers)
     source_hashes, audio_hashes, pcm_hashes = set(), set(), set()
     try:
         for split, rows, archive, cap in discovered:
@@ -192,8 +221,8 @@ def prepare(args):
                 info = convert(ffmpeg, file, dest)
                 if sha256(file) != original:
                     raise RuntimeError("source FLAC changed during conversion")
-                source_url = TEST_URL if split == "test" else URL
-                attribution = ATTRIBUTION if split != "test" else "LibriSpeech (OpenSLR SLR12), Vassil Panayotov et al.; derived from LibriVox audiobooks; CC BY 4.0."
+                source_url = TEST_URL if split == "test" else corpus_url
+                attribution = TEST_ATTRIBUTION if split == "test" else corpus_attribution
                 provenance = (f"{source_url}; {file.parent.parent.parent.name}/{speaker}/{chapter}/{file.name}; "
                               f"operator-attested archive SHA256={archive}; original FLAC SHA256={original}")
                 row = dict(id=ident, split=split, group=f"librispeech-speaker-{speaker}",
@@ -226,6 +255,8 @@ def prepare(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus", choices=CORPORA, default="mini",
+                        help="mini: train-clean-5/dev-clean-2; librispeech-100: train-clean-100/dev-clean")
     parser.add_argument("--train-dir", type=Path, required=True)
     parser.add_argument("--val-dir", type=Path, required=True)
     parser.add_argument("--train-archive-sha256", type=digest_arg, required=True)
@@ -239,6 +270,8 @@ def main(argv=None):
     parser.add_argument("--test-dir", type=Path, help="optional unpacked full LibriSpeech test-clean tree")
     parser.add_argument("--test-archive-sha256", type=digest_arg)
     parser.add_argument("--max-test", type=int, default=100)
+    parser.add_argument("--exclude-test-speakers", type=speakers_arg, default=[],
+                        help="comma-separated test readers already used by an earlier evaluation")
     args = parser.parse_args(argv)
     if not 1 <= args.max_train <= 10000 or not 1 <= args.max_val <= 2000 or not 1 <= args.max_test <= 2000:
         parser.error("max-train must be 1..10000, max-val 1..2000")

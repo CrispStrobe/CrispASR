@@ -266,6 +266,7 @@ static bool whisper_params_parse_arg_general(int argc, char** argv, int& i, whis
         params.no_speech_thold = std::stof(ARGV_NEXT);
     } else if (arg == "-tp" || arg == "--temperature") {
         params.temperature = std::stof(ARGV_NEXT);
+        params.temperature_explicit = true;
     } else if (arg == "--seed") {
         params.seed = (uint64_t)std::stoull(ARGV_NEXT);
     } else if (arg == "-tpi" || arg == "--temperature-inc") {

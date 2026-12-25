@@ -1,3 +1,50 @@
+## Faster ggml kernels on x86 CPU — 25 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), whole command including model load, one sentence
+at seed 7 or `samples/jfk.wav`. Only the ggml CPU library differs.
+
+| | before, s | after, s |
+|---|---:|---:|
+| dots.scribe mini Q8_0, 11 s of speech | 25.7, 24.9 | 12.1, 11.9 |
+| Kokoro Q8_0, 5.7 s of audio | 14.9, 14.1 | 7.1, 6.8 |
+| Irodori-TTS Q4_K, 4.5 s | 21.3, 20.9 | 13.8, 14.5 |
+| Qwen3-TTS 0.6B Q8_0, 5.0 s before, 4.8 s after | 10.6, 11.9 | 7.3, 8.7 |
+
+Products of 2048 × 2048 weights with 200 columns, billion multiply-adds per second:
+
+| | before | AVX-VNNI, 256 bit | AVX-512 VNNI |
+|---|---:|---:|---:|
+| Q8_0 | 81 | 292 | 272–418 |
+| Q4_0 | 91 | 338 | 441–455 |
+| F32, 27,481 rows (not a multiple of 4) | 38 | | 114 |
+
+Release binaries are AVX2 builds. They now choose the VNNI kernels at run time. dots.scribe
+mini, 11 s of speech, and Kokoro Q8_0, 5.7 s of audio, in such a build. Before = with the
+other changes of this section, the kernels fixed at compile time:
+
+| | before, s | after, s |
+|---|---:|---:|
+| dots.scribe Q8_0, CPU with AVX-512 VNNI | 22.1, 27.7 | 12.0, 12.4 |
+| dots.scribe Q4_K, CPU with AVX-512 VNNI | 14.7, 14.7 | 10.9, 11.0 |
+| Kokoro Q8_0, CPU with AVX-512 VNNI | 7.7, 7.9 | 6.3, 7.0 |
+| dots.scribe Q8_0, kernels for AVX-VNNI (same CPU) | 27.6, 24.9 | 12.0, 12.1 |
+| dots.scribe Q4_K, kernels for AVX-VNNI (same CPU) | 14.0, 14.0 | 13.0, 12.3 |
+
+- Q4_K files hold Q4_0 weights wherever a row is not a multiple of 256 long.
+- One column at a time, as in the decode loop of a language model, is as before: Zonos,
+  which spends its time there, does not gain (81–96 s before, 85 s after the first of
+  the two rounds).
+- The list of changes is in LEARNINGS.md, "ggml fork patches we carry", (6).
+- The transcript is the same. The voices read back as the input text, but their samples
+  differ, for Kokoro and Qwen3-TTS also in length: with quantized weights rounding decides
+  timing. Against a build with these products in double precision nothing is lost:
+  Irodori is at 13.2 dB before and after.
+- Irodori-TTS decodes long audio in pieces of 400 latent frames with 32 of context on
+  each side. 22.4 s of audio in pieces is sample for sample the one-piece decode, at
+  4.0 instead of 5.0 GB. 8 frames of context are enough; with 4 the seams show (60 dB).
+- The quantized kernels need VNNI: CPUs with AVX2 alone keep the old ones, and so do ARM and the
+  others. The rest applies everywhere, except the F32 products on RISC-V and POWER. Not run: ARM.
+
 ## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026
 
 4 threads (AVX-512 VNNI Xeon VM), order before, after, after, before. ArkTTS Q4_K:

@@ -1859,11 +1859,12 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
 
     // 2. Tokenize
     std::vector<int32_t> input_ids = miotts_tokenize(ctx, prompt);
-    if (ctx->params.verbosity >= 1)
+    if (ctx->params.verbosity >= 1) {
         fprintf(stderr, "miotts: prompt tokens: %zu = {", input_ids.size());
-    for (size_t ii = 0; ii < input_ids.size(); ii++)
-        fprintf(stderr, "%s%d", ii ? "," : "", input_ids[ii]);
-    fprintf(stderr, "}\n");
+        for (size_t ii = 0; ii < input_ids.size(); ii++)
+            fprintf(stderr, "%s%d", ii ? "," : "", input_ids[ii]);
+        fprintf(stderr, "}\n");
+    }
 
     // 3. Autoregressive LLM generation
     const int max_new = ctx->params.max_tokens > 0 ? ctx->params.max_tokens : 750;
@@ -1909,7 +1910,7 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
         std::vector<float> logits(hp.vocab_size);
         ggml_backend_tensor_get(logits_t, logits.data(), 0, hp.vocab_size * sizeof(float));
         int32_t next_id = sample_token(logits.data(), (int)hp.vocab_size, ctx->params.temperature, rng);
-        {
+        if (ctx->params.verbosity >= 1) {
             int32_t argmax = (int32_t)(std::max_element(logits.data(), logits.data() + hp.vocab_size) - logits.data());
             fprintf(stderr, "miotts: prefill argmax=%d (%.4f) sampled=%d\n", argmax, logits[argmax], next_id);
         }
@@ -1936,7 +1937,7 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
         std::vector<float> logits(hp.vocab_size);
         ggml_backend_tensor_get(logits_t, logits.data(), 0, hp.vocab_size * sizeof(float));
         int32_t next_id = sample_token(logits.data(), (int)hp.vocab_size, ctx->params.temperature, rng);
-        if (step <= 3) {
+        if (step <= 3 && ctx->params.verbosity >= 1) {
             int32_t argmax = (int32_t)(std::max_element(logits.data(), logits.data() + hp.vocab_size) - logits.data());
             fprintf(stderr, "miotts: decode step %d: argmax=%d sampled=%d\n", step, argmax, next_id);
         }

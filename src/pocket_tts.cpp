@@ -1603,8 +1603,8 @@ static bool flow_graph_build(pocket_tts_context* pctx) {
     const size_t max_nodes = 64 * (fn.res_blocks.size() + 1);
     ggml_backend_t be = pctx->backend_cpu;
 
-    // ggml rounds the input of a product with F16 weights to F16 as well. F32 copies keep it exact; the scalar
-    // path makes the same copies.
+    // F32 copies of what the graph cannot use as it is: biases in F16, and quantized weights, which would round
+    // the input. ggml here multiplies F16 weights with the F32 input unrounded.
     std::vector<std::pair<ggml_tensor*, ggml_tensor*>> copies;
     g.ctx_w = ggml_init({max_nodes * ggml_tensor_overhead(), nullptr, true});
     g.ctx =
@@ -1619,7 +1619,7 @@ static bool flow_graph_build(pocket_tts_context* pctx) {
         return copies.back().first;
     };
     auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
-        x = ggml_mul_mat(c, f32(w), x);
+        x = ggml_mul_mat(c, w->type == GGML_TYPE_F16 ? w : f32(w), x);
         return b ? ggml_add(c, x, f32(b)) : x;
     };
     // x * (1 + scale) + shift, the two halves of `ada` that follow each other from `shift` on

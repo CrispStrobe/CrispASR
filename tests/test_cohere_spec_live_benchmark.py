@@ -60,12 +60,23 @@ class TestLive(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live.compare(first, sample(TRACE), expected, 4, 1)
 
+    def test_teacher_drift_still_needs_exact_greedy(self):
+        # The frozen targets may be stale; the two live arms may not differ.
+        p = live.compare(sample(), sample(TRACE), [11, 10], 4, 1, teacher_drift=True)
+        self.assertFalse(p["teacher_match"])
+        self.assertEqual(live.summary([dict(p, clip=0, rep=n) for n in range(4)], 1, 1, 3)["teacher_drift_clips"], 1)
+        wrong = sample(TRACE)
+        wrong["tokens"] = [10, 3]
+        with self.assertRaises(ValueError):
+            live.compare(sample(), wrong, [11, 10], 4, 1, teacher_drift=True)
+
     def test_reporting(self):
         p = live.compare(sample(), sample(TRACE), [10, 11], 4, 1, "a b")
         pairs = [dict(p, clip=0, rep=n) for n in range(4)]
         report = live.summary(pairs, 1, 1, 3)
         self.assertEqual(report["pairs_with_proposals"], 3)
         self.assertEqual(report["word_errors"], 2)
+        self.assertEqual(report["teacher_drift_clips"], 0)
         for invalid in (pairs[:3], pairs + pairs[:1], [dict(pairs[0], error="warmup"), *pairs[1:]]):
             with self.assertRaises(ValueError):
                 live.summary(invalid, 1, 1, 3)

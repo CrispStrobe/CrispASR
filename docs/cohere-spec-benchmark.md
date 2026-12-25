@@ -189,7 +189,7 @@ python3 tools/benchmark_cohere_spec_decode.py \
   --warmups 1 --runs 3 --output "$WORK/verified"
 ```
 
-The runner accepts one `--width` from 2, 4, 8, 16 or 32. It clears inherited
+The runner accepts one `--width` from 2, 3, 4, 6, 8, 16 or 32. It clears inherited
 Cohere settings, loads the CPU model and local head once and alternates
 ordinary greedy with `CRISPASR_COHERE_V2_SPEC_DECODE` set only for verified
 calls. [Runtime guards](cohere-spec-draft.md#native-integration) require

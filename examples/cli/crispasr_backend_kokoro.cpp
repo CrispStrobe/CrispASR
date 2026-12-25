@@ -57,6 +57,12 @@ std::string kokoro_resolve_fallback_voice(const std::string& lang, const std::st
     return path;
 }
 
+// The published voice that speaks `lang` natively, or null. The American af_heart swallows the French r.
+const char* native_voice(const std::string& lang) {
+    const std::string base = lang.substr(0, lang.find_first_of("-_"));
+    return base == "fr" ? "ff_siwis" : base == "es" ? "ef_dora" : nullptr;
+}
+
 class KokoroBackend : public CrispasrBackend {
 public:
     KokoroBackend() = default;
@@ -103,7 +109,8 @@ public:
         // server provenance/consent gate, so /v1/voices stems name the same GGUF
         // at both layers. Explicit CLI paths remain unchanged.
         // Resolution order: --voice (explicit) → language fallback → sibling
-        // kokoro-voice-af_heart.gguf (auto-download companion).
+        // kokoro-voice-ff_siwis.gguf (French), -ef_dora.gguf (Spanish) or
+        // -af_heart.gguf (auto-download companions).
         std::string voice_path = crispasr_voice::resolve_voice_path(params.tts_voice, params.tts_voice_dir);
         if (voice_path.empty() && !params.language.empty() && params.language != "auto" &&
             !crispasr_kokoro_lang_has_native_voice(params.language.c_str())) {
@@ -151,11 +158,14 @@ public:
             const std::string& mp = params.model;
             auto slash = mp.find_last_of("/\\");
             std::string dir = (slash == std::string::npos) ? "." : mp.substr(0, slash);
-            std::string candidate = dir + "/kokoro-voice-af_heart.gguf";
-            FILE* tf = fopen(candidate.c_str(), "rb");
-            if (tf) {
-                fclose(tf);
-                voice_path = std::move(candidate);
+            for (const char* name : {native_voice(params.language), "af_heart"}) {
+                std::string candidate = name ? dir + "/kokoro-voice-" + name + ".gguf" : std::string();
+                FILE* tf = name ? fopen(candidate.c_str(), "rb") : nullptr;
+                if (tf) {
+                    fclose(tf);
+                    voice_path = std::move(candidate);
+                    break;
+                }
             }
         }
         // Never synthesize with a previous request's pack when the current

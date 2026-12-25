@@ -4,14 +4,15 @@
 Usage: python tools/gen_anyascii_data.py <directory with the block files> > src/core/anyascii_data.inc
 The block files are those of the Python package (anyascii/_data/000, 001, ...).
 Only the scripts that a speech model here can meet are kept: Latin, Greek,
-Cyrillic, punctuation, kana, Han, Hangul and the full-width forms.
+Cyrillic, punctuation, kana, Han and the full-width forms. The Hangul syllables
+follow a rule, see hangul() in src/core/outetts_text.h.
 """
 
 import sys
 from pathlib import Path
 from zlib import MAX_WBITS, decompress
 
-RANGES = [(0x80, 0x5FF), (0x1E00, 0x23FF), (0x3000, 0x31FF), (0x4E00, 0x9FFF), (0xAC00, 0xD7AF), (0xFF00, 0xFFEF)]
+RANGES = [(0x80, 0x5FF), (0x1E00, 0x23FF), (0x3000, 0x31FF), (0x4E00, 0x9FFF), (0xFF00, 0xFFEF)]
 
 
 def main():

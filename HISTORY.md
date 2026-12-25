@@ -1,3 +1,147 @@
+## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
+
+`tools/tts_asr_roundtrip.py` speaks fixed sentences, transcribes them and compares builds. It is now
+required for changes to TTS (AGENTS.md). Its first runs found:
+
+- **Qwen3-TTS ignored `-l`** (and the session's language) with the published 0.6B Base file, which has no
+  language table. The ids are the same in all released models and are now built in. Word or character
+  errors, before → after: Russian 100 → 0 %, Japanese 48 → 0 %, German 23.5 → 0 %.
+- **Qwen3-TTS kept the language of the request before** in a server or session, and the dialect of a
+  CustomVoice speaker after switching to another. Explicit Chinese now also selects the dialect, as upstream.
+- **The spoken AI disclosure was always English**, read with the sounds of the output's language: German
+  Kokoro said "Das Audio war es generaktet, begattifical intelligent". It is now in that language, for 23
+  languages (`src/core/ai_disclosure.h`). Read back without a fault in German, Spanish, Italian, Russian,
+  Japanese, Korean, Polish, Hungarian and Romanian, nearly so in French, Portuguese, Chinese, Turkish and Ukrainian; the
+  others are not confirmed by ASR.
+- **ArkTTS and MioTTS were greedy** from the CLI and server: both models are trained to be sampled, but got
+  the general `--temperature` default of 0. Greedy MioTTS did not stop talking on 2 of 4 sentences; ArkTTS
+  lost a sentence and added 18 s of sound. They now use their own defaults (0.7 and 0.8): 1 error in
+  111 words for MioTTS, 0 in 64 for ArkTTS. `--temperature 0` still gives greedy decoding.
+- **German Kokoro**: the German-trained model reads less clearly than the official one with the same German
+  voices. 8 sentences × 4 voices, Q8_0, parakeet: 58 against 28 errors in 408 words; qwen3-asr, 2 voices:
+  22 against 17 in 204. F16, espeak and misaki's alphabet change nothing. `-m auto` uses the official model;
+  the German one is loaded only if its F16 file lies next to the official one.
+- **French and Spanish Kokoro** from `-m auto` spoke with the American voice `af_heart`, which swallows the
+  French r ("train" → "tain"). They now use `ff_siwis` and `ef_dora`: French 5 → 0 errors in 45 words,
+  Spanish 2 → 1 in 41.
+- Short Japanese sentences from MioTTS come out twice or with extra words. The original model does the same;
+  token ids and first logits agree with it.
+- The faster CPU kernels read back as the original ones in Kokoro, Qwen3-TTS, Irodori, Pocket-TTS, Zonos,
+  ArkTTS and MioTTS, in native and in release-type builds.
+- **Two processes at once** no longer block each other on Linux: two Kokoro commands took over 40 s where
+  one takes 2.3 s, now 8 s. `ggml_barrier()` sleeps instead of spinning.
+- **Linux ARM releases computed wrongly** with packed Q8_0 weights on CPUs with i8mm (Graviton 3, Neoverse
+  N2 and others): results for one row at a time, as in decoding, were off by up to 0.5. GCC 11.4 of Ubuntu
+  22.04 scrambles one load instruction, which ggml now avoids.
+- Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
+  differently, which the check for exact blocks missed.
+## 2026-12-25 — Cohere Transcribe 2: about 1.8× (Nano) and 2× (2B) faster on x86 CPUs
+
+- Against this morning's build, Q8_0 weights, 4 threads, on a Xeon with AMX. A CPU with
+  AVX2 only gains less; it was measured for one of the changes.
+- ggml: packed Q8_0 kernels for AVX2 and AVX-512 VNNI whose blocks round like single
+  rows, and 1-D depthwise convolutions that use every thread.
+- Weights use AMX where the CPU has it. The LM head multiplies by a packed copy of the
+  embedding. The encoder convolutions run channels-first.
+- Test word errors: 32 → 32 (Nano English), 101 → 100 (Nano German), 32 → 32 (2B English).
+  Rounding changes a token in a few clips.
+- Speculative decoding stays exact and is 7 to 11% faster than this greedy, with a draft
+  head that runs about three times faster. It is still opt-in.
+- [Measurements](docs/validation/cohere-spec-blocks-20261225.md).
+
+## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
+
+- **Q8_0 and Q4_0 weights** run 3–6× faster where many columns are computed at once:
+  audio encoders, prompts, diffusion steps. Needs a CPU with VNNI.
+- **Release binaries** (AVX2 builds) now pick these kernels, and those for Q2_K to Q6_K, by the
+  CPU at run time: dots.scribe mini Q8_0 25 → 12 s, Q4_K 15 → 11 s. Q4_K and Q5_K have a new
+  kernel for CPUs with AVX-VNNI but no AVX-512.
+- **Convolutions** whose length is not a multiple of 4 took a path three times slower than
+  the others. Fixed, with faster transposed copies, `im2col`, sine and transposed convolutions.
+- dots.scribe mini Q8_0 25 → 12 s, Kokoro 14.5 → 7 s, Irodori-TTS 21 → 14 s,
+  Qwen3-TTS 11 → 8 s. [Timings](PERFORMANCE.md).
+- Voices with quantized weights read the same text with slightly different timing.
+- Irodori-TTS: decoding long audio in pieces checked against one piece, no difference.
+- ggml now has the newest fork patches: AMX no longer crashes on batches, exact GELU is
+  vectorized, attention over short texts is not padded, and AVX2 builds pick VNNI kernels
+  for packed Q8_0 and 4-bit weights at run time. Packed Q8_0, Q4_0, Q4_K and IQ4_NL
+  products on x86 round a row alone as in a batch, which speculative decoding needs.
+
+## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
+
+- **Japanese for Pokka (Mini and 421M)**: pyopenjtalk-plus 0.4.1.post11 ported to C++ on the
+  vendored Open JTalk 1.11 (`src/pokka_ja*`, `third_party/open_jtalk`), with its Sudachi
+  passes: SudachiPy 0.7.0's mode C tokenizer ported (`src/pokka_ja_sudachi.*`). Token ids equal
+  the unmodified upstream engine on 5145 of 5145 sentences (87 differ without Sudachi); the
+  tokenizer matches SudachiPy on 34881 lines, also on aarch64. Kaggle CPU, whisper-large-v3-turbo:
+  character error rate 0.000 on 60 of 60 samples for Q8_0, F16 and upstream.
+- Two dictionary companions on `cstr/pokka-ja-dict` (103 + 193 MB), fetched by the CLI only for
+  Japanese text, given to sessions and every binding with `set_codec_path`, or found through
+  `CRISPASR_POKKA_JA_DICT` / `CRISPASR_POKKA_JA_SUDACHI` or next to the model; hash-checked once,
+  loaded on the first Japanese text. `CRISPASR_POKKA_JA=OFF` (default under Emscripten) builds
+  without Japanese.
+- **CI**: the first merge left main red on Windows (MSVC D8016 `/utf-8` vs `/source-charset`),
+  wasm (module over 15 MiB), Go (cgo LDFLAGS drift, `libopenjtalk.a` not in `<build>/src`), Ruby
+  (forced archive directory) and cppcheck; all fixed.
+
+## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
+
+- **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
+  in chunks with too little context, and drifted from the correct signal. The chunks
+  now carry the full context, so longer clips sound different from before.
+- ArkTTS reads its decoder caches in place, scores only the audio tokens, and runs
+  the vocoder's upsampling as matrix products and its Snake activation as one
+  vectorized op (`src/core/cpu_snake.h`). Peak memory falls from 3.4 to 1.3 GB.
+- With 4-bit weights ArkTTS picks another code in a few frames, from rounding; with
+  full-precision weights the codes are the same.
+- Pocket-TTS reads its backbone cache in place and takes the voice and the text in
+  batches. Its flow network is one graph, built once and reused for every frame, also
+  with a GPU. The samples change by rounding.
+- **`--no-gpu` with Pocket-TTS** took a hand-written path that was about 30× slower than
+  the graphs are now. It runs the graphs on the CPU, with the same output as the default.
+- `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
+  bring the old vocoder back. [Timings](PERFORMANCE.md).
+
+## 2026-12-25 — Audar-ASR-V1-Flash: Arabic speech recognition
+
+- `--backend audar-asr-v1-flash -m auto -l ar` runs AudarAI's Arabic fine-tune of
+  Qwen3-ASR-0.6B on the qwen3 runtime, which needed no change. The default is the Q8_0
+  (1.0 GB), `--model-quant q4_k` takes 669 MB. Files:
+  [`cstr/audar-asr-v1-flash-GGUF`](https://huggingface.co/cstr/audar-asr-v1-flash-GGUF).
+- The F16 passes all 27 compared stages against `qwen-asr` on an English and an Arabic
+  clip and writes the same text on 40 of 40 Arabic clips.
+- Word error rate on 120 clips (2,240 words) of the FLEURS `ar_eg` test set, CPU:
+  F16 11.6 %, Q8_0 11.0 %, Q4_K with importance matrix 12.5 %, plain Q4_K 13.0 %;
+  Qwen3-ASR-0.6B 15.7 % (F16) and 20.0 % (Q4_K). Read speech only; dialects were not measured.
+- V1-Turbo and V2-Edge were not added because of their terms
+  ([review](docs/model-license-policy.md#audarai-review-2026-12-25)).
+
+## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
+
+- **OuteTTS 0.3** got the lower-cased text as it stood. The model was trained on a-z
+  words with punctuation as tokens of its own, numbers in English words and other
+  scripts transliterated. `core/outetts_text.h` is a port of the original's text
+  processing: 2,994 of 2,994 whole prompts in English, German, French and Korean have
+  its token ids, with and without a voice (sentences with words over 24 letters left out:
+  the original cuts letters off those, this does not). Chinese and Japanese are cut into
+  words by rule instead of its dictionary; 84 and 86 % of the boundaries agree (F1).
+  Scored with the original weights on the package's 11 recordings in these languages,
+  the new prompt predicts the words and durations between the audio codes much better
+  (mean loss 0.53 lower; French 1.25 to 0.59, Korean 3.22 to 0.61). The codes themselves
+  are predicted equally well except in Korean, so do not expect another sound. 12 short
+  clips each way, transcribed, were too few to tell the two apart; German and French
+  clips were often wrong with both. The runtime scores as the original does (5.129
+  against 5.128 on 50 codes, Q8_0), so that is the model.
+- Speaker files with `\u00e9` for "é", as `outetts_create_speaker.py` writes them, are
+  read correctly.
+- **Granite Speech 3.x**: the line break between two turns was missing from every prompt.
+  `core_bpe::tokenize_gpt2` equals the published tokenizers of 3.2 8B and 3.3 2B on
+  3,200 sentences in 8 languages and 20,000 random strings. With 3.3 2B (Q4_K)
+  `samples/jfk.wav` was "but what you can do for your country" and is now "ask what
+  you can do for your country"; three other inputs gave the same meaning.
+- **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
+  English translation are right after the fixes of 2026-12-24.
+
 ## 2026-12-25 — Euphon VAD-R for VAD and turn-taking (#764)
 
 `--vad -vm euphon` downloads the authors' own Q8_0 GGUF (6.8 MB, pinned to a commit). A path works too: the file is
@@ -47,64 +191,6 @@ music, or with Whisper tiny.en, the differences are within chance.
 
 Not run: real Arm hardware, macOS, Windows.
 
-## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
-
-- **Japanese for Pokka (Mini and 421M)**: pyopenjtalk-plus 0.4.1.post11 ported to C++ on the
-  vendored Open JTalk 1.11 (`src/pokka_ja*`, `third_party/open_jtalk`), with its Sudachi
-  passes: SudachiPy 0.7.0's mode C tokenizer ported (`src/pokka_ja_sudachi.*`). Token ids equal
-  the unmodified upstream engine on 5145 of 5145 sentences (87 differ without Sudachi); the
-  tokenizer matches SudachiPy on 34881 lines, also on aarch64. Kaggle CPU, whisper-large-v3-turbo:
-  character error rate 0.000 on 60 of 60 samples for Q8_0, F16 and upstream.
-- Two dictionary companions on `cstr/pokka-ja-dict` (103 + 193 MB), fetched by the CLI only for
-  Japanese text, given to sessions and every binding with `set_codec_path`, or found through
-  `CRISPASR_POKKA_JA_DICT` / `CRISPASR_POKKA_JA_SUDACHI` or next to the model; hash-checked once,
-  loaded on the first Japanese text. `CRISPASR_POKKA_JA=OFF` (default under Emscripten) builds
-  without Japanese.
-- **CI**: the first merge left main red on Windows (MSVC D8016 `/utf-8` vs `/source-charset`),
-  wasm (module over 15 MiB), Go (cgo LDFLAGS drift, `libopenjtalk.a` not in `<build>/src`), Ruby
-  (forced archive directory) and cppcheck; all fixed.
-## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
-
-- **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
-  in chunks with too little context, and drifted from the correct signal. The chunks
-  now carry the full context, so longer clips sound different from before.
-- ArkTTS reads its decoder caches in place, scores only the audio tokens, and runs
-  the vocoder's upsampling as matrix products and its Snake activation as one
-  vectorized op (`src/core/cpu_snake.h`). Peak memory falls from 3.4 to 1.3 GB.
-- With 4-bit weights ArkTTS picks another code in a few frames, from rounding; with
-  full-precision weights the codes are the same.
-- Pocket-TTS reads its backbone cache in place and takes the voice and the text in
-  batches. Its flow network is one graph, built once and reused for every frame, also
-  with a GPU. The samples change by rounding.
-- **`--no-gpu` with Pocket-TTS** took a hand-written path that was about 30× slower than
-  the graphs are now. It runs the graphs on the CPU, with the same output as the default.
-- `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
-  bring the old vocoder back. [Timings](PERFORMANCE.md).
-## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
-
-- **OuteTTS 0.3** got the lower-cased text as it stood. The model was trained on a-z
-  words with punctuation as tokens of its own, numbers in English words and other
-  scripts transliterated. `core/outetts_text.h` is a port of the original's text
-  processing: 2,994 of 2,994 whole prompts in English, German, French and Korean have
-  its token ids, with and without a voice (sentences with words over 24 letters left out:
-  the original cuts letters off those, this does not). Chinese and Japanese are cut into
-  words by rule instead of its dictionary; 84 and 86 % of the boundaries agree (F1).
-  Scored with the original weights on the package's 11 recordings in these languages,
-  the new prompt predicts the words and durations between the audio codes much better
-  (mean loss 0.53 lower; French 1.25 to 0.59, Korean 3.22 to 0.61). The codes themselves
-  are predicted equally well except in Korean, so do not expect another sound. 12 short
-  clips each way, transcribed, were too few to tell the two apart; German and French
-  clips were often wrong with both. The runtime scores as the original does (5.129
-  against 5.128 on 50 codes, Q8_0), so that is the model.
-- Speaker files with `\u00e9` for "é", as `outetts_create_speaker.py` writes them, are
-  read correctly.
-- **Granite Speech 3.x**: the line break between two turns was missing from every prompt.
-  `core_bpe::tokenize_gpt2` equals the published tokenizers of 3.2 8B and 3.3 2B on
-  3,200 sentences in 8 languages and 20,000 random strings. With 3.3 2B (Q4_K)
-  `samples/jfk.wav` was "but what you can do for your country" and is now "ask what
-  you can do for your country"; three other inputs gave the same meaning.
-- **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
-  English translation are right after the fixes of 2026-12-24.
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 
 The lavapipe workflow has failed at "qwen3-asr transcript wrong" in all three runs on `main` since the runners

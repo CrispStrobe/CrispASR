@@ -90,6 +90,7 @@ request must use the head's explicit language and verbatim mode.
 | Neither width set | Ordinary decoding. Loading a head alone never enables speculation. |
 | `CRISPASR_COHERE_V2_SPEC_HEAD_K=8` or `sweep` | Shadow replay. Greedy supplies the transcript, logprobs and any timestamps. The head runs on CPU and its proposals are measured separately. |
 | `CRISPASR_COHERE_V2_SPEC_DECODE=8` | Opt-in CPU verification. The teacher chooses every committed token, correction and EOS, and supplies token logprobs in the same pass. |
+| `CRISPASR_COHERE_V2_SPEC_ROWS=1..32` | Rows per verification graph, for measurements. By default the loaded weights are tested once: 16 rows if blocks keep one-row bits, else three, else one. |
 
 Use one experiment at a time. Both head paths require batch 1, plain greedy,
 no hotword bias or frequency penalty. Alignment CTC has a separate shadow

@@ -33,34 +33,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
-  # Cheap gate: on a branch push, run the heavy job only when the BRANCH ITSELF
-  # changes a watched path (vs its merge-base with main). A rebase onto a main
-  # that touched CMakeLists.txt no longer queues one heavy run per branch.
-  # main, pull requests and manual dispatch always run. See the script's header.
-  scope:
-    if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    outputs:
-      relevant: ${{ steps.scope.outputs.relevant }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: scope
-        run: |
-          if [ "${{ github.event_name }}" != "push" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            git fetch --no-tags origin main || true   # no base -> script answers true
-            python3 .github/scripts/branch_touches_paths.py "$GITHUB_WORKFLOW_REF_PATH" origin/main >> "$GITHUB_OUTPUT" \
-              || echo "relevant=true" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GITHUB_WORKFLOW_REF_PATH: .github/workflows/piper-windows-live.yml
-
   cori-cli-and-server:
-    needs: scope
-    if: "${{ (needs.scope.outputs.relevant == 'true') && github.event.pull_request.draft != true }}"
+    if: github.event.pull_request.draft != true
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
@@ -76,7 +50,7 @@ jobs:
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
-          cmake --build build --target crispasr-cli -j 2
+          cmake --build build --target crispasr-cli -j $env:NUMBER_OF_PROCESSORS
 
       - name: Download Cori Piper and Whisper judge
         shell: pwsh
