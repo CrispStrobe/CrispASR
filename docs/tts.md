@@ -55,7 +55,7 @@ can reduce speech quality.
 | [`piper`](#piper--community-voices) | Tiniest footprint (30 MB). rhasspy/piper VITS; 250+ community voices across 30+ languages. Built-in G2P (CMUdict + LTS rules) for English — no espeak-ng needed. Optional espeak-ng for other langs (loaded via dlopen). 22 kHz output. Use `--g2p-dict` to select dictionary source. | No (per-voice GGUF) | ~30 MB default via `-m auto`; other voices are manual downloads |
 | [`kokoro`](#kokoro--multilingual-smallest) | Smallest + fastest. 82 M-param StyleTTS2-derived model. Multilingual via built-in G2P or espeak-ng (dlopen/popen fallback). | No (preset voice packs) | Manual `wget` (no `-m auto`) |
 | [`qwen3-tts`](#qwen3-tts--voice-cloning-highest-fidelity) | Highest fidelity / strongest cloning. Speech-LLM (talker + code predictor + 12 Hz codec). Default voice auto-downloaded with `-m auto`; or supply your own WAV + ref-text. | Optional (auto default voice; or WAV + ref-text or baked voice GGUF) | ~1.3 GB via `-m auto` |
-| **`miotts`** | MioTTS-0.6B (Qwen3 LLM + MioCodec-v2). EN/JA. Single GGUF, model-derived output rate (44.1 kHz for MioCodec-v2; 24 kHz for legacy codecs). Codec-aware mixed quantization (LLM Q4_K + codec F16). | Preset embeddings via `--voice preset.emb.gguf` (required for intelligible speech) | ~793 MB Q8_0 + tokenizer via `-m auto`; 502 MB Q4_K also available |
+| **`miotts`** | MioTTS-0.6B (Qwen3 LLM + MioCodec-v2). EN/JA. Single GGUF, model-derived output rate (44.1 kHz for MioCodec-v2; 24 kHz for legacy codecs). Codec-aware mixed quantization (LLM Q4_K + codec F16). Samples at 0.8 by default. Short Japanese sentences may come out twice or with extra words, as in the original model. | Preset embeddings via `--voice preset.emb.gguf` (required for intelligible speech) | ~793 MB Q8_0 + tokenizer via `-m auto`; 502 MB Q4_K also available |
 | **`zonos3`** | Zyphra ZONOS3-Mini: 9 Gated-DeltaNet + 2 global-attention layers with Full AttnRes and a latent 64-expert top-2 MoE, 10x4096 delayed codes at 15 Hz, mossdual iSTFT codec. Multilingual. Runs Zyphra's published GGUFs unchanged. | 192-d speaker embeddings via `--voice <name>.embedding.npy` (or `--voice Imogen --voice-dir gguf/voices`); no voice = unconditioned | `gguf/backbone-ptq.gguf` (633 MB) + `gguf/zac-keep2.gguf` (431 MB) from `Zyphra/ZONOS3-Mini` |
 | **`arktts`** | Audio8-TTS-Realistic-0.6b (Edge0/Audio8-TTS). 28-layer Dual-AR backbone + 8-layer fast subnetwork predicting 10 acoustic codebooks, causal Snake + ConvNeXt vocoder producing 44.1 kHz audio. Chunked causal decoding bounds memory (<2.5 GB) for arbitrary durations. | Reference audio WAV (`--prompt ref.wav --context "ref text"`) | ~1.28 GB Q4_K / ~1.49 GB Q8_0 / ~1.88 GB F16 via `-m auto` |
 | **`moss-tts`** | MOSS-TTS-v1.5 (MossTTSDelay): Qwen3-8B backbone emitting 32 RVQ audio codebooks under a delay pattern, decoded by a 1.6B transformer codec. Needs the codec companion (`--codec-model`, or auto-downloaded/sibling). | Yes — `--voice ref.wav` (the codec encoder clones the reference speaker) | ~5 GB Q4_K backbone + ~3.5 GB F16 codec via `-m auto` |
@@ -1181,6 +1181,9 @@ choice (`~/.cache/crispasr/` works) and pass explicit paths.
     --voice ~/.cache/crispasr/kokoro-voice-af_heart.gguf \
     --tts "Hello, how are you today?" -l en \
     --tts-output hello.wav
+
+# French and Spanish — without --voice, `-l fr` and `-l es` use kokoro-voice-ff_siwis.gguf and
+# kokoro-voice-ef_dora.gguf from the model directory; `-m auto` downloads both.
 
 # German — pass `-l de` and the CLI auto-routes:
 #   1. If kokoro-de-hui-base-f16.gguf sits next to kokoro-82m-f16.gguf,
