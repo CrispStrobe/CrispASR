@@ -549,6 +549,7 @@ jobs:
               - 'tools/check-cpu-backend-include.py'
               - '.github/workflows/lint.yml'
               - '.github/scripts/ci_changes.py'
+              - '.github/scripts/cached_clang_tidy.py'
         run: python3 .github/scripts/ci_changes.py >> "$GITHUB_OUTPUT"
       - name: Fetch the submodules without their history
         if: ${{ steps.filter.outputs.cpp != 'false' }}
@@ -561,15 +562,32 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build clang clang-tidy
 
+      # Two stores make a repeated run short: ccache for the objects, and the
+      # reports of files that clang-tidy has seen in exactly this state.
+      - if: ${{ steps.filter.outputs.cpp != 'false' }}
+        uses: ./.github/actions/ccache
+        with:
+          key: clang-tidy
+      - name: Restore the clang-tidy reports
+        if: ${{ steps.filter.outputs.cpp != 'false' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .clang-tidy-cache
+          key: clang-tidy-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: clang-tidy-
+
       - name: Configure (tidy preset)
         if: ${{ steps.filter.outputs.cpp != 'false' }}
         # The `tidy` preset sets CMAKE_CXX_CLANG_TIDY so every TU is analysed
         # during the build step.  We use Clang as the compiler so that clang-tidy
         # gets the same diagnostics as the compiler it was built alongside.
         run: |
+          tidy="python3;$PWD/.github/scripts/cached_clang_tidy.py;clang-tidy;--use-color"
           cmake --preset tidy \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
+            "-DCMAKE_C_CLANG_TIDY=$tidy" \
+            "-DCMAKE_CXX_CLANG_TIDY=$tidy" \
             -G Ninja \
             -DCRISPASR_BUILD_TESTS=OFF \
             -DCRISPASR_BUILD_EXAMPLES=ON
@@ -578,7 +596,20 @@ jobs:
         if: ${{ steps.filter.outputs.cpp != 'false' }}
         # tee the output so the full tidy log is visible in the Actions UI even
         # when the build succeeds; the step fails if cmake --build exits non-zero.
+        # Reports that this run did not use are deleted before the store is saved.
+        env:
+          CLANG_TIDY_CACHE_DIR: ${{ github.workspace }}/.clang-tidy-cache
         run: |
           set -o pipefail
+          mkdir -p .clang-tidy-cache
+          touch tidy-start
           cmake --build build-tidy --target crispasr-lib 2>&1 | tee tidy.log
+          find .clang-tidy-cache -type f ! -newer tidy-start -delete
           grep -q 'warning:' tidy.log && echo "::warning::clang-tidy warnings found" || true
+
+      - name: Save the clang-tidy reports
+        if: ${{ steps.filter.outputs.cpp != 'false' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .clang-tidy-cache
+          key: clang-tidy-${{ github.run_id }}-${{ github.run_attempt }}
