@@ -147,7 +147,7 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
     REQUIRE(ctx);
     gguf_context* g = gguf_init_empty();
     std::vector<std::string> names;
-    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K})
+    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q1_0})
         for (const int64_t rows : {64, 40, 6}) {
             ggml_tensor* t = ggml_new_tensor_2d(ctx, type, 256, rows);
             names.push_back(std::string(ggml_type_name(type)) + "." + std::to_string(rows));
