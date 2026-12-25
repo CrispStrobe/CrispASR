@@ -426,4 +426,22 @@ class JavaLegacyWrapperContract(unittest.TestCase):
                 self.assertIn('PASS Java legacy:',run.stdout);print(run.stdout.strip())
 
 
+@unittest.skipUnless(JAVA and JAR and Path(JAR).is_file(), 'Java runtime/compiler and CRISPASR_JNA_JAR required')
+class JavaTurnsContract(unittest.TestCase):
+    def test_turn_detector_events_options_and_close(self):
+        with tempfile.TemporaryDirectory(prefix='java-turns-') as tmp:
+            path=Path(tmp)
+            sources=[ROOT/'bindings/java/src/main/java/io/github/ggerganov/whispercpp'/name
+                     for name in ('CrispasrSession.java','CrispasrSessionTasks.java','CrispasrUtilities.java','TurnDetector.java')]
+            javac=shutil.which('javac')
+            compiler=[javac] if javac else [JAVA,'-m','jdk.compiler/com.sun.tools.javac.Main']
+            subprocess.run(compiler+['-encoding','UTF-8','-cp',JAR,'-d',str(path),*map(str,sources),str(ROOT/'tests/fixtures/JavaTurnsProbe.java')],check=True)
+            subprocess.run([os.environ.get('CC') or 'cc','-std=c11','-shared','-fPIC','-Werror','-I'+str(ROOT/'include'),'-I'+str(ROOT/'ggml/include'),
+                            str(ROOT/'tests/fixtures/wrapper-turns.c'),'-o',str(path/'libcrispasr.so')],check=True)
+            run=subprocess.run([JAVA,'-Djna.tmpdir='+str(path),'-Djna.library.path='+str(path),
+                                '-cp',str(path)+os.pathsep+JAR,'JavaTurnsProbe'],capture_output=True,text=True,timeout=30)
+            self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+            self.assertIn('PASS Java turns:',run.stdout);print(run.stdout.strip())
+
+
 if __name__=='__main__':unittest.main()

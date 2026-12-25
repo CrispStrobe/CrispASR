@@ -294,9 +294,27 @@ agent speaks), `backchannel` (such a reaction of the agent would fit), `filler` 
 ended a while ago and the agent is still silent), `user_laugh`, `raised_voice`, `whisper`,
 `filled_pause`. The rules are the authors' own and their thresholds come from the file; keyword
 options change them, as in `TurnDetector(path, eot_threshold=0.5)`. In C this is
-`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. The other language
-bindings do not wrap it yet. Over the network, the server's `/v1/realtime` does the same:
+`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. Over the network, the
+server's `/v1/realtime` does the same:
 [`semantic_vad`](server.md#turns-decided-by-a-model-semantic_vad).
+
+The other bindings have the same class. Each gives an error for an unknown option, for two
+channels of different length and after closing:
+
+| | Open | Push, returns the events | Event type |
+|---|---|---|---|
+| Go | `NewTurnDetector(path, threads)` | `t.Push(user, agent)`, `nil` while silent | `TurnEndOfTurn` |
+| Rust | `TurnDetector::open(path, threads)` | `t.push(&user, Some(&agent))` | `TurnEventType::EndOfTurn` |
+| Java | `new TurnDetector(path, threads)` | `t.push(user, agent)`, `null` while silent | `EventType.END_OF_TURN` |
+| C# | `new TurnDetector(path, threads)` | `t.Push(user, agent)` | `TurnEventType.EndOfTurn` |
+| Ruby | `Whisper::CrispASR::TurnDetector.new(path, threads, eot_threshold: 0.5)` | `t.push(user, agent)` | `:end_of_turn` |
+| Dart | `TurnDetector.open(path)` | `t.push(user, agent)` | `TurnEventType.endOfTurn` |
+| JavaScript | `new Module.TurnDetector(path, threads)` | `t.push(user, agent)`, `null` while silent | `'end_of_turn'` |
+
+Except in Ruby, options are set after opening, with `set_option` / `SetOption` / `setOption`.
+Ruby takes arrays, or strings of native 32-bit floats (`pack('f*')`), which are faster. In
+JavaScript the path is one in the module's file system, and `close()` or `delete()` frees the
+model.
 
 ## Rust
 

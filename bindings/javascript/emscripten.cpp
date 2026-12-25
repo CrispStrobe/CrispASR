@@ -59,6 +59,7 @@ struct whisper_context* g_context;
 #include "session_registry.h"
 #include "session_diarization.h"
 #include "session_vad.h"
+#include "session_turns.h"
 
 #ifdef __EMSCRIPTEN_PTHREADS__
 // Present only in threaded builds. Under -sPROXY_TO_PTHREAD this runs on pthread-0
@@ -91,6 +92,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
     binding_register_registry();
     binding_register_diarization();
     binding_register_vad();
+    binding_register_turns();
     binding_register_streams();
     binding_register_asr_callbacks();
 #ifdef __EMSCRIPTEN_PTHREADS__

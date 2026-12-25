@@ -579,4 +579,26 @@ mh=mic.open(16000,1){calls+=1};pump=mic.test_pump(mh);pump.report_on_exception=f
 mic.start(mh);reject(NoMemoryError){pump.join}
 eq(calls,0);eq(c.test_mic_live,0);eq(mic.test_live_chunks,0)
 reject(RuntimeError){mic.start(mh)};mic.close(mh);c.test_mic_mode(0)
+# Turn-taking.
+td=Whisper::CrispASR::TurnDetector
+reject(RuntimeError){td.new('missing',3)}
+reject(ArgumentError){td.new('türn',3,nope: 1)}
+GC.start
+d=td.new('türn',3,eot_threshold: 0.75);live=Whisper.turns_live
+reject(ArgumentError){d.set_option('nope',1)};reject(TypeError){d.set_option('eot_threshold','x')}
+eq(d.turn_open?,false)
+events=[[:barge_in,2.0,2.5,0.25,false],[:end_of_turn,1000000.125,0.02,0.5,true]]
+eq(d.push([1,2.5],[3,0.25]).map(&:to_a),events)
+eq(d.push([1,2.5].pack('f*'),[3,0.25].pack('f*')).map(&:to_a),events)
+eq(d.turn_open?,true);eq(d.push([4]).first.probability,0.0);eq(d.push([]),[])
+reject(RuntimeError){d.push([99])};reject(ArgumentError){d.push([1,2],[1])}
+reject(ArgumentError){d.push('abc')};reject(TypeError){d.push(['x'])};reject(TypeError){d.push(1)}
+[[nil,-1.0],[true,1.0],[false,0.0]].each{|say,want|
+  d.agent_speaking=say
+  eq(d.probabilities,{vad: want,eot: 0.75,backchannel: 3.0,barge_in: 4.0,user_laugh: 5.0,raised_voice: 6.0,whisper: 7.0,filled_pause: 8.0})}
+d.close_turn;eq(d.turn_open?,false);d.reset;eq(Whisper.turns_resets,1)
+# A sample whose conversion closes the detector must not leave a freed handle.
+closer=Class.new(Numeric){define_method(:to_f){d.close;1.0}}.new
+reject(RuntimeError){d.push([closer])};eq(Whisper.turns_live,live-1)
+d.close;reject(RuntimeError){d.reset};reject(RuntimeError){d.probabilities}
 puts "PASS Ruby ABI: #{$count} assertions"
