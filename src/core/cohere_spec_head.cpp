@@ -218,6 +218,37 @@ struct Model::Impl {
     ggml_tensor* output_w = nullptr;
     ggml_tensor* output_b = nullptr;
     std::vector<Layer> layers;
+    std::string language;
+    std::vector<int32_t> row_ids;
+
+    // Compact training exports a standard full-vocabulary v1 head. Skip only
+    // rows proven to have a constant -1024 logit. Preserve the first sentinel
+    // in the original order for exact argmax ties, even for extreme inputs.
+    void pack_output() {
+        std::vector<float> bias(vocab + 1);
+        ggml_backend_tensor_get(output_b, bias.data(), 0, bias.size() * sizeof(float));
+        if (std::count(bias.begin(), bias.end(), -max_abs) < 2)
+            return;
+        std::vector<float> row(hidden);
+        const size_t bytes = hidden * sizeof(float);
+        bool seen = false;
+        for (size_t i = 0; i < bias.size(); ++i) {
+            ggml_backend_tensor_get(output_w, row.data(), i * bytes, bytes);
+            if (bias[i] == -max_abs && std::all_of(row.begin(), row.end(), [](float x) { return x == 0; })) {
+                if (seen)
+                    continue;
+                seen = true;
+            }
+            // Write strictly behind the input cursor in privately owned CPU storage.
+            if (row_ids.size() < i) {
+                ggml_backend_tensor_set(output_w, row.data(), row_ids.size() * bytes, bytes);
+                ggml_backend_tensor_set(output_b, &bias[i], row_ids.size() * sizeof(float), sizeof(float));
+            }
+            row_ids.push_back(int32_t(i));
+        }
+        if (row_ids.size() == bias.size())
+            row_ids.clear();
+    }
 
     ~Impl() {
         if (buffer) {
@@ -230,6 +261,9 @@ Model::Model() = default;
 Model::~Model() = default;
 bool Model::ready() const {
     return bool(impl_);
+}
+bool Model::supports(const std::string& language) const {
+    return impl_ && impl_->language == language;
 }
 void Model::reset() {
     impl_.reset();
@@ -261,8 +295,9 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             return fail(error, "cannot parse draft GGUF v3");
         }
         const auto* gguf = meta.get();
+        const auto language = get_string(gguf, key("language"));
         if (get_string(gguf, "general.architecture") != arch || get_string(gguf, key("tap")) != "final_norm" ||
-            get_string(gguf, key("language")) != "en" || get_string(gguf, key("mode")) != "verbatim") {
+            (language != "en" && language != "de") || get_string(gguf, key("mode")) != "verbatim") {
             return fail(error, "unsupported draft architecture, encoder tap, language or mode");
         }
         const auto license = get_string(gguf, "general.license");
@@ -277,6 +312,7 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
 
         auto m = std::make_unique<Impl>();
         m->backend = cpu_backend;
+        m->language = language;
         uint32_t version = 0, layers = 0, upsample = 0, blank = 0;
         if (!get_u32(gguf, "version", version) || version != 1 || !get_u32(gguf, "input_dim", m->input) ||
             m->input != uint32_t(input_dim) || !get_u32(gguf, "hidden_dim", m->hidden) || !m->hidden ||
@@ -373,6 +409,7 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
                 read += n * sizeof(float);
             }
         }
+        m->pack_output();
         impl_ = std::move(m);
         return true;
     } catch (const std::exception& e) {
@@ -434,7 +471,14 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
             z = ggml_silu(ctx, ggml_add(ctx, z, L.dw_bias));
             x = ggml_add(ctx, x, linear(ctx, z, L.pw, L.pw_bias));
         }
-        auto* y = linear(ctx, x, m.output_w, m.output_b);
+        const auto active = m.row_ids.empty() ? classes : m.row_ids.size();
+        auto* weight = m.output_w;
+        auto* bias = m.output_b;
+        if (active < classes) {
+            weight = ggml_view_2d(ctx, weight, h, active, weight->nb[1], 0);
+            bias = ggml_view_1d(ctx, bias, active, 0);
+        }
+        auto* y = linear(ctx, x, weight, bias);
         ggml_set_output(y);
         auto* graph = ggml_new_graph_custom(ctx, graph_nodes, false);
         ggml_build_forward_expand(graph, y);
@@ -446,26 +490,32 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         if (ggml_backend_graph_compute(m.backend, graph) != GGML_STATUS_SUCCESS) {
             return fail(error, "draft graph inference failed");
         }
-        std::vector<float> row(classes);
+        std::vector<float> row(active);
         std::vector<float> result_logits;
         if (logits) {
-            result_logits.resize(n_logits);
+            result_logits.resize(n_logits, -max_abs);
         }
         std::vector<int32_t> result;
         result.reserve(time);
         int32_t prev = -1;
         for (int t = 0; t < time; ++t) {
-            ggml_backend_tensor_get(y, row.data(), size_t(t) * classes * sizeof(float), classes * sizeof(float));
+            ggml_backend_tensor_get(y, row.data(), size_t(t) * active * sizeof(float), active * sizeof(float));
             if (!std::all_of(row.begin(), row.end(), [](float a) { return std::isfinite(a); })) {
                 return fail(error, "nonfinite draft logits");
             }
-            const int32_t id = int32_t(std::max_element(row.begin(), row.end()) - row.begin());
+            const auto best = std::max_element(row.begin(), row.end()) - row.begin();
+            const int32_t id = m.row_ids.empty() ? int32_t(best) : m.row_ids[best];
             if (id != prev && id != int32_t(m.vocab)) {
                 result.push_back(id);
             }
             prev = id;
             if (logits) {
-                std::copy(row.begin(), row.end(), result_logits.begin() + size_t(t) * classes);
+                auto dst = result_logits.begin() + size_t(t) * classes;
+                if (m.row_ids.empty())
+                    std::copy(row.begin(), row.end(), dst);
+                else
+                    for (size_t i = 0; i < active; ++i)
+                        dst[m.row_ids[i]] = row[i];
             }
         }
         draft.swap(result);

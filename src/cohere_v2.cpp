@@ -139,8 +139,7 @@ struct cohere_v2_context {
     model owned;
     model& m;
     int batch_workers = 1;
-    // Opt-in local, identity-bound CPU draft head; no default download or
-    // production decoding. Batch workers do not borrow its state.
+    // Opt-in local, identity-bound CPU draft head. Batch workers never borrow it.
     std::unique_ptr<core_cohere_spec_head::Model> spec_head;
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     // CPU only, CRISPASR_COHERE_V2_CPU_BLAS=1: the encoder's F16/F32-weight matmuls go to ggml's BLAS backend
@@ -1082,7 +1081,8 @@ ggml_tensor* cross_attend(cohere_v2_context* c, ggml_context* g, ggml_tensor* q,
 // and attention reads fixed_lk cache slots under a mask (input "mask") that hides the unwritten ones.
 // The decoder over token ids `tid` (T) at positions `pos`; returns the last position's logits (V, 1).
 ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, ggml_tensor* tid, ggml_tensor* pos,
-                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false) {
+                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false,
+                             bool exact_prefix = false) {
     const auto& hp = c->m.hp;
     const int H = hp.dec_heads, hd = hp.dec_hd, d = hp.dec_d;
     core_attn::KvSelfAttnParams sp{};
@@ -1105,18 +1105,43 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     for (int il = 0; il < hp.dec_layers; il++) {
         const auto& D = c->m.dec[il];
         ggml_tensor* h = rms(g, x, D.attn_norm, hp.dec_eps);
-        x = ggml_add(g, x,
-                     core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask,
-                                             c->kv_k, c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk,
-                                             fixed_lk > 0 ? pos : nullptr));
+        ggml_tensor* self = nullptr;
+        if (exact_prefix) {
+            // A masked suffix of zeros can still change SIMD reduction order.
+            // Keep each query's effective KV length identical to scalar greedy.
+            for (int i = 0; i < T; ++i) {
+                auto* hi = ggml_view_2d(g, h, d, 1, h->nb[1], (size_t)i * h->nb[1]);
+                auto* pi = ggml_view_1d(g, pos, 1, (size_t)i * pos->nb[0]);
+                auto* a = core_attn::kv_self_attn(g, gf, hi, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pi,
+                                                  nullptr, c->kv_k, c->kv_v, il, n_past + i, sp, D.qkv_w);
+                ggml_build_forward_expand(gf, a);
+                self = self ? ggml_concat(g, self, a, 1) : a;
+            }
+        } else {
+            self = core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask, c->kv_k,
+                                           c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk, fixed_lk > 0 ? pos : nullptr);
+        }
+        x = ggml_add(g, x, self);
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
         ggml_tensor* q = rms(g, ggml_reshape_3d(g, ggml_mul_mat(g, D.cq_w, h), hd, H, T), D.cq_norm, hp.dec_eps);
         q = (c->view_kv && T == 1 && ggml_is_contiguous(q))
                 ? ggml_reshape_3d(g, q, hd, 1, H)               // same layout
                 : ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
-        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross_attend(c, g, q, il))),
-                                     "dec.2_cross_attn");
+        ggml_tensor* cross = nullptr;
+        if (exact_prefix && T > 1) {
+            // In particular, ggml's CPU SGEMM can use a different reduction
+            // for even two F32 cross-attention queries. Retain the single-
+            // query reduction while batching the surrounding projections.
+            for (int i = 0; i < T; ++i) {
+                auto* qi = ggml_view_3d(g, q, hd, 1, H, q->nb[1], q->nb[2], (size_t)i * q->nb[1]);
+                auto* a = cross_attend(c, g, ggml_cont(g, qi), il);
+                cross = cross ? ggml_concat(g, cross, a, 1) : a;
+            }
+        } else {
+            cross = cross_attend(c, g, q, il);
+        }
+        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross)), "dec.2_cross_attn");
         h = rms(g, x, D.ffn_norm, hp.dec_eps);
         x = ggml_add(g, x,
                      D.gate_up_w
@@ -1137,6 +1162,10 @@ void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_
 bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n_past, std::vector<int32_t>& dev,
                     std::vector<std::vector<float>>* rows) {
     const int T = (int)ids.size(), V = c->m.hp.vocab;
+    constexpr int tile_rows = 3;
+    const bool tiled = rows && c->backend == c->backend_cpu;
+    if (tiled && (T > 32 || c->m.hp.dec_layers > 8))
+        return false;
     graph_ctx r = new_graph(c);
     ggml_tensor* tid = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(tid, "ids");
@@ -1144,10 +1173,40 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
     ggml_tensor* pos = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(pos, "pos");
     ggml_set_input(pos);
-    ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
-    ggml_set_name(mask, "mask");
-    ggml_set_input(mask);
-    ggml_tensor* y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    ggml_tensor* y = nullptr;
+    if (tiled) {
+        // ggml's CPU repack path switches from GEMV to GEMM at four
+        // activation rows. The change in reduction order can perturb later
+        // quantized layers enough to change a committed token's confidence.
+        // Keep one verification graph, tiling its known inputs independently
+        // of any predicted IDs. Each tile reads all earlier causal KV slots.
+        const auto start = ggml_used_mem(r.g);
+        const int tiles = (T + tile_rows - 1) / tile_rows;
+        for (int offset = 0; offset < T; offset += tile_rows) {
+            const int count = std::min(T - offset, tile_rows);
+            auto* ids_tile = ggml_view_1d(r.g, tid, count, (size_t)offset * tid->nb[0]);
+            auto* pos_tile = ggml_view_1d(r.g, pos, count, (size_t)offset * pos->nb[0]);
+            auto* tile =
+                decoder_forward(c, r.g, r.gf, ids_tile, pos_tile, nullptr, count, n_past + offset, 0, true, true);
+            // Finish expanding this tile's KV writes and reads before the next
+            // tile reads that prefix. No pending decoder result feeds the next tile.
+            ggml_build_forward_expand(r.gf, tile);
+            // The first full tile bounds the remaining (possibly shorter) ones.
+            // Reserve room per tile for concatenation and the final argmax.
+            if (offset == 0 && ((ggml_used_mem(r.g) - start + 8 * ggml_tensor_overhead()) * (size_t)tiles >
+                                    c->compute_meta.size() - start ||
+                                (ggml_graph_n_nodes(r.gf) + 8) * tiles > ggml_graph_size(r.gf))) {
+                ggml_free(r.g);
+                return false;
+            }
+            y = y ? ggml_concat(r.g, y, tile, 1) : tile;
+        }
+    } else {
+        ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
+        ggml_set_name(mask, "mask");
+        ggml_set_input(mask);
+        y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    }
     ggml_set_name(y, "logits");
     ggml_set_output(y);
     ggml_tensor* am = ggml_argmax(r.g, y);
@@ -2745,6 +2804,94 @@ struct chunk_state {
     bool looping = false;
 };
 
+// An explicit width selects a real decode. Never inherit a sweep, a shadow
+// experiment or a tuned decoder that has not been compared against this path.
+int spec_decode_width(const cohere_v2_context* c, bool timestamps, const std::string& lang, const std::string& mode,
+                      size_t chunks) {
+    const char* value = std::getenv("CRISPASR_COHERE_V2_SPEC_DECODE");
+    if (!value || !*value || !std::strcmp(value, "0"))
+        return 0;
+    const auto set = [](const char* name) {
+        const char* v = std::getenv(name);
+        return v && *v;
+    };
+    const auto widths = spec_widths(value, 32);
+    if (widths.size() != 1 || widths[0] < 2 || std::to_string(widths[0]) != value || !c->spec_head ||
+        !c->spec_head->supports(lang) || c->backend != c->backend_cpu || c->backend_blas || c->batch != 1 ||
+        c->params.beam_size != 1 || c->frequency_penalty != 0 || !c->hotword_trie.empty() || timestamps ||
+        mode != "verbatim" || chunks != 1 || c->flash || c->kstep > 1 || c->step_cache.enabled || c->graph_cache ||
+        c->boundary_fix || set("CRISPASR_COHERE_V2_SPEC_ORACLE") || set("CRISPASR_COHERE_V2_SPEC_CTC") ||
+        set("CRISPASR_COHERE_V2_SPEC_HEAD_K")) {
+        fprintf(stderr,
+                "%s: spec-decode skipped: requires K=2..32, a matching head, one plain CPU EN/DE verbatim "
+                "chunk, batch=1, no timestamps or shadow modes\n",
+                kTag);
+        return 0;
+    }
+    return widths[0];
+}
+
+// One target prefill and one verification loop. Only publish tokens and
+// confidences together after the whole decode succeeds. The scope guard
+// retires every graph referencing cross KV before the caller resets self KV.
+bool decode_spec_head(cohere_v2_context* c, chunk_state& st, const std::vector<int32_t>& prompt, int width) try {
+    decode_scratch scratch_guard{c};
+    const auto& hp = c->m.hp;
+    if (!ensure_kv(c) || !prepare_cross(c, st.enc.data(), st.T_enc))
+        return false;
+    int limit = std::min(hp.max_length, (int)c->kv_k->ne[1]) - (int)prompt.size();
+    if (c->params.max_new_tokens > 0)
+        limit = std::min(limit, c->params.max_new_tokens);
+    std::vector<float> logits, scores;
+    auto valid = [&](const std::vector<float>& row) {
+        return (int)row.size() == hp.vocab && !row.empty() &&
+               std::all_of(row.begin(), row.end(), [](float x) { return std::isfinite(x); });
+    };
+    if (limit < 1 || !decoder_step(c, prompt, 0, logits) || !valid(logits))
+        return false;
+    const int32_t first = (int32_t)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+    if (first != hp.eos)
+        scores.push_back(log_softmax_at(logits, first));
+    std::vector<std::vector<float>> rows;
+    auto verify = [&](const auto& ids, size_t past, auto& predictions) {
+        if (ids.size() == 1) {
+            rows.resize(1);
+            if (!decoder_step(c, ids, (int)past, rows[0]))
+                return false;
+        } else if (!decoder_verify(c, ids, (int)past, predictions, &rows) || rows.size() != ids.size()) {
+            return false;
+        }
+        // Use the ordinary greedy tie rule, even if a backend argmax differs.
+        predictions.clear();
+        for (const auto& row : rows) {
+            if (!valid(row))
+                return false;
+            predictions.push_back((int32_t)(std::max_element(row.begin(), row.end()) - row.begin()));
+        }
+        return true;
+    };
+    auto score = [&](size_t i, int32_t id) {
+        scores.push_back(log_softmax_at(rows[i], id));
+        return std::isfinite(scores.back());
+    };
+    core_spec_decode::Stats stats;
+    core_spec_decode::Tokens tokens;
+    if (!core_spec_decode::run(first, hp.eos, prompt.size(), (size_t)limit, (size_t)width, st.ctc_draft.ids, verify,
+                               tokens, stats, score) ||
+        tokens.size() != scores.size() || (!scores.empty() && !std::isfinite(scores.front())))
+        return false;
+    st.ids.swap(tokens);
+    st.lp.swap(scores);
+    fprintf(stderr,
+            "%s: spec-decode K=%d tokens=%zu forwards=%zu accepted=%zu proposed=%zu corrections=%zu eos=%d "
+            "draft_tokens=%zu draft_ms=%.3f\n",
+            kTag, width, st.ids.size(), stats.passes, stats.accepted, stats.proposed, stats.corrections, (int)stats.eos,
+            st.ctc_draft.ids.size(), st.ctc_draft.draft_ms);
+    return true;
+} catch (const std::exception&) {
+    return false;
+}
+
 // For a chunk that loops with beam 5 as well (#674): the decoder loses count in a long run of a repeated word and
 // never reaches the speech after it. Cut the chunk at the quietest 100 ms of its middle half and decode both parts
 // on their own, cutting again while a part loops and is at least 2 s long. Parts come out in time order and their
@@ -3235,7 +3382,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
             } else if (head->load(path_head, c->backend_cpu, c->m.hp.enc_d, c->m.hp.vocab, teacher_sha, tokenizer_sha,
                                   err)) {
                 c->spec_head = std::move(head);
-                fprintf(stderr, "%s: loaded local spec-head (CPU, shadow only)\n", kTag);
+                fprintf(stderr, "%s: loaded local spec-head (CPU%s)\n", kTag,
+                        env_on("CRISPASR_COHERE_V2_SPEC_DECODE") ? "" : ", shadow only");
             } else {
                 fprintf(stderr, "%s: spec-head unavailable: %s\n", kTag, err.c_str());
             }
@@ -3458,7 +3606,11 @@ extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float
     draft.tag = "spec-external";
     draft.external_result = result;
     auto encode = [&](const std::string& str) {
-        return core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), c->m.spm_tok2id, c->m.merge_rank);
+        const auto& m = c->m;
+        auto ids = core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), m.spm_tok2id, m.merge_rank);
+        if (m.hp.start_token != m.hp.bos && m.hp.start_token != m.hp.eos)
+            escape_start_space(ids, m.hp.start_token, m.vocab, m.spm_vocab_types, m.spm_tok2id);
+        return ids;
     };
     auto decode = [&](const core_spec_decode::Tokens& ids) {
         std::vector<std::string> pieces;
@@ -3527,15 +3679,16 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     auto head_widths = spec_widths(std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD_K"), std::min(hp.max_length, hp.max_ctx));
     if (!head_widths.empty() &&
         (ctx->batch != 1 || ctx->params.beam_size > 1 || ctx->frequency_penalty > 0 || !ctx->hotword_trie.empty() ||
-         lang != "en" || md != "verbatim" || !ctx->spec_head || !ctx->spec_head->ready() || !ctc_widths.empty())) {
+         md != "verbatim" || !ctx->spec_head || !ctx->spec_head->supports(lang) || !ctc_widths.empty())) {
         fprintf(stderr,
-                "%s: spec-head skipped: requires a matching local head, batch=1, plain EN verbatim, "
+                "%s: spec-head skipped: requires a matching local head, batch=1, plain EN/DE verbatim, "
                 "and no alignment draft\n",
                 kTag);
         head_widths.clear();
     }
     const bool want_head_shadow = !head_widths.empty();
     const bool want_ctc_shadow = !ctc_widths.empty();
+    const int decode_width = spec_decode_width(ctx, want_words, lang, md, spans.size());
     const int n_batches = (int)((spans.size() + group - 1) / group);
     int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
     // Step-cache and single-sequence K-step allocate directly, outside allocate_graph.
@@ -3557,7 +3710,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     }
     const int mel_threads = workers > 1 ? threads : 0;
     auto run_batch = [&](cohere_v2_context* c, size_t g0, std::vector<decoded_piece>& result) {
-        auto encode = [&](chunk_state& st) {
+        auto encode = [&](chunk_state& st, bool retry = false) {
             const auto t0 = clk::now();
             st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T, mel_threads);
             const auto t1 = clk::now();
@@ -3586,7 +3739,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 if (!st.ctc_ready)
                     fprintf(stderr, "%s: spec-ctc skipped: unusable collapsed or retokenized draft\n", kTag);
             }
-            if (ok && want_head_shadow) {
+            if (ok && (want_head_shadow || (decode_width && !retry))) {
                 // The original head reads the already materialized final RMSNorm
                 // encoder output, before the decoder projection; no extra teacher
                 // encoder pass, no change to alignment head/timestamp behavior.
@@ -3613,7 +3766,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             return ok;
         };
         auto decode_part = [&](chunk_state& st) {
-            if (!encode(st))
+            if (!encode(st, true))
                 return false;
             double replay_ms = 0;
             const auto t0 = clk::now();
@@ -3635,10 +3788,33 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             if (group == 1) {
                 double replay_ms = 0;
                 const auto t_dec = clk::now();
-                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
-                            &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr))
+                const char* fallback = nullptr;
+                if (decode_width) {
+                    if (!st.ctc_ready || st.ctc_draft.ids.empty()) {
+                        fallback = st.ctc_ready ? "empty" : "invalid";
+                    } else if (!decode_spec_head(c, st, prompt, decode_width)) {
+                        free_workspace(c);
+                        fallback = "verify";
+                    }
+                }
+                if ((!decode_width || fallback) &&
+                    !greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
+                            &replay_ms, st.ctc_ready && !decode_width ? &st.ctc_draft : nullptr))
                     return false;
-                st.dec_ms = ms(t_dec, clk::now()) - replay_ms;
+                st.dec_ms = ms(t_dec, clk::now()) - replay_ms + (decode_width ? st.ctc_draft.draft_ms : 0);
+                if (fallback) {
+                    // Counts describe the completed ordinary greedy loop only.
+                    // Failed verification work is charged to elapsed decode time.
+                    int limit = std::min(hp.max_length, hp.max_ctx) - (int)prompt.size();
+                    if (c->params.max_new_tokens > 0)
+                        limit = std::min(limit, c->params.max_new_tokens);
+                    const bool eos = (int)st.ids.size() < limit;
+                    fprintf(stderr,
+                            "%s: spec-decode fallback K=%d reason=%s tokens=%zu forwards=%zu accepted=0 proposed=0 "
+                            "corrections=0 eos=%d draft_tokens=%zu draft_ms=%.3f\n",
+                            kTag, decode_width, fallback, st.ids.size(), st.ids.size() - (!eos && !st.ids.empty()),
+                            (int)eos, st.ctc_draft.ids.size(), st.ctc_draft.draft_ms);
+                }
             }
         }
         if (group > 1) {

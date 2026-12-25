@@ -45,9 +45,16 @@ inline size_t align_suffix(const Tokens& out, const Tokens& draft, size_t expect
 // ensures draft token IDs and prompt + limit fit the target model/cache, and
 // that draft is distinct from out. On failure, out and stats are cleared but
 // KV may be dirty: reset/re-prefill before retrying. Only plain greedy decoding.
-template <class Verify>
+// on_token(row, id) sees each emitted, non-EOS verification row, including a
+// correction or bonus. The prefill seed is owned by the caller. Keep any
+// recorded scores private until run returns true.
+struct IgnoreToken {
+    bool operator()(size_t, int32_t) const { return true; }
+};
+
+template <class Verify, class OnToken = IgnoreToken>
 bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, const Tokens& draft, Verify verify,
-         Tokens& out, Stats& stats) {
+         Tokens& out, Stats& stats, OnToken on_token = {}) {
     out.clear();
     stats = {};
     if (!k || &draft == &out || limit > std::numeric_limits<size_t>::max() - prompt)
@@ -85,6 +92,11 @@ bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, cons
                 }
                 stats.eos = true;
                 return true;
+            }
+            if (!on_token(i, token)) {
+                out.clear();
+                stats = {};
+                return false;
             }
             out.push_back(token);
             if (i < n && token == ids[i + 1]) {

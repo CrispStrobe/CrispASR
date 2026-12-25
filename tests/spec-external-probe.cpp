@@ -150,6 +150,49 @@ bool qwen_shadow(qwen3_asr_context* c, const float* pcm, int n, const char* lang
     return r.exact && r.eos;
 }
 
+// Verification rows must equal one-row greedy logits bit for bit, not just in
+// argmax. Fixed text is enough: the rows cross 512 cache positions, where ggml's
+// CPU attention changes strategy for a lone query. Returns differing rows or -1.
+int qwen_row_mismatches(qwen3_asr_context* c) {
+    constexpr int past = 500, rows = 32;
+    const int vocab = qwen3_asr_lm_head_dim(c);
+    Tokens ids;
+    for (const Tokens piece = tokenize(c, "The quick brown fox jumps over the lazy dog. "); ids.size() < past + rows;) {
+        if (piece.empty())
+            return -1;
+        ids.insert(ids.end(), piece.begin(), piece.end());
+    }
+    if (!qwen3_asr_kv_init(c, 4096))
+        return -1;
+    std::vector<float> want((size_t)rows * vocab);
+    int bad = 0;
+    for (const int width : {1, 3, 16, 32}) {
+        int nt = 0, v = 0;
+        qwen3_asr_kv_reset(c);
+        Mem<float> prompt(qwen3_asr_embed_tokens(c, ids.data(), past), std::free);
+        if (!prompt || !Mem<float>(qwen3_asr_run_llm_kv(c, prompt.get(), past, 0, &nt, &v), std::free) || v != vocab)
+            return -1;
+        for (int i = 0; i < rows; i += width) {
+            const int n = std::min(width, rows - i);
+            Mem<float> e(qwen3_asr_embed_tokens(c, ids.data() + past + i, n), std::free);
+            if (!e)
+                return -1;
+            Mem<float> got(qwen3_asr_run_llm_kv_rows(c, e.get(), n, past + i, &nt, &v), std::free);
+            if (!got || nt != n || v != vocab)
+                return -1;
+            for (int j = 0; j < n; ++j) {
+                float* ref = want.data() + (size_t)(i + j) * vocab;
+                const float* row = got.get() + (size_t)j * vocab;
+                if (width == 1)
+                    std::memcpy(ref, row, vocab * sizeof(float));
+                else
+                    bad += std::memcmp(ref, row, vocab * sizeof(float)) != 0;
+            }
+        }
+    }
+    return bad;
+}
+
 struct Target {
     cohere_v2_context* cohere = nullptr;
     qwen3_asr_context* qwen = nullptr;
@@ -184,6 +227,13 @@ extern "C" void* spec_external_open_target(const char* kind, const char* path, i
     return target->cohere || target->qwen ? target.release() : nullptr;
 } catch (...) {
     return nullptr;
+}
+
+extern "C" int spec_external_qwen_row_mismatches(void* ptr) try {
+    auto* t = static_cast<Target*>(ptr);
+    return t && t->qwen ? qwen_row_mismatches(t->qwen) : -1;
+} catch (...) {
+    return -1;
 }
 
 extern "C" void spec_external_close_target(void* ptr) { delete static_cast<Target*>(ptr); }

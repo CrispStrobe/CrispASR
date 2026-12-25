@@ -85,6 +85,7 @@ class Contract:
     tokenizer_sha256: str
     provenance_sha256: str
     license: str
+    language: str = "en"  # Legacy contracts are English only.
 
     def validate(self):
         checked_int(self.input_dim, 1, MAX_DIM, "input_dim")
@@ -95,6 +96,7 @@ class Contract:
         checked_int(self.vocab_size, 1, MAX_VOCAB, "vocab_size")
         for name in ("teacher_sha256", "tokenizer_sha256", "provenance_sha256"):
             require(valid_digest(getattr(self, name)), f"invalid {name}")
+        require(self.language in ("en", "de"), "unsupported draft language")
         require(self.license in MODEL_LICENSES, "unapproved output checkpoint license")
         require(sum(math.prod(s) for s in self.shapes().values()) <= MAX_PARAMS,
                 "head parameter count exceeds limit")
@@ -120,7 +122,7 @@ class Contract:
                     "vocab_size": self.vocab_size, "blank_id": self.vocab_size,
                     "rms_eps": RMS_EPS, "teacher_sha256": self.teacher_sha256,
                     "tokenizer_sha256": self.tokenizer_sha256, "provenance_sha256": self.provenance_sha256,
-                    "tap": "final_norm", "language": "en", "mode": "verbatim",
+                    "tap": "final_norm", "language": self.language, "mode": "verbatim",
                 }.items()}}
 
 
@@ -278,6 +280,7 @@ class Dataset:
     samples: tuple
     total_frames: int
     total_tokens: int
+    language: str = "en"
 
 
 def _npy_header(archive, name):
@@ -338,8 +341,8 @@ def manifest_dataset(path, validate_arrays=True):
     require(isinstance(obj, dict) and type(obj.get("schema_version")) is int and obj["schema_version"] == 1,
             "manifest schema_version=1 required")
     require("complete" not in obj or obj["complete"] is True, "incomplete feature dataset")
-    require(obj.get("tap") == "final_norm" and obj.get("language") == "en" and obj.get("mode") == "verbatim",
-            "manifest must declare final_norm/en/verbatim")
+    require(obj.get("tap") == "final_norm" and obj.get("language") in ("en", "de") and obj.get("mode") == "verbatim",
+            "manifest must declare final_norm, en or de and verbatim")
     for key in ("teacher_sha256", "tokenizer_sha256"):
         require(valid_digest(obj.get(key)), f"invalid {key}")
     dim = checked_int(obj.get("input_dim"), 1, MAX_DIM, "input_dim")
@@ -371,7 +374,7 @@ def manifest_dataset(path, validate_arrays=True):
             pcm_sha = row.get("pcm_sha256")
             require(valid_digest(pcm_sha) and pcm_sha not in seen_pcm, f"duplicate/invalid decoded PCM SHA for {sample_id}")
             seen_pcm.add(pcm_sha)
-        require(row.get("language") == "en" and row.get("mode") == "verbatim", f"wrong scope for {sample_id}")
+        require(row.get("language") == obj["language"] and row.get("mode") == "verbatim", f"wrong scope for {sample_id}")
         require(row.get("license") in DATA_LICENSES, f"uncleared/noncommercial data license for {sample_id}")
         for key in ("source", "rights"):
             require(isinstance(row.get(key), str) and row[key].strip(), f"missing {key} evidence for {sample_id}")
@@ -396,12 +399,51 @@ def manifest_dataset(path, validate_arrays=True):
         samples.append(Sample(sample_id, split, p, feature_sha, audio_sha))
     require({"train", "val"} <= {s.split for s in samples}, "both train and held-out val splits are required")
     return Dataset(path, hashlib.sha256(raw).hexdigest(), obj["teacher_sha256"], obj["tokenizer_sha256"],
-                   dim, vocab, forbidden, tuple(samples), frames, tokens)
+                   dim, vocab, forbidden, tuple(samples), frames, tokens, obj["language"])
 
 
 def read_sample(dataset, sample):
     require(digest_file(sample.path) == sample.feature_sha256, f"changed feature file: {sample.id}")
     return _load_features(sample.path, dataset.input_dim, dataset.vocab_size, dataset.forbidden_ids)
+
+
+@dataclasses.dataclass(frozen=True)
+class CompactVocabulary:
+    """Train in a smaller ID space, retaining the teacher's order for argmax ties."""
+    rows: np.ndarray  # compact IDs -> teacher IDs, including the final blank
+    inverse: np.ndarray  # teacher IDs -> compact ID or -1 (blank excluded)
+
+    @classmethod
+    def from_train(cls, dataset):
+        seen = np.zeros(dataset.vocab_size, dtype=bool)
+        for sample in dataset.samples:
+            if sample.split == "train":
+                _, ids = read_sample(dataset, sample)
+                seen[ids] = True
+        rows = np.flatnonzero(seen)
+        require(len(rows) and not dataset.forbidden_ids.intersection(rows), "invalid compact training IDs")
+        inverse = np.full(dataset.vocab_size, -1, dtype=np.int64)
+        inverse[rows] = np.arange(len(rows))
+        return cls(np.append(rows, dataset.vocab_size), inverse)
+
+    def targets(self, ids):
+        mapped = self.inverse[ids]
+        require((mapped >= 0).all(), "unseen training ID in compact vocabulary")
+        return mapped
+
+    def expand_weights(self, c, weights):
+        # Preserve the teacher ABI. All unseen rows, including forbidden IDs,
+        # have a constant logit at the most negative bias permitted by v1.
+        full = dict(weights)
+        for name, fill in (("output.weight", 0.), ("output.bias", -MAX_ABS_VALUE)):
+            full[name] = np.full(c.shapes()[name], fill, dtype=np.float32)
+            full[name][self.rows] = weights[name]
+        return validate_weights(c, full)
+
+    def receipt(self):
+        return dict(compact_vocab=True, training_classes=len(self.rows),
+                    training_rows_sha256=hashlib.sha256(self.rows.astype("<u4").tobytes()).hexdigest(),
+                    unused_logit=-MAX_ABS_VALUE)
 
 
 def edit_distance(a, b):
@@ -438,7 +480,7 @@ def metrics_totals(targets, drafts):
 
 def _contract_for(dataset, hidden, layers, kernel, license):
     return Contract(dataset.input_dim, hidden, layers, kernel, dataset.vocab_size,
-                    dataset.teacher_sha256, dataset.tokenizer_sha256, dataset.sha256, license).validate()
+                    dataset.teacher_sha256, dataset.tokenizer_sha256, dataset.sha256, license, dataset.language).validate()
 
 
 def synthetic_head(manifest, output):
@@ -448,10 +490,10 @@ def synthetic_head(manifest, output):
     raw = p.read_bytes()
     obj = json.loads(raw)
     require(isinstance(obj, dict) and type(obj.get("schema_version")) is int and obj["schema_version"] == 1 and
-            obj.get("tap") == "final_norm" and obj.get("language") == "en" and obj.get("mode") == "verbatim",
-            "identity/manifest must declare schema 1 and final_norm/en/verbatim")
+            obj.get("tap") == "final_norm" and obj.get("language") in ("en", "de") and obj.get("mode") == "verbatim",
+            "identity/manifest must declare schema 1, final_norm, en or de and verbatim")
     c = Contract(obj.get("input_dim"), 4, 1, 3, obj.get("vocab_size"), obj.get("teacher_sha256"),
-                 obj.get("tokenizer_sha256"), hashlib.sha256(raw).hexdigest(), "MIT").validate()
+                 obj.get("tokenizer_sha256"), hashlib.sha256(raw).hexdigest(), "MIT", obj["language"]).validate()
     w = {k: np.zeros(s, dtype=np.float32) for k, s in c.shapes().items()}
     w["output.bias"][c.vocab_size] = 1
     write_gguf(output, c, w, synthetic=True)
@@ -470,7 +512,8 @@ def correction_fixture(identity, targets, output):
     ids = prefix[:2] + [wrong]
     provenance = json.dumps([identity, ids], sort_keys=True).encode()
     c = Contract(identity["input_dim"], 4, 1, 11, v, identity["teacher_sha256"],
-                 identity["tokenizer_sha256"], hashlib.sha256(provenance).hexdigest(), "MIT").validate()
+                 identity["tokenizer_sha256"], hashlib.sha256(provenance).hexdigest(), "MIT",
+                 identity.get("language", "en")).validate()
     w = {k: np.zeros(s, dtype=np.float32) for k, s in c.shapes().items()}
     # A constant input with left zero padding has a single rising edge.
     # Delay that edge by 0, 2 and 4 rows, keeping blanks between repeated IDs.
@@ -574,7 +617,12 @@ def train(args):
     torch.use_deterministic_algorithms(True)
     rng = random.Random(args.seed)
     device = torch.device(args.device)
-    model = torch_model(c).to(device=device, dtype=torch.float32)
+    compact = CompactVocabulary.from_train(dataset) if getattr(args, "compact_vocab", False) else None
+    training_contract = c
+    if compact is not None:
+        training_contract = dataclasses.replace(c, vocab_size=len(compact.rows) - 1).validate()
+        active = torch.as_tensor(compact.rows, dtype=torch.long, device=device)
+    model = torch_model(training_contract).to(device=device, dtype=torch.float32)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     train_samples = [s for s in dataset.samples if s.split == "train"]
     val_samples = [s for s in dataset.samples if s.split == "val"]
@@ -587,11 +635,20 @@ def train(args):
         logits = model(torch.from_numpy(x).to(device))
         if not bool(torch.isfinite(logits).all()):
             raise ValueError(f"nonfinite logits in {sample.id}")
+        if compact is not None:
+            if sample.split == "train":
+                y = compact.targets(y)
+            else:
+                # Score all validation labels in the original ID space, even
+                # if absent from training. Never turn unknown targets into
+                # blanks or drop those utterances from checkpoint selection.
+                full = logits.new_full((len(logits), c.vocab_size + 1), -MAX_ABS_VALUE)
+                logits = full.index_copy_(1, active, logits)
         lp = F.log_softmax(logits, dim=-1).unsqueeze(1)
         loss = F.ctc_loss(lp, torch.from_numpy(y).to(device),
                           torch.tensor([UPSAMPLE * len(x)], dtype=torch.long),
                           torch.tensor([len(y)], dtype=torch.long),
-                          blank=c.vocab_size, reduction="mean", zero_infinity=False)
+                          blank=logits.shape[-1] - 1, reduction="mean", zero_infinity=False)
         if not bool(torch.isfinite(loss)):
             raise ValueError(f"nonfinite CTC loss in {sample.id}")
         return loss, logits, y
@@ -621,6 +678,8 @@ def train(args):
                 targets.append(y.tolist())
                 drafts.append(ctc_collapse(logits.argmax(dim=-1).cpu().tolist(), c.vocab_size))
         measured = metrics_totals(targets, drafts)
+        if compact is not None:
+            measured["unseen_target_tokens"] = sum(int((compact.inverse[y] < 0).sum()) for y in targets)
         measured.update(epoch=epoch, train_ctc_loss=loss_sum / len(train_samples),
                         val_ctc_loss=val_loss / len(val_samples))
         history.append(measured)
@@ -630,6 +689,8 @@ def train(args):
             best, best_score, best_epoch = model.export_weights(), score, epoch
     require(digest_file(dataset.path) == dataset.sha256, "manifest changed during training")
     require(best is not None, "no finite validated model")
+    if compact is not None:
+        best = compact.expand_weights(c, best)
     # The checkpoint format is NPZ (numeric arrays only), not executable pickle.
     np.savez(out / "weights.npz", **best)
     write_json(out / "contract.json", {"contract": dataclasses.asdict(c), "synthetic_only": False})
@@ -644,16 +705,23 @@ def train(args):
               "torch_version": str(torch.__version__), "numpy_version": np.__version__, "python_version": sys.version,
               "lr": args.lr, "weight_decay": args.weight_decay, "deterministic_algorithms": True,
               "note": "Held-out ID-level proxies only; no verified speculative speed or WER claim."}
+    if compact is not None:
+        report.update(compact.receipt())
     write_json(out / "training-report.json", report)
     return report
 
 
 def verified_test_checkpoint(manifest, directory):
     """Match the exact trained checkpoint and manifest; no validation-set substitution."""
-    import tempfile
     dataset = manifest_dataset(manifest)
     test = [sample for sample in dataset.samples if sample.split == "test"]
     require(test, "independent test split required (train and val are not test)")
+    return verified_checkpoint(dataset, directory)
+
+
+def verified_checkpoint(dataset, directory):
+    """Verify a bound checkpoint without selecting any evaluation examples."""
+    import tempfile
     directory = Path(directory)
     receipt_path = directory / "training-report.json"
     require(receipt_path.stat().st_size <= 16 * 1024 * 1024, "oversized training report")
@@ -673,6 +741,12 @@ def verified_test_checkpoint(manifest, directory):
     require(digest_file(weights_path) == receipt.get("weights_sha256"), "weights digest mismatch")
     require(digest_file(head_path) == receipt.get("head_sha256"), "head digest mismatch")
     weights = read_weights_npz(weights_path, c)
+    if receipt.get("compact_vocab"):
+        compact = CompactVocabulary.from_train(dataset)
+        require(all(receipt.get(k) == v for k, v in compact.receipt().items()), "compact vocabulary mismatch")
+        unused = np.flatnonzero(compact.inverse < 0)
+        require(not weights["output.weight"][unused].any() and
+                (weights["output.bias"][unused] == -MAX_ABS_VALUE).all(), "unsuppressed compact output rows")
     # Bind the actual native GGUF to the independently evaluated arrays. A
     # swapped or synthetic-labeled GGUF cannot pass this byte comparison.
     with tempfile.TemporaryDirectory() as tmp:
@@ -708,7 +782,7 @@ def evaluate_test(manifest, directory, expected_targets=None):
         for key in totals:
             totals[key] += metrics[key]
     require(digest_file(dataset.path) == dataset.sha256, "manifest changed during evaluation")
-    return dict(schema_version=1, split="test", manifest_sha256=dataset.sha256,
+    return dict(schema_version=1, split="test", language=dataset.language, manifest_sha256=dataset.sha256,
                 teacher_sha256=dataset.teacher_sha256, tokenizer_sha256=dataset.tokenizer_sha256,
                 **pins, **totals, forbidden_drafts=forbidden_drafts, empty_drafts=blank_drafts,
                 exact_rate=totals["exact"] / totals["samples"],
@@ -718,7 +792,7 @@ def evaluate_test(manifest, directory, expected_targets=None):
 
 
 def _dataset_summary(dataset):
-    return {"manifest_sha256": dataset.sha256, "teacher_sha256": dataset.teacher_sha256,
+    return {"language": dataset.language, "manifest_sha256": dataset.sha256, "teacher_sha256": dataset.teacher_sha256,
             "tokenizer_sha256": dataset.tokenizer_sha256, "input_dim": dataset.input_dim, "vocab_size": dataset.vocab_size,
             "train_samples": sum(s.split == "train" for s in dataset.samples),
             "val_samples": sum(s.split == "val" for s in dataset.samples),
@@ -762,6 +836,8 @@ def main(argv=None):
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=.01)
+    p.add_argument("--compact-vocab", action="store_true",
+                   help="Train only on observed training IDs and blank. Validate and export the full v1 vocabulary.")
     p = commands.add_parser("evaluate-test", help="evaluate the reserved test split with the pinned trained checkpoint")
     p.add_argument("--manifest", required=True)
     p.add_argument("--training-dir", required=True)

@@ -1,0 +1,126 @@
+name: SPEC-08 Granite ggml CPU
+on:
+  pull_request:
+    branches: [main, feat/cohere-spec-oracle]
+    paths:
+      - 'tools/spec-granite-ggml/**'
+      - 'src/core/spec_external.h'
+      - '.github/workflows/spec-granite-ggml.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: spec-granite-ggml-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualify:
+    name: CPU stage parity and native Granite drafting for both targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      OMP_NUM_THREADS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+      PORT: tools/spec-granite-ggml
+      REFERENCE: companion/tools/spec-granite-native
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Native graph and model-free controls
+        run: |
+          python -m pip install numpy==2.2.6
+          cmake -S "$PORT" -B native-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON
+          cmake --build native-build -j 4
+          ctest --test-dir native-build --output-on-failure --no-tests=error
+          python "$PORT/test_parity.py"
+          python "$PORT/test_benchmark.py"
+      - name: Native verification probe
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_SERVER=OFF \
+            -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=ON \
+            -DGGML_NATIVE=ON -DGGML_BLAS=OFF
+          cmake --build build --target spec-external-probe test-spec-decode test-spec-ctc -j 4
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^spec-(decode|ctc)$'
+      # Keep the reference process and its ggml separate from the port.
+      - uses: actions/checkout@v6
+        with:
+          ref: ba9e624d5c69228d720cf6f4e3212377b2fdc1a4
+          path: companion
+          sparse-checkout: tools/spec-granite-native
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: handy-computer/transcribe.cpp
+          ref: fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+          path: granite-runtime
+          persist-credentials: false
+      - name: Qualify pinned Q8 reference independently against IBM
+        run: |
+          cmake -S "$REFERENCE" -B reference-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DTRANSCRIBE_SOURCE="$PWD/granite-runtime"
+          cmake --build reference-build --target spec-granite-native -j 4
+          python -m pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==5.16.0 huggingface_hub==1.33.0 datasets==5.2.0
+          python -m pip freeze
+          python "$PORT/test_audit.py"
+          python "$REFERENCE/fetch_audio.py" granite-audio
+          python "$REFERENCE/qualify.py" --runtime-checkout granite-runtime \
+            --probe reference-build/spec-granite-native --output reference-results \
+            --audio en granite-audio/en.wav --audio de granite-audio/de.wav \
+            --clip-receipt granite-audio/audio.json
+      - name: Compare both FLEURS clips at 21 graph stages
+        run: |
+          python "$PORT/parity.py" --model reference-results/weights/gguf/granite-speech-5.0-470m-turboctc-Q8_0.gguf \
+            --probe reference-build/spec-granite-native --reference reference-results/report.json \
+            --audio granite-audio --granite-lib native-build/libspec-granite-ggml.so --output parity.json
+      - name: Fetch and verify the two permissive targets
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          import json
+          from pathlib import Path
+          from fetch_spec_external_inputs import TARGETS, get_gguf
+          pins = {k: get_gguf(spec, Path("targets") / k) for k, spec in TARGETS.items()}
+          Path("targets.json").write_text(json.dumps(pins, indent=2) + "\n")
+          PY
+      - name: Same-host native target verification
+        run: |
+          python "$PORT/benchmark.py" --lib build/lib/libspec-external-probe.so \
+            --granite-lib native-build/libspec-granite-ggml.so \
+            --granite-model reference-results/weights/gguf/granite-speech-5.0-470m-turboctc-Q8_0.gguf \
+            --qwen-model "$(jq -er .qwen.path targets.json)" --cohere-model "$(jq -er .cohere.path targets.json)" \
+            --german granite-audio/de.wav --output native-results
+      - name: Require actual proposals on 16 additional recordings for both targets
+        run: |
+          PYTHONPATH="$PORT" python - <<'PY'
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          from audit import DATA, REV
+          shards = Path("fleurs-test")
+          shards.mkdir()
+          for config in DATA:
+              file = f"parquet-data/{config}/test-00000-of-00001.parquet"
+              path = hf_hub_download("google/fleurs", file, repo_type="dataset", revision=REV)
+              (shards / f"{config}.parquet").symlink_to(Path(path).resolve())
+          PY
+          python "$PORT/check_targets.py" --shards fleurs-test --lib build/lib/libspec-external-probe.so \
+            --granite-lib native-build/libspec-granite-ggml.so \
+            --granite-model reference-results/weights/gguf/granite-speech-5.0-470m-turboctc-Q8_0.gguf \
+            --qwen-model "$(jq -er .qwen.path targets.json)" --cohere-model "$(jq -er .cohere.path targets.json)" \
+            --output additional-targets.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spec-granite-ggml-${{ github.sha }}
+          path: |
+            reference-results/report.json
+            granite-audio/audio.json
+            targets.json
+            parity.json
+            native-results/report.json
+            additional-targets.json
+          retention-days: 14

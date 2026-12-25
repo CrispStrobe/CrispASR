@@ -56,7 +56,7 @@ float* cohere_v2_run_encoder(void* ctx, const float* mel, int T, int* t, int* d,
     return enc;
 }
 int cohere_v2_build_prompt(void* ctx, const char* language, const char* mode, int32_t* p, int cap) {
-    if (strcmp(language,"en") || strcmp(mode,"verbatim") || cap < 1) return -1;
+    if (strcmp(language,getenv("EXPECT_DE") ? "de" : "en") || strcmp(mode,"verbatim") || cap < 1) return -1;
     p[0] = 1; return 1;
 }
 int32_t* cohere_v2_decode_greedy(void* ctx, const float* enc, int T, const int32_t* p, int n, int cap,
@@ -127,6 +127,8 @@ class ExtractTest(unittest.TestCase):
 
     def run_tool(self, command="extract", extra=(), success=True):
         env = dict(extract.os.environ, CRISPASR_COHERE_V2_SPEC_CTC="4", CRISPASR_COHERE_V2_SPEC_DRAFT="4")
+        if "--language" in extra and "de" in extra:
+            env["EXPECT_DE"] = "1"
         args = [sys.executable, str(TOOL), command, "--lib", str(self.lib), "--teacher", str(self.teacher),
                 "--teacher-sha256", self.sha]
         if command == "extract":
@@ -159,6 +161,21 @@ class ExtractTest(unittest.TestCase):
             np.testing.assert_array_equal(data["target_ids"], [2, 3])
             self.assertEqual(data["features"].dtype, np.dtype("float32"))
             self.assertEqual(data["target_ids"].dtype, np.dtype("int32"))
+
+    def test_german_requires_consistent_rows_and_prompt(self):
+        for row in self.rows:
+            row["language"] = "de"
+        self.write_manifest(language="de")
+        self.run_tool(success=False)
+        self.rows[0]["language"] = "en"
+        self.write_manifest(language="de")
+        self.run_tool(extra=("--language", "de"), success=False)
+        self.rows[0]["language"] = "de"
+        self.write_manifest(language="de")
+        self.run_tool(extra=("--language", "de"))
+        manifest = json.loads((self.output / "manifest.json").read_text())
+        self.assertEqual(manifest["language"], "de")
+        self.assertTrue(all(r["language"] == "de" for r in manifest["samples"]))
 
     def test_qualification_probe(self):
         row = self.rows[0]
