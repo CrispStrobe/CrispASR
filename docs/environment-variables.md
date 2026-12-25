@@ -111,6 +111,7 @@ These are not tied to a single backend.
 | `CRISPASR_KV_QUANT` / `_KV_QUANT_K` / `_KV_QUANT_V` / `_KV_READ_F32` | KV-cache quantization / read format. |
 | `CRISPASR_GPU_PREF_CPU_LEGACY` | `1` restores the pre-T18 behaviour where `--gpu-backend cpu` fell through to the best GPU. Off by default: the fall-through silently constructed a Metal device the flag exists to avoid. |
 | `CRISPASR_METAL_PIPELINE_CACHE_MAX_MB` | Size cap in MiB (default `64`) above which the on-disk Metal pipeline-cache archive is skipped at init — opening it costs ~1 ms/MB. `0` = uncapped (always use it). macOS only. |
+| `CRISPASR_VK_LLVMPIPE_COOPMAT` | `1` leaves cooperative matrices on with llvmpipe, Mesa's software Vulkan driver. Off by default: matrix products are wrong with them there (Mesa 26.0 and 26.2). |
 
 > Device *selection* across compiled backends also honors the standard ggml /
 > CUDA variables `CUDA_VISIBLE_DEVICES` and `GGML_VK_VISIBLE_DEVICES` — see
@@ -323,6 +324,7 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `HF_ENDPOINT` | Hugging Face mirror for automatic downloads (Hub convention, e.g. `https://hf-mirror.com`). `https://huggingface.co/<path>` is fetched as `$HF_ENDPOINT/<path>`; other URLs are untouched. Must start with `http://` or `https://`, otherwise ignored. See `CRISPASR_HF_ENDPOINT_SEND_TOKEN` (#648). |
 | `CUDA_VISIBLE_DEVICES` | CUDA device selection. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
+| `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |
 | `LLAMA_*` | Vendored `llama.cpp` (talk-llama example). |
 
 ### Sibling modular libraries (own conventions)
