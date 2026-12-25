@@ -215,6 +215,8 @@ struct cohere_v2_context {
     // (CRISPASR_COHERE_V2_BOUNDARY_LEAD / _TAIL). CRISPASR_COHERE_V2_DEBUG=1 logs every candidate boundary.
     bool boundary_fix = false, debug = false;
     float boundary_lead_s = 4.0f, boundary_tail_s = 3.0f;
+    // Nominal chunk overlap, extended to a nearby quiet start when possible.
+    float overlap_s = 0.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -2399,11 +2401,38 @@ int chunk_seconds(const char* value, int model_max) {
     return *end == '\0' && seconds > 0 && seconds < model_max ? (int)seconds : model_max;
 }
 
-// Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: no overlap;
-// each chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
-// 1600-sample window within its last `search_s` seconds.
-std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s) {
+// Search backwards from the nominal start for the nearest quiet window.
+// Compare mean-square energy against the search region (half its RMS).
+int quiet_overlap_start(const float* samples, int earliest, int nominal, int sr) {
+    if (earliest >= nominal)
+        return nominal;
+    const int window = sr / 10;
+    const int step = std::max(1, sr / 100);
+    auto energy = [&](int start, int end) {
+        double sum = 0.0;
+        for (int i = start; i < end; i++)
+            sum += (double)samples[i] * samples[i];
+        return sum / (end - start);
+    };
+    const double threshold = 0.25 * energy(earliest, nominal + window);
+    for (int start = nominal;; start = std::max(earliest, start - step)) {
+        if (energy(start, start + window) <= threshold)
+            return start;
+        if (start == earliest)
+            return nominal;
+    }
+}
+
+// Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: each
+// chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
+// 1600-sample window within its last `search_s` seconds. With overlap enabled,
+// the next chunk can start up to two seconds before its nominal start to
+// begin on quieter audio.
+std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s,
+                                       int overlap = 0) {
     const int chunk = std::max(1, max_clip_s * sr), win = 1600;
+    overlap = std::max(0, std::min(overlap, chunk / 4));
+    const int extra = overlap >= sr / 10 && overlap > 0 ? std::min(2 * sr, chunk / 4 - overlap) : 0;
     // Searching a whole short clip would pick its first sample on silence,
     // advancing only one sample per chunk. Keep at least half the window.
     const int context = std::min(chunk / 2, std::max(1, search_s * sr));
@@ -2440,7 +2469,9 @@ std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_c
         }
         split = std::max(idx + 1, std::min(split, n));
         out.emplace_back(idx, split);
-        idx = split;
+        const int nominal = std::max(idx + 1, split - overlap);
+        const int earliest = std::max(idx + 1, nominal - extra);
+        idx = quiet_overlap_start(s, earliest, nominal, sr);
     }
     return out;
 }
@@ -3107,11 +3138,176 @@ struct decoded_piece {
     int a = 0, b = 0; // samples [a, b) of the input
 };
 
+// Match the timed units back to the original text, ignoring whitespace but
+// preserving its byte offsets. Some CTC word units contain attached punctuation.
+bool overlap_word_spans(const decoded_piece& piece, std::vector<std::pair<size_t, size_t>>& spans) {
+    namespace bc = core_boundary_casing::detail;
+    size_t cursor = 0;
+    auto next_character = [&]() {
+        while (cursor < piece.text.size()) {
+            size_t end = cursor;
+            const auto cp = core_unicode::utf8_next(piece.text.data(), piece.text.size(), end);
+            if (!bc::is_ws(cp))
+                break;
+            cursor = end;
+        }
+    };
+    for (const auto& w : piece.words) {
+        next_character();
+        const size_t start = cursor;
+        for (auto cp : bc::decode(w.word)) {
+            if (bc::is_ws(cp))
+                continue;
+            next_character();
+            if (cursor >= piece.text.size() || core_unicode::utf8_next(piece.text.data(), piece.text.size(), cursor) != cp)
+                return false;
+        }
+        if (start == cursor)
+            return false;
+        spans.emplace_back(start, cursor);
+    }
+    next_character();
+    return cursor == piece.text.size();
+}
+
+struct overlap_cut {
+    size_t prefix_end, suffix_start, token;
+};
+
+// Only splice at a real decoder token boundary. This preserves the retained
+// token IDs and their original log probabilities alongside the timed words.
+bool overlap_token_cut(const model& m, const decoded_piece& p, const std::vector<std::pair<size_t, size_t>>& spans,
+                       size_t word, overlap_cut& cut) {
+    if (word == 0) {
+        cut = {0, 0, 0};
+        return true;
+    }
+    if (word == spans.size()) {
+        cut = {p.text.size(), p.text.size(), p.ids.size()};
+        return true;
+    }
+    const size_t end = spans[word - 1].second, start = spans[word].first;
+    const std::string prefix = p.text.substr(0, end), suffix = p.text.substr(start);
+    for (size_t i = 1; i < p.ids.size(); i++) {
+        const std::string left = detok(m, std::vector<int32_t>(p.ids.begin(), p.ids.begin() + i));
+        if (left == prefix && detok(m, std::vector<int32_t>(p.ids.begin() + i, p.ids.end())) == suffix) {
+            cut = {end, start, i};
+            return true;
+        }
+    }
+    return false;
+}
+
+// Splice two independently decoded chunks inside their shared audio. Prefer a
+// pair of consecutive matching words with similar absolute times. Take the
+// matching word from the later chunk, where it has both left and right context.
+// A shared silence is also a safe splice; otherwise the caller retries with
+// non-overlapping chunks.
+bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bool debug) {
+    const double sr = m.hp.sample_rate;
+    const double left = next.a / sr, right = prev.b / sr;
+    if (right <= left)
+        return true;
+    const double center = (left + right) / 2;
+    const double prev_offset = prev.a / sr, next_offset = next.a / sr;
+    constexpr double tolerance = 0.35;
+    std::vector<std::pair<size_t, size_t>> prev_spans, next_spans;
+    if (!overlap_word_spans(prev, prev_spans) || !overlap_word_spans(next, next_spans))
+        return false;
+
+    auto midpoint = [](const word_time& w, double offset) { return offset + (w.t0 + w.t1) / 2; };
+    auto matches = [&](size_t i, size_t j) {
+        const double a = midpoint(prev.words[i], prev_offset), b = midpoint(next.words[j], next_offset);
+        return a >= left - tolerance && b <= right + tolerance && std::abs(a - b) <= tolerance &&
+               core_boundary_casing::detail::cores_equal(prev.words[i].word, next.words[j].word);
+    };
+    struct candidate {
+        size_t i, j;
+        double score;
+    };
+    std::vector<candidate> candidates;
+    for (size_t i = 0; i < prev.words.size(); i++) {
+        const double a = midpoint(prev.words[i], prev_offset);
+        if (a < left + 0.15 || a > right - 0.15)
+            continue;
+        for (size_t j = 0; j < next.words.size(); j++) {
+            if (!matches(i, j))
+                continue;
+            const bool before = i > 0 && j > 0 && matches(i - 1, j - 1);
+            const bool after = i + 1 < prev.words.size() && j + 1 < next.words.size() && matches(i + 1, j + 1);
+            if (!before && !after)
+                continue;
+            const double b = midpoint(next.words[j], next_offset);
+            if (b < left + 0.15 || b > right - 0.15)
+                continue;
+            candidates.push_back({i, j, std::abs((a + b) / 2 - center) + 2 * std::abs(a - b)});
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const candidate& a, const candidate& b) {
+        return a.score < b.score;
+    });
+
+    auto apply = [&](size_t i, size_t j, const char* method) {
+        overlap_cut a, b;
+        if (!overlap_token_cut(m, prev, prev_spans, i, a) || !overlap_token_cut(m, next, next_spans, j, b))
+            return false;
+        if (i > 0 && j < next.words.size()) {
+            const double end = prev_offset + prev.words[i - 1].t1, start = next_offset + next.words[j].t0;
+            // A small boundary discrepancy can be reconciled, but a large
+            // overlap or an entire reversed word indicates a bad match.
+            if (end > start + 0.15 || prev_offset + prev.words[i - 1].t0 >= start)
+                return false;
+            if (end > start)
+                prev.words[i - 1].t1 = start - prev_offset;
+        }
+        if (debug)
+            fprintf(stderr, "%s: overlap %.2f-%.2f s: %s, keep %zu/%zu left words, drop %zu/%zu right words\n",
+                    kTag, left, right, method, i, prev.words.size(), j, next.words.size());
+        prev.text.resize(a.prefix_end);
+        prev.ids.resize(a.token);
+        prev.lp.resize(a.token);
+        prev.words.resize(i);
+        next.text.erase(0, b.suffix_start);
+        next.ids.erase(next.ids.begin(), next.ids.begin() + b.token);
+        next.lp.erase(next.lp.begin(), next.lp.begin() + b.token);
+        next.words.erase(next.words.begin(), next.words.begin() + j);
+        return true;
+    };
+    for (const auto& c : candidates)
+        if (apply(c.i, c.j, "word alignment"))
+            return true;
+
+    // If both decodes have silence around the middle, there is no duplicated
+    // speech to align. Leave a margin for differences in timestamp placement.
+    auto silence_cut = [](const std::vector<word_time>& words, double offset, double at, size_t& i) {
+        i = 0;
+        while (i < words.size() && offset + words[i].t1 <= at - 0.1)
+            i++;
+        return i == words.size() || offset + words[i].t0 >= at + 0.1;
+    };
+    size_t i, j;
+    if (silence_cut(prev.words, prev_offset, center, i) && silence_cut(next.words, next_offset, center, j))
+        return apply(i, j, "shared silence");
+    return false;
+}
+
+bool stitch_overlaps(const model& m, std::vector<std::vector<decoded_piece>>& batches, bool debug) {
+    decoded_piece* prev = nullptr;
+    for (auto& batch : batches) {
+        for (auto& piece : batch) {
+            if (prev && !stitch_overlap(m, *prev, piece, debug))
+                return false;
+            prev = &piece;
+        }
+    }
+    return true;
+}
+
 // #746: chunks are decoded independently with the same prompt, so a chunk that starts in the middle of a
 // sentence (the cut fell into a pause) starts with a capital: "in einem Netzwerk, Das hieß". Where the text
 // before a cut does not end a sentence and the text after it starts with a capital, decode
 // [cut - lead, cut + tail] once more with the same prompt and decoder settings, find the word after the cut
-// there (anchored by the word before it, core/boundary_casing.h) and take its letter case. Nothing else
+// there (anchored by the surrounding words, core/boundary_casing.h) and take its letter case. Nothing else
 // changes: the words, their timestamps and the token log-probs stay those of the chunk decode; the first
 // token's id is swapped for its recased spelling when the vocabulary has it. Ambiguity = no change.
 void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, const std::vector<int32_t>& prompt,
@@ -3135,7 +3331,11 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
                         bc::ends_sentence(prev.text) ? "sentence end" : "no capital");
             continue;
         }
-        const std::string old_word = bc::first_word(next.text), prev_word = bc::last_word(prev.text);
+        const auto next_words = bc::split_words(next.text), prev_words = bc::split_words(prev.text);
+        if (next_words.empty() || prev_words.empty())
+            continue;
+        const auto& old_word = next_words.front();
+        const auto& prev_word = prev_words.back();
         const auto t0 = std::chrono::steady_clock::now();
         const int a = std::max(0, next.a - (int)(c->boundary_lead_s * hp.sample_rate));
         const int b = std::min(n, next.a + (int)(c->boundary_tail_s * hp.sample_rate));
@@ -3149,7 +3349,7 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
             continue;
         }
         const std::string overlap = detok(c->m, ids);
-        const std::string new_word = bc::adopt_boundary_casing(old_word, prev_word, bc::split_words(overlap));
+        const std::string new_word = bc::adopt_boundary_casing(next_words, prev_words, bc::split_words(overlap));
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (log)
             fprintf(stderr, "%s: boundary %.2f s: '%s' | '%s' -> '%s' (overlap %.2f-%.2f s, %.0f ms: %s)\n", kTag,
@@ -3183,7 +3383,7 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
 }
 
 cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vector<decoded_piece>>& batches,
-                                  const std::string& lang, bool want_words) {
+                                  const std::string& lang, bool want_words, bool overlapping = false) {
     std::vector<int32_t> all_ids;
     std::vector<float> all_lp;
     std::vector<std::string> texts;
@@ -3194,6 +3394,8 @@ cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vect
         for (const auto& st : batch) {
             if (!st.text.empty())
                 texts.push_back(st.text);
+            if (overlapping)
+                offset_s = st.a / (double)hp.sample_rate;
             for (const auto& w : st.words)
                 words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
             if (!st.align_error.empty())
@@ -3305,6 +3507,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     };
     c->boundary_lead_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_LEAD", c->boundary_lead_s);
     c->boundary_tail_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_TAIL", c->boundary_tail_s);
+    c->overlap_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP", c->overlap_s);
     // Defaults measured on Metal (M1, docs/cohere_v2/results-2026-11-27-metal): direct subsampling convs,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
@@ -3663,7 +3866,10 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         return std::chrono::duration<double, std::milli>(y - x).count();
     };
     const int clip_s = ctx->chunk_s > 0 ? std::min(ctx->chunk_s, hp.max_clip_s) : hp.max_clip_s;
-    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s);
+    const int overlap = want_words && n > clip_s * hp.sample_rate
+                            ? std::min((int)(ctx->overlap_s * hp.sample_rate), clip_s * hp.sample_rate / 4)
+                            : 0;
+    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap);
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
@@ -3935,6 +4141,22 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     });
     if (failed.load())
         return nullptr;
+    if (overlap > 0) {
+        if (stitch_overlaps(ctx->m, batches, ctx->debug))
+            return assemble_result(hp, batches, lang, want_words, true);
+        fprintf(stderr, "%s: overlap alignment failed; retrying with non-overlapping chunks\n", kTag);
+        // The speculative merge is discarded in full. Keep the existing path
+        // available when reliable word times or compatible token cuts are absent.
+        batches.clear();
+        extra.clear();
+        struct restore_overlap {
+            float& value;
+            float saved;
+            ~restore_overlap() { value = saved; }
+        } restore{ctx->overlap_s, ctx->overlap_s};
+        ctx->overlap_s = 0;
+        return cohere_v2_transcribe_with_timestamps(ctx, samples, n, language, mode, word_timestamps);
+    }
     if (ctx->boundary_fix)
         repair_boundary_casing(ctx, samples, n, prompt, batches);
     return assemble_result(hp, batches, lang, want_words);
