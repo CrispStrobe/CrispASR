@@ -14,6 +14,7 @@
 
 #include "qwen3_asr.h"
 #include "core/gpu_layers.h"
+#include "core/cpu_exact_rows.h"
 #include "core/quant_bcast.h"
 #include "core/crispasr_env.h"
 #include "core/qwen3_ultra_boundary.h"
@@ -271,6 +272,7 @@ struct qwen3_asr_context {
     std::vector<ggml_tensor*> kv_k_l, kv_v_l;
     int kv_max_ctx = 0;
     int kv_n_used = 0;
+    int verify_rows = 0; // rows per exact CPU verification graph; 0 = not checked yet
 
     int n_threads = 4;
 
@@ -1314,6 +1316,10 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
         /*gqa_mode*/ ctx->view_kv ? core_attn::GQA_NATIVE : core_attn::GQA_MANUAL_CONT,
     };
     kvp.fa_view_kv = ctx->view_kv;
+    // ggml's CPU attention splits a lone query across threads once the cache
+    // holds 512 keys, but not a block of queries. That changes the reduction
+    // order, so give every row the query shape greedy uses.
+    kvp.rowwise = exact_rows;
 
     for (uint32_t il = 0; il < hp.llm_n_layers; il++) {
         const auto& b = m.llm.blocks[il];
@@ -1325,27 +1331,10 @@ static ggml_cgraph* qwen3_asr_build_graph_llm_kv(qwen3_asr_context* ctx, int n_p
         // KV-cached GQA self-attention with Q/K norm — qwen3 is the only
         // backend currently passing non-null q_norm_w/k_norm_w to the
         // shared helper.
-        ggml_tensor* attn = nullptr;
-        if (exact_rows) {
-            // ggml's CPU attention splits a lone query across threads once the
-            // cache holds 512 keys, but not a block of queries. That changes the
-            // reduction order, so give every row the query shape greedy uses.
-            for (int i = 0; i < T; i++) {
-                ggml_tensor* xi = ggml_view_2d(ctx0, x, d, 1, x->nb[1], (size_t)i * x->nb[1]);
-                ggml_tensor* pi = ggml_view_1d(ctx0, positions, 1, (size_t)i * positions->nb[0]);
-                ggml_tensor* row = core_attn::kv_self_attn(
-                    ctx0, gf, xi, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.attn_q_norm_w, b.attn_k_norm_w,
-                    pi, nullptr, ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past + i, kvp, b.attn_qkv_w);
-                // Finish this row's cache write and read before the next row's.
-                ggml_build_forward_expand(gf, row);
-                attn = attn ? ggml_concat(ctx0, attn, row, 1) : row;
-            }
-        } else {
-            attn = core_attn::kv_self_attn(
-                ctx0, gf, x, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.attn_q_norm_w, b.attn_k_norm_w,
-                positions, (T == 1) ? nullptr : causal_mask, ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past, kvp,
-                b.attn_qkv_w); // per-layer cache tensor, so its layer index is 0
-        }
+        ggml_tensor* attn = core_attn::kv_self_attn(ctx0, gf, x, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w,
+                                                    b.attn_q_norm_w, b.attn_k_norm_w, positions, causal_mask,
+                                                    ctx->kv_k_l[il], ctx->kv_v_l[il], /*il=*/0, n_past, kvp,
+                                                    b.attn_qkv_w); // per-layer cache tensor, so its layer index is 0
         cur = ggml_add(ctx0, residual, attn);
 
         // ---- FFN ----
@@ -2303,13 +2292,21 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
 
 extern "C" float* qwen3_asr_run_llm_kv_rows(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens,
                                             int n_past, int* out_n_tokens, int* out_vocab_size) {
-    // ggml's CPU repack path switches from GEMV to GEMM at four activation rows,
-    // which rounds differently and can change a committed token. Three rows per
-    // graph keep every row on the path one-row greedy takes. Each tile reads the
-    // cache the earlier ones wrote; no prediction feeds the next tile.
-    constexpr int tile_rows = 3;
-    if (!ctx || !inputs_embeds || n_tokens <= tile_rows || n_tokens > 32 || !core_cpu_backend::is_cpu(ctx->backend))
+    // ggml's CPU repack path switches from GEMV to GEMM at four activation rows.
+    // Where the two round differently that can change a committed token, so a
+    // graph then holds at most three rows. Each tile reads the cache the earlier
+    // ones wrote; no prediction feeds the next tile.
+    if (!ctx || !inputs_embeds || n_tokens == 1 || n_tokens > 32 || !core_cpu_backend::is_cpu(ctx->backend))
         return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, false);
+    if (ctx->verify_rows == 0) {
+        const auto& b = ctx->model.llm.blocks.front();
+        ctx->verify_rows =
+            core_cpu_exact_rows::block_rows(ctx->backend,
+                                            {ctx->model.llm.output_w, b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_qkv_w,
+                                             b.attn_output_w, b.ffn_gate_w, b.ffn_up_w, b.ffn_down_w},
+                                            "CRISPASR_QWEN3_ASR_SPEC_ROWS");
+    }
+    const int tile_rows = ctx->verify_rows;
     if (n_past < 0 || n_past > ctx->kv_max_ctx || n_tokens > ctx->kv_max_ctx - n_past)
         return nullptr;
     const int d = (int)ctx->model.hparams.llm_d_model;

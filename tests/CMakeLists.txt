@@ -9,6 +9,11 @@ add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-exact-rows test-cpu-exact-rows.cpp)
+target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
+add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
+set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
 target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
 add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)
