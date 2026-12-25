@@ -38,6 +38,9 @@ struct whisper_params {
     float grammar_penalty = 100.0f;
     bool grammar_strict = false;
     float temperature = 0.0f;
+    // The user gave a temperature. TTS adapters whose model samples by default need it to tell a wanted 0 (greedy)
+    // from the 0 above.
+    bool temperature_explicit = false;
     float temperature_inc = 0.2f;
     uint64_t seed = 0; // RNG seed for sampling (0 = non-deterministic)
 

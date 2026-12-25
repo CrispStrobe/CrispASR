@@ -8187,6 +8187,68 @@ F0N predictor. Also reproduces in any model whose graph runs
 `ggml_conv_1d`/`ggml_conv_2d` with F16 weights against F32 (or no-cast)
 input on the CPU backend with patch (1) applied.
 
+### 6. CPU kernels for convolutions and 8-bit weights (`ggml/src/ggml-cpu/`)
+
+Ten speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
+checks each against its definition, so **losing one shows only as lost speed**.
+4 threads, AVX-512:
+
+| Marker | File | Upstream | Speedup |
+|---|---|---|---|
+| tinyBLAS leftover rows | `llamafile/sgemm.cpp` | F32/F16/BF16 products with `ne01 % 4 != 0` leave the fast path | 3× (38 → 115 G/s) |
+| q8_0/q4_0 panels | `llamafile/sgemm.cpp` | 4 rows at a time with sums inside the registers | 3–6× from 32 columns on (81 → 360 G/s); needs VNNI and 8 columns |
+| blocked transposed copy | `ops.cpp` | `cont(transpose(x))` copies one element at a time across memory | 5–9× |
+| im2col by rows | `ops.cpp` | threads interleave inside each row, bounds are tested per element | 1.3–2× |
+| threaded unary ops, vectorized sin/cos | `ggml-cpu.c`, `unary-ops.cpp` | SQR, SQRT, LOG, SIN, COS run on one thread, sin/cos through libm | 9× (sin) |
+| threaded conv_transpose_1d setup | `ops.cpp` | one thread permutes the kernel, then clears scratch memory it overwrites | up to 3× |
+| run-time variants of tinyBLAS and `tiled/` | `llamafile/sgemm-*.cpp`, `tiled/tiled-*.cpp`, `CMakeLists.txt` | an AVX2 build never uses VNNI | 3–4× (Q8_0), 2–2.5× (Q4_K–Q6_K) in AVX2 builds |
+| tiled AVX-VNNI | `tiled/tiled-kernel.cpp` | K-quants have no kernel for VNNI without AVX-512 | 1.4–1.6× (Q4_K, Q5_K, IQ4_XS); none for Q2_K, Q3_K, Q6_K |
+| barrier sleeps | `ggml-cpu.c` | "omp barrier" spins for milliseconds after every node | none for one process; over 40 → 8 s for two at once (Linux) |
+| vectorized q8_K | `arch/x86/quants.c` | activations for K-quants are converted one value at a time | 6× (0.43 → 2.6 billion/s) |
+| no vld1_s8_x4 | `arch/arm/repack.cpp` | GCC 11.4 returns its vectors scrambled: wrong results, see below | none |
+
+**GCC 11.4 breaks `vld1_s8_x4`** and the other 64-bit `vld1_*_x4`: its `arm_neon.h` reads them out of a
+union of 128-bit registers. 11.5 is right, `vld1q_*_x4` always was. Ubuntu 22.04 ships 11.4, and the Linux
+ARM releases are built there. When an ARM failure does not reproduce under QEMU, use the exact compiler of
+the runner: the cross packages of the older Ubuntu can be unpacked with `dpkg -x`, `-B` names the assembler.
+
+**Release binaries are AVX2 builds** (`GGML_NATIVE=OFF`), so a kernel behind
+`#if __AVX512VNNI__` reaches nobody who downloads one. `arch/x86/repack-variants.h`
+compiles a file again per instruction set and picks at run time. Measure with
+`-DGGML_NATIVE=OFF -DGGML_AVX2=ON`, not with the developer's native build (a ggml built
+alone also needs `-DGGML_MAX_NAME=128`, or its tensors have another layout), and use
+`GGML_REPACK_X86_LEVEL=0|1` to run what a lesser CPU gets (ctest does). Such a file must
+not leave shared inline functions behind that older CPUs could end up with:
+`nm -C <object> | grep " [WV] "` should list only renamed names.
+
+K-quants with 8 columns or more go to upstream's `tiled/` before tinyBLAS sees them. A
+panel kernel for them in `sgemm.cpp` is dead code, and on plain AVX2 a kernel with
+transposed activations was no faster than upstream's: neither was kept.
+
+**Two processes at once** used to take over 20 times as long as one, not twice: each waited
+in OpenMP barriers for threads that the other had pushed off the cores. `ggml_barrier()` now spins
+for some 50 µs and then sleeps on a futex. The spin count is measured: 200 rounds made one process 20 %
+slower, 20,000 made two processes 80 % slower than 2,000. What still spins is libgomp between graphs;
+`OMP_WAIT_POLICY=passive` stops that too (8 → 5 s for two) and costs one process next to nothing.
+
+**The leftover rows matter most.** A convolution is a product with one row per
+output sample, so three of four lengths took the slow path: Kokoro spent
+4.6 of 13 s there. If a convolution runs at a third of the speed of the
+one before it, look at the length first.
+
+sin/cos are computed in double precision and are within 0.561 units in the last
+place (glibc: 0.560). Products with leftover rows are summed in another order, so
+samples change by rounding. A sentence of Kokoro differs from the old output by
+38 dB, which looks like a fault and is not: against a build that computes these
+products in double precision, old is at 35.1 dB and new at 34.9. Kokoro adds its
+pitch up over time, so a rounding difference becomes a phase drift.
+
+Quantized products react more strongly: activations are rounded to 8 bits before every
+product, so a difference in the last digit moves some of them by a whole step.
+Irodori Q4_K is 13.2 dB from the double-precision build before and after; Kokoro Q8_0
+may give a sound one frame more or less. **Compare such changes with an exact build,
+never with the old output**, and read the audio back.
+
 ### Bump procedure
 
 ```bash
@@ -8204,8 +8266,8 @@ diff /tmp/patches-before.txt /tmp/patches-after.txt
 ```
 
 Anything that disappears from the diff is a patch ggml's master
-silently overwrote — re-apply from this list. The five patches above
-are the full inventory as of 2026-05-05. Note that (1) and (5) are
+silently overwrote — re-apply from this list. Of the patches above,
+(1)–(5) are the full inventory as of 2026-05-05; (6) is from 2026-12-25. Note that (1) and (5) are
 **coupled**: applying one without the other crashes kokoro F16 CPU at
 `ggml_backend_sched_split_graph`. Always re-apply them together.
 

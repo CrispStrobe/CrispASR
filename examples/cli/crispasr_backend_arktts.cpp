@@ -17,7 +17,7 @@ public:
         cp.n_threads = p.n_threads;
         cp.verbosity = p.no_prints ? 0 : (p.verbose ? 2 : 1);
         cp.use_gpu = p.use_gpu;
-        cp.temperature = p.temperature;
+        cp.temperature = temperature(p);
         cp.seed = p.seed;
         cp.max_tokens = 512;
         ctx_ = arktts_init_from_file(p.model.c_str(), cp);
@@ -53,7 +53,7 @@ public:
     std::vector<float> synthesize(const std::string& text, const whisper_params& p) override {
         if (!ctx_)
             return {};
-        arktts_set_temperature(ctx_, p.temperature);
+        arktts_set_temperature(ctx_, temperature(p));
         arktts_set_seed(ctx_, p.seed);
         if (p.max_new_tokens_explicit && p.max_new_tokens > 0) {
             arktts_set_max_new_tokens(ctx_, p.max_new_tokens);
@@ -71,6 +71,12 @@ public:
     ~ArkTtsBackend() override { release(); }
 
 private:
+    // The model is trained to be sampled; greedy, it can run on after the last word. So 0 counts only if asked for.
+    static float temperature(const whisper_params& p) {
+        return p.temperature > 0.0f || p.temperature_explicit ? p.temperature
+                                                              : arktts_context_default_params().temperature;
+    }
+
     void release() {
         if (ctx_) {
             arktts_free(ctx_);

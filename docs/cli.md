@@ -228,7 +228,7 @@ document (issue #228).
 | Flag | Meaning |
 |---|---|
 | `--vad` | Enable Silero VAD. Auto-downloads Silero v6.3 `ggml-silero-v6.3.0.bin` (~885 KB) to `~/.cache/crispasr/` on first use. `-vm silero-v6.2` selects the previous default |
-| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `webrtc`, `whisper-vad` (default: auto) |
+| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `euphon`, `silero+euphon`, `webrtc`, `whisper-vad` (default: auto) |
 | `-vt F` | VAD threshold (default 0.5) |
 | `-vspd N` | VAD min speech duration (ms, default 250) |
 | `-vsd N` | VAD min silence duration (ms, default 100) |
@@ -250,6 +250,47 @@ document (issue #228).
 | `--att-context L,R` | Parakeet/canary local-attention window as `"L,R"` encoder frames (~80 ms each) — true windowed attention (O(T·window) memory, NeMo `rel_pos_local_attn`); `"-1,-1"` = full attention |
 | `--hikari-stride N` | Hikari streaming strided encoder refresh interval (default: `16` strided, `0` = exact sliding baseline; alias `--hikari-refresh-stride`) |
 | `--sensitivity conservative\|balanced\|aggressive` | Named bundle of the four whisper fallback thresholds (`-et`, `-lpt`, `-nth`, temperature step). `balanced` is the shipped default and always a no-op. See below |
+
+#### Euphon VAD-R and music
+
+`-vm euphon` loses less speech under loud music than the default Silero, and takes more
+music for speech. `-vm silero+euphon` runs both and averages their probabilities: it loses
+less speech than Silero under loud music and rarely takes music alone for speech. 64 instrumental
+tracks (MUSAN, 30 s each), alone and under LibriSpeech sentences, all at the default
+threshold, in 10 ms steps:
+
+| Speech missed / music or silence taken for speech | Silero v6.3 | Euphon | Both |
+|---|---|---|---|
+| Speech, no music | 4.5 % / 0.0 % | 6.0 % / 0.0 % | 4.8 % / 0.0 % |
+| Music 10 dB below the speech | 7.1 % / 0.5 % | 6.7 % / 0.9 % | 6.5 % / 0.3 % |
+| Music as loud as the speech | 14.5 % / 2.0 % | 9.0 % / 6.5 % | 10.4 % / 2.5 % |
+| Music 5 dB above the speech | 36.1 % / 2.3 % | 15.4 % / 12.8 % | 23.7 % / 4.0 % |
+| Music alone | – / 0.2 % | – / 11.6 % | – / 0.8 % |
+
+Averaging was chosen on 35 other tracks. MUSAN is also among Euphon's training data, so
+other music may give it more trouble.
+
+Word error rate of the transcripts, on 40 recordings of 40 s made the same way (1,812 words):
+
+| Recogniser | Audio | Silero v6.3 | Euphon | Both |
+|---|---|---|---|---|
+| Parakeet TDT 0.6B v3, Q4_K | Speech, no music | 3.8 % | 4.0 % | 3.9 % |
+| | Music as loud as the speech | 8.2 % | 8.8 % | 7.9 % |
+| | Music 5 dB above the speech | 22.7 % | **13.3 %** | 19.3 % |
+| Whisper tiny.en | Speech, no music | 10.8 % | 11.1 % | 11.8 % |
+| | Music as loud as the speech | 35.8 % | 37.7 % | 37.1 % |
+| | Music 5 dB above the speech | 61.8 % | 60.4 % | 59.9 % |
+
+Only the differences with Parakeet and the loudest music are larger than chance (95 %
+intervals against Silero: Euphon 6.3 to 13.0 points better, both 0.8 to 6.2). On the music
+alone, Whisper wrote something like "(gentle music)" for 1 of 40 recordings with Silero, 8
+with both and 26 with Euphon; Parakeet wrote a word like "Yeah." for 2, 3 and 8.
+
+So: Euphon if people talk under loud music and the recogniser is a good one, both together if
+there are also long passages of music alone, Silero for everything else.
+
+A path works for the pair as well, here and in the C API and the bindings:
+`-vm ggml-silero-v6.3.0.bin+euphon-vad-r-q8_0.gguf`.
 
 #### `--sensitivity` — the four decode thresholds as one knob
 

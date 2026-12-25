@@ -20,7 +20,7 @@
 #     manifest schema validation + driver unit tests
 #     also: fast Python unit tests (backend_config, driver_smoke)
 #
-#   Tier 0.5 — unit-tests (no network, no model, <10 s):
+#   Tier 0.5 — unit tests (no network, no model, <10 s):
 #     all no-model Python tests in tests/ (test_backend_config.py, etc.)
 #
 #   Tier 1 — preflight dry-run (HF API, no download, ~5 s):
@@ -123,28 +123,29 @@ jobs:
   # Tier 0: schema + parser smoke test. Runs in <2 seconds with no
   # binary, no model, no network — so the per-backend matrix below
   # never even spawns if the manifest is malformed.
-  smoke:
-    if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-      - name: Run driver smoke test
-        run: python tests/regression/test_driver_smoke.py
-
   # Tier 0.5: no-model Python unit tests. Validates backend config
   # invariants and other source-level assertions that don't require a
   # built binary or a model download. Runs in <10 s.
-  unit-tests:
+  # The driver smoke test, these unit tests and the choice of backends share one
+  # job. They take seconds each, but every job waits for its own runner, and the
+  # backend jobs below cannot even queue before all of them are through.
+  checks:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      granite5: ${{ steps.pick.outputs.granite5 }}
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: recursive
+          fetch-depth: 0
+      - name: Run driver smoke test
+        run: python tests/regression/test_driver_smoke.py
       # tests/test_python_chat.py imports python/crispasr/_binding.py, which
       # imports numpy at module scope — without it those cases ERROR rather than
       # skip, and unittest's non-zero exit fails the step. The job never got
@@ -202,23 +203,9 @@ jobs:
           python -m pytest tests/test_perf_baseline_compare.py -v || \
           python tests/test_perf_baseline_compare.py -v
 
-  # Which backends this run tests: nightly/dispatch = the full list in
-  # tests/regression/nightly_matrix.json; push/PR = the subset the changed
-  # files can affect (empty -> the regression job is skipped).
-  select:
-    if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      matrix: ${{ steps.pick.outputs.matrix }}
-      granite5: ${{ steps.pick.outputs.granite5 }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
+      # Which backends this run tests: nightly/dispatch = the full list in
+      # tests/regression/nightly_matrix.json; push/PR = the subset the changed
+      # files can affect (empty -> the regression job is skipped).
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
@@ -276,7 +263,6 @@ jobs:
   preflight:
     # Granite-only replay checks its own immutable model/reference inputs.
     if: "${{ (inputs.granite5_only != true) && github.event.pull_request.draft != true }}"
-    needs: [smoke, unit-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -301,8 +287,8 @@ jobs:
   # Kaggle rebake lands in cstr/crispasr-regression-fixtures.
   #
   # Nightly / dispatch run every backend in tests/regression/nightly_matrix.json;
-  # push / PR run only the affected subset chosen by the `select` job.
-  # (Previously skipped on `pull_request` — PRs only got smoke + unit-tests +
+  # push / PR run only the affected subset chosen by the `checks` job.
+  # (Previously skipped on `pull_request` — PRs only got the model-free tests +
   # preflight, which run in <5 minutes total. Full matrix runs
   # nightly + on manual workflow_dispatch.
   #
@@ -313,8 +299,8 @@ jobs:
   # 14 GB ubuntu-latest scratch should go through the weekly Kaggle
   # full-sweep job (`tools/test-all-backends.py` on a Kaggle kernel) instead.
   granite5:
-    needs: [smoke, unit-tests, select]
-    if: "${{ (needs.select.outputs.granite5 == 'true') && github.event.pull_request.draft != true }}"
+    needs: checks
+    if: "${{ (needs.checks.outputs.granite5 == 'true') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -329,6 +315,10 @@ jobs:
           bash tools/ci-apt.sh update
           bash tools/ci-apt.sh install -y ninja-build libopenblas-dev
           python -m pip install 'numpy<3' 'gguf==0.17.1' 'huggingface_hub>=0.36,<2'
+      - uses: ./.github/actions/ccache
+        with:
+          key: regression-granite5
+
       - name: Build public CPU surfaces and stage probe
         run: |
           uptime
@@ -363,8 +353,8 @@ jobs:
     # preflight used to skip every backend (Sep 13, 15, 16, 17 tested nothing).
     # Preflight still runs and reports on its own; each backend job fails on
     # its own download if an artifact is really gone.
-    needs: [smoke, unit-tests, select]
-    if: "${{ (needs.select.outputs.matrix != '[]' && needs.select.outputs.matrix != '') && github.event.pull_request.draft != true }}"
+    needs: checks
+    if: "${{ (needs.checks.outputs.matrix != '[]' && needs.checks.outputs.matrix != '') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -373,7 +363,7 @@ jobs:
       matrix:
         # Full list: tests/regression/nightly_matrix.json (heavy backends go
         # through the Kaggle full sweep instead). Push/PR get the affected subset.
-        backend: ${{ fromJSON(needs.select.outputs.matrix) }}
+        backend: ${{ fromJSON(needs.checks.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -404,6 +394,12 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: huggingface-cli login --token "$HF_TOKEN" --add-to-git-credential 2>/dev/null || true
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: regression
+          # Every backend builds the same program.
+          save: ${{ strategy.job-index == 0 }}
 
       - name: Configure + build crispasr-cli (+ crispasr-diff for full-diff backends)
         run: |

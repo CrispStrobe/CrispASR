@@ -17,9 +17,15 @@ struct Stats {
     bool eos = false;
 };
 
-// Find a unique longest suffix close to the expected draft position. A miss
-// costs one ordinary target step. Never guess which repeated phrase to use.
+// Where to resume the draft once `out` has left it. `expected` skips one draft
+// token per emitted one, which is right after a substitution. In order:
+//  1. the longest match of 2 to 4 tokens ending within 8 of `expected`, the
+//     nearest one if several tie;
+//  2. the last emitted token within 3 of `expected`, nearest first;
+//  3. `expected` itself.
+// A wrong guess wastes proposals, never correctness: the target decides.
 inline size_t align_suffix(const Tokens& out, const Tokens& draft, size_t expected) {
+    const auto distance = [&](size_t end) { return end > expected ? end - expected : expected - end; };
     const size_t lo = expected > 8 ? expected - 8 : 0;
     if (lo > draft.size())
         return draft.size();
@@ -29,14 +35,20 @@ inline size_t align_suffix(const Tokens& out, const Tokens& draft, size_t expect
         size_t n = 0;
         while (n < 4 && n < end && n < out.size() && out[out.size() - 1 - n] == draft[end - 1 - n])
             ++n;
-        if (n > best) {
+        if (n > best || (n == best && n > 1 && distance(end) < distance(cursor))) {
             best = n;
             cursor = end;
-        } else if (n == best) {
-            cursor = draft.size();
         }
     }
-    return cursor;
+    if (best > 1 || expected >= draft.size() || out.empty())
+        return cursor;
+    for (size_t step = 1; step <= 3; ++step) {
+        if (expected + step <= draft.size() && draft[expected + step - 1] == out.back())
+            return expected + step;
+        if (expected > step && draft[expected - step - 1] == out.back())
+            return expected - step;
+    }
+    return expected;
 }
 
 // Prefill has cached the prompt and predicted first. K includes the one

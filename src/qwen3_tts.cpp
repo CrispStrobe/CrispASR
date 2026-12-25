@@ -859,6 +859,7 @@ struct qwen3_tts_context {
     int vp_active = -1; // index into vp_names; -1 = none selected
 
     int language_id = -1;   // codec language id (-1 = auto / nothink path)
+    int dialect_id = 0;     // of the selected speaker, see qwen3_tts_output_language()
     bool xvec_only = false; // ECAPA-only, skip ref codes (cross-lingual)
 
     std::string model_path;
@@ -901,6 +902,13 @@ struct qwen3_tts_context {
     // style control). See issue #91.
     std::string runtime_cv_style_instruct;
 };
+
+// The codec language token of the prompt, <= 0 for none. A speaker with a Chinese dialect speaks it when Chinese or no
+// language is asked for (modeling_qwen3_tts.py:2118-2122).
+static int qwen3_tts_output_language(const qwen3_tts_context* c) {
+    const int chinese = 2055;
+    return c->dialect_id > 0 && (c->language_id <= 0 || c->language_id == chinese) ? c->dialect_id : c->language_id;
+}
 
 // The device that holds the codec weights when the codec runs on a GPU.
 static ggml_backend_t qwen3_tts_codec_device(const qwen3_tts_context* c) {
@@ -3400,10 +3408,11 @@ bool build_icl_prefill_embeds(qwen3_tts_context* c, const std::string& syn_text,
 
     // ---- codec_input_embedding: sentinels + spk + pad/bos ----
     std::vector<int32_t> codec_prefill;
-    if (c->language_id <= 0) {
+    const int language_id = qwen3_tts_output_language(c);
+    if (language_id <= 0) {
         codec_prefill = {(int32_t)hp.codec_nothink_id, (int32_t)hp.codec_think_bos_id, (int32_t)hp.codec_think_eos_id};
     } else {
-        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)c->language_id,
+        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)language_id,
                          (int32_t)hp.codec_think_eos_id};
     }
     int32_t codec_pad_bos[2] = {(int32_t)hp.codec_pad_id, (int32_t)hp.codec_bos_id};
@@ -3600,10 +3609,11 @@ bool build_customvoice_prefill_embeds(qwen3_tts_context* c, const std::string& s
 
     // ---- codec_input_emb: [codec_prefill | spk | pad | bos] ----
     std::vector<int32_t> codec_prefill;
-    if (c->language_id <= 0) {
+    const int language_id = qwen3_tts_output_language(c);
+    if (language_id <= 0) {
         codec_prefill = {(int32_t)hp.codec_nothink_id, (int32_t)hp.codec_think_bos_id, (int32_t)hp.codec_think_eos_id};
     } else {
-        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)c->language_id,
+        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)language_id,
                          (int32_t)hp.codec_think_eos_id};
     }
     int32_t codec_pad_bos[2] = {(int32_t)hp.codec_pad_id, (int32_t)hp.codec_bos_id};
@@ -3820,10 +3830,11 @@ bool build_voicedesign_prefill_embeds(qwen3_tts_context* c, const std::string& i
 
     // ---- codec_input_emb: [codec_prefill | pad | bos] (NO speaker frame) ----
     std::vector<int32_t> codec_prefill;
-    if (c->language_id <= 0) {
+    const int language_id = qwen3_tts_output_language(c);
+    if (language_id <= 0) {
         codec_prefill = {(int32_t)hp.codec_nothink_id, (int32_t)hp.codec_think_bos_id, (int32_t)hp.codec_think_eos_id};
     } else {
-        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)c->language_id,
+        codec_prefill = {(int32_t)hp.codec_think_id, (int32_t)hp.codec_think_bos_id, (int32_t)language_id,
                          (int32_t)hp.codec_think_eos_id};
     }
     int32_t codec_pad_bos[2] = {(int32_t)hp.codec_pad_id, (int32_t)hp.codec_bos_id};
@@ -6127,7 +6138,7 @@ static qwen3_tts_capture::Metadata qwen3_tts_make_capture_metadata(const qwen3_t
     metadata.greedy = crispasr_env::get("CRISPASR_QWEN3_TTS_GREEDY") != nullptr;
     const char* skip_ref = crispasr_env::get("CRISPASR_QWEN3_TTS_SKIP_REF_DECODE");
     metadata.skip_reference_decode = !skip_ref || skip_ref[0] != '0';
-    metadata.language_id = ctx->language_id;
+    metadata.language_id = qwen3_tts_output_language(ctx);
     return metadata;
 }
 
@@ -6302,7 +6313,9 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_from_file(const char* path_m
         }
 
         // Output-language table (name → codec_language_id) for
-        // qwen3_tts_set_language_by_name. Optional — older GGUFs lack it.
+        // qwen3_tts_set_language_by_name. Older GGUFs lack it, the published
+        // 0.6B Base one included, and ignored every language they were asked
+        // for. All released checkpoints have the same ids, so take those.
         hp.codec_language_names = core_gguf::kv_str_array(g, "qwen3tts.codec_language_names");
         {
             int64_t k = gguf_find_key(g, "qwen3tts.codec_language_ids");
@@ -6311,6 +6324,11 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_from_file(const char* path_m
                 const auto* d = (const uint32_t*)gguf_get_arr_data(g, k);
                 hp.codec_language_ids.assign(d, d + n);
             }
+        }
+        if (hp.codec_language_names.empty() && hp.vocab_size == 3072 && hp.codec_think_id == 2154) {
+            hp.codec_language_names = {"chinese", "english",  "german", "italian", "portuguese",
+                                       "spanish", "japanese", "korean", "french",  "russian"};
+            hp.codec_language_ids = {2055, 2050, 2053, 2070, 2071, 2054, 2058, 2064, 2061, 2069};
         }
 
         auto tok = core_gguf::kv_str_array(g, "tokenizer.ggml.tokens");
@@ -7095,24 +7113,11 @@ extern "C" int qwen3_tts_set_speaker_by_name(struct qwen3_tts_context* ctx, cons
     free(row);
     ctx->active_speaker_name = ctx->hp.spk_names[idx];
 
-    // Dialect override: if this speaker carries one and the active
-    // synthesis language is auto OR Chinese, route to the dialect's
-    // codec_language_id token. Mirrors modeling_qwen3_tts.py:2118-2122.
-    if (idx < (int)ctx->hp.spk_dialect_token_ids.size()) {
-        uint32_t dialect_tok = ctx->hp.spk_dialect_token_ids[idx];
-        if (dialect_tok > 0) {
-            // Only override when language is auto or Chinese (id≈2055).
-            // We don't have a name→id map at runtime, so check
-            // language_id <= 0 (auto) — Chinese override happens in
-            // a follow-up if the user explicitly set Chinese.
-            if (ctx->language_id <= 0) {
-                ctx->language_id = (int)dialect_tok;
-                if (ctx->params.verbosity >= 1) {
-                    fprintf(stderr, "qwen3_tts: speaker '%s' carries dialect override → language_id=%d\n",
-                            ctx->hp.spk_names[idx].c_str(), ctx->language_id);
-                }
-            }
-        }
+    // A Chinese dialect some speakers carry; used by qwen3_tts_output_language().
+    ctx->dialect_id = idx < (int)ctx->hp.spk_dialect_token_ids.size() ? (int)ctx->hp.spk_dialect_token_ids[idx] : 0;
+    if (ctx->dialect_id > 0 && ctx->params.verbosity >= 1) {
+        fprintf(stderr, "qwen3_tts: speaker '%s' carries dialect override (language_id=%d)\n",
+                ctx->hp.spk_names[idx].c_str(), ctx->dialect_id);
     }
 
     if (ctx->params.verbosity >= 1) {

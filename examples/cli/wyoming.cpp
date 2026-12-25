@@ -587,7 +587,9 @@ static void wyoming_handle_connection(socket_t fd) {
                 // Art. 50(4): audible AI disclosure, prepended in the NEUTRAL
                 // voice. Not opt-out-able here — see the file header.
                 if (marking.apply_spoken_disclaimer && !pcmf32.empty()) {
-                    crispasr_tts_prepend_disclaimer(pcmf32, g_backend, rp);
+                    whisper_params disclaimer_params = rp;
+                    disclaimer_params.tts_text = synth_text; // for its language
+                    crispasr_tts_prepend_disclaimer(pcmf32, g_backend, disclaimer_params);
                     if (clone_decision.is_clone) {
                         crispasr_consent::emit(
                             "CONSENT", ts,

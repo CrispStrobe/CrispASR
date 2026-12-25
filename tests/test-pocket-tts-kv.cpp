@@ -1,6 +1,7 @@
 // The Pocket-TTS backbone step over a cache that stays on the backend must give the bits of the step that uploads
 // the host cache every time. Tiny random weights; no model download.
 #include "../src/pocket_tts.cpp"
+#include "core/ggml_cpu_backend.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -132,9 +133,13 @@ TEST_CASE("Pocket-TTS reads a batch of positions like one at a time", "[unit][po
     const std::vector<float> single = decode(1, in), batched = decode(n_batch, in);
     REQUIRE(single.size() == (size_t)(n_after + 1) * 32);
     REQUIRE(batched.size() == single.size());
+    // The kernels for one row and for several may add up in another order. The outputs are a few units large.
+    float largest = 1.0f;
+    for (float v : single)
+        largest = std::max(largest, std::fabs(v));
     for (size_t i = 0; i < single.size(); i++) {
-        CAPTURE(i);
-        REQUIRE(std::fabs(single[i] - batched[i]) < 1e-4f);
+        CAPTURE(i, largest);
+        REQUIRE(std::fabs(single[i] - batched[i]) < 1e-4f * largest);
     }
     // Every position of the batch counts.
     std::vector<float> other = in;

@@ -1324,6 +1324,18 @@
       "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
     },
     {
+      "name": "audar-asr-v1-flash-q8_0",
+      "backend_id": "qwen3",
+      "gguf": {"repo": "cstr/audar-asr-v1-flash-GGUF", "revision": "2aff33fe60bd2fea952133b944c2533921a9c1af", "file": "audar-asr-v1-flash-q8_0.gguf", "approx_size_mb": 1007},
+      "skip_diff": true,
+      "cli_extra_args": ["--backend", "qwen3"],
+      "_validation_note": "audarai/Audar-ASR-V1-Flash (AudarAI Open License 1.0, Qwen3-ASR-0.6B Arabic fine-tune). F16: all 27 crispasr-diff stages pass on jfk and one FLEURS ar_eg clip vs fp32 qwen_asr; f16/q8_0/q4_k give the jfk text with auto-detect and -l en. See hf_readmes/audar-asr-v1-flash-GGUF.md.",
+      "sample": "samples/jfk.wav",
+      "expected_transcript": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+      "expected_transcript_source": "Human transcript of samples/jfk.wav (JFK inaugural address), not a model capture.",
+      "transcript_tolerance": {"cer_max": 0.1, "wer_max": 0.1}
+    },
+    {
       "name": "thewhisper-large-v3-turbo-q4_k",
       "backend_id": "whisper",
       "gguf": {"repo": "cstr/thewhisper-large-v3-turbo-GGML", "revision": "6ca65424f45f7b73365e2808cfa74d7d62cc3be8", "file": "thewhisper-large-v3-turbo-q4_k.bin", "approx_size_mb": 474},

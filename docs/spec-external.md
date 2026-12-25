@@ -65,7 +65,8 @@ runner has no downloads and checks the exact pinned files again after the
 run. The test-only shared probe links the three native backends. Qwen's
 normal prefill/greedy API retains its last-logit-row optimization; its
 separate verifier returns all 1–32 rows and overwrites rejected KV positions.
-On CPU it runs three rows per graph and one attention query per row, so its
+On CPU it runs as many rows per graph as the kernels keep exact (three with the
+pinned ggml on x86) and one attention query per row, so its
 logits equal one-row greedy [bit for bit](validation/spec-qwen-exact-rows-20261224.md).
 Cohere uses the existing shadow verifier and reuses prompt KV. Both use a
 single clip and forced English or German; no beam, bias, timestamps,
