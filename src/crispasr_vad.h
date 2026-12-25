@@ -149,8 +149,13 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                                                               const crispasr_vad_options& opts,
                                                               bool* out_load_failed = nullptr);
 
-// True if this is Euphon VAD-R: "euphon" in the file name, or a GGUF file of that
-// architecture under any name.
+// "silero.bin+euphon.gguf" (in either order): Silero and Euphon VAD-R together, the
+// mean of their probabilities. False if `path` is anything else, such as a single
+// file with a "+" in its name. The outputs may be null.
+bool crispasr_vad_split_pair(const std::string& path, std::string* silero, std::string* euphon);
+
+// True if this is Euphon VAD-R, alone or with Silero: "euphon" in the file name, or a
+// GGUF file of that architecture under any name.
 bool crispasr_vad_model_is_euphon(const std::string& path);
 
 // The Euphon VAD-R model of this file, or null if it cannot be loaded. The last one

@@ -853,7 +853,7 @@ their silence threshold.
 #### Turns decided by a model (`semantic_vad`)
 
 A fixed silence either cuts people off in a pause or makes them wait. With an Euphon
-VAD-R model (`--vad -vm euphon`, or only `-vm euphon`; `session.created` then has
+VAD-R model (`--vad -vm euphon`, or only `-vm euphon`, or `silero+euphon`, of which it uses the Euphon part; `session.created` then has
 `"semantic_vad_available": true`) a client can let the model decide when the user has
 finished, in OpenAI's form:
 

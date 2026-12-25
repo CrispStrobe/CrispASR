@@ -33,10 +33,15 @@ when the model is loaded; new keys and values are appended to a cache with spare
 every call; keys come in multiples of 16, for ggml's fast matrix products; the Fourier transforms are matrix products
 too; GELU without `erff()`.
 
-**Music:** it loses less speech under loud music than Silero but takes more music for speech, 18 % of the time on
-instrumental music alone against 0.2 %. Table in `docs/cli.md`. The original model does the same.
+**Music:** it loses less speech under loud music than Silero but takes more music for speech, 12 % of the time on
+instrumental music alone against 0.2 %. The original model does the same. `-vm silero+euphon` (or
+`silero.bin+euphon.gguf` as a path, wherever a VAD model is taken) averages the two probabilities: with music 5 dB
+above the speech it misses 24 % of the speech, Silero 36 %, and takes 0.8 % of music alone for speech. Averaging was
+chosen on 35 tracks and measured on 64 others; table in `docs/cli.md`. In transcripts it matters only there and with a
+recogniser that copes: Parakeet v3 has 22.7 % word errors with Silero, 13.3 % with Euphon, 19.3 % with both; with less
+music, or with Whisper tiny.en, the differences are within chance.
 
-Not run: real Arm hardware, macOS, Windows, a comparison of transcripts on recordings with music.
+Not run: real Arm hardware, macOS, Windows.
 
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 

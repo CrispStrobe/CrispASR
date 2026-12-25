@@ -5020,6 +5020,12 @@ struct whisper_vad_context {
     // of the above are used.
     std::shared_ptr<euphon_vadr_model> euphon_model; // outlives the stream
     std::unique_ptr<euphon_vadr_stream, void (*)(euphon_vadr_stream*)> euphon{nullptr, euphon_vadr_stream_free};
+
+    // Both ("silero.bin+euphon.gguf"): the mean of the two probabilities, one per
+    // Euphon frame, with the last Silero window that was complete by its end.
+    std::unique_ptr<whisper_vad_context, void (*)(whisper_vad_context*)> silero{nullptr, whisper_vad_free};
+    std::vector<float> silero_rest; // samples after the last complete window
+    float silero_prob = -1.0f;      // of that window; -1 = none yet
 };
 
 bool crispasr_silero_enable_context(struct whisper_vad_context* ctx) {
@@ -5340,6 +5346,12 @@ struct whisper_vad_context* whisper_vad_init_from_file_with_params(const char* p
         if (!vctx->euphon) {
             CRISPASR_LOG_ERROR("%s: failed to load VAD model '%s'\n", __func__, path_model);
             return nullptr;
+        }
+        std::string silero;
+        if (crispasr_vad_split_pair(path_model, &silero, nullptr)) {
+            vctx->silero.reset(whisper_vad_init_from_file_with_params(silero.c_str(), params));
+            if (!vctx->silero)
+                return nullptr;
         }
         vctx->n_window = EUPHON_VADR_HOP;
         vctx->n_context = 0;
@@ -5700,6 +5712,36 @@ struct whisper_vad_context* whisper_vad_init_with_params(struct whisper_model_lo
     return vctx;
 }
 
+static bool whisper_vad_detect_speech_impl(struct whisper_vad_context* vctx, const float* samples, int n_samples,
+                                           bool reset);
+
+// Averages Silero's probabilities into the Euphon ones in vctx->probs.
+static bool whisper_vad_mix_silero(struct whisper_vad_context* vctx, const float* samples, int n_samples, bool reset) {
+    std::vector<float>& audio = vctx->silero_rest;
+    if (reset) {
+        audio.clear();
+        vctx->silero_prob = -1.0f;
+    }
+    const int before = (int)audio.size();
+    audio.insert(audio.end(), samples, samples + n_samples);
+    const int window = vctx->silero->n_window;
+    const int n_done = (int)audio.size() / window;
+    // No probability yet means no window yet, so its state is still to be reset.
+    if (n_done > 0 && !whisper_vad_detect_speech_impl(vctx->silero.get(), audio.data(), n_done * window,
+                                                      /*reset=*/vctx->silero_prob < 0.0f))
+        return false;
+    for (size_t i = 0; i < vctx->probs.size(); i++) {
+        const int done = std::min(n_done, (before + (int)(i + 1) * vctx->n_window) / window);
+        const float p = done > 0 ? vctx->silero->probs[done - 1] : vctx->silero_prob;
+        if (p >= 0.0f)
+            vctx->probs[i] = 0.5f * (vctx->probs[i] + p);
+    }
+    if (n_done > 0)
+        vctx->silero_prob = vctx->silero->probs[n_done - 1];
+    audio.erase(audio.begin(), audio.begin() + n_done * window);
+    return true;
+}
+
 static bool whisper_vad_detect_euphon(struct whisper_vad_context* vctx, const float* samples, int n_samples,
                                       bool reset) {
     const int64_t t_start_us = ggml_time_us();
@@ -5718,6 +5760,8 @@ static bool whisper_vad_detect_euphon(struct whisper_vad_context* vctx, const fl
     if (ok) {
         for (const euphon_vadr_frame& f : frames)
             vctx->probs.push_back(f.vad);
+        if (vctx->silero)
+            ok = whisper_vad_mix_silero(vctx, samples, n_samples, reset);
     }
     vctx->t_vad_us = ggml_time_us() - t_start_us;
     return ok;
