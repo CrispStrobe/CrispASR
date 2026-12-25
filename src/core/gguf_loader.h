@@ -213,15 +213,14 @@ bool load_weights_fit(const char* path, ggml_backend_t backend, ggml_backend_t c
 //
 //   q4_0  generic 1.22-1.44x f32   ->  repacked 0.76-0.97x f32   (1.4-1.7x)
 //   q4_K  generic 1.83-3.02x f32   ->  repacked 0.48-0.66x f32   (3.2-5.6x)
-//   q8_0  generic 1.08-1.31x f32   ->  NO x86 repack kernel exists
+//   q8_0  generic 1.08-1.31x f32   ->  no x86 repack kernel at that time
 //
 // Reproduce with `crispasr-repack-probe`. Four things an adopter must know:
 //
-//  1. **q8_0 has no x86 repack kernel at all.** ggml_repack_get_optimal_repack_type
-//     gates GGML_TYPE_Q8_0 on NEON + dotprod/i8mm (or RISC-V), with no AVX2 or
-//     AVX-512 branch. Every q8_0 model in this tree therefore gains nothing from
-//     this path on x86 — it needs q4_0 or q4_K. On arm64 with dotprod, q8_0 does
-//     have a kernel, so this is an ISA-specific statement, not a general one.
+//  1. **The numbers above are old.** x86 has a q8_0 repack kernel since (AVX2, faster with
+//     VNNI, chosen at run time: ggml/src/ggml-cpu/arch/x86/repack-variants.h), and the
+//     generic path has got kernels for 8 columns and more (LEARNINGS.md, "ggml fork
+//     patches we carry", 6). Measure again before adopting this path for a model.
 //  2. **The repack buffer type's set_tensor dereferences tensor->extra
 //     unconditionally.** When it has no kernel for a given (type, shape, ISA) it
 //     leaves extra null, so writing such a tensor is a null dereference, not a

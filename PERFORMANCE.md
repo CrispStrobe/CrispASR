@@ -18,6 +18,18 @@ Products of 2048 × 2048 weights with 200 columns, billion multiply-adds per sec
 | Q4_0 | 91 | 338 | 441–455 |
 | F32, 27,481 rows (not a multiple of 4) | 38 | | 114 |
 
+Release binaries are AVX2 builds. They now choose the VNNI kernels at run time. dots.scribe
+mini, 11 s of speech, and Kokoro Q8_0, 5.7 s of audio, in such a build. Before = with the
+other changes of this section, the kernels fixed at compile time:
+
+| | before, s | after, s |
+|---|---:|---:|
+| dots.scribe Q8_0, CPU with AVX-512 VNNI | 27.7, 27.6 | 10.9, 11.4 |
+| dots.scribe Q4_K, CPU with AVX-512 VNNI | 15.0, 13.7 | 9.2, 9.7 |
+| Kokoro Q8_0, CPU with AVX-512 VNNI | 8.0, 7.8 | 6.5, 6.3 |
+| dots.scribe Q8_0, kernels for AVX-VNNI (same CPU) | 25.0, 18.2 | 12.4, 11.3 |
+| dots.scribe Q4_K, kernels for AVX-VNNI (same CPU) | 12.8, 13.2 | 10.8, 11.1 |
+
 - Q4_K files hold Q4_0 weights wherever a row is not a multiple of 256 long.
 - One column at a time, as in the decode loop of a language model, is as before: Zonos,
   which spends its time there, does not gain (81–96 s before, 85 s after the first of
@@ -30,7 +42,7 @@ Products of 2048 × 2048 weights with 200 columns, billion multiply-adds per sec
 - Irodori-TTS decodes long audio in pieces of 400 latent frames with 32 of context on
   each side. 22.4 s of audio in pieces is sample for sample the one-piece decode, at
   4.0 instead of 5.0 GB. 8 frames of context are enough; with 4 the seams show (60 dB).
-- The quantized kernels need VNNI: AVX2 alone keeps the old ones, and so do ARM and the
+- The quantized kernels need VNNI: CPUs with AVX2 alone keep the old ones, and so do ARM and the
   others. The rest applies everywhere, except the F32 products on RISC-V and POWER. Not run: ARM.
 
 ## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026

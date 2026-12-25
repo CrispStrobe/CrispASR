@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/ggml_cpu_backend.h"
+#include "ggml-cpu.h"
 #include "ggml.h"
 
 #include <algorithm>
@@ -76,12 +77,15 @@ TEST_CASE("ggml CPU: matrix product with any number of rows", "[unit][ggml-ops]"
 }
 
 TEST_CASE("ggml CPU: quantized product with many columns is the one with each column alone", "[unit][ggml-ops]") {
-    for (const ggml_type type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0}) {
+    for (const ggml_type type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q2_K, GGML_TYPE_Q3_K, GGML_TYPE_Q4_K,
+                                 GGML_TYPE_Q5_K, GGML_TYPE_Q6_K, GGML_TYPE_IQ4_XS, GGML_TYPE_IQ3_S, GGML_TYPE_IQ2_S}) {
+        const int64_t k = ggml_blck_size(type) * (ggml_blck_size(type) == 32 ? 3 : 2);
         for (const int threads : {1, 3, 4}) {
             for (const int64_t m : {31, 33, 64, 129, 143}) {
+                if (k > 96 && m == 64)
+                    continue;                          // the larger blocks take longer
                 for (const int64_t n : {8, 13, 259}) { // 259: more than one group of columns
                     Graph G;
-                    const int64_t k = 96;
                     ggml_tensor* f = G.random(GGML_TYPE_F32, k, m * 2);
                     ggml_tensor* a = ggml_new_tensor_3d(G.g, type, k, m, 2);
                     ggml_quantize_chunk(type, (const float*)f->data, a->data, 0, m * 2, k, nullptr);
@@ -108,6 +112,56 @@ TEST_CASE("ggml CPU: quantized product with many columns is the one with each co
                     CAPTURE(ggml_type_name(type), threads, m, n, worst);
                     REQUIRE(worst < 1e-4); // the products are of the size of sqrt(k)
                 }
+            }
+        }
+    }
+}
+
+TEST_CASE("ggml CPU: q8_K conversion equals its definition", "[unit][ggml-ops]") {
+    const auto convert = ggml_get_type_traits_cpu(GGML_TYPE_Q8_K)->from_float;
+    struct Block { // block_q8_K
+        float d;
+        int8_t qs[256];
+        int16_t bsums[16];
+    };
+    REQUIRE(sizeof(Block) == ggml_type_size(GGML_TYPE_Q8_K));
+    std::mt19937 rng{5};
+    std::normal_distribution<float> nd;
+    std::uniform_int_distribution<int> level(-254, 254);
+    for (int kind = 0; kind < 7; kind++) {
+        for (int round = 0; round < 40; round++) {
+            std::vector<float> x(2 * 256);
+            for (size_t i = 0; i < x.size(); i++)
+                x[i] = kind == 0   ? nd(rng)
+                       : kind == 1 ? (float)level(rng) / 2 // halves, for the direction of rounding
+                       : kind == 2 ? 0.0f
+                       : kind == 3 ? (level(rng) > 0 ? 3.0f : -3.0f) // the first of equal values counts
+                       : kind == 4 ? -std::fabs(nd(rng)) * 1e-20f
+                       : kind == 5 ? ((int)i == 7 * round ? -5.0f : 0.0f)
+                                   : nd(rng) * 1e20f;
+            if (kind == 1)
+                x[100] = x[300] = 127; // keeps the halves
+            Block out[2];
+            convert(x.data(), out, 512);
+            for (int b = 0; b < 2; b++) {
+                const float* v = x.data() + 256 * b;
+                float top = 0;
+                for (int i = 0; i < 256; i++)
+                    if (std::fabs(v[i]) > std::fabs(top))
+                        top = v[i];
+                const float scale = top != 0 ? -127.f / top : 0.f;
+                bool same = out[b].d == (top != 0 ? 1 / scale : 0.f);
+                for (int g = 0; g < 16; g++) {
+                    int sum = 0;
+                    for (int i = 16 * g; i < 16 * g + 16; i++) {
+                        const int q = (int)std::nearbyint(scale * v[i]); // halves to even
+                        same &= out[b].qs[i] == q;
+                        sum += q;
+                    }
+                    same &= top == 0 || out[b].bsums[g] == sum;
+                }
+                CAPTURE(kind, round, b);
+                REQUIRE(same);
             }
         }
     }

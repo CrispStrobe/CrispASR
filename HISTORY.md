@@ -1,7 +1,10 @@
 ## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
 
 - **Q8_0 and Q4_0 weights** run 3–6× faster where many columns are computed at once:
-  audio encoders, prompts, diffusion steps. Needs a CPU with VNNI and a build that uses it.
+  audio encoders, prompts, diffusion steps. Needs a CPU with VNNI.
+- **Release binaries** (AVX2 builds) now pick these kernels, and those for Q2_K to Q6_K, by the
+  CPU at run time: dots.scribe mini Q8_0 28 → 11 s, Q4_K 14 → 9.5 s. Q4_K and Q5_K have a new
+  kernel for CPUs with AVX-VNNI but no AVX-512.
 - **Convolutions** whose length is not a multiple of 4 took a path three times slower than
   the others. Fixed, with faster transposed copies, `im2col`, sine and transposed convolutions.
 - dots.scribe mini Q8_0 25 → 12 s, Kokoro 14.5 → 7 s, Irodori-TTS 21 → 14 s,

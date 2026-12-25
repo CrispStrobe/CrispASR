@@ -8189,7 +8189,7 @@ input on the CPU backend with patch (1) applied.
 
 ### 6. CPU kernels for convolutions and 8-bit weights (`ggml/src/ggml-cpu/`)
 
-Six speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
+Nine speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
 checks each against its definition, so **losing one shows only as lost speed**.
 4 threads, AVX-512:
 
@@ -8201,6 +8201,21 @@ checks each against its definition, so **losing one shows only as lost speed**.
 | im2col by rows | `ops.cpp` | threads interleave inside each row, bounds are tested per element | 1.3–2× |
 | threaded unary ops, vectorized sin/cos | `ggml-cpu.c`, `unary-ops.cpp` | SQR, SQRT, LOG, SIN, COS run on one thread, sin/cos through libm | 9× (sin) |
 | threaded conv_transpose_1d setup | `ops.cpp` | one thread permutes the kernel, then clears scratch memory it overwrites | up to 3× |
+| run-time variants of tinyBLAS and `tiled/` | `llamafile/sgemm-*.cpp`, `tiled/tiled-*.cpp`, `CMakeLists.txt` | an AVX2 build never uses VNNI | 3–4× (Q8_0), 2–2.5× (Q4_K–Q6_K) in AVX2 builds |
+| tiled AVX-VNNI | `tiled/tiled-kernel.cpp` | K-quants have no kernel for VNNI without AVX-512 | 1.4–1.6× (Q4_K, Q5_K, IQ4_XS); none for Q2_K, Q3_K, Q6_K |
+| vectorized q8_K | `arch/x86/quants.c` | activations for K-quants are converted one value at a time | 6× (0.43 → 2.6 billion/s) |
+
+**Release binaries are AVX2 builds** (`GGML_NATIVE=OFF`), so a kernel behind
+`#if __AVX512VNNI__` reaches nobody who downloads one. `arch/x86/repack-variants.h`
+compiles a file again per instruction set and picks at run time. Measure with
+`-DGGML_NATIVE=OFF -DGGML_AVX2=ON`, not with the developer's native build, and use
+`GGML_REPACK_X86_LEVEL=0|1` to run what a lesser CPU gets (ctest does). Such a file must
+not leave shared inline functions behind that older CPUs could end up with:
+`nm -C <object> | grep " [WV] "` should list only renamed names.
+
+K-quants with 8 columns or more go to upstream's `tiled/` before tinyBLAS sees them. A
+panel kernel for them in `sgemm.cpp` is dead code, and on plain AVX2 a kernel with
+transposed activations was no faster than upstream's: neither was kept.
 
 **The leftover rows matter most.** A convolution is a product with one row per
 output sample, so three of four lengths took the slow path: Kokoro spent
