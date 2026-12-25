@@ -5359,6 +5359,18 @@ catch_discover_tests(test-core-bpe
     PROPERTIES LABELS "unit;bpe"
 )
 
+# ─── test-outetts-text — core/outetts_text.h what OuteTTS is given to read ───
+# Punctuation tokens, numbers and transliteration. No model load, pure CPU.
+add_executable(test-outetts-text test-outetts-text.cpp)
+target_include_directories(test-outetts-text PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-outetts-text PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-outetts-text
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;outetts"
+)
+
 # ─── test-breeze-cfg — core/breeze_cfg.h bt2-tts guidance plan + combine ─────
 # Pins the prompt branches and the logits combine to upstream breeze-tts.
 # No model load, pure CPU.

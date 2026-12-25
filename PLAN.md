@@ -1287,14 +1287,9 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   document CLI/C ABI and test architecture-based autodetection; no claim
   of CUDA or description fidelity without measured evidence.
 
-- [ ] **VT07b — Remaining runtimes on whitespace-only text splitting (P3).**
-  OuteTTS needs the GPT-2 split rule; the Granite 3.x path has not been compared
-  with its published tokenizer. **DoD:** ids equal on the 8-language sentences.
-
-- [ ] **GM01 — Gemma 4 on E4B and a GPU (P2).** The fixes of 2026-12-24 were
-  measured on E2B, CPU only. **DoD:** `samples/ko-369.wav` and
-  `samples/paraformer_zh.wav` transcribed correctly with E4B, and with E2B on Metal
-  or CUDA.
+- [ ] **GM01 — Gemma 4 on a GPU (P2).** E2B and E4B are checked on the CPU
+  only. **DoD:** `samples/ko-369.wav` and `samples/paraformer_zh.wav` transcribed
+  correctly with E2B on Metal or CUDA.
 
 - [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
   short and multi-paragraph EN/DE/one additional supported language corpus;
