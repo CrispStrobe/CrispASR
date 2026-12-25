@@ -5776,6 +5776,21 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
+add_executable(test-cpu-snake test-cpu-snake.cpp)
+target_include_directories(test-cpu-snake PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-snake PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-snake
+    TEST_SPEC "[unit][snake]"
+    PROPERTIES LABELS "unit;vocoder"
+)
+
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
 target_include_directories(test-core-adaln PRIVATE
