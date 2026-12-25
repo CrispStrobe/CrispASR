@@ -1,0 +1,55 @@
+name: Publish MOSS JA v1.1 for issue 767
+on:
+  push:
+    branches: [publish/moss-ja-767]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.repository == 'CrispStrobe/CrispASR' && github.ref == 'refs/heads/publish/moss-ja-767'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Rebuild the tested files from pinned public inputs
+        run: |
+          set -eu
+          python -m pip install --no-cache-dir torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --no-cache-dir gguf==0.19.0 numpy==2.3.5 transformers==4.57.3 safetensors==0.8.0 huggingface_hub==0.36.2
+          hf download jaykwok/MOSS-Transcribe-Diarize-JA-NSFW model.safetensors tokenizer.json config.json processor_config.json --revision 5b2a5a1945f3c2904b47b00bbf055830473b7f06 --local-dir source
+          echo '407de92402e3fd778126a61b4d0b143eb135f9724c9dce3b2c83d23204325efb  source/model.safetensors' | sha256sum -c -
+          cmake -S . -B build -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target ggml -j4
+          g++ -std=c++17 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Iexamples -Iinclude -Isrc -Iggml/include examples/crispasr-quantize/main.cpp examples/common-ggml.cpp -Lbuild/ggml/src -Wl,-rpath,$PWD/build/ggml/src -lggml -lggml-base -lggml-cpu -o quantize
+          base=moss-transcribe-diarize-ja-nsfw-v1.1
+          python models/convert-moss-transcribe-diarize-to-gguf.py --input source --name MOSS-Transcribe-Diarize-JA-NSFW-v1.1 --output "$base-f16.gguf"
+          ./quantize "$base-f16.gguf" "$base-q8_0.gguf" q8_0
+          echo "847cbbff0901f3646b6a83c11e9cf9a9b32039ac7dfdde65d4865484402c401d  $base-f16.gguf" | sha256sum -c -
+          echo "0572cad43eee294ab2e08432293f4f5e06583876b9c3847d805d91bb76f2db70  $base-q8_0.gguf" | sha256sum -c -
+      - name: Publish both in one commit and check remote LFS metadata
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import hashlib, os
+          from huggingface_hub import HfApi, CommitOperationAdd
+          assert os.environ.get("HF_TOKEN"), "HF_TOKEN is missing"
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo = "cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF"
+          files = [f"moss-transcribe-diarize-ja-nsfw-v1.1-{q}.gguf" for q in ["f16","q8_0"]]
+          commit = api.create_commit(repo_id=repo, parent_commit="9c158943139066606b8bd9d1b0dd8857e90287da",
+              operations=[CommitOperationAdd(path_in_repo=f,path_or_fileobj=f) for f in files],
+              commit_message="Publish verified CrispASR f16 and Q8_0 conversions of jaykwok v1.1")
+          remote = {f.rfilename:f for f in api.model_info(repo,revision=commit.oid,files_metadata=True).siblings}
+          for path in files:
+              with open(path,"rb") as stream:
+                  assert remote[path].lfs.sha256 == hashlib.file_digest(stream,"sha256").hexdigest()
+          print(commit.commit_url)
+          PY
