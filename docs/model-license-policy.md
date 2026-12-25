@@ -124,3 +124,26 @@ and NOTICE, plus corrected card attribution/provenance, at immutable HF revision
 All five text files were anonymously downloaded and hashed; no weights changed.
 [Publication receipt](historical/omnivoice-license-notices-2026-10-22.json). These notices do
 not certify every downstream use or resolve every possible naming question.
+
+## AudarAI review, 2026-12-25
+
+Three releases, three different terms:
+
+- **Audar-ASR-V1-Flash** (revision `54274d39245beba38f30048128e231d4176bd91d`): AudarAI
+  Open License 1.0. Commercial use, quantizing and redistribution are allowed, without
+  user, revenue or field-of-use limits (sections 2.2 to 2.6). A redistributed copy needs
+  the license text, the notices and a statement that the files were modified, and must
+  not look like an official AudarAI release (section 5). It is no open-source license by
+  name, but asks nothing of users that needs an acceptance switch. Supported; the GGUF
+  repository carries the license text and the modification notice.
+- **Audar-ASR-V1-Turbo**: AudarAI Community License 1.0. Limits on staff, revenue,
+  funding and users, no hosted general model service, no high-risk use, and recipients
+  of converted files must accept the license first (sections 3, 5 and 8). Not added.
+- **Audar-ASR-V2-Edge** (revision `0a037b20106d57c1a5b22928ab9c77a9609c433f`): the card
+  names the Community License, while the repository's own `LICENSE` file grants "no
+  public, redistribution, or commercial license" and limits use to separately authorized
+  internal research. Not added until AudarAI says which one applies.
+
+Sources: [Open License](https://www.audarai.com/license/audarai-open-license-v1.0),
+[Community License](https://www.audarai.com/license/audarai-community-license-v1.0),
+[V2-Edge LICENSE](https://huggingface.co/audarai/Audar-ASR-V2-Edge/blob/0a037b20106d57c1a5b22928ab9c77a9609c433f/LICENSE).
