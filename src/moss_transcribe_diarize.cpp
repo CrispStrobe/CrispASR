@@ -13,6 +13,7 @@
 
 #include "core/beam_decode.h"
 #include "core/logit_sampler.h"
+#include "core/repetition_penalty.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -220,6 +221,7 @@ struct moss_diarize_context {
     int beam_size = 1;
     // #564 sampling for the beam_size == 1 path; temperature <= 0 = greedy.
     float temperature = 0.0f;
+    float repetition_penalty = 1.0f;
     int top_k = 0;
     float top_p = 1.0f;
     uint64_t seed = 0;
@@ -1418,6 +1420,9 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
             int dummy = 0;
             float* lg = moss_diarize_run_llm_kv(c, emb, n, prompt_len, &dummy, &vocab);
             std::free(emb);
+            // Each replay owns its generated suffix. Never penalize the audio prompt.
+            if (lg)
+                core_sampling::apply_repetition_penalty(lg, vocab, toks, n, c->repetition_penalty);
             return lg;
         };
         core_beam_decode::Config cfg;
@@ -1427,6 +1432,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
+        free(logits); // run_with_probs borrows the prefill buffer
         generated = std::move(br.tokens);
         logits = nullptr;
         if (!generated.empty() && generated.back() == (int)hp.im_end_id)
@@ -1439,6 +1445,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         sp.top_p = ctx->top_p;
         std::mt19937_64 rng(ctx->seed != 0 ? ctx->seed : (uint64_t)std::random_device{}());
         for (int step = 0; step < max_new; step++) {
+            core_sampling::apply_repetition_penalty(logits, vocab, generated, ctx->repetition_penalty);
             // NaN-robust argmax (see canary_qwen note): seed -inf, skip non-finite,
             // abort if the whole row is non-finite. Sampling (#564) also skips
             // non-finite logits and returns -1 for an all-non-finite row.
@@ -1544,6 +1551,11 @@ extern "C" void moss_diarize_set_hotwords(struct moss_diarize_context* ctx, cons
 extern "C" void moss_diarize_set_beam_size(struct moss_diarize_context* ctx, int beam_size) {
     if (ctx)
         ctx->beam_size = beam_size > 0 ? beam_size : 1;
+}
+
+extern "C" void moss_diarize_set_repetition_penalty(struct moss_diarize_context* ctx, float penalty) {
+    if (ctx)
+        ctx->repetition_penalty = std::isfinite(penalty) && penalty > 0.0f ? penalty : 1.0f;
 }
 
 extern "C" void moss_diarize_set_sampling(struct moss_diarize_context* ctx, float temperature, int top_k, float top_p,

@@ -15272,7 +15272,7 @@ CA_EXPORT int crispasr_session_set_min_p(crispasr_session* s, float min_p) {
 }
 
 // Set the repetition penalty (1.0 = no penalty). Honoured by
-// chatterbox.
+// chatterbox, tada and moss-diarize.
 CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float r) {
     if (!s)
         return -1;
@@ -15286,6 +15286,12 @@ CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float
 #ifdef CA_HAVE_TADA
     if (s->tada_ctx) {
         tada_set_repetition_penalty(s->tada_ctx, r);
+        touched++;
+    }
+#endif
+#ifdef CA_HAVE_MOSS_DIARIZE
+    if (s->moss_diarize_ctx) {
+        moss_diarize_set_repetition_penalty(s->moss_diarize_ctx, r);
         touched++;
     }
 #endif

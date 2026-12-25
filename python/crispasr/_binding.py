@@ -2896,7 +2896,11 @@ class Session(SessionExtras):
             raise RuntimeError(f"set_min_p failed (rc={rc})")
 
     def set_repetition_penalty(self, r: float) -> None:
-        """Set the repetition penalty (1.0 = no penalty). Honoured by chatterbox."""
+        """Set the repetition penalty for Chatterbox, TADA or MOSS diarization.
+
+        For MOSS this scales each distinct generated token once per step.
+        Use 1.10 for the Japanese fine-tune and 1.0 to disable it.
+        """
         if not hasattr(self._lib, "crispasr_session_set_repetition_penalty"):
             return
         self._lib.crispasr_session_set_repetition_penalty.argtypes = [ctypes.c_void_p, ctypes.c_float]

@@ -66,6 +66,10 @@ void moss_diarize_set_max_new_tokens(struct moss_diarize_context* ctx, int max_n
 // Beam search width. 1 = greedy (default); >1 = beam search.
 void moss_diarize_set_beam_size(struct moss_diarize_context* ctx, int beam_size);
 
+// Scale each distinct generated token once before selection (greedy, sampling
+// and per-beam replay). Default 1.0, nonpositive or nonfinite values reset it.
+void moss_diarize_set_repetition_penalty(struct moss_diarize_context* ctx, float penalty);
+
 // Optional sampling for the greedy (beam_size == 1) decoder (#564). temperature
 // <= 0 keeps greedy argmax (the default). With temperature > 0 each step draws
 // from softmax(logits / temperature) after top_k (<= 0 disables) and top_p

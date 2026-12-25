@@ -1,3 +1,10 @@
+### MOSS diarization #767 (2026-12-25, Codex)
+
+Implemented the opt-in session repetition penalty. Converted and CPU-tested
+[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
+Both have 685 tensors. Remaining work includes publishing the GGUFs and
+checking long-form repetition on representative audio with the reporter.
+
 ### Native speculative ASR decoding (2026-12-23)
 
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
