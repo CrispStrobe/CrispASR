@@ -54,6 +54,10 @@ jobs:
           submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: bindings-rust
+
       # Build the C library once and point the sys crate at it, rather than
       # letting build.rs run cmake itself into OUT_DIR — same wall-clock, but the
       # build log is visible when it fails.

@@ -134,6 +134,8 @@ add_library(crispasr-lib
             # Consumed by the CLI and by the C-ABI `crispasr_session_transcribe_vad`
             # wrapper so every language binding benefits without re-implementing.
             crispasr_vad.cpp
+            # Turn-taking for voice agents, C ABI `crispasr_turns_*` (#764).
+            crispasr_turns.cpp
             # Shared diarization methods (energy, xcorr, vad-turns, pyannote).
             # Consumed by the CLI and by the C-ABI `crispasr_diarize_segments`.
             # The sherpa-ONNX subprocess method stays in the CLI shim.
@@ -2755,6 +2757,13 @@ target_include_directories(marblenet-vad PUBLIC .)
 target_compile_features   (marblenet-vad PUBLIC cxx_std_17)
 target_link_libraries     (marblenet-vad PUBLIC ggml ggml-base crispasr_link_ggml_cpu)
 
+# euphon-vadr — Euphon VAD-R, voice activity and turn-taking (causal transformer, 6.5M params)
+add_library(euphon-vadr STATIC euphon_vadr.h euphon_vadr.cpp)
+set_target_properties(euphon-vadr PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(euphon-vadr PUBLIC .)
+target_compile_features   (euphon-vadr PUBLIC cxx_std_17)
+target_link_libraries     (euphon-vadr PUBLIC crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+
 # crispasr-vad-encdec — Whisper-encoder + TransformerDecoder VAD
 add_library(crispasr-vad-encdec STATIC crispasr_vad_encdec.h crispasr_vad_encdec.cpp)
 set_target_properties(crispasr-vad-encdec PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -3359,6 +3368,9 @@ if (TARGET firered-vad)
 endif()
 if (TARGET marblenet-vad)
     target_link_libraries(crispasr-lib PUBLIC marblenet-vad)
+endif()
+if (TARGET euphon-vadr)
+    target_link_libraries(crispasr-lib PUBLIC euphon-vadr)
 endif()
 if (TARGET crispasr-vad-encdec)
     target_link_libraries(crispasr-lib PUBLIC crispasr-vad-encdec)

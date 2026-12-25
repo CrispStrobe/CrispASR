@@ -4329,7 +4329,7 @@ def vad_segments(
 
     Args:
         pcm: 16 kHz mono float32 PCM array.
-        model_path: path to a Silero/FireRed VAD GGUF.
+        model_path: path to a Silero or Euphon VAD-R model.
         threshold: speech probability threshold (0-1, default 0.5).
         min_speech_ms: minimum speech duration to keep (ms).
         min_silence_ms: minimum silence to split on (ms).
@@ -4647,7 +4647,7 @@ def vad_slices(
 ) -> List[VadSpan]:
     """Run the unified VAD dispatcher returning speech spans in seconds.
 
-    Can use Silero, FireRedVAD, MarbleNet, or Whisper-VAD-EncDec depending
+    Can use Silero, FireRedVAD, MarbleNet, Euphon VAD-R, or Whisper-VAD-EncDec depending
     on the concrete model at ``model_path``. threshold <= 0 leaves per-model
     default intact.
     """
@@ -4675,6 +4675,140 @@ def vad_slices(
     )
     return _copy_vad_spans(out_spans, n, lib.crispasr_vad_free,
                            "crispasr_vad_slices", 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Turn-taking for voice agents
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TurnEvent:
+    """One event of :class:`TurnDetector`. Times are stream seconds."""
+    type: str           # one of TurnDetector.EVENTS
+    time: float         # when it was decided
+    at: float           # when the speech, silence or sound began
+    probability: float  # of the output that decided it; 0 for "filler"
+    by_timeout: bool    # end_of_turn only: decided by the length of the silence
+
+
+class _TurnEventAbi(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int32), ("by_timeout", ctypes.c_int32),
+                ("time_s", ctypes.c_double), ("at_s", ctypes.c_double),
+                ("probability", ctypes.c_float)]
+
+
+class _TurnProbsAbi(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_float) for name in (
+        "vad", "eot", "backchannel", "barge_in", "user_laugh", "raised_voice",
+        "whisper", "filled_pause")]
+
+
+class TurnDetector:
+    """Tells a voice agent when the user has finished, interrupts or only
+    responds shortly, from both audio channels (16 kHz mono).
+
+    Needs an Euphon VAD-R model (huggingface.co/tetiai/euphon-vad-r-GGUF)::
+
+        turns = TurnDetector("euphon-vad-r-q8_0.gguf")
+        for user, agent in chunks:             # any length; agent may be None
+            for event in turns.push(user, agent):
+                if event.type == "end_of_turn": answer()
+                elif event.type == "barge_in": stop_speaking()
+
+    Keyword options override the thresholds of the model, for example
+    ``eot_threshold=0.5``; include/crispasr.h lists them.
+    """
+
+    EVENTS = ("speech_start", "speech_end", "end_of_turn", "barge_in", "user_backchannel",
+              "backchannel", "filler", "user_laugh", "raised_voice", "whisper", "filled_pause")
+
+    def __init__(self, model_path: str, n_threads: int = 1, lib_path: Optional[str] = None, **options: float):
+        self._h = None
+        lib = self._lib = ctypes.CDLL(lib_path or _find_lib())
+        pcm = ctypes.POINTER(ctypes.c_float)
+        handle = ctypes.c_void_p
+        lib.crispasr_turns_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        lib.crispasr_turns_open.restype = handle
+        lib.crispasr_turns_free.argtypes = [handle]
+        lib.crispasr_turns_free.restype = None
+        lib.crispasr_turns_reset.argtypes = [handle]
+        lib.crispasr_turns_reset.restype = None
+        lib.crispasr_turns_set_option.argtypes = [handle, ctypes.c_char_p, ctypes.c_double]
+        lib.crispasr_turns_push.argtypes = [handle, pcm, pcm, ctypes.c_int]
+        lib.crispasr_turns_next.argtypes = [handle, ctypes.POINTER(_TurnEventAbi)]
+        lib.crispasr_turns_get_probs.argtypes = [handle, ctypes.POINTER(_TurnProbsAbi)]
+        lib.crispasr_turns_set_agent_speaking.argtypes = [handle, ctypes.c_int]
+        lib.crispasr_turns_set_agent_speaking.restype = None
+        lib.crispasr_turns_turn_open.argtypes = [handle]
+        lib.crispasr_turns_close_turn.argtypes = [handle]
+        lib.crispasr_turns_close_turn.restype = None
+        self._h = lib.crispasr_turns_open(model_path.encode("utf-8"), n_threads)
+        if not self._h:
+            raise RuntimeError(f"Failed to load turn-taking model: {model_path}")
+        for name, value in options.items():
+            if lib.crispasr_turns_set_option(self._h, name.encode("utf-8"), float(value)) != 0:
+                self.close()
+                raise ValueError(f"no such option: {name}")
+
+    def _handle(self):
+        if not self._h:
+            raise RuntimeError("TurnDetector is closed")
+        return self._h
+
+    def push(self, user: "np.ndarray", agent: Optional["np.ndarray"] = None) -> List[TurnEvent]:
+        """Process the next samples and return the events they led to."""
+        h = self._handle()
+        user = _mono_pcm(user)
+        agent = None if agent is None else _mono_pcm(agent)
+        if agent is not None and agent.size != user.size:
+            raise ValueError("user and agent need the same number of samples")
+        ptr = ctypes.POINTER(ctypes.c_float)
+        rc = self._lib.crispasr_turns_push(h, user.ctypes.data_as(ptr),
+                                           None if agent is None else agent.ctypes.data_as(ptr), int(user.size))
+        if rc < 0:
+            raise RuntimeError(f"crispasr_turns_push failed (rc={rc})")
+        events, e = [], _TurnEventAbi()
+        while self._lib.crispasr_turns_next(h, ctypes.byref(e)) == 1:
+            events.append(TurnEvent(self.EVENTS[e.type - 1], e.time_s, e.at_s, e.probability, bool(e.by_timeout)))
+        return events
+
+    @property
+    def probabilities(self) -> dict:
+        """Model outputs for the last complete 20 ms frame."""
+        p = _TurnProbsAbi()
+        self._lib.crispasr_turns_get_probs(self._handle(), ctypes.byref(p))
+        return {name: getattr(p, name) for name, _ in p._fields_}
+
+    def set_agent_speaking(self, speaking: Optional[bool]) -> None:
+        """Say whether the agent is speaking; None decides by its audio level."""
+        self._lib.crispasr_turns_set_agent_speaking(self._handle(), -1 if speaking is None else int(speaking))
+
+    @property
+    def turn_open(self) -> bool:
+        """Whether it is the user's turn. A response over the agent does not make it so."""
+        return bool(self._lib.crispasr_turns_turn_open(self._handle()))
+
+    def close_turn(self) -> None:
+        """The application ended the user's turn: no end_of_turn follows for it."""
+        self._lib.crispasr_turns_close_turn(self._handle())
+
+    def reset(self) -> None:
+        """Start a new conversation. Options stay."""
+        self._lib.crispasr_turns_reset(self._handle())
+
+    def close(self) -> None:
+        if getattr(self, "_h", None):
+            self._lib.crispasr_turns_free(self._h)
+            self._h = None
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 # ---------------------------------------------------------------------------

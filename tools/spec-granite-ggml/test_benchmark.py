@@ -70,7 +70,8 @@ extern "C" const char* granite5_transcribe(void* p, const float* pcm, int n) {
         self.assertEqual({(s["target"], s["language"], s["width"]) for s in report["summary"]},
                          {(t, l, w) for t in ("qwen", "cohere") for l in ("en", "de") for w in (8, 16)})
         for cell in report["summary"]:
-            self.assertEqual((cell["pairs"], cell["proposed"], cell["accepted"], cell["corrections"]), (3, 9, 3, 3))
+            # Draft ABXD: B X D, then D again after the correction. Three runs.
+            self.assertEqual((cell["pairs"], cell["proposed"], cell["accepted"], cell["corrections"]), (3, 12, 6, 3))
 
     def test_bad_digest(self):
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):

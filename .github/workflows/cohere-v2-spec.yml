@@ -78,6 +78,8 @@ jobs:
           python3 tests/test_cohere_spec_extract.py
           python3 tests/test_cohere_spec_holdout.py
           python3 tests/test_cohere_spec_draft.py
+          python3 tests/test_cohere_spec_subset.py
+          python3 tests/test_prepare_cohere_minilibrispeech.py
           python3 tests/test_cohere_spec_live_benchmark.py
           COHERE_SPEC_HEAD_PROBE=build/bin/test-cohere-spec-head python3 tests/test_cohere_spec_head_parity.py
           python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture

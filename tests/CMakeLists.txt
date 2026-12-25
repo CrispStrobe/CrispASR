@@ -9,6 +9,16 @@ add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-exact-rows test-cpu-exact-rows.cpp)
+target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
+add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
+set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
+
+add_executable(test-conv-channels-first test-conv-channels-first.cpp)
+target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
+add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
+set_tests_properties(conv-channels-first PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
 target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
 add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)
@@ -1728,6 +1738,13 @@ catch_discover_tests(test-hikari-live
         TIMEOUT 900
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
+if(NOT WIN32) # runs a script as the program
+    add_test(NAME test-tts-asr-roundtrip-tool
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_tts_asr_roundtrip.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    )
+    set_tests_properties(test-tts-asr-roundtrip-tool PROPERTIES LABELS "unit;tts" TIMEOUT 120)
+endif()
 add_test(NAME test-canary-source-contract
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_canary_lang_whitelist.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
@@ -4255,6 +4272,29 @@ catch_discover_tests(test-vad-keywords
     PROPERTIES LABELS "unit;vad-keywords"
 )
 
+# ─── test-euphon-vadr — Euphon VAD-R (#764): streaming state against one whole
+# call on a tiny random model; the published model with CRISPASR_MODEL_EUPHON_VADR.
+add_executable(test-euphon-vadr
+    test-euphon-vadr.cpp
+)
+target_include_directories(test-euphon-vadr PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/ggml/include
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_compile_definitions(test-euphon-vadr PRIVATE
+    CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(test-euphon-vadr PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-lib
+    euphon-vadr
+)
+catch_discover_tests(test-euphon-vadr
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;euphon-vadr"
+)
+
 # ─── test-vad-load-failure — #311 follow-up: a VAD model that fails to DOWNLOAD
 # was indistinguishable from "no VAD requested", so --strict-pipeline could not
 # fire on it. Source-level contract pin; no network, no model.
@@ -4894,6 +4934,7 @@ catch_discover_tests(test-compliance-wiring
 # set_voice, and that the ABI/CLI disclosure strings don't drift. Weight-free —
 # a session needs a TTS model, which would strand this in the live tier.
 add_executable(test-abi-clone-disclosure test-abi-clone-disclosure.cpp)
+target_include_directories(test-abi-clone-disclosure PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test-abi-clone-disclosure PRIVATE
     CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
@@ -5803,6 +5844,27 @@ catch_discover_tests(test-cpu-snake
     PROPERTIES LABELS "unit;vocoder"
 )
 
+# ─── test-ggml-cpu-ops — the ggml CPU kernels CrispASR patches, against their definitions ─
+add_executable(test-ggml-cpu-ops test-ggml-cpu-ops.cpp)
+target_include_directories(test-ggml-cpu-ops PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-ggml-cpu-ops PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-ggml-cpu-ops
+    TEST_SPEC "[unit][ggml-ops]"
+    PROPERTIES LABELS "unit;ggml"
+)
+# AVX2 builds choose kernels by the CPU (ggml/src/ggml-cpu/arch/x86/repack-variants.h). Run those for lesser CPUs too.
+foreach(_level 0 1)
+    add_test(NAME test-ggml-cpu-ops-x86-level-${_level} COMMAND test-ggml-cpu-ops "[unit][ggml-ops]")
+    set_tests_properties(test-ggml-cpu-ops-x86-level-${_level} PROPERTIES
+        LABELS "unit;ggml" PROCESSORS 4 ENVIRONMENT "GGML_REPACK_X86_LEVEL=${_level}")
+endforeach()
+
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
 target_include_directories(test-core-adaln PRIVATE
@@ -6638,6 +6700,15 @@ add_test(NAME test-server-progress
 set_tests_properties(test-server-progress PROPERTIES
     LABELS "live;server"
     TIMEOUT 600)
+
+# ─── test-server-turn-taking — live: turn_detection "semantic_vad" on /v1/realtime
+# (#764). Needs CRISPASR_MODEL_EUPHON_VADR and CRISPASR_MODEL; SKIPs otherwise.
+add_test(NAME test-server-turn-taking
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server-turn-taking.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-server-turn-taking PROPERTIES
+    LABELS "live;server;euphon-vadr"
+    TIMEOUT 300)
 
 # ─── test-server-stream-resilience — live: the detached streaming-TTS worker
 # must not crash the server on an exception. Forces a worker throw

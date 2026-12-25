@@ -1,6 +1,8 @@
 name: Build WASM
 
-# Five emscripten builds (~10 min each). Pull requests used to run them on
+# Two emscripten builds (~10 min each) for five variants. Only threads against no
+# threads changes the compiled code; the other variants differ in link options and
+# are linked again in the same build directory (tests/wasm-ci.sh). Pull requests used to run them on
 # every change, docs included; both events now share one path list, widened
 # from the old push list with everything the CMake build can pull in (the
 # ggml gitlink, include/, glint/, third_party/, cmake/; examples are OFF).
@@ -21,6 +23,8 @@ on:
       - '**/CMakeLists.txt'
       - 'build-wasm.sh'
       - 'tests/test-wasm-piano.cjs'
+      - 'tests/wasm-ci.sh'
+      - '.github/actions/ccache/**'
       - '.github/workflows/build-wasm.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -39,6 +43,8 @@ on:
       - '**/CMakeLists.txt'
       - 'build-wasm.sh'
       - 'tests/test-wasm-piano.cjs'
+      - 'tests/wasm-ci.sh'
+      - '.github/actions/ccache/**'
       - '.github/workflows/build-wasm.yml'
   workflow_dispatch:
 
@@ -54,23 +60,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Multithreaded (SharedArrayBuffer). Works in Node; DEADLOCKS in a browser
-          # worker (pthread_join on the servicer thread) — kept for Node/parity.
-          - name: default
-            flag: ''
-          # Single-threaded: no pthreads, no COOP/COEP needed. Slower but always works.
-          - name: single-thread
-            flag: '--single-thread'
-          # PROXY_TO_PTHREAD: multithreaded AND browser-safe (compute runs on the
-          # proxied pthread; the servicer worker never blocks). The one to host.
-          - name: proxy-to-pthread
-            flag: '--proxy-to-pthread'
-          - name: single-thread-lowheap
-            flag: '--single-thread -- -DCRISPASR_WASM_INITIAL_MEMORY=128MB -DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm'
-          - name: proxy-to-pthread-lowheap
-            flag: '--proxy-to-pthread -- -DCRISPASR_WASM_INITIAL_MEMORY=128MB -DCRISPASR_WASM_THREAD_POOL=4 -DEMSCRIPTEN_SYSTEM_PROCESSOR=wasm'
-    name: build-wasm (${{ matrix.name }})
+        # Multithreaded (SharedArrayBuffer): `default` works in Node but DEADLOCKS in a
+        # browser worker (pthread_join on the servicer thread), kept for Node/parity;
+        # `proxy-to-pthread` is multithreaded AND browser-safe (compute runs on the
+        # proxied pthread; the servicer worker never blocks), the one to host.
+        # Single-threaded: no pthreads, no COOP/COEP needed. Slower but always works.
+        threads: [single, multi]
+    name: build-wasm (${{ matrix.threads }})
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -108,64 +104,50 @@ jobs:
           version: 6.0.2
           actions-cache-folder: emsdk-6.0.2
 
-      - name: Build WASM (${{ matrix.name }})
-        run: ./build-wasm.sh --clean ${{ matrix.flag }}
+      - name: Compiler cache
+        uses: ./.github/actions/ccache
+        with:
+          key: wasm-${{ matrix.threads }}
 
-      - name: Verify output
-        run: |
-          ls -lh build-wasm/bin/libwhisper.js build-wasm/bin/libwhisper.wasm
-          echo "JS size:   $(wc -c < build-wasm/bin/libwhisper.js) bytes"
-          echo "WASM size: $(wc -c < build-wasm/bin/libwhisper.wasm) bytes"
-          # All-backend budget includes Index-Echo's hybrid decoder (#485).
-          # Pinned emsdk 6.0.2: 10,045,300–10,127,779 bytes before Index-Echo,
-          # 11,211,244–11,296,245 after it (runs 36879830550/36959052416).
-          # Keep the 12.75 MiB budget validated in run 39223238293 (9bf5994ea),
-          # independently of the held feature branch that carried that CI fix.
-          # New binding/context-guard exports grew the last 12 MiB pass from
-          # 12,541,018 bytes (39146619505) to 12,636,435–12,638,521 threaded.
-          # Release preflight 39566986243: 12,639,767–12,641,853 threaded;
-          # JS remains 148,460–149,240 bytes, below its unchanged 200 KiB cap.
-          # 2026-11-08: 13,369,230-13,371,772 bytes passed under 12.75 MiB on
-          # 271423329; the #585 codec split (595a3f7d4) reached 13,372,431 and
-          # tipped it. Organic growth, not a regression: budget raised to 13 MiB.
-          # 2026-11-19: ZONOS3-Mini (#603, 364719fd6) added a whole TTS backend:
-          # 13,756,867-13,759,409 bytes (run 44528896609). Budget 14 MiB.
-          # 2026-12-23: 14,713,664-14,890,411 bytes on 8541f48dd (run 51379128034),
-          # up from 14,223,795-14,395,375 on 105ef9283. Budget 15 MiB.
-          [ "$(wc -c < build-wasm/bin/libwhisper.wasm)" -lt 15728640 ] || (echo "WASM exceeds 15 MiB budget" && exit 1)
-          [ "$(wc -c < build-wasm/bin/libwhisper.js)" -lt 204800 ] || (echo "JS exceeds 200 KiB budget" && exit 1)
-          # The proxy build must export the async, deadlock-free synth entry.
-          if [[ "${{ matrix.name }}" == proxy-to-pthread* ]]; then
-            grep -q "ttsSynthesizeAsync" build-wasm/bin/libwhisper.wasm || \
-              (echo "proxy build missing ttsSynthesizeAsync export" && exit 1)
-          fi
-          if [[ "${{ matrix.name }}" == proxy-to-pthread* ]]; then
-            for symbol in browserComputeReady asrOpenAsync asrTranscribeAsync ttsOpenExplicitAsync; do
-              grep -q "$symbol" build-wasm/bin/libwhisper.wasm || exit 1
-            done
-          fi
-          # §166 build-verify: the backend-agnostic ASR session surface
-          # (asrOpen/asrClose/asrSet*) must actually compile + export in the
-          # WASM binding — it was added by inspection only (emsdk was broken on
-          # the dev box) and never had a build gate. asrOpen is the entry point;
-          # its presence proves the whole asr* Embind surface built.
-          grep -q "asrOpen" build-wasm/bin/libwhisper.wasm || \
-            (echo "WASM build missing asrOpen export (§166 asr* session surface)" && exit 1)
+      # Builds, checks and collects every variant of this group in wasm-out/.
+      - name: Build and verify the variants
+        env:
+          # emcc always targets wasm, so the action's question about the CPU is moot.
+          CCACHE_COMPILERCHECK: '%compiler% --version'
+        run: bash tests/wasm-ci.sh ${{ matrix.threads }}
 
-      - name: Verify note transcription bindings
-        run: |
-          for symbol in sessionPianoNotes sessionPianoSampleRate; do
-            grep -q "$symbol" build-wasm/bin/libwhisper.wasm || exit 1
-          done
-      - name: Exercise note binding without a session
-        if: matrix.name == 'single-thread'
-        run: node tests/test-wasm-piano.cjs ./build-wasm/bin/libwhisper.js
-
-      - name: Upload artifacts
+      - name: Upload single-thread
+        if: matrix.threads == 'single'
         uses: actions/upload-artifact@v4
         with:
-          name: crispasr-wasm-${{ matrix.name }}
-          path: |
-            build-wasm/bin/libwhisper.js
-            build-wasm/bin/libwhisper.wasm
+          name: crispasr-wasm-single-thread
+          path: wasm-out/single-thread/
+          retention-days: 30
+      - name: Upload single-thread-lowheap
+        if: matrix.threads == 'single'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-wasm-single-thread-lowheap
+          path: wasm-out/single-thread-lowheap/
+          retention-days: 30
+      - name: Upload default
+        if: matrix.threads == 'multi'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-wasm-default
+          path: wasm-out/default/
+          retention-days: 30
+      - name: Upload proxy-to-pthread
+        if: matrix.threads == 'multi'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-wasm-proxy-to-pthread
+          path: wasm-out/proxy-to-pthread/
+          retention-days: 30
+      - name: Upload proxy-to-pthread-lowheap
+        if: matrix.threads == 'multi'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-wasm-proxy-to-pthread-lowheap
+          path: wasm-out/proxy-to-pthread-lowheap/
           retention-days: 30

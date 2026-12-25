@@ -2461,7 +2461,7 @@ class CrispASR {
   }
 
   /// Run CrispASR's unified VAD dispatcher on [pcm]. Returns speech spans
-  /// in seconds. Uses Silero, FireRedVAD, MarbleNet, or Whisper-VAD-EncDec
+  /// in seconds. Uses Silero, FireRedVAD, MarbleNet, Euphon VAD-R, or Whisper-VAD-EncDec
   /// depending on the concrete model at [modelPath].
   ///
   /// Compared to [vad], this routes through the shared VAD dispatcher and

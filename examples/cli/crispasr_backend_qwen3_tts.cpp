@@ -193,6 +193,8 @@ public:
         // dubbing caller naturally reaches for "target", and it used to be
         // silently discarded here while `-l` worked.
         const std::string out_lang = !params.target_lang.empty() ? params.target_lang : params.language;
+        // The context keeps its language: a server request without one must not get the one of the request before.
+        qwen3_tts_set_language(ctx_, -1);
         if (!out_lang.empty() && out_lang != "auto") {
             const std::string lang_name = crispasr_iso_to_english_lang(out_lang);
             if (qwen3_tts_set_language_by_name(ctx_, lang_name.c_str()) != 0 && !params.no_prints)

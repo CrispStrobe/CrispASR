@@ -42,6 +42,10 @@ jobs:
           # Keep formatting reproducible; ABI contracts also test an older SDK.
           sdk: '3.13.6'
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: bindings-dart
+
       # crispasr-lib, not crispasr: the latter is the CLI's OUTPUT_NAME and is
       # only defined when the examples are built (the mistake that made the Rust
       # job red on its first run).

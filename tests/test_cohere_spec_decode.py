@@ -237,7 +237,9 @@ class LiveDecode(unittest.TestCase):
                         self.assertIn("accepted=0 proposed=0 corrections=0 eos=1 draft_tokens=0", trace)
                     else:
                         trace, _ = check(pcm, "32", "K=32 ")
-                        self.assertIn("accepted=5 proposed=31 corrections=1 eos=1", trace)
+                        # The draft shares five tokens with the target. It is realigned after every
+                        # miss (core/spec_decode.h), so all 21 passes propose 31 tokens.
+                        self.assertIn("forwards=21 accepted=5 proposed=651 corrections=21 eos=1", trace)
                 finally:
                     native.close()
 
