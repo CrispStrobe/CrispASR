@@ -1347,6 +1347,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 ### Pocket-TTS
 
 - `CRISPASR_POCKET_DUMP_DIR`
+- `CRISPASR_POCKET_FLOW_SCALAR` — `1` evaluates the flow network with scalar loops
+  instead of the reused ggml graph (for comparison; slower, and rounds more).
 - `CRISPASR_POCKET_FORCE_LATENTS`
 - `CRISPASR_POCKET_FORCE_NOISE`
 - `CRISPASR_POCKET_MANUAL_BACKBONE`
@@ -1769,8 +1771,8 @@ end-to-end cosine cannot do.
   miotts, bark, cosyvoice3-tts, moss-tts, jais-asr, orpheus, tada, outetts,
   voxtral-tts, lfm2-audio, gemma4-e2b, dia, parler-tts, speecht5, pocket-tts and
   arktts (the diagnostic dumps of dia and speecht5 always use the old path).
-  Transcripts and speech byte-identical on and off, except arktts, whose codebook
-  decoder rounds differently with 4-bit weights. x86 timings for each are in
+  Transcripts and speech byte-identical on and off, except arktts (4-bit weights) and
+  pocket-tts, which round differently. x86 timings for each are in
   [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into

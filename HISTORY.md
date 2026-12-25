@@ -1,4 +1,4 @@
-## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 1.3×
+## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
 
 - **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
   in chunks with too little context, and drifted from the correct signal. The chunks
@@ -8,7 +8,11 @@
   vectorized op (`src/core/cpu_snake.h`). Peak memory falls from 3.4 to 1.3 GB.
 - With 4-bit weights ArkTTS picks another code in a few frames, from rounding; with
   full-precision weights the codes are the same.
-- Pocket-TTS reads its backbone cache in place, with byte-identical samples.
+- Pocket-TTS reads its backbone cache in place and takes the voice and the text in
+  batches. Its flow network is one graph, built once and reused for every frame, also
+  with a GPU. The samples change by rounding.
+- **`--no-gpu` with Pocket-TTS** took a hand-written path that was about 30× slower than
+  the graphs are now. It runs the graphs on the CPU, with the same output as the default.
 - `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
   bring the old vocoder back. [Timings](PERFORMANCE.md).
 
