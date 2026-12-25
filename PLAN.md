@@ -200,6 +200,22 @@ Server throughput figures are not local latency targets.
     only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
     differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
 
+### SPEC-08 companion — native Granite qualification (2026-12-24)
+
+**Claimed by Codex for #754 build, audio and parity checks.** Keep PR #748's four-way exact-head test gate independent.
+Add an isolated native Granite TurboCTC CPU reference using the reviewed MIT
+transcribe.cpp runtime and the Apache-2.0 multilingual Q8_0 conversion.
+Production CrispASR is unchanged; no third-party source or weights are vendored.
+
+- [x] Add standalone resident ABI probe, model/source/licence integrity gates,
+  EN/DE input attribution, exact transcript comparison and CI workflow.
+  Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
+- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
+  actual source/model digests. Never treat a failed or missing result as green.
+- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
+  port and repeat both Granite-target combinations; measure total cost.
+  See [native reference protocol](tools/spec-granite-native/README.md).
+
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
 
 - [x] **XLB02 (P2; done on `claude/zealous-davinci-fciib8`).** `--translate-batch`
