@@ -27,6 +27,7 @@
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
+#include "core/cpu_exact_rows.h"
 #include "core/spec_decode.h"
 #include "core/spec_external.h"
 #include "core/spec_external_result.h"
@@ -164,6 +165,7 @@ struct cohere_v2_context {
     // CRISPASR_COHERE_V2_GQA_BROADCAST (default on Metal): decoder self-attention without the per-step repeat + cont of
     // the K/V history (mul_mat broadcasts the KV heads).
     bool gqa_broadcast = false;
+    int verify_rows = 0; // rows per exact CPU verification tile; 0 = not checked yet
     // CRISPASR_COHERE_V2_BATCH=N (default 8 on Metal, greedy only): long audio is decoded N chunks at a time in one graph
     // (lockstep; per-chunk self KV and cross K/V, padded cross keys masked). 1 = one chunk at a time.
     int batch = 1;
@@ -1102,27 +1104,17 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     sp.rope_type = GGML_ROPE_TYPE_NEOX;
     sp.eager_f32_attn = !c->flash;
     sp.eager_view_kv = c->view_kv;
+    sp.rowwise = exact_prefix;
 
     ggml_tensor* x = core_sched_prof::section(ggml_get_rows(g, c->m.emb, tid), "dec.0_embed"); // (d, T)
     for (int il = 0; il < hp.dec_layers; il++) {
         const auto& D = c->m.dec[il];
         ggml_tensor* h = rms(g, x, D.attn_norm, hp.dec_eps);
-        ggml_tensor* self = nullptr;
-        if (exact_prefix) {
-            // A masked suffix of zeros can still change SIMD reduction order.
-            // Keep each query's effective KV length identical to scalar greedy.
-            for (int i = 0; i < T; ++i) {
-                auto* hi = ggml_view_2d(g, h, d, 1, h->nb[1], (size_t)i * h->nb[1]);
-                auto* pi = ggml_view_1d(g, pos, 1, (size_t)i * pos->nb[0]);
-                auto* a = core_attn::kv_self_attn(g, gf, hi, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pi,
-                                                  nullptr, c->kv_k, c->kv_v, il, n_past + i, sp, D.qkv_w);
-                ggml_build_forward_expand(gf, a);
-                self = self ? ggml_concat(g, self, a, 1) : a;
-            }
-        } else {
-            self = core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask, c->kv_k,
-                                           c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk, fixed_lk > 0 ? pos : nullptr);
-        }
+        // Exact rows: a masked suffix of zeros can still change the SIMD reduction
+        // order, so every query keeps the KV length it has in scalar greedy.
+        ggml_tensor* self =
+            core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask, c->kv_k,
+                                    c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk, fixed_lk > 0 ? pos : nullptr);
         x = ggml_add(g, x, self);
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
@@ -1159,12 +1151,26 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
 
 void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_past, int Lk);
 
+// Most rows one CPU verification tile may hold with every row keeping the bits of a one-token step. Checked on
+// the decoder's own weights once per context; CRISPASR_COHERE_V2_SPEC_ROWS=1..32 overrides it.
+int verify_tile_rows(cohere_v2_context* c) {
+    if (c->verify_rows == 0) {
+        std::vector<ggml_tensor*> w = {c->m.emb};
+        if (!c->m.dec.empty()) {
+            const auto& D = c->m.dec.front();
+            w.insert(w.end(),
+                     {D.q_w, D.k_w, D.v_w, D.qkv_w, D.o_w, D.cq_w, D.co_w, D.gate_w, D.up_w, D.gate_up_w, D.down_w});
+        }
+        c->verify_rows = core_cpu_exact_rows::block_rows(c->backend, w, "CRISPASR_COHERE_V2_SPEC_ROWS");
+    }
+    return c->verify_rows;
+}
+
 // Verify forward for speculative decoding: feeds `ids` (T) at [n_past, n_past + T) and returns the argmax after
 // every position (dev[i] = the token predicted after ids[i]) and, with rows, all T logits rows.
 bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n_past, std::vector<int32_t>& dev,
                     std::vector<std::vector<float>>* rows) {
     const int T = (int)ids.size(), V = c->m.hp.vocab;
-    constexpr int tile_rows = 3;
     const bool tiled = rows && c->backend == c->backend_cpu;
     if (tiled && (T > 32 || c->m.hp.dec_layers > 8))
         return false;
@@ -1177,11 +1183,13 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
     ggml_set_input(pos);
     ggml_tensor* y = nullptr;
     if (tiled) {
-        // ggml's CPU repack path switches from GEMV to GEMM at four
-        // activation rows. The change in reduction order can perturb later
-        // quantized layers enough to change a committed token's confidence.
-        // Keep one verification graph, tiling its known inputs independently
-        // of any predicted IDs. Each tile reads all earlier causal KV slots.
+        const int tile_rows = verify_tile_rows(c);
+        // ggml's CPU repack path switches from GEMV to GEMM at four activation
+        // rows. Where the two round differently, that can perturb later
+        // quantized layers enough to change a committed token's confidence, so
+        // tile_rows stays below four. Keep one verification graph, tiling its
+        // known inputs independently of any predicted IDs. Each tile reads all
+        // earlier causal KV slots.
         const auto start = ggml_used_mem(r.g);
         const int tiles = (T + tile_rows - 1) / tile_rows;
         for (int offset = 0; offset < T; offset += tile_rows) {
@@ -3518,6 +3526,11 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     const char* bn = ggml_backend_name(c->backend);
     const bool cpu = core_cpu_backend::is_cpu(c->backend);
     const bool metal = !cpu && bn && std::strncmp(bn, "MTL", 3) == 0;
+#if defined(__x86_64__) || defined(_M_X64)
+    const bool x86 = cpu;
+#else
+    const bool x86 = false;
+#endif
     auto env_or = [](const char* k, bool def) {
         const char* v = std::getenv(k);
         return (v && *v) ? std::strcmp(v, "0") != 0 : def;
@@ -3528,7 +3541,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     const bool vulkan = !cpu && bn && std::strncmp(bn, "Vulkan", 6) == 0;
     c->graph_cache = env_or("CRISPASR_COHERE_V2_GRAPH_CACHE", vulkan);
     c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
-    c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal || vulkan);
+    c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal || vulkan || x86);
     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
     c->batch = (metal || cuda || cpu || vulkan) ? 8 : 1;
     c->batch_beam = env_or("CRISPASR_COHERE_V2_BATCH_BEAM", metal || cuda || vulkan);
@@ -3548,8 +3561,9 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->kpipe = env_or("CRISPASR_COHERE_V2_KSTEP_PIPE", metal) && !cpu;
     // Decoder attention without the per-step K/V cache copies (strided views into the mat-muls) and without the
     // single-query permute copies: Metal default (M1, Nano Q8_0: decode -3..11%, 28/28 parity JSON byte-identical)
-    // and Vulkan default.
-    c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal || vulkan);
+    // and Vulkan default. x86 CPU default together with GQA_BROADCAST (AVX-512, 4 threads, Nano Q8_0: decode -13..21%;
+    // tokens and log-probabilities bit-identical on Nano and 2B). Other CPUs are unmeasured.
+    c->view_kv = env_or("CRISPASR_COHERE_V2_VIEW_KV", metal || vulkan || x86);
     c->fused_qkv = env_or("CRISPASR_COHERE_V2_FUSED_QKV", false);
     c->fused_gate_up = env_or("CRISPASR_COHERE_V2_FUSED_GATE_UP", false);
 #if defined(__APPLE__)

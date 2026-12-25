@@ -50,7 +50,13 @@ def words(text):
     return re.findall(r"[^\W_]+(?:'[^\W_]+)*", unicodedata.normalize("NFKC", text).casefold().replace("’", "'"))
 
 
-def compare(baseline, actual, expected, width, seconds, reference=None):
+def compare(baseline, actual, expected, width, seconds, reference=None, teacher_drift=False):
+    # Teacher targets are frozen; kernels that round differently can move a near
+    # tie. With teacher_drift the live greedy run is the only comparator and the
+    # row records whether it still equals the frozen targets.
+    teacher_match = baseline["tokens"] == expected
+    if teacher_drift:
+        expected = baseline["tokens"]
     if not expected or not baseline["text"].strip() or baseline["text"] != actual["text"]:
         raise ValueError("empty or differing transcription")
     for result in (baseline, actual):
@@ -72,7 +78,7 @@ def compare(baseline, actual, expected, width, seconds, reference=None):
     if delta > 1e-4:
         raise ValueError(f"token logprob drift {delta:g} exceeds 1e-4")
     row = parse_trace(actual["log"], width, len(expected))
-    row.update(max_abs_logprob_error=delta, greedy_ms=baseline["transcribe_ms"], spec_ms=actual["transcribe_ms"],
+    row.update(teacher_match=teacher_match, max_abs_logprob_error=delta, greedy_ms=baseline["transcribe_ms"], spec_ms=actual["transcribe_ms"],
                greedy_decode_ms=baseline["decode_ms"], spec_decode_ms=actual["decode_ms"],
                text_sha256=hashlib.sha256(actual["text"].encode()).hexdigest())
     if reference is not None:
@@ -93,6 +99,7 @@ def summary(pairs, count, warmups, runs):
                                                      "empty_fallback", "greedy_ms", "spec_ms")}
     out["pairs"] = len(measured)
     out["pairs_with_proposals"] = sum(p["proposed"] > 0 for p in measured)
+    out["teacher_drift_clips"] = len({p["clip"] for p in pairs if not p["teacher_match"]})
     out["max_abs_logprob_error"] = max(p["max_abs_logprob_error"] for p in pairs)
     out["total_wall_ratio"] = out["greedy_ms"] / out["spec_ms"]
     out["paired_wall_ratio"] = bench.stats([p["greedy_ms"] / p["spec_ms"] for p in measured])
@@ -138,7 +145,8 @@ def run(args):
     report = dict(schema=1, complete=False, passed=False, scope="resident native CPU greedy vs real decode",
                   sha256=pins, threads=args.threads, language=args.language, build=args.build_revision,
                   model_revision=args.model_revision, device_label=args.device_label, width=args.width,
-                  warmups=args.warmups, runs=args.runs, heldout=holdout, pairs=[])
+                  warmups=args.warmups, runs=args.runs, allow_teacher_drift=args.allow_teacher_drift,
+                  heldout=holdout, pairs=[])
 
     def save():
         tmp = args.output / "report.tmp"
@@ -177,7 +185,7 @@ def run(args):
                 pair = dict(clip=i, rep=rep, audio_sha256=audio_sha, order=list(order))
                 try:
                     pair.update(compare(arms["greedy"], arms["spec"], targets, args.width, len(pcm)/16000,
-                                        refs[path.stem] if refs else None))
+                                        refs[path.stem] if refs else None, args.allow_teacher_drift))
                 except ValueError as exc:
                     pair["error"] = str(exc)
                 report["pairs"].append(pair)
@@ -209,7 +217,10 @@ def main():
     parser.add_argument("--references", type=Path, help="optional JSON map of eligible test WAV stems to human text")
     parser.add_argument("--language", choices=("en", "de"), default="en")
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--width", type=int, choices=bench.WIDTHS, default=8)
+    parser.add_argument("--allow-teacher-drift", action="store_true",
+                        help="compare with live greedy only, and count clips that left the frozen teacher tokens")
+    # K=3 and K=6 fill whole three-row tiles where the CPU verifier needs them.
+    parser.add_argument("--width", type=int, choices=sorted({3, 6, *bench.WIDTHS}), default=8)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()

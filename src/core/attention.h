@@ -669,6 +669,11 @@ struct KvSelfAttnParams {
     // contiguous copies. Needs GQA_NATIVE or GQA_BROADCAST (no manual repeat), so a decode step no longer copies
     // the whole K/V history of every layer. Default off; backends opt in through use_view_kv / view_kv_enabled.
     bool fa_view_kv = false;
+    // Attend one query row at a time, each over exactly the keys a one-token step at its position would see, while
+    // the projections and the cache write take all T rows at once. A masked block computes the same sums in another
+    // order; this keeps the bits of T separate steps (as long as the mat-muls do, see core/cpu_exact_rows.h).
+    // Needs no mask, no fixed_kv_len and an unquantized cache.
+    bool rowwise = false;
     // YaRN: ggml includes its logarithmic magnitude correction when ext_factor
     // is nonzero. Callers must compensate a model-specific attention factor.
     float rope_freq_scale = 1.0f;
@@ -951,133 +956,147 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
     ggml_tensor* v_read_src = sr_v ? sr_v : kv_v;
     const size_t k_read_off = sr_k ? 0 : (size_t)il * kv_k->nb[3];
     const size_t v_read_off = sr_v ? 0 : (size_t)il * kv_v->nb[3];
-    ggml_tensor* k_layer_view = ggml_view_3d(ctx0, k_read_src, hd, Lk, n_kv, kv_k->nb[1], kv_k->nb[2], k_read_off);
-    ggml_tensor* v_layer_view = ggml_view_3d(ctx0, v_read_src, hd, Lk, n_kv, kv_v->nb[1], kv_v->nb[2], v_read_off);
-    // CRISPASR_KV_READ_F32=1 forces the cache read to dequantise (or
-    // upcast F16) to F32 before flash_attn. Useful when F16 attention
-    // accumulator drift on Metal sends the sampler off the rails for
-    // sensitive models (chatterbox T3 — see LEARNINGS §82). Default
-    // off to preserve legacy bit-exactness with the F16 fast path.
-    static const bool s_kv_read_f32 = []() {
-        const char* s = std::getenv("CRISPASR_KV_READ_F32");
-        return s && *s && std::strcmp(s, "0") != 0;
-    }();
-    // Vulkan has no f16→f16 REPEAT pipeline, so the GQA head-expansion
-    // (ggml_repeat_4d below) on an F16 cache aborts with "Missing op: REPEAT
-    // for f16 to f16" (issue #200/#192). When the cache lives on a Vulkan
-    // buffer AND we're about to take the manual-repeat path on an F16 cache,
-    // force the F32 read so the repeat lowers to a supported F32 REPEAT. This
-    // central detection covers every kv_self_attn caller automatically (no
-    // per-backend Vulkan plumbing needed). Scoped to exactly the crash
-    // condition so Metal/CPU and the GQA_NATIVE / MHA / quantized / F32-cache
-    // paths stay bit-identical even on Vulkan.
-    const bool gqa_manual_repeat = (p.gqa_mode != GQA_NATIVE) && (p.gqa_mode != GQA_BROADCAST) && (grp > 1);
-    const bool kv_f16_repeat_on_vulkan = gqa_manual_repeat && (kv_k->type == GGML_TYPE_F16) && kv_k->buffer && [&]() {
-        const char* bn = ggml_backend_buft_name(ggml_backend_buffer_get_type(kv_k->buffer));
-        return bn && std::strstr(bn, "Vulkan") != nullptr;
-    }();
-    const bool want_f32_read = s_kv_read_f32 || p.force_kv_read_f32 || kv_f16_repeat_on_vulkan;
-    const bool need_dequant_k = ggml_is_quantized(kv_k->type) || (want_f32_read && kv_k->type != GGML_TYPE_F32);
-    const bool need_dequant_v = ggml_is_quantized(kv_v->type) || (want_f32_read && kv_v->type != GGML_TYPE_F32);
-    // view_kv: see KvSelfAttnParams::eager_view_kv and fa_view_kv (no repeat, no dequant, no debug dump).
-    const bool view_kv = (p.eager_f32_attn ? p.eager_view_kv : p.fa_view_kv) && !need_dequant_k && !need_dequant_v &&
-                         !gqa_manual_repeat && !std::getenv("CRISPASR_CORE_ATTN_EAGER_F32") &&
-                         !std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
-    ggml_tensor* Kfull = need_dequant_k ? ggml_cast(ctx0, k_layer_view, GGML_TYPE_F32)
-                         : view_kv      ? k_layer_view
-                                        : ggml_cont(ctx0, k_layer_view);
-    ggml_tensor* Vfull = need_dequant_v ? ggml_cast(ctx0, v_layer_view, GGML_TYPE_F32)
-                         : view_kv      ? v_layer_view
-                                        : ggml_cont(ctx0, v_layer_view);
+    // Reads the cached history and attends T query rows Q (hd, n_q, T) over Lk keys; returns (hd * n_q, T).
+    auto attend = [&](ggml_tensor* Q, const int T, const int Lk) {
+        ggml_tensor* k_layer_view = ggml_view_3d(ctx0, k_read_src, hd, Lk, n_kv, kv_k->nb[1], kv_k->nb[2], k_read_off);
+        ggml_tensor* v_layer_view = ggml_view_3d(ctx0, v_read_src, hd, Lk, n_kv, kv_v->nb[1], kv_v->nb[2], v_read_off);
+        // CRISPASR_KV_READ_F32=1 forces the cache read to dequantise (or
+        // upcast F16) to F32 before flash_attn. Useful when F16 attention
+        // accumulator drift on Metal sends the sampler off the rails for
+        // sensitive models (chatterbox T3 — see LEARNINGS §82). Default
+        // off to preserve legacy bit-exactness with the F16 fast path.
+        static const bool s_kv_read_f32 = []() {
+            const char* s = std::getenv("CRISPASR_KV_READ_F32");
+            return s && *s && std::strcmp(s, "0") != 0;
+        }();
+        // Vulkan has no f16→f16 REPEAT pipeline, so the GQA head-expansion
+        // (ggml_repeat_4d below) on an F16 cache aborts with "Missing op: REPEAT
+        // for f16 to f16" (issue #200/#192). When the cache lives on a Vulkan
+        // buffer AND we're about to take the manual-repeat path on an F16 cache,
+        // force the F32 read so the repeat lowers to a supported F32 REPEAT. This
+        // central detection covers every kv_self_attn caller automatically (no
+        // per-backend Vulkan plumbing needed). Scoped to exactly the crash
+        // condition so Metal/CPU and the GQA_NATIVE / MHA / quantized / F32-cache
+        // paths stay bit-identical even on Vulkan.
+        const bool gqa_manual_repeat = (p.gqa_mode != GQA_NATIVE) && (p.gqa_mode != GQA_BROADCAST) && (grp > 1);
+        const bool kv_f16_repeat_on_vulkan =
+            gqa_manual_repeat && (kv_k->type == GGML_TYPE_F16) && kv_k->buffer && [&]() {
+                const char* bn = ggml_backend_buft_name(ggml_backend_buffer_get_type(kv_k->buffer));
+                return bn && std::strstr(bn, "Vulkan") != nullptr;
+            }();
+        const bool want_f32_read = s_kv_read_f32 || p.force_kv_read_f32 || kv_f16_repeat_on_vulkan;
+        const bool need_dequant_k = ggml_is_quantized(kv_k->type) || (want_f32_read && kv_k->type != GGML_TYPE_F32);
+        const bool need_dequant_v = ggml_is_quantized(kv_v->type) || (want_f32_read && kv_v->type != GGML_TYPE_F32);
+        // view_kv: see KvSelfAttnParams::eager_view_kv and fa_view_kv (no repeat, no dequant, no debug dump).
+        const bool view_kv = (p.eager_f32_attn ? p.eager_view_kv : p.fa_view_kv) && !need_dequant_k &&
+                             !need_dequant_v && !gqa_manual_repeat && !std::getenv("CRISPASR_CORE_ATTN_EAGER_F32") &&
+                             !std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
+        ggml_tensor* Kfull = need_dequant_k ? ggml_cast(ctx0, k_layer_view, GGML_TYPE_F32)
+                             : view_kv      ? k_layer_view
+                                            : ggml_cont(ctx0, k_layer_view);
+        ggml_tensor* Vfull = need_dequant_v ? ggml_cast(ctx0, v_layer_view, GGML_TYPE_F32)
+                             : view_kv      ? v_layer_view
+                                            : ggml_cont(ctx0, v_layer_view);
 
-    // ---- GQA expansion ----
-    if (gqa_manual_repeat) {
-        ggml_tensor* K4 = ggml_reshape_4d(ctx0, Kfull, hd, Lk, 1, n_kv);
-        ggml_tensor* V4 = ggml_reshape_4d(ctx0, Vfull, hd, Lk, 1, n_kv);
-        K4 = ggml_repeat_4d(ctx0, K4, hd, Lk, grp, n_kv);
-        V4 = ggml_repeat_4d(ctx0, V4, hd, Lk, grp, n_kv);
-        if (p.gqa_mode == GQA_MANUAL_CONT) {
-            Kfull = ggml_cont(ctx0, ggml_reshape_3d(ctx0, K4, hd, Lk, n_q));
-            Vfull = ggml_cont(ctx0, ggml_reshape_3d(ctx0, V4, hd, Lk, n_q));
-        } else {
-            Kfull = ggml_reshape_3d(ctx0, K4, hd, Lk, n_q);
-            Vfull = ggml_reshape_3d(ctx0, V4, hd, Lk, n_q);
+        // ---- GQA expansion ----
+        if (gqa_manual_repeat) {
+            ggml_tensor* K4 = ggml_reshape_4d(ctx0, Kfull, hd, Lk, 1, n_kv);
+            ggml_tensor* V4 = ggml_reshape_4d(ctx0, Vfull, hd, Lk, 1, n_kv);
+            K4 = ggml_repeat_4d(ctx0, K4, hd, Lk, grp, n_kv);
+            V4 = ggml_repeat_4d(ctx0, V4, hd, Lk, grp, n_kv);
+            if (p.gqa_mode == GQA_MANUAL_CONT) {
+                Kfull = ggml_cont(ctx0, ggml_reshape_3d(ctx0, K4, hd, Lk, n_q));
+                Vfull = ggml_cont(ctx0, ggml_reshape_3d(ctx0, V4, hd, Lk, n_q));
+            } else {
+                Kfull = ggml_reshape_3d(ctx0, K4, hd, Lk, n_q);
+                Vfull = ggml_reshape_3d(ctx0, V4, hd, Lk, n_q);
+            }
         }
+
+        // CrispASR debug hook (#83 bisect): when CRISPASR_CORE_ATTN_DUMP_FA_LAYER
+        // matches the current layer index, name + add the FA inputs and output as
+        // graph outputs so chatterbox.cpp's run_t3_kv post-compute dumper can
+        // fetch them. Negligible perf cost when the env knob is unset.
+        auto dbg_dump_il_env = std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
+        const int dbg_dump_il = dbg_dump_il_env ? (int)std::strtol(dbg_dump_il_env, nullptr, 10) : -1;
+        const bool dbg_dump = ((int)il == dbg_dump_il);
+        if (dbg_dump) {
+            ggml_tensor* Q_pre = ggml_cont(ctx0, Q);
+            ggml_set_name(Q_pre, "DBG_Q_post_rope");
+            ggml_set_output(Q_pre);
+            ggml_build_forward_expand(gf, Q_pre);
+
+            ggml_tensor* Kfull_dbg = ggml_cast(ctx0, Kfull, GGML_TYPE_F32);
+            ggml_set_name(Kfull_dbg, "DBG_Kfull");
+            ggml_set_output(Kfull_dbg);
+            ggml_build_forward_expand(gf, Kfull_dbg);
+
+            ggml_tensor* Vfull_dbg = ggml_cast(ctx0, Vfull, GGML_TYPE_F32);
+            ggml_set_name(Vfull_dbg, "DBG_Vfull");
+            ggml_set_output(Vfull_dbg);
+            ggml_build_forward_expand(gf, Vfull_dbg);
+        }
+
+        // ---- Permute Q to (hd, T, n_q) for flash-attn ----
+        // One query row: (hd, n_q, 1) and (hd, 1, n_q) share the layout, so view_kv reshapes instead of copying.
+        Q = (view_kv && T == 1 && ggml_is_contiguous(Q)) ? ggml_reshape_3d(ctx0, Q, hd, 1, n_q)
+                                                         : ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+
+        // ---- Attention: flash by default, or explicit eager (CRISPASR_CORE_ATTN_EAGER_F32
+        // =1). The eager path is the full-scores softmax llama.cpp uses for LM decode:
+        // mul_mat QK^T -> soft_max_ext -> mul_mat V. Unlike flash_attn_ext's streaming
+        // (online) softmax, it computes the whole score row before normalizing, so at a
+        // near-degenerate (attention-sink) softmax it can land on a different side of a
+        // sub-ε tie — the candidate mechanism for the MOSS-TTS-Local 4B layer-10
+        // divergence (#249). ggml_prec_set_acc(F32) additionally forces F32 score
+        // accumulation on CUDA/Metal (a no-op on CPU, which is already F32). ----
+        // env overrides the per-call param: unset -> use p.eager_f32_attn; 0/1 forces.
+        static const int s_eager_env = []() {
+            const char* s = std::getenv("CRISPASR_CORE_ATTN_EAGER_F32");
+            if (!s || !*s)
+                return -1;
+            return std::strcmp(s, "0") != 0 ? 1 : 0;
+        }();
+        const bool use_eager = (s_eager_env >= 0) ? (s_eager_env == 1) : p.eager_f32_attn;
+        ggml_tensor* attn;
+        if (use_eager) {
+            ggml_tensor* scores = ggml_mul_mat(ctx0, Kfull, Q); // (Lk, T, n_q)
+            ggml_prec_set_acc(scores, GGML_PREC_F32);
+            scores = ggml_soft_max_ext(ctx0, scores, causal_mask, p.attn_scale, 0.0f);
+            ggml_tensor* Vt = ggml_cont(ctx0, ggml_transpose(ctx0, Vfull)); // (Lk, hd, n_q)
+            attn = ggml_mul_mat(ctx0, Vt, scores);                          // (hd, T, n_q) = [d, query, head]
+            // Match flash_attn_ext's (hd, n_q, T) = [d, head, query] layout so the shared
+            // reshape_2d(hd*n_q, T) below packs [head,query] correctly (else it scrambles
+            // heads with queries — cos -0.05).
+            attn = (view_kv && T == 1) ? ggml_reshape_3d(ctx0, attn, hd, n_q, 1) // same layout for one query
+                                       : ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)); // (hd, n_q, T)
+        } else {
+            attn = ggml_flash_attn_ext(ctx0, Q, Kfull, Vfull, causal_mask, p.attn_scale, /*max_bias*/ 0.0f,
+                                       /*logit_softcap*/ 0.0f);
+        }
+        if (dbg_dump) {
+            ggml_set_name(attn, "DBG_fa_out");
+            ggml_set_output(attn);
+            ggml_build_forward_expand(gf, attn);
+        }
+        attn = ggml_reshape_2d(ctx0, attn, hd * n_q, T);
+        if (dbg_dump) {
+            ggml_set_name(attn, "DBG_fa_reshaped");
+            ggml_set_output(attn);
+            ggml_build_forward_expand(gf, attn);
+        }
+        return attn;
+    };
+    const bool rowwise = p.rowwise && T > 1;
+    GGML_ASSERT(!rowwise || (!causal_mask && !kv_indices && !quant_kv && fixed_kv_len == 0));
+    ggml_tensor* attn = nullptr;
+    for (int i = 0; rowwise && i < T; i++) {
+        ggml_tensor* qi = ggml_view_3d(ctx0, Q, hd, n_q, 1, Q->nb[1], Q->nb[2], (size_t)i * Q->nb[2]);
+        ggml_tensor* ai = attend(qi, 1, n_past + i + 1);
+        attn = attn ? ggml_concat(ctx0, attn, ai, 1) : ai;
     }
-
-    // CrispASR debug hook (#83 bisect): when CRISPASR_CORE_ATTN_DUMP_FA_LAYER
-    // matches the current layer index, name + add the FA inputs and output as
-    // graph outputs so chatterbox.cpp's run_t3_kv post-compute dumper can
-    // fetch them. Negligible perf cost when the env knob is unset.
-    auto dbg_dump_il_env = std::getenv("CRISPASR_CORE_ATTN_DUMP_FA_LAYER");
-    const int dbg_dump_il = dbg_dump_il_env ? (int)std::strtol(dbg_dump_il_env, nullptr, 10) : -1;
-    const bool dbg_dump = ((int)il == dbg_dump_il);
-    if (dbg_dump) {
-        ggml_tensor* Q_pre = ggml_cont(ctx0, Q);
-        ggml_set_name(Q_pre, "DBG_Q_post_rope");
-        ggml_set_output(Q_pre);
-        ggml_build_forward_expand(gf, Q_pre);
-
-        ggml_tensor* Kfull_dbg = ggml_cast(ctx0, Kfull, GGML_TYPE_F32);
-        ggml_set_name(Kfull_dbg, "DBG_Kfull");
-        ggml_set_output(Kfull_dbg);
-        ggml_build_forward_expand(gf, Kfull_dbg);
-
-        ggml_tensor* Vfull_dbg = ggml_cast(ctx0, Vfull, GGML_TYPE_F32);
-        ggml_set_name(Vfull_dbg, "DBG_Vfull");
-        ggml_set_output(Vfull_dbg);
-        ggml_build_forward_expand(gf, Vfull_dbg);
-    }
-
-    // ---- Permute Q to (hd, T, n_q) for flash-attn ----
-    // One query row: (hd, n_q, 1) and (hd, 1, n_q) share the layout, so view_kv reshapes instead of copying.
-    Q = (view_kv && T == 1 && ggml_is_contiguous(Q)) ? ggml_reshape_3d(ctx0, Q, hd, 1, n_q)
-                                                     : ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-
-    // ---- Attention: flash by default, or explicit eager (CRISPASR_CORE_ATTN_EAGER_F32
-    // =1). The eager path is the full-scores softmax llama.cpp uses for LM decode:
-    // mul_mat QK^T -> soft_max_ext -> mul_mat V. Unlike flash_attn_ext's streaming
-    // (online) softmax, it computes the whole score row before normalizing, so at a
-    // near-degenerate (attention-sink) softmax it can land on a different side of a
-    // sub-ε tie — the candidate mechanism for the MOSS-TTS-Local 4B layer-10
-    // divergence (#249). ggml_prec_set_acc(F32) additionally forces F32 score
-    // accumulation on CUDA/Metal (a no-op on CPU, which is already F32). ----
-    // env overrides the per-call param: unset -> use p.eager_f32_attn; 0/1 forces.
-    static const int s_eager_env = []() {
-        const char* s = std::getenv("CRISPASR_CORE_ATTN_EAGER_F32");
-        if (!s || !*s)
-            return -1;
-        return std::strcmp(s, "0") != 0 ? 1 : 0;
-    }();
-    const bool use_eager = (s_eager_env >= 0) ? (s_eager_env == 1) : p.eager_f32_attn;
-    ggml_tensor* attn;
-    if (use_eager) {
-        ggml_tensor* scores = ggml_mul_mat(ctx0, Kfull, Q); // (Lk, T, n_q)
-        ggml_prec_set_acc(scores, GGML_PREC_F32);
-        scores = ggml_soft_max_ext(ctx0, scores, causal_mask, p.attn_scale, 0.0f);
-        ggml_tensor* Vt = ggml_cont(ctx0, ggml_transpose(ctx0, Vfull)); // (Lk, hd, n_q)
-        attn = ggml_mul_mat(ctx0, Vt, scores);                          // (hd, T, n_q) = [d, query, head]
-        // Match flash_attn_ext's (hd, n_q, T) = [d, head, query] layout so the shared
-        // reshape_2d(hd*n_q, T) below packs [head,query] correctly (else it scrambles
-        // heads with queries — cos -0.05).
-        attn = (view_kv && T == 1) ? ggml_reshape_3d(ctx0, attn, hd, n_q, 1)                // same layout for one query
-                                   : ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)); // (hd, n_q, T)
-    } else {
-        attn = ggml_flash_attn_ext(ctx0, Q, Kfull, Vfull, causal_mask, p.attn_scale, /*max_bias*/ 0.0f,
-                                   /*logit_softcap*/ 0.0f);
-    }
-    if (dbg_dump) {
-        ggml_set_name(attn, "DBG_fa_out");
-        ggml_set_output(attn);
-        ggml_build_forward_expand(gf, attn);
-    }
-    attn = ggml_reshape_2d(ctx0, attn, hd * n_q, T);
-
-    if (dbg_dump) {
-        ggml_set_name(attn, "DBG_fa_reshaped");
-        ggml_set_output(attn);
-        ggml_build_forward_expand(gf, attn);
-    }
+    if (!rowwise)
+        attn = attend(Q, T, Lk);
 
     ggml_tensor* out = ggml_mul_mat(ctx0, o_w, attn);
     if (o_b)

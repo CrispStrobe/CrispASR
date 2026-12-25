@@ -92,7 +92,13 @@ python3 tools/prepare_cohere_mls_de.py \
 Only the preparation tool's explicit `--download` option fetches missing
 pinned German files. It selects 1–8 clips per training reader and one per
 development and test reader. Development maps to `val`. Supply `--language de`
-during extraction. The preparation tools leave human text out of training.
+during extraction. Pass `--shards tools/cohere_mls_de_shards.json` for the
+larger pinned selection of 48 training, 11 development and 18 test readers.
+It excludes the first pilot's test readers and shares no reader or book across
+archives. It allows up to 100 clips per reader through `--per-train-speaker`
+and `--per-heldout-speaker`, limited by the smallest archive. Rows alternate
+between readers so that [nested subsets](cohere-spec-minilibrispeech.md#larger-training-corpus-and-learning-curves)
+keep reader variety. The preparation tools leave human text out of training.
 Keep licensed human transcripts separately for [WER](cohere-spec-benchmark.md#human-references).
 
 ## Extract pinned features and targets

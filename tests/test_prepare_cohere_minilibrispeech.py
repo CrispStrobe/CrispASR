@@ -98,6 +98,33 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertIn("https://openslr.org/12/", rows[0]["source"])
 
+    def test_used_test_readers_are_excluded(self):
+        test = self.root / "test-clean"
+        test.mkdir()
+        self.clip(test, 4, 400, 0, 414)
+        self.clip(test, 5, 500, 0, 515)
+        args = ["--test-dir", str(test), "--test-archive-sha256", "d" * 64, "--exclude-test-speakers"]
+        self.assertIn("not found: 6", self.run_tool(args + ["6"], False).stderr)
+        self.assertIn("every test speaker", self.run_tool(args + ["4,5"], False).stderr)
+        self.assertIn("unique comma-separated", self.run_tool(args + ["4,4"], False).stderr)
+        self.assertIn("requires a test split", self.run_tool(["--exclude-test-speakers", "4"], False).stderr)
+        self.assertFalse(self.out.exists())
+        self.run_tool(args + ["4"])
+        result = json.loads((self.out / "audio.json").read_text())
+        self.assertEqual([r["speaker_id"] for r in result["samples"] if r["split"] == "test"], ["5"])
+        self.assertEqual(result["preparation"]["excluded_test_speakers"], ["4"])
+
+    def test_full_corpus_names_and_attribution(self):
+        self.assertIn("named train-clean-100", self.run_tool(["--corpus", "librispeech-100"], False).stderr)
+        self.train = self.train.rename(self.root / "train-clean-100")
+        self.val = self.val.rename(self.root / "dev-clean")
+        self.assertIn("named train-clean-5", self.run_tool(success=False).stderr)
+        self.run_tool(["--corpus", "librispeech-100"])
+        result = json.loads((self.out / "audio.json").read_text())
+        self.assertEqual(result["preparation"]["source"], "https://openslr.org/12/")
+        self.assertTrue(all("https://openslr.org/12/" in r["source"] and "SLR12" in r["rights"]
+                            for r in result["samples"]))
+
     def test_bad_path_identity(self):
         p = self.train / "12/100/12-100-0001.flac"
         p.rename(p.with_name("99-100-0001.flac"))

@@ -100,9 +100,14 @@ int main() {
         extra.insert(extra.begin() + i, 42);
         check(ref, extra, 5, 12);
     }
-    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 3) == 6);
+    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 3) == 3); // two matches: the nearest
+    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 5) == 5);
     CHECK(align_suffix({1, 2, 3}, {1, 2, 3, 2, 3, 4}, 5) == 3);
     CHECK(align_suffix({2, 3}, {1, 42, 2, 3, 4}, 3) == 4);
+    CHECK(align_suffix({1, 9}, {1, 2, 3, 4}, 2) == 2);       // substitution: carry on
+    CHECK(align_suffix({1, 3}, {1, 2, 3, 4, 5}, 2) == 3);    // the draft has an extra token
+    CHECK(align_suffix({1, 9, 2}, {1, 2, 3, 4, 5}, 3) == 2); // the draft misses one
+    CHECK(align_suffix({1, 9}, {1, 2}, 2) == 2);
     CHECK(align_suffix(ref, ref, std::numeric_limits<size_t>::max()) == ref.size());
     Stats stats;
     Tokens out;
