@@ -989,8 +989,10 @@ affected by. No test or check was removed; only the triggers were narrowed.
 | Docs and evidence only (`*.md`, `docs/**`, `lanes/**`, `hf_readmes/**`) | Secret scan; Lint's doc-anchor and generated-file checks when its filter matches. On main, general CI excludes ordinary docs and lanes, but still runs for the two historical JSON fixtures read by tests; targeted receipt workflows keep their own filters. PRs retain the broader JSON-receipt CI trigger. |
 | Python, tools or Python tests only | CI's cheap Linux tier (`linux-x86_64` build plus `linux-unit`), plus any workflow whose path filter names the file (Regression, binding contracts and so on). |
 | Native code: C/C++/ObjC/CUDA/Metal/shaders, any CMake file, `src/`, `include/`, `examples/`, `ggml`, `glint/`, `third_party/`, `crisp_*/` | Everything above, plus CI's macOS, Windows, iOS, Android, Vulkan, `GGML_BACKEND_DL` and audio sanitizer/fuzz/FetchContent jobs, Lint's clang-format/clang-tidy, WASM and Ruby, and Lint Deep (cppcheck) for `src/`, `examples/cli/`, `crisp_audio/` and `include/`. |
-| `ggml` bump | All of the above plus `build.yml`, the Metal cache test and the Vulkan scheduler replay. |
+| Language bindings only: `bindings/`, `flutter/`, `crispasr/`, `crispasr-sys/`, `tests/fixtures/*wrapper*` | CI's cheap Linux tier, the binding contracts and that language's own workflow. The platform jobs compile none of it. |
+| `ggml` bump | All of the above plus four jobs of `build.yml` (tests on ARM, clang Debug, address sanitizer, MinGW), the Metal cache test and the Vulkan scheduler replay. |
 | Tag `v*` / release dispatch | The full release, Docker and wrapper-publishing workflows, unchanged. |
+| Weekly, or `gh workflow run build.yml -f run_type=full-ci -f create_release=false` | The whole `build.yml` matrix: more than 30 jobs on Linux, macOS, Windows and Android. Start it by hand before a release with a new `ggml`. |
 | Nightly | Lint, Lint Deep and Regression on the main tip, unfiltered. Lint Deep skips its nightly run when cppcheck already passed on that exact commit. |
 
 Events and cancellation:
