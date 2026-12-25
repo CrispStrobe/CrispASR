@@ -898,10 +898,9 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         crispasr_registry_get_at(i, e);
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
-        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon") {
-            // Only F16 (nemotron) / F16+Q8_0 (realtime voice isolator, MT-Sidon:
-            // its Q4_K fails the predictor-latent parity) are qualified;
-            // manufacturing a Q4 download is rejected.
+        if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon" ||
+            e.backend == "moss-diarize-ja-nsfw") {
+            // These profiles have no qualified Q4_K artifact.
             REQUIRE_FALSE(found);
             continue;
         }
@@ -1179,4 +1178,40 @@ TEST_CASE("registry: Base bundles download model-sized voices with notices (#555
         }
         REQUIRE(companions == 5); // Matching pack, Apache/MIT/NOTICE and full provenance.
     }
+}
+
+TEST_CASE("registry: Japanese MOSS v1.1 offers only its two single-file profiles", "[unit][registry]") {
+    CrispasrRegistryEntry entry;
+    const std::string alias = "moss-diarize-ja-nsfw";
+    const std::string stem = "moss-transcribe-diarize-ja-nsfw-v1.1-";
+    REQUIRE(crispasr_registry_lookup(alias, entry));
+    REQUIRE(entry.filename == stem + "q8_0.gguf");
+    for (const std::string quant : {"f16", "q8_0"}) {
+        const auto filename = stem + quant + ".gguf";
+        REQUIRE(crispasr_registry_lookup(alias, entry, quant));
+        REQUIRE(entry.filename == filename);
+        REQUIRE(entry.url ==
+                "https://huggingface.co/cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF/resolve/main/" + filename);
+        REQUIRE(entry.approx_size == (quant == "f16" ? "~1.82 GB" : "~1.41 GB"));
+        REQUIRE(entry.license == "Apache-2.0");
+        REQUIRE(entry.companion_filename.empty());
+        REQUIRE(crispasr_registry_lookup_by_filename(filename, entry));
+        REQUIRE(entry.backend == alias);
+        REQUIRE_FALSE(crispasr_registry_lookup_by_filename(filename, entry, "q4_k"));
+    }
+    REQUIRE_FALSE(crispasr_registry_lookup(alias, entry, "q4_k"));
+    REQUIRE(crispasr_registry_lookup("moss-diarize", entry));
+    REQUIRE(entry.filename == "moss-transcribe-diarize-0.9b-q4_k.gguf");
+}
+
+TEST_CASE("resolver: unsupported Japanese MOSS quant cannot substitute the cached base model", "[unit][registry]") {
+    const std::filesystem::path cache = "test-registry-moss-ja-cache";
+    std::filesystem::create_directories(cache);
+    const auto base = cache / "moss-transcribe-diarize-0.9b-q4_k.gguf";
+    std::ofstream(base) << "cached original model";
+    CHECK(crispasr_resolve_model("auto", "moss-diarize", true, cache.string(), false) == base.string());
+    for (const std::string request : {"moss-diarize-ja-nsfw", "moss-transcribe-diarize-ja-nsfw-v1.1-q4_k.gguf"})
+        CHECK(crispasr_resolve_model(request, "moss-diarize", true, cache.string(), false, "q4_k") == request);
+    std::filesystem::remove(base);
+    std::filesystem::remove(cache);
 }

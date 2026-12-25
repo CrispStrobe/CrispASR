@@ -6,6 +6,17 @@ and is licensed under Apache-2.0. CrispASR reads one GGUF containing the encoder
 adaptor, tokenizer and decoder. The upstream split decoder/mmproj downloads use
 a different layout.
 
+## Registry downloads
+
+The [CrispASR model repository](https://huggingface.co/cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF)
+uses the alias `moss-diarize-ja-nsfw`. Its default is Q8_0 (1.41 GB). Add
+`--model-quant f16` for the larger file (1.82 GB). Both use the existing
+`moss-diarize` backend. Its original default model remains unchanged.
+
+```sh
+build/bin/crispasr --backend moss-diarize -m moss-diarize-ja-nsfw --auto-download -f speech.wav
+```
+
 ## Convert and quantize
 
 From the repository root with torch, numpy, safetensors, transformers, huggingface_hub and

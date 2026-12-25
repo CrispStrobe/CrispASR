@@ -578,6 +578,15 @@ constexpr Entry k_registry[] = {
     {"moss-diarize", "moss-transcribe-diarize-0.9b-q4_k.gguf",
      "https://huggingface.co/cstr/MOSS-Transcribe-Diarize-GGUF/resolve/main/moss-transcribe-diarize-0.9b-q4_k.gguf",
      "~1.2 GB", nullptr, nullptr},
+    // #767: jaykwok v1.1 uses the existing MOSS diarization decoder. Prefer the smaller Q8_0.
+    {"moss-diarize-ja-nsfw", "moss-transcribe-diarize-ja-nsfw-v1.1-q8_0.gguf",
+     "https://huggingface.co/cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF/resolve/main/"
+     "moss-transcribe-diarize-ja-nsfw-v1.1-q8_0.gguf",
+     "~1.41 GB", nullptr, nullptr, nullptr, "Apache-2.0", ",f16,q8_0,"},
+    {"moss-diarize-ja-nsfw", "moss-transcribe-diarize-ja-nsfw-v1.1-f16.gguf",
+     "https://huggingface.co/cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF/resolve/main/"
+     "moss-transcribe-diarize-ja-nsfw-v1.1-f16.gguf",
+     "~1.82 GB", nullptr, nullptr, nullptr, "Apache-2.0", ",f16,q8_0,"},
     {"omniasr", "omniasr-ctc-1b-v2-q4_k.gguf",
      "https://huggingface.co/cstr/omniASR-CTC-1B-v2-GGUF/resolve/main/omniasr-ctc-1b-v2-q4_k.gguf", "~658 MB", nullptr, nullptr},
     {"omniasr-300m", "omniasr-ctc-300m-v2-q4_k.gguf",
@@ -2608,6 +2617,12 @@ std::string crispasr_managed_download(const std::string& filename, const std::st
     return crispasr_cache::ensure_cached_file(filename, url, quiet, label, cache_dir_override);
 }
 
+bool crispasr_registry_blocks_default_fallback(const std::string& model_arg) {
+    const std::string base = basename_of(model_arg);
+    return base.rfind("granite-speech-5.0-2b-", 0) == 0 || base.rfind("nemotron-3.5-asr-streaming-0.6b-", 0) == 0 ||
+           base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw";
+}
+
 bool crispasr_registry_lookup(const std::string& backend, CrispasrRegistryEntry& out,
                               const std::string& preferred_quant) {
     const Entry* e = find_by_backend(backend);
@@ -2748,14 +2763,10 @@ std::string crispasr_resolve_model(const std::string& model_arg, const std::stri
         // sub-variant keys like "parakeet-v2" / "parakeet-tdt-1.1b" / etc.
         CrispasrRegistryEntry match;
         bool have_match = crispasr_registry_lookup_by_filename(model_arg, match, preferred_quant);
-        // Preserve an explicit Granite5 or Nemotron filename when its quant
-        // has no qualified registry row, rather than substituting the default.
-        const std::string requested_basename = basename_of(model_arg);
-        if (!have_match && (requested_basename.rfind("granite-speech-5.0-2b-", 0) == 0 ||
-                            requested_basename.rfind("nemotron-3.5-asr-streaming-0.6b-", 0) == 0))
-            return model_arg;
         if (!have_match)
             have_match = crispasr_registry_lookup(model_arg, match, preferred_quant);
+        if (!have_match && crispasr_registry_blocks_default_fallback(model_arg))
+            return model_arg;
         if (!have_match && !backend_name.empty())
             have_match = crispasr_registry_lookup(backend_name, match, preferred_quant);
 
