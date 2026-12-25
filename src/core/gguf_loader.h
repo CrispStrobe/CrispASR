@@ -213,15 +213,13 @@ bool load_weights_fit(const char* path, ggml_backend_t backend, ggml_backend_t c
 //
 //   q4_0  generic 1.22-1.44x f32   ->  repacked 0.76-0.97x f32   (1.4-1.7x)
 //   q4_K  generic 1.83-3.02x f32   ->  repacked 0.48-0.66x f32   (3.2-5.6x)
-//   q8_0  generic 1.08-1.31x f32   ->  NO x86 repack kernel exists
+//   q8_0  generic 1.08-1.31x f32   ->  no x86 repack kernel at that time
 //
 // Reproduce with `crispasr-repack-probe`. Four things an adopter must know:
 //
-//  1. **q8_0 has no x86 repack kernel at all.** ggml_repack_get_optimal_repack_type
-//     gates GGML_TYPE_Q8_0 on NEON + dotprod/i8mm (or RISC-V), with no AVX2 or
-//     AVX-512 branch. Every q8_0 model in this tree therefore gains nothing from
-//     this path on x86 — it needs q4_0 or q4_K. On arm64 with dotprod, q8_0 does
-//     have a kernel, so this is an ISA-specific statement, not a general one.
+//  1. **Whether a type is packed depends on the CPU and the ggml build.** The
+//     pinned ggml fork has x86 q8_0 kernels (AVX2 and up); upstream ggml had none
+//     when the table above was measured.
 //  2. **The repack buffer type's set_tensor dereferences tensor->extra
 //     unconditionally.** When it has no kernel for a given (type, shape, ISA) it
 //     leaves extra null, so writing such a tensor is a null dereference, not a
@@ -271,6 +269,14 @@ bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1, bool amx = fa
 using IsMatmulWeight = bool (*)(const char* tensor_name, void* user);
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked = nullptr, bool prefer_amx = false);
+
+// A packed second copy of `src`, for a weight that mat-muls share with another op.
+// A tied LM head is the usual case: the token embedding is read by GET_ROWS, so
+// load_weights_repack() has to leave it plain. Returns null when `src` is not a 2-D
+// host tensor, packing is off, or this CPU has no kernel for it; the caller then
+// keeps using `src`. The caller frees `buf` and `ctx`.
+ggml_tensor* packed_copy(const ggml_tensor* src, ggml_backend_t cpu_backend, bool prefer_amx, ggml_context*& ctx,
+                         ggml_backend_buffer_t& buf);
 
 // PLAN #69a — generic predicate for the "<prefix><N>." tensor naming
 // used by every LLM-decode backend in src/. Each backend has its own

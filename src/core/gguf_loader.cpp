@@ -1415,6 +1415,32 @@ bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1, bool amx) {
     return buft_accepts(repack_buft(amx), type, ne0, ne1);
 }
 
+ggml_tensor* packed_copy(const ggml_tensor* src, ggml_backend_t cpu_backend, bool prefer_amx, ggml_context*& ctx,
+                         ggml_backend_buffer_t& buf) {
+    ctx = nullptr;
+    buf = nullptr;
+    if (!src || !src->data || !src->buffer || !ggml_backend_buffer_is_host(src->buffer) || ggml_n_dims(src) != 2 ||
+        !ggml_is_contiguous(src) || !repack_enabled() || !core_cpu_backend::is_cpu(cpu_backend))
+        return nullptr;
+    ggml_backend_buffer_type_t buft = repack_buft(prefer_amx);
+    if (!buft_accepts(buft, src->type, src->ne[0], src->ne[1]))
+        return nullptr;
+    ctx = ggml_init({/*.mem_size=*/ggml_tensor_overhead() * 2, /*.mem_buffer=*/nullptr, /*.no_alloc=*/true});
+    if (!ctx)
+        return nullptr;
+    ggml_tensor* t = ggml_new_tensor_2d(ctx, src->type, src->ne[0], src->ne[1]);
+    ggml_format_name(t, "%s (packed)", ggml_get_name(src));
+    buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft);
+    if (!buf) {
+        ggml_free(ctx);
+        ctx = nullptr;
+        return nullptr;
+    }
+    ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    ggml_backend_tensor_set(t, src->data, 0, ggml_nbytes(src));
+    return t;
+}
+
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx) {
     const char* tag = model_tag ? model_tag : "core_gguf";

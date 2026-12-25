@@ -185,6 +185,28 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
                 CHECK(worst < 0.02f);
             }
         core_gguf::free_weights(packed);
+
+        // The same through a second copy, which leaves its source alone.
+        for (const std::string& name : names) {
+            INFO(name << " copy, amx " << amx);
+            const ggml_tensor* src = plain.tensors.at(name);
+            ggml_context* copy_ctx = nullptr;
+            ggml_backend_buffer_t copy_buf = nullptr;
+            ggml_tensor* copy = core_gguf::packed_copy(src, backend, amx, copy_ctx, copy_buf);
+            CHECK((copy != nullptr) == core_gguf::repack_buft_accepts(src->type, src->ne[0], src->ne[1], amx));
+            CHECK((copy != nullptr) == (copy_ctx && copy_buf));
+            if (!copy)
+                continue;
+            const auto a = core_cpu_exact_rows::mul_rows(backend, plain.tensors.at(name), x.data(), 5);
+            const auto b = core_cpu_exact_rows::mul_rows(backend, copy, x.data(), 5);
+            REQUIRE(a.size() == b.size());
+            float worst = 0;
+            for (size_t i = 0; i < a.size(); ++i)
+                worst = std::max(worst, std::fabs(a[i] - b[i]));
+            CHECK(worst < 0.02f);
+            ggml_backend_buffer_free(copy_buf);
+            ggml_free(copy_ctx);
+        }
     }
     core_gguf::free_weights(plain);
     ggml_backend_free(backend);

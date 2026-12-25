@@ -19,6 +19,7 @@
 #include "core/fft.h"
 #include "core/ffn.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/env_gate.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/dither.h"
@@ -108,6 +109,9 @@ struct model {
     std::vector<float> mel_fb, window;
     ggml_tensor *pre_w[7] = {}, *pre_b[7] = {}, *pre_out_w = nullptr, *pre_out_b = nullptr;
     ggml_tensor *enc_out_norm = nullptr, *bridge_w = nullptr, *emb = nullptr, *dec_out_norm = nullptr;
+    ggml_tensor* head = nullptr; // LM head: emb, or a packed copy of it on the CPU (head_ctx, head_buf)
+    ggml_context* head_ctx = nullptr;
+    ggml_backend_buffer_t head_buf = nullptr;
     ggml_tensor *ctc_w = nullptr, *ctc_b = nullptr;
     std::vector<enc_layer> enc;
     std::vector<dec_layer> dec;
@@ -453,6 +457,11 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
     m.enc_out_norm = req(m, "enc.out_norm.weight");
     m.bridge_w = req(m, "enc.bridge.weight");
     m.emb = req(m, "dec.emb.weight");
+    m.head = m.emb;
+    // Every decoded token multiplies by the whole tied head.
+    if (core_cpu_backend::is_cpu(backend) && !core_env::explicitly_off("CRISPASR_COHERE_V2_PACKED_HEAD"))
+        if (ggml_tensor* packed = core_gguf::packed_copy(m.emb, backend, /*prefer_amx=*/true, m.head_ctx, m.head_buf))
+            m.head = packed;
     m.dec_out_norm = req(m, "dec.out_norm.weight");
     m.ctc_w = req(m, "ctc.weight");
     m.ctc_b = req(m, "ctc.bias");
@@ -1147,7 +1156,7 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     if (!all_rows)
         x = ggml_view_2d(g, x, d, 1, x->nb[1], (size_t)(T - 1) * x->nb[1]);
     x = rms(g, x, c->m.dec_out_norm, hp.dec_eps);
-    return ggml_mul_mat(g, c->m.emb, x); // tied head, (V, 1), or (V, T) with all_rows
+    return ggml_mul_mat(g, c->m.head, x); // tied head, (V, 1), or (V, T) with all_rows
 }
 
 void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_past, int Lk);
@@ -1156,7 +1165,7 @@ void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_
 // the decoder's own weights once per context; CRISPASR_COHERE_V2_SPEC_ROWS=1..32 overrides it.
 int verify_tile_rows(cohere_v2_context* c) {
     if (c->verify_rows == 0) {
-        std::vector<ggml_tensor*> w = {c->m.emb};
+        std::vector<ggml_tensor*> w = {c->m.head};
         if (!c->m.dec.empty()) {
             const auto& D = c->m.dec.front();
             w.insert(w.end(),
@@ -1765,7 +1774,7 @@ ggml_tensor* batch_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* g
     ggml_tensor* x3 = ggml_reshape_3d(g, x, d, T, B);
     x = ggml_cont(g, ggml_view_3d(g, x3, d, 1, B, x3->nb[1], x3->nb[2], (size_t)(T - 1) * x3->nb[1]));
     x = rms(g, ggml_reshape_2d(g, x, d, B), c->m.dec_out_norm, eps);
-    return ggml_mul_mat(g, c->m.emb, x); // (V, B)
+    return ggml_mul_mat(g, c->m.head, x); // (V, B)
 }
 
 // ids are sequence-major. Output "logits": (V, B), the last position of each sequence.
@@ -3653,6 +3662,10 @@ extern "C" void cohere_v2_free(struct cohere_v2_context* c) {
         ggml_backend_buffer_free(c->kcarry_buf);
     if (c->kcarry_ctx)
         ggml_free(c->kcarry_ctx);
+    if (c->owned.head_buf)
+        ggml_backend_buffer_free(c->owned.head_buf);
+    if (c->owned.head_ctx)
+        ggml_free(c->owned.head_ctx);
     if (c->owned.buf)
         core_gguf::release_weight_buffer(c->owned.buf);
     if (c->owned.buf_cpu)
