@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `TurnDetector`: tells a voice agent when the user has finished, interrupts or only responds shortly (Euphon VAD-R model, #764).
+
 ## 0.8.61
 
 * **New models:** MT-Sidon multi-speaker separation (`--separate --backend mtsidon`, with optional batched speakers and decomposed DAC decode), TheWhisper Large v3 Turbo (`--backend thewhisper -m auto`), and Odesa-1 Mini (`--backend odesa-1-mini -m auto`).
