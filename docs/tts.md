@@ -607,7 +607,7 @@ only cosyvoice3 acts on it today.
 | Backend | Effect |
 |---|---|
 | **`cosyvoice3-tts`** | When the target language differs from the reference voice's language, mirrors upstream `frontend_cross_lingual`: the reference **transcript** is dropped from the LM prompt (and the LM's reference speech tokens with it) while the flow keeps the reference speech + mel for **timbre**. That is what stops a German sentence coming out with the English reference's accent. Same language (or no target) = plain zero-shot, unchanged. |
-| **`qwen3-tts`** | Sets the talker's explicit `codec_language_id` in the prefill instead of the model's auto ("nothink") path. Applies to preset voices, cloned voices and VoiceDesign alike. Languages come from the model's own `codec_language_names` table; one outside it prints a warning and falls back to auto. |
+| **`qwen3-tts`** | Sets the talker's explicit `codec_language_id` in the prefill instead of the model's auto ("nothink") path. Applies to preset voices, cloned voices and VoiceDesign alike. Languages come from the model's own `codec_language_names` table, or, for files that lack it, from the one all released models share (Chinese, English, French, German, Italian, Japanese, Korean, Portuguese, Russian, Spanish); one outside it prints a warning and falls back to auto. |
 | **`moss-tts` / `moss-tts-local`** | Fills the `- Language:` field of the generation prompt. MOSS-VoiceGenerator has no such input and ignores it. |
 | **`kokoro`, `zonos`, `piper`** | Selects the eSpeak voice / G2P language. |
 | **`voxcpm2`, `f5-tts`, `vibevoice`, …** | Language-agnostic — they read the script of the input text itself, which is why they need no knob (and why voxcpm2 "just works" in #329). |
@@ -1187,6 +1187,8 @@ choice (`~/.cache/crispasr/` works) and pass explicit paths.
 #      the German-trained backbone (dida-80b/kokoro-german-hui-
 #      multispeaker-base, Apache-2.0; HUI corpus CC0) is loaded instead
 #      of the official one.
+#      (Speech recognition understands the official one better: 28 against
+#      58 errors in 408 words. Leave the file out for the clearest speech.)
 #   2. If --voice is omitted, a per-language fallback voice is picked
 #      from <model_dir>/kokoro-voice-<name>.gguf in the cascade
 #      df_victoria → df_eva → ff_siwis. Drop any of these into the
@@ -1371,7 +1373,9 @@ second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA
 the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
 sentences differ). Both companions load only on the first Japanese text. Library users (C API sessions and every binding)
 pass each companion with `set_codec_path` (`crispasr_session_set_codec_path`), or use the variables / sibling
-files; only the CLI downloads. Voice presets
+files; only the CLI downloads. Streaming (`crispasr_session_synthesize_streaming`, or `pokka_tts_synthesize_chunked`
+in the library) delivers upstream's chunks as each is done, with language and voice settled once for the whole
+text; the chunks concatenate to the one-shot output (the session path watermarks each chunk). Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.
@@ -1440,8 +1444,8 @@ embedding publisher's license and personality-rights terms.
 
 | Variable | Default | Effect when set |
 |---|---|---|
-| `CRISPASR_POCKET_MANUAL_MIMI` | unset | Force the CPU Mimi decoder path (bypass the ggml/GPU decode). |
-| `CRISPASR_POCKET_MANUAL_BACKBONE` | unset | Force the CPU FlowLM backbone path. |
+| `CRISPASR_POCKET_MANUAL_MIMI` | unset | Force the hand-written Mimi decoder (much slower; for comparison). |
+| `CRISPASR_POCKET_MANUAL_BACKBONE` | unset | Force the hand-written FlowLM backbone (much slower; for comparison). |
 | `CRISPASR_POCKET_VULKAN_MIMI_MAX_FRAMES` | `120` | Vulkan-only guard (issue #256): fall back to the CPU Mimi decoder when a generation exceeds this many frames, avoiding the `maxComputeWorkGroupCount` abort on constrained iGPUs (e.g. AMD 780M / gfx1103). Set `<=0` to disable the guard and always attempt the GPU decode. No effect on non-Vulkan backends. |
 
 ## Audio8-TTS (ArkTTS) — Dual-AR Multilingual TTS
@@ -1469,11 +1473,10 @@ To avoid high-frequency acoustic noise and degradation:
 
 Audio8-TTS outputs audio at 21.5 frames per second ($2048\times$ hop factor at 44.1 kHz).
 Monolithic vocoder evaluation expands activations by $2048\times$, requiring $>160$ GB for 3 minutes of audio.
-CrispASR implements **chunked causal vocoder decoding** with 4 frames of causal receptive field warm-up:
-- Decodes 8-frame blocks and overlaps 4 frames to preserve causal convolution context.
-- Peak RAM usage is strictly bounded under **2.5 GB** regardless of whether synthesizing 5 seconds or 2 hours.
-- Combined with the **FASTCONV $K=1$ bypass**, end-to-end CPU synthesis runs at ~190–215 ms per acoustic frame (~2× faster than PyTorch).
-
+CrispASR decodes in chunks of 32 frames (1.5 s) that each repeat the 10 frames before
+them. That is the whole reach of the causal upsampler and decoder, and the attention
+layers ahead of them see their full history, so the result is that of one pass over
+the clip while memory stays bounded. See [PERFORMANCE.md](../PERFORMANCE.md) for timings.
 
 ## VibeVoice — realtime streaming TTS
 
@@ -2475,6 +2478,12 @@ crispasr --detect-watermark output.wav --watermark-model audioseal.gguf
 Voice-cloned output is automatically prefixed with "This audio was
 generated by artificial intelligence" using a neutral default voice
 (not the cloned voice), with a 300ms silence gap before the cloned audio.
+The sentence is spoken in the language of the output: the one given with
+`-tl` or `-l`, else the one the text is written in. There are translations for
+Arabic, Chinese, Czech, Danish, Dutch, Finnish, French, German, Greek, Hindi,
+Hungarian, Italian, Japanese, Korean, Norwegian, Polish, Portuguese, Romanian,
+Russian, Spanish, Swedish, Turkish and Ukrainian (`src/core/ai_disclosure.h`);
+other languages get the English sentence.
 
 The spoken disclaimer can be disabled per-request while keeping all
 machine-readable provenance (watermark + C2PA) intact:

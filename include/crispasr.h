@@ -706,8 +706,9 @@ CRISPASR_API int crispasr_session_set_speaker_identity(struct crispasr_session* 
 // voice synthesis is not portable once a clone voice is applied), so it hands
 // you the pieces and logs a one-time [MARKING] warning instead of refusing.
 //
-// disclaimer_text() is a static string — use it for a visible label.
-// get_disclaimer_pcm() synthesizes it in the neutral voice and MUST be called
+// disclaimer_text() is a static English string — use it for a visible label.
+// get_disclaimer_pcm() synthesizes it in the neutral voice, in the session's
+// target (else source) language where a translation exists, and MUST be called
 // BEFORE crispasr_session_set_voice() installs a clone; afterwards it returns
 // nullptr, because a disclosure spoken in the cloned voice would make the
 // output more deceptive rather than less. Caller frees with crispasr_pcm_free().

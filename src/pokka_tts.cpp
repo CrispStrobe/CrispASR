@@ -109,6 +109,14 @@ struct voice_preset {
 
 } // namespace
 
+#ifdef POKKA_HAVE_JA
+// Paths are UTF-8 (CLI, C API); on Windows a std::string path would be read in the ANSI code page.
+static std::filesystem::path u8p(const std::string& s) {
+    return std::filesystem::u8path(s);
+}
+
+#endif
+
 struct pokka_tts_context {
 #ifdef POKKA_HAVE_JA
     std::unique_ptr<pokka_ja::Analyzer> ja; // Japanese readings (Open JTalk dictionary companion)
@@ -1370,12 +1378,9 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
             cands.push_back(dir + stem + ".gguf");
             cands.push_back(dir + stem);
             for (const auto& cand : cands) {
-                bool exists = false;
-                if (FILE* fp = std::fopen(
-                        (cand.find(".gguf") == std::string::npos ? cand + "/" + probe_file : cand).c_str(), "rb")) {
-                    exists = true;
-                    std::fclose(fp);
-                }
+                std::error_code ec;
+                const bool exists = std::filesystem::is_regular_file(
+                    u8p(cand.find(".gguf") == std::string::npos ? cand + "/" + probe_file : cand), ec);
                 if (exists) {
                     pending = cand;
                     break;
@@ -1448,15 +1453,10 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         return s;
     };
     auto file_ok = [&](const std::string& p, const std::string& sha) {
-        FILE* fp = std::fopen(p.c_str(), "rb");
-        if (!fp)
+        std::ifstream f(u8p(p), std::ios::binary);
+        if (!f)
             return false;
-        std::vector<uint8_t> buf;
-        uint8_t tmp[1 << 16];
-        size_t n;
-        while ((n = std::fread(tmp, 1, sizeof(tmp), fp)) > 0)
-            buf.insert(buf.end(), tmp, tmp + n);
-        std::fclose(fp);
+        const std::vector<uint8_t> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         return hex(crispasr::sha::sha256(buf)) == sha;
     };
     // After one full sha256 check a stamp records every file's hash, size and mtime; while all three still match,
@@ -1466,8 +1466,8 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         for (size_t k = 0; k < files.size(); k++) {
             std::error_code e1, e2;
             const std::string fp = dir_out + "/" + files[k];
-            const auto sz = std::filesystem::file_size(fp, e1);
-            const auto mt = std::filesystem::last_write_time(fp, e2);
+            const auto sz = std::filesystem::file_size(u8p(fp), e1);
+            const auto mt = std::filesystem::last_write_time(u8p(fp), e2);
             if (e1 || e2)
                 return std::string();
             st += files[k] + " " + shas[k] + " " + std::to_string(sz) + " " +
@@ -1477,14 +1477,14 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
     };
     const std::string stamp_path = dir_out + "/.pokka-verified";
     auto read_file = [](const std::string& p) {
-        std::ifstream f(p, std::ios::binary);
+        std::ifstream f(u8p(p), std::ios::binary);
         return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     };
     auto write_stamp = [&]() {
         const std::string st = stamp();
         if (st.empty())
             return;
-        std::ofstream f(stamp_path, std::ios::binary | std::ios::trunc);
+        std::ofstream f(u8p(stamp_path), std::ios::binary | std::ios::trunc);
         f << st;
     };
     {
@@ -1500,7 +1500,7 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
         return true;
     }
     std::error_code ec;
-    std::filesystem::create_directories(dir_out, ec);
+    std::filesystem::create_directories(u8p(dir_out), ec);
     ggml_context* meta = nullptr;
     gguf_init_params ip{false, &meta};
     gguf_context* gc = gguf_init_from_file(gguf_path.c_str(), ip);
@@ -1521,11 +1521,15 @@ static bool extract_ja_dict(const std::string& gguf_path, std::string& dir_out) 
             break;
         }
         const std::string tmp = dir_out + "/" + files[k] + ".tmp";
-        FILE* fp = std::fopen(tmp.c_str(), "wb");
-        ok = fp && std::fwrite(data, 1, n, fp) == n;
-        if (fp)
-            std::fclose(fp);
-        ok = ok && std::rename(tmp.c_str(), (dir_out + "/" + files[k]).c_str()) == 0;
+        {
+            std::ofstream f(u8p(tmp), std::ios::binary | std::ios::trunc);
+            ok = (bool)f && (bool)f.write((const char*)data, (std::streamsize)n);
+        }
+        // std::filesystem::rename replaces an existing (damaged) file on Windows too; std::rename does not
+        std::error_code rc;
+        if (ok)
+            std::filesystem::rename(u8p(tmp), u8p(dir_out + "/" + files[k]), rc);
+        ok = ok && !rc;
     }
     gguf_free(gc);
     ggml_free(meta);
@@ -1733,12 +1737,13 @@ float* pokka_tts_synthesize_tokens(struct pokka_tts_context* c, const int32_t* i
     return to_malloc(audio, out_n_samples);
 }
 
-float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
-                            int* out_n_samples) {
-    if (out_n_samples)
-        *out_n_samples = 0;
+// Upstream's generate_text plan: language / voice settled once for the whole text, then chunk by chunk (trim,
+// edge fade, pause after it). `emit` gets each chunk's audio with its trailing pause as soon as it is done, so the
+// pieces concatenate to exactly what pokka_tts_synthesize returns; a false return stops the synthesis.
+static bool synthesize_plan(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
+                            const std::function<bool(std::vector<float>&, bool)>& emit) {
     if (!c || !text || !c->fe_ok)
-        return nullptr;
+        return false;
     std::string lang, var;
     split_lang(language, variety, lang, var);
     settle_language(c, text, var, lang);
@@ -1747,7 +1752,7 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
     if (!c->voice_explicit) {
         const voice_preset* v = auto_voice(c, lang, var);
         if (!v)
-            return nullptr;
+            return false;
         voice = &v->lat;
     }
     std::vector<std::pair<std::string, bool>> plan;
@@ -1757,29 +1762,59 @@ float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const
         plan = c->fe.split_text_for_tts(text, lang, var, max_tok, (size_t)std::max(1, c->p.min_tokens_per_chunk));
     } catch (const std::exception& e) {
         fprintf(stderr, "pokka-tts: %s\n", e.what());
-        return nullptr;
+        return false;
     }
-    std::vector<float> all;
     for (size_t ci = 0; ci < plan.size(); ci++) {
         std::vector<int32_t> ids;
         try {
             ids = c->fe.encode(lang, plan[ci].first, var);
         } catch (const std::exception& e) {
             fprintf(stderr, "pokka-tts: %s\n", e.what());
-            return nullptr;
+            return false;
         }
         std::vector<float> w;
         if (!run_chunk(c, ids, *voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, w, nullptr, nullptr, nullptr))
-            return nullptr;
+            return false;
         if (c->p.trim_silence)
             w = pokka_fe::trim_chunk_silence(w.data(), w.size());
         pokka_fe::apply_edge_fade(w.data(), w.size(), (size_t)std::max(0, c->p.edge_fade_samples));
-        all.insert(all.end(), w.begin(), w.end());
-        if (ci + 1 < plan.size())
-            all.resize(all.size() + (size_t)(plan[ci].second ? c->p.paragraph_pause_samples : c->p.pause_samples),
-                       0.0f);
+        const bool last = ci + 1 == plan.size();
+        if (!last)
+            w.resize(w.size() + (size_t)(plan[ci].second ? c->p.paragraph_pause_samples : c->p.pause_samples), 0.0f);
+        if (!emit(w, last))
+            return false;
     }
+    return true;
+}
+
+float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,
+                            int* out_n_samples) {
+    if (out_n_samples)
+        *out_n_samples = 0;
+    std::vector<float> all;
+    if (!synthesize_plan(c, text, language, variety, [&](std::vector<float>& w, bool) {
+            all.insert(all.end(), w.begin(), w.end());
+            return true;
+        }))
+        return nullptr;
     return to_malloc(all, out_n_samples);
+}
+
+int pokka_tts_synthesize_chunked(struct pokka_tts_context* c, const char* text, const char* language,
+                                 const char* variety, pokka_tts_chunk_cb cb, void* user_data) {
+    if (!cb)
+        return -1;
+    int n_chunks = 0;
+    bool stopped = false;
+    const bool ok = synthesize_plan(c, text, language, variety, [&](std::vector<float>& w, bool last) {
+        n_chunks++;
+        if (cb(w.data(), (int)w.size(), last ? 1 : 0, user_data) != 0) {
+            stopped = true;
+            return false;
+        }
+        return true;
+    });
+    return ok || stopped ? n_chunks : -1;
 }
 
 void pokka_tts_pcm_free(float* pcm) {

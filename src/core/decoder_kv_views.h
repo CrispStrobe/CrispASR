@@ -1,8 +1,8 @@
 #pragma once
-// core/decoder_kv_views.h — self- and cross-attention caches of an encoder-decoder transformer, kept on the
+// core/decoder_kv_views.h — self-attention (and, if any, cross-attention) caches of a transformer decoder, kept on the
 // compute backend and read in place, for decoders that build their own softmax attention.
 //
-// Such decoders (Dia, Parler, SpeechT5) kept their K/V history in host memory and rebuilt, uploaded and
+// Such decoders (Dia, Parler, SpeechT5, ArkTTS) kept their K/V history in host memory and rebuilt, uploaded and
 // transposed all of it on every step. Here a step writes one position and attends over views. The two matrix
 // products keep the shapes of the host path, so the results are equal bit for bit.
 
@@ -43,6 +43,7 @@ struct DecoderKvViews {
             v->clear();
     }
 
+    // T_enc = 0: no cross-attention.
     bool init(ggml_backend_t backend, int n_layers, int head_dim, int n_heads, int n_kv_heads, int max_steps, int T_enc,
               ggml_type cross_type, int B, float score_scale) {
         reset();
@@ -53,6 +54,8 @@ struct DecoderKvViews {
         for (int l = 0; l < n_layers; l++) {
             self_k.push_back(ggml_new_tensor_4d(ctx, GGML_TYPE_F32, head_dim, max_steps, n_kv_heads, B));
             self_v.push_back(ggml_new_tensor_4d(ctx, GGML_TYPE_F32, max_steps, head_dim, n_kv_heads, B));
+            if (T_enc <= 0)
+                continue;
             cross_k.push_back(ggml_new_tensor_4d(ctx, cross_type, head_dim, T_enc, n_heads, B));
             cross_v.push_back(ggml_new_tensor_4d(ctx, cross_type, T_enc, head_dim, n_heads, B));
         }

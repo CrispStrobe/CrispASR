@@ -223,8 +223,20 @@ No external draft weights are included or fetched.
 - [x] Train and evaluate separate Nano and 2B EN and DE heads on the
   bounded CPU pilot. Record checkpoint hashes, exclusions, validation logits,
   held-out token error, acceptance, WER and end-to-end greedy comparisons.
-- [ ] Expand the training set and reserve fresh test speakers. Review derivative
-  and redistribution terms and require quality and speed evidence before
+- [x] Larger corpora with fresh test speakers at K=3, all pairs exact. Total
+  time against plain greedy over three runs: 1.02x to 1.09x on English Nano and
+  1.02x to 1.05x on German Nano. English 2B: 1.03x in one run. Tuned greedy
+  reaches about 1.02x to 1.03x on Nano, so greedy stays the default. See the
+  [corpus results](docs/validation/cohere-spec-corpus-20261224.md).
+- [x] Better realignment, exact blocks and x86 K/V views: 1.07x to 1.11x over
+  greedy with the same heads, all pairs exact. Needs a separate ggml kernel
+  patch for its full effect. Includes why two GPU projects report 2.3x to 4.1x:
+  [results](docs/validation/cohere-spec-blocks-20261225.md).
+- [ ] Move the ggml pin to the packed Q8_0 kernel patch once it is in the fork.
+- [ ] Speed up the CPU encoder (66 to 79% of the time) and train heads on more
+  varied speech. Build a batched GPU verifier before expecting 2x.
+- [ ] Repeat on an isolated host and against batched greedy on long audio.
+  Review derivative and redistribution terms and require quality and speed evidence before
   publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
   devices, widths, lengths, and out-of-domain speech; only then qualify

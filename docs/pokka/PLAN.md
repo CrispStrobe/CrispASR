@@ -1,26 +1,20 @@
 # Pokka TTS port (bgub/pokka) — PLAN
 
-## NOW — active work
+## NOW — status (2026-12-25)
 
-Stage 1 = **Pokka Mini, English**, end to end. Branch `feat/pokka-tts`.
+Shipped on main: Pokka Mini (91M) and the 421M Pokka, all 25 `<|lang|>` languages, voice cloning,
+GGUFs `cstr/pokka-mini-GGUF` / `cstr/pokka-GGUF`, Japanese companions `cstr/pokka-ja-dict`.
 
-| piece | state | where |
+| piece | state | evidence |
 |---|---|---|
-| blueprint study | done (this file) | — |
-| C API contract | done (header); runtime = backend lead | `src/pokka_tts.h` |
-| converter | done; weight-free `--self-test` passes (Mini + flagship); `--frontend-only` writes the 12.6 MB assets GGUF | `models/convert-pokka-to-gguf.py` |
-| reference dumper | done; smoke-tested end to end on a shrunken random-init fork model (Prefix-LM self-check 0.0, Vocos stream == offline 5.9e-8) | `tools/reference_backends/pokka.py` |
-| Kaggle job (F32/F16 GGUF, 3 refs -> fixtures, whisper on the blueprint) | written; kernel push rate-limited (HTTP 429) at the time of writing — see "Kaggle runs" | `tools/ci-heavy/pokka_mini_job.py`, `tools/kaggle/pokka-mini-ref` |
-| English text frontend (C++) | done: token-id parity 100 % (412 lines x 4 varieties incl. chunk plans; 3000-line fuzz x 2) | `src/pokka_frontend.*`, `pokka_normalize.cpp`, `pokka_regex.*`, `pokka_unicode.*` |
-| noise RNG (MLX Threefry) | done, known-answer test | `src/pokka_rng.h`, `tests/test-pokka-rng.cpp` |
-| integration scaffolding | done (see "Integration"); runtime = stub that fails cleanly | CLI / factory / CMake / C-ABI / registry / quantize / diff / tests / docs |
-| runtime graph (backbone, flow head, Vocos) | **not started — backend lead** | `src/pokka_tts.cpp` (CMake picks it up automatically, replacing `pokka_tts_stub.cpp`) |
+| runtime (backbone, flow head, Vocos, Mimi encoder, cached step graph) | done | stage parity 52/52 (Mini), 68/68 (421M), cloning 55/55 / 71/71 — "Runtime status", "Flagship" |
+| frontend, 24 languages | done, token ids identical to `pokka._native` 1.0.5 | "Frontend (multilingual)" |
+| Japanese (Open JTalk + Sudachi) | done, upstream-exact (5145/5145 sentences; Kaggle CER 0.000 on 60/60) | "Japanese" |
+| C API / sessions / bindings | done; Japanese companions via `set_codec_path` | `src/crispasr_c_api.cpp` |
+| Windows build of the Japanese code | CI fixed (MSVC flags, Go/Ruby archives, wasm budget); Windows mmap + UTF-8 paths awaiting the Windows CI run | HISTORY 2026-12-24/25 |
 
-### Kaggle runs
-
-| kernel | version | result |
-|---|---|---|
-| `crispasr-pokka-mini-ref` (CPU) | v1 | push refused by Kaggle (HTTP 429 rate limit on kernel creation) 12:00–12:52 UTC; retry pending |
+Open: GPU (CUDA / Vulkan) timings and parity on real hardware (CPU and Kaggle CPU only so far);
+streaming synthesis API (offline chunks only).
 
 ### Integration (stage-1 scaffolding)
 

@@ -146,8 +146,8 @@ const char* qwen3_tts_get_speaker_name(struct qwen3_tts_context* ctx, int i);
 // Select a fixed CustomVoice speaker by name (case-insensitive). Sets
 // the runtime speaker_embed by lifting `talker.token_embd[spk_id]` (no
 // ECAPA forward needed). If the speaker carries a dialect override AND
-// the synthesis language is Chinese-or-auto, the language_id is also
-// overridden to the dialect's codec_language_id token.
+// the synthesis language is Chinese-or-auto, the prompt gets the dialect's
+// codec_language_id token.
 //
 // Returns 0 on success, -1 if the loaded model is not CustomVoice, -2
 // if the name is unknown.

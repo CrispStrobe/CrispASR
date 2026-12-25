@@ -9,6 +9,11 @@ add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-exact-rows test-cpu-exact-rows.cpp)
+target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
+add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
+set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
 target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
 add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)
@@ -1728,6 +1733,13 @@ catch_discover_tests(test-hikari-live
         TIMEOUT 900
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
+if(NOT WIN32) # runs a script as the program
+    add_test(NAME test-tts-asr-roundtrip-tool
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_tts_asr_roundtrip.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    )
+    set_tests_properties(test-tts-asr-roundtrip-tool PROPERTIES LABELS "unit;tts" TIMEOUT 120)
+endif()
 add_test(NAME test-canary-source-contract
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_canary_lang_whitelist.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
@@ -4894,6 +4906,7 @@ catch_discover_tests(test-compliance-wiring
 # set_voice, and that the ABI/CLI disclosure strings don't drift. Weight-free —
 # a session needs a TTS model, which would strand this in the live tier.
 add_executable(test-abi-clone-disclosure test-abi-clone-disclosure.cpp)
+target_include_directories(test-abi-clone-disclosure PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test-abi-clone-disclosure PRIVATE
     CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
@@ -5787,6 +5800,42 @@ catch_discover_tests(test-decoder-kv-views
     TEST_SPEC "[unit][decoder_kv_views]"
     PROPERTIES LABELS "unit;attention"
 )
+
+# ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
+add_executable(test-cpu-snake test-cpu-snake.cpp)
+target_include_directories(test-cpu-snake PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-snake PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-snake
+    TEST_SPEC "[unit][snake]"
+    PROPERTIES LABELS "unit;vocoder"
+)
+
+# ─── test-ggml-cpu-ops — the ggml CPU kernels CrispASR patches, against their definitions ─
+add_executable(test-ggml-cpu-ops test-ggml-cpu-ops.cpp)
+target_include_directories(test-ggml-cpu-ops PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-ggml-cpu-ops PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-ggml-cpu-ops
+    TEST_SPEC "[unit][ggml-ops]"
+    PROPERTIES LABELS "unit;ggml"
+)
+# AVX2 builds choose kernels by the CPU (ggml/src/ggml-cpu/arch/x86/repack-variants.h). Run those for lesser CPUs too.
+foreach(_level 0 1)
+    add_test(NAME test-ggml-cpu-ops-x86-level-${_level} COMMAND test-ggml-cpu-ops "[unit][ggml-ops]")
+    set_tests_properties(test-ggml-cpu-ops-x86-level-${_level} PROPERTIES
+        LABELS "unit;ggml" PROCESSORS 4 ENVIRONMENT "GGML_REPACK_X86_LEVEL=${_level}")
+endforeach()
 
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
@@ -7708,7 +7757,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning)
+foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain

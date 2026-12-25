@@ -1,3 +1,82 @@
+## Faster ggml kernels on x86 CPU — 25 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), whole command including model load, one sentence
+at seed 7 or `samples/jfk.wav`. Only the ggml CPU library differs.
+
+| | before, s | after, s |
+|---|---:|---:|
+| dots.scribe mini Q8_0, 11 s of speech | 25.7, 24.9 | 12.1, 11.9 |
+| Kokoro Q8_0, 5.7 s of audio | 14.9, 14.1 | 7.1, 6.8 |
+| Irodori-TTS Q4_K, 4.5 s | 21.3, 20.9 | 13.8, 14.5 |
+| Qwen3-TTS 0.6B Q8_0, 5.0 s before, 4.8 s after | 10.6, 11.9 | 7.3, 8.7 |
+
+Products of 2048 × 2048 weights with 200 columns, billion multiply-adds per second:
+
+| | before | AVX-VNNI, 256 bit | AVX-512 VNNI |
+|---|---:|---:|---:|
+| Q8_0 | 81 | 292 | 272–418 |
+| Q4_0 | 91 | 338 | 441–455 |
+| F32, 27,481 rows (not a multiple of 4) | 38 | | 114 |
+
+Release binaries are AVX2 builds. They now choose the VNNI kernels at run time. dots.scribe
+mini, 11 s of speech, and Kokoro Q8_0, 5.7 s of audio, in such a build. Before = with the
+other changes of this section, the kernels fixed at compile time:
+
+| | before, s | after, s |
+|---|---:|---:|
+| dots.scribe Q8_0, CPU with AVX-512 VNNI | 22.1, 27.7 | 12.0, 12.4 |
+| dots.scribe Q4_K, CPU with AVX-512 VNNI | 14.7, 14.7 | 10.9, 11.0 |
+| Kokoro Q8_0, CPU with AVX-512 VNNI | 7.7, 7.9 | 6.3, 7.0 |
+| dots.scribe Q8_0, kernels for AVX-VNNI (same CPU) | 27.6, 24.9 | 12.0, 12.1 |
+| dots.scribe Q4_K, kernels for AVX-VNNI (same CPU) | 14.0, 14.0 | 13.0, 12.3 |
+
+- Q4_K files hold Q4_0 weights wherever a row is not a multiple of 256 long.
+- One column at a time, as in the decode loop of a language model, is as before: Zonos,
+  which spends its time there, does not gain (81–96 s before, 85 s after the first of
+  the two rounds).
+- The list of changes is in LEARNINGS.md, "ggml fork patches we carry", (6).
+- The transcript is the same. The voices read back as the input text, but their samples
+  differ, for Kokoro and Qwen3-TTS also in length: with quantized weights rounding decides
+  timing. Against a build with these products in double precision nothing is lost:
+  Irodori is at 13.2 dB before and after.
+- Irodori-TTS decodes long audio in pieces of 400 latent frames with 32 of context on
+  each side. 22.4 s of audio in pieces is sample for sample the one-piece decode, at
+  4.0 instead of 5.0 GB. 8 frames of context are enough; with 4 the seams show (60 dB).
+- The quantized kernels need VNNI: CPUs with AVX2 alone keep the old ones, and so do ARM and the
+  others. The rest applies everywhere, except the F32 products on RISC-V and POWER. Not run: ARM.
+
+## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), order before, after, after, before. ArkTTS Q4_K:
+19 words at seed 7, 7.3 s of audio before and 7.2 s after, model load not included.
+Pocket-TTS F16: 21 words with a cloned voice, 8.6 s of audio, model load and voice
+encoding not included, six runs each.
+
+| | before | after |
+|---|---:|---:|
+| ArkTTS, synthesis, s | 47.4, 42.8 | 15.9, 15.3 |
+| ArkTTS, peak memory, MB | 3420 | 1329 |
+| Pocket-TTS, synthesis, s | 3.2–3.9 | 1.4–1.8 |
+| Pocket-TTS, peak memory, MB | 602–629 | 614 |
+| Pocket-TTS with `--no-gpu`, 4.2 s of audio, one run, s | 28.4 | 0.9 |
+
+- The audio of neither is byte-identical. Both read back as the input text.
+- Pocket-TTS adds in another order, and every frame feeds the next. Its flow network
+  (8.9 → 1.4 ms per frame) is off by 1.3e-7 from double precision, before 5.1e-7.
+  Reading 60 positions as one batch (415 → 49 ms) is as far from the F32 scalar
+  backbone as reading them one by one, 7.3e-4. Against that scalar path the audio of
+  one sentence agrees to 34.5 dB, before 32.2 dB.
+- ArkTTS has two reasons. Its vocoder used to repeat 4 frames of context per chunk of 8 where the network
+  reaches back 10, and its attention layers saw only the chunk. On a 40-frame clip
+  the error grew to the size of the signal. It now agrees with one pass over the
+  clip to 110 dB. This applies with a GPU too: the vocoder always runs on the CPU.
+- Its codebook decoder picks another code in 8 of 120 frames with Q4_K, and in none
+  with full-precision weights. Against full precision the old path differs in 53
+  frames and the new one in 51.
+- Decoding 1,080 frames (50 s of audio) peaks at 811 MB in the vocoder alone.
+- Not run: GPU, where the ArkTTS decoders and the Pocket-TTS backbone keep the old
+  path; ARM.
+
 ## VibeVoice-ASR 7B on x86 CPU — 24 December 2026
 
 Q4_K, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run including model load, in
@@ -909,7 +988,7 @@ and where the gaps are. Last refresh: **2026-05-04** (after PLAN §79 —
 | chatterbox (T3 + CFG cache) | ✓ | ✓ | ✓ | · | uses kv_self_attn natively |
 | qwen3-tts (0.6B + 1.7B variants) | ✓ talker | ✓ talker | ✓ talker | · | code-predictor cache stays F16 (separate path) |
 | vibevoice (4B TTS mode) | F16 | F16 | F16 | ✓ | KV migration still pending; layer offload routes `tts_lm.layers.<N>.*` |
-| arktts (Audio8-TTS 0.6B) | F32 | F32 | ✓ | · | dual-AR slow/fast transformers with in-place KV cache; FASTCONV k=1 bypass (~190–215 ms/frame total on CPU); chunked vocoder (<2.5 GB peak RAM) |
+| arktts (Audio8-TTS 0.6B) | F32 | F32 | ✓ | · | dual-AR slow/fast transformers with in-place KV cache on CPU; FASTCONV k=1 bypass; chunked vocoder (timings: "ArkTTS and Pocket-TTS on x86 CPU") |
 | kokoro | — | — | — | — | non-AR vocoder, no transformer KV |
 
 ### Batched classifier-free guidance (CFG) — the dispatch/bandwidth lever (§214)

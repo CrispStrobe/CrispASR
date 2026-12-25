@@ -5,10 +5,11 @@
 
 #include "arktts.h"
 
-#include "core/activation.h"
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/conv.h"
+#include "core/cpu_snake.h"
+#include "core/decoder_kv_views.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
@@ -26,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -79,7 +81,19 @@ struct arktts_context {
     int max_seq_len = 1024;
     std::vector<std::vector<float>> slow_kv_k;
     std::vector<std::vector<float>> slow_kv_v;
+
+    // The same cache, and the fast stack's, read in place (CRISPASR_VIEW_KV).
+    core_attn::DecoderKvViews slow_views;
+    core_attn::DecoderKvViews fast_views;
+
+    // Weights of the vocoder's upsamplers, permuted for matrix products.
+    std::map<std::string, ggml_tensor*> up_perm;
+    ggml_context* up_perm_ctx = nullptr;
+    ggml_backend_buffer_t up_perm_buf = nullptr;
+    bool up_perm_tried = false;
 };
+
+static constexpr int32_t ARKTTS_EOS_ID = 151645; // <|im_end|>
 
 static ggml_tensor* get_tensor(const arktts_context* ctx, const std::string& name) {
     if (!ctx)
@@ -656,29 +670,190 @@ static float* arktts_step_slow_transformer(struct arktts_context* ctx, const flo
     return out;
 }
 
-int arktts_run_fast_subnetwork(struct arktts_context* ctx, const float* slow_hidden, int32_t semantic_code,
-                               int32_t* out_codebooks) {
-    if (!ctx || !out_codebooks)
+// One decoder stack for arktts_step_views: the slow transformer, or the fast one that writes a frame's codebooks.
+struct arktts_stack {
+    const char* prefix;
+    int n_layer, dim, n_head, n_kv_head, head_dim;
+    bool qkv_bias;
+    const char* norm;
+    const char* head;       // output matrix
+    int64_t row_lo, row_hi; // its rows to score, [row_lo, row_hi)
+};
+
+static arktts_stack arktts_slow_stack(const arktts_context* ctx) {
+    const arktts_hparams& hp = ctx->hp;
+    // The sampler reads the semantic tokens and the end token only.
+    int64_t lo = std::min<int64_t>(ARKTTS_EOS_ID, hp.semantic_begin_id);
+    int64_t hi = std::min<int64_t>(std::max<int64_t>(ARKTTS_EOS_ID, hp.semantic_end_id) + 1, hp.vocab_size);
+    if (lo >= hi) {
+        lo = 0;
+        hi = hp.vocab_size;
+    }
+    return {"layers.",
+            (int)hp.n_layer,
+            (int)hp.dim,
+            (int)hp.n_head,
+            (int)hp.n_local_heads,
+            (int)hp.head_dim,
+            true,
+            "norm.weight",
+            "embeddings.weight",
+            lo,
+            hi};
+}
+
+static arktts_stack arktts_fast_stack(const arktts_context* ctx) {
+    const arktts_hparams& hp = ctx->hp;
+    return {"fast_layers.",
+            (int)hp.n_fast_layer,
+            (int)hp.fast_dim,
+            (int)hp.fast_n_head,
+            (int)hp.fast_n_local_heads,
+            (int)hp.fast_head_dim,
+            false,
+            "fast_norm.weight",
+            "fast_output.weight",
+            0,
+            (int64_t)hp.codebook_size};
+}
+
+static bool arktts_views_init(arktts_context* ctx, const arktts_stack& s, core_attn::DecoderKvViews& views,
+                              int max_steps) {
+    if (!views.self_k.empty() && views.self_k[0]->ne[1] >= max_steps)
+        return true;
+    return views.init(ctx->backend, s.n_layer, s.head_dim, s.n_head, s.n_kv_head, max_steps, /*T_enc=*/0, GGML_TYPE_F32,
+                      /*B=*/1, 1.0f / sqrtf((float)s.head_dim));
+}
+
+// Runs one position through a stack whose cache holds positions 0..pos-1. `hidden` (dim) and `logits`
+// (row_hi - row_lo) are optional.
+static bool arktts_step_views(arktts_context* ctx, const arktts_stack& s, core_attn::DecoderKvViews& views, int pos,
+                              const float* embed, float* hidden, float* logits) {
+    GGML_ASSERT((int)views.self_k.size() == s.n_layer && pos < views.self_k[0]->ne[1]);
+    const int q_dim = s.n_head * s.head_dim, kv_dim = s.n_kv_head * s.head_dim;
+    const size_t esz = sizeof(float);
+    ggml_context* gctx = ggml_init({(size_t)2 * 1024 * 1024, nullptr, true});
+    if (!gctx)
+        return false;
+    ggml_tensor* cur_in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, s.dim, 1);
+    ggml_set_input(cur_in);
+    ggml_tensor* pos_ids = ggml_new_tensor_1d(gctx, GGML_TYPE_I32, 1);
+    ggml_set_input(pos_ids);
+
+    ggml_tensor* cur = cur_in;
+    for (int l = 0; l < s.n_layer; l++) {
+        const std::string p = s.prefix + std::to_string(l) + ".";
+        ggml_tensor* an = ggml_rms_norm(gctx, cur, ctx->hp.norm_eps);
+        if (ggml_tensor* w = get_tensor(ctx, p + "attention_norm.weight"))
+            an = ggml_mul(gctx, an, w);
+        ggml_tensor* qkv = ggml_mul_mat(gctx, get_tensor(ctx, p + "attention.wqkv.weight"), an);
+        ggml_tensor* bias = s.qkv_bias ? get_tensor(ctx, p + "attention.wqkv.bias") : nullptr;
+        if (bias)
+            qkv = ggml_add(gctx, qkv, bias);
+        ggml_tensor* q = ggml_view_3d(gctx, qkv, s.head_dim, s.n_head, 1, s.head_dim * esz, q_dim * esz, 0);
+        ggml_tensor* k =
+            ggml_view_3d(gctx, qkv, s.head_dim, s.n_kv_head, 1, s.head_dim * esz, kv_dim * esz, q_dim * esz);
+        ggml_tensor* v = ggml_view_1d(gctx, qkv, kv_dim, (q_dim + kv_dim) * esz);
+        q = ggml_rope_ext(gctx, q, pos_ids, nullptr, s.head_dim, GGML_ROPE_TYPE_NORMAL, 0, ctx->hp.rope_theta, 1.0f,
+                          0.0f, 1.0f, 0.0f, 0.0f);
+        k = ggml_rope_ext(gctx, k, pos_ids, nullptr, s.head_dim, GGML_ROPE_TYPE_NORMAL, 0, ctx->hp.rope_theta, 1.0f,
+                          0.0f, 1.0f, 0.0f, 0.0f);
+        ggml_tensor* attn = views.self_attend(gctx, l, pos, q, k, v);
+        cur = ggml_add(gctx, cur, ggml_mul_mat(gctx, get_tensor(ctx, p + "attention.wo.weight"), attn));
+
+        ggml_tensor* fn = ggml_rms_norm(gctx, cur, ctx->hp.norm_eps);
+        if (ggml_tensor* w = get_tensor(ctx, p + "ffn_norm.weight"))
+            fn = ggml_mul(gctx, fn, w);
+        cur = ggml_add(gctx, cur,
+                       core_ffn::swiglu(gctx, fn, get_tensor(ctx, p + "feed_forward.w1.weight"),
+                                        get_tensor(ctx, p + "feed_forward.w3.weight"),
+                                        get_tensor(ctx, p + "feed_forward.w2.weight")));
+    }
+    cur = ggml_rms_norm(gctx, cur, ctx->hp.norm_eps);
+    if (ggml_tensor* w = get_tensor(ctx, s.norm))
+        cur = ggml_mul(gctx, cur, w);
+    ggml_set_output(cur);
+
+    ggml_cgraph* gf = ggml_new_graph(gctx);
+    views.expand_writes(gf);
+    ggml_build_forward_expand(gf, cur);
+    ggml_tensor* out = nullptr;
+    if (logits) {
+        ggml_tensor* head = get_tensor(ctx, s.head);
+        head = ggml_view_2d(gctx, head, head->ne[0], s.row_hi - s.row_lo, head->nb[1], s.row_lo * head->nb[1]);
+        out = ggml_mul_mat(gctx, head, cur);
+        ggml_build_forward_expand(gf, out);
+    }
+
+    ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
+    bool ok = alloc && ggml_gallocr_alloc_graph(alloc, gf);
+    if (ok) {
+        const int32_t pos_val = pos;
+        ggml_backend_tensor_set(cur_in, embed, 0, s.dim * esz);
+        ggml_backend_tensor_set(pos_ids, &pos_val, 0, sizeof(pos_val));
+        if (core_cpu_backend::is_cpu(ctx->backend))
+            core_cpu_backend::set_n_threads(ctx->backend, ctx->params.n_threads);
+        ok = ggml_backend_graph_compute(ctx->backend, gf) == GGML_STATUS_SUCCESS;
+    }
+    if (ok && hidden)
+        ggml_backend_tensor_get(cur, hidden, 0, s.dim * esz);
+    if (ok && logits)
+        ggml_backend_tensor_get(out, logits, 0, (size_t)(s.row_hi - s.row_lo) * esz);
+    if (alloc)
+        ggml_gallocr_free(alloc);
+    ggml_free(gctx);
+    return ok;
+}
+
+// arktts_step_slow_transformer over the in-place cache, which the prefill's host copy seeds when it is empty.
+// Tokens outside the sampler's range score -inf.
+static float* arktts_step_slow_views(arktts_context* ctx, const float* single_embed, int pos, int max_steps) {
+    const arktts_stack s = arktts_slow_stack(ctx);
+    if (ctx->slow_views.self_k.empty()) {
+        if (!arktts_views_init(ctx, s, ctx->slow_views, std::max(max_steps, pos + 1)))
+            return nullptr;
+        for (int l = 0; l < s.n_layer; l++)
+            ctx->slow_views.set_self(l, ctx->slow_kv_k[l].data(), ctx->slow_kv_v[l].data(), pos);
+    }
+    float* out = (float*)malloc((size_t)ctx->hp.vocab_size * sizeof(float));
+    if (!out)
+        return nullptr;
+    std::fill(out, out + ctx->hp.vocab_size, -INFINITY);
+    ctx->last_slow_normed.resize(s.dim);
+    if (!arktts_step_views(ctx, s, ctx->slow_views, pos, single_embed, ctx->last_slow_normed.data(), out + s.row_lo)) {
+        fprintf(stderr, "arktts: slow step compute failed\n");
+        free(out);
+        return nullptr;
+    }
+    return out;
+}
+
+// The codebooks 1.. of one frame, one position at a time over a cache.
+static int arktts_run_fast_views(arktts_context* ctx, const float* h0, int32_t* out_codebooks) {
+    const arktts_stack s = arktts_fast_stack(ctx);
+    const int n_cb = ctx->hp.num_codebooks;
+    if (!arktts_views_init(ctx, s, ctx->fast_views, n_cb))
         return -1;
+    ggml_tensor* fast_emb_w = get_tensor(ctx, "fast_embeddings.weight");
+    std::vector<float> embed(h0, h0 + s.dim), logits((size_t)s.row_hi);
+    for (int pos = 0; pos < n_cb; pos++) {
+        if (pos > 0)
+            dequant_row(fast_emb_w, out_codebooks[pos - 1], embed.data());
+        if (!arktts_step_views(ctx, s, ctx->fast_views, pos, embed.data(), nullptr, pos > 0 ? logits.data() : nullptr))
+            return -1;
+        if (pos > 0)
+            out_codebooks[pos] = (int32_t)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+    }
+    return 0;
+}
+
+// The same by running the whole prefix again for each codebook.
+static int arktts_run_fast_recompute(arktts_context* ctx, const float* h0, int32_t* out_codebooks) {
     const int dim = ctx->hp.fast_dim;
     const int n_cb = ctx->hp.num_codebooks;
-
-    // Codebook 0 is direct semantic offset
-    int32_t c0 = semantic_code - (int32_t)ctx->hp.semantic_begin_id;
-    if (c0 < 0 || c0 >= (int32_t)ctx->hp.codebook_size) {
-        c0 = std::clamp(c0, 0, (int32_t)ctx->hp.codebook_size - 1);
-    }
-    out_codebooks[0] = c0;
-
-    const float* h0 = slow_hidden ? slow_hidden : ctx->last_slow_normed.data();
-    if (!h0 || ctx->last_slow_normed.empty())
-        return -1;
-
     ggml_tensor* fast_emb_w = get_tensor(ctx, "fast_embeddings.weight");
     ggml_tensor* fast_norm_w = get_tensor(ctx, "fast_norm.weight");
     ggml_tensor* fast_out_w = get_tensor(ctx, "fast_output.weight");
-    if (!fast_emb_w || !fast_norm_w || !fast_out_w)
-        return -1;
 
     // Fast subnetwork autoregressive generation across 10 steps (seq_len <= 10)
     for (int pos = 1; pos < n_cb; pos++) {
@@ -838,6 +1013,32 @@ int arktts_run_fast_subnetwork(struct arktts_context* ctx, const float* slow_hid
     return 0;
 }
 
+int arktts_run_fast_subnetwork(struct arktts_context* ctx, const float* slow_hidden, int32_t semantic_code,
+                               int32_t* out_codebooks) {
+    if (!ctx || !out_codebooks)
+        return -1;
+
+    // Codebook 0 is direct semantic offset
+    int32_t c0 = semantic_code - (int32_t)ctx->hp.semantic_begin_id;
+    if (c0 < 0 || c0 >= (int32_t)ctx->hp.codebook_size) {
+        c0 = std::clamp(c0, 0, (int32_t)ctx->hp.codebook_size - 1);
+    }
+    out_codebooks[0] = c0;
+
+    const float* h0 = slow_hidden ? slow_hidden : ctx->last_slow_normed.data();
+    if (!h0 || ctx->last_slow_normed.empty())
+        return -1;
+
+    ggml_tensor* fast_emb_w = get_tensor(ctx, "fast_embeddings.weight");
+    ggml_tensor* fast_norm_w = get_tensor(ctx, "fast_norm.weight");
+    ggml_tensor* fast_out_w = get_tensor(ctx, "fast_output.weight");
+    if (!fast_emb_w || !fast_norm_w || !fast_out_w)
+        return -1;
+
+    return core_attn::view_kv_enabled(ctx->backend, nullptr, false) ? arktts_run_fast_views(ctx, h0, out_codebooks)
+                                                                    : arktts_run_fast_recompute(ctx, h0, out_codebooks);
+}
+
 static inline ggml_tensor* causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K,
                                          int dil = 1) {
     if (K == 1) {
@@ -885,19 +1086,49 @@ static inline ggml_tensor* causal_conv1d_dw(ggml_context* ctx, ggml_tensor* x, g
     return y;
 }
 
-static inline ggml_tensor* causal_convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b,
-                                          int stride) {
+// `name` + "weight" / "bias". Uses the permuted weight of arktts_permute_upsamplers when there is one.
+static ggml_tensor* causal_convt1d(ggml_context* gctx, const arktts_context* ctx, ggml_tensor* x,
+                                   const std::string& name, int stride) {
+    ggml_tensor* w = get_tensor(ctx, name + "weight");
+    ggml_tensor* b = get_tensor(ctx, name + "bias");
     const int K = (int)w->ne[0];
-    const int crop_right = K - stride;
-    return core_convt::convt1d_crop(ctx, x, w, b, stride, /*crop_left=*/0, /*crop_right=*/crop_right);
+    const auto perm = ctx->up_perm.find(name);
+    if (perm != ctx->up_perm.end())
+        return core_convt::convt1d_causal_decomp(gctx, x, perm->second, b, stride, K);
+    return core_convt::convt1d_crop(gctx, x, w, b, stride, /*crop_left=*/0, /*crop_right=*/K - stride);
+}
+
+// The vocoder's transposed convolutions as matrix products, which take a permuted copy of the weights. Made on the
+// first decode; without memory for it the plain convolution runs instead.
+static void arktts_permute_upsamplers(arktts_context* ctx) {
+    if (ctx->up_perm_tried)
+        return;
+    ctx->up_perm_tried = true;
+    std::vector<std::string> names;
+    for (int s = 0; s < 2; s++)
+        names.push_back("codec.quantizer.upsample." + std::to_string(s) + ".0.conv.");
+    for (int b = 1; b <= 4; b++)
+        names.push_back("codec.decoder.model." + std::to_string(b) + ".block.1.conv.");
+    std::vector<ggml_tensor*> src, dst(names.size(), nullptr);
+    std::vector<ggml_tensor**> dst_ptrs;
+    for (size_t i = 0; i < names.size(); i++) {
+        src.push_back(get_tensor(ctx, names[i] + "weight"));
+        dst_ptrs.push_back(&dst[i]);
+    }
+    if (!core_convt::permute_convt1d_weights_batch(src.data(), dst_ptrs.data(), (int)names.size(), ctx->backend_cpu,
+                                                   &ctx->up_perm_ctx, &ctx->up_perm_buf))
+        return;
+    for (size_t i = 0; i < names.size(); i++)
+        if (dst[i])
+            ctx->up_perm[names[i]] = dst[i];
 }
 
 static inline ggml_tensor* arktts_res_unit(ggml_context* ctx, ggml_tensor* x, ggml_tensor* a0, ggml_tensor* c0_w,
                                            ggml_tensor* c0_b, ggml_tensor* a1, ggml_tensor* c1_w, ggml_tensor* c1_b,
                                            int dil) {
-    ggml_tensor* y = core_act::snake_alpha(ctx, x, a0);
+    ggml_tensor* y = core_cpu_snake::snake_alpha(ctx, x, a0);
     y = causal_conv1d(ctx, y, c0_w, c0_b, 7, dil);
-    y = core_act::snake_alpha(ctx, y, a1);
+    y = core_cpu_snake::snake_alpha(ctx, y, a1);
     y = causal_conv1d(ctx, y, c1_w, c1_b, 1, 1);
     return ggml_add(ctx, x, y);
 }
@@ -932,8 +1163,24 @@ static inline ggml_tensor* arktts_convnext(ggml_context* ctx, ggml_tensor* x, gg
     return ggml_add(ctx, res, y);
 }
 
-static ggml_tensor* build_quant_sum(ggml_context* gctx, arktts_context* ctx, const int32_t* codes, int n_codebooks,
-                                    int n_frames) {
+// The input tensors of a codec graph and their data, which is copied in once the graph has memory.
+struct arktts_codec_inputs {
+    std::vector<std::pair<ggml_tensor*, std::vector<char>>> list;
+
+    template <typename T>
+    ggml_tensor* add(ggml_context* gctx, ggml_type type, const std::vector<T>& data, int64_t ne0, int64_t ne1 = 1) {
+        ggml_tensor* t = ggml_new_tensor_2d(gctx, type, ne0, ne1);
+        GGML_ASSERT(ggml_nbytes(t) == data.size() * sizeof(T));
+        ggml_set_input(t);
+        const char* bytes = (const char*)data.data();
+        list.emplace_back(t, std::vector<char>(bytes, bytes + ggml_nbytes(t)));
+        return t;
+    }
+};
+
+// codes: (n_frames, n_codebooks).
+static ggml_tensor* build_quant_sum(ggml_context* gctx, arktts_context* ctx, arktts_codec_inputs& inputs,
+                                    const int32_t* codes, int n_codebooks, int n_frames) {
     ggml_tensor* quant_sum = nullptr;
     for (int k = 0; k < n_codebooks; k++) {
         ggml_tensor* cb_w = nullptr;
@@ -955,13 +1202,13 @@ static ggml_tensor* build_quant_sum(ggml_context* gctx, arktts_context* ctx, con
         if (!cb_w || !proj_w)
             continue;
 
-        ggml_tensor* code_ids = ggml_new_tensor_1d(gctx, GGML_TYPE_I32, n_frames);
-        int32_t* cdata = (int32_t*)code_ids->data;
+        std::vector<int32_t> cdata(n_frames);
         int32_t max_c = (int32_t)cb_w->ne[1] - 1;
         for (int t = 0; t < n_frames; t++) {
             int32_t c = codes[k * n_frames + t];
             cdata[t] = std::clamp(c, 0, max_c);
         }
+        ggml_tensor* code_ids = inputs.add(gctx, GGML_TYPE_I32, cdata, n_frames);
         ggml_tensor* z = ggml_get_rows(gctx, cb_w, code_ids); // [8, n_frames]
         z = ggml_cast(gctx, z, GGML_TYPE_F32);
         ggml_tensor* w2d = ggml_reshape_2d(gctx, proj_w, 8, 1024);
@@ -973,22 +1220,27 @@ static ggml_tensor* build_quant_sum(ggml_context* gctx, arktts_context* ctx, con
     return quant_sum;
 }
 
-static ggml_tensor* build_post_module(ggml_context* gctx, arktts_context* ctx, ggml_tensor* cur, int n_frames) {
-    ggml_tensor* pos_ids = ggml_new_tensor_1d(gctx, GGML_TYPE_I32, n_frames);
-    int32_t* pos_data = (int32_t*)pos_ids->data;
+static constexpr int ARKTTS_POST_WINDOW = 128; // frames each layer of the post module attends to, itself included
+static constexpr int ARKTTS_POST_LAYERS = 8;
+
+static ggml_tensor* build_post_module(ggml_context* gctx, arktts_context* ctx, arktts_codec_inputs& inputs,
+                                      ggml_tensor* cur, int n_frames) {
+    std::vector<int32_t> pos_data(n_frames);
     for (int i = 0; i < n_frames; i++) {
         pos_data[i] = i;
     }
 
-    ggml_tensor* mask = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, n_frames, n_frames);
-    float* mask_data = (float*)mask->data;
+    ggml_tensor* pos_ids = inputs.add(gctx, GGML_TYPE_I32, pos_data, n_frames);
+
+    std::vector<float> mask_data((size_t)n_frames * n_frames);
     for (int i = 0; i < n_frames; i++) {
         for (int j = 0; j < n_frames; j++) {
-            mask_data[i * n_frames + j] = (j <= i && (i - j < 128)) ? 0.0f : -1e9f;
+            mask_data[(size_t)i * n_frames + j] = (j <= i && (i - j < ARKTTS_POST_WINDOW)) ? 0.0f : -1e9f;
         }
     }
+    ggml_tensor* mask = inputs.add(gctx, GGML_TYPE_F32, mask_data, n_frames, n_frames);
 
-    for (int l = 0; l < 8; l++) {
+    for (int l = 0; l < ARKTTS_POST_LAYERS; l++) {
         char name[128];
         snprintf(name, sizeof(name), "codec.quantizer.post_module.layers.%d.attention_norm.weight", l);
         ggml_tensor* attn_norm_w = get_tensor(ctx, name);
@@ -1065,10 +1317,6 @@ static ggml_tensor* build_upsample(ggml_context* gctx, arktts_context* ctx, ggml
     (void)n_frames;
     for (int s = 0; s < 2; s++) {
         char name[128];
-        snprintf(name, sizeof(name), "codec.quantizer.upsample.%d.0.conv.weight", s);
-        ggml_tensor* up_conv_w = get_tensor(ctx, name);
-        snprintf(name, sizeof(name), "codec.quantizer.upsample.%d.0.conv.bias", s);
-        ggml_tensor* up_conv_b = get_tensor(ctx, name);
 
         snprintf(name, sizeof(name), "codec.quantizer.upsample.%d.1.dwconv.conv.weight", s);
         ggml_tensor* dw_w = get_tensor(ctx, name);
@@ -1093,7 +1341,7 @@ static ggml_tensor* build_upsample(ggml_context* gctx, arktts_context* ctx, ggml
         snprintf(name, sizeof(name), "codec.quantizer.upsample.%d.1.gamma", s);
         ggml_tensor* gamma = get_tensor(ctx, name);
 
-        cur = causal_convt1d(gctx, cur, up_conv_w, up_conv_b, 2);
+        cur = causal_convt1d(gctx, ctx, cur, "codec.quantizer.upsample." + std::to_string(s) + ".0.conv.", 2);
         cur = arktts_convnext(gctx, cur, dw_w, dw_b, norm_w, norm_b, pw1_w, pw1_b, pw2_w, pw2_b, gamma);
     }
     return cur;
@@ -1112,13 +1360,10 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
         char name[128];
         snprintf(name, sizeof(name), "codec.decoder.model.%d.block.0.alpha", b_idx);
         ggml_tensor* alpha0 = get_tensor(ctx, name);
-        snprintf(name, sizeof(name), "codec.decoder.model.%d.block.1.conv.weight", b_idx);
-        ggml_tensor* up_w = get_tensor(ctx, name);
-        snprintf(name, sizeof(name), "codec.decoder.model.%d.block.1.conv.bias", b_idx);
-        ggml_tensor* up_b = get_tensor(ctx, name);
 
-        cur = core_act::snake_alpha(gctx, cur, alpha0);
-        cur = causal_convt1d(gctx, cur, up_w, up_b, strides[b]);
+        cur = core_cpu_snake::snake_alpha(gctx, cur, alpha0);
+        cur = causal_convt1d(gctx, ctx, cur, "codec.decoder.model." + std::to_string(b_idx) + ".block.1.conv.",
+                             strides[b]);
 
         // 3 Residual units (d = 1, 3, 9)
         const int dils[3] = {1, 3, 9};
@@ -1147,7 +1392,7 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
     ggml_tensor* out_conv_w = get_tensor(ctx, "codec.decoder.model.6.conv.weight");
     ggml_tensor* out_conv_b = get_tensor(ctx, "codec.decoder.model.6.conv.bias");
 
-    cur = core_act::snake_alpha(gctx, cur, out_alpha);
+    cur = core_cpu_snake::snake_alpha(gctx, cur, out_alpha);
     cur = causal_conv1d(gctx, cur, out_conv_w, out_conv_b, 7, 1);
     cur = ggml_tanh(gctx, cur);
 
@@ -1156,185 +1401,163 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
     return cur;
 }
 
+// Builds and runs one codec graph on the CPU, where the codec's weights are, and appends its output from `skip`
+// floats on. `alloc` keeps the working memory between calls.
+template <typename Build>
+static bool arktts_codec_run(arktts_context* ctx, ggml_gallocr_t alloc, const Build& build, size_t skip,
+                             std::vector<float>& out) {
+    const size_t max_nodes = 4096;
+    ggml_context* gctx =
+        ggml_init({max_nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(max_nodes, false), nullptr, true});
+    if (!gctx)
+        return false;
+    arktts_codec_inputs inputs;
+    ggml_tensor* result = build(gctx, inputs);
+    ggml_cgraph* gf = ggml_new_graph_custom(gctx, max_nodes, false);
+    if (result)
+        ggml_build_forward_expand(gf, result);
+    bool ok = result && ggml_gallocr_alloc_graph(alloc, gf);
+    if (ok) {
+        for (const auto& in : inputs.list)
+            ggml_backend_tensor_set(in.first, in.second.data(), 0, in.second.size());
+        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->params.n_threads);
+        ok = ggml_backend_graph_compute(ctx->backend_cpu, gf) == GGML_STATUS_SUCCESS;
+    }
+    if (ok) {
+        const size_t n = (size_t)ggml_nelements(result), at = out.size();
+        GGML_ASSERT(skip <= n);
+        out.resize(at + n - skip);
+        ggml_backend_tensor_get(result, out.data() + at, skip * sizeof(float), (n - skip) * sizeof(float));
+    }
+    ggml_free(gctx);
+    return ok;
+}
+
+static float* arktts_malloc_copy(const std::vector<float>& v) {
+    float* out = (float*)malloc(v.size() * sizeof(float));
+    if (out)
+        memcpy(out, v.data(), v.size() * sizeof(float));
+    return out;
+}
+
+// One codec stage over (T, C) data, the layout of the reference dumps; the stages themselves work on (C, T).
+template <typename Build> static float* arktts_run_codec_stage(arktts_context* ctx, const Build& build) {
+    ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend_cpu));
+    if (!alloc)
+        return nullptr;
+    std::vector<float> out;
+    const bool ok = arktts_codec_run(
+        ctx, alloc,
+        [&](ggml_context* gctx, arktts_codec_inputs& inputs) -> ggml_tensor* {
+            ggml_tensor* y = build(gctx, inputs);
+            return y ? ggml_cont(gctx, ggml_transpose(gctx, y)) : nullptr;
+        },
+        0, out);
+    ggml_gallocr_free(alloc);
+    return ok ? arktts_malloc_copy(out) : nullptr;
+}
+
+static ggml_tensor* arktts_stage_input(ggml_context* gctx, arktts_codec_inputs& inputs, const float* data,
+                                       int n_frames) {
+    const std::vector<float> v(data, data + (size_t)1024 * n_frames);
+    return ggml_cont(gctx, ggml_transpose(gctx, inputs.add(gctx, GGML_TYPE_F32, v, n_frames, 1024)));
+}
+
 float* arktts_run_quant_sum(struct arktts_context* ctx, const int32_t* codes, int n_codebooks, int n_frames) {
     if (!ctx || !codes || n_codebooks <= 0 || n_frames <= 0)
         return nullptr;
-    const size_t ctx_size = (size_t)32 * 1024 * 1024;
-    struct ggml_init_params params = {ctx_size, nullptr, false};
-    ggml_context* gctx = ggml_init(params);
-    if (!gctx)
-        return nullptr;
-
-    ggml_tensor* quant_sum = build_quant_sum(gctx, ctx, codes, n_codebooks, n_frames);
-    if (!quant_sum) {
-        ggml_free(gctx);
-        return nullptr;
-    }
-
-    ggml_tensor* quant_sum_T = ggml_cont(gctx, ggml_transpose(gctx, quant_sum));
-
-    ggml_cgraph* gf = ggml_new_graph(gctx);
-    ggml_build_forward_expand(gf, quant_sum_T);
-    core_cpu_backend::compute(gctx, gf, ctx->params.n_threads);
-
-    const int total = 1024 * n_frames;
-    float* out = (float*)malloc(total * sizeof(float));
-    if (out) {
-        memcpy(out, quant_sum_T->data, total * sizeof(float));
-    }
-    ggml_free(gctx);
-    return out;
+    return arktts_run_codec_stage(ctx, [&](ggml_context* gctx, arktts_codec_inputs& inputs) {
+        return build_quant_sum(gctx, ctx, inputs, codes, n_codebooks, n_frames);
+    });
 }
 
 float* arktts_run_post_module(struct arktts_context* ctx, const float* latents, int n_frames) {
     if (!ctx || !latents || n_frames <= 0)
         return nullptr;
-    const size_t ctx_size = (size_t)64 * 1024 * 1024;
-    struct ggml_init_params params = {ctx_size, nullptr, false};
-    ggml_context* gctx = ggml_init(params);
-    if (!gctx)
-        return nullptr;
-
-    ggml_tensor* cur_in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, n_frames, 1024);
-    memcpy(cur_in->data, latents, (size_t)1024 * n_frames * sizeof(float));
-    ggml_tensor* cur = ggml_cont(gctx, ggml_transpose(gctx, cur_in));
-
-    ggml_tensor* post_out = build_post_module(gctx, ctx, cur, n_frames);
-    ggml_tensor* post_out_T = ggml_cont(gctx, ggml_transpose(gctx, post_out));
-
-    ggml_cgraph* gf = ggml_new_graph(gctx);
-    ggml_build_forward_expand(gf, post_out_T);
-    core_cpu_backend::compute(gctx, gf, ctx->params.n_threads);
-
-    const int total = 1024 * n_frames;
-    float* out = (float*)malloc(total * sizeof(float));
-    if (out) {
-        memcpy(out, post_out_T->data, total * sizeof(float));
-    }
-    ggml_free(gctx);
-    return out;
+    return arktts_run_codec_stage(ctx, [&](ggml_context* gctx, arktts_codec_inputs& inputs) {
+        return build_post_module(gctx, ctx, inputs, arktts_stage_input(gctx, inputs, latents, n_frames), n_frames);
+    });
 }
 
 float* arktts_run_upsample(struct arktts_context* ctx, const float* post_out, int n_frames) {
     if (!ctx || !post_out || n_frames <= 0)
         return nullptr;
-    const size_t ctx_size = (size_t)64 * 1024 * 1024;
-    struct ggml_init_params params = {ctx_size, nullptr, false};
-    ggml_context* gctx = ggml_init(params);
-    if (!gctx)
-        return nullptr;
-
-    ggml_tensor* cur_in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, n_frames, 1024);
-    memcpy(cur_in->data, post_out, (size_t)1024 * n_frames * sizeof(float));
-    ggml_tensor* cur = ggml_cont(gctx, ggml_transpose(gctx, cur_in));
-
-    ggml_tensor* up_out = build_upsample(gctx, ctx, cur, n_frames);
-    ggml_tensor* up_out_T = ggml_cont(gctx, ggml_transpose(gctx, up_out));
-
-    ggml_cgraph* gf = ggml_new_graph(gctx);
-    ggml_build_forward_expand(gf, up_out_T);
-    core_cpu_backend::compute(gctx, gf, ctx->params.n_threads);
-
-    const int total = 1024 * n_frames * 4;
-    float* out = (float*)malloc(total * sizeof(float));
-    if (out) {
-        memcpy(out, up_out_T->data, total * sizeof(float));
-    }
-    ggml_free(gctx);
-    return out;
+    return arktts_run_codec_stage(ctx, [&](ggml_context* gctx, arktts_codec_inputs& inputs) {
+        return build_upsample(gctx, ctx, arktts_stage_input(gctx, inputs, post_out, n_frames), n_frames);
+    });
 }
 
-static float* arktts_decode_codes_single_chunk(struct arktts_context* ctx, const int32_t* codes, int n_codebooks,
-                                               int n_frames, int* out_samples) {
+// The codec is causal, so its two halves run over spans of frames that start `context` frames early and drop
+// what that gives. A context of the full receptive field makes the result that of one pass over all frames.
+struct arktts_span {
+    int chunk;   // new frames per run
+    int context; // earlier frames each run repeats
+};
+static constexpr arktts_span ARKTTS_POST_SPAN = {1024, ARKTTS_POST_LAYERS*(ARKTTS_POST_WINDOW - 1)};
+
+// Frames before a sample's own that the upsampler and decoder read, from the output back to the input.
+static constexpr int arktts_conv_context() {
+    int n = 6; // output convolution, 7 taps
+    for (int stride : {2, 4, 8, 8}) {
+        n += 6 * (1 + 3 + 9);          // three residual units, 7 taps dilated by 1, 3 and 9
+        n = (n + stride - 1) / stride; // transposed convolution, 2 * stride taps
+        n += 1;
+    }
+    n += 6; // input convolution
+    for (int stage = 0; stage < 2; stage++)
+        n = (n + 6 + 1) / 2; // ConvNeXt, 7 taps, then a transposed convolution of stride 2 and 2 taps
+    return n;
+}
+static constexpr arktts_span ARKTTS_CONV_SPAN = {32, arktts_conv_context()};
+static_assert(ARKTTS_CONV_SPAN.context == 10, "measured: 10 frames give the bits of one pass, 8 do not");
+
+static float* arktts_decode_codes_spans(arktts_context* ctx, const int32_t* codes, int n_codebooks, int n_frames,
+                                        int* out_samples, arktts_span post, arktts_span conv) {
     if (!ctx || !codes || n_codebooks <= 0 || n_frames <= 0)
         return nullptr;
-
-    const size_t ctx_size = (size_t)(1536 + (size_t)n_frames * 96) * 1024 * 1024;
-    struct ggml_init_params params = {ctx_size, nullptr, false};
-    ggml_context* gctx = ggml_init(params);
-    if (!gctx)
+    arktts_permute_upsamplers(ctx);
+    const int dim = 1024, frame_samples = 2048;
+    ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend_cpu));
+    if (!alloc)
         return nullptr;
-
-    ggml_tensor* quant_sum = build_quant_sum(gctx, ctx, codes, n_codebooks, n_frames);
-    if (!quant_sum) {
-        ggml_free(gctx);
-        return nullptr;
+    std::vector<float> latents, pcm; // (dim, n_frames); samples
+    bool ok = true;
+    for (int start = 0; ok && start < n_frames; start += post.chunk) {
+        const int from = std::max(0, start - post.context), n = std::min(start + post.chunk, n_frames) - from;
+        std::vector<int32_t> part((size_t)n_codebooks * n);
+        for (int k = 0; k < n_codebooks; k++)
+            std::copy_n(codes + (size_t)k * n_frames + from, n, part.begin() + (size_t)k * n);
+        ok = arktts_codec_run(
+            ctx, alloc,
+            [&](ggml_context* gctx, arktts_codec_inputs& inputs) -> ggml_tensor* {
+                ggml_tensor* sum = build_quant_sum(gctx, ctx, inputs, part.data(), n_codebooks, n);
+                return sum ? build_post_module(gctx, ctx, inputs, sum, n) : nullptr;
+            },
+            (size_t)(start - from) * dim, latents);
     }
-    ggml_tensor* post_out = build_post_module(gctx, ctx, quant_sum, n_frames);
-    ggml_tensor* up_out = build_upsample(gctx, ctx, post_out, n_frames);
-    ggml_tensor* pcm = build_decoder(gctx, ctx, up_out);
-
-    ggml_cgraph* gf = ggml_new_graph(gctx);
-    ggml_build_forward_expand(gf, pcm);
-
-    core_cpu_backend::compute(gctx, gf, ctx->params.n_threads);
-
-    const int total_samples = (int)pcm->ne[0];
+    for (int start = 0; ok && start < n_frames; start += conv.chunk) {
+        const int from = std::max(0, start - conv.context), n = std::min(start + conv.chunk, n_frames) - from;
+        const std::vector<float> part(latents.begin() + (size_t)from * dim, latents.begin() + (size_t)(from + n) * dim);
+        ok = arktts_codec_run(
+            ctx, alloc,
+            [&](ggml_context* gctx, arktts_codec_inputs& inputs) {
+                ggml_tensor* z = inputs.add(gctx, GGML_TYPE_F32, part, dim, n);
+                return build_decoder(gctx, ctx, build_upsample(gctx, ctx, z, n));
+            },
+            (size_t)(start - from) * frame_samples, pcm);
+    }
+    ggml_gallocr_free(alloc);
+    if (!ok)
+        return nullptr;
     if (out_samples)
-        *out_samples = total_samples;
-
-    float* out = (float*)malloc(total_samples * sizeof(float));
-    if (out) {
-        memcpy(out, pcm->data, total_samples * sizeof(float));
-    }
-    ggml_free(gctx);
-    return out;
+        *out_samples = (int)pcm.size();
+    return arktts_malloc_copy(pcm);
 }
 
 float* arktts_decode_codes(struct arktts_context* ctx, const int32_t* codes, int n_codebooks, int n_frames,
                            int* out_samples) {
-    if (!ctx || !codes || n_codebooks <= 0 || n_frames <= 0)
-        return nullptr;
-
-    // For short audio (<= 20 frames), decode in a single graph.
-    if (n_frames <= 20) {
-        return arktts_decode_codes_single_chunk(ctx, codes, n_codebooks, n_frames, out_samples);
-    }
-
-    // For longer audio, chunk the vocoder decode to keep peak memory strictly bounded (<2 GB)
-    // even for minutes of audio. Causal receptive field is warmed with 4 frames of overlap.
-    const int chunk_size = 8;
-    const int overlap = 4;
-    std::vector<float> result;
-    result.reserve((size_t)n_frames * 2048);
-
-    for (int start = 0; start < n_frames; start += chunk_size) {
-        int end = std::min(start + chunk_size, n_frames);
-        int chunk_overlap = (start > 0) ? std::min(overlap, start) : 0;
-        int chunk_start = start - chunk_overlap;
-        int cur_chunk_frames = end - chunk_start;
-
-        // Slice codes for this chunk: shape [n_codebooks, cur_chunk_frames]
-        std::vector<int32_t> chunk_codes(n_codebooks * cur_chunk_frames);
-        for (int k = 0; k < n_codebooks; k++) {
-            for (int f = 0; f < cur_chunk_frames; f++) {
-                chunk_codes[k * cur_chunk_frames + f] = codes[k * n_frames + (chunk_start + f)];
-            }
-        }
-
-        int chunk_samples = 0;
-        float* chunk_pcm =
-            arktts_decode_codes_single_chunk(ctx, chunk_codes.data(), n_codebooks, cur_chunk_frames, &chunk_samples);
-        if (!chunk_pcm) {
-            return nullptr;
-        }
-
-        // Discard warm-up overlap samples from the start of this chunk
-        int skip_samples = chunk_overlap * 2048;
-        int keep_samples = chunk_samples - skip_samples;
-        if (keep_samples > 0) {
-            result.insert(result.end(), chunk_pcm + skip_samples, chunk_pcm + chunk_samples);
-        }
-        free(chunk_pcm);
-    }
-
-    if (out_samples)
-        *out_samples = (int)result.size();
-    float* out = (float*)malloc(result.size() * sizeof(float));
-    if (out) {
-        memcpy(out, result.data(), result.size() * sizeof(float));
-    }
-    return out;
+    return arktts_decode_codes_spans(ctx, codes, n_codebooks, n_frames, out_samples, ARKTTS_POST_SPAN,
+                                     ARKTTS_CONV_SPAN);
 }
 
 static std::vector<int32_t> arktts_tokenize(const arktts_context* ctx, const std::string& text) {
@@ -1435,7 +1658,9 @@ float* arktts_synthesize(struct arktts_context* ctx, const char* text, int* out_
     std::vector<int32_t> prev_tokens;
     const int32_t sem_beg = (int32_t)ctx->hp.semantic_begin_id;
     const int32_t sem_end = (int32_t)ctx->hp.semantic_end_id;
-    const int32_t eos_id = 151645;
+    const int32_t eos_id = ARKTTS_EOS_ID;
+    const bool view_kv = core_attn::view_kv_enabled(ctx->backend, nullptr, false);
+    ctx->slow_views.reset();
 
     int vocab_size = 0;
     float* logits = arktts_run_slow_transformer(ctx, embeds.data(), n_prompt, &vocab_size);
@@ -1530,7 +1755,8 @@ float* arktts_synthesize(struct arktts_context* ctx, const char* text, int* out_
 
         const int cur_pos = n_prompt + step;
         auto t0_slow = std::chrono::steady_clock::now();
-        logits = arktts_step_slow_transformer(ctx, step_embed.data(), cur_pos, &vocab_size);
+        logits = view_kv ? arktts_step_slow_views(ctx, step_embed.data(), cur_pos, n_prompt + max_tokens)
+                         : arktts_step_slow_transformer(ctx, step_embed.data(), cur_pos, &vocab_size);
         auto t1_slow = std::chrono::steady_clock::now();
 
         if (ctx->params.verbosity >= 1 || true) {
@@ -1574,6 +1800,12 @@ void arktts_free_audio(float* pcm) {
 void arktts_free(struct arktts_context* ctx) {
     if (!ctx)
         return;
+    ctx->slow_views.reset();
+    ctx->fast_views.reset();
+    if (ctx->up_perm_buf)
+        ggml_backend_buffer_free(ctx->up_perm_buf);
+    if (ctx->up_perm_ctx)
+        ggml_free(ctx->up_perm_ctx);
     core_gguf::free_weights(ctx->wl);
     if (ctx->backend && ctx->backend != ctx->backend_cpu) {
         ggml_backend_free(ctx->backend);

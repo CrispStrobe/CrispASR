@@ -8,7 +8,13 @@
 
 using namespace core_spec_decode;
 
-#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); std::abort(); } } while (0)
+#define CHECK(expr)                                                                                                    \
+    do {                                                                                                               \
+        if (!(expr)) {                                                                                                 \
+            std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr);                                                    \
+            std::abort();                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 // A wrong cached prefix poisons every subsequent prediction. Write even
 // rejected inputs, as the real multi-position decoder does.
@@ -23,8 +29,8 @@ static Stats check(const Tokens& target, const Tokens& draft, size_t k, size_t l
         for (size_t j = 0; j < ids.size(); ++j) {
             kv[past + j] = ids[j];
             const size_t pos = past + j + 1 - prompt;
-            const bool valid = pos <= target.size() && std::equal(kv.begin() + prompt, kv.begin() + past + j + 1,
-                                                                  target.begin());
+            const bool valid =
+                pos <= target.size() && std::equal(kv.begin() + prompt, kv.begin() + past + j + 1, target.begin());
             predictions.push_back(!valid ? 99 : pos == target.size() ? 0 : target[pos]);
         }
         return true;
@@ -100,9 +106,14 @@ int main() {
         extra.insert(extra.begin() + i, 42);
         check(ref, extra, 5, 12);
     }
-    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 3) == 6);
+    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 3) == 3); // two matches: the nearest
+    CHECK(align_suffix({2, 3}, {1, 2, 3, 2, 3, 4}, 5) == 5);
     CHECK(align_suffix({1, 2, 3}, {1, 2, 3, 2, 3, 4}, 5) == 3);
     CHECK(align_suffix({2, 3}, {1, 42, 2, 3, 4}, 3) == 4);
+    CHECK(align_suffix({1, 9}, {1, 2, 3, 4}, 2) == 2);       // substitution: carry on
+    CHECK(align_suffix({1, 3}, {1, 2, 3, 4, 5}, 2) == 3);    // the draft has an extra token
+    CHECK(align_suffix({1, 9, 2}, {1, 2, 3, 4, 5}, 3) == 2); // the draft misses one
+    CHECK(align_suffix({1, 9}, {1, 2}, 2) == 2);
     CHECK(align_suffix(ref, ref, std::numeric_limits<size_t>::max()) == ref.size());
     Stats stats;
     Tokens out;
