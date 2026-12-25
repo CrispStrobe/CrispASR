@@ -1240,7 +1240,20 @@ cmake --build build --target crispasr-lib
 diff before.txt after.txt && echo BIT-IDENTICAL
 ```
 
-For TTS backends the output is audio (not text), and diffusion
+For TTS backends, read the speech back with ASR. This is required for every change
+that can alter the samples:
+
+```bash
+python3 tools/tts_asr_roundtrip.py --backend yourmodel --auto-download \
+    --variant old:LD_LIBRARY_PATH=/path/to/old/libs --variant new:
+```
+
+It speaks fixed sentences (`--lang de`, `--lang ja`, ...), transcribes them and prints the
+error rate of each variant. It fails above 10 % or when the new variant is more than
+3 points worse than the first. A recognizer forgives wrong prosody and a hoarse voice, so
+this comes on top of the numeric comparison and does not replace it.
+
+The output is audio (not text), and diffusion
 samplers are stochastic, so a `diff` of two runs won't compare. The
 regression target is "audio cosine similarity vs the official
 model's output, with the same Gaussian noise pinned in both runs":

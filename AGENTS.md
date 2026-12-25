@@ -2,6 +2,8 @@
 
 - When asked to check a GitHub issue, read the whole issue before acting: the description, all comments, linked comments, and recent owner/reporter follow-ups. Treat issue comments as part of the requirements, not optional context.
 
+- When a change can alter the audio of a TTS backend (its code, its text front end, shared ggml kernels, quantization), read the speech back with ASR before calling it tested: `tools/tts_asr_roundtrip.py`, with the old build as the first `--variant`. Do this for every affected backend whose model you can get, and name those you could not run.
+
 ## Read first, if you have it
 
 Fresh agents should use `docs/maintenance-handoff.md` for the current completed

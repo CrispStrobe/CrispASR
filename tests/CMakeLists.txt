@@ -1733,6 +1733,13 @@ catch_discover_tests(test-hikari-live
         TIMEOUT 900
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
+if(NOT WIN32) # runs a script as the program
+    add_test(NAME test-tts-asr-roundtrip-tool
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_tts_asr_roundtrip.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    )
+    set_tests_properties(test-tts-asr-roundtrip-tool PROPERTIES LABELS "unit;tts" TIMEOUT 120)
+endif()
 add_test(NAME test-canary-source-contract
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test_canary_lang_whitelist.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
