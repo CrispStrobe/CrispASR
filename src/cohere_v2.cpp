@@ -19,6 +19,7 @@
 #include "core/fft.h"
 #include "core/ffn.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/conv_channels_first.h"
 #include "core/env_gate.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
@@ -784,22 +785,6 @@ ggml_tensor* build_boundary(ggml_context* g, const model& m, ggml_tensor* e, ggm
     return y;
 }
 
-// Depthwise 2-D convolution of x (C, W, H) by w (kw, kh, 1, C); returns (C, W', H') and vectorises over C. W must be
-// at least 2 unless H is 1: ggml tells the layout from the strides.
-ggml_tensor* conv_dw_channels_first(ggml_context* g, ggml_tensor* w, ggml_tensor* x, int s, int pw, int ph) {
-    ggml_tensor* knl = ggml_cont(g, ggml_permute(g, w, 2, 3, 1, 0)); // (C, 1, kw, kh)
-    knl = ggml_permute(g, knl, 3, 2, 0, 1);                          // (kw, kh, 1, C), C contiguous
-    ggml_tensor* y = ggml_conv_2d_dw_direct(g, knl, ggml_permute(g, x, 2, 0, 1, 3), s, s, pw, ph, 1, 1);
-    return ggml_permute(g, y, 1, 2, 0, 3);
-}
-
-// Pointwise convolution of x (C, W, H) by w (1, 1, C, C'); returns (C', W, H).
-ggml_tensor* conv_pw_channels_first(ggml_context* g, ggml_tensor* w, ggml_tensor* x) {
-    ggml_tensor* y = ggml_mul_mat(g, ggml_reshape_2d(g, w, w->ne[2], w->ne[3]),
-                                  ggml_reshape_2d(g, x, x->ne[0], x->ne[1] * x->ne[2]));
-    return ggml_reshape_3d(g, y, w->ne[3], x->ne[1], x->ne[2]);
-}
-
 ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, bool dump, bool want_ctc, bool want_wb,
                            int& T_out) {
     auto& m = c->m;
@@ -833,10 +818,10 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
         x = ggml_out_prod(g, w0, ggml_transpose(g, ggml_reshape_2d(g, x, 9, F1 * T1)));           // (C, F * T)
         x = ggml_reshape_3d(g, x, C0, F1, T1);
         x = section(ggml_silu(g, ggml_add(g, x, m.pre_b[0])), "enc.0a_conv3x3");
-        x = section(ggml_add(g, conv_dw_channels_first(g, m.pre_w[2], x, 2, 1, 1), m.pre_b[2]), "enc.0b_dw1");
-        x = section(ggml_silu(g, ggml_add(g, conv_pw_channels_first(g, m.pre_w[3], x), m.pre_b[3])), "enc.0c_pw1");
-        x = section(ggml_add(g, conv_dw_channels_first(g, m.pre_w[5], x, 2, 1, 1), m.pre_b[5]), "enc.0d_dw2");
-        x = section(ggml_silu(g, ggml_add(g, conv_pw_channels_first(g, m.pre_w[6], x), m.pre_b[6])), "enc.0e_pw2");
+        x = section(ggml_add(g, core_conv_cf::depthwise(g, m.pre_w[2], x, 2, 1, 1), m.pre_b[2]), "enc.0b_dw1");
+        x = section(ggml_silu(g, ggml_add(g, core_conv_cf::pointwise(g, m.pre_w[3], x), m.pre_b[3])), "enc.0c_pw1");
+        x = section(ggml_add(g, core_conv_cf::depthwise(g, m.pre_w[5], x, 2, 1, 1), m.pre_b[5]), "enc.0d_dw2");
+        x = section(ggml_silu(g, ggml_add(g, core_conv_cf::pointwise(g, m.pre_w[6], x), m.pre_b[6])), "enc.0e_pw2");
         T = (int)x->ne[2];
         x = ggml_cont(g, ggml_permute(g, x, 1, 0, 2, 3)); // (F', C, T'): feature index c * F' + f
         x = ggml_reshape_2d(g, x, x->ne[0] * x->ne[1], T);
@@ -920,7 +905,7 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
         }
         ggml_tensor* dw = ggml_reshape_4d(g, L.dw_w, k, 1, 1, d);
         if (c->channels_first && T > 1) {
-            h = conv_dw_channels_first(g, dw, ggml_reshape_3d(g, h, d, T, 1), 1, (k - 1) / 2, 0);
+            h = core_conv_cf::depthwise(g, dw, ggml_reshape_3d(g, h, d, T, 1), 1, (k - 1) / 2, 0);
         } else {
             h = ggml_cont(g, ggml_transpose(g, h)); // (T, d)
             h = ggml_conv_2d_dw_direct(g, dw, ggml_reshape_4d(g, h, T, 1, d, 1), 1, 1, (k - 1) / 2, 0, 1, 1);
