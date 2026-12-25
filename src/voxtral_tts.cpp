@@ -981,7 +981,7 @@ static ggml_cgraph* voxtral_tts_build_graph_llm(voxtral_tts_context* ctx, int n_
 
     ggml_tensor* cur = embeds;
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -1000,6 +1000,7 @@ static ggml_cgraph* voxtral_tts_build_graph_llm(voxtral_tts_context* ctx, int n_
         // (right magnitude, wrong direction) → degenerate/non-terminating decode.
         /*rope_type*/ GGML_ROPE_TYPE_NORMAL,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
     for (int il = 0; il < n_layers; il++) {
         const auto& b = m.llm_layers[il];

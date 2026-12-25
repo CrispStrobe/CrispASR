@@ -52,6 +52,15 @@
 - Both now take models with a sliding attention window. Checked with PLaMo
   prompts of 2,850 tokens against its window of 2,048: 8 of 9 replies equal to
   one by one, the ninth differs in one word.
+## 2026-12-25 — Decoder K/V views on CPU for six more backends
+
+- orpheus, tada, outetts, voxtral-tts, lfm2-audio and gemma4-e2b also read their
+  K/V history in place on CPUs. Audio samples and transcripts are byte-identical
+  on one sentence or clip each.
+- gemma4-e2b runs in about 0.8 of the time and orpheus in 0.9; the other four
+  do not change measurably. [Timings](PERFORMANCE.md).
+- GPUs keep the old path here too, untested; `CRISPASR_VIEW_KV=1` turns it on.
+
 ## 2026-12-24 — Parler TTS and SpeechT5 read their decoder caches in place on CPU
 
 - Both rebuilt and transposed their caches from host memory on every step, as Dia

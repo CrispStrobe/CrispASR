@@ -625,7 +625,7 @@ static ggml_cgraph* build_graph_talker_kv(orpheus_context* c, int n_past, int n_
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         /*n_heads*/ n_q,
         /*n_kv_heads*/ n_kv,
         /*head_dim*/ hd,
@@ -638,6 +638,7 @@ static ggml_cgraph* build_graph_talker_kv(orpheus_context* c, int n_past, int n_
         /*qk_norm_eps*/ 0.0f, // Llama-3 has no Q/K norm
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* eff_kv_indices = fixed_kv_len > 0 ? positions : nullptr;
 
