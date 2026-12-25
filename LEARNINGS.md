@@ -8208,7 +8208,8 @@ checks each against its definition, so **losing one shows only as lost speed**.
 **Release binaries are AVX2 builds** (`GGML_NATIVE=OFF`), so a kernel behind
 `#if __AVX512VNNI__` reaches nobody who downloads one. `arch/x86/repack-variants.h`
 compiles a file again per instruction set and picks at run time. Measure with
-`-DGGML_NATIVE=OFF -DGGML_AVX2=ON`, not with the developer's native build, and use
+`-DGGML_NATIVE=OFF -DGGML_AVX2=ON`, not with the developer's native build (a ggml built
+alone also needs `-DGGML_MAX_NAME=128`, or its tensors have another layout), and use
 `GGML_REPACK_X86_LEVEL=0|1` to run what a lesser CPU gets (ctest does). Such a file must
 not leave shared inline functions behind that older CPUs could end up with:
 `nm -C <object> | grep " [WV] "` should list only renamed names.

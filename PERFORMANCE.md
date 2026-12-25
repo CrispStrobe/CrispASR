@@ -24,11 +24,11 @@ other changes of this section, the kernels fixed at compile time:
 
 | | before, s | after, s |
 |---|---:|---:|
-| dots.scribe Q8_0, CPU with AVX-512 VNNI | 27.7, 27.6 | 10.9, 11.4 |
-| dots.scribe Q4_K, CPU with AVX-512 VNNI | 15.0, 13.7 | 9.2, 9.7 |
-| Kokoro Q8_0, CPU with AVX-512 VNNI | 8.0, 7.8 | 6.5, 6.3 |
-| dots.scribe Q8_0, kernels for AVX-VNNI (same CPU) | 25.0, 18.2 | 12.4, 11.3 |
-| dots.scribe Q4_K, kernels for AVX-VNNI (same CPU) | 12.8, 13.2 | 10.8, 11.1 |
+| dots.scribe Q8_0, CPU with AVX-512 VNNI | 22.1, 27.7 | 12.0, 12.4 |
+| dots.scribe Q4_K, CPU with AVX-512 VNNI | 14.7, 14.7 | 10.9, 11.0 |
+| Kokoro Q8_0, CPU with AVX-512 VNNI | 7.7, 7.9 | 6.3, 7.0 |
+| dots.scribe Q8_0, kernels for AVX-VNNI (same CPU) | 27.6, 24.9 | 12.0, 12.1 |
+| dots.scribe Q4_K, kernels for AVX-VNNI (same CPU) | 14.0, 14.0 | 13.0, 12.3 |
 
 - Q4_K files hold Q4_0 weights wherever a row is not a multiple of 256 long.
 - One column at a time, as in the decode loop of a language model, is as before: Zonos,
