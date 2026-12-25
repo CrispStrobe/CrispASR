@@ -2478,8 +2478,11 @@ option(CRISPASR_POKKA_JA "Pokka TTS: Japanese frontend (Open JTalk + Sudachi)" $
 if (CRISPASR_POKKA_JA)
     if (NOT TARGET openjtalk)
         add_subdirectory(${PROJECT_SOURCE_DIR}/third_party/open_jtalk ${CMAKE_BINARY_DIR}/third_party/open_jtalk)
-        # next to the other static libraries: bindings/go links with LIBRARY_PATH = <build>/src
-        set_target_properties(openjtalk PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        # next to the other static libraries: bindings/go links with LIBRARY_PATH = <build>/src,
+        # bindings/ruby chooses a directory for all of them
+        if (NOT CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
+            set_target_properties(openjtalk PROPERTIES ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+        endif()
     endif()
     add_library(pokka-ja STATIC pokka_ja.h pokka_ja.cpp pokka_ja_internal.h pokka_ja_context.cpp pokka_ja_tables.h
                          pokka_ja_nani.h pokka_ja_sudachi.h pokka_ja_sudachi.cpp pokka_ja_sudachi_norm.h)
