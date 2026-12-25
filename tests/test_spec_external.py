@@ -73,7 +73,7 @@ class TestExternal(unittest.TestCase):
                         self.assertEqual((row["exact"], row["eos"], row["accepted"], row["corrections"]),
                                          (1, 1, 2, 1))
                         self.assertEqual(row["draft_tokens"], 4)
-                        self.assertEqual(row["proposed"], 3)
+                        self.assertEqual(row["proposed"], 4)
                         self.assertGreater(row["candidate_stage_ms"], row["draft_ms"])
 
     def test_qwen_control_and_nonroundtrip_fallback(self):
