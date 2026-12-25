@@ -19,7 +19,8 @@ In this order. Other lanes stay with the sessions that hold them.
   seven gate jobs that always answered "yes" are gone with the queue wait
   each added, two Windows jobs compile on all four cores instead of two, and
   Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
-  each and waited about 90 minutes, each for a runner of its own.
+  each and waited about 90 minutes, each for a runner of its own. The six
+  binding contracts (27 to 77 seconds each) are one job for the same reason.
   Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
   eight GPU targets). **DoD:** each shortened or the reason
