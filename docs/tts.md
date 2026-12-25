@@ -1183,10 +1183,12 @@ choice (`~/.cache/crispasr/` works) and pass explicit paths.
     --tts-output hello.wav
 
 # German — pass `-l de` and the CLI auto-routes:
-#   1. If kokoro-de-hui-base-q8_0.gguf or -f16.gguf sits next to kokoro-82m-*.gguf,
+#   1. If kokoro-de-hui-base-f16.gguf sits next to kokoro-82m-f16.gguf,
 #      the German-trained backbone (dida-80b/kokoro-german-hui-
 #      multispeaker-base, Apache-2.0; HUI corpus CC0) is loaded instead
 #      of the official one.
+#      (Speech recognition understands the official one better: 28 against
+#      58 errors in 408 words. Leave the file out for the clearest speech.)
 #   2. If --voice is omitted, a per-language fallback voice is picked
 #      from <model_dir>/kokoro-voice-<name>.gguf in the cascade
 #      df_victoria → df_eva → ff_siwis. Drop any of these into the

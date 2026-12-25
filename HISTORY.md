@@ -13,8 +13,16 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   languages (`src/core/ai_disclosure.h`). Read back without a fault in German, Spanish, Italian, Korean,
   Polish, Hungarian and Romanian, nearly so in French, Portuguese, Chinese, Turkish and Ukrainian; the
   others are not confirmed by ASR.
-- **German Kokoro from `-m auto`** downloaded the German model in Q8_0 but looked for F16, and used the
-  English one. Word errors are about the same with both (37 and 40 of 306).
+- **ArkTTS and MioTTS were greedy** from the CLI and server: both models are trained to be sampled, but got
+  the general `--temperature` default of 0. Greedy MioTTS did not stop talking on 2 of 4 sentences; ArkTTS
+  lost a sentence and added 18 s of sound. They now use their own defaults (0.7 and 0.8): 1 error in
+  111 words for MioTTS, 0 in 64 for ArkTTS. `--temperature 0` still gives greedy decoding.
+- **German Kokoro**: the German-trained model reads less clearly than the official one with the same German
+  voices. 8 sentences × 4 voices, Q8_0, parakeet: 58 against 28 errors in 408 words; qwen3-asr, 2 voices:
+  22 against 17 in 204. F16, espeak and misaki's alphabet change nothing. `-m auto` uses the official model;
+  the German one is loaded only if its F16 file lies next to the official one.
+- The faster CPU kernels read back as the original ones in Kokoro, Qwen3-TTS, Irodori, Pocket-TTS, Zonos,
+  ArkTTS and MioTTS, in native and in release-type builds.
 - **Two processes at once** no longer block each other on Linux: two Kokoro commands took over 40 s where
   one takes 2.3 s, now 8 s. `ggml_barrier()` sleeps instead of spinning.
 - Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
