@@ -120,7 +120,16 @@ fi
 if [ -x "$(command -v wget2)" ]; then
     wget2 --no-config --progress bar -O ggml-"$model".bin $src/$pfx-"$model".bin
 elif [ -x "$(command -v curl)" ]; then
-    curl -fL --output ggml-"$model".bin $src/$pfx-"$model".bin
+    # A dropped connection continues where it stopped (curl's own --retry starts again and skips some errors).
+    for _ in 1 2 3 4 5; do
+        curl -fL -C - --output ggml-"$model".bin $src/$pfx-"$model".bin
+        status=$?
+        case $status in
+            18|28|35|52|55|56|92) sleep 5 ;;
+            *) break ;;
+        esac
+    done
+    (exit $status)
 elif [ -x "$(command -v wget)" ]; then
     wget --no-config --quiet --show-progress -O ggml-"$model".bin $src/$pfx-"$model".bin
 else
