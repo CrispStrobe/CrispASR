@@ -305,12 +305,17 @@ TEST_CASE("euphon: turn-taking rules", "[unit][euphon-vadr]") {
 
     CHECK(run(1.0, silence, true).empty());
     CHECK(run(0.5, speech, true) == V{CRISPASR_TURN_SPEECH_START});
+    CHECK_FALSE(turns.turn_open());
     CHECK(run(3.0, done, true) == V{CRISPASR_TURN_SPEECH_END, CRISPASR_TURN_USER_BACKCHANNEL}); // no turn, no end
     CHECK(run(0.5, stop, true) == V{CRISPASR_TURN_SPEECH_START, CRISPASR_TURN_BARGE_IN});
+    CHECK(turns.turn_open());
     CHECK(run(1.0, done, false) == V{CRISPASR_TURN_SPEECH_END, CRISPASR_TURN_END_OF_TURN});
     CHECK(run(0.3, laugh, true) == V{CRISPASR_TURN_USER_LAUGH});
 
-    CHECK(run(0.5, speech, false) == V{CRISPASR_TURN_SPEECH_START});
+    CHECK_FALSE(turns.turn_open());
+    CHECK(run(0.5, speech, true) == V{CRISPASR_TURN_SPEECH_START});
+    CHECK(run(0.1, speech, false).empty()); // the agent stops: now it is a turn
+    CHECK(turns.turn_open());
     turns.close();
     CHECK(run(3.0, done, false) == V{CRISPASR_TURN_SPEECH_END});
 

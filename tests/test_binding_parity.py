@@ -201,6 +201,7 @@ ALL_SYMBOLS = [
     "crispasr_turns_reset",
     "crispasr_turns_set_agent_speaking",
     "crispasr_turns_set_option",
+    "crispasr_turns_turn_open",
     "crispasr_vad_free",
     "crispasr_vad_segments",
     "crispasr_vad_slices",

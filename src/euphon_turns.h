@@ -184,6 +184,7 @@ public:
         s.turn = s.awaiting = false;
         s.turn_start = -1;
     }
+    bool turn_open() const { return s.turn; }
     void reset() { s = {}; }
 
 private:

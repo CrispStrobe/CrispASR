@@ -5,7 +5,7 @@ The Python package exposes the public operations in
 appropriate. `tools/check-python-api-coverage.py` inventories every unique
 `crispasr_*` function declaration, rather than the older curated 155-symbol smoke list.
 The inventory now reads both `include/crispasr_session.h` and
-`include/crispasr.h`: 321 unique `crispasr_*` functions. Upstream `whisper_*`
+`include/crispasr.h`: 322 unique `crispasr_*` functions. Upstream `whisper_*`
 declarations are outside this census. The eight additional audio/container/
 channel omissions from the [initial expanded audit](historical/binding-gaps-2026-10-18.md#python-census-boundary)
 are implemented and tested through model-free native probes.
@@ -41,7 +41,7 @@ platform support, or successful inference from a particular checkpoint.
 | Legacy tokens / decode controls | `CrispASR.tokens`, `Segment.tokens`, `transcribe_pcm(decode_options=...)` | Original bytes, timestamps/probabilities, vocabulary-ID alternatives, DTW times; native stored string pointers retained through inference |
 | Audio decode / channel metadata | `load_audio`, `load_audio_stereo`, `Session.input_channels`, `output_channels` | `AudioData.samples` owns mono `[frame]` or stereo `[frame,2]` PCM, rate and original channel flag; optional target rate avoids a 16 kHz intermediate |
 | Container / signing | `pcm_to_wav`, `c2pa_sign` | Owned binary bytes; native WAV provenance; signing failure/unavailability raises and does not return unsigned success |
-| Turn-taking for voice agents | `TurnDetector.push(user, agent=None)`, `probabilities`, `set_agent_speaking`, `close_turn`, `reset` | List of `TurnEvent` (type, stream seconds, probability); thresholds as keyword options; needs an Euphon VAD-R file |
+| Turn-taking for voice agents | `TurnDetector.push(user, agent=None)`, `probabilities`, `turn_open`, `set_agent_speaking`, `close_turn`, `reset` | List of `TurnEvent` (type, stream seconds, probability); thresholds as keyword options; needs an Euphon VAD-R file |
 | Existing auxiliary APIs | Package-root exports | Alignment, diarization, speaker embedding/roster DB, VAD/slices, language detection, RNNoise, registry/cache, mic, watermark, Kokoro helpers, GGUF detection, LCS dedup, legacy Parakeet |
 
 Music results and conversion buffers are copied before another native call can

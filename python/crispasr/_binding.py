@@ -4735,6 +4735,7 @@ class TurnDetector:
         lib.crispasr_turns_get_probs.argtypes = [handle, ctypes.POINTER(_TurnProbsAbi)]
         lib.crispasr_turns_set_agent_speaking.argtypes = [handle, ctypes.c_int]
         lib.crispasr_turns_set_agent_speaking.restype = None
+        lib.crispasr_turns_turn_open.argtypes = [handle]
         lib.crispasr_turns_close_turn.argtypes = [handle]
         lib.crispasr_turns_close_turn.restype = None
         self._h = lib.crispasr_turns_open(model_path.encode("utf-8"), n_threads)
@@ -4777,6 +4778,11 @@ class TurnDetector:
     def set_agent_speaking(self, speaking: Optional[bool]) -> None:
         """Say whether the agent is speaking; None decides by its audio level."""
         self._lib.crispasr_turns_set_agent_speaking(self._handle(), -1 if speaking is None else int(speaking))
+
+    @property
+    def turn_open(self) -> bool:
+        """Whether it is the user's turn. A response over the agent does not make it so."""
+        return bool(self._lib.crispasr_turns_turn_open(self._handle()))
 
     def close_turn(self) -> None:
         """The application ended the user's turn: no end_of_turn follows for it."""

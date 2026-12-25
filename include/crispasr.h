@@ -1004,6 +1004,9 @@ CRISPASR_API int crispasr_turns_get_probs(const struct crispasr_turns* t, struct
 // Whether the agent is speaking, if the application knows it: 1 or 0. -1 (the
 // default) decides by the level of the agent's audio.
 CRISPASR_API void crispasr_turns_set_agent_speaking(struct crispasr_turns* t, int speaking);
+// 1 while it is the user's turn: from SPEECH_START with the agent silent, from
+// BARGE_IN, or from when the agent stops while the user speaks, to END_OF_TURN.
+CRISPASR_API int crispasr_turns_turn_open(const struct crispasr_turns* t);
 // The application ended the user's turn itself; no END_OF_TURN follows for it.
 CRISPASR_API void crispasr_turns_close_turn(struct crispasr_turns* t);
 

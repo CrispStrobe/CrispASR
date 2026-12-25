@@ -115,6 +115,10 @@ CRISPASR_API void crispasr_turns_set_agent_speaking(struct crispasr_turns* t, in
         t->agent_speaking = speaking < 0 ? -1 : speaking != 0;
 }
 
+CRISPASR_API int crispasr_turns_turn_open(const struct crispasr_turns* t) {
+    return t && t->rules.turn_open();
+}
+
 CRISPASR_API void crispasr_turns_close_turn(struct crispasr_turns* t) {
     if (t)
         t->rules.close();

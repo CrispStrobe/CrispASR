@@ -6635,6 +6635,15 @@ set_tests_properties(test-server-progress PROPERTIES
     LABELS "live;server"
     TIMEOUT 600)
 
+# ─── test-server-turn-taking — live: turn_detection "semantic_vad" on /v1/realtime
+# (#764). Needs CRISPASR_MODEL_EUPHON_VADR and CRISPASR_MODEL; SKIPs otherwise.
+add_test(NAME test-server-turn-taking
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server-turn-taking.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-server-turn-taking PROPERTIES
+    LABELS "live;server;euphon-vadr"
+    TIMEOUT 300)
+
 # ─── test-server-stream-resilience — live: the detached streaming-TTS worker
 # must not crash the server on an exception. Forces a worker throw
 # (CRISPASR_TEST_STREAM_THROW=1 + magic input) and asserts the server survives +
