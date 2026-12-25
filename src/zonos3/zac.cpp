@@ -13,6 +13,7 @@
 #include "backend-device.h"
 #include "ggml-alloc.h"
 #include "core/ggml_cpu_backend.h" // CrispASR: GGML_BACKEND_DL-safe CPU calls
+#include "core/gpu_backend_pref.h" // CrispASR: crispasr_prepare_gpu_device
 #include "gguf.h"
 
 #include <algorithm>
@@ -54,6 +55,7 @@ static bool zac_init_backend(zac_model& m, ggml_backend_dev_t dev) {
 #else
     setenv("NVIDIA_TF32_OVERRIDE", "0", 1);
 #endif
+    crispasr_prepare_gpu_device(dev);
     m.backend = ggml_backend_dev_init(dev, nullptr);
     if (!m.backend)
         return false;

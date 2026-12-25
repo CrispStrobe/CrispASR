@@ -56,6 +56,18 @@
   you can do for your country"; three other inputs gave the same meaning.
 - **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
   English translation are right after the fixes of 2026-12-24.
+## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
+
+The lavapipe workflow has failed at "qwen3-asr transcript wrong" in all three runs on `main` since the runners
+moved from Ubuntu 24.04 (Mesa 25.2, passes) to 26.04 (Mesa 26.0.8, then 26.2.4): `samples/jfk.wav` became "vature" (December).
+llvmpipe now has `VK_KHR_cooperative_matrix`, so ggml-vulkan takes other shaders there. `test-backend-ops -o
+MUL_MAT` showed it on small products: 8 and 16 columns right, 9 wrong. `mul_mm.comp` stores a tile at the edge of
+the result between `controlBarrier`s of subgroup scope and a whole tile without them; llvmpipe apparently loses
+results where only some subgroups of a workgroup come to such a barrier. With `memoryBarrier` in their place all 32
+products tried were right, which points to those barriers but is no fix: the shader needs them on other drivers.
+CrispASR now sets `GGML_VK_DISABLE_COOPMAT` for llvmpipe before ggml creates the device
+(`crispasr_prepare_gpu_device`): the text is right again and takes 53 to 60 s instead of 164 s. Other drivers are
+as before. `CRISPASR_VK_LLVMPIPE_COOPMAT=1` leaves the matrices on.
 
 ## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 16 more runtimes
 
