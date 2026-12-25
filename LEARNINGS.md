@@ -8187,6 +8187,32 @@ F0N predictor. Also reproduces in any model whose graph runs
 `ggml_conv_1d`/`ggml_conv_2d` with F16 weights against F32 (or no-cast)
 input on the CPU backend with patch (1) applied.
 
+### 6. CPU kernels that sound decoders spend their time in (`ggml/src/ggml-cpu/`)
+
+Five speed patches. None changes what an op computes; `tests/test-ggml-cpu-ops.cpp`
+checks each against its definition, so **losing one shows only as lost speed**.
+4 threads, AVX-512:
+
+| Marker | File | Upstream | Speedup |
+|---|---|---|---|
+| tinyBLAS leftover rows | `llamafile/sgemm.cpp` | F32/F16/BF16 products with `ne01 % 4 != 0` leave the fast path | 3× (38 → 115 G/s) |
+| blocked transposed copy | `ops.cpp` | `cont(transpose(x))` copies one element at a time across memory | 5–9× |
+| im2col by rows | `ops.cpp` | threads interleave inside each row, bounds are tested per element | 1.3–2× |
+| threaded unary ops, vectorized sin/cos | `ggml-cpu.c`, `unary-ops.cpp` | SQR, SQRT, LOG, SIN, COS run on one thread, sin/cos through libm | 9× (sin) |
+| threaded conv_transpose_1d setup | `ops.cpp` | one thread permutes the kernel, then clears scratch memory it overwrites | up to 3× |
+
+**The leftover rows matter most.** A convolution is a product with one row per
+output sample, so three of four lengths took the slow path: Kokoro spent
+4.6 of 13 s there. If a convolution runs at a third of the speed of the
+one before it, look at the length first.
+
+sin/cos are computed in double precision and are within 0.561 units in the last
+place (glibc: 0.560). Products with leftover rows are summed in another order, so
+samples change by rounding. A sentence of Kokoro differs from the old output by
+38 dB, which looks like a fault and is not: against a build that computes these
+products in double precision, old is at 35.1 dB and new at 34.9. Kokoro adds its
+pitch up over time, so a rounding difference becomes a phase drift.
+
 ### Bump procedure
 
 ```bash
@@ -8204,8 +8230,8 @@ diff /tmp/patches-before.txt /tmp/patches-after.txt
 ```
 
 Anything that disappears from the diff is a patch ggml's master
-silently overwrote — re-apply from this list. The five patches above
-are the full inventory as of 2026-05-05. Note that (1) and (5) are
+silently overwrote — re-apply from this list. Of the patches above,
+(1)–(5) are the full inventory as of 2026-05-05; (6) is from 2026-12-25. Note that (1) and (5) are
 **coupled**: applying one without the other crashes kokoro F16 CPU at
 `ggml_backend_sched_split_graph`. Always re-apply them together.
 

@@ -5791,6 +5791,21 @@ catch_discover_tests(test-cpu-snake
     PROPERTIES LABELS "unit;vocoder"
 )
 
+# ─── test-ggml-cpu-ops — the ggml CPU kernels CrispASR patches, against their definitions ─
+add_executable(test-ggml-cpu-ops test-ggml-cpu-ops.cpp)
+target_include_directories(test-ggml-cpu-ops PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-ggml-cpu-ops PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-ggml-cpu-ops
+    TEST_SPEC "[unit][ggml-ops]"
+    PROPERTIES LABELS "unit;ggml"
+)
+
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
 add_executable(test-core-adaln test-core-adaln.cpp)
 target_include_directories(test-core-adaln PRIVATE

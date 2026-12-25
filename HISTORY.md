@@ -1,3 +1,12 @@
+## 2026-12-25 — Sound decoders: faster ggml kernels on CPU, Kokoro 2×
+
+- Convolutions whose length is not a multiple of 4 took a path three times slower than
+  the others. Fixed in ggml, with faster transposed copies, `im2col`, sine and
+  transposed convolutions. Kokoro 12.5 → 6.3 s for a sentence, Qwen3-TTS and
+  Irodori-TTS 10–20 % less. [Timings](PERFORMANCE.md).
+- Every backend that runs convolutions on the CPU uses these kernels. Samples change by rounding.
+- Irodori-TTS: decoding long audio in pieces checked against one piece, no difference.
+
 ## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
 
 - **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded

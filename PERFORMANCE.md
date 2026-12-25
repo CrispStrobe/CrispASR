@@ -1,3 +1,30 @@
+## Sound decoders on x86 CPU, faster ggml kernels — 25 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), whole command including model load, one sentence
+at seed 7, order before, after, after, before. Only the ggml CPU library differs.
+
+| | before, s | after, s |
+|---|---:|---:|
+| Kokoro Q8_0, 5.7 s of audio | 12.4, 12.7 | 6.3, 6.3 |
+| Qwen3-TTS 0.6B Q8_0, 5.0 s | 10.6, 9.4 | 8.8, 8.0 |
+| Irodori-TTS Q4_K, 4.5 s | 20.2, 20.1 | 18.2, 16.9 |
+| Zonos Q8_0 | 81–96 | 85 (one run) |
+
+- Zonos, and by its profile MioTTS too, spends its time in the language model, not in the
+  sound decoder: no gain beyond the noise.
+- The largest part is one case: matrix products whose row count is not a multiple of
+  4, which most convolutions are, ran at 38 G multiply-adds per second and now at 115.
+  The list is in LEARNINGS.md, "ggml fork patches we carry", (6).
+- Samples change by rounding: Qwen3-TTS agrees with the old output to 104 dB, Irodori to
+  99 dB, Kokoro to 38 dB. For Kokoro both are as far from a build that computes these
+  products in double precision: old 35.1 dB, new 34.9 dB. The three read back as the
+  input text.
+- Irodori-TTS decodes long audio in pieces of 400 latent frames with 32 of context on
+  each side. 22.4 s of audio in pieces is sample for sample the one-piece decode, at
+  4.0 instead of 5.0 GB. 8 frames of context are enough; with 4 the seams show (60 dB).
+- Not run: ARM, where the same code applies, and RISC-V and POWER, whose matrix kernels
+  are separate and unchanged.
+
 ## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026
 
 4 threads (AVX-512 VNNI Xeon VM), order before, after, after, before. ArkTTS Q4_K:

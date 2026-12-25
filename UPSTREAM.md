@@ -148,6 +148,7 @@ here so the upstream-PR question stays visible.
 
 | 10 | `ggml-backend.cpp` (`ggml_backend_sched_split_graph`) | Sched mutates `node->src[j]` to internal `input_cpy` tensors; after `ggml_free(sched->ctx)` between calls, the next `alloc_graph` reads dangling pointers → silently skips creating cross-backend copies → GPU reads stale data. Chatterbox CFM solver, all platforms. | Carrying; `tools/upstream-prs/10-metal-sched-buffer-reuse-drift.md` |
 | 15 | `ggml-backend.cpp` (sched backend routing) | Dual-backend `[CUDA,CPU]` sched produces Inf at LLM layer 2 → all-NaN by layer 3 in funasr Qwen2-0.6B. Same bug class as #11 (Metal NaN at large T). Workaround: `load_weights_split` to force LLM to CPU. Issue #125. | Carrying; `tools/upstream-prs/15-cuda-sched-nan-llm-decode.md` |
+| 25 | `ggml-cpu/{llamafile/sgemm.cpp, ops.cpp, unary-ops.cpp, ggml-cpu.c}` | CPU speed only: products whose row count is not a multiple of 4 leave tinyBLAS (3× slower, most convolutions); transposed copies go element by element; im2col, sin/cos, sqr/sqrt/log and the conv_transpose_1d setup. | Carrying, not filed. The first two are the best candidates |
 
 **Why these aren't upstream yet.** All were found while shipping a
 specific CrispASR backend and were applied as the smallest local change
