@@ -1,6 +1,8 @@
 // Native Parakeet word ownership. Shared by grouping and window metadata.
 // Token indices, not timestamp/text matching: adjacent words may share frames.
 #pragma once
+#include "utf8.h"
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,7 +56,25 @@ template <class TextAt> std::vector<std::pair<int, int>> token_ranges(int count,
             pending_space = have_word;
             continue;
         }
-        const bool is_punct = is_punct_only(t);
+        // One SentencePiece fallback character may span 2-4 single-byte tokens.
+        // Commit the range only after validating the complete UTF-8 sequence.
+        int last = i;
+        bool is_punct = is_punct_only(t);
+        const auto lead = static_cast<unsigned char>(t[0]);
+        if (lead >= 0xC2 && lead <= 0xF4 && !t[1]) {
+            std::string bytes(1, t[0]);
+            for (int j = i + 1; j < count && j - i < 4; ++j) {
+                const char* b = text_at(j);
+                if ((static_cast<unsigned char>(b[0]) & 0xC0) != 0x80 || b[1])
+                    break;
+                bytes += b[0];
+                if (core_utf8::sequence_length(bytes, 0) == bytes.size()) {
+                    last = j;
+                    is_punct = is_punct_only(bytes.c_str());
+                    break;
+                }
+            }
+        }
         if (have_word && !is_punct && (pending_space || t[0] == ' ' || !space_prefix_style)) {
             out.push_back({begin, i});
             begin = i;
@@ -62,6 +82,7 @@ template <class TextAt> std::vector<std::pair<int, int>> token_ranges(int count,
         if (!is_punct)
             pending_space = false;
         have_word = true;
+        i = last;
     }
     if (have_word)
         out.push_back({begin, count});
