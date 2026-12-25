@@ -1,3 +1,11 @@
+## 2026-12-25 — AMX crashed after PyTorch had run on the same thread
+
+ggml set the AMX tile configuration once per thread and relied on finding it again. PyTorch replaces or
+releases it, and the next AMX product died with "Illegal instruction" (found by the granite → cohere job of
+the external draft workflow; AMX is the default for Cohere Transcribe 2 since the same day). ggml now sets
+it for every operation and restores the caller's. No measurable cost, same bits. `test-amx-tile-state`
+covers it. `CRISPASR_GGUF_EXTRA_BUFT=CPU_REPACK` avoids AMX in builds without the fix.
+
 ## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
 
 `tools/tts_asr_roundtrip.py` speaks fixed sentences, transcribes them and compares builds. It is now

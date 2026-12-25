@@ -14,6 +14,11 @@ target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
 add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
 set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-amx-tile-state test-amx-tile-state.cpp)
+target_link_libraries(test-amx-tile-state PRIVATE crispasr-core)
+add_test(NAME amx-tile-state COMMAND test-amx-tile-state)
+set_tests_properties(amx-tile-state PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-conv-channels-first test-conv-channels-first.cpp)
 target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
