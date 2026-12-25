@@ -1,6 +1,7 @@
 // The Pocket-TTS backbone step over a cache that stays on the backend must give the bits of the step that uploads
 // the host cache every time. Tiny random weights; no model download.
 #include "../src/pocket_tts.cpp"
+#include "core/ggml_cpu_backend.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>

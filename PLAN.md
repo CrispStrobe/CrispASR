@@ -6,20 +6,30 @@ In this order. Other lanes stay with the sessions that hold them.
   25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
   (median). Fewer than half of the jobs the account starts belong to CrispASR
   and CrispEmbed. The rest is other repositories in the same pool, which
-  changes here cannot help. Done on the branch: compiler cache for Linux jobs, cppcheck
+  changes here cannot help. Done on the branch: compiler cache for Linux jobs
+  (same sources: 486 to 9 seconds; #766: 168 seconds; #762 with a new ggml:
+  290 seconds), cppcheck
   on four cores with stored results, parallel Go and Ruby builds, one Mac job
   instead of two for the Metal cache test, fewer waits in the regression
   workflow, and CrispEmbed's format check on Linux.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
-- [ ] **CI02 — The remaining long jobs (after CI01).** Browser build (five
-  variants, 6 minutes each), clang-tidy (16 minutes), the two Windows jobs that
-  build the same CPU program (16 minutes each), and `win-cuda13-verify`
-  (110 minutes). **DoD:** each shortened or the reason recorded here.
-- [ ] **INT01 — Bring in the open PRs of 25 December (after #763).** #762
-  contains #763; #765 and #766 come next. Only `HISTORY.md` conflicts, but #762
-  and #765 pin ggml commits that have diverged (`a610b2be`, `01981718`), so
-  the ggml fork needs a merge commit first.
+- [ ] **CI02 — The remaining long jobs (in progress).** Done on the branch: the
+  browser build is two jobs instead of five (three variants only link again),
+  seven gate jobs that always answered "yes" are gone with the queue wait
+  each added, two Windows jobs compile on all four cores instead of two, and
+  Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
+  each and waited about 90 minutes, each for a runner of its own.
+  Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
+  same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
+  eight GPU targets). **DoD:** each shortened or the reason
+  recorded here.
+- [ ] **INT01 — Bring in the open PRs of 25 December (in progress).** #762 and
+  #766 are merged into this branch, so that one round of checks covers them with
+  #763. #765 waits for its own session: nine checks failed (a Windows compile
+  error in `sgemm.cpp`, an illegal instruction, other draft counts than its tests
+  expect), and its ggml pin `01981718` has diverged from `a610b2be` in #762,
+  which needs a merge commit in the ggml fork.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
   coding lane).** The published Q8_0 and Q4_K files were judged before the
   position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
