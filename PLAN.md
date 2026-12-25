@@ -13,9 +13,12 @@ In this order. Other lanes stay with the sessions that hold them.
   minutes) now keeps the reports and objects of unchanged files (774 to 28
   seconds locally); read its time after the first runs on `main`. `build.yml`
   starts 4 jobs for a new ggml instead of 37 (#766); the whole matrix runs weekly
-  and on demand. Open: one build for the two Windows jobs that use the
-  same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
-  eight GPU targets). **DoD:** each shortened or the reason recorded here.
+  and on demand. Piper and live translation on Windows share
+  one build and the compiler cache; read the first run and the second one on
+  `main`. Open: the Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes
+  of compiling in the second) use Visual Studio projects, which ccache cannot
+  serve, so they need Ninja first; `win-cuda13-verify` (110 minutes; it builds the release
+  for eight GPU targets). **DoD:** each shortened or the reason recorded here.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the

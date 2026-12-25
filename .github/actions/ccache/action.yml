@@ -4,7 +4,8 @@ description: >
   time in this repository goes into compiling the same sources again.
   ggml/src/CMakeLists.txt puts ccache in front of every compiler in the build as
   soon as it is installed, so no CMake flag is needed. Use it after the checkout
-  and before the configure step, on Linux.
+  and before the configure step. On Windows only Ninja and Makefile builds use
+  it, not Visual Studio projects.
 inputs:
   key:
     description: One name per build configuration (flags, compiler, runner image)
@@ -19,6 +20,7 @@ runs:
   using: composite
   steps:
     - name: Install ccache
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         command -v ccache >/dev/null || {
@@ -30,6 +32,11 @@ runs:
         # "-march=native", so an object built on a newer CPU would otherwise be
         # reused on an older one and stop with an illegal instruction.
         echo 'CCACHE_COMPILERCHECK=%compiler% -march=native -### -E -x c /dev/null' >> "$GITHUB_ENV"
+    - name: Compare compilers by content
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo 'CCACHE_COMPILERCHECK=content' >> "$GITHUB_ENV"
+    # Installs ccache itself on Windows.
     - uses: hendrikmuhs/ccache-action@v1.2.16
       with:
         key: ${{ inputs.key }}

@@ -67,6 +67,9 @@ Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac
   four cores, with the same 56,994 warnings.
 - `models/download-ggml-model.sh` resumes a broken transfer. One stalled download had failed an ARM job before
   it compiled anything.
+- The Piper and live translation tests on Windows compiled the same program in two jobs, 10 and 13 minutes for 12
+  and 30 seconds of tests. They are one job now (`windows-live.yml`) with the compiler cache, which
+  `.github/actions/ccache` now also sets up on Windows. Not run yet; the cache is first saved on `main`.
 
 ## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
 
