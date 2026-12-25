@@ -6,6 +6,9 @@ matches greedy. The speed gain is small and depends on the state of the host:
 English 2B, against plain greedy.** That is too close to tuned greedy (about
 1.02× to 1.03× on Nano) to justify a new default. Keep greedy.
 
+> Later work raised this to 1.07× to 1.11× with the same heads, and K=3 is no
+> longer always the best width. See [25 December](cohere-spec-blocks-20261225.md).
+
 Machine-readable results hold every epoch, exclusion and measured pair:
 [English Nano](cohere-spec-corpus-en-nano-20261224.json),
 [German Nano](cohere-spec-corpus-de-nano-20261224.json),

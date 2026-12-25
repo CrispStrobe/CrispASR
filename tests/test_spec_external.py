@@ -69,8 +69,9 @@ class TestExternal(unittest.TestCase):
                     self.assertTrue(r["pass"])
                     self.assertEqual(len(r["pairs"]), 8)
                     for row in r["pairs"]:
+                        # The draft is ABXD: B, then D again right after the correction.
                         self.assertEqual((row["exact"], row["eos"], row["accepted"], row["corrections"]),
-                                         (1, 1, 1, 1))
+                                         (1, 1, 2, 1))
                         self.assertEqual(row["draft_tokens"], 4)
                         self.assertEqual(row["proposed"], 3)
                         self.assertGreater(row["candidate_stage_ms"], row["draft_ms"])
