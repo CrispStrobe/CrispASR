@@ -11,12 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Check dedicated model upload credential before rebuilding
+      - name: Check model upload credential before rebuilding
         env:
-          HAS_MOSS_TOKEN: ${{ secrets.MOSS_JA_HF_TOKEN != '' }}
+          HAS_MOSS_TOKEN: ${{ secrets.HF_TOKEN2 != '' }}
         run: |
           if [ "$HAS_MOSS_TOKEN" != true ]; then
-            echo "::error::Set MOSS_JA_HF_TOKEN with write access to cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF and re-run this job."
+            echo "::error::Set HF_TOKEN2 with write access to cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF and re-run this job."
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -40,16 +40,18 @@ jobs:
           base=moss-transcribe-diarize-ja-nsfw-v1.1
           python models/convert-moss-transcribe-diarize-to-gguf.py --input source --name MOSS-Transcribe-Diarize-JA-NSFW-v1.1 --output "$base-f16.gguf"
           ./quantize "$base-f16.gguf" "$base-q8_0.gguf" q8_0
+          test "$(stat -c %s "$base-f16.gguf")" = 1823190688
+          test "$(stat -c %s "$base-q8_0.gguf")" = 1410313952
           echo "847cbbff0901f3646b6a83c11e9cf9a9b32039ac7dfdde65d4865484402c401d  $base-f16.gguf" | sha256sum -c -
           echo "0572cad43eee294ab2e08432293f4f5e06583876b9c3847d805d91bb76f2db70  $base-q8_0.gguf" | sha256sum -c -
       - name: Publish both in one commit and check remote LFS metadata
         env:
-          HF_TOKEN: ${{ secrets.MOSS_JA_HF_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN2 }}
         run: |
           python - <<'PY'
           import hashlib, os
           from huggingface_hub import HfApi, CommitOperationAdd
-          assert os.environ.get("HF_TOKEN"), "MOSS_JA_HF_TOKEN is missing"
+          assert os.environ.get("HF_TOKEN"), "HF_TOKEN2 is missing"
           api = HfApi(token=os.environ["HF_TOKEN"])
           repo = "cstr/MOSS-Transcribe-Diarize-JA-NSFW-GGUF"
           files = [f"moss-transcribe-diarize-ja-nsfw-v1.1-{q}.gguf" for q in ["f16","q8_0"]]
@@ -58,6 +60,7 @@ jobs:
               commit_message="Publish verified CrispASR f16 and Q8_0 conversions of jaykwok v1.1")
           remote = {f.rfilename:f for f in api.model_info(repo,revision=commit.oid,files_metadata=True).siblings}
           for path in files:
+              assert remote[path].size == os.path.getsize(path)
               with open(path,"rb") as stream:
                   assert remote[path].lfs.sha256 == hashlib.file_digest(stream,"sha256").hexdigest()
           print(commit.commit_url)
