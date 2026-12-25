@@ -1736,11 +1736,12 @@ bool prepare_batch(cohere_v2_context* c, const std::vector<const float*>& encs, 
 // Decoder over T tokens of each of the B sequences at positions [n_past, n_past + T) (all sequences in
 // lockstep). Same math as build_decoder (eager attention, F32 scores; KV heads broadcast by mul_mat);
 // The batched decoder over token ids `tid` (T per sequence, sequence-major) at positions [n_past, n_past + T),
-// KV per layer in kdep/vdep at koff/voff; returns the last position of each sequence: logits (V, nseq).
+// KV per layer in kdep/vdep at koff/voff; returns the last position of each sequence: logits (V, nseq), or with
+// all_rows every position: (V, T * nseq), sequence-major.
 ggml_tensor* batch_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, ggml_tensor* tid, ggml_tensor* pos,
                            ggml_tensor* mask, ggml_tensor* xmask, int T, int n_past, int nseq,
                            const std::vector<ggml_tensor*>& kdep, const std::vector<ggml_tensor*>& vdep,
-                           const std::vector<size_t>& koff, const std::vector<size_t>& voff) {
+                           const std::vector<size_t>& koff, const std::vector<size_t>& voff, bool all_rows = false) {
     const auto& hp = c->m.hp;
     const auto& bt = c->bt;
     const int H = hp.dec_heads, hd = hp.dec_hd, d = hp.dec_d, nkv = hp.dec_kv_heads, B = nseq, Lk = n_past + T;
@@ -1801,17 +1802,20 @@ ggml_tensor* batch_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* g
                          ? mm32(g, D.down_w, ggml_swiglu(g, mm32(g, D.gate_up_w, h)))
                          : mm32(g, D.down_w, ggml_mul(g, ggml_silu(g, mm32(g, D.gate_w, h)), mm32(g, D.up_w, h))));
     }
-    ggml_tensor* x3 = ggml_reshape_3d(g, x, d, T, B);
-    x = ggml_cont(g, ggml_view_3d(g, x3, d, 1, B, x3->nb[1], x3->nb[2], (size_t)(T - 1) * x3->nb[1]));
-    x = rms(g, ggml_reshape_2d(g, x, d, B), c->m.dec_out_norm, eps);
-    return ggml_mul_mat(g, c->m.lm_head(), x); // (V, B)
+    if (!all_rows) {
+        ggml_tensor* x3 = ggml_reshape_3d(g, x, d, T, B);
+        x = ggml_cont(g, ggml_view_3d(g, x3, d, 1, B, x3->nb[1], x3->nb[2], (size_t)(T - 1) * x3->nb[1]));
+        x = ggml_reshape_2d(g, x, d, B);
+    }
+    x = rms(g, x, c->m.dec_out_norm, eps);
+    return ggml_mul_mat(g, c->m.lm_head(), x); // (V, B) or (V, T * B)
 }
 
 // ids are sequence-major. Output "logits": (V, B), the last position of each sequence.
 // nseq <= bt.B sequences use slots [0, nseq). gather: first copy slot src[i] into slot i (input "gather",
-// beam reordering), reading every slot before writing any.
+// beam reordering), reading every slot before writing any. verify: logits of every position, and output "argmax".
 void build_decoder_batch(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, int T, int n_past, int nseq,
-                         bool gather) {
+                         bool gather, bool verify = false) {
     const auto& hp = c->m.hp;
     const auto& bt = c->bt;
     const int hd = hp.dec_hd, nkv = hp.dec_kv_heads, B = nseq, Lk = n_past + T;
@@ -1868,18 +1872,26 @@ void build_decoder_batch(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf,
             koff[il] = voff[il] = 0;
         }
     }
-    ggml_tensor* y = batch_forward(c, g, gf, tid, pos, mask, xmask, T, n_past, nseq, kdep, vdep, koff, voff);
+    ggml_tensor* y = batch_forward(c, g, gf, tid, pos, mask, xmask, T, n_past, nseq, kdep, vdep, koff, voff, verify);
     ggml_set_name(y, "logits");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);
+    if (verify) {
+        ggml_tensor* am = ggml_argmax(g, y);
+        ggml_set_name(am, "argmax");
+        ggml_set_output(am);
+        ggml_build_forward_expand(gf, am);
+    }
 }
 
+// best: instead of `logits`, read back the argmax after every position (T per sequence, sequence-major).
 bool decoder_step_batch(cohere_v2_context* c, const std::vector<int32_t>& ids, int T, int n_past,
-                        std::vector<float>& logits, const std::vector<int32_t>* gather = nullptr) {
+                        std::vector<float>& logits, const std::vector<int32_t>* gather = nullptr,
+                        std::vector<int32_t>* best = nullptr) {
     const auto& bt = c->bt;
     const int nseq = (int)ids.size() / T;
     graph_ctx r = new_graph(c);
-    build_decoder_batch(c, r.g, r.gf, T, n_past, nseq, gather != nullptr);
+    build_decoder_batch(c, r.g, r.gf, T, n_past, nseq, gather != nullptr, best != nullptr);
     ggml_free(r.g);
     if (!compute(c, r.gf, "decoder-batch"))
         return false;
@@ -1910,6 +1922,11 @@ bool decoder_step_batch(cohere_v2_context* c, const std::vector<int32_t>& ids, i
     ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "xmask"), xm.data(), 0, xm.size() * sizeof(float));
     if (!run(c, r.gf, "decoder-batch"))
         return false;
+    if (best) {
+        best->resize(ids.size());
+        ggml_backend_tensor_get(ggml_graph_get_tensor(r.gf, "argmax"), best->data(), 0, ids.size() * sizeof(int32_t));
+        return true;
+    }
     logits.resize((size_t)c->m.hp.vocab * nseq);
     get(r.gf, "logits", logits.data(), logits.size());
     return true;

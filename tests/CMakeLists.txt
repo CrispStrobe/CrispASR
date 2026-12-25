@@ -4147,6 +4147,12 @@ function(cohere_v2_benchmark target)
     target_link_libraries(${target} PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 endfunction()
 cohere_v2_benchmark(cohere-v2-memory-bench)
+
+# What checking a draft costs against one decoder step (tools/colab/README.md).
+add_executable(cohere-v2-verify-bench EXCLUDE_FROM_ALL cohere-v2-verify-bench.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/cohere_spec_head.cpp)
+target_include_directories(cohere-v2-verify-bench PRIVATE ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
+target_link_libraries(cohere-v2-verify-bench PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 if(CRISPASR_COHERE_V2_REFERENCE_DIR)
     cohere_v2_benchmark(cohere-v2-memory-base)
     target_include_directories(cohere-v2-memory-base BEFORE PRIVATE "${CRISPASR_COHERE_V2_REFERENCE_DIR}")
