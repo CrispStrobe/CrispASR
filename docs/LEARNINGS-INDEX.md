@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (348 lessons)
+## Index by topic (349 lessons)
 
 **Security & untrusted input** (2)
 
@@ -274,7 +274,7 @@ cross-reference when you already know which model you are touching.
 - L15803 — #300 streaming diarization SHIPPED
 - L16399 — #89 parakeet-ja long-form FIXED
 
-**Tokenizers, prompts, language & text** (21)
+**Tokenizers, prompts, language & text** (22)
 
 - L50 — A repair built for one model's defect must be gated on that defect, not on the language — and the decoder's own confidence tells a recovery from an invention
 - L99 — The OmniVoice tokenizer buffer serves BOTH the decoder and the voice-clone ENCODER — so moving the codec to another backend changes the clone, not just the decode
@@ -297,6 +297,7 @@ cross-reference when you already know which model you are touching.
 - L17288 — CV3 phase 6 speech_tokenizer_v3 ggml port
 - L18991 — Wrong-language conditioning makes canary TRANSLITERATE — a silent failure that reads like a tokenizer bug
 - L20018 — 2026-12-24 — count tokenizer mismatches on real text, per tokenizer family
+- L20064 — 2026-12-25 — port the text processing before the tokenizer, and score speech prompts on real recordings
 
 **Mel, codecs & the audio front-end** (17)
 
