@@ -89,6 +89,13 @@ int pokka_tts_set_ja_dict(struct pokka_tts_context* ctx, const char* path);
 // 1 when synthesizing `text` in `language` ("ja", or "auto" detecting Japanese) needs the dictionary and none is
 // loaded -- callers that can download (the CLI) fetch it then; 0 otherwise.
 int pokka_tts_needs_japanese_dict(struct pokka_tts_context* ctx, const char* text, const char* language);
+// The Sudachi companion (pokka-ja-sudachi.gguf, ~193 MB: sudachidict_core + SudachiPy resources; looked up in
+// CRISPASR_POKKA_JA_SUDACHI and next to the model) makes the readings follow upstream exactly: pyopenjtalk-plus's
+// Sudachi homograph pass and unknown-kanji word readings. Without it they follow pyopenjtalk-plus with
+// use_sudachi_kanji_yomi=False (differs on ~0.3 % of spans). Same path rules as the dictionary; returns 0 on success.
+int pokka_tts_set_ja_sudachi(struct pokka_tts_context* ctx, const char* path);
+// 1 when `text` in `language` is Japanese and no Sudachi companion is set; 0 otherwise.
+int pokka_tts_needs_japanese_sudachi(struct pokka_tts_context* ctx, const char* text, const char* language);
 
 // ---- text ---------------------------------------------------------------------------------------------
 // Frontend only: token ids for ONE chunk, [<|lang:xx|>, <|var:yy|>?, ...]. language "en" (stage 1);

@@ -305,6 +305,10 @@ def sweep(bindir, spec, seeds, revision, res):
         run([sys.executable, ROOT / "tools" / "make_pokka_ja_dict.py", "--from-installed", "--output", dict_gguf],
             log=OUT / "make_pokka_ja_dict.log")
         env["CRISPASR_POKKA_JA_DICT"] = str(dict_gguf)
+        sudachi_gguf = SCR / "pokka-ja-sudachi.gguf"  # upstream's Sudachi passes (sudachipy 0.7.0 + core 20261015)
+        run([sys.executable, ROOT / "tools" / "make_pokka_ja_dict.py", "--kind", "sudachi", "--output", sudachi_gguf],
+            log=OUT / "make_pokka_ja_sudachi.log")
+        env["CRISPASR_POKKA_JA_SUDACHI"] = str(sudachi_gguf)
     d = OUT / "sweep"
     d.mkdir(parents=True, exist_ok=True)
     pairs = [x.split(":") for x in spec.split(",")]

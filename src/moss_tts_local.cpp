@@ -679,10 +679,12 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
         Q = ggml_reshape_3d(ctx0, Q, hd, nh, S);
         K = ggml_reshape_3d(ctx0, K, hd, nh, S);
         V = ggml_reshape_3d(ctx0, V, hd, nh, S);
-        Q = ggml_rope_ext(ctx0, Q, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, hp.local_rope_base, 1.0f, 0.0f, 1.0f, 0.0f,
-                          0.0f);
-        K = ggml_rope_ext(ctx0, K, pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, hp.local_rope_base, 1.0f, 0.0f, 1.0f, 0.0f,
-                          0.0f);
+        // Rotates neighbouring values as pairs, unlike the Qwen3 backbone
+        // (gpt2_decoder.py, rotate_half).
+        Q = ggml_rope_ext(ctx0, Q, pos, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, hp.local_rope_base, 1.0f, 0.0f, 1.0f,
+                          0.0f, 0.0f);
+        K = ggml_rope_ext(ctx0, K, pos, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, hp.local_rope_base, 1.0f, 0.0f, 1.0f,
+                          0.0f, 0.0f);
         Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3)); // (hd, S, nh)
         K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
         ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q); // (S, S, nh)
@@ -907,99 +909,6 @@ int32_t sample_one(float* logits, int vocab, float temperature, float top_p, int
 // Tokenizer (Qwen3 gpt2-style BPE, special-token aware) — as moss_tts.cpp
 // ===========================================================================
 
-static std::vector<std::string> mtl_pretokenize(const std::string& s) {
-    std::vector<std::string> out;
-    const size_t n = s.size();
-    auto is_letter = [](unsigned char c) { return std::isalpha(c) != 0 || c >= 0x80; };
-    auto is_digit = [](unsigned char c) { return std::isdigit(c) != 0; };
-    auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
-    auto is_nl = [](unsigned char c) { return c == '\r' || c == '\n'; };
-    size_t i = 0;
-    while (i < n) {
-        const unsigned char c = (unsigned char)s[i];
-        if (c == '\'' && i + 1 < n) {
-            static const char* cons[] = {"'s", "'t", "'re", "'ve", "'m", "'ll", "'d"};
-            bool matched = false;
-            for (const char* cc : cons) {
-                const size_t len = std::strlen(cc);
-                if (i + len > n)
-                    continue;
-                bool eq = true;
-                for (size_t k = 0; k < len; k++)
-                    if (std::tolower((unsigned char)s[i + k]) != std::tolower((unsigned char)cc[k])) {
-                        eq = false;
-                        break;
-                    }
-                if (eq) {
-                    out.push_back(s.substr(i, len));
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched)
-                continue;
-        }
-        {
-            size_t j = i;
-            if (j < n && !is_nl((unsigned char)s[j]) && !is_letter((unsigned char)s[j]) &&
-                !is_digit((unsigned char)s[j]))
-                j++;
-            if (j < n && is_letter((unsigned char)s[j])) {
-                while (j < n && is_letter((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        if (is_digit(c)) {
-            out.push_back(s.substr(i, 1));
-            i++;
-            continue;
-        }
-        {
-            size_t j = i;
-            if (s[j] == ' ')
-                j++;
-            const size_t p0 = j;
-            while (j < n && !is_space((unsigned char)s[j]) && !is_letter((unsigned char)s[j]) &&
-                   !is_digit((unsigned char)s[j]))
-                j++;
-            if (j > p0) {
-                while (j < n && is_nl((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)s[j]) && !is_nl((unsigned char)s[j]))
-                j++;
-            if (j < n && is_nl((unsigned char)s[j])) {
-                while (j < n && is_nl((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        if (is_space(c)) {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)s[j]))
-                j++;
-            out.push_back(s.substr(i, j - i));
-            i = j;
-            continue;
-        }
-        out.push_back(s.substr(i, 1));
-        i++;
-    }
-    return out;
-}
-
 extern "C" int32_t* moss_tts_local_tokenize(moss_tts_local_context* ctx, const char* text, int* out_n_tokens) {
     if (!ctx || !text) {
         if (out_n_tokens)
@@ -1051,7 +960,7 @@ extern "C" int32_t* moss_tts_local_tokenize(moss_tts_local_context* ctx, const c
         i = j;
         if (chunk.empty())
             continue;
-        for (const std::string& pre : mtl_pretokenize(chunk)) {
+        for (const std::string& pre : core_bpe::qwen_pretokenize(chunk)) {
             std::string enc = core_bpe::bytes_to_unicode(pre.data(), pre.size());
             core_bpe::bpe_one(v.token_to_id, v.merge_rank, enc, result);
         }

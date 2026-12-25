@@ -227,9 +227,7 @@ struct g4e_model {
 
     // Tokenizer
     std::vector<std::string> vocab;
-    std::vector<std::string> merges;
     std::unordered_map<std::string, int32_t> token_to_id;
-    std::unordered_map<std::string, int32_t> merge_rank;
 };
 
 // ── Context ─────────────────────────────────────────────────────────────────
@@ -301,7 +299,8 @@ static std::string g4e_lang_name(const std::string& lang, bool allow_original = 
 }
 
 static std::vector<int32_t> g4e_tokenize_text(gemma4_e2b_context* ctx, const std::string& text) {
-    return core_bpe::tokenize_simple(ctx->model.token_to_id, ctx->model.merge_rank, text);
+    // The published GGUFs carry no merge list; the vocabulary alone gives the same ids.
+    return core_bpe::tokenize_spm_vocab(ctx->model.token_to_id, text);
 }
 
 // ── Conformer encoder graph builder ─────────────────────────────────────────
@@ -632,11 +631,23 @@ static void g4e_compute_kv_share_donor(g4e_llm_hp& lhp) {
 
 // ── KV cache init ──────────────────────────────────────────────────────────
 
+static void g4e_kv_free(gemma4_e2b_context* ctx) {
+    ggml_backend_buffer_free(ctx->kv_buf);
+    ggml_free(ctx->kv_ctx);
+    ctx->kv_buf = nullptr;
+    ctx->kv_ctx = nullptr;
+    ctx->kv_k = ctx->kv_v = ctx->kv_k_full = ctx->kv_v_full = nullptr;
+    ctx->kv_max_ctx = 0;
+}
+
+// Makes room for `max_ctx` positions. A cache that is too small is replaced, and
+// loses its contents, so this is for the start of a request only.
 static bool g4e_kv_init(gemma4_e2b_context* ctx, int max_ctx) {
     if (!ctx || max_ctx <= 0)
         return false;
-    if (ctx->kv_k)
+    if (ctx->kv_k && max_ctx <= ctx->kv_max_ctx)
         return true;
+    g4e_kv_free(ctx);
 
     const auto& lhp = ctx->model.llm_hp;
     const int hd = (int)lhp.head_dim;
@@ -680,6 +691,7 @@ static bool g4e_kv_init(gemma4_e2b_context* ctx, int max_ctx) {
     ctx->kv_buf = ggml_backend_alloc_buffer(kv_backend, kbytes + vbytes + kfbytes + vfbytes);
     if (!ctx->kv_buf) {
         fprintf(stderr, "gemma4_e2b: failed to alloc kv buffer\n");
+        g4e_kv_free(ctx);
         return false;
     }
     char* base = (char*)ggml_backend_buffer_get_base(ctx->kv_buf);
@@ -723,6 +735,25 @@ static std::vector<ggml_fp16_t> g4e_build_audio_attn_mask(int T, int chunk_size,
     return mask;
 }
 
+// Which frames each audio frame may attend to, per block: itself and the
+// context_left - 2 frames before it, as in HF's sliding_window_mask_function
+// (context_left - 1, context_right = 0). The window of a block reaches further,
+// both back and ahead, only because blocks are cut to one size.
+// Shape (context_size, chunk_size, num_blocks); 0 or -inf.
+static std::vector<ggml_fp16_t> g4e_make_audio_mask(const g4e_audio_hp& hp, int T, int num_blocks) {
+    const int chunk = (int)hp.chunk_size;
+    const int max_past = (int)hp.context_left - 1;
+    const int context = chunk + max_past;
+    std::vector<ggml_fp16_t> mask((size_t)context * chunk * num_blocks, ggml_fp32_to_fp16(-INFINITY));
+    for (int q = 0; q < num_blocks * chunk; q++) {
+        for (int k = std::max(0, q - max_past + 1); k <= std::min(q, T - 1); k++) {
+            const int in_window = k - (q / chunk * chunk - max_past);
+            mask[(size_t)q * context + in_window] = ggml_fp32_to_fp16(0.0f);
+        }
+    }
+    return mask;
+}
+
 // HF Gemma4AudioRelPositionalEncoding-style sinusoidal pos enc.
 // Produces (hidden_size, n_pos=13) row-major where n_pos is the number
 // of relative-position bias positions (== chunk_size + 1 in HF). The
@@ -753,8 +784,7 @@ static std::vector<float> g4e_make_audio_pos_enc(int hidden_size, int chunk_size
 // computed from Q via the relative_k_proj, not a static tensor).
 //
 // pos_enc: ne=(hidden_size, n_pos=13). Same for every layer.
-// pad_mask: ne=(context_size, num_blocks). Per-block boundary mask
-//   marking K positions outside [0, T) as -inf, others 0.
+// pad_mask: ne=(context_size, chunk_size, num_blocks), see g4e_make_audio_mask.
 
 static ggml_tensor* build_conformer_self_attn(ggml_context* ctx, ggml_tensor* x, const g4e_audio_layer& L,
                                               const g4e_audio_hp& hp, ggml_tensor* pos_enc, ggml_tensor* pad_mask) {
@@ -875,15 +905,10 @@ static ggml_tensor* build_conformer_self_attn(ggml_context* ctx, ggml_tensor* x,
         scores = ggml_tanh(ctx, scores);
         scores = ggml_scale(ctx, scores, softcap);
 
-        // Boundary mask for this block: (context_size, 1, 1) view of pad_mask
-        // at column b. ggml_add_inplace can broadcast across (chunk, H).
-        ggml_tensor* mask_b = ggml_view_1d(ctx, pad_mask, context_size, (size_t)b * pad_mask->nb[1]);
-        // Convert F16 to F32 for adding to scores. Use ggml_cast or ggml_cpy.
-        // Simpler: cast via ggml_cpy to a new f32 tensor of same shape.
-        ggml_tensor* mask_b_f32 = ggml_cast(ctx, mask_b, GGML_TYPE_F32);
-        // Broadcast add: (ctx, 1, 1) + (ctx, chunk, H) → (ctx, chunk, H).
-        ggml_tensor* mask_b_3d = ggml_reshape_3d(ctx, mask_b_f32, context_size, 1, 1);
-        scores = ggml_add(ctx, scores, mask_b_3d);
+        // Mask of this block: (context_size, chunk), the same for every head.
+        ggml_tensor* mask_b =
+            ggml_view_2d(ctx, pad_mask, context_size, chunk_size, pad_mask->nb[1], (size_t)b * pad_mask->nb[2]);
+        scores = ggml_add(ctx, scores, ggml_cast(ctx, mask_b, GGML_TYPE_F32));
 
         // Softmax along ne[0] = context_size (the K dim).
         scores = ggml_soft_max(ctx, scores);
@@ -1028,6 +1053,14 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
         ggml_set_name(causal_mask, "causal_mask");
         ggml_set_input(causal_mask);
     }
+    // The sliding layers see the last `sliding_window` positions only. Below that
+    // length the causal mask says the same.
+    ggml_tensor* sliding_mask = causal_mask;
+    if (Lk > (int)lhp.sliding_window) {
+        sliding_mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, Lk, T);
+        ggml_set_name(sliding_mask, "sliding_mask");
+        ggml_set_input(sliding_mask);
+    }
 
     ggml_tensor* cur = embeds;
 
@@ -1070,11 +1103,14 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
 
     // Attention params for sliding (local) and full layers. Gemma4's
     // attention uses scaling=1.0 (NOT 1/sqrt(d)) — the q_norm provides
-    // the effective scaling. Full-attention layers use partial-rotary
-    // RoPE: only the first `partial_rotary_factor * head_dim` entries
-    // are rotated. Sliding layers rotate the whole head_dim.
+    // the effective scaling. Full-attention layers use HF's "proportional"
+    // RoPE: pairs (i, i + head_dim/2) and frequencies over the whole head_dim, of
+    // which only the first `partial_rotary_factor` share turns. The factors stop
+    // the rest; a smaller n_rot would change both the pairs and the frequencies.
     const int hd_full = (int)lhp.global_head_dim;
-    const int n_rot_full = std::max(1, (int)std::round(hd_full * lhp.partial_rotary_factor));
+    ggml_tensor* full_rope_factors = ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, hd_full / 2);
+    ggml_set_name(full_rope_factors, "full_rope_factors");
+    ggml_set_input(full_rope_factors);
 
     core_attn::KvSelfAttnParams kvp_local = {
         /*n_heads*/ n_q,
@@ -1094,7 +1130,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
     core_attn::KvSelfAttnParams kvp_full = kvp_local;
     kvp_full.head_dim = hd_full;
     kvp_full.rope_theta = lhp.rope_theta_full;
-    kvp_full.n_rot = n_rot_full;
+    kvp_full.rope_freq_factors = full_rope_factors;
 
     auto is_full_layer = [&](uint32_t il) -> bool {
         return il < lhp.layer_full_mask.size() && lhp.layer_full_mask[il];
@@ -1115,6 +1151,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
         const auto& b = m.llm_layers[il];
         const bool full = is_full_layer(il);
         const auto& kvp = full ? kvp_full : kvp_local;
+        ggml_tensor* mask = full ? causal_mask : sliding_mask;
         ggml_tensor* kv_k_for_layer = (full && ctx->kv_k_full) ? ctx->kv_k_full : ctx->kv_k;
         ggml_tensor* kv_v_for_layer = (full && ctx->kv_v_full) ? ctx->kv_v_full : ctx->kv_v;
         const int donor_il = (il < lhp.kv_share_donor.size()) ? lhp.kv_share_donor[il] : -1;
@@ -1132,8 +1169,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
             // The helper applies q_norm, k_norm, v_norm (RMS-no-weight),
             // RoPE, and writes into the layer's own cache slot.
             attn = core_attn::kv_self_attn(ctx0, gf, x, b.q_proj, b.k_proj, b.v_proj, b.o_proj, b.q_norm, b.k_norm,
-                                           positions, (T == 1) ? nullptr : causal_mask, kv_k_for_layer, kv_v_for_layer,
-                                           (int)il, n_past, kvp);
+                                           positions, mask, kv_k_for_layer, kv_v_for_layer, (int)il, n_past, kvp);
         } else {
             // KV-shared layer: compute Q only, read K/V from donor's slot.
             // Donor has the same `layer_type` (sliding/full) by construction,
@@ -1150,8 +1186,8 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
                 Q = ggml_rms_norm(ctx0, Q, kvp.qk_norm_eps);
                 Q = ggml_mul(ctx0, Q, b.q_norm);
             }
-            Q = ggml_rope_ext(ctx0, Q, positions, nullptr, n_rot_e, kvp.rope_type, kvp.n_ctx_orig, kvp.rope_theta, 1.0f,
-                              0.0f, 1.0f, kvp.rope_beta_fast, kvp.rope_beta_slow);
+            Q = ggml_rope_ext(ctx0, Q, positions, kvp.rope_freq_factors, n_rot_e, kvp.rope_type, kvp.n_ctx_orig,
+                              kvp.rope_theta, 1.0f, 0.0f, 1.0f, kvp.rope_beta_fast, kvp.rope_beta_slow);
 
             // Read full K/V history from donor's slot. K and V are stored
             // post-norm/post-RoPE in the cache, so no extra processing here.
@@ -1193,8 +1229,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
             }
 
             Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-            ggml_tensor* attnt = ggml_flash_attn_ext(ctx0, Q, Kfull, Vfull, (T == 1) ? nullptr : causal_mask,
-                                                     kvp.attn_scale, 0.0f, 0.0f);
+            ggml_tensor* attnt = ggml_flash_attn_ext(ctx0, Q, Kfull, Vfull, mask, kvp.attn_scale, 0.0f, 0.0f);
             attnt = ggml_reshape_2d(ctx0, attnt, hd_e * n_q_e, T);
             attn = ggml_mul_mat(ctx0, b.o_proj, attnt);
         }
@@ -1365,6 +1400,22 @@ static float* g4e_run_llm_kv(gemma4_e2b_context* ctx, const float* inputs_embeds
         ggml_tensor* mask_in = ggml_graph_get_tensor(gf, "causal_mask");
         ggml_backend_tensor_set(mask_in, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
     }
+    if (ggml_tensor* sliding_in = ggml_graph_get_tensor(gf, "sliding_mask")) {
+        const ggml_fp16_t neginf_h = ggml_fp32_to_fp16(-INFINITY);
+        mask.assign((size_t)Lk * n_tokens, ggml_fp32_to_fp16(0.0f));
+        for (int q = 0; q < n_tokens; q++)
+            for (int k = 0; k < Lk; k++)
+                if (k > n_past + q || k <= n_past + q - (int)lhp.sliding_window)
+                    mask[(size_t)q * Lk + k] = neginf_h;
+        ggml_backend_tensor_set(sliding_in, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
+    }
+    if (ggml_tensor* factors_in = ggml_graph_get_tensor(gf, "full_rope_factors")) {
+        const int half = (int)lhp.global_head_dim / 2;
+        const int turning = (int)(lhp.partial_rotary_factor * lhp.global_head_dim / 2);
+        std::vector<float> factors(half, 1e30f);
+        std::fill_n(factors.begin(), std::min(turning, half), 1.0f);
+        ggml_backend_tensor_set(factors_in, factors.data(), 0, factors.size() * sizeof(float));
+    }
 
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "gemma4_e2b: llm_kv graph compute failed\n");
@@ -1479,6 +1530,8 @@ static std::vector<int32_t> g4e_build_audio_prompt_ids(gemma4_e2b_context* ctx, 
     ids.insert(ids.end(), body_ids.begin(), body_ids.end());
     if (ctx->end_of_turn_id >= 0)
         ids.push_back(ctx->end_of_turn_id);
+    if (nl_id >= 0)
+        ids.push_back(nl_id);
     if (ctx->start_of_turn_id >= 0)
         ids.push_back(ctx->start_of_turn_id);
     if (model_id >= 0)
@@ -1506,6 +1559,8 @@ static std::vector<int32_t> g4e_build_text_prompt_ids(gemma4_e2b_context* ctx, c
     ids.insert(ids.end(), body_ids.begin(), body_ids.end());
     if (ctx->end_of_turn_id >= 0)
         ids.push_back(ctx->end_of_turn_id);
+    if (nl_id >= 0)
+        ids.push_back(nl_id);
     if (ctx->start_of_turn_id >= 0)
         ids.push_back(ctx->start_of_turn_id);
     if (model_id >= 0)
@@ -1580,7 +1635,9 @@ static char* g4e_run_prompt(gemma4_e2b_context* ctx, const std::vector<int32_t>&
     }
 
     // KV cache + best-of-N decode.
-    int max_ctx = std::max(4096, total + 512);
+    // A translation is about as long as its text; 256 tokens cut long ones short.
+    const int max_new = n_audio > 0 ? 256 : std::max(256, 2 * total);
+    int max_ctx = std::max(4096, total + max_new + 256);
     if (!g4e_kv_init(ctx, max_ctx)) {
         fprintf(stderr, "gemma4_e2b: kv init failed\n");
         return nullptr;
@@ -1622,7 +1679,7 @@ static char* g4e_run_prompt(gemma4_e2b_context* ctx, const std::vector<int32_t>&
             return lg;
         };
         core_beam_decode::Config bcfg;
-        bcfg.max_new_tokens = 256;
+        bcfg.max_new_tokens = max_new;
         bcfg.eos_id = eos;
         bcfg.vocab_size = vocab;
         bcfg.beam_size = ctx->beam_size;
@@ -1632,7 +1689,7 @@ static char* g4e_run_prompt(gemma4_e2b_context* ctx, const std::vector<int32_t>&
         dec_probs = std::move(br.probs);
     } else {
         core_greedy_decode::Config cfg;
-        cfg.max_new_tokens = 256;
+        cfg.max_new_tokens = max_new;
         cfg.eos_id = eos;
         cfg.vocab_size = vocab;
         cfg.temperature = ctx->temperature;
@@ -1784,19 +1841,6 @@ extern "C" struct gemma4_e2b_context* gemma4_e2b_init_from_file(const char* path
             if (s) {
                 m.vocab[i] = s;
                 m.token_to_id.emplace(m.vocab[i], i);
-            }
-        }
-    }
-    int merges_key = gguf_find_key(gctx, "tokenizer.ggml.merges");
-    if (merges_key >= 0) {
-        int n = gguf_get_arr_n(gctx, merges_key);
-        m.merges.reserve((size_t)n);
-        m.merge_rank.reserve((size_t)n);
-        for (int i = 0; i < n; i++) {
-            const char* s = gguf_get_arr_str(gctx, merges_key, i);
-            if (s) {
-                m.merges.emplace_back(s);
-                m.merge_rank.emplace(m.merges.back(), i);
             }
         }
     }
@@ -2240,7 +2284,7 @@ static char* gemma4_e2b_transcribe_impl(struct gemma4_e2b_context* ctx, const fl
 
     int hidden = (int)ahp.hidden_size;
 
-    // Audio attention inputs: pos_enc (constant) + per-block boundary mask.
+    // Audio attention inputs: pos_enc (constant) + per-frame window mask.
     const int chunk_size_a = (int)ahp.chunk_size;
     const int max_past_a = (int)ahp.context_left - 1;
     const int n_pos_a = chunk_size_a + 1;
@@ -2249,7 +2293,7 @@ static char* gemma4_e2b_transcribe_impl(struct gemma4_e2b_context* ctx, const fl
     ggml_tensor* audio_pos_enc = ggml_new_tensor_2d(ectx, GGML_TYPE_F32, hidden, n_pos_a);
     ggml_set_name(audio_pos_enc, "audio_pos_enc");
     ggml_set_input(audio_pos_enc);
-    ggml_tensor* audio_pad_mask = ggml_new_tensor_2d(ectx, GGML_TYPE_F16, context_size_a, num_blocks_a);
+    ggml_tensor* audio_pad_mask = ggml_new_tensor_3d(ectx, GGML_TYPE_F16, context_size_a, chunk_size_a, num_blocks_a);
     ggml_set_name(audio_pad_mask, "audio_pad_mask");
     ggml_set_input(audio_pad_mask);
 
@@ -2312,7 +2356,7 @@ static char* gemma4_e2b_transcribe_impl(struct gemma4_e2b_context* ctx, const fl
     ggml_backend_tensor_set(mel_t, mel.data(), 0, (size_t)T_mel * n_mels * sizeof(float));
 
     // Audio attention inputs: pos_enc (constant per encoder, shape
-    // (hidden, n_pos)) and per-block pad_mask (shape (context_size, num_blocks)).
+    // (hidden, n_pos)) and the mask (shape (context_size, chunk_size, num_blocks)).
     {
         ggml_tensor* pe = ggml_graph_get_tensor(enc_gf, "audio_pos_enc");
         if (pe) {
@@ -2323,19 +2367,7 @@ static char* gemma4_e2b_transcribe_impl(struct gemma4_e2b_context* ctx, const fl
         }
         ggml_tensor* pm = ggml_graph_get_tensor(enc_gf, "audio_pad_mask");
         if (pm) {
-            const int context_size_a = (int)pm->ne[0];
-            const int num_blocks_a = (int)pm->ne[1];
-            const int chunk_a = (int)ahp.chunk_size;
-            const int max_past_a = (int)ahp.context_left - 1;
-            const ggml_fp16_t zero_h = ggml_fp32_to_fp16(0.0f);
-            const ggml_fp16_t neginf_h = ggml_fp32_to_fp16(-INFINITY);
-            std::vector<ggml_fp16_t> pm_buf((size_t)context_size_a * num_blocks_a);
-            for (int b = 0; b < num_blocks_a; b++) {
-                for (int k = 0; k < context_size_a; k++) {
-                    int abs_k = b * chunk_a - max_past_a + k;
-                    pm_buf[(size_t)b * context_size_a + k] = (abs_k >= 0 && abs_k < T_sub) ? zero_h : neginf_h;
-                }
-            }
+            const auto pm_buf = g4e_make_audio_mask(ahp, T_sub, (int)pm->ne[2]);
             ggml_backend_tensor_set(pm, pm_buf.data(), 0, pm_buf.size() * sizeof(ggml_fp16_t));
         }
     }
@@ -2569,7 +2601,7 @@ extern "C" float* gemma4_e2b_run_encoder(struct gemma4_e2b_context* ctx, const f
     ggml_tensor* audio_pos_enc = ggml_new_tensor_2d(ectx, GGML_TYPE_F32, hidden, n_pos_a);
     ggml_set_name(audio_pos_enc, "audio_pos_enc");
     ggml_set_input(audio_pos_enc);
-    ggml_tensor* audio_pad_mask = ggml_new_tensor_2d(ectx, GGML_TYPE_F16, context_size_a, num_blocks_a);
+    ggml_tensor* audio_pad_mask = ggml_new_tensor_3d(ectx, GGML_TYPE_F16, context_size_a, chunk_size_a, num_blocks_a);
     ggml_set_name(audio_pad_mask, "audio_pad_mask");
     ggml_set_input(audio_pad_mask);
 
@@ -2633,19 +2665,7 @@ extern "C" float* gemma4_e2b_run_encoder(struct gemma4_e2b_context* ctx, const f
         }
         ggml_tensor* pm = ggml_graph_get_tensor(enc_gf, "audio_pad_mask");
         if (pm) {
-            const int context_size_a = (int)pm->ne[0];
-            const int num_blocks_a = (int)pm->ne[1];
-            const int chunk_a = (int)ahp.chunk_size;
-            const int max_past_a = (int)ahp.context_left - 1;
-            const ggml_fp16_t zero_h = ggml_fp32_to_fp16(0.0f);
-            const ggml_fp16_t neginf_h = ggml_fp32_to_fp16(-INFINITY);
-            std::vector<ggml_fp16_t> pm_buf((size_t)context_size_a * num_blocks_a);
-            for (int b = 0; b < num_blocks_a; b++) {
-                for (int k = 0; k < context_size_a; k++) {
-                    int abs_k = b * chunk_a - max_past_a + k;
-                    pm_buf[(size_t)b * context_size_a + k] = (abs_k >= 0 && abs_k < T_sub) ? zero_h : neginf_h;
-                }
-            }
+            const auto pm_buf = g4e_make_audio_mask(ahp, T_sub, (int)pm->ne[2]);
             ggml_backend_tensor_set(pm, pm_buf.data(), 0, pm_buf.size() * sizeof(ggml_fp16_t));
         }
     }
@@ -2714,10 +2734,7 @@ extern "C" float* gemma4_e2b_run_encoder(struct gemma4_e2b_context* ctx, const f
 extern "C" void gemma4_e2b_free(struct gemma4_e2b_context* ctx) {
     if (!ctx)
         return;
-    if (ctx->kv_buf)
-        ggml_backend_buffer_free(ctx->kv_buf);
-    if (ctx->kv_ctx)
-        ggml_free(ctx->kv_ctx);
+    g4e_kv_free(ctx);
     if (ctx->sched)
         ggml_backend_sched_free(ctx->sched);
     if (ctx->model.buf_w)

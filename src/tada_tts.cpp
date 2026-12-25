@@ -10,6 +10,7 @@
 #include "core/attention.h"
 #include "core/ffn.h"
 #include "core/bpe.h"
+#include "core/tada_prompt.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
@@ -2072,7 +2073,7 @@ static int tada_sample_token(const tada_context_params& p, float* logits, int n_
 
 // BPE tokenize text using Llama tokenizer.
 static std::vector<int32_t> tokenize(tada_context* c, const std::string& text) {
-    return core_bpe::tokenize_simple(c->vocab.token_to_id, c->vocab.merge_rank, text);
+    return core_bpe::tokenize_qwen_text(c->vocab.token_to_id, c->vocab.merge_rank, text, 3);
 }
 
 // ──────────────────────── public API ─────────────────────────────────
@@ -2717,10 +2718,15 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     // Prompt text tokens (transcript of reference audio for voice conditioning)
     std::vector<int32_t> prompt_text_ids;
     const char* prompt_text_env = crispasr_env::get("CRISPASR_TADA_PROMPT_TEXT");
-    if (prompt_text_env && ctx->n_prompt > 0) {
-        prompt_text_ids = tokenize(ctx, tada_normalize_text(std::string(prompt_text_env)));
-    } else if (!ctx->prompt_text.empty() && ctx->n_prompt > 0) {
-        prompt_text_ids = tokenize(ctx, tada_normalize_text(ctx->prompt_text));
+    const std::string prompt_text = prompt_text_env ? prompt_text_env : ctx->prompt_text;
+    if (!prompt_text.empty()) {
+        prompt_text_ids = core_tada::prompt_text_ids(ctx->vocab.token_to_id, ctx->vocab.merge_rank,
+                                                     tada_normalize_text(prompt_text), ctx->n_prompt);
+        if (prompt_text_ids.empty())
+            fprintf(stderr,
+                    "tada: the transcript of the voice reference does not split into its %d tokens and is left out; "
+                    "build the reference anew with --make-ref\n",
+                    ctx->n_prompt);
     }
 
     // Full sequence: BOS + prefix + [voice_prompt_pads] + prompt_text + synth_text + EOT*shift

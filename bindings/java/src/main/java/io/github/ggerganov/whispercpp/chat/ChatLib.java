@@ -217,6 +217,13 @@ public interface ChatLib extends Library {
     int crispasr_chat_generate_many(Pointer session, CMessage[] messages, SizeT nMessages,
             int nParallel, CGenerateParams params, Pointer[] out, ChatError err);
 
+    /**
+     * {@link #crispasr_chat_generate_many} for raw prompts: {@code prompts}
+     * points to {@code nPrompts} C strings.
+     */
+    int crispasr_chat_complete_many(Pointer session, Pointer prompts, SizeT nPrompts,
+            int nParallel, CGenerateParams params, Pointer[] out, ChatError err);
+
     /** Streaming generate; 0 on clean completion. */
     int crispasr_chat_generate_stream(Pointer session, CMessage[] messages, SizeT nMessages,
             CGenerateParams params, OnTokenCallback onToken, Pointer user, ChatError err);

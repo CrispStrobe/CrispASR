@@ -7102,6 +7102,9 @@ if (TARGET pokka-ja)
 # pokka-ja-dump: Japanese spans -> JSON lines of MeCab features / NJD / labels / tokens (tools/pokka_ja_parity.py).
 add_executable(pokka-ja-dump pokka-ja-dump.cpp)
 target_link_libraries(pokka-ja-dump PRIVATE pokka-ja)
+# pokka-ja-sudachi-dump: lines -> JSON of the Sudachi port's mode C morphemes (tools/pokka_ja_parity.py --sudachi).
+add_executable(pokka-ja-sudachi-dump pokka-ja-sudachi-dump.cpp)
+target_link_libraries(pokka-ja-sudachi-dump PRIVATE pokka-ja)
 endif()
 endif()
 if (TARGET pokka-tts)
@@ -7693,7 +7696,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache meanvc2-conditioning)
+foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain

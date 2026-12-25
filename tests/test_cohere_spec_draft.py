@@ -189,6 +189,21 @@ class ManifestTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.obj))
         return draft.manifest_dataset(self.path)
 
+    def test_per_language_contract(self):
+        for lang in ("de", "fr"):
+            self.obj["language"] = lang
+            for row in self.obj["samples"]:
+                row["language"] = lang
+            if lang == "fr":
+                with self.assertRaises(ValueError):
+                    self.check()
+                continue
+            c = draft._contract_for(self.check(), 3, 1, 3, "MIT")
+            self.assertEqual(c.metadata()[draft.PREFIX + "language"], "de")
+            out = self.root / "de.gguf"
+            draft.synthetic_head(self.path, out)
+            self.assertEqual(parse_gguf(out)[0][draft.PREFIX + "language"], "de")
+
     def test_good_dataset(self):
         d = self.check()
         self.assertEqual((d.total_frames, d.total_tokens), (6, 6))

@@ -439,7 +439,7 @@ so there is nothing TTS-specific per wrapper:
   owned by the call; copy it in the callback if you need to keep it.
 - `set_voice(path, ref_text?)` — `path` is a preset/baked-voice name
   **or** a `*.wav` clone reference (`ref_text` required for a WAV);
-  `set_instruct(...)` for qwen3-tts VoiceDesign.
+  `set_instruct(...)` for qwen3-tts VoiceDesign and MOSS-VoiceGenerator.
 
 For cloning backends whose reference encode is expensive (irodori, indextts),
 the encoded conditioning is cached automatically (content-addressed on the
@@ -690,7 +690,8 @@ rejected. Browser worker scheduling and backend availability still require the
 full WASM build/model gates.
 
 C# text chat is available through `ChatSession.Open`, `Generate`,
-`GenerateMany` (independent one-turn messages, several at a time),
+`GenerateMany` (independent one-turn messages, several at a time) and
+`CompleteMany` (the same for raw prompts),
 `GenerateStreaming`, `CompleteStreaming` (raw completion without a chat
 template, for models with their own prompt format such as PLaMo 3 Translate;
 special tokens in the prompt are parsed, so never paste user text in

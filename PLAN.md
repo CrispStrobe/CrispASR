@@ -1,8 +1,18 @@
 ### Native speculative ASR decoding (2026-12-23)
 
-**Claimed by Codex — SPEC-08 native Granite follow-up.** The four external
+**SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
+alignment head as an accelerator for the two tested languages. All 32
+[alignment comparisons](docs/validation/cohere-spec-alignment-20261224.md)
+matched greedy, with zero proposed tokens. Trained separate original EN/DE
+verbatim heads for both teachers and exercised the opt-in CPU verifier.
+See [training, numerical parity and actual calls](docs/validation/cohere-spec-pilot-20261224.md).
+Keep greedy as the default. Improve training coverage and acceptance before
+further device work. Reserve fresh speakers for any revised model or policy.
+
+**SPEC-08 native Granite follow-up (2026-12-24).** The four external
 draft pairs and SPEC-04/05 synthetic correction control passed short CPU
-tests. SPEC-01/03 broader measurements and SPEC-10 training remain open.
+tests. Native Granite preserved both targets' output but lost time on CPU.
+Broader SPEC-01 measurements and production qualification remain open.
 Start with single-sequence
 greedy Cohere Transcribe 2 in ggml. Keep normal decoding as the default and
 fallback. A draft can propose tokens only. The target decides every committed
@@ -18,7 +28,7 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   cursor contract, bounded suffix realignment and fallback. Require model-free
   tests of rejection at every offset, insertions/deletions, ambiguous repeats,
   EOS, capacity, failure and full acceptance against sequential greedy output.
-- [ ] **SPEC-03 — Existing alignment head.** Collapse block-8 CTC paths,
+- [x] **SPEC-03 — Existing alignment head.** Collapse block-8 CTC paths,
   remove blanks, reconstruct text and retokenize for the target. Compare EN/DE
   and Nano/2B acceptance, cost with/without timestamps and punctuation errors.
   Reject this route if the extra work outweighs avoided decoder passes.
@@ -37,7 +47,7 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
 - [ ] **SPEC-07 — Batching.** Independent draft and KV cursors, masks and
   cancellation. Test mixed lengths, early EOS and divergent rejections vs
   isolated runs. Measure throughput, tail latency and peak memory.
-- [ ] **SPEC-08 — External drafts.** Independently implement text retokenization
+- [x] **SPEC-08 — External drafts.** Independently implement text retokenization
   for Parakeet v3 and Granite TurboCTC → Qwen3-ASR 1.7B and Cohere 2B.
   Check model attribution, EN/DE parity and total cost including both encoders.
   Granite TurboCTC may use the official Apache-2.0 reference in qualification
@@ -63,10 +73,28 @@ warmups, on one EN and one DE clip at K=8/16. Native Parakeet v3 (CC BY 4.0)
 and the official Granite TurboCTC Transformers reference (Apache-2.0)
 each drafted for Qwen3-ASR 1.7B Q4_K and Cohere 2B Q8_0. Only Granite → Qwen
 beat the scalar baseline in estimated stage time, with K=16 ratios of
-1.224× EN and 1.234× DE including both encoders. Rerun with native Granite
-on the same host, then broaden the corpus and measure tuned production
-wall time. No SpecSpeech source or AGPL dependency used. See the
+1.224× EN and 1.234× DE including both encoders. The hosted jobs ran
+separately. See the same-host native results below. Those Qwen ratios relied on
+a verifier that rounded differently from greedy and changed one later clip's
+output. The [exact verifier](docs/validation/spec-qwen-exact-rows-20261224.md)
+matches bit for bit and loses time: 0.903× EN and 0.857× DE at K=16.
+No SpecSpeech source or AGPL dependency used. See the
 [protocol](docs/spec-external.md) and [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
+
+**SPEC-08 native Granite / SPEC-06 CPU measurement (2026-12-24, Codex).**
+The [independent graph](tools/spec-granite-ggml/README.md) passed 21 stages
+per clip and all 271 frame argmax comparisons against #754 on two FLEURS
+clips. Both plain and packed Q8_0 runs matched greedy target IDs and EOS in
+32/32 comparisons each. Repacking cut the median draft from 1,686 to 907 ms,
+still above the Qwen K=16 break-even budgets of 663/691 ms. Cohere saved
+even less decoder time. Keep production off. On 16 additional recordings
+the packed draft agreed with IBM on 15 and the separate Q8 runtime on 14.
+One standalone space collided with Cohere's decoder start ID. A verified
+byte-space encoding retained the exact text check and start-token ban.
+All 32 additional K=16 runs then used proposals and matched greedy IDs and EOS.
+See the [local evidence](docs/validation/spec-granite-cpu-20261224.md).
+Next, benchmark a cheaper draft or shared-encoder head on a wider corpus
+and require a measured win over tuned greedy before enabling any path.
 
 **SPEC-01 protocol.** Run the same plain greedy Cohere v2 command with
 `CRISPASR_COHERE_V2_BATCH=1 CRISPASR_COHERE_V2_BENCH=1 CRISPASR_COHERE_V2_SPEC_ORACLE=sweep`.
@@ -93,7 +121,7 @@ Failed shadows are logged, their partial results discarded and their KV invalida
 Standalone CTC and verifier tests pass, as do the benchmark plumbing tests with a
 fake native library. Combined runtime/probe object compilation against the pinned
 ggml headers passed. No linked full build, model or device benchmark is claimed.
-Neither SPEC-01 nor SPEC-03 is checked off; SPEC-05 production remains disabled.
+The initial probes left SPEC-01 and SPEC-03 open. See the later CPU runs above.
 
 **Hosted short CPU smoke — PASS (2026-12-23).** [Run 51388109499](https://github.com/CrispStrobe/CrispASR/actions/runs/51388109499),
 tested source `ed508fac` (merge checkout `592b8306`), both pinned Q8_0 models
@@ -102,7 +130,7 @@ decoder-loop medians: Nano 3.92x, 2B 4.76x; not end-to-end speedup. Existing CTC
 K=8 gave 2/80 draft tokens respectively vs 26 target tokens and zero proposed or
 accepted verification tokens on both; estimated loop ratios including positive
 paired encoder delta were 0.686x/0.760x. Do not enable this head for acceleration.
-Retain broader SPEC-01/03 measurements; prioritize a dedicated head.
+Retain broader SPEC-01 measurements. The dedicated head pilot follows below.
 [Receipt and raw parsed reports](docs/validation/cohere-v2-spec-cpu-20261223.md).
 
 **SPEC-04 qualification hold.** The third-party code is Apache-2.0, but its
@@ -119,9 +147,10 @@ no NC augmentation. Do not wait on the external checkpoint to start that path.
 GGUF and its ordered tokenizer bytes. It uses final normalized encoder frames
 (no additional teacher pass), two-phase upsampling and residual temporal
 blocks, with output classes corresponding directly to AR IDs plus blank.
-Native execution is opt-in, shadow only, restricted to plain single-sequence
-English verbatim decoding; rejected or unavailable drafts leave greedy output
-unchanged. No external weights are included or fetched.
+The original English shadow probe now also supports a German head.
+SPEC-05 adds a separate explicit CPU decode opt-in for one plain verbatim
+chunk with a matching language and teacher. Unsupported modes keep greedy.
+No external draft weights are included or fetched.
 
 - [x] Define versioned, shape-checked F32 export and native loader, strict
   teacher/tokenizer identity, independent NumPy reference and synthetic parity
@@ -146,12 +175,12 @@ unchanged. No external weights are included or fetched.
   passed 4/4 K=8 JFK runs with two proposals, one acceptance and one
   correction per run and exact greedy tokens and EOS. See the
   [CPU receipt](docs/validation/spec-external-cpu-20261224.md).
-  Held-out speech quality and production timing remain open.
+  See the held-out CPU pilot above for real speech. Production remains off.
 - [x] Add real-audio, non-training stage-API probe and strict Mini LibriSpeech
   local manifest preparation with speaker-disjoint split gate; six synthetic
   FFmpeg tests pass. See [pilot plan and documented rights sources](docs/validation/cohere-spec-data-pilot.md)
   and [the preparation guide](docs/cohere-spec-minilibrispeech.md).
-- [ ] Build a source-audited, permissively licensed EN verbatim training corpus;
+- [x] Build a source-audited, permissively licensed EN verbatim training corpus,
   group by recording/speaker, deduplicate, pin audio and teacher hashes, reject
   truncated or CTC-infeasible targets. Keep held-out data independent.
 - [x] Add optional third speaker-disjoint test partition from the local
@@ -160,11 +189,14 @@ unchanged. No external weights are included or fetched.
   shadow benchmark. Validate original audio, PCM and feature digests,
   teacher/weight identity, native baseline IDs, EOS and test exclusions.
   Test clips are not used in optimization or epoch selection. Local
-  synthetic and mock-native tests qualify the workflow; no real corpus
-  or trained speech head was evaluated here.
-- [ ] Train and evaluate distinct Nano and 2B heads; publish original weight
-  artifacts only with verified training rights, pinned inputs, held-out token
-  error/acceptance, and reproducible training/export receipts.
+  synthetic and mock-native tests originally qualified the workflow.
+  The linked CPU pilot adds real training, validation and test recordings.
+- [x] Train and evaluate separate Nano and 2B EN and DE heads on the
+  bounded CPU pilot. Record checkpoint hashes, exclusions, validation logits,
+  held-out token error, acceptance, WER and end-to-end greedy comparisons.
+- [ ] Expand the training set and reserve fresh test speakers. Review derivative
+  and redistribution terms and require quality and speed evidence before
+  publishing any head weights.
 - [ ] Measure draft cost and end-to-end proposal/acceptance versus greedy across
   devices, widths, lengths, and out-of-domain speech; only then qualify
   production SPEC-05. Expand language and mode coverage separately under SPEC-10.
@@ -200,18 +232,32 @@ Server throughput figures are not local latency targets.
     only 1.15–1.21× faster, for about 1.3 GB more memory. Their vocabularies
     differ, so drafts have to pass as text. The 30B-A3B shares the 1.8B's vocabulary; that pair is unmeasured.
 
+### SPEC-08 companion — native Granite qualification (2026-12-24)
+
+**Claimed by Codex for #754 build, audio and parity checks.** Keep PR #748's four-way exact-head test gate independent.
+Add an isolated native Granite TurboCTC CPU reference using the reviewed MIT
+transcribe.cpp runtime and the Apache-2.0 multilingual Q8_0 conversion.
+Production CrispASR is unchanged; no third-party source or weights are vendored.
+
+- [x] Add standalone resident ABI probe, model/source/licence integrity gates,
+  EN/DE input attribution, exact transcript comparison and CI workflow.
+  Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
+- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
+  actual source/model digests. Never treat a failed or missing result as green.
+- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
+  port and repeat both Granite-target combinations; measure total cost.
+  See [native reference protocol](tools/spec-granite-native/README.md).
+
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
 
-- [ ] **XLB02 (P2; CLAIMED on `claude/zealous-davinci-fciib8`, after PR #751).**
-  `--translate-batch` for PLaMo 3 Translate, which has no chat template and so
-  cannot use `crispasr_chat_generate_many`: a raw-prompt twin of it in the chat
-  C ABI, bound in all eight languages. PLaMo 3 has a sliding attention window,
-  which `generate_many` refuses today; check first that its full-size cache
-  makes sharing safe. **DoD:** context, glossary and style work in a batch;
-  `--translate-history` keeps going one by one; reply order, over-long prompts
-  and aborts tested; time and chrF at 1, 4, 8 and 16.
-- [ ] **XLB03 (P2; CLAIMED, needs a GPU).** Measure
-  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU.
+- [x] **XLB02 (P2; done on `claude/zealous-davinci-fciib8`).** `--translate-batch`
+  for PLaMo 3 Translate, through `crispasr_chat_complete_many` (all eight
+  bindings). The sliding window was no obstacle: the cache is full-size and only
+  whole sequences are dropped. Figures: [HISTORY](HISTORY.md). Not run: the 2B, 8B
+  and 31B, and any GPU.
+- [ ] **XLB03 (P2; needs a run on the maintainer's M1, 16 GB).** Measure
+  `CRISPASR_CHAT_REUSE_OUTPUT=1` and `--translate-batch` with Hy-MT3 on a GPU:
+  `python tools/bench_hy_mt3.py` (setup in its header).
   **DoD:** time and text against the defaults, live drafts and files; decides
   whether reuse becomes the default.
 
@@ -1203,7 +1249,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   multi-paragraph synthesis with drift and resource metrics. Never bypass
   existing cloning authorization or expose reference audio in diagnostics.
 
-- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 16/16 `SHA256SUMS.txt` verification, 425/425 tensor F16 GGUF conversion, and HF publication at `cstr/twelve-demo-voice-GGUF` landed; native F16 parity & fixed-text smoke tests remain before registry promotion.)*
+- [ ] **VT06 — Twelve demo checkpoint and voice assets (after VT01).** *(F16 parity and fixed-text smoke tests passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: registering the model, which needs the maintainer's approval; the voice presets as attributed references; Q8_0/Q4_K, here and for MOSS-TTS-Local v1.5, after the position-encoding fix.)*
   Audit [demo weights](https://huggingface.co/heynomads/twelve-demo-voice)
   and [voice presets](https://huggingface.co/datasets/heynomads/twelve-voices)
   separately from code (declared Apache-2.0 and CC BY 4.0 respectively;
@@ -1217,7 +1263,7 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   artifacts with notices, no automatic download/default switch before
   approval. Unreleased production fine-tune is out of scope.
 
-- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(Remaining work CLAIMED on `claude/zealous-davinci-fciib8`, 2026-12-24, after XLB02.)* *(Audit, 343/343 tensor F16 GGUF conversion, and HF publication at `cstr/MOSS-VoiceGenerator-GGUF` landed; native F16 parity & voice-description smoke tests remain.)*
+- [ ] **VT07 — MOSS VoiceGenerator (after VT01; separate model lane).** *(F16 parity, sampling, registration and four voice descriptions passed on CPU, 2026-12-24: [audit](docs/vt06-vt07-twelve-moss-audit.md). Open: Metal samples, feeding a generated voice into cloning, quantized files.)*
   Audit [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator)
   architecture/config and codec compatibility; reuse native MOSS delay
   transformer and codec primitives where actually equivalent. Implement
@@ -1228,6 +1274,15 @@ acceptance) is in [the handoff, "Open tasks"](docs/maintenance-handoff.md#open-t
   descriptions; mixed quant only after quality gates. Register model,
   document CLI/C ABI and test architecture-based autodetection; no claim
   of CUDA or description fidelity without measured evidence.
+
+- [ ] **VT07b — Remaining runtimes on whitespace-only text splitting (P3).**
+  OuteTTS needs the GPT-2 split rule; the Granite 3.x path has not been compared
+  with its published tokenizer. **DoD:** ids equal on the 8-language sentences.
+
+- [ ] **GM01 — Gemma 4 on E4B and a GPU (P2).** The fixes of 2026-12-24 were
+  measured on E2B, CPU only. **DoD:** `samples/ko-369.wav` and
+  `samples/paraformer_zh.wav` transcribed correctly with E4B, and with E2B on Metal
+  or CUDA.
 
 - [ ] **VT08 — Long-form product qualification (after VT03–05).** Fixed
   short and multi-paragraph EN/DE/one additional supported language corpus;

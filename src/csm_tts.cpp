@@ -930,7 +930,7 @@ static std::vector<int32_t> tokenize_text(const csm_model& m, const std::string&
     // The original repo: tokenizer.encode(f"[{speaker}]{text}")
     // With Llama-3.2 BPE template: [BOS] tokens [EOS]
     std::string formatted = "[" + std::to_string(speaker) + "]" + text;
-    std::vector<int32_t> tokens = core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, formatted);
+    std::vector<int32_t> tokens = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, formatted, 3);
 
     // Add BOS (128000) at start and EOS (128001) at end
     const int32_t bos_id = 128000;

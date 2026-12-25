@@ -198,6 +198,8 @@ def measure_pair(baseline, shadow, width, tag, duration, timestamps):
     reasons = []
     for arm, expected in ((baseline, False), (shadow, True)):
         arm_name = "shadow" if expected else "baseline"
+        if "cohere_v2: spec-decode " in arm["native_log"]:
+            reasons.append(f"{arm_name}: real speculative decode active in shadow run")
         phases, rows, errors = parse_log(arm["native_log"], tag)
         arm["phases"], arm["spec"] = phases, rows
         reasons.extend(f"{arm_name}: {x}" for x in errors)
@@ -349,7 +351,9 @@ def bind_holdout(args):
     audio_sha = sha256(audio)
     if sha256(manifest) != result["manifest_sha256"] or metadata.get("audio_manifest_sha256") != audio_sha:
         raise ValueError("test feature/audio manifest digest mismatch")
-    _, rows = load_input(audio, result["teacher_sha256"])
+    if args.language != result["language"]:
+        raise ValueError("held-out teacher language mismatch")
+    _, rows = load_input(audio, result["teacher_sha256"], args.language)
     if sha256(audio) != audio_sha:
         raise ValueError("audio manifest changed during validation")
     selected = {row["id"]: row for row in metadata["samples"] if row["split"] == "test"}
@@ -412,8 +416,8 @@ def parse_args(argv=None):
         p.error("need >=3 measured pairs, >=1 warmup pair, >=1 thread and distinct widths")
     if sys.platform not in ("linux", "darwin"):
         p.error("this native stderr capture path supports Linux/macOS only")
-    if (args.draft == "head") != (args.head is not None) or (args.head is not None and args.language != "en"):
-        p.error("--head is required only with --draft head and --language en")
+    if (args.draft == "head") != (args.head is not None):
+        p.error("--head is required only with --draft head")
     if args.heldout_audio_manifest:
         if not (args.heldout_features and args.training_dir and args.draft == "head" and not args.timestamps):
             p.error("heldout mode needs --heldout-features, --training-dir, --draft head and plain decoding")
@@ -428,7 +432,7 @@ def parse_args(argv=None):
 def run(args):
     # Preserve tuning knobs while overriding only the protocol's shadow modes and
     # batch/bench. Do not copy secret-bearing unrelated env into receipts.
-    for key in (ORACLE, CTC, HEAD_K, HEAD_PATH):
+    for key in (ORACLE, CTC, HEAD_K, HEAD_PATH, PREFIX + "SPEC_DECODE"):
         os.environ.pop(key, None)
     os.environ[PREFIX + "BENCH"] = "1"
     os.environ[PREFIX + "BATCH"] = "1"

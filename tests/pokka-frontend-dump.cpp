@@ -20,11 +20,13 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <gguf> <corpus.txt> [--variety V|none] [--chunks] [--lang L] [--ja-dict DIR]\n",
+        std::fprintf(stderr,
+                     "usage: %s <gguf> <corpus.txt> [--variety V|none] [--chunks] [--lang L] [--ja-dict DIR] "
+                     "[--ja-sudachi DIR]\n",
                      argv[0]);
         return 2;
     }
-    std::string variety, lang = "en", ja_dict;
+    std::string variety, lang = "en", ja_dict, ja_sudachi;
     bool chunks = false;
     for (int i = 3; i < argc; i++) {
         if (!std::strcmp(argv[i], "--variety") && i + 1 < argc) {
@@ -36,6 +38,8 @@ int main(int argc, char** argv) {
             lang = argv[++i];
         } else if (!std::strcmp(argv[i], "--ja-dict") && i + 1 < argc) {
             ja_dict = argv[++i];
+        } else if (!std::strcmp(argv[i], "--ja-sudachi") && i + 1 < argc) {
+            ja_sudachi = argv[++i];
         } else if (!std::strcmp(argv[i], "--chunks")) {
             chunks = true;
         }
@@ -49,7 +53,7 @@ int main(int argc, char** argv) {
 #ifdef POKKA_HAVE_JA
     pokka_ja::Analyzer ja;
     if (!ja_dict.empty()) {
-        if (!ja.load(ja_dict, &err)) {
+        if (!ja.load(ja_dict, &err) || (!ja_sudachi.empty() && !ja.load_sudachi(ja_sudachi, &err))) {
             std::fprintf(stderr, "pokka-frontend-dump: %s\n", err.c_str());
             return 1;
         }

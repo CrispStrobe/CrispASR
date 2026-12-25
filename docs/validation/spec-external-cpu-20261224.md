@@ -11,6 +11,11 @@ three measured runs, giving 48 measured pairs in total.
 
 ## Measured results
 
+> **Correction, 24 December 2026.** The Qwen verifier used here could round
+> differently from greedy, and on another clip that changed the output. With the
+> [exact verifier](spec-qwen-exact-rows-20261224.md), Granite → Qwen is slower
+> than greedy. Do not use the Qwen speed ratios below. Cohere is unaffected.
+
 Each cell gives the median paired **estimated stage ratio** followed by
 accepted/proposed verification tokens summed across the three measured
 runs. Every German run had one correction. English runs had none.

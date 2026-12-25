@@ -139,8 +139,7 @@ struct cohere_v2_context {
     model owned;
     model& m;
     int batch_workers = 1;
-    // Opt-in local, identity-bound CPU draft head; no default download or
-    // production decoding. Batch workers do not borrow its state.
+    // Opt-in local, identity-bound CPU draft head. Batch workers never borrow it.
     std::unique_ptr<core_cohere_spec_head::Model> spec_head;
     ggml_backend_t backend = nullptr, backend_cpu = nullptr;
     // CPU only, CRISPASR_COHERE_V2_CPU_BLAS=1: the encoder's F16/F32-weight matmuls go to ggml's BLAS backend
@@ -216,6 +215,8 @@ struct cohere_v2_context {
     // (CRISPASR_COHERE_V2_BOUNDARY_LEAD / _TAIL). CRISPASR_COHERE_V2_DEBUG=1 logs every candidate boundary.
     bool boundary_fix = false, debug = false;
     float boundary_lead_s = 4.0f, boundary_tail_s = 3.0f;
+    // Nominal chunk overlap, extended to a nearby quiet start when possible.
+    float overlap_s = 0.0f;
     struct {
         int B = 0, Tmax = 0, Bc = 0; // B self-KV slots; Bc cross K/V slots (1 = shared, broadcast)
         ggml_context* ctx = nullptr;
@@ -1082,7 +1083,8 @@ ggml_tensor* cross_attend(cohere_v2_context* c, ggml_context* g, ggml_tensor* q,
 // and attention reads fixed_lk cache slots under a mask (input "mask") that hides the unwritten ones.
 // The decoder over token ids `tid` (T) at positions `pos`; returns the last position's logits (V, 1).
 ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph* gf, ggml_tensor* tid, ggml_tensor* pos,
-                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false) {
+                             ggml_tensor* mask, int T, int n_past, int fixed_lk, bool all_rows = false,
+                             bool exact_prefix = false) {
     const auto& hp = c->m.hp;
     const int H = hp.dec_heads, hd = hp.dec_hd, d = hp.dec_d;
     core_attn::KvSelfAttnParams sp{};
@@ -1105,18 +1107,43 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
     for (int il = 0; il < hp.dec_layers; il++) {
         const auto& D = c->m.dec[il];
         ggml_tensor* h = rms(g, x, D.attn_norm, hp.dec_eps);
-        x = ggml_add(g, x,
-                     core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask,
-                                             c->kv_k, c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk,
-                                             fixed_lk > 0 ? pos : nullptr));
+        ggml_tensor* self = nullptr;
+        if (exact_prefix) {
+            // A masked suffix of zeros can still change SIMD reduction order.
+            // Keep each query's effective KV length identical to scalar greedy.
+            for (int i = 0; i < T; ++i) {
+                auto* hi = ggml_view_2d(g, h, d, 1, h->nb[1], (size_t)i * h->nb[1]);
+                auto* pi = ggml_view_1d(g, pos, 1, (size_t)i * pos->nb[0]);
+                auto* a = core_attn::kv_self_attn(g, gf, hi, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pi,
+                                                  nullptr, c->kv_k, c->kv_v, il, n_past + i, sp, D.qkv_w);
+                ggml_build_forward_expand(gf, a);
+                self = self ? ggml_concat(g, self, a, 1) : a;
+            }
+        } else {
+            self = core_attn::kv_self_attn(g, gf, h, D.q_w, D.k_w, D.v_w, D.o_w, D.q_norm, D.k_norm, pos, mask, c->kv_k,
+                                           c->kv_v, il, n_past, sp, D.qkv_w, fixed_lk, fixed_lk > 0 ? pos : nullptr);
+        }
+        x = ggml_add(g, x, self);
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
         ggml_tensor* q = rms(g, ggml_reshape_3d(g, ggml_mul_mat(g, D.cq_w, h), hd, H, T), D.cq_norm, hp.dec_eps);
         q = (c->view_kv && T == 1 && ggml_is_contiguous(q))
                 ? ggml_reshape_3d(g, q, hd, 1, H)               // same layout
                 : ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
-        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross_attend(c, g, q, il))),
-                                     "dec.2_cross_attn");
+        ggml_tensor* cross = nullptr;
+        if (exact_prefix && T > 1) {
+            // In particular, ggml's CPU SGEMM can use a different reduction
+            // for even two F32 cross-attention queries. Retain the single-
+            // query reduction while batching the surrounding projections.
+            for (int i = 0; i < T; ++i) {
+                auto* qi = ggml_view_3d(g, q, hd, 1, H, q->nb[1], q->nb[2], (size_t)i * q->nb[1]);
+                auto* a = cross_attend(c, g, ggml_cont(g, qi), il);
+                cross = cross ? ggml_concat(g, cross, a, 1) : a;
+            }
+        } else {
+            cross = cross_attend(c, g, q, il);
+        }
+        x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross)), "dec.2_cross_attn");
         h = rms(g, x, D.ffn_norm, hp.dec_eps);
         x = ggml_add(g, x,
                      D.gate_up_w
@@ -1137,6 +1164,10 @@ void set_decoder_inputs(ggml_cgraph* gf, const std::vector<int32_t>& ids, int n_
 bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n_past, std::vector<int32_t>& dev,
                     std::vector<std::vector<float>>* rows) {
     const int T = (int)ids.size(), V = c->m.hp.vocab;
+    constexpr int tile_rows = 3;
+    const bool tiled = rows && c->backend == c->backend_cpu;
+    if (tiled && (T > 32 || c->m.hp.dec_layers > 8))
+        return false;
     graph_ctx r = new_graph(c);
     ggml_tensor* tid = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(tid, "ids");
@@ -1144,10 +1175,40 @@ bool decoder_verify(cohere_v2_context* c, const std::vector<int32_t>& ids, int n
     ggml_tensor* pos = ggml_new_tensor_1d(r.g, GGML_TYPE_I32, T);
     ggml_set_name(pos, "pos");
     ggml_set_input(pos);
-    ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
-    ggml_set_name(mask, "mask");
-    ggml_set_input(mask);
-    ggml_tensor* y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    ggml_tensor* y = nullptr;
+    if (tiled) {
+        // ggml's CPU repack path switches from GEMV to GEMM at four
+        // activation rows. The change in reduction order can perturb later
+        // quantized layers enough to change a committed token's confidence.
+        // Keep one verification graph, tiling its known inputs independently
+        // of any predicted IDs. Each tile reads all earlier causal KV slots.
+        const auto start = ggml_used_mem(r.g);
+        const int tiles = (T + tile_rows - 1) / tile_rows;
+        for (int offset = 0; offset < T; offset += tile_rows) {
+            const int count = std::min(T - offset, tile_rows);
+            auto* ids_tile = ggml_view_1d(r.g, tid, count, (size_t)offset * tid->nb[0]);
+            auto* pos_tile = ggml_view_1d(r.g, pos, count, (size_t)offset * pos->nb[0]);
+            auto* tile =
+                decoder_forward(c, r.g, r.gf, ids_tile, pos_tile, nullptr, count, n_past + offset, 0, true, true);
+            // Finish expanding this tile's KV writes and reads before the next
+            // tile reads that prefix. No pending decoder result feeds the next tile.
+            ggml_build_forward_expand(r.gf, tile);
+            // The first full tile bounds the remaining (possibly shorter) ones.
+            // Reserve room per tile for concatenation and the final argmax.
+            if (offset == 0 && ((ggml_used_mem(r.g) - start + 8 * ggml_tensor_overhead()) * (size_t)tiles >
+                                    c->compute_meta.size() - start ||
+                                (ggml_graph_n_nodes(r.gf) + 8) * tiles > ggml_graph_size(r.gf))) {
+                ggml_free(r.g);
+                return false;
+            }
+            y = y ? ggml_concat(r.g, y, tile, 1) : tile;
+        }
+    } else {
+        ggml_tensor* mask = ggml_new_tensor_2d(r.g, c->flash ? GGML_TYPE_F16 : GGML_TYPE_F32, n_past + T, T);
+        ggml_set_name(mask, "mask");
+        ggml_set_input(mask);
+        y = decoder_forward(c, r.g, r.gf, tid, pos, mask, T, n_past, 0, true);
+    }
     ggml_set_name(y, "logits");
     ggml_set_output(y);
     ggml_tensor* am = ggml_argmax(r.g, y);
@@ -2340,11 +2401,37 @@ int chunk_seconds(const char* value, int model_max) {
     return *end == '\0' && seconds > 0 && seconds < model_max ? (int)seconds : model_max;
 }
 
-// Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: no overlap;
-// each chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
-// 1600-sample window within its last `search_s` seconds.
-std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s) {
+// Search backwards from the nominal start for the nearest quiet window.
+// Compare mean-square energy against the search region (half its RMS).
+int quiet_overlap_start(const float* samples, int earliest, int nominal, int sr) {
+    if (earliest >= nominal)
+        return nominal;
+    const int window = sr / 10;
+    const int step = std::max(1, sr / 100);
+    auto energy = [&](int start, int end) {
+        double sum = 0.0;
+        for (int i = start; i < end; i++)
+            sum += (double)samples[i] * samples[i];
+        return sum / (end - start);
+    };
+    const double threshold = 0.25 * energy(earliest, nominal + window);
+    for (int start = nominal;; start = std::max(earliest, start - step)) {
+        if (energy(start, start + window) <= threshold)
+            return start;
+        if (start == earliest)
+            return nominal;
+    }
+}
+
+// Long audio, as CohereAsrFeatureExtractor._split_audio_chunks_energy: each
+// chunk of at most max_clip_s ends at the start of the quietest (lowest RMS)
+// 1600-sample window within its last `search_s` seconds. With overlap enabled,
+// the next chunk can start up to two seconds before its nominal start to
+// begin on quieter audio.
+std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s, int overlap = 0) {
     const int chunk = std::max(1, max_clip_s * sr), win = 1600;
+    overlap = std::max(0, std::min(overlap, chunk / 4));
+    const int extra = overlap >= sr / 10 && overlap > 0 ? std::min(2 * sr, chunk / 4 - overlap) : 0;
     // Searching a whole short clip would pick its first sample on silence,
     // advancing only one sample per chunk. Keep at least half the window.
     const int context = std::min(chunk / 2, std::max(1, search_s * sr));
@@ -2381,7 +2468,9 @@ std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_c
         }
         split = std::max(idx + 1, std::min(split, n));
         out.emplace_back(idx, split);
-        idx = split;
+        const int nominal = std::max(idx + 1, split - overlap);
+        const int earliest = std::max(idx + 1, nominal - extra);
+        idx = quiet_overlap_start(s, earliest, nominal, sr);
     }
     return out;
 }
@@ -2745,6 +2834,94 @@ struct chunk_state {
     bool looping = false;
 };
 
+// An explicit width selects a real decode. Never inherit a sweep, a shadow
+// experiment or a tuned decoder that has not been compared against this path.
+int spec_decode_width(const cohere_v2_context* c, bool timestamps, const std::string& lang, const std::string& mode,
+                      size_t chunks) {
+    const char* value = std::getenv("CRISPASR_COHERE_V2_SPEC_DECODE");
+    if (!value || !*value || !std::strcmp(value, "0"))
+        return 0;
+    const auto set = [](const char* name) {
+        const char* v = std::getenv(name);
+        return v && *v;
+    };
+    const auto widths = spec_widths(value, 32);
+    if (widths.size() != 1 || widths[0] < 2 || std::to_string(widths[0]) != value || !c->spec_head ||
+        !c->spec_head->supports(lang) || c->backend != c->backend_cpu || c->backend_blas || c->batch != 1 ||
+        c->params.beam_size != 1 || c->frequency_penalty != 0 || !c->hotword_trie.empty() || timestamps ||
+        mode != "verbatim" || chunks != 1 || c->flash || c->kstep > 1 || c->step_cache.enabled || c->graph_cache ||
+        c->boundary_fix || set("CRISPASR_COHERE_V2_SPEC_ORACLE") || set("CRISPASR_COHERE_V2_SPEC_CTC") ||
+        set("CRISPASR_COHERE_V2_SPEC_HEAD_K")) {
+        fprintf(stderr,
+                "%s: spec-decode skipped: requires K=2..32, a matching head, one plain CPU EN/DE verbatim "
+                "chunk, batch=1, no timestamps or shadow modes\n",
+                kTag);
+        return 0;
+    }
+    return widths[0];
+}
+
+// One target prefill and one verification loop. Only publish tokens and
+// confidences together after the whole decode succeeds. The scope guard
+// retires every graph referencing cross KV before the caller resets self KV.
+bool decode_spec_head(cohere_v2_context* c, chunk_state& st, const std::vector<int32_t>& prompt, int width) try {
+    decode_scratch scratch_guard{c};
+    const auto& hp = c->m.hp;
+    if (!ensure_kv(c) || !prepare_cross(c, st.enc.data(), st.T_enc))
+        return false;
+    int limit = std::min(hp.max_length, (int)c->kv_k->ne[1]) - (int)prompt.size();
+    if (c->params.max_new_tokens > 0)
+        limit = std::min(limit, c->params.max_new_tokens);
+    std::vector<float> logits, scores;
+    auto valid = [&](const std::vector<float>& row) {
+        return (int)row.size() == hp.vocab && !row.empty() &&
+               std::all_of(row.begin(), row.end(), [](float x) { return std::isfinite(x); });
+    };
+    if (limit < 1 || !decoder_step(c, prompt, 0, logits) || !valid(logits))
+        return false;
+    const int32_t first = (int32_t)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+    if (first != hp.eos)
+        scores.push_back(log_softmax_at(logits, first));
+    std::vector<std::vector<float>> rows;
+    auto verify = [&](const auto& ids, size_t past, auto& predictions) {
+        if (ids.size() == 1) {
+            rows.resize(1);
+            if (!decoder_step(c, ids, (int)past, rows[0]))
+                return false;
+        } else if (!decoder_verify(c, ids, (int)past, predictions, &rows) || rows.size() != ids.size()) {
+            return false;
+        }
+        // Use the ordinary greedy tie rule, even if a backend argmax differs.
+        predictions.clear();
+        for (const auto& row : rows) {
+            if (!valid(row))
+                return false;
+            predictions.push_back((int32_t)(std::max_element(row.begin(), row.end()) - row.begin()));
+        }
+        return true;
+    };
+    auto score = [&](size_t i, int32_t id) {
+        scores.push_back(log_softmax_at(rows[i], id));
+        return std::isfinite(scores.back());
+    };
+    core_spec_decode::Stats stats;
+    core_spec_decode::Tokens tokens;
+    if (!core_spec_decode::run(first, hp.eos, prompt.size(), (size_t)limit, (size_t)width, st.ctc_draft.ids, verify,
+                               tokens, stats, score) ||
+        tokens.size() != scores.size() || (!scores.empty() && !std::isfinite(scores.front())))
+        return false;
+    st.ids.swap(tokens);
+    st.lp.swap(scores);
+    fprintf(stderr,
+            "%s: spec-decode K=%d tokens=%zu forwards=%zu accepted=%zu proposed=%zu corrections=%zu eos=%d "
+            "draft_tokens=%zu draft_ms=%.3f\n",
+            kTag, width, st.ids.size(), stats.passes, stats.accepted, stats.proposed, stats.corrections, (int)stats.eos,
+            st.ctc_draft.ids.size(), st.ctc_draft.draft_ms);
+    return true;
+} catch (const std::exception&) {
+    return false;
+}
+
 // For a chunk that loops with beam 5 as well (#674): the decoder loses count in a long run of a repeated word and
 // never reaches the speech after it. Cut the chunk at the quietest 100 ms of its middle half and decode both parts
 // on their own, cutting again while a part loops and is at least 2 s long. Parts come out in time order and their
@@ -2960,11 +3137,176 @@ struct decoded_piece {
     int a = 0, b = 0; // samples [a, b) of the input
 };
 
+// Match the timed units back to the original text, ignoring whitespace but
+// preserving its byte offsets. Some CTC word units contain attached punctuation.
+bool overlap_word_spans(const decoded_piece& piece, std::vector<std::pair<size_t, size_t>>& spans) {
+    namespace bc = core_boundary_casing::detail;
+    size_t cursor = 0;
+    auto next_character = [&]() {
+        while (cursor < piece.text.size()) {
+            size_t end = cursor;
+            const auto cp = core_unicode::utf8_next(piece.text.data(), piece.text.size(), end);
+            if (!bc::is_ws(cp))
+                break;
+            cursor = end;
+        }
+    };
+    for (const auto& w : piece.words) {
+        next_character();
+        const size_t start = cursor;
+        for (auto cp : bc::decode(w.word)) {
+            if (bc::is_ws(cp))
+                continue;
+            next_character();
+            if (cursor >= piece.text.size() ||
+                core_unicode::utf8_next(piece.text.data(), piece.text.size(), cursor) != cp)
+                return false;
+        }
+        if (start == cursor)
+            return false;
+        spans.emplace_back(start, cursor);
+    }
+    next_character();
+    return cursor == piece.text.size();
+}
+
+struct overlap_cut {
+    size_t prefix_end, suffix_start, token;
+};
+
+// Only splice at a real decoder token boundary. This preserves the retained
+// token IDs and their original log probabilities alongside the timed words.
+bool overlap_token_cut(const model& m, const decoded_piece& p, const std::vector<std::pair<size_t, size_t>>& spans,
+                       size_t word, overlap_cut& cut) {
+    if (word == 0) {
+        cut = {0, 0, 0};
+        return true;
+    }
+    if (word == spans.size()) {
+        cut = {p.text.size(), p.text.size(), p.ids.size()};
+        return true;
+    }
+    const size_t end = spans[word - 1].second, start = spans[word].first;
+    const std::string prefix = p.text.substr(0, end), suffix = p.text.substr(start);
+    for (size_t i = 1; i < p.ids.size(); i++) {
+        const std::string left = detok(m, std::vector<int32_t>(p.ids.begin(), p.ids.begin() + i));
+        if (left == prefix && detok(m, std::vector<int32_t>(p.ids.begin() + i, p.ids.end())) == suffix) {
+            cut = {end, start, i};
+            return true;
+        }
+    }
+    return false;
+}
+
+// Splice two independently decoded chunks inside their shared audio. Prefer a
+// pair of consecutive matching words with similar absolute times. Take the
+// matching word from the later chunk, where it has both left and right context.
+// A shared silence is also a safe splice; otherwise the caller retries with
+// non-overlapping chunks.
+bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bool debug) {
+    const double sr = m.hp.sample_rate;
+    const double left = next.a / sr, right = prev.b / sr;
+    if (right <= left)
+        return true;
+    const double center = (left + right) / 2;
+    const double prev_offset = prev.a / sr, next_offset = next.a / sr;
+    constexpr double tolerance = 0.35;
+    std::vector<std::pair<size_t, size_t>> prev_spans, next_spans;
+    if (!overlap_word_spans(prev, prev_spans) || !overlap_word_spans(next, next_spans))
+        return false;
+
+    auto midpoint = [](const word_time& w, double offset) { return offset + (w.t0 + w.t1) / 2; };
+    auto matches = [&](size_t i, size_t j) {
+        const double a = midpoint(prev.words[i], prev_offset), b = midpoint(next.words[j], next_offset);
+        return a >= left - tolerance && b <= right + tolerance && std::abs(a - b) <= tolerance &&
+               core_boundary_casing::detail::cores_equal(prev.words[i].word, next.words[j].word);
+    };
+    struct candidate {
+        size_t i, j;
+        double score;
+    };
+    std::vector<candidate> candidates;
+    for (size_t i = 0; i < prev.words.size(); i++) {
+        const double a = midpoint(prev.words[i], prev_offset);
+        if (a < left + 0.15 || a > right - 0.15)
+            continue;
+        for (size_t j = 0; j < next.words.size(); j++) {
+            if (!matches(i, j))
+                continue;
+            const bool before = i > 0 && j > 0 && matches(i - 1, j - 1);
+            const bool after = i + 1 < prev.words.size() && j + 1 < next.words.size() && matches(i + 1, j + 1);
+            if (!before && !after)
+                continue;
+            const double b = midpoint(next.words[j], next_offset);
+            if (b < left + 0.15 || b > right - 0.15)
+                continue;
+            candidates.push_back({i, j, std::abs((a + b) / 2 - center) + 2 * std::abs(a - b)});
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const candidate& a, const candidate& b) { return a.score < b.score; });
+
+    auto apply = [&](size_t i, size_t j, const char* method) {
+        overlap_cut a, b;
+        if (!overlap_token_cut(m, prev, prev_spans, i, a) || !overlap_token_cut(m, next, next_spans, j, b))
+            return false;
+        if (i > 0 && j < next.words.size()) {
+            const double end = prev_offset + prev.words[i - 1].t1, start = next_offset + next.words[j].t0;
+            // A small boundary discrepancy can be reconciled, but a large
+            // overlap or an entire reversed word indicates a bad match.
+            if (end > start + 0.15 || prev_offset + prev.words[i - 1].t0 >= start)
+                return false;
+            if (end > start)
+                prev.words[i - 1].t1 = start - prev_offset;
+        }
+        if (debug)
+            fprintf(stderr, "%s: overlap %.2f-%.2f s: %s, keep %zu/%zu left words, drop %zu/%zu right words\n", kTag,
+                    left, right, method, i, prev.words.size(), j, next.words.size());
+        prev.text.resize(a.prefix_end);
+        prev.ids.resize(a.token);
+        prev.lp.resize(a.token);
+        prev.words.resize(i);
+        next.text.erase(0, b.suffix_start);
+        next.ids.erase(next.ids.begin(), next.ids.begin() + b.token);
+        next.lp.erase(next.lp.begin(), next.lp.begin() + b.token);
+        next.words.erase(next.words.begin(), next.words.begin() + j);
+        return true;
+    };
+    for (const auto& c : candidates)
+        if (apply(c.i, c.j, "word alignment"))
+            return true;
+
+    // If both decodes have silence around the middle, there is no duplicated
+    // speech to align. Leave a margin for differences in timestamp placement.
+    auto silence_cut = [](const std::vector<word_time>& words, double offset, double at, size_t& i) {
+        i = 0;
+        while (i < words.size() && offset + words[i].t1 <= at - 0.1)
+            i++;
+        return i == words.size() || offset + words[i].t0 >= at + 0.1;
+    };
+    size_t i, j;
+    if (silence_cut(prev.words, prev_offset, center, i) && silence_cut(next.words, next_offset, center, j))
+        return apply(i, j, "shared silence");
+    return false;
+}
+
+bool stitch_overlaps(const model& m, std::vector<std::vector<decoded_piece>>& batches, bool debug) {
+    decoded_piece* prev = nullptr;
+    for (auto& batch : batches) {
+        for (auto& piece : batch) {
+            if (prev && !stitch_overlap(m, *prev, piece, debug))
+                return false;
+            prev = &piece;
+        }
+    }
+    return true;
+}
+
 // #746: chunks are decoded independently with the same prompt, so a chunk that starts in the middle of a
 // sentence (the cut fell into a pause) starts with a capital: "in einem Netzwerk, Das hieß". Where the text
 // before a cut does not end a sentence and the text after it starts with a capital, decode
 // [cut - lead, cut + tail] once more with the same prompt and decoder settings, find the word after the cut
-// there (anchored by the word before it, core/boundary_casing.h) and take its letter case. Nothing else
+// there (anchored by the surrounding words, core/boundary_casing.h) and take its letter case. Nothing else
 // changes: the words, their timestamps and the token log-probs stay those of the chunk decode; the first
 // token's id is swapped for its recased spelling when the vocabulary has it. Ambiguity = no change.
 void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, const std::vector<int32_t>& prompt,
@@ -2988,7 +3330,11 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
                         bc::ends_sentence(prev.text) ? "sentence end" : "no capital");
             continue;
         }
-        const std::string old_word = bc::first_word(next.text), prev_word = bc::last_word(prev.text);
+        const auto next_words = bc::split_words(next.text), prev_words = bc::split_words(prev.text);
+        if (next_words.empty() || prev_words.empty())
+            continue;
+        const auto& old_word = next_words.front();
+        const auto& prev_word = prev_words.back();
         const auto t0 = std::chrono::steady_clock::now();
         const int a = std::max(0, next.a - (int)(c->boundary_lead_s * hp.sample_rate));
         const int b = std::min(n, next.a + (int)(c->boundary_tail_s * hp.sample_rate));
@@ -3002,7 +3348,7 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
             continue;
         }
         const std::string overlap = detok(c->m, ids);
-        const std::string new_word = bc::adopt_boundary_casing(old_word, prev_word, bc::split_words(overlap));
+        const std::string new_word = bc::adopt_boundary_casing(next_words, prev_words, bc::split_words(overlap));
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (log)
             fprintf(stderr, "%s: boundary %.2f s: '%s' | '%s' -> '%s' (overlap %.2f-%.2f s, %.0f ms: %s)\n", kTag,
@@ -3036,7 +3382,7 @@ void repair_boundary_casing(cohere_v2_context* c, const float* samples, int n, c
 }
 
 cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vector<decoded_piece>>& batches,
-                                  const std::string& lang, bool want_words) {
+                                  const std::string& lang, bool want_words, bool overlapping = false) {
     std::vector<int32_t> all_ids;
     std::vector<float> all_lp;
     std::vector<std::string> texts;
@@ -3047,6 +3393,8 @@ cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vect
         for (const auto& st : batch) {
             if (!st.text.empty())
                 texts.push_back(st.text);
+            if (overlapping)
+                offset_s = st.a / (double)hp.sample_rate;
             for (const auto& w : st.words)
                 words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
             if (!st.align_error.empty())
@@ -3158,6 +3506,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     };
     c->boundary_lead_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_LEAD", c->boundary_lead_s);
     c->boundary_tail_s = env_seconds("CRISPASR_COHERE_V2_BOUNDARY_TAIL", c->boundary_tail_s);
+    c->overlap_s = env_seconds("CRISPASR_COHERE_V2_OVERLAP", c->overlap_s);
     // Defaults measured on Metal (M1, docs/cohere_v2/results-2026-11-27-metal): direct subsampling convs,
     // GQA broadcast and 8-chunk batched decode are the fastest combination there (25 s: -22%, 153 s:
     // -50%) with identical F16/Q8_0 output. CPU (x86 AVX512, 2026-11-28): direct conv + encoder flash +
@@ -3235,7 +3584,8 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
             } else if (head->load(path_head, c->backend_cpu, c->m.hp.enc_d, c->m.hp.vocab, teacher_sha, tokenizer_sha,
                                   err)) {
                 c->spec_head = std::move(head);
-                fprintf(stderr, "%s: loaded local spec-head (CPU, shadow only)\n", kTag);
+                fprintf(stderr, "%s: loaded local spec-head (CPU%s)\n", kTag,
+                        env_on("CRISPASR_COHERE_V2_SPEC_DECODE") ? "" : ", shadow only");
             } else {
                 fprintf(stderr, "%s: spec-head unavailable: %s\n", kTag, err.c_str());
             }
@@ -3458,7 +3808,11 @@ extern "C" bool cohere_v2_spec_external(struct cohere_v2_context* c, const float
     draft.tag = "spec-external";
     draft.external_result = result;
     auto encode = [&](const std::string& str) {
-        return core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), c->m.spm_tok2id, c->m.merge_rank);
+        const auto& m = c->m;
+        auto ids = core_spm_bpe::bpe_merge(cohere_v2_hotwords::metaspace(str), m.spm_tok2id, m.merge_rank);
+        if (m.hp.start_token != m.hp.bos && m.hp.start_token != m.hp.eos)
+            escape_start_space(ids, m.hp.start_token, m.vocab, m.spm_vocab_types, m.spm_tok2id);
+        return ids;
     };
     auto decode = [&](const core_spec_decode::Tokens& ids) {
         std::vector<std::string> pieces;
@@ -3511,7 +3865,10 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
         return std::chrono::duration<double, std::milli>(y - x).count();
     };
     const int clip_s = ctx->chunk_s > 0 ? std::min(ctx->chunk_s, hp.max_clip_s) : hp.max_clip_s;
-    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s);
+    const int overlap = want_words && n > clip_s * hp.sample_rate
+                            ? std::min((int)(ctx->overlap_s * hp.sample_rate), clip_s * hp.sample_rate / 4)
+                            : 0;
+    const auto spans = chunks(samples, n, hp.sample_rate, clip_s, hp.chunk_search_s, overlap);
     // CRISPASR_COHERE_V2_BATCH=N: encode N chunks, then decode them together (greedy, eager attention only).
     // N = 1 runs mel -> encoder -> decode per chunk exactly as before.
     const size_t group =
@@ -3527,15 +3884,16 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     auto head_widths = spec_widths(std::getenv("CRISPASR_COHERE_V2_SPEC_HEAD_K"), std::min(hp.max_length, hp.max_ctx));
     if (!head_widths.empty() &&
         (ctx->batch != 1 || ctx->params.beam_size > 1 || ctx->frequency_penalty > 0 || !ctx->hotword_trie.empty() ||
-         lang != "en" || md != "verbatim" || !ctx->spec_head || !ctx->spec_head->ready() || !ctc_widths.empty())) {
+         md != "verbatim" || !ctx->spec_head || !ctx->spec_head->supports(lang) || !ctc_widths.empty())) {
         fprintf(stderr,
-                "%s: spec-head skipped: requires a matching local head, batch=1, plain EN verbatim, "
+                "%s: spec-head skipped: requires a matching local head, batch=1, plain EN/DE verbatim, "
                 "and no alignment draft\n",
                 kTag);
         head_widths.clear();
     }
     const bool want_head_shadow = !head_widths.empty();
     const bool want_ctc_shadow = !ctc_widths.empty();
+    const int decode_width = spec_decode_width(ctx, want_words, lang, md, spans.size());
     const int n_batches = (int)((spans.size() + group - 1) / group);
     int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
     // Step-cache and single-sequence K-step allocate directly, outside allocate_graph.
@@ -3557,7 +3915,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     }
     const int mel_threads = workers > 1 ? threads : 0;
     auto run_batch = [&](cohere_v2_context* c, size_t g0, std::vector<decoded_piece>& result) {
-        auto encode = [&](chunk_state& st) {
+        auto encode = [&](chunk_state& st, bool retry = false) {
             const auto t0 = clk::now();
             st.mel = compute_mel(c->m, samples + st.a, st.b - st.a, st.T, mel_threads);
             const auto t1 = clk::now();
@@ -3586,7 +3944,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 if (!st.ctc_ready)
                     fprintf(stderr, "%s: spec-ctc skipped: unusable collapsed or retokenized draft\n", kTag);
             }
-            if (ok && want_head_shadow) {
+            if (ok && (want_head_shadow || (decode_width && !retry))) {
                 // The original head reads the already materialized final RMSNorm
                 // encoder output, before the decoder projection; no extra teacher
                 // encoder pass, no change to alignment head/timestamp behavior.
@@ -3613,7 +3971,7 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             return ok;
         };
         auto decode_part = [&](chunk_state& st) {
-            if (!encode(st))
+            if (!encode(st, true))
                 return false;
             double replay_ms = 0;
             const auto t0 = clk::now();
@@ -3635,10 +3993,33 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             if (group == 1) {
                 double replay_ms = 0;
                 const auto t_dec = clk::now();
-                if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
-                            &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr))
+                const char* fallback = nullptr;
+                if (decode_width) {
+                    if (!st.ctc_ready || st.ctc_draft.ids.empty()) {
+                        fallback = st.ctc_ready ? "empty" : "invalid";
+                    } else if (!decode_spec_head(c, st, prompt, decode_width)) {
+                        free_workspace(c);
+                        fallback = "verify";
+                    }
+                }
+                if ((!decode_width || fallback) &&
+                    !greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
+                            &replay_ms, st.ctc_ready && !decode_width ? &st.ctc_draft : nullptr))
                     return false;
-                st.dec_ms = ms(t_dec, clk::now()) - replay_ms;
+                st.dec_ms = ms(t_dec, clk::now()) - replay_ms + (decode_width ? st.ctc_draft.draft_ms : 0);
+                if (fallback) {
+                    // Counts describe the completed ordinary greedy loop only.
+                    // Failed verification work is charged to elapsed decode time.
+                    int limit = std::min(hp.max_length, hp.max_ctx) - (int)prompt.size();
+                    if (c->params.max_new_tokens > 0)
+                        limit = std::min(limit, c->params.max_new_tokens);
+                    const bool eos = (int)st.ids.size() < limit;
+                    fprintf(stderr,
+                            "%s: spec-decode fallback K=%d reason=%s tokens=%zu forwards=%zu accepted=0 proposed=0 "
+                            "corrections=0 eos=%d draft_tokens=%zu draft_ms=%.3f\n",
+                            kTag, decode_width, fallback, st.ids.size(), st.ids.size() - (!eos && !st.ids.empty()),
+                            (int)eos, st.ctc_draft.ids.size(), st.ctc_draft.draft_ms);
+                }
             }
         }
         if (group > 1) {
@@ -3759,6 +4140,22 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     });
     if (failed.load())
         return nullptr;
+    if (overlap > 0) {
+        if (stitch_overlaps(ctx->m, batches, ctx->debug))
+            return assemble_result(hp, batches, lang, want_words, true);
+        fprintf(stderr, "%s: overlap alignment failed; retrying with non-overlapping chunks\n", kTag);
+        // The speculative merge is discarded in full. Keep the existing path
+        // available when reliable word times or compatible token cuts are absent.
+        batches.clear();
+        extra.clear();
+        struct restore_overlap {
+            float& value;
+            float saved;
+            ~restore_overlap() { value = saved; }
+        } restore{ctx->overlap_s, ctx->overlap_s};
+        ctx->overlap_s = 0;
+        return cohere_v2_transcribe_with_timestamps(ctx, samples, n, language, mode, word_timestamps);
+    }
     if (ctx->boundary_fix)
         repair_boundary_casing(ctx, samples, n, prompt, batches);
     return assemble_result(hp, batches, lang, want_words);

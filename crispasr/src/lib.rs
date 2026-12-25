@@ -5376,7 +5376,7 @@ impl ChatSession {
     /// not fit the context window. Clears the session's conversation. Greedy
     /// replies can differ in wording from the one-by-one call, because
     /// batched arithmetic rounds differently. Fails for a model with a
-    /// recurrent or sliding-window cache.
+    /// recurrent cache.
     pub fn generate_many(
         &self,
         messages: &[ChatMessage],
@@ -5384,27 +5384,81 @@ impl ChatSession {
         params: &ChatGenerateOptions,
     ) -> Result<Vec<Option<String>>, ChatError> {
         let msgs = raw_messages(messages)?;
+        self.many_raw(
+            msgs.raw.len(),
+            params,
+            "crispasr_chat_generate_many failed",
+            |gp, out, err| unsafe {
+                crispasr_sys::crispasr_chat_generate_many(
+                    self.handle,
+                    msgs.raw.as_ptr(),
+                    msgs.raw.len(),
+                    parallel,
+                    gp,
+                    out,
+                    err,
+                )
+            },
+        )
+    }
+
+    /// [`Self::generate_many`] for raw prompts, each continued with no chat
+    /// template as by [`Self::complete_stream_with_options`]: special tokens
+    /// written in a prompt are parsed as such, so text from users must not be
+    /// pasted in unescaped. Fails for an empty prompt.
+    pub fn complete_many<S: AsRef<str>>(
+        &self,
+        prompts: &[S],
+        parallel: i32,
+        params: &ChatGenerateOptions,
+    ) -> Result<Vec<Option<String>>, ChatError> {
+        let owned = prompts
+            .iter()
+            .map(|p| CString::new(p.as_ref()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| ChatError::Failed(format!("prompt NUL: {e}")))?;
+        let ptrs: Vec<*const c_char> = owned.iter().map(|p| p.as_ptr()).collect();
+        self.many_raw(
+            ptrs.len(),
+            params,
+            "crispasr_chat_complete_many failed",
+            |gp, out, err| unsafe {
+                crispasr_sys::crispasr_chat_complete_many(
+                    self.handle,
+                    ptrs.as_ptr(),
+                    ptrs.len(),
+                    parallel,
+                    gp,
+                    out,
+                    err,
+                )
+            },
+        )
+    }
+
+    /// Shared body of the batched entry points: `call` makes the native call,
+    /// which fills its `out` with `n` strings to free.
+    fn many_raw<C>(
+        &self,
+        n: usize,
+        params: &ChatGenerateOptions,
+        fallback: &str,
+        call: C,
+    ) -> Result<Vec<Option<String>>, ChatError>
+    where
+        C: FnOnce(
+            *const crispasr_sys::CrispasrChatGenerateParams,
+            *mut *mut c_char,
+            *mut crispasr_sys::CrispasrChatError,
+        ) -> i32,
+    {
         let gp = params.to_raw()?;
         self.token_failed.set(false);
-        let mut out: Vec<*mut c_char> = vec![std::ptr::null_mut(); msgs.raw.len()];
+        let mut out: Vec<*mut c_char> = vec![std::ptr::null_mut(); n];
         let mut err = crispasr_sys::CrispasrChatError::default();
-        let rc = unsafe {
-            crispasr_sys::crispasr_chat_generate_many(
-                self.handle,
-                msgs.raw.as_ptr(),
-                msgs.raw.len(),
-                parallel,
-                &gp.params,
-                out.as_mut_ptr(),
-                &mut err,
-            )
-        };
+        let rc = call(&gp.params, out.as_mut_ptr(), &mut err);
         if rc != 0 {
-            return Err(ChatError::from_raw(
-                &err,
-                rc,
-                "crispasr_chat_generate_many failed",
-            ));
+            return Err(ChatError::from_raw(&err, rc, fallback));
         }
         Ok(out
             .into_iter()

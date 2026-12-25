@@ -250,7 +250,7 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "mosstts-local" || name == "moss-tts-local-transformer")
         return crispasr_make_moss_tts_local_backend();
     if (name == "moss-tts" || name == "moss_tts" || name == "mosstts" || name == "moss-tts-v1.5" ||
-        name == "moss-tts-delay")
+        name == "moss-tts-delay" || name == "moss-voicegenerator")
         return crispasr_make_moss_tts_backend();
     if (name == "orpheus" || name == "orpheus-tts" || name == "orpheus3b" || name == "kartoffel-orpheus" ||
         name == "kartoffel_orpheus" || name == "kartoffel-orpheus-de-natural" ||
@@ -1019,7 +1019,7 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "moss-transcribe";
     if (contains_ci("moss") && contains_ci("tts") && contains_ci("local"))
         return "moss-tts-local";
-    if (contains_ci("moss") && contains_ci("tts"))
+    if (contains_ci("moss") && (contains_ci("tts") || contains_ci("voicegenerator")))
         return "moss-tts";
     if (contains_ci("moss") && contains_ci("audio"))
         return "moss-audio";

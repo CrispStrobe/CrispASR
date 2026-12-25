@@ -1411,7 +1411,7 @@ extern "C" float* mini_omni2_synthesize(struct mini_omni2_context* ctx, const ch
     const int d = hp.llm_hidden;
 
     // Tokenize text via GPT-2 byte-level BPE
-    std::vector<int32_t> text_tokens = core_bpe::tokenize_simple(m.token_to_id, m.merge_rank, text);
+    std::vector<int32_t> text_tokens = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, text);
     if (text_tokens.empty()) {
         fprintf(stderr, "mini_omni2: tokenization produced 0 tokens\n");
         return nullptr;

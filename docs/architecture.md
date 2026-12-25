@@ -1483,6 +1483,10 @@ decoded by a **1.6B pure-transformer codec** to 24 kHz mono.
   residual LFQ with cosine-sim argmax) encodes the reference to codes, which are
   delay-pattern-spliced into the prompt's reference block. The 4B `MossTTSLocal`
   variant (48 kHz stereo, depth-transformer) is a follow-up.
+- **MOSS-VoiceGenerator** is the same architecture with a Qwen3-1.7B backbone
+  and 16 codebooks, prompted with a voice description. The runtime recognizes it
+  by that shape and takes its authors' sampling (audio 1.5 / 0.6 / 50, repetition
+  penalty 1.1), where the penalty counts codebooks 2 to 16 together.
 
 ### omnivoice
 

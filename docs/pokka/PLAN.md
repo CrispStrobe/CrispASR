@@ -329,12 +329,20 @@ text-analysis sources exactly as pyopenjtalk-plus 0.4.1.post11 vendors them (sdi
 = openjtalk.pyx (MeCab / NJD glue, symbol and numeral handling, unknown-katakana restore, pre-chaining rules,
 detailed lattice) + the Python layer (pre-normalizers, apply_postprocessing: 何 reading incl. its random-forest model
 generated from the pinned ONNX files, context readings (62 rules), old provinces, loanword kana, Unihan readings,
-accent retreat / chaining, iteration marks). Parity target: pyopenjtalk-plus WITHOUT Sudachi (homograph pass off:
-0.3 % of spans differ; Sudachi word readings for unknown kanji: 2/18807 spans). Staged oracle (MeCab features, NJD,
-labels, tokens; tools/pokka_ja_parity.py): 18807/18807 Japanese Wikipedia spans and 135/135 targeted spans
-(tests/data/pokka_ja/targeted_sentences.txt) identical with every pass enabled; end-to-end Frontend.encode("ja")
-5145/5145 sentences identical to the upstream engine path. Dictionary: pokka-ja-dict.gguf companion
-(tools/make_pokka_ja_dict.py, per-file sha256 pins), extracted once and hash-checked by the runtime.
+accent retreat / chaining, iteration marks) and Sudachi (modify_kanji_yomi incl. its MeCab-candidate accent
+recomputation; Sudachi word readings in read_unknown_kanji). Sudachi itself: src/pokka_ja_sudachi.* ports SudachiPy
+0.7.0 / sudachi.rs mode C (block-format system.dic, double-array trie, input plugins with offset mapping, lattice,
+MeCab + simple OOV, JoinNumeric, JoinKatakanaOov); its per-character NFKC/lowercase table is generated from
+SudachiPy's own TextNormalizer (tools/gen_pokka_ja_sudachi_norm.py). Sudachi parity (tests/pokka-ja-sudachi-dump vs
+SudachiPy, surface + reading_form + normalized input): 34881/34881 lines (Wikipedia sentences, spans, ー-stripped
+sentences, 6026 random stress strings hitting every plugin). Parity target: pyopenjtalk.extract_fullcontext(span)
+with upstream's defaults. Staged oracle (MeCab features, NJD, labels, tokens; tools/pokka_ja_parity.py): 18807/18807
+Japanese Wikipedia spans (89 of them changed by Sudachi, 33 with the accent recomputation, 2 with Sudachi
+unknown-kanji words) and 164/164 targeted spans (tests/data/pokka_ja/targeted_sentences.txt) identical;
+end-to-end Frontend.encode("ja") 5145/5145 sentences identical to the unpatched upstream engine (87 differ without
+the Sudachi companion). Companions: pokka-ja-dict.gguf + pokka-ja-sudachi.gguf (tools/make_pokka_ja_dict.py
+--kind openjtalk|sudachi, per-file sha256 pins), extracted once and hash-checked by the runtime on the first
+Japanese text.
 
 ## Frontend (multilingual, 2026-12-24)
 

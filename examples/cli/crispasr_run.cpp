@@ -249,8 +249,25 @@ static void crispasr_warn_translate_history_ignored(const char* what) {
 // translator taking earlier (source, translation) pairs as PFML3 history
 // (`--translate-history`); left empty for the presets that have none.
 // `batch` (optional) is set to the same translation for many texts at once,
-// up to `n_parallel` in shared decodes; it stays empty for PLaMo.
+// up to `n_parallel` in shared decodes.
 using crispasr_batch_translate_fn = std::function<std::vector<std::string>(const std::vector<std::string>&, int)>;
+
+// The replies of a batched call as translations; empty (the caller then goes
+// one by one) when it failed. Frees `raw`.
+static std::vector<std::string> crispasr_batch_translations(int32_t rc, const crispasr_chat_error& e,
+                                                            std::vector<char*>& raw) {
+    std::vector<std::string> outs;
+    if (rc != 0) {
+        fprintf(stderr, "crispasr: warning: --translate-batch failed (%s); translating one by one\n", e.message);
+        return outs;
+    }
+    for (char* r : raw) {
+        outs.push_back(r ? crispasr_translate_llm_clean(r) : std::string());
+        crispasr_chat_string_free(r);
+    }
+    return outs;
+}
+
 static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
     const std::string& model, const std::string& preset_in, const std::string& src, const std::string& tgt,
     const crispasr_plamo::options& plamo_opts, int n_threads, bool use_gpu, int n_ctx, int max_tokens,
@@ -322,6 +339,26 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
         };
         if (with_history)
             *with_history = fn;
+        if (batch) {
+            *batch = [llm, src, tgt, plamo_opts, max_tokens](const std::vector<std::string>& texts, int n_parallel) {
+                std::vector<std::string> prompts;
+                std::vector<const char*> ptrs;
+                for (const std::string& t : texts)
+                    prompts.push_back(crispasr_plamo::translate_prompt(t, src, tgt, plamo_opts));
+                for (const std::string& p : prompts)
+                    ptrs.push_back(p.c_str());
+                crispasr_chat_generate_params gp;
+                crispasr_chat_generate_params_default(&gp);
+                gp.max_tokens = max_tokens;
+                gp.temperature = 0.0f; // as above
+                gp.repeat_penalty = 1.0f;
+                std::vector<char*> raw(texts.size(), nullptr);
+                crispasr_chat_error e{};
+                const int32_t rc =
+                    crispasr_chat_complete_many(llm, ptrs.data(), ptrs.size(), n_parallel, &gp, raw.data(), &e);
+                return crispasr_batch_translations(rc, e, raw);
+            };
+        }
         return [fn](const std::string& text, const crispasr::lt_sink::progress_fn& progress) {
             return fn(text, {}, progress);
         };
@@ -346,17 +383,9 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
             gp.repeat_penalty = 1.0f;
             std::vector<char*> raw(texts.size(), nullptr);
             crispasr_chat_error e{};
-            std::vector<std::string> outs;
-            if (crispasr_chat_generate_many(llm, msgs.data(), msgs.size(), n_parallel, &gp, raw.data(), &e) != 0) {
-                fprintf(stderr, "crispasr: warning: --translate-batch failed (%s); translating one by one\n",
-                        e.message);
-                return outs; // empty: the caller falls back
-            }
-            for (char* r : raw) {
-                outs.push_back(r ? crispasr_translate_llm_clean(r) : std::string());
-                crispasr_chat_string_free(r);
-            }
-            return outs;
+            const int32_t rc =
+                crispasr_chat_generate_many(llm, msgs.data(), msgs.size(), n_parallel, &gp, raw.data(), &e);
+            return crispasr_batch_translations(rc, e, raw);
         };
     }
     return [llm, prompt, max_tokens](const std::string& text, const crispasr::lt_sink::progress_fn& progress) {
@@ -6932,7 +6961,10 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 fprintf(stderr,
                         "crispasr: warning: --translate-batch is ignored: the '%s' translator works on one "
                         "segment at a time\n",
-                        seg_tr->translator.with_history ? "PLaMo 3" : seg_tr->translator.name.c_str());
+                        seg_tr->translator.name.c_str());
+            else if (seg_tr->history_pairs > 0)
+                fprintf(stderr, "crispasr: warning: --translate-batch is ignored with --translate-history, which needs "
+                                "the previous translations\n");
             else
                 seg_tr->batch = params.translate_batch;
         }

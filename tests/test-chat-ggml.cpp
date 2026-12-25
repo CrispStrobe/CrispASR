@@ -715,6 +715,54 @@ TEST_CASE("CRISPASR_CHAT_REUSE_OUTPUT does not change greedy output", "[chat][gg
     REQUIRE(run("1") == off);
 }
 
+// Raw prompts have no template, so this also runs with a model that has none
+// (PLaMo 3 Translate, whose cache has a sliding window).
+TEST_CASE("crispasr_chat_complete_many continues each raw prompt on its own", "[chat][gguf]") {
+    const char* model = test_model_path();
+    if (!model) {
+        SKIP("CRISPASR_CHAT_TEST_MODEL not set; skipping complete_many");
+    }
+    const std::vector<const char*> prompts = {
+        "The three primary colours are red, green and", "One, two, three, four, five, six,",
+        "Monday, Tuesday, Wednesday, Thursday,", "The capital of France is the city of"};
+    const size_t n = prompts.size();
+    crispasr_chat_generate_params gp;
+    crispasr_chat_generate_params_default(&gp);
+    gp.temperature = 0.0f;
+    gp.repeat_penalty = 1.0f;
+    gp.max_tokens = 12;
+    crispasr_chat_error err{};
+    crispasr_chat_session_t s = open_session(model, /*n_ctx=*/1024, /*n_batch=*/512);
+
+    std::vector<std::string> single(n);
+    for (size_t i = 0; i < n; ++i) {
+        REQUIRE(crispasr_chat_complete_stream(
+                    s, prompts[i], &gp,
+                    [](const char* chunk, void* user) { *static_cast<std::string*>(user) += chunk; }, &single[i],
+                    &err) == 0);
+    }
+    for (int parallel : {1, 3}) {
+        std::vector<char*> out(n, nullptr);
+        REQUIRE(crispasr_chat_complete_many(s, prompts.data(), n, parallel, &gp, out.data(), &err) == 0);
+        size_t same = 0;
+        for (size_t i = 0; i < n; ++i) {
+            REQUIRE(out[i] != nullptr);
+            INFO("parallel " << parallel << ", prompt " << i << ": " << out[i] << " / " << single[i]);
+            same += out[i] == single[i];
+            crispasr_chat_string_free(out[i]);
+        }
+        REQUIRE(same >= (parallel == 1 ? n : n - 1)); // batched arithmetic may tip a near-tie
+    }
+
+    const char* bad[] = {prompts[0], ""};
+    char* out[2] = {nullptr, nullptr};
+    REQUIRE(crispasr_chat_complete_many(s, bad, 2, 2, &gp, out, &err) == 21);
+    REQUIRE((out[0] == nullptr && out[1] == nullptr));
+    REQUIRE(crispasr_chat_complete_many(s, nullptr, 2, 2, &gp, out, &err) == 1);
+    REQUIRE(crispasr_chat_complete_many(s, nullptr, 0, 2, &gp, nullptr, &err) == 0);
+    crispasr_chat_close(s);
+}
+
 TEST_CASE("crispasr_chat_generate_many answers each message on its own", "[chat][gguf]") {
     const char* model = test_model_path();
     if (!model) {

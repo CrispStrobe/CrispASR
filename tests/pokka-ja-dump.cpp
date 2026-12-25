@@ -1,7 +1,7 @@
 // pokka-ja-dump: one Japanese span per input line -> one JSON line with the stages tools/pokka_ja_parity.py compares
 // against the pyopenjtalk-plus oracle: {"span", "mecab", "v_njd", "v_labels", "v_tokens"[, "f_njd", "f_labels",
 // "f_tokens"]} ("v" = use_vanilla, "f" = full post-processing; the f stages are emitted once ported).
-//   pokka-ja-dump <open_jtalk dictionary dir> <spans.txt> [--full]
+//   pokka-ja-dump <open_jtalk dictionary dir> <spans.txt> [--full] [--sudachi <dir>]
 #include "pokka_ja.h"
 
 #include "../examples/json.hpp"
@@ -22,13 +22,20 @@ static nlohmann::json njd(const std::vector<pokka_ja::Feature>& fs) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <dict dir> <spans.txt> [--full]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <dict dir> <spans.txt> [--full] [--sudachi <dir>]\n", argv[0]);
         return 2;
     }
-    const bool full = argc > 3 && !std::strcmp(argv[3], "--full");
+    bool full = false;
+    const char* sudachi = nullptr;
+    for (int i = 3; i < argc; i++) {
+        if (!std::strcmp(argv[i], "--full"))
+            full = true;
+        else if (!std::strcmp(argv[i], "--sudachi") && i + 1 < argc)
+            sudachi = argv[++i];
+    }
     pokka_ja::Analyzer a;
     std::string err;
-    if (!a.load(argv[1], &err)) {
+    if (!a.load(argv[1], &err) || (sudachi && !a.load_sudachi(sudachi, &err))) {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }

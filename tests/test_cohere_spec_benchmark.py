@@ -29,6 +29,11 @@ class TestParser(unittest.TestCase):
     def pair(self, row=ROW, base=PHASE, shadow_phase=PHASE, tag="spec-oracle"):
         return bench.measure_pair(arm(base), arm(shadow_phase + row), 4, tag, 1, False)
 
+    def test_real_decode_must_not_contaminate_shadow(self):
+        unexpected = PHASE + "cohere_v2: spec-decode K=4 tokens=2\n"
+        self.assertFalse(self.pair(base=unexpected)["pass"])
+        self.assertFalse(self.pair(shadow_phase=unexpected)["pass"])
+
     def test_exact_oracle(self):
         r = self.pair()
         self.assertTrue(r["pass"])
@@ -187,6 +192,7 @@ class TestNativeRun(unittest.TestCase):
                 output = root / f"{draft}-{fail}"
                 env = dict(os.environ)
                 env.pop("FAKE_FAIL", None)
+                env["CRISPASR_COHERE_V2_SPEC_DECODE"] = "8"
                 if fail:
                     env["FAKE_FAIL"] = "1"
                 extra = ["--head", str(model)] if draft == "head" else []
@@ -194,6 +200,7 @@ class TestNativeRun(unittest.TestCase):
                                    capture_output=True, text=True, env=env, timeout=30)
                 self.assertEqual(p.returncode, int(fail), p.stderr)
                 report = json.loads((output / "report.json").read_text())
+                self.assertNotIn("CRISPASR_COHERE_V2_SPEC_DECODE", report["settings"]["env_numeric"])
                 self.assertEqual(report["pass"], not fail)
                 if draft == "head":
                     self.assertEqual(report["head"]["sha256"], bench.sha256(model))

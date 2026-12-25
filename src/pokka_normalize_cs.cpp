@@ -443,6 +443,8 @@ struct CsTables {
               R"((?:,\d+)?)\s*(km/h|m/s²|m/s|°C|℃|°|m²|m³|kWh|GHz|MHz|kHz|Hz|TB|GB|MB|KB|ms|km|cm|mm|kg|mg|ml|kW|dB|m|g|l|V))"),
           re_num("(-?" + ip() + R"()(?:,(\d+))?)") {
         const CsGender M = CsGender::Masc, F = CsGender::Fem;
+        // a table built once, after the regexes above
+        // cppcheck-suppress useInitializationList
         units = {
             {U"°C", {U"stupeň Celsia", U"stupně Celsia", U"stupňů Celsia", U"stupně Celsia", M}},
             {U"℃", {U"stupeň Celsia", U"stupně Celsia", U"stupňů Celsia", U"stupně Celsia", M}},

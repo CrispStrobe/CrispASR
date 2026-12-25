@@ -528,7 +528,8 @@ drafts. Not measured on a GPU.
 #### Translating a transcript in batches
 
 `--translate-batch N` translates up to N segments of a file's transcript in
-shared decodes (`crispasr_chat_generate_many` in the C API). Default 1.
+shared decodes (`crispasr_chat_generate_many` in the C API,
+`crispasr_chat_complete_many` for PLaMo 3). Default 1.
 
 ```bash
 crispasr -m model.gguf -f talk.wav -l en --tr-tl de \
@@ -552,8 +553,21 @@ Subtitles stay in order.
 
 The differences come from rounding in larger matrix products. Live translation
 works on one sentence at a time and gains nothing. Not measured on a GPU or
-with the 7B and 30B. Models with a recurrent or sliding-window cache fall back
-to one segment at a time.
+with the 7B and 30B. Models with a recurrent cache fall back to one segment at
+a time.
+
+PLaMo 3 Translate 0.8B Q4_K_M, same sentences and machine, one run each (N = 8:
+two):
+
+| N | Time | chrF | Worded differently from one by one | Peak RAM |
+|---|---|---|---|---|
+| one by one | 62.7 s | 65.2 | – | 1.1 GB |
+| 4 | 27.4 s | 65.3 | 2 | 1.1 GB |
+| 8 | 18.1 and 15.0 s | 65.4 | 6 | 1.1 GB |
+| 16 | 12.3 s | 65.2 | 8 | 1.2 GB |
+
+Context, glossary and style apply to every segment of a batch.
+`--translate-history` needs each previous translation, so it turns batching off.
 
 ### PLaMo 3 Translate
 

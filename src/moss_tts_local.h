@@ -11,7 +11,7 @@
 //   Backbone : Qwen3-4B (36L, 2560d, 32Q/8KV, head_dim 128, QK-norm, SwiGLU,
 //              RoPE NEOX 1e6, TIED embeddings). Input embed = text + Sum_k audio_k.
 //   Local    : 1-layer GPT2-style depth transformer (LayerNorm+bias, fused QKV,
-//              RoPE NEOX 1e6, SiLU MLP). Static KV of length n_vq+1 = 13 per frame.
+//              RoPE 1e6 on neighbouring pairs, SiLU MLP). Static KV of length n_vq+1 = 13 per frame.
 //   Heads    : text_lm_head (tied), 12 audio_lm_heads (tied), binary
 //              local_text_lm_head (continue=assistant_slot vs stop=audio_end).
 //   Codec    : MOSS-Audio-Tokenizer-v2 (48 kHz, 12 cb; companion GGUF, Phase 3).

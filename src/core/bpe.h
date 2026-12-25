@@ -19,12 +19,16 @@
 #pragma once
 
 #include <climits>
+#include <cstdio>
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include "unicode_categ.h"
 
 namespace core_bpe {
 
@@ -332,109 +336,166 @@ inline std::vector<int32_t> tokenize_spm_bpe(const std::unordered_map<std::strin
     return result;
 }
 
-// Qwen2/3's GPT-2 regex pre-tokenizer, with non-ASCII UTF-8 bytes kept in
-// letter runs. Unlike tokenize_simple(), this preserves terminal newlines and
-// splits punctuation/digits exactly where Qwen's tokenizer does.
-// max_digit_run: Qwen's \p{N} takes one digit (1); the Llama-3 regex that
-// granite-4 uses is \p{N}{1,3} (3). Otherwise the two patterns are the same.
+// The same tokenizer for a GGUF without a merge list. SentencePiece numbers its
+// pieces in merge order, so the id of the joined piece is the rank of the merge.
+// Unknown characters become their "<0xXX>" byte tokens, as in the original.
+inline std::vector<int32_t> tokenize_spm_vocab(const std::unordered_map<std::string, int32_t>& token_to_id,
+                                               const std::string& text) {
+    std::string norm;
+    norm.reserve(text.size() + text.size() / 4);
+    for (char ch : text) {
+        if (ch == ' ')
+            norm += "\xe2\x96\x81"; // U+2581
+        else
+            norm.push_back(ch);
+    }
+
+    struct sym {
+        size_t pos, len;
+        int prev, next;
+    };
+    std::vector<sym> syms;
+    for (size_t i = 0; i < norm.size();) {
+        const size_t pos = i;
+        core_unicode::utf8_next(norm.data(), norm.size(), i);
+        syms.push_back({pos, i - pos, (int)syms.size() - 1, (int)syms.size() + 1});
+    }
+    if (syms.empty())
+        return {};
+    syms.back().next = -1;
+
+    struct merge {
+        int32_t id;
+        int left, right;
+        size_t len;
+        bool operator<(const merge& o) const { return id != o.id ? id > o.id : left > o.left; }
+    };
+    std::priority_queue<merge> queue;
+    auto offer = [&](int left, int right) {
+        if (left < 0 || right < 0)
+            return;
+        const size_t len = syms[left].len + syms[right].len;
+        auto it = token_to_id.find(norm.substr(syms[left].pos, len));
+        if (it != token_to_id.end())
+            queue.push({it->second, left, right, len});
+    };
+    for (int i = 0; i + 1 < (int)syms.size(); i++)
+        offer(i, i + 1);
+    while (!queue.empty()) {
+        const merge m = queue.top();
+        queue.pop();
+        sym& l = syms[m.left];
+        sym& r = syms[m.right];
+        if (l.len == 0 || r.len == 0 || l.len + r.len != m.len)
+            continue; // one side has been merged since
+        l.len = m.len;
+        r.len = 0;
+        l.next = r.next;
+        if (r.next >= 0)
+            syms[r.next].prev = m.left;
+        offer(l.prev, m.left);
+        offer(m.left, l.next);
+    }
+
+    std::vector<int32_t> ids;
+    for (int i = 0; i >= 0; i = syms[i].next) {
+        auto it = token_to_id.find(norm.substr(syms[i].pos, syms[i].len));
+        if (it != token_to_id.end()) {
+            ids.push_back(it->second);
+            continue;
+        }
+        for (size_t k = 0; k < syms[i].len; k++) {
+            char name[8];
+            std::snprintf(name, sizeof(name), "<0x%02X>", (unsigned char)norm[syms[i].pos + k]);
+            auto byte = token_to_id.find(name);
+            if (byte != token_to_id.end())
+                ids.push_back(byte->second);
+        }
+    }
+    return ids;
+}
+
+// Qwen2/3's pre-tokenizer regex over Unicode codepoints:
+//   (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}|
+//    ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+// max_digit_run: Qwen's \p{N} takes one digit (1); the Llama-3 regex, which
+// granite-4 and LFM use too, is \p{N}{1,3} (3). Otherwise the two are the same.
+// The tokenizer's NFC step is not applied here.
 inline std::vector<std::string> qwen_pretokenize(const std::string& text, int max_digit_run = 1) {
+    struct sym {
+        size_t pos;
+        uint32_t cp;
+        uint8_t cat;
+    };
+    std::vector<sym> cps;
+    cps.reserve(text.size() + 1);
+    for (size_t i = 0; i < text.size();) {
+        const size_t pos = i;
+        const uint32_t cp = core_unicode::utf8_next(text.data(), text.size(), i);
+        cps.push_back({pos, cp, core_unicode::category(cp)});
+    }
+    const size_t n = cps.size();
+    cps.push_back({text.size(), 0, core_unicode::CAT_C});
+
+    auto letter = [&](size_t k) { return k < n && core_unicode::is_letter(cps[k].cat); };
+    auto number = [&](size_t k) { return k < n && core_unicode::is_number(cps[k].cat); };
+    auto space = [&](size_t k) { return k < n && core_unicode::is_space(cps[k].cat); };
+    auto newline = [&](size_t k) { return k < n && (cps[k].cp == '\r' || cps[k].cp == '\n'); };
+    auto lower = [&](size_t k) { return k < n && cps[k].cp < 0x80 ? std::tolower((int)cps[k].cp) : 0; };
+
     std::vector<std::string> out;
-    const size_t n = text.size();
-    auto is_letter = [](unsigned char c) { return std::isalpha(c) != 0 || c >= 0x80; };
-    auto is_digit = [](unsigned char c) { return std::isdigit(c) != 0; };
-    auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
-    auto is_nl = [](unsigned char c) { return c == '\r' || c == '\n'; };
     size_t i = 0;
+    auto take = [&](size_t end) {
+        out.push_back(text.substr(cps[i].pos, cps[end].pos - cps[i].pos));
+        i = end;
+    };
     while (i < n) {
-        const unsigned char c = (unsigned char)text[i];
-        if (c == '\'' && i + 1 < n) {
-            static const char* contractions[] = {"'s", "'t", "'re", "'ve", "'m", "'ll", "'d"};
-            bool matched = false;
-            for (const char* contraction : contractions) {
-                const size_t len = std::strlen(contraction);
-                if (i + len > n)
-                    continue;
-                bool equal = true;
-                for (size_t k = 0; k < len; ++k) {
-                    if (std::tolower((unsigned char)text[i + k]) != std::tolower((unsigned char)contraction[k])) {
-                        equal = false;
-                        break;
-                    }
-                }
-                if (equal) {
-                    out.push_back(text.substr(i, len));
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched)
+        if (cps[i].cp == '\'') {
+            const int a = lower(i + 1), b = lower(i + 2);
+            if (a == 's' || a == 't' || a == 'm' || a == 'd') {
+                take(i + 2);
                 continue;
-        }
-        {
-            size_t j = i;
-            if (j < n && !is_nl((unsigned char)text[j]) && !is_letter((unsigned char)text[j]) &&
-                !is_digit((unsigned char)text[j]))
-                ++j;
-            if (j < n && is_letter((unsigned char)text[j])) {
-                while (j < n && is_letter((unsigned char)text[j]))
-                    ++j;
-                out.push_back(text.substr(i, j - i));
-                i = j;
+            }
+            if ((a == 'r' && b == 'e') || (a == 'v' && b == 'e') || (a == 'l' && b == 'l')) {
+                take(i + 3);
                 continue;
             }
         }
-        if (is_digit(c)) {
-            size_t j = i + 1;
-            while (j < n && (int)(j - i) < max_digit_run && is_digit((unsigned char)text[j]))
+        size_t j = i;
+        if (!newline(j) && !letter(j) && !number(j))
+            ++j;
+        if (letter(j)) {
+            while (letter(j))
                 ++j;
-            out.push_back(text.substr(i, j - i));
-            i = j;
+            take(j);
             continue;
         }
-        {
-            size_t j = i;
-            if (text[j] == ' ')
+        if (number(i)) {
+            for (j = i + 1; number(j) && j - i < (size_t)max_digit_run;)
                 ++j;
-            const size_t punctuation_start = j;
-            while (j < n && !is_space((unsigned char)text[j]) && !is_letter((unsigned char)text[j]) &&
-                   !is_digit((unsigned char)text[j]))
-                ++j;
-            if (j > punctuation_start) {
-                while (j < n && is_nl((unsigned char)text[j]))
-                    ++j;
-                out.push_back(text.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)text[j]) && !is_nl((unsigned char)text[j]))
-                ++j;
-            if (j < n && is_nl((unsigned char)text[j])) {
-                while (j < n && is_nl((unsigned char)text[j]))
-                    ++j;
-                out.push_back(text.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        if (is_space(c)) {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)text[j]))
-                ++j;
-            // \s+(?!\S): a whitespace run followed by a non-space leaves its last
-            // space to the next piece ("  these" -> " ", " these"), as the
-            // Qwen2 / Llama-3 regex does. A lone space before a digit stays alone.
-            if (j < n && j - i >= 2)
-                --j;
-            out.push_back(text.substr(i, j - i));
-            i = j;
+            take(j);
             continue;
         }
-        out.push_back(text.substr(i, 1));
-        ++i;
+        j = cps[i].cp == ' ' ? i + 1 : i;
+        const size_t punctuation = j;
+        while (j < n && !space(j) && !letter(j) && !number(j))
+            ++j;
+        if (j > punctuation) {
+            while (newline(j))
+                ++j;
+            take(j);
+            continue;
+        }
+        // Only whitespace is left: up to its last newline, else all but the last
+        // character when a word follows, else all of it.
+        size_t last_newline = n;
+        for (j = i; space(j); ++j)
+            if (newline(j))
+                last_newline = j;
+        if (last_newline < n)
+            take(last_newline + 1);
+        else
+            take(j < n && j - i >= 2 ? j - 1 : j);
     }
     return out;
 }
@@ -448,6 +509,30 @@ inline std::vector<int32_t> tokenize_qwen(const std::unordered_map<std::string, 
         bpe_one(token_to_id, merge_rank, encoded, result);
     }
     return result;
+}
+
+// Text to be spoken, for the Qwen (1) and Llama-3 (3) tokenizers: trims it and
+// makes every run of spaces, tabs and newlines one space, as tokenize_simple()
+// does, then splits it exactly. tokenize_simple() splits on whitespace only, so
+// punctuation and digits merge into the word next to them: other ids than the
+// published Llama-3 tokenizer for 1-11 % of news sentences.
+inline std::vector<int32_t> tokenize_qwen_text(const std::unordered_map<std::string, int32_t>& token_to_id,
+                                               const std::unordered_map<std::string, int32_t>& merge_rank,
+                                               const std::string& text, int max_digit_run = 1) {
+    std::string clean;
+    clean.reserve(text.size());
+    bool gap = false;
+    for (char ch : text) {
+        if (ch == ' ' || ch == '\t' || ch == '\n') {
+            gap = !clean.empty();
+            continue;
+        }
+        if (gap)
+            clean.push_back(' ');
+        gap = false;
+        clean.push_back(ch);
+    }
+    return tokenize_qwen(token_to_id, merge_rank, clean, max_digit_run);
 }
 
 } // namespace core_bpe

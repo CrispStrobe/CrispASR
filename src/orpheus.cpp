@@ -972,7 +972,7 @@ static std::vector<int32_t> build_prompt_ids(orpheus_context* c, const std::stri
     } else {
         adapted = text;
     }
-    std::vector<int32_t> body = core_bpe::tokenize_simple(c->vocab.token_to_id, c->vocab.merge_rank, adapted);
+    std::vector<int32_t> body = core_bpe::tokenize_qwen_text(c->vocab.token_to_id, c->vocab.merge_rank, adapted, 3);
     std::vector<int32_t> out;
     out.reserve(body.size() + 6);
     out.push_back((int32_t)hp.audio_start);

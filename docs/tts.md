@@ -59,7 +59,8 @@ can reduce speech quality.
 | **`zonos3`** | Zyphra ZONOS3-Mini: 9 Gated-DeltaNet + 2 global-attention layers with Full AttnRes and a latent 64-expert top-2 MoE, 10x4096 delayed codes at 15 Hz, mossdual iSTFT codec. Multilingual. Runs Zyphra's published GGUFs unchanged. | 192-d speaker embeddings via `--voice <name>.embedding.npy` (or `--voice Imogen --voice-dir gguf/voices`); no voice = unconditioned | `gguf/backbone-ptq.gguf` (633 MB) + `gguf/zac-keep2.gguf` (431 MB) from `Zyphra/ZONOS3-Mini` |
 | **`arktts`** | Audio8-TTS-Realistic-0.6b (Edge0/Audio8-TTS). 28-layer Dual-AR backbone + 8-layer fast subnetwork predicting 10 acoustic codebooks, causal Snake + ConvNeXt vocoder producing 44.1 kHz audio. Chunked causal decoding bounds memory (<2.5 GB) for arbitrary durations. | Reference audio WAV (`--prompt ref.wav --context "ref text"`) | ~1.28 GB Q4_K / ~1.49 GB Q8_0 / ~1.88 GB F16 via `-m auto` |
 | **`moss-tts`** | MOSS-TTS-v1.5 (MossTTSDelay): Qwen3-8B backbone emitting 32 RVQ audio codebooks under a delay pattern, decoded by a 1.6B transformer codec. Needs the codec companion (`--codec-model`, or auto-downloaded/sibling). | Yes — `--voice ref.wav` (the codec encoder clones the reference speaker) | ~5 GB Q4_K backbone + ~3.5 GB F16 codec via `-m auto` |
-| **`moss-tts-local`** | MOSS-TTS-Local-Transformer-v1.5 (MossTTSLocal, 4B): Qwen3-4B backbone + a 1-layer local/depth transformer that autoregressively emits 12 RVQ codebooks per frame (RQ-Transformer; no delay pattern), decoded to 48 kHz stereo by MOSS-Audio-Tokenizer-v2 (downmixed to mono). Needs the codec companion (`--codec-model`, or auto-downloaded/sibling). | `--voice ref.wav --i-have-rights` (needs the encoder-carrying codec, `--codec-model moss-tts-local-v1.5-codec-enc.gguf`; the plain `-codec.gguf` is decode-only and falls back to the default voice) | ~9.1 GB F16 backbone + ~2.1 GB codec via `-m auto` (F16 is the reliable target; Q4_K long-form runs away) |
+| **`moss-voicegenerator`** | [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator) (1.7B, Apache-2.0, Chinese and English): makes up a voice from a description, `--instruct "Hearty tavern owner, deep and slightly gruff"`. Runs in the `moss-tts` backend with the same codec. Each run picks another voice for the same description; `--seed` repeats one. To keep a voice, save a clip and clone it with another backend. | No (described) | ~4.2 GB F16 + ~3.5 GB codec via `-m auto` |
+| **`moss-tts-local`** | MOSS-TTS-Local-Transformer-v1.5 (MossTTSLocal, 4B): Qwen3-4B backbone + a 1-layer local/depth transformer that autoregressively emits 12 RVQ codebooks per frame (RQ-Transformer; no delay pattern), decoded to 48 kHz stereo by MOSS-Audio-Tokenizer-v2 (downmixed to mono). Needs the codec companion (`--codec-model`, or auto-downloaded/sibling). | `--voice ref.wav --i-have-rights` (needs the encoder-carrying codec, `--codec-model moss-tts-local-v1.5-codec-enc.gguf`; the plain `-codec.gguf` is decode-only and falls back to the default voice) | ~9.1 GB F16 backbone + ~2.1 GB codec via `-m auto` (F16 is the reliable target; 2 of 32 test takes did not stop by themselves, which is how the model itself behaves, so cap long runs with `--tts-max-speech-tokens`. Q4_K ran away on long texts before a fix of 2026-12-24 and was not measured again) |
 | **`omnivoice`** | 600+ languages, selected with `-l` / `-tl` (or `"language"` on `/v1/audio/speech`) — see the language note below. Qwen3-0.6B backbone with masked iterative 8-codebook TTS (SoundStorm-style). Zero-shot voice cloning from reference audio. Supports finetunes (omnivoice-singing). | Yes (`--voice <wav> --ref-text "..."`) | ~1.2 GB F16 + ~400 MB tokenizer |
 | [`vibevoice-tts`](#vibevoice--realtime-streaming-tts) | Lowest-latency streaming TTS, designed for realtime. | Preset voice packs | ~636 MB via `-m auto` |
 | [`vibevoice-1.5b`](#vibevoice-15b--base-tts-with-wav-cloning) | Base VibeVoice TTS model with WAV cloning. | Yes (`CRISPASR_VIBEVOICE_VOICE_AUDIO=<wav>` or `--voice <wav>`) | ~1.6 GB via `-m auto` |
@@ -607,7 +608,7 @@ only cosyvoice3 acts on it today.
 |---|---|
 | **`cosyvoice3-tts`** | When the target language differs from the reference voice's language, mirrors upstream `frontend_cross_lingual`: the reference **transcript** is dropped from the LM prompt (and the LM's reference speech tokens with it) while the flow keeps the reference speech + mel for **timbre**. That is what stops a German sentence coming out with the English reference's accent. Same language (or no target) = plain zero-shot, unchanged. |
 | **`qwen3-tts`** | Sets the talker's explicit `codec_language_id` in the prefill instead of the model's auto ("nothink") path. Applies to preset voices, cloned voices and VoiceDesign alike. Languages come from the model's own `codec_language_names` table; one outside it prints a warning and falls back to auto. |
-| **`moss-tts` / `moss-tts-local`** | Fills the `- Language:` field of the generation prompt. |
+| **`moss-tts` / `moss-tts-local`** | Fills the `- Language:` field of the generation prompt. MOSS-VoiceGenerator has no such input and ignores it. |
 | **`kokoro`, `zonos`, `piper`** | Selects the eSpeak voice / G2P language. |
 | **`voxcpm2`, `f5-tts`, `vibevoice`, …** | Language-agnostic — they read the script of the input text itself, which is why they need no knob (and why voxcpm2 "just works" in #329). |
 
@@ -1364,8 +1365,13 @@ upstream does (pyopenjtalk-plus 0.4.1.post11 ported to C++ on the vendored Open 
 token ids identical on 5145 sentences, tools/pokka_ja_parity.py); it needs the Open JTalk dictionary companion
 `pokka-ja-dict.gguf` (~103 MB, [`cstr/pokka-ja-dict`](https://huggingface.co/cstr/pokka-ja-dict)), which the CLI
 fetches only for Japanese text (`--auto-download`, or an interactive yes) or which you point to with
-`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's optional Sudachi homograph
-pass is not ported (it changes 0.3 % of spans). Voice presets
+`CRISPASR_POKKA_JA_DICT`; placing it next to the model also works. pyopenjtalk-plus's Sudachi passes (homograph
+readings such as 風 カゼ / フウ, word readings for kanji Open JTalk lacks) use SudachiPy 0.7.0 ported to C++ and the
+second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA_SUDACHI`), fetched together with
+the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
+sentences differ). Both companions load only on the first Japanese text. Library users (C API sessions and every binding)
+pass each companion with `set_codec_path` (`crispasr_session_set_codec_path`), or use the variables / sibling
+files; only the CLI downloads. Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.
@@ -1375,6 +1381,8 @@ encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all fr
     --tts "In 2026, lightweight speech models can finally run locally." \
     -l en-GB --voice en-gb-m --seed 470 --tts-output pokka.wav
 ```
+
+WebAssembly builds leave Japanese out to stay small; `-DCRISPASR_POKKA_JA=ON` adds it.
 
 - `-l <lang>[-<VARIETY>]` — `de`, `pt-BR`, `ar-EG`, `en-GB`, …: the `<|lang|>` / `<|var|>` tokens and the default
   voice; `auto` (the default) detects the language once from the whole text (upstream: again for every chunk),

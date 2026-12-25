@@ -25,6 +25,7 @@ public:
     bool load(const char* path, ggml_backend_t cpu_backend, int input_dim, int vocab_size,
               const std::string& teacher_sha256, const std::string& tokenizer_sha256, std::string& error);
     bool ready() const;
+    bool supports(const std::string& language) const;
     void reset();
 
     // features[frames][input_dim], final encoder norm, contiguous frame-major.

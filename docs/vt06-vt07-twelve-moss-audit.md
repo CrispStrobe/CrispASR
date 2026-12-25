@@ -20,7 +20,22 @@
 | `twelve-demo-voice-q4_k` (VT04 mixed) | DE (`"Der schnelle braune Fuchs..."`) | **YES** | **`40`** (3.20 s, 0 OOR) | `322, 473` / `794, 447` | `37.93 s` (warm) | `2.59 GiB` |
 | `twelve-demo-voice-q8_0` | EN (`"The quick brown fox..."`) | **YES** | **`37`** (2.96 s, 0 OOR) | `470, 627` / `1012, 421` | `491.08 s` (swap) | `3.91 GiB` |
 
-VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EOS termination, and initial semantic codebook tokens (`470, 627` / `1012, 421`) while using `1.32 GiB` less peak RSS and avoiding swap on 8 GB hosts. CUDA/Metal remain explicitly unqualified until run.
+VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EOS termination, and initial semantic codebook tokens (`470, 627` / `1012, 421`) while using `1.32 GiB` less peak RSS and avoiding swap on 8 GB hosts. CUDA/Metal remain explicitly unqualified until run. These codes and frame counts predate the position-encoding fix below, so they no longer reproduce.
+
+- **F16 parity (2026-12-24, Linux x86_64, 4 vCPUs, CPU only)**: published F16 against the original at the pinned revision (hash-checked, computed in float32), three English texts:
+  - **A bug found and fixed, which also affected MOSS-TTS-Local v1.5**: the small transformer that writes the 12 codes of each frame rotated the wrong pairs of values for its position encoding (first half with second half; the original pairs neighbours). The first code of a frame was right and later ones drifted off. The GGUF files are not affected.
+  - With the fix, greedy generation gives the original's codes in all 188 frames (33, 79 and 76; 2,256 codes) and stops at the same frame. Before, no text got past its first frame.
+  - Prompt ids are the same (69, 83, 84). First-frame hidden state: largest difference 0.00003. Same continue/stop decision in 188/188 frames.
+- **Sampling, checked with MOSS-TTS-Local v1.5** (F16, 32 takes of one German and one English sentence, recommended settings, each take scored by the original code with the same weights):
+
+| | Codes the original's settings rule out | Takes that never stopped (cap 200 frames) |
+|---|---|---|
+| Before | 6,725 of 34,020 (20%) | 2 of 32 |
+| After | 0 of 34,440 | 2 of 32 |
+
+  After the fix the codes are also as likely under the original as its own would be on average (2.719 against 2.719 nats per code in German, 2.757 against 2.752 in English). In both takes that never stopped, the original too gives a stop chance near zero in every frame, so this is the model's behaviour. `--tts-max-speech-tokens` bounds such a take. Whisper understood nearly every take before and after, so the fix brings the voice closer to the original rather than making unclear speech clear.
+- **Fixed texts (F16, CPU, recommended sampling, seed 1)**, transcribed with Whisper tiny: 2.8, 5.2 and 4.4 s of speech. Transcript errors: `brown` as `round`; `Wait, you are` as `way you were`; `in` as `and`. The storm text is exact.
+- **Not checked**: Metal, CUDA, the Q8_0 and Q4_K files after the fix, and the voice presets.
 
 ## 2. VT07 — MOSS VoiceGenerator (`OpenMOSS-Team/MOSS-VoiceGenerator`)
 
@@ -32,3 +47,20 @@ VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EO
 - Ships as a single unsharded `model.safetensors` with the same `configuration_moss_tts.py` / `modeling_moss_tts.py` delay-transformer family already implemented in CrispASR's MOSS-TTS runtime.
 - Separate model lane from voice-cloning TTS: takes natural-language voice descriptions to generate synthetic reference audio (must keep EU AI Act Art. 50(4) synthetic-voice provenance/watermarking intact and expose zero emotion-recognition heads).
 - **Conversion & publication receipt (2026-12-21, VPS)**: converted via `models/convert-moss-tts-to-gguf.py` with **343/343** exact tensor accounting (`backbone: 310`, `audio_embed: 16`, `audio_head: 16`, `text_head: 1`) → `moss-voicegenerator-f16.gguf` (`3.94 GB`), published at [`cstr/MOSS-VoiceGenerator-GGUF`](https://huggingface.co/cstr/MOSS-VoiceGenerator-GGUF).
+- **F16 parity (2026-12-24, Linux x86_64, 4 vCPUs, CPU only)**, published F16 against the original in PyTorch float32, two English prompts and one Chinese:
+  - Prompt ids are the same, plus the audio-start token that the runtime appends and the original generates first. The Chinese prompt first came out two ids longer: the tokenizer took every non-ASCII byte for a letter, so `。` before a line break was split differently. Fixed for this model, MOSS-TTS v1.5 and MOSS-TTS-Local; the new splitter agrees with the published tokenizer's regex on 60,000 random texts of characters assigned up to Unicode 3.2.
+  - Fed the original's own codes for 60 steps per prompt: last hidden state cosine at least 0.9999998, largest logit difference 0.015, the same top choice in 180/180 text and 2,879/2,880 audio decisions.
+  - Free greedy generation with the model's repetition penalty of 1.1, 183 frames each: the English prompts give identical codes. The Chinese one is identical for 29 frames and then splits on a near-tie (17.7929 against 17.7923).
+  - Sampling: on the original's logits, 200,000 draws per case match its probabilities to 0.2 percentage points in six cases.
+- **Sampling defaults**: this model gets its authors' settings (1.5 / 0.6 / 50 / 1.1). Before, it ran with those of MOSS-TTS v1.5. The repetition penalty now counts codebooks 2 to 16 together, as in the original.
+- **Voice descriptions (F16, CPU, seed 7)**, transcribed with Whisper tiny:
+
+| Description | Median pitch | Length (speech) | Transcript |
+|---|---|---|---|
+| Tavern owner, loud and deep older man | 250 Hz | 12.9 s (4.2 s) | `stranger` heard as `strainer`, `tale` as `tail` |
+| Bright, high-pitched young girl | 381 Hz | 12.8 s (4.0 s) | `tale` heard as `tail` |
+| Clear, neutral | 179 Hz | 2.7 s (2.3 s) | exact |
+| Tired, hoarse old voice (Chinese) | 226 Hz | 5.9 s (3.9 s) | one wrong character (`妖` for `腰`) |
+
+  One take each, so this shows that the description changes the voice and the words come out, not how well a description is met. Takes can hold long pauses. Lengths vary a lot between seeds for the same text: 88 frames on average over 32 seeds here (standard deviation 26), 74 over 11 seeds of the original (25).
+- **Not checked**: Metal and CUDA, the Q8_0 and Q4_K files, and cloning a generated voice with another backend.

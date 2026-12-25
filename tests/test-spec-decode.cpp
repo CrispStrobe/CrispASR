@@ -1,4 +1,5 @@
 #include "../src/core/spec_decode.h"
+#include "../src/core/spec_external.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,7 +37,43 @@ static Stats check(const Tokens& target, const Tokens& draft, size_t k, size_t l
     return stats;
 }
 
+static void check_external_spaces() {
+    using namespace core_spec_external;
+    // The standalone space before "ändert" in de_de/test 1990 collided
+    // with decoder start. Only an explicit byte-space can replace it.
+    std::vector<std::string> vocab = {"<pad>", "das", "\xE2\x96\x81", "ändert", "<0x20>"};
+    std::vector<int64_t> types = {3, 1, 1, 1, 6};
+    std::unordered_map<std::string, int32_t> bpe = {{"<0x20>", 4}};
+    auto encode = [&](const std::string&) {
+        Tokens ids = {1, 2, 3};
+        escape_start_space(ids, 2, vocab, types, bpe);
+        return ids;
+    };
+    auto allowed = [](int32_t id) { return id == 1 || id == 3 || id == 4; };
+    auto decode = [](const Tokens& ids) { return ids == Tokens{1, 4, 3} ? "das ändert" : ""; };
+    Tokens out;
+    CHECK(retokenize(" das ändert ", 3, encode, allowed, decode, out));
+    CHECK((out == Tokens{1, 4, 3}));
+    CHECK(!retokenize("dasändert", 3, encode, allowed, decode, out) && out.empty());
+    CHECK(!retokenize("das ändert", 2, encode, allowed, decode, out) && out.empty());
+    CHECK(!retokenize("das ändert", 3, encode, [](int32_t id) { return id != 4; }, decode, out));
+    auto rejected = [&]() { return !retokenize("das ändert", 3, encode, allowed, decode, out) && out.empty(); };
+    types[2] = 3;
+    CHECK(rejected());
+    types[2] = 1;
+    types[4] = 1;
+    CHECK(rejected());
+    types[4] = 6;
+    bpe["<0x20>"] = 100;
+    CHECK(rejected());
+    bpe.clear();
+    CHECK(rejected());
+    types.clear();
+    CHECK(rejected());
+}
+
 int main() {
+    check_external_spaces();
     const Tokens ref = {1, 2, 3, 4, 5, 6, 7, 8, 9};
     CHECK(check(ref, ref, 4, 12).passes == 3);
     const auto early_eos = check({1, 2}, ref, 8, 12); // EOS before the draft ends

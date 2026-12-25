@@ -7,6 +7,60 @@
   do not change measurably. [Timings](PERFORMANCE.md).
 - GPUs keep the old path here too, untested; `CRISPASR_VIEW_KV=1` turns it on.
 
+## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 16 more runtimes
+
+- **Gemma 4 E2B/E4B** (same code). Four faults fixed, the published GGUF files stay valid:
+  every prompt was split into wrong tokens; the full-attention layers used the
+  wrong position encoding; the sliding layers had no window; audio frames saw
+  frames they must not see. Against the original in Python (E2B, Q8_0, CPU): text
+  layers average cosine 0.9994 or better, audio encoder layers 0.9993 or better (the last was
+  0.969). With Q4_K:
+
+  | Input | Before | Now |
+  |---|---|---|
+  | Korean clip, `-l ko` | `1.7 3？` | the spoken sentence |
+  | Chinese clip, `-l zh` | nothing | the spoken text |
+  | "Der Zug nach Hamburg fährt heute leider zwanzig Minuten später ab, …" to English | "The leader of the group was the minute before the beach." | "The train to Hamburg unfortunately departs twenty minutes later today, …" |
+  | `samples/jfk.wav` | correct | the same text |
+
+  Translations longer than 256 tokens are no longer cut off, also after a shorter one in
+  the same session: the K/V cache grows. Not run: E4B, any GPU.
+- **Text splitting** equal to the published tokenizers in Granite Speech, Granite NLE,
+  ArkTTS, ArkASR, FireRedTTS 3, VibeVoice, LFM3 Audio, MioTTS, Qwen3-TTS, CosyVoice 3,
+  OmniVoice, dots.tts, CSM, Orpheus, TADA and Mini-Omni 2. Up to 11 % of the sentences
+  of a language had other token ids, mostly around punctuation and numbers; now 0
+  of 12,800 in 8 languages. The speech models were not listened to again.
+  TADA references made with `--make-ref` before this keep working: their transcript is
+  split as it was then where only that fits their rows. All ten published ones fit both ways.
+- Builds repaired after the Japanese frontend: Windows, the Go bindings, and the browser
+  build, which leaves Japanese for Pokka out by default to stay within its size limit.
+
+## 2026-12-24 — MOSS speech models now match their originals (VT06, VT07)
+
+- MOSS-TTS-Local v1.5 and `twelve-demo-voice`: the transformer that writes the 12
+  codes of each audio frame used the wrong position encoding, so only the first
+  code of a frame was right. Greedy output now equals the original's in all 188
+  frames tested; with sampling, 20% of the codes used to be ones the original
+  never picks, now none. Existing GGUF files stay valid; a given seed gives
+  different audio than before.
+- MOSS-VoiceGenerator is available as `-m auto --backend moss-voicegenerator
+  --instruct "<voice description>"`, with its authors' sampling settings, and takes
+  the description through `crispasr_session_set_instruct` too.
+- All three MOSS speech runtimes split non-ASCII text like the published
+  tokenizer; Chinese prompts used to get other token ids.
+- CPU only; Metal, CUDA and the quantized files were not measured.
+  [Details](docs/vt06-vt07-twelve-moss-audit.md).
+
+## 2026-12-24 — Batched translation with PLaMo 3 Translate
+
+- `--translate-batch N` now also works with `plamo-3-translate`: 3.5 to 4.2x
+  faster at 8 and 5.1x at 16 on 4 vCPUs, chrF unchanged (0.8B Q4_K_M).
+  [Details](docs/streaming.md#translating-a-transcript-in-batches).
+- New in the chat C ABI: `crispasr_chat_complete_many`, the raw-prompt twin of
+  `crispasr_chat_generate_many`, bound in all eight languages.
+- Both now take models with a sliding attention window. Checked with PLaMo
+  prompts of 2,850 tokens against its window of 2,048: 8 of 9 replies equal to
+  one by one, the ninth differs in one word.
 ## 2026-12-24 — Parler TTS and SpeechT5 read their decoder caches in place on CPU
 
 - Both rebuilt and transposed their caches from host memory on every step, as Dia

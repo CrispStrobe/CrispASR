@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (345 lessons)
+## Index by topic (348 lessons)
 
 **Security & untrusted input** (2)
 
@@ -145,7 +145,7 @@ cross-reference when you already know which model you are touching.
 - L19536 — 314. Index-Echo 9B: preload functional child weights before trusting offloaded cache references
 - L19864 — 2026-10-25 — CSM CPU differences exposed dropped RoPE metadata; compare the original reference before changing sampling
 
-**ggml graphs, allocation & caching** (52)
+**ggml graphs, allocation & caching** (53)
 
 - L211 — A float `--tensor-type` override must not reach 1-D tensors (2026-09-29, #461)
 - L1388 — Reusing a cached scheduler graph across `sched_reset`/`alloc` cycles is CPU-safe but SIGSEGVs on GPU — the reused input tensor is bound to the prior cycle's freed buffer
@@ -199,6 +199,7 @@ cross-reference when you already know which model you are touching.
 - L19716 — 2026-10-06 — A graph allocated twice keeps its first addresses (nemotron GPU graph reuse)
 - L19743 — 2026-10-09 — Output flags do not invalidate a cached graph allocation plan (Nemotron layer diagnostics)
 - L19981 — 2026-12-08 — a synchronous graph_compute hides idle GPU time; pipeline K-step blocks with a device-side carry
+- L20038 — 2026-12-24 — Gemma 4: three graph errors behind a correct JFK transcript
 
 **GPU portability — Metal / CUDA / Vulkan** (30)
 
@@ -246,7 +247,7 @@ cross-reference when you already know which model you are touching.
 - L14381 — Re-quantized GGUFs on HF must be re-baked when the quantizer adds carve-outs
 - L14469 — Sub-8-bit quantization of an audio tower fails as BEHAVIORAL collapse (loops, empty output) — and there is no per-block cliff to bisect
 - L18105 — imatrix quant SHIPPED
-- L20002 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
+- L20052 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
 
 **Perf measurement & A/B discipline** (11)
 
@@ -273,7 +274,7 @@ cross-reference when you already know which model you are touching.
 - L15804 — #300 streaming diarization SHIPPED
 - L16400 — #89 parakeet-ja long-form FIXED
 
-**Tokenizers, prompts, language & text** (20)
+**Tokenizers, prompts, language & text** (21)
 
 - L50 — A repair built for one model's defect must be gated on that defect, not on the language — and the decoder's own confidence tells a recovery from an invention
 - L99 — The OmniVoice tokenizer buffer serves BOTH the decoder and the voice-clone ENCODER — so moving the codec to another backend changes the clone, not just the decode
@@ -295,6 +296,7 @@ cross-reference when you already know which model you are touching.
 - L17171 — cohere language whitelist + probe LID
 - L17289 — CV3 phase 6 speech_tokenizer_v3 ggml port
 - L18992 — Wrong-language conditioning makes canary TRANSLITERATE — a silent failure that reads like a tokenizer bug
+- L20019 — 2026-12-24 — count tokenizer mismatches on real text, per tokenizer family
 
 **Mel, codecs & the audio front-end** (17)
 
@@ -391,7 +393,7 @@ cross-reference when you already know which model you are touching.
 - L19802 — M1 OmniVoice attention copies and warm shader-cache controls
 - L19899 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
 
-**Uncategorised** (15)
+**Uncategorised** (16)
 
 - L201 — A stage timer can hide per-process setup — two very different GPUs showing the same time is the tell (2026-09-29, #461)
 - L219 — Keeping the old path "for safety" and re-running it can double the cost (2026-09-30, #478)
@@ -408,6 +410,7 @@ cross-reference when you already know which model you are touching.
 - L19921 — 2026-11-22 — ggml sync: a fusion that is safe for weights is not safe for activations; read upstream's sync tooling before trusting it
 - L19951 — 2026-11-22 — CTC prefix beam search had the two repeat rules swapped
 - L19963 — 2026-11-22 — test infrastructure that only worked on the VPS
+- L20002 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
 
 ## Cross-reference by model / family
 

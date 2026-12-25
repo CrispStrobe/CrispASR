@@ -257,6 +257,24 @@ class ChatSessionTest {
         assertThrows(ChatException.class, () -> session.generateMany(messages, 65, greedy(8)));
     }
 
+    /** Raw prompts come back in order; an empty one or an interior NUL is refused. */
+    @Test
+    void completeManyKeepsOrder() {
+        StringBuilder tooLong = new StringBuilder();
+        for (int i = 0; i < session.nCtx() * 2; i++) {
+            tooLong.append("word ");
+        }
+        List<String> texts = session.completeMany(
+                Arrays.asList("One, two, three, four,", tooLong.toString(), "Monday, Tuesday,"), 2, greedy(6));
+        assertEquals(3, texts.size());
+        assertNotNull(texts.get(0));
+        assertNull(texts.get(1));
+        assertNotNull(texts.get(2));
+        assertThrows(ChatException.class, () -> session.completeMany(Arrays.asList(""), 2, greedy(6)));
+        assertThrows(IllegalArgumentException.class,
+                () -> session.completeMany(Arrays.asList("a\u0000b"), 2, greedy(6)));
+    }
+
     /**
      * The raw-completion path: no chat template, the prompt continued as
      * written. Greedy output is the same whether the session reuses the prompt

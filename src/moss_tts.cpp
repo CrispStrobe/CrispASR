@@ -825,7 +825,15 @@ struct DelayState {
 
         const bool delayed_in_sentinel = (delayed_length < 0);
         std::vector<float> abuf((size_t)aud_v_full);
-        std::vector<int32_t> hist_col(history.size());
+        // The original penalizes the first codebook for its own earlier codes and
+        // every other codebook for the earlier codes of all of those together.
+        std::vector<int32_t> hist_first, hist_rest;
+        if (sc.audio_repetition_penalty != 1.f) {
+            for (const auto& row : history) {
+                hist_first.push_back(row[1]);
+                hist_rest.insert(hist_rest.end(), row.begin() + 2, row.end());
+            }
+        }
         for (int i = 0; i < n_vq; i++) {
             const bool pre = audio_length > (int64_t)i;
             const bool post = delayed_in_sentinel ? true : (int64_t)i >= delayed_length;
@@ -835,11 +843,8 @@ struct DelayState {
             }
             std::memcpy(abuf.data(), audio_logits + (size_t)i * aud_v_full, (size_t)aud_v_full * sizeof(float));
             abuf[(size_t)pad_code] = -std::numeric_limits<float>::infinity();
-            if (sc.audio_repetition_penalty != 1.f) {
-                for (size_t h = 0; h < history.size(); h++)
-                    hist_col[h] = history[h][(size_t)(1 + i)];
-                apply_repetition_penalty(abuf.data(), aud_v_full, hist_col, sc.audio_repetition_penalty);
-            }
+            apply_repetition_penalty(abuf.data(), aud_v_full, i == 0 ? hist_first : hist_rest,
+                                     sc.audio_repetition_penalty);
             ids[(size_t)(1 + i)] = sample_one(abuf.data(), aud_v_full, sc.audio_temperature, sc.audio_top_p,
                                               sc.audio_top_k, sc.audio_temperature > 0.f, rng);
         }
@@ -1124,112 +1129,6 @@ extern "C" float* moss_tts_synthesize(moss_tts_context* ctx, const char* text, c
 // Tokenizer (Qwen3 gpt2-style BPE, special-token aware).
 // ===========================================================================
 
-// Qwen2/3 pre-tokenizer regex, ASCII/byte approximation (bytes >=0x80 count as
-// letters so UTF-8 stays grouped):
-//   (?i:'s|'t|'re|'ve|'m|'ll|'d) | [^\r\n L N]? L+ | N | ?[^\s L N]+[\r\n]* |
-//   \s*[\r\n]+ | \s+(?!\S) | \s+
-// The crude whitespace splitter this replaces split "\>" from a trailing "\n";
-// Qwen's `[^\s L N]+[\r\n]*` groups punctuation WITH the following newline
-// ("\>\n", "):\n"), which is why the greedy code-parity diverged at frame 0 (#249).
-static std::vector<std::string> mt_qwen_pretokenize(const std::string& s) {
-    std::vector<std::string> out;
-    const size_t n = s.size();
-    auto is_letter = [](unsigned char c) { return std::isalpha(c) != 0 || c >= 0x80; };
-    auto is_digit = [](unsigned char c) { return std::isdigit(c) != 0; };
-    auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
-    auto is_nl = [](unsigned char c) { return c == '\r' || c == '\n'; };
-    size_t i = 0;
-    while (i < n) {
-        const unsigned char c = (unsigned char)s[i];
-        // 1. contractions
-        if (c == '\'' && i + 1 < n) {
-            static const char* cons[] = {"'s", "'t", "'re", "'ve", "'m", "'ll", "'d"};
-            bool matched = false;
-            for (const char* cc : cons) {
-                const size_t len = std::strlen(cc);
-                if (i + len > n)
-                    continue;
-                bool eq = true;
-                for (size_t k = 0; k < len; k++)
-                    if (std::tolower((unsigned char)s[i + k]) != std::tolower((unsigned char)cc[k])) {
-                        eq = false;
-                        break;
-                    }
-                if (eq) {
-                    out.push_back(s.substr(i, len));
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if (matched)
-                continue;
-        }
-        // 2. [^\r\n L N]? L+
-        {
-            size_t j = i;
-            if (j < n && !is_nl((unsigned char)s[j]) && !is_letter((unsigned char)s[j]) &&
-                !is_digit((unsigned char)s[j]))
-                j++;
-            if (j < n && is_letter((unsigned char)s[j])) {
-                while (j < n && is_letter((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        // 3. N (one digit)
-        if (is_digit(c)) {
-            out.push_back(s.substr(i, 1));
-            i++;
-            continue;
-        }
-        // 4.  ?[^\s L N]+[\r\n]*
-        {
-            size_t j = i;
-            if (s[j] == ' ')
-                j++;
-            const size_t p0 = j;
-            while (j < n && !is_space((unsigned char)s[j]) && !is_letter((unsigned char)s[j]) &&
-                   !is_digit((unsigned char)s[j]))
-                j++;
-            if (j > p0) {
-                while (j < n && is_nl((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        // 5. \s*[\r\n]+
-        {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)s[j]) && !is_nl((unsigned char)s[j]))
-                j++;
-            if (j < n && is_nl((unsigned char)s[j])) {
-                while (j < n && is_nl((unsigned char)s[j]))
-                    j++;
-                out.push_back(s.substr(i, j - i));
-                i = j;
-                continue;
-            }
-        }
-        // 6/7. \s+
-        if (is_space(c)) {
-            size_t j = i;
-            while (j < n && is_space((unsigned char)s[j]))
-                j++;
-            out.push_back(s.substr(i, j - i));
-            i = j;
-            continue;
-        }
-        out.push_back(s.substr(i, 1)); // fallback
-        i++;
-    }
-    return out;
-}
-
 extern "C" int32_t* moss_tts_tokenize(moss_tts_context* ctx, const char* text, int* out_n_tokens) {
     if (!ctx || !text) {
         if (out_n_tokens)
@@ -1283,7 +1182,7 @@ extern "C" int32_t* moss_tts_tokenize(moss_tts_context* ctx, const char* text, i
         i = j;
         if (chunk.empty())
             continue;
-        for (const std::string& pre : mt_qwen_pretokenize(chunk)) {
+        for (const std::string& pre : core_bpe::qwen_pretokenize(chunk)) {
             std::string encoded = core_bpe::bytes_to_unicode(pre.data(), pre.size());
             core_bpe::bpe_one(v.token_to_id, v.merge_rank, encoded, result);
         }
@@ -1410,6 +1309,22 @@ extern "C" moss_tts_synth_params moss_tts_synth_default_params(void) {
     p.seed = 0;
     p.language = nullptr;
     p.instruction = nullptr;
+    return p;
+}
+
+// Told apart by shape: the published GGUFs carry MOSS-TTS-v1.5 as their name.
+extern "C" bool moss_tts_is_voice_generator(const moss_tts_context* ctx) {
+    return ctx && ctx->model.hparams.n_vq == 16 && ctx->model.hparams.llm_hidden == 2048;
+}
+
+extern "C" moss_tts_synth_params moss_tts_model_synth_params(const moss_tts_context* ctx) {
+    moss_tts_synth_params p = moss_tts_synth_default_params();
+    if (moss_tts_is_voice_generator(ctx)) {
+        p.audio_temperature = 1.5f;
+        p.audio_top_p = 0.6f;
+        p.audio_top_k = 50;
+        p.audio_repetition_penalty = 1.1f;
+    }
     return p;
 }
 
