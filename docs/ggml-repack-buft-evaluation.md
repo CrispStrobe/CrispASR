@@ -6,6 +6,13 @@ resolves the disagreement between the hFT-Transformer and Onsets & Frames
 quantisation numbers that §4 and `ONSETS_AND_FRAMES_PERF.md` both flag as
 unexplained.
 
+> **Update, 25 December 2026.** Two answers below have changed. The ggml fork now
+> has packed q8_0 kernels for AVX2 and AVX-512 VNNI, so q8_0 models do gain on x86.
+> AMX, negative for the small hFT model in section 6, is a clear gain for Cohere
+> Transcribe 2: 1.2x over the AVX-512 kernels for Nano and 1.07x for the 2B model,
+> with bit-identical output. It is chosen per model through `prefer_amx`.
+> See [the measurements](validation/cohere-spec-blocks-20261225.md).
+
 **Short answer: yes, it is offered on every machine tested, and yes it pays —
 but which quantisations it pays for depends entirely on the ISA, and the answer
 splits cleanly in two.**

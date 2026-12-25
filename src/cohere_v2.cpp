@@ -19,6 +19,7 @@
 #include "core/fft.h"
 #include "core/ffn.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/conv_channels_first.h"
 #include "core/env_gate.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
@@ -167,6 +168,10 @@ struct cohere_v2_context {
     // CRISPASR_COHERE_V2_DIRECT_CONV (default on Metal): subsampling front end with the direct conv kernels
     // instead of im2col + mul_mat (the 3x3 conv has a K=9 inner dim, the depthwise one is 256 tiny matmuls).
     bool direct_conv = false;
+    // CRISPASR_COHERE_V2_CHANNELS_FIRST (default on x86 CPUs): encoder convolutions on (channels, ...) tensors. The
+    // pointwise ones are then plain mat-muls and the depthwise ones vectorise over the channels; the (F, T, C) kernels
+    // spend most of their time gathering and scattering channels that lie F * T values apart.
+    bool channels_first = false;
     // CRISPASR_COHERE_V2_GQA_BROADCAST (default on Metal): decoder self-attention without the per-step repeat + cont of
     // the K/V history (mul_mat broadcasts the KV heads).
     bool gqa_broadcast = false;
@@ -801,16 +806,38 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
         return direct ? ggml_conv_2d_dw_direct(g, w, in, s, s, p, p, 1, 1)
                       : ggml_conv_2d_dw(g, w, in, s, s, p, p, 1, 1);
     };
-    ggml_tensor* x = conv(m.pre_w[0], mel, 2, 1);
-    x = section(ggml_silu(g, ggml_add(g, x, bias4(m.pre_b[0]))), "enc.0a_conv3x3");
-    x = section(ggml_add(g, conv_dw(m.pre_w[2], x, 2, 1), bias4(m.pre_b[2])), "enc.0b_dw1");
-    x = section(ggml_silu(g, ggml_add(g, conv(m.pre_w[3], x, 1, 0), bias4(m.pre_b[3]))), "enc.0c_pw1");
-    x = section(ggml_add(g, conv_dw(m.pre_w[5], x, 2, 1), bias4(m.pre_b[5])), "enc.0d_dw2");
-    x = section(ggml_silu(g, ggml_add(g, conv(m.pre_w[6], x, 1, 0), bias4(m.pre_b[6]))), "enc.0e_pw2");
-    // (F', T', C) -> torch (T', C, F') flatten: feature index c * F' + f.
-    const int Fp = (int)x->ne[0], T = (int)x->ne[1], C = (int)x->ne[2];
-    x = ggml_cont(g, ggml_permute(g, x, 0, 2, 1, 3)); // (F', C, T')
-    x = ggml_reshape_2d(g, x, Fp * C, T);
+    ggml_tensor* x;
+    int T;
+    if (c->channels_first) {
+        // One input channel: every output position is the sum of its nine inputs, each times a row of C weights.
+        const int C0 = (int)m.pre_w[0]->ne[3];
+        x = ggml_im2col(g, m.pre_w[0], ggml_reshape_4d(g, mel, hp.n_mels, T_mel, 1, 1), 2, 2, 1, 1, 1, 1, true,
+                        GGML_TYPE_F32); // (9, F, T)
+        const int F1 = (int)x->ne[1], T1 = (int)x->ne[2];
+        ggml_tensor* w0 = ggml_cont(g, ggml_transpose(g, ggml_reshape_2d(g, m.pre_w[0], 9, C0))); // (C, 9)
+        x = ggml_out_prod(g, w0, ggml_transpose(g, ggml_reshape_2d(g, x, 9, F1 * T1)));           // (C, F * T)
+        x = ggml_reshape_3d(g, x, C0, F1, T1);
+        x = section(ggml_silu(g, ggml_add(g, x, m.pre_b[0])), "enc.0a_conv3x3");
+        x = section(ggml_add(g, core_conv_cf::depthwise(g, m.pre_w[2], x, 2, 1, 1), m.pre_b[2]), "enc.0b_dw1");
+        x = section(ggml_silu(g, ggml_add(g, core_conv_cf::pointwise(g, m.pre_w[3], x), m.pre_b[3])), "enc.0c_pw1");
+        x = section(ggml_add(g, core_conv_cf::depthwise(g, m.pre_w[5], x, 2, 1, 1), m.pre_b[5]), "enc.0d_dw2");
+        x = section(ggml_silu(g, ggml_add(g, core_conv_cf::pointwise(g, m.pre_w[6], x), m.pre_b[6])), "enc.0e_pw2");
+        T = (int)x->ne[2];
+        x = ggml_cont(g, ggml_permute(g, x, 1, 0, 2, 3)); // (F', C, T'): feature index c * F' + f
+        x = ggml_reshape_2d(g, x, x->ne[0] * x->ne[1], T);
+    } else {
+        x = conv(m.pre_w[0], mel, 2, 1);
+        x = section(ggml_silu(g, ggml_add(g, x, bias4(m.pre_b[0]))), "enc.0a_conv3x3");
+        x = section(ggml_add(g, conv_dw(m.pre_w[2], x, 2, 1), bias4(m.pre_b[2])), "enc.0b_dw1");
+        x = section(ggml_silu(g, ggml_add(g, conv(m.pre_w[3], x, 1, 0), bias4(m.pre_b[3]))), "enc.0c_pw1");
+        x = section(ggml_add(g, conv_dw(m.pre_w[5], x, 2, 1), bias4(m.pre_b[5])), "enc.0d_dw2");
+        x = section(ggml_silu(g, ggml_add(g, conv(m.pre_w[6], x, 1, 0), bias4(m.pre_b[6]))), "enc.0e_pw2");
+        // (F', T', C) -> torch (T', C, F') flatten: feature index c * F' + f.
+        const int Fp = (int)x->ne[0], C = (int)x->ne[2];
+        T = (int)x->ne[1];
+        x = ggml_cont(g, ggml_permute(g, x, 0, 2, 1, 3)); // (F', C, T')
+        x = ggml_reshape_2d(g, x, Fp * C, T);
+    }
     x = core_sched_prof::section(lin(g, x, m.pre_out_w, m.pre_out_b), "enc.0_subsample"); // (d, T)
     if (dump)
         mark_out(g, gf, x, "d_pre");
@@ -876,10 +903,14 @@ ggml_cgraph* build_encoder(cohere_v2_context* c, ggml_context* g, int T_mel, boo
             ggml_tensor* gate = ggml_view_2d(g, h, d, T, h->nb[1], (size_t)d * ggml_element_size(h));
             h = ggml_mul(g, ggml_view_2d(g, h, d, T, h->nb[1], 0), ggml_sigmoid(g, gate));
         }
-        h = ggml_cont(g, ggml_transpose(g, h)); // (T, d)
-        h = ggml_reshape_4d(g, h, T, 1, d, 1);
-        h = ggml_conv_2d_dw_direct(g, ggml_reshape_4d(g, L.dw_w, k, 1, 1, d), h, 1, 1, (k - 1) / 2, 0, 1, 1);
-        h = ggml_cont(g, ggml_permute(g, h, 1, 2, 0, 3)); // (d, T)
+        ggml_tensor* dw = ggml_reshape_4d(g, L.dw_w, k, 1, 1, d);
+        if (c->channels_first && T > 1) {
+            h = core_conv_cf::depthwise(g, dw, ggml_reshape_3d(g, h, d, T, 1), 1, (k - 1) / 2, 0);
+        } else {
+            h = ggml_cont(g, ggml_transpose(g, h)); // (T, d)
+            h = ggml_conv_2d_dw_direct(g, dw, ggml_reshape_4d(g, h, T, 1, d, 1), 1, 1, (k - 1) / 2, 0, 1, 1);
+            h = ggml_cont(g, ggml_permute(g, h, 1, 2, 0, 3)); // (d, T)
+        }
         h = ggml_reshape_2d(g, h, d, T);
         h = ggml_silu(g, ggml_add(g, h, L.dw_b));
         x = core_sched_prof::section(ggml_add(g, x, lin(g, h, L.pw2_w, L.pw2_b)), "enc.3_conv");
@@ -3462,6 +3493,7 @@ batch_worker make_batch_worker(cohere_v2_context* src, int threads) {
     core_cpu_backend::set_n_threads(w->backend, threads);
     w->compute_meta.resize(src->compute_meta.size());
     w->direct_conv = src->direct_conv;
+    w->channels_first = src->channels_first;
     w->enc_flash = src->enc_flash;
     w->fused_glu = src->fused_glu;
     w->gqa_broadcast = src->gqa_broadcast;
@@ -3550,6 +3582,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     const bool vulkan = !cpu && bn && std::strncmp(bn, "Vulkan", 6) == 0;
     c->graph_cache = env_or("CRISPASR_COHERE_V2_GRAPH_CACHE", vulkan);
     c->direct_conv = env_or("CRISPASR_COHERE_V2_DIRECT_CONV", metal || cpu);
+    c->channels_first = cpu && env_or("CRISPASR_COHERE_V2_CHANNELS_FIRST", x86);
     c->gqa_broadcast = env_or("CRISPASR_COHERE_V2_GQA_BROADCAST", metal || vulkan || x86);
     // CPU (M1, 4 threads, Nano 153 s): decode 3.0-3.2x faster with 8 chunks in lockstep, transcripts identical.
     c->batch = (metal || cuda || cpu || vulkan) ? 8 : 1;

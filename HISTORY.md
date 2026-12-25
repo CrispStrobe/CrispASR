@@ -35,6 +35,19 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   22.04 scrambles one load instruction, which ggml now avoids.
 - Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
   differently, which the check for exact blocks missed.
+## 2026-12-25 — Cohere Transcribe 2: about 1.8× (Nano) and 2× (2B) faster on x86 CPUs
+
+- Against this morning's build, Q8_0 weights, 4 threads, on a Xeon with AMX. A CPU with
+  AVX2 only gains less; it was measured for one of the changes.
+- ggml: packed Q8_0 kernels for AVX2 and AVX-512 VNNI whose blocks round like single
+  rows, and 1-D depthwise convolutions that use every thread.
+- Weights use AMX where the CPU has it. The LM head multiplies by a packed copy of the
+  embedding. The encoder convolutions run channels-first.
+- Test word errors: 32 → 32 (Nano English), 101 → 100 (Nano German), 32 → 32 (2B English).
+  Rounding changes a token in a few clips.
+- Speculative decoding stays exact and is 7 to 11% faster than this greedy, with a draft
+  head that runs about three times faster. It is still opt-in.
+- [Measurements](docs/validation/cohere-spec-blocks-20261225.md).
 
 ## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
 
