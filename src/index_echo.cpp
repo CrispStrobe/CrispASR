@@ -2,6 +2,7 @@
 #include "crisp_audio.h"
 #include "core/gguf_loader.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/gpu_backend_pref.h"
 #include "core/index_echo_windows.h"
 #include "core/silero_context.h"
 #include "core/index_echo_batch.h"
@@ -350,8 +351,10 @@ index_echo_context* index_echo_init_from_file(const char* path, index_echo_conte
     ctx->im_end = end[0];
     if (params.use_gpu) {
         auto device = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
-        if (device)
+        if (device) {
+            crispasr_prepare_gpu_device(device);
             ctx->backend = ggml_backend_dev_init(device, nullptr);
+        }
     }
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();

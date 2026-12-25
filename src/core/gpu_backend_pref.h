@@ -96,6 +96,32 @@ inline bool ci_starts_with(const char* haystack, const char* needle) {
     return true;
 }
 
+// Call before a GPU device is initialised.
+//
+// llvmpipe, Mesa's software Vulkan driver, has VK_KHR_cooperative_matrix since
+// Mesa 26, and ggml-vulkan's matmuls with it are wrong: Qwen3-ASR hears "vature"
+// in samples/jfk.wav. mul_mm.comp stores a tile at the edge of the result behind
+// barriers of subgroup scope, and whole tiles without. llvmpipe
+// apparently loses results where only some subgroups of a workgroup come to such
+// a barrier: products of 8 or 16 columns are right, those of 9 are not.
+// The shaders without cooperative matrices are right, and faster there (60 s
+// instead of 164 s for that file). ggml reads the variable when it creates the
+// device. CRISPASR_VK_LLVMPIPE_COOPMAT=1 leaves them on, to test a newer driver.
+inline void crispasr_prepare_gpu_device(ggml_backend_dev_t dev) {
+    const char* description = dev ? ggml_backend_dev_description(dev) : nullptr;
+    if (!description || !std::strstr(description, "llvmpipe") || std::getenv("GGML_VK_DISABLE_COOPMAT"))
+        return;
+    const char* keep = std::getenv("CRISPASR_VK_LLVMPIPE_COOPMAT");
+    if (keep && keep[0] && keep[0] != '0')
+        return;
+#ifdef _WIN32 // not win_compat.h: zonos3/compat.h has a setenv of its own
+    _putenv_s("GGML_VK_DISABLE_COOPMAT", "1");
+#else
+    setenv("GGML_VK_DISABLE_COOPMAT", "1", 0);
+#endif
+    fprintf(stderr, "crispasr: %s: cooperative matrices are off, this driver miscalculates with them\n", description);
+}
+
 // Drop-in replacement for ggml_backend_init_best().
 // If a gpu_backend preference is set, iterate registered devices and
 // pick the requested GPU/iGPU device whose name starts with the preference
@@ -160,6 +186,7 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
             if (ci_starts_with(dev_name, pref.c_str())) {
                 if (matching_device++ != preferred_device)
                     continue;
+                crispasr_prepare_gpu_device(dev);
                 ggml_backend_t result = ggml_backend_dev_init(dev, nullptr);
                 if (result) {
                     fprintf(stderr, "%s: using preferred GPU backend: %s\n", __func__, dev_name);
@@ -185,6 +212,7 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
                     continue;
                 if (matching_device++ != preferred_device)
                     continue;
+                crispasr_prepare_gpu_device(dev);
                 ggml_backend_t result = ggml_backend_dev_init(dev, nullptr);
                 if (result) {
                     fprintf(stderr, "%s: using preferred GPU backend: %s (via registry '%s')\n", __func__,
@@ -205,6 +233,8 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
                 __func__, pref.c_str());
     }
 
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i)
+        crispasr_prepare_gpu_device(ggml_backend_dev_get(i));
     return ggml_backend_init_best();
 }
 

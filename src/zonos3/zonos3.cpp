@@ -3,6 +3,7 @@
 #include "compat.h"
 #include "backend-device.h"
 #include "gguf.h"
+#include "core/gpu_backend_pref.h" // CrispASR: crispasr_prepare_gpu_device
 
 #include <cmath>
 #include <cstdio>
@@ -248,6 +249,7 @@ bool zonos3_model_load(zonos3_model& m, const char* path, bool use_gpu) {
     // M3 with ggml v0.27 decode-bench: 1/2/4 -> 78/97/90 frames/s at 1 slot, 487/499/616 at 8.
     if (use_gpu)
         setenv("GGML_METAL_NCB", "4", 0);
+    crispasr_prepare_gpu_device(dev);
     m.backend = ggml_backend_dev_init(dev, nullptr);
     m.buft = ggml_backend_dev_buffer_type(dev);
     m.is_gpu = zonos3_backend_is_gpu(dev);
