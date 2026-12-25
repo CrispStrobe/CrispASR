@@ -25,7 +25,7 @@ MOCK = r'''
 #include <stdexcept>
 enum ggml_backend_dev_type { GGML_BACKEND_DEVICE_TYPE_CPU, GGML_BACKEND_DEVICE_TYPE_GPU, GGML_BACKEND_DEVICE_TYPE_IGPU };
 struct Backend { int id; };
-struct Device { const char* name; ggml_backend_dev_type type; Backend backend; bool fails = false; };
+struct Device { const char* name; ggml_backend_dev_type type; Backend backend; bool fails = false; const char* description = "card"; };
 struct Registry { const char* name; std::vector<Device*> devices; };
 using ggml_backend_t = Backend*;
 using ggml_backend_dev_t = Device*;
@@ -34,6 +34,7 @@ std::vector<Device*> devices;
 std::vector<Registry*> registries;
 int enumerations = 0;
 std::vector<int> initialized;
+const char* coopmat = nullptr; // what ggml sees when it creates the device
 Backend cpu{-1}, automatic{-2};
 namespace core_metal_cache { inline bool apply() { return false; } }
 namespace core_cpu_backend { inline Backend* init() { return &cpu; } }
@@ -41,8 +42,10 @@ size_t ggml_backend_dev_count() { ++enumerations; return devices.size(); }
 Device* ggml_backend_dev_get(size_t i) { return devices.at(i); }
 ggml_backend_dev_type ggml_backend_dev_type(Device* dev) { return dev->type; }
 const char* ggml_backend_dev_name(Device* dev) { return dev->name; }
+const char* ggml_backend_dev_description(Device* dev) { return dev->description; }
 Backend* ggml_backend_dev_init(Device* dev, const char*) {
     initialized.push_back(dev->backend.id);
+    coopmat = std::getenv("GGML_VK_DISABLE_COOPMAT");
     return dev->fails ? nullptr : &dev->backend;
 }
 size_t ggml_backend_reg_count() { return registries.size(); }
@@ -50,7 +53,7 @@ Registry* ggml_backend_reg_get(size_t i) { return registries.at(i); }
 const char* ggml_backend_reg_name(Registry* reg) { return reg->name; }
 size_t ggml_backend_reg_dev_count(Registry* reg) { return reg->devices.size(); }
 Device* ggml_backend_reg_dev_get(Registry* reg, size_t i) { return reg->devices.at(i); }
-Backend* ggml_backend_init_best() { return &automatic; }
+Backend* ggml_backend_init_best() { coopmat = std::getenv("GGML_VK_DISABLE_COOPMAT"); return &automatic; }
 '''
 
 CONTROL = r'''
@@ -82,6 +85,13 @@ int main(int argc, char** argv) {
     if (mode == "metal-alias") {
         crispasr_set_gpu_backend_pref("metal"); first.name = "MTL0"; expected = 0;
     }
+    const char* software = "llvmpipe (LLVM 22.1.2, 256 bits)";
+    if (mode == "software" || mode == "software-registry") first.description = software;
+    if (mode == "software-registry") { first.name = "Ascend910B0"; second.name = "Ascend910B1"; }
+    if (mode == "software-other") second.description = software;
+    if (mode == "software-auto") {
+        crispasr_set_gpu_backend_pref(""); first.description = software; expected = -2;
+    }
     auto result = crispasr_init_gpu_backend();
     if (!result || result->id != expected) {
         fprintf(stderr, "%s: expected device %d, got %d\n", mode.c_str(), expected, result ? result->id : -99);
@@ -92,6 +102,7 @@ int main(int argc, char** argv) {
     if (mode == "failed-selected") {
         for (int id : initialized) if (id != 1) return 5;
     }
+    printf("%s\n", coopmat ? coopmat : "-");
     return 0;
 }
 '''
@@ -134,6 +145,25 @@ class GPUBackendSelectionTest(unittest.TestCase):
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+
+    def test_llvmpipe_without_cooperative_matrices(self):
+        # ggml has to see the variable when it creates the device, and only for this driver.
+        def seen(scenario, **extra):
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ('GGML_VK_DISABLE_COOPMAT', 'CRISPASR_VK_LLVMPIPE_COOPMAT')}
+            result = subprocess.run([str(self.binary), scenario], env={**env, **extra},
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        for scenario in ('software', 'software-registry', 'software-auto'):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(seen(scenario), '1')
+                self.assertEqual(seen(scenario, CRISPASR_VK_LLVMPIPE_COOPMAT='1'), '-')
+                self.assertEqual(seen(scenario, GGML_VK_DISABLE_COOPMAT='user'), 'user')
+        for scenario in ('direct-default', 'registry-default', 'auto', 'software-other'):
+            with self.subTest(scenario=scenario):
+                self.assertEqual(seen(scenario), '-')
 
     def test_cli_visible_device_ordinals(self):
         # #663: compile the CLI's device parsing and both Whisper selectors.

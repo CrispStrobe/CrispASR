@@ -1851,6 +1851,7 @@ static ggml_backend_t whisper_backend_init_gpu(const whisper_context_params& par
     }
 
     CRISPASR_LOG_INFO("%s: using %s backend\n", __func__, ggml_backend_dev_name(dev));
+    crispasr_prepare_gpu_device(dev);
     ggml_backend_t result = ggml_backend_dev_init(dev, nullptr);
     if (!result) {
         CRISPASR_LOG_ERROR("%s: failed to initialize %s backend\n", __func__, ggml_backend_dev_name(dev));
