@@ -10,8 +10,12 @@ New for voice agents: `crispasr_turns_*` in the C API and `TurnDetector` in Pyth
 agent is playing, and report end of turn, interruptions, short responses and the model's other events, by the authors'
 rules and thresholds. `/v1/realtime` uses them when a client asks for `turn_detection` `semantic_vad` by
 `session.update`: a turn ends when the model says so instead of after a fixed silence, and a short response over the
-agent (`agent_audio` in the append message) opens none. The default stays as it was. Not in the other language bindings
-or the CLI.
+agent (`agent_audio` in the append message) opens none. The default stays as it was. Go, Rust,
+Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. Not in the CLI.
+
+**The bindings** are tested against a library with fixed answers (`tests/fixtures/wrapper-turns.c`). With the real Q8_0
+model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python; JavaScript has
+not run with the real model.
 
 **Same results as the original** ONNX model (fp32) and Python rules, on four 30 s clips, two of them with an audible
 agent: all eight outputs within 0.0000011 (F32) and 0.03 (Q8_0). F32 gives the same 100 events at the same times; with

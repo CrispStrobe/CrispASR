@@ -1523,3 +1523,59 @@ fn probe_ultra_alignment_invalid_input() {
         }
     }
 }
+
+#[test]
+fn turn_detector_events_options_and_ownership() {
+    use crispasr::{TurnDetector, TurnEvent, TurnEventType};
+    extern "C" {
+        fn probe_turns_live() -> i32;
+        fn probe_turns_resets() -> i32;
+    }
+    assert!(TurnDetector::open("missing", 3).is_err());
+    assert!(TurnDetector::open("t\0", 3).is_err());
+    let mut d = TurnDetector::open("türn", 3).unwrap();
+    d.set_option("eot_threshold", 0.75).unwrap();
+    assert!(d.set_option("nope", 1.0).is_err());
+    assert!(!d.turn_open());
+    let events = d.push(&[1.0, 2.5], Some(&[3.0, 0.25])).unwrap();
+    assert_eq!(
+        events,
+        [
+            TurnEvent {
+                kind: TurnEventType::BargeIn,
+                time: 2.0,
+                at: 2.5,
+                probability: 0.25,
+                by_timeout: false,
+            },
+            TurnEvent {
+                kind: TurnEventType::EndOfTurn,
+                time: 1000000.125,
+                at: 0.02,
+                probability: 0.5,
+                by_timeout: true,
+            },
+        ]
+    );
+    assert!(d.turn_open());
+    assert_eq!(d.push(&[4.0], None).unwrap()[0].probability, 0.0);
+    assert!(d.push(&[], None).unwrap().is_empty());
+    assert!(d.push(&[99.0], None).is_err());
+    assert!(d.push(&[1.0, 2.0], Some(&[1.0])).is_err());
+    for (say, want) in [(None, -1.0), (Some(true), 1.0), (Some(false), 0.0)] {
+        d.set_agent_speaking(say);
+        let p = d.probabilities();
+        assert_eq!((p.vad, p.eot, p.backchannel), (want, 0.75, 3.0));
+        assert_eq!((p.barge_in, p.user_laugh, p.raised_voice), (4.0, 5.0, 6.0));
+        assert_eq!((p.whisper, p.filled_pause), (7.0, 8.0));
+    }
+    d.close_turn();
+    assert!(!d.turn_open());
+    d.reset();
+    assert_eq!(
+        unsafe { (probe_turns_live(), probe_turns_resets()) },
+        (1, 1)
+    );
+    drop(d);
+    assert_eq!(unsafe { probe_turns_live() }, 0);
+}

@@ -30,9 +30,12 @@ static crispasr_session* g_asr_session=nullptr;
 #include "session_registry.h"
 #include "session_diarization.h"
 #include "session_vad.h"
+#include "session_turns.h"
 extern "C" void probe_mode(int);
 extern "C" int probe_live(void);
 extern "C" int probe_calls(void);
+extern "C" int probe_turns_live(void);
+extern "C" int probe_turns_resets(void);
 extern "C" void probe_poison_drained_tokens(void);
 extern "C" void probe_registry_mode(int);
 extern "C" void probe_diarize_mode(int);
@@ -74,6 +77,9 @@ EMSCRIPTEN_BINDINGS(wrapper_probe) {
     binding_register_registry();
     binding_register_diarization();
     binding_register_vad();
+    binding_register_turns();
+    emscripten::function("turnsLive",&probe_turns_live);
+    emscripten::function("turnsResets",&probe_turns_resets);
     emscripten::function("speakerMode",&probe_speaker_mode);
     emscripten::function("speakerLive",&probe_speaker_live);
     emscripten::function("dbMode",&probe_db_mode);
@@ -223,6 +229,18 @@ require(process.argv[2])().then(m=>{
  for(const mode of [10,11]){m.probeMode(mode);eq(m.drainStreamedTokenBytes(),[]);}m.probeMode(0);
  eq(m.getStreamedSegmentCount(),2);eq(m.getStreamedTokenCount(),4);
  m.probeBusy(true);try{rejects(()=>m.getStreamedSegmentCount());rejects(()=>m.getStreamedTokenCount());rejects(()=>m.readResult(false));}finally{m.probeBusy(false);}
+ // Turn-taking.
+ rejects(()=>new m.TurnDetector('missing',3));
+ const td=new m.TurnDetector('türn',3);td.setOption('eot_threshold',.75);rejects(()=>td.setOption('nope',1));eq(td.turnOpen(),false);
+ eq(td.push(new Float32Array([1,2.5]),new Float32Array([3,.25])),[
+  {type:'barge_in',time:2,at:2.5,probability:.25,byTimeout:false},{type:'end_of_turn',time:1000000.125,at:.02,probability:.5,byTimeout:true}]);
+ eq(td.turnOpen(),true);eq(td.push(new Float32Array([4]),null)[0].probability,0);
+ rejects(()=>td.push(new Float32Array([99]),null));rejects(()=>td.push(new Float32Array([1,2]),new Float32Array([1])));
+ for(const [say,want] of [[null,-1],[true,1],[false,0]]){td.setAgentSpeaking(say);
+  eq(td.probabilities(),{vad:want,eot:.75,backchannel:3,barge_in:4,user_laugh:5,raised_voice:6,whisper:7,filled_pause:8});}
+ td.closeTurn();eq(td.turnOpen(),false);td.reset();eq(m.turnsResets(),1);
+ td.close();td.close();rejects(()=>td.push(pcm,null));td.delete();eq(m.turnsLive(),0);
+ const td2=new m.TurnDetector('türn',3);eq(m.turnsLive(),1);td2.delete();eq(m.turnsLive(),0);
  console.log('PASS WASM ABI: ' +n+' assertions');
 }).catch(e=>{console.error(e);process.exitCode=1});
 '''
@@ -238,14 +256,14 @@ class WasmWrapperContract(unittest.TestCase):
             for name in ['crispasr_diarize_seg_abi','crispasr_diarize_turn_abi','crispasr_diarize_opts_abi']:
                 start=src.index('struct '+name+' {');layouts.append(src[start:src.index('};',start)+2])
             (tmp/'runtime-abi-layout.h').write_text('\n'.join(layouts))
-            for name in ['python-wrapper-abi','wrapper-session-metadata','wrapper-audio-utilities','wasm-wrapper-utilities','wasm-wrapper-analysis','wrapper-parakeet-legacy','wrapper-titanet-legacy','wrapper-speaker-db','wrapper-speaker-primitives','wrapper-registry','wrapper-diarize-arguments']:
+            for name in ['python-wrapper-abi','wrapper-session-metadata','wrapper-audio-utilities','wasm-wrapper-utilities','wasm-wrapper-analysis','wrapper-parakeet-legacy','wrapper-titanet-legacy','wrapper-speaker-db','wrapper-speaker-primitives','wrapper-registry','wrapper-diarize-arguments','wrapper-turns']:
                 obj=tmp/(name+'.o');objects.append(str(obj))
                 subprocess.run([EMCC,'-DCRISPASR_PROBE_WASM_DIA','-DCRISPASR_PROBE_VAD_ARGUMENTS','-DCRISPASR_PROBE_LITERAL_OPEN_LAYOUT','-DCRISPASR_PROBE_WASM_OPEN','-I'+str(tmp),'-I'+str(ROOT/'include'),'-I'+str(ROOT/'ggml/include'),'-c',str(ROOT/'tests/fixtures'/(name+'.c')),'-o',str(obj)],check=True)
             # Unexercised registration dependencies abort if accidentally called.
             # Concrete public-header probes supply every operation asserted below.
-            fixture_names=['python-wrapper-abi','wrapper-session-metadata','wrapper-audio-utilities','wasm-wrapper-utilities','wasm-wrapper-analysis','wrapper-parakeet-legacy','wrapper-titanet-legacy','wrapper-speaker-db','wrapper-speaker-primitives','wrapper-registry','wrapper-diarize-arguments']
+            fixture_names=['python-wrapper-abi','wrapper-session-metadata','wrapper-audio-utilities','wasm-wrapper-utilities','wasm-wrapper-analysis','wrapper-parakeet-legacy','wrapper-titanet-legacy','wrapper-speaker-db','wrapper-speaker-primitives','wrapper-registry','wrapper-diarize-arguments','wrapper-turns']
             concrete='\n'.join((ROOT/'tests/fixtures'/(n+'.c')).read_text() for n in fixture_names)
-            adapters='\n'.join((ROOT/'bindings/javascript'/n).read_text() for n in ['session_results.h','session_transcription.h','session_tasks.h','session_utilities.h','session_analysis.h','session_speaker.h','session_options.h','session_lifetime.h','session_asr_events_native.h','session_registry.h','session_diarization.h','session_vad.h'])
+            adapters='\n'.join((ROOT/'bindings/javascript'/n).read_text() for n in ['session_results.h','session_transcription.h','session_tasks.h','session_utilities.h','session_analysis.h','session_speaker.h','session_options.h','session_lifetime.h','session_asr_events_native.h','session_registry.h','session_diarization.h','session_vad.h','session_turns.h'])
             headers='\n'.join((ROOT/'include'/n).read_text() for n in ['crispasr.h','crispasr_session.h'])
             headers=re.sub(r'/\*.*?\*/|//[^\n]*','',headers,flags=re.S)
             unused=[]

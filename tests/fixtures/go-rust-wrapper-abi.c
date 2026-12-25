@@ -1036,6 +1036,7 @@ int crispasr_stream_flush(crispasr_stream* s) {
 void crispasr_stream_set_live_decode(crispasr_stream* s, int e) {}
 #include "wrapper-parakeet-legacy.c"
 #include "wrapper-vad-segments.c"
+#include "wrapper-turns.c"
 int crispasr_vad_slices(const char* m, const float* pcm, int n, int sr, float th, int min_s, int min_si, int pad,
                         float max_dur, int nt, float** out) {
     return 0;
