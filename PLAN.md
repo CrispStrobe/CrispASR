@@ -21,6 +21,9 @@ In this order. Other lanes stay with the sessions that hold them.
   Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
   each and waited about 90 minutes, each for a runner of its own. The six
   binding contracts (27 to 77 seconds each) are one job for the same reason.
+  On `claude/lucid-gates-0j00hn` (#766): `build.yml` starts 4 jobs for a new ggml
+  instead of 37, the whole matrix runs weekly; changes to bindings alone no longer
+  start CI's platform jobs, nor `README.md` the Docker builds.
   Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
   eight GPU targets). **DoD:** each shortened or the reason

@@ -24,6 +24,9 @@ pub use whisper_controls::WhisperDecodeControls;
 mod whisper_tokens;
 pub use whisper_tokens::{WhisperToken, WhisperTokenAlternative};
 
+mod turns;
+pub use turns::{TurnDetector, TurnEvent, TurnEventType, TurnProbabilities};
+
 pub mod extra;
 pub use extra::*;
 

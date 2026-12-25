@@ -11,6 +11,8 @@ package whisper
 typedef struct crispasr_session CrispasrSession;
 void probe_mode_set(int m);
 int probe_vad_segments_live(void);
+int probe_turns_live(void);
+int probe_turns_resets(void);
 int probe_vad_segments_frees(void);
 void probe_speaker_mode(int);
 int probe_speaker_live(void);
@@ -110,5 +112,7 @@ func probeLegacyAltTextCalls() int { return int(C.probe_legacy_alt_text_calls())
 func probeSpeakerMode(mode int) { C.probe_speaker_mode(C.int(mode)) }
 func probeSpeakerLive() int     { return int(C.probe_speaker_live()) }
 
+func probeTurnsLive() int        { return int(C.probe_turns_live()) }
+func probeTurnsResets() int      { return int(C.probe_turns_resets()) }
 func probeVADSegmentsLive() int  { return int(C.probe_vad_segments_live()) }
 func probeVADSegmentsFrees() int { return int(C.probe_vad_segments_frees()) }

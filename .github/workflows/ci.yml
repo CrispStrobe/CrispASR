@@ -86,6 +86,11 @@ jobs:
               - '**.cmake'
               - '**.in'
               - '**/CMakeLists.txt'
+              # The language bindings and their test libraries are compiled by the
+              # bindings workflows and linux-unit, by none of the jobs gated here.
+              - '!bindings/**'
+              - '!flutter/**'
+              - '!tests/fixtures/*wrapper*'
               - 'CMakePresets.json'
               - 'cmake/**'
               - 'ggml'

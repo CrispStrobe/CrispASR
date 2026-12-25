@@ -126,6 +126,12 @@ std::vector<crispasr_audio_slice> crispasr_energy_chunk_slices(const float*,int 
         code += definition(shared, 'std::string norm_word(') + '\n'
         code += definition(shared, 'int gap_fill_segments(') + '\n'
         code += '''
+extern "C" int range_ends(const char* const* tokens, int count, int* ends) {
+    auto ranges = core_parakeet_words::token_ranges(count, [&](int i) { return tokens[i]; });
+    int n = 0;
+    for (const auto& range : ranges) ends[n++] = range.second;
+    return n;
+}
 extern "C" const char* standalone_boundary_words(int kind) {
     const std::vector<std::vector<const char*>> fixtures = {
         {" on", " the", " ", "3090", ",", " because"},
@@ -206,6 +212,9 @@ extern "C" int compare_grouping() {
         cls.lib = ctypes.CDLL(str(path / 'probe.so'))
         cls.lib.inject.argtypes, cls.lib.inject.restype = [ctypes.c_int], ctypes.c_void_p
         cls.lib.compare_grouping.restype = ctypes.c_int
+        cls.lib.range_ends.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_int,
+                                      ctypes.POINTER(ctypes.c_int)]
+        cls.lib.range_ends.restype = ctypes.c_int
         cls.lib.standalone_boundary_words.argtypes = [ctypes.c_int]
         cls.lib.standalone_boundary_words.restype = ctypes.c_char_p
         cls.result_lib = ctypes.CDLL(os.environ['CRISPASR_LIB']) if os.environ.get('CRISPASR_LIB') else cls.lib
@@ -272,6 +281,28 @@ extern "C" int compare_grouping() {
                 'on|the|3090,|because', 'a|b.|c|d', '.a|b|c']):
             with self.subTest(kind=kind):
                 self.assertEqual(self.lib.standalone_boundary_words(kind).decode(), expected)
+
+    def range_ends(self, tokens):
+        n = len(tokens)
+        ends = (ctypes.c_int * n)()
+        count = self.lib.range_ends((ctypes.c_char_p * n)(*tokens), n, ends)
+        return ends[:count]
+
+    def test_adjacent_fallback_characters_and_punctuation(self):
+        tokens = [bytes([b]) for b in 'é🙂。猫'.encode()]
+        self.assertEqual(self.range_ends(tokens), [2, 9, 12])
+        # Split punctuation belongs to the previous word and leaves the space pending.
+        self.assertEqual(self.range_ends([b' a', b' b', b' ', *tokens[6:]]), [1, 6, 9])
+
+    def test_invalid_fallback_does_not_consume_tokens(self):
+        for raw in (b'\xe0\x80\x80', b'\xed\xa0\x80', b'\xf0\x8f\xbf\xbf',
+                    b'\xf4\x90\x80\x80', b'\xe8\x91', b'\xf0\x90\x80'):
+            with self.subTest(raw=raw):
+                tokens = [bytes([b]) for b in raw]
+                self.assertEqual(self.range_ends(tokens), list(range(1, len(tokens) + 1)))
+        # A partial sequence must not swallow a new lead or a multi-byte token.
+        self.assertEqual(self.range_ends([b'\xe8', b'\xc3', b'\xa9']), [1, 3])
+        self.assertEqual(self.range_ends([b'\xc3', b'\xa9x']), [1, 2])
 
     def test_byte_fallback_keeps_one_timed_word(self):
         seg = self.read(5)

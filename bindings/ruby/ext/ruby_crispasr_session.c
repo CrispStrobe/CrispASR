@@ -1483,6 +1483,7 @@ static VALUE rb_stream_close(VALUE self, VALUE handle) {
 // =====================================================================
 
 #include "ruby_crispasr_mic.h"
+#include "ruby_crispasr_turns.h"
 
 // ---------------------------------------------------------------------------
 // Full C-ABI parity wrappers (PLAN #59 bindings-parity milestone)
@@ -2161,6 +2162,7 @@ void init_ruby_crispasr_session(VALUE* mWhisper) {
     rb_define_singleton_method(mSession, "watermark_detect", rb_context_guard_rb_watermark_detect, 1);
 
     // Mic (PLAN #62d) — CrispASR::Mic.{open(rate, channels) { |pcm| ... }, start, stop, close, default_device_name}.
+    turns_register(mCrispASR);
     mMic = rb_define_module_under(mCrispASR, "Mic");
     rb_define_singleton_method(mMic, "open", rb_mic_open, -1);
     rb_define_singleton_method(mMic, "start", rb_mic_start, 1);
