@@ -1089,6 +1089,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
         /*qk_norm_eps*/ eps,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp_local, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     kvp_local.v_rms_norm = true; // Gemma4: v_norm = RMSNorm(head_dim, with_scale=False)
     core_attn::KvSelfAttnParams kvp_full = kvp_local;
     kvp_full.head_dim = hd_full;
@@ -1155,11 +1156,15 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
             // Read full K/V history from donor's slot. K and V are stored
             // post-norm/post-RoPE in the cache, so no extra processing here.
             ggml_tensor* Kfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, kv_k_for_layer, hd_e, Lk, n_kv_e, kv_k_for_layer->nb[1],
-                                             kv_k_for_layer->nb[2], (size_t)donor_il * kv_k_for_layer->nb[3]));
+                core_attn::kv_history(ctx0,
+                                      ggml_view_3d(ctx0, kv_k_for_layer, hd_e, Lk, n_kv_e, kv_k_for_layer->nb[1],
+                                                   kv_k_for_layer->nb[2], (size_t)donor_il * kv_k_for_layer->nb[3]),
+                                      kvp.fa_view_kv);
             ggml_tensor* Vfull =
-                ggml_cont(ctx0, ggml_view_3d(ctx0, kv_v_for_layer, hd_e, Lk, n_kv_e, kv_v_for_layer->nb[1],
-                                             kv_v_for_layer->nb[2], (size_t)donor_il * kv_v_for_layer->nb[3]));
+                core_attn::kv_history(ctx0,
+                                      ggml_view_3d(ctx0, kv_v_for_layer, hd_e, Lk, n_kv_e, kv_v_for_layer->nb[1],
+                                                   kv_v_for_layer->nb[2], (size_t)donor_il * kv_v_for_layer->nb[3]),
+                                      kvp.fa_view_kv);
 
             if (kvp.gqa_mode != core_attn::GQA_NATIVE && grp_e > 1) {
                 // Vulkan has no f16→f16 REPEAT; cast the F16 cache reads to F32

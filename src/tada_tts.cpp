@@ -545,6 +545,7 @@ static ggml_cgraph* build_graph_talker_kv(tada_context* c, int n_past, int n_tok
     core_attn::KvSelfAttnParams kvp = {
         n_q, n_kv, hd, n_kv_grp, (int)hp.max_pos, theta, 0.0f, 0.0f, attn_scale, 0.0f, core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
     // On the native Vulkan path the F16 KV cache can't be GQA-expanded: Vulkan has
     // no REPEAT f16→f16 pipeline (aborts "Missing op: REPEAT for f16 to f16" on
     // both RADV and MoltenVK; #192). Force the cache read up to F32 so the GQA
