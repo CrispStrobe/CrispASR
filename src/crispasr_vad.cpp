@@ -20,10 +20,7 @@
 #include "marblenet_vad.h" // NVIDIA MarbleNet VAD (1D separable CNN)
 #define CA_HAVE_MARBLENET_VAD 1
 #endif
-#if __has_include("euphon_vadr.h")
 #include "euphon_vadr.h" // Euphon VAD-R (causal transformer, streaming)
-#define CA_HAVE_EUPHON_VADR 1
-#endif
 #if __has_include("crispasr_vad_encdec.h")
 #include "crispasr_vad_encdec.h" // Whisper-encoder + decoder VAD (ONNX-converted)
 #define CA_HAVE_WVAD_ENCDEC 1
@@ -92,22 +89,18 @@ static marblenet_vad_context* marblenet_vad_get_cached_locked(const char* path) 
 // ---- Euphon VAD-R model cache ----
 // The model is read-only and every stream has its own state, so the lock covers
 // only the lookup: a caller keeps the model alive by its shared_ptr.
-#ifdef CA_HAVE_EUPHON_VADR
 static std::mutex g_euphon_cache_mtx;
 static std::shared_ptr<euphon_vadr_model> g_euphon_cache_model;
 static std::string g_euphon_cache_path;
 
-static std::shared_ptr<euphon_vadr_model> euphon_vadr_get_cached(const char* path) {
+std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& path) {
     std::lock_guard<std::mutex> lock(g_euphon_cache_mtx);
     if (!g_euphon_cache_model || g_euphon_cache_path != path) {
-        g_euphon_cache_model.reset(euphon_vadr_init(path), euphon_vadr_free);
+        g_euphon_cache_model.reset(euphon_vadr_init(path.c_str()), euphon_vadr_free);
         g_euphon_cache_path = path;
     }
     return g_euphon_cache_model;
 }
-
-using euphon_stream_ptr = std::unique_ptr<euphon_vadr_stream, void (*)(euphon_vadr_stream*)>;
-#endif
 
 // ---- WhisperEncDec VAD context cache (§176e) ----
 #ifdef CA_HAVE_WVAD_ENCDEC
@@ -194,13 +187,11 @@ void crispasr_vad_free_cache() {
         }
     }
 #endif
-#ifdef CA_HAVE_EUPHON_VADR
     {
         std::lock_guard<std::mutex> lock(g_euphon_cache_mtx);
         g_euphon_cache_model.reset();
         g_euphon_cache_path.clear();
     }
-#endif
 #ifdef CA_HAVE_WVAD_ENCDEC
     {
         std::lock_guard<std::mutex> lock(g_encdec_cache_mtx);
@@ -226,7 +217,7 @@ bool crispasr_vad_model_is_euphon(const std::string& path) {
     const size_t pos = path.find_last_of("/\\");
     std::string name = pos == std::string::npos ? path : path.substr(pos + 1);
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-    return name.find("euphon") != std::string::npos;
+    return name.find("euphon") != std::string::npos || euphon_vadr_is_model_file(path.c_str());
 }
 
 // Speech segments from per-frame probabilities, by Silero's rules. The first
@@ -255,30 +246,25 @@ static std::vector<crispasr_audio_slice> slices_from_probs(const float* probs, i
     return slices;
 }
 
-#ifdef CA_HAVE_EUPHON_VADR
 static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float* samples, int n_samples,
                                                                     int sample_rate, const char* vad_model_path,
                                                                     const crispasr_vad_options& opts,
                                                                     bool* out_failed) {
-    const std::shared_ptr<euphon_vadr_model> model = euphon_vadr_get_cached(vad_model_path);
-    const euphon_stream_ptr stream(euphon_vadr_stream_new(model.get()), euphon_vadr_stream_free);
-    const int whole = n_samples / EUPHON_VADR_HOP, rest = n_samples % EUPHON_VADR_HOP;
-    std::vector<float> probs((size_t)whole + (rest ? 1 : 0));
-    bool ok = stream && euphon_vadr_stream_push(stream.get(), samples, whole, opts.n_threads, probs.data()) == 0;
-    if (ok && rest) {
-        std::vector<float> last(EUPHON_VADR_HOP, 0.0f);
-        std::copy(samples + n_samples - rest, samples + n_samples, last.begin());
-        ok = euphon_vadr_stream_push(stream.get(), last.data(), 1, opts.n_threads, &probs[(size_t)whole]) == 0;
-    }
-    if (!ok) {
+    whisper_vad_context_params vcp = whisper_vad_default_context_params();
+    vcp.n_threads = opts.n_threads;
+    whisper_vad_context* ctx = whisper_vad_init_from_file_with_params(vad_model_path, vcp);
+    std::vector<crispasr_audio_slice> slices;
+    if (ctx && whisper_vad_detect_speech(ctx, samples, n_samples)) {
+        slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
+                                   sample_rate, opts);
+    } else {
         fprintf(stderr, "crispasr: warning: failed to run Euphon VAD-R model '%s'\n", vad_model_path);
         if (out_failed)
             *out_failed = true;
-        return {};
     }
-    return slices_from_probs(probs.data(), (int)probs.size(), EUPHON_VADR_HOP, 0, n_samples, sample_rate, opts);
+    whisper_vad_free(ctx);
+    return slices;
 }
-#endif
 
 // FireRedVAD path: uses the DFSMN-based VAD model
 static std::vector<crispasr_audio_slice> compute_firered_vad_slices(const float* samples, int n_samples,
@@ -381,8 +367,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
 
     // Dispatch by filename pattern
     std::string vpath(vad_model_path);
-#ifdef CA_HAVE_EUPHON_VADR
-    // First: this one goes by the file name alone, the ones below also match
+    // First: this one goes by the file itself, the ones below also match
     // directories ("…/whisper/euphon-vad-r-q8_0.gguf").
     if (crispasr_vad_model_is_euphon(vpath)) {
         bool failed = false;
@@ -392,9 +377,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                 *out_load_failed = true;
             return slices;
         }
-    } else
-#endif
-        if (is_firered_vad_model(vad_model_path)) {
+    } else if (is_firered_vad_model(vad_model_path)) {
         slices = compute_firered_vad_slices(samples, n_samples, sample_rate, vad_model_path, opts);
     }
 #ifdef CA_HAVE_MARBLENET_VAD
@@ -850,13 +833,7 @@ bool crispasr_parse_vad_slices(const std::string& text, std::vector<crispasr_aud
 // ---------------------------------------------------------------------------
 
 struct crispasr_stream_vad {
-    // One of the two detectors, with its recurrent state.
-    whisper_vad_context* ctx = nullptr;
-#ifdef CA_HAVE_EUPHON_VADR
-    std::shared_ptr<euphon_vadr_model> euphon_model; // outlives its stream
-    euphon_stream_ptr euphon{nullptr, euphon_vadr_stream_free};
-#endif
-
+    whisper_vad_context* ctx = nullptr; // Silero or Euphon VAD-R, with its recurrent state
     std::string path;
     int64_t probs_base = 0;    // absolute sample of probs[0]
     int64_t scored_until = -1; // absolute sample up to which frames are scored; -1 = nothing yet
@@ -866,13 +843,8 @@ struct crispasr_stream_vad {
     ~crispasr_stream_vad() { close(); }
 
     void close() {
-        if (ctx)
-            whisper_vad_free(ctx);
+        whisper_vad_free(ctx);
         ctx = nullptr;
-#ifdef CA_HAVE_EUPHON_VADR
-        euphon.reset();
-        euphon_model.reset();
-#endif
         path.clear();
         scored_until = -1;
         probs.clear();
@@ -880,41 +852,19 @@ struct crispasr_stream_vad {
 
     bool open(const char* model_path, int n_threads) {
         close();
-#ifdef CA_HAVE_EUPHON_VADR
-        if (crispasr_vad_model_is_euphon(model_path)) {
-            euphon_model = euphon_vadr_get_cached(model_path);
-            euphon.reset(euphon_vadr_stream_new(euphon_model.get()));
-            if (!euphon)
-                return false;
-            n_window = EUPHON_VADR_HOP;
-            path = model_path;
-            return true;
-        }
-#endif
         whisper_vad_context_params vcp = whisper_vad_default_context_params();
         vcp.n_threads = n_threads;
         ctx = whisper_vad_init_from_file_with_params(model_path, vcp);
         if (!ctx)
             return false;
-        n_window = 512;
+        n_window = crispasr_vad_model_is_euphon(model_path) ? EUPHON_VADR_HOP : 512;
         path = model_path;
         return true;
     }
 
     // Appends the probabilities of n_samples (whole frames) that follow the
     // ones scored before, or start a new stream.
-    bool score(const float* samples, int n_samples, bool reset, int n_threads) {
-#ifdef CA_HAVE_EUPHON_VADR
-        if (euphon) {
-            if (reset)
-                euphon_vadr_stream_reset(euphon.get());
-            const int n = n_samples / n_window;
-            const size_t before = probs.size();
-            probs.resize(before + (size_t)n);
-            return euphon_vadr_stream_push(euphon.get(), samples, n, n_threads, probs.data() + before) == 0;
-        }
-#endif
-        (void)n_threads; // Silero took it when it was opened
+    bool score(const float* samples, int n_samples, bool reset) {
         const bool ok = reset ? whisper_vad_detect_speech(ctx, samples, n_samples)
                               : whisper_vad_detect_speech_continue(ctx, samples, n_samples);
         if (!ok)
@@ -935,10 +885,8 @@ void crispasr_stream_vad_free(crispasr_stream_vad* st) {
 
 // Silero and Euphon VAD-R keep their state between calls; the others do not.
 static bool is_incremental_vad_path(const std::string& p) {
-#ifdef CA_HAVE_EUPHON_VADR
     if (crispasr_vad_model_is_euphon(p))
         return true;
-#endif
     auto has = [&](const char* x) { return p.find(x) != std::string::npos; };
     if (is_firered_vad_model(p.c_str()) || has("webrtc"))
         return false;
@@ -953,9 +901,8 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     out.clear();
     if (!st || !vad_model_path || !*vad_model_path || sample_rate != CRISPASR_SAMPLE_RATE || n_window_samples <= 0)
         return false;
-    if (!is_incremental_vad_path(vad_model_path))
-        return false;
-    if (st->path != vad_model_path && !st->open(vad_model_path, opts.n_threads))
+    if (st->path != vad_model_path &&
+        (!is_incremental_vad_path(vad_model_path) || !st->open(vad_model_path, opts.n_threads)))
         return false;
     const int64_t window_end = window_start + n_window_samples;
 
@@ -971,7 +918,7 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     }
     const int64_t n_new = ((window_end - st->scored_until) / st->n_window) * st->n_window;
     if (n_new > 0) {
-        if (!st->score(window + (st->scored_until - window_start), (int)n_new, reset, opts.n_threads)) {
+        if (!st->score(window + (st->scored_until - window_start), (int)n_new, reset)) {
             st->close();
             return false;
         }

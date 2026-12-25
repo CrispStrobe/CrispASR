@@ -271,6 +271,32 @@ emb.close()
 
 Install: `pip install crispasr` (or build locally from `python/`).
 
+### Turn-taking for voice agents
+
+`TurnDetector` hears the user and what the agent is playing (16 kHz mono) and says when to
+answer and when to stop. It needs an Euphon VAD-R file from
+[`tetiai/euphon-vad-r-GGUF`](https://huggingface.co/tetiai/euphon-vad-r-GGUF).
+
+```python
+from crispasr import TurnDetector
+
+turns = TurnDetector("euphon-vad-r-q8_0.gguf")
+for user, agent in chunks:                 # any length; agent=None while it is silent
+    for e in turns.push(user, agent):
+        if e.type == "end_of_turn":        # the user has finished
+            answer()
+        elif e.type == "barge_in":         # the user interrupts
+            stop_speaking()
+```
+
+Further events: `speech_start`, `speech_end`, `user_backchannel` (a short "mm-hm" while the
+agent speaks), `backchannel` (such a reaction of the agent would fit), `filler` (the turn
+ended a while ago and the agent is still silent), `user_laugh`, `raised_voice`, `whisper`,
+`filled_pause`. The rules are the authors' own and their thresholds come from the file; keyword
+options change them, as in `TurnDetector(path, eot_threshold=0.5)`. In C this is
+`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. The other language
+bindings do not wrap it yet.
+
 ## Rust
 
 ```rust

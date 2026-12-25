@@ -22,6 +22,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -148,8 +149,14 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                                                               const crispasr_vad_options& opts,
                                                               bool* out_load_failed = nullptr);
 
-// True if this model path names Euphon VAD-R ("euphon" in the file name).
+// True if this is Euphon VAD-R: "euphon" in the file name, or a GGUF file of that
+// architecture under any name.
 bool crispasr_vad_model_is_euphon(const std::string& path);
+
+// The Euphon VAD-R model of this file, or null if it cannot be loaded. The last one
+// is kept, so that streams share it (until crispasr_vad_free_cache).
+struct euphon_vadr_model;
+std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& path);
 
 // Incremental VAD for a live stream (Silero and Euphon VAD-R). Each call scores
 // only the complete frames (Silero 32 ms, Euphon 20 ms) that arrived since the

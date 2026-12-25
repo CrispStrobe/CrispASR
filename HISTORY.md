@@ -1,23 +1,39 @@
-## 2026-12-25 — Euphon VAD-R as a VAD backend (#764)
+## 2026-12-25 — Euphon VAD-R for VAD and turn-taking (#764)
 
-`--vad -vm euphon` downloads the authors' own Q8_0 GGUF (6.8 MB, pinned to a commit); a path with "euphon" in the
-file name works too, also through `crispasr_vad_slices` and `crispasr_session_transcribe_vad`. The usual thresholds,
-padding and minimum lengths apply, by Silero's rules (`crispasr_vad_segments_from_probs` takes the frame length now).
+`--vad -vm euphon` downloads the authors' own Q8_0 GGUF (6.8 MB, pinned to a commit). A path works too: the file is
+recognised by its architecture or by "euphon" in its name. `whisper_vad_*` opens it like a Silero file, so
+everything built on that takes it: `crispasr_vad_slices`, `crispasr_vad_segments`, `whisper_full` with VAD, the
+session API. Hikari and Index-Echo keep asking for Silero, which their recipes need. The usual thresholds, padding and
+minimum lengths apply, by Silero's rules. `--stream` and `/v1/realtime` score each frame once and keep the state.
 
-The published C++ runtime computes one 20 ms frame per graph. `src/euphon_vadr.cpp` takes any number of frames, up to
-128 per graph, over a sliding key/value cache, so files and streams use the same code. Against the original ONNX model
-(fp32) over 69 s of speech, a music-like tone mix, noise and silence, largest difference in speech probability:
-0.0000011 (F32) and 0.026 (Q8_0); no frame changes sides at 0.5. Q8_0 on a 4-core x86 machine:
+New for voice agents: `crispasr_turns_*` in the C API and `TurnDetector` in Python take the user's audio and what the
+agent is playing, and report end of turn, interruptions, short responses and the model's other events, by the authors'
+rules and thresholds. Not in the other language bindings, the CLI or `/v1/realtime`.
 
-| Frames per call | 1 thread | 4 threads |
-|---|---|---|
-| all (a file) | 1.15 ms per 20 ms frame | 0.45 ms |
-| 25 (0.5 s) | 1.26 ms | 0.68 ms |
-| 5 (0.1 s) | 2.36 ms | 1.20 ms |
+**Same results as the original** ONNX model (fp32) and Python rules, on four 30 s clips, two of them with an audible
+agent: all eight outputs within 0.0000011 (F32) and 0.03 (Q8_0). F32 gives the same 100 events at the same times; with
+Q8_0 one end of speech is seen 20 ms later, which moves three of them. Arm code under emulation gives the x86 results.
 
-`--stream` and `/v1/realtime` score each frame once and keep the state. The model's second input, what a voice agent
-is playing, is silent here, and its turn-taking outputs are not computed. Not run: Arm, Windows, a comparison of
-transcripts on real recordings with music.
+**Speed**, Q8_0 on a 4-core x86 machine, in ms per 20 ms frame. "First version" is the one of earlier the same day:
+
+| Frames per call | Threads | First version | Now | Now, with the agent's audio |
+|---|---|---|---|---|
+| all (28 s) | 1 | 1.50 | 0.55 | 0.89 |
+| all (28 s) | 4 | 0.49 | 0.23 | 0.35 |
+| 25 (0.5 s) | 4 | 0.63 | 0.26 | 0.39 |
+| 5 (0.1 s) | 1 | 2.51 | 0.66 | 1.01 |
+| 5 (0.1 s) | 4 | 1.21 | 0.36 | 0.46 |
+| 1 | 1 | 8.20 | 1.25 | 2.11 |
+
+What helped: while the agent is silent its channel is constant up to the first cross-attention, so it is computed once
+when the model is loaded; new keys and values are appended to a cache with spare room instead of copying all of it on
+every call; keys come in multiples of 16, for ggml's fast matrix products; the Fourier transforms are matrix products
+too; GELU without `erff()`.
+
+**Music:** it loses less speech under loud music than Silero but takes more music for speech, 18 % of the time on
+instrumental music alone against 0.2 %. Table in `docs/cli.md`. The original model does the same.
+
+Not run: real Arm hardware, macOS, Windows, a comparison of transcripts on recordings with music.
 
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 

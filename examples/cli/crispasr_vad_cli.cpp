@@ -78,7 +78,7 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
     if (v == "marblenet")
         return crispasr_cache::ensure_cached_file(kVadMarblenetFile, kVadMarblenetUrl, p.no_prints, "crispasr[vad]",
                                                   p.cache_dir);
-    // `--vad -vm euphon` → auto-download Euphon VAD-R (6.8 MB Q8_0, robust to background music)
+    // `--vad -vm euphon` → auto-download Euphon VAD-R (6.8 MB Q8_0)
     if (v == "euphon")
         return crispasr_cache::ensure_cached_file(kVadEuphonFile, kVadEuphonUrl, p.no_prints, "crispasr[vad]",
                                                   p.cache_dir);

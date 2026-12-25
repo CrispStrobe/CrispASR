@@ -824,7 +824,7 @@ CA_EXPORT float crispasr_detect_language(whisper_context* ctx, const float* pcm,
 }
 
 // =========================================================================
-// VAD — run Silero on PCM, return [start_cs, end_cs] pairs
+// VAD — run Silero or Euphon VAD-R on PCM, return [start_cs, end_cs] pairs
 // =========================================================================
 //
 // `out_spans` is a malloc'd array of centisecond floats (2 per span). The

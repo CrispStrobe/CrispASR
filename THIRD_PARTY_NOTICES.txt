@@ -466,7 +466,9 @@ THIRD_PARTY_NOTICES.md in https://huggingface.co/tetiai/euphon-vad-r
 src/euphon_vadr.cpp follows src/euphon_vadr.cpp of that repository (commit
 b5aae6f9348292cd5b737601e8eedbc9fb87d5cc): the audio front end and the network.
 It was changed for CrispASR: many frames per graph, a sliding key/value cache,
-threads, and only the speech output.
+threads, and constants for a silent agent. src/euphon_turns.h follows the rules
+of runtime/euphon_vadr/logic.py in https://huggingface.co/tetiai/euphon-vad-r
+(the same copyright and licence).
 
 The model weights are not included in this repository. TetiAI S.R.L. publishes
 them under the Apache License 2.0. License text:

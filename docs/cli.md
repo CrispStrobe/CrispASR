@@ -251,6 +251,25 @@ document (issue #228).
 | `--hikari-stride N` | Hikari streaming strided encoder refresh interval (default: `16` strided, `0` = exact sliding baseline; alias `--hikari-refresh-stride`) |
 | `--sensitivity conservative\|balanced\|aggressive` | Named bundle of the four whisper fallback thresholds (`-et`, `-lpt`, `-nth`, temperature step). `balanced` is the shipped default and always a no-op. See below |
 
+#### Euphon VAD-R and music
+
+`-vm euphon` loses less speech under loud music than the default Silero, and takes more
+music for speech. 35 instrumental tracks (MUSAN, 30 s each), alone and under LibriSpeech
+sentences, both detectors at the default threshold, in 10 ms steps:
+
+| Audio | Speech missed: Silero v6.3 | Euphon | Music or silence taken for speech: Silero v6.3 | Euphon |
+|---|---|---|---|---|
+| Speech, no music | 5.6 % | 6.5 % | 0.0 % | 0.0 % |
+| Music 10 dB below the speech | 9.0 % | 7.3 % | 0.8 % | 2.0 % |
+| Music as loud as the speech | 18.4 % | 10.0 % | 2.7 % | 9.4 % |
+| Music 5 dB above the speech | 51.5 % | 16.6 % | 2.3 % | 17.2 % |
+| Music alone | – | – | 0.2 % | 18.4 % |
+
+So it suits recordings where people talk over the music. With long passages of music alone,
+stay with Silero, or raise the threshold: at `-vt 0.8` Euphon is about where Silero is with
+music as loud as the speech (23 % missed, 2.6 % false). MUSAN is also among its training
+data, so other music may give it more trouble. Transcripts were not compared.
+
 #### `--sensitivity` — the four decode thresholds as one knob
 
 `entropy_thold`, `logprob_thold`, `no_speech_thold` and the temperature step
