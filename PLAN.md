@@ -29,14 +29,19 @@ In this order. Other lanes stay with the sessions that hold them.
   #766 are merged into this branch, so that one round of checks covers them with
   #763. #765 waits for its own session: nine checks failed (a Windows compile
   error in `sgemm.cpp`, an illegal instruction, other draft counts than its tests
-  expect), and its ggml pin `01981718` has diverged from `a610b2be` in #762,
-  which needs a merge commit in the ggml fork.
+  expect). The ggml pin `fe16ad88` of this branch already contains its ggml
+  commits.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
   coding lane).** The published Q8_0 and Q4_K files were judged before the
   position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
   seeds on short and long English and German text. Report endings, word errors
   from native ASR, speed and memory. Keep the current default until the numbers
   are in. **DoD:** the lists under VT04 and VT06 below, CPU part.
+  MOSS-VoiceGenerator is done (2026-12-25, 4 CPU threads, two seeds, words read
+  back with Qwen3-ASR): no English errors in 220 words with any file; Chinese 0
+  (F16), 1 (Q8_0) and 2 (Q4_K) in 104 characters; no clip ran on. Synthesis took
+  3.0, 2.5 and 2.0 seconds per second of speech and 5.1, 3.9 and 3.2 GiB of
+  memory. Nobody has listened to them, so F16 stays the default.
 
 ### Native speculative ASR decoding (2026-12-23)
 

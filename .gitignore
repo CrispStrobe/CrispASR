@@ -20,6 +20,7 @@ bandit_bench.json
 build/
 build-*/
 build_*/
+wasm-out/
 tmp/
 
 # In-source cmake artifacts (from accidental in-source cmake runs)
