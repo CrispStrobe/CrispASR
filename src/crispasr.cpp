@@ -11,6 +11,7 @@
 #include "core/cli_gpu_pref.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/silero_context.h"
+#include "core/vad_segments.h"
 #include "core/whisper_special_tokens.h" // serialized-vs-legacy special ids (#322)
 
 #ifdef CRISPASR_USE_COREML
@@ -5822,16 +5823,18 @@ float* whisper_vad_probs(struct whisper_vad_context* vctx) {
 
 struct whisper_vad_segments* whisper_vad_segments_from_probs(struct whisper_vad_context* vctx,
                                                              whisper_vad_params params) {
-    CRISPASR_LOG_INFO("%s: detecting speech timestamps using %d probabilities\n", __func__, whisper_vad_n_probs(vctx));
+    return crispasr_vad_segments_from_probs(whisper_vad_probs(vctx), whisper_vad_n_probs(vctx), vctx->n_window, params);
+}
 
-    int n_probs = whisper_vad_n_probs(vctx);
-    float* probs = whisper_vad_probs(vctx);
+struct whisper_vad_segments* crispasr_vad_segments_from_probs(const float* probs, int n_probs, int n_window,
+                                                              whisper_vad_params params) {
+    CRISPASR_LOG_INFO("%s: detecting speech timestamps using %d probabilities\n", __func__, n_probs);
+
     float threshold = params.threshold;
     int min_speech_duration_ms = params.min_speech_duration_ms;
     int min_silence_duration_ms = params.min_silence_duration_ms;
     float max_speech_duration_s = params.max_speech_duration_s;
     int speech_pad_ms = params.speech_pad_ms;
-    int n_window = vctx->n_window;
     int sample_rate = CRISPASR_SAMPLE_RATE;
     int min_silence_samples = sample_rate * min_silence_duration_ms / 1000;
     int audio_length_samples = n_probs * n_window;

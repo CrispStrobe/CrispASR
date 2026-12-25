@@ -4255,6 +4255,29 @@ catch_discover_tests(test-vad-keywords
     PROPERTIES LABELS "unit;vad-keywords"
 )
 
+# ─── test-euphon-vadr — Euphon VAD-R (#764): streaming state against one whole
+# call on a tiny random model; the published model with CRISPASR_MODEL_EUPHON_VADR.
+add_executable(test-euphon-vadr
+    test-euphon-vadr.cpp
+)
+target_include_directories(test-euphon-vadr PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/ggml/include
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_compile_definitions(test-euphon-vadr PRIVATE
+    CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(test-euphon-vadr PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-lib
+    euphon-vadr
+)
+catch_discover_tests(test-euphon-vadr
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;euphon-vadr"
+)
+
 # ─── test-vad-load-failure — #311 follow-up: a VAD model that fails to DOWNLOAD
 # was indistinguishable from "no VAD requested", so --strict-pipeline could not
 # fire on it. Source-level contract pin; no network, no model.

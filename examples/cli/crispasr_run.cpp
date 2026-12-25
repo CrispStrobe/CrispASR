@@ -5616,7 +5616,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
             stream_vad_opts.stream_close_gap_ms = params.stream_vad_merge_gap_ms;
             stream_vad_opts.stream_final_silence_ms = params.stream_final_silence_ms;
         }
-        // Silero scores each new 32 ms frame once and keeps its state, rather
+        // Silero and Euphon VAD-R score each new frame once and keep their state, rather
         // than re-scoring the window from a reset state every step.
         // CRISPASR_STREAM_VAD_FULL=1 restores the re-scan (A/B).
         std::unique_ptr<crispasr_stream_vad, void (*)(crispasr_stream_vad*)> stream_vad(nullptr,
@@ -6091,7 +6091,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 if (!stream_vad || !crispasr_stream_vad_slices(
                                        stream_vad.get(), pcm_window.data(), (int)pcm_window.size(), vad_win_start,
                                        vad_win_start + vad_off, SR, stream_vad_path.c_str(), stream_vad_opts, slices)) {
-                    stream_vad.reset(); // not Silero, or it failed: the full re-scan from here on
+                    stream_vad.reset(); // another VAD, or it failed: the full re-scan from here on
                     slices = crispasr_compute_vad_slices(pcm_window.data() + vad_off, (int)pcm_window.size() - vad_off,
                                                          SR, stream_vad_path.c_str(), stream_vad_opts);
                     for (auto& sl : slices) {

@@ -891,7 +891,7 @@ CA_EXPORT int crispasr_vad_segments(const char* vad_model_path, const float* pcm
 
 // Dispatcher-backed VAD slicing. Unlike crispasr_vad_segments above, this
 // routes through crispasr_compute_vad_slices so GGUF VAD backends such as
-// Whisper-VAD-EncDec, FireRedVAD, and MarbleNet use the same path as the CLI.
+// Whisper-VAD-EncDec, FireRedVAD, MarbleNet, and Euphon VAD-R use the same path as the CLI.
 //
 // `out_spans` is a malloc'd array of [start_s, end_s] float pairs. The caller
 // must pass it to crispasr_vad_free. Returns the number of slices (>= 0), or a

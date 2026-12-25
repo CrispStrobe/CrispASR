@@ -228,7 +228,7 @@ document (issue #228).
 | Flag | Meaning |
 |---|---|
 | `--vad` | Enable Silero VAD. Auto-downloads Silero v6.3 `ggml-silero-v6.3.0.bin` (~885 KB) to `~/.cache/crispasr/` on first use. `-vm silero-v6.2` selects the previous default |
-| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `webrtc`, `whisper-vad` (default: auto) |
+| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `euphon`, `webrtc`, `whisper-vad` (default: auto) |
 | `-vt F` | VAD threshold (default 0.5) |
 | `-vspd N` | VAD min speech duration (ms, default 250) |
 | `-vsd N` | VAD min silence duration (ms, default 100) |

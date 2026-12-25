@@ -3158,7 +3158,8 @@ int main(int argc, char** argv) {
         // is the dispatch's segment translation; the legacy path has none.
         const bool translate_requested = !params.translate_model.empty() || !params.translate_backend.empty();
         if (explicit_backend || model_is_auto || auto_detected_non_whisper || params.stream ||
-            !params.tts_text.empty() || !params.vad_import_file.empty() || strict_requested || translate_requested) {
+            crispasr_vad_is_euphon(params) || !params.tts_text.empty() || !params.vad_import_file.empty() ||
+            strict_requested || translate_requested) {
             // params.backend is resolved by this point (auto-detection above
             // has run), so "empty or whisper" now genuinely means whisper and
             // its 100-entry table is the right authority. Without this, every

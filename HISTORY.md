@@ -1,3 +1,24 @@
+## 2026-12-25 — Euphon VAD-R as a VAD backend (#764)
+
+`--vad -vm euphon` downloads the authors' own Q8_0 GGUF (6.8 MB, pinned to a commit); a path with "euphon" in the
+file name works too, also through `crispasr_vad_slices` and `crispasr_session_transcribe_vad`. The usual thresholds,
+padding and minimum lengths apply, by Silero's rules (`crispasr_vad_segments_from_probs` takes the frame length now).
+
+The published C++ runtime computes one 20 ms frame per graph. `src/euphon_vadr.cpp` takes any number of frames, up to
+128 per graph, over a sliding key/value cache, so files and streams use the same code. Against the original ONNX model
+(fp32) over 69 s of speech, a music-like tone mix, noise and silence, largest difference in speech probability:
+0.0000011 (F32) and 0.026 (Q8_0); no frame changes sides at 0.5. Q8_0 on a 4-core x86 machine:
+
+| Frames per call | 1 thread | 4 threads |
+|---|---|---|
+| all (a file) | 1.15 ms per 20 ms frame | 0.45 ms |
+| 25 (0.5 s) | 1.26 ms | 0.68 ms |
+| 5 (0.1 s) | 2.36 ms | 1.20 ms |
+
+`--stream` and `/v1/realtime` score each frame once and keep the state. The model's second input, what a voice agent
+is playing, is silent here, and its turn-taking outputs are not computed. Not run: Arm, Windows, a comparison of
+transcripts on real recordings with music.
+
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 
 The lavapipe workflow has failed at "qwen3-asr transcript wrong" in all three runs on `main` since the runners

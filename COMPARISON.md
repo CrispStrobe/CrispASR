@@ -39,6 +39,7 @@ SenseVoice, Paraformer, OmniASR, mega-asr, higgs-stt, mimo-asr)
 |---|---|---|---|
 | Silero VAD | ✔ | — | — |
 | FireRedVAD (DFSMN) | ✔ | — | — |
+| Euphon VAD-R | ✔ | — | — |
 | Pyannote Segmentation | ✔ | — | — |
 | Silero LID | ✔ | — | — |
 | CTC Forced Aligner | ✔ (canary-ctc, wav2vec2, firered, omniasr) | — | — |

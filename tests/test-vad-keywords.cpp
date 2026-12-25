@@ -37,7 +37,7 @@ std::string slurp(const std::string& p) {
 // resolver without advertising it, this list is what they must also touch,
 // and the assertions below then force the help string to match.
 const char* kResolverKeywords[] = {"auto",    "default",     "silero",    "silero-v6.3", "silero-v6.2",
-                                   "firered", "whisper-vad", "marblenet", "webrtc"};
+                                   "firered", "whisper-vad", "marblenet", "webrtc",      "euphon"};
 
 } // namespace
 

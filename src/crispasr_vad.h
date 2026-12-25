@@ -138,7 +138,7 @@ inline std::vector<crispasr_audio_slice> crispasr_post_merge_vad_slices(const st
 //
 // An empty result is ambiguous — no speech vs. the model failing to load.
 // When `out_load_failed` is non-null it is set to `true` iff the model
-// could not be loaded (silero/marblenet/whisper-vad returned no context),
+// could not be loaded (silero/marblenet/whisper-vad/euphon returned no context),
 // and `false` otherwise (including a successful run that found no speech).
 // This lets a caller (issue #311 --strict-pipeline) distinguish "VAD ran,
 // no speech" from "VAD model unloadable". webrtc (no model) and firered are
@@ -148,14 +148,18 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                                                               const crispasr_vad_options& opts,
                                                               bool* out_load_failed = nullptr);
 
-// Incremental VAD for a live stream (Silero only). Each call scores only the
-// complete 32 ms frames that arrived since the previous call, continuing the
+// True if this model path names Euphon VAD-R ("euphon" in the file name).
+bool crispasr_vad_model_is_euphon(const std::string& path);
+
+// Incremental VAD for a live stream (Silero and Euphon VAD-R). Each call scores
+// only the complete frames (Silero 32 ms, Euphon 20 ms) that arrived since the
+// previous call, continuing the
 // detector's recurrent state, instead of re-scoring the whole window from a
 // reset state; segments are then cut from the cached probabilities over
 // [max(from_sample, window_start), end of scored audio). `window` holds the
 // absolute samples [window_start, window_start + n_window_samples); slices
 // come back relative to it, as crispasr_compute_vad_slices over the window
-// would return them. Returns false when this VAD model is not Silero or
+// would return them. Returns false when this VAD model is another one or
 // cannot be loaded — the caller then uses crispasr_compute_vad_slices.
 struct crispasr_stream_vad;
 crispasr_stream_vad* crispasr_stream_vad_new();

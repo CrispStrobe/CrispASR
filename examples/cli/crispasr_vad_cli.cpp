@@ -35,6 +35,11 @@ constexpr const char* kVadWhisperFile = "whisper-vad-asmr-q4_k.gguf";
 constexpr const char* kVadMarblenetUrl =
     "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad.gguf";
 constexpr const char* kVadMarblenetFile = "marblenet-vad.gguf";
+// The authors' own GGUF, pinned to the commit (sha256 0564bab3...8a59).
+constexpr const char* kVadEuphonUrl =
+    "https://huggingface.co/tetiai/euphon-vad-r-GGUF/resolve/b5aae6f9348292cd5b737601e8eedbc9fb87d5cc/"
+    "euphon-vad-r-q8_0.gguf";
+constexpr const char* kVadEuphonFile = "euphon-vad-r-q8_0.gguf";
 } // namespace
 
 // Check if a path refers to a FireRedVAD model (by filename pattern).
@@ -56,7 +61,7 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
         return "";
     // Explicit path (not a keyword) — use as-is
     if (!v.empty() && v != "auto" && v != "default" && v != "silero" && v != "silero-v6.2" && v != "silero-v6.3" &&
-        v != "firered" && v != "whisper-vad" && v != "marblenet" && v != "webrtc")
+        v != "firered" && v != "whisper-vad" && v != "marblenet" && v != "webrtc" && v != "euphon")
         return v;
     // `--vad -vm webrtc` → WebRTC GMM VAD (no model file, pure algorithmic, BSD-3)
     if (v == "webrtc")
@@ -73,6 +78,10 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
     if (v == "marblenet")
         return crispasr_cache::ensure_cached_file(kVadMarblenetFile, kVadMarblenetUrl, p.no_prints, "crispasr[vad]",
                                                   p.cache_dir);
+    // `--vad -vm euphon` → auto-download Euphon VAD-R (6.8 MB Q8_0, robust to background music)
+    if (v == "euphon")
+        return crispasr_cache::ensure_cached_file(kVadEuphonFile, kVadEuphonUrl, p.no_prints, "crispasr[vad]",
+                                                  p.cache_dir);
     // `--vad -vm whisper-vad` → auto-download Whisper-VAD-EncDec (22 MB Q4_K, experimental)
     if (v == "whisper-vad")
         return crispasr_cache::ensure_cached_file(kVadWhisperFile, kVadWhisperUrl, p.no_prints, "crispasr[vad]",
@@ -85,6 +94,10 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
 bool crispasr_vad_is_firered(const whisper_params& p) {
     std::string path = crispasr_resolve_vad_model(p);
     return !path.empty() && is_firered_vad_path(path);
+}
+
+bool crispasr_vad_is_euphon(const whisper_params& p) {
+    return crispasr_vad_model_is_euphon(p.vad_model);
 }
 
 bool crispasr_vad_is_webrtc(const whisper_params& p) {

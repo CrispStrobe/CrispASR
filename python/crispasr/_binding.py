@@ -4643,7 +4643,7 @@ def vad_slices(
 ) -> List[VadSpan]:
     """Run the unified VAD dispatcher returning speech spans in seconds.
 
-    Can use Silero, FireRedVAD, MarbleNet, or Whisper-VAD-EncDec depending
+    Can use Silero, FireRedVAD, MarbleNet, Euphon VAD-R, or Whisper-VAD-EncDec depending
     on the concrete model at ``model_path``. threshold <= 0 leaves per-model
     default intact.
     """

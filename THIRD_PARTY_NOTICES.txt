@@ -453,6 +453,28 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 
 ────────────────────────────────────────────────────────────────────────────────
+Euphon VAD-R (https://huggingface.co/tetiai/euphon-vad-r-GGUF)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+Euphon VAD-R
+Copyright 2026 TetiAI S.R.L.
+Licensed under the Apache License, Version 2.0.
+Training data, licences and attribution: DATA_SOURCES.md and
+THIRD_PARTY_NOTICES.md in https://huggingface.co/tetiai/euphon-vad-r
+
+src/euphon_vadr.cpp follows src/euphon_vadr.cpp of that repository (commit
+b5aae6f9348292cd5b737601e8eedbc9fb87d5cc): the audio front end and the network.
+It was changed for CrispASR: many frames per graph, a sliding key/value cache,
+threads, and only the speech output.
+
+The model weights are not included in this repository. TetiAI S.R.L. publishes
+them under the Apache License 2.0. License text:
+third_party/omnivoice/LICENSE (the same licence) and
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
 Pokka text frontend (https://github.com/bgub/pokka)
 Apache License 2.0
 ────────────────────────────────────────────────────────────────────────────────

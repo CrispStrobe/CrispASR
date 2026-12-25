@@ -300,10 +300,16 @@ struct rt_session {
     size_t vad_samples_since_eval = 0;
     size_t audio_received_samples = 0;
     size_t vad_dropped_samples = 0;
+    // Euphon VAD-R looks back a minute, so it scores each frame once and keeps
+    // its state; the other detectors score the whole window at every check.
+    std::unique_ptr<crispasr_stream_vad, void (*)(crispasr_stream_vad*)> stream_vad{nullptr, crispasr_stream_vad_free};
+    int64_t vad_window_start = 0; // position of vad_window[0] in the audio received
 
     rt_session(socket_t fd, CrispasrBackend* b, std::mutex* m, whisper_params p)
         : client_fd(fd), backend(b), model_mutex(m), rp(std::move(p)), realtime(backend->create_realtime_session(rp)) {
         server_vad = rp.vad && !rp.vad_model.empty();
+        if (server_vad && crispasr_vad_model_is_euphon(rp.vad_model))
+            stream_vad.reset(crispasr_stream_vad_new());
         if (realtime && std::strcmp(backend->name(), "nemotron") == 0) {
             if (const char* value = crispasr_env::get("CRISPASR_NEMOTRON_MAX_TURN_SECONDS")) {
                 char* end = nullptr;
@@ -376,6 +382,19 @@ struct rt_session {
         }
     }
 
+    void trim_vad_window(size_t keep) {
+        const size_t drop = vad_window.size() - std::min(keep, vad_window.size());
+        vad_window.erase(vad_window.begin(), vad_window.begin() + (ptrdiff_t)drop);
+        vad_window_start += (int64_t)drop;
+    }
+
+    // Starts the next turn. A stateful VAD keeps the samples after the last whole
+    // frame, which it has not scored: without them it would have to start over.
+    void clear_vad_window() {
+        const int64_t end = vad_window_start + (int64_t)vad_window.size();
+        trim_vad_window(stream_vad ? (size_t)(end % 320) : 0);
+    }
+
     void append_with_vad(const float* samples, size_t count) {
         if (!server_vad) {
             append_asr(samples, count);
@@ -399,8 +418,12 @@ struct rt_session {
         opts.chunk_seconds = 0;
         opts.n_threads = rp.n_threads;
         bool load_failed = false;
-        auto slices = crispasr_compute_vad_slices(vad_window.data(), (int)vad_window.size(), 16000,
-                                                  rp.vad_model.c_str(), opts, &load_failed);
+        std::vector<crispasr_audio_slice> slices;
+        if (!stream_vad ||
+            !crispasr_stream_vad_slices(stream_vad.get(), vad_window.data(), (int)vad_window.size(), vad_window_start,
+                                        vad_window_start, 16000, rp.vad_model.c_str(), opts, slices))
+            slices = crispasr_compute_vad_slices(vad_window.data(), (int)vad_window.size(), 16000, rp.vad_model.c_str(),
+                                                 opts, &load_failed);
         if (load_failed) {
             server_vad = false;
             send_simple_event("input_audio_buffer.vad_failed");
@@ -421,7 +444,7 @@ struct rt_session {
                 send_simple_event("input_audio_buffer.speech_stopped");
                 handle_commit();
                 speech_active = false;
-                vad_window.clear();
+                clear_vad_window();
                 return;
             }
         }
@@ -429,7 +452,7 @@ struct rt_session {
         if (vad_window.size() > keep) {
             if (!speech_active)
                 vad_dropped_samples += vad_window.size() - keep;
-            vad_window.erase(vad_window.begin(), vad_window.end() - keep);
+            trim_vad_window(keep);
         }
     }
 
@@ -578,7 +601,7 @@ static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, s
                         sess->append_with_vad(decoded.data(), decoded.size());
                     }
                 } else if (type == "input_audio_buffer.commit") {
-                    sess->vad_window.clear();
+                    sess->clear_vad_window();
                     sess->speech_active = false;
                     sess->handle_commit();
                 }
