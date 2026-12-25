@@ -2428,8 +2428,7 @@ int quiet_overlap_start(const float* samples, int earliest, int nominal, int sr)
 // 1600-sample window within its last `search_s` seconds. With overlap enabled,
 // the next chunk can start up to two seconds before its nominal start to
 // begin on quieter audio.
-std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s,
-                                       int overlap = 0) {
+std::vector<std::pair<int, int>> chunks(const float* s, int n, int sr, int max_clip_s, int search_s, int overlap = 0) {
     const int chunk = std::max(1, max_clip_s * sr), win = 1600;
     overlap = std::max(0, std::min(overlap, chunk / 4));
     const int extra = overlap >= sr / 10 && overlap > 0 ? std::min(2 * sr, chunk / 4 - overlap) : 0;
@@ -3159,7 +3158,8 @@ bool overlap_word_spans(const decoded_piece& piece, std::vector<std::pair<size_t
             if (bc::is_ws(cp))
                 continue;
             next_character();
-            if (cursor >= piece.text.size() || core_unicode::utf8_next(piece.text.data(), piece.text.size(), cursor) != cp)
+            if (cursor >= piece.text.size() ||
+                core_unicode::utf8_next(piece.text.data(), piece.text.size(), cursor) != cp)
                 return false;
         }
         if (start == cursor)
@@ -3243,9 +3243,8 @@ bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bo
             candidates.push_back({i, j, std::abs((a + b) / 2 - center) + 2 * std::abs(a - b)});
         }
     }
-    std::sort(candidates.begin(), candidates.end(), [](const candidate& a, const candidate& b) {
-        return a.score < b.score;
-    });
+    std::sort(candidates.begin(), candidates.end(),
+              [](const candidate& a, const candidate& b) { return a.score < b.score; });
 
     auto apply = [&](size_t i, size_t j, const char* method) {
         overlap_cut a, b;
@@ -3261,8 +3260,8 @@ bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bo
                 prev.words[i - 1].t1 = start - prev_offset;
         }
         if (debug)
-            fprintf(stderr, "%s: overlap %.2f-%.2f s: %s, keep %zu/%zu left words, drop %zu/%zu right words\n",
-                    kTag, left, right, method, i, prev.words.size(), j, next.words.size());
+            fprintf(stderr, "%s: overlap %.2f-%.2f s: %s, keep %zu/%zu left words, drop %zu/%zu right words\n", kTag,
+                    left, right, method, i, prev.words.size(), j, next.words.size());
         prev.text.resize(a.prefix_end);
         prev.ids.resize(a.token);
         prev.lp.resize(a.token);

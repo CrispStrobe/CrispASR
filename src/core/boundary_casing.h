@@ -194,8 +194,7 @@ inline bool cores_equal(const std::string& a, const std::string& b) {
     return xb > xa && yb > ya && units_equal(x, xa, xb, y, ya, yb);
 }
 
-inline bool matching_pair(const std::vector<std::string>& a, size_t i,
-                          const std::vector<std::string>& b, size_t j) {
+inline bool matching_pair(const std::vector<std::string>& a, size_t i, const std::vector<std::string>& b, size_t j) {
     return cores_equal(a[i], b[j]) && cores_equal(a[i + 1], b[j + 1]);
 }
 
