@@ -2,7 +2,7 @@
 //
 // Backbone: Qwen3-4B KV-cached decoder (same in-house Qwen3 path as moss_tts.cpp,
 // smaller dims + tied embeddings) → one hidden per frame. A 1-layer local/depth
-// transformer (GPT2-style: LayerNorm+bias, fused-QKV, RoPE NEOX 1e6, SiLU MLP)
+// transformer (GPT2-style: LayerNorm+bias, fused-QKV, RoPE over neighbouring pairs, base 1e6, SiLU MLP)
 // then AR-generates the 12 RVQ codebooks WITHIN each frame (RQ-Transformer style),
 // each conditioned on the previous — replaces the 8B's delay pattern. A binary
 // local text head decides continue/stop per frame. Decoded to 48 kHz by the
@@ -18,6 +18,8 @@
 #include "core/attention.h"
 #include "core/audio_resample.h"
 #include "core/bpe.h"
+#include "core/decoder_kv_views.h"
+#include "core/env_gate.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
@@ -29,6 +31,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -152,12 +155,29 @@ struct moss_tts_local_context {
     ggml_tensor* kv_v = nullptr;
     int kv_max_ctx = 0;
 
+    // One-token steps run on their own small scheduler: `sched` is sized for the codec, and resetting its tables
+    // for each of the many graphs of a frame costs more than some of the graphs.
+    ggml_backend_sched_t step_sched = nullptr;
+    core_attn::DecoderKvViews depth_kv; // depth transformer, one frame
+    std::vector<float> depth_seq;       // the same without a cache: all inputs of the frame so far
+
     int n_threads = 4;
     uint32_t seed = 0;
 
     std::string codec_path;
     bool codec_loaded = false;
     moss_tts_local_codec::Codec* codec = nullptr;
+};
+
+// Seconds per stage, printed per synthesis with CRISPASR_MOSS_TTS_LOCAL_BENCH=1.
+struct mtl_bench {
+    double embed = 0, prefill = 0, backbone = 0, depth = 0, sample = 0;
+};
+struct mtl_timer {
+    double& sum;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit mtl_timer(double& s) : sum(s) {}
+    ~mtl_timer() { sum += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
 };
 
 static ggml_tensor* mtl_req(mtl_model& m, const char* name) {
@@ -324,10 +344,11 @@ static ggml_cgraph* mtl_build_graph_llm_kv(moss_tts_local_context* ctx, int n_pa
         ggml_set_input(causal_mask);
     }
 
-    const core_attn::KvSelfAttnParams kvp = {
+    core_attn::KvSelfAttnParams kvp = {
         n_q,   n_kv, hd,         n_q / n_kv, (int)hp.llm_max_pos,        hp.llm_rope_theta,
         32.0f, 1.0f, attn_scale, eps,        core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
     // #249 per-layer diff: on the prompt prefill, expose each block's output so
     // mtl_run_backbone can dump it and compare to the reference per layer.
@@ -458,8 +479,8 @@ static float* mtl_run_backbone(moss_tts_local_context* ctx, const float* inputs_
                 mask[(size_t)q * Lk + k] = neg;
     }
     ggml_cgraph* gf = mtl_build_graph_llm_kv(ctx, n_past, n_tokens);
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
+    ggml_backend_sched_reset(ctx->step_sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "inputs_embeds"), inputs_embeds, 0,
                             (size_t)d * n_tokens * sizeof(float));
@@ -486,7 +507,7 @@ static float* mtl_run_backbone(moss_tts_local_context* ctx, const float* inputs_
             }
         }
     }
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
         return nullptr;
     ggml_tensor* h_t = ggml_graph_get_tensor(gf, "hidden_last");
     float* out = (float*)malloc((size_t)d * sizeof(float));
@@ -604,8 +625,8 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
     ggml_set_output(out);
     ggml_build_forward_expand(gf, out);
 
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
+    ggml_backend_sched_reset(ctx->step_sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
     std::vector<int32_t> col(n_pos);
     std::vector<float> mcol(n_pos);
@@ -622,7 +643,7 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
         ggml_backend_tensor_set(audio_ids[i], col.data(), 0, (size_t)n_pos * sizeof(int32_t));
         ggml_backend_tensor_set(audio_mask[i], mcol.data(), 0, (size_t)n_pos * sizeof(float));
     }
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
         return nullptr;
     ggml_tensor* out_t = ggml_graph_get_tensor(gf, "input_embeds");
     float* result = (float*)malloc((size_t)n_pos * hidden * sizeof(float));
@@ -711,8 +732,8 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
     ggml_set_output(cur);
     ggml_build_forward_expand(gf, cur);
 
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
+    ggml_backend_sched_reset(ctx->step_sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
     std::vector<int32_t> positions(S);
     for (int i = 0; i < S; i++)
@@ -727,7 +748,7 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
                 mv[(size_t)q * S + k] = neg;
         ggml_backend_tensor_set(mask, mv.data(), 0, mv.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
         return nullptr;
     ggml_tensor* out_t = ggml_graph_get_tensor(gf, "local_hidden");
     float* out = (float*)malloc((size_t)d * sizeof(float));
@@ -748,11 +769,11 @@ static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const 
     ggml_set_name(y, "y");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
+    ggml_backend_sched_reset(ctx->step_sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
     ggml_backend_tensor_set(h, hidden, 0, (size_t)in_dim * sizeof(float));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
         return nullptr;
     float* out = (float*)malloc((size_t)out_dim * sizeof(float));
     ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "y"), out, 0, (size_t)out_dim * sizeof(float));
@@ -772,15 +793,140 @@ static float* mtl_embed_audio_code(moss_tts_local_context* ctx, int k, int32_t c
     ggml_set_name(e, "e");
     ggml_set_output(e);
     ggml_build_forward_expand(gf, e);
-    ggml_backend_sched_reset(ctx->sched);
-    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
+    ggml_backend_sched_reset(ctx->step_sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
     ggml_backend_tensor_set(id, &code, 0, sizeof(int32_t));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
         return nullptr;
     float* out = (float*)malloc((size_t)d * sizeof(float));
     ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "e"), out, 0, (size_t)d * sizeof(float));
     return out;
+}
+
+// ===========================================================================
+// One step of the depth transformer: codebook k of the current frame.
+// ===========================================================================
+
+struct mtl_depth_out {
+    float stop[2] = {0.f, 0.f}; // continue / stop logits, k == 0 only
+    std::vector<float> logits;  // of codebook k
+    std::vector<float> hidden;  // k == 0 only, for CRISPASR_MOSS_TTS_LOCAL_DUMP_HIDDEN
+};
+
+// Reads the backbone hidden (k == 0) or the code of codebook k-1. Embedding, transformer and heads are one graph, and
+// the earlier positions of the frame come from ctx->depth_kv.
+static bool mtl_depth_step_cached(moss_tts_local_context* ctx, int k, const float* global_hidden, int32_t prev_code,
+                                  mtl_depth_out& out) {
+    const auto& m = ctx->model;
+    const auto& hp = m.hparams;
+    const int d = (int)hp.local_hidden;
+    const int nh = (int)hp.local_n_heads;
+    const int hd = d / nh;
+    if (!ctx->depth_kv.buf && !ctx->depth_kv.init(ctx->backend, (int)hp.local_layers, hd, nh, nh, (int)hp.n_vq, 0,
+                                                  GGML_TYPE_F32, 1, 1.0f / std::sqrt((float)hd)))
+        return false;
+
+    ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
+    ggml_context* ctx0 = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 512, false);
+
+    ggml_tensor* in = k == 0 ? ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, d) : ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, 1);
+    ggml_set_name(in, "depth_in");
+    ggml_set_input(in);
+    ggml_tensor* pos = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, 1);
+    ggml_set_name(pos, "depth_pos");
+    ggml_set_input(pos);
+
+    auto layernorm = [&](ggml_tensor* t, ggml_tensor* w, ggml_tensor* b) {
+        return ggml_add(ctx0, ggml_mul(ctx0, ggml_norm(ctx0, t, hp.local_ln_eps), w), b);
+    };
+    auto linear = [&](ggml_tensor* t, ggml_tensor* w, ggml_tensor* b) {
+        return ggml_add(ctx0, ggml_mul_mat(ctx0, w, t), b);
+    };
+
+    ggml_tensor* cur = k == 0 ? ggml_reshape_2d(ctx0, in, d, 1)
+                              : ggml_cast(ctx0, ggml_get_rows(ctx0, m.audio_embed[k - 1], in), GGML_TYPE_F32);
+    for (uint32_t il = 0; il < hp.local_layers; il++) {
+        const auto& b = m.local_blocks[il];
+        ggml_tensor* qkv = linear(layernorm(cur, b.ln1_w, b.ln1_b), b.qkv_w, b.qkv_b);
+        auto part = [&](int i) {
+            return ggml_view_3d(ctx0, qkv, hd, nh, 1, hd * qkv->nb[0], qkv->nb[1], i * d * qkv->nb[0]);
+        };
+        // Rotates neighbouring values as pairs, as in mtl_local_forward.
+        auto rope = [&](ggml_tensor* t) {
+            return ggml_rope_ext(ctx0, t, pos, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, hp.local_rope_base, 1.0f, 0.0f,
+                                 1.0f, 0.0f, 0.0f);
+        };
+        ggml_tensor* attn = ctx->depth_kv.self_attend(ctx0, (int)il, k, rope(part(0)), rope(part(1)), part(2));
+        cur = ggml_add(ctx0, cur, linear(ggml_reshape_2d(ctx0, attn, d, 1), b.o_w, b.o_b));
+        ggml_tensor* h = ggml_silu(ctx0, linear(layernorm(cur, b.ln2_w, b.ln2_b), b.fc_in_w, b.fc_in_b));
+        cur = ggml_add(ctx0, cur, linear(h, b.fc_out_w, b.fc_out_b));
+    }
+    cur = layernorm(cur, m.local_final_norm_w, m.local_final_norm_b);
+    ggml_tensor* logits = ggml_mul_mat(ctx0, m.audio_head[k], cur);
+    ggml_tensor* stop = k == 0 ? ggml_mul_mat(ctx0, m.local_text_head_w, cur) : nullptr;
+    ctx->depth_kv.expand_writes(gf);
+    for (ggml_tensor* t : {cur, stop, logits}) {
+        if (!t || (t == cur && k != 0))
+            continue;
+        ggml_set_output(t);
+        ggml_build_forward_expand(gf, t);
+    }
+    const bool ok = [&] {
+        ggml_backend_sched_reset(ctx->step_sched);
+        if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
+            return false;
+        ggml_backend_tensor_set(in, k == 0 ? (const void*)global_hidden : &prev_code, 0, ggml_nbytes(in));
+        const int32_t p = k;
+        ggml_backend_tensor_set(pos, &p, 0, sizeof(p));
+        if (ggml_backend_sched_graph_compute(ctx->step_sched, gf) != GGML_STATUS_SUCCESS)
+            return false;
+        out.logits.resize((size_t)hp.audio_vocab_size);
+        ggml_backend_tensor_get(logits, out.logits.data(), 0, out.logits.size() * sizeof(float));
+        if (k == 0) {
+            ggml_backend_tensor_get(stop, out.stop, 0, sizeof(out.stop));
+            out.hidden.resize((size_t)d);
+            ggml_backend_tensor_get(cur, out.hidden.data(), 0, out.hidden.size() * sizeof(float));
+        }
+        return true;
+    }();
+    ggml_free(ctx0);
+    return ok;
+}
+
+// The same from the uncached parts: runs the whole frame so far again for each codebook.
+static bool mtl_depth_step_full(moss_tts_local_context* ctx, int k, const float* global_hidden, int32_t prev_code,
+                                mtl_depth_out& out) {
+    const int d = (int)ctx->model.hparams.local_hidden;
+    const int vocab = (int)ctx->model.hparams.audio_vocab_size;
+    auto& seq = ctx->depth_seq;
+    if (k == 0) {
+        seq.assign(global_hidden, global_hidden + d);
+    } else {
+        float* e = mtl_embed_audio_code(ctx, k - 1, prev_code);
+        if (!e)
+            return false;
+        seq.insert(seq.end(), e, e + d);
+        free(e);
+    }
+    float* h = mtl_local_forward(ctx, seq.data(), k + 1);
+    if (!h)
+        return false;
+    float* logits = mtl_apply_head(ctx, ctx->model.audio_head[k], h, d, vocab);
+    float* stop = k == 0 ? mtl_apply_head(ctx, ctx->model.local_text_head_w, h, d, 2) : nullptr;
+    const bool ok = logits && (k != 0 || stop);
+    if (ok) {
+        out.logits.assign(logits, logits + vocab);
+        if (k == 0) {
+            std::copy(stop, stop + 2, out.stop);
+            out.hidden.assign(h, h + d);
+        }
+    }
+    free(stop);
+    free(logits);
+    free(h);
+    return ok;
 }
 
 // ===========================================================================
@@ -1126,14 +1272,31 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
         return false;
 
     // Prefill the prompt; backbone hidden at the last position drives frame 0.
-    float* emb = mtl_input_embeddings(ctx, grid.data(), prompt_len);
+    mtl_bench bench;
+    auto embed = [&](const int32_t* rows, int n) {
+        mtl_timer timer(bench.embed);
+        return mtl_input_embeddings(ctx, rows, n);
+    };
+    auto backbone = [&](const float* e, int n, int n_past) {
+        mtl_timer timer(n_past == 0 ? bench.prefill : bench.backbone);
+        return mtl_run_backbone(ctx, e, n, n_past);
+    };
+    float* emb = embed(grid.data(), prompt_len);
     if (!emb)
         return false;
-    float* global_hidden = mtl_run_backbone(ctx, emb, prompt_len, 0);
+    float* global_hidden = backbone(emb, prompt_len, 0);
     free(emb);
     if (!global_hidden)
         return false;
     int pos = prompt_len;
+
+    // CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV=0 runs the depth transformer without its cache.
+    const bool depth_kv = !core_env::explicitly_off("CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV");
+    mtl_depth_out dout;
+    auto depth_step = [&](int k, const float* hidden, int32_t prev_code) {
+        mtl_timer timer(bench.depth);
+        return (depth_kv ? mtl_depth_step_cached : mtl_depth_step_full)(ctx, k, hidden, prev_code, dout);
+    };
 
     std::vector<std::vector<int32_t>> frames; // (T, n_vq)
     std::vector<std::vector<int32_t>> history_per_cb(n_vq);
@@ -1141,10 +1304,7 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
     for (int f = 0; f < max_frames; f++) {
         if (!forced.empty() && f >= (int)forced.size())
             break; // teacher-forcing: dumped our stop logit for every reference frame
-        // Local sequence starts with the backbone hidden (position 0).
-        std::vector<float> local_seq(global_hidden, global_hidden + d);
-        float* lh = mtl_local_forward(ctx, local_seq.data(), 1);
-        if (!lh) {
+        if (!depth_step(0, global_hidden, 0)) {
             free(global_hidden);
             return false;
         }
@@ -1160,31 +1320,27 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
                         fprintf(hf, " %.6f", global_hidden[i]);
                     fprintf(hf, "\nLOCAL");
                     for (int i = 0; i < d; i++)
-                        fprintf(hf, " %.6f", lh[i]);
+                        fprintf(hf, " %.6f", dout.hidden[(size_t)i]);
                     fprintf(hf, "\n");
                     fclose(hf);
                 }
             }
         }
         // Binary continue/stop head: index 0 = assistant_slot (continue), 1 = audio_end.
-        float* tl = mtl_apply_head(ctx, ctx->model.local_text_head_w, lh, d, 2);
+        float* tl = dout.stop;
         // Capture the RAW logits before sample_one softmaxes them in place.
-        const float raw_cont = tl ? tl[0] : 0.f;
-        const float raw_stop = tl ? tl[1] : 0.f;
-        const int stop_idx =
-            tl ? sample_one(tl, 2, sp.text_temperature, sp.text_top_p, sp.text_top_k, !text_greedy, rng) : 1;
+        const float raw_cont = tl[0], raw_stop = tl[1];
+        const int stop_idx = sample_one(tl, 2, sp.text_temperature, sp.text_top_p, sp.text_top_k, !text_greedy, rng);
         if (dump_stop)
             fprintf(stderr, "DUMPSTOP frame=%d cont=%.6f stop=%.6f gap=%.6f\n", f, raw_cont, raw_stop,
                     raw_cont - raw_stop);
-        else if (dbg && tl && (f < 8 || f % 64 == 0))
+        else if (dbg && (f < 8 || f % 64 == 0))
             fprintf(stderr, "moss_tts_local[dbg] frame %d: stop_head continue=%.4f stop=%.4f -> %s\n", f, tl[0], tl[1],
                     stop_idx == 1 ? "STOP" : "cont");
-        free(tl);
         // audio_end -> stop (ignored under teacher-forcing). min_audio_frames
         // overrides the stop head: keep generating until the floor is reached —
         // paired with max_audio_frames it yields exact-duration synthesis.
         if (stop_idx == 1 && forced.empty() && (int)frames.size() >= sp.min_audio_frames) {
-            free(lh);
             if (dbg)
                 fprintf(stderr, "moss_tts_local[dbg] stop head fired at frame %d\n", f);
             break;
@@ -1192,38 +1348,19 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
 
         std::vector<int32_t> frame(n_vq, 0);
         for (int k = 0; k < n_vq; k++) {
-            float* al = mtl_apply_head(ctx, ctx->model.audio_head[k], lh, d, aud_v);
-            if (!al) {
-                free(lh);
+            if (k > 0 && !depth_step(k, nullptr, frame[k - 1])) {
                 free(global_hidden);
                 return false;
             }
+            mtl_timer timer(bench.sample);
+            float* al = dout.logits.data();
             if (sp.audio_repetition_penalty != 1.0f)
                 apply_repetition_penalty(al, aud_v, history_per_cb[k], sp.audio_repetition_penalty);
-            const int32_t code = forced.empty() ? sample_one(al, aud_v, sp.audio_temperature, sp.audio_top_p,
-                                                             sp.audio_top_k, !audio_greedy, rng)
-                                                : forced[f][k]; // teacher-forced: feed the reference's own code
-            free(al);
-            frame[k] = code;
-            history_per_cb[k].push_back(code);
-            if (k + 1 < n_vq) {
-                float* ae = mtl_embed_audio_code(ctx, k, code);
-                if (!ae) {
-                    free(lh);
-                    free(global_hidden);
-                    return false;
-                }
-                local_seq.insert(local_seq.end(), ae, ae + d);
-                free(ae);
-                free(lh);
-                lh = mtl_local_forward(ctx, local_seq.data(), (int)(local_seq.size() / d));
-                if (!lh) {
-                    free(global_hidden);
-                    return false;
-                }
-            }
+            frame[k] = forced.empty() ? sample_one(al, aud_v, sp.audio_temperature, sp.audio_top_p, sp.audio_top_k,
+                                                   !audio_greedy, rng)
+                                      : forced[f][k]; // teacher-forced: feed the reference's own code
+            history_per_cb[k].push_back(frame[k]);
         }
-        free(lh);
         frames.push_back(frame);
         if (sp.max_audio_frames > 0 && (int)frames.size() >= sp.max_audio_frames)
             break;
@@ -1233,13 +1370,13 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
         row[0] = (int32_t)hp.tok_audio_gen_slot;
         for (int k = 0; k < n_vq; k++)
             row[1 + k] = frame[k];
-        float* row_emb = mtl_input_embeddings(ctx, row.data(), 1);
+        float* row_emb = embed(row.data(), 1);
         if (!row_emb) {
             free(global_hidden);
             return false;
         }
         free(global_hidden);
-        global_hidden = mtl_run_backbone(ctx, row_emb, 1, pos);
+        global_hidden = backbone(row_emb, 1, pos);
         free(row_emb);
         if (!global_hidden)
             return false;
@@ -1248,6 +1385,11 @@ static bool mtl_generate_grid(moss_tts_local_context* ctx, const char* text, con
     free(global_hidden);
 
     out_t_audio = (int)frames.size();
+    if (core_env::on("CRISPASR_MOSS_TTS_LOCAL_BENCH"))
+        fprintf(stderr,
+                "moss_tts_local[bench] prompt %d, frames %d: embed %.3f s, prefill %.3f s, backbone %.3f s, "
+                "depth %.3f s, sample %.3f s\n",
+                prompt_len, out_t_audio, bench.embed, bench.prefill, bench.backbone, bench.depth, bench.sample);
     if (dbg)
         fprintf(stderr, "moss_tts_local[dbg] generated %d frames (max_frames=%d, %s)\n", out_t_audio, max_frames,
                 out_t_audio >= max_frames ? "HIT CAP — stop head never fired (runaway)" : "stopped naturally");
@@ -1327,6 +1469,7 @@ extern "C" moss_tts_local_context* moss_tts_local_init_from_file(const char* pat
     // the codec, not just the small per-frame backbone graph (else the codec decode
     // aborts on GGML_ASSERT(hash_set.size >= n_nodes + n_leafs)).
     ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be, 262144, false, false);
+    ctx->step_sched = ggml_backend_sched_new(backends, nullptr, n_be, 16384, false, false);
     ctx->compute_meta.resize(ggml_tensor_overhead() * 16384 + ggml_graph_overhead_custom(16384, false));
     if (params.verbosity >= 1)
         fprintf(stderr, "moss_tts_local: loaded %s (llm %u layers d=%u, local %u layer, n_vq=%u)\n",
@@ -1340,8 +1483,10 @@ extern "C" void moss_tts_local_free(moss_tts_local_context* ctx) {
         return;
     if (ctx->codec)
         moss_tts_local_codec::free(ctx->codec);
-    if (ctx->sched)
-        ggml_backend_sched_free(ctx->sched);
+    ctx->depth_kv.reset();
+    for (ggml_backend_sched_t s : {ctx->sched, ctx->step_sched})
+        if (s)
+            ggml_backend_sched_free(s);
     if (ctx->kv_buf)
         ggml_backend_buffer_free(ctx->kv_buf);
     if (ctx->kv_ctx)

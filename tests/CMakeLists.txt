@@ -2878,6 +2878,21 @@ catch_discover_tests(test-moss-tts-local-params
     PROPERTIES LABELS "unit;moss_tts_local"
 )
 
+add_executable(test-moss-tts-local-depth-cache
+    test-moss-tts-local-depth-cache.cpp
+)
+target_include_directories(test-moss-tts-local-depth-cache PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-moss-tts-local-depth-cache PRIVATE
+    Catch2::Catch2WithMain
+    moss_tts_local
+)
+catch_discover_tests(test-moss-tts-local-depth-cache
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;moss_tts_local"
+)
+
 # ─── test-tada-params — Catch2 unit tests for tada_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-tada-params

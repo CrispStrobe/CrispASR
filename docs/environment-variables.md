@@ -1034,7 +1034,10 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TRANSCRIBE_MEL_DUMP`
 - `CRISPASR_MOSS_TRANSCRIBE_NO_LOOPFIX`
 - `CRISPASR_MOSS_TTS_BENCH`
+- `CRISPASR_MOSS_TTS_LOCAL_BENCH` — `1` prints seconds per stage for each synthesis.
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
+- `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its
+  cache: the whole frame so far is computed again for each of the 12 codebooks.
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_FA_PATH`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_HIDDEN`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_LAYERS`
