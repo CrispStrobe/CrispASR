@@ -135,16 +135,14 @@ public:
         return true;
     }
 
-    std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
+    // Sampling settings, voice and the Japanese companions for one synthesis; false = nothing to synthesize.
+    bool prepare(const std::string& text, const whisper_params& params, const std::string& lang) {
         if (!ctx_ || text.empty())
-            return {};
+            return false;
         if (params.temperature > 0.0f)
             pokka_tts_set_temperature(ctx_, params.temperature);
         if (params.seed != 0)
             pokka_tts_set_seed(ctx_, params.seed);
-
-        // -l carries language and optional variety ("de", "pt-BR", "en-GB"); "auto" detects it from the text.
-        const std::string lang = params.language.empty() ? "auto" : params.language;
 
         if (params.tts_voice != last_voice_key_) {
             int rc = 0;
@@ -156,7 +154,7 @@ public:
                 if (!crispasr::core::read_wav_mono_pcm16(params.tts_voice, ref, sr) || ref.empty()) {
                     fprintf(stderr, "crispasr[pokka-tts]: failed to read voice reference '%s'\n",
                             params.tts_voice.c_str());
-                    return {};
+                    return false;
                 }
                 if (sr != 24000)
                     ref = core_audio::resample_polyphase(ref.data(), (int)ref.size(), sr, 24000);
@@ -166,7 +164,7 @@ public:
             }
             if (rc != 0) {
                 fprintf(stderr, "crispasr[pokka-tts]: cannot use voice '%s' (rc=%d)\n", params.tts_voice.c_str(), rc);
-                return {};
+                return false;
             }
             last_voice_key_ = params.tts_voice;
         }
@@ -175,9 +173,20 @@ public:
             const bool need_dict = pokka_tts_needs_japanese_dict(ctx_, text.c_str(), lang.c_str()) != 0;
             const bool need_sudachi = pokka_tts_needs_japanese_sudachi(ctx_, text.c_str(), lang.c_str()) != 0;
             if ((need_dict || need_sudachi) && !fetch_ja(params, need_dict, need_sudachi))
-                return {};
+                return false;
         }
+        return true;
+    }
 
+    // -l carries language and optional variety ("de", "pt-BR", "en-GB"); "auto" detects it from the text.
+    static std::string lang_of(const whisper_params& params) {
+        return params.language.empty() ? "auto" : params.language;
+    }
+
+    std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
+        const std::string lang = lang_of(params);
+        if (!prepare(text, params, lang))
+            return {};
         int n = 0;
         float* pcm = pokka_tts_synthesize(ctx_, text.c_str(), lang.c_str(), nullptr, &n);
         if (!pcm || n <= 0)
@@ -185,6 +194,21 @@ public:
         std::vector<float> out(pcm, pcm + n);
         pokka_tts_pcm_free(pcm);
         return out;
+    }
+
+    // --tts-stream: upstream's chunks as each is done (they concatenate to synthesize()'s output).
+    void synthesize_streaming(const std::string& text, const whisper_params& params,
+                              crispasr_pcm_stream_callback cb) override {
+        const std::string lang = lang_of(params);
+        if (!prepare(text, params, lang))
+            return;
+        pokka_tts_synthesize_chunked(
+            ctx_, text.c_str(), lang.c_str(), nullptr,
+            [](const float* pcm, int n, int is_final, void* u) -> int {
+                (*(crispasr_pcm_stream_callback*)u)(pcm, n, is_final != 0);
+                return 0;
+            },
+            &cb);
     }
 
     void shutdown() override {
