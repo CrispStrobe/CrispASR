@@ -1751,6 +1751,62 @@ extern "C" {
     pub fn crispasr_dart_helpers_version() -> *const c_char;
 }
 
+/// Opaque turn-taking handle.
+#[repr(C)]
+#[allow(non_camel_case_types)]
+pub struct crispasr_turns(c_void);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[allow(non_camel_case_types)]
+pub struct crispasr_turn_event {
+    pub type_: i32,
+    pub by_timeout: i32,
+    pub time_s: f64,
+    pub at_s: f64,
+    pub probability: f32,
+}
+
+/// Outputs of the turn-taking model for one 20 ms frame.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[allow(non_camel_case_types)]
+pub struct crispasr_turn_probs {
+    pub vad: f32,
+    pub eot: f32,
+    pub backchannel: f32,
+    pub barge_in: f32,
+    pub user_laugh: f32,
+    pub raised_voice: f32,
+    pub whisper: f32,
+    pub filled_pause: f32,
+}
+
+extern "C" {
+    pub fn crispasr_turns_open(model_path: *const c_char, n_threads: c_int) -> *mut crispasr_turns;
+    pub fn crispasr_turns_free(t: *mut crispasr_turns);
+    pub fn crispasr_turns_reset(t: *mut crispasr_turns);
+    pub fn crispasr_turns_set_option(
+        t: *mut crispasr_turns,
+        name: *const c_char,
+        value: f64,
+    ) -> c_int;
+    pub fn crispasr_turns_push(
+        t: *mut crispasr_turns,
+        user: *const f32,
+        agent: *const f32,
+        n_samples: c_int,
+    ) -> c_int;
+    pub fn crispasr_turns_next(t: *mut crispasr_turns, out: *mut crispasr_turn_event) -> c_int;
+    pub fn crispasr_turns_get_probs(
+        t: *const crispasr_turns,
+        out: *mut crispasr_turn_probs,
+    ) -> c_int;
+    pub fn crispasr_turns_set_agent_speaking(t: *mut crispasr_turns, speaking: c_int);
+    pub fn crispasr_turns_turn_open(t: *const crispasr_turns) -> c_int;
+    pub fn crispasr_turns_close_turn(t: *mut crispasr_turns);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

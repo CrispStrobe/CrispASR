@@ -12,6 +12,12 @@ name: CI
 #     and attach ggml artifacts to our GitHub release.
 # CrispASR's own cross-platform build lives in ci.yml; this matrix is a safety
 # net for ggml-submodule bumps only. Use `workflow_dispatch` to run it manually.
+#
+# A bump (push or PR) runs four jobs, for what no other workflow covers: the
+# tests on ARM, clang with assertions, the address sanitizer and MinGW. The
+# whole matrix, more than 30 jobs, runs weekly on main and by dispatch. The
+# account runs about four jobs at a time, so on PRs it was cancelled by the next
+# push again and again before it finished.
 on:
   push:
     branches:
@@ -29,6 +35,8 @@ on:
       - 'ggml/**'
       - '.gitmodules'
       - '.github/workflows/build.yml'
+  schedule:
+    - cron: '23 1 * * 0'
   workflow_dispatch:
     inputs:
       create_release:
@@ -65,7 +73,7 @@ env:
 
 jobs:
   determine-tag:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       tag_name: ${{ steps.tag.outputs.name }}
@@ -123,7 +131,7 @@ jobs:
 
 
   ubuntu-22:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -143,7 +151,7 @@ jobs:
           cmake --build build --config Release -j $(nproc)
 
   ubuntu-22-arm64:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -163,7 +171,7 @@ jobs:
           cmake --build build --config Release -j $(nproc)
 
   macOS-latest:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: macOS-latest
 
     strategy:
@@ -221,7 +229,7 @@ jobs:
 #            cmake --build build --config Release
 
   ubuntu-22-gcc:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
@@ -251,13 +259,13 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-gcc-arm64:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04-arm
 
     strategy:
       fail-fast: false
       matrix:
-        build: [Debug, Release]
+        build: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["Release"]' || '["Debug", "Release"]') }}
 
     steps:
       - name: Clone
@@ -281,27 +289,22 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-clang:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     strategy:
       fail-fast: false
       matrix:
-        build: [Debug, Release]
+        build: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["Debug"]' || '["Debug", "Release"]') }}
         # `arch` MUST be a real matrix dimension. It used to be two bare `include:`
         # entries with no key shared with `build:`, which GitHub merges into every
         # combination — so the LAST one won and every "ubuntu-22-clang" job silently
         # ran on ubuntu-22.04-arm. clang-on-x86 was therefore never tested, and the
         # arm64 runs were mislabelled, which is what sent the core_adaln
         # investigation chasing "clang" and then AVX-512 on x86 for three rounds
-        # (the real cause was aarch64 SVE). `include:` here now only MAPS arch ->
-        # runner, which is what it is for.
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: ubuntu-22.04
-          - arch: arm64
-            runner: ubuntu-22.04-arm
+        # (the real cause was aarch64 SVE). No `include:` to map arch -> runner:
+        # an entry for an arch that is not in the list would add a job.
+        arch: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["amd64"]' || '["amd64", "arm64"]') }}
 
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
 
     steps:
       - name: Clone
@@ -325,13 +328,13 @@ jobs:
           ctest -L "gh|unit" -E live --output-on-failure --timeout 300
 
   ubuntu-22-gcc-sanitized:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
       fail-fast: false
       matrix:
-        sanitizer: [ADDRESS, THREAD, UNDEFINED]
+        sanitizer: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["ADDRESS"]' || '["ADDRESS", "THREAD", "UNDEFINED"]') }}
         arch: [linux/amd64]
 
     steps:
@@ -369,15 +372,13 @@ jobs:
             ctest -L "gh|unit" -E live --output-on-failure --timeout 300'
 
   windows-msys2:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { sys: UCRT64,  env: ucrt-x86_64,  build: Release }
-          - { sys: CLANG64, env: clang-x86_64, build: Release }
+        include: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[{"sys":"UCRT64","env":"ucrt-x86_64","build":"Release"}]' || '[{"sys":"UCRT64","env":"ucrt-x86_64","build":"Release"},{"sys":"CLANG64","env":"clang-x86_64","build":"Release"}]') }}
 
     steps:
       - name: Clone
@@ -416,7 +417,7 @@ jobs:
             cmake --build build --config ${{ matrix.build }} -j $(nproc)
 
   windows:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
     needs: determine-tag
 
@@ -515,7 +516,7 @@ jobs:
           path: crispasr-bin-${{ matrix.arch }}.zip
 
   windows-blas:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-latest
 
     strategy:
@@ -606,7 +607,7 @@ jobs:
           path: crispasr-blas-bin-${{ matrix.arch }}.zip
 
   windows-cublas:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: windows-2022
     needs: determine-tag
     strategy:
@@ -826,7 +827,7 @@ jobs:
           path: crispasr-cublas-${{ matrix.cuda-toolkit }}-bin-${{ matrix.arch }}.zip
 
   emscripten:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     strategy:
@@ -853,7 +854,7 @@ jobs:
           make
 
   ios-xcode-build:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     needs: determine-tag
 
@@ -924,7 +925,7 @@ jobs:
           fail_on_unmatched_files: true
 
   android:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -955,7 +956,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
 
   android_java:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
 
     steps:
@@ -983,7 +984,7 @@ jobs:
           ./gradlew assembleRelease
 
   bindings-java:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     needs: ['windows']
     runs-on: windows-latest
     steps:
@@ -1085,7 +1086,7 @@ jobs:
 #          PGP_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
   quantize:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-22.04
 
     steps:
@@ -1198,7 +1199,7 @@ jobs:
           ./models/generate-coreml-model.sh ${{ env.MODEL_NAME }}
 
   vad:
-    if: "${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
+    if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
 
     steps:
@@ -1234,7 +1235,7 @@ jobs:
 # ---------------------------------------------------------------------------
 
   ggml-ci-x64-cpu-low-perf:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
 
     steps:
@@ -1268,7 +1269,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_AVX512=1 GG_BUILD_LOW_PERF=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-low-perf:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -1309,7 +1310,7 @@ jobs:
   # GG_BUILD_NO_AVX512=1 (added in ci/run.sh) pins an AVX2 + FMA baseline
   # every x86_64 runner can execute.
   ggml-ci-x64-cpu-high-perf:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
 
     steps:
@@ -1343,7 +1344,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_AVX512=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-high-perf:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04-arm
 
     steps:
@@ -1377,7 +1378,7 @@ jobs:
           LLAMA_ARG_THREADS=$(nproc) GG_BUILD_NO_SVE=1 GG_BUILD_NO_BF16=1 GG_BUILD_EXTRA_TESTS_0=1 bash ./ci/run.sh ./tmp/results ./tmp/mnt
 
   ggml-ci-arm64-cpu-high-perf-sve:
-    if: github.event.pull_request.draft != true
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04-arm
 
     steps:

@@ -128,6 +128,7 @@ String _compileProbe({bool oldTokens = false}) {
     if (oldTokens) '-DCRISPASR_PROBE_OLD_TOKENS',
     srcPath,
     '$repo/tests/fixtures/wrapper-diarize-arguments.c',
+    '$repo/tests/fixtures/wrapper-turns.c',
     '-o',
     outPath,
   ];
@@ -1334,5 +1335,63 @@ void main() {
           chat.completeStream(prompt, (_) {}, shouldContinue: () => false),
           throwsA(isA<ChatAborted>()));
     });
+  });
+
+  test('TurnDetector: events, options, probabilities and disposal', () {
+    final lib = _compileProbe();
+    int probe(String name) => DynamicLibrary.open(lib)
+        .lookupFunction<Int32 Function(), int Function()>(name)();
+    final live = probe('probe_turns_live');
+    expect(() => TurnDetector.open('missing', nThreads: 3, libPath: lib),
+        throwsException);
+    final d = TurnDetector.open('türn', nThreads: 3, libPath: lib);
+    d.setOption('eot_threshold', 0.75);
+    expect(() => d.setOption('nope', 1), throwsArgumentError);
+    expect(d.turnOpen, isFalse);
+    Float32List pcm(List<double> v) => Float32List.fromList(v);
+    final events = d.push(pcm([1, 2.5]), pcm([3, 0.25]));
+    expect([
+      for (final e in events) [e.type, e.time, e.at, e.probability, e.byTimeout]
+    ], [
+      [TurnEventType.bargeIn, 2.0, 2.5, 0.25, false],
+      [TurnEventType.endOfTurn, 1000000.125, 0.02, 0.5, true],
+    ]);
+    expect(d.turnOpen, isTrue);
+    expect(d.push(pcm([4]))[0].probability, 0);
+    expect(d.push(pcm([])), isEmpty);
+    expect(() => d.push(pcm([99])), throwsException);
+    expect(() => d.push(pcm([1, 2]), pcm([1])), throwsArgumentError);
+    for (final (say, want) in [(null, -1.0), (true, 1.0), (false, 0.0)]) {
+      d.setAgentSpeaking(say);
+      final p = d.probabilities;
+      expect([
+        p.vad,
+        p.endOfTurn,
+        p.backchannel,
+        p.bargeIn,
+        p.userLaugh,
+        p.raisedVoice,
+        p.whisper,
+        p.filledPause
+      ], [
+        want,
+        0.75,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]);
+    }
+    d.closeTurn();
+    expect(d.turnOpen, isFalse);
+    d.reset();
+    expect(probe('probe_turns_resets'), 1);
+    expect(probe('probe_turns_live'), live + 1);
+    d.close();
+    d.close();
+    expect(probe('probe_turns_live'), live);
+    expect(() => d.push(pcm([1])), throwsStateError);
   });
 }

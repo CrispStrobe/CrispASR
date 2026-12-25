@@ -1,3 +1,11 @@
+### MOSS diarization #767 (2026-12-25, Codex)
+
+Implemented the opt-in session repetition penalty. Converted and CPU-tested
+[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
+Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
+the default. Verify both public files before merging. Follow up by
+checking long-form repetition on representative audio with the reporter.
+
 ### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
 In this order. Other lanes stay with the sessions that hold them.
@@ -21,6 +29,9 @@ In this order. Other lanes stay with the sessions that hold them.
   Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
   each and waited about 90 minutes, each for a runner of its own. The six
   binding contracts (27 to 77 seconds each) are one job for the same reason.
+  On `claude/lucid-gates-0j00hn` (#766): `build.yml` starts 4 jobs for a new ggml
+  instead of 37, the whole matrix runs weekly; changes to bindings alone no longer
+  start CI's platform jobs, nor `README.md` the Docker builds.
   Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
   eight GPU targets). **DoD:** each shortened or the reason
@@ -42,6 +53,14 @@ In this order. Other lanes stay with the sessions that hold them.
   (F16), 1 (Q8_0) and 2 (Q4_K) in 104 characters; no clip ran on. Synthesis took
   3.0, 2.5 and 2.0 seconds per second of speech and 5.1, 3.9 and 3.2 GiB of
   memory. Nobody has listened to them, so F16 stays the default.
+
+### MOSS diarization #767 (2026-12-25, Codex)
+
+Implemented the opt-in session repetition penalty. Converted and CPU-tested
+[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
+Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
+the default. Verify both public files before merging. Follow up by
+checking long-form repetition on representative audio with the reporter.
 
 ### Native speculative ASR decoding (2026-12-23)
 

@@ -74,7 +74,7 @@ invalid preset and must raise. Do not universally swallow this code.
 | `set_top_k(k)` | `set_top_k` / `set_top_k` / `SetTopK` / `setTopK` | TADA talker sampler (0 = disabled); rc=-2 for others |
 | `set_do_sample(enable)` | `set_do_sample` / `set_do_sample` / `SetDoSample` / `setDoSample` | TADA talker: false = greedy; rc=-2 for others |
 | `set_min_p(p)` | `set_min_p` / `set_min_p` / `SetMinP` / `setMinP` | Chatterbox AR T3 loop |
-| `set_repetition_penalty(r)` | `set_repetition_penalty` / `set_repetition_penalty` / `SetRepetitionPenalty` / `setRepetitionPenalty` | Chatterbox (1.0 = no penalty) |
+| `set_repetition_penalty(r)` | `set_repetition_penalty` / `set_repetition_penalty` / `SetRepetitionPenalty` / `setRepetitionPenalty` | Chatterbox, TADA, [MOSS-Transcribe-Diarize](moss-diarize-ja.md) (1.0 = no penalty) |
 | `set_cfg_weight(w)` | `set_cfg_weight` / `set_cfg_weight` / `SetCFGWeight` / `setCfgWeight` | Chatterbox (0.5 = upstream default; 0 = unconditional); TADA acoustic_cfg |
 | `set_tts_noise_temp(t)` | `set_tts_noise_temp` / `set_tts_noise_temp` / `SetTtsNoiseTemp` / `setTtsNoiseTemp` | TADA flow-matching noise temperature (0.9 = upstream default) |
 | `set_exaggeration(e)` | `set_exaggeration` / `set_exaggeration` / `SetExaggeration` / `setExaggeration` | Chatterbox emotion scalar (0.5 = upstream default) |
@@ -294,9 +294,27 @@ agent speaks), `backchannel` (such a reaction of the agent would fit), `filler` 
 ended a while ago and the agent is still silent), `user_laugh`, `raised_voice`, `whisper`,
 `filled_pause`. The rules are the authors' own and their thresholds come from the file; keyword
 options change them, as in `TurnDetector(path, eot_threshold=0.5)`. In C this is
-`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. The other language
-bindings do not wrap it yet. Over the network, the server's `/v1/realtime` does the same:
+`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. Over the network, the
+server's `/v1/realtime` does the same:
 [`semantic_vad`](server.md#turns-decided-by-a-model-semantic_vad).
+
+The other bindings have the same class. Each gives an error for an unknown option, for two
+channels of different length and after closing:
+
+| | Open | Push, returns the events | Event type |
+|---|---|---|---|
+| Go | `NewTurnDetector(path, threads)` | `t.Push(user, agent)`, `nil` while silent | `TurnEndOfTurn` |
+| Rust | `TurnDetector::open(path, threads)` | `t.push(&user, Some(&agent))` | `TurnEventType::EndOfTurn` |
+| Java | `new TurnDetector(path, threads)` | `t.push(user, agent)`, `null` while silent | `EventType.END_OF_TURN` |
+| C# | `new TurnDetector(path, threads)` | `t.Push(user, agent)` | `TurnEventType.EndOfTurn` |
+| Ruby | `Whisper::CrispASR::TurnDetector.new(path, threads, eot_threshold: 0.5)` | `t.push(user, agent)` | `:end_of_turn` |
+| Dart | `TurnDetector.open(path)` | `t.push(user, agent)` | `TurnEventType.endOfTurn` |
+| JavaScript | `new Module.TurnDetector(path, threads)` | `t.push(user, agent)`, `null` while silent | `'end_of_turn'` |
+
+Except in Ruby, options are set after opening, with `set_option` / `SetOption` / `setOption`.
+Ruby takes arrays, or strings of native 32-bit floats (`pack('f*')`), which are faster. In
+JavaScript the path is one in the module's file system, and `close()` or `delete()` frees the
+model.
 
 ## Rust
 
