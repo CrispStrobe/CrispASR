@@ -83,7 +83,10 @@ inline bool blocks_match(ggml_backend_t backend, const std::vector<ggml_tensor*>
 inline int block_rows(ggml_backend_t backend, const std::vector<ggml_tensor*>& weights, const char* env) {
     if (const char* v = std::getenv(env); v && *v)
         return std::max(1, std::min(32, std::atoi(v)));
-    return blocks_match(backend, weights) ? kBlockRows : kSafeRows;
+    if (blocks_match(backend, weights))
+        return kBlockRows;
+    // Unpacked F16 and F32 weights can differ at two rows already.
+    return blocks_match(backend, weights, kSafeRows) && blocks_match(backend, weights, 2) ? kSafeRows : 1;
 }
 
 } // namespace core_cpu_exact_rows

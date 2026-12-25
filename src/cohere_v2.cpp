@@ -429,7 +429,8 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
     int n_repacked = 0;
     const bool loaded =
         core_cpu_backend::is_cpu(backend)
-            ? core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, kTag, wl, &n_repacked)
+            ? core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, kTag, wl, &n_repacked,
+                                             /*prefer_amx=*/true)
             : core_gguf::load_weights(path, backend, kTag, wl);
     if (!loaded)
         return false;

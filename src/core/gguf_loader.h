@@ -244,7 +244,8 @@ bool load_weights_fit(const char* path, ggml_backend_t backend, ggml_backend_t c
 // tensor in that buffer type is safe and useful. False when no repack buffer
 // type is offered at all. Cheap: allocates and frees one tensor's worth of
 // memory to ask ggml rather than duplicating its dispatch table.
-bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1);
+// With `amx` it answers for ggml's Intel AMX buffer type instead.
+bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1, bool amx = false);
 
 // Load weights onto `cpu_backend`, placing every tensor for which
 // `is_matmul_weight(name, user)` is true AND repack_buft_accepts() agrees into
@@ -262,9 +263,14 @@ bool repack_buft_accepts(ggml_type type, int64_t ne0, int64_t ne1);
 //
 // Ownership matches load_weights_split(): out.buf is the repack partition,
 // out.buf_cpu the default one, and free_weights() releases both.
+//
+// `prefer_amx` takes ggml's AMX buffer type instead of CPU_REPACK where the
+// build and CPU have it. Off by default: it made one small model slower
+// (docs/ggml-repack-buft-evaluation.md), so turn it on per model, measured.
+// CRISPASR_GGUF_EXTRA_BUFT=CPU_REPACK or =AMX overrides either choice.
 using IsMatmulWeight = bool (*)(const char* tensor_name, void* user);
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
-                         const char* model_tag, WeightLoad& out, int* n_repacked = nullptr);
+                         const char* model_tag, WeightLoad& out, int* n_repacked = nullptr, bool prefer_amx = false);
 
 // PLAN #69a — generic predicate for the "<prefix><N>." tensor naming
 // used by every LLM-decode backend in src/. Each backend has its own
