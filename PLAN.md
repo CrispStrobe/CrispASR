@@ -2,7 +2,8 @@
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
 [Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
-Both have 685 tensors. Remaining work includes publishing the GGUFs and
+Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
+the default. Verify both public files before merging. Follow up by
 checking long-form repetition on representative audio with the reporter.
 
 ### Native speculative ASR decoding (2026-12-23)
