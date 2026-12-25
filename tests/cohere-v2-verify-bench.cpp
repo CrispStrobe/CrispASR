@@ -2,6 +2,7 @@
 // Runs the real encoder and the real batched decoder graph on one clip, repeated B times. Prints one JSON
 // object per line. Includes the implementation because these functions are private.
 #include "cohere_v2.cpp"
+#include "core/ggml_cpu_backend.h"
 
 #include <chrono>
 #include <fstream>
