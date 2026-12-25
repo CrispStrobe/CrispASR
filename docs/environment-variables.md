@@ -1767,8 +1767,10 @@ end-to-end cosine cannot do.
   vibevoice ASR decoder. On CPUs only (untested on GPUs, so off there unless
   set to `1`) also omniasr-llm, kyutai-stt, qwen3-tts, chatterbox, csm, zonos,
   miotts, bark, cosyvoice3-tts, moss-tts, jais-asr, orpheus, tada, outetts,
-  voxtral-tts, lfm2-audio, gemma4-e2b, dia, parler-tts and speecht5 (the diagnostic dumps of dia and speecht5 always use the old path).
-  Transcripts and speech byte-identical on and off. x86 timings for each are in
+  voxtral-tts, lfm2-audio, gemma4-e2b, dia, parler-tts, speecht5, pocket-tts and
+  arktts (the diagnostic dumps of dia and speecht5 always use the old path).
+  Transcripts and speech byte-identical on and off, except arktts, whose codebook
+  decoder rounds differently with 4-bit weights. x86 timings for each are in
   [PERFORMANCE.md](../PERFORMANCE.md); ARM CPUs other than Apple's are unmeasured.
 - `CRISPASR_QWEN3_VIEW_KV` — the same for the Qwen3-ASR decoder (`qwen3_asr`, so
   every Qwen3-ASR fine-tune): native GQA and the strided cache views straight into

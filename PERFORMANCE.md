@@ -1,3 +1,27 @@
+## ArkTTS and Pocket-TTS on x86 CPU — 25 December 2026
+
+4 threads (AVX-512 VNNI Xeon VM), order before, after, after, before. ArkTTS Q4_K:
+19 words at seed 7, 7.3 s of audio before and 7.2 s after, model load not included.
+Pocket-TTS F16: one sentence, whole CLI run, three runs each.
+
+| | before | after |
+|---|---:|---:|
+| ArkTTS, synthesis, s | 47.4, 42.8 | 15.9, 15.3 |
+| ArkTTS, peak memory, MB | 3420 | 1329 |
+| Pocket-TTS, whole run, s | 4.0–4.7 | 3.0–3.3 |
+| Pocket-TTS, peak memory, MB | 545 | 558 |
+
+- Pocket-TTS samples are byte-identical. ArkTTS audio is not, for two reasons.
+- Its vocoder used to repeat 4 frames of context per chunk of 8 where the network
+  reaches back 10, and its attention layers saw only the chunk. On a 40-frame clip
+  the error grew to the size of the signal. It now agrees with one pass over the
+  clip to 110 dB. This applies with a GPU too: the vocoder always runs on the CPU.
+- Its codebook decoder picks another code in 8 of 120 frames with Q4_K, and in none
+  with full-precision weights. Against full precision the old path differs in 53
+  frames and the new one in 51. Both clips transcribe to the input text.
+- Decoding 1,080 frames (50 s of audio) peaks at 811 MB in the vocoder alone.
+- Not run: GPU, where both decoders keep the old path; ARM.
+
 ## VibeVoice-ASR 7B on x86 CPU — 24 December 2026
 
 Q4_K, 4 threads (AVX-512 VNNI Xeon VM), whole CLI run including model load, in
@@ -909,7 +933,7 @@ and where the gaps are. Last refresh: **2026-05-04** (after PLAN §79 —
 | chatterbox (T3 + CFG cache) | ✓ | ✓ | ✓ | · | uses kv_self_attn natively |
 | qwen3-tts (0.6B + 1.7B variants) | ✓ talker | ✓ talker | ✓ talker | · | code-predictor cache stays F16 (separate path) |
 | vibevoice (4B TTS mode) | F16 | F16 | F16 | ✓ | KV migration still pending; layer offload routes `tts_lm.layers.<N>.*` |
-| arktts (Audio8-TTS 0.6B) | F32 | F32 | ✓ | · | dual-AR slow/fast transformers with in-place KV cache; FASTCONV k=1 bypass (~190–215 ms/frame total on CPU); chunked vocoder (<2.5 GB peak RAM) |
+| arktts (Audio8-TTS 0.6B) | F32 | F32 | ✓ | · | dual-AR slow/fast transformers with in-place KV cache on CPU; FASTCONV k=1 bypass; chunked vocoder (timings: "ArkTTS and Pocket-TTS on x86 CPU") |
 | kokoro | — | — | — | — | non-AR vocoder, no transformer KV |
 
 ### Batched classifier-free guidance (CFG) — the dispatch/bandwidth lever (§214)

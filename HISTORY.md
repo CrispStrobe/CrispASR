@@ -1,3 +1,17 @@
+## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 1.3×
+
+- **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
+  in chunks with too little context, and drifted from the correct signal. The chunks
+  now carry the full context, so longer clips sound different from before.
+- ArkTTS reads its decoder caches in place, scores only the audio tokens, and runs
+  the vocoder's upsampling as matrix products and its Snake activation as one
+  vectorized op (`src/core/cpu_snake.h`). Peak memory falls from 3.4 to 1.3 GB.
+- With 4-bit weights ArkTTS picks another code in a few frames, from rounding; with
+  full-precision weights the codes are the same.
+- Pocket-TTS reads its backbone cache in place, with byte-identical samples.
+- `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
+  bring the old vocoder back. [Timings](PERFORMANCE.md).
+
 ## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 16 more runtimes
 
 - **Gemma 4 E2B/E4B** (same code). Four faults fixed, the published GGUF files stay valid:
