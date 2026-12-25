@@ -933,7 +933,8 @@ CRISPASR_API int crispasr_vad_segments(const char* vad_model_path, const float* 
 
 // crispasr_vad_slices routes through CrispASR's shared VAD dispatcher and
 // can use Silero, FireRedVAD, MarbleNet, Euphon VAD-R, or Whisper-VAD-EncDec depending
-// on the concrete model path. It returns malloc-owned [start_s, end_s]
+// on the concrete model path. "silero.bin+euphon.gguf" averages those two, here and
+// wherever whisper_vad_* takes a model. It returns malloc-owned [start_s, end_s]
 // float pairs in seconds. Passing threshold <= 0 leaves per-model default
 // threshold behavior intact, including Whisper-VAD-EncDec auto-tuning.
 CRISPASR_API int crispasr_vad_slices(const char* vad_model_path, const float* pcm, int n_samples, int sample_rate,

@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <cmath>
@@ -93,7 +94,9 @@ static std::mutex g_euphon_cache_mtx;
 static std::shared_ptr<euphon_vadr_model> g_euphon_cache_model;
 static std::string g_euphon_cache_path;
 
-std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& path) {
+std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& model_path) {
+    std::string path = model_path;
+    crispasr_vad_split_pair(model_path, nullptr, &path);
     std::lock_guard<std::mutex> lock(g_euphon_cache_mtx);
     if (!g_euphon_cache_model || g_euphon_cache_path != path) {
         g_euphon_cache_model.reset(euphon_vadr_init(path.c_str()), euphon_vadr_free);
@@ -213,11 +216,38 @@ static bool is_firered_vad_model(const char* path) {
     return basename.find("firered") != std::string::npos && basename.find("vad") != std::string::npos;
 }
 
-bool crispasr_vad_model_is_euphon(const std::string& path) {
+static bool is_single_euphon(const std::string& path) {
     const size_t pos = path.find_last_of("/\\");
     std::string name = pos == std::string::npos ? path : path.substr(pos + 1);
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     return name.find("euphon") != std::string::npos || euphon_vadr_is_model_file(path.c_str());
+}
+
+bool crispasr_vad_split_pair(const std::string& path, std::string* silero, std::string* euphon) {
+    if (path.find('+') == std::string::npos)
+        return false;
+    auto readable = [](const std::string& p) { return std::ifstream(p, std::ios::binary).good(); };
+    if (readable(path))
+        return false;
+    for (size_t at = path.find('+'); at != std::string::npos; at = path.find('+', at + 1)) {
+        std::string a = path.substr(0, at), b = path.substr(at + 1);
+        if (a.empty() || b.empty() || !readable(a) || !readable(b))
+            continue;
+        if (is_single_euphon(a))
+            std::swap(a, b);
+        if (is_single_euphon(a) || !is_single_euphon(b))
+            return false;
+        if (silero)
+            *silero = a;
+        if (euphon)
+            *euphon = b;
+        return true;
+    }
+    return false;
+}
+
+bool crispasr_vad_model_is_euphon(const std::string& path) {
+    return is_single_euphon(path) || crispasr_vad_split_pair(path, nullptr, nullptr);
 }
 
 // Speech segments from per-frame probabilities, by Silero's rules. The first
@@ -250,9 +280,20 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
                                                                     int sample_rate, const char* vad_model_path,
                                                                     const crispasr_vad_options& opts,
                                                                     bool* out_failed) {
-    whisper_vad_context_params vcp = whisper_vad_default_context_params();
-    vcp.n_threads = opts.n_threads;
-    whisper_vad_context* ctx = whisper_vad_init_from_file_with_params(vad_model_path, vcp);
+    // With Silero, that part's context is worth keeping, as it is for Silero alone.
+    // Euphon by itself has no costly one, and then requests need not wait for each other.
+    std::unique_ptr<whisper_vad_context, void (*)(whisper_vad_context*)> own{nullptr, whisper_vad_free};
+    std::unique_lock<std::mutex> lock(g_silero_cache_mtx, std::defer_lock);
+    whisper_vad_context* ctx;
+    if (crispasr_vad_split_pair(vad_model_path, nullptr, nullptr)) {
+        lock.lock();
+        ctx = silero_vad_get_cached_locked(vad_model_path, opts.n_threads);
+    } else {
+        whisper_vad_context_params vcp = whisper_vad_default_context_params();
+        vcp.n_threads = opts.n_threads;
+        own.reset(whisper_vad_init_from_file_with_params(vad_model_path, vcp));
+        ctx = own.get();
+    }
     std::vector<crispasr_audio_slice> slices;
     if (ctx && whisper_vad_detect_speech(ctx, samples, n_samples)) {
         slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
@@ -262,7 +303,6 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
         if (out_failed)
             *out_failed = true;
     }
-    whisper_vad_free(ctx);
     return slices;
 }
 

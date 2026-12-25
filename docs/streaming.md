@@ -114,7 +114,7 @@ Quality-control flags supported in streaming mode:
 Notes:
 
 - With VAD enabled, each streaming window is segmented before ASR. Silent windows are skipped instead of being decoded.
-- Silero and Euphon VAD-R (`-vm euphon`) score each new frame once and keep their state for the whole stream. The other VADs score the whole window again at every step.
+- Silero, Euphon VAD-R (`-vm euphon`) and the two together (`-vm silero+euphon`) score each new frame once and keep their state for the whole stream. The other VADs score the whole window again at every step.
 - On the server's `/v1/realtime`, Euphon VAD-R can also decide when the user has finished: see [`semantic_vad`](server.md#turns-decided-by-a-model-semantic_vad).
 - `--punc-model` applies after streamed chunk transcription, matching file-mode post-processing.
 - `--alt` / `--alt-n` are file-mode features. They currently do not print token alternatives from `--stream`, `--mic`, or `--live`.

@@ -275,6 +275,87 @@ TEST_CASE("euphon: a live stream gets the slices of the whole recording", "[unit
     crispasr_vad_free_cache();
 }
 
+TEST_CASE("euphon: together with Silero", "[unit][euphon-vadr]") {
+    const std::string silero = std::string(CRISPASR_SOURCE_DIR) + "/models/for-tests-silero-v6.2.0-ggml.bin";
+    TempFile tiny("euphon+tiny.gguf"); // a "+" in the name of a single file
+    write_tiny_model(tiny.path);
+    const std::string both = silero + "+" + tiny.path;
+    std::string a, b;
+    REQUIRE(crispasr_vad_split_pair(both, &a, &b));
+    CHECK((a == silero && b == tiny.path));
+    REQUIRE(crispasr_vad_split_pair(tiny.path + "+" + silero, &a, &b));
+    CHECK((a == silero && b == tiny.path));
+    CHECK(crispasr_vad_model_is_euphon(tiny.path + "+" + silero));
+    CHECK_FALSE(crispasr_vad_split_pair(tiny.path, nullptr, nullptr));
+    CHECK_FALSE(crispasr_vad_split_pair(silero + "+" + silero, nullptr, nullptr));
+    CHECK_FALSE(crispasr_vad_split_pair(tiny.path + "+" + tiny.path, nullptr, nullptr));
+
+    using context = std::unique_ptr<whisper_vad_context, void (*)(whisper_vad_context*)>;
+    auto open = [](const std::string& path) {
+        return context(whisper_vad_init_from_file_with_params(path.c_str(), whisper_vad_default_context_params()),
+                       whisper_vad_free);
+    };
+    auto probs = [](const context& c) {
+        return std::vector<float>(whisper_vad_probs(c.get()),
+                                  whisper_vad_probs(c.get()) + whisper_vad_n_probs(c.get()));
+    };
+    std::vector<float> x = read_wav16(std::string(CRISPASR_SOURCE_DIR) + "/samples/jfk.wav");
+    x.resize(16000 * 6 + 100); // the last frame is a part of one
+    const context s = open(silero), e = open(tiny.path), c = open(both);
+    REQUIRE((s && e && c));
+    REQUIRE(whisper_vad_detect_speech(s.get(), x.data(), (int)x.size()));
+    REQUIRE(whisper_vad_detect_speech(e.get(), x.data(), (int)x.size()));
+    REQUIRE(whisper_vad_detect_speech(c.get(), x.data(), (int)x.size()));
+    const std::vector<float> ps = probs(s), pe = probs(e), whole = probs(c);
+    REQUIRE(whole.size() == pe.size());
+    CHECK(whole[0] == pe[0]); // no Silero window is complete yet
+    float worst = 0.0f;
+    for (size_t i = 1; i + 1 < whole.size(); i++)
+        worst = std::max(worst, std::fabs(whole[i] - 0.5f * (pe[i] + ps[(i + 1) * kHop / 512 - 1])));
+    CHECK(worst < 1e-5f);
+
+    // In pieces, from a used context: the same.
+    std::vector<float> pieces;
+    for (int at = 0, k = 1; at < 300; at += k, k = std::min(1 + at * 5 % 13, 300 - at)) {
+        REQUIRE(
+            (at ? whisper_vad_detect_speech_continue : whisper_vad_detect_speech)(c.get(), &x[at * kHop], k * kHop));
+        const std::vector<float> p = probs(c);
+        pieces.insert(pieces.end(), p.begin(), p.end());
+    }
+    REQUIRE(pieces.size() == 300);
+    worst = 0.0f;
+    for (size_t i = 0; i < pieces.size(); i++)
+        worst = std::max(worst, std::fabs(pieces[i] - whole[i]));
+    CHECK(worst < 1e-4f);
+
+    crispasr_vad_options opts;
+    opts.threshold = 0.4f;
+    opts.chunk_seconds = 0;
+    bool failed = true;
+    x.resize(300 * kHop);
+    const auto want = crispasr_compute_vad_slices(x.data(), (int)x.size(), 16000, both.c_str(), opts, &failed);
+    CHECK_FALSE(failed);
+    REQUIRE_FALSE(want.empty());
+    std::unique_ptr<crispasr_stream_vad, void (*)(crispasr_stream_vad*)> st(crispasr_stream_vad_new(),
+                                                                            crispasr_stream_vad_free);
+    std::vector<crispasr_audio_slice> got;
+    for (size_t end = 0; end < x.size();) {
+        end = std::min(end + 5000, x.size());
+        REQUIRE(crispasr_stream_vad_slices(st.get(), x.data(), (int)end, 0, 0, 16000, both.c_str(), opts, got));
+    }
+    REQUIRE(got.size() == want.size());
+    CHECK(got.front().start == want.front().start);
+    CHECK(got.back().end == want.back().end);
+
+    // Turn-taking uses the Euphon part.
+    crispasr_turns* turns = crispasr_turns_open(both.c_str(), 1);
+    CHECK(turns);
+    crispasr_turns_free(turns);
+    crispasr_compute_vad_slices(x.data(), (int)x.size(), 16000, (both + "x").c_str(), opts, &failed);
+    CHECK(failed);
+    crispasr_vad_free_cache();
+}
+
 TEST_CASE("euphon: turn-taking rules", "[unit][euphon-vadr]") {
     euphon_turns turns;
     turns.config.eot_min_silence_ms = 600;

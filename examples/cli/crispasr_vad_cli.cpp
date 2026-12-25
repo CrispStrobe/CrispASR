@@ -61,7 +61,8 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
         return "";
     // Explicit path (not a keyword) — use as-is
     if (!v.empty() && v != "auto" && v != "default" && v != "silero" && v != "silero-v6.2" && v != "silero-v6.3" &&
-        v != "firered" && v != "whisper-vad" && v != "marblenet" && v != "webrtc" && v != "euphon")
+        v != "firered" && v != "whisper-vad" && v != "marblenet" && v != "webrtc" && v != "euphon" &&
+        v != "silero+euphon")
         return v;
     // `--vad -vm webrtc` → WebRTC GMM VAD (no model file, pure algorithmic, BSD-3)
     if (v == "webrtc")
@@ -82,6 +83,15 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
     if (v == "euphon")
         return crispasr_cache::ensure_cached_file(kVadEuphonFile, kVadEuphonUrl, p.no_prints, "crispasr[vad]",
                                                   p.cache_dir);
+    // `--vad -vm silero+euphon` → both, their probabilities averaged
+    if (v == "silero+euphon") {
+        whisper_params one = p;
+        one.vad_model = "silero";
+        const std::string silero = crispasr_resolve_vad_model(one);
+        one.vad_model = "euphon";
+        const std::string euphon = crispasr_resolve_vad_model(one);
+        return silero.empty() || euphon.empty() ? "" : silero + "+" + euphon;
+    }
     // `--vad -vm whisper-vad` → auto-download Whisper-VAD-EncDec (22 MB Q4_K, experimental)
     if (v == "whisper-vad")
         return crispasr_cache::ensure_cached_file(kVadWhisperFile, kVadWhisperUrl, p.no_prints, "crispasr[vad]",
@@ -156,7 +166,8 @@ std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* sam
         // and is readable — if it does, the VAD ran and "no speech" is the
         // correct answer.
         // WebRTC VAD has no model file — the sentinel "webrtc" means it ran.
-        if (vad_path == "webrtc")
+        // Nor is a Silero and Euphon pair one file.
+        if (vad_path == "webrtc" || (!load_failed && crispasr_vad_model_is_euphon(vad_path)))
             return slices;
         FILE* f = fopen(vad_path.c_str(), "rb");
         if (f) {
