@@ -10,8 +10,8 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   CustomVoice speaker after switching to another. Explicit Chinese now also selects the dialect, as upstream.
 - **The spoken AI disclosure was always English**, read with the sounds of the output's language: German
   Kokoro said "Das Audio war es generaktet, begattifical intelligent". It is now in that language, for 23
-  languages (`src/core/ai_disclosure.h`). Read back without a fault in German, Spanish, Italian, Korean,
-  Polish, Hungarian and Romanian, nearly so in French, Portuguese, Chinese, Turkish and Ukrainian; the
+  languages (`src/core/ai_disclosure.h`). Read back without a fault in German, Spanish, Italian, Russian,
+  Japanese, Korean, Polish, Hungarian and Romanian, nearly so in French, Portuguese, Chinese, Turkish and Ukrainian; the
   others are not confirmed by ASR.
 - **ArkTTS and MioTTS were greedy** from the CLI and server: both models are trained to be sampled, but got
   the general `--temperature` default of 0. Greedy MioTTS did not stop talking on 2 of 4 sentences; ArkTTS
