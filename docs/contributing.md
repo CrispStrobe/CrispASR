@@ -1003,10 +1003,18 @@ Events and cancellation:
 - On a feature branch without a PR, run what you need by hand:
   `gh workflow run <file>.yml --ref <branch>`. Every push-triggered workflow
   keeps `workflow_dispatch`, and a dispatch skips no jobs.
-- On a PR, a newer push cancels the older run. Pushes to `main` and manual
-  runs each get their own concurrency group (`run_id`), so they are never
-  cancelled. Lint Deep is the exception: its ~90-minute cppcheck keeps one
-  running and one pending run.
+- A newer push to the same PR or to `main` cancels the older run. Lint Deep is
+  the exception: it keeps one running and one pending run, because a cancelled
+  run would store no results for the next.
+- Linux compile jobs share a compiler cache through `.github/actions/ccache`.
+  Only `main` saves it; PRs read what `main` saved last. Give each build
+  configuration its own `key`. The cache is separate per CPU type, so
+  `-march=native` builds are safe.
+- cppcheck keeps its results between runs and analyses only files whose
+  content, headers or options changed. The nightly run starts from nothing.
+- Every job waits for its own runner, and a job with `needs:` waits a second
+  time. Put checks that take seconds into one job, and add `needs:` only where
+  a job uses the result.
 - Jobs are gated by a `changes` job running `.github/scripts/ci_changes.py`.
   It fails open: a dispatch, a schedule, a new or force-pushed base, or any
   error runs everything. To change what counts as relevant, edit the

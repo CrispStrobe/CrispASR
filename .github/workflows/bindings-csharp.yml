@@ -60,6 +60,10 @@ jobs:
       - name: Install build tools
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends cmake ninja-build g++
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: bindings-csharp
+
       # dotnet build alone would catch compile-time drift, but the reported bug
       # was a LOGIC bug (wrong units) that only a run against the real library
       # surfaces. So build libcrispasr.so and put it on the loader path.

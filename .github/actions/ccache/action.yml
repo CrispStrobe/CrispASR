@@ -1,0 +1,39 @@
+name: Compiler cache
+description: >
+  Install ccache and restore the cache the last main build saved. Most runner
+  time in this repository goes into compiling the same sources again.
+  ggml/src/CMakeLists.txt puts ccache in front of every compiler in the build as
+  soon as it is installed, so no CMake flag is needed. Use it after the checkout
+  and before the configure step, on Linux.
+inputs:
+  key:
+    description: One name per build configuration (flags, compiler, runner image)
+    required: true
+  max-size:
+    description: Upper limit of this cache; all caches share GitHub's 10 GB per repository
+    default: 400M
+  save:
+    description: Set to false in all but one job of a matrix that builds the same thing
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Install ccache
+      shell: bash
+      run: |
+        command -v ccache >/dev/null || {
+          bash tools/ci-apt.sh update
+          bash tools/ci-apt.sh install -y --no-install-recommends ccache
+        }
+        # Ask the compiler what -march=native means on this runner and make the
+        # answer part of every cache key. ccache hashes only the words
+        # "-march=native", so an object built on a newer CPU would otherwise be
+        # reused on an older one and stop with an illegal instruction.
+        echo 'CCACHE_COMPILERCHECK=%compiler% -march=native -### -E -x c /dev/null' >> "$GITHUB_ENV"
+    - uses: hendrikmuhs/ccache-action@v1.2.16
+      with:
+        key: ${{ inputs.key }}
+        max-size: ${{ inputs.max-size }}
+        # A cache saved by a PR is visible to that PR only and would push the
+        # shared ones out of the 10 GB.
+        save: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
