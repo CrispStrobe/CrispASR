@@ -438,6 +438,26 @@ TEST_CASE("registry: odesa-1-mini is permissive and pinned", "[unit][registry]")
     REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
 }
 
+TEST_CASE("registry: audar-asr-v1-flash needs no acceptance and is pinned", "[unit][registry]") {
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("audar-asr-v1-flash", e));
+    REQUIRE(e.filename == "audar-asr-v1-flash-q8_0.gguf");
+
+    // AudarAI Open License 1.0 has no use limits: -m auto must not ask for an acceptance.
+    CrispasrRegistryBundle bundle;
+    REQUIRE(crispasr_registry_default_bundle("audar-asr-v1-flash", bundle));
+    REQUIRE_FALSE(bundle.requires_license_acceptance);
+
+    // Pinned to the published revision, never a moving branch.
+    const std::string url = e.url;
+    REQUIRE(url.find("https://huggingface.co/cstr/audar-asr-v1-flash-GGUF/resolve/") == 0);
+    REQUIRE(url.find("/resolve/main/") == std::string::npos);
+    const auto at = url.find("/resolve/");
+    const std::string rev = url.substr(at + 9, url.find('/', at + 9) - (at + 9));
+    REQUIRE(rev.size() == 40);
+    REQUIRE(rev.find_first_not_of("0123456789abcdef") == std::string::npos);
+}
+
 TEST_CASE("registry: thewhisper is permissive and pinned", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("thewhisper", e));

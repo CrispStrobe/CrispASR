@@ -51,6 +51,20 @@
 - `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
   bring the old vocoder back. [Timings](PERFORMANCE.md).
 
+## 2026-12-25 — Audar-ASR-V1-Flash: Arabic speech recognition
+
+- `--backend audar-asr-v1-flash -m auto -l ar` runs AudarAI's Arabic fine-tune of
+  Qwen3-ASR-0.6B on the qwen3 runtime, which needed no change. The default is the Q8_0
+  (1.0 GB), `--model-quant q4_k` takes 669 MB. Files:
+  [`cstr/audar-asr-v1-flash-GGUF`](https://huggingface.co/cstr/audar-asr-v1-flash-GGUF).
+- The F16 passes all 27 compared stages against `qwen-asr` on an English and an Arabic
+  clip and writes the same text on 40 of 40 Arabic clips.
+- Word error rate on 120 clips (2,240 words) of the FLEURS `ar_eg` test set, CPU:
+  F16 11.6 %, Q8_0 11.0 %, Q4_K with importance matrix 12.5 %, plain Q4_K 13.0 %;
+  Qwen3-ASR-0.6B 15.7 % (F16) and 20.0 % (Q4_K). Read speech only; dialects were not measured.
+- V1-Turbo and V2-Edge were not added because of their terms
+  ([review](docs/model-license-policy.md#audarai-review-2026-12-25)).
+
 ## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
 
 - **OuteTTS 0.3** got the lower-cased text as it stood. The model was trained on a-z
