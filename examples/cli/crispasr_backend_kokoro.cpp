@@ -124,7 +124,7 @@ public:
                             "crispasr[kokoro]: language 'de' — using %s voicepack on the "
                             "official Kokoro-82M backbone. Predictor weights are still the "
                             "English-trained ones; for fully native German prosody, drop "
-                            "kokoro-de-hui-base-q8_0.gguf next to the model. See PLAN #56.\n",
+                            "kokoro-de-hui-base-f16.gguf next to the model. See PLAN #56.\n",
                             picked.c_str());
                 }
             } else if (!voice_path.empty()) {

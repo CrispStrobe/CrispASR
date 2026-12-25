@@ -1107,7 +1107,7 @@ def kokoro_resolve_for_lang(
     PLAN #56 opt 2b. Returns:
 
     - ``model_path``: the path to actually load (may differ from input
-      when a German backbone sibling, ``kokoro-de-hui-base-q8_0.gguf`` or ``-f16.gguf``,
+      when a German backbone sibling, ``kokoro-de-hui-base-f16.gguf``,
       sits next to the official Kokoro-82M baseline).
     - ``voice_path``/``voice_name``: the per-language fallback voice
       path + basename. ``None`` if the language has a native Kokoro-82M

@@ -3946,20 +3946,16 @@ extern "C" int crispasr_kokoro_resolve_model_for_lang(const char* model_path, co
     const char* base = kokoro_basename(model_path);
     if (!kokoro_starts_with(base, "kokoro-82m"))
         return pass_through(1);
-    // Both published files count, the one with the model's own precision first.
-    static const char* kF16First[] = {"kokoro-de-hui-base-f16.gguf", "kokoro-de-hui-base-q8_0.gguf"};
-    static const char* kQ8First[] = {"kokoro-de-hui-base-q8_0.gguf", "kokoro-de-hui-base-f16.gguf"};
-    for (const char* name : kokoro_starts_with(base, "kokoro-82m-f16") ? kF16First : kQ8First) {
-        char candidate[1024];
-        if (kokoro_join_dir(candidate, (int)sizeof(candidate), model_path, name) != 0 || !kokoro_file_exists(candidate))
-            continue;
-        if (out_path && out_path_len > 0) {
-            if (kokoro_copy_str(out_path, out_path_len, candidate) != 0)
-                return -1;
-        }
-        return 0;
+    char candidate[1024];
+    if (kokoro_join_dir(candidate, (int)sizeof(candidate), model_path, "kokoro-de-hui-base-f16.gguf") != 0)
+        return pass_through(1);
+    if (!kokoro_file_exists(candidate))
+        return pass_through(1);
+    if (out_path && out_path_len > 0) {
+        if (kokoro_copy_str(out_path, out_path_len, candidate) != 0)
+            return -1;
     }
-    return pass_through(1);
+    return 0;
 }
 
 extern "C" int crispasr_kokoro_resolve_fallback_voice(const char* model_path, const char* lang, char* out_path,

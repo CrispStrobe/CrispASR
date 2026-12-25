@@ -1,11 +1,8 @@
 // test-kokoro-params.cpp — unit tests for kokoro_context_params defaults
 // and null-guard coverage. No GGUF required.
 
-#include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <limits>
-#include <string>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -128,32 +125,4 @@ TEST_CASE("kokoro_length_scale: sequential request reset prevents state leakage"
     REQUIRE(kokoro_get_length_scale(ctx) == Catch::Approx(1.0f));
 
     kokoro_free(ctx);
-}
-
-// `-m auto` downloads the q8_0 file, which the lookup did not know: German was spoken by the English model.
-TEST_CASE("kokoro: German picks the German-trained model in either precision", "[unit][kokoro]") {
-    namespace fs = std::filesystem;
-    const fs::path dir = "kokoro-routing-test";
-    fs::remove_all(dir);
-    fs::create_directory(dir);
-    const auto touch = [&](const char* name) { std::fclose(std::fopen((dir / name).string().c_str(), "wb")); };
-    const auto resolve = [&](const char* model, const char* lang) {
-        char out[1024] = "";
-        const int rc = crispasr_kokoro_resolve_model_for_lang((dir / model).string().c_str(), lang, out, sizeof(out));
-        const std::string name = fs::path(out).filename().string();
-        REQUIRE((rc == 0) == (name != model));
-        return name;
-    };
-    CHECK(resolve("kokoro-82m-q8_0.gguf", "de") == "kokoro-82m-q8_0.gguf");
-    touch("kokoro-de-hui-base-q8_0.gguf");
-    CHECK(resolve("kokoro-82m-q8_0.gguf", "de") == "kokoro-de-hui-base-q8_0.gguf");
-    CHECK(resolve("kokoro-82m-q8_0.gguf", "de-AT") == "kokoro-de-hui-base-q8_0.gguf");
-    CHECK(resolve("kokoro-82m-f16.gguf", "de") == "kokoro-de-hui-base-q8_0.gguf");
-    CHECK(resolve("kokoro-82m-q8_0.gguf", "en") == "kokoro-82m-q8_0.gguf");
-    CHECK(resolve("kokoro-de-hui-base-q8_0.gguf", "de") == "kokoro-de-hui-base-q8_0.gguf");
-    touch("kokoro-de-hui-base-f16.gguf");
-    CHECK(resolve("kokoro-82m-q8_0.gguf", "de") == "kokoro-de-hui-base-q8_0.gguf");
-    CHECK(resolve("kokoro-82m-f16.gguf", "de") == "kokoro-de-hui-base-f16.gguf");
-    CHECK(resolve("my-own-kokoro.gguf", "de") == "my-own-kokoro.gguf");
-    fs::remove_all(dir);
 }

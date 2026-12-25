@@ -152,7 +152,7 @@ void kokoro_pcm_free(float* pcm);
 //
 //  1. Backbone swap (German only).  When `lang` starts with "de" AND
 //     `model_path` is the official kokoro-82m baseline (basename starts with
-//     "kokoro-82m"), and a sibling `kokoro-de-hui-base-{q8_0,f16}.gguf` exists,
+//     "kokoro-82m"), and a sibling `kokoro-de-hui-base-f16.gguf` exists,
 //     callers should prefer it. The German backbone is a Stage-1 fine-tune
 //     of Kokoro-82M on HUI-Audio-Corpus-German
 //     (dida-80b/kokoro-german-hui-multispeaker-base, Apache-2.0; HUI corpus
