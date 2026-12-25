@@ -20,7 +20,8 @@ jobs:
           python-version: '3.12'
       - name: Rebuild the tested files from pinned public inputs
         run: |
-          set -eu
+          set -euo pipefail
+          export OMP_NUM_THREADS=2
           python -m pip install --no-cache-dir torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install --no-cache-dir gguf==0.19.0 numpy==2.3.5 transformers==4.57.3 safetensors==0.8.0 huggingface_hub==0.36.2
           hf download jaykwok/MOSS-Transcribe-Diarize-JA-NSFW model.safetensors tokenizer.json config.json processor_config.json --revision 5b2a5a1945f3c2904b47b00bbf055830473b7f06 --local-dir source
