@@ -1,3 +1,32 @@
+### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
+
+In this order. Other lanes stay with the sessions that hold them.
+
+- [ ] **CI01 — Shorten the runner queue (P1, in progress).** Measured on 24 and
+  25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
+  (median). Fewer than half of the jobs the account starts belong to CrispASR
+  and CrispEmbed. The rest is other repositories in the same pool, which
+  changes here cannot help. Done on the branch: compiler cache for Linux jobs, cppcheck
+  on four cores with stored results, parallel Go and Ruby builds, one Mac job
+  instead of two for the Metal cache test, fewer waits in the regression
+  workflow, and CrispEmbed's format check on Linux.
+  **DoD:** runner minutes per PR and median wait measured again after a week,
+  with no test removed.
+- [ ] **CI02 — The remaining long jobs (after CI01).** Browser build (five
+  variants, 6 minutes each), clang-tidy (16 minutes), the two Windows jobs that
+  build the same CPU program (16 minutes each), and `win-cuda13-verify`
+  (110 minutes). **DoD:** each shortened or the reason recorded here.
+- [ ] **INT01 — Bring in the open PRs of 25 December (after #763).** #762
+  contains #763; #765 and #766 come next. Only `HISTORY.md` conflicts, but #762
+  and #765 pin ggml commits that have diverged (`a610b2be`, `01981718`), so
+  the ggml fork needs a merge commit first.
+- [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
+  coding lane).** The published Q8_0 and Q4_K files were judged before the
+  position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
+  seeds on short and long English and German text. Report endings, word errors
+  from native ASR, speed and memory. Keep the current default until the numbers
+  are in. **DoD:** the lists under VT04 and VT06 below, CPU part.
+
 ### Native speculative ASR decoding (2026-12-23)
 
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
