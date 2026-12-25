@@ -94,6 +94,12 @@ extern "C" parakeet_result* parakeet_transcribe_ex(parakeet_context*, const floa
             if(scenario==3) add(r,"",200,200,.05f);
             add(r," seam",350,370,.4f);
         } else { add(r," beta",205,225,.5f); add(r," seam",350,370,.6f); add(r," tail",450,470,.7f); if(scenario==3) add(r," ",470,470,.09f); }
+    } else if (scenario==5) {
+        add(r,"骨",0,8,.5f);
+        add(r,"\\xe8",8,16,.25f);
+        add(r,"\\x91",16,16,.5f);
+        add(r,"\\xa3",16,24,.75f);
+        add(r,"品",24,32,.5f);
     } else if (scenario==1) {
         int base=(int)(offset/400)*400;
         if (offset%400==0) { add(r,"猫",base+50,base+80,.2f); add(r,"。",base+80,base+88,.3f); add(r,"犬",base+300,base+330,.4f); }
@@ -120,6 +126,12 @@ std::vector<crispasr_audio_slice> crispasr_energy_chunk_slices(const float*,int 
         code += definition(shared, 'std::string norm_word(') + '\n'
         code += definition(shared, 'int gap_fill_segments(') + '\n'
         code += '''
+extern "C" int range_ends(const char* const* tokens, int count, int* ends) {
+    auto ranges = core_parakeet_words::token_ranges(count, [&](int i) { return tokens[i]; });
+    int n = 0;
+    for (const auto& range : ranges) ends[n++] = range.second;
+    return n;
+}
 extern "C" const char* standalone_boundary_words(int kind) {
     const std::vector<std::vector<const char*>> fixtures = {
         {" on", " the", " ", "3090", ",", " because"},
@@ -147,6 +159,10 @@ extern "C" crispasr_session_result* inject(int kind) {
     auto* r=new crispasr_session_result;
     crispasr_session session; auto* s=&session;
     if(kind==0 || kind==3 || kind==4) { parakeet_session_chunked_merge(nullptr,audio.data(),5*16000,4*16000,2*16000,r->segments,s); return r; }
+    if(kind==5) {
+        parakeet_session_chunked_merge(nullptr,audio.data(),16000,16000,0,r->segments,s);
+        return r;
+    }
     if(kind==2) {
         parakeet_seg seg; seg.text="old end"; seg.words={{"old",0,20,.2f},{"end",400,420,.5f}};
         seg.tokens={{" old",0,0,20,.2f},{" end",1,400,420,.5f}};
@@ -196,6 +212,9 @@ extern "C" int compare_grouping() {
         cls.lib = ctypes.CDLL(str(path / 'probe.so'))
         cls.lib.inject.argtypes, cls.lib.inject.restype = [ctypes.c_int], ctypes.c_void_p
         cls.lib.compare_grouping.restype = ctypes.c_int
+        cls.lib.range_ends.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_int,
+                                      ctypes.POINTER(ctypes.c_int)]
+        cls.lib.range_ends.restype = ctypes.c_int
         cls.lib.standalone_boundary_words.argtypes = [ctypes.c_int]
         cls.lib.standalone_boundary_words.restype = ctypes.c_char_p
         cls.result_lib = ctypes.CDLL(os.environ['CRISPASR_LIB']) if os.environ.get('CRISPASR_LIB') else cls.lib
@@ -262,6 +281,36 @@ extern "C" int compare_grouping() {
                 'on|the|3090,|because', 'a|b.|c|d', '.a|b|c']):
             with self.subTest(kind=kind):
                 self.assertEqual(self.lib.standalone_boundary_words(kind).decode(), expected)
+
+    def range_ends(self, tokens):
+        n = len(tokens)
+        ends = (ctypes.c_int * n)()
+        count = self.lib.range_ends((ctypes.c_char_p * n)(*tokens), n, ends)
+        return ends[:count]
+
+    def test_adjacent_fallback_characters_and_punctuation(self):
+        tokens = [bytes([b]) for b in 'é🙂。猫'.encode()]
+        self.assertEqual(self.range_ends(tokens), [2, 9, 12])
+        # Split punctuation belongs to the previous word and leaves the space pending.
+        self.assertEqual(self.range_ends([b' a', b' b', b' ', *tokens[6:]]), [1, 6, 9])
+
+    def test_invalid_fallback_does_not_consume_tokens(self):
+        for raw in (b'\xe0\x80\x80', b'\xed\xa0\x80', b'\xf0\x8f\xbf\xbf',
+                    b'\xf4\x90\x80\x80', b'\xe8\x91', b'\xf0\x90\x80'):
+            with self.subTest(raw=raw):
+                tokens = [bytes([b]) for b in raw]
+                self.assertEqual(self.range_ends(tokens), list(range(1, len(tokens) + 1)))
+        # A partial sequence must not swallow a new lead or a multi-byte token.
+        self.assertEqual(self.range_ends([b'\xe8', b'\xc3', b'\xa9']), [1, 3])
+        self.assertEqual(self.range_ends([b'\xc3', b'\xa9x']), [1, 2])
+
+    def test_byte_fallback_keeps_one_timed_word(self):
+        seg = self.read(5)
+        self.assertEqual([w.text for w in seg.words], ['骨', '董', '品'])
+        w = seg.words[1]
+        self.assertEqual((w.start, w.end, w.confidence), (.08, .24, .5))
+        self.assertEqual([t.raw_text for t in seg.tokens],
+                         ['骨'.encode(), b'\xe8', b'\x91', b'\xa3', '品'.encode()])
 
     def test_overlap_splice_and_dedup_keep_owner_bytes_and_probabilities(self):
         seg = self.read(0)
