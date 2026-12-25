@@ -1,3 +1,19 @@
+## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
+
+- **Japanese for Pokka (Mini and 421M)**: pyopenjtalk-plus 0.4.1.post11 ported to C++ on the
+  vendored Open JTalk 1.11 (`src/pokka_ja*`, `third_party/open_jtalk`), with its Sudachi
+  passes: SudachiPy 0.7.0's mode C tokenizer ported (`src/pokka_ja_sudachi.*`). Token ids equal
+  the unmodified upstream engine on 5145 of 5145 sentences (87 differ without Sudachi); the
+  tokenizer matches SudachiPy on 34881 lines, also on aarch64. Kaggle CPU, whisper-large-v3-turbo:
+  character error rate 0.000 on 60 of 60 samples for Q8_0, F16 and upstream.
+- Two dictionary companions on `cstr/pokka-ja-dict` (103 + 193 MB), fetched by the CLI only for
+  Japanese text, given to sessions and every binding with `set_codec_path`, or found through
+  `CRISPASR_POKKA_JA_DICT` / `CRISPASR_POKKA_JA_SUDACHI` or next to the model; hash-checked once,
+  loaded on the first Japanese text. `CRISPASR_POKKA_JA=OFF` (default under Emscripten) builds
+  without Japanese.
+- **CI**: the first merge left main red on Windows (MSVC D8016 `/utf-8` vs `/source-charset`),
+  wasm (module over 15 MiB), Go (cgo LDFLAGS drift, `libopenjtalk.a` not in `<build>/src`), Ruby
+  (forced archive directory) and cppcheck; all fixed.
 ## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
 
 - **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
