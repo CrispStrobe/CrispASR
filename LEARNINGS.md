@@ -13080,19 +13080,18 @@ no GPU offload, no `ggml_backend_sched`.
 | Backbone (6L, 1024D, 16H AR transformer) | Manual per-element loops, manual KV cache | `ggml_mul_mat` + `ggml_rope_ext` + `ggml_flash_attn_ext`, host-side KV cache upload/download | cos=1.000000 backbone_out, cos=0.999999 PCM |
 | Mimi decoder transformer (2L, 512D, 8H) | Manual attention + GELU FFN | `ggml_flash_attn_ext` + `ggml_norm` + `ggml_gelu`, causal mask with context=250 window | cos=1.000000 (max_diff=0.025) |
 | Mimi SEANet decoder (3-stage CNN) | `conv1d_eager` / `conv_transpose1d_eager` element loops | `ggml_conv_1d` + `ggml_conv_transpose_1d` + `ggml_elu` + `ggml_pad_ext` | cos=1.000000 PCM (max_diff=2.3e-5) |
-| Flow net (512D, 6 ResBlocks) | Manual (kept) | Manual (kept) | N/A — custom RMSNorm (Bessel-corrected variance) incompatible with ggml_rms_norm |
+| Flow net (512D, 6 ResBlocks) | Manual | One reused graph since 2026-12-25; the timestep embeddings, which hold the custom RMSNorm, are computed once by the manual code | error against double precision 1.3e-7 (manual: 5.1e-7) |
 | Mimi encoder (voice cloning) | Manual (kept) | Manual (kept) | N/A — same architecture, convert when needed |
 
 ### Path selection
 
-`--no-gpu` / `-ng` forces the legacy manual CPU path for both backbone and Mimi
-decoder. Default (`use_gpu=true`) uses ggml compute graphs. Env var overrides for
+The ggml compute graphs are the default, with and without a GPU. Env var overrides for
 per-stage debugging:
 
 | Switch | Effect |
 |--------|--------|
 | (default) | ggml graphs for backbone + Mimi decoder |
-| `--no-gpu` | Legacy manual CPU for all stages |
+| `--no-gpu` | The same graphs on the CPU (the manual path until 2026-12-25; it was 30x slower) |
 | `POCKET_MANUAL_BACKBONE=1` | Manual backbone only |
 | `POCKET_MANUAL_MIMI=1` | Manual Mimi decoder only |
 

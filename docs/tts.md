@@ -1440,8 +1440,8 @@ embedding publisher's license and personality-rights terms.
 
 | Variable | Default | Effect when set |
 |---|---|---|
-| `CRISPASR_POCKET_MANUAL_MIMI` | unset | Force the CPU Mimi decoder path (bypass the ggml/GPU decode). |
-| `CRISPASR_POCKET_MANUAL_BACKBONE` | unset | Force the CPU FlowLM backbone path. |
+| `CRISPASR_POCKET_MANUAL_MIMI` | unset | Force the hand-written Mimi decoder (much slower; for comparison). |
+| `CRISPASR_POCKET_MANUAL_BACKBONE` | unset | Force the hand-written FlowLM backbone (much slower; for comparison). |
 | `CRISPASR_POCKET_VULKAN_MIMI_MAX_FRAMES` | `120` | Vulkan-only guard (issue #256): fall back to the CPU Mimi decoder when a generation exceeds this many frames, avoiding the `maxComputeWorkGroupCount` abort on constrained iGPUs (e.g. AMD 780M / gfx1103). Set `<=0` to disable the guard and always attempt the GPU decode. No effect on non-Vulkan backends. |
 
 ## Audio8-TTS (ArkTTS) — Dual-AR Multilingual TTS
@@ -1469,11 +1469,10 @@ To avoid high-frequency acoustic noise and degradation:
 
 Audio8-TTS outputs audio at 21.5 frames per second ($2048\times$ hop factor at 44.1 kHz).
 Monolithic vocoder evaluation expands activations by $2048\times$, requiring $>160$ GB for 3 minutes of audio.
-CrispASR implements **chunked causal vocoder decoding** with 4 frames of causal receptive field warm-up:
-- Decodes 8-frame blocks and overlaps 4 frames to preserve causal convolution context.
-- Peak RAM usage is strictly bounded under **2.5 GB** regardless of whether synthesizing 5 seconds or 2 hours.
-- Combined with the **FASTCONV $K=1$ bypass**, end-to-end CPU synthesis runs at ~190–215 ms per acoustic frame (~2× faster than PyTorch).
-
+CrispASR decodes in chunks of 32 frames (1.5 s) that each repeat the 10 frames before
+them. That is the whole reach of the causal upsampler and decoder, and the attention
+layers ahead of them see their full history, so the result is that of one pass over
+the clip while memory stays bounded. See [PERFORMANCE.md](../PERFORMANCE.md) for timings.
 
 ## VibeVoice — realtime streaming TTS
 
