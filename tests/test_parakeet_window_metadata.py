@@ -94,6 +94,12 @@ extern "C" parakeet_result* parakeet_transcribe_ex(parakeet_context*, const floa
             if(scenario==3) add(r,"",200,200,.05f);
             add(r," seam",350,370,.4f);
         } else { add(r," beta",205,225,.5f); add(r," seam",350,370,.6f); add(r," tail",450,470,.7f); if(scenario==3) add(r," ",470,470,.09f); }
+    } else if (scenario==5) {
+        add(r,"骨",0,8,.5f);
+        add(r,"\\xe8",8,16,.25f);
+        add(r,"\\x91",16,16,.5f);
+        add(r,"\\xa3",16,24,.75f);
+        add(r,"品",24,32,.5f);
     } else if (scenario==1) {
         int base=(int)(offset/400)*400;
         if (offset%400==0) { add(r,"猫",base+50,base+80,.2f); add(r,"。",base+80,base+88,.3f); add(r,"犬",base+300,base+330,.4f); }
@@ -147,6 +153,10 @@ extern "C" crispasr_session_result* inject(int kind) {
     auto* r=new crispasr_session_result;
     crispasr_session session; auto* s=&session;
     if(kind==0 || kind==3 || kind==4) { parakeet_session_chunked_merge(nullptr,audio.data(),5*16000,4*16000,2*16000,r->segments,s); return r; }
+    if(kind==5) {
+        parakeet_session_chunked_merge(nullptr,audio.data(),16000,16000,0,r->segments,s);
+        return r;
+    }
     if(kind==2) {
         parakeet_seg seg; seg.text="old end"; seg.words={{"old",0,20,.2f},{"end",400,420,.5f}};
         seg.tokens={{" old",0,0,20,.2f},{" end",1,400,420,.5f}};
@@ -262,6 +272,14 @@ extern "C" int compare_grouping() {
                 'on|the|3090,|because', 'a|b.|c|d', '.a|b|c']):
             with self.subTest(kind=kind):
                 self.assertEqual(self.lib.standalone_boundary_words(kind).decode(), expected)
+
+    def test_byte_fallback_keeps_one_timed_word(self):
+        seg = self.read(5)
+        self.assertEqual([w.text for w in seg.words], ['骨', '董', '品'])
+        w = seg.words[1]
+        self.assertEqual((w.start, w.end, w.confidence), (.08, .24, .5))
+        self.assertEqual([t.raw_text for t in seg.tokens],
+                         ['骨'.encode(), b'\xe8', b'\x91', b'\xa3', '品'.encode()])
 
     def test_overlap_splice_and_dedup_keep_owner_bytes_and_probabilities(self):
         seg = self.read(0)
