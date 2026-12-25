@@ -389,6 +389,15 @@ constexpr Entry k_registry[] = {
     {"odesa-1-mini", "odesa-1-mini-q4_k.gguf",
      "https://huggingface.co/cstr/odesa-1-mini-GGUF/resolve/c1d3f840e813a253caa0a31bd4eb1cd5c89b2547/odesa-1-mini-q4_k.gguf", "~1.6 GB",
      nullptr, nullptr},
+    // audar-asr-v1-flash — audarai/Audar-ASR-V1-Flash, an Arabic-first fine-tune of
+    // Qwen3-ASR-0.6B with the base config, tokenizer and chat template; standard
+    // qwen3 runtime. F16 matches the original qwen_asr package at every stage.
+    // AudarAI Open License 1.0: commercial use and redistribution allowed, the
+    // license text must travel with the files (docs/model-license-policy.md).
+    {"audar-asr-v1-flash", "audar-asr-v1-flash-q8_0.gguf",
+     "https://huggingface.co/cstr/audar-asr-v1-flash-GGUF/resolve/2aff33fe60bd2fea952133b944c2533921a9c1af/audar-asr-v1-flash-q8_0.gguf",
+     "~1.0 GB", nullptr, nullptr, nullptr,
+     "AudarAI Open License 1.0 (https://www.audarai.com/license/audarai-open-license-v1.0)"},
     // Qwen3-ASR-1.7B fine-tuned for Japanese anime/galgame speech (Apache-2.0).
     // Same architecture as qwen3-1.7b; uses the standard qwen3 backend.
     {"qwen3-ja-anime", "qwen3-asr-1.7b-ja-anime-q4_k.gguf",

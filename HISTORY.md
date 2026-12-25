@@ -11,6 +11,41 @@
 - Speculative decoding stays exact and is 5 to 9% faster than this greedy. It is still opt-in.
 - [Measurements](docs/validation/cohere-spec-blocks-20261225.md).
 
+## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
+
+- **Q8_0 and Q4_0 weights** run 3–6× faster where many columns are computed at once:
+  audio encoders, prompts, diffusion steps. Needs a CPU with VNNI.
+- **Release binaries** (AVX2 builds) now pick these kernels, and those for Q2_K to Q6_K, by the
+  CPU at run time: dots.scribe mini Q8_0 25 → 12 s, Q4_K 15 → 11 s. Q4_K and Q5_K have a new
+  kernel for CPUs with AVX-VNNI but no AVX-512.
+- **Convolutions** whose length is not a multiple of 4 took a path three times slower than
+  the others. Fixed, with faster transposed copies, `im2col`, sine and transposed convolutions.
+- dots.scribe mini Q8_0 25 → 12 s, Kokoro 14.5 → 7 s, Irodori-TTS 21 → 14 s,
+  Qwen3-TTS 11 → 8 s. [Timings](PERFORMANCE.md).
+- Voices with quantized weights read the same text with slightly different timing.
+- Irodori-TTS: decoding long audio in pieces checked against one piece, no difference.
+- ggml now has the newest fork patches: AMX no longer crashes on batches, exact GELU is
+  vectorized, attention over short texts is not padded, and AVX2 builds pick VNNI kernels
+  for packed Q8_0 and 4-bit weights at run time. Packed Q8_0, Q4_0, Q4_K and IQ4_NL
+  products on x86 round a row alone as in a batch, which speculative decoding needs.
+
+## 2026-12-24/25 — Pokka TTS speaks Japanese exactly as upstream; the CI it broke is fixed
+
+- **Japanese for Pokka (Mini and 421M)**: pyopenjtalk-plus 0.4.1.post11 ported to C++ on the
+  vendored Open JTalk 1.11 (`src/pokka_ja*`, `third_party/open_jtalk`), with its Sudachi
+  passes: SudachiPy 0.7.0's mode C tokenizer ported (`src/pokka_ja_sudachi.*`). Token ids equal
+  the unmodified upstream engine on 5145 of 5145 sentences (87 differ without Sudachi); the
+  tokenizer matches SudachiPy on 34881 lines, also on aarch64. Kaggle CPU, whisper-large-v3-turbo:
+  character error rate 0.000 on 60 of 60 samples for Q8_0, F16 and upstream.
+- Two dictionary companions on `cstr/pokka-ja-dict` (103 + 193 MB), fetched by the CLI only for
+  Japanese text, given to sessions and every binding with `set_codec_path`, or found through
+  `CRISPASR_POKKA_JA_DICT` / `CRISPASR_POKKA_JA_SUDACHI` or next to the model; hash-checked once,
+  loaded on the first Japanese text. `CRISPASR_POKKA_JA=OFF` (default under Emscripten) builds
+  without Japanese.
+- **CI**: the first merge left main red on Windows (MSVC D8016 `/utf-8` vs `/source-charset`),
+  wasm (module over 15 MiB), Go (cgo LDFLAGS drift, `libopenjtalk.a` not in `<build>/src`), Ruby
+  (forced archive directory) and cppcheck; all fixed.
+
 ## 2026-12-25 — ArkTTS: 2.9× faster on CPU and a vocoder fix; Pocket-TTS 2.4×
 
 - **ArkTTS vocoder fix, on every backend**: clips over 20 frames (0.9 s) were decoded
@@ -28,6 +63,20 @@
   the graphs are now. It runs the graphs on the CPU, with the same output as the default.
 - `CRISPASR_VIEW_KV=0` restores the old decoders, which GPUs still use. It does not
   bring the old vocoder back. [Timings](PERFORMANCE.md).
+
+## 2026-12-25 — Audar-ASR-V1-Flash: Arabic speech recognition
+
+- `--backend audar-asr-v1-flash -m auto -l ar` runs AudarAI's Arabic fine-tune of
+  Qwen3-ASR-0.6B on the qwen3 runtime, which needed no change. The default is the Q8_0
+  (1.0 GB), `--model-quant q4_k` takes 669 MB. Files:
+  [`cstr/audar-asr-v1-flash-GGUF`](https://huggingface.co/cstr/audar-asr-v1-flash-GGUF).
+- The F16 passes all 27 compared stages against `qwen-asr` on an English and an Arabic
+  clip and writes the same text on 40 of 40 Arabic clips.
+- Word error rate on 120 clips (2,240 words) of the FLEURS `ar_eg` test set, CPU:
+  F16 11.6 %, Q8_0 11.0 %, Q4_K with importance matrix 12.5 %, plain Q4_K 13.0 %;
+  Qwen3-ASR-0.6B 15.7 % (F16) and 20.0 % (Q4_K). Read speech only; dialects were not measured.
+- V1-Turbo and V2-Edge were not added because of their terms
+  ([review](docs/model-license-policy.md#audarai-review-2026-12-25)).
 
 ## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
 

@@ -218,8 +218,10 @@ bool load_weights_fit(const char* path, ggml_backend_t backend, ggml_backend_t c
 // Reproduce with `crispasr-repack-probe`. Four things an adopter must know:
 //
 //  1. **Whether a type is packed depends on the CPU and the ggml build.** The
-//     pinned ggml fork has x86 q8_0 kernels (AVX2 and up); upstream ggml had none
-//     when the table above was measured.
+//     pinned ggml fork has x86 q8_0 kernels (AVX2 and up, faster with VNNI); upstream
+//     ggml had none when the table above was measured. The generic path has since got
+//     kernels for 8 columns and more (LEARNINGS.md, "ggml fork patches we carry", 6),
+//     so measure again before adopting this path for a model.
 //  2. **The repack buffer type's set_tensor dereferences tensor->extra
 //     unconditionally.** When it has no kernel for a given (type, shape, ISA) it
 //     leaves extra null, so writing such a tensor is a null dereference, not a

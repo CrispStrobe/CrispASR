@@ -406,14 +406,14 @@ struct Bytes {
             MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &wpath[0], wn);
         file = CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
                            nullptr);
-        LARGE_INTEGER sz;
-        if (file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &sz) && sz.QuadPart > 0) {
+        LARGE_INTEGER fsize;
+        if (file != INVALID_HANDLE_VALUE && GetFileSizeEx(file, &fsize) && fsize.QuadPart > 0) {
             mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
             if (mapping)
                 view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
             if (view) {
                 ptr = (const uint8_t*)view;
-                n = (size_t)sz.QuadPart;
+                n = (size_t)fsize.QuadPart;
                 return;
             }
         }

@@ -144,6 +144,11 @@ options above off):
 | 2B | 6 | 8.6 to 9.3 s | 4.1 to 4.5 s | 1.89x to 2.11x |
 
 One pass over all 332 clips, old and new hours apart, gave 1.76x, 1.69x and 1.77x.
+With the ggml kernels merged from `cpu-vocoder-kernels` afterwards the same pass took
+43.3 s instead of 87.1 (English Nano), 57.6 instead of 111.2 (German Nano) and 75.2
+instead of 140.7 (2B): 2.0x, 1.9x and 1.9x. Word errors stayed at 32, 100 and 32.
+The tables here were measured before that merge.
+
 Memory grows by about 5% from AMX, plus one more copy of the embedding.
 
 Speculation with K=4 on the same test clips, one run each:
