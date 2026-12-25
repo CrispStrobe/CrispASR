@@ -26,6 +26,7 @@
 
 #include "pocket_tts.h"
 
+#include "core/attention.h" // core_attn::view_kv_enabled
 #include "core/conv.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
@@ -50,6 +51,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <numeric>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -326,6 +328,33 @@ struct pocket_tts_kv_cache {
     int n_heads = 0;
     int head_dim = 0;
     int offset = 0; // current write position
+
+    // The same cache on the backend, (head_dim, max_seq, n_heads, n_layers), read in place by the ggml step.
+    ggml_context* live_ctx = nullptr;
+    ggml_backend_buffer_t live_buf = nullptr;
+    ggml_tensor* live_k = nullptr;
+    ggml_tensor* live_v = nullptr;
+    int n_live = 0; // positions it holds
+};
+
+// One evaluation of the flow network as a graph on the CPU backend, built once and run for every frame.
+struct pocket_tts_flow_graph {
+    ggml_context* ctx_w = nullptr; // F32 copies of the weights that are not F32 in the file
+    ggml_backend_buffer_t buf_w = nullptr;
+    ggml_context* ctx = nullptr;
+    ggml_gallocr_t alloc = nullptr;
+    ggml_cgraph* gf = nullptr;
+    ggml_tensor* x = nullptr;     // (latent_dim)
+    ggml_tensor* cond = nullptr;  // (d_model)
+    ggml_tensor* t_emb = nullptr; // (flow_dim) mean of the two timestep embeddings
+    ggml_tensor* out = nullptr;   // (latent_dim)
+    bool failed = false;
+
+    struct timestep {
+        float s, t;
+        std::vector<float> emb;
+    };
+    std::vector<timestep> timesteps; // the embeddings depend on (s, t) alone
 };
 
 } // namespace
@@ -348,6 +377,8 @@ struct pocket_tts_context {
     // KV caches
     pocket_tts_kv_cache backbone_kv;
     pocket_tts_kv_cache dec_xfmr_kv; // Mimi decoder transformer
+
+    pocket_tts_flow_graph flow_graph;
 
     // Voice conditioning state
     bool has_voice_state = false;
@@ -1034,8 +1065,20 @@ static void kv_cache_init(pocket_tts_kv_cache& kv, int n_layers, int max_seq, in
     kv.v.resize(total, 0.0f);
 }
 
+static void kv_live_free(pocket_tts_kv_cache& kv) {
+    if (kv.live_buf)
+        ggml_backend_buffer_free(kv.live_buf);
+    if (kv.live_ctx)
+        ggml_free(kv.live_ctx);
+    kv.live_buf = nullptr;
+    kv.live_ctx = nullptr;
+    kv.live_k = kv.live_v = nullptr;
+    kv.n_live = 0;
+}
+
 static void kv_cache_reset(pocket_tts_kv_cache& kv) {
     kv.offset = 0;
+    kv.n_live = 0;
 }
 
 // Get pointer to K[layer][pos][head][0]
@@ -1051,12 +1094,42 @@ static float* kv_v_ptr(pocket_tts_kv_cache& kv, int layer, int pos) {
     return &kv.v[layer * stride_layer + pos * stride_pos];
 }
 
-// ── Backbone forward (ggml graph, single AR step) ────────────────
+// Makes the backend copy of the cache hold every position before `offset`; the ones the host wrote (a prepared
+// voice) are uploaded. False if out of memory.
+static bool kv_live_sync(pocket_tts_kv_cache& kv, ggml_backend_t backend) {
+    if (!kv.live_k || kv.live_k->ne[1] < kv.max_seq) {
+        kv_live_free(kv);
+        kv.live_ctx = ggml_init({2 * ggml_tensor_overhead(), nullptr, true});
+        if (!kv.live_ctx)
+            return false;
+        kv.live_k = ggml_new_tensor_4d(kv.live_ctx, GGML_TYPE_F32, kv.head_dim, kv.max_seq, kv.n_heads, kv.n_layers);
+        kv.live_v = ggml_dup_tensor(kv.live_ctx, kv.live_k);
+        kv.live_buf = ggml_backend_alloc_ctx_tensors(kv.live_ctx, backend);
+        if (!kv.live_buf) {
+            kv_live_free(kv);
+            return false;
+        }
+    }
+    const size_t row = (size_t)kv.head_dim * sizeof(float);
+    for (int l = 0; l < kv.n_layers && kv.n_live < kv.offset; l++)
+        for (int p = kv.n_live; p < kv.offset; p++)
+            for (int h = 0; h < kv.n_heads; h++) {
+                const size_t at = l * kv.live_k->nb[3] + h * kv.live_k->nb[2] + p * kv.live_k->nb[1];
+                ggml_backend_tensor_set(kv.live_k, kv_k_ptr(kv, l, p) + h * kv.head_dim, at, row);
+                ggml_backend_tensor_set(kv.live_v, kv_v_ptr(kv, l, p) + h * kv.head_dim, at, row);
+            }
+    kv.n_live = kv.offset;
+    return true;
+}
 
-// Build and compute a ggml graph for one backbone step.
-// Takes a single input embedding x_in (D,), attends to all past KV entries,
-// writes new K/V to the host-side cache, and returns the LayerNormed output.
-static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_in, float* out) {
+// ── Backbone forward (ggml graph) ─────────────────────────────────
+
+// Build and compute a ggml graph over the next n positions.
+// Takes their input embeddings x_in (D, n), attends to all past KV entries,
+// writes new K/V to the cache, and returns the LayerNormed output (D,) of the last one. With view_kv the cache
+// stays on the backend and is read in place, instead of uploading all of it from the host on every step. More
+// than one position needs that cache: false, with nothing done, if there is none.
+static bool backbone_forward_ggml(pocket_tts_context* pctx, const float* x_in, int n, float* out, bool view_kv) {
     const auto& m = pctx->model;
     const auto& hp = m.flow_lm_hp;
     const int D = (int)hp.d_model;
@@ -1065,7 +1138,11 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     const int FF = (int)hp.ff_dim();
     const int NL = (int)hp.num_layers;
     const int pos = pctx->backbone_kv.offset;
-    const int seq_len = pos + 1; // attend over [0..pos] (including current)
+    const int seq_len = pos + n; // attend over everything up to the last new position
+    auto& kv = pctx->backbone_kv;
+    const bool live = view_kv && kv_live_sync(kv, pctx->backend);
+    if (n > 1 && !live)
+        return false;
 
     // Build graph
     const size_t graph_nodes = 4096;
@@ -1075,15 +1152,23 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     struct ggml_init_params gp = {compute_meta.size(), compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gp);
 
-    // Input: single token embedding (D,) -> (D, 1) for matmul
-    ggml_tensor* inp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, D, 1);
+    // Input: token embeddings (D, n)
+    ggml_tensor* inp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, D, n);
     ggml_set_name(inp, "x_in");
     ggml_set_input(inp);
 
-    // Position tensor for RoPE (single position)
-    ggml_tensor* pos_tensor = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, 1);
+    // Positions for RoPE
+    ggml_tensor* pos_tensor = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n);
     ggml_set_name(pos_tensor, "pos");
     ggml_set_input(pos_tensor);
+
+    // Causal mask. A single position attends to all of the cache and needs none.
+    ggml_tensor* mask = nullptr;
+    if (n > 1) {
+        mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, seq_len, n);
+        ggml_set_name(mask, "mask");
+        ggml_set_input(mask);
+    }
 
     // Past K/V tensors per layer: (HD, pos, NH) — only if pos > 0
     // We'll create input tensors for past K/V and output tensors for new K/V
@@ -1097,7 +1182,7 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
 
     for (int l = 0; l < NL; l++) {
         char name[64];
-        if (pos > 0) {
+        if (pos > 0 && !live) {
             snprintf(name, sizeof(name), "past_k_%d", l);
             kv_io[l].past_k = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, HD, pos, NH);
             ggml_set_name(kv_io[l].past_k, name);
@@ -1113,7 +1198,7 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
         }
     }
 
-    ggml_tensor* x = inp; // (D, 1)
+    ggml_tensor* x = inp; // (D, n)
 
     for (int l = 0; l < NL; l++) {
         const auto& L = m.backbone_layers[l];
@@ -1126,18 +1211,18 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
         if (L.attn_norm_b)
             h = ggml_add(ctx0, h, L.attn_norm_b);
 
-        // QKV: (3*D, D) @ (D, 1) -> (3*D, 1)
+        // QKV: (3*D, D) @ (D, n) -> (3*D, n)
         ggml_tensor* qkv = ggml_mul_mat(ctx0, L.attn_in_proj, h);
 
-        // Split Q, K, V: each (D, 1)
-        ggml_tensor* Q = ggml_view_2d(ctx0, qkv, D, 1, qkv->nb[1], 0);
-        ggml_tensor* K_cur = ggml_view_2d(ctx0, qkv, D, 1, qkv->nb[1], (size_t)D * ggml_type_size(qkv->type));
-        ggml_tensor* V_cur = ggml_view_2d(ctx0, qkv, D, 1, qkv->nb[1], (size_t)2 * D * ggml_type_size(qkv->type));
+        // Split Q, K, V: each (D, n)
+        ggml_tensor* Q = ggml_view_2d(ctx0, qkv, D, n, qkv->nb[1], 0);
+        ggml_tensor* K_cur = ggml_view_2d(ctx0, qkv, D, n, qkv->nb[1], (size_t)D * ggml_type_size(qkv->type));
+        ggml_tensor* V_cur = ggml_view_2d(ctx0, qkv, D, n, qkv->nb[1], (size_t)2 * D * ggml_type_size(qkv->type));
 
-        // Reshape to (HD, NH, 1) for RoPE
-        Q = ggml_reshape_3d(ctx0, ggml_cont(ctx0, Q), HD, NH, 1);
-        K_cur = ggml_reshape_3d(ctx0, ggml_cont(ctx0, K_cur), HD, NH, 1);
-        V_cur = ggml_reshape_3d(ctx0, ggml_cont(ctx0, V_cur), HD, NH, 1);
+        // Reshape to (HD, NH, n) for RoPE
+        Q = ggml_reshape_3d(ctx0, ggml_cont(ctx0, Q), HD, NH, n);
+        K_cur = ggml_reshape_3d(ctx0, ggml_cont(ctx0, K_cur), HD, NH, n);
+        V_cur = ggml_reshape_3d(ctx0, ggml_cont(ctx0, V_cur), HD, NH, n);
 
         // RoPE (backbone uses max_period which may differ from 10000)
         Q = ggml_rope_ext(ctx0, Q, pos_tensor, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, (float)hp.max_period, 1.0f, 0.0f,
@@ -1145,27 +1230,39 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
         K_cur = ggml_rope_ext(ctx0, K_cur, pos_tensor, nullptr, HD, GGML_ROPE_TYPE_NORMAL, 0, (float)hp.max_period,
                               1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
 
-        // After RoPE: Q, K_cur, V_cur are (HD, NH, 1).
-        // Permute to (HD, 1, NH) for concat with past KV (HD, pos, NH).
-        K_cur = ggml_cont(ctx0, ggml_permute(ctx0, K_cur, 0, 2, 1, 3)); // (HD, 1, NH)
+        // After RoPE: Q, K_cur, V_cur are (HD, NH, n).
+        // Permute to (HD, n, NH) for concat with past KV (HD, pos, NH).
+        K_cur = ggml_cont(ctx0, ggml_permute(ctx0, K_cur, 0, 2, 1, 3)); // (HD, n, NH)
         V_cur = ggml_cont(ctx0, ggml_permute(ctx0, V_cur, 0, 2, 1, 3));
 
-        // Mark new K/V as outputs (after permute, layout = (HD, 1, NH))
-        char name[64];
-        snprintf(name, sizeof(name), "new_k_%d", l);
-        kv_io[l].new_k = ggml_cont(ctx0, K_cur);
-        ggml_set_name(kv_io[l].new_k, name);
-        ggml_set_output(kv_io[l].new_k);
+        // Mark new K/V as outputs (after permute, layout = (HD, n, NH)), or write them to the live cache.
+        auto live_view = [&](ggml_tensor* cache, int first, int count) {
+            return ggml_view_3d(ctx0, cache, HD, count, NH, cache->nb[1], cache->nb[2],
+                                l * cache->nb[3] + first * cache->nb[1]);
+        };
+        if (live) {
+            kv_io[l].new_k = ggml_cpy(ctx0, K_cur, live_view(kv.live_k, pos, n));
+            kv_io[l].new_v = ggml_cpy(ctx0, V_cur, live_view(kv.live_v, pos, n));
+        } else {
+            char name[64];
+            snprintf(name, sizeof(name), "new_k_%d", l);
+            kv_io[l].new_k = ggml_cont(ctx0, K_cur);
+            ggml_set_name(kv_io[l].new_k, name);
+            ggml_set_output(kv_io[l].new_k);
 
-        snprintf(name, sizeof(name), "new_v_%d", l);
-        kv_io[l].new_v = ggml_cont(ctx0, V_cur);
-        ggml_set_name(kv_io[l].new_v, name);
-        ggml_set_output(kv_io[l].new_v);
+            snprintf(name, sizeof(name), "new_v_%d", l);
+            kv_io[l].new_v = ggml_cont(ctx0, V_cur);
+            ggml_set_name(kv_io[l].new_v, name);
+            ggml_set_output(kv_io[l].new_v);
+        }
 
         // Concat past K/V with current for attention
         ggml_tensor* K_full;
         ggml_tensor* V_full;
-        if (pos > 0) {
+        if (live) {
+            K_full = live_view(kv.live_k, 0, seq_len);
+            V_full = live_view(kv.live_v, 0, seq_len);
+        } else if (pos > 0) {
             K_full = ggml_concat(ctx0, kv_io[l].past_k, K_cur, 1); // (HD, seq_len, NH)
             V_full = ggml_concat(ctx0, kv_io[l].past_v, V_cur, 1);
         } else {
@@ -1173,16 +1270,16 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
             V_full = V_cur;
         }
 
-        // Permute Q for flash_attn: (HD, NH, 1) -> (HD, 1, NH)
-        Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3)); // (HD, 1, NH)
+        // Permute Q for flash_attn: (HD, NH, n) -> (HD, n, NH)
+        Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3)); // (HD, n, NH)
         // K_full, V_full already in (HD, T, NH) layout
 
-        // Causal attention (no mask needed — Q has T=1, so all KV positions are attended)
+        // Causal attention
         float scale = 1.0f / sqrtf((float)HD);
-        ggml_tensor* attn = ggml_flash_attn_ext(ctx0, Q, K_full, V_full, nullptr, scale, 0.0f, 0.0f);
+        ggml_tensor* attn = ggml_flash_attn_ext(ctx0, Q, K_full, V_full, mask, scale, 0.0f, 0.0f);
 
-        // Output: (HD, NH, 1) -> (D, 1)
-        attn = ggml_reshape_2d(ctx0, attn, D, 1);
+        // Output: (HD, NH, n) -> (D, n)
+        attn = ggml_reshape_2d(ctx0, attn, D, n);
 
         // Output projection
         attn = ggml_mul_mat(ctx0, L.attn_out_proj, attn);
@@ -1197,12 +1294,16 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
         if (L.ffn_norm_b)
             h = ggml_add(ctx0, h, L.ffn_norm_b);
 
-        h = ggml_mul_mat(ctx0, L.ffn_linear1, h); // (FF, 1)
+        h = ggml_mul_mat(ctx0, L.ffn_linear1, h); // (FF, n)
         h = ggml_gelu(ctx0, h);
-        h = ggml_mul_mat(ctx0, L.ffn_linear2, h); // (D, 1)
+        h = ggml_mul_mat(ctx0, L.ffn_linear2, h); // (D, n)
 
         x = ggml_add(ctx0, residual, h);
     }
+
+    // Only the last position is read.
+    if (n > 1)
+        x = ggml_view_2d(ctx0, x, D, 1, x->nb[1], (size_t)(n - 1) * x->nb[1]);
 
     // Final LayerNorm
     x = ggml_norm(ctx0, x, 1e-5f);
@@ -1216,29 +1317,40 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
 
     // Build graph — expand main output + all new_k/new_v outputs
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, graph_nodes, false);
-    ggml_build_forward_expand(gf, x);
+    if (!live)
+        ggml_build_forward_expand(gf, x);
+    // Live cache: in layer order, every write lands ahead of its reads.
     for (int l = 0; l < NL; l++) {
         ggml_build_forward_expand(gf, kv_io[l].new_k);
         ggml_build_forward_expand(gf, kv_io[l].new_v);
     }
+    ggml_build_forward_expand(gf, x);
 
     // Allocate via scheduler
     ggml_backend_sched_reset(pctx->sched);
     if (!ggml_backend_sched_alloc_graph(pctx->sched, gf)) {
-        fprintf(stderr, "pocket_tts: backbone_forward_step_ggml: alloc failed\n");
+        fprintf(stderr, "pocket_tts: backbone_forward_ggml: alloc failed\n");
         ggml_free(ctx0);
         memset(out, 0, D * sizeof(float));
-        return;
+        return true;
     }
 
     // Set inputs
-    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "x_in"), x_in, 0, D * sizeof(float));
-    int32_t pos_val = pos;
-    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "pos"), &pos_val, 0, sizeof(int32_t));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "x_in"), x_in, 0, (size_t)n * D * sizeof(float));
+    std::vector<int32_t> positions(n);
+    std::iota(positions.begin(), positions.end(), pos);
+    ggml_backend_tensor_set(pos_tensor, positions.data(), 0, n * sizeof(int32_t));
+    if (mask) {
+        const ggml_fp16_t zero = ggml_fp32_to_fp16(0.0f), hidden = ggml_fp32_to_fp16(-INFINITY);
+        std::vector<ggml_fp16_t> data((size_t)n * seq_len, zero);
+        for (int i = 0; i < n; i++)
+            std::fill(data.begin() + (size_t)i * seq_len + pos + i + 1, data.begin() + (size_t)(i + 1) * seq_len,
+                      hidden);
+        ggml_backend_tensor_set(mask, data.data(), 0, data.size() * sizeof(ggml_fp16_t));
+    }
 
     // Upload past K/V from host cache
-    auto& kv = pctx->backbone_kv;
-    for (int l = 0; l < NL; l++) {
+    for (int l = 0; l < NL && !live; l++) {
         if (pos > 0) {
             size_t stride_layer = (size_t)kv.max_seq * NH * HD;
             std::vector<float> k_reorder((size_t)NH * pos * HD);
@@ -1265,17 +1377,20 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
 
     // Compute via scheduler
     if (ggml_backend_sched_graph_compute(pctx->sched, gf) != GGML_STATUS_SUCCESS) {
-        fprintf(stderr, "pocket_tts: backbone_forward_step_ggml: compute failed\n");
+        fprintf(stderr, "pocket_tts: backbone_forward_ggml: compute failed\n");
         ggml_free(ctx0);
         memset(out, 0, D * sizeof(float));
-        return;
+        return true;
     }
 
     // Read backbone output
     ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "backbone_out"), out, 0, D * sizeof(float));
 
+    if (live)
+        kv.n_live = pos + n;
+
     // Read new K/V and store in host cache
-    for (int l = 0; l < NL; l++) {
+    for (int l = 0; l < NL && !live; l++) {
         std::vector<float> new_k(NH * HD), new_v(NH * HD);
         char name[64];
         snprintf(name, sizeof(name), "new_k_%d", l);
@@ -1290,6 +1405,7 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     }
 
     ggml_free(ctx0);
+    return true;
 }
 
 // ── Backbone forward: single position (AR step, legacy manual) ────
@@ -1399,13 +1515,24 @@ static void backbone_forward_step(pocket_tts_context* pctx, const float* x_in, f
     layer_norm(out, cur.data(), D, tensor_f32_data(m.out_norm_w), tensor_f32_data(m.out_norm_b));
 }
 
-// Dispatch: ggml or manual backbone forward step.
-// --no-gpu (use_gpu=false) forces legacy manual path; env var POCKET_MANUAL_BACKBONE=1 also works.
-static void backbone_step(pocket_tts_context* pctx, const float* x_in, float* out) {
-    if (!pctx->params.use_gpu || crispasr_env::get("CRISPASR_POCKET_MANUAL_BACKBONE")) {
-        backbone_forward_step(pctx, x_in, out);
-    } else {
-        backbone_forward_step_ggml(pctx, x_in, out);
+// Run n input embeddings (D, n) through the backbone, append them to its cache and return the output (D,) of the
+// last one. CRISPASR_POCKET_MANUAL_BACKBONE=1 takes the manual path.
+static void backbone_run(pocket_tts_context* pctx, const float* x_in, int n, float* out) {
+    const int D = (int)pctx->model.flow_lm_hp.d_model;
+    const int max_batch = 128;
+    const bool manual = crispasr_env::get("CRISPASR_POCKET_MANUAL_BACKBONE") != nullptr;
+    const bool view_kv = !manual && core_attn::view_kv_enabled(pctx->backend, nullptr, false);
+    for (int done = 0; done < n;) {
+        const float* x = x_in + (size_t)done * D;
+        int batch = view_kv ? std::min(n - done, max_batch) : 1;
+        if (manual) {
+            backbone_forward_step(pctx, x, out);
+        } else if (!backbone_forward_ggml(pctx, x, batch, out, view_kv)) {
+            batch = 1;
+            backbone_forward_ggml(pctx, x, 1, out, false);
+        }
+        pctx->backbone_kv.offset += batch;
+        done += batch;
     }
 }
 
@@ -1435,8 +1562,144 @@ static void compute_timestep_emb(float* out, float t_val, const pocket_tts_flow_
     rms_norm(out, h2.data(), tensor_f32_data(te.rms_alpha), flow_dim, 1e-5f, uncentered_rms);
 }
 
+// Mean of the embeddings of the two timesteps, (flow_dim,).
+static void flow_net_timesteps(const pocket_tts_model& m, float s_val, float t_val, float* out) {
+    const int FD = (int)m.flow_head_hp.flow_dim, FES = (int)m.flow_head_hp.freq_embed_size;
+    const bool uncentered_rms = m.flow_lm_hp.time_rms_norm_uncentered != 0;
+    std::vector<float> te0(FD), te1(FD);
+    compute_timestep_emb(te0.data(), s_val, m.flow_net.time_embeds[0], FES, FD, uncentered_rms);
+    compute_timestep_emb(te1.data(), t_val, m.flow_net.time_embeds[1], FES, FD, uncentered_rms);
+    for (int i = 0; i < FD; i++)
+        out[i] = (te0[i] + te1[i]) * 0.5f;
+}
+
+// CRISPASR_POCKET_FLOW_SCALAR=1 evaluates the flow network with the scalar loops of flow_net_eval.
+static bool pocket_flow_scalar() {
+    const char* e = crispasr_env::get("CRISPASR_POCKET_FLOW_SCALAR");
+    return e && *e && *e != '0';
+}
+
+static void flow_graph_free(pocket_tts_flow_graph& g) {
+    if (g.alloc)
+        ggml_gallocr_free(g.alloc);
+    if (g.ctx)
+        ggml_free(g.ctx);
+    if (g.buf_w)
+        ggml_backend_buffer_free(g.buf_w);
+    if (g.ctx_w)
+        ggml_free(g.ctx_w);
+    g = {};
+}
+
+static bool flow_graph_build(pocket_tts_context* pctx) {
+    auto& g = pctx->flow_graph;
+    if (g.gf)
+        return true;
+    if (g.failed)
+        return false;
+    g.failed = true;
+    const auto& m = pctx->model;
+    const auto& fn = m.flow_net;
+    const size_t max_nodes = 64 * (fn.res_blocks.size() + 1);
+    ggml_backend_t be = pctx->backend_cpu;
+
+    // ggml rounds the input of a product with F16 weights to F16 as well. F32 copies keep it exact; the scalar
+    // path makes the same copies.
+    std::vector<std::pair<ggml_tensor*, ggml_tensor*>> copies;
+    g.ctx_w = ggml_init({max_nodes * ggml_tensor_overhead(), nullptr, true});
+    g.ctx =
+        ggml_init({max_nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(max_nodes, false), nullptr, true});
+    if (!g.ctx_w || !g.ctx)
+        return false;
+    ggml_context* c = g.ctx;
+    auto f32 = [&](ggml_tensor* t) {
+        if (t->type == GGML_TYPE_F32)
+            return t;
+        copies.emplace_back(ggml_new_tensor(g.ctx_w, GGML_TYPE_F32, ggml_n_dims(t), t->ne), t);
+        return copies.back().first;
+    };
+    auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+        x = ggml_mul_mat(c, f32(w), x);
+        return b ? ggml_add(c, x, f32(b)) : x;
+    };
+    // x * (1 + scale) + shift, the two halves of `ada` that follow each other from `shift` on
+    auto modulate = [&](ggml_tensor* x, ggml_tensor* ada) {
+        const int64_t n = x->ne[0];
+        ggml_tensor* shift = ggml_view_1d(c, ada, n, 0);
+        ggml_tensor* scale = ggml_view_1d(c, ada, n, n * sizeof(float));
+        return ggml_add(c, ggml_add(c, x, ggml_mul(c, x, scale)), shift);
+    };
+    auto input = [&](int64_t n) {
+        ggml_tensor* t = ggml_new_tensor_1d(c, GGML_TYPE_F32, n);
+        ggml_set_input(t);
+        return t;
+    };
+
+    const int64_t FD = m.flow_head_hp.flow_dim;
+    g.x = input(m.flow_lm_hp.latent_dim);
+    g.cond = input(m.flow_lm_hp.d_model);
+    g.t_emb = input(FD);
+    ggml_tensor* x = linear(fn.input_proj, fn.input_proj_b, g.x);
+    ggml_tensor* y = ggml_silu(c, ggml_add(c, g.t_emb, linear(fn.cond_embed, fn.cond_embed_b, g.cond)));
+    for (const auto& rb : fn.res_blocks) {
+        ggml_tensor* ada = linear(rb.ada_linear, rb.ada_bias, y);
+        ggml_tensor* h = ggml_norm(c, x, 1e-6f);
+        if (rb.ln_w)
+            h = ggml_mul(c, h, f32(rb.ln_w));
+        if (rb.ln_w && rb.ln_b)
+            h = ggml_add(c, h, f32(rb.ln_b));
+        h = linear(rb.mlp_linear1, rb.mlp_linear1_b, modulate(h, ada));
+        h = linear(rb.mlp_linear2, rb.mlp_linear2_b, ggml_silu(c, h));
+        x = ggml_add(c, x, ggml_mul(c, h, ggml_view_1d(c, ada, FD, 2 * FD * sizeof(float))));
+    }
+    x = modulate(ggml_norm(c, x, 1e-6f), linear(fn.final_ada, fn.final_ada_b, y));
+    g.out = linear(fn.final_linear, fn.final_linear_b, x);
+    ggml_set_output(g.out);
+
+    if (!copies.empty()) {
+        g.buf_w = ggml_backend_alloc_ctx_tensors(g.ctx_w, be);
+        if (!g.buf_w)
+            return false;
+        for (const auto& t : copies) {
+            const std::vector<float> data = core_cpu::to_f32(t.second);
+            ggml_backend_tensor_set(t.first, data.data(), 0, data.size() * sizeof(float));
+        }
+    }
+    ggml_cgraph* gf = ggml_new_graph_custom(c, max_nodes, false);
+    ggml_build_forward_expand(gf, g.out);
+    g.alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(be));
+    if (!g.alloc || !ggml_gallocr_alloc_graph(g.alloc, gf))
+        return false;
+    g.gf = gf;
+    g.failed = false;
+    return true;
+}
+
+// flow_net_eval on the graph. False if it could not run; `flow_out` is then untouched.
+static bool flow_graph_eval(pocket_tts_context* pctx, const float* cond, float s_val, float t_val, const float* x_in,
+                            float* flow_out) {
+    if (!flow_graph_build(pctx))
+        return false;
+    auto& g = pctx->flow_graph;
+    auto step = std::find_if(g.timesteps.begin(), g.timesteps.end(),
+                             [&](const pocket_tts_flow_graph::timestep& p) { return p.s == s_val && p.t == t_val; });
+    if (step == g.timesteps.end()) {
+        g.timesteps.push_back({s_val, t_val, std::vector<float>(pctx->model.flow_head_hp.flow_dim)});
+        step = g.timesteps.end() - 1;
+        flow_net_timesteps(pctx->model, s_val, t_val, step->emb.data());
+    }
+    // Inputs are uploaded every time: the allocator may reuse their memory within a run.
+    ggml_backend_tensor_set(g.x, x_in, 0, ggml_nbytes(g.x));
+    ggml_backend_tensor_set(g.cond, cond, 0, ggml_nbytes(g.cond));
+    ggml_backend_tensor_set(g.t_emb, step->emb.data(), 0, ggml_nbytes(g.t_emb));
+    if (ggml_backend_graph_compute(pctx->backend_cpu, g.gf) != GGML_STATUS_SUCCESS)
+        return false;
+    ggml_backend_tensor_get(g.out, flow_out, 0, ggml_nbytes(g.out));
+    return true;
+}
+
 // Single evaluation of the flow network: given conditioning c, timesteps s and t,
-// and current latent x, compute the flow direction.
+// and current latent x, compute the flow direction. Scalar reference for flow_graph_eval.
 static void flow_net_eval(pocket_tts_context* pctx, const float* cond, // (d_model,)
                           float s_val, float t_val,
                           const float* x_in, // (latent_dim,) current noise/latent
@@ -1447,7 +1710,6 @@ static void flow_net_eval(pocket_tts_context* pctx, const float* cond, // (d_mod
     const int FD = (int)fh.flow_dim;
     const int LD = (int)m.flow_lm_hp.latent_dim;
     const int D = (int)m.flow_lm_hp.d_model;
-    const int FES = (int)fh.freq_embed_size;
     const auto& fn = m.flow_net;
 
     // 1. Input projection: x -> flow_dim
@@ -1455,15 +1717,8 @@ static void flow_net_eval(pocket_tts_context* pctx, const float* cond, // (d_mod
     linear_f32(x.data(), x_in, fn.input_proj, fn.input_proj_b, FD, LD);
 
     // 2. Timestep embeddings
-    const bool uncentered_rms = (pctx->model.flow_lm_hp.time_rms_norm_uncentered != 0);
-    std::vector<float> te0(FD), te1(FD);
-    compute_timestep_emb(te0.data(), s_val, fn.time_embeds[0], FES, FD, uncentered_rms);
-    compute_timestep_emb(te1.data(), t_val, fn.time_embeds[1], FES, FD, uncentered_rms);
-
-    // Average the two timestep embeddings
     std::vector<float> t_combined(FD);
-    for (int i = 0; i < FD; i++)
-        t_combined[i] = (te0[i] + te1[i]) * 0.5f;
+    flow_net_timesteps(m, s_val, t_val, t_combined.data());
 
     // 3. Conditioning embedding
     std::vector<float> c_emb(FD);
@@ -1576,10 +1831,12 @@ static void flow_net_forward(pocket_tts_context* pctx, const float* backbone_out
 
     std::vector<float> flow_dir(LD);
     float dt = 1.0f / lsd_steps;
+    const bool scalar = pocket_flow_scalar();
     for (int step = 0; step < lsd_steps; step++) {
         float s = (float)step / lsd_steps;
         float t = (float)(step + 1) / lsd_steps;
-        flow_net_eval(pctx, backbone_out, s, t, current.data(), flow_dir.data());
+        if (scalar || !flow_graph_eval(pctx, backbone_out, s, t, current.data(), flow_dir.data()))
+            flow_net_eval(pctx, backbone_out, s, t, current.data(), flow_dir.data());
         for (int i = 0; i < LD; i++)
             current[i] += flow_dir[i] * dt;
     }
@@ -3035,7 +3292,7 @@ struct pocket_tts_context* pocket_tts_init_from_file(const char* path_model, str
     // ── Pass 2: load weights via core_gguf (mmap, backend buffer) ──
     // Weights must stay CPU-accessible because the flow head + AR loop use
     // eager CPU code (tensor_f32_data) that reads t->data directly.
-    // The sched auto-copies to GPU for graph ops (backbone_forward_step_ggml,
+    // The sched auto-copies to GPU for graph ops (backbone_forward_ggml,
     // mimi_decode_ggml).
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(path_model, ctx->backend_cpu, "pocket_tts", wl)) {
@@ -3151,6 +3408,8 @@ void pocket_tts_free(struct pocket_tts_context* ctx) {
     // entries — i.e. this model's weights. (A per-model cache would be the
     // fuller fix; see tensor_f32_data.)
     g_f16_cache.clear();
+    kv_live_free(ctx->backbone_kv);
+    flow_graph_free(ctx->flow_graph);
     if (ctx->buf_perm)
         ggml_backend_buffer_free(ctx->buf_perm);
     if (ctx->ctx_perm)
@@ -3272,46 +3531,37 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
         if (ctx->verbosity >= 1)
             fprintf(stderr, "pocket_tts: prepared voice state loaded: %d frames\n", n_voice);
     } else if (ctx->has_voice_state && n_voice > 0) {
-        for (int f = 0; f < n_voice; f++) {
-            const float* vc = &ctx->voice_conditioning[f * D];
-            std::vector<float> backbone_out(D);
-            backbone_step(ctx, vc, backbone_out.data());
-            ctx->backbone_kv.offset++;
-        }
+        std::vector<float> backbone_out(D);
+        backbone_run(ctx, ctx->voice_conditioning.data(), n_voice, backbone_out.data());
         if (ctx->verbosity >= 1)
             fprintf(stderr, "pocket_tts: voice conditioning prefill: %d frames\n", n_voice);
     }
 
     // 3. Prefill: embed text tokens and run through backbone
     const float* embed_data = tensor_f32_data(m.conditioner_embed);
-    std::vector<float> text_emb_dump; // for dump
-    if (pocket_dump_dir)
-        text_emb_dump.reserve(tokens.size() * D);
-
-    for (int i = 0; i < (int)tokens.size(); i++) {
-        int32_t tok = tokens[i];
+    std::vector<float> text_emb; // (n_tokens, D)
+    text_emb.reserve(tokens.size() * D);
+    for (int32_t tok : tokens) {
         if (tok < 0 || tok > (int32_t)hp.n_bins)
             tok = 0; // clamp to valid range
 
         // Look up embedding (conditioner_embed is (n_bins+1, lut_dim))
         const float* emb = &embed_data[tok * D];
-
-        if (pocket_dump_dir)
-            text_emb_dump.insert(text_emb_dump.end(), emb, emb + D);
-
+        text_emb.insert(text_emb.end(), emb, emb + D);
+    }
+    {
         std::vector<float> backbone_out(D);
-        backbone_step(ctx, emb, backbone_out.data());
-        ctx->backbone_kv.offset++;
+        backbone_run(ctx, text_emb.data(), (int)tokens.size(), backbone_out.data());
     }
 
     if (ctx->verbosity >= 2)
         fprintf(stderr, "pocket_tts: prefill done, %zu positions cached\n", tokens.size());
 
     // Dump text embeddings
-    if (pocket_dump_dir && !text_emb_dump.empty()) {
+    if (pocket_dump_dir) {
         FILE* f = fopen(dump_path("cpp_text_emb.f32").c_str(), "wb");
         if (f) {
-            fwrite(text_emb_dump.data(), sizeof(float), text_emb_dump.size(), f);
+            fwrite(text_emb.data(), sizeof(float), text_emb.size(), f);
             fclose(f);
         }
         fprintf(stderr, "POCKET_DUMP_DIR: wrote cpp_text_emb.f32 (%zu x %d)\n", tokens.size(), D);
@@ -3368,11 +3618,10 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
         // Run backbone on current input
         std::vector<float> backbone_out(D);
         auto _t_bb0 = std::chrono::steady_clock::now();
-        backbone_step(ctx, prev_input.data(), backbone_out.data());
+        backbone_run(ctx, prev_input.data(), 1, backbone_out.data());
         if (_pt_bench)
             t_backbone_ms +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - _t_bb0).count();
-        ctx->backbone_kv.offset++;
 
         // Dump step-0 backbone output for diff testing
         if (frame == 0 && pocket_dump_dir) {
@@ -3485,8 +3734,8 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
     int pcm_samples = 0;
     {
         pocket_tts_bench_stage _bs("mimi_decode");
-        // use_gpu=false forces the manual CPU Mimi path; env POCKET_MANUAL_MIMI=1 also.
-        bool force_cpu_mimi = !ctx->params.use_gpu || crispasr_env::get("CRISPASR_POCKET_MANUAL_MIMI");
+        // CRISPASR_POCKET_MANUAL_MIMI=1 forces the manual CPU Mimi path.
+        bool force_cpu_mimi = crispasr_env::get("CRISPASR_POCKET_MANUAL_MIMI") != nullptr;
 
         // Vulkan workgroup-limit guard (issue #256). The Mimi decoder transformer
         // dispatches ~T_xfmr^2 workgroups over the causal attention (T_xfmr scales
