@@ -1,3 +1,20 @@
+## 2026-12-25 — OuteTTS reads its text as the original does; Granite 3.x keeps its line breaks
+
+- **OuteTTS 0.3** got the lower-cased text as it stood. The model was trained on a-z
+  words with punctuation as tokens of its own, numbers in English words and other
+  scripts transliterated. `core/outetts_text.h` is a port of the original's text
+  processing: 2,994 of 2,994 whole prompts in English, German, French and Korean have
+  its token ids, with and without a voice (sentences with words over 24 letters left out:
+  the original cuts letters off those, this does not). Chinese and Japanese are cut into
+  words by rule instead of its dictionary; 84 and 86 % of the boundaries agree (F1).
+- Speaker files with `\u00e9` for "é", as `outetts_create_speaker.py` writes them, are
+  read correctly.
+- **Granite Speech 3.x**: the line break between two turns was missing from every prompt.
+  `core_bpe::tokenize_gpt2` equals the published tokenizers of 3.2 8B and 3.3 2B on
+  3,200 sentences in 8 languages and 20,000 random strings.
+- **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
+  English translation are right after the fixes of 2026-12-24.
+
 ## 2026-12-24 — Gemma 4 now matches its original; exact text splitting in 16 more runtimes
 
 - **Gemma 4 E2B/E4B** (same code). Four faults fixed, the published GGUF files stay valid:

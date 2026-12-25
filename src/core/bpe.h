@@ -511,6 +511,65 @@ inline std::vector<int32_t> tokenize_qwen(const std::unordered_map<std::string, 
     return result;
 }
 
+// GPT-2's pre-tokenizer regex (tokenizers' ByteLevel with use_regex), which the
+// Granite 3.x models use:
+//   's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
+inline std::vector<std::string> gpt2_pretokenize(const std::string& text) {
+    enum kind { space, letter, number, other };
+    std::vector<size_t> pos;
+    std::vector<kind> cat;
+    for (size_t i = 0; i < text.size();) {
+        pos.push_back(i);
+        const auto c = core_unicode::category(core_unicode::utf8_next(text.data(), text.size(), i));
+        cat.push_back(core_unicode::is_space(c)    ? space
+                      : core_unicode::is_letter(c) ? letter
+                      : core_unicode::is_number(c) ? number
+                                                   : other);
+    }
+    const size_t n = cat.size();
+    pos.push_back(text.size());
+
+    std::vector<std::string> out;
+    for (size_t i = 0; i < n;) {
+        size_t j = i;
+        if (text[pos[i]] == '\'') {
+            for (const char* end : {"'s", "'t", "'re", "'ve", "'m", "'ll", "'d"}) {
+                const size_t len = std::char_traits<char>::length(end);
+                if (text.compare(pos[i], len, end) == 0) {
+                    j = i + len;
+                    break;
+                }
+            }
+        }
+        if (j == i) {
+            const size_t word = text[pos[i]] == ' ' ? i + 1 : i;
+            if (word < n && cat[word] != space) {
+                for (j = word; j < n && cat[j] == cat[word];)
+                    j++;
+            } else {
+                while (j < n && cat[j] == space)
+                    j++;
+                if (j < n && j - i >= 2) // the last one goes with what follows
+                    j--;
+            }
+        }
+        out.push_back(text.substr(pos[i], pos[j] - pos[i]));
+        i = j;
+    }
+    return out;
+}
+
+inline std::vector<int32_t> tokenize_gpt2(const std::unordered_map<std::string, int32_t>& token_to_id,
+                                          const std::unordered_map<std::string, int32_t>& merge_rank,
+                                          const std::string& text) {
+    std::vector<int32_t> result;
+    for (const std::string& pretoken : gpt2_pretokenize(text)) {
+        const std::string encoded = bytes_to_unicode(pretoken.data(), pretoken.size());
+        bpe_one(token_to_id, merge_rank, encoded, result);
+    }
+    return result;
+}
+
 // Text to be spoken, for the Qwen (1) and Llama-3 (3) tokenizers: trims it and
 // makes every run of spaces, tabs and newlines one space, as tokenize_simple()
 // does, then splits it exactly. tokenize_simple() splits on whitespace only, so
