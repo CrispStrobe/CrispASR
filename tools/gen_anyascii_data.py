@@ -19,7 +19,7 @@ def main():
     pool, index = {"": 0}, []
     for first, last in RANGES:
         for cp in range(first, last + 1):
-            path = data / ("%03x" % (cp >> 8))
+            path = data / (f"{cp >> 8:03x}")
             block = decompress(path.read_bytes(), -MAX_WBITS).decode("ascii").split("\t") if path.exists() else []
             text = block[cp & 0xFF] if (cp & 0xFF) < len(block) else ""
             index.append(pool.setdefault(text, len(pool)))
@@ -36,9 +36,9 @@ def main():
     print("// IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN")
     print("// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.")
     print("// clang-format off")
-    print("static const unsigned int ANYASCII_RANGES[][2] = {%s};" % ",".join("{0x%X,0x%X}" % r for r in RANGES))
+    print("static const unsigned int ANYASCII_RANGES[][2] = {" + ",".join(f"{{0x{a:X},0x{b:X}}}" for a, b in RANGES) + "};")
     print("static const char* const ANYASCII_TEXT[] = {")
-    quoted = ['"%s"' % t.replace("\\", "\\\\").replace('"', '\\"').replace("?", "\\?") for t in pool]
+    quoted = ['"' + t.replace("\\", "\\\\").replace('"', '\\"').replace("?", "\\?") + '"' for t in pool]
     for i in range(0, len(quoted), 24):
         print(",".join(quoted[i : i + 24]) + ",")
     print("};")
