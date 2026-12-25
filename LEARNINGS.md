@@ -8205,6 +8205,12 @@ checks each against its definition, so **losing one shows only as lost speed**.
 | tiled AVX-VNNI | `tiled/tiled-kernel.cpp` | K-quants have no kernel for VNNI without AVX-512 | 1.4–1.6× (Q4_K, Q5_K, IQ4_XS); none for Q2_K, Q3_K, Q6_K |
 | barrier sleeps | `ggml-cpu.c` | "omp barrier" spins for milliseconds after every node | none for one process; over 40 → 8 s for two at once (Linux) |
 | vectorized q8_K | `arch/x86/quants.c` | activations for K-quants are converted one value at a time | 6× (0.43 → 2.6 billion/s) |
+| no vld1_s8_x4 | `arch/arm/repack.cpp` | GCC 11.4 returns its vectors scrambled: wrong results, see below | none |
+
+**GCC 11.4 breaks `vld1_s8_x4`** and the other 64-bit `vld1_*_x4`: its `arm_neon.h` reads them out of a
+union of 128-bit registers. 11.5 is right, `vld1q_*_x4` always was. Ubuntu 22.04 ships 11.4, and the Linux
+ARM releases are built there. When an ARM failure does not reproduce under QEMU, use the exact compiler of
+the runner: the cross packages of the older Ubuntu can be unpacked with `dpkg -x`, `-B` names the assembler.
 
 **Release binaries are AVX2 builds** (`GGML_NATIVE=OFF`), so a kernel behind
 `#if __AVX512VNNI__` reaches nobody who downloads one. `arch/x86/repack-variants.h`

@@ -30,6 +30,9 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   ArkTTS and MioTTS, in native and in release-type builds.
 - **Two processes at once** no longer block each other on Linux: two Kokoro commands took over 40 s where
   one takes 2.3 s, now 8 s. `ggml_barrier()` sleeps instead of spinning.
+- **Linux ARM releases computed wrongly** with packed Q8_0 weights on CPUs with i8mm (Graviton 3, Neoverse
+  N2 and others): results for one row at a time, as in decoding, were off by up to 0.5. GCC 11.4 of Ubuntu
+  22.04 scrambles one load instruction, which ggml now avoids.
 - Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
   differently, which the check for exact blocks missed.
 
