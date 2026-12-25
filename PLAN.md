@@ -1,3 +1,11 @@
+### MOSS diarization #767 (2026-12-25, Codex)
+
+Implemented the opt-in session repetition penalty. Converted and CPU-tested
+[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
+Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
+the default. Verify both public files before merging. Follow up by
+checking long-form repetition on representative audio with the reporter.
+
 ### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
 In this order. Other lanes stay with the sessions that hold them.
