@@ -12,8 +12,8 @@ transcripts, features or weights.
 
 > **Later the same day** plain decoding got faster again, and the
 > [last section](#update-faster-greedy-same-day) has the current figures:
-> speculation is 1.05x to 1.09x of a greedy that is itself about 1.8x (Nano) and
-> 2x (2B) faster than before this work. The pinned ggml now has the kernels.
+> speculation is 1.07x to 1.11x faster than a greedy that is itself about 1.9x to 2x
+> faster than before this work. The pinned ggml now has the kernels.
 
 ## What changed
 
@@ -151,18 +151,22 @@ The tables here were measured before that merge.
 
 Memory grows by about 5% from AMX, plus one more copy of the embedding.
 
-Speculation with K=4 on the same test clips, one run each:
+The draft head got faster too. Its argmax over the vocabulary is vectorised and
+threaded, and its output layer uses packed Q8_0 weights: median draft time fell
+from about 11 to 3 ms per clip. Drafts can differ slightly, transcripts cannot.
+
+Speculation with K=4 on the same test clips, one run each, final code:
 
 | Set | Clips faster | Total time ratio | 95% interval over clips | Decoder ratio |
 |---|---:|---:|---:|---:|
-| English Nano | 49/68 | 1.068x | 1.043 to 1.093 | 1.23x |
-| German Nano | 49/70 | 1.047x | 1.022 to 1.073 | 1.18x |
-| English 2B | 57/68 | 1.085x | 1.057 to 1.115 | 1.57x |
+| English Nano | 59/68 | 1.107x | 1.083 to 1.132 | 1.33x |
+| German Nano | 59/70 | 1.065x | 1.044 to 1.087 | 1.18x |
+| English 2B | 57/68 | 1.077x | 1.047 to 1.106 | 1.61x |
 
-All 824 pairs, warmups included, matched live greedy in every bit. The gain on
-Nano is smaller than in the runs above because each greedy step got cheaper, while
-a draft still costs about 11 ms per clip. An earlier run without the convolution
-change gave 1.027x, 1.077x and 1.088x, so read differences of 0.03 as noise.
+All 824 pairs, warmups included, matched live greedy in every bit. Two earlier runs
+without the faster head gave 1.027x and 1.068x on English Nano, 1.077x and 1.047x on
+German Nano, and 1.088x and 1.085x on English 2B. Only English Nano clearly gained
+from it. Read differences of 0.03 as noise.
 
 **Qwen3-ASR 1.7B, Q4_K.** `CRISPASR_QWEN3_ASR_REPACK=1` packs its CPU weights.
 Verifying Granite drafts at K=16 then beats greedy, 1.18x in total on 8 clips,

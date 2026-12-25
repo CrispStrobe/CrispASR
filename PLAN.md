@@ -199,7 +199,7 @@ No external draft weights are included or fetched.
   1.02x to 1.05x on German Nano. English 2B: 1.03x in one run. Tuned greedy
   reaches about 1.02x to 1.03x on Nano, so greedy stays the default. See the
   [corpus results](docs/validation/cohere-spec-corpus-20261224.md).
-- [x] Better realignment, exact blocks and x86 K/V views: 1.05x to 1.09x over
+- [x] Better realignment, exact blocks and x86 K/V views: 1.07x to 1.11x over
   a greedy that became about 1.8x to 2x faster, same heads, all pairs exact.
   Includes why two GPU projects report 2.3x to 4.1x:
   [results](docs/validation/cohere-spec-blocks-20261225.md).

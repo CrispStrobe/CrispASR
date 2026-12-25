@@ -8,7 +8,8 @@
   embedding. The encoder convolutions run channels-first.
 - Test word errors: 32 → 32 (Nano English), 101 → 100 (Nano German), 32 → 32 (2B English).
   Rounding changes a token in a few clips.
-- Speculative decoding stays exact and is 5 to 9% faster than this greedy. It is still opt-in.
+- Speculative decoding stays exact and is 7 to 11% faster than this greedy, with a draft
+  head that runs about three times faster. It is still opt-in.
 - [Measurements](docs/validation/cohere-spec-blocks-20261225.md).
 
 ## 2026-12-25 — Faster ggml kernels on CPU: Kokoro and dots.scribe Q8_0 2×
