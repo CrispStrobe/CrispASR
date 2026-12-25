@@ -18,7 +18,9 @@ In this order. Other lanes stay with the sessions that hold them.
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
   three, then decide whether Q8_0 (5.7 instead of 9.1 GB) becomes the default;
-  Metal and CUDA; Twelve's own files.
+  Metal and CUDA (also the codec's block size, `CRISPASR_MOSS_CODEC_CHUNK`, and
+  a MOSS-TTS v1.5 clip over 20 seconds, which now runs in blocks there); Twelve's
+  own files.
 
 ### Native speculative ASR decoding (2026-12-23)
 
