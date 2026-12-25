@@ -26,6 +26,7 @@
 
 #include "pocket_tts.h"
 
+#include "core/attention.h" // core_attn::view_kv_enabled
 #include "core/conv.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
@@ -326,6 +327,13 @@ struct pocket_tts_kv_cache {
     int n_heads = 0;
     int head_dim = 0;
     int offset = 0; // current write position
+
+    // The same cache on the backend, (head_dim, max_seq, n_heads, n_layers), read in place by the ggml step.
+    ggml_context* live_ctx = nullptr;
+    ggml_backend_buffer_t live_buf = nullptr;
+    ggml_tensor* live_k = nullptr;
+    ggml_tensor* live_v = nullptr;
+    int n_live = 0; // positions it holds
 };
 
 } // namespace
@@ -1034,8 +1042,20 @@ static void kv_cache_init(pocket_tts_kv_cache& kv, int n_layers, int max_seq, in
     kv.v.resize(total, 0.0f);
 }
 
+static void kv_live_free(pocket_tts_kv_cache& kv) {
+    if (kv.live_buf)
+        ggml_backend_buffer_free(kv.live_buf);
+    if (kv.live_ctx)
+        ggml_free(kv.live_ctx);
+    kv.live_buf = nullptr;
+    kv.live_ctx = nullptr;
+    kv.live_k = kv.live_v = nullptr;
+    kv.n_live = 0;
+}
+
 static void kv_cache_reset(pocket_tts_kv_cache& kv) {
     kv.offset = 0;
+    kv.n_live = 0;
 }
 
 // Get pointer to K[layer][pos][head][0]
@@ -1051,12 +1071,41 @@ static float* kv_v_ptr(pocket_tts_kv_cache& kv, int layer, int pos) {
     return &kv.v[layer * stride_layer + pos * stride_pos];
 }
 
+// Makes the backend copy of the cache hold every position before `offset`; the ones the host wrote (a prepared
+// voice) are uploaded. False if out of memory.
+static bool kv_live_sync(pocket_tts_kv_cache& kv, ggml_backend_t backend) {
+    if (!kv.live_k || kv.live_k->ne[1] < kv.max_seq) {
+        kv_live_free(kv);
+        kv.live_ctx = ggml_init({2 * ggml_tensor_overhead(), nullptr, true});
+        if (!kv.live_ctx)
+            return false;
+        kv.live_k = ggml_new_tensor_4d(kv.live_ctx, GGML_TYPE_F32, kv.head_dim, kv.max_seq, kv.n_heads, kv.n_layers);
+        kv.live_v = ggml_dup_tensor(kv.live_ctx, kv.live_k);
+        kv.live_buf = ggml_backend_alloc_ctx_tensors(kv.live_ctx, backend);
+        if (!kv.live_buf) {
+            kv_live_free(kv);
+            return false;
+        }
+    }
+    const size_t row = (size_t)kv.head_dim * sizeof(float);
+    for (int l = 0; l < kv.n_layers && kv.n_live < kv.offset; l++)
+        for (int p = kv.n_live; p < kv.offset; p++)
+            for (int h = 0; h < kv.n_heads; h++) {
+                const size_t at = l * kv.live_k->nb[3] + h * kv.live_k->nb[2] + p * kv.live_k->nb[1];
+                ggml_backend_tensor_set(kv.live_k, kv_k_ptr(kv, l, p) + h * kv.head_dim, at, row);
+                ggml_backend_tensor_set(kv.live_v, kv_v_ptr(kv, l, p) + h * kv.head_dim, at, row);
+            }
+    kv.n_live = kv.offset;
+    return true;
+}
+
 // ── Backbone forward (ggml graph, single AR step) ────────────────
 
 // Build and compute a ggml graph for one backbone step.
 // Takes a single input embedding x_in (D,), attends to all past KV entries,
-// writes new K/V to the host-side cache, and returns the LayerNormed output.
-static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_in, float* out) {
+// writes new K/V to the cache, and returns the LayerNormed output. With view_kv the cache stays on the
+// backend and is read in place, instead of uploading all of it from the host on every step.
+static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_in, float* out, bool view_kv) {
     const auto& m = pctx->model;
     const auto& hp = m.flow_lm_hp;
     const int D = (int)hp.d_model;
@@ -1066,6 +1115,8 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     const int NL = (int)hp.num_layers;
     const int pos = pctx->backbone_kv.offset;
     const int seq_len = pos + 1; // attend over [0..pos] (including current)
+    auto& kv = pctx->backbone_kv;
+    const bool live = view_kv && kv_live_sync(kv, pctx->backend);
 
     // Build graph
     const size_t graph_nodes = 4096;
@@ -1097,7 +1148,7 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
 
     for (int l = 0; l < NL; l++) {
         char name[64];
-        if (pos > 0) {
+        if (pos > 0 && !live) {
             snprintf(name, sizeof(name), "past_k_%d", l);
             kv_io[l].past_k = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, HD, pos, NH);
             ggml_set_name(kv_io[l].past_k, name);
@@ -1150,22 +1201,34 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
         K_cur = ggml_cont(ctx0, ggml_permute(ctx0, K_cur, 0, 2, 1, 3)); // (HD, 1, NH)
         V_cur = ggml_cont(ctx0, ggml_permute(ctx0, V_cur, 0, 2, 1, 3));
 
-        // Mark new K/V as outputs (after permute, layout = (HD, 1, NH))
-        char name[64];
-        snprintf(name, sizeof(name), "new_k_%d", l);
-        kv_io[l].new_k = ggml_cont(ctx0, K_cur);
-        ggml_set_name(kv_io[l].new_k, name);
-        ggml_set_output(kv_io[l].new_k);
+        // Mark new K/V as outputs (after permute, layout = (HD, 1, NH)), or write them to the live cache.
+        auto live_view = [&](ggml_tensor* cache, int first, int n) {
+            return ggml_view_3d(ctx0, cache, HD, n, NH, cache->nb[1], cache->nb[2],
+                                l * cache->nb[3] + first * cache->nb[1]);
+        };
+        if (live) {
+            kv_io[l].new_k = ggml_cpy(ctx0, K_cur, live_view(kv.live_k, pos, 1));
+            kv_io[l].new_v = ggml_cpy(ctx0, V_cur, live_view(kv.live_v, pos, 1));
+        } else {
+            char name[64];
+            snprintf(name, sizeof(name), "new_k_%d", l);
+            kv_io[l].new_k = ggml_cont(ctx0, K_cur);
+            ggml_set_name(kv_io[l].new_k, name);
+            ggml_set_output(kv_io[l].new_k);
 
-        snprintf(name, sizeof(name), "new_v_%d", l);
-        kv_io[l].new_v = ggml_cont(ctx0, V_cur);
-        ggml_set_name(kv_io[l].new_v, name);
-        ggml_set_output(kv_io[l].new_v);
+            snprintf(name, sizeof(name), "new_v_%d", l);
+            kv_io[l].new_v = ggml_cont(ctx0, V_cur);
+            ggml_set_name(kv_io[l].new_v, name);
+            ggml_set_output(kv_io[l].new_v);
+        }
 
         // Concat past K/V with current for attention
         ggml_tensor* K_full;
         ggml_tensor* V_full;
-        if (pos > 0) {
+        if (live) {
+            K_full = live_view(kv.live_k, 0, seq_len);
+            V_full = live_view(kv.live_v, 0, seq_len);
+        } else if (pos > 0) {
             K_full = ggml_concat(ctx0, kv_io[l].past_k, K_cur, 1); // (HD, seq_len, NH)
             V_full = ggml_concat(ctx0, kv_io[l].past_v, V_cur, 1);
         } else {
@@ -1216,11 +1279,14 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
 
     // Build graph — expand main output + all new_k/new_v outputs
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, graph_nodes, false);
-    ggml_build_forward_expand(gf, x);
+    if (!live)
+        ggml_build_forward_expand(gf, x);
+    // Live cache: in layer order, every write lands ahead of its reads.
     for (int l = 0; l < NL; l++) {
         ggml_build_forward_expand(gf, kv_io[l].new_k);
         ggml_build_forward_expand(gf, kv_io[l].new_v);
     }
+    ggml_build_forward_expand(gf, x);
 
     // Allocate via scheduler
     ggml_backend_sched_reset(pctx->sched);
@@ -1237,8 +1303,7 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "pos"), &pos_val, 0, sizeof(int32_t));
 
     // Upload past K/V from host cache
-    auto& kv = pctx->backbone_kv;
-    for (int l = 0; l < NL; l++) {
+    for (int l = 0; l < NL && !live; l++) {
         if (pos > 0) {
             size_t stride_layer = (size_t)kv.max_seq * NH * HD;
             std::vector<float> k_reorder((size_t)NH * pos * HD);
@@ -1274,8 +1339,11 @@ static void backbone_forward_step_ggml(pocket_tts_context* pctx, const float* x_
     // Read backbone output
     ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "backbone_out"), out, 0, D * sizeof(float));
 
+    if (live)
+        kv.n_live = pos + 1;
+
     // Read new K/V and store in host cache
-    for (int l = 0; l < NL; l++) {
+    for (int l = 0; l < NL && !live; l++) {
         std::vector<float> new_k(NH * HD), new_v(NH * HD);
         char name[64];
         snprintf(name, sizeof(name), "new_k_%d", l);
@@ -1405,7 +1473,7 @@ static void backbone_step(pocket_tts_context* pctx, const float* x_in, float* ou
     if (!pctx->params.use_gpu || crispasr_env::get("CRISPASR_POCKET_MANUAL_BACKBONE")) {
         backbone_forward_step(pctx, x_in, out);
     } else {
-        backbone_forward_step_ggml(pctx, x_in, out);
+        backbone_forward_step_ggml(pctx, x_in, out, core_attn::view_kv_enabled(pctx->backend, nullptr, false));
     }
 }
 
@@ -3151,6 +3219,7 @@ void pocket_tts_free(struct pocket_tts_context* ctx) {
     // entries — i.e. this model's weights. (A per-model cache would be the
     // fuller fix; see tensor_f32_data.)
     g_f16_cache.clear();
+    kv_live_free(ctx->backbone_kv);
     if (ctx->buf_perm)
         ggml_backend_buffer_free(ctx->buf_perm);
     if (ctx->ctx_perm)
