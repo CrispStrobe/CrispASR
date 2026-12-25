@@ -19,6 +19,7 @@
 #include "outetts.h"
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/outetts_text.h"
 #include "core/repetition_penalty.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -693,39 +694,44 @@ static int sample_logits(const float* logits, int n, float temperature, int top_
 // Prompt construction (V2 format)
 // ---------------------------------------------------------------------------
 
-// Split text into words, handling basic punctuation.
-static std::vector<std::string> split_words(const std::string& text) {
-    std::vector<std::string> words;
-    std::string cur;
-    for (char ch : text) {
-        if (ch == ' ' || ch == '\t' || ch == '\n') {
-            if (!cur.empty()) {
-                words.push_back(cur);
-                cur.clear();
-            }
-        } else {
-            cur += ch;
+// One word with the punctuation around it, each mark a token of its own.
+static void append_word(std::vector<int32_t>& out, const outetts_vocab& v, const core_outetts::word& w) {
+    auto marks = [&](const std::string& s) {
+        for (char c : s) {
+            auto it = v.token_to_id.find(core_outetts::mark_token(c));
+            if (it != v.token_to_id.end())
+                out.push_back(it->second);
         }
-    }
-    if (!cur.empty()) {
-        words.push_back(cur);
+    };
+    marks(w.before);
+    // a-z only, so there is nothing for the tokenizer's own regex to split
+    const std::vector<int32_t> toks = core_bpe::tokenize_simple(v.token_to_id, v.merge_rank, w.text);
+    out.insert(out.end(), toks.begin(), toks.end());
+    marks(w.after);
+}
+
+// The words of a speaker profile as the model reads them. The outetts package
+// writes a-z words, whose punctuation is in the text only; the profiles of
+// outetts_create_speaker.py hold the words as they stand in the text.
+static std::vector<core_outetts::word> speaker_words(const outetts_speaker& speaker) {
+    std::vector<core_outetts::word> words = core_outetts::process_text(speaker.text);
+    bool same = words.size() == speaker.words.size();
+    for (size_t i = 0; same && i < words.size(); i++)
+        same = words[i].text == speaker.words[i].word;
+    if (same)
+        return words;
+    words.clear();
+    for (const auto& sw : speaker.words) {
+        core_outetts::word joined; // one entry has one stretch of audio, so it stays one word
+        for (const auto& w : core_outetts::process_text(sw.word)) {
+            if (joined.text.empty())
+                joined.before = w.before;
+            joined.text += w.text;
+            joined.after = w.after;
+        }
+        words.push_back(joined);
     }
     return words;
-}
-
-static std::string to_lower(const std::string& text) {
-    std::string out;
-    out.reserve(text.size());
-    for (char ch : text) {
-        out += (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
-    }
-    return out;
-}
-
-// Tokenize a word using BPE (helper for prompt construction)
-static void append_bpe_word(std::vector<int32_t>& out, const outetts_vocab& v, const std::string& word) {
-    std::vector<int32_t> toks = core_bpe::tokenize_simple(v.token_to_id, v.merge_rank, word);
-    out.insert(out.end(), toks.begin(), toks.end());
 }
 
 // Look up a duration token like <|t_0.53|>
@@ -740,6 +746,7 @@ static int32_t find_time_token(const outetts_vocab& v, float duration) {
 //
 // Without speaker:
 //   <|im_start|>\n<|text_start|>word1<|space|>word2<|text_end|>\n<|audio_start|>\n
+// where a word is a-z with its punctuation as tokens: see core/outetts_text.h.
 //
 // With speaker (voice cloning):
 //   <|im_start|>\n<|text_start|>spk_w1<|space|>spk_w2<|space|>new_w1<|space|>new_w2<|text_end|>\n
@@ -752,7 +759,8 @@ static std::vector<int32_t> build_prompt_ids(outetts_context* c, const std::stri
     const auto& v = c->vocab;
     const bool has_speaker = !c->speaker.words.empty();
 
-    std::string text_lower = to_lower(text);
+    const std::vector<core_outetts::word> spk = speaker_words(c->speaker);
+    const std::vector<core_outetts::word> words = core_outetts::process_text(text);
 
     std::vector<int32_t> out;
     out.reserve(has_speaker ? 4096 : 256);
@@ -783,20 +791,19 @@ static std::vector<int32_t> build_prompt_ids(outetts_context* c, const std::stri
 
     // Speaker words (if speaker profile loaded)
     if (has_speaker) {
-        for (size_t i = 0; i < c->speaker.words.size(); i++) {
+        for (size_t i = 0; i < spk.size(); i++) {
             if (i > 0)
                 out.push_back((int32_t)hp.space_token);
-            append_bpe_word(out, v, c->speaker.words[i].word);
+            append_word(out, v, spk[i]);
         }
         out.push_back((int32_t)hp.space_token);
     }
 
     // New text words
-    std::vector<std::string> words = split_words(text_lower);
     for (size_t i = 0; i < words.size(); i++) {
         if (i > 0)
             out.push_back((int32_t)hp.space_token);
-        append_bpe_word(out, v, words[i]);
+        append_word(out, v, words[i]);
     }
 
     // <|text_end|>\n
@@ -814,7 +821,7 @@ static std::vector<int32_t> build_prompt_ids(outetts_context* c, const std::stri
             const auto& sw = c->speaker.words[i];
 
             // word text (BPE tokenized)
-            append_bpe_word(out, v, sw.word);
+            append_word(out, v, spk[i]);
 
             // <|t_0.53|> duration marker
             int32_t t_tok = find_time_token(v, sw.duration);
@@ -980,7 +987,20 @@ static bool parse_speaker_json(const std::string& json, outetts_speaker& spk) {
                     s += '\\';
                 else if (json[p] == 'n')
                     s += '\n';
-                else
+                else if (json[p] == 'u' && p + 4 < json.size()) {
+                    // "\u00e9", as Python's json module writes what is not ASCII
+                    auto hex4 = [&](size_t at) {
+                        return (uint32_t)std::strtoul(json.substr(at, 4).c_str(), nullptr, 16);
+                    };
+                    uint32_t cp = hex4(p + 1);
+                    p += 4;
+                    if (cp >= 0xD800 && cp < 0xDC00 && p + 6 < json.size() && json[p + 1] == '\\' &&
+                        json[p + 2] == 'u') {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (hex4(p + 3) - 0xDC00);
+                        p += 6;
+                    }
+                    core_bpe::utf8_encode(cp, s);
+                } else
                     s += json[p];
             } else {
                 s += json[p];

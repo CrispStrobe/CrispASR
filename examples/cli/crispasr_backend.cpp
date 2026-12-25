@@ -198,11 +198,13 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
         name == "mega_asr" || name == "megaasr" || name == "raon-speech" || name == "raon-speech-9b" ||
         name == "raon_speech" || name == "rumble-2-flash" || name == "rumble2" || name == "rumble" ||
         name == "confucius4-r2t2" || name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
-        name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" || name == "odesa")
-        return crispasr_make_qwen3_backend(
-            name == "qwen3" || name == "qwen3-1.7b" || name == "qwen3_1.7b" || name == "qwen3_17b" ||
-            name == "confucius4-r2t2" || name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
-            name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" || name == "odesa");
+        name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" || name == "odesa" ||
+        name == "audar-asr-v1-flash" || name == "audar-asr")
+        return crispasr_make_qwen3_backend(name == "qwen3" || name == "qwen3-1.7b" || name == "qwen3_1.7b" ||
+                                           name == "qwen3_17b" || name == "confucius4-r2t2" ||
+                                           name == "confucius4_r2t2" || name == "r2t2" || name == "oruk-fourier-2b" ||
+                                           name == "oruk-fourier" || name == "oruk" || name == "odesa-1-mini" ||
+                                           name == "odesa" || name == "audar-asr-v1-flash" || name == "audar-asr");
     if (name == "fastconformer-ctc" || name == "fastconformer_ctc" || name == "canary-ctc" || name == "canary_ctc")
         return crispasr_make_fastconformer_ctc_backend();
     if (name == "wav2vec2" || name == "hubert" || name == "data2vec")
@@ -909,6 +911,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "qwen3"; // #623 oruk Fourier-2B (Qwen3-ASR-1.7B fine-tune)
     if (contains_ci("odesa"))
         return "qwen3"; // SperoAI Odesa-1 Mini (Qwen3-ASR-1.7B English fine-tune)
+    if (contains_ci("audar-asr-v1") || contains_ci("audar_asr_v1"))
+        return "qwen3"; // AudarAI Audar-ASR-V1-Flash (Qwen3-ASR-0.6B Arabic fine-tune); V2 is another architecture
     if (contains_ci("thewhisper"))
         return "whisper"; // #623 TheStageAI/thewhisper-large-v3-turbo (Whisper large-v3-turbo)
     if (contains_ci("f5-tts") || contains_ci("f5tts") || contains_ci("F5TTS") || contains_ci("raon"))
