@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <vector>
 #include <string>
@@ -300,10 +301,26 @@ struct rt_session {
     size_t vad_samples_since_eval = 0;
     size_t audio_received_samples = 0;
     size_t vad_dropped_samples = 0;
+    // Euphon VAD-R looks back a minute, so it scores each frame once and keeps
+    // its state; the other detectors score the whole window at every check.
+    std::unique_ptr<crispasr_stream_vad, void (*)(crispasr_stream_vad*)> stream_vad{nullptr, crispasr_stream_vad_free};
+    int64_t vad_window_start = 0; // position of vad_window[0] in the audio received
+    int64_t stream_samples = 0;   // audio received in this session
+
+    // turn_detection "semantic_vad": Euphon VAD-R decides whose turn it is, from the
+    // client's audio and what it says it is playing. vad_window then holds the
+    // audio that is not (yet) part of a turn.
+    std::unique_ptr<crispasr_turns, void (*)(crispasr_turns*)> turns{nullptr, crispasr_turns_free};
+    int64_t turns_start = 0;      // position in the audio received at which `turns` began
+    int64_t committed_until = 0;  // position of the client's last own commit
+    int64_t user_speech_from = 0; // while user_speaking
+    bool user_speaking = false;
 
     rt_session(socket_t fd, CrispasrBackend* b, std::mutex* m, whisper_params p)
         : client_fd(fd), backend(b), model_mutex(m), rp(std::move(p)), realtime(backend->create_realtime_session(rp)) {
-        server_vad = rp.vad && !rp.vad_model.empty();
+        server_vad = vad_configured();
+        if (server_vad && crispasr_vad_model_is_euphon(rp.vad_model))
+            stream_vad.reset(crispasr_stream_vad_new());
         if (realtime && std::strcmp(backend->name(), "nemotron") == 0) {
             if (const char* value = crispasr_env::get("CRISPASR_NEMOTRON_MAX_TURN_SECONDS")) {
                 char* end = nullptr;
@@ -317,6 +334,64 @@ struct rt_session {
             }
         }
     }
+
+    const char* turn_detection() const { return turns ? "semantic_vad" : server_vad ? "server_vad" : "client_commit"; }
+
+    void send_error(const std::string& message) {
+        nlohmann::json evt;
+        evt["type"] = "error";
+        evt["error"] = {{"type", "invalid_request_error"}, {"message", message}};
+        ws_send_text(client_fd, evt.dump());
+    }
+
+    // session.update: `config` is OpenAI's turn_detection object, or null for
+    // client commits. An open turn is committed before the mode changes.
+    void set_turn_detection(const nlohmann::json& config) {
+        const std::string type = config.is_object() ? config.value("type", "") : "";
+        decltype(turns) next{nullptr, crispasr_turns_free};
+        nlohmann::json ignored = nlohmann::json::array();
+        if (type == "semantic_vad") {
+            if (!crispasr_vad_model_is_euphon(rp.vad_model)) {
+                send_error("semantic_vad needs a server started with an Euphon VAD-R model (-vm euphon)");
+                return;
+            }
+            next.reset(crispasr_turns_open(rp.vad_model.c_str(), rp.n_threads));
+            if (!next) {
+                send_error("the turn detection model could not be loaded");
+                return;
+            }
+        } else if (type == "server_vad" ? !vad_configured() : !config.is_null()) {
+            send_error(type == "server_vad" ? "server_vad needs a server started with --vad"
+                                            : "turn_detection must be semantic_vad, server_vad or null");
+            return;
+        }
+        if (config.is_object()) {
+            for (const auto& [name, value] : config.items()) {
+                const bool known = next && (value.is_number() || value.is_boolean()) &&
+                                   crispasr_turns_set_option(next.get(), name.c_str(),
+                                                             value.is_boolean() ? (double)value.get<bool>()
+                                                                                : value.get<double>()) == 0;
+                if (!known && name != "type")
+                    ignored.push_back(name);
+            }
+        }
+        if (!turn.empty())
+            handle_commit();
+        turns = std::move(next);
+        server_vad = type == "server_vad";
+        speech_active = user_speaking = false;
+        vad_window.clear();
+        vad_samples_since_eval = 0;
+        vad_window_start = turns_start = committed_until = stream_samples;
+
+        nlohmann::json evt;
+        evt["type"] = "session.updated";
+        evt["turn_detection"] = turn_detection();
+        evt["ignored"] = ignored;
+        ws_send_text(client_fd, evt.dump());
+    }
+
+    bool vad_configured() const { return rp.vad && !rp.vad_model.empty(); }
 
     void send_simple_event(const char* type) {
         nlohmann::json evt;
@@ -376,6 +451,121 @@ struct rt_session {
         }
     }
 
+    void trim_vad_window(size_t keep) {
+        const size_t drop = vad_window.size() - std::min(keep, vad_window.size());
+        vad_window.erase(vad_window.begin(), vad_window.begin() + (ptrdiff_t)drop);
+        vad_window_start += (int64_t)drop;
+    }
+
+    // Starts the next turn. A stateful VAD keeps the samples after the last whole
+    // frame, which it has not scored: without them it would have to start over.
+    void clear_vad_window() {
+        const int64_t end = vad_window_start + (int64_t)vad_window.size();
+        trim_vad_window(stream_vad ? (size_t)(end % 320) : 0);
+    }
+
+    // Samples to milliseconds of the audio received.
+    static int64_t ms(int64_t samples) { return samples / 16; }
+
+    void send_boundary(const char* type, const char* field, int64_t at) {
+        nlohmann::json evt;
+        evt["type"] = type;
+        evt[field] = ms(at);
+        ws_send_text(client_fd, evt.dump());
+    }
+
+    // `agent` has as many samples as `samples`, or is null while the agent is silent.
+    void append_with_turns(const float* samples, const float* agent, size_t count) {
+        constexpr size_t kStep = 1600; // 100 ms
+        constexpr int64_t kPreRoll = 8000;
+        for (size_t offset = 0; offset < count; offset += kStep) {
+            const size_t n = std::min(kStep, count - offset);
+            vad_window.insert(vad_window.end(), samples + offset, samples + offset + n);
+            if (crispasr_turns_push(turns.get(), samples + offset, agent ? agent + offset : nullptr, (int)n) < 0) {
+                turns.reset(); // the client has to commit from here on
+                send_simple_event("input_audio_buffer.vad_failed");
+                append_asr(vad_window.data(), vad_window.size());
+                append_asr(samples + offset + n, count - offset - n);
+                vad_window.clear();
+                return;
+            }
+            crispasr_turn_event e;
+            while (crispasr_turns_next(turns.get(), &e) == 1) {
+                const int64_t at = turns_start + std::llround(e.at_s * 16000);
+                send_turn_event(e, at);
+                if (e.type == CRISPASR_TURN_SPEECH_START) {
+                    user_speaking = true;
+                    user_speech_from = at;
+                } else if (e.type == CRISPASR_TURN_SPEECH_END) {
+                    user_speaking = false;
+                } else if (e.type == CRISPASR_TURN_END_OF_TURN && speech_active) {
+                    append_asr(vad_window.data(), vad_window.size());
+                    speech_active = false;
+                    send_boundary("input_audio_buffer.speech_stopped", "audio_end_ms", at);
+                    if (at > committed_until)
+                        handle_commit();
+                    else
+                        clear_turn(); // only silence since the client's own commit
+                }
+            }
+            if (!speech_active && crispasr_turns_turn_open(turns.get())) {
+                speech_active = true;
+                const int64_t from = std::max(vad_window_start, user_speech_from - kPreRoll);
+                vad_dropped_samples += (size_t)(from - vad_window_start);
+                trim_vad_window(vad_window.size() - (size_t)(from - vad_window_start));
+                send_boundary("input_audio_buffer.speech_started", "audio_start_ms", user_speech_from);
+            }
+            if (speech_active) {
+                append_asr(vad_window.data(), vad_window.size());
+                trim_vad_window(0);
+            } else {
+                // While the user speaks over the agent it is open whether this becomes a turn.
+                const int64_t end = vad_window_start + (int64_t)vad_window.size();
+                const int64_t speech = user_speaking ? end - user_speech_from : 0;
+                const size_t keep = (size_t)std::min<int64_t>(speech, (int64_t)max_turn_seconds * 16000) + 16000;
+                if (vad_window.size() > keep) {
+                    vad_dropped_samples += vad_window.size() - keep;
+                    trim_vad_window(keep);
+                }
+            }
+        }
+    }
+
+    void send_turn_event(const crispasr_turn_event& e, int64_t at) {
+        static const char* const names[] = {"speech_start",     "speech_end",  "end_of_turn", "barge_in",
+                                            "user_backchannel", "backchannel", "filler",      "user_laugh",
+                                            "raised_voice",     "whisper",     "filled_pause"};
+        nlohmann::json evt;
+        evt["type"] = "crispasr.turn_event";
+        evt["event"] = names[e.type - 1];
+        evt["at_ms"] = ms(at);
+        evt["decided_ms"] = ms(turns_start + std::llround(e.time_s * 16000));
+        evt["probability"] = e.probability;
+        if (e.type == CRISPASR_TURN_END_OF_TURN)
+            evt["by_timeout"] = e.by_timeout != 0;
+        ws_send_text(client_fd, evt.dump());
+    }
+
+    void append_audio(const std::vector<float>& samples, std::vector<float> agent) {
+        stream_samples += (int64_t)samples.size();
+        if (!turns) {
+            append_with_vad(samples.data(), samples.size());
+            return;
+        }
+        if (!agent.empty())
+            agent.resize(samples.size(), 0.0f);
+        append_with_turns(samples.data(), agent.empty() ? nullptr : agent.data(), samples.size());
+    }
+
+    void client_commit() {
+        committed_until = stream_samples;
+        if (!turns) { // with semantic_vad the turn goes on until the user has finished
+            clear_vad_window();
+            speech_active = false;
+        }
+        handle_commit();
+    }
+
     void append_with_vad(const float* samples, size_t count) {
         if (!server_vad) {
             append_asr(samples, count);
@@ -399,8 +589,12 @@ struct rt_session {
         opts.chunk_seconds = 0;
         opts.n_threads = rp.n_threads;
         bool load_failed = false;
-        auto slices = crispasr_compute_vad_slices(vad_window.data(), (int)vad_window.size(), 16000,
-                                                  rp.vad_model.c_str(), opts, &load_failed);
+        std::vector<crispasr_audio_slice> slices;
+        if (!stream_vad ||
+            !crispasr_stream_vad_slices(stream_vad.get(), vad_window.data(), (int)vad_window.size(), vad_window_start,
+                                        vad_window_start, 16000, rp.vad_model.c_str(), opts, slices))
+            slices = crispasr_compute_vad_slices(vad_window.data(), (int)vad_window.size(), 16000, rp.vad_model.c_str(),
+                                                 opts, &load_failed);
         if (load_failed) {
             server_vad = false;
             send_simple_event("input_audio_buffer.vad_failed");
@@ -421,7 +615,7 @@ struct rt_session {
                 send_simple_event("input_audio_buffer.speech_stopped");
                 handle_commit();
                 speech_active = false;
-                vad_window.clear();
+                clear_vad_window();
                 return;
             }
         }
@@ -429,7 +623,7 @@ struct rt_session {
         if (vad_window.size() > keep) {
             if (!speech_active)
                 vad_dropped_samples += vad_window.size() - keep;
-            vad_window.erase(vad_window.begin(), vad_window.end() - keep);
+            trim_vad_window(keep);
         }
     }
 
@@ -470,7 +664,10 @@ struct rt_session {
         evt["realtime_factor"] = processing_ms > 0.0 ? (committed_samples / 16.0) / processing_ms : 0.0;
         ws_send_text(client_fd, evt.dump());
 
-        // Reset for next utterance
+        clear_turn();
+    }
+
+    void clear_turn() {
         turn.clear();
         if (realtime)
             realtime->reset();
@@ -539,7 +736,8 @@ static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, s
 
     nlohmann::json created;
     created["type"] = "session.created";
-    created["turn_detection"] = sess->server_vad ? "server_vad" : "client_commit";
+    created["turn_detection"] = sess->turn_detection();
+    created["semantic_vad_available"] = crispasr_vad_model_is_euphon(sess->rp.vad_model);
     created["server_vad"] = sess->server_vad;
     created["partial_transcription"] = sess->realtime != nullptr;
     created["max_turn_seconds"] = sess->max_turn_seconds;
@@ -567,20 +765,31 @@ static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, s
                 auto j = nlohmann::json::parse(msg);
                 std::string type = j.value("type", "");
                 if (type == "input_audio_buffer.append") {
-                    std::string b64 = j.value("audio", "");
-                    if (!b64.empty()) {
-                        auto pcm16 = base64_decode(b64);
-                        int n_samples = pcm16.size() / 2;
-                        const int16_t* p = (const int16_t*)pcm16.data();
-                        std::vector<float> decoded((size_t)n_samples);
-                        for (int i = 0; i < n_samples; i++)
-                            decoded[(size_t)i] = (float)p[i] / 32768.0f;
-                        sess->append_with_vad(decoded.data(), decoded.size());
-                    }
+                    auto pcm = [&](const char* field) {
+                        const auto pcm16 = base64_decode(j.value(field, ""));
+                        std::vector<float> decoded(pcm16.size() / 2);
+                        for (size_t i = 0; i < decoded.size(); i++) {
+                            int16_t v;
+                            std::memcpy(&v, pcm16.data() + 2 * i, 2);
+                            decoded[i] = (float)v / 32768.0f;
+                        }
+                        return decoded;
+                    };
+                    const std::vector<float> audio = pcm("audio");
+                    if (!audio.empty())
+                        sess->append_audio(audio, pcm("agent_audio"));
                 } else if (type == "input_audio_buffer.commit") {
-                    sess->vad_window.clear();
-                    sess->speech_active = false;
-                    sess->handle_commit();
+                    sess->client_commit();
+                } else if (type == "session.update") {
+                    // Where OpenAI's API has turn_detection, now and in its beta.
+                    // Without one, as vLLM clients send it, nothing changes.
+                    for (const char* path : {"/session/audio/input/turn_detection", "/session/turn_detection"}) {
+                        const nlohmann::json::json_pointer at(path);
+                        if (j.contains(at)) {
+                            sess->set_turn_detection(j.at(at));
+                            break;
+                        }
+                    }
                 }
             } catch (...) {
             }

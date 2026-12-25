@@ -4267,6 +4267,29 @@ catch_discover_tests(test-vad-keywords
     PROPERTIES LABELS "unit;vad-keywords"
 )
 
+# ─── test-euphon-vadr — Euphon VAD-R (#764): streaming state against one whole
+# call on a tiny random model; the published model with CRISPASR_MODEL_EUPHON_VADR.
+add_executable(test-euphon-vadr
+    test-euphon-vadr.cpp
+)
+target_include_directories(test-euphon-vadr PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/ggml/include
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_compile_definitions(test-euphon-vadr PRIVATE
+    CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(test-euphon-vadr PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-lib
+    euphon-vadr
+)
+catch_discover_tests(test-euphon-vadr
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;euphon-vadr"
+)
+
 # ─── test-vad-load-failure — #311 follow-up: a VAD model that fails to DOWNLOAD
 # was indistinguishable from "no VAD requested", so --strict-pipeline could not
 # fire on it. Source-level contract pin; no network, no model.
@@ -6672,6 +6695,15 @@ add_test(NAME test-server-progress
 set_tests_properties(test-server-progress PROPERTIES
     LABELS "live;server"
     TIMEOUT 600)
+
+# ─── test-server-turn-taking — live: turn_detection "semantic_vad" on /v1/realtime
+# (#764). Needs CRISPASR_MODEL_EUPHON_VADR and CRISPASR_MODEL; SKIPs otherwise.
+add_test(NAME test-server-turn-taking
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-server-turn-taking.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-server-turn-taking PROPERTIES
+    LABELS "live;server;euphon-vadr"
+    TIMEOUT 300)
 
 # ─── test-server-stream-resilience — live: the detached streaming-TTS worker
 # must not crash the server on an exception. Forces a worker throw

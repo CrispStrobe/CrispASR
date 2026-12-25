@@ -15,10 +15,12 @@
 #include "firered_vad.h"         // FireRedVAD (DFSMN) — alternative to Silero
 #include "crispasr.h"            // whisper_vad_* API (Silero VAD)
 #include "core/silero_context.h" // crispasr_silero_enable_context
+#include "core/vad_segments.h"   // crispasr_vad_segments_from_probs
 #if __has_include("marblenet_vad.h")
 #include "marblenet_vad.h" // NVIDIA MarbleNet VAD (1D separable CNN)
 #define CA_HAVE_MARBLENET_VAD 1
 #endif
+#include "euphon_vadr.h" // Euphon VAD-R (causal transformer, streaming)
 #if __has_include("crispasr_vad_encdec.h")
 #include "crispasr_vad_encdec.h" // Whisper-encoder + decoder VAD (ONNX-converted)
 #define CA_HAVE_WVAD_ENCDEC 1
@@ -34,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <cmath>
 #include <string>
@@ -82,6 +85,22 @@ static marblenet_vad_context* marblenet_vad_get_cached_locked(const char* path) 
     return g_marblenet_cache_ctx;
 }
 #endif
+
+// ---- Euphon VAD-R model cache ----
+// The model is read-only and every stream has its own state, so the lock covers
+// only the lookup: a caller keeps the model alive by its shared_ptr.
+static std::mutex g_euphon_cache_mtx;
+static std::shared_ptr<euphon_vadr_model> g_euphon_cache_model;
+static std::string g_euphon_cache_path;
+
+std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& path) {
+    std::lock_guard<std::mutex> lock(g_euphon_cache_mtx);
+    if (!g_euphon_cache_model || g_euphon_cache_path != path) {
+        g_euphon_cache_model.reset(euphon_vadr_init(path.c_str()), euphon_vadr_free);
+        g_euphon_cache_path = path;
+    }
+    return g_euphon_cache_model;
+}
 
 // ---- WhisperEncDec VAD context cache (§176e) ----
 #ifdef CA_HAVE_WVAD_ENCDEC
@@ -168,6 +187,11 @@ void crispasr_vad_free_cache() {
         }
     }
 #endif
+    {
+        std::lock_guard<std::mutex> lock(g_euphon_cache_mtx);
+        g_euphon_cache_model.reset();
+        g_euphon_cache_path.clear();
+    }
 #ifdef CA_HAVE_WVAD_ENCDEC
     {
         std::lock_guard<std::mutex> lock(g_encdec_cache_mtx);
@@ -187,6 +211,59 @@ static bool is_firered_vad_model(const char* path) {
     auto pos = p.find_last_of("/\\");
     std::string basename = (pos != std::string::npos) ? p.substr(pos + 1) : p;
     return basename.find("firered") != std::string::npos && basename.find("vad") != std::string::npos;
+}
+
+bool crispasr_vad_model_is_euphon(const std::string& path) {
+    const size_t pos = path.find_last_of("/\\");
+    std::string name = pos == std::string::npos ? path : path.substr(pos + 1);
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return name.find("euphon") != std::string::npos || euphon_vadr_is_model_file(path.c_str());
+}
+
+// Speech segments from per-frame probabilities, by Silero's rules. The first
+// frame starts at sample `base` of the buffer; slices are clipped to the buffer.
+static std::vector<crispasr_audio_slice> slices_from_probs(const float* probs, int n_probs, int n_window, int64_t base,
+                                                           int n_samples, int sample_rate,
+                                                           const crispasr_vad_options& opts) {
+    std::vector<crispasr_audio_slice> slices;
+    whisper_vad_params vp = whisper_vad_default_params();
+    vp.threshold = opts.threshold;
+    vp.min_speech_duration_ms = opts.min_speech_duration_ms;
+    vp.min_silence_duration_ms = opts.min_silence_duration_ms;
+    vp.speech_pad_ms = (float)opts.speech_pad_ms;
+    whisper_vad_segments* vseg = crispasr_vad_segments_from_probs(probs, n_probs, n_window, vp);
+    const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
+    for (int i = 0; i < nv; i++) {
+        const int64_t t0 = base + (int64_t)(whisper_vad_segments_get_segment_t0(vseg, i) / 100.0f * sample_rate);
+        const int64_t t1 = base + (int64_t)(whisper_vad_segments_get_segment_t1(vseg, i) / 100.0f * sample_rate);
+        const int s = (int)std::max<int64_t>(0, t0);
+        const int e = (int)std::min<int64_t>(n_samples, t1);
+        if (e > s)
+            slices.push_back({s, e, (int64_t)s * 100 / sample_rate, (int64_t)e * 100 / sample_rate});
+    }
+    if (vseg)
+        whisper_vad_free_segments(vseg);
+    return slices;
+}
+
+static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float* samples, int n_samples,
+                                                                    int sample_rate, const char* vad_model_path,
+                                                                    const crispasr_vad_options& opts,
+                                                                    bool* out_failed) {
+    whisper_vad_context_params vcp = whisper_vad_default_context_params();
+    vcp.n_threads = opts.n_threads;
+    whisper_vad_context* ctx = whisper_vad_init_from_file_with_params(vad_model_path, vcp);
+    std::vector<crispasr_audio_slice> slices;
+    if (ctx && whisper_vad_detect_speech(ctx, samples, n_samples)) {
+        slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
+                                   sample_rate, opts);
+    } else {
+        fprintf(stderr, "crispasr: warning: failed to run Euphon VAD-R model '%s'\n", vad_model_path);
+        if (out_failed)
+            *out_failed = true;
+    }
+    whisper_vad_free(ctx);
+    return slices;
 }
 
 // FireRedVAD path: uses the DFSMN-based VAD model
@@ -290,7 +367,17 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
 
     // Dispatch by filename pattern
     std::string vpath(vad_model_path);
-    if (is_firered_vad_model(vad_model_path)) {
+    // First: this one goes by the file itself, the ones below also match
+    // directories ("…/whisper/euphon-vad-r-q8_0.gguf").
+    if (crispasr_vad_model_is_euphon(vpath)) {
+        bool failed = false;
+        slices = compute_euphon_vadr_slices(samples, n_samples, sample_rate, vad_model_path, opts, &failed);
+        if (failed) {
+            if (out_load_failed)
+                *out_load_failed = true;
+            return slices;
+        }
+    } else if (is_firered_vad_model(vad_model_path)) {
         slices = compute_firered_vad_slices(samples, n_samples, sample_rate, vad_model_path, opts);
     }
 #ifdef CA_HAVE_MARBLENET_VAD
@@ -742,16 +829,50 @@ bool crispasr_parse_vad_slices(const std::string& text, std::vector<crispasr_aud
 }
 
 // ---------------------------------------------------------------------------
-// Incremental Silero VAD for --stream (see crispasr_vad.h)
+// Incremental VAD for --stream (see crispasr_vad.h)
 // ---------------------------------------------------------------------------
 
 struct crispasr_stream_vad {
-    whisper_vad_context* ctx = nullptr;
+    whisper_vad_context* ctx = nullptr; // Silero or Euphon VAD-R, with its recurrent state
     std::string path;
     int64_t probs_base = 0;    // absolute sample of probs[0]
     int64_t scored_until = -1; // absolute sample up to which frames are scored; -1 = nothing yet
     std::vector<float> probs;  // one per n_window samples, from probs_base
     int n_window = 512;
+
+    ~crispasr_stream_vad() { close(); }
+
+    void close() {
+        whisper_vad_free(ctx);
+        ctx = nullptr;
+        path.clear();
+        scored_until = -1;
+        probs.clear();
+    }
+
+    bool open(const char* model_path, int n_threads) {
+        close();
+        whisper_vad_context_params vcp = whisper_vad_default_context_params();
+        vcp.n_threads = n_threads;
+        ctx = whisper_vad_init_from_file_with_params(model_path, vcp);
+        if (!ctx)
+            return false;
+        n_window = crispasr_vad_model_is_euphon(model_path) ? EUPHON_VADR_HOP : 512;
+        path = model_path;
+        return true;
+    }
+
+    // Appends the probabilities of n_samples (whole frames) that follow the
+    // ones scored before, or start a new stream.
+    bool score(const float* samples, int n_samples, bool reset) {
+        const bool ok = reset ? whisper_vad_detect_speech(ctx, samples, n_samples)
+                              : whisper_vad_detect_speech_continue(ctx, samples, n_samples);
+        if (!ok)
+            return false;
+        const float* p = whisper_vad_probs(ctx);
+        probs.insert(probs.end(), p, p + whisper_vad_n_probs(ctx));
+        return true;
+    }
 };
 
 crispasr_stream_vad* crispasr_stream_vad_new() {
@@ -759,14 +880,13 @@ crispasr_stream_vad* crispasr_stream_vad_new() {
 }
 
 void crispasr_stream_vad_free(crispasr_stream_vad* st) {
-    if (!st)
-        return;
-    if (st->ctx)
-        whisper_vad_free(st->ctx);
     delete st;
 }
 
-static bool is_silero_vad_path(const std::string& p) {
+// Silero and Euphon VAD-R keep their state between calls; the others do not.
+static bool is_incremental_vad_path(const std::string& p) {
+    if (crispasr_vad_model_is_euphon(p))
+        return true;
     auto has = [&](const char* x) { return p.find(x) != std::string::npos; };
     if (is_firered_vad_model(p.c_str()) || has("webrtc"))
         return false;
@@ -781,20 +901,9 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     out.clear();
     if (!st || !vad_model_path || !*vad_model_path || sample_rate != CRISPASR_SAMPLE_RATE || n_window_samples <= 0)
         return false;
-    if (!is_silero_vad_path(vad_model_path))
+    if (st->path != vad_model_path &&
+        (!is_incremental_vad_path(vad_model_path) || !st->open(vad_model_path, opts.n_threads)))
         return false;
-    if (!st->ctx || st->path != vad_model_path) {
-        if (st->ctx)
-            whisper_vad_free(st->ctx);
-        whisper_vad_context_params vcp = whisper_vad_default_context_params();
-        vcp.n_threads = opts.n_threads;
-        st->ctx = whisper_vad_init_from_file_with_params(vad_model_path, vcp);
-        if (!st->ctx)
-            return false;
-        st->path = vad_model_path;
-        st->scored_until = -1;
-        st->probs.clear();
-    }
     const int64_t window_end = window_start + n_window_samples;
 
     // Score each complete frame once, in stream order, with the recurrent
@@ -809,14 +918,10 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     }
     const int64_t n_new = ((window_end - st->scored_until) / st->n_window) * st->n_window;
     if (n_new > 0) {
-        const float* src = window + (st->scored_until - window_start);
-        const bool ok = reset ? whisper_vad_detect_speech(st->ctx, src, (int)n_new)
-                              : whisper_vad_detect_speech_continue(st->ctx, src, (int)n_new);
-        if (!ok)
+        if (!st->score(window + (st->scored_until - window_start), (int)n_new, reset)) {
+            st->close();
             return false;
-        const int np = whisper_vad_n_probs(st->ctx);
-        const float* p = whisper_vad_probs(st->ctx);
-        st->probs.insert(st->probs.end(), p, p + np);
+        }
         st->scored_until += n_new;
     }
 
@@ -835,27 +940,9 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     const int64_t seg_base = st->probs_base + first * st->n_window;
     if (first >= (int64_t)st->probs.size())
         return true;
-    whisper_vad_set_probs(st->ctx, st->probs.data() + first, (int)(st->probs.size() - first));
-    whisper_vad_params vp = whisper_vad_default_params();
-    vp.threshold = opts.threshold;
-    vp.min_speech_duration_ms = opts.min_speech_duration_ms;
-    vp.min_silence_duration_ms = opts.min_silence_duration_ms;
-    vp.speech_pad_ms = (float)opts.speech_pad_ms;
-    whisper_vad_segments* vseg = whisper_vad_segments_from_probs(st->ctx, vp);
-    const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
-    std::vector<crispasr_audio_slice> slices;
-    for (int i = 0; i < nv; i++) {
-        // Segment times are centiseconds from seg_base; slices are relative
-        // to the window, like crispasr_compute_vad_slices over the window.
-        const int64_t s_abs = seg_base + (int64_t)(whisper_vad_segments_get_segment_t0(vseg, i) / 100.0f * sample_rate);
-        const int64_t e_abs = seg_base + (int64_t)(whisper_vad_segments_get_segment_t1(vseg, i) / 100.0f * sample_rate);
-        const int s = (int)std::max<int64_t>(0, s_abs - window_start);
-        const int e = (int)std::min<int64_t>(n_window_samples, e_abs - window_start);
-        if (e > s)
-            slices.push_back({s, e, (int64_t)s * 100 / sample_rate, (int64_t)e * 100 / sample_rate});
-    }
-    if (vseg)
-        whisper_vad_free_segments(vseg);
+    std::vector<crispasr_audio_slice> slices =
+        slices_from_probs(st->probs.data() + first, (int)(st->probs.size() - first), st->n_window,
+                          seg_base - window_start, n_window_samples, sample_rate, opts);
     out = finish_vad_slices(std::move(slices), window, n_window_samples, sample_rate, opts);
     return true;
 }

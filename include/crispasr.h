@@ -925,14 +925,14 @@ CRISPASR_API void whisper_vad_free(struct whisper_vad_context* ctx);
 
 // CrispASR C-ABI VAD helpers.
 //
-// crispasr_vad_segments is the legacy Silero/whisper_vad path and returns
+// crispasr_vad_segments is the legacy whisper_vad path (Silero or Euphon VAD-R) and returns
 // malloc-owned [start_cs, end_cs] float pairs in centiseconds.
 CRISPASR_API int crispasr_vad_segments(const char* vad_model_path, const float* pcm, int n_samples, int sample_rate,
                                        float threshold, int min_speech_ms, int min_silence_ms, int n_threads,
                                        bool use_gpu, float** out_spans);
 
 // crispasr_vad_slices routes through CrispASR's shared VAD dispatcher and
-// can use Silero, FireRedVAD, MarbleNet, or Whisper-VAD-EncDec depending
+// can use Silero, FireRedVAD, MarbleNet, Euphon VAD-R, or Whisper-VAD-EncDec depending
 // on the concrete model path. It returns malloc-owned [start_s, end_s]
 // float pairs in seconds. Passing threshold <= 0 leaves per-model default
 // threshold behavior intact, including Whisper-VAD-EncDec auto-tuning.
@@ -941,6 +941,75 @@ CRISPASR_API int crispasr_vad_slices(const char* vad_model_path, const float* pc
                                      float max_chunk_duration_s, int n_threads, float** out_spans);
 
 CRISPASR_API void crispasr_vad_free(float* spans);
+
+// ─── Turn-taking for voice agents ──────────────────────────────────────
+//
+// crispasr_turns_* tells a voice agent when the user has finished their turn,
+// interrupts it, or only responds shortly ("mm-hm"), from the user's audio and
+// what the agent is playing. Needs an Euphon VAD-R model
+// (huggingface.co/tetiai/euphon-vad-r-GGUF). All audio is 16 kHz mono.
+//
+//   crispasr_turns* t = crispasr_turns_open("euphon-vad-r-q8_0.gguf", 1);
+//   for (each chunk) {
+//       crispasr_turns_push(t, user, agent, n);
+//       while (crispasr_turns_next(t, &event) == 1) ...
+//   }
+//
+// Handles are independent of each other; use one from one thread at a time.
+enum crispasr_turn_event_type {
+    CRISPASR_TURN_SPEECH_START = 1,
+    CRISPASR_TURN_SPEECH_END = 2,
+    CRISPASR_TURN_END_OF_TURN = 3,      // the agent should answer
+    CRISPASR_TURN_BARGE_IN = 4,         // the user interrupts: the agent should stop
+    CRISPASR_TURN_USER_BACKCHANNEL = 5, // a short response while the agent speaks: go on
+    CRISPASR_TURN_BACKCHANNEL = 6,      // a short reaction of the agent would fit now
+    CRISPASR_TURN_FILLER = 7,           // the turn ended a while ago, the agent is still silent
+    CRISPASR_TURN_USER_LAUGH = 8,
+    CRISPASR_TURN_RAISED_VOICE = 9,
+    CRISPASR_TURN_WHISPER = 10,
+    CRISPASR_TURN_FILLED_PAUSE = 11,
+};
+
+struct crispasr_turn_event {
+    int32_t type;       // crispasr_turn_event_type
+    int32_t by_timeout; // END_OF_TURN: 1 if only the length of the silence decided it
+    double time_s;      // stream time of the decision
+    double at_s;        // when it began: the speech (SPEECH_START, BARGE_IN, USER_BACKCHANNEL),
+                        // the silence (SPEECH_END, END_OF_TURN) or the sound; else time_s
+    float probability;  // of the output that decided it; 0 for FILLER
+};
+
+struct crispasr_turn_probs {
+    float vad, eot, backchannel, barge_in, user_laugh, raised_voice, whisper, filled_pause;
+};
+
+// NULL if the model cannot be loaded.
+CRISPASR_API struct crispasr_turns* crispasr_turns_open(const char* model_path, int n_threads);
+CRISPASR_API void crispasr_turns_free(struct crispasr_turns* t);
+// Back to the start of a new conversation. Options stay.
+CRISPASR_API void crispasr_turns_reset(struct crispasr_turns* t);
+// Options: vad_on, vad_off, vad_min_on_ms, vad_min_off_ms, eot_threshold,
+// eot_min_silence_ms, eot_max_silence_ms, barge_threshold, barge_min_ms,
+// bc_threshold, bc_min_gap_s, bc_after_s, bc_max_eot, bc_in_pauses,
+// filler_after_ms, para_threshold, para_min_ms. The defaults come from the model
+// file and its authors. Returns 0, or -1 if there is no such option.
+CRISPASR_API int crispasr_turns_set_option(struct crispasr_turns* t, const char* name, double value);
+// Any number of samples; `agent` has as many as `user`, or is NULL while the agent
+// is silent. Returns the number of events that wait for crispasr_turns_next, -1 for
+// bad arguments, or -2 if the computation failed.
+CRISPASR_API int crispasr_turns_push(struct crispasr_turns* t, const float* user, const float* agent, int n_samples);
+// Takes the oldest event: 1, or 0 if there is none (-1 for bad arguments).
+CRISPASR_API int crispasr_turns_next(struct crispasr_turns* t, struct crispasr_turn_event* out);
+// Probabilities of the last complete 20 ms frame.
+CRISPASR_API int crispasr_turns_get_probs(const struct crispasr_turns* t, struct crispasr_turn_probs* out);
+// Whether the agent is speaking, if the application knows it: 1 or 0. -1 (the
+// default) decides by the level of the agent's audio.
+CRISPASR_API void crispasr_turns_set_agent_speaking(struct crispasr_turns* t, int speaking);
+// 1 while it is the user's turn: from SPEECH_START with the agent silent, from
+// BARGE_IN, or from when the agent stops while the user speaks, to END_OF_TURN.
+CRISPASR_API int crispasr_turns_turn_open(const struct crispasr_turns* t);
+// The application ended the user's turn itself; no END_OF_TURN follows for it.
+CRISPASR_API void crispasr_turns_close_turn(struct crispasr_turns* t);
 
 // ─── Chunk-boundary LCS dedup ──────────────────────────────────────────
 //

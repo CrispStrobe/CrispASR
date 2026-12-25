@@ -121,6 +121,46 @@ required for changes to TTS (AGENTS.md). Its first runs found:
 - **Gemma 4 E4B** (Q4_K, CPU): the Korean, Chinese and English clips and a German to
   English translation are right after the fixes of 2026-12-24.
 
+## 2026-12-25 — Euphon VAD-R for VAD and turn-taking (#764)
+
+`--vad -vm euphon` downloads the authors' own Q8_0 GGUF (6.8 MB, pinned to a commit). A path works too: the file is
+recognised by its architecture or by "euphon" in its name. `whisper_vad_*` opens it like a Silero file, so
+everything built on that takes it: `crispasr_vad_slices`, `crispasr_vad_segments`, `whisper_full` with VAD, the
+session API. Hikari and Index-Echo keep asking for Silero, which their recipes need. The usual thresholds, padding and
+minimum lengths apply, by Silero's rules. `--stream` and `/v1/realtime` score each frame once and keep the state.
+
+New for voice agents: `crispasr_turns_*` in the C API and `TurnDetector` in Python take the user's audio and what the
+agent is playing, and report end of turn, interruptions, short responses and the model's other events, by the authors'
+rules and thresholds. `/v1/realtime` uses them when a client asks for `turn_detection` `semantic_vad` by
+`session.update`: a turn ends when the model says so instead of after a fixed silence, and a short response over the
+agent (`agent_audio` in the append message) opens none. The default stays as it was. Not in the other language bindings
+or the CLI.
+
+**Same results as the original** ONNX model (fp32) and Python rules, on four 30 s clips, two of them with an audible
+agent: all eight outputs within 0.0000011 (F32) and 0.03 (Q8_0). F32 gives the same 100 events at the same times; with
+Q8_0 one end of speech is seen 20 ms later, which moves three of them. Arm code under emulation gives the x86 results.
+
+**Speed**, Q8_0 on a 4-core x86 machine, in ms per 20 ms frame. "First version" is the one of earlier the same day:
+
+| Frames per call | Threads | First version | Now | Now, with the agent's audio |
+|---|---|---|---|---|
+| all (28 s) | 1 | 1.50 | 0.55 | 0.89 |
+| all (28 s) | 4 | 0.49 | 0.23 | 0.35 |
+| 25 (0.5 s) | 4 | 0.63 | 0.26 | 0.39 |
+| 5 (0.1 s) | 1 | 2.51 | 0.66 | 1.01 |
+| 5 (0.1 s) | 4 | 1.21 | 0.36 | 0.46 |
+| 1 | 1 | 8.20 | 1.25 | 2.11 |
+
+What helped: while the agent is silent its channel is constant up to the first cross-attention, so it is computed once
+when the model is loaded; new keys and values are appended to a cache with spare room instead of copying all of it on
+every call; keys come in multiples of 16, for ggml's fast matrix products; the Fourier transforms are matrix products
+too; GELU without `erff()`.
+
+**Music:** it loses less speech under loud music than Silero but takes more music for speech, 18 % of the time on
+instrumental music alone against 0.2 %. Table in `docs/cli.md`. The original model does the same.
+
+Not run: real Arm hardware, macOS, Windows, a comparison of transcripts on recordings with music.
+
 ## 2026-12-25 — Vulkan on llvmpipe: wrong matrix products with cooperative matrices
 
 The lavapipe workflow has failed at "qwen3-asr transcript wrong" in all three runs on `main` since the runners

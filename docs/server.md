@@ -850,6 +850,36 @@ expose the boundary, and trailing silence auto-commits the turn. Without server 
 gate appends themselves, retain pre-roll/trailing padding, and commit after
 their silence threshold.
 
+#### Turns decided by a model (`semantic_vad`)
+
+A fixed silence either cuts people off in a pause or makes them wait. With an Euphon
+VAD-R model (`--vad -vm euphon`, or only `-vm euphon`; `session.created` then has
+`"semantic_vad_available": true`) a client can let the model decide when the user has
+finished, in OpenAI's form:
+
+```json
+{"type": "session.update", "session": {"turn_detection": {"type": "semantic_vad"}}}
+```
+
+- `speech_started` comes when the user takes the turn, `speech_stopped` and the transcript
+  when they have finished it. Pauses in between do not end it.
+- A voice agent adds what it is playing to every append, with as many samples:
+  `{"type": "input_audio_buffer.append", "audio": "…", "agent_audio": "…"}`, both PCM16 at
+  16 kHz. A short "mm-hm" over it then opens no turn and is not transcribed; a real
+  interruption sends `speech_started`, on which the agent should stop. Leave the field out while the
+  agent is silent.
+- `crispasr.turn_event` messages carry the model's decisions as they happen (`event`, `at_ms`,
+  `decided_ms`, `probability`): `speech_start`, `speech_end`, `end_of_turn`, `barge_in`,
+  `user_backchannel`, `backchannel`, `filler`, `user_laugh`, `raised_voice`, `whisper`,
+  `filled_pause`. See [turn-taking](bindings.md#turn-taking-for-voice-agents).
+- Thresholds go into the same object, for example `"eot_threshold": 0.5`;
+  `include/crispasr.h` lists them at `crispasr_turns_set_option`. `session.updated` names in
+  `ignored` what it did not use, such as OpenAI's `eagerness`.
+- `input_audio_buffer.commit` still works. The turn goes on, and if only silence follows it
+  ends with `speech_stopped` and no second transcript.
+- `{"type": "server_vad"}` and `null` (client commits) switch to the other modes. An open
+  turn is committed first. Without a `session.update` nothing changes.
+
 A 30-second safety cap force-commits forgotten turns without dropping overflow:
 the remainder starts the next bounded turn. Completed events include
 `audio_received_duration_ms`, `audio_processed_duration_ms`,
