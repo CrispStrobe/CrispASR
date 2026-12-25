@@ -4906,6 +4906,7 @@ catch_discover_tests(test-compliance-wiring
 # set_voice, and that the ABI/CLI disclosure strings don't drift. Weight-free —
 # a session needs a TTS model, which would strand this in the live tier.
 add_executable(test-abi-clone-disclosure test-abi-clone-disclosure.cpp)
+target_include_directories(test-abi-clone-disclosure PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(test-abi-clone-disclosure PRIVATE
     CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
 )
