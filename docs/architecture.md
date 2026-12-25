@@ -484,8 +484,11 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
     remain resident. These controls cannot guarantee a process VRAM ceiling.
 - **Quantization:** `ctc.*` and `wb.*` stay at source precision (upstream keeps both
   heads in fp32).
-- **Performance options:** on CPU the matmul-only weights go to ggml's repack buffer
-  (Q4_K: ~24% faster per transcription; `CRISPASR_GGUF_REPACK=0` disables). The timestamp
+- **Performance options:** on CPU the matmul-only weights go to a packed ggml buffer: AMX
+  where the build and CPU have it, else `CPU_REPACK` (`CRISPASR_GGUF_REPACK=0` disables).
+  The tied LM head multiplies by a packed copy of the embedding. On x86 the encoder
+  convolutions run channels-first. [Timings](validation/cohere-spec-blocks-20261225.md).
+  The timestamp
   heads run inside the encoder graph. GPU-oriented, off by default until measured on
   Metal/CUDA: `CRISPASR_COHERE_V2_GRAPH_CACHE=1` (decoder graph reuse per KV bucket),
   `CRISPASR_COHERE_V2_FLASH=1` (flash attention), `CRISPASR_COHERE_V2_CROSS_F16=1` (F16

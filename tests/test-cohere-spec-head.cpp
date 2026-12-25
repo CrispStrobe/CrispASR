@@ -17,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -342,6 +343,93 @@ bool check_parity(ggml_backend_t cpu, char** args) {
                 count, peak, relative, scaled, errors, ids.size(), ids == expected_ids ? "true" : "false");
     return errors == 0 && ids == expected_ids;
 }
+
+// A head wide enough for the packed Q8_0 output layer, which is used when the
+// caller does not ask for logits. Every class has its own sign pattern and each
+// frame shows one of them, so both layers must read the same tokens.
+bool wide_test(ggml_backend_t cpu) {
+    constexpr int dim = 32, vocab = 40, classes = vocab + 1;
+    std::vector<float> codes(size_t(classes) * dim), bias(classes, 0.f);
+    uint32_t state = 1;
+    for (float& v : codes) {
+        state = state * 1664525u + 1013904223u;
+        v = state >> 31 ? 1.f : -1.f;
+    }
+    for (int c : {3, 17, 18}) { // rows the loader drops, as in heads trained on fewer tokens
+        std::fill_n(codes.begin() + c * dim, dim, 0.f);
+        bias[c] = -1024.f;
+    }
+    std::vector<float> identity(size_t(2 * dim) * dim);
+    for (int i = 0; i < 2 * dim; ++i)
+        identity[size_t(i) * dim + i % dim] = 1.f;
+
+    TempDir dir;
+    const auto path = (dir.path / "wide.gguf").string();
+    {
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> g(gguf_init_empty(), gguf_free);
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> ctx(ggml_init({1 << 20, nullptr, false}), ggml_free);
+        CHECK(g && ctx);
+        auto name = [](const char* key) { return std::string(prefix) + key; };
+        gguf_set_val_str(g.get(), "general.architecture", "cohere-spec-draft");
+        gguf_set_val_str(g.get(), "general.license", "MIT");
+        for (const auto& [key, value] : std::vector<std::pair<const char*, uint32_t>>{{"version", 1},
+                                                                                      {"input_dim", dim},
+                                                                                      {"hidden_dim", dim},
+                                                                                      {"layers", 1},
+                                                                                      {"kernel_size", 3},
+                                                                                      {"upsample", 2},
+                                                                                      {"vocab_size", vocab},
+                                                                                      {"blank_id", vocab}})
+            gguf_set_val_u32(g.get(), name(key).c_str(), value);
+        gguf_set_val_f32(g.get(), name("rms_eps").c_str(), 1e-5f);
+        for (const auto& [key, value] :
+             std::vector<std::pair<const char*, std::string>>{{"teacher_sha256", teacher},
+                                                              {"tokenizer_sha256", tokenizer},
+                                                              {"provenance_sha256", provenance},
+                                                              {"tap", "final_norm"},
+                                                              {"language", "en"},
+                                                              {"mode", "verbatim"}})
+            gguf_set_val_str(g.get(), name(key).c_str(), value.c_str());
+        auto tensor = [&](const char* key, int64_t n0, int64_t n1, const std::vector<float>& x) {
+            auto* t = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, n0, n1);
+            ggml_set_name(t, key);
+            std::fill_n(static_cast<float*>(t->data), ggml_nelements(t), 0.f); // missing values are zero
+            std::copy(x.begin(), x.end(), static_cast<float*>(t->data));
+            gguf_add_tensor(g.get(), t);
+        };
+        const std::vector<float> zeros(size_t(dim) * dim);
+        tensor("input.weight", dim, 2 * dim, identity);
+        tensor("input.bias", 2 * dim, 1, {});
+        tensor("blk.0.norm.weight", dim, 1, std::vector<float>(dim, 1.f));
+        tensor("blk.0.dw.weight", 3, dim, std::vector<float>(3 * dim, .1f));
+        tensor("blk.0.dw.bias", dim, 1, {});
+        tensor("blk.0.pw.weight", dim, dim, zeros); // the block adds nothing
+        tensor("blk.0.pw.bias", dim, 1, {});
+        tensor("output.weight", dim, classes, codes);
+        tensor("output.bias", classes, 1, bias);
+        CHECK(gguf_write_to_file(g.get(), path.c_str(), false));
+    }
+    const std::vector<int32_t> spoken{5, 5, vocab, 5, 39, 0, 16, 19, vocab, vocab, 2, 4};
+    const std::vector<int32_t> expected{5, 5, 39, 0, 16, 19, 2, 4};
+    std::vector<float> features;
+    for (int32_t c : spoken)
+        features.insert(features.end(), codes.begin() + c * dim, codes.begin() + (c + 1) * dim);
+
+    Model model;
+    std::string error;
+    CHECK(model.load(path.c_str(), cpu, dim, vocab, teacher, tokenizer, error));
+    for (const int threads : {1, 3}) {
+        core_cpu_backend::set_n_threads(cpu, threads);
+        std::vector<int32_t> fast, exact;
+        std::vector<float> logits;
+        CHECK(model.infer(features.data(), int(spoken.size()), fast, error));
+        CHECK(model.infer(features.data(), int(spoken.size()), exact, error, &logits));
+        CHECK(fast == expected && exact == expected && logits.size() == 2 * spoken.size() * classes);
+        CHECK(logits[3] == -1024.f && near(logits[5], dim));
+    }
+    core_cpu_backend::set_n_threads(cpu, 1);
+    return true;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -366,7 +454,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    const bool ok = self_test(cpu.get()) && (argc == 1 || exported_test(cpu.get(), argv[1]));
+    const bool ok = self_test(cpu.get()) && wide_test(cpu.get()) && (argc == 1 || exported_test(cpu.get(), argv[1]));
     if (ok) {
         std::puts("Cohere draft head tests passed");
     }

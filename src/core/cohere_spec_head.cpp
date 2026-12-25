@@ -1,7 +1,10 @@
 #include "cohere_spec_head.h"
 
 #include "ggml-alloc.h"
+#include "core/conv_channels_first.h"
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/gguf_loader.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -220,6 +223,41 @@ struct Model::Impl {
     std::vector<Layer> layers;
     std::string language;
     std::vector<int32_t> row_ids;
+    // Packed Q8_0 output layer for drafting: output_w's active rows, padded with
+    // rows that never win. Null when this CPU has no packed kernel for it.
+    ggml_tensor* fast_w = nullptr;
+    ggml_tensor* fast_b = nullptr;
+    Context fast_bias{nullptr, ggml_free};
+    ggml_backend_buffer_t fast_bias_buffer = nullptr;
+    ggml_context* fast_ctx = nullptr;
+    ggml_backend_buffer_t fast_buffer = nullptr;
+
+    void quantize_output() {
+        const int64_t active = row_ids.empty() ? output_w->ne[1] : int64_t(row_ids.size());
+        const int64_t rows = (active + 31) / 32 * 32; // AMX and the 4- and 8-row kernels
+        if (core_env::explicitly_off("CRISPASR_COHERE_V2_SPEC_HEAD_Q8") || hidden % 32 != 0 ||
+            !core_gguf::repack_buft_accepts(GGML_TYPE_Q8_0, hidden, rows, /*amx=*/true))
+            return;
+        std::vector<float> w(size_t(rows) * hidden), b(size_t(rows), -max_abs);
+        ggml_backend_tensor_get(output_w, w.data(), 0, size_t(active) * hidden * sizeof(float));
+        ggml_backend_tensor_get(output_b, b.data(), 0, size_t(active) * sizeof(float));
+        Context plain(ggml_init({ggml_tensor_overhead(), nullptr, true}), ggml_free);
+        fast_bias.reset(ggml_init({ggml_tensor_overhead(), nullptr, true}));
+        if (!plain || !fast_bias)
+            return;
+        auto* q = ggml_new_tensor_2d(plain.get(), GGML_TYPE_Q8_0, hidden, rows);
+        auto* bias = ggml_new_tensor_1d(fast_bias.get(), GGML_TYPE_F32, rows);
+        ggml_backend_buffer_t q_buffer = ggml_backend_alloc_ctx_tensors(plain.get(), backend);
+        fast_bias_buffer = ggml_backend_alloc_ctx_tensors(fast_bias.get(), backend);
+        if (q_buffer && fast_bias_buffer) {
+            ggml_quantize_chunk(GGML_TYPE_Q8_0, w.data(), q->data, 0, rows, hidden, nullptr);
+            ggml_backend_tensor_set(bias, b.data(), 0, ggml_nbytes(bias));
+            fast_w = core_gguf::packed_copy(q, backend, /*prefer_amx=*/true, fast_ctx, fast_buffer);
+            fast_b = bias;
+        }
+        if (q_buffer)
+            ggml_backend_buffer_free(q_buffer);
+    }
 
     // Compact training exports a standard full-vocabulary v1 head. Skip only
     // rows proven to have a constant -1024 logit. Preserve the first sentinel
@@ -251,6 +289,15 @@ struct Model::Impl {
     }
 
     ~Impl() {
+        if (fast_buffer) {
+            ggml_backend_buffer_free(fast_buffer);
+        }
+        if (fast_ctx) {
+            ggml_free(fast_ctx);
+        }
+        if (fast_bias_buffer) {
+            ggml_backend_buffer_free(fast_bias_buffer);
+        }
         if (buffer) {
             ggml_backend_buffer_free(buffer);
         }
@@ -410,11 +457,56 @@ bool Model::load(const char* path, ggml_backend_t cpu_backend, int input_dim, in
             }
         }
         m->pack_output();
+        m->quantize_output();
         impl_ = std::move(m);
         return true;
     } catch (const std::exception& e) {
         return fail(error, std::string("draft load failed: ") + e.what());
     }
+}
+
+// Index of the first maximum, or -1 if any value is not finite. Written in lanes
+// so that compilers vectorise it: there is one call per frame over the vocabulary.
+static int64_t first_max(const float* x, size_t n) {
+    constexpr size_t lanes = 16, block = 512;
+    float best = -INFINITY;
+    size_t from = 0;
+    for (size_t i = 0; i < n; i += block) {
+        const size_t len = std::min(block, n - i);
+        float top[lanes], bad[lanes] = {};
+        std::fill(top, top + lanes, -INFINITY);
+        size_t j = 0;
+        for (; j + lanes <= len; j += lanes)
+            for (size_t k = 0; k < lanes; ++k) {
+                const float v = x[i + j + k];
+                top[k] = v > top[k] ? v : top[k];
+                bad[k] += v * 0.0f; // NaN for NaN and infinities
+            }
+        for (size_t k = 0; j + k < len; ++k) {
+            const float v = x[i + j + k];
+            top[k] = v > top[k] ? v : top[k];
+            bad[k] += v * 0.0f;
+        }
+        for (size_t k = 0; k < lanes; ++k) {
+            if (bad[k] != 0.0f)
+                return -1;
+            if (top[k] > best) {
+                best = top[k];
+                from = i;
+            }
+        }
+    }
+    return std::find(x + from, x + n, best) - x;
+}
+
+// Custom op: dst[t] = first_max of column t of the logits, one frame range per thread.
+static void frame_max(ggml_tensor* dst, int ith, int nth, void*) {
+    const ggml_tensor* y = dst->src[0];
+    const int64_t n = y->ne[0], frames = y->ne[1];
+    const auto* scores = static_cast<const float*>(y->data);
+    auto* best = static_cast<int32_t*>(dst->data);
+    for (int64_t t = frames * ith / nth; t < frames * (ith + 1) / nth; ++t)
+        best[t] = int32_t(first_max(scores + t * n, size_t(n)));
 }
 
 bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft, std::string& error,
@@ -462,11 +554,8 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         auto* x = ggml_reshape_2d(ctx, linear(ctx, input, m.input_w, m.input_b), h, time);
         for (const auto& L : m.layers) {
             auto* z = ggml_mul(ctx, ggml_rms_norm(ctx, x, eps), L.norm);
-            z = ggml_cont(ctx, ggml_transpose(ctx, z));
-            z = ggml_reshape_4d(ctx, z, time, 1, h, 1);
-            z = ggml_conv_2d_dw_direct(ctx, ggml_reshape_4d(ctx, L.dw, m.kernel, 1, 1, h), z, 1, 1, (m.kernel - 1) / 2,
-                                       0, 1, 1);
-            z = ggml_cont(ctx, ggml_permute(ctx, z, 1, 2, 0, 3));
+            z = core_conv_cf::depthwise(ctx, ggml_reshape_4d(ctx, L.dw, m.kernel, 1, 1, h),
+                                        ggml_reshape_3d(ctx, z, h, time, 1), 1, (m.kernel - 1) / 2, 0);
             z = ggml_reshape_2d(ctx, z, h, time);
             z = ggml_silu(ctx, ggml_add(ctx, z, L.dw_bias));
             x = ggml_add(ctx, x, linear(ctx, z, L.pw, L.pw_bias));
@@ -478,10 +567,16 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
             weight = ggml_view_2d(ctx, weight, h, active, weight->nb[1], 0);
             bias = ggml_view_1d(ctx, bias, active, 0);
         }
+        if (!logits && m.fast_w) { // callers that ask for logits compare them, so they get the exact ones
+            weight = m.fast_w;
+            bias = m.fast_b;
+        }
         auto* y = linear(ctx, x, weight, bias);
         ggml_set_output(y);
+        auto* top = ggml_custom_4d(ctx, GGML_TYPE_I32, time, 1, 1, 1, &y, 1, frame_max, GGML_N_TASKS_MAX, nullptr);
+        ggml_set_output(top);
         auto* graph = ggml_new_graph_custom(ctx, graph_nodes, false);
-        ggml_build_forward_expand(graph, y);
+        ggml_build_forward_expand(graph, top);
         Allocator alloc(ggml_gallocr_new(ggml_backend_get_default_buffer_type(m.backend)), ggml_gallocr_free);
         if (!alloc || !ggml_gallocr_alloc_graph(alloc.get(), graph)) {
             return fail(error, "cannot allocate draft graph buffers");
@@ -490,7 +585,8 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         if (ggml_backend_graph_compute(m.backend, graph) != GGML_STATUS_SUCCESS) {
             return fail(error, "draft graph inference failed");
         }
-        std::vector<float> row(active);
+        const auto* scores = static_cast<const float*>(y->data); // CPU buffer
+        const auto* winners = static_cast<const int32_t*>(top->data);
         std::vector<float> result_logits;
         if (logits) {
             result_logits.resize(n_logits, -max_abs);
@@ -499,12 +595,12 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
         result.reserve(time);
         int32_t prev = -1;
         for (int t = 0; t < time; ++t) {
-            ggml_backend_tensor_get(y, row.data(), size_t(t) * active * sizeof(float), active * sizeof(float));
-            if (!std::all_of(row.begin(), row.end(), [](float a) { return std::isfinite(a); })) {
+            const float* row = scores + size_t(t) * active;
+            const int32_t best = winners[t];
+            if (best < 0) {
                 return fail(error, "nonfinite draft logits");
             }
-            const auto best = std::max_element(row.begin(), row.end()) - row.begin();
-            const int32_t id = m.row_ids.empty() ? int32_t(best) : m.row_ids[best];
+            const int32_t id = size_t(best) >= active ? int32_t(m.vocab) : m.row_ids.empty() ? best : m.row_ids[best];
             if (id != prev && id != int32_t(m.vocab)) {
                 result.push_back(id);
             }
@@ -512,7 +608,7 @@ bool Model::infer(const float* features, int frames, std::vector<int32_t>& draft
             if (logits) {
                 auto dst = result_logits.begin() + size_t(t) * classes;
                 if (m.row_ids.empty())
-                    std::copy(row.begin(), row.end(), dst);
+                    std::copy(row, row + active, dst);
                 else
                     for (size_t i = 0; i < active; ++i)
                         dst[m.row_ids[i]] = row[i];
