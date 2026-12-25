@@ -21,6 +21,11 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   voices. 8 sentences × 4 voices, Q8_0, parakeet: 58 against 28 errors in 408 words; qwen3-asr, 2 voices:
   22 against 17 in 204. F16, espeak and misaki's alphabet change nothing. `-m auto` uses the official model;
   the German one is loaded only if its F16 file lies next to the official one.
+- **French and Spanish Kokoro** from `-m auto` spoke with the American voice `af_heart`, which swallows the
+  French r ("train" → "tain"). They now use `ff_siwis` and `ef_dora`: French 5 → 0 errors in 45 words,
+  Spanish 2 → 1 in 41.
+- Short Japanese sentences from MioTTS come out twice or with extra words. The original model does the same;
+  token ids and first logits agree with it.
 - The faster CPU kernels read back as the original ones in Kokoro, Qwen3-TTS, Irodori, Pocket-TTS, Zonos,
   ArkTTS and MioTTS, in native and in release-type builds.
 - **Two processes at once** no longer block each other on Linux: two Kokoro commands took over 40 s where

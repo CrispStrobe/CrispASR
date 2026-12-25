@@ -2016,6 +2016,11 @@ constexpr ExtraCompanion k_kokoro_extras[] = {
     // German default voice (in-distribution to the dida-80b backbone).
     {"kokoro-voice-df_victoria.gguf",
      "https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/main/kokoro-voice-df_victoria.gguf"},
+    // French and Spanish default voices.
+    {"kokoro-voice-ff_siwis.gguf",
+     "https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/main/kokoro-voice-ff_siwis.gguf"},
+    {"kokoro-voice-ef_dora.gguf",
+     "https://huggingface.co/cstr/kokoro-voices-GGUF/resolve/main/kokoro-voice-ef_dora.gguf"},
     {nullptr, nullptr},
 };
 
