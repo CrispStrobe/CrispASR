@@ -110,6 +110,9 @@ export CRISPASR_MODEL_MOSS_TRANSCRIBE="${CRISPASR_MODEL_MOSS_TRANSCRIBE:-$CRISPA
 # MOSS-Transcribe-Diarize (OpenMOSS-Team/MOSS-Transcribe-Diarize-0.9B): ASR + diarization + timestamps
 export CRISPASR_MODEL_MOSS_DIARIZE="${CRISPASR_MODEL_MOSS_DIARIZE:-$CRISPASR_MODELS_DIR/moss-transcribe-diarize-0.9b-q4_k.gguf}"
 
+# dots.scribe-mini (dots-studio/dots.scribe-mini): meeting ASR + diarization + timestamps
+export CRISPASR_MODEL_DOTS_SCRIBE="${CRISPASR_MODEL_DOTS_SCRIBE:-$CRISPASR_MODELS_DIR/dots-scribe-mini-q8_0.gguf}"
+
 # MOSS-TTS-v1.5 (OpenMOSS-Team/MOSS-TTS-v1.5): TTS — Qwen3-8B backbone + 32 RVQ
 # codebooks + transformer codec companion (validated by ASR round-trip, #249).
 # MioTTS-0.6B (Qwen3 + MioCodec, Apache-2.0)

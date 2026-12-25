@@ -413,6 +413,10 @@
 #include "core/moss_diarize_segments.h"
 #define CA_HAVE_MOSS_DIARIZE 1
 #endif
+#if __has_include("dots_scribe.h")
+#include "dots_scribe.h"
+#define CA_HAVE_DOTS_SCRIBE 1
+#endif
 #if __has_include("glm_asr.h")
 #include "glm_asr.h"
 #define CA_HAVE_GLMASR 1
@@ -2648,6 +2652,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_MOSS_DIARIZE
     moss_diarize_context* moss_diarize_ctx = nullptr;
 #endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    dots_scribe_context* dots_scribe_ctx = nullptr;
+#endif
 };
 
 struct crispasr_session_result {
@@ -4867,6 +4874,23 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    if (s->backend == "dots-scribe" || s->backend == "dots_scribe" || s->backend == "dots.scribe" ||
+        s->backend == "dots-scribe-mini" || s->backend == "dots.scribe-mini") {
+        s->backend = "dots-scribe";
+        dots_scribe_params p = dots_scribe_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        p.flash_attn = g_open_flash_attn_tls;
+        s->dots_scribe_ctx = dots_scribe_init_from_file(model_path, p);
+        if (!s->dots_scribe_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 
     // Unknown or unsupported-in-this-build backend.
     delete s;
@@ -5733,6 +5757,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
     list += ",moss-diarize";
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    list += ",dots-scribe";
 #endif
 #ifdef CA_HAVE_QWEN3
     // mega-asr is a Qwen3-ASR variant (LoRA merged offline) — dispatch
@@ -9147,6 +9174,27 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             moss_transcribe_set_max_new_tokens(s->moss_transcribe_ctx, s->max_new_tokens); // #292
             text = moss_transcribe_transcribe(s->moss_transcribe_ctx, pcm, n_samples);
             need_free = true;
+        }
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+        if (!text && s->dots_scribe_ctx) {
+            // Fixed prompt and greedy decoding: language, ask and sampling do not apply.
+            dots_scribe_set_max_new_tokens(s->dots_scribe_ctx, s->max_new_tokens);
+            dots_scribe_result* ds = dots_scribe_transcribe(s->dots_scribe_ctx, pcm, n_samples);
+            if (!ds) {
+                delete r;
+                return nullptr;
+            }
+            for (int i = 0; i < ds->n_segments; i++) {
+                crispasr_session_seg seg;
+                seg.text = ds->segments[i].text;
+                seg.t0 = ds->segments[i].t0_cs;
+                seg.t1 = ds->segments[i].t1_cs;
+                seg.speaker = "(Speaker " + std::to_string(ds->segments[i].speaker_id) + ") ";
+                r->segments.push_back(std::move(seg));
+            }
+            dots_scribe_result_free(ds);
+            return r;
         }
 #endif
 #ifdef CA_HAVE_MOSS_DIARIZE
@@ -14171,6 +14219,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_MOSS_DIARIZE
     if (s->moss_diarize_ctx)
         moss_diarize_free(s->moss_diarize_ctx);
+#endif
+#ifdef CA_HAVE_DOTS_SCRIBE
+    if (s->dots_scribe_ctx)
+        dots_scribe_free(s->dots_scribe_ctx);
 #endif
     delete s;
 }

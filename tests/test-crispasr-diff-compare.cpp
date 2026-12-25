@@ -11,6 +11,7 @@
 #include "gguf.h"
 
 #include <cstdio>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -22,8 +23,9 @@ static std::string write_ref(const std::vector<float>& vals, int rows, int cols)
     std::copy(vals.begin(), vals.end(), (float*)t->data);
     gguf_context* g = gguf_init_empty();
     gguf_add_tensor(g, t);
-    const std::string path =
-        std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/crispasr-diff-compare-test.gguf";
+    // One file per call: ctest runs the cases as parallel processes.
+    const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") +
+                             "/crispasr-diff-compare-test-" + std::to_string(std::random_device{}()) + ".gguf";
     REQUIRE(gguf_write_to_file(g, path.c_str(), false));
     gguf_free(g);
     ggml_free(ctx);

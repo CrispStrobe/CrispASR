@@ -2134,6 +2134,55 @@ extern "C" bool qwen3_asr_kv_init(qwen3_asr_context* ctx, int max_ctx) {
     return true;
 }
 
+extern "C" bool qwen3_asr_kv_grow(qwen3_asr_context* ctx, int max_ctx) {
+    if (!ctx || max_ctx <= 0)
+        return false;
+    if (!ctx->kv_k || ctx->kv_max_ctx >= max_ctx)
+        return qwen3_asr_kv_init(ctx, max_ctx);
+
+    ggml_context* old_ctx = ctx->kv_ctx;
+    ggml_backend_buffer_t old_buf = ctx->kv_buf;
+    std::vector<ggml_tensor*> old_k = std::move(ctx->kv_k_l), old_v = std::move(ctx->kv_v_l);
+    const int old_max = ctx->kv_max_ctx, n_used = ctx->kv_n_used;
+
+    // Detach the old cache so kv_init allocates a second one beside it.
+    ctx->kv_ctx = nullptr;
+    ctx->kv_buf = nullptr;
+    ctx->kv_k = ctx->kv_v = nullptr;
+    ctx->kv_max_ctx = 0;
+    if (!qwen3_asr_kv_init(ctx, max_ctx)) {
+        if (ctx->kv_ctx)
+            ggml_free(ctx->kv_ctx);
+        ctx->kv_ctx = old_ctx;
+        ctx->kv_buf = old_buf;
+        ctx->kv_k_l = std::move(old_k);
+        ctx->kv_v_l = std::move(old_v);
+        ctx->kv_k = ctx->kv_k_l[0];
+        ctx->kv_v = ctx->kv_v_l[0];
+        ctx->kv_max_ctx = old_max;
+        ctx->kv_n_used = n_used;
+        return false;
+    }
+
+    // (head_dim, ctx, n_kv): the first n_used rows of every head are live.
+    std::vector<uint8_t> rows;
+    auto copy = [&](ggml_tensor* from, ggml_tensor* to) {
+        rows.resize((size_t)n_used * from->nb[1]);
+        for (int64_t h = 0; h < from->ne[2] && !rows.empty(); h++) {
+            ggml_backend_tensor_get(from, rows.data(), (size_t)h * from->nb[2], rows.size());
+            ggml_backend_tensor_set(to, rows.data(), (size_t)h * to->nb[2], rows.size());
+        }
+    };
+    for (size_t il = 0; il < old_k.size(); il++) {
+        copy(old_k[il], ctx->kv_k_l[il]);
+        copy(old_v[il], ctx->kv_v_l[il]);
+    }
+    ctx->kv_n_used = n_used;
+    ggml_backend_buffer_free(old_buf);
+    ggml_free(old_ctx);
+    return true;
+}
+
 extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
     if (ctx)
         ctx->kv_n_used = 0;
@@ -2142,7 +2191,7 @@ extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
 static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                                         int* out_n_tokens, int* out_vocab_size, bool last_token_only) {
     if (!ctx || !inputs_embeds || n_tokens <= 0 || n_past < 0 ||
-        (!last_token_only && (n_tokens > 32 || ctx->model.hparams.raon_speech)))
+        (!last_token_only && (n_tokens > QWEN3_ASR_KV_ROWS_MAX || ctx->model.hparams.raon_speech)))
         return nullptr;
     if (!ctx->kv_k) {
         fprintf(stderr, "qwen3_asr: kv cache not initialized — call qwen3_asr_kv_init first\n");
@@ -2221,7 +2270,8 @@ static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inp
     ggml_backend_tensor_get(out, result, 0, (size_t)rows * vocab * sizeof(float));
     // Raon masks <|audio_output_pad|> at every step (text-only STT output).
     if (hp.raon_speech && hp.raon_audio_output_pad_id < (uint32_t)vocab)
-        result[hp.raon_audio_output_pad_id] = -INFINITY;
+        for (int r = 0; r < rows; r++)
+            result[(size_t)r * vocab + hp.raon_audio_output_pad_id] = -INFINITY;
     return result;
 }
 
@@ -2233,6 +2283,11 @@ extern "C" float* qwen3_asr_run_llm_kv(qwen3_asr_context* ctx, const float* inpu
 extern "C" float* qwen3_asr_run_llm_kv_rows(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens,
                                             int n_past, int* out_n_tokens, int* out_vocab_size) {
     return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, out_n_tokens, out_vocab_size, false);
+}
+
+extern "C" float* qwen3_asr_run_llm_kv_all(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                           int* out_vocab_size) {
+    return qwen3_asr_run_llm_kv_impl(ctx, inputs_embeds, n_tokens, n_past, nullptr, out_vocab_size, false);
 }
 
 extern "C" float* qwen3_asr_embed_tokens(qwen3_asr_context* ctx, const int32_t* input_ids, int n_tokens) {

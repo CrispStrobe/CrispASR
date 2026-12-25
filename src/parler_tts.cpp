@@ -33,7 +33,9 @@
 #include "core/gguf_loader.h"
 #include "core/sentencepiece.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
+#include "core/attention.h"
 #include "core/crispasr_env.h"
+#include "core/decoder_kv_views.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -261,6 +263,9 @@ struct parler_tts_context {
     std::vector<ggml_tensor*> cross_kv_k;
     std::vector<ggml_tensor*> cross_kv_v;
     int cross_kv_T = 0;
+
+    // Both caches for the in-place path (core/decoder_kv_views.h).
+    core_attn::DecoderKvViews kv_views;
 
     // ── §176b Lk-bucketed AR decode-step graphs ──
     // Each bucket is a fixed-Lk single-token decode graph reused across steps.
@@ -1312,7 +1317,8 @@ float* parler_tts_synthesize(struct parler_tts_context* ctx, const char* text, i
 // arena_ctx, when non-null, is a persistent ggml_context owned by the bucket;
 // the graph is then NOT freed here so it can be reused across decode steps.
 static ggml_cgraph* build_decoder_step_graph(parler_tts_context* c, int T_dec, int past_len, int T_enc,
-                                             int fixed_kv_len = 0, ggml_context* arena_ctx = nullptr) {
+                                             int fixed_kv_len = 0, ggml_context* arena_ctx = nullptr,
+                                             core_attn::DecoderKvViews* views = nullptr) {
     const auto& m = c->model;
     const auto& dc = m.dec_cfg;
     const int D = dc.hidden_size;
@@ -1366,7 +1372,7 @@ static ggml_cgraph* build_decoder_step_graph(parler_tts_context* c, int T_dec, i
         // Self-attention KV cache inputs: (D, past_len) -- past KV (legacy only)
         ggml_tensor* past_k = nullptr;
         ggml_tensor* past_v = nullptr;
-        if (!bucket && past_len > 0) {
+        if (!bucket && !views && past_len > 0) {
             past_k = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, D, past_len);
             snprintf(name_buf, sizeof(name_buf), "self_k_%d", il);
             ggml_set_name(past_k, name_buf);
@@ -1381,7 +1387,9 @@ static ggml_cgraph* build_decoder_step_graph(parler_tts_context* c, int T_dec, i
         // Cross-attention KV: device-resident in bucket mode, input tensors in legacy.
         ggml_tensor* cross_k;
         ggml_tensor* cross_v;
-        if (bucket) {
+        if (views) {
+            cross_k = cross_v = nullptr;
+        } else if (bucket) {
             cross_k = c->cross_kv_k[il];
             cross_v = c->cross_kv_v[il];
         } else {
@@ -1408,71 +1416,79 @@ static ggml_cgraph* build_decoder_step_graph(parler_tts_context* c, int T_dec, i
         ggml_tensor* K_new = ggml_mul_mat(ctx0, l.self_attn_k, cur); // (D, T_dec)
         ggml_tensor* V_new = ggml_mul_mat(ctx0, l.self_attn_v, cur); // (D, T_dec)
 
-        ggml_tensor* K_full;
-        ggml_tensor* V_full;
-        if (bucket) {
-            // Write the new K/V rows into the device KV at kv_pos (in-place), then
-            // read back a fixed Lk window. Read from the set_rows *result* (not
-            // c->sa_kv_k directly) so there is an explicit write->read dependency
-            // edge: the backend must not schedule the KV read before the in-place
-            // write completes. Metal runs independent graph nodes concurrently, so
-            // reading the bare tensor races the write and corrupts the result.
-            const int64_t Lcap = c->sa_kv_k->ne[1];
-            ggml_tensor* k_layer =
-                ggml_view_2d(ctx0, c->sa_kv_k, D, Lcap, c->sa_kv_k->nb[1], (size_t)il * c->sa_kv_k->nb[2]);
-            ggml_tensor* v_layer =
-                ggml_view_2d(ctx0, c->sa_kv_v, D, Lcap, c->sa_kv_v->nb[1], (size_t)il * c->sa_kv_v->nb[2]);
-            ggml_tensor* sr_k = ggml_set_rows(ctx0, k_layer, K_new, kv_pos);
-            ggml_tensor* sr_v = ggml_set_rows(ctx0, v_layer, V_new, kv_pos);
-            ggml_build_forward_expand(gf, sr_k);
-            ggml_build_forward_expand(gf, sr_v);
-            // The Lk window is the contiguous leading block of the layer's KV slice,
-            // so feed the view straight into reshape (the later permute+mul_mat read
-            // it strided, same as before) — skip the per-step D×Lk cont copy, which
-            // grows with the bucket size and dominates the long-utterance cost.
-            K_full = ggml_view_2d(ctx0, sr_k, D, kv_len, sr_k->nb[1], 0);
-            V_full = ggml_view_2d(ctx0, sr_v, D, kv_len, sr_v->nb[1], 0);
+        ggml_tensor* kq;
+        ggml_tensor* kqv;
+        if (views) {
+            cur = views->self_attend(ctx0, il, past_len, ggml_reshape_4d(ctx0, Q, hd, nh, 1, 1), K_new, V_new);
+            cur = ggml_reshape_2d(ctx0, cur, D, 1);
+            views->expand_writes(gf);
         } else {
-            // Output new K/V for cache update — mark as output to prevent
-            // the scheduler from reusing their memory before we read them post-compute
-            snprintf(name_buf, sizeof(name_buf), "new_k_%d", il);
-            ggml_set_name(K_new, name_buf);
-            ggml_set_output(K_new);
-            ggml_build_forward_expand(gf, K_new);
-            snprintf(name_buf, sizeof(name_buf), "new_v_%d", il);
-            ggml_set_name(V_new, name_buf);
-            ggml_set_output(V_new);
-            ggml_build_forward_expand(gf, V_new);
+            ggml_tensor* K_full;
+            ggml_tensor* V_full;
+            if (bucket) {
+                // Write the new K/V rows into the device KV at kv_pos (in-place), then
+                // read back a fixed Lk window. Read from the set_rows *result* (not
+                // c->sa_kv_k directly) so there is an explicit write->read dependency
+                // edge: the backend must not schedule the KV read before the in-place
+                // write completes. Metal runs independent graph nodes concurrently, so
+                // reading the bare tensor races the write and corrupts the result.
+                const int64_t Lcap = c->sa_kv_k->ne[1];
+                ggml_tensor* k_layer =
+                    ggml_view_2d(ctx0, c->sa_kv_k, D, Lcap, c->sa_kv_k->nb[1], (size_t)il * c->sa_kv_k->nb[2]);
+                ggml_tensor* v_layer =
+                    ggml_view_2d(ctx0, c->sa_kv_v, D, Lcap, c->sa_kv_v->nb[1], (size_t)il * c->sa_kv_v->nb[2]);
+                ggml_tensor* sr_k = ggml_set_rows(ctx0, k_layer, K_new, kv_pos);
+                ggml_tensor* sr_v = ggml_set_rows(ctx0, v_layer, V_new, kv_pos);
+                ggml_build_forward_expand(gf, sr_k);
+                ggml_build_forward_expand(gf, sr_v);
+                // The Lk window is the contiguous leading block of the layer's KV slice,
+                // so feed the view straight into reshape (the later permute+mul_mat read
+                // it strided, same as before) — skip the per-step D×Lk cont copy, which
+                // grows with the bucket size and dominates the long-utterance cost.
+                K_full = ggml_view_2d(ctx0, sr_k, D, kv_len, sr_k->nb[1], 0);
+                V_full = ggml_view_2d(ctx0, sr_v, D, kv_len, sr_v->nb[1], 0);
+            } else {
+                // Output new K/V for cache update — mark as output to prevent
+                // the scheduler from reusing their memory before we read them post-compute
+                snprintf(name_buf, sizeof(name_buf), "new_k_%d", il);
+                ggml_set_name(K_new, name_buf);
+                ggml_set_output(K_new);
+                ggml_build_forward_expand(gf, K_new);
+                snprintf(name_buf, sizeof(name_buf), "new_v_%d", il);
+                ggml_set_name(V_new, name_buf);
+                ggml_set_output(V_new);
+                ggml_build_forward_expand(gf, V_new);
 
-            // Full KV: concatenate past + new
-            K_full = (past_len > 0) ? ggml_concat(ctx0, past_k, K_new, 1) : K_new;
-            V_full = (past_len > 0) ? ggml_concat(ctx0, past_v, V_new, 1) : V_new;
+                // Full KV: concatenate past + new
+                K_full = (past_len > 0) ? ggml_concat(ctx0, past_k, K_new, 1) : K_new;
+                V_full = (past_len > 0) ? ggml_concat(ctx0, past_v, V_new, 1) : V_new;
+            }
+
+            // Reshape to multi-head: (hd, nh, seq) -> permute to (hd, seq, nh)
+            Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q, hd, nh, T_dec), 0, 2, 1, 3);
+            ggml_tensor* K_mh = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K_full, hd, nh, kv_len), 0, 2, 1, 3);
+            ggml_tensor* V_mh = ggml_permute(ctx0, ggml_reshape_3d(ctx0, V_full, hd, nh, kv_len), 0, 2, 1, 3);
+
+            // QK^T: (kv_len, T_dec, nh)
+            kq = ggml_mul_mat(ctx0, K_mh, Q);
+            kq = ggml_scale(ctx0, kq, 1.0f / sqrtf((float)hd));
+
+            // Apply causal mask if prefilling (T_dec > 1)
+            if (causal_mask) {
+                // mask shape: (kv_len, T_dec) — broadcast across heads
+                kq = ggml_add(ctx0, kq, causal_mask);
+            }
+
+            kq = ggml_soft_max(ctx0, kq);
+
+            // V @ softmax(QK^T) -> (hd, T_dec, nh)
+            ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, V_mh));
+            kqv = ggml_mul_mat(ctx0, v_t, kq);
+
+            // Merge heads: (hd, nh, T_dec) -> (D, T_dec)
+            cur = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
+            cur = ggml_reshape_2d(ctx0, cur, D, T_dec);
         }
-
-        // Reshape to multi-head: (hd, nh, seq) -> permute to (hd, seq, nh)
-        Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q, hd, nh, T_dec), 0, 2, 1, 3);
-        ggml_tensor* K_mh = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K_full, hd, nh, kv_len), 0, 2, 1, 3);
-        ggml_tensor* V_mh = ggml_permute(ctx0, ggml_reshape_3d(ctx0, V_full, hd, nh, kv_len), 0, 2, 1, 3);
-
-        // QK^T: (kv_len, T_dec, nh)
-        ggml_tensor* kq = ggml_mul_mat(ctx0, K_mh, Q);
-        kq = ggml_scale(ctx0, kq, 1.0f / sqrtf((float)hd));
-
-        // Apply causal mask if prefilling (T_dec > 1)
-        if (causal_mask) {
-            // mask shape: (kv_len, T_dec) — broadcast across heads
-            kq = ggml_add(ctx0, kq, causal_mask);
-        }
-
-        kq = ggml_soft_max(ctx0, kq);
-
-        // V @ softmax(QK^T) -> (hd, T_dec, nh)
-        ggml_tensor* v_t = ggml_cont(ctx0, ggml_transpose(ctx0, V_mh));
-        ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq);
-
-        // Merge heads: (hd, nh, T_dec) -> (D, T_dec)
-        cur = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
-        cur = ggml_reshape_2d(ctx0, cur, D, T_dec);
 
         cur = ggml_mul_mat(ctx0, l.self_attn_o, cur);
         cur = ggml_add(ctx0, cur, residual);
@@ -1484,20 +1500,25 @@ static ggml_cgraph* build_decoder_step_graph(parler_tts_context* c, int T_dec, i
         cur = ggml_add(ctx0, cur, l.cross_attn_norm_b);
 
         Q = ggml_mul_mat(ctx0, l.cross_attn_q, cur); // (D, T_dec)
-        Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q, hd, nh, T_dec), 0, 2, 1, 3);
+        if (views) {
+            cur = views->cross_attend(ctx0, il, ggml_reshape_4d(ctx0, Q, hd, nh, 1, 1));
+            cur = ggml_reshape_2d(ctx0, cur, D, 1);
+        } else {
+            Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q, hd, nh, T_dec), 0, 2, 1, 3);
 
-        ggml_tensor* CK = ggml_permute(ctx0, ggml_reshape_3d(ctx0, cross_k, hd, nh, T_enc), 0, 2, 1, 3);
-        ggml_tensor* CV = ggml_permute(ctx0, ggml_reshape_3d(ctx0, cross_v, hd, nh, T_enc), 0, 2, 1, 3);
+            ggml_tensor* CK = ggml_permute(ctx0, ggml_reshape_3d(ctx0, cross_k, hd, nh, T_enc), 0, 2, 1, 3);
+            ggml_tensor* CV = ggml_permute(ctx0, ggml_reshape_3d(ctx0, cross_v, hd, nh, T_enc), 0, 2, 1, 3);
 
-        kq = ggml_mul_mat(ctx0, CK, Q); // (T_enc, T_dec, nh)
-        kq = ggml_scale(ctx0, kq, 1.0f / sqrtf((float)hd));
-        kq = ggml_soft_max(ctx0, kq);
+            kq = ggml_mul_mat(ctx0, CK, Q); // (T_enc, T_dec, nh)
+            kq = ggml_scale(ctx0, kq, 1.0f / sqrtf((float)hd));
+            kq = ggml_soft_max(ctx0, kq);
 
-        ggml_tensor* cv_t = ggml_cont(ctx0, ggml_transpose(ctx0, CV));
-        kqv = ggml_mul_mat(ctx0, cv_t, kq);
+            ggml_tensor* cv_t = ggml_cont(ctx0, ggml_transpose(ctx0, CV));
+            kqv = ggml_mul_mat(ctx0, cv_t, kq);
 
-        cur = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
-        cur = ggml_reshape_2d(ctx0, cur, D, T_dec);
+            cur = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
+            cur = ggml_reshape_2d(ctx0, cur, D, T_dec);
+        }
 
         cur = ggml_mul_mat(ctx0, l.cross_attn_o, cur);
         cur = ggml_add(ctx0, cur, residual);
@@ -1742,8 +1763,19 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
 
     // Total KV cache capacity = n_prompt + 1 (BOS) + max_gen
     const int kv_capacity = n_prompt + 1 + max_gen;
-    ctx->kv_k.resize((size_t)n_layers * kv_capacity * D, 0.0f);
-    ctx->kv_v.resize((size_t)n_layers * kv_capacity * D, 0.0f);
+    // In-place caches (core/decoder_kv_views.h): each step writes one position and reads views. The host path
+    // below rebuilds and uploads both caches on every step. Host memory then only holds the prefill.
+    const bool bucket_enabled = (getenv("CRISPASR_PARLER_BUCKET") && getenv("CRISPASR_PARLER_BUCKET")[0] == '1');
+    bool use_views = !bucket_enabled && core_attn::view_kv_enabled(ctx->backend, nullptr, false);
+    if (use_views &&
+        !ctx->kv_views.init(ctx->backend, n_layers, D / dc.num_heads, dc.num_heads, dc.num_heads, kv_capacity, T_enc,
+                            GGML_TYPE_F16, 1, 1.0f / sqrtf((float)(D / dc.num_heads)))) {
+        fprintf(stderr, "parler_tts: in-place KV cache allocation failed, using the host path\n");
+        use_views = false;
+    }
+    const int host_capacity = use_views ? n_prompt + 1 : kv_capacity;
+    ctx->kv_k.resize((size_t)n_layers * host_capacity * D, 0.0f);
+    ctx->kv_v.resize((size_t)n_layers * host_capacity * D, 0.0f);
 
     // ── §176b+c: device-resident KV + Lk-bucket AR decode fast path ──
     // OPT-IN via CRISPASR_PARLER_BUCKET=1. Bit-identical to the legacy host-KV
@@ -1754,7 +1786,6 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
     // unified memory the transfer is a cheap memcpy, so the fixed-Lk over-read can
     // make long utterances slower — hence opt-in, not default. Prefill always uses
     // the legacy dynamic path below.
-    const bool bucket_enabled = (getenv("CRISPASR_PARLER_BUCKET") && getenv("CRISPASR_PARLER_BUCKET")[0] == '1');
     bool use_bucket =
         bucket_enabled && kv_capacity <= parler_tts_context::kBucketLks[parler_tts_context::kNBuckets - 1];
     // Size the device KV to the smallest bucket Lk that covers the whole
@@ -1904,11 +1935,11 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
         for (int il = 0; il < n_layers; il++) {
             char buf[64];
             snprintf(buf, sizeof(buf), "new_k_%d", il);
-            float* k_dst = ctx->kv_k.data() + (size_t)il * kv_capacity * D;
+            float* k_dst = ctx->kv_k.data() + (size_t)il * host_capacity * D;
             ggml_tensor* kt = ggml_graph_get_tensor(gf, buf);
             ggml_backend_tensor_get(kt, k_dst, 0, (size_t)prefill_len * D * sizeof(float));
             snprintf(buf, sizeof(buf), "new_v_%d", il);
-            float* v_dst = ctx->kv_v.data() + (size_t)il * kv_capacity * D;
+            float* v_dst = ctx->kv_v.data() + (size_t)il * host_capacity * D;
             ggml_tensor* vt = ggml_graph_get_tensor(gf, buf);
             ggml_backend_tensor_get(vt, v_dst, 0, (size_t)prefill_len * D * sizeof(float));
 
@@ -1918,13 +1949,21 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
             }
         }
 
+        if (use_views) {
+            for (int il = 0; il < n_layers; il++) {
+                const size_t off = (size_t)il * host_capacity * D;
+                ctx->kv_views.set_self(il, ctx->kv_k.data() + off, ctx->kv_v.data() + off, prefill_len);
+                ctx->kv_views.set_cross(il, cross_k_cache[il].data(), cross_v_cache[il].data());
+            }
+        }
+
         // §176c: seed the device-resident KV with the prefill rows so the
         // bucketed decode steps can read+append in place.
         if (use_bucket) {
             for (int il = 0; il < n_layers; il++) {
-                ggml_backend_tensor_set(ctx->sa_kv_k, ctx->kv_k.data() + (size_t)il * kv_capacity * D,
+                ggml_backend_tensor_set(ctx->sa_kv_k, ctx->kv_k.data() + (size_t)il * host_capacity * D,
                                         (size_t)il * ctx->sa_kv_k->nb[2], (size_t)prefill_len * D * sizeof(float));
-                ggml_backend_tensor_set(ctx->sa_kv_v, ctx->kv_v.data() + (size_t)il * kv_capacity * D,
+                ggml_backend_tensor_set(ctx->sa_kv_v, ctx->kv_v.data() + (size_t)il * host_capacity * D,
                                         (size_t)il * ctx->sa_kv_v->nb[2], (size_t)prefill_len * D * sizeof(float));
             }
         }
@@ -2056,7 +2095,7 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
 
         if (!did_bucket) {
             // Legacy dynamic path (host-side KV concat).
-            gf = build_decoder_step_graph(ctx, 1, past_len, T_enc);
+            gf = build_decoder_step_graph(ctx, 1, past_len, T_enc, 0, nullptr, use_views ? &ctx->kv_views : nullptr);
             ggml_backend_sched_reset(ctx->sched);
             if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
                 fprintf(stderr, "parler_tts: gen step %d alloc failed\n", gen_step);
@@ -2065,13 +2104,13 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
 
             safe_set(gf, "inp_hidden", inp_embed.data(), D * sizeof(float));
 
-            for (int il = 0; il < n_layers; il++) {
+            for (int il = 0; il < n_layers && !use_views; il++) {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "self_k_%d", il);
-                safe_set(gf, buf, ctx->kv_k.data() + (size_t)il * kv_capacity * D,
+                safe_set(gf, buf, ctx->kv_k.data() + (size_t)il * host_capacity * D,
                          (size_t)past_len * D * sizeof(float));
                 snprintf(buf, sizeof(buf), "self_v_%d", il);
-                safe_set(gf, buf, ctx->kv_v.data() + (size_t)il * kv_capacity * D,
+                safe_set(gf, buf, ctx->kv_v.data() + (size_t)il * host_capacity * D,
                          (size_t)past_len * D * sizeof(float));
                 snprintf(buf, sizeof(buf), "cross_k_%d", il);
                 safe_set(gf, buf, cross_k_cache[il].data(), (size_t)D * T_enc * sizeof(ggml_fp16_t));
@@ -2085,13 +2124,13 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
             }
 
             // Read new K/V and append to cache
-            for (int il = 0; il < n_layers; il++) {
+            for (int il = 0; il < n_layers && !use_views; il++) {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "new_k_%d", il);
-                float* k_dst = ctx->kv_k.data() + (size_t)il * kv_capacity * D + (size_t)past_len * D;
+                float* k_dst = ctx->kv_k.data() + (size_t)il * host_capacity * D + (size_t)past_len * D;
                 ggml_backend_tensor_get(ggml_graph_get_tensor(gf, buf), k_dst, 0, D * sizeof(float));
                 snprintf(buf, sizeof(buf), "new_v_%d", il);
-                float* v_dst = ctx->kv_v.data() + (size_t)il * kv_capacity * D + (size_t)past_len * D;
+                float* v_dst = ctx->kv_v.data() + (size_t)il * host_capacity * D + (size_t)past_len * D;
                 ggml_backend_tensor_get(ggml_graph_get_tensor(gf, buf), v_dst, 0, D * sizeof(float));
             }
             past_len++;
@@ -2184,6 +2223,7 @@ void parler_tts_pcm_free(float* pcm) {
 void parler_tts_free(struct parler_tts_context* ctx) {
     if (!ctx)
         return;
+    ctx->kv_views.reset();
     parler_invalidate_dec_buckets(ctx);
     if (ctx->dec_step_sched)
         ggml_backend_sched_free(ctx->dec_step_sched);

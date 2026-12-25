@@ -1392,6 +1392,19 @@ if(GGML_CUDA)
 endif()
 
 # ---------------------------------------------------------------------------
+# dots_scribe — dots-studio/dots.scribe-mini (speaker-attributed ASR on the
+#               Qwen3-ASR-1.7B runtime: second markers + guarded JSON decoding)
+# ---------------------------------------------------------------------------
+add_library(dots_scribe STATIC dots_scribe.h dots_scribe.cpp core/dots_scribe_format.h)
+set_target_properties(dots_scribe PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(dots_scribe PUBLIC .)
+target_compile_features   (dots_scribe PUBLIC cxx_std_17)
+target_link_libraries     (dots_scribe PUBLIC qwen3_asr crispasr-core ggml ggml-base)
+if(NOT MSVC)
+    target_compile_options(dots_scribe PRIVATE -O3)
+endif()
+
+# ---------------------------------------------------------------------------
 # FunASR — FunAudioLLM/Fun-ASR-Nano-2512 (SANM encoder + Transformer adaptor
 #          + Qwen3-0.6B LLM decoder)
 # ---------------------------------------------------------------------------
@@ -3423,6 +3436,9 @@ if (TARGET moss_transcribe)
 endif()
 if (TARGET jais_asr)
     target_link_libraries(crispasr-lib PUBLIC jais_asr)
+endif()
+if (TARGET dots_scribe)
+    target_link_libraries(crispasr-lib PUBLIC dots_scribe)
 endif()
 if (TARGET moss_transcribe_diarize)
     target_link_libraries(crispasr-lib PUBLIC moss_transcribe_diarize)

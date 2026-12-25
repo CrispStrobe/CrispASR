@@ -119,7 +119,7 @@ session tokens or other metadata; see the source audit linked above.
 > here. Use `diarize_segments` / `DiarizeSegments` (§ session-scoped clustering
 > in [`diarization-speakers.md`](diarization-speakers.md)) when you need labels
 > stable across a whole recording. Populated today by `vibevoice`, whose model
-> answers with a Start/End/Speaker/Content array; `moss-diarize` and `granite`
+> answers with a Start/End/Speaker/Content array, and by `dots-scribe`; `moss-diarize` and `granite`
 > in `--diarize` mode populate it on the CLI/server surfaces.
 
 > **Older libraries.** The Python and Dart wrappers probe for
@@ -172,7 +172,8 @@ session tokens or other metadata; see the source audit linked above.
 > moonshine) don't degrade or hang on a single long pass. Disable with
 > `CRISPASR_SESSION_AUTOCHUNK=0`; window via `CRISPASR_SESSION_CHUNK_SECONDS`.
 > `transcribe_chunked` remains the explicit, tunable long-form control (and
-> parakeet has its own internal long-audio handling either way). Voxtral's
+> parakeet has its own internal long-audio handling either way; `dots-scribe`
+> takes the whole clip, so its speaker numbers hold across it). Voxtral's
 > window is 120 s: like the CLI, it encodes 30 s windows and decodes each piece
 > in one LLM context, so a piece comes back as one segment. Its decode budget
 > grows with the audio (`set_max_new_tokens_per_second` sets it,

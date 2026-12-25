@@ -431,6 +431,28 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 
 ────────────────────────────────────────────────────────────────────────────────
+dots.scribe (https://huggingface.co/dots-studio/dots.scribe-mini)
+Apache License 2.0
+────────────────────────────────────────────────────────────────────────────────
+
+Dots Studio. The published files carry no copyright line of their own.
+
+src/core/dots_scribe_format.h is a C++ port, with changes, of the prompt
+layout, constrained decoding, loop suppression and answer parsing in the
+dots_scribe Python package, taken from the Hugging Face Space
+hugging-apps/dots-scribe-mini (commit
+681c7d7ddffe037988534d874d278d9f52ae3c1f, LICENSE.dots-scribe). Drafting is
+CrispASR's own. models/convert-dots-scribe-to-gguf.py contains the package's
+system and user prompts verbatim.
+
+The model weights are not included in this repository. Dots Studio publishes
+them under the Apache License 2.0 as a modification of Qwen/Qwen3-ASR-1.7B
+(Qwen team, Apache License 2.0). The Apache-2.0 license text is included at
+third_party/omnivoice/LICENSE and is also available at
+http://www.apache.org/licenses/LICENSE-2.0
+
+
+────────────────────────────────────────────────────────────────────────────────
 Pokka text frontend (https://github.com/bgub/pokka)
 Apache License 2.0
 ────────────────────────────────────────────────────────────────────────────────

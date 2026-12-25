@@ -52,6 +52,79 @@
 - Both now take models with a sliding attention window. Checked with PLaMo
   prompts of 2,850 tokens against its window of 2,048: 8 of 9 replies equal to
   one by one, the ninth differs in one word.
+## 2026-12-24 — Parler TTS and SpeechT5 read their decoder caches in place on CPU
+
+- Both rebuilt and transposed their caches from host memory on every step, as Dia
+  did, and now share `src/core/decoder_kv_views.h` with it. Audio samples are
+  byte-identical.
+- Parler Mini decodes a 30 s utterance in 105–111 s instead of 676. SpeechT5
+  takes 1.7–1.8 s instead of 2.4 for 5 s of audio.
+  [Timings](PERFORMANCE.md#parler-tts-and-speecht5-on-x86-cpu--24-december-2026).
+- `CRISPASR_VIEW_KV=0` restores the host path, which GPUs still use. Parler's
+  opt-in `CRISPASR_PARLER_BUCKET=1` is unchanged and wins over the views.
+
+## 2026-12-24 — Dia: 2.4× faster on CPU, with 2 GB less memory
+
+- Dia kept both decoder caches in host memory and rebuilt, uploaded, repeated
+  and transposed them on every step. On CPUs they now stay in backend buffers
+  and are read in place (`src/core/decoder_kv_views.h`); `CRISPASR_VIEW_KV=0`
+  restores the host path, which GPUs and the diagnostic dumps still use.
+- Logits are byte-identical over a whole 12 s utterance (1,074 steps), which
+  takes 146–152 s instead of 357–363. [Timings](PERFORMANCE.md#dia-on-x86-cpu--24-december-2026).
+- Loading no longer allocates and clears a 1.8 GB cache that nothing read.
+
+## 2026-12-24 — Decoder K/V views for speech synthesis on CPU
+
+- zonos, bark, qwen3-tts, csm, chatterbox, miotts, cosyvoice3-tts, moss-tts,
+  omniasr-llm, kyutai-stt and jais-asr also read their K/V history in place on CPUs instead of copying it each step.
+  Audio samples and transcripts are byte-identical on one sentence or clip each.
+- zonos runs in about 0.8 of the time and jais-asr in 0.87; the others gain
+  10 % or less, or nothing measurable. [Timings](PERFORMANCE.md).
+- GPUs keep the old path for these (`gpu_default` in `view_kv_enabled()`): none
+  was available to test. `CRISPASR_VIEW_KV=1` turns it on.
+
+## 2026-12-24 — VibeVoice-ASR: 1.2–1.8× faster on CPU
+
+- The 7B decoder reads its K/V cache through views and drafts the JSON around the
+  transcript, checking several tokens per pass (`src/core/vibevoice_draft.h`).
+  Tokens are identical on four clips.
+- Its two audio encoders convolve in place and use a vectorized `erf` GELU
+  (`src/core/cpu_convnext.h`), in 0.55–0.63 of the time. Transcripts change by a
+  few words, as they do for inaudible changes of the input: the 4-bit encoder
+  amplifies rounding. [Timings](PERFORMANCE.md).
+- GPU backends keep the ggml encoder ops; not run on a GPU.
+
+## 2026-12-24 — Decoder K/V views on by default on x86 and other CPUs
+
+- `view_kv_enabled()` now defaults to on for every CPU, not only Apple's. Each
+  decode step used to repeat and copy the whole K/V history of every layer. It
+  covers 14 ASR backends and `dots-scribe`; `CRISPASR_VIEW_KV=0` turns it off.
+- One decode step of the Qwen3 1.7B decoder at 16k tokens takes 127–130 ms
+  instead of 900–1060 (Q8_0, 4 x86 threads). All 14 backends run
+  faster with byte-identical transcripts. [Timings](PERFORMANCE.md).
+- `tests/test-view-kv.cpp` checks the default and bit-exact parity of the two paths.
+
+## 2026-12-24 — dots.scribe-mini: who spoke when, in one pass (`dots-scribe`)
+
+- New backend for `dots-studio/dots.scribe-mini` (Apache-2.0, Mandarin and
+  English meetings). The network runs on `src/qwen3_asr.cpp`; the second
+  markers, fixed prompt, JSON grammar, loop suppressor and parser are in
+  `src/core/dots_scribe_format.h`. [Architecture](docs/architecture.md#dots-scribe).
+- F16 against transformers fp32 on CPU, with upstream's own prompt and loop
+  guard plus XGrammar: the JSON answer is byte-identical on an English (26 s)
+  and a Mandarin (47 s) meeting clip; mel, encoder, prompt ids and first logits
+  also match on a 116 s clip.
+- Q8_0 (2.5 GB) finds the same four speakers on both clips, with one segment
+  more than fp32 on each and a few words different. Q4_K (1.6 GB) returned 16
+  segments for 22 on the English clip, with two turns given to the wrong
+  speaker: prefer Q8_0.
+- No GGUF is hosted, so there is no registry row; convert it locally. Not run:
+  GPU, recordings of many minutes, diarization error rate.
+- `qwen3_asr_kv_grow()` enlarges the KV cache and keeps its contents. Sessions no
+  longer slice this backend's audio at 30 s, which would restart its speakers.
+- The JSON between two texts is drafted and checked several tokens per pass:
+  327 passes for 775 tokens on the English clip, decode 54–58 → 33–34 s (Q8_0,
+  4 x86 threads). F16 stays byte-identical. [Numbers](PERFORMANCE.md).
 
 ## 2026-12-24 — Hy-MT3 translation LLMs
 

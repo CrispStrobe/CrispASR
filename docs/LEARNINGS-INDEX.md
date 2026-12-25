@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (347 lessons)
+## Index by topic (348 lessons)
 
 **Security & untrusted input** (2)
 
@@ -234,7 +234,7 @@ cross-reference when you already know which model you are touching.
 - L19672 — 2026-10-06 — Before blaming a dependency bump for a red GPU suite, check what the suite does not do, then run the baseline
 - L19821 — Granite5 quantization and actual CUDA work evidence
 
-**Quantization** (11)
+**Quantization** (12)
 
 - L313 — A quantized AED can EOS EARLY, and a chunk merge that trusts its overlap will silently swallow the gap
 - L2392 — Auditing CrispASR against CrispEmbed's bug classes: a weight reader with no quantized branch fails silently (2026-07)
@@ -247,6 +247,7 @@ cross-reference when you already know which model you are touching.
 - L14381 — Re-quantized GGUFs on HF must be re-baked when the quantizer adds carve-outs
 - L14469 — Sub-8-bit quantization of an audio tower fails as BEHAVIORAL collapse (loops, empty output) — and there is no per-block cliff to bisect
 - L18105 — imatrix quant SHIPPED
+- L20052 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
 
 **Perf measurement & A/B discipline** (11)
 

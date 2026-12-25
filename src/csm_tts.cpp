@@ -1534,6 +1534,7 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
             /*qk_norm_eps*/ 0.0f,
             /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
         };
+        core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
         kvp.rope_freq_factors = rope_factors;
 
         ggml_tensor* cur = embeds;
@@ -1618,6 +1619,7 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
             /*qk_norm_eps*/ 0.0f,
             /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
         };
+        core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
         kvp.rope_freq_factors = rope_factors;
 
         ggml_tensor* cur = embeds;
@@ -2328,6 +2330,7 @@ extern "C" int csm_tts_run_backbone_dump(struct csm_tts_context* ctx, const char
         /*qk_norm_eps*/ 0.0f,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     kvp.rope_freq_factors = rope_factors;
 
     ggml_backend_buffer_clear(ctx->bb_kv_buf, 0);
@@ -2501,6 +2504,7 @@ extern "C" int csm_tts_run_depth_dump(struct csm_tts_context* ctx, const float* 
         /*qk_norm_eps*/ 0.0f,
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
     kvp.rope_freq_factors = rope_factors;
 
     ggml_backend_buffer_clear(ctx->dd_kv_buf, 0);

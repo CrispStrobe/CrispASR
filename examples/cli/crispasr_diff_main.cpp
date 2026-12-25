@@ -62,6 +62,7 @@
 #include "higgs_stt.h"
 #include "moss_transcribe_diarize.h"
 #include "qwen3_asr.h"
+#include "dots_scribe.h"
 #include "core/qwen3_prompt.h"
 #include "nemotron3_diar.h"
 #include "qwen3_tts.h"
@@ -2398,24 +2399,25 @@ int main(int argc, char** argv) {
             return bt2_tts_guided_dump(argv[2], argv[3], argv[4]);
     }
     if (argc < 5) {
-        fprintf(stderr,
-                "usage: %s <backend> <model.gguf> <reference.gguf> <audio.wav>\n"
-                "\n"
-                "  backend       one of: voxtral, voxtral4b, qwen3, raon-speech, qwen3-tts, qwen3-tts-codec, "
-                "omnivoice, tada-tts, "
-                "tada-encoder, kokoro, granite, "
-                "granite-4.1, "
-                "granite-nle, parakeet, gigaam, wespeaker, chatterbox, voxcpm2-tts, "
-                "canary, cohere, gemma4, mimo-tokenizer, mimo-asr, orpheus, moonshine, moonshine-onnx, "
-                "moonshine-streaming, "
-                "kyutai-stt, parler-tts, moss-audio, madlad, dia\n"
-                "                (madlad/t5 is a text model: pass only <model.gguf> <reference.gguf>)\n"
-                "                (dia is text-only: pass <model.gguf> <reference.gguf>; optional DIA_CODEC)\n"
-                "                (lfm3-tts is text-only: <model.gguf> <reference.gguf> [liquid-codec.gguf])\n"
-                "  model.gguf    crispasr-compatible model weights\n"
-                "  reference.gguf  archive produced by tools/dump_reference.py\n"
-                "  audio.wav     16 kHz mono WAV\n",
-                argv[0]);
+        fprintf(
+            stderr,
+            "usage: %s <backend> <model.gguf> <reference.gguf> <audio.wav>\n"
+            "\n"
+            "  backend       one of: voxtral, voxtral4b, qwen3, raon-speech, dots-scribe, qwen3-tts, qwen3-tts-codec, "
+            "omnivoice, tada-tts, "
+            "tada-encoder, kokoro, granite, "
+            "granite-4.1, "
+            "granite-nle, parakeet, gigaam, wespeaker, chatterbox, voxcpm2-tts, "
+            "canary, cohere, gemma4, mimo-tokenizer, mimo-asr, orpheus, moonshine, moonshine-onnx, "
+            "moonshine-streaming, "
+            "kyutai-stt, parler-tts, moss-audio, madlad, dia\n"
+            "                (madlad/t5 is a text model: pass only <model.gguf> <reference.gguf>)\n"
+            "                (dia is text-only: pass <model.gguf> <reference.gguf>; optional DIA_CODEC)\n"
+            "                (lfm3-tts is text-only: <model.gguf> <reference.gguf> [liquid-codec.gguf])\n"
+            "  model.gguf    crispasr-compatible model weights\n"
+            "  reference.gguf  archive produced by tools/dump_reference.py\n"
+            "  audio.wav     16 kHz mono WAV\n",
+            argv[0]);
         return 1;
     }
     const std::string backend_name = core_backend::canonical_runtime_name(argv[1]);
@@ -3966,6 +3968,85 @@ int main(int argc, char** argv) {
             free(emb);
         }
         qwen3_asr_free(ctx);
+    } else if (backend_name == "dots-scribe") {
+        // Reference: tools/reference_backends/dots_scribe.py. The encoder and
+        // the prefill run on the REFERENCE output of the stage before them, so
+        // each row isolates its own stage; the last row is the whole pipeline,
+        // decoded as the backend ships it.
+        auto cp = dots_scribe_default_params();
+        cp.n_threads = 4;
+        cp.verbosity = 0;
+        cp.use_gpu = std::getenv("CRISPASR_DIFF_NO_GPU") == nullptr;
+        dots_scribe_context* ctx = dots_scribe_init_from_file(model_path.c_str(), cp);
+        if (!ctx) {
+            fprintf(stderr, "failed to load dots-scribe model\n");
+            return 4;
+        }
+        int n_mels = 0, T = 0;
+        if (float* mel = dots_scribe_compute_mel(ctx, samples.data(), (int)samples.size(), &n_mels, &T)) {
+            auto rep = ref.compare("mel_spectrogram", mel, (size_t)n_mels * T);
+            print_row("mel_spectrogram", rep, COS_THRESHOLD);
+            record(rep);
+            free(mel);
+        } else {
+            printf("[ERR ] mel_spectrogram         dots_scribe_compute_mel returned null\n");
+            n_fail++;
+        }
+        auto ref_mel = ref.get_f32("mel_spectrogram");
+        auto ref_shape = ref.shape("mel_spectrogram"); // numpy (1, 128, T): ne = [T, 128, 1]
+        const int ref_T = ref_mel.first && ref_shape.size() >= 2 ? (int)ref_shape[0] : 0;
+        int N = 0, dim = 0;
+        if (ref_T > 0) {
+            if (float* enc = dots_scribe_encode(ctx, ref_mel.first, (int)ref_shape[1], ref_T, &N, &dim)) {
+                auto rep = ref.compare("encoder_output", enc, (size_t)N * dim);
+                print_row("encoder_output(ref_mel)", rep, COS_THRESHOLD);
+                record(rep);
+                free(enc);
+            } else {
+                printf("[ERR ] encoder_output          dots_scribe_encode returned null\n");
+                n_fail++;
+            }
+            int n_ids = 0;
+            int32_t* ids = dots_scribe_prompt_ids(ctx, ref_T, &n_ids);
+            auto ref_ids = ref.get_f32("trace_input_ids");
+            bool same = ids && ref_ids.first && ref_ids.second == (size_t)n_ids;
+            for (int i = 0; same && i < n_ids; i++)
+                same = ids[i] == (int32_t)ref_ids.first[i];
+            printf("%s trace_input_ids          %d ids vs %zu\n", same ? "[PASS]" : "[FAIL]", n_ids, ref_ids.second);
+            same ? n_pass++ : n_fail++;
+            free(ids);
+        }
+        auto ref_enc = ref.get_f32("encoder_output");
+        if (ref_enc.first && dim > 0) {
+            int vocab = 0;
+            float* lg = dots_scribe_prefill_logits(ctx, ref_enc.first, (int)(ref_enc.second / dim), dim, ref_T, &vocab);
+            if (lg) {
+                auto rep = ref.compare("trace_first_logits", lg, (size_t)vocab);
+                print_row("first_logits(ref_enc)", rep, COS_THRESHOLD);
+                record(rep);
+                free(lg);
+            } else {
+                printf("[ERR ] trace_first_logits      dots_scribe_prefill_logits returned null\n");
+                n_fail++;
+            }
+        }
+        const std::string ref_text = ref.meta("generated_text");
+        if (!ref_text.empty()) {
+            dots_scribe_result* r = dots_scribe_transcribe(ctx, samples.data(), (int)samples.size());
+            const std::string text = r && r->json ? r->json : "";
+            const bool same = text == ref_text;
+            size_t at = 0;
+            while (at < text.size() && at < ref_text.size() && text[at] == ref_text[at])
+                at++;
+            printf("%s generated_text           %zu bytes vs %zu", same ? "[PASS]" : "[FAIL]", text.size(),
+                   ref_text.size());
+            printf(same ? "\n" : ", first difference at byte %zu\n", at);
+            if (!same)
+                printf("  cpp: %s\n  ref: %s\n", text.c_str(), ref_text.c_str());
+            same ? n_pass++ : n_fail++;
+            dots_scribe_result_free(r);
+        }
+        dots_scribe_free(ctx);
     } else if (backend_name == "qwen3") {
         auto cp = qwen3_asr_context_default_params();
         cp.n_threads = 4;
@@ -11339,7 +11420,8 @@ int main(int argc, char** argv) {
     } else {
         fprintf(stderr,
                 "crispasr-diff: backend '%s' is not recognised. "
-                "Supported: voxtral, voxtral4b, qwen3, qwen3-tts, qwen3-tts-codec, omnivoice, kokoro, granite, "
+                "Supported: voxtral, voxtral4b, qwen3, dots-scribe, qwen3-tts, qwen3-tts-codec, omnivoice, kokoro, "
+                "granite, "
                 "granite-4.1, granite-nle, parakeet, canary, canary-qwen, cohere, gemma4, mimo-tokenizer, mimo-asr, "
                 "orpheus, moonshine, moonshine-onnx, moonshine-streaming, lid-cld3, glm-asr, firered-asr, voxcpm2-tts, "
                 "funasr, "

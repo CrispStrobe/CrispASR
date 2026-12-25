@@ -4996,6 +4996,20 @@ catch_discover_tests(test-vibevoice-transcript
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-vibevoice-draft — core/vibevoice_draft.h guesses for the JSON around
+# VibeVoice-ASR's text. No model, no audio.
+add_executable(test-vibevoice-draft test-vibevoice-draft.cpp)
+target_include_directories(test-vibevoice-draft PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-vibevoice-draft PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-vibevoice-draft
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test_watermark — Catch2 unit tests for the spread-spectrum audio
 #watermark (embed + detect round-trip, SNR, robustness).
 #Pure CPU, no model dependencies — ~10 ms total.
@@ -5715,6 +5729,51 @@ target_link_libraries(test-flash-attn-kv-view PRIVATE
 catch_discover_tests(test-flash-attn-kv-view
     TEST_SPEC "[unit][chatterbox][attention],[unit][whisper][attention]"
     PROPERTIES LABELS "unit;chatterbox;attention"
+)
+
+# ─── test-cpu-convnext — core/cpu_convnext.h GELU and depthwise convolution ───
+add_executable(test-cpu-convnext test-cpu-convnext.cpp)
+target_include_directories(test-cpu-convnext PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-convnext PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-convnext
+    TEST_SPEC "[unit][convnext]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
+add_executable(test-view-kv test-view-kv.cpp)
+target_include_directories(test-view-kv PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-view-kv PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-view-kv
+    TEST_SPEC "[unit][view_kv]"
+    PROPERTIES LABELS "unit;attention"
+)
+
+# ─── test-decoder-kv-views — core/decoder_kv_views.h: in-place caches, parity ─
+add_executable(test-decoder-kv-views test-decoder-kv-views.cpp)
+target_include_directories(test-decoder-kv-views PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-decoder-kv-views PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-decoder-kv-views
+    TEST_SPEC "[unit][decoder_kv_views]"
+    PROPERTIES LABELS "unit;attention"
 )
 
 # ─── test-core-adaln — core/adaln.h AdaLN-Zero modulation (ggml graph) ────────
@@ -6954,6 +7013,19 @@ target_include_directories(test-mt-sidon-plan PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-mt-sidon-plan PRIVATE Catch2::Catch2WithMain)
 target_compile_features(test-mt-sidon-plan PRIVATE cxx_std_17)
 catch_discover_tests(test-mt-sidon-plan PROPERTIES LABELS "unit")
+
+# ─── test-dots-scribe-format — prompt markers, JSON grammar, loop guard, parser (hermetic, unit)
+add_executable(test-dots-scribe-format test-dots-scribe-format.cpp)
+target_include_directories(test-dots-scribe-format PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-format PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-dots-scribe-format PROPERTIES LABELS "unit")
+
+add_executable(test-dots-scribe-live test_dots_scribe_live.cpp)
+target_include_directories(test-dots-scribe-live PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-dots-scribe-live PRIVATE Catch2::Catch2WithMain qwen3_asr crispasr-lib)
+catch_discover_tests(test-dots-scribe-live
+    TEST_SPEC "[dots-scribe-live]"
+    PROPERTIES LABELS live SKIP_RETURN_CODE 4 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 # ─── test-arch-backend-map — general.architecture → backend table (hermetic, unit)
 # Guards issue #335: the C ABI and the CLI each had their own copy of this map
