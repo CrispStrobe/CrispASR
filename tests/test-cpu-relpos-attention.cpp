@@ -16,9 +16,15 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
         SKIP("no SIMD tiles for this CPU");
     std::mt19937 rng(3);
     std::normal_distribution<float> normal;
-    for (const auto [T, heads, D, threads, with_mask] :
-         {std::array{1, 2, 16, 1, 0}, {7, 4, 24, 4, 0}, {41, 8, 16, 3, 1}, {100, 3, 20, 4, 1}, {133, 8, 32, 5, 0}}) {
-        CAPTURE(T, heads, D, threads, with_mask);
+    for (const auto [T, heads, D, threads, with_mask, plain] : {std::array{1, 2, 16, 1, 0, 0},
+                                                                {7, 4, 24, 4, 0, 0},
+                                                                {41, 8, 16, 3, 1, 0},
+                                                                {100, 3, 20, 4, 1, 0},
+                                                                {133, 8, 32, 5, 0, 0},
+                                                                {1, 1, 8, 2, 0, 1},
+                                                                {41, 8, 16, 3, 1, 1},
+                                                                {133, 3, 20, 4, 0, 1}}) {
+        CAPTURE(T, heads, D, threads, with_mask, plain);
         const int d = heads * D;
         ggml_backend_t backend = ggml_backend_cpu_init();
         ggml_backend_cpu_set_n_threads(backend, threads);
@@ -32,8 +38,9 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
         const auto part = [&](int i) {
             return ggml_view_3d(ctx, qkv, D, heads, T, D * sizeof(float), qkv->nb[1], (size_t)i * d * sizeof(float));
         };
-        ggml_tensor* out = core_cpu_relpos::attention(ctx, ggml_view_2d(ctx, qkv, d, T, qkv->nb[1], 0), part(1),
-                                                      part(2), r, u, v, mask);
+        ggml_tensor* q = ggml_view_2d(ctx, qkv, d, T, qkv->nb[1], 0);
+        ggml_tensor* out = plain ? core_cpu_relpos::plain_attention(ctx, q, part(1), part(2), mask)
+                                 : core_cpu_relpos::attention(ctx, q, part(1), part(2), r, u, v, mask);
         ggml_cgraph* gf = ggml_new_graph(ctx);
         ggml_build_forward_expand(gf, out);
         ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
@@ -66,7 +73,12 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
                     double sum = 0.0;
                     for (int c = 0; c < D; c++) {
                         const double from = x[(size_t)q * 3 * d + h * D + c];
-                        sum += (from + uv[h * D + c]) * x[(size_t)k * 3 * d + d + h * D + c];
+                        const double key = x[(size_t)k * 3 * d + d + h * D + c];
+                        if (plain) {
+                            sum += from * key;
+                            continue;
+                        }
+                        sum += (from + uv[h * D + c]) * key;
                         sum += (from + vv[h * D + c]) * rv[(size_t)(T - 1 - q + k) * d + h * D + c];
                     }
                     s[(size_t)k] = sum / std::sqrt((double)D) + m[(size_t)q * T + k];

@@ -22,7 +22,9 @@
 
 #include "wav2vec2-ggml.h"
 #include "core/cpu_attention.h" // cpu_dot + cpu_online_softmax_accumulate (shared, #229)
+#include "core/cpu_conv1d_op.h"
 #include "core/ctc.h"
+#include "core/fastconformer.h" // fc_cpu_ops, core_cpu_relpos
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -165,6 +167,8 @@ bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
     model.ctx = wl.ctx;
     model.buf = wl.buf;
     model.tensors = std::move(wl.tensors);
+    model.convs = std::make_shared<core_cpu_conv1d::PackedConvs>();
+    model.convs->on_cpu = core_conformer::fc_cpu_ops(model.backend);
 
     auto get = [&](const char* name) -> ggml_tensor* {
         auto it = model.tensors.find(name);
@@ -749,6 +753,8 @@ static ggml_cgraph* wav2vec2_build_transformer_graph(const wav2vec2_model& m,
         ggml_set_output(cur);
     }
 
+    const bool cpu_attn = core_conformer::fc_cpu_ops(m.backend);
+
     // ---- L × Transformer layers ----
     // pre_norm  (stable/large): LN → attn → add → LN → FFN → add
     // post_norm (standard/base): attn → add → LN → FFN → add → LN
@@ -774,23 +780,28 @@ static ggml_cgraph* wav2vec2_build_transformer_graph(const wav2vec2_model& m,
         K = ggml_reshape_3d(ctx0, K, head_dim, n_heads, T);
         V_t = ggml_reshape_3d(ctx0, V_t, head_dim, n_heads, T);
 
-        // Permute for matmul: (head_dim, n_heads, T) → (head_dim, T, n_heads)
-        Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-        K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
-        V_t = ggml_cont(ctx0, ggml_permute(ctx0, V_t, 0, 2, 1, 3));
+        ggml_tensor* attn;
+        if (cpu_attn) {
+            attn = core_cpu_relpos::plain_attention(ctx0, ggml_reshape_2d(ctx0, Q, H, T), K, V_t);
+        } else {
+            // Permute for matmul: (head_dim, n_heads, T) → (head_dim, T, n_heads)
+            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+            K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
+            V_t = ggml_cont(ctx0, ggml_permute(ctx0, V_t, 0, 2, 1, 3));
 
-        // scores = K^T @ Q → (T, T, n_heads), scaled + softmax
-        float attn_scale = 1.0f / sqrtf((float)head_dim);
-        ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q);
-        scores = ggml_soft_max_ext(ctx0, scores, nullptr, attn_scale, 0.0f);
+            // scores = K^T @ Q → (T, T, n_heads), scaled + softmax
+            float attn_scale = 1.0f / sqrtf((float)head_dim);
+            ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q);
+            scores = ggml_soft_max_ext(ctx0, scores, nullptr, attn_scale, 0.0f);
 
-        // attn_out = V_for_attn^T @ scores
-        ggml_tensor* V_for_attn = ggml_cont(ctx0, ggml_permute(ctx0, V_t, 1, 0, 2, 3));
-        ggml_tensor* attn = ggml_mul_mat(ctx0, V_for_attn, scores);
+            // attn_out = V_for_attn^T @ scores
+            ggml_tensor* V_for_attn = ggml_cont(ctx0, ggml_permute(ctx0, V_t, 1, 0, 2, 3));
+            attn = ggml_mul_mat(ctx0, V_for_attn, scores);
 
-        // Reshape back to (H, T)
-        attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
-        attn = ggml_reshape_2d(ctx0, attn, H, T);
+            // Reshape back to (H, T)
+            attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
+            attn = ggml_reshape_2d(ctx0, attn, H, T);
+        }
 
         // Output projection + residual
         attn = ggml_add(ctx0, ggml_mul_mat(ctx0, e.o_w, attn), e.o_b);
@@ -1202,6 +1213,9 @@ static std::vector<float> wav2vec2_compute_logits_graph(const wav2vec2_model& m,
 
     std::vector<float> cnn_buf(audio.begin(), audio.end());
     uint32_t L_cur = (uint32_t)n_samples, C_cur = 1;
+    bool frames_first = m.convs && m.convs->usable(); // cnn_buf as [T, C] instead of [C, T]: no transposes
+    for (uint32_t li = 0; li < hp.num_feat_extract_layers; li++)
+        frames_first = frames_first && hp.conv_dim[li] % 16 == 0;
 
     if (core_cpu_backend::is_cpu(m.backend))
         core_cpu_backend::set_n_threads(m.backend, n_threads);
@@ -1218,24 +1232,31 @@ static std::vector<float> wav2vec2_compute_logits_graph(const wav2vec2_model& m,
 
         // Input: [L_cur, C_cur] in ggml terms (ne[0]=L, ne[1]=C)
         // Memory: data[l + c*L] = channel-first C array data[c*L + l]
-        ggml_tensor* inp = ggml_new_tensor_2d(cctx, GGML_TYPE_F32, (int64_t)L_cur, (int64_t)C_cur);
+        ggml_tensor* inp = frames_first ? ggml_new_tensor_2d(cctx, GGML_TYPE_F32, (int64_t)C_cur, (int64_t)L_cur)
+                                        : ggml_new_tensor_2d(cctx, GGML_TYPE_F32, (int64_t)L_cur, (int64_t)C_cur);
         ggml_set_name(inp, "cnn_in");
         ggml_set_input(inp);
 
         // F32 im2col + mul_mat (cache-friendly for large C_in × C_out matmuls).
         // im2col output: [IC*K, L_out]; kernel reshaped: [IC*K, OC]
         // mul_mat gives [OC, L_out] — already channels-first, no transpose needed!
-        ggml_tensor* im2c = ggml_im2col(cctx, m.cnn[li].conv_w, inp, (int)S, 0, 0, 0, 1, 0, false, GGML_TYPE_F32);
         ggml_tensor* kw = m.cnn[li].conv_w;
         int64_t IC_K = kw->ne[0] * kw->ne[1]; // K * Cin
         int64_t OC = kw->ne[2];
-        ggml_tensor* kw_2d = ggml_reshape_2d(cctx, kw, IC_K, OC);
-        ggml_tensor* cur = ggml_mul_mat(cctx, kw_2d, im2c); // [OC, L_out]
-        // ^^^ This is already channels-first [OC, L_out] — no transpose needed!
+        ggml_tensor* cur = nullptr;
+        if (frames_first) {
+            cur = m.convs->conv1d_strided(cctx, inp, kw, m.cnn[li].conv_b, (int)S);
+            GGML_ASSERT(cur);
+        } else {
+            ggml_tensor* im2c = ggml_im2col(cctx, kw, inp, (int)S, 0, 0, 0, 1, 0, false, GGML_TYPE_F32);
+            ggml_tensor* kw_2d = ggml_reshape_2d(cctx, kw, IC_K, OC);
+            cur = ggml_mul_mat(cctx, kw_2d, im2c); // [OC, L_out]
+            // ^^^ This is already channels-first [OC, L_out] — no transpose needed!
 
-        // Bias: [OC] adds to [OC, L_out] along ne[0]=OC
-        if (m.cnn[li].conv_b)
-            cur = ggml_add(cctx, cur, m.cnn[li].conv_b);
+            // Bias: [OC] adds to [OC, L_out] along ne[0]=OC
+            if (m.cnn[li].conv_b)
+                cur = ggml_add(cctx, cur, m.cnn[li].conv_b);
+        }
 
         // Norm. feat_extract_norm="layer" (type 1): LayerNorm over channels
         // (ne[0]=OC). feat_extract_norm="group" (type 0): GroupNorm(C, C) ==
@@ -1266,7 +1287,8 @@ static std::vector<float> wav2vec2_compute_logits_graph(const wav2vec2_model& m,
 
         // Output is [OC, L_out] in ggml (ne[0]=OC). For next layer's im2col,
         // we need [L_out, OC] (ne[0]=L_out). Transpose once.
-        cur = ggml_cont(cctx, ggml_transpose(cctx, cur));
+        if (!frames_first)
+            cur = ggml_cont(cctx, ggml_transpose(cctx, cur));
 
         ggml_set_name(cur, "cnn_out");
         ggml_set_output(cur);
@@ -1347,7 +1369,7 @@ static std::vector<float> wav2vec2_compute_logits_graph(const wav2vec2_model& m,
     // cnn_buf data from ggml [L_out, OC] tensor is in memory as data[l + c*L],
     // which is channel-first C array layout data[c*L + l].
     // Transpose to [T, C] row-major for downstream transformer code.
-    {
+    if (!frames_first) {
         std::vector<float> tc(T * C_cnn);
         for (int t2 = 0; t2 < T; t2++)
             for (int c = 0; c < C_cnn; c++)

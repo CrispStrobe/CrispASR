@@ -716,7 +716,7 @@ suffixes.
 - `CRISPASR_FC_PW_Q8`
 - `CRISPASR_FC_TILED_ATTN`
 - `CRISPASR_FC_TILED_BLOCK`
-- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders with the graph the GPU backends use
+- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders, Cohere Transcribe, Nemotron, FireRedASR and wav2vec2 with the graph the GPU backends use
 - `CRISPASR_FC_WINDOWED_ATTN`
 - `CRISPASR_FC_WINDOW_BLOCK`
 

@@ -11,7 +11,10 @@
 #include "core/cpu_packed_conv1d.h"
 #include "ggml.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -43,6 +46,22 @@ public:
         return b ? ggml_add(g, y, b) : y;
     }
 
+    // The same without padding and with a stride: (C_out, (T - K) / stride + 1), or null without tiles for this width.
+    ggml_tensor* conv1d_strided(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride) {
+        const int64_t K = w->ne[0], C_out = w->ne[2];
+        if (!on_cpu || !enabled() || x->type != GGML_TYPE_F32 || x->ne[2] != 1 || x->ne[3] != 1 ||
+            x->ne[0] != w->ne[1] || x->ne[1] < K || stride < 1 || resolve_isa(best_isa(), (int)C_out) == Isa::scalar)
+            return nullptr;
+        if (!ggml_is_contiguous(x))
+            x = ggml_cont(g, x);
+        PackedConv1d* conv = packed(w, b, 0, 1, stride);
+        conv->input_channels = (int)(K * x->ne[0]); // K frames of the input are one row of a matrix product
+        conv->kernel = 1;
+        ggml_tensor* args[] = {x, ggml_new_tensor_1d(g, GGML_TYPE_I8, stride)}; // the stride is only a size
+        return ggml_custom_4d(g, GGML_TYPE_F32, C_out, (x->ne[1] - K) / stride + 1, 1, 1, args, 2, compute_strided,
+                              GGML_N_TASKS_MAX, conv);
+    }
+
     // Whether conv1d() uses tiles for most widths. If so, keep activations as (C, T) throughout.
     bool usable() const { return on_cpu && enabled() && best_isa() != Isa::scalar; }
 
@@ -55,8 +74,8 @@ public:
     }
 
 private:
-    PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation) {
-        std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, pad, dilation)];
+    PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation, int stride = 0) {
+        std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, pad, dilation, stride)];
         if (!c) {
             const std::vector<float> weights = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
             c.reset(new PackedConv1d);
@@ -75,7 +94,22 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
-    std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int>, std::unique_ptr<PackedConv1d>> convs_;
+    static void compute_strided(ggml_tensor* dst, int ith, int nth, void* userdata) {
+        const auto* conv = static_cast<const PackedConv1d*>(userdata);
+        const ggml_tensor* x = dst->src[0];
+        const int64_t hop = dst->src[1]->ne[0] * x->ne[0], width = conv->input_channels, C_out = dst->ne[0];
+        const int64_t begin = dst->ne[1] * ith / nth, end = dst->ne[1] * (ith + 1) / nth;
+        constexpr int64_t step = 40; // a multiple of the frames of every tile
+        std::vector<float> rows((size_t)(step * width));
+        for (int64_t t = begin; t < end; t += step) {
+            const int n = (int)std::min(step, end - t);
+            for (int64_t i = 0; i < n; i++)
+                std::memcpy(rows.data() + i * width, (const float*)x->data + (t + i) * hop, width * sizeof(float));
+            conv->run_rows(rows.data(), (float*)dst->data + t * C_out, n, 0, n);
+        }
+    }
+
+    std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int, int>, std::unique_ptr<PackedConv1d>> convs_;
 };
 
 } // namespace core_cpu_conv1d

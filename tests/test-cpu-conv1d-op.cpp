@@ -7,6 +7,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -80,6 +82,54 @@ TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both 
             CHECK(worst < 1e-4f); // of sums around 10 to 30
             ggml_backend_buffer_free(wbuf);
             ggml_free(wg);
+            ggml_backend_free(cpu);
+        }
+}
+
+TEST_CASE("packed conv op with a stride: values of ggml_conv_1d", "[unit][core][cpu_conv1d_op]") {
+    core_cpu_conv1d::PackedConvs convs;
+    convs.on_cpu = true;
+    if (!convs.usable())
+        SKIP("no SIMD tiles for this CPU");
+    std::mt19937 rng(4);
+    std::normal_distribution<float> d;
+    const auto fill = [&](ggml_tensor* t) {
+        std::vector<float> v((size_t)ggml_nelements(t));
+        for (float& f : v)
+            f = d(rng);
+        ggml_backend_tensor_set(t, v.data(), 0, ggml_nbytes(t));
+    };
+    for (const auto [K, C_in, C_out, T, stride] :
+         {std::array{10, 1, 64, 4000, 5}, {3, 64, 32, 799, 2}, {2, 16, 48, 2, 2}, {4, 24, 16, 90, 3}, {1, 8, 16, 41, 1}})
+        for (const int threads : {1, 4}) {
+            CAPTURE(K, C_in, C_out, T, stride, threads);
+            ggml_backend_t cpu = core_cpu_backend::init(threads);
+            ggml_context* g = ggml_init({ggml_tensor_overhead() * 64 + ggml_graph_overhead(), nullptr, true});
+            ggml_tensor* w = ggml_new_tensor_3d(g, GGML_TYPE_F32, K, C_in, C_out);
+            ggml_tensor* b = ggml_new_tensor_1d(g, GGML_TYPE_F32, C_out);
+            ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, C_in, T);
+            ggml_backend_buffer_t inputs = ggml_backend_alloc_ctx_tensors(g, cpu);
+            fill(w), fill(b), fill(x);
+            core_cpu_conv1d::PackedConvs fresh; // keyed by addresses, which the next round reuses
+            fresh.on_cpu = true;
+            ggml_tensor* y = fresh.conv1d_strided(g, x, w, b, stride);
+            REQUIRE(y);
+            ggml_tensor* z = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), stride, 0, 1);
+            z = ggml_add(g, ggml_cont(g, ggml_transpose(g, z)), b);
+            REQUIRE(ggml_are_same_shape(y, z));
+            ggml_cgraph* gf = ggml_new_graph(g);
+            ggml_build_forward_expand(gf, y);
+            ggml_build_forward_expand(gf, z);
+            ggml_backend_buffer_t results = ggml_backend_alloc_ctx_tensors(g, cpu);
+            REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+            float worst = 0;
+            for (int64_t i = 0; i < ggml_nelements(y); i++)
+                worst = std::max(worst, std::fabs(((float*)y->data)[i] - ((float*)z->data)[i]));
+            CHECK(worst < 1e-4f);
+            CHECK(fresh.conv1d_strided(g, ggml_view_2d(g, x, C_in, 0, x->nb[1], 0), w, b, stride) == nullptr);
+            ggml_backend_buffer_free(results);
+            ggml_backend_buffer_free(inputs);
+            ggml_free(g);
             ggml_backend_free(cpu);
         }
 }

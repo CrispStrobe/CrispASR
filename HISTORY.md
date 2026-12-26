@@ -23,11 +23,18 @@ The same attention in the models with a copy of the block. They split long audio
 |---|---|---|
 | Cohere Transcribe | 12.3 s | 8.3 s (with the matrices packed for AMX; 10.1 s without) |
 | Nemotron 3.5 ASR | 5.1 s, 300 s: 23.8 s | 4.8 s, 300 s: 20.0 s |
-| FireRedASR 2 | 31.4 s | 27.7 s (the decoder is what remains) |
+| FireRedASR 2 | 31.4 s | 27.7 s, with the decoder below 18.5 s |
+| wav2vec2, HuBERT (also the time alignment) | 16.3 s | 9.7 s |
 
 Parakeet packs its feed-forward matrices for AMX too (the encoder 10-15 % faster), on other CPUs neither does: `CPU_REPACK` was
 not faster. Nemotron's text differs in punctuation and once in two words. That is rounding: the old graph with its input
 scaled by 1 + 2e-7 moves the encoder's output as much (1.2 % of its size, either way) and loses the same two words.
+
+FireRedASR's decoder is written by hand, and its loops ran without AVX: of 11 s outside the matrix products, cross attention
+took 7. `core/cpu_packed_attention.h` packs the encoder's keys and values once per head and sends all beams through them
+together; the attention over the growing history and the GELU (`core/cpu_gelu.h`) got vector forms chosen at run time.
+wav2vec2 has the attention without positions (`plain_attention`), and its seven convolutions no longer gather all their
+inputs into one table first (`PackedConvs::conv1d_strided`).
 
 ## 2026-12-26 — Supertonic: the text encoder 15 times as fast on a CPU
 
