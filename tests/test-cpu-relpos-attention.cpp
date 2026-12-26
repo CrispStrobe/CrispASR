@@ -1,6 +1,8 @@
-// core/cpu_relpos_attention.h against the formula in double precision, core/cpu_conv_subsampling.h against ggml.
+// core/cpu_relpos_attention.h and core/cpu_depthwise_conv1d.h against the formula in double precision,
+// core/cpu_conv_subsampling.h against ggml.
 #include <catch2/catch_test_macros.hpp>
 
+#include "core/cpu_depthwise_conv1d.h"
 #include "core/fastconformer.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -159,6 +161,111 @@ TEST_CASE("the convolutions in front of a FastConformer", "[unit][core][cpu_relp
             largest = std::max(largest, (double)std::fabs(want[i]));
         }
         CHECK(worst < 1e-5 * largest);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+}
+
+TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention]") {
+    if (!core_cpu_relpos::available())
+        SKIP("no SIMD tiles for this CPU");
+    std::mt19937 rng(5);
+    std::normal_distribution<float> normal;
+    for (const auto [T, heads, D, left, right, threads] : {std::array{1, 2, 16, 3, 2, 1},
+                                                           {5, 2, 16, 64, 8, 2}, // all distances inside the table
+                                                           {97, 3, 20, 6, 2, 4},
+                                                           {130, 4, 24, 64, 8, 3},
+                                                           {50, 2, 8, 0, 0, 5}}) {
+        CAPTURE(T, heads, D, left, right, threads);
+        const int d = heads * D;
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, threads);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* q = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, d, T);
+        ggml_tensor* k = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, heads, T);
+        ggml_tensor* v = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, heads, T);
+        ggml_tensor* table = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, left + 1 + right);
+        ggml_tensor* out = core_cpu_relpos::clipped_attention(ctx, q, k, v, table, left);
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, out);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        for (ggml_tensor* t : {q, k, v, table})
+            for (int64_t i = 0; i < ggml_nelements(t); i++)
+                ((float*)t->data)[i] = normal(rng);
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        const auto at = [&](ggml_tensor* t, int64_t i) { return (double)((float*)t->data)[i]; };
+        double worst = 0;
+        std::vector<double> score((size_t)T);
+        for (int h = 0; h < heads; h++)
+            for (int i = 0; i < T; i++) {
+                double sum = 0;
+                for (int j = 0; j < T; j++) {
+                    const int c = std::max(-left, std::min(right, j - i)) + left;
+                    double s = 0;
+                    for (int e = 0; e < D; e++)
+                        s += at(q, i * d + h * D + e) * (at(k, j * d + h * D + e) + at(table, c * D + e));
+                    sum += score[(size_t)j] = std::exp(s / std::sqrt((double)D));
+                }
+                for (int e = 0; e < D; e++) {
+                    double want = 0;
+                    for (int j = 0; j < T; j++)
+                        want += score[(size_t)j] / sum * at(v, j * d + h * D + e);
+                    worst = std::max(worst, std::fabs(want - at(out, i * d + h * D + e)));
+                }
+            }
+        CHECK(worst < 2e-5);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+}
+
+TEST_CASE("depthwise convolution over frames", "[unit][core][cpu_depthwise_conv1d]") {
+    std::mt19937 rng(7);
+    std::normal_distribution<float> normal;
+    for (const auto [C, T, K, left, right, threads, half] : {std::array{1, 1, 1, 0, 0, 1, 0},
+                                                             {64, 40, 9, 4, 4, 2, 1},
+                                                             {100, 131, 31, 30, 0, 3, 1},
+                                                             {256, 70, 9, 8, 8, 4, 0},
+                                                             {130, 12, 33, 16, 16, 5, 0}, // longer than the input
+                                                             {65, 200, 5, 0, 0, 4, 1}}) {
+        CAPTURE(C, T, K, left, right, threads, half);
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, threads);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, C, T);
+        ggml_tensor* w = ggml_new_tensor_3d(ctx, half ? GGML_TYPE_F16 : GGML_TYPE_F32, K, 1, C);
+        ggml_tensor* out = core_cpu_depthwise::conv1d(ctx, x, w, left, right);
+        REQUIRE(out->ne[1] == T + left + right - K + 1);
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, out);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        for (int64_t i = 0; i < ggml_nelements(x); i++)
+            ((float*)x->data)[i] = normal(rng);
+        std::vector<float> weights((size_t)K * C);
+        for (size_t i = 0; i < weights.size(); i++) {
+            weights[i] = ggml_fp16_to_fp32(ggml_fp32_to_fp16(normal(rng)));
+            if (half)
+                ((ggml_fp16_t*)w->data)[i] = ggml_fp32_to_fp16(weights[i]);
+            else
+                ((float*)w->data)[i] = weights[i];
+        }
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        double worst = 0;
+        for (int t = 0; t < (int)out->ne[1]; t++)
+            for (int c = 0; c < C; c++) {
+                double want = 0;
+                for (int k = 0; k < K; k++) {
+                    const int at = t - left + k;
+                    if (at >= 0 && at < T)
+                        want += (double)weights[(size_t)c * K + k] * ((float*)x->data)[at * C + c];
+                }
+                worst = std::max(worst, std::fabs(want - ((float*)out->data)[t * C + c]));
+            }
+        CHECK(worst < 1e-5);
         ggml_backend_buffer_free(buffer);
         ggml_free(ctx);
         ggml_backend_free(backend);

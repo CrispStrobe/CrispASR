@@ -773,13 +773,18 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
         // Depthwise conv via ggml_conv_2d_dw_direct (no im2col intermediate buffer).
         // Kernel needs F32 [k, 1, 1, d] layout; input needs contiguous [T, 1, d, 1] (WHCN).
         // Cast F16 kernel to F32 and reshape from [k, 1, d] to [k, 1, 1, d].
-        struct ggml_tensor* dw_w_f32 = ggml_cast(ctx0, layer.conv_dw_w, GGML_TYPE_F32);        // [k, 1, d]
-        struct ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, hp.enc_conv_k, 1, 1, d); // [k, 1, 1, d]
-        cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));                                      // [d, T] -> [T, d]
-        cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1); // [T, 1, d, 1] WHCN for direct conv
-        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (hp.enc_conv_k - 1) / 2, 0, 1, 1);
-        // Output: [T, 1, d, 1] — same permute as conv_1d_dw path restores [d, T, 1, 1].
-        cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        if (cpu_ops && core_cpu_depthwise::supported(layer.conv_dw_w)) {
+            const int pad = (hp.enc_conv_k - 1) / 2;
+            cnv = core_cpu_depthwise::conv1d(ctx0, cnv, layer.conv_dw_w, pad, pad);
+        } else {
+            struct ggml_tensor* dw_w_f32 = ggml_cast(ctx0, layer.conv_dw_w, GGML_TYPE_F32);        // [k, 1, d]
+            struct ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, hp.enc_conv_k, 1, 1, d); // [k, 1, 1, d]
+            cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));                                      // [d, T] -> [T, d]
+            cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1); // [T, 1, d, 1] WHCN for direct conv
+            cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (hp.enc_conv_k - 1) / 2, 0, 1, 1);
+            // Output: [T, 1, d, 1] — same permute as conv_1d_dw path restores [d, T, 1, 1].
+            cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        }
 
         // Add folded bias (BN folded into conv_dw_w/b at init by cohere_fold_batchnorm)
         cnv = ggml_add(ctx0, cnv, ggml_reshape_4d(ctx0, layer.conv_dw_b, d, 1, 1, 1));

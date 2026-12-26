@@ -1,3 +1,18 @@
+## 2026-12-26 — Sidon on a CPU: attention and depthwise convolutions without copies
+
+60 s of audio, Q8_0, 4 vCPUs with AVX-512 and AMX: 27.6 -> 19.8 s, 2087 -> ~910 MB. MT-Sidon, one pass for two speakers over
+11 s: 4.9 -> 2.2 s.
+
+- `core_cpu_relpos::clipped_attention`: w2v-BERT learned one vector for each of 73 distances. The graph built a table of
+  T x T x heads scores from them, 1.8 GB for 60 s; now every query meets the 73 vectors once.
+- `core/cpu_depthwise_conv1d.h`: the depthwise convolution of a Conformer block on (C, T) as it is, 20 instead of 280 ms in
+  Sidon. Also in everything built on `core/fastconformer.h`, in Nemotron, GigaAM, Cohere Transcribe and FireRedASR. 60 s of audio,
+  best of three: FireRedASR 18.8 -> 17.7 s and 1554 -> 1329 MB, Nemotron 4.0 -> 3.9 s, Parakeet 2.6 -> 2.5 s, Cohere the same.
+- Sidon's 8-bit weights load into ggml's packed layouts. Its two F16 1x1 convolutions stay: tiles gave 6 % for 117 MB.
+- Sidon's samples move, by as much as `CRISPASR_SIDON_RPE=expand` and `bucket` always differed from each other (0.9 % of the
+  predictor's output): 8-bit products round differently. With F32 weights the new operation agrees with `expand` to 4e-7. The
+  convolution agrees to the last bit or two in Nemotron, streaming included, GigaAM, Parakeet and FastConformer CTC.
+
 ## 2026-12-26 — DAC decoders 2 to 3 times as fast on a CPU; OmniVoice and Irodori with packed weights
 
 4 vCPUs with AVX-512 and AMX, Q4_K files (Sidon and Parler Q8_0), the whole command:

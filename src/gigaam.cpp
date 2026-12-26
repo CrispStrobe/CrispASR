@@ -939,13 +939,18 @@ static ggml_tensor* gigaam_build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
 
     // Depthwise conv, kernel K, symmetric padding (K-1)/2 — the blueprint's
     // nn.Conv1d(padding=(kernel_size-1)//2), not a causal left-pad.
-    ggml_tensor* dw_w_f32 = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
-    ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
-    cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv)); // (d, T) → (T, d)
-    cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
-    cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (K - 1) / 2, 0, 1, 1);
-    cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
-    cnv = ggml_reshape_2d(ctx0, cnv, d, T);
+    ggml_tensor* dw_any = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : e.conv_dw_w;
+    if (bp.cpu_attn && core_cpu_depthwise::supported(dw_any)) {
+        cnv = core_cpu_depthwise::conv1d(ctx0, cnv, ggml_reshape_2d(ctx0, dw_any, K, d), (K - 1) / 2, (K - 1) / 2);
+    } else {
+        ggml_tensor* dw_w_f32 = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
+        ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
+        cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv)); // (d, T) → (T, d)
+        cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
+        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (K - 1) / 2, 0, 1, 1);
+        cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        cnv = ggml_reshape_2d(ctx0, cnv, d, T);
+    }
     cnv = ggml_add(ctx0, cnv, ggml_reshape_2d(ctx0, e.conv_dw_b, d, 1));
 
     cnv = ggml_norm_affine(ctx0, cnv, e.conv_ln_w, e.conv_ln_b, eps); // conv_norm_type=layer_norm
@@ -1000,6 +1005,7 @@ static ggml_cgraph* gigaam_build_graph_encoder(gigaam_context* ctx, int T_mel, b
     ggml_set_input(pos);
 
     core_conformer::BlockParams bp = {};
+    bp.cpu_attn = core_conformer::fc_cpu_ops(ctx->backend); // here only the depthwise convolution
     bp.d = (int)hp.d_model;
     bp.n_heads = (int)hp.n_heads;
     bp.head_dim = (int)hp.head_dim;

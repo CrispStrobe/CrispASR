@@ -720,7 +720,7 @@ suffixes.
 - `CRISPASR_FC_PW_Q8`
 - `CRISPASR_FC_TILED_ATTN`
 - `CRISPASR_FC_TILED_BLOCK`
-- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders, Cohere Transcribe, Nemotron, FireRedASR and wav2vec2 with the graph the GPU backends use
+- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders, Cohere Transcribe, Nemotron, FireRedASR, GigaAM, Sidon and wav2vec2 with the graph the GPU backends use
 - `CRISPASR_FC_WINDOWED_ATTN`
 - `CRISPASR_FC_WINDOW_BLOCK`
 
@@ -1512,8 +1512,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   `196·T²` bytes for the shipped model — 58 MiB at `T=557`, 1.64 GiB at the 3000-frame cap) fits
   `CRISPASR_SIDON_RPE_BUDGET_MB`, and `bucket-direct` otherwise. AUTO exists because `expand` measured **2.7×
   faster in the predictor** on the #416 reporter's GTX 1660 SUPER (213.80 ms vs 575.25 ms at `T=557`, same
-  file and binary). AUTO stays off on CPU: that speedup is one device's measurement and CPU behaviour is
-  left exactly as it was. An explicit value is honoured as given and never auto-overridden — it is the #416
+  file and binary). On a CPU, unset means none of the three but the whole attention as one operation
+  (`core/cpu_relpos_attention.h`; `CRISPASR_FC_CPU_OPS=0` turns it off). An explicit value is honoured as given and never auto-overridden — it is the #416
   bisection handle. The decision table is unit-locked in `tests/test-sidon-rpe-gates.cpp`.
 - `CRISPASR_SIDON_RPE_BUDGET_MB` — AUTO's budget in MiB for `expand`'s extra transient footprint (default
   `256`, which admits `expand` up to `T≈1170`, ~23 s of audio). `0` disables AUTO, pinning `bucket-direct`.
