@@ -30,6 +30,7 @@ import tempfile
 import time
 import unicodedata
 import wave
+from pathlib import Path
 
 SENTENCES = {
     "en": [
@@ -94,12 +95,22 @@ def distance(a, b):
     return row[-1]
 
 
+def disclosures(lang):
+    """What CrispASR may say before the text: that the speech is artificial."""
+    header = Path(__file__).resolve().parent.parent / "src" / "core" / "ai_disclosure.h"
+    source = header.read_text(encoding="utf-8") if header.exists() else ""
+    texts = {tags.split()[0]: text for tags, text in re.findall(r'\{" (.+?) ", "(.+?)"\}', source)}
+    return re.findall(r'return "([A-Z].+?)";', source)[:1] + [texts[k] for k in [lang[:2]] if k in texts]
+
+
 def errors(want, got, lang):
-    """Edits between the texts. A compound written in one or two words is no error."""
-    a, b = normalize(want, lang), normalize(got, lang)
-    if "".join(a) == "".join(b):
-        return 0, len(a)
-    return distance(a, b), len(a)
+    """Edits between the texts. A compound written in one or two words is no error, nor is the AI disclosure."""
+    n, b, best = len(normalize(want, lang)), normalize(got, lang), None
+    for said in [want] + [f"{d} {want}" for d in disclosures(lang)]:
+        a = normalize(said, lang)
+        e = 0 if "".join(a) == "".join(b) else distance(a, b)
+        best = e if best is None else min(best, e)
+    return min(best, n) if not b else best, n
 
 
 def seconds(path):

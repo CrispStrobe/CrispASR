@@ -2238,7 +2238,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
         }
         crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
-        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
+        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                      params.cjk_length_split);
         const bool show_timestamps =
             !params.no_timestamps &&
             (params.output_srt || params.output_vtt || params.max_len > 0 || params.print_colors || params.diarize);
@@ -2877,7 +2878,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             }
             crispasr_translate_segments(seg_tr, slice_segs, &tr_hist);
 
-            auto disp = crispasr_make_disp_segments(slice_segs, params.max_len, params.split_on_punct);
+            auto disp = crispasr_make_disp_segments(slice_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                    params.cjk_length_split);
 
             // Print SRT entries progressively to stdout
             for (const auto& d : disp) {
@@ -2949,7 +2951,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
                 crispasr::translate_history redo_hist(tr_hist.max_pairs(), tr_hist.max_chars());
                 crispasr_translate_segments(seg_tr, all_segs, &redo_hist);
             }
-            auto disp_all = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
+            auto disp_all = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct,
+                                                        params.split_cjk, params.cjk_length_split);
 
             // #311: fail before writing output files if required word timestamps are missing.
             if (int rc = crispasr_strict_check_words(all_segs, crispasr_compute_strict_reqs(params).words, fname_inp,
@@ -3025,7 +3028,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
     }
     crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
-    const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
+    const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                  params.cjk_length_split);
 
     const bool show_timestamps = !params.no_timestamps && (params.output_srt || params.output_vtt ||
                                                            params.max_len > 0 || params.print_colors || params.diarize);
@@ -3563,7 +3567,8 @@ static int crispasr_run_ensemble(const whisper_params& params) {
             consensus_segs.push_back(std::move(seg));
         }
 
-        const auto disp = crispasr_make_disp_segments(consensus_segs, params.max_len, params.split_on_punct);
+        const auto disp = crispasr_make_disp_segments(consensus_segs, params.max_len, params.split_on_punct,
+                                                      params.split_cjk, params.cjk_length_split);
         const bool show_timestamps =
             !params.no_timestamps && (params.output_srt || params.output_vtt || params.max_len > 0 || params.diarize);
         crispasr_print_stdout(disp, show_timestamps);
@@ -4327,6 +4332,23 @@ int crispasr_run_backend(const whisper_params& params_in) {
             }
             backend_name = routed;
             params.backend = routed;
+        }
+    }
+
+    // Every piper voice speaks one language, and the default one is American: it read German with English
+    // sounds. An explicit voice file stays as it is.
+    if (model_is_auto && backend_name == "piper" && !params.language.empty() && params.language != "auto" &&
+        params.language.compare(0, 2, "en") != 0) {
+        if (params.language.compare(0, 2, "de") == 0) {
+            params.model = "piper-de_DE-thorsten-medium-f16.gguf";
+            if (!params.no_prints)
+                fprintf(stderr, "crispasr: -l %s with --backend piper — using the voice %s\n", params.language.c_str(),
+                        params.model.c_str());
+        } else {
+            fprintf(stderr,
+                    "crispasr: warning: piper has no default voice for '%s'; the English one will be hard to "
+                    "understand. Pass a voice of that language with -m.\n",
+                    params.language.c_str());
         }
     }
 
@@ -7273,7 +7295,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
         }
 
         // Build display segments.
-        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct);
+        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct, params.split_cjk, params.cjk_length_split);
 
         // Print to stdout.
         const bool show_timestamps =

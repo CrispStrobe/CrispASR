@@ -277,3 +277,83 @@ TEST_CASE("#667 duration-capped Japanese cues snap earlier to avoid mid-word spl
             CHECK(cue.t1 - cue.t0 <= 800);
     }
 }
+
+namespace {
+
+// #771: one segment (Cohere v2 returns a whole recording as one) with English, French and Japanese, word times
+// without pauses. Words are the whitespace-separated pieces; CJK text is one word per character.
+crispasr_segment mixed_segment() {
+    crispasr_segment seg;
+    seg.text = "On previous servers, when I would go to the mechanics, I would never pay. "
+               "Je suis allé au marché ce matin pour acheter des fruits et des légumes frais. "
+               "今日は朝から雨が降っていたので駅まで歩いて行くのはとても大変でしたが友達と会えて嬉しかったです。";
+    int64_t t = 0;
+    size_t i = 0;
+    while (i < seg.text.size()) {
+        const unsigned char c = (unsigned char)seg.text[i];
+        if (c == ' ') {
+            ++i;
+            continue;
+        }
+        size_t j = i;
+        if (c < 0x80) { // an ASCII / Latin word up to the next space
+            while (j < seg.text.size() && seg.text[j] != ' ')
+                ++j;
+        } else if ((c & 0xF0) == 0xE0) { // one CJK character (3 bytes)
+            j = i + 3;
+        } else { // Latin-1 letters inside French words: extend to the next space
+            while (j < seg.text.size() && seg.text[j] != ' ')
+                ++j;
+        }
+        seg.words.push_back({seg.text.substr(i, j - i), t, t + 12});
+        t += 12;
+        i = j;
+    }
+    seg.t1 = t;
+    return seg;
+}
+
+bool has_cue(const std::vector<crispasr_disp_segment>& cues, const std::string& text) {
+    for (const auto& cue : cues)
+        if (cue.text == text)
+            return true;
+    return false;
+}
+
+size_t cues_with_cjk(const std::vector<crispasr_disp_segment>& cues) {
+    size_t n = 0;
+    for (const auto& cue : cues)
+        n += core_transcript::has_unspaced_cjk(cue.text) ? 1 : 0;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("#771 non-CJK sentences of a mixed segment split at sentence ends only", "[unit][output][issue-771]") {
+    const auto cues = crispasr_make_disp_segments({mixed_segment()}, 0, true);
+    // the English and French sentences stay whole (they were cut near 42 characters)
+    CHECK(has_cue(cues, "On previous servers, when I would go to the mechanics, I would never pay."));
+    CHECK(has_cue(cues, "Je suis allé au marché ce matin pour acheter des fruits et des légumes frais."));
+    // the Japanese sentence (55 characters, no clause marks) still gets the CJK 42-character target
+    CHECK(cues_with_cjk(cues) == 2);
+}
+
+TEST_CASE("#771 --no-cjk-length-split keeps CJK rules without the 42-character target", "[unit][output][issue-771]") {
+    const auto cues = crispasr_make_disp_segments({mixed_segment()}, 0, true, true, false);
+    CHECK(has_cue(cues, "On previous servers, when I would go to the mechanics, I would never pay."));
+    CHECK(cues_with_cjk(cues) == 1);
+}
+
+TEST_CASE("#771 --no-split-cjk turns the CJK rules off", "[unit][output][issue-771]") {
+    const auto cues = crispasr_make_disp_segments({mixed_segment()}, 0, true, false, true);
+    CHECK(has_cue(cues, "On previous servers, when I would go to the mechanics, I would never pay."));
+    CHECK(cues_with_cjk(cues) == 1);
+}
+
+TEST_CASE("#771 CJK-only segments keep their rules", "[unit][output][issue-771]") {
+    crispasr_segment seg;
+    seg.text = "今日は朝から雨が降っていたので駅まで歩いて行くのはとても大変でしたが友達と会えて嬉しかったです。";
+    seg.t1 = 600; // text-only timing: a zero-duration segment cannot be split into timed cues
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    CHECK(cues.size() >= 2);
+}

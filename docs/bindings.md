@@ -294,7 +294,8 @@ agent speaks), `backchannel` (such a reaction of the agent would fit), `filler` 
 ended a while ago and the agent is still silent), `user_laugh`, `raised_voice`, `whisper`,
 `filled_pause`. The rules are the authors' own and their thresholds come from the file; keyword
 options change them, as in `TurnDetector(path, eot_threshold=0.5)`. In C this is
-`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. Over the network, the
+`crispasr_turns_*` in `include/crispasr.h`, which also lists the options. `crispasr --turns` shows
+the events of a [recording](cli.md#turn-taking---turns-764). Over the network, the
 server's `/v1/realtime` does the same:
 [`semantic_vad`](server.md#turns-decided-by-a-model-semantic_vad).
 

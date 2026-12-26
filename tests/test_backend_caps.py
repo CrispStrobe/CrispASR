@@ -154,6 +154,14 @@ class TestVoiceCloningSessionDispatch(unittest.TestCase):
             self.assertIn(f'params.language == "{language}"', run_source[route:resolve])
             self.assertIn(f'routed = "{backend}"', run_source[route:resolve])
 
+    def test_piper_german_selects_a_german_voice_before_download(self):
+        run_source = (REPO / "examples" / "cli" / "crispasr_run.cpp").read_text(encoding="utf-8")
+        voice = "piper-de_DE-thorsten-medium-f16.gguf"
+        route = run_source.index(f'params.model = "{voice}"')
+        self.assertIn("crispasr_resolve_model_cli", run_source[route:])
+        registry = (REPO / "src" / "crispasr_model_registry.cpp").read_text(encoding="utf-8")
+        self.assertIn(f'{{"piper", "{voice}"', registry)
+
     def test_pocket_tts_french_preview_keeps_all_24_layers(self):
         converter = (REPO / "models" / "convert-pocket-tts-to-gguf.py").read_text(encoding="utf-8")
         self.assertIn('lang == "french_24l"', converter)

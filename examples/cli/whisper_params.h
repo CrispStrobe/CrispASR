@@ -27,6 +27,8 @@ struct whisper_params {
     int32_t max_context = -1;
     int32_t max_len = 0;
     bool split_on_punct = false;
+    bool split_cjk = true;        // --no-split-cjk: no CJK subtitle rules (clause / 42-char / 8 s breaks)
+    bool cjk_length_split = true; // --no-cjk-length-split: CJK rules without the implicit 42-character target
     int32_t best_of = whisper_full_default_params(CRISPASR_SAMPLING_GREEDY).greedy.best_of;
     int32_t beam_size = -1; // -1 = greedy; beam search only when explicitly set via -bs N
     int32_t audio_ctx = 0;
@@ -141,6 +143,13 @@ struct whisper_params {
     // MT-Sidon only: restore all speakers in one batched predictor pass
     // (old Python Sidon serial_speakers=false; faster, K x activation VRAM).
     bool mtsidon_batch_speakers = false;
+
+    // Turn-taking (#764). --turns prints when a voice agent should answer or
+    // stop, from the user's (left) and the agent's (right) channel. Runs the
+    // Euphon VAD-R model alone, no ASR model.
+    bool turns = false;
+    std::string turns_format;               // "text" (default) or "json", one object per line
+    std::vector<std::string> turns_options; // NAME=NUMBER for crispasr_turns_set_option
 
     // Pitch (F0) estimation. --pitch routes to the pitch dispatcher
     // (crispasr_pitch_cli) BEFORE any transcribe backend is built; the model

@@ -71,6 +71,30 @@ Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac
   and 30 seconds of tests. They are one job now (`windows-live.yml`) with the compiler cache, which
   `.github/actions/ccache` now also sets up on Windows. Not run yet; the cache is first saved on `main`.
 
+## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
+
+More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the spoken AI disclosure as errors.
+
+- **KittenTTS** could not be understood (110 of 110 words wrong). It spoke with Kokoro's `af_heart` instead of its
+  own voice, and with misaki's phoneme alphabet where it was trained on espeak's. Two symbols were missing from the
+  converted table; they are added on load. Now 3 of 110. The phoneme part also fixes the C ABI and the bindings.
+- **Parler TTS** sampled from the whole vocabulary. The original's generation config names no `top_k`, which means
+  Transformers' default of 50. 59 → 5 errors in 99 words. `--top-k` sets it.
+- **The last activation of the vocoder in Piper, FastPitch, SpeechT5 and Raon** had the slope 0.1 of the other
+  layers; the originals use 0.01 (it is in Piper's ONNX files, NeMo, Transformers and SpeechBrain). The words
+  stayed readable, but the waveform had a constant offset and a wrong level, for FastPitch almost twice as loud.
+  SpeechT5's correlation with the original's vocoder, same frames: 0.979 → 0.9999. BananaMind really uses 0.1. Raon is
+  not tested (non-commercial weights).
+- **Piper `-m auto -l de`** read German with the American voice (110 of 102 words wrong). It now takes
+  `de_DE-thorsten-medium`: 2 of 102. Languages without a default voice get a warning.
+- **Piper crashed** on a language espeak does not know, such as `de-DE`; it now takes `de`. `-l en` keeps the accent
+  a voice was trained with (espeak's plain "en" is British).
+- **Kokoro and FireRedTTS3 in the server** ignored the language of a request and used the one from the start.
+- **Security: text of a Piper request could run as a shell command** where espeak-ng is installed as a program
+  but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
+  Both now start the program without a shell, as Zonos already did.
+- Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
 ## 2026-12-25 — Mel features three times faster, same bits
 
 `core_mel` multiplied every frame by the full mel filterbank, about 98% of it zeros. It now skips the zeros on
@@ -245,7 +269,8 @@ agent is playing, and report end of turn, interruptions, short responses and the
 rules and thresholds. `/v1/realtime` uses them when a client asks for `turn_detection` `semantic_vad` by
 `session.update`: a turn ends when the model says so instead of after a fixed silence, and a short response over the
 agent (`agent_audio` in the append message) opens none. The default stays as it was. Go, Rust,
-Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. Not in the CLI.
+Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. On the command line, `crispasr --turns`
+prints the events of a recording with the user left and the agent right.
 
 **The bindings** are tested against a library with fixed answers (`tests/fixtures/wrapper-turns.c`). With the real Q8_0
 model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python; JavaScript has
