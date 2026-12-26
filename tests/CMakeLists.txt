@@ -2454,6 +2454,15 @@ catch_discover_tests(test-core-lstm-nodes
     PROPERTIES LABELS "unit;kokoro"
 )
 
+# ─── test-phoneme-split — where Kokoro divides a text it cannot take at once. No model. ─
+add_executable(test-phoneme-split test-phoneme-split.cpp)
+target_include_directories(test-phoneme-split PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-phoneme-split PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-phoneme-split
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
 # ─── test-kokoro-params — Catch2 unit tests for kokoro_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-kokoro-params

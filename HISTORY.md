@@ -13,7 +13,11 @@
 
 - **Abort**: a sentence of more than about 400 phonemes ended the process, over the C ABI the caller's too, because the
   graph had room for 65,536 nodes. It is now sized by the text (`core_lstm::bidir_max_nodes`); 28 seconds from one
-  sentence, read back without an error. More than 510 phonemes are still refused: the model has no more positions.
+  sentence, read back without an error.
+- **Long texts**: more than 510 phonemes gave no audio over the C ABI (bindings, browser), and could in the CLI too, which
+  divides by characters. `kokoro_synthesize_phonemes` now divides at sentences, then clauses, commas and words
+  (`src/core/phoneme_split.h`), and joins the audio. A paragraph of eight sentences and a 96-word sentence without a
+  comma, read back with Whisper base Q8_0: Kokoro 1 and 0 wrong words of 135 and 96, KittenTTS 0 and 2.
 - **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
 - Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
 

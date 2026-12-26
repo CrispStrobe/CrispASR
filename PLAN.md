@@ -51,15 +51,16 @@ In this order. Other lanes stay with the sessions that hold them.
   contain both.
 - [x] **WEB03 — Memory in the browser: Kokoro (done 2026-12-26).** 863 MiB instead of
   2.9 GiB; HISTORY has the numbers.
-- [ ] **TTS10 — Stages that run more than once (next, claimed 2026-12-26, branch
-  `claude/lucid-gates-0j00hn`).** Kokoro ran some 16 times per sentence. Count the
-  graph runs per stage in the other speech models with a stage extractor, starting
-  with those that share its shape (StyleTTS-like, `*_run_*(…, stage_name)`).
-  **DoD:** each checked by count, the repeats gone with the same audio to the bit.
-- [ ] **TTS11 — Kokoro: texts of more than 510 phonemes over the C ABI (P2).** They
-  return no audio. The CLI splits texts; a paragraph in the browser demo does not
-  get that. Split at sentences, then clauses, and join.
-  **DoD:** a paragraph read back over the C ABI and in the browser build.
+- [x] **TTS10 — Stages that run more than once (done 2026-12-26).** By reading the
+  code of every model with named stages: only Kokoro's synthesis called stages that
+  call each other. The others use theirs in the diff harness and tests only.
+- [x] **TTS11 — Kokoro: texts of more than 510 phonemes (done 2026-12-26).** Divided
+  and joined in the runtime, for every caller; HISTORY has the read-back.
+- [ ] **WEB04 — Memory: the schedulers of the other models (next, claimed 2026-12-26,
+  branch `claude/lucid-gates-0j00hn`).** MOSS-TTS-Local reserves 262,144 nodes and as
+  many in its codec; KugelAudio, MOSS-TTS, OmniASR, Parler, SpeechT5 and VibeVoice
+  65,536. Size them by their largest graph, as Kokoro's now is.
+  **DoD:** the bound derived and tested per model, the memory before and after.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

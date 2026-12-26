@@ -37,6 +37,7 @@
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (FASTCONV kernel bake)
 #include "core/gguf_loader.h"
 #include "core/lstm.h"
+#include "core/phoneme_split.h"
 #include "core/parallel_for.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -3233,11 +3234,37 @@ extern "C" float* kokoro_synthesize_phonemes(struct kokoro_context* ctx, const c
         fprintf(stderr, "kokoro: empty phoneme tokenisation for '%s'\n", phonemes);
         return nullptr;
     }
+    // BERT has positions for 512 tokens, two of them padding: divide longer texts at
+    // sentences, clauses or words and join the audio.
+    const size_t limit = ctx->hp.plbert_max_pos > 2 ? ctx->hp.plbert_max_pos - 2 : 1;
+    std::vector<int> strength((size_t)n_ids);
+    for (int i = 0; i < n_ids; i++)
+        strength[(size_t)i] = core_phoneme_split::break_after(ctx->vocab.id_to_token[(size_t)ids[i]]);
+    const std::vector<size_t> ends = core_phoneme_split::piece_ends(strength, limit);
+    if (ends.size() > 1 && ctx->params.verbosity >= 1)
+        fprintf(stderr, "kokoro: %d phonemes, synthesizing in %zu parts\n", n_ids, ends.size());
+
+    float* audio = nullptr;
     int n_audio = 0;
-    float* audio = kokoro_run_audio(ctx, ids, n_ids, &n_audio);
+    size_t start = 0;
+    for (const size_t end : ends) {
+        int n = 0;
+        float* part = kokoro_run_audio(ctx, ids + start, (int)(end - start), &n);
+        start = end;
+        // Text left out without a word would be worse than no audio.
+        float* joined = part && n > 0 ? (float*)std::realloc(audio, ((size_t)n_audio + n) * sizeof(float)) : nullptr;
+        if (!joined) {
+            std::free(part);
+            std::free(audio);
+            std::free(ids);
+            return nullptr;
+        }
+        audio = joined;
+        std::memcpy(audio + n_audio, part, (size_t)n * sizeof(float));
+        n_audio += n;
+        std::free(part);
+    }
     std::free(ids);
-    if (!audio || n_audio <= 0)
-        return nullptr;
     if (out_n_samples)
         *out_n_samples = n_audio;
     return audio;
