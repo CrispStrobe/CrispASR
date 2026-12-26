@@ -4254,6 +4254,15 @@ catch_discover_tests(test-boundary-casing
     PROPERTIES LABELS "unit;cohere_v2;issue-746"
 )
 
+# ─── test-thread-object — thread_local objects that MinGW does not destroy too late
+add_executable(test-thread-object test-thread-object.cpp)
+target_include_directories(test-thread-object PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-thread-object PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-thread-object
+    TEST_SPEC "[thread-object]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
 # ctc_forced_align() emits t0==t1==0 for out-of-vocab words and for words the
 # Viterbi path never visits, inside a SUCCESSFUL return. Nothing checked for it.
@@ -7062,6 +7071,14 @@ add_test(NAME test-release-workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_release_workflow.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(test-release-workflow PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
+# A thread_local object with a destructor corrupts the heap with MinGW (src/core/thread_object.h).
+add_test(NAME test-thread-local
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_thread_local.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-thread-local PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 

@@ -11,6 +11,7 @@
 // vocab=131072). No biases anywhere.
 
 #include "voxtral.h"
+#include "core/thread_object.h"
 
 #include "voxtral_tekken_vocab.h" // #338/#472 active-vocabulary bound + pre-tokenizer
 #include "core/gpu_layers.h"
@@ -508,8 +509,10 @@ static void voxtral_fft(float* in, int N, float* out) {
 // and needs 4*N slots, so we wrap it here with a local scratch vector
 // that copies the input and discards any writes.
 static void voxtral_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)

@@ -27,6 +27,7 @@
 //   prefix_conditioner.*               conditioning weights
 
 #include "zonos_tts.h"
+#include "core/thread_object.h"
 #include "core/attention.h"
 #include "core/dac_decoder.h"
 #include "core/ffn.h"
@@ -1396,7 +1397,8 @@ static void tensor_get_row_f32(ggml_tensor* t, int row_idx, float* out, int row_
     } else {
         // §176g: single-row quantized fetch — O(row_size) not O(vocab × row_size).
         const size_t row_bytes = ggml_row_size(t->type, row_size);
-        static thread_local std::vector<uint8_t> raw_buf;
+        static thread_local core_tls::object<std::vector<uint8_t>> tls_raw_buf;
+        std::vector<uint8_t>& raw_buf = *tls_raw_buf;
         if (raw_buf.size() < row_bytes)
             raw_buf.resize(row_bytes);
         ggml_backend_tensor_get(t, raw_buf.data(), (size_t)row_idx * row_bytes, row_bytes);

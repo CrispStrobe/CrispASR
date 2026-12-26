@@ -8,6 +8,7 @@
 // Model: TransWithAI/Whisper-Vad-EncDec-ASMR-onnx converted to GGUF.
 
 #include "crispasr_vad_encdec.h"
+#include "core/thread_object.h"
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -183,7 +184,10 @@ static void wvad_fft(float* in, int N, float* out) {
 }
 
 static void wvad_fft_wrap(const float* in, int N, float* out) {
-    static thread_local std::vector<float> si, so;
+    static thread_local core_tls::object<std::vector<float>> tls_si;
+    static thread_local core_tls::object<std::vector<float>> tls_so;
+    std::vector<float>& si = *tls_si;
+    std::vector<float>& so = *tls_so;
     if ((int)si.size() < 4 * N)
         si.assign(4 * N, 0);
     if ((int)so.size() < 8 * N)

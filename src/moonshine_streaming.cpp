@@ -12,6 +12,7 @@
 //  - Encoder/decoder may have different hidden sizes (small/medium)
 
 #include "moonshine_streaming.h"
+#include "core/thread_object.h"
 #include "core/beam_decode.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
@@ -1318,7 +1319,8 @@ extern "C" const char* moonshine_streaming_token_text(struct moonshine_streaming
         return "";
     // moonshine-streaming uses the same shared moonshine tokenizer as moonshine.
     // Single-id detokenize via token_to_piece (returns empty for special tokens).
-    static thread_local std::string scratch;
+    static thread_local core_tls::object<std::string> tls_scratch;
+    std::string& scratch = *tls_scratch;
     scratch = ctx->tokenizer.token_to_piece(id);
     return scratch.c_str();
 }

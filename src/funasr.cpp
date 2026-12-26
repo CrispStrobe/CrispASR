@@ -5,6 +5,7 @@
 // dumper at tools/reference_backends/funasr.py exactly.
 
 #include "funasr.h"
+#include "core/thread_object.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -1057,7 +1058,8 @@ static std::string funasr_decode_token(const funasr_vocab& v, int id) {
         return "";
     const std::string& s = v.id_to_token[(size_t)id];
     // Build the reverse byte_decoder lazily.
-    static thread_local std::unordered_map<int, unsigned char> dec;
+    static thread_local core_tls::object<std::unordered_map<int, unsigned char>> tls_dec;
+    std::unordered_map<int, unsigned char>& dec = *tls_dec;
     if (dec.empty()) {
         const auto& enc = core_bpe::byte_encoder();
         for (int b = 0; b < 256; b++)
@@ -2112,7 +2114,8 @@ static std::string funasr_transcribe_impl(funasr_context* ctx, const float* pcm,
             }
             for (auto& p : probs)
                 p /= sum;
-            static thread_local std::mt19937 rng(std::random_device{}());
+            static thread_local core_tls::object<std::mt19937> tls_rng;
+            std::mt19937& rng = tls_rng.get([] { return std::mt19937(std::random_device{}()); });
             std::discrete_distribution<int> dist(probs.begin(), probs.end());
             return dist(rng);
         }
@@ -2517,7 +2520,8 @@ extern "C" void funasr_result_free(funasr_result* r) {
 extern "C" const char* funasr_token_text(funasr_context* ctx, int id) {
     if (!ctx || id < 0 || id >= (int)ctx->vocab.id_to_token.size())
         return "";
-    static thread_local std::string buf;
+    static thread_local core_tls::object<std::string> tls_buf;
+    std::string& buf = *tls_buf;
     buf = funasr_decode_token(ctx->vocab, id);
     return buf.c_str();
 }

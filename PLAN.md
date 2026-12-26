@@ -305,6 +305,8 @@ No external draft weights are included or fetched.
   5. ggml's CPU RoPE prepares sine and cosine for all channels although only `n_dims` are
      turned, and reads `freq_factors` past its end when a tensor has more. Fix after the
      ggml merge above. **DoD:** same bits, a test with fewer turned channels.
+     In the same commit: `core_tls::object` for the six `thread_local` vectors in `ops.cpp` and
+     `sgemm.cpp` (HISTORY, 2026-12-26, heap corruption with MinGW).
   6. The same for English: the Nano head has 14 hours of audiobooks and is 256 wide. More
      varied speech, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
 - [ ] Measure channels-first convolutions and K/V views on Arm.

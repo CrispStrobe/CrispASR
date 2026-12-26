@@ -18,6 +18,7 @@
 // tests/test_qwen3_audio_tower.cpp.
 
 #include "crisp_audio.h"
+#include "core/thread_object.h"
 
 #include "core/gguf_loader.h"
 #include "core/mel.h"
@@ -207,8 +208,10 @@ void crisp_audio_fft_recursive(float* in, int N, float* out) {
 }
 
 void crisp_audio_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)

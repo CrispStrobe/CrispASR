@@ -29,6 +29,7 @@
 #define _USE_MATH_DEFINES
 
 #include "cosyvoice3_tts.h"
+#include "core/thread_object.h"
 
 #include "cosyvoice3_prompt_policy.h" // #334 min/max token-per-text laws
 
@@ -783,7 +784,8 @@ std::vector<float> cv3_compute_s3tok_log_mel(const float* pcm_16k, int n_samples
     constexpr int kHop = 160;
     constexpr int kNMels = 128;
 
-    static thread_local std::vector<float> hann;
+    static thread_local core_tls::object<std::vector<float>> tls_hann;
+    std::vector<float>& hann = *tls_hann;
     if ((int)hann.size() != kNFft) {
         hann.resize(kNFft);
         for (int i = 0; i < kNFft; i++) {
@@ -791,7 +793,8 @@ std::vector<float> cv3_compute_s3tok_log_mel(const float* pcm_16k, int n_samples
         }
     }
 
-    static thread_local std::vector<float> mel_fb;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb;
+    std::vector<float>& mel_fb = *tls_mel_fb;
     if (mel_fb.empty()) {
         mel_fb = core_mel::build_slaney_fb(kSampleRate, kNFft, kNMels, /*fmin*/ 0.0f, /*fmax*/ 8000.0f,
                                            core_mel::FbLayout::MelsFreqs);

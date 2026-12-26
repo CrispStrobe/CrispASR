@@ -8,6 +8,19 @@
   It runs now; locally the transcripts agree.
 - The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
 
+## 2026-12-26 — Windows with MinGW: heap corruption when a thread ended
+
+- The live translation test on Windows sometimes ended with 0xC0000374 after correct output. MinGW frees the
+  `thread_local` storage of a thread before it runs the destructors in it, so on every thread but the main one a
+  `thread_local std::vector` freed a pointer read from freed memory. The released Windows builds use MSVC and are not
+  affected.
+- `src/core/thread_object.h` holds such objects now, in 52 places; `tests/test_thread_local.py` keeps new ones out.
+  Checked with a MinGW build under Wine with heap warnings: 8 bad frees before, none after (with ggml's own six
+  vectors changed as well, which follows with the next ggml pin).
+- Not covered: `examples/server/httplib.h`, which keeps some regular expressions per thread.
+- To repeat: build with `x86_64-w64-mingw32-g++-posix`, start Wine with `env -i` and `WINEDEBUG=warn+heap`, and look
+  for the block `FEEEFEEEFEEEFEE6`.
+
 ## 2026-12-26 — Voxtral TTS and MOSS-TTS-Local: packed weights on CPU
 
 ggml has faster matrix kernels for weights in its own packed layouts. Cohere Transcribe 2 has used them since

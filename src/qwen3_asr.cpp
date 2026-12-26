@@ -13,6 +13,7 @@
 // See qwen3-asr-todo.md for the full plan.
 
 #include "qwen3_asr.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/cpu_exact_rows.h"
 #include "core/quant_bcast.h"
@@ -661,8 +662,10 @@ static void qwen3_asr_fft(float* in, int N, float* out) {
 // ~4N extra floats past the input pointer). Wrap it to match core_mel's
 // const-input FftR2C signature, same trick as voxtral / voxtral4b.
 static void qwen3_asr_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)

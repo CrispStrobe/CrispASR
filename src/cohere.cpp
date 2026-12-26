@@ -8,6 +8,7 @@
 // Tensor naming follows export_gguf.py / cohere-arch.h.
 
 #include "cohere.h"
+#include "core/thread_object.h"
 #include "core/crispasr_env.h"
 #include "core/sched_prof.h"
 #include "cohere-arch.h"
@@ -1439,13 +1440,12 @@ static void ct_f16_to_f32(const uint16_t* src, float* dst, int n) {
 #endif
 }
 
-// Thread-local F32 buffer for on-the-fly F16→F32 weight conversion.
-// Grows to max weight tensor size (~26 MB for enc ffn); never freed.
-static thread_local std::vector<float> tl_w_buf;
-
 // Convert an F16 ggml_tensor's data to F32 in tl_w_buf; return pointer.
 // Valid until the next call to ct_tensor_f32() on the same thread.
 static const float* ct_tensor_f32(const ggml_tensor* t) {
+    // Grows to max weight tensor size (~26 MB for enc ffn); freed when the thread ends.
+    static thread_local core_tls::object<std::vector<float>> tls_w_buf;
+    std::vector<float>& tl_w_buf = *tls_w_buf;
     int n = (int)ggml_nelements(t);
     if ((int)tl_w_buf.size() < n)
         tl_w_buf.resize(n);
