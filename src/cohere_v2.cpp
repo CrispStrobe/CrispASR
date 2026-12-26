@@ -3546,7 +3546,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->params = params;
     c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     // Auto-selection can return a second CPU backend with ggml's default thread count.
     if (!c->backend || core_cpu_backend::is_cpu(c->backend)) {
         ggml_backend_free(c->backend);

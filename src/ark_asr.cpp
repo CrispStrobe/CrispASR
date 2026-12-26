@@ -329,7 +329,7 @@ extern "C" struct ark_asr_context* ark_asr_init_from_file(const char* path_model
     // CRISPASR_ARKASR_CPU=1. CUDA/other GPUs not yet validated.
     const bool force_cpu = std::getenv("CRISPASR_ARKASR_CPU") != nullptr;
     if (params.use_gpu && !force_cpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
         if (!ctx->backend) {
             ctx->backend = ctx->backend_cpu;
         } else if (params.verbosity >= 1) {

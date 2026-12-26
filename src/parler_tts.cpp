@@ -772,7 +772,7 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     // Pass 2: allocate backend buffer and load weights
     ctx->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     if (core_cpu_backend::is_cpu(ctx->backend))
@@ -2253,8 +2253,8 @@ void parler_tts_free(struct parler_tts_context* ctx) {
 }
 
 void parler_tts_set_n_threads(struct parler_tts_context* ctx, int n_threads) {
-    if (ctx && ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+    if (ctx)
+        core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperature) {

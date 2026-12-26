@@ -329,7 +329,7 @@ struct hft_transformer_ctx* hft_transformer_init_from_file(const char* path, str
     //   * CRISPASR_HFT_NO_GPU=1 — forces CPU whatever the caller asked for, so
     //     an A/B can run both arms from one binary without a code change.
     const bool no_gpu = crispasr_env::get("CRISPASR_HFT_NO_GPU") != nullptr || !params.use_gpu;
-    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend();
+    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (!ctx->backend) {

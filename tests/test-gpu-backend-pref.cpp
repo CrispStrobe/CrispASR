@@ -14,6 +14,7 @@
 
 #include "core/gpu_backend_pref.h"
 #include "core/backend_validation.h"
+#include "core/ggml_cpu_backend.h"
 #include "core/metal_pipeline_cache_policy.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -42,7 +43,7 @@ bool have_gpu_device() {
 TEST_CASE("gpu-backend-pref: cpu short-circuits to the CPU backend", "[unit]") {
     unsetenv("CRISPASR_GPU_PREF_CPU_LEGACY");
     crispasr_set_gpu_backend_pref("cpu");
-    ggml_backend_t b = crispasr_init_gpu_backend();
+    ggml_backend_t b = crispasr_init_gpu_backend(0);
     REQUIRE(b != nullptr);
     // The whole point of the flag: no GPU backend, ever. Pre-fix this
     // returned ggml_backend_init_best() (Metal on Apple Silicon).
@@ -53,7 +54,7 @@ TEST_CASE("gpu-backend-pref: cpu short-circuits to the CPU backend", "[unit]") {
 TEST_CASE("gpu-backend-pref: legacy gate restores the pre-fix fall-through", "[unit]") {
     setenv("CRISPASR_GPU_PREF_CPU_LEGACY", "1", 1);
     crispasr_set_gpu_backend_pref("cpu");
-    ggml_backend_t b = crispasr_init_gpu_backend();
+    ggml_backend_t b = crispasr_init_gpu_backend(0);
     unsetenv("CRISPASR_GPU_PREF_CPU_LEGACY");
     REQUIRE(b != nullptr);
     if (have_gpu_device()) {
@@ -66,7 +67,7 @@ TEST_CASE("gpu-backend-pref: legacy gate restores the pre-fix fall-through", "[u
 TEST_CASE("gpu-backend-pref: CPU_LEGACY=0 still short-circuits (value-parsed)", "[unit]") {
     setenv("CRISPASR_GPU_PREF_CPU_LEGACY", "0", 1);
     crispasr_set_gpu_backend_pref("cpu");
-    ggml_backend_t b = crispasr_init_gpu_backend();
+    ggml_backend_t b = crispasr_init_gpu_backend(0);
     unsetenv("CRISPASR_GPU_PREF_CPU_LEGACY");
     REQUIRE(b != nullptr);
     REQUIRE(ggml_backend_is_cpu(b));
@@ -75,8 +76,63 @@ TEST_CASE("gpu-backend-pref: CPU_LEGACY=0 still short-circuits (value-parsed)", 
 
 TEST_CASE("gpu-backend-pref: empty pref still returns a backend", "[unit]") {
     crispasr_set_gpu_backend_pref("");
-    ggml_backend_t b = crispasr_init_gpu_backend();
+    ggml_backend_t b = crispasr_init_gpu_backend(0);
     REQUIRE(b != nullptr);
+    ggml_backend_free(b);
+}
+
+namespace {
+
+// How many threads `b` really computes with, asked from inside a graph.
+int threads_of(ggml_backend_t b) {
+    ggml_init_params ip = {ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true};
+    ggml_context* ctx = ggml_init(ip);
+    ggml_tensor* x = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
+    int seen = 0;
+    ggml_tensor* y = ggml_map_custom1(
+        ctx, x,
+        [](ggml_tensor*, const ggml_tensor*, int ith, int nth, void* out) {
+            if (ith == 0)
+                *static_cast<int*>(out) = nth;
+        },
+        GGML_N_TASKS_MAX, &seen);
+    ggml_cgraph* gf = ggml_new_graph(ctx);
+    ggml_build_forward_expand(gf, y);
+    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, b);
+    REQUIRE(buf != nullptr);
+    REQUIRE(ggml_backend_graph_compute(b, gf) == GGML_STATUS_SUCCESS);
+    ggml_backend_buffer_free(buf);
+    ggml_free(ctx);
+    return seen;
+}
+
+} // namespace
+
+TEST_CASE("gpu-backend-pref: the CPU fallback computes with the threads asked for", "[unit]") {
+    crispasr_set_gpu_backend_pref(have_gpu_device() ? "cpu" : "");
+    for (int n : {1, 2, 3}) {
+        ggml_backend_t b = crispasr_init_gpu_backend(n);
+        REQUIRE(ggml_backend_is_cpu(b));
+        REQUIRE(threads_of(b) == n);
+        ggml_backend_free(b);
+    }
+}
+
+TEST_CASE("cpu-backend: thread count at the start and for both backends later", "[unit]") {
+    ggml_backend_t a = core_cpu_backend::init(3);
+    ggml_backend_t b = core_cpu_backend::init(0);
+    REQUIRE(threads_of(a) == 3);
+    REQUIRE(threads_of(b) == GGML_DEFAULT_N_THREADS);
+    core_cpu_backend::set_n_threads_all(2, a, b);
+    REQUIRE(threads_of(a) == 2);
+    REQUIRE(threads_of(b) == 2);
+    core_cpu_backend::set_n_threads_all(0, a, b); // keeps the setting
+    REQUIRE(threads_of(a) == 2);
+    core_cpu_backend::set_n_threads_all(1, a, nullptr);
+    core_cpu_backend::set_n_threads_all(1, nullptr, b);
+    REQUIRE(threads_of(a) == 1);
+    REQUIRE(threads_of(b) == 1);
+    ggml_backend_free(a);
     ggml_backend_free(b);
 }
 

@@ -1,3 +1,20 @@
+## 2026-12-26 — `-t` did nothing for many models on CPUs; Qwen3-TTS twice as fast
+
+- **`-t` / `n_threads` without a GPU.** Many models keep two backends, one for the GPU and one for the CPU, and set the
+  thread count on the second. Without a GPU the first is a CPU backend too, does all the work, and kept ggml's default
+  of 4 threads: Qwen3-TTS kept 3.3 cores busy with `-t 1`, `-t 2` and `-t 4` alike (now 1.0, 1.9 and 3.3). More than 4
+  threads were never used, and fewer never respected. `crispasr_init_gpu_backend()` now takes the thread count, so a
+  new model cannot forget it; the setters for a running session reach both backends (`set_n_threads_all()`). The
+  CLI's default stays 4. Models that did set both are unchanged. Not measured one by one: the test asks the backend, from
+  inside a graph, how many threads it runs.
+- **Qwen3-TTS 0.6B Q8_0** (4 vCPUs with AMX, 6.6 to 7 s of speech): 97 to 42 ms per frame, the whole command 11.8 to 7.0 s,
+  one short sentence 2.6 to 1.8 s, 60 to 100 MiB more memory. Two changes:
+  - The matrices of the talker and the code predictor go to ggml's packed layout: plain 90, `CPU_REPACK` 53, AMX 42 ms.
+  - The code predictor copied its output matrix before each of 14 steps per frame, 4 ms in all. A CPU only needs the
+    pointer. The samples stay the same.
+- Read back with Qwen3-ASR, plain and packed: 0 and 3 errors in 220 English words, 2 and 1 in 204 German ones (two seeds,
+  voice "eric"). `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: the 1.7B models, voice cloning, ARM.
+
 ## 2026-12-26 — CI: regression backends share a build
 
 - Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for

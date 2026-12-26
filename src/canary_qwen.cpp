@@ -1296,7 +1296,7 @@ extern "C" struct canary_qwen_context* canary_qwen_init_from_file(const char* pa
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 

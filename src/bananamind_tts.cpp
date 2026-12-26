@@ -1348,7 +1348,7 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
     // backend. Keeping it would put two CPU backends in the scheduler and
     // silently drop params.n_threads (set_n_threads was applied to
     // backend_cpu, not to that one), so detect it and collapse back.
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (ctx->backend && ctx->backend != ctx->backend_cpu && core_cpu_backend::is_cpu(ctx->backend)) {
         ggml_backend_free(ctx->backend);
         ctx->backend = ctx->backend_cpu;

@@ -1583,8 +1583,8 @@ struct meanvc2_context* meanvc2_init_from_file(const char* path_model, struct me
     c->hp.block_size = params.block_size;
     c->rng.seed(params.seed);
 
-    c->backend_cpu = core_cpu_backend::init();
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend_cpu = core_cpu_backend::init(params.n_threads);
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }

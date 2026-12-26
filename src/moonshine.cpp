@@ -218,8 +218,9 @@ struct moonshine_context* moonshine_init_with_params(struct moonshine_init_param
     const core_backend_validation::Request required(std::getenv("CRISPASR_MOONSHINE_REQUIRE_BACKEND"),
                                                     std::getenv("CRISPASR_MOONSHINE_REQUIRE_DEVICE"));
     ctx->validate_backend = required.active();
-    ctx->backend = required.active() ? core_backend_validation::init(required, params.use_gpu)
-                                     : (params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu);
+    ctx->backend = required.active()
+                       ? core_backend_validation::init(required, params.use_gpu)
+                       : (params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu);
     if (!ctx->backend && required.active()) {
         moonshine_free(ctx);
         return nullptr;
@@ -1632,9 +1633,7 @@ void moonshine_set_n_threads(struct moonshine_context* ctx, int n_threads) {
         return;
     }
     ctx->n_threads = n_threads;
-    if (ctx->backend_cpu) {
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
-    }
+    core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 int moonshine_get_n_threads(struct moonshine_context* ctx) {

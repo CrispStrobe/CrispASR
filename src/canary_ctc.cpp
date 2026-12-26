@@ -652,9 +652,9 @@ static bool cc_load_model(cc_model& model, canary_ctc_vocab& vocab, const char* 
 // Backend selection
 // ===========================================================================
 
-static ggml_backend_t cc_pick_backend() {
-    ggml_backend_t b = crispasr_init_gpu_backend();
-    return b ? b : core_cpu_backend::init();
+static ggml_backend_t cc_pick_backend(int n_threads) {
+    ggml_backend_t b = crispasr_init_gpu_backend(n_threads);
+    return b ? b : core_cpu_backend::init(n_threads);
 }
 
 // ===========================================================================
@@ -674,7 +674,7 @@ extern "C" struct canary_ctc_context* canary_ctc_init_from_file(const char* path
     ctx->params = params;
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
-    ctx->backend = cc_pick_backend();
+    ctx->backend = cc_pick_backend(ctx->n_threads);
     // Always have a CPU fallback backend for ops the primary doesn't support.
     if (core_cpu_backend::is_cpu(ctx->backend)) {
         ctx->backend_cpu = ctx->backend;

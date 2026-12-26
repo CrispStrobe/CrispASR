@@ -2829,7 +2829,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend)
         c->backend = c->backend_cpu;
     c->gen_backend = params.gen_force_metal ? c->backend : c->backend_cpu;
@@ -3734,8 +3734,7 @@ extern "C" void kokoro_set_n_threads(struct kokoro_context* ctx, int n_threads) 
     if (!ctx || n_threads <= 0)
         return;
     ctx->n_threads = n_threads;
-    if (ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+    core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 // Runtime length-scale setter (PLAN #88). The duration-predictor

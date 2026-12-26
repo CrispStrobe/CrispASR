@@ -1153,7 +1153,7 @@ struct irodori_tts_context* irodori_tts_init_from_file(const char* path_model, s
         const char* e = std::getenv("CRISPASR_IRODORI_CPU");
         return e && *e && *e != '0';
     }();
-    ctx->backend = (params.use_gpu && !force_cpu) ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = (params.use_gpu && !force_cpu) ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (ctx->backend && core_cpu_backend::is_cpu(ctx->backend)) {
         ggml_backend_free(ctx->backend); // CPU-only build: keep the threaded instance
         ctx->backend = nullptr;

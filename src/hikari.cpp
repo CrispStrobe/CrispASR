@@ -911,7 +911,7 @@ extern "C" hikari_context* hikari_init_from_file(const char* path, hikari_contex
     const char* ge = std::getenv("HIKARI_GPU");
     const bool force_cpu = ge && std::atoi(ge) == 0;
     if (!force_cpu && params.use_gpu) {
-        if (ggml_backend_t gpu = crispasr_init_gpu_backend()) {
+        if (ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads)) {
             c->backend = gpu;
             if (params.verbosity >= 1)
                 fprintf(stderr, "hikari: GPU backend %s\n", ggml_backend_name(gpu));

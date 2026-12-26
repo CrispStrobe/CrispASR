@@ -1388,14 +1388,14 @@ extern "C" struct mt3_context* mt3_init_from_file(const char* path, struct mt3_p
                 (double)hp.inputs_length * hp.hop_width / hp.sample_rate, c->codec.num_classes);
     }
 
-    c->backend_cpu = core_cpu_backend::init();
+    c->backend_cpu = core_cpu_backend::init(params.n_threads);
     c->backend = c->backend_cpu;
     {
         const char* gpu_env = crispasr_env::get("CRISPASR_MT3_GPU");
         const bool force_gpu = gpu_env && std::atoi(gpu_env) != 0;
         const bool force_cpu = gpu_env && std::atoi(gpu_env) == 0;
         if (!force_cpu && (force_gpu || params.use_gpu)) {
-            ggml_backend_t gpu = crispasr_init_gpu_backend();
+            ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
             // On a box with no GPU this hands back a *second* CPU backend.
             // Taking it would put two CPU backends in the scheduler and print
             // a misleading "GPU backend enabled (CPU)" line, so drop it.

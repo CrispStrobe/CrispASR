@@ -1032,7 +1032,7 @@ struct supertonic_context* supertonic_init_from_file(const char* path_model, sup
     ctx->backend_cpu = core_cpu_backend::init();
     ggml_backend_t gpu = nullptr;
     if (params.use_gpu) {
-        gpu = crispasr_init_gpu_backend();
+        gpu = crispasr_init_gpu_backend(params.n_threads);
         if (gpu && core_cpu_backend::is_cpu(gpu)) {
             ggml_backend_free(gpu);
             gpu = nullptr;

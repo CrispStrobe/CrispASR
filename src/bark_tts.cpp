@@ -1905,7 +1905,7 @@ struct bark_context* bark_init_from_file(const char* path_model, struct bark_con
     // Backend setup
     ctx->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     if (core_cpu_backend::is_cpu(ctx->backend))
@@ -2396,9 +2396,7 @@ void bark_set_n_threads(struct bark_context* ctx, int n) {
     if (!ctx)
         return;
     ctx->n_threads = n > 0 ? n : 1;
-    core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
-    if (core_cpu_backend::is_cpu(ctx->backend))
-        core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
+    core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 void bark_set_temperature_semantic(struct bark_context* ctx, float t) {

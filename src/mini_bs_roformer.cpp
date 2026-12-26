@@ -795,7 +795,7 @@ mini_bs_roformer_context* mini_bs_roformer_init_from_file(const char* path, mini
             setenv("GGML_METAL_GRAPH_OPTIMIZE_DISABLE", "1", 0);
 #endif
             crispasr_set_gpu_device_pref(params.gpu_device);
-            m->backend = crispasr_init_gpu_backend();
+            m->backend = crispasr_init_gpu_backend(params.n_threads);
             if (m->backend && core_cpu_backend::is_cpu(m->backend)) {
                 ggml_backend_free(m->backend);
                 m->backend = nullptr;

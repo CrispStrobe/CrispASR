@@ -128,7 +128,7 @@ inline void crispasr_prepare_gpu_device(ggml_backend_dev_t dev) {
 // (e.g. "vulkan" matches "Vulkan0", "Vulkan1", …).
 // An explicit CLI index is relative to the visible, matching GPUs. Without
 // a CLI pin, keep the existing fallback to ggml_backend_init_best().
-inline ggml_backend_t crispasr_init_gpu_backend() {
+inline ggml_backend_t crispasr_init_gpu_backend_any() {
     std::string pref = crispasr_get_gpu_backend_pref();
 
     // PLAN #88 follow-up (logic synced from CrispEmbed's T18/G4 fixes): bound
@@ -236,6 +236,16 @@ inline ggml_backend_t crispasr_init_gpu_backend() {
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i)
         crispasr_prepare_gpu_device(ggml_backend_dev_get(i));
     return ggml_backend_init_best();
+}
+
+// Without a usable GPU the result is a CPU backend of its own, not the caller's
+// `backend_cpu`, and ggml starts it with 4 threads. So `n_threads` belongs here:
+// setting it on `backend_cpu` alone leaves -t without effect.
+inline ggml_backend_t crispasr_init_gpu_backend(int n_threads) {
+    ggml_backend_t b = crispasr_init_gpu_backend_any();
+    if (n_threads > 0 && core_cpu_backend::is_cpu(b))
+        core_cpu_backend::set_n_threads(b, n_threads);
+    return b;
 }
 
 // ── Can this backend actually run the model's matmuls? ─────────────────────

@@ -1228,7 +1228,8 @@ extern "C" struct csm_tts_context* csm_tts_init_from_file(const char* path_model
     }
 
     // Backend
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    c->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!c->backend)
         c->backend = core_cpu_backend::init();
     c->backend_cpu = core_cpu_backend::init();
@@ -1368,9 +1369,7 @@ extern "C" void csm_tts_set_seed(struct csm_tts_context* ctx, uint64_t seed) {
 extern "C" void csm_tts_set_n_threads(struct csm_tts_context* ctx, int n_threads) {
     if (ctx) {
         ctx->n_threads = n_threads > 0 ? n_threads : 4;
-        if (core_cpu_backend::is_cpu(ctx->backend))
-            core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
+        core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
     }
 }
 

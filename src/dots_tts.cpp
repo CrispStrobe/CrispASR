@@ -2143,7 +2143,7 @@ struct dots_tts_context* dots_tts_init_from_file(const char* path_model, struct 
     const char* cpu_env = std::getenv("CRISPASR_DOTS_TTS_CPU");
     const bool force_cpu = cpu_env && *cpu_env && *cpu_env != '0';
     if (params.use_gpu && !force_cpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
         if (!ctx->backend)
             ctx->backend = ctx->backend_cpu;
     } else {
@@ -2872,8 +2872,8 @@ void dots_tts_free(struct dots_tts_context* ctx) {
 }
 
 void dots_tts_set_n_threads(struct dots_tts_context* ctx, int n_threads) {
-    if (ctx && ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+    if (ctx)
+        core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 void dots_tts_set_temperature(struct dots_tts_context* ctx, float temperature) {
@@ -3277,7 +3277,7 @@ extern "C" int dots_tts_dit_diff(const char* model_gguf, const char* ref_gguf, i
 extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf, int verbosity) {
     auto* ctx = new dots_tts_context();
     ctx->backend_cpu = core_cpu_backend::init();
-    ctx->backend = dots_diff_use_gpu() ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = dots_diff_use_gpu() ? crispasr_init_gpu_backend(0) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     ctx->params = dots_tts_context_default_params();

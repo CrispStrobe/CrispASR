@@ -329,4 +329,23 @@ inline void threadpool_free(ggml_threadpool_t) {}
 
 #endif
 
+// A CPU backend with `n_threads` (0: ggml's default of 4).
+inline ggml_backend_t init(int n_threads) {
+    ggml_backend_t b = init();
+    if (n_threads > 0)
+        set_n_threads(b, n_threads);
+    return b;
+}
+
+// For `*_set_n_threads()`: without a GPU, `backend` and `backend_cpu` are often two
+// CPU instances, and only `backend` computes. Leaves GPU and null backends alone.
+inline void set_n_threads_all(int n, ggml_backend_t backend, ggml_backend_t backend_cpu) {
+    if (n <= 0)
+        return;
+    if (is_cpu(backend))
+        set_n_threads(backend, n);
+    if (backend_cpu != backend && is_cpu(backend_cpu))
+        set_n_threads(backend_cpu, n);
+}
+
 } // namespace core_cpu_backend

@@ -219,7 +219,7 @@ struct tabcnn_context* tabcnn_init(const char* model_path, int n_threads) {
     core_gguf::free_metadata(gctx);
 
     if (getenv("CRISPASR_TABCNN_NO_GPU") == nullptr)
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(ctx->n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (!ctx->backend) {

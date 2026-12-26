@@ -407,7 +407,7 @@ extern "C" struct mimo_asr_context* mimo_asr_init_from_file(const char* path_mod
     // Set CRISPASR_MIMO_FORCE_CPU=1 to override back to CPU-only.
     const bool force_cpu = std::getenv("CRISPASR_MIMO_FORCE_CPU") != nullptr;
     if (params.use_gpu && !force_cpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
         if (!ctx->backend) {
             fprintf(stderr, "mimo_asr: GPU backend init failed; falling back to CPU\n");
             ctx->backend = ctx->backend_cpu;
@@ -2060,8 +2060,7 @@ extern "C" void mimo_asr_set_n_threads(struct mimo_asr_context* ctx, int n_threa
     if (!ctx || n_threads <= 0)
         return;
     ctx->n_threads = n_threads;
-    if (ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+    core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 extern "C" void mimo_asr_set_ask(struct mimo_asr_context* ctx, const char* prompt) {

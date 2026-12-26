@@ -685,7 +685,7 @@ extern "C" nemotron3_diar_context* nemotron3_diar_init_from_file(const char* pat
     c->params = params;
     c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!c->backend)
         c->backend = c->backend_cpu;
     if (!load(c, path)) {
