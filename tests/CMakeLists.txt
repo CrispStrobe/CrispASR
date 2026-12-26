@@ -14,6 +14,11 @@ target_link_libraries(test-cpu-exact-rows PRIVATE crispasr-core)
 add_test(NAME cpu-exact-rows COMMAND test-cpu-exact-rows)
 set_tests_properties(cpu-exact-rows PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-amx-tile-state test-amx-tile-state.cpp)
+target_link_libraries(test-amx-tile-state PRIVATE crispasr-core)
+add_test(NAME amx-tile-state COMMAND test-amx-tile-state)
+set_tests_properties(amx-tile-state PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-conv-channels-first test-conv-channels-first.cpp)
 target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
@@ -1923,6 +1928,13 @@ catch_discover_tests(test-higgs-stt
         SKIP_RETURN_CODE 4
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
+
+add_executable(test-moss-diarize test-moss-diarize.cpp)
+target_link_libraries(test-moss-diarize PRIVATE Catch2::Catch2WithMain moss_transcribe_diarize)
+catch_discover_tests(test-moss-diarize TEST_SPEC "[unit]" TEST_LIST MOSS_DIARIZE_UNIT_TESTS
+    PROPERTIES LABELS "unit;moss-diarize")
+catch_discover_tests(test-moss-diarize TEST_SPEC "[live]" TEST_LIST MOSS_DIARIZE_LIVE_TESTS
+    PROPERTIES LABELS "live;moss-diarize" SKIP_RETURN_CODE 4)
 
 # ─── test - moss-audio — live integration tests for MOSS-Audio-4B audio understanding
 add_executable(test-moss-audio
@@ -4185,6 +4197,12 @@ function(cohere_v2_benchmark target)
     target_link_libraries(${target} PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 endfunction()
 cohere_v2_benchmark(cohere-v2-memory-bench)
+
+# What checking a draft costs against one decoder step (tools/colab/README.md).
+add_executable(cohere-v2-verify-bench EXCLUDE_FROM_ALL cohere-v2-verify-bench.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/cohere_spec_head.cpp)
+target_include_directories(cohere-v2-verify-bench PRIVATE ${PROJECT_SOURCE_DIR}/third_party/c2pa-audio/src)
+target_link_libraries(cohere-v2-verify-bench PRIVATE ggml ggml-base Threads::Threads crispasr-core ctc-align)
 if(CRISPASR_COHERE_V2_REFERENCE_DIR)
     cohere_v2_benchmark(cohere-v2-memory-base)
     target_include_directories(cohere-v2-memory-base BEFORE PRIVATE "${CRISPASR_COHERE_V2_REFERENCE_DIR}")
@@ -8083,6 +8101,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME vibevoice-clone-live-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_clone_live_controls.py)
     set_tests_properties(vibevoice-clone-live-controls PROPERTIES LABELS "unit;vibevoice;voice-cloning")
+    add_test(NAME moss-diarize-diff-reference
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_moss_diarize_diff.py -v)
+    set_tests_properties(moss-diarize-diff-reference PROPERTIES LABELS "unit;moss-diarize" TIMEOUT 90)
     add_test(NAME vibevoice-diffusion-config
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_diffusion_config.py)
     set_tests_properties(vibevoice-diffusion-config PROPERTIES LABELS "unit;vibevoice" TIMEOUT 30)

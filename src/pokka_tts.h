@@ -123,6 +123,14 @@ typedef int (*pokka_tts_chunk_cb)(const float* pcm, int n_samples, int is_final,
 int pokka_tts_synthesize_chunked(struct pokka_tts_context* ctx, const char* text, const char* language,
                                  const char* variety, pokka_tts_chunk_cb cb, void* user_data);
 
+// Streaming synthesis as upstream's stream(): each chunk's audio is decoded as the frames are generated and handed
+// to `cb` in blocks -- the first after 3 frames (~0.25 s of audio), then every 4 frames (0.32 s) -- trimmed by
+// upstream's streaming silence trimmer (so the result differs from pokka_tts_synthesize at chunk edges, as
+// upstream's stream() differs from its generate()). Same callback contract as pokka_tts_synthesize_chunked;
+// returns the number of blocks delivered, -1 on error.
+int pokka_tts_synthesize_stream(struct pokka_tts_context* ctx, const char* text, const char* language,
+                                const char* variety, pokka_tts_chunk_cb cb, void* user_data);
+
 // One chunk of token ids -> raw audio (no trim / fade): the upstream PokkaModel::synthesize_tokens.
 float* pokka_tts_synthesize_tokens(struct pokka_tts_context* ctx, const int32_t* ids, int n_ids, uint64_t seed,
                                    int* out_n_samples, int* out_n_frames);

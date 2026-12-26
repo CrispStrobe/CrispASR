@@ -1,3 +1,13 @@
+### MOSS diarization #767 (2026-12-25, Codex)
+
+Implemented the opt-in session repetition penalty. Converted and CPU-tested
+[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
+Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
+the default. Public file hashes verified. The follow-up fixes Qwen prompt
+splitting and adds teacher-forced decoder parity checks. Keep the published
+quantization stable while evaluating selective F16 on Japanese recordings.
+Long-form repetition on representative dialogue remains to be evaluated.
+
 ### Runner queue, then MOSS-TTS-Local on a GPU (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
 In this order. Other lanes stay with the sessions that hold them.
@@ -17,8 +27,13 @@ In this order. Other lanes stay with the sessions that hold them.
   one build and the compiler cache; read the first run and the second one on
   `main`. Open: the Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes
   of compiling in the second) use Visual Studio projects, which ccache cannot
-  serve, so they need Ninja first; `win-cuda13-verify` (110 minutes; it builds the release
-  for eight GPU targets). **DoD:** each shortened or the reason recorded here.
+  serve, so they need Ninja first; `win-cuda13-verify` (110 minutes; it builds
+  the release for eight GPU targets). **DoD:** each shortened or the reason recorded here.
+- [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
+  #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
+  skipped). #765's failed checks were all fixed on main before it landed: ggml pin
+  `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
+  speculation tests expect the counts of the new draft head.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the

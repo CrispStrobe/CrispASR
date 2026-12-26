@@ -71,6 +71,23 @@ Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac
   and 30 seconds of tests. They are one job now (`windows-live.yml`) with the compiler cache, which
   `.github/actions/ccache` now also sets up on Windows. Not run yet; the cache is first saved on `main`.
 
+## 2026-12-25 — Mel features three times faster, same bits
+
+`core_mel` multiplied every frame by the full mel filterbank, about 98% of it zeros. It now skips the zeros on
+both sides of each band: 39 → 1.4 ms for 28 s of audio (128 bands, one thread). This applies to every backend
+that uses `core_mel::compute` without BLAS or in double precision. The dither of Cohere Transcribe 2 is
+computed on several threads. Together its features take 19 instead of 56 ms for 28 s of audio, next to about
+500 ms for the encoder. Tests compare both with their plain definitions, bit for bit; transcripts and log
+probabilities of the checked clips are unchanged.
+
+## 2026-12-25 — AMX crashed after PyTorch had run on the same thread
+
+ggml set the AMX tile configuration once per thread and relied on finding it again. PyTorch replaces or
+releases it, and the next AMX product died with "Illegal instruction" (found by the granite → cohere job of
+the external draft workflow; AMX is the default for Cohere Transcribe 2 since the same day). ggml now sets
+it for every operation and restores the caller's. No measurable cost, same bits. `test-amx-tile-state`
+covers it. `CRISPASR_GGUF_EXTRA_BUFT=CPU_REPACK` avoids AMX in builds without the fix.
+
 ## 2026-12-25 — Speech read back with ASR: Qwen3-TTS ignored its language, the AI disclosure was gibberish
 
 `tools/tts_asr_roundtrip.py` speaks fixed sentences, transcribes them and compares builds. It is now

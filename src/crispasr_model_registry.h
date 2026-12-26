@@ -108,6 +108,10 @@ bool crispasr_registry_get_at(int i, CrispasrRegistryEntry& out, const std::stri
 bool crispasr_registry_lookup_by_filename(const std::string& filename, CrispasrRegistryEntry& out,
                                           const std::string& preferred_quant = "");
 
+/// After filename and alias lookup fail, preserve a restricted profile request
+/// instead of silently substituting the backend's default model.
+bool crispasr_registry_blocks_default_fallback(const std::string& model_arg);
+
 /// Scan the cache directory for any already-downloaded model from the
 /// registry and return the first hit, preferring backends in this order:
 /// whisper > parakeet > canary > cohere > voxtral > voxtral4b > granite

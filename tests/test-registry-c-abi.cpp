@@ -163,3 +163,22 @@ TEST_CASE("registry C ABI: default bundle validates misses and buffers", "[unit]
     REQUIRE(crispasr_registry_default_bundle_artifact_abi("omnivoice", 0, &kind, filename, 1, url, sizeof(url), size,
                                                           sizeof(size)) == 2);
 }
+
+TEST_CASE("registry C ABI: Japanese MOSS exposes a single Q8_0 default and explicit F16", "[unit][registry][c-abi]") {
+    const char* alias = "moss-diarize-ja-nsfw";
+    char backend[64] = {}, license[64] = {}, filename[128] = {}, url[512] = {}, size[64] = {};
+    int32_t acceptance = -1, kind = -1;
+    REQUIRE(crispasr_registry_default_bundle_info_abi(alias, backend, sizeof(backend), license, sizeof(license),
+                                                      &acceptance) == 1);
+    REQUIRE(std::string(license) == "Apache-2.0");
+    REQUIRE(acceptance == 0);
+    REQUIRE(crispasr_registry_default_bundle_artifact_abi(alias, 0, &kind, filename, sizeof(filename), url, sizeof(url),
+                                                          size, sizeof(size)) == 0);
+    REQUIRE(std::string(filename) == "moss-transcribe-diarize-ja-nsfw-v1.1-q8_0.gguf");
+    REQUIRE(kind == CRISPASR_REGISTRY_ARTIFACT_PRIMARY);
+    const char* f16 = "moss-transcribe-diarize-ja-nsfw-v1.1-f16.gguf";
+    REQUIRE(crispasr_registry_lookup_by_filename_abi(f16, filename, sizeof(filename), url, sizeof(url), size,
+                                                     sizeof(size)) == 0);
+    REQUIRE(std::string(filename) == f16);
+    REQUIRE(std::string(size) == "~1.82 GB");
+}

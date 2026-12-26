@@ -140,6 +140,8 @@ def main():
     parser = argparse.ArgumentParser(description="Convert MOSS-Transcribe-Diarize-0.9B to GGUF")
     parser.add_argument("--input", required=True, help="HF model ID or local directory")
     parser.add_argument("--output", required=True, help="Output GGUF path")
+    parser.add_argument("--name", default="MOSS-Transcribe-Diarize-0.9B",
+                        help="GGUF general.name, e.g. MOSS-Transcribe-Diarize-JA-NSFW-v1.1")
     parser.add_argument("--outtype", default="f16", choices=["f32", "f16"],
                         help="Output data type for 2D+ tensors (default: f16)")
     args = parser.parse_args()
@@ -187,7 +189,7 @@ def main():
         audio_tokens_per_second = 12.5
         time_marker_every_seconds = 5
 
-    print(f"\nMOSS-Transcribe-Diarize-0.9B")
+    print(f"\n{args.name}")
     print(f"  Whisper encoder: {enc_layers}L, d={enc_d_model}, "
           f"heads={enc_n_heads}, FFN={enc_ffn_dim}, mels={n_mels}")
     print(f"  VQAdaptor: merge={audio_merge_size}x, {adaptor_in_dim}→{adaptor_out_dim}")
@@ -215,7 +217,7 @@ def main():
 
     outfile = Path(args.output)
     writer = GGUFWriter(str(outfile), "moss_transcribe_diarize", use_temp_file=True)
-    writer.add_name("MOSS-Transcribe-Diarize-0.9B")
+    writer.add_name(args.name)
 
     # Encoder params
     writer.add_uint32("moss_diarize.enc.n_layers", enc_layers)
