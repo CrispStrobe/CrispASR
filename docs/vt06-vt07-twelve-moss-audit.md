@@ -35,7 +35,8 @@ VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EO
 
   After the fix the codes are also as likely under the original as its own would be on average (2.719 against 2.719 nats per code in German, 2.757 against 2.752 in English). In both takes that never stopped, the original too gives a stop chance near zero in every frame, so this is the model's behaviour. `--tts-max-speech-tokens` bounds such a take. Whisper understood nearly every take before and after, so the fix brings the voice closer to the original rather than making unclear speech clear.
 - **Fixed texts (F16, CPU, recommended sampling, seed 1)**, transcribed with Whisper tiny: 2.8, 5.2 and 4.4 s of speech. Transcript errors: `brown` as `round`; `Wait, you are` as `way you were`; `in` as `and`. The storm text is exact.
-- **Not checked**: Metal, CUDA, the Q8_0 and Q4_K files after the fix, and the voice presets.
+- **Q8_0 and Q4_K after the fix (2026-12-25)**: measured with MOSS-TTS-Local v1.5, see HISTORY.
+- **Not checked**: Metal, CUDA, Twelve's own Q8_0 and Q4_K files after the fix, and the voice presets.
 
 ## 2. VT07 — MOSS VoiceGenerator (`OpenMOSS-Team/MOSS-VoiceGenerator`)
 
@@ -63,4 +64,5 @@ VT04 mixed `Q4_K` matches `Q8_0` on exact frame count (`T=37 == 37`), natural EO
 | Tired, hoarse old voice (Chinese) | 226 Hz | 5.9 s (3.9 s) | one wrong character (`妖` for `腰`) |
 
   One take each, so this shows that the description changes the voice and the words come out, not how well a description is met. Takes can hold long pauses. Lengths vary a lot between seeds for the same text: 88 frames on average over 32 seeds here (standard deviation 26), 74 over 11 seeds of the original (25).
-- **Not checked**: Metal and CUDA, the Q8_0 and Q4_K files, and cloning a generated voice with another backend.
+- **Q8_0 and Q4_K (2026-12-25)**: 0, 1 and 2 errors in 104 Chinese characters with F16, Q8_0 and Q4_K, none in 220 English words; see HISTORY.
+- **Not checked**: Metal and CUDA, and cloning a generated voice with another backend.

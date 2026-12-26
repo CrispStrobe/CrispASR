@@ -1036,7 +1036,12 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TRANSCRIBE_MEL_DUMP`
 - `CRISPASR_MOSS_TRANSCRIBE_NO_LOOPFIX`
 - `CRISPASR_MOSS_TTS_BENCH`
+- `CRISPASR_MOSS_CODEC_CHUNK` — queries per attention block in the audio codecs of MOSS-TTS, MOSS-VoiceGenerator
+  and MOSS-TTS-Local. Default 128 on a CPU, 2048 elsewhere. Smaller blocks need less memory.
+- `CRISPASR_MOSS_TTS_LOCAL_BENCH` — `1` prints seconds per stage for each synthesis.
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
+- `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its
+  cache: the whole frame so far is computed again for each of the 12 codebooks.
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_FA_PATH`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_HIDDEN`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_LAYERS`
@@ -1778,7 +1783,7 @@ end-to-end cosine cannot do.
   moss-transcribe, moss-transcribe-diarize, moss-audio, mini-omni2 and the
   vibevoice ASR decoder. On CPUs only (untested on GPUs, so off there unless
   set to `1`) also omniasr-llm, kyutai-stt, qwen3-tts, chatterbox, csm, zonos,
-  miotts, bark, cosyvoice3-tts, moss-tts, jais-asr, orpheus, tada, outetts,
+  miotts, bark, cosyvoice3-tts, moss-tts, moss-tts-local, jais-asr, orpheus, tada, outetts,
   voxtral-tts, lfm2-audio, gemma4-e2b, dia, parler-tts, speecht5, pocket-tts and
   arktts (the diagnostic dumps of dia and speecht5 always use the old path).
   Transcripts and speech byte-identical on and off, except arktts (4-bit weights) and
