@@ -5823,6 +5823,54 @@ static std::vector<float> vae_encode_graph(voxcpm2_context* ctx, const float* pc
     static const int dilations[] = {1, 3, 9};
     const bool trace = vox_env_bool("CRISPASR_VOXCPM2_VAE_TRACE");
 
+    // The same encoder on [C, T] tensors, for the CPU; see decode_channels_first in the decoder.
+    auto encode_channels_first = [&](ggml_tensor* x) -> ggml_tensor* {
+        // A dense convolution: the K frames of a window lie next to each other, so it is one matrix product.
+        auto dense = [&](ggml_tensor* v, const std::string& name, int stride, int left_pad) -> ggml_tensor* {
+            ggml_tensor *w = Wget(name), *bias = Bias(name);
+            if (!v || !w || !bias || w->ne[1] != v->ne[0])
+                return nullptr;
+            const int64_t K = w->ne[0], C = w->ne[1], T_in = v->ne[1] + left_pad;
+            if (T_in < K)
+                return nullptr;
+            v = ggml_pad_ext(ctx0, v, 0, 0, left_pad, 0, 0, 0, 0, 0);
+            ggml_tensor* windows = ggml_view_2d(ctx0, v, C * K, (T_in - K) / stride + 1, stride * v->nb[1], 0);
+            if (K > stride)
+                windows = ggml_cont(ctx0, windows);
+            ggml_tensor* kernel = ggml_cont_2d(ctx0, ggml_permute(ctx0, w, 1, 0, 2, 3), C * K, w->ne[2]);
+            return ggml_add(ctx0, ggml_mul_mat(ctx0, kernel, windows), bias);
+        };
+        auto dw = [&](ggml_tensor* v, const std::string& name, int dilation) -> ggml_tensor* {
+            ggml_tensor *w = Wget(name), *bias = Bias(name);
+            return v && core_cpu_convnext::dw_conv_supported(w, bias)
+                       ? core_cpu_convnext::causal_dw_conv(ctx0, v, w, bias, dilation)
+                       : nullptr;
+        };
+        auto snake = [&](ggml_tensor* v, const std::string& name) -> ggml_tensor* {
+            ggml_tensor* a = Alpha(name);
+            return v && a ? core_cpu_snake::snake_alpha(ctx0, v, a) : v;
+        };
+
+        x = dense(ggml_reshape_2d(ctx0, x, 1, x->ne[0]), "vae.enc.conv0", 1, 6);
+        for (int b = 0; b < n_blocks && x; b++) {
+            const std::string blk = "vae.enc.blk." + std::to_string(b);
+            for (int r = 0; r < 3 && x; r++) {
+                const std::string rp = blk + ".res." + std::to_string(r);
+                ggml_tensor* y = snake(dw(snake(x, rp + ".0"), rp + ".1", dilations[r]), rp + ".2");
+                y = dense(y, rp + ".3", 1, 0);
+                x = y ? ggml_add(ctx0, y, x) : nullptr;
+            }
+            const int stride = (int)hp.vae_enc_rates[b];
+            x = dense(snake(x, blk + ".sub.3"), blk + ".sub.4", stride, 2 * ((stride + 1) / 2) - (stride % 2));
+        }
+        x = dense(x, "vae.enc.fc_mu", 1, 2);
+        return x ? ggml_cont(ctx0, ggml_transpose(ctx0, x)) : nullptr; // [C, T] -> [T, C]
+    };
+    ggml_tensor* mu = nullptr;
+    if (!trace && core_cpu_backend::is_cpu(ctx->backend) &&
+        vox_env_bool_default_on("CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST"))
+        mu = encode_channels_first(in);
+
     // conv0: dense in=1, out=d_model, k=7
     ggml_tensor* cur = causal_conv1d_ggml(ctx0, in, Wget("vae.enc.conv0"), Bias("vae.enc.conv0"),
                                           /*dilation*/ 1, /*depthwise*/ false);
@@ -5862,6 +5910,8 @@ static std::vector<float> vae_encode_graph(voxcpm2_context* ctx, const float* pc
     // fc_mu: dense, cur_C -> latent_dim, k=3
     cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.enc.fc_mu"), Bias("vae.enc.fc_mu"), /*dilation*/ 1,
                              /*depthwise*/ false);
+    if (mu)
+        cur = mu;
     ggml_set_name(cur, "mu");
     ggml_set_output(cur);
     ggml_build_forward_expand(gf, cur);
@@ -5923,6 +5973,7 @@ static std::vector<float> vae_encode_graph(voxcpm2_context* ctx, const float* pc
 // VOXCPM2_VAE_ENC_DIFF env runs BOTH and reports cosine + max|Δ| (Tier-0).
 static std::vector<float> vae_encode_dispatch(voxcpm2_context* ctx, const float* pcm, int n_samples,
                                               int* out_T_patches) {
+    voxcpm2_bench_stage bench("vae_encode");
     const bool use_graph = vox_env_bool_default_on("CRISPASR_VOXCPM2_USE_GRAPH");
 
     if (vox_env_bool("CRISPASR_VOXCPM2_VAE_ENC_DIFF")) {

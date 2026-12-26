@@ -1,3 +1,9 @@
+## 2026-12-26 — VoxCPM2 reads a reference voice about three times as fast on CPUs
+
+The audio encoder keeps the channels contiguous now, like the decoder: 11 s of reference 3.1–4.1 to 1.2 s (4 vCPUs). Its
+strided convolutions are one matrix product each. Largest difference to the separate reference encoder: 3.7e-5, before
+3.4e-5. `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` restores the old order for both.
+
 ## 2026-12-26 — Granite Speech's encoder in Q8_0 on CPUs; Chatterbox a third faster
 
 - **Granite Speech 3.3.** The published Q4_K files keep the encoder in F32, 1.6 GB. On CPUs its matrices are converted to

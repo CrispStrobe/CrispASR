@@ -1740,7 +1740,7 @@ end-to-end cosine cannot do.
   until their parity is validated.
 - `CRISPASR_VOXCPM2_USE_GRAPH` — persistent-graph decode. **Default ON**; `0` opts out.
 - `CRISPASR_VOXCPM2_USE_REF`
-- `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` — on a CPU, decode the audio in the layout the GPU backends use
+- `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` — on a CPU, encode and decode audio in the layout the GPU backends use
   (default: channels first, about three times as fast; the samples differ by at most one 16-bit step).
 - `CRISPASR_VOXCPM2_VAE_ENC_DIFF`
 - `CRISPASR_VOXCPM2_VAE_TRACE`

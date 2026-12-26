@@ -141,8 +141,7 @@ In this order. Other lanes stay with the sessions that hold them.
   sine and cosine of all channels when only some are turned: fix it in the fork
   (`ggml_rope_cache_init` gets `ne0` where `n_dims` would do) and look for other models that turn
   only a part. (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
-  ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) VoxCPM2's
-  voice cloning encodes the reference with the old channel order. (4) The packed convolutions on
+  ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
 - [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
   models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
