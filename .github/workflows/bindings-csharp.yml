@@ -24,6 +24,7 @@ on:
       - 'include/crispasr.h'
       - 'src/crispasr_c_api.cpp'
       - '.github/workflows/bindings-csharp.yml'
+      - '.github/actions/msvc-env/action.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
@@ -32,6 +33,7 @@ on:
       - 'include/crispasr.h'
       - 'src/crispasr_c_api.cpp'
       - '.github/workflows/bindings-csharp.yml'
+      - '.github/actions/msvc-env/action.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -134,16 +136,25 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - uses: ./.github/actions/msvc-env
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: bindings-csharp-windows
+
       - name: Build native crispasr.dll
         run: |
-          cmake -S . -B build-cs `
+          cmake -S . -B build-cs -G "Ninja Multi-Config" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
             -DCMAKE_BUILD_TYPE=Release `
             -DBUILD_SHARED_LIBS=ON `
             -DCRISPASR_BUILD_TESTS=OFF `
             -DCRISPASR_BUILD_EXAMPLES=OFF `
             -DCRISPASR_BUILD_SERVER=OFF `
             -DCRISPASR_OPUS_FETCH=ON
+          if ($LASTEXITCODE -ne 0) { throw "configure exited $LASTEXITCODE" }
           cmake --build build-cs --config Release -j $env:NUMBER_OF_PROCESSORS --target crispasr-lib
+          if ($LASTEXITCODE -ne 0) { throw "build exited $LASTEXITCODE" }
+          ccache -s
 
       - name: Cache the test model
         uses: actions/cache@v4

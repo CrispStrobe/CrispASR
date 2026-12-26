@@ -1,3 +1,46 @@
+## 2026-12-26 — CI: regression backends share a build
+
+- Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for
+  3 to 40 seconds. Up to six backends share a build now (`tests/regression/run_group.sh`): one job instead of six for a
+  pull request that touches shared code, six instead of 36 every night. Every backend still runs, also after one
+  failed, and the end of the log names each.
+- The step that compares the CLI with the C API on Parakeet had always skipped: the model was deleted before it.
+  It runs now; locally the transcripts agree.
+- The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
+
+## 2026-12-26 — Voxtral TTS and MOSS-TTS-Local: packed weights on CPU
+
+ggml has faster matrix kernels for weights in its own packed layouts. Cohere Transcribe 2 has used them since
+yesterday; these two speech models do now. 4 vCPUs (AVX-512 VNNI, AMX), Voxtral TTS on 4.8 s of speech,
+MOSS-TTS-Local on 14 to 16 s:
+
+| | Before | After |
+|---|---|---|
+| Voxtral TTS Q4_K, whole command | 16.6–18.6 s | 11.2–12.4 s |
+| – flow matching, per frame | 148–216 ms | 84–96 ms |
+| – language model, per frame | 85–94 ms | 56–72 ms |
+| MOSS-TTS-Local Q4_K, backbone, per frame | 110–112 ms | 80–83 ms |
+| MOSS-TTS-Local Q8_0, backbone, per frame | 163–170 ms | 114–131 ms |
+| MOSS-TTS-Local Q4_K, seconds of work per second of speech | 2.9–3.0 | 2.4–2.5 |
+
+- MOSS-TTS-Local saves nothing on one short sentence: packing takes about a second at the start.
+- Voxtral TTS packs for AMX where the CPU has it. MOSS-TTS-Local takes `CPU_REPACK`: AMX was no faster there and
+  needs 0.4 GB more for Q8_0.
+- `load_weights_repack()` used to copy all weights and to keep the file's pages while it did, up to twice the memory
+  of the model. The weights it does not pack stay mapped now, and pages are given back once packed. Peak memory
+  is 20 to 60 MiB above that of a plain load.
+- Voxtral TTS: the last flow-matching layer computes the two tokens that are read instead of six. Same samples.
+- The packed kernels round differently in the last bits, so a take differs from the one the same seed gave before.
+  They are as accurate: on real weights the error against F16 agrees to five digits, and so do the hidden states
+  after a prompt, to within the noise of Q4_K. Read back with Qwen3-ASR, plain and packed: Voxtral TTS 0 and 0 errors in 110
+  English words, 5 and 6 in 204 German ones; MOSS-TTS-Local Q4_K 0 and 1 in 110 English and 0 and 2 in 102 German ones, Q8_0
+  1 and 2 in 102 German ones. The length of the speech does not shift (15 pairs of takes).
+- **Voxtral TTS used an English speaker for every language** unless `--voice` named another. `-l de` now takes
+  `de_female`, and likewise fr, es, it, pt, nl, hi and ar, in the CLI, the server and the bindings: 16 to 3 errors in 102
+  German words. `-l en` keeps `neutral_female`.
+- `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
+  for the shorter last layer.
+
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
 - Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,
