@@ -19,6 +19,11 @@ target_link_libraries(test-amx-tile-state PRIVATE crispasr-core)
 add_test(NAME amx-tile-state COMMAND test-amx-tile-state)
 set_tests_properties(amx-tile-state PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
+target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
+add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
+set_tests_properties(amx-mul-mat PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-conv-channels-first test-conv-channels-first.cpp)
 target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)

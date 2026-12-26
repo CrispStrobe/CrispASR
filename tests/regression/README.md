@@ -233,6 +233,11 @@ Semantics:
 Recommended starting values: `cer_max: 0.02`, `wer_max: 0.05`. Tune
 downward as the backend matures.
 
+If a model is undecided between two words, so that the CPU decides, list the
+other transcript in `accepted_transcripts` instead. It must match in every
+word; anything else still fails. Note the measured margin next to it. The
+full-precision control (`require_exact_diff_transcript`) ignores the list.
+
 ## TTS->ASR roundtrip (`tts_backends`)
 
 The standard manifest backends are ASR-only. Silent TTS regressions

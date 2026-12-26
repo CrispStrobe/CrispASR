@@ -248,8 +248,9 @@ No external draft weights are included or fetched.
   Includes why two GPU projects report 2.3x to 4.1x:
   [results](docs/validation/cohere-spec-blocks-20261225.md).
 - [x] Move the ggml pin to the packed Q8_0 kernels.
-- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn`, which the pin now
-  names, into the fork's main branch.
+- [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
+- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
+  faster AMX products.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
