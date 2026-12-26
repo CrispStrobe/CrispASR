@@ -360,7 +360,7 @@ static std::vector<std::string> pack_text_to_maxlen(const std::string& text, int
 // fallback characters. Use the decoder text as the display source, retaining
 // measured words only as local timing anchors. A single timed "..." must not
 // decide whether the entire recording is rebuilt from an incomplete stream.
-static void append_cjk_display_segments(const crispasr_segment& seg, int max_len, bool split_on_punct,
+static void append_cjk_display_segments(const crispasr_segment& seg, int max_len, bool split_on_punct, bool split_cjk,
                                         bool cjk_length_split, std::vector<crispasr_disp_segment>& out) {
     const auto mapped = core_transcript::project(seg.text, seg.words, seg.t0, seg.t1);
     const auto& units = mapped.units;
@@ -526,7 +526,7 @@ static void append_cjk_display_segments(const crispasr_segment& seg, int max_len
     bool sentence_pending = false;
     for (size_t i = 0; i < units.size(); ++i) {
         const auto& u = units[i];
-        const bool cjk = cjk_sentence[i] != 0;
+        const bool cjk = split_cjk && cjk_sentence[i] != 0;
         const int limit = cjk ? cjk_limit : (max_len > 1 ? max_len : 0);
         const bool inside_ascii_word = i > start && ascii_word(units[i - 1].cp) && ascii_word(u.cp);
         const bool overflow = limit > 0 && chars >= limit &&
@@ -615,9 +615,10 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
     std::vector<crispasr_disp_segment> out;
 
     for (const auto& seg : segments) {
-        if (split_cjk && max_len != 1 && (split_on_punct || max_len > 1) &&
-            core_transcript::has_unspaced_cjk(seg.text)) {
-            append_cjk_display_segments(seg, max_len, split_on_punct, cjk_length_split, out);
+        // Disabling CJK-specific breaks must not bypass decoder-text projection:
+        // alignment labels can omit characters/punctuation or split a number.
+        if (max_len != 1 && (split_on_punct || max_len > 1) && core_transcript::has_unspaced_cjk(seg.text)) {
+            append_cjk_display_segments(seg, max_len, split_on_punct, split_cjk, cjk_length_split, out);
             continue;
         }
         // Easy path: no word data, or no splitting/max_len requested.
