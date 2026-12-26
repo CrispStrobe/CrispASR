@@ -134,10 +134,16 @@ backend that runs them on the CPU. Four threads on a Xeon with AVX-512, alternat
 | 16 x 64, 1500 x 1500, F16 keys | 47.5 ms | 24.0 ms |
 | 8 x 128, 1 x 256, F16 keys (a decoder step) | 0.014 ms | 0.014 ms |
 
-Encoder of Cohere Transcribe 2, best rounds: Nano, three long clips, 694 → 628 ms; 2B, two clips,
-2101 → 1877 ms. Decoding takes 5 to 7% less. Transcripts, log probabilities and the attention output itself are
-bit-identical. `test-cpu-attention-kernels` compares all of these operations with plain loops, on AVX-512, AVX2
-and, under emulation, NEON. Speed on Arm is not measured.
+The sigmoid gate of the Conformer's GLU called `expf` for every value. `sigmoid`, `exp` and GLU now compute
+glibc's formula for eight values at a time on x86, with the same bits for all 2^32 inputs: 8.4 → 2.0 ms per
+28 s clip.
+
+The encoder of Cohere Transcribe 2 Nano takes 8% less time: median of 16 pairs of runs on a busy host, one long
+clip, order swapped every time (407 → 373 ms). Transcripts, log probabilities and the attention output itself are
+bit-identical, for the 2B model too. `test-cpu-attention-kernels` compares all of these operations with plain
+loops, on AVX-512, AVX2 and, under emulation, NEON. Speed on Arm is not measured.
+
+`CRISPASR_SCHED_PROFILE=shapes` lists every operation by the shapes of its inputs.
 
 ## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 

@@ -1,11 +1,12 @@
-// Softmax, argmax, RMS norm and flash attention on the CPU against plain loops, at lengths around the vector and
-// tile sizes. A maximum that is missed at the end of a row, or a key column that is packed wrongly, shows here.
+// Softmax, argmax, RMS norm, exp, sigmoid, GLU and flash attention on the CPU against plain loops, at lengths
+// around the vector and tile sizes. A maximum that is missed at the end of a row, or a key column that is packed wrongly, shows here.
 #include "core/ggml_cpu_backend.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -100,6 +101,41 @@ void rows(ggml_backend_t cpu, int n) {
     }
 }
 
+// One rounding step each for exp, the sum, the quotient and the product. On x86 with glibc the bits are equal.
+bool close(float a, float b) {
+    return a == b || (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) <= 4 * FLT_EPSILON * std::fabs(b);
+}
+
+void exponentials(ggml_backend_t cpu, int n) {
+    // two halves for the GLU; the second one is the gate
+    std::vector<float> x = noise((size_t)n * 2, 300 + n);
+    const float special[] = {0.0f,     -0.0f,  88.7f,  88.8f,   104.0f, 105.0f,    1e30f,
+                             INFINITY, -80.0f, -87.4f, -104.0f, -1e30f, -INFINITY, NAN};
+    for (size_t i = 0; i < x.size(); i++)
+        x[i] = i % 3 ? x[i] * 20 : special[(i / 3) % 14];
+    for (int i = 0; i < n; i++)
+        x[i] = 0.1f * (float)i - 3; // the gated half stays finite
+    const auto graph = [&](auto op) {
+        return run(cpu, [&](ggml_context* g, std::vector<input>& in) {
+            in.push_back({ggml_new_tensor_1d(g, GGML_TYPE_F32, 2 * n), &x});
+            return op(g, in[0].t);
+        });
+    };
+    const auto e = graph([](ggml_context* g, ggml_tensor* t) { return ggml_exp(g, t); });
+    const auto s = graph([](ggml_context* g, ggml_tensor* t) { return ggml_sigmoid(g, t); });
+    const auto u = graph([](ggml_context* g, ggml_tensor* t) { return ggml_siglu_swapped(g, t); });
+    bool e_ok = true, s_ok = true, u_ok = true;
+    for (int i = 0; i < 2 * n; i++) {
+        e_ok &= close(((const float*)e.data())[i], expf(x[i]));
+        s_ok &= close(((const float*)s.data())[i], 1.0f / (1.0f + expf(-x[i])));
+    }
+    for (int i = 0; i < n; i++)
+        u_ok &= close(((const float*)u.data())[i], 1.0f / (1.0f + expf(-x[n + i])) * x[i]);
+    check(e_ok, "exp", n, 0, 0);
+    check(s_ok, "sigmoid", n, 0, 0);
+    check(u_ok, "glu", n, 0, 0);
+}
+
 // n rows of n values, the largest one at every position once
 void every_position(ggml_backend_t cpu, int n) {
     std::vector<float> x = noise((size_t)n * n, 200 + n);
@@ -170,7 +206,7 @@ int main() {
     ggml_backend_t cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(cpu, 2);
     for (int n : {1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65, 80, 100, 127, 129, 1000})
-        rows(cpu, n);
+        rows(cpu, n), exponentials(cpu, n);
     for (int n : {5, 8, 17, 40, 64, 100, 131})
         every_position(cpu, n);
     for (ggml_type type : {GGML_TYPE_F32, GGML_TYPE_F16})
