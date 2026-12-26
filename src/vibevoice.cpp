@@ -841,6 +841,7 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(graph_context ? nullptr : ctx0);
     if (graph_context)
         *graph_context = ctx0;
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
@@ -3215,6 +3216,7 @@ static ggml_cgraph* build_vae_decoder_graph(vibevoice_context* ctx, int n_frames
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(graph_context ? nullptr : ctx0);
     if (graph_context)
         *graph_context = ctx0;
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);

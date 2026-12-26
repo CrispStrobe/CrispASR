@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "K=4 chosen on validation. The test clips had been used by earlier published runs. No audio, transcripts, features or weights are included. Runs \"amx\" and \"amx+channels-first\" were added the same day at the source they name. Run \"final\" adds the merged ggml kernels and the faster draft head. Run \"26 December\" repeats \"final\" with the faster AMX products, attention and GLU of that day. Run \"26 December, larger German corpus\" is a wider head trained on 4,179 clips, K=6 chosen on validation; \"26 December, control\" is the old German head in the same session.",
+ "note": "K=4 chosen on validation. The test clips had been used by earlier published runs. No audio, transcripts, features or weights are included. Runs \"amx\" and \"amx+channels-first\" were added the same day at the source they name. Run \"final\" adds the merged ggml kernels and the faster draft head. Run \"26 December\" repeats \"final\" with the faster AMX products, attention and GLU of that day. Run \"26 December, larger German corpus\" is a wider head trained on 4,179 clips, K=6 chosen on validation; \"26 December, control\" is the old German head in the same session. Run \"26 December, larger English corpus\" is a wider head trained on 9,955 clips, K=6 chosen on validation; \"26 December, English control\" is the old English head in the same session.",
  "source": "10514bc6b72e10ac2489fb0cf271318d9831f90a",
  "ggml": "78f79429 plus the packed Q8_0 kernel patch described in the note",
  "runs": [
@@ -1195,6 +1195,132 @@
    ],
    "greedy_decode_share": 0.4242660269569656,
    "total_decode_ratio": 1.3581360172203154
+  },
+  {
+   "model": "nano",
+   "language": "en",
+   "run": "26 December, English control",
+   "passed": true,
+   "width": 4,
+   "threads": 4,
+   "source": "f2341cb45494b5d88d30200c192d4047b685161c",
+   "sha256": {
+    "model": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+    "lib": "bcf8b8d222ebee0db670340159b85d59682a945bec2c56aa0d8c0497c5bbc7cb",
+    "heldout_features": "6677ee7d8d11ad7dafe0b98504176d2b0179e357e21e2aea0a894c4b8a04eb30",
+    "heldout_audio_manifest": "f0098d21459a4f340eb81972819d9dccf3767645640e000b931e4ca5a5347c0c",
+    "references": "e3aa190065aeacb81c79dad6167ab04c91436e3bd67f44f481a8a9ccc2646207",
+    "head": "b0e8d75884eecb62d66d5fcb2f6ec27322050ced7bfbdeb65ebacd61811e069d"
+   },
+   "summary": {
+    "tokens": 7338,
+    "forwards": 2538,
+    "accepted": 4800,
+    "proposed": 6954,
+    "corrections": 900,
+    "empty_fallback": 0,
+    "greedy_ms": 32799.590992997764,
+    "spec_ms": 29917.45610397811,
+    "pairs": 204,
+    "pairs_with_proposals": 204,
+    "teacher_drift_clips": 1,
+    "max_abs_logprob_error": 0.0,
+    "total_wall_ratio": 1.0963362285550882,
+    "paired_wall_ratio": {
+     "median": 1.0887016916438839,
+     "p95": 1.3790080320521163
+    },
+    "paired_decode_ratio": {
+     "median": 1.2841614906832297,
+     "p95": 1.9682539682539681
+    },
+    "draft_ms": {
+     "median": 1.8805,
+     "p95": 4.12
+    },
+    "per_call_greedy_ms": {
+     "median": 156.25475849992654,
+     "p95": 297.7897560012934
+    },
+    "per_call_spec_ms": {
+     "median": 140.53136499933316,
+     "p95": 283.6370289987826
+    },
+    "reference_words": 1663,
+    "word_errors": 32,
+    "both_wer": 0.019242333132892364
+   },
+   "clips": 68,
+   "clips_faster": 58,
+   "total_ratio_95_over_clips": [
+    1.0656,
+    1.1239
+   ],
+   "greedy_decode_share": 0.3940293036812284,
+   "total_decode_ratio": 1.3120812182741117
+  },
+  {
+   "model": "nano",
+   "language": "en",
+   "run": "26 December, larger English corpus",
+   "passed": true,
+   "width": 6,
+   "threads": 4,
+   "source": "f2341cb45494b5d88d30200c192d4047b685161c",
+   "sha256": {
+    "model": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+    "lib": "bcf8b8d222ebee0db670340159b85d59682a945bec2c56aa0d8c0497c5bbc7cb",
+    "heldout_features": "9f4990121c57ef1c6cb57fa69a79d787271bb823fd4e2b97397d4ec816529d85",
+    "heldout_audio_manifest": "668e9dca1062379efb64e938a9e71b0d36ae7afb2aee712312726846df331f62",
+    "references": "e3aa190065aeacb81c79dad6167ab04c91436e3bd67f44f481a8a9ccc2646207",
+    "head": "7ff8f495b85bd47a5a7aac3fa76b034eba581f2954a74f9052b1ab08d26a55a1"
+   },
+   "summary": {
+    "tokens": 7338,
+    "forwards": 1821,
+    "accepted": 5517,
+    "proposed": 8130,
+    "corrections": 711,
+    "empty_fallback": 0,
+    "greedy_ms": 30356.55417999078,
+    "spec_ms": 27135.918418000074,
+    "pairs": 204,
+    "pairs_with_proposals": 204,
+    "teacher_drift_clips": 0,
+    "max_abs_logprob_error": 0.0,
+    "total_wall_ratio": 1.1186853421498482,
+    "paired_wall_ratio": {
+     "median": 1.1077533001551898,
+     "p95": 1.2484187942303528
+    },
+    "paired_decode_ratio": {
+     "median": 1.355151515151515,
+     "p95": 1.8333333333333333
+    },
+    "draft_ms": {
+     "median": 2.538,
+     "p95": 5.434
+    },
+    "per_call_greedy_ms": {
+     "median": 142.19248449990118,
+     "p95": 290.57409599954553
+    },
+    "per_call_spec_ms": {
+     "median": 124.90004200026306,
+     "p95": 261.29942499937897
+    },
+    "reference_words": 1663,
+    "word_errors": 32,
+    "both_wer": 0.019242333132892364
+   },
+   "clips": 68,
+   "clips_faster": 63,
+   "total_ratio_95_over_clips": [
+    1.0969,
+    1.1417
+   ],
+   "greedy_decode_share": 0.3809391517704699,
+   "total_decode_ratio": 1.3760114231318419
   }
  ]
 }

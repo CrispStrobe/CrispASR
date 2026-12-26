@@ -228,3 +228,74 @@ In total time the two new heads are equal within the noise. The wider one was ta
 decoder ratio was better, 1.40x to 1.46x against 1.37x to 1.43x. Its best epoch was the last of
 14, so longer training may help. All training data are read audiobooks; conversational speech
 was not tested.
+
+## Update, 26 December: a better English head
+
+**The same recipe helps English less: 1.12x, against 1.10x for the old head in the same session.**
+On the test clips that difference is within the noise. Every output still matches greedy.
+
+| | Old head | New head |
+|---|---:|---:|
+| Training clips / hours | 3,979 / 14.2 | 9,955 / 35.4 |
+| Training readers | 251 | 251, the same |
+| Hidden size, layers | 256, 4 | 384, 4 |
+| Token errors, validation / test | 10.7% / 11.9% | 7.9% / 8.6% |
+| Width, chosen on validation | K=4 | K=6 |
+| Test, passes / tokens | 2,538 / 7,338 | 1,821 / 7,338 |
+| Test, clips faster | 58/68 | 63/68 |
+| Test, total time ratio | 1.096x (1.066 to 1.124) | 1.119x (1.097 to 1.142) |
+| Test, decoder ratio | 1.31x | 1.38x |
+
+Both heads ran on the same 68 test clips one after the other, 272 pairs each with warmups, all
+with the same bits as live greedy. The new head against the old one is 1.020x (0.988 to 1.057, 95%
+over clips). The head and K were fixed on validation before the test was run once; earlier runs had
+used the clips. The old head had 1.141x earlier the same day, so sessions differ by more than the
+two heads do.
+
+On validation, 25 clips (1,938 tokens), two runs each in alternating order:
+
+| Head | K=4 | K=6 | K=8 |
+|---|---:|---:|---:|
+| Old, 256 wide: total time ratio | 1.06x, 1.06x | 1.07x, 1.07x | |
+| New, 384 wide: total time ratio | 1.14x, 1.13x | 1.18x, 1.10x | 1.17x, 1.10x |
+| Old: passes | 676 | 546 | |
+| New: passes | 634 | 490 | 424 |
+
+On all 80 validation clips the new head has 1.142x, 1.171x and 1.161x. A quarter fewer passes than
+the old head at its K save little time, because a pass over seven positions costs about 2.5
+greedy steps. That cost is the next thing to lower, before more training data. The best epoch was
+the eighth of 14, so longer training would not have helped here.
+
+## Update, 26 December: cheaper verification passes
+
+**One pass over seven positions now takes 4 to 11% less time; over whole clips no gain could be
+shown.** All bits are unchanged.
+
+For equal bits, attention was computed one position after the other, in separate graph nodes. The
+cross-attention now takes all positions in one node, with the positions in the outermost dimension:
+ggml then still computes one product per head and position, with the kernel a lone query gets
+(`core_attn::attend_rows`). The softmax also divides the heads between the threads now; it had run on one.
+
+Median of 60 calls, Nano Q8_0, 4 threads, AVX-512, last of several builds:
+
+| Clip | One greedy step, old / new | Pass over 7, old / new | Less time |
+|---|---:|---:|---:|
+| 4.0 s | 1.15 / 1.16 ms | 3.03 / 2.91 ms | 4% |
+| 10.8 s | 1.18 / 1.15 ms | 3.15 / 2.83 ms | 10% |
+| 23.1 s | 1.29 / 1.21 ms | 3.65 / 3.24 ms | 11% |
+
+All logits of every greedy step have the same checksum in both builds, and all 6,083 checked rows of
+the passes equal the greedy rows.
+
+Whole clips: 40 validation clips, K=6, new English head, both builds in one process taking turns,
+three counted runs per clip and arm (95% over clips), no token differs:
+
+| | Total time | Decoder |
+|---|---:|---:|
+| Greedy, old / new | 1.011x (0.981 to 1.044) | 1.013x (0.968 to 1.062) |
+| Speculative, old / new | 0.998x (0.954 to 1.037) | 1.037x (0.988 to 1.095) |
+
+The rest of the clip hides it. For the 10.8 s clip the encoder takes about 100 ms, the cross keys and
+values and the prompt about 6 ms, and the 40 tokens about 47 ms with greedy decoding. Over 20
+validation clips the greedy decoder is 39% of the total time (2,121 of 5,457 ms), so even free decoding
+would give no more than 1.64x. Neither cheaper passes nor a better head can bring 2x for Nano on this CPU.

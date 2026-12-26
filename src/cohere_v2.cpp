@@ -1159,21 +1159,19 @@ ggml_tensor* decoder_forward(cohere_v2_context* c, ggml_context* g, ggml_cgraph*
         x = core_sched_prof::section(x, "dec.1_self_attn");
         h = rms(g, x, D.cross_norm, hp.dec_eps);
         ggml_tensor* q = rms(g, ggml_reshape_3d(g, ggml_mul_mat(g, D.cq_w, h), hd, H, T), D.cq_norm, hp.dec_eps);
-        q = (c->view_kv && T == 1 && ggml_is_contiguous(q))
-                ? ggml_reshape_3d(g, q, hd, 1, H)               // same layout
-                : ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
         ggml_tensor* cross = nullptr;
-        if (exact_prefix && T > 1) {
-            // In particular, ggml's CPU SGEMM can use a different reduction
-            // for even two F32 cross-attention queries. Retain the single-
-            // query reduction while batching the surrounding projections.
-            for (int i = 0; i < T; ++i) {
+        if (c->view_kv && !c->flash && (T == 1 || exact_prefix) && ggml_is_contiguous(q)) {
+            cross = core_attn::attend_rows(g, q, c->cross_k[il], c->cross_vt[il], 1.0f / std::sqrt((float)hd));
+        } else {
+            q = ggml_cont(g, ggml_permute(g, q, 0, 2, 1, 3)); // (hd, T, H)
+            for (int i = 0; exact_prefix && T > 1 && i < T; ++i) {
+                // Flash attention also computes a lone query in another way than several.
                 auto* qi = ggml_view_3d(g, q, hd, 1, H, q->nb[1], q->nb[2], (size_t)i * q->nb[1]);
                 auto* a = cross_attend(c, g, ggml_cont(g, qi), il);
                 cross = cross ? ggml_concat(g, cross, a, 1) : a;
             }
-        } else {
-            cross = cross_attend(c, g, q, il);
+            if (!cross)
+                cross = cross_attend(c, g, q, il);
         }
         x = core_sched_prof::section(ggml_add(g, x, ggml_mul_mat(g, D.co_w, cross)), "dec.2_cross_attn");
         h = rms(g, x, D.ffn_norm, hp.dec_eps);
