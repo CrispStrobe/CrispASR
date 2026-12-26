@@ -346,9 +346,10 @@ No external draft weights are included or fetched.
   5. [x] ggml's CPU RoPE prepared sine and cosine for all channels although only `n_dims` are
      turned, and read `freq_factors` past its end. Same bits, `tests/test-cpu-rope.cpp`.
      Its six `thread_local` vectors no longer corrupt the heap with MinGW.
-  6. The same for English (in progress): 10,000 instead of 4,000 LibriSpeech clips from the
-     same 251 readers, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
-     Varied speech, beyond audiobooks, is a separate step.
+  6. [x] The same for English: 1.12x against 1.10x for the old head in the same session, within
+     the noise ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
+  7. A pass over seven positions costs about 2.5 greedy steps. Find out where that time goes,
+     then lower it. **DoD:** same bits, the validation ratio at K=6 rises.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.

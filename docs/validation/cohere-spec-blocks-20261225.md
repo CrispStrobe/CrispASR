@@ -228,3 +228,40 @@ In total time the two new heads are equal within the noise. The wider one was ta
 decoder ratio was better, 1.40x to 1.46x against 1.37x to 1.43x. Its best epoch was the last of
 14, so longer training may help. All training data are read audiobooks; conversational speech
 was not tested.
+
+## Update, 26 December: a better English head
+
+**The same recipe helps English less: 1.12x, against 1.10x for the old head in the same session.**
+On the test clips that difference is within the noise. Every output still matches greedy.
+
+| | Old head | New head |
+|---|---:|---:|
+| Training clips / hours | 3,979 / 14.2 | 9,955 / 35.4 |
+| Training readers | 251 | 251, the same |
+| Hidden size, layers | 256, 4 | 384, 4 |
+| Token errors, validation / test | 10.7% / 11.9% | 7.9% / 8.6% |
+| Width, chosen on validation | K=4 | K=6 |
+| Test, passes / tokens | 2,538 / 7,338 | 1,821 / 7,338 |
+| Test, clips faster | 58/68 | 63/68 |
+| Test, total time ratio | 1.096x (1.066 to 1.124) | 1.119x (1.097 to 1.142) |
+| Test, decoder ratio | 1.31x | 1.38x |
+
+Both heads ran on the same 68 test clips one after the other, 272 pairs each with warmups, all
+with the same bits as live greedy. The new head against the old one is 1.020x (0.988 to 1.057, 95%
+over clips). The head and K were fixed on validation before the test was run once; earlier runs had
+used the clips. The old head had 1.141x earlier the same day, so sessions differ by more than the
+two heads do.
+
+On validation, 25 clips (1,938 tokens), two runs each in alternating order:
+
+| Head | K=4 | K=6 | K=8 |
+|---|---:|---:|---:|
+| Old, 256 wide: total time ratio | 1.06x, 1.06x | 1.07x, 1.07x | |
+| New, 384 wide: total time ratio | 1.14x, 1.13x | 1.18x, 1.10x | 1.17x, 1.10x |
+| Old: passes | 676 | 546 | |
+| New: passes | 634 | 490 | 424 |
+
+On all 80 validation clips the new head has 1.142x, 1.171x and 1.161x. A quarter fewer passes than
+the old head at its K save little time, because a pass over seven positions costs about 2.5
+greedy steps. That cost is the next thing to lower, before more training data. The best epoch was
+the eighth of 14, so longer training would not have helped here.
