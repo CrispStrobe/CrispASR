@@ -163,6 +163,12 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
 
+## 2026-12-26 — MT-Sidon can match the input level
+
+`--mtsidon-match-input-level` scales all separated tracks by one gain, so that together they are as loud as the
+input. The contribution (#702) had been merged into `feat/mt-sidon-675` two days after that branch went into
+`main`, so it was missing here. Off by default.
+
 ## 2026-12-26 — CPU attention 1.4 to 2 times as fast
 
 Flash attention on the CPU spent up to a third of its time looking for the largest score of each row, one value

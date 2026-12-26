@@ -182,8 +182,7 @@ inline std::vector<float> join(const std::vector<Window>& windows, int channel, 
 
 // Scale all tracks of one recording by one shared gain so their sum has the
 // RMS level of the raw input mixture (upstream --match-input-level).
-inline void match_mixture_level(std::vector<std::vector<float>>& tracks,
-                                const std::vector<float>& mixture) {
+inline void match_mixture_level(std::vector<std::vector<float>>& tracks, const std::vector<float>& mixture) {
     if (tracks.empty() || mixture.empty() || tracks[0].empty())
         return;
     const size_t length = std::min(tracks[0].size(), mixture.size());
@@ -201,8 +200,7 @@ inline void match_mixture_level(std::vector<std::vector<float>>& tracks,
         ref_sq += (double)mixture[i] * (double)mixture[i];
     const double out_rms = std::sqrt(sum_sq / (double)length);
     const double reference_rms = std::sqrt(ref_sq / (double)length);
-    if (!std::isfinite(out_rms) || !std::isfinite(reference_rms) || out_rms <= 0.0 ||
-        reference_rms <= 0.0)
+    if (!std::isfinite(out_rms) || !std::isfinite(reference_rms) || out_rms <= 0.0 || reference_rms <= 0.0)
         return;
     const float gain = (float)(reference_rms / out_rms);
     for (auto& track : tracks)
