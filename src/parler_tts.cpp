@@ -1753,6 +1753,9 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
     std::vector<int32_t> delayed_codes;
     const int n_prompt = (int)prompt_ids.size();
     std::vector<bool> eos_reached(num_codebooks, false);
+    // Only codebooks up to this one may end: the speech ends in codebook 0 first and the others follow, one per
+    // step (ParlerTTSLogitsProcessor). A codebook that ended alone took the rest of the speech with it.
+    int first_unfinished = 0;
 
     // Helper to set graph inputs
     auto safe_set = [&](ggml_cgraph* g, const char* name, const void* data, size_t sz) -> bool {
@@ -2147,6 +2150,8 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
         // Read logits and sample for each codebook
         std::vector<int32_t> step_tokens(num_codebooks);
         bool all_eos = true;
+        if (eos_reached[first_unfinished] && first_unfinished < num_codebooks - 1)
+            first_unfinished++;
 
         for (int k = 0; k < num_codebooks; k++) {
             char buf[64];
@@ -2160,6 +2165,9 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
                         logits[0], logits[1], logits[2], logits[3], logits[4],
                         (int)(std::max_element(logits.begin(), logits.end()) - logits.begin()));
             }
+
+            if (k > first_unfinished)
+                logits[dc.eos_token_id] = -INFINITY;
 
             // Delay pattern: codebook k starts producing after k steps
             if (gen_step < k) {

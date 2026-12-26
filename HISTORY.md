@@ -29,6 +29,8 @@ before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
 **Parler and CSM** know digits and quotation marks but babbled over them ("It Akhanaridi uh uh in nineteen eighty
 four"): with typographic quotes, a dash and 7:30 every one of 6 and 6 takes was wrong. Parler now gets the words, as
 in the original's demo, and CSM also commas for quotes, colons and dashes: 6 of 6 and 7 of 8 takes read back right.
+Parler also stopped in the middle of a text (27 of 45 words lost with seed 1): each of its nine codebooks could end on
+its own. As in the original, only the first may, and the others follow. Texts beyond about 15 s still blur at the end.
 Clock times are read as times: "seven oh five", "sieben Uhr dreißig".
 
 `--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
