@@ -195,6 +195,31 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
 
+## 2026-12-26 — CPU attention 1.4 to 2 times as fast
+
+Flash attention on the CPU spent up to a third of its time looking for the largest score of each row, one value
+at a time, more than on either matrix product. The search now uses AVX-512, AVX or NEON, and so do packing the
+keys (x86 only) and the sum of squares in RMS norm. Softmax and argmax use the same search, so this reaches every
+backend that runs them on the CPU. Four threads on a Xeon with AVX-512, alternating with the old build:
+
+| Attention (heads x width, rows x keys) | Before | After |
+| --- | ---: | ---: |
+| 8 x 96, 350 x 350 | 1.54 ms | 0.99 ms |
+| 8 x 160, 350 x 350 | 2.67 ms | 1.85 ms |
+| 16 x 64, 1500 x 1500, F16 keys | 47.5 ms | 24.0 ms |
+| 8 x 128, 1 x 256, F16 keys (a decoder step) | 0.014 ms | 0.014 ms |
+
+The sigmoid gate of the Conformer's GLU called `expf` for every value. `sigmoid`, `exp` and GLU now compute
+glibc's formula for eight values at a time on x86, with the same bits for all 2^32 inputs: 8.4 → 2.0 ms per
+28 s clip.
+
+The encoder of Cohere Transcribe 2 Nano takes 8% less time: median of 16 pairs of runs on a busy host, one long
+clip, order swapped every time (407 → 373 ms). Transcripts, log probabilities and the attention output itself are
+bit-identical, for the 2B model too. `test-cpu-attention-kernels` compares all of these operations with plain
+loops, on AVX-512, AVX2 and, under emulation, NEON. Speed on Arm is not measured.
+
+`CRISPASR_SCHED_PROFILE=shapes` lists every operation by the shapes of its inputs.
+
 ## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 
 The AMX kernels for Q8_0, Q4_0 and Q4_1 weights updated the result matrix after every 32 inputs. If its rows

@@ -301,9 +301,17 @@ No external draft weights are included or fetched.
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
 - [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  faster AMX products.
+  faster AMX products and attention. No CI run has finished on it yet.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
+- [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
+- [ ] **Next, in this order (claimed 2026-12-26, branch `claude/wizardly-goldberg-0vwdzn`):**
+  1. [x] The small operations of the encoder graph: GLU takes a quarter of the time.
+     The rest is mostly memory traffic of adding biases (about 6% of the encoder).
+     Fusing them into the matrix products is possible, but was not tried.
+  2. Measure speculation again. The encoder now takes a third less time, so
+     decoding weighs more; the 1.07x to 1.11x above predates this. **DoD:** the same
+     corpora and heads, all pairs exact, total time against tuned greedy.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
