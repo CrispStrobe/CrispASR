@@ -1711,6 +1711,13 @@
       "tts_phrase": "The quick brown fox jumps over the lazy dog",
       "roundtrip_asr_backend": "parakeet-tdt-0.6b-en",
       "wer_max": 0.1,
+      "tts_extra_seeds": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "tts_extra_seeds_note": "Five sentences together against wer_max. With one seed the check failed by chance: over seeds 8 to 37 on an AVX2 CPU the recogniser misheard a word in 8 of 30 sentences with plain weights and in 8 of 30 with packed ones, and one wrong word of nine is already 0.11.",
       "wer_max_note": "Local roundtrip lands at WER 0.0 (parakeet adds a trailing '.' which normalisation strips). The Q8_0 model is used here; Q4_K has a documented quality regression on this same repo (see its README) so we pin Q8_0 explicitly. Total download per nightly slot: 970 MB talker + 360 MB tokenizer + 466 MB parakeet = ~1.8 GB.",
       "_total_download_mb": 1796
     },
