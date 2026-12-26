@@ -1081,7 +1081,9 @@ static ggml_cgraph* parakeet_build_graph_encoder(parakeet_context* ctx, int T_me
 
     // ----- Pre-encode (dw_striding subsampling 8×) -----
     int T = 0;
-    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T);
+    ggml_tensor* cur =
+        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, nullptr,
+                                         nullptr, core_conformer::fc_cpu_ops(ctx->backend));
     cur = parakeet_build_fv_insert(ctx0, m, cur, T);
 
     // ----- xscaling: NeMo's RelPositionalEncoding multiplies the encoder
@@ -1131,6 +1133,7 @@ static ggml_cgraph* parakeet_build_graph_encoder(parakeet_context* ctx, int T_me
         kLayerNormEps,   hp.att_context_left, hp.att_context_right, (int)hp.global_tokens,
     };
     bp.manual_attn = !ctx->params.use_flash || core_conformer::fc_gpu_manual_attn(ctx->backend);
+    bp.cpu_attn = ctx->params.use_flash && core_conformer::fc_cpu_ops(ctx->backend);
     for (uint32_t il = 0; il < hp.n_layers; il++) {
         cur = core_conformer::build_block(ctx0, cur, pos_enc, T, m.enc[il], bp, local_mask, nullptr, window_band_mask);
     }
@@ -4324,7 +4327,9 @@ static ggml_cgraph* parakeet_build_graph_encoder_dump(parakeet_context* ctx, int
     ggml_set_input(mel);
 
     int T = 0;
-    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T);
+    ggml_tensor* cur =
+        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, nullptr,
+                                         nullptr, core_conformer::fc_cpu_ops(ctx->backend));
     cur = parakeet_build_fv_insert(ctx0, m, cur, T);
 
     // Tag pre-encode output BEFORE the xscaling (after the Fluid Speech
@@ -4361,6 +4366,7 @@ static ggml_cgraph* parakeet_build_graph_encoder_dump(parakeet_context* ctx, int
         kLayerNormEps,   hp.att_context_left, hp.att_context_right, (int)hp.global_tokens,
     };
     bp.manual_attn = !ctx->params.use_flash || core_conformer::fc_gpu_manual_attn(ctx->backend);
+    bp.cpu_attn = ctx->params.use_flash && core_conformer::fc_cpu_ops(ctx->backend);
     for (uint32_t il = 0; il < hp.n_layers; il++) {
         cur = core_conformer::build_block(ctx0, cur, pos_enc, T, m.enc[il], bp, local_mask_dump);
         char nm[64];

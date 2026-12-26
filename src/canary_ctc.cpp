@@ -353,8 +353,8 @@ static ggml_cgraph* cc_build_graph(canary_ctc_context* ctx, int T_mel, bool with
         ggml_set_input(sm1);
     }
     int T = 0;
-    ggml_tensor* cur =
-        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, sm0, sm1);
+    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T,
+                                                        nullptr, sm0, sm1, core_conformer::fc_cpu_ops(ctx->backend));
 
     // ----- Optional xscaling (NeMo standalone FastConformer-CTC) -----
     // When xscaling is set in the GGUF, multiply the pre-encoder output
@@ -390,6 +390,7 @@ static ggml_cgraph* cc_build_graph(canary_ctc_context* ctx, int T_mel, bool with
         (int)hp.d_model, (int)hp.n_heads, (int)hp.head_dim, (int)hp.conv_kernel, kLayerNormEps,
     };
     bp.manual_attn = ctx->manual_attn;
+    bp.cpu_attn = core_conformer::fc_cpu_ops(ctx->backend);
     // CRISPASR_FC_MAX_LAYERS=N truncates the block stack — the genuine-
     // truncated-output bisection tool for localizing divergences.
     uint32_t n_layers = hp.n_layers;

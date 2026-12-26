@@ -1,0 +1,135 @@
+// core/cpu_relpos_attention.h — attention with relative positions (Transformer-XL, Conformer) as one CPU operation.
+//
+//   out[i] = sum_k softmax_k(((q[i] + u) . k[k] + (q[i] + v) . r[T-1-i+k]) * scale + mask[i][k]) * v[k]
+//
+// As a graph, the position scores are a table of T x (2T-1) per head, of which every query needs T values; it is copied,
+// scaled and converted before the attention starts. Here every thread takes 40 queries at a time: both kinds of scores,
+// softmax and the sum over the values stay in the cache, and only the T offsets in use are computed.
+//
+// A ggml custom op, so only for graphs that run on the CPU backend. Needs a CPU with tiles in core/cpu_packed_conv1d.h.
+#pragma once
+
+#include "ggml.h"
+
+#include "core/cpu_packed_conv1d.h"
+#include "core/cpu_softmax.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace core_cpu_relpos {
+
+inline bool available() {
+    return core_cpu_conv1d::best_isa() != core_cpu_conv1d::Isa::scalar;
+}
+
+namespace detail {
+
+// A matrix with `columns` columns and `rows` rows, packed so that conv.run_rows(x [n, rows]) gives x @ matrix. `value(r,
+// c)`; columns are filled up with zeros to whole registers.
+template <class Value> inline void pack(core_cpu_conv1d::PackedConv1d& conv, int rows, int columns, Value value) {
+    conv.isa = core_cpu_conv1d::best_isa();
+    conv.width = core_cpu_conv1d::isa_width(conv.isa);
+    conv.use_fused();
+    const int W = conv.width;
+    conv.kernel = 1;
+    conv.input_channels = rows;
+    conv.output_channels = (columns + W - 1) / W * W;
+    conv.weights.assign((std::size_t)rows * conv.output_channels, 0.0f);
+    conv.bias.assign((std::size_t)conv.output_channels, 0.0f);
+    for (int j = 0; j < columns; j += W) {
+        float* to = conv.weights.data() + (std::size_t)j * rows;
+        const int lanes = std::min(W, columns - j);
+        for (int r = 0; r < rows; r++)
+            for (int l = 0; l < lanes; l++)
+                to[(std::size_t)r * W + l] = value(r, j + l);
+    }
+}
+
+inline const float* row(const ggml_tensor* t, int64_t i1, int64_t i2 = 0) {
+    return (const float*)((const char*)t->data + i1 * t->nb[1] + i2 * t->nb[2]);
+}
+
+// src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1], bias_u and bias_v [d], mask [T, T] or none
+inline void op(ggml_tensor* dst, int ith, int nth, void*) {
+    const ggml_tensor *q = dst->src[0], *k = dst->src[1], *v = dst->src[2], *r = dst->src[3], *mask = dst->src[6];
+    const float *bias_u = (const float*)dst->src[4]->data, *bias_v = (const float*)dst->src[5]->data;
+    const int D = (int)k->ne[0], heads = (int)k->ne[1], T = (int)k->ne[2];
+    const float scale = 1.0f / std::sqrt((float)D);
+    constexpr int step = 40; // a multiple of the rows of every tile
+
+    // The queries of all heads one after the other: with 1, 2, 4 .. threads each head is packed once.
+    const int64_t first = (int64_t)heads * T * ith / nth, last = (int64_t)heads * T * (ith + 1) / nth;
+    core_cpu_conv1d::PackedConv1d keys, positions, values;
+    std::vector<float> query((std::size_t)step * D), scores, position_scores, out;
+    for (int64_t at = first; at < last;) {
+        const int h = (int)(at / T), begin = (int)(at % T), end = (int)std::min<int64_t>(T, begin + last - at);
+        at += end - begin;
+
+        pack(keys, D, T, [&](int c, int t) { return row(k, h, t)[c]; });
+        const int low = T - end; // the positions these queries use: [T-1-(end-1), 2T-2-begin]
+        pack(positions, D, 2 * T - 1 - begin - low, [&](int c, int p) { return row(r, low + p)[h * D + c]; });
+        const int stride = keys.output_channels; // T filled up
+        pack(values, stride, D, [&](int t, int c) { return t < T ? row(v, h, t)[c] : 0.0f; });
+        scores.resize((std::size_t)step * stride);
+        position_scores.resize((std::size_t)step * positions.output_channels);
+        out.resize((std::size_t)step * values.output_channels);
+
+        for (int q0 = begin; q0 < end; q0 += step) {
+            const int rows = std::min(step, end - q0);
+            const auto with_bias = [&](const float* bias) {
+                for (int i = 0; i < rows; i++) {
+                    const float* from = row(q, q0 + i) + h * D;
+                    for (int c = 0; c < D; c++)
+                        query[(std::size_t)i * D + c] = from[c] + bias[h * D + c];
+                }
+            };
+            with_bias(bias_u);
+            keys.run_rows(query.data(), scores.data(), rows, 0, rows);
+            with_bias(bias_v);
+            const int p0 = T - 1 - (q0 + rows - 1) - low, p1 = 2 * T - 1 - q0 - low, W = positions.width;
+            positions.run_blocks(query.data(), position_scores.data(), rows, p0 / W, (p1 + W - 1) / W);
+            for (int i = 0; i < rows; i++) {
+                float* s = scores.data() + (std::size_t)i * stride;
+                const float* p =
+                    position_scores.data() + (std::size_t)i * positions.output_channels + T - 1 - (q0 + i) - low;
+                for (int t = 0; t < T; t++)
+                    s[t] = (s[t] + p[t]) * scale;
+                if (mask) {
+                    const float* m = row(mask, q0 + i);
+                    for (int t = 0; t < T; t++)
+                        s[t] += m[t];
+                }
+                core_cpu_softmax::softmax(s, T);
+                std::fill(s + T, s + stride, 0.0f);
+            }
+            values.run_rows(scores.data(), out.data(), rows, 0, rows);
+            for (int i = 0; i < rows; i++)
+                std::copy_n(out.data() + (std::size_t)i * values.output_channels, D,
+                            (float*)((char*)dst->data + (q0 + i) * dst->nb[1]) + h * D);
+        }
+    }
+}
+
+} // namespace detail
+
+// q [d, T], k and v [head_dim, heads, T], r [d, 2T-1] with the offsets T-1 .. -(T-1), bias_u and bias_v with d values,
+// mask [T, T] added to the scores or null -> [d, T]. All F32.
+inline ggml_tensor* attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v, ggml_tensor* r,
+                              ggml_tensor* bias_u, ggml_tensor* bias_v, ggml_tensor* mask) {
+    const int64_t d = q->ne[0], T = q->ne[1];
+    const auto f32 = [&](ggml_tensor* t) { return t->type == GGML_TYPE_F32 ? t : ggml_cast(ctx, t, GGML_TYPE_F32); };
+    ggml_tensor* args[] = {q, k, v, r, f32(bias_u), f32(bias_v), mask};
+    GGML_ASSERT(k->ne[0] * k->ne[1] == d && k->ne[2] == T && ggml_are_same_shape(k, v));
+    GGML_ASSERT(r->ne[0] == d && r->ne[1] == 2 * T - 1);
+    GGML_ASSERT(ggml_nelements(bias_u) == d && ggml_nelements(bias_v) == d);
+    GGML_ASSERT(!mask || (mask->ne[0] == T && mask->ne[1] == T && ggml_nelements(mask) == T * T));
+    for (const ggml_tensor* t : args)
+        GGML_ASSERT(!t || (t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float)));
+    return ggml_custom_4d(ctx, GGML_TYPE_F32, d, T, 1, 1, args, mask ? 7 : 6, detail::op, GGML_N_TASKS_MAX, nullptr);
+}
+
+} // namespace core_cpu_relpos

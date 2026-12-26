@@ -201,6 +201,11 @@ struct PackedConv1d {
         run_rows(input, output, frames, begin, end, Identity{}, output_transform);
     }
 
+    // Only the output channels [block_begin * width, block_end * width); the others in `output` stay as they are.
+    void run_blocks(const float* input, float* output, int frames, int block_begin, int block_end) const {
+        run_rows_of_blocks(input, output, frames, 0, frames, block_begin, block_end, Identity{}, Identity{});
+    }
+
     void run(const float* input, float* output, int frames, int n_threads = 1) const {
         run(input, output, frames, n_threads, Identity{}, Identity{});
     }
@@ -218,6 +223,11 @@ struct PackedConv1d {
             run_rows(input, output, frames, begin, end, input_transform, output_transform);
         });
     }
+
+private:
+    template <class InputTransform, class OutputTransform>
+    void run_rows_of_blocks(const float* input, float* output, int frames, int begin, int end, int block_begin,
+                            int block_end, InputTransform input_transform, OutputTransform output_transform) const;
 };
 
 namespace detail {
@@ -239,13 +249,14 @@ namespace detail {
 template <class InputTransform, class OutputTransform>
 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void run_scalar_rows(const PackedConv1d& conv, const float* input,
                                                                    float* output, int frames, int begin, int end,
+                                                                   int block_begin, int block_end,
                                                                    InputTransform input_transform,
                                                                    OutputTransform output_transform) {
     CRISPASR_CPU_PACKED_CONV1D_CLANG_NO_CONTRACT
     assert(conv.width == 1);
     for (int t = begin; t < end; ++t) {
         float* out = output + static_cast<std::size_t>(t) * conv.output_channels;
-        for (int oc = 0; oc < conv.output_channels; ++oc) {
+        for (int oc = block_begin; oc < block_end; ++oc) {
             float sum = conv.bias[oc];
             const float* block_weights =
                 conv.weights.data() + static_cast<std::size_t>(oc) * conv.kernel * conv.input_channels;
@@ -481,11 +492,11 @@ inline void run_frames(const PackedConv1d& conv, const float* input, float* outp
 
 template <class Tile, int NB, class InputTransform, class OutputTransform>
 inline void run_blocks(const PackedConv1d& conv, const float* input, float* output, int frames, int begin, int end,
-                       int& block, InputTransform input_transform, OutputTransform output_transform) {
+                       int& block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
     // all taps lie within the input for frames [inner_begin, inner_end)
     const int inner_begin = conv.left_padding;
     const int inner_end = frames - ((conv.kernel - 1) * conv.dilation - conv.left_padding);
-    for (; block + NB <= conv.output_channels / conv.width; block += NB) {
+    for (; block + NB <= block_end; block += NB) {
         int t = begin;
         while (t < end) {
             if (t >= inner_begin && t < inner_end) {
@@ -508,10 +519,10 @@ inline void run_blocks(const PackedConv1d& conv, const float* input, float* outp
 
 template <class Tile, class InputTransform, class OutputTransform>
 inline void run_tiled(const PackedConv1d& conv, const float* input, float* output, int frames, int begin, int end,
-                      InputTransform input_transform, OutputTransform output_transform) {
-    int block = 0;
-    run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, input_transform, output_transform);
-    run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, input_transform, output_transform);
+                      int block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
+    run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, block_end, input_transform,
+                                   output_transform);
+    run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, block_end, input_transform, output_transform);
 }
 
 #undef CRISPASR_CPU_PACKED_CONV1D_UNROLL
@@ -525,10 +536,20 @@ inline void run_tiled(const PackedConv1d& conv, const float* input, float* outpu
 template <class InputTransform, class OutputTransform>
 inline void PackedConv1d::run_rows(const float* input, float* output, int frames, int begin, int end,
                                    InputTransform input_transform, OutputTransform output_transform) const {
+    run_rows_of_blocks(input, output, frames, begin, end, 0, output_channels / width, input_transform,
+                       output_transform);
+}
+
+template <class InputTransform, class OutputTransform>
+inline void PackedConv1d::run_rows_of_blocks(const float* input, float* output, int frames, int begin, int end,
+                                             int block_begin, int block_end, InputTransform input_transform,
+                                             OutputTransform output_transform) const {
     assert(valid());
     assert(input && output && frames >= 0 && begin >= 0 && begin <= end && end <= frames);
+    assert(block_begin >= 0 && block_begin <= block_end && block_end <= output_channels / width);
     const auto tiles = [&](auto tile) {
-        detail::run_tiled<decltype(tile)>(*this, input, output, frames, begin, end, input_transform, output_transform);
+        detail::run_tiled<decltype(tile)>(*this, input, output, frames, begin, end, block_begin, block_end,
+                                          input_transform, output_transform);
     };
     switch (isa) {
 #if CRISPASR_CPU_PACKED_CONV1D_X86
@@ -545,7 +566,8 @@ inline void PackedConv1d::run_rows(const float* input, float* output, int frames
         return;
 #endif
     default:
-        detail::run_scalar_rows(*this, input, output, frames, begin, end, input_transform, output_transform);
+        detail::run_scalar_rows(*this, input, output, frames, begin, end, block_begin, block_end, input_transform,
+                                output_transform);
         return;
     }
 }

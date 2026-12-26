@@ -1,3 +1,22 @@
+## 2026-12-26 — Parakeet and Canary on a CPU: five minutes of audio in 21 instead of 53 s, 1.0 instead of 4.7 GB
+
+parakeet-tdt-0.6b-v3 Q4_K on 4 vCPUs with AVX-512, the whole command:
+
+| audio | before | after |
+|---|---|---|
+| 11 s | 1.45 s, 704 MB | 1.33 s, 572 MB |
+| 60 s | 5.2 s, 1.4 GB | 3.6 s, 0.6 GB |
+| 300 s | 53.4 s, 4.7 GB | 20.8 s, 1.0 GB |
+
+- `core/cpu_relpos_attention.h`: the attention with relative positions as one operation. The graph built a table of T x (2T-1)
+  position scores per head, of which each query needs T, and copied, scaled, centred and converted it. The operation takes 40
+  queries at a time: scores, softmax and values stay in the cache (44 to 8 s of the five minutes).
+- `core/cpu_conv_subsampling.h`: the convolutions at the input without im2col, which wrote the input out nine times.
+- `core/cpu_softmax.h` picks AVX2 or AVX-512 at run time (10 times as fast), also for Mel-Band RoFormer.
+
+The texts are the same but for one comma in the five minutes. The operations are in every model with `core/fastconformer.h`'s
+blocks: Parakeet, Canary, Canary-CTC, Canary-Qwen, LFM2-Audio. `CRISPASR_FC_CPU_OPS=0` keeps the old graph.
+
 ## 2026-12-26 — Supertonic: the text encoder 15 times as fast on a CPU
 
 9.8 s of speech on 4 vCPUs: 2.75 to 1.85 s. The text encoder (290 to 20 ms) multiplies with `core/cpu_linear.h` and

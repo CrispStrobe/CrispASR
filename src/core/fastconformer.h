@@ -36,6 +36,8 @@
 #include <vector>
 #include "core/ggml_cpu_backend.h"
 #include "core/attention_mask.h"
+#include "core/cpu_conv_subsampling.h"
+#include "core/cpu_relpos_attention.h"
 
 namespace core_conformer {
 
@@ -86,6 +88,17 @@ static inline bool fc_gpu_manual_attn(ggml_backend_t backend) {
         return true;
     const char* name = ggml_backend_name(backend);
     return name && (name[0] == 'C' || name[0] == 'c') && (name[1] == 'U' || name[1] == 'u');
+}
+
+// In graphs that run on the CPU: the attention as one operation (core/cpu_relpos_attention.h) and the input convolutions
+// without im2col (core/cpu_conv_subsampling.h).
+// CRISPASR_FC_CPU_OPS=0 keeps the graph the GPU backends use.
+static inline bool fc_cpu_ops(ggml_backend_t backend) {
+    static const bool on = [] {
+        const char* e = std::getenv("CRISPASR_FC_CPU_OPS");
+        return !(e && *e == '0') && core_cpu_relpos::available();
+    }();
+    return on && backend && core_cpu_backend::is_cpu(backend);
 }
 
 // ---------------------------------------------------------------------------
@@ -236,10 +249,19 @@ static inline void snap_conv4d(ggml_context* ctx0, ggml_cgraph* gf, ggml_tensor*
 // time masks for the bucketed-padding path: zeroing pad frames after the
 // stage feeding each k=3 conv makes the padded graph's valid outputs
 // bit-identical to the unpadded graph (whose convs zero-pad those reads).
+// `cpu_ops` (fc_cpu_ops) computes the convolutions as CPU operations unless snaps or masks are wanted.
 static inline ggml_tensor* build_pre_encode(ggml_context* ctx0, ggml_tensor* mel, const PreEncodeWeights& w,
                                             int subsampling_channels, int* out_T_enc, ggml_cgraph* gf = nullptr,
-                                            ggml_tensor* stage_mask_t0 = nullptr,
-                                            ggml_tensor* stage_mask_t1 = nullptr) {
+                                            ggml_tensor* stage_mask_t0 = nullptr, ggml_tensor* stage_mask_t1 = nullptr,
+                                            bool cpu_ops = false) {
+    ggml_tensor* const convs[10] = {w.conv0_w, w.conv0_b, w.conv2_w, w.conv2_b, w.conv3_w,
+                                    w.conv3_b, w.conv5_w, w.conv5_b, w.conv6_w, w.conv6_b};
+    if (cpu_ops && !gf && !stage_mask_t0 && !stage_mask_t1 && core_cpu_subsampling::supported(convs)) {
+        ggml_tensor* x = core_cpu_subsampling::subsample(ctx0, mel, convs);
+        if (out_T_enc)
+            *out_T_enc = (int)x->ne[1];
+        return ggml_add(ctx0, ggml_mul_mat(ctx0, w.out_w, x), w.out_b);
+    }
     auto bias_4d = [&](ggml_tensor* b) {
         return ggml_cast(ctx0, ggml_reshape_4d(ctx0, b, 1, 1, b->ne[0], 1), GGML_TYPE_F32);
     };
@@ -579,6 +601,9 @@ struct BlockParams {
     // flash_attn_ext (set from fc_gpu_manual_attn — CUDA rejects the
     // per-head rel-pos mask and would bounce every flash node to CPU).
     bool manual_attn = false;
+
+    // The attention as one operation on the CPU (set from fc_cpu_ops); wins over manual_attn.
+    bool cpu_attn = false;
 };
 
 // TRUE windowed (block sliding-chunks) attention for rel_pos_local_attn models:
@@ -856,7 +881,7 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
         K3 = ggml_reshape_3d(ctx0, mm_bias(e.attn_k_w, x, e.attn_k_b), head_dim, n_heads, T);
         V3 = ggml_reshape_3d(ctx0, mm_bias(e.attn_v_w, x, e.attn_v_b), head_dim, n_heads, T);
     }
-    ggml_tensor* R = ggml_mul_mat(ctx0, e.attn_pos_w, pos_enc); // no bias
+    ggml_tensor* R_flat = ggml_mul_mat(ctx0, e.attn_pos_w, pos_enc); // no bias
 
     ggml_tensor* Q_u = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_u, d));
     ggml_tensor* Q_v = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_v, d));
@@ -864,7 +889,7 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
     Q_u = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_u, head_dim, n_heads, T), 0, 2, 1, 3);
     Q_v = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_v, head_dim, n_heads, T), 0, 2, 1, 3);
     ggml_tensor* K_ = ggml_permute(ctx0, K3, 0, 2, 1, 3);
-    R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3);
+    ggml_tensor* R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R_flat, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3);
 
     const float scale = 1.0f / sqrtf((float)head_dim);
 
@@ -888,6 +913,8 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
             fprintf(stderr, "[fc] tiled attn ENGAGED: T=%d BS=%d\n", T, fc_tiled_block_size());
         }
         attn_out = build_tiled_attn(ctx0, Q_u, Q_v, K_, V3, R, T, p);
+    } else if (p.cpu_attn && !fc_no_flash()) {
+        attn_out = core_cpu_relpos::attention(ctx0, Q, K3, V3, R_flat, e.pos_bias_u, e.pos_bias_v, local_attn_mask);
     } else {
         // Compute the relative position bias BD = rel_shift(Q_v × R^T).
         // This is query-dependent so it can't be precomputed, but it CAN

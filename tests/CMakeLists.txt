@@ -5882,6 +5882,21 @@ catch_discover_tests(test-cpu-convnext
     PROPERTIES LABELS "unit"
 )
 
+# core/cpu_relpos_attention.h: the attention of the Conformer encoders on a CPU. No model required.
+add_executable(test-cpu-relpos-attention test-cpu-relpos-attention.cpp)
+target_include_directories(test-cpu-relpos-attention PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-relpos-attention PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-relpos-attention
+    TEST_SPEC "[unit][cpu_relpos_attention]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
 add_executable(test-view-kv test-view-kv.cpp)
 target_include_directories(test-view-kv PRIVATE
