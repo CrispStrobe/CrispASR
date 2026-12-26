@@ -1379,9 +1379,12 @@ second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA
 the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
 sentences differ). Both companions load only on the first Japanese text. Library users (C API sessions and every binding)
 pass each companion with `set_codec_path` (`crispasr_session_set_codec_path`), or use the variables / sibling
-files; only the CLI downloads. Streaming (`crispasr_session_synthesize_streaming`, or `pokka_tts_synthesize_chunked`
-in the library) delivers upstream's chunks as each is done, with language and voice settled once for the whole
-text; the chunks concatenate to the one-shot output (the session path watermarks each chunk). Voice presets
+files; only the CLI downloads. Streaming (`--tts-stream`, `crispasr_session_synthesize_streaming`, or
+`pokka_tts_synthesize_stream` in the library) follows upstream's `stream()`: the vocoder runs as the frames are
+generated and audio arrives in 0.32 s blocks, the first after 3 frames (example: first audio 3.4 s into a
+31 s CPU run); language and voice are settled once for the whole text, and upstream's streaming silence trimmer
+is used, so the edges of each sentence differ slightly from the one-shot output, as upstream's do.
+`pokka_tts_synthesize_chunked` delivers whole sentence chunks instead, which concatenate to the one-shot output. Voice presets
 exist for 15 languages in Pokka Mini and 25 in the 421M Pokka; a language without one needs `--voice` (a preset id
 or a recording to clone). One GGUF (`models/convert-pokka-to-gguf.py`) carries the model, the vocoder, the Mimi
 encoder, the voice presets (CC0 / CC-BY-4.0, attribution in the GGUF) and all frontend assets.

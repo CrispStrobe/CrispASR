@@ -68,3 +68,45 @@ shared library and `CRISPASR_MOSS_JA_MODEL` pointing to either local GGUF.
 ```sh
 python tests/test_moss_diarize_penalty.py
 ```
+
+## Check decoder fidelity
+
+For the Python reference use a local, reviewed copy of the complete pinned
+snapshot above, including the custom Python, generation and tokenizer files.
+The dumper runs the upstream model code. Use Transformers 5.25.1 and CPU
+FP32. Run from the repository root.
+
+```sh
+cmake --build build --target crispasr-diff test-moss-diarize
+wav=tools/kaggle/whisper-ja-760M-convert/ja_test.wav
+USE_HUB_KERNELS=0 python tools/dump_reference.py --backend moss-diarize \
+  --model-dir ja-model --audio "$wav" --max-new-tokens 96 --output ja-ref.gguf
+for q in f16 q8_0; do
+  CRISPASR_MOSS_JA_MODEL="$base-$q.gguf" build/bin/test-moss-diarize
+  build/bin/crispasr-diff moss-diarize "$base-$q.gguf" ja-ref.gguf "$wav"
+done
+```
+
+The default reference uses greedy decoding with penalty 1.0 to isolate the
+raw model scores. The prompt must match token for token. In particular,
+Qwen splits the bracket and S in the default speaker examples following
+punctuation, but can merge them at the start of a string.
+
+The diff starts from the waveform. It checks the first padded chunk at the
+mel, convolution and first encoder layer boundaries, then all valid frames
+at the encoder and adaptor outputs. It compares the scattered prompt
+embeddings and the last position of each decoder block on prefill and each
+cached step. The decoder uses Python's previous token at every step so an
+early disagreement cannot change subsequent inputs. The hidden array uses
+NumPy order `[step, layer, hidden]`. The logit array uses `[step, vocabulary]`.
+The end token counts when generated. Up to 1024 steps can be captured.
+
+The default minimum row cosine is 0.999. The logit check also requires full
+top-1 agreement. A quantized model can match every token yet miss the
+cosine threshold. Keep those failures in comparisons. Older audio-only
+references still work and report that decoder replay was omitted.
+Run the session regression separately for the 1.10 penalty.
+
+For selective F16 experiments the existing quantizer accepts, for example,
+`--tensor-type '^blk\.[0-9]+\.ffn_down\.weight$=f16'` before the input path.
+Use a distinct output file for each experiment and reuse the same reference.

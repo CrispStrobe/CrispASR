@@ -3,8 +3,10 @@
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
 [Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
 Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
-the default. Verify both public files before merging. Follow up by
-checking long-form repetition on representative audio with the reporter.
+the default. Public file hashes verified. The follow-up fixes Qwen prompt
+splitting and adds teacher-forced decoder parity checks. Keep the published
+quantization stable while evaluating selective F16 on Japanese recordings.
+Long-form repetition on representative dialogue remains to be evaluated.
 
 ### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
@@ -36,12 +38,11 @@ In this order. Other lanes stay with the sessions that hold them.
   same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
   eight GPU targets). **DoD:** each shortened or the reason
   recorded here.
-- [ ] **INT01 — Bring in the open PRs of 25 December (in progress).** #762 and
-  #766 are merged into this branch, so that one round of checks covers them with
-  #763. #765 waits for its own session: nine checks failed (a Windows compile
-  error in `sgemm.cpp`, an illegal instruction, other draft counts than its tests
-  expect). The ggml pin `fe16ad88` of this branch already contains its ggml
-  commits.
+- [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
+  #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
+  skipped). #765's failed checks were all fixed on main before it landed: ggml pin
+  `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
+  speculation tests expect the counts of the new draft head.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
   coding lane).** The published Q8_0 and Q4_K files were judged before the
   position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
@@ -53,14 +54,6 @@ In this order. Other lanes stay with the sessions that hold them.
   (F16), 1 (Q8_0) and 2 (Q4_K) in 104 characters; no clip ran on. Synthesis took
   3.0, 2.5 and 2.0 seconds per second of speech and 5.1, 3.9 and 3.2 GiB of
   memory. Nobody has listened to them, so F16 stays the default.
-
-### MOSS diarization #767 (2026-12-25, Codex)
-
-Implemented the opt-in session repetition penalty. Converted and CPU-tested
-[Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
-Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
-the default. Verify both public files before merging. Follow up by
-checking long-form repetition on representative audio with the reporter.
 
 ### Native speculative ASR decoding (2026-12-23)
 

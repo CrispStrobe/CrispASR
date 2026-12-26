@@ -1939,6 +1939,13 @@ catch_discover_tests(test-higgs-stt
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
 
+add_executable(test-moss-diarize test-moss-diarize.cpp)
+target_link_libraries(test-moss-diarize PRIVATE Catch2::Catch2WithMain moss_transcribe_diarize)
+catch_discover_tests(test-moss-diarize TEST_SPEC "[unit]" TEST_LIST MOSS_DIARIZE_UNIT_TESTS
+    PROPERTIES LABELS "unit;moss-diarize")
+catch_discover_tests(test-moss-diarize TEST_SPEC "[live]" TEST_LIST MOSS_DIARIZE_LIVE_TESTS
+    PROPERTIES LABELS "live;moss-diarize" SKIP_RETURN_CODE 4)
+
 # ─── test - moss-audio — live integration tests for MOSS-Audio-4B audio understanding
 add_executable(test-moss-audio
     test_moss_audio_live.cpp
@@ -8073,6 +8080,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME vibevoice-clone-live-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_clone_live_controls.py)
     set_tests_properties(vibevoice-clone-live-controls PROPERTIES LABELS "unit;vibevoice;voice-cloning")
+    add_test(NAME moss-diarize-diff-reference
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_moss_diarize_diff.py -v)
+    set_tests_properties(moss-diarize-diff-reference PROPERTIES LABELS "unit;moss-diarize" TIMEOUT 90)
     add_test(NAME vibevoice-diffusion-config
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_diffusion_config.py)
     set_tests_properties(vibevoice-diffusion-config PROPERTIES LABELS "unit;vibevoice" TIMEOUT 30)
