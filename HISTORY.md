@@ -1,3 +1,26 @@
+## 2026-12-26 — VibeVoice TTS on a CPU in half the time, and a Q4_K that ends its sentences
+
+Four vCPUs with AVX-512. Realtime 0.5B Q4_K, a text of 101 words (33 s of speech), mean of three seeds: 29.8 → 16.1 s.
+1.5B Q4_K, the 110 words of the readback with two seeds: 251 → 143 s.
+
+- **Prediction head** from 8-bit copies of its F16 matrices (`core/cpu_byte_weights.h`). With the conditions of 222
+  frames and four draws of noise its latents are 43 dB from exact, the original's bfloat16 46 dB, Q8_0 as ggml computes
+  it 40 dB.
+- **Language models** in ggml's packed layout, only for files that hold the speech decoder. Both guidance passes gain.
+- **Decoder** with the ConvNeXt operations that the encoder has had for a while: 1.28 → 0.81 s for 5.3 s of speech, equal
+  to 100 dB.
+- **No frames after the end of speech.** Up to five frames of the last window were computed and dropped, on GPUs too.
+
+**Quantizing.** The published Realtime Q4_K adds sounds to its sentences ("... behind the house. Oh"). Its language
+models are 896 wide, which no K-quant tiles, so `crispasr-quantize` fell back to `Q4_0`; the end-of-speech score then
+stays just below its threshold. Errors in 660 words (six seeds): F16 7, the published Q4_K 20 and 21, language models in
+Q8_0 5. `crispasr-quantize` now makes that file: 894 instead of 699 MB, 18.0 s for the text above. Stages 1 to 6 of the
+decoder are in Q8_0 too, 17 MB that bring the audio from 21 to 26 dB of F16's. **The file on Hugging Face is still the
+old one**; the published `q8_0` was not tested.
+
+Read back: 1.5B 6 errors in 220 words, 6 before. Not run: 1.5B with a reference voice, 7B, the voices other than Emma,
+any GPU.
+
 ## 2026-12-26 — TADA on a CPU: 29 instead of 51 s for 32 s of speech
 
 TADA 1B Q4_K, 4 vCPUs with AVX-512, a text of 101 words, mean of three seeds: 50.8 → 28.7 s. One step of the model went
