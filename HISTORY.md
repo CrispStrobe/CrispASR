@@ -1,3 +1,22 @@
+## 2026-12-26 — Kokoro and KittenTTS: two to three times as fast, and long sentences no longer abort
+
+- **Speed**: a synthesis ran the generator and the decoder twice, F0Ntrain 6 times, the predictor and BERT 16 times,
+  because each stage ran those before it again and returned one output at a time. Now each runs once. The audio is the
+  same to the bit (Kokoro Q8_0, KittenTTS F16, texts of 4 to 21 seconds).
+
+| Six sentences, 4 vCPUs | Before | After |
+|---|---|---|
+| Kokoro Q8_0 | 20.4 s, 795 MiB | 8.5 s, 697 MiB |
+| KittenTTS nano F16 | 9.4 s, 400 MiB | 3.0 s, 279 MiB |
+| Kokoro Q8_0 in the browser build, first sentence, one thread | 43.7 s | 17.5 s |
+| the same, memory after six | 2890 MiB | 863 MiB |
+
+- **Abort**: a sentence of more than about 400 phonemes ended the process, over the C ABI the caller's too, because the
+  graph had room for 65,536 nodes. It is now sized by the text (`core_lstm::bidir_max_nodes`); 28 seconds from one
+  sentence, read back without an error. More than 510 phonemes are still refused: the model has no more positions.
+- **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
+- Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
+
 ## 2026-12-26 — CI: regression backends share a build
 
 - Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for

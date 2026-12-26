@@ -49,11 +49,17 @@ In this order. Other lanes stay with the sessions that hold them.
   `71b58cee`: the fork's `crispstrobe-ops` with its pull request 13, and the AMX
   products of `90ebce8f`, which are not merged there yet. The next pin has to
   contain both.
-- [ ] **WEB03 — Memory in the browser (in progress, branch
-  `claude/lucid-gates-0j00hn`).** Kokoro still takes 1.7 GiB for five
-  seconds of speech. Look at its two schedulers of 262,144 nodes and `compute_meta`,
-  then at the three backends with the largest graphs.
-  **DoD:** measured per stage; under 1 GiB, or the reason recorded.
+- [x] **WEB03 — Memory in the browser: Kokoro (done 2026-12-26).** 863 MiB instead of
+  2.9 GiB; HISTORY has the numbers.
+- [ ] **TTS10 — Stages that run more than once (next, claimed 2026-12-26, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro ran some 16 times per sentence. Count the
+  graph runs per stage in the other speech models with a stage extractor, starting
+  with those that share its shape (StyleTTS-like, `*_run_*(…, stage_name)`).
+  **DoD:** each checked by count, the repeats gone with the same audio to the bit.
+- [ ] **TTS11 — Kokoro: texts of more than 510 phonemes over the C ABI (P2).** They
+  return no audio. The CLI splits texts; a paragraph in the browser demo does not
+  get that. Split at sentences, then clauses, and join.
+  **DoD:** a paragraph read back over the C ABI and in the browser build.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

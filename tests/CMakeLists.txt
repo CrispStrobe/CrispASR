@@ -2445,6 +2445,15 @@ catch_discover_tests(test-csm-params
     PROPERTIES LABELS "unit;csm"
 )
 
+# ─── test-core-lstm-nodes — the node bound of core_lstm::lstm_bidir(). No model. ─
+add_executable(test-core-lstm-nodes test-core-lstm-nodes.cpp)
+target_include_directories(test-core-lstm-nodes PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-core-lstm-nodes PRIVATE Catch2::Catch2WithMain ggml)
+catch_discover_tests(test-core-lstm-nodes
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
 # ─── test-kokoro-params — Catch2 unit tests for kokoro_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-kokoro-params

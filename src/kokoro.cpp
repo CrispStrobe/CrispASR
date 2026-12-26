@@ -56,6 +56,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <list>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <random>
@@ -233,6 +234,11 @@ struct kokoro_context {
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
     std::vector<uint8_t> compute_meta;
+    int graph_room = 0; // nodes `sched` and `compute_meta` are made for, see kokoro_make_room
+
+    // Outputs of the stages one synthesis asks for more than once, see kokoro_keep_outputs.
+    bool keep_outputs = false;
+    std::map<std::string, std::vector<float>> kept;
 
     // FASTCONV: baked F32 copies of the F16 conv kernels (cast-kill). Owns its own
     // ctx+buffer; freed in kokoro_free before the backend.
@@ -335,6 +341,37 @@ bool sanity_check_weights(const kokoro_context* c) {
 // ---------------------------------------------------------------------------
 
 static const float kBertLayerNormEps = 1e-12f;
+
+// Nodes of a graph with `n_lstm` bidirectional LSTMs over `steps` steps. The rest of any
+// such graph stays below 2048.
+static int kokoro_lstm_graph_size(int n_lstm, int steps) {
+    return 2048 + n_lstm * core_lstm::bidir_max_nodes(steps);
+}
+
+// Make `sched` and `compute_meta` large enough for a graph of `size` nodes and as many
+// leafs. They start small and grow with the longest text: in the browser the memory of a
+// scheduler counts whether it is used or not. False if there is no memory left.
+static bool kokoro_make_room(kokoro_context* c, int size) {
+    if (size <= c->graph_room)
+        return true;
+    int room = 16384;
+    while (room < size)
+        room *= 2;
+    if (c->sched)
+        ggml_backend_sched_free(c->sched);
+    c->graph_room = 0;
+    ggml_backend_t backends[2] = {c->backend, c->backend_cpu};
+    const int n_be = c->backend_cpu && c->backend_cpu != c->backend ? 2 : 1;
+    c->sched = ggml_backend_sched_new(backends, nullptr, n_be, /*graph_size=*/2 * (size_t)room, /*parallel=*/false,
+                                      /*op_offload=*/false);
+    if (!c->sched) {
+        fprintf(stderr, "kokoro: failed to allocate a scheduler for %d nodes\n", room);
+        return false;
+    }
+    c->compute_meta.resize(ggml_tensor_overhead() * 2 * (size_t)room + ggml_graph_overhead_custom(room, false));
+    c->graph_room = room;
+    return true;
+}
 
 // Build the BERT graph for L tokens. The graph has two int32 inputs
 // ("ids" and "positions", both length L) and exposes two outputs by
@@ -537,12 +574,12 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     const int H_lstm = D / 2;         // 256 (bidir → 2*H = D)
     const int K = (int)hp.text_enc_k; // 5
 
+    const int graph_size = kokoro_lstm_graph_size(1, L);
+    if (!kokoro_make_room(c, graph_size))
+        return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
     ggml_context* ctx0 = ggml_init(ip);
-    // 3 conv blocks + 1 bidir LSTM at modest L → a few thousand nodes max.
-    // For L up to plbert_max_pos + 2 = 514, the LSTM dominates: 2 directions
-    // * L * ~15 ops/step ≈ 15400 nodes. 32k headroom.
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, graph_size, false);
 
     ggml_tensor* ids = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, L);
     ggml_set_name(ids, "ids");
@@ -1043,12 +1080,12 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     const int Hsty = (int)hp.style_dim; // 128
     const int H_lstm = D / 2;           // 256
 
+    const int graph_size = kokoro_lstm_graph_size((int)hp.n_layer + 1, L);
+    if (!kokoro_make_room(c, graph_size))
+        return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
     ggml_context* ctx0 = ggml_init(ip);
-    // 4 bidir LSTMs at small L (≤ ~520) + ~10 cat/AdaLN ops.
-    // Per LSTM: 2 dirs × L × ~14 ops ≈ 14600 nodes at L=520. 4 LSTMs ≈ 60k.
-    // 65536 buffer is generous but well within the 262144 sched ceiling.
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, graph_size, false);
 
     // ---- Inputs ----
     // bert_dur is the per-token output of `bert_proj` (M3 stage `bert_proj_out`),
@@ -1139,6 +1176,68 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     return gf;
 }
 
+// While one lives, the predictor, F0Ntrain and the generator run once and keep both of
+// their outputs. Every stage runs those before it again, so a synthesis used to run the
+// generator and the decoder twice, F0Ntrain 6 times, the predictor and BERT 16 times.
+struct kokoro_keep_outputs {
+    kokoro_context* c;
+    explicit kokoro_keep_outputs(kokoro_context* ctx) : c(ctx) {
+        c->kept.clear();
+        c->keep_outputs = true;
+    }
+    ~kokoro_keep_outputs() {
+        c->keep_outputs = false;
+        c->kept.clear();
+    }
+    kokoro_keep_outputs(const kokoro_keep_outputs&) = delete;
+    kokoro_keep_outputs& operator=(const kokoro_keep_outputs&) = delete;
+};
+
+// A malloc'd copy of a kept output, or nullptr.
+static float* kokoro_kept(const kokoro_context* c, const char* stage_name, int* out_n) {
+    const auto it = c->kept.find(stage_name);
+    if (it == c->kept.end())
+        return nullptr;
+    float* r = (float*)std::malloc(it->second.size() * sizeof(float));
+    if (!r)
+        return nullptr;
+    std::memcpy(r, it->second.data(), it->second.size() * sizeof(float));
+    if (out_n)
+        *out_n = (int)it->second.size();
+    return r;
+}
+
+// Keep the named outputs of a graph that has just run.
+static void kokoro_keep(kokoro_context* c, ggml_cgraph* gf, std::initializer_list<const char*> names) {
+    if (!c->keep_outputs)
+        return;
+    for (const char* name : names) {
+        if (ggml_tensor* t = ggml_graph_get_tensor(gf, name)) {
+            std::vector<float>& v = c->kept[name];
+            v.resize((size_t)t->ne[0] * (size_t)t->ne[1]);
+            ggml_backend_tensor_get(t, v.data(), 0, v.size() * sizeof(float));
+        }
+    }
+}
+
+// The frames of each phoneme from a predictor graph that has just run.
+static std::vector<float> kokoro_read_durations(const kokoro_context* c, ggml_cgraph* gf, int L) {
+    ggml_tensor* out = ggml_graph_get_tensor(gf, "durations_pre"); // (1, L) F32
+    std::vector<float> d((size_t)L);
+    ggml_backend_tensor_get(out, d.data(), 0, (size_t)L * sizeof(float));
+    // Banker's rounding to match PyTorch's torch.round (R5).
+    // fesetround(FE_TONEAREST) is already set globally for nearbyintf
+    // to use round-half-to-even; we set it once at process init below.
+    // PLAN #88: per-phoneme length_scale is applied BEFORE the
+    // round so the round-half-to-even semantics are preserved
+    // (>1.0 stretches the audio; <1.0 squeezes). 1.0 = upstream
+    // default = no-op.
+    const float length_scale = c->params.length_scale > 0.0f ? c->params.length_scale : 1.0f;
+    for (float& v : d)
+        v = std::max(1.0f, std::nearbyintf(v * length_scale));
+    return d;
+}
+
 // Run the predictor graph and return the named stage as malloc'd float[].
 // Stage handling:
 //   "dur_enc_out"  → (640, L) raw output
@@ -1154,6 +1253,8 @@ static float* kokoro_run_predictor(kokoro_context* c, const int32_t* raw_ids, in
     }
     if (n_raw <= 0)
         return nullptr;
+    if (float* r = kokoro_kept(c, stage_name, out_n))
+        return r;
 
     // 1. Run BERT to get bert_proj_out.
     int n_bp = 0;
@@ -1188,6 +1289,9 @@ static float* kokoro_run_predictor(kokoro_context* c, const int32_t* raw_ids, in
         fprintf(stderr, "kokoro: predictor graph compute failed\n");
         return nullptr;
     }
+    kokoro_keep(c, gf, {"dur_enc_out"});
+    if (c->keep_outputs)
+        c->kept["durations"] = kokoro_read_durations(c, gf, L);
 
     if (std::strcmp(stage_name, "dur_enc_out") == 0) {
         ggml_tensor* out = ggml_graph_get_tensor(gf, "dur_enc_out");
@@ -1201,27 +1305,11 @@ static float* kokoro_run_predictor(kokoro_context* c, const int32_t* raw_ids, in
         return r;
     }
     if (std::strcmp(stage_name, "durations") == 0) {
-        ggml_tensor* out = ggml_graph_get_tensor(gf, "durations_pre");
-        // out ne = (1, L) F32
-        std::vector<float> raw_dur((size_t)L);
-        ggml_backend_tensor_get(out, raw_dur.data(), 0, (size_t)L * sizeof(float));
-        // Banker's rounding to match PyTorch's torch.round (R5).
-        // fesetround(FE_TONEAREST) is already set globally for nearbyintf
-        // to use round-half-to-even; we set it once at process init below.
-        // PLAN #88: per-phoneme length_scale is applied BEFORE the
-        // round so the round-half-to-even semantics are preserved
-        // (>1.0 stretches the audio; <1.0 squeezes). 1.0 = upstream
-        // default = no-op.
-        const float length_scale = c->params.length_scale > 0.0f ? c->params.length_scale : 1.0f;
-        float* r = (float*)std::malloc((size_t)L * sizeof(float));
+        const std::vector<float> d = kokoro_read_durations(c, gf, L);
+        float* r = (float*)std::malloc(d.size() * sizeof(float));
         if (!r)
             return nullptr;
-        for (int i = 0; i < L; i++) {
-            float v = std::nearbyintf(raw_dur[i] * length_scale);
-            if (v < 1.0f)
-                v = 1.0f;
-            r[i] = v;
-        }
+        std::memcpy(r, d.data(), d.size() * sizeof(float));
         if (out_n)
             *out_n = L;
         return r;
@@ -1266,11 +1354,12 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     const int D = (int)hp.hidden_dim; // 512
     const int H_lstm = D / 2;         // 256
 
+    const int graph_size = kokoro_lstm_graph_size(1, T_frames);
+    if (!kokoro_make_room(c, graph_size))
+        return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
     ggml_context* ctx0 = ggml_init(ip);
-    // shared LSTM at T_frames (~60-1500) is the dominant cost: 2 dirs × T × ~14 ops.
-    // 6 AdainResBlk1d (3 F0 + 3 N), each ~25 ops. 1024-node margin.
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, graph_size, false);
 
     // ---- Input ----
     const int Hsty = (int)hp.style_dim;
@@ -1460,6 +1549,8 @@ static float* kokoro_run_f0n(kokoro_context* c, const int32_t* raw_ids, int n_ra
         fprintf(stderr, "kokoro: F0Ntrain needs voice pack\n");
         return nullptr;
     }
+    if (float* r = kokoro_kept(c, stage_name, out_n))
+        return r;
     // 1. Run predictor → dur_enc_out + durations.
     int n_de = 0, n_dr = 0;
     float* de = kokoro_run_predictor(c, raw_ids, n_raw, "dur_enc_out", &n_de);
@@ -1519,6 +1610,7 @@ static float* kokoro_run_f0n(kokoro_context* c, const int32_t* raw_ids, int n_ra
         fprintf(stderr, "kokoro: F0Ntrain graph compute failed\n");
         return nullptr;
     }
+    kokoro_keep(c, gf, {"f0_curve", "n_curve"});
 
     const char* tname = stage_name; // "f0_curve" or "n_curve" — names match graph
     ggml_tensor* out = ggml_graph_get_tensor(gf, tname);
@@ -1568,7 +1660,7 @@ static ggml_cgraph* kokoro_build_graph_decoder_body(kokoro_context* c, int T_fra
     ggml_context* ctx0 = ggml_init(ip);
     // Decoder body has no LSTMs, just convs+AdaIN+LeakyReLU. ~50 ops/block × 5 blocks
     // + a few cat/F0_conv/asr_res steps. 16k node budget is generous.
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8192, false);
 
     // ---- Inputs (asr, F0_curve, N_curve from upstream stages) ----
     // asr ne=(D, T_frames) — duration-aligned text_enc_out
@@ -2312,7 +2404,7 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
     // Each AdaINResBlock1 has 3 sub-blocks × ~14 ops (adain ×2 + snake ×2 + conv ×2 + add).
     // 8 such blocks (2 noise_res + 6 resblocks). Plus 2 ups, 2 noise_convs, conv_post.
     // Roughly 8*40 + 6*30 + 60 = 600 ops, comfortably within 32k.
-    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8192, false);
 
     const int C_gen = (int)c->hp.istft_init_ch;
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, C_gen, 2 * T_frames);
@@ -2458,6 +2550,8 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
         fprintf(stderr, "kokoro: generator needs voice pack\n");
         return nullptr;
     }
+    if (float* r = kokoro_kept(c, stage_name, out_n))
+        return r;
 
     // 1. dec_decode_3_out — runs predictor + align + F0Ntrain + decoder body.
     int n_x = 0;
@@ -2538,6 +2632,7 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
         fprintf(stderr, "kokoro: generator graph compute failed\n");
         return nullptr;
     }
+    kokoro_keep(c, gf, {"mag", "phase"});
 
     ggml_tensor* out = ggml_graph_get_tensor(gf, stage_name);
     if (!out) {
@@ -2658,6 +2753,7 @@ static float* kokoro_run_istft(const float* mag, const float* phase, int T_har, 
 static float* kokoro_run_audio(kokoro_context* c, const int32_t* raw_ids, int n_raw, int* out_n) {
     if (out_n)
         *out_n = 0;
+    const kokoro_keep_outputs keep(c);
     int n_mag = 0;
     float* mag = kokoro_run_generator(c, raw_ids, n_raw, "mag", &n_mag);
     if (!mag)
@@ -2909,18 +3005,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
 
     // ---- Schedulers ----
     {
-        ggml_backend_t backends[2];
-        int n_be = 0;
-        backends[n_be++] = c->backend;
-        if (c->backend_cpu && c->backend_cpu != c->backend)
-            backends[n_be++] = c->backend_cpu;
-        // 256k nodes — predictor has 4 bidir LSTMs at T_frames up to ~1500
-        // (~54k LSTM nodes) plus the decoder graph; the upper bound is
-        // generous to accommodate AdainResBlk1d + AdaIN expansion.
-        c->sched = ggml_backend_sched_new(backends, nullptr, n_be, /*graph_size=*/262144,
-                                          /*parallel=*/false, /*op_offload=*/false);
-        if (!c->sched) {
-            fprintf(stderr, "kokoro: failed to allocate main scheduler\n");
+        if (!kokoro_make_room(c, 1)) {
             kokoro_free(c);
             return nullptr;
         }
@@ -2940,14 +3025,13 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
         gen_backends[n_gb++] = c->backend;
         if (c->backend_cpu && c->backend_cpu != c->backend)
             gen_backends[n_gb++] = c->backend_cpu;
-        c->gen_sched = ggml_backend_sched_new(gen_backends, nullptr, n_gb, /*graph_size=*/262144, false, false);
+        c->gen_sched = ggml_backend_sched_new(gen_backends, nullptr, n_gb, /*graph_size=*/2 * 8192, false, false);
         if (!c->gen_sched) {
             fprintf(stderr, "kokoro: failed to allocate generator scheduler\n");
             kokoro_free(c);
             return nullptr;
         }
     }
-    c->compute_meta.resize(ggml_tensor_overhead() * 262144 + ggml_graph_overhead_custom(262144, false));
 
     if (params.verbosity >= 1) {
         const char* gpu_label = "GPU (KOKORO_GEN_FORCE_METAL or KOKORO_GEN_GPU)";

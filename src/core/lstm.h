@@ -42,6 +42,12 @@
 
 namespace core_lstm {
 
+// At most this many graph nodes for lstm_bidir() over T steps. A graph with too little
+// room aborts the process, so size it with this (tests/test-core-lstm-nodes.cpp).
+static inline int bidir_max_nodes(int T) {
+    return 2 * (20 * T + 8);
+}
+
 // Single-direction LSTM forward over T timesteps.
 //
 //   ctx          per-graph ggml context (no_alloc=true)
