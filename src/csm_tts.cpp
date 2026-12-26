@@ -249,6 +249,7 @@ struct csm_model {
     // Weight memory
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
 };
@@ -325,6 +326,8 @@ struct csm_tts_context {
             ggml_free(model.ctx_perm);
         if (model.buf_w)
             core_gguf::release_weight_buffer(model.buf_w);
+        if (model.buf_plain)
+            core_gguf::release_weight_buffer(model.buf_plain);
         if (model.ctx_w)
             ggml_free(model.ctx_w);
         if (backend && backend != backend_cpu)
@@ -1342,13 +1345,21 @@ extern "C" struct csm_tts_context* csm_tts_init_from_file(const char* path_model
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, c->backend, "csm_tts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    auto is_matmul_weight = [](const char* name, void*) -> bool {
+        const std::string n = name;
+        const bool block = n.compare(0, 13, "backbone.blk.") == 0 || n.compare(0, 10, "depth.blk.") == 0;
+        return n == "backbone.codebook0_head.weight" || (block && n.find("_norm") == std::string::npos);
+    };
+    if (!core_gguf::load_weights_repack(path_model, c->backend, is_matmul_weight, nullptr, "csm_tts", wl, nullptr,
+                                        /*prefer_amx=*/true)) {
         fprintf(stderr, "csm_tts: failed to load weights from '%s'\n", path_model);
         delete c;
         return nullptr;
     }
     c->model.ctx_w = wl.ctx;
     c->model.buf_w = wl.buf;
+    c->model.buf_plain = wl.buf_cpu;
     c->tensors = std::move(wl.tensors);
 
     if (!bind_weights(c)) {
