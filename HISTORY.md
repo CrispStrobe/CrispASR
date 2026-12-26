@@ -7,7 +7,6 @@
 - **Packed products are as accurate as plain ones.** Against exact products of the same quantized weights the relative error
   is the same to four digits for Q8_0, Q4_0 and Q4_K, on AVX2, AVX-512 and AMX, with 1 to 32 columns and an outlier in each.
   The samples still change, because the rounding does, and with a sampled voice another word can come out.
-- **GigaAM** never freed 40 bytes per graph, one graph per call. The other runtimes with this leak are fixed separately.
 
 ## 2026-12-26 — Source separation, voice conversion and seven voices faster on CPUs without Accelerate
 
