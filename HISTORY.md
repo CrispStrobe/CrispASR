@@ -18,6 +18,8 @@
   divides by characters. `kokoro_synthesize_phonemes` now divides at sentences, then clauses, commas and words
   (`src/core/phoneme_split.h`), and joins the audio. A paragraph of eight sentences and a 96-word sentence without a
   comma, read back with Whisper base Q8_0: Kokoro 1 and 0 wrong words of 135 and 96, KittenTTS 0 and 2.
+  In the browser build (Node, one thread, no real browser) the paragraph, 42 seconds, takes 164 s and 2.3 GiB: the
+  generator's memory grows with the length of a part.
 - **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
 - Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
 
