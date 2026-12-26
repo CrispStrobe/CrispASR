@@ -14,6 +14,8 @@ transcripts, features or weights.
 > [last section](#update-faster-greedy-same-day) has the current figures:
 > speculation is 1.07x to 1.11x faster than a greedy that is itself about 1.9x to 2x
 > faster than before this work. The pinned ggml now has the kernels.
+> On 26 December a faster encoder raised that to
+> [1.06x to 1.14x](#update-26-december-faster-encoder).
 
 ## What changed
 
@@ -173,3 +175,20 @@ Verifying Granite drafts at K=16 then beats greedy, 1.18x in total on 8 clips,
 where plain weights lose (0.76x). Greedy itself is no faster and peak memory rises from 1.85 to
 3.26 GB, so it is off by default. It passed the exactness check: 0 differing rows
 and 32 of 32 clips.
+
+## Update, 26 December: faster encoder
+
+ggml's AMX products, attention and GLU got faster, with the same bits. Decoding is now
+a larger part of greedy's time, so the same drafts save more of it. K=4, the same heads
+and test clips, one run each:
+
+| Set | Clips faster | Total time ratio | 95% interval over clips | Decoder ratio | Decoding in greedy, before → now |
+|---|---:|---:|---:|---:|---:|
+| English Nano | 62/68 | 1.141x | 1.112 to 1.171 | 1.38x | 33% → 43% |
+| German Nano | 50/70 | 1.062x | 1.028 to 1.097 | 1.17x | 35% → 45% |
+| English 2B | 64/68 | 1.133x | 1.112 to 1.154 | 1.61x | 24% → 30% |
+
+All 824 pairs, warmups included, matched live greedy in every bit. English gained 0.03 to
+0.06, German nothing. The German head has 51% of its proposals accepted, English Nano 69%
+and 2B 59%, so German gains depend on a better head. With one run per set, 0.03 is
+within the noise named above; the 2B gain is larger than that.

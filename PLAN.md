@@ -287,9 +287,15 @@ No external draft weights are included or fetched.
   1. [x] The small operations of the encoder graph: GLU takes a quarter of the time.
      The rest is mostly memory traffic of adding biases (about 6% of the encoder).
      Fusing them into the matrix products is possible, but was not tried.
-  2. Measure speculation again. The encoder now takes a third less time, so
-     decoding weighs more; the 1.07x to 1.11x above predates this. **DoD:** the same
-     corpora and heads, all pairs exact, total time against tuned greedy.
+  2. [x] Measure speculation again: 1.14x (English Nano), 1.13x (2B) and 1.06x
+     (German Nano), all pairs exact,
+     [results](docs/validation/cohere-spec-blocks-20261225.md#update-26-december-faster-encoder).
+  3. Greedy decoding, now 30 to 45% of the total. Profile one step, then speed up its
+     largest operation. **DoD:** same bits, less decode time over swapped pairs, or a
+     note that it did not help.
+  4. A better German head: only 51% of its proposals are accepted (English Nano 69%).
+     Train on more varied cleared speech. **DoD:** more accepted on validation, then
+     one test run.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
