@@ -232,7 +232,8 @@ struct voxtral_tts_context {
     ggml_backend_t backend = nullptr;
     ggml_backend_t backend_cpu = nullptr;
     ggml_backend_buffer_t buf = nullptr;
-    ggml_context* ctx_w = nullptr; // weight context
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
+    ggml_context* ctx_w = nullptr;             // weight context
 
     // Compute scheduler + graph metadata scratch (shared across LLM/FM/codec graphs)
     ggml_backend_sched_t sched = nullptr;
@@ -260,6 +261,7 @@ struct voxtral_tts_context {
     // Voice name list (for list_voices API)
     std::vector<std::string> voice_names;
     std::vector<const char*> voice_name_ptrs;
+    std::string language; // of the text, for the default voice
 
     // Flow-matching noise RNG (xorshift64, matching the reference C port so the
     // acoustic sample is reproducible; the semantic path is deterministic argmax).
@@ -606,14 +608,29 @@ extern "C" voxtral_tts_context* voxtral_tts_init_from_file(const char* path_mode
     // FM_STEPS: experimental Euler ODE step-count override (default 8). See header.
     ctx->fm_flow_steps = env_int("CRISPASR_VOXTRAL_TTS_FM_STEPS", VTTS_FLOW_STEPS);
 
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    auto is_matmul_weight = [](const char* name, void*) -> bool {
+        const std::string n = name;
+        if (n == "fm.llm_proj.weight" || n == "fm.time_proj.weight" || n == "fm.semantic_output.weight" ||
+            n == "fm.acoustic_output.weight")
+            return true;
+        const bool block = n.find("blk.") != std::string::npos;
+        return block && n.find("_norm") == std::string::npos &&
+               (n.find(".attn_") != std::string::npos || n.find(".ffn_") != std::string::npos);
+    };
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "voxtral_tts", wl)) {
+    int n_packed = 0;
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, is_matmul_weight, nullptr, "voxtral_tts", wl,
+                                        &n_packed, /*prefer_amx=*/true)) {
         fprintf(stderr, "voxtral_tts: failed to load weights from '%s'\n", path_model);
         delete ctx;
         return nullptr;
     }
     ctx->ctx_w = wl.ctx;
     ctx->buf = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
+    if (ctx->verbosity >= 1 && n_packed > 0)
+        fprintf(stderr, "voxtral_tts: %d weights in ggml's packed CPU layout\n", n_packed);
     if (ctx->verbosity >= 1 && ctx->fm_flow_steps != VTTS_FLOW_STEPS)
         fprintf(stderr, "voxtral_tts: FM ode_steps=%d (non-default)\n", ctx->fm_flow_steps);
 
@@ -1213,7 +1230,15 @@ static bool vtts_fm_predict_velocity_cfg(voxtral_tts_context* ctx, const float* 
             ggml_tensor* res = cur;
             ggml_tensor* x = ggml_mul(ctx0, ggml_rms_norm(ctx0, cur, hp.llm_norm_eps), l.attn_norm);
 
-            ggml_tensor* Q = ggml_reshape_3d(ctx0, ggml_mul_mat(ctx0, l.attn_q, x), hd, n_q, T);
+            // Only tokens 0 and 3 are read after the last layer: there the others just give keys and values.
+            const bool last = il == hp.fm_n_layers - 1;
+            const int Tq = last ? 2 : T;
+            ggml_tensor* xq = last ? ggml_get_rows(ctx0, x, velidx) : x;
+            ggml_tensor* layer_mask = last ? ggml_get_rows(ctx0, mask, velidx) : mask;
+            if (last)
+                res = ggml_get_rows(ctx0, cur, velidx);
+
+            ggml_tensor* Q = ggml_reshape_3d(ctx0, ggml_mul_mat(ctx0, l.attn_q, xq), hd, n_q, Tq);
             ggml_tensor* K = ggml_reshape_3d(ctx0, ggml_mul_mat(ctx0, l.attn_k, x), hd, n_kv, T);
             ggml_tensor* V = ggml_reshape_3d(ctx0, ggml_mul_mat(ctx0, l.attn_v, x), hd, n_kv, T);
 
@@ -1225,14 +1250,14 @@ static bool vtts_fm_predict_velocity_cfg(voxtral_tts_context* ctx, const float* 
             V = ggml_repeat(ctx0, V, ggml_new_tensor_4d(ctx0, V->type, hd, grp, n_kv, T));
             V = ggml_reshape_3d(ctx0, V, hd, n_q, T);
 
-            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));      // (hd, T, nh)
-            K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));      // (hd, T, nh)
-            ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q);              // (T, T, nh)
-            scores = ggml_soft_max_ext(ctx0, scores, mask, scale, 0.0f); // block-diagonal (per CFG group)
-            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));      // (hd, T, nh)
-            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 1, 0, 2, 3));      // (T, hd, nh)
-            ggml_tensor* attn = ggml_mul_mat(ctx0, V, scores);           // (hd, T, nh)
-            attn = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)), n_q * hd, T);
+            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));            // (hd, Tq, nh)
+            K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));            // (hd, T, nh)
+            ggml_tensor* scores = ggml_mul_mat(ctx0, K, Q);                    // (T, Tq, nh)
+            scores = ggml_soft_max_ext(ctx0, scores, layer_mask, scale, 0.0f); // block-diagonal (per CFG group)
+            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));            // (hd, T, nh)
+            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 1, 0, 2, 3));            // (T, hd, nh)
+            ggml_tensor* attn = ggml_mul_mat(ctx0, V, scores);                 // (hd, Tq, nh)
+            attn = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3)), n_q * hd, Tq);
             cur = ggml_add(ctx0, res, ggml_mul_mat(ctx0, l.attn_o, attn));
 
             res = cur;
@@ -1241,9 +1266,8 @@ static bool vtts_fm_predict_velocity_cfg(voxtral_tts_context* ctx, const float* 
         }
 
         // Velocities from token 0 (cond) and token 3 (uncond): final RMSNorm + fm.norm + acoustic head.
-        ggml_tensor* t03 = ggml_get_rows(ctx0, cur, velidx); // (d, 2)
-        t03 = ggml_mul(ctx0, ggml_rms_norm(ctx0, t03, hp.llm_norm_eps), m.fm_norm);
-        ggml_tensor* vel = ggml_mul_mat(ctx0, m.fm_acoustic_output, t03); // (36, 2)
+        ggml_tensor* t03 = ggml_mul(ctx0, ggml_rms_norm(ctx0, cur, hp.llm_norm_eps), m.fm_norm); // (d, 2)
+        ggml_tensor* vel = ggml_mul_mat(ctx0, m.fm_acoustic_output, t03);                        // (36, 2)
         ggml_set_name(vel, "vel");
         ggml_set_output(vel);
         ggml_build_forward_expand(gf, vel);
@@ -1703,7 +1727,8 @@ extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* t
     }
 
     // Step 2: Get voice embedding
-    std::string voice_name = voice ? voice : "neutral_female";
+    std::string voice_name =
+        voice && *voice ? voice : voxtral_tts_default_voice(ctx->voice_name_ptrs.data(), ctx->language.c_str());
     auto vit = m.voice_tensors.find(voice_name);
     if (vit == m.voice_tensors.end() && !m.voice_tensors.empty()) {
         if (ctx->verbosity >= 1)
@@ -1866,6 +1891,25 @@ extern "C" void voxtral_tts_set_seed(voxtral_tts_context* ctx, uint64_t seed) {
         ctx->rng_state = seed ? seed : 0x12345678ABCDEF01ULL;
 }
 
+extern "C" void voxtral_tts_set_language(voxtral_tts_context* ctx, const char* language) {
+    if (ctx)
+        ctx->language = language ? language : "";
+}
+
+extern "C" const char* voxtral_tts_default_voice(const char* const* names, const char* language) {
+    std::string lang = language ? language : "";
+    lang = lang.substr(0, lang.find_first_of("-_"));
+    for (char& c : lang)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    if (names && lang.size() == 2)
+        for (const char* kind : {"_female", "_male"})
+            for (const char* const* name = names; *name; ++name)
+                if (lang + kind == *name)
+                    return *name;
+    return "neutral_female";
+}
+
 extern "C" const char* const* voxtral_tts_list_voices(voxtral_tts_context* ctx, int* out_n_voices) {
     if (!ctx || !out_n_voices)
         return nullptr;
@@ -1885,6 +1929,8 @@ extern "C" void voxtral_tts_free(voxtral_tts_context* ctx) {
     voxtral_tts_kv_release(ctx);
     if (ctx->buf)
         core_gguf::release_weight_buffer(ctx->buf);
+    if (ctx->buf_plain)
+        core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->ctx_w)
         ggml_free(ctx->ctx_w);
     if (ctx->backend && ctx->backend != ctx->backend_cpu)

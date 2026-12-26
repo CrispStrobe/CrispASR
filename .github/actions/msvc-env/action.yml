@@ -1,0 +1,31 @@
+name: MSVC environment
+description: >
+  Make cl.exe and its headers and libraries available to the following steps, as
+  vcvars64.bat does for one shell. Ninja needs that, and the compiler cache needs
+  Ninja: it does not work with Visual Studio projects. Without this step Ninja
+  finds the MinGW compiler of the runner image instead. Use the generator
+  "Ninja Multi-Config" to keep the output paths of a Visual Studio build
+  (build/bin/Release).
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if (-not $vs) { throw 'no Visual Studio with C++ tools found' }
+        $before = @{}
+        Get-ChildItem env: | ForEach-Object { $before[$_.Name] = $_.Value }
+        $lines = cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set"
+        if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat exited $LASTEXITCODE" }
+        foreach ($line in $lines) {
+          $name, $value = $line -split '=', 2
+          # dotnet and MSBuild read "Platform" and would write to bin/x64/Release.
+          if (-not $name -or $name -in 'Platform', 'PROMPT') { continue }
+          if ($before[$name] -cne $value) { "$name=$value" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV }
+        }
+    - shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        Write-Host $cl
+        if (-not $env:INCLUDE -or -not $env:LIB) { throw 'INCLUDE or LIB is not set' }

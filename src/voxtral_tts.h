@@ -39,8 +39,15 @@ void voxtral_tts_free(struct voxtral_tts_context* ctx);
 // Seed the flow-matching noise RNG for reproducible acoustic sampling.
 void voxtral_tts_set_seed(struct voxtral_tts_context* ctx, uint64_t seed);
 
+// Language of the text ("de", "pt-BR"). It only chooses the default voice. NULL, "" and "auto" mean none.
+void voxtral_tts_set_language(struct voxtral_tts_context* ctx, const char* language);
+
+// The voice for a text in `language` among the null-terminated `names`: "de_female" or, where there is no such,
+// "ar_male"; "neutral_female" (English) for the others.
+const char* voxtral_tts_default_voice(const char* const* names, const char* language);
+
 // Synthesize text to 24 kHz mono PCM. `voice` is a preset name
-// (e.g. "fr_female", "neutral_male") or NULL for the default voice.
+// (e.g. "fr_female", "neutral_male") or NULL for the default voice of the language.
 // Returns malloc'd float array; caller frees with voxtral_tts_pcm_free().
 float* voxtral_tts_synthesize(struct voxtral_tts_context* ctx, const char* text, const char* voice, int* out_n_samples);
 
