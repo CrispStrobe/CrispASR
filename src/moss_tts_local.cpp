@@ -243,7 +243,8 @@ static bool mtl_load_model(mtl_model& model, mtl_vocab& vocab, const char* path,
         core_gguf::free_metadata(gctx);
     }
 
-    // On a CPU, the backbone's quantized matrices go to ggml's packed layouts.
+    // On a CPU, the backbone's quantized matrices go to ggml's packed layout. AMX was no faster
+    // here, one token at a time, and its Q8_0 weights are larger.
     auto is_matmul_weight = [](const char* name, void*) -> bool {
         const std::string n = name;
         return n.rfind("llm.blk.", 0) == 0 &&
@@ -251,8 +252,7 @@ static bool mtl_load_model(mtl_model& model, mtl_vocab& vocab, const char* path,
                n.find("norm") == std::string::npos;
     };
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, "moss_tts_local", wl, nullptr,
-                                        /*prefer_amx=*/true))
+    if (!core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, "moss_tts_local", wl))
         return false;
     model.buf_plain = wl.buf_cpu;
     model.ctx = wl.ctx;
