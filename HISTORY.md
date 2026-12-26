@@ -42,8 +42,7 @@ and more with it, the loops did 2. 4 vCPUs, whole command, old and new in turns:
 - **FastPitch, BananaMind, SpeechT5** share `core/hifigan.h`, which now keeps activations as (C, T) on a CPU and uses the
   same operation. They also need 35 to 50 MB less: the tiles replace the F32 copies of the kernels.
 - **Kokoro**: the same in its generator and AdaIN blocks, plus AdaIN (`core/cpu_adain.h`) and Snake as single operations.
-  100 MB less. A sentence still runs the generator twice and earlier stages up to a dozen times; another branch
-  changes that.
+  100 MB less. With each stage run once (below) as well, 9 s of speech take 1.5 instead of 6.1 s, 566 instead of 783 MB.
 - The speech differs from before by a few 16-bit steps at most (83 to 93 dB). Kokoro's differs more (43 dB): rounding of
   F0 adds up in the phase of the harmonics. With the F0 of the old path it is one step.
 - Silero's language detector and parts of F5-TTS and OpenVoice 2 use the matrix product as well; not measured.
@@ -88,7 +87,10 @@ strided convolutions are one matrix product each. Largest difference to the sepa
   as the new one does (11 dB), with the same distance of the spectra, 0.7 dB. With the F16 file both are 0.07 dB.
 - The packed weights lose no accuracy: fed the same 124 tokens, Chatterbox's logits (spread 3.7) are 0.034 away from those
   of the same weights in F16 with the old settings and 0.038 with the new ones; the probabilities of the next token
-  differ by 0.86 % and 0.90 %. Read back with Qwen3-ASR: @@CB@@
+  differ by 0.86 % and 0.90 %. Read back with Qwen3-ASR, old and new: English
+  0 and 2 wrong words of 330 (three seeds), German 9 and 16 of 1311 (13 seeds), in 9 and 13 of 103 sentences. Most are the same
+  two places in both, "pflanzt Tomaten" heard as "pflanzte" and "ihre Koffer" as "ihr Koffer". More in this sample with the
+  new path, too few to tell from chance.
 - **A CPU taken for a GPU.** Without a GPU, `crispasr_init_gpu_backend()` returns a CPU backend of its own, so
   `backend != backend_cpu` was true and Chatterbox, Nemotron, the Nemotron 3 diarizer, VibeVoice and others took their GPU paths
   unless started with `-ng`. `core_cpu_backend::gpu_or_cpu()` keeps the one CPU backend. Nemotron: same text, no
