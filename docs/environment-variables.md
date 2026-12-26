@@ -1878,6 +1878,8 @@ end-to-end cosine cannot do.
   codepoints are dropped silently — the failure mode that made #435 look like a
   working backend. A language's default moves only on per-language agreement
   and drop measurements, never on "it produced audio".
+- `CRISPASR_ZONOS_PAIR` — `0` computes the two guidance streams of a step one after the
+  other on a CPU, instead of in one graph. Same samples, slower.
 - `CRISPASR_ZONOS_RU_DIALECT` — `native` (default) | `espeak`. Which SPELLING of
   the Russian phonemes to hand the model when the built-in G2P produces them.
   `native` is what `crispasr-core`'s Russian G2P emits — a narrow transcription

@@ -1,4 +1,4 @@
-## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for five TTS models
+## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for seven TTS models
 
 **Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,
 padded them on the wrong side, ignored the semantic tokens of a voice, and stopped when its context was full. The end of
@@ -22,6 +22,8 @@ Its audio decoder ran in scalar loops on one thread. It is a ggml graph now: 4 s
 | Chatterbox nano, the same | 0.66 to 0.99 s | 0.48 to 0.57 s | 0.47 to 0.51 s |
 | Bark, semantic / fine stage | 2.1 / 0.95 s | 1.3 / 0.89 s | 1.0 / 0.55 s |
 | MioTTS, whole command, seed 3 | 5.0 s | 4.7 s | 4.2 s |
+| OuteTTS, whole command, 2.3 s of speech | 14.7 s | – | 9.6 s |
+| Zonos, whole command, 2.8 s of speech | 44 s | – | 26 s |
 
 Not packed: Chatterbox's flow model, which got no faster and needed 0.15 GB more. Read back, before and after:
 Chatterbox 0 and 0 errors in 110 words, nano 0 and 1, MioTTS 2 and 3; CSM 0. Not measured: ARM, CPUs without AMX.
@@ -31,6 +33,16 @@ and the server now cut its sentences at clauses, at most 120 characters each: 10
 seeds, plain and packed). Bark gets at most 200 characters at a time, as it cannot speak for longer than 15 s. The C ABI
 does not split texts. At first the packed weights looked worse than the plain ones here. With the same codes forced on
 both, the logits differ as much as after disturbing the input by a millionth, and the probability of ending is the same.
+
+**Zonos.** On a CPU the two guidance streams now share one graph per step, so the weights are read once: 26 to 20.5 s
+for the sentence above, bit-identical samples (`CRISPASR_ZONOS_PAIR=0` keeps them apart). It stopped after 10 s of
+speech instead of the 30 its header promises, and a longer text after a short one overflowed the cache made for the
+first. 5 errors in 110 words.
+
+**OuteTTS** lost "$", "%" and "&" and read "1,000" as "one, zero", as its Python package does. It gets words now. Read
+back: packed 12 errors in 550 words (five seeds, 8 of them in one), plain 0 in 330. With forced codes the packed weights
+differ from the plain ones as much as after disturbing the input by a millionth (KL 0.00012 and 0.00011), so this is the
+luck of the draw.
 
 ## 2026-12-26 — Backends nobody had read back: CSM, VoxCPM2, CosyVoice3, IndexTTS, Confucius4
 

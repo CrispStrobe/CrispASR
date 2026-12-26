@@ -20,6 +20,7 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/outetts_text.h"
+#include "core/written_text.h"
 #include "core/repetition_penalty.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -760,7 +761,11 @@ static std::vector<int32_t> build_prompt_ids(outetts_context* c, const std::stri
     const bool has_speaker = !c->speaker.words.empty();
 
     const std::vector<core_outetts::word> spk = speaker_words(c->speaker);
-    const std::vector<core_outetts::word> words = core_outetts::process_text(text);
+    // The package drops "$", "%" and "&" and reads "1,000" as "one, zero". It spells numbers in English whatever the
+    // language, so English words can take their place here.
+    const bool has_figures = text.find_first_of("0123456789&%$") != std::string::npos;
+    const std::vector<core_outetts::word> words =
+        core_outetts::process_text(has_figures ? core_written_text::read_out(text, "en") : text);
 
     std::vector<int32_t> out;
     out.reserve(has_speaker ? 4096 : 256);
@@ -903,7 +908,9 @@ extern "C" struct outetts_context* outetts_init_from_file(const char* path_model
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, c->backend, "outetts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    if (!core_gguf::load_weights_repack(path_model, c->backend, {"talker.blk.", "talker.output."}, "outetts", wl,
+                                        /*prefer_amx=*/true)) {
         fprintf(stderr, "outetts: failed to load weights from '%s'\n", path_model);
         delete c;
         return nullptr;
