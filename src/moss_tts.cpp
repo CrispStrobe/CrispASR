@@ -29,6 +29,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "ggml-cpp.h"
 
 #include <algorithm>
 #include <cctype>
@@ -522,6 +523,7 @@ extern "C" float* moss_tts_compute_input_embeddings(moss_tts_context* ctx, const
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4 * n_vq + 64, false);
 
     ggml_tensor* text_ids = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_pos);
@@ -581,6 +583,7 @@ extern "C" float* moss_tts_compute_audio_logits(moss_tts_context* ctx, const flo
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4 * n_vq + 64, false);
 
     ggml_tensor* h = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hsz, 1);

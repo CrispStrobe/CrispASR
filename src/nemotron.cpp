@@ -22,6 +22,7 @@
 #define M_PI 3.14159265358979323846
 #endif
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -1341,6 +1342,7 @@ static ggml_cgraph* nemotron_build_graph_encoder(nemotron_context* ctx, int T_me
         /*no_alloc=*/true,
     };
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8192, false);
 
     // ----- Input -----

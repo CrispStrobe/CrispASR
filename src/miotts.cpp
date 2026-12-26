@@ -20,6 +20,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
+#include "ggml-cpp.h"
 
 #include <algorithm>
 #include <cassert>
@@ -608,6 +609,7 @@ static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens)
 
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Input: token IDs
@@ -704,6 +706,7 @@ static ggml_cgraph* build_graph_wave_prenet(miotts_context* c, int T_in) {
 
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Input: FSQ embeddings (d_in, T)
@@ -833,6 +836,7 @@ static ggml_cgraph* build_graph_codec_decode(miotts_context* c, int T_prenet) {
 
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
 
     // Input: wave_prenet output (d=512, T_prenet)

@@ -8,6 +8,12 @@
   It runs now; locally the transcripts agree.
 - The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
 
+## 2026-12-26 — 14 models never freed the contexts of their graphs
+
+- About 40 bytes per graph, 47 places; the graphs themselves live in a buffer that is reused. Found by LeakSanitizer in
+  the depth cache test of MOSS-TTS-Local: 960 contexts before, none after. The other places have the same one-line fix
+  (`ggml_context_ptr`). Checked on audio: OmniASR LLM 300M, Nemotron 3.5 and MOSS-Transcribe-Diarize.
+
 ## 2026-12-26 — Windows with MinGW: heap corruption when a thread ended
 
 - The live translation test on Windows sometimes ended with 0xC0000374 after correct output. MinGW frees the

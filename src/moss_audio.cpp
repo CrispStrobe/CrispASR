@@ -14,6 +14,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -921,6 +922,7 @@ static ggml_cgraph* moss_audio_build_adapter_graph(moss_audio_context* ctx, int 
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     // Input: encoder output (T_enc, d_enc)
@@ -1360,6 +1362,7 @@ static ggml_cgraph* moss_audio_build_llm_kv_graph(
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Inputs

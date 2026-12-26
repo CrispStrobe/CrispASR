@@ -25,6 +25,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -783,6 +784,7 @@ static ggml_cgraph* build_pred_head_graph(kugelaudio_context* ctx, int n_frames)
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     ggml_tensor* noisy = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, vae_dim, n_frames);
@@ -923,6 +925,7 @@ static ggml_cgraph* build_vae_decoder_graph(kugelaudio_context* ctx, int n_frame
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     ggml_tensor* inp = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.vae_dim_acoustic, n_frames);
@@ -1006,6 +1009,7 @@ static ggml_cgraph* build_lm_graph(kugelaudio_context* ctx, int n_tokens, int n_
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     ggml_tensor* embeds = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -1368,6 +1372,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
         size_t mem = ctx->compute_meta.size();
         ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
         ggml_context* ctx0 = ggml_init(ip);
+        const ggml_context_ptr ctx0_owner(ctx0);
         ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
         ggml_tensor* inp = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_ids);
@@ -1416,6 +1421,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
             size_t mem = ctx->compute_meta.size();
             ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
             ggml_context* ctx0 = ggml_init(ip);
+            const ggml_context_ptr ctx0_owner(ctx0);
             ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 256, false);
 
             ggml_tensor* lat_in = ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, vae_dim);
@@ -1699,6 +1705,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
                 size_t mem = ctx->compute_meta.size();
                 ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
                 ggml_context* ctx0 = ggml_init(ip);
+                const ggml_context_ptr ctx0_owner(ctx0);
                 ggml_cgraph* gf_conn = ggml_new_graph_custom(ctx0, 256, false);
 
                 ggml_tensor* lat_in = ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, vae_dim);

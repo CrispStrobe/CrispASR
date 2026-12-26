@@ -21,6 +21,7 @@
 #include "crispasr_imatrix.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -541,6 +542,7 @@ static ggml_cgraph* moss_diarize_build_encoder_graph(moss_diarize_context* ctx, 
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // mel input: (T_mel, n_mels) — ggml ne[0]=T fastest, ne[1]=n_mels
@@ -870,6 +872,7 @@ extern "C" float* moss_diarize_run_adaptor(struct moss_diarize_context* ctx, con
     // 2. Build adaptor graph: Linear(4096→1024) + SiLU + Linear(1024→1024) + LayerNorm
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, in_dim, T_merged);
@@ -929,6 +932,7 @@ static ggml_cgraph* moss_diarize_build_llm_kv_graph(moss_diarize_context* ctx, i
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     ggml_tensor* embeds_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, n_tokens);

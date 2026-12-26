@@ -15,6 +15,7 @@
 #include "cohere_lang.h"
 #include "core/lid_probe.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "ggml-cpu.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -624,6 +625,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
     };
 
     struct ggml_context* ctx0 = ggml_init(params);
+    const ggml_context_ptr ctx0_owner(ctx0);
     struct ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8192, false);
 
     // mel: [n_mels, T_mel]
@@ -867,6 +869,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder_staged(struct cohere_conte
     };
 
     struct ggml_context* ctx0 = ggml_init(params);
+    const ggml_context_ptr ctx0_owner(ctx0);
     // Larger graph for snapshots
     struct ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
@@ -1620,6 +1623,7 @@ static struct ggml_cgraph* cohere_build_graph_decoder(struct cohere_context* ctx
     };
 
     struct ggml_context* ctx0 = ggml_init(params);
+    const ggml_context_ptr ctx0_owner(ctx0);
     struct ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     struct ggml_tensor* embd = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_tokens);
