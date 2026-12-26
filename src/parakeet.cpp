@@ -3993,13 +3993,13 @@ static std::vector<parakeet_emitted_token> parakeet_ctc_decode(parakeet_context*
 // Backend selection
 // ===========================================================================
 
-static ggml_backend_t pick_backend() {
-    ggml_backend_t b = crispasr_init_gpu_backend();
-    return b ? b : core_cpu_backend::init();
+static ggml_backend_t pick_backend(int n_threads) {
+    ggml_backend_t b = crispasr_init_gpu_backend(n_threads);
+    return b ? b : core_cpu_backend::init(n_threads);
 }
 
-static ggml_backend_t pick_backend(bool use_gpu) {
-    return use_gpu ? pick_backend() : core_cpu_backend::init();
+static ggml_backend_t pick_backend(bool use_gpu, int n_threads) {
+    return use_gpu ? pick_backend(n_threads) : core_cpu_backend::init(n_threads);
 }
 
 // ===========================================================================
@@ -4021,7 +4021,7 @@ extern "C" struct parakeet_context* parakeet_init_from_file(const char* path_mod
     ctx->params = params;
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
-    ctx->backend = pick_backend(params.use_gpu);
+    ctx->backend = pick_backend(params.use_gpu, ctx->n_threads);
     ctx->backend_cpu = core_cpu_backend::init();
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;

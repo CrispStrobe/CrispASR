@@ -1,3 +1,159 @@
+## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
+
+Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op
+and convolutions without transposed copies. On 4 cores 9.8 s became 2.5 for 5.1 s of audio (IndexTTS) and 11.9 became
+4.3 for 5.0 s (Confucius4). It also runs on the CPU when the rest is on a GPU, so that time was lost there too.
+`CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST=0` brings the old graph back.
+
+Checked without cloning anybody: the mel spectrogram of a synthetic sentence through the Confucius4 vocoder differs from
+the old output by -106 dB and reads back without an error, random latents through the IndexTTS vocoder by -115 dB. Not
+checked: speech from text of the two models, and the speed on Apple CPUs, where the old path used Accelerate.
+
+## 2026-12-26 — dots.tts three times as fast on a CPU; Bark voices were read scrambled
+
+**dots.tts** needed 76 s for 3 s of speech on 4 cores and now 26 s (Q4_K, 16 steps, model loading not counted):
+
+- **Flow model, 60 s, now 20.** Every step computed the whole sentence so far, for both guidance arms. But the rows
+  before the newest hidden state attend to earlier rows only, and depend on the step and the arm, not on the noise. So
+  each step and arm has a K/V cache, and a patch computes 10 rows however long the sentence is. The modulation is
+  computed once per sentence, and both arms share a batch. With the noise and history of the old path given, the
+  latents differ from it by 0.0007 of their norm; disturbing the old path by 1e-6 gives 0.0006.
+- **Vocoder, 15 s, now 5.** The anti-aliased activation took 11 of them in a dozen nodes with a transposition between
+  each two. It is one op now (`core/cpu_snake.h`), and the convolutions keep the channels together
+  (`core/conv_channels_first.h`). Samples equal to one step of 16 bits.
+- **Peak memory** for 8 s of speech is 1.21 GB beside the model, 1.36 before: the cache takes 2.4 MB per latent frame
+  or hidden state and is gone before the vocoder starts. `CRISPASR_DOTS_FM_CACHE_MB` limits it.
+
+Read back: 0 errors in 110 words. The old build was stopped after two of the five sentences. The path with a voice was compared by numbers, with a made-up speaker vector, and not listened to. GPUs keep their graph.
+
+**Bark with a voice.** The published voices store `coarse_prompt` in Fortran order, and our reader ignored the flag, so
+the voice's two codebooks came in scrambled. It always did. Since the coarse stage uses the voice's history as in the
+original (entry below), it cost words: 20 errors in 72 with `en_speaker_3`, 8 before that change, and now 9, most of them
+an "uh" or "and" of the model's own. The regression check in CI found it; the readback had been without a voice.
+`core/npy.h` reads both orders, and a voice with codes out of range or the wrong shape is refused.
+
+## 2026-12-26 — FireRedTTS3 six times as fast on a CPU; three backends ran the step count of VibeVoice
+
+FireRedTTS3 needed 97 s for 4 s of speech on 4 cores and now 17 s, whole command. What it was:
+
+- **The language model had no K/V cache** and computed the whole sequence again for each 0.16 s of speech: 16.7 s, now
+  1.5 with packed weights.
+- **Twenty flow steps instead of ten.** `--tts-steps` has the default 20, for VibeVoice, and FireRedTTS3, dots.tts and
+  Confucius4 took it for a wish of the user. They run their own 10, 16 and 25 now, and `CRISPASR_DOTS_FAST` works in the
+  command line tool. Through the C ABI it was right.
+- **The modulation of the flow model**, 9.4 M weights a layer, was computed for each arm, step and patch although it
+  depends on the step alone. Now once per model. Both guidance arms share a batch on a CPU, and the steps a graph:
+  flow 69 s, now 12.5.
+- **The inverse Fourier transform** of `core/istft.h` summed directly, with a sine and a cosine per term. It is a
+  mixed-radix FFT in double precision now, from size 64 up. The decoder of FireRedTTS3 takes 1.6 s instead of 9.1, and
+  MioTTS 3.4 s instead of 10.0 for a sentence, with the same samples. LFM2-Audio, MeanVC2 and MioCodec share it.
+
+Read back in English: 0 errors in 110 words.
+
+**German, French, Spanish and Italian** come out as gibberish with the built-in voice, which speaks English. It is not
+the quantization (F16 does the same) and not the number of the language tag (all 24 tried). The model card says that the
+output inherits the speaking style of the reference, and measures 0.7 % word errors in German with German references.
+There is a note on stderr now. The C ABI never passed the language on; it does, and takes "de" as well as "German".
+Not tested: a German reference, and the new graph on GPUs, where the two arms stay apart.
+
+## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for seven TTS models
+
+**Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,
+padded them on the wrong side, ignored the semantic tokens of a voice, and stopped when its context was full. The end of
+every longer sentence was missing, and passed for the randomness of a small model. It now moves its window along every
+60 tokens as in the original. The fine stage always gets its full window of 1,024 frames and the voice's own codes.
+
+| Bark small Q8_0, seeds 1 and 2 | Errors in 220 words | Speech | Synthesis (2 threads) |
+|---|---:|---:|---:|
+| before | 79 | 67 s | 272 s |
+| after | 3 | 106 s | 304 s |
+
+Its audio decoder ran in scalar loops on one thread. It is a ggml graph now: 4 s of audio in 0.6 instead of 3.4 s
+(4 threads, loading included), the same samples to within one 16-bit step.
+
+**Packed weights on CPUs** (`CRISPASR_GGUF_REPACK=0` turns them off), 4 vCPUs with AMX, 8-bit files:
+
+| Model | plain | `CPU_REPACK` | AMX |
+|---|---:|---:|---:|
+| Parler, ms per decoder step | 28.1 | 20.0 | 16.3 |
+| Chatterbox v3, language model for 2.6 s of speech | 5.0 to 6.6 s | 3.5 to 3.9 s | 2.9 to 3.1 s |
+| Chatterbox nano, the same | 0.66 to 0.99 s | 0.48 to 0.57 s | 0.47 to 0.51 s |
+| Bark, semantic / fine stage | 2.1 / 0.95 s | 1.3 / 0.89 s | 1.0 / 0.55 s |
+| MioTTS, whole command, seed 3 | 5.0 s | 4.7 s | 4.2 s |
+| OuteTTS, whole command, 2.3 s of speech | 14.7 s | – | 9.6 s |
+| Zonos, whole command, 2.8 s of speech | 44 s | – | 26 s |
+
+Not packed: Chatterbox's flow model, which got no faster and needed 0.15 GB more. Read back, before and after:
+Chatterbox 0 and 0 errors in 110 words, nano 0 and 1, MioTTS 2 and 3; CSM 0. Not measured: ARM, CPUs without AMX.
+
+**Parler and long sentences.** Beyond about ten seconds it stops early or mumbles, with plain and packed weights. The CLI
+and the server now cut its sentences at clauses, at most 120 characters each: 107 word errors became 16 (45 words, four
+seeds, plain and packed). Bark gets at most 200 characters at a time, as it cannot speak for longer than 15 s. The C ABI
+does not split texts. At first the packed weights looked worse than the plain ones here. With the same codes forced on
+both, the logits differ as much as after disturbing the input by a millionth, and the probability of ending is the same.
+
+**Zonos.** On a CPU the two guidance streams now share one graph per step, so the weights are read once: 26 to 20.5 s
+for the sentence above, bit-identical samples (`CRISPASR_ZONOS_PAIR=0` keeps them apart). It stopped after 10 s of
+speech instead of the 30 its header promises, and a longer text after a short one overflowed the cache made for the
+first. 5 errors in 110 words.
+
+**OuteTTS** lost "$", "%" and "&" and read "1,000" as "one, zero", as its Python package does. It gets words now. Read
+back: packed 12 errors in 550 words (five seeds, 8 of them in one), plain 0 in 330. With forced codes the packed weights
+differ from the plain ones as much as after disturbing the input by a millionth (KL 0.00012 and 0.00011), so this is the
+luck of the draw.
+
+## 2026-12-26 — Backends nobody had read back: CSM, VoxCPM2, CosyVoice3, IndexTTS, Confucius4
+
+| Backend | Errors / words | Note |
+|---|---:|---|
+| VoxCPM2 | 1 / 168 | two seeds |
+| CosyVoice3 | 2 / 168 | two seeds |
+| CSM | 14 / 336, packed 1 / 336 | four seeds; sometimes adds a word or stops early, with the old build too |
+| IndexTTS, Confucius4 | not measured | speak only with a reference recording |
+
+- **IndexTTS and Confucius4 without a voice** wrote fluent nonsense, or 0.07 s of noise, and reported success. They
+  now refuse and say why, through the C ABI too.
+- **CSM on CPU: 2.4 s instead of 4.4 per second of speech** (4 threads, loading included), and a peak memory of
+  1.1 GB instead of 2.9 before packing. Each of its 31 steps per frame transposed an output head again and ran the
+  input projection in a scalar loop. Every synthesis expanded the whole embedding tables to floats; it now reads
+  the rows it needs. With the old order of summation in the projection the audio is bit-identical.
+- Packed weights then take a frame from 180 to about 150 ms. `CRISPASR_GGUF_REPACK=0` turns them off.
+
+## 2026-12-26 — CI: a new test no longer starts the speculation and Mac jobs
+
+Every new C++ test edits `tests/CMakeLists.txt`, and four workflows about other things listed that file: 11 of the last 30
+closed pull requests would have started them for it, 6 of these without any other reason. Nine jobs, one on a Mac, among
+them a real-model run of nine minutes. Their targets are in `tests/spec-probes.cmake` and
+`tests/metal-pipeline-cache.cmake` now, and `tests/test_workflow_triggers.py` keeps it that way.
+
+## 2026-12-26 — `-t` did nothing for many models on CPUs; Qwen3-TTS twice as fast
+
+- **`-t` / `n_threads` without a GPU.** Many models keep two backends, one for the GPU and one for the CPU, and set the
+  thread count on the second. Without a GPU the first is a CPU backend too, does all the work, and kept ggml's default
+  of 4 threads: Qwen3-TTS kept 3.3 cores busy with `-t 1`, `-t 2` and `-t 4` alike (now 1.0, 1.9 and 3.3). More than 4
+  threads were never used, and fewer never respected. `crispasr_init_gpu_backend()` now takes the thread count, so a
+  new model cannot forget it; the setters for a running session reach both backends (`set_n_threads_all()`). The
+  CLI's default stays 4. Models that did set both are unchanged. Not measured one by one: the test asks the backend, from
+  inside a graph, how many threads it runs.
+- **Qwen3-TTS 0.6B Q8_0** (4 vCPUs with AMX, 6.6 to 7 s of speech): 97 to 42 ms per frame, the whole command 11.8 to 7.0 s,
+  one short sentence 2.6 to 1.8 s, 60 to 100 MiB more memory. Two changes:
+  - The matrices of the talker and the code predictor go to ggml's packed layout: plain 90, `CPU_REPACK` 53, AMX 42 ms.
+  - The code predictor copied its output matrix before each of 14 steps per frame, 4 ms in all. A CPU only needs the
+    pointer. The samples stay the same.
+- Its regression check now scores five seeds instead of one, against the same limit. With one it failed by chance: on an
+  AVX2 CPU the recogniser misheard a word in 8 of 30 sentences with plain weights and in 8 of 30 with packed ones.
+- **MOSS-TTS-Local** lost 40 bytes per small graph; the new test of its depth cache showed that under AddressSanitizer.
+- Read back with Qwen3-ASR, plain and packed: 0 and 3 errors in 220 English words, 2 and 1 in 204 German ones (two seeds,
+  voice "eric"). `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: the 1.7B models, voice cloning, ARM.
+
+## 2026-12-26 — CI: small jobs on the one-CPU runner
+
+Checks that build nothing (secret scan, style and generated files, the change filter of `ci.yml`, the first two
+jobs of Regression and four more) waited 26 to 96 minutes for a normal runner to work for 2 to 87 seconds, and other jobs
+wait for some of them. They ask for `ubuntu-slim` now, which started after 5 minutes on a CrispEmbed PR whose other jobs
+waited 24 or longer. One run is not proof; CI01 in PLAN compares the waits. clang-format comes from PyPI (18.1.8, the
+version `tools/format.sh` asks for) instead of apt.
+
 ## 2026-12-26 — CI: regression backends share a build
 
 - Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for
@@ -41,6 +197,28 @@ MOSS-TTS-Local on 14 to 16 s:
 - `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
   for the shorter last layer.
 
+## 2026-12-26 — Numbers were missing from the speech of FastPitch, BananaMind and MeloTTS
+
+"In 1984, 82 men came here and paid $20 each" was spoken "In men came here and paid each". Neither their
+characters nor their dictionaries have digits. `core/written_text.h` now spells out numbers, prices and "&", and
+turns typographic punctuation and line breaks into plain ones, in English and German. SpeechT5 uses it too.
+FastPitch also glued two words together at a line break and dropped accented letters.
+
+Spoken and read back, English and German: Kokoro, KittenTTS, Piper and Pokka had no such gap, except that
+Piper says "dollar twenty", which is espeak's reading and also the original's. The usual sentences read back as
+before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
+
+**Parler and CSM** know digits and quotation marks but babbled over them ("It Akhanaridi uh uh in nineteen eighty
+four"): with typographic quotes, a dash and 7:30 every one of 6 and 6 takes was wrong. Parler now gets the words, as
+in the original's demo, and CSM also commas for quotes, colons and dashes: 6 of 6 and 7 of 8 takes read back right.
+Parler also stopped in the middle of a text (27 of 45 words lost with seed 1): each of its nine codebooks could end on
+its own. As in the original, only the first may, and the others follow. Texts beyond about 15 s still blur at the end.
+Clock times are read as times: "seven oh five", "sieben Uhr dreißig".
+
+`--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
+model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
+server too. German BananaMind: 1 error in 102 words.
+
 ## 2026-12-26 — The browser build rounds, like every other platform
 
 - **What was wrong**: since 23 December (after v0.8.61, never in a release) `build-wasm.sh` uses ggml's WebAssembly
@@ -68,6 +246,7 @@ MOSS-TTS-Local on 14 to 16 s:
 - **Q4_1 and Q5_1**, among them Whisper's small files, needed a change in ggml (pin `71b58cee`): tiny.en Q5_1 gives
   native's text for 24 of 25 clips instead of 16, base.en Q5_1 for 23 instead of 20.
   `tests/test-wasm-rounding.cpp` checks the five formats in the browser build's CI.
+
 
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
@@ -190,6 +369,31 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
+## 2026-12-26 — CPU attention 1.4 to 2 times as fast
+
+Flash attention on the CPU spent up to a third of its time looking for the largest score of each row, one value
+at a time, more than on either matrix product. The search now uses AVX-512, AVX or NEON, and so do packing the
+keys (x86 only) and the sum of squares in RMS norm. Softmax and argmax use the same search, so this reaches every
+backend that runs them on the CPU. Four threads on a Xeon with AVX-512, alternating with the old build:
+
+| Attention (heads x width, rows x keys) | Before | After |
+| --- | ---: | ---: |
+| 8 x 96, 350 x 350 | 1.54 ms | 0.99 ms |
+| 8 x 160, 350 x 350 | 2.67 ms | 1.85 ms |
+| 16 x 64, 1500 x 1500, F16 keys | 47.5 ms | 24.0 ms |
+| 8 x 128, 1 x 256, F16 keys (a decoder step) | 0.014 ms | 0.014 ms |
+
+The sigmoid gate of the Conformer's GLU called `expf` for every value. `sigmoid`, `exp` and GLU now compute
+glibc's formula for eight values at a time on x86, with the same bits for all 2^32 inputs: 8.4 → 2.0 ms per
+28 s clip.
+
+The encoder of Cohere Transcribe 2 Nano takes 8% less time: median of 16 pairs of runs on a busy host, one long
+clip, order swapped every time (407 → 373 ms). Transcripts, log probabilities and the attention output itself are
+bit-identical, for the 2B model too. `test-cpu-attention-kernels` compares all of these operations with plain
+loops, on AVX-512, AVX2 and, under emulation, NEON. Speed on Arm is not measured.
+
+`CRISPASR_SCHED_PROFILE=shapes` lists every operation by the shapes of its inputs.
 
 ## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 

@@ -776,6 +776,7 @@ struct chatterbox_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
 
     // Voice clone — separate WeightLoad for runtime-loaded conds bundle.
@@ -921,6 +922,8 @@ struct chatterbox_context {
             ggml_free(ctx_w);
         if (buf_w)
             core_gguf::release_weight_buffer(buf_w);
+        if (buf_plain)
+            core_gguf::release_weight_buffer(buf_plain);
         if (backend && backend != backend_cpu)
             ggml_backend_free(backend);
         if (backend_cpu)
@@ -3218,7 +3221,7 @@ extern "C" struct chatterbox_context* chatterbox_init_from_file(const char* path
     // via chatterbox_set_s3gen_path). c->backend is the T3 backend.
     c->params.use_gpu = s3gen_use_gpu;
     bool effective_use_gpu = t3_use_gpu;
-    c->backend = effective_use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = effective_use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         if (params.verbosity >= 1 && effective_use_gpu) {
             fprintf(stderr, "chatterbox: GPU backend unavailable, falling back to CPU\n");
@@ -3233,12 +3236,14 @@ extern "C" struct chatterbox_context* chatterbox_init_from_file(const char* path
     }
     {
         core_gguf::WeightLoad wl;
-        if (!core_gguf::load_weights(path_model, c->backend, "chatterbox", wl)) {
+        if (!core_gguf::load_weights_repack(path_model, c->backend, {"t3.blk.", "t3.speech_head."}, "chatterbox", wl,
+                                            /*prefer_amx=*/true)) {
             delete c;
             return nullptr;
         }
         c->ctx_w = wl.ctx;
         c->buf_w = wl.buf;
+        c->buf_plain = wl.buf_cpu;
         c->tensors = std::move(wl.tensors);
     }
     if (params.verbosity >= 1) {

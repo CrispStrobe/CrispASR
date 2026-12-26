@@ -548,3 +548,18 @@ TEST_CASE("#609: short sentences pass through the long-sentence splitter unchang
     REQUIRE(crispasr_tts_split_long_sentence("Hello there.", 600) == std::vector<std::string>{"Hello there."});
     REQUIRE(crispasr_tts_split_long_sentence("   ", 600).empty());
 }
+
+TEST_CASE("TTS chunking policy keeps Parler and Bark within the length they can speak", "[unit][tts-chunking]") {
+    const std::string text =
+        "Students come here to read, to write and sometimes just to keep warm, while the snow falls "
+        "quietly on the empty square outside and the lamps are lit one after the other.";
+    const auto parler = crispasr_tts_plan_chunks_for_backend(text, "parler-tts");
+    REQUIRE(parler.size() == 2);
+    REQUIRE(parler[0].size() <= 120);
+    REQUIRE(parler[1].size() <= 120);
+    REQUIRE(parler[0] + " " + parler[1] == text);
+    REQUIRE(crispasr_tts_plan_chunks_for_backend(text, "bark") == std::vector<std::string>{text});
+    REQUIRE(crispasr_tts_plan_chunks_for_backend(text + " " + text, "bark").size() == 2);
+    REQUIRE(crispasr_tts_plan_chunks_for_backend(text.substr(0, text.size() - 1) + ", and " + text, "bark").size() > 1);
+    REQUIRE(crispasr_tts_plan_chunks_for_backend(text, "kokoro") == std::vector<std::string>{text});
+}

@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
         c->use_gpu = true;
         c->n_threads = 4;
         c->verbosity = 1;
-        c->backend = crispasr_init_gpu_backend();
+        c->backend = crispasr_init_gpu_backend(c->n_threads);
         assert(c->backend && load_tokenizer(c, argv[1]));
         return c;
     };

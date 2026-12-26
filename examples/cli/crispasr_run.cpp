@@ -4443,6 +4443,8 @@ int crispasr_run_backend(const whisper_params& params_in) {
         return 11;
     }
     params.model = resolved;
+    if (const std::string runs = crispasr_backend_for_model(backend_name, params.model); runs != backend_name)
+        params.backend = backend_name = runs;
 
     // Reject the foreign Parakeet schema even if a filename or explicit backend
     // bypassed metadata auto-detection. Do this before loading weights/processing.

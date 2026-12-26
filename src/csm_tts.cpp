@@ -27,6 +27,7 @@
 #include "core/conv.h"
 #include "core/bpe.h"
 #include "core/ffn.h"
+#include "core/written_text.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -249,6 +250,7 @@ struct csm_model {
     // Weight memory
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
 };
@@ -286,6 +288,13 @@ struct csm_tts_context {
     ggml_tensor* dd_kv_k = nullptr;
     ggml_tensor* dd_kv_v = nullptr;
 
+    // Transposed codebook heads, (dd_d_model, audio_vocab_size, num_codebooks-1), one per depth step.
+    // Null for a file with one 2D head.
+    ggml_context* head_ctx = nullptr;
+    ggml_backend_buffer_t head_buf = nullptr;
+    ggml_tensor* dd_heads = nullptr;
+    std::vector<float> dd_proj; // the depth projection as floats
+
     // Sampler RNG state (xorshift64*)
     uint64_t rng_state = 0xdeadbeefcafebabeULL;
 
@@ -308,12 +317,18 @@ struct csm_tts_context {
             ggml_backend_buffer_free(dd_kv_buf);
         if (dd_kv_ctx)
             ggml_free(dd_kv_ctx);
+        if (head_buf)
+            ggml_backend_buffer_free(head_buf);
+        if (head_ctx)
+            ggml_free(head_ctx);
         if (model.buf_perm)
             ggml_backend_buffer_free(model.buf_perm);
         if (model.ctx_perm)
             ggml_free(model.ctx_perm);
         if (model.buf_w)
             core_gguf::release_weight_buffer(model.buf_w);
+        if (model.buf_plain)
+            core_gguf::release_weight_buffer(model.buf_plain);
         if (model.ctx_w)
             ggml_free(model.ctx_w);
         if (backend && backend != backend_cpu)
@@ -360,36 +375,94 @@ static bool allocate_graph(csm_tts_context* ctx, ggml_cgraph* graph) {
 // Helper: read tensor data as F32 (handles F16/quantized tensors)
 // ===================================================================
 
-static void tensor_get_f32(ggml_tensor* t, float* out, size_t offset_bytes, size_t n_elem) {
-    if (t->type == GGML_TYPE_F32) {
-        ggml_backend_tensor_get(t, out, offset_bytes, n_elem * sizeof(float));
-    } else {
-        size_t raw_bytes = ggml_nbytes(t);
-        if (offset_bytes > 0) {
-            // Partial read: dequantize entire tensor then copy the slice
-            std::vector<char> raw(raw_bytes);
-            ggml_backend_tensor_get(t, raw.data(), 0, raw_bytes);
-            size_t total_elem = ggml_nelements(t);
-            std::vector<float> all(total_elem);
-            const auto* tt = ggml_get_type_traits(t->type);
-            if (tt && tt->to_float) {
-                tt->to_float(raw.data(), all.data(), (int64_t)total_elem);
-            } else {
-                std::memset(all.data(), 0, total_elem * sizeof(float));
-            }
-            size_t start_elem = offset_bytes / sizeof(float);
-            std::memcpy(out, all.data() + start_elem, n_elem * sizeof(float));
-        } else {
-            std::vector<char> raw(raw_bytes);
-            ggml_backend_tensor_get(t, raw.data(), 0, raw_bytes);
-            const auto* tt = ggml_get_type_traits(t->type);
-            if (tt && tt->to_float) {
-                tt->to_float(raw.data(), out, (int64_t)n_elem);
-            } else {
-                std::memset(out, 0, n_elem * sizeof(float));
-            }
-        }
+static void raw_to_f32(const ggml_tensor* t, const void* raw, float* out, size_t n_elem) {
+    const auto* tt = ggml_get_type_traits(t->type);
+    if (t->type == GGML_TYPE_F32)
+        std::memcpy(out, raw, n_elem * sizeof(float));
+    else if (tt && tt->to_float)
+        tt->to_float(raw, out, (int64_t)n_elem);
+    else
+        std::memset(out, 0, n_elem * sizeof(float));
+}
+
+static std::vector<float> tensor_get_f32(const ggml_tensor* t) {
+    std::vector<char> raw(ggml_nbytes(t));
+    ggml_backend_tensor_get(t, raw.data(), 0, raw.size());
+    std::vector<float> out((size_t)ggml_nelements(t));
+    raw_to_f32(t, raw.data(), out.data(), out.size());
+    return out;
+}
+
+// One row of an embedding table; zeros outside of it.
+static void embedding_row(const ggml_tensor* t, int64_t row, float* out) {
+    if (row < 0 || row >= t->ne[1]) {
+        std::memset(out, 0, (size_t)t->ne[0] * sizeof(float));
+        return;
     }
+    std::vector<char> raw(ggml_row_size(t->type, t->ne[0]));
+    ggml_backend_tensor_get(t, raw.data(), (size_t)row * t->nb[1], raw.size());
+    raw_to_f32(t, raw.data(), out, (size_t)t->ne[0]);
+}
+
+// Depth input = projection * (backbone hidden state or audio embedding), both of backbone width.
+static void project_to_depth(const csm_tts_context* ctx, const float* in, float* out) {
+    const size_t n_in = (size_t)ctx->model.dd_projection_w->ne[0];
+    const size_t n_out = (size_t)ctx->model.dd_projection_w->ne[1];
+    for (size_t d = 0; d < n_out; d++) {
+        const float* w = &ctx->dd_proj[d * n_in];
+        float lanes[16] = {}; // lets the compiler use vector instructions
+        size_t k = 0;
+        for (; k + 16 <= n_in; k += 16)
+            for (size_t l = 0; l < 16; l++)
+                lanes[l] += w[k + l] * in[k + l];
+        float sum = 0.0f;
+        for (; k < n_in; k++)
+            sum += w[k] * in[k];
+        for (float lane : lanes)
+            sum += lane;
+        out[d] = sum;
+    }
+}
+
+// The file has each head as (vocab, hidden), a product needs (hidden, vocab). Done once here: in the
+// graph it took longer than the rest of a depth step.
+static bool transpose_heads(csm_tts_context* ctx) {
+    const ggml_tensor* src = ctx->model.dd_codebooks_head_w;
+    if (ggml_n_dims(src) != 3)
+        return true;
+    const size_t el = ggml_type_size(src->type);
+    if (ggml_blck_size(src->type) != 1)
+        return false;
+    ggml_init_params ip = {ggml_tensor_overhead() * 2, nullptr, true};
+    ctx->head_ctx = ggml_init(ip);
+    if (!ctx->head_ctx)
+        return false;
+    const size_t vocab = (size_t)src->ne[0], hidden = (size_t)src->ne[1], n = (size_t)src->ne[2];
+    ggml_tensor* dst = ggml_new_tensor_3d(ctx->head_ctx, src->type, src->ne[1], src->ne[0], src->ne[2]);
+    ctx->head_buf = ggml_backend_alloc_ctx_tensors(ctx->head_ctx, ctx->backend);
+    if (!ctx->head_buf)
+        return false;
+    ggml_backend_buffer_set_usage(ctx->head_buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    std::vector<char> in(vocab * hidden * el), out(in.size());
+    for (size_t h = 0; h < n; h++) {
+        ggml_backend_tensor_get(src, in.data(), h * in.size(), in.size());
+        for (size_t r = 0; r < hidden; r++)
+            for (size_t v = 0; v < vocab; v++)
+                std::memcpy(&out[(v * hidden + r) * el], &in[(r * vocab + v) * el], el);
+        ggml_backend_tensor_set(dst, out.data(), h * out.size(), out.size());
+    }
+    ctx->dd_heads = dst;
+    return true;
+}
+
+static ggml_tensor* depth_logits(ggml_context* ctx0, const csm_tts_context* ctx, ggml_tensor* cur, int codebook_idx) {
+    ggml_tensor* heads = ctx->dd_heads;
+    if (!heads || codebook_idx <= 0)
+        return ggml_mul_mat(ctx0, ctx->model.dd_codebooks_head_w, cur);
+    // Position k has its own head, for codebook k + 1.
+    ggml_tensor* head =
+        ggml_view_2d(ctx0, heads, heads->ne[0], heads->ne[1], heads->nb[1], (size_t)(codebook_idx - 1) * heads->nb[2]);
+    return ggml_mul_mat(ctx0, head, cur);
 }
 
 // ===================================================================
@@ -963,20 +1036,17 @@ static bool rvq_dequantize(csm_tts_context* ctx, const int32_t* codes, int n_cod
 
     // Read codebook embeddings to CPU
     auto read_codebook = [](const rvq_codebook& cb, int cb_dim, int num_codes) -> std::vector<float> {
-        std::vector<float> data(num_codes * cb_dim);
-        if (cb.embedding) {
-            tensor_get_f32(cb.embedding, data.data(), 0, data.size());
-        }
+        std::vector<float> data;
+        if (cb.embedding)
+            data = tensor_get_f32(cb.embedding);
+        data.resize((size_t)num_codes * cb_dim);
         return data;
     };
 
     auto read_proj = [](ggml_tensor* w) -> std::vector<float> {
         if (!w)
             return {};
-        size_t n = ggml_nelements(w);
-        std::vector<float> data(n);
-        tensor_get_f32(w, data.data(), 0, n);
-        return data;
+        return tensor_get_f32(w);
     };
 
     // Semantic group (1 codebook)
@@ -1228,7 +1298,8 @@ extern "C" struct csm_tts_context* csm_tts_init_from_file(const char* path_model
     }
 
     // Backend
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    c->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!c->backend)
         c->backend = core_cpu_backend::init();
     c->backend_cpu = core_cpu_backend::init();
@@ -1276,17 +1347,28 @@ extern "C" struct csm_tts_context* csm_tts_init_from_file(const char* path_model
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, c->backend, "csm_tts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    if (!core_gguf::load_weights_repack(path_model, c->backend,
+                                        {"backbone.blk.", "backbone.codebook0_head.", "depth.blk."}, "csm_tts", wl,
+                                        /*prefer_amx=*/true)) {
         fprintf(stderr, "csm_tts: failed to load weights from '%s'\n", path_model);
         delete c;
         return nullptr;
     }
     c->model.ctx_w = wl.ctx;
     c->model.buf_w = wl.buf;
+    c->model.buf_plain = wl.buf_cpu;
     c->tensors = std::move(wl.tensors);
 
     if (!bind_weights(c)) {
         fprintf(stderr, "csm_tts: failed to bind weights\n");
+        delete c;
+        return nullptr;
+    }
+
+    c->dd_proj = tensor_get_f32(c->model.dd_projection_w);
+    if (!transpose_heads(c)) {
+        fprintf(stderr, "csm_tts: failed to prepare the codebook heads\n");
         delete c;
         return nullptr;
     }
@@ -1368,9 +1450,7 @@ extern "C" void csm_tts_set_seed(struct csm_tts_context* ctx, uint64_t seed) {
 extern "C" void csm_tts_set_n_threads(struct csm_tts_context* ctx, int n_threads) {
     if (ctx) {
         ctx->n_threads = n_threads > 0 ? n_threads : 4;
-        if (core_cpu_backend::is_cpu(ctx->backend))
-            core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
+        core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
     }
 }
 
@@ -1402,7 +1482,8 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
     std::vector<int32_t> text_tokens;
     {
         csm_bench_stage _b("tokenize");
-        text_tokens = tokenize_text(m, std::string(text));
+        // It speaks nonsense in the place of quotation marks, colons and dashes. English only.
+        text_tokens = tokenize_text(m, core_written_text::commas_only(core_written_text::read_out(text, "en")));
     }
     if (text_tokens.empty()) {
         fprintf(stderr, "csm_tts: empty text after tokenization\n");
@@ -1455,29 +1536,12 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
     int avocab = (int)hp.audio_vocab_size;
     int n_cb = (int)hp.audio_num_codebooks;
 
-    // Read backbone embedding tables to CPU for embedding lookups
-    std::vector<float> audio_embd_data((size_t)bb_d * avocab * n_cb);
-    tensor_get_f32(m.bb_audio_embd_w, audio_embd_data.data(), 0, audio_embd_data.size());
-    std::vector<float> text_embd_data((size_t)bb_d * hp.text_vocab_size);
-    tensor_get_f32(m.bb_text_embd_w, text_embd_data.data(), 0, text_embd_data.size());
-
     // Helper: embed a single token from the text vocab
-    auto embed_text = [&](int32_t tok_id, float* out) {
-        if (tok_id < 0 || tok_id >= (int)hp.text_vocab_size) {
-            std::memset(out, 0, (size_t)bb_d * sizeof(float));
-            return;
-        }
-        std::memcpy(out, &text_embd_data[(size_t)tok_id * bb_d], (size_t)bb_d * sizeof(float));
-    };
+    auto embed_text = [&](int32_t tok_id, float* out) { embedding_row(m.bb_text_embd_w, tok_id, out); };
 
     // Helper: embed a single token from audio codebook cb_idx
     auto embed_audio = [&](int cb_idx, int32_t tok_id, float* out) {
-        if (tok_id < 0 || tok_id >= avocab) {
-            std::memset(out, 0, (size_t)bb_d * sizeof(float));
-            return;
-        }
-        size_t offset = ((size_t)cb_idx * avocab + tok_id) * bb_d;
-        std::memcpy(out, &audio_embd_data[offset], (size_t)bb_d * sizeof(float));
+        embedding_row(m.bb_audio_embd_w, tok_id < 0 || tok_id >= avocab ? -1 : (int64_t)cb_idx * avocab + tok_id, out);
     };
 
     // Build a text-prompt frame embedding: only text token is active (audio masked).
@@ -1651,39 +1715,7 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
         if (T > 1) {
             cur = ggml_view_2d(ctx0, cur, dd_d, 1, cur->nb[1], (size_t)(T - 1) * cur->nb[1]);
         }
-        // Project through the POSITION-SPECIFIC codebooks head.
-        // Python CsmCodebooksHead: weight is [n_cb-1, hidden_size, vocab_size].
-        // At each decode position k, it uses weight[k-1]:
-        //   F.linear(hidden_states, weight[k].T) = hidden @ weight[k]
-        //   where weight[k] is [hidden_size, vocab_size]
-        //
-        // In GGUF, dd_codebooks_head_w stored as 3D: ne[0]=vocab, ne[1]=hidden, ne[2]=n_cb-1
-        // (Python shape [n_cb-1, hidden, vocab] maps to gguf ne=[vocab, hidden, n_cb-1])
-        // A 2D slice at index k: ne[0]=vocab, ne[1]=hidden → that's already the
-        // correct shape for ggml_mul_mat(slice, cur) since mul_mat needs
-        // a->ne[0] == b->ne[0]: slice.ne[0]=vocab... NO wait.
-        //
-        // Actually: GGUF stores Python [31, 1024, 2051] as ne[0]=2051, ne[1]=1024, ne[2]=31.
-        // A 2D slice: ne[0]=2051, ne[1]=1024.
-        // For ggml_mul_mat(a, b): requires a->ne[0] == b->ne[0].
-        // cur has ne[0]=dd_d=1024. Slice has ne[0]=2051. They don't match.
-        // Need to transpose the slice: ne[0]=1024, ne[1]=2051.
-        ggml_tensor* head_w = m.dd_codebooks_head_w;
-        ggml_tensor* logits;
-        if (codebook_idx > 0 && ggml_n_dims(head_w) == 3) {
-            // Extract 2D slice for codebook (codebook_idx-1): shape [ne[0]=2051, ne[1]=1024]
-            int64_t slice_offset = (int64_t)(codebook_idx - 1) * head_w->nb[2];
-            ggml_tensor* head_slice =
-                ggml_view_2d(ctx0, head_w, head_w->ne[0], head_w->ne[1], head_w->nb[1], slice_offset);
-            // Transpose to [ne[0]=1024, ne[1]=2051] so mul_mat matches cur's ne[0]=1024
-            // ggml_mul_mat requires non-transposed a, so cont after transpose
-            head_slice = ggml_cont(ctx0, ggml_transpose(ctx0, head_slice));
-            // Now: mul_mat([1024, 2051], [1024, 1]) -> [2051, 1] = logits
-            logits = ggml_mul_mat(ctx0, head_slice, cur);
-        } else {
-            // Fallback for old behavior
-            logits = ggml_mul_mat(ctx0, head_w, cur);
-        }
+        ggml_tensor* logits = depth_logits(ctx0, ctx, cur, codebook_idx);
         ggml_set_name(logits, "dd_logits");
         ggml_build_forward_expand(gf, logits);
 
@@ -1691,29 +1723,13 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
         return gf;
     };
 
-    // Read projection weights to CPU for depth decoder input projection.
     // In CSM, the depth decoder has NO separate token embedding.
     // It reuses the backbone's audio_embeddings (dim=2048) and projects
     // ALL inputs (backbone hidden state + audio token embeddings) through
     // the same projection layer (2048 -> 1024).
     // Python: self.projection(curr_h) where curr_h is always backbone-dim.
     int dd_d = (int)hp.dd_d_model;
-    std::vector<float> dd_proj_data((size_t)hp.dd_backbone_hidden * dd_d);
-    tensor_get_f32(m.dd_projection_w, dd_proj_data.data(), 0, dd_proj_data.size());
-
-    // Helper: project any backbone-dim vector (bb_d=2048) -> depth (dd_d=1024)
-    // projection_w is [bb_d, dd_d] in GGUF (ne[0]=bb_d=2048, ne[1]=dd_d=1024)
-    auto project_to_dd = [&](const float* input_bb_dim, float* dd_out) {
-        int proj_ne0 = (int)m.dd_projection_w->ne[0]; // 2048
-        int proj_ne1 = (int)m.dd_projection_w->ne[1]; // 1024
-        for (int d = 0; d < proj_ne1; d++) {
-            float sum = 0.0f;
-            for (int k = 0; k < proj_ne0; k++) {
-                sum += dd_proj_data[(size_t)d * proj_ne0 + k] * input_bb_dim[k];
-            }
-            dd_out[d] = sum;
-        }
-    };
+    auto project_to_dd = [&](const float* in, float* out) { project_to_depth(ctx, in, out); };
 
     // Helper: embed audio token in backbone space (2048-dim) for depth decoder input.
     // Same as embed_audio — uses the shared backbone audio_embeddings.
@@ -2141,8 +2157,8 @@ mimi_decode:
 
             if (m.mimi_upsample.w) {
                 // Read kernel weights: [kernel, 1, groups] in GGUF
-                std::vector<float> kw(kernel_size * groups);
-                tensor_get_f32(m.mimi_upsample.w, kw.data(), 0, kw.size());
+                std::vector<float> kw = tensor_get_f32(m.mimi_upsample.w);
+                kw.resize((size_t)kernel_size * groups);
 
                 // Depthwise transposed conv1d: for each channel independently
                 // output[ch, t_out] = sum_k(input[ch, t_in] * kernel[ch, k])
@@ -2162,8 +2178,8 @@ mimi_decode:
 
                 // Add bias if present
                 if (m.mimi_upsample.b) {
-                    std::vector<float> bias(groups);
-                    tensor_get_f32(m.mimi_upsample.b, bias.data(), 0, groups);
+                    std::vector<float> bias = tensor_get_f32(m.mimi_upsample.b);
+                    bias.resize(groups);
                     for (int t = 0; t < T_up; t++) {
                         for (int ch = 0; ch < groups; ch++) {
                             up_data[t * mdim + ch] += bias[ch];
@@ -2272,15 +2288,9 @@ extern "C" int csm_tts_run_backbone_dump(struct csm_tts_context* ctx, const char
     int Tw = (max_T > 0 && T > max_T) ? max_T : T; // rows actually written
 
     // Build text-only prefill embeddings (audio slots masked → text embed only).
-    std::vector<float> text_embd_data((size_t)bb_d * hp.text_vocab_size);
-    tensor_get_f32(m.bb_text_embd_w, text_embd_data.data(), 0, text_embd_data.size());
     std::vector<float> embeds((size_t)bb_d * T, 0.0f);
-    for (int i = 0; i < T; i++) {
-        int32_t tok = tokens[i];
-        if (tok >= 0 && tok < (int)hp.text_vocab_size) {
-            std::memcpy(&embeds[(size_t)i * bb_d], &text_embd_data[(size_t)tok * bb_d], (size_t)bb_d * sizeof(float));
-        }
-    }
+    for (int i = 0; i < T; i++)
+        embedding_row(m.bb_text_embd_w, tokens[i], &embeds[(size_t)i * bb_d]);
 
     // Positions + causal mask (prefill, n_past=0).
     std::vector<int32_t> positions(T);
@@ -2443,32 +2453,15 @@ extern "C" int csm_tts_run_depth_dump(struct csm_tts_context* ctx, const float* 
     int dd_d = (int)hp.dd_d_model;
     int avocab = (int)hp.audio_vocab_size;
 
-    // projection (bb_d -> dd_d) and audio-embedding row for codebook 0, token c0.
-    std::vector<float> dd_proj_data((size_t)m.dd_projection_w->ne[0] * m.dd_projection_w->ne[1]);
-    tensor_get_f32(m.dd_projection_w, dd_proj_data.data(), 0, dd_proj_data.size());
-    int proj_ne0 = (int)m.dd_projection_w->ne[0]; // bb_d
-    int proj_ne1 = (int)m.dd_projection_w->ne[1]; // dd_d
-    auto project_to_dd = [&](const float* in_bb, float* out_dd) {
-        for (int d = 0; d < proj_ne1; d++) {
-            float s = 0.0f;
-            for (int k = 0; k < proj_ne0; k++) {
-                s += dd_proj_data[(size_t)d * proj_ne0 + k] * in_bb[k];
-            }
-            out_dd[d] = s;
-        }
-    };
-
     // c0 embedding in backbone space: audio_embeddings[0*avocab + c0_token].
     std::vector<float> c0_bb_embed(bb_d, 0.0f);
-    if (c0_token >= 0 && c0_token < avocab) {
-        size_t off_bytes = ((size_t)0 * avocab + c0_token) * bb_d * sizeof(float);
-        tensor_get_f32(m.bb_audio_embd_w, c0_bb_embed.data(), off_bytes, bb_d);
-    }
+    if (c0_token < avocab)
+        embedding_row(m.bb_audio_embd_w, c0_token, c0_bb_embed.data());
 
     // depth input = projection([last_h, c0_embed]) -> (2, dd_d), row-major.
     std::vector<float> dd_init((size_t)dd_d * 2);
-    project_to_dd(last_h, &dd_init[0]);
-    project_to_dd(c0_bb_embed.data(), &dd_init[dd_d]);
+    project_to_depth(ctx, last_h, &dd_init[0]);
+    project_to_depth(ctx, c0_bb_embed.data(), &dd_init[dd_d]);
     if (initial_proj) {
         std::memcpy(initial_proj, dd_init.data(), (size_t)dd_d * 2 * sizeof(float));
     }
@@ -2529,16 +2522,7 @@ extern "C" int csm_tts_run_depth_dump(struct csm_tts_context* ctx, const float* 
     cur = ggml_mul(ctx0, cur, m.dd_output_norm_w);
     cur = ggml_view_2d(ctx0, cur, dd_d, 1, cur->nb[1], (size_t)(T - 1) * cur->nb[1]); // last position
 
-    // codebooks_head[0] for codebook 1: 3D ne=[vocab, dd_d, n_cb-1], slice 0.
-    ggml_tensor* head_w = m.dd_codebooks_head_w;
-    ggml_tensor* logits;
-    if (ggml_n_dims(head_w) == 3) {
-        ggml_tensor* slice = ggml_view_2d(ctx0, head_w, head_w->ne[0], head_w->ne[1], head_w->nb[1], 0);
-        slice = ggml_cont(ctx0, ggml_transpose(ctx0, slice));
-        logits = ggml_mul_mat(ctx0, slice, cur);
-    } else {
-        logits = ggml_mul_mat(ctx0, head_w, cur);
-    }
+    ggml_tensor* logits = depth_logits(ctx0, ctx, cur, 1);
     ggml_set_name(logits, "dd_logits");
     ggml_set_output(logits);
     ggml_build_forward_expand(gf, logits);

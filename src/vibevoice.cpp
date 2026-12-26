@@ -383,7 +383,8 @@ extern "C" struct vibevoice_context* vibevoice_init_from_file(const char* path_m
     // Backend selection: GPU first, CPU fallback. The scheduler requires
     // a CPU backend to be present as the final backend when the primary
     // backend is Metal/CUDA/Vulkan.
-    ctx->backend = hp.d_lm > 0 ? (params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init())
+    ctx->backend = hp.d_lm > 0 ? (params.use_gpu ? crispasr_init_gpu_backend(params.n_threads)
+                                                 : core_cpu_backend::init(params.n_threads))
                                : core_cpu_backend::init();
     if (has_tq_weights && ctx->backend) {
         const char* bname = ggml_backend_name(ctx->backend);

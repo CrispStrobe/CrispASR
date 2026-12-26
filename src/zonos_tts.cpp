@@ -34,6 +34,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 #include "espeak_dlopen.h" // #435: in-process libespeak-ng, same loader kokoro/piper use
 #include "core/g2p_ru.h"   // g2p_ru::to_espeak_dialect — see phonemize_builtin_zonos
 #include "phonemizer.h"    // #435: built-in EN/DE/FR/ES/RU G2P, now in crispasr-core
@@ -213,6 +214,7 @@ struct zonos_tts_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
 
     // Compute scheduler
@@ -386,7 +388,7 @@ struct zonos_tts_context* zonos_tts_init_from_file(const char* path_model, struc
         return nullptr;
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend) {
         ctx->backend = ctx->backend_cpu;
     }
@@ -414,13 +416,16 @@ struct zonos_tts_context* zonos_tts_init_from_file(const char* path_model, struc
 
     // Pass 2: load weights via core_gguf helper
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "zonos_tts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, {"backbone.blk.", "heads."}, "zonos_tts", wl,
+                                        /*prefer_amx=*/true)) {
         fprintf(stderr, "zonos_tts: failed to load weights from '%s'\n", path_model);
         delete ctx;
         return nullptr;
     }
     ctx->ctx_w = wl.ctx;
     ctx->buf_w = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
     ctx->tensors = std::move(wl.tensors);
 
     // Wire up weight pointers
@@ -1307,8 +1312,23 @@ static void revert_delay_pattern(const std::vector<std::vector<int32_t>>& delaye
 // -----------------------------------------------------------------------
 
 static bool kv_alloc(zonos_tts_context* ctx, int max_ctx) {
+    if (ctx->kv_k && ctx->kv_max_ctx >= max_ctx)
+        return true;
     if (ctx->kv_k) {
-        return true; // already allocated
+        // A longer text than before. The step graphs point into the old cache.
+        if (ctx->ar_step_sched)
+            ggml_backend_sched_reset(ctx->ar_step_sched);
+        for (auto& bk : ctx->ar_buckets) {
+            if (bk.ctx)
+                ggml_free(bk.ctx);
+            bk = {};
+        }
+        ggml_backend_buffer_free(ctx->kv_buf);
+        ggml_free(ctx->kv_ctx);
+        ctx->kv_buf = nullptr;
+        ctx->kv_ctx = nullptr;
+        ctx->kv_k = ctx->kv_v = ctx->kv_k_uncond = ctx->kv_v_uncond = nullptr;
+        ctx->kv_max_ctx = 0;
     }
     const auto& hp = ctx->hp;
     const int hd = (int)hp.head_dim;
@@ -1602,12 +1622,50 @@ static float* build_prefix_cpu(zonos_tts_context* ctx, const std::vector<int32_t
 
 namespace {
 
+// Self-attention for one step of both guidance streams: x holds a token of each, (d_model, 2). The projections take
+// the two together, so the weights are read once; each stream attends to its own cache.
+static ggml_tensor* pair_self_attn(ggml_context* ctx0, ggml_cgraph* gf, zonos_tts_context* ctx, ggml_tensor* x,
+                                   ggml_tensor* qkv_w, ggml_tensor* o_w, ggml_tensor* positions, int il, int n_past,
+                                   const core_attn::KvSelfAttnParams& p) {
+    const int hd = p.head_dim, n_q = p.n_heads, n_kv = p.n_kv_heads;
+    ggml_tensor* qkv = ggml_mul_mat(ctx0, qkv_w, x);
+    ggml_tensor* out[2];
+    for (int s = 0; s < 2; s++) {
+        ggml_tensor* cache_k = s == 0 ? ctx->kv_k : ctx->kv_k_uncond;
+        ggml_tensor* cache_v = s == 0 ? ctx->kv_v : ctx->kv_v_uncond;
+        auto part = [&](int from, int heads) {
+            const size_t offset = (size_t)s * qkv->nb[1] + (size_t)from * hd * sizeof(float);
+            return ggml_view_3d(ctx0, qkv, hd, heads, 1, hd * sizeof(float), (size_t)heads * hd * sizeof(float),
+                                offset);
+        };
+        auto rope = [&](ggml_tensor* t) {
+            return ggml_rope_ext(ctx0, t, positions, nullptr, hd, p.rope_type, p.n_ctx_orig, p.rope_theta, 1.0f, 0.0f,
+                                 1.0f, p.rope_beta_fast, p.rope_beta_slow);
+        };
+        auto remember = [&](ggml_tensor* t, ggml_tensor* cache) {
+            const size_t layer = (size_t)il * cache->nb[3];
+            ggml_tensor* slot = ggml_view_3d(ctx0, cache, hd, 1, n_kv, cache->nb[1], cache->nb[2],
+                                             layer + (size_t)n_past * cache->nb[1]);
+            ggml_build_forward_expand(gf, ggml_cpy(ctx0, ggml_permute(ctx0, t, 0, 2, 1, 3), slot));
+            return ggml_view_3d(ctx0, cache, hd, n_past + 1, n_kv, cache->nb[1], cache->nb[2], layer);
+        };
+        ggml_tensor* Q = ggml_reshape_3d(ctx0, rope(part(0, n_q)), hd, 1, n_q);
+        ggml_tensor* K = remember(rope(part(n_q, n_kv)), cache_k);
+        ggml_tensor* V = remember(part(n_q + n_kv, n_kv), cache_v);
+        out[s] =
+            ggml_reshape_2d(ctx0, ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, p.attn_scale, 0.0f, 0.0f), hd * n_q, 1);
+    }
+    return ggml_mul_mat(ctx0, o_w, ggml_concat(ctx0, out[0], out[1], 1));
+}
+
 // Build a transformer decode graph for T tokens at position n_past.
+// pair: one token (T = 1) of both guidance streams, in the two caches of the context. Embeddings are then
+// (d_model, 2) and logits (head_vocab_size * n_codebooks, 2).
 // Input: embeddings (d_model, T). Output: logits for all 9 codebooks
 // concatenated: (head_vocab_size * n_codebooks, 1) for the last token.
 static ggml_cgraph* build_graph_backbone(zonos_tts_context* ctx, int n_past, int T, ggml_tensor* use_kv_k = nullptr,
                                          ggml_tensor* use_kv_v = nullptr, int fixed_kv_len = 0,
-                                         ggml_context* arena_ctx = nullptr) {
+                                         ggml_context* arena_ctx = nullptr, bool pair = false) {
     const auto& hp = ctx->hp;
     const int d = (int)hp.d_model;
     const int n_q = (int)hp.n_heads;
@@ -1628,7 +1686,8 @@ static ggml_cgraph* build_graph_backbone(zonos_tts_context* ctx, int n_past, int
     ggml_context* ctx0 = arena_ctx ? arena_ctx : ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
-    ggml_tensor* embeds = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, T);
+    GGML_ASSERT(!pair || (T == 1 && fixed_kv_len == 0));
+    ggml_tensor* embeds = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, pair ? 2 : T);
     ggml_set_name(embeds, "inputs_embeds");
     ggml_set_input(embeds);
     ggml_tensor* positions = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T);
@@ -1682,11 +1741,13 @@ static ggml_cgraph* build_graph_backbone(zonos_tts_context* ctx, int n_past, int
 
         // Self-attention with fused QKV and KV cache
         ggml_tensor* attn =
-            core_attn::kv_self_attn(ctx0, gf, cur, nullptr, nullptr, nullptr, layer.attn_output_w, nullptr, nullptr,
-                                    positions, (T == 1 && !fixed_kv_len) ? nullptr : causal_mask, kv_k_ptr, kv_v_ptr,
-                                    (int)il, n_past, kvp, layer.attn_qkv_w,
-                                    /*fixed_kv_len=*/fixed_kv_len,
-                                    /*kv_indices=*/eff_kv_indices);
+            pair ? pair_self_attn(ctx0, gf, ctx, cur, layer.attn_qkv_w, layer.attn_output_w, positions, (int)il, n_past,
+                                  kvp)
+                 : core_attn::kv_self_attn(ctx0, gf, cur, nullptr, nullptr, nullptr, layer.attn_output_w, nullptr,
+                                           nullptr, positions, (T == 1 && !fixed_kv_len) ? nullptr : causal_mask,
+                                           kv_k_ptr, kv_v_ptr, (int)il, n_past, kvp, layer.attn_qkv_w,
+                                           /*fixed_kv_len=*/fixed_kv_len,
+                                           /*kv_indices=*/eff_kv_indices);
         cur = ggml_add(ctx0, residual, attn);
 
         // Pre-FFN LayerNorm (with bias)
@@ -1914,6 +1975,43 @@ static float* run_backbone(zonos_tts_context* ctx, const float* embeds, int T, i
     }
 
     return r;
+}
+
+// One step for both guidance streams, which get the same token. On a CPU they share one graph: the time goes into
+// reading the weights from memory, and that happens once instead of twice. The results are allocated, or null.
+static void run_backbone_cfg_step(zonos_tts_context* ctx, const float* embed, int n_past, int n_past_uncond,
+                                  float*& logits_cond, float*& logits_uncond) {
+    const bool pair = core_cpu_backend::is_cpu(ctx->backend) && n_past == n_past_uncond && n_past < ctx->kv_max_ctx &&
+                      !ggml_is_quantized(ctx->kv_k->type) && !ggml_is_quantized(ctx->kv_v->type) &&
+                      !core_env::explicitly_off("CRISPASR_ZONOS_PAIR");
+    if (!pair) {
+        logits_cond = run_backbone(ctx, embed, 1, n_past, ctx->kv_k, ctx->kv_v);
+        logits_uncond = run_backbone(ctx, embed, 1, n_past_uncond, ctx->kv_k_uncond, ctx->kv_v_uncond);
+        return;
+    }
+    logits_cond = logits_uncond = nullptr;
+    ggml_cgraph* gf = build_graph_backbone(ctx, n_past, 1, nullptr, nullptr, 0, nullptr, /*pair=*/true);
+    ggml_backend_sched_reset(ctx->sched);
+    if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
+        fprintf(stderr, "zonos_tts: failed to alloc the step graph\n");
+        return;
+    }
+    const size_t row = (size_t)ctx->hp.d_model * sizeof(float);
+    ggml_tensor* in = ggml_graph_get_tensor(gf, "inputs_embeds");
+    ggml_backend_tensor_set(in, embed, 0, row);
+    ggml_backend_tensor_set(in, embed, row, row);
+    const int32_t position = n_past;
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "positions"), &position, 0, sizeof(position));
+    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+        fprintf(stderr, "zonos_tts: step compute failed\n");
+        return;
+    }
+    ggml_tensor* out = ggml_graph_get_tensor(gf, "logits");
+    const size_t bytes = ggml_nbytes(out) / 2;
+    logits_cond = (float*)malloc(bytes);
+    logits_uncond = (float*)malloc(bytes);
+    ggml_backend_tensor_get(out, logits_cond, 0, bytes);
+    ggml_backend_tensor_get(out, logits_uncond, bytes, bytes);
 }
 
 // Build codebook input embeddings for a single AR step.
@@ -2302,13 +2400,14 @@ float* zonos_tts_run_ar_steps_dump(struct zonos_tts_context* ctx, const char* te
         std::vector<float> embed(d);
         embed_codebook_tokens(ctx, delayed.data(), embed.data());
 
-        logits_cond = run_backbone(ctx, embed.data(), 1, n_past, ctx->kv_k, ctx->kv_v);
-        n_past++;
         if (use_cfg) {
             free(logits_uncond);
-            logits_uncond = run_backbone(ctx, embed.data(), 1, n_past_u, ctx->kv_k_uncond, ctx->kv_v_uncond);
+            run_backbone_cfg_step(ctx, embed.data(), n_past, n_past_u, logits_cond, logits_uncond);
             n_past_u++;
+        } else {
+            logits_cond = run_backbone(ctx, embed.data(), 1, n_past, ctx->kv_k, ctx->kv_v);
         }
+        n_past++;
         if (!logits_cond)
             break;
     }
@@ -2344,7 +2443,7 @@ int32_t* zonos_tts_synthesize_codes(struct zonos_tts_context* ctx, const char* t
     const float cfg_scale = ctx->params.cfg_scale;
     const float temperature = ctx->params.temperature;
     const float min_p = 0.1f; // upstream default
-    const int max_steps = ctx->params.max_audio_tokens > 0 ? ctx->params.max_audio_tokens : (86 * 10);
+    const int max_steps = ctx->params.max_audio_tokens > 0 ? ctx->params.max_audio_tokens : (86 * 30);
 
     if (ctx->params.verbosity >= 1) {
         fprintf(stderr, "zonos_tts: synthesize_codes '%s'\n", text);
@@ -2711,16 +2810,15 @@ int32_t* zonos_tts_synthesize_codes(struct zonos_tts_context* ctx, const char* t
         std::vector<float> embed(d);
         embed_codebook_tokens(ctx, delayed_embed.data(), embed.data());
 
-        // Run backbone for single token — conditioned path
-        logits_cond = run_backbone(ctx, embed.data(), 1, n_past, ctx->kv_k, ctx->kv_v);
-        n_past++;
-
-        // Run backbone for single token — unconditioned path (same input, different KV)
+        // Run backbone for single token (same input for both guidance streams, different KV)
         if (use_cfg) {
             free(logits_uncond);
-            logits_uncond = run_backbone(ctx, embed.data(), 1, n_past_uncond, ctx->kv_k_uncond, ctx->kv_v_uncond);
+            run_backbone_cfg_step(ctx, embed.data(), n_past, n_past_uncond, logits_cond, logits_uncond);
             n_past_uncond++;
+        } else {
+            logits_cond = run_backbone(ctx, embed.data(), 1, n_past, ctx->kv_k, ctx->kv_v);
         }
+        n_past++;
 
         if (!logits_cond) {
             fprintf(stderr, "zonos_tts: AR decode failed at step %d\n", step);
@@ -3145,6 +3243,8 @@ void zonos_tts_free(struct zonos_tts_context* ctx) {
         ggml_free(ctx->kv_ctx);
     if (ctx->buf_w)
         core_gguf::release_weight_buffer(ctx->buf_w);
+    if (ctx->buf_plain)
+        core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->ctx_w)
         ggml_free(ctx->ctx_w);
     if (ctx->backend_cpu)

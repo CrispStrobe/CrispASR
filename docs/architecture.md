@@ -557,7 +557,7 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
   `CRISPASR_COHERE_V2_FUSED_GLU=1` (one `ggml_siglu_swapped`; needs the ggml Metal SIGLU kernel),
   `CRISPASR_COHERE_V2_ENC_FLASH=1` (no gain on Metal).
   `CRISPASR_SCHED_PROFILE=sections` gives per-block GPU time (the per-node profile mostly
-  measures forced syncs on Metal).
+  measures forced syncs on Metal); `=shapes` lists every operation by its input shapes.
 - **Parity:** `tools/cohere_v2_parity.py` (checkpoint parity set + extra clips),
   `crispasr-diff cohere_v2` against `tools/reference_backends/cohere_v2.py` (an
   independent torch reference). The contract is `tools/cohere_v2_parity_manifest.json`:

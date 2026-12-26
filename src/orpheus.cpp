@@ -382,7 +382,7 @@ extern "C" struct orpheus_context* orpheus_init_from_file(const char* path_model
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
@@ -452,9 +452,7 @@ extern "C" void orpheus_set_n_threads(struct orpheus_context* ctx, int n_threads
         return;
     }
     ctx->n_threads = n_threads > 0 ? n_threads : 1;
-    if (ctx->backend_cpu) {
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
-    }
+    core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 // Runtime temperature setter — the orpheus AR loop reads

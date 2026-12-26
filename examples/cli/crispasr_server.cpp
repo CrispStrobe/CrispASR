@@ -1438,6 +1438,8 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             return 1;
         }
         params.model = resolved;
+        if (const std::string runs = crispasr_backend_for_model(backend_name, params.model); runs != backend_name)
+            params.backend = backend_name = runs;
 
         if (params.aligner_model == "auto" || params.aligner_model == "default") {
             const std::string resolved_aligner = crispasr_resolve_model_cli(

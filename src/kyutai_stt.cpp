@@ -346,7 +346,8 @@ extern "C" struct kyutai_stt_context* kyutai_stt_init_from_file(const char* path
     sctx->params = params;
     sctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
-    sctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    sctx->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!sctx->backend)
         sctx->backend = core_cpu_backend::init();
     sctx->backend_cpu = core_cpu_backend::init();

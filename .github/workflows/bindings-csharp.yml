@@ -1,4 +1,5 @@
-name: Bindings Tests (C#)
+name: Bindings Tests (C#, Windows)
+# The Linux half shares a job with Rust and Dart in bindings-rust.yml.
 
 # The C# bindings had tests (bindings/csharp/CrispASR.Tests) but NOTHING in CI
 # built or ran them. That is exactly how issue #291 shipped: VadSegments'
@@ -47,77 +48,6 @@ env:
   TOKENIZER_URL: https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/tokenizer.bin
 
 jobs:
-  ubuntu:
-    if: github.event.pull_request.draft != true && github.event.action != 'closed'
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends cmake ninja-build g++
-
-      - uses: ./.github/actions/ccache
-        with:
-          key: bindings-csharp
-
-      # dotnet build alone would catch compile-time drift, but the reported bug
-      # was a LOGIC bug (wrong units) that only a run against the real library
-      # surfaces. So build libcrispasr.so and put it on the loader path.
-      - name: Build native libcrispasr.so
-        run: |
-          cmake -S . -B build-cs -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_SHARED_LIBS=ON \
-            -DCRISPASR_BUILD_TESTS=OFF \
-            -DCRISPASR_BUILD_EXAMPLES=OFF \
-            -DCRISPASR_BUILD_SERVER=OFF \
-            -DCRISPASR_OPUS_FETCH=ON
-          cmake --build build-cs -j "$(nproc)" --target crispasr-lib
-
-      - name: Cache the test model
-        uses: actions/cache@v4
-        with:
-          path: model-cs
-          key: csharp-moonshine-tiny-q4k-v1
-
-      - name: Download moonshine-tiny (+ companion tokenizer)
-        run: |
-          mkdir -p model-cs
-          for f in "moonshine-tiny-q4_k.gguf:$MODEL_URL" "tokenizer.bin:$TOKENIZER_URL"; do
-            name="${f%%:*}"; url="${f#*:}"
-            if [ ! -s "model-cs/$name" ]; then
-              for i in 1 2 3; do
-                curl -fL --retry 3 --retry-delay 10 -o "model-cs/$name" "$url" && break
-                sleep 15
-              done
-            fi
-          done
-          ls -l model-cs
-
-      - name: Build binding (compile-time ABI check)
-        working-directory: bindings/csharp
-        run: dotnet build CrispASR/CrispASR.csproj -c Release
-
-      - name: Test
-        working-directory: bindings/csharp
-        # CRISPASR_LIBRARY_PATH is the binding's own resolver hook — using it
-        # here also proves the hook works, rather than leaning on the loader's
-        # LD_LIBRARY_PATH handling.
-        env:
-          CRISPASR_LIBRARY_PATH: ${{ github.workspace }}/build-cs/src
-          LD_LIBRARY_PATH: ${{ github.workspace }}/build-cs/src:${{ github.workspace }}/build-cs/ggml/src
-          CRISPASR_CS_REQUIRE_LIVE: '1'
-          CRISPASR_MODEL_ASR: ${{ github.workspace }}/model-cs/moonshine-tiny-q4_k.gguf
-          CRISPASR_AUDIO_SAMPLE: ${{ github.workspace }}/samples/jfk.wav
-          CRISPASR_ASR_BACKEND: moonshine
-        run: dotnet test CrispASR.Tests/CrispASR.Tests.csproj -c Release --verbosity normal
-
   # Issue #291: the managed assembly (CrispASR.dll) and the native library
   # (crispasr.dll) were the same file name on a case-insensitive filesystem, so
   # they could not be installed side by side — and Linux, where .so and .dll

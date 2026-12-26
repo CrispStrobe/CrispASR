@@ -7350,7 +7350,7 @@ static struct voxcpm2_context* voxcpm2_init_internal(const char* path_model, str
         return nullptr;
     }
     if (params.use_gpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
         if (!ctx->backend) {
             if (params.verbosity >= 1) {
                 fprintf(stderr, "voxcpm2: best backend unavailable, falling back to CPU\n");

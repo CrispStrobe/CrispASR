@@ -30,6 +30,9 @@
 
 #include "indextts_voc.h"
 #include "core/conv.h"
+#include "core/conv_channels_first.h"
+#include "core/cpu_snake.h"
+#include "core/env_gate.h"
 #include "core/fft.h"
 #include "core/gguf_loader.h"
 #include "core/mel.h"
@@ -167,6 +170,7 @@ struct indextts_voc_context {
     // prompt). AA is on by default. Set INDEXTTS_VOCODER_RAW=1 to opt out
     // (e.g. for A/B benchmarking against the broken-but-faster GPU path).
     bool use_aa = true;
+    bool channels_first = false; // the graph works on (C, T); CPU only
 
     // Anti-aliased SnakeBeta params (only used when use_aa=true)
     std::vector<aa_snake_params*> aa_params;
@@ -971,8 +975,40 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
     ggml_tensor* x_raw = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.gpt_dim, T_in);
     ggml_set_name(x_raw, "latent_input");
     ggml_set_input(x_raw);
-    // Transpose to ne[0]=T_in, ne[1]=gpt_dim for conv1d
-    ggml_tensor* x = ggml_cont(ctx0, ggml_transpose(ctx0, x_raw));
+    // On a CPU x stays (C, T): the activations and convolutions vectorize over the channels. Else it is (T, C).
+    const bool channels_first = c->channels_first;
+    ggml_tensor* x = channels_first ? x_raw : ggml_cont(ctx0, ggml_transpose(ctx0, x_raw));
+    auto add_channels = [&](ggml_tensor* y, ggml_tensor* v) { // v: C values
+        if (!v)
+            return y;
+        const int64_t C = ggml_nelements(v);
+        return ggml_add(ctx0, y, channels_first ? ggml_reshape_2d(ctx0, v, C, 1) : ggml_reshape_2d(ctx0, v, 1, C));
+    };
+    auto conv = [&](ggml_tensor* y, ggml_tensor* w, ggml_tensor* b, int dilation) { // as many frames out as in
+        const int pad = (int)(w->ne[0] - 1) * dilation / 2;
+        return add_channels(channels_first ? core_conv_cf::conv_1d(ctx0, w, y, dilation, pad)
+                                           : ggml_conv_1d(ctx0, w, y, 1, pad, dilation),
+                            b);
+    };
+    auto activation = [&](ggml_tensor* y, const char* name) {
+        const std::string n(name);
+        ggml_tensor* alpha = T(ts, (n + ".act.alpha").c_str());
+        ggml_tensor* beta = T(ts, (n + ".act.beta").c_str());
+        if (!alpha || !beta)
+            return y;
+        if (!c->use_aa)
+            return snake_beta_raw(ctx0, y, alpha, beta);
+        ggml_tensor* up = T(ts, (n + ".us.filter").c_str());
+        ggml_tensor* down = T(ts, (n + ".ds.filter").c_str());
+        GGML_ASSERT(!channels_first || (up && down));
+        if (channels_first)
+            return core_cpu_snake::alias_free(ctx0, y, alpha, beta, up, down, /*centered=*/true);
+        if (aa_use_native())
+            return aa_snake_beta_native(ctx0, y, alpha, beta, up, down);
+        if (aa_use_opvariant())
+            return ggml_aa_snake_beta(ctx0, y, alpha, beta, up, down);
+        return aa_snake_beta(ctx0, y, alpha, beta, up, down, c->aa_params);
+    };
 
     // Speaker embedding input: (1, spk_emb_dim)
     ggml_tensor* spk = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, 1, hp.spk_emb_dim);
@@ -983,10 +1019,7 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
     ggml_tensor* cpre_w = T(ts, "conv_pre.weight");
     ggml_tensor* cpre_b = T(ts, "conv_pre.bias");
     if (cpre_w) {
-        x = ggml_conv_1d(ctx0, cpre_w, x, 1, 3, 1);
-        if (cpre_b) {
-            x = ggml_add(ctx0, x, ggml_reshape_2d(ctx0, cpre_b, 1, (int)cpre_b->ne[0]));
-        }
+        x = conv(x, cpre_w, cpre_b, 1);
         ggml_set_name(x, "dbg_conv_pre");
         ggml_set_output(x);
     }
@@ -1003,7 +1036,7 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
             if (cond_b) {
                 cond = ggml_add(ctx0, cond, ggml_reshape_2d(ctx0, cond_b, 1, (int)cond_b->ne[0]));
             }
-            x = ggml_add(ctx0, x, cond);
+            x = add_channels(x, cond);
         }
     }
 
@@ -1063,7 +1096,11 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
             if (up_w) {
                 int p = (k - s) / 2;
                 ggml_tensor* wp = (i < indextts_voc_context::kMaxUps) ? c->ups_w_perm[i] : nullptr;
-                if (wp) {
+                if (wp && channels_first) {
+                    x = core_convt::convt1d_decomp(ctx0, x, wp, up_b, s, k, p, p);
+                } else if (channels_first) {
+                    x = core_convt::convt1d_crop(ctx0, x, up_w, up_b, s, p, p);
+                } else if (wp) {
                     // Decomposed path: mul_mat + col2im_1d (time-first convention)
                     x = core_convt::convt1d_decomp_tf(ctx0, x, wp, up_b, s, k, p, p);
                 } else {
@@ -1095,7 +1132,7 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
                 if (cb) {
                     cond = ggml_add(ctx0, cond, ggml_reshape_2d(ctx0, cb, 1, (int)cb->ne[0]));
                 }
-                x = ggml_add(ctx0, x, cond);
+                x = add_channels(x, cond);
             }
         }
 
@@ -1106,84 +1143,21 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
         for (int j = 0; j < hp.num_kernels; j++) {
             x = rb_input; // reset to same input
             int rb_idx = i * hp.num_kernels + j;
-            int rb_k = hp.resblock_kernel_sizes[j];
 
             ggml_tensor* rb_residual = x;
 
             // 3 dilated passes per resblock
             for (int d = 0; d < 3; d++) {
                 int dil = hp.resblock_dilations[d];
-                int act_idx_1 = d * 2;     // activation indices: 0,2,4
-                int act_idx_2 = d * 2 + 1; // activation indices: 1,3,5
-
                 char key[80];
-
-                // SnakeBeta activation 1
-                std::snprintf(key, sizeof(key), "resb.%d.act.%d.act.alpha", rb_idx, act_idx_1);
-                ggml_tensor* alpha1 = T(ts, key);
-                std::snprintf(key, sizeof(key), "resb.%d.act.%d.act.beta", rb_idx, act_idx_1);
-                ggml_tensor* beta1 = T(ts, key);
-                if (c->use_aa) {
-                    std::snprintf(key, sizeof(key), "resb.%d.act.%d.us.filter", rb_idx, act_idx_1);
-                    ggml_tensor* usf1 = T(ts, key);
-                    std::snprintf(key, sizeof(key), "resb.%d.act.%d.ds.filter", rb_idx, act_idx_1);
-                    ggml_tensor* dsf1 = T(ts, key);
-                    if (aa_use_native()) {
-                        x = aa_snake_beta_native(ctx0, x, alpha1, beta1, usf1, dsf1);
-                    } else if (aa_use_opvariant()) {
-                        x = ggml_aa_snake_beta(ctx0, x, alpha1, beta1, usf1, dsf1);
-                    } else {
-                        x = aa_snake_beta(ctx0, x, alpha1, beta1, usf1, dsf1, c->aa_params);
-                    }
-                } else {
-                    x = snake_beta_raw(ctx0, x, alpha1, beta1);
-                }
-
-                // Conv1d with dilation
-                int pad1 = (rb_k * dil - dil) / 2;
-                std::snprintf(key, sizeof(key), "resb.%d.convs1.%d.weight", rb_idx, d);
-                ggml_tensor* c1w = T(ts, key);
-                std::snprintf(key, sizeof(key), "resb.%d.convs1.%d.bias", rb_idx, d);
-                ggml_tensor* c1b = T(ts, key);
-                if (c1w) {
-                    x = ggml_conv_1d(ctx0, c1w, x, 1, pad1, dil);
-                    if (c1b) {
-                        x = ggml_add(ctx0, x, ggml_reshape_2d(ctx0, c1b, 1, (int)c1b->ne[0]));
-                    }
-                }
-
-                // SnakeBeta activation 2
-                std::snprintf(key, sizeof(key), "resb.%d.act.%d.act.alpha", rb_idx, act_idx_2);
-                ggml_tensor* alpha2 = T(ts, key);
-                std::snprintf(key, sizeof(key), "resb.%d.act.%d.act.beta", rb_idx, act_idx_2);
-                ggml_tensor* beta2 = T(ts, key);
-                if (c->use_aa) {
-                    std::snprintf(key, sizeof(key), "resb.%d.act.%d.us.filter", rb_idx, act_idx_2);
-                    ggml_tensor* usf2 = T(ts, key);
-                    std::snprintf(key, sizeof(key), "resb.%d.act.%d.ds.filter", rb_idx, act_idx_2);
-                    ggml_tensor* dsf2 = T(ts, key);
-                    if (aa_use_native()) {
-                        x = aa_snake_beta_native(ctx0, x, alpha2, beta2, usf2, dsf2);
-                    } else if (aa_use_opvariant()) {
-                        x = ggml_aa_snake_beta(ctx0, x, alpha2, beta2, usf2, dsf2);
-                    } else {
-                        x = aa_snake_beta(ctx0, x, alpha2, beta2, usf2, dsf2, c->aa_params);
-                    }
-                } else {
-                    x = snake_beta_raw(ctx0, x, alpha2, beta2);
-                }
-
-                // Conv2d (dilation=1)
-                int pad2 = (rb_k - 1) / 2;
-                std::snprintf(key, sizeof(key), "resb.%d.convs2.%d.weight", rb_idx, d);
-                ggml_tensor* c2w = T(ts, key);
-                std::snprintf(key, sizeof(key), "resb.%d.convs2.%d.bias", rb_idx, d);
-                ggml_tensor* c2b = T(ts, key);
-                if (c2w) {
-                    x = ggml_conv_1d(ctx0, c2w, x, 1, pad2, 1);
-                    if (c2b) {
-                        x = ggml_add(ctx0, x, ggml_reshape_2d(ctx0, c2b, 1, (int)c2b->ne[0]));
-                    }
+                for (int half = 0; half < 2; half++) {
+                    std::snprintf(key, sizeof(key), "resb.%d.act.%d", rb_idx, 2 * d + half);
+                    x = activation(x, key);
+                    std::snprintf(key, sizeof(key), "resb.%d.convs%d.%d.weight", rb_idx, half + 1, d);
+                    ggml_tensor* w = T(ts, key);
+                    std::snprintf(key, sizeof(key), "resb.%d.convs%d.%d.bias", rb_idx, half + 1, d);
+                    if (w)
+                        x = conv(x, w, T(ts, key), half == 0 ? dil : 1);
                 }
 
                 // Residual connection
@@ -1204,36 +1178,9 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
         ch = ch_out;
     }
 
-    // Final SnakeBeta activation
-    {
-        ggml_tensor* alpha_post = T(ts, "activation_post.act.alpha");
-        ggml_tensor* beta_post = T(ts, "activation_post.act.beta");
-        if (c->use_aa) {
-            ggml_tensor* usf_post = T(ts, "activation_post.us.filter");
-            ggml_tensor* dsf_post = T(ts, "activation_post.ds.filter");
-            if (aa_use_native()) {
-                x = aa_snake_beta_native(ctx0, x, alpha_post, beta_post, usf_post, dsf_post);
-            } else if (aa_use_opvariant()) {
-                x = ggml_aa_snake_beta(ctx0, x, alpha_post, beta_post, usf_post, dsf_post);
-            } else {
-                x = aa_snake_beta(ctx0, x, alpha_post, beta_post, usf_post, dsf_post, c->aa_params);
-            }
-        } else {
-            x = snake_beta_raw(ctx0, x, alpha_post, beta_post);
-        }
-    }
-
-    // conv_post: Conv1d(24, 1, k=7, pad=3)
-    {
-        ggml_tensor* cpost_w = T(ts, "conv_post.weight");
-        ggml_tensor* cpost_b = T(ts, "conv_post.bias");
-        if (cpost_w) {
-            x = ggml_conv_1d(ctx0, cpost_w, x, 1, 3, 1);
-            if (cpost_b) {
-                x = ggml_add(ctx0, x, ggml_reshape_2d(ctx0, cpost_b, 1, (int)cpost_b->ne[0]));
-            }
-        }
-    }
+    x = activation(x, "activation_post");
+    if (ggml_tensor* w = T(ts, "conv_post.weight"))
+        x = conv(x, w, T(ts, "conv_post.bias"), 1);
 
     // tanh output clamp
     x = ggml_tanh(ctx0, x);
@@ -1357,7 +1304,7 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
     // users don't have to remember `--no-gpu` for IndexTTS. Set
     // INDEXTTS_VOC_FORCE_GPU=1 to opt back into the slow mixed path (useful
     // for the benchmark history once Step B/C lift the AA op to GPU).
-    c->backend_cpu = core_cpu_backend::init();
+    c->backend_cpu = core_cpu_backend::init(c->n_threads);
     if (!c->backend_cpu) {
         fprintf(stderr, "indextts-voc: failed to init CPU backend\n");
         delete c;
@@ -1370,7 +1317,7 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
     // site. The auto-CPU fallback only applies to the legacy map_custom1 path.
     const bool aa_blocks_gpu = c->use_aa && !aa_use_native() && !aa_use_opvariant() && !force_gpu_with_aa;
     const bool effective_use_gpu = use_gpu && !aa_blocks_gpu;
-    c->backend = effective_use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = effective_use_gpu ? crispasr_init_gpu_backend(c->n_threads) : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
@@ -1392,6 +1339,11 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
         c->buf_w = wl.buf;
         c->tensors = std::move(wl.tensors);
     }
+
+    const ggml_tensor* filter = T(c->tensors, "activation_post.us.filter");
+    c->channels_first = c->use_aa && c->backend == c->backend_cpu && filter && filter->ne[0] == 12 &&
+                        !aa_use_native() && !aa_use_opvariant() &&
+                        !core_env::explicitly_off("CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST");
 
     // Permute ConvTranspose1d weights for decomposed mul_mat + col2im_1d.
     {

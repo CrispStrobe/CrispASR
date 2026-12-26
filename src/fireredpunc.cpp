@@ -508,7 +508,7 @@ static bool fireredpunc_load(fireredpunc_context& ctx, const char* path) {
     const char* punc_backend = getenv("FIREREDPUNC_BACKEND");
     const bool force_cpu = punc_backend && strcmp(punc_backend, "cpu") == 0;
     const bool force_gpu = punc_backend && strcmp(punc_backend, "gpu") == 0;
-    ctx.backend = (force_cpu && !force_gpu) ? core_cpu_backend::init() : crispasr_init_gpu_backend();
+    ctx.backend = (force_cpu && !force_gpu) ? core_cpu_backend::init() : crispasr_init_gpu_backend(0);
     if (!ctx.backend)
         ctx.backend = core_cpu_backend::init();
     // Always have a separate CPU backend on hand for ggml_backend_sched

@@ -156,7 +156,7 @@ The CLI leaves this filter and `CUDA_VISIBLE_DEVICES` unchanged.
 | `--make-ref-aligner PATH` | Explicit path to the TADA aligner GGUF (auto-discovered if omitted) |
 | `--codec-model FNAME` | Explicit path to the codec/companion GGUF (e.g. Qwen3-TTS codec encoder). Defaults to sibling / cache / registry auto-discovery |
 | `--codec-quant Q` | Preferred quant for registry companion resolution (codec model) |
-| `--tts-steps N` | Diffusion / ODE step count (default 20). VibeVoice DPM-Solver++ takes 10–20; also read by irodori (40), chatterbox, f5-tts and tada |
+| `--tts-steps N` | Diffusion / ODE step count. Default: that of the model, e.g. VibeVoice and KugelAudio 20, irodori 40, Confucius4 25, dots.tts 16, FireRedTTS3 10; also read by chatterbox, f5-tts, tada, VoxCPM2 and supertonic |
 | `--tts-cfg-scale X` | CFG guidance scale (vibevoice / chatterbox / f5-tts / tada / irodori). Unset = backend default |
 | `--tts-speed X` | Speaking-rate multiplier (omnivoice / f5-tts / piper / melotts / fastpitch): `>1` faster, `<1` slower (default 1.0) |
 | `--tts-pitch-shift HZ` | Add HZ to the predicted pitch (fastpitch): positive higher, negative lower (default 0) |

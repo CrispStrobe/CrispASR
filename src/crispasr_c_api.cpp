@@ -11571,6 +11571,8 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
             tts_lang = "en";
         int n = 0;
         float* pcm = confucius4_tts_synthesize(s->confucius4_ctx, text, tts_lang.c_str(), &n);
+        if (!pcm)
+            s->last_synth_error = "confucius4-tts synthesis failed; it needs a reference recording as its voice";
         if (out_n_samples)
             *out_n_samples = n;
         return pcm;
@@ -11730,6 +11732,9 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_FIREREDTTS3
     if (s->fireredtts3_ctx) {
+        // An unknown one leaves the language of the voice prompt.
+        fireredtts3_tts_set_language(s->fireredtts3_ctx,
+                                     (!s->target_language.empty() ? s->target_language : s->source_language).c_str());
         return fireredtts3_tts_synthesize(s->fireredtts3_ctx, text, out_n_samples);
     }
 #endif
@@ -11798,12 +11803,14 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
     if (s->indextts_ctx) {
         // indextts outputs 24 kHz mono f32 (BigVGAN) — already the host's
         // playback rate, no resample needed. The cloning reference (24 kHz,
-        // set via set_voice) is passed through; with none, indextts falls
-        // back to dummy conditioning. Buffer is malloc'd / crispasr_pcm_free
+        // set via set_voice) is passed through; with none it refuses. Buffer is malloc'd / crispasr_pcm_free
         // compatible, same convention as kokoro / chatterbox.
         const float* ref = s->indextts_ref_pcm.empty() ? nullptr : s->indextts_ref_pcm.data();
         const int refN = (int)s->indextts_ref_pcm.size();
-        return indextts_synthesize(s->indextts_ctx, text, ref, refN, out_n_samples);
+        float* pcm = indextts_synthesize(s->indextts_ctx, text, ref, refN, out_n_samples);
+        if (!pcm)
+            s->last_synth_error = "indextts synthesis failed; it needs a reference recording as its voice";
+        return pcm;
     }
 #endif
 #ifdef CA_HAVE_F5TTS
@@ -11851,6 +11858,8 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         // Parler outputs 44.1 kHz mono.
         // Temperature/seed set at open time or via set_temperature/set_tts_seed
         int n44 = 0;
+        parler_tts_set_language(s->parler_tts_ctx,
+                                (!s->target_language.empty() ? s->target_language : s->source_language).c_str());
         float* pcm44 = parler_tts_synthesize(s->parler_tts_ctx, text, &n44);
         if (!pcm44 || n44 <= 0) {
             if (pcm44)

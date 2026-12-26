@@ -593,7 +593,7 @@ extern "C" voxtral_tts_context* voxtral_tts_init_from_file(const char* path_mode
     ggml_backend_t be = core_cpu_backend::init();
     ctx->backend_cpu = be;
     if (params.use_gpu) {
-        ggml_backend_t gpu = crispasr_init_gpu_backend();
+        ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
         if (gpu) {
             ctx->backend = gpu;
             be = gpu;

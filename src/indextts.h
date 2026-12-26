@@ -49,7 +49,7 @@ int indextts_set_vocoder_path(struct indextts_context* ctx, const char* path);
 // Synthesise text → 24 kHz mono float32 PCM using a reference audio clip
 // for voice cloning. ref_pcm is mono 24kHz float32 PCM samples.
 // Caller frees with indextts_pcm_free. *out_n_samples is set on success.
-// Returns nullptr on error.
+// Returns nullptr on error, and without any reference (none here, none restored).
 float* indextts_synthesize(struct indextts_context* ctx, const char* text, const float* ref_pcm, int ref_n_samples,
                            int* out_n_samples);
 

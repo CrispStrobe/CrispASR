@@ -2137,7 +2137,7 @@ struct tada_context* tada_init_from_file(const char* path_model, struct tada_con
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend)
         c->backend = c->backend_cpu;
 

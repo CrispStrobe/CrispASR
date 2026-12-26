@@ -2333,7 +2333,7 @@ extern "C" struct indextts_context* indextts_init_from_file(const char* path_mod
         delete c;
         return nullptr;
     }
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         if (params.verbosity >= 1 && params.use_gpu) {
             fprintf(stderr, "indextts: GPU backend unavailable, falling back to CPU\n");
@@ -2916,6 +2916,11 @@ extern "C" float* indextts_synthesize(struct indextts_context* ctx, const char* 
         return nullptr;
     }
     *out_n_samples = 0;
+    // Without a voice the model speaks fluent nonsense.
+    if (!ctx->ref_cached && (!ref_pcm || ref_n_samples <= 0)) {
+        fprintf(stderr, "indextts: no voice. This model only speaks with the voice of a reference recording.\n");
+        return nullptr;
+    }
 
     indextts_bench_stage _bs_synth("synthesize");
 

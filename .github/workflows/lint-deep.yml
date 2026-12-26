@@ -37,7 +37,7 @@ jobs:
   # skip; any lookup error runs it.
   already-verified:
     if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       actions: read

@@ -657,6 +657,10 @@ suffixes.
 - `CRISPASR_DOTS_EOS_THRESHOLD`
 - `CRISPASR_DOTS_FAST`
 - `CRISPASR_DOTS_FM_AB`
+- `CRISPASR_DOTS_FM_CACHE` — `0` computes the whole history of a sentence in every
+  flow step, as a GPU does. By default a CPU keeps K and V of it.
+- `CRISPASR_DOTS_FM_CACHE_MB` — most memory for that, default 1536, which is about 21 s
+  of speech at 16 steps. What does not fit is computed in every step.
 - `CRISPASR_DOTS_FM_DUMP`
 - `CRISPASR_DOTS_FUSED_STEP`
 - `CRISPASR_DOTS_MAX_PATCHES`
@@ -856,6 +860,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_INDEXTTS_VOCODER_AA`
 - `CRISPASR_INDEXTTS_VOCODER_RAW`
 - `CRISPASR_INDEXTTS_VOC_BENCH`
+- `CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST` — `0` runs the older, slower CPU graph of
+  the vocoder that Confucius4 shares.
 - `CRISPASR_INDEXTTS_VOC_FORCE_GPU`
 
 ### Irodori TTS
@@ -1878,6 +1884,8 @@ end-to-end cosine cannot do.
   codepoints are dropped silently — the failure mode that made #435 look like a
   working backend. A language's default moves only on per-language agreement
   and drop measurements, never on "it produced audio".
+- `CRISPASR_ZONOS_PAIR` — `0` computes the two guidance streams of a step one after the
+  other on a CPU, instead of in one graph. Same samples, slower.
 - `CRISPASR_ZONOS_RU_DIALECT` — `native` (default) | `espeak`. Which SPELLING of
   the Russian phonemes to hand the model when the built-in G2P produces them.
   `native` is what `crispasr-core`'s Russian G2P emits — a narrow transcription

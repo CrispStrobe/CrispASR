@@ -593,7 +593,7 @@ static bool load_model(omnivoice_context* ctx, const char* path) {
     {
         const char* e = std::getenv("CRISPASR_OMNIVOICE_CPU");
         const bool force_cpu = e && *e && *e != '0';
-        ctx->backend = (ctx->use_gpu && !force_cpu) ? crispasr_init_gpu_backend() : nullptr;
+        ctx->backend = (ctx->use_gpu && !force_cpu) ? crispasr_init_gpu_backend(ctx->n_threads) : nullptr;
         if (!ctx->backend)
             ctx->backend = core_cpu_backend::init();
     }
@@ -947,7 +947,7 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     // keeps the tokenizer independent of ctx->backend for clean teardown.
     const bool codec_gpu = ctx->use_gpu && want_gpu;
     tok.gpu_requested = codec_gpu;
-    tok.backend = codec_gpu ? crispasr_init_gpu_backend() : nullptr;
+    tok.backend = codec_gpu ? crispasr_init_gpu_backend(ctx->n_threads) : nullptr;
     if (!tok.backend)
         tok.backend = core_cpu_backend::init();
     if (tok.backend && core_cpu_backend::is_cpu(tok.backend))

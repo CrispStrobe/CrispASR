@@ -25,6 +25,9 @@
 // batch. On a GPU backend the per-node mode measures mostly the forced sync after
 // every node (Metal: ~1-3 ms per node, so views and reshapes look expensive);
 // sections give real per-block GPU time plus one sync per section.
+//
+// CRISPASR_SCHED_PROFILE=shapes times every node like 1 and lists each operation by the
+// shapes of its inputs, to see which of the many ADD or MUL nodes cost the time.
 namespace core_sched_prof {
 
 inline bool env_enabled(const char* name) {
@@ -41,6 +44,11 @@ inline bool enabled(const char* legacy_env = nullptr) {
 inline bool sections_mode() {
     const char* value = std::getenv("CRISPASR_SCHED_PROFILE");
     return value && std::string(value) == "sections";
+}
+
+inline bool shapes_mode() {
+    const char* value = std::getenv("CRISPASR_SCHED_PROFILE");
+    return value && std::string(value) == "shapes";
 }
 
 // Name a block's output as a section boundary (only while the sections profile is on,
@@ -104,7 +112,15 @@ inline bool callback(ggml_tensor* tensor, bool ask, void* user_data) {
                       ggml_type_name(tensor->src[0]->type), ggml_type_name(tensor->type), (long long)tensor->ne[0],
                       (long long)tensor->ne[1], (long long)tensor->ne[2]);
     } else {
-        std::snprintf(key, sizeof(key), "%s", ggml_op_name(tensor->op));
+        const bool unary = tensor->op == GGML_OP_UNARY;
+        int len = std::snprintf(key, sizeof(key), "%s",
+                                unary && shapes_mode() ? ggml_unary_op_name(ggml_get_unary_op(tensor))
+                                                       : ggml_op_name(tensor->op));
+        for (int i = 0; i < 2 && shapes_mode() && tensor->src[i]; ++i) {
+            const int64_t* ne = tensor->src[i]->ne;
+            len += std::snprintf(key + len, sizeof(key) - len, "%s[%lldx%lldx%lldx%lld]", i ? " , " : " ",
+                                 (long long)ne[0], (long long)ne[1], (long long)ne[2], (long long)ne[3]);
+        }
     }
     auto& row = state->aggregate[key];
     row.first += ms;

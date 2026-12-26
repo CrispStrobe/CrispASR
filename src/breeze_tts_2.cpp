@@ -1951,7 +1951,8 @@ extern "C" struct breeze_tts_2_context* breeze_tts_2_init_from_file(const char* 
     // this before choosing the GPU, including direct C callers whose codec
     // has not initialized the registry yet.
     c->backend_cpu = core_cpu_backend::init();
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    c->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!c->backend)
         c->backend = core_cpu_backend::init();
     if (params.verbosity > 0)

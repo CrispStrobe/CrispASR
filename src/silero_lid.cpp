@@ -812,7 +812,7 @@ extern "C" struct silero_lid_context* silero_lid_init(const char* gguf_path, int
         // and the first weight read segfaults (#222).
         ctx->backend = ctx->backend_cpu;
     } else {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(ctx->n_threads);
         if (ctx->backend && core_cpu_backend::is_cpu(ctx->backend)) {
             // CPU-only build: drop the duplicate instance so the sched uses
             // the one with n_threads configured.

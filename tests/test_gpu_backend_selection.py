@@ -39,6 +39,8 @@ Backend cpu{-1}, automatic{-2};
 namespace core_metal_cache { inline bool apply() { return false; } }
 namespace core_cpu_backend {
 inline Backend* init() { return &cpu; }
+inline bool is_cpu(Backend* b) { return b == &cpu; }
+inline void set_n_threads(Backend*, int) {}
 inline Backend* round_activations(Backend* b) { return b; }
 }
 size_t ggml_backend_dev_count() { ++enumerations; return devices.size(); }
@@ -95,7 +97,7 @@ int main(int argc, char** argv) {
     if (mode == "software-auto") {
         crispasr_set_gpu_backend_pref(""); first.description = software; expected = -2;
     }
-    auto result = crispasr_init_gpu_backend();
+    auto result = crispasr_init_gpu_backend(4);
     if (!result || result->id != expected) {
         fprintf(stderr, "%s: expected device %d, got %d\n", mode.c_str(), expected, result ? result->id : -99);
         return 1;
@@ -225,7 +227,7 @@ int main(int argc, char** argv) {
     if (vk == "-") devices.push_back(&dgpu);
     auto* compute = whisper_backend_init_gpu(params);
     auto weights = make_buft_list(params);
-    auto* shared = crispasr_init_gpu_backend();
+    auto* shared = crispasr_init_gpu_backend(4);
     printf("%d %d %d %s %s\n", compute ? compute->id : -1,
            weights.empty() ? -1 : weights.front().second->id, shared ? shared->id : -99,
            vk.c_str(), mask("CUDA_VISIBLE_DEVICES"));

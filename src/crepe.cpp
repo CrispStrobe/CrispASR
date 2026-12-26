@@ -346,7 +346,7 @@ extern "C" struct crepe_context* crepe_init(const char* model_path, int n_thread
 
     // CUDA > Metal > Vulkan > CPU. CRISPASR_CREPE_NO_GPU=1 forces CPU for A/B.
     const bool no_gpu = crispasr_env::get("CRISPASR_CREPE_NO_GPU") != nullptr;
-    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend();
+    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend(ctx->n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (!ctx->backend) {

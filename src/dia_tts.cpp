@@ -713,7 +713,7 @@ struct dia_tts_context* dia_tts_init_from_file(const char* path_model, struct di
     const bool force_cpu = gpu_env && std::atoi(gpu_env) == 0;
     ctx->backend = ctx->backend_cpu;
     if (!force_cpu && (force_gpu || params.use_gpu)) {
-        ggml_backend_t gpu = crispasr_init_gpu_backend();
+        ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
         if (gpu) {
             bool is_metal = false;
 #if defined(GGML_USE_METAL)
@@ -2390,7 +2390,7 @@ void dia_tts_free(struct dia_tts_context* ctx) {
 void dia_tts_set_n_threads(struct dia_tts_context* ctx, int n_threads) {
     if (ctx) {
         ctx->params.n_threads = n_threads > 0 ? n_threads : 4;
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->params.n_threads);
+        core_cpu_backend::set_n_threads_all(ctx->params.n_threads, ctx->backend, ctx->backend_cpu);
     }
 }
 

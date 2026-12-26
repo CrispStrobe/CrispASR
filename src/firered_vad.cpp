@@ -351,7 +351,7 @@ extern "C" struct firered_vad_context* firered_vad_init(const char* model_path) 
     gguf_free(gctx);
 
     // Load weights
-    ggml_backend_t backend = crispasr_init_gpu_backend();
+    ggml_backend_t backend = crispasr_init_gpu_backend(0);
     if (!backend) {
         delete ctx;
         return nullptr;

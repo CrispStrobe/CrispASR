@@ -91,8 +91,8 @@ public:
 
         if (p.temperature > 0.0f)
             cp.temperature = p.temperature;
-        if (p.tts_steps > 0)
-            cp.ode_steps = p.tts_steps;
+        if (p.tts_num_steps > 0) // tts_steps has the default of VibeVoice
+            cp.ode_steps = p.tts_num_steps;
         if (p.tts_cfg_scale > 0.0f)
             cp.cfg_scale = p.tts_cfg_scale;
 

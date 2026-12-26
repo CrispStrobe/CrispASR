@@ -308,7 +308,7 @@ static bool pcs_load(pcs_context& ctx, const char* path) {
 
     // Load weights. PCS_FORCE_CPU pins the CPU backend (diff-harness parity: match
     // the ONNX/onnxruntime CPU reference without GPU float-noise on borderline logits).
-    ctx.backend = std::getenv("PCS_FORCE_CPU") ? nullptr : crispasr_init_gpu_backend();
+    ctx.backend = std::getenv("PCS_FORCE_CPU") ? nullptr : crispasr_init_gpu_backend(0);
     if (!ctx.backend)
         ctx.backend = core_cpu_backend::init();
     ctx.backend_cpu = core_cpu_backend::init();

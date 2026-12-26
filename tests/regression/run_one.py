@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -1607,6 +1608,34 @@ def tts_roundtrip_for(name: str, manifest: dict, work_dir: Path,
         cer = _levenshtein(p_chars, t_chars) / max(1, len(p_chars))
         wer, wer_max = cer, float(entry["cer_max"])
         print(f"  (CJK phrase: gating character error rate, cer_max {wer_max})")
+    # `tts_extra_seeds`: the same phrase again with these seeds, and the mean of
+    # all of them against the same `wer_max`. A sampled voice misses a word now
+    # and then with any arithmetic; one short phrase alone cannot tell that from
+    # a regression.
+    extra_seeds = entry.get("tts_extra_seeds", [])
+    if extra_seeds:
+        if " " not in tts_phrase.strip() or disclosure_offset or raw_transcript != transcript:
+            die(f"{name}: tts_extra_seeds is for phrases with spaces and voices without a disclosure")
+        print(f"  seed {tts_seed}: wer={wer:.4f}  {transcript!r}")
+        rates = [wer]
+        for seed in extra_seeds:
+            seed_wav = work_dir / f"tts_{name}_seed{seed}.wav"
+            seed_syn, seed_asr = list(syn_cmd), list(asr_cmd)
+            seed_syn[seed_syn.index("--seed") + 1] = str(seed)
+            seed_syn[seed_syn.index("--tts-output") + 1] = str(seed_wav)
+            seed_asr[seed_asr.index("-f") + 1] = str(seed_wav)
+            try:
+                syn = _run_captured(seed_syn, check=False, timeout=tts_timeout, label="tts-synth")
+                asr = _run_captured(seed_asr, check=False, timeout=180, label="roundtrip-asr")
+            except subprocess.TimeoutExpired:
+                die(f"{name}: seed {seed} timed out")
+            if syn.returncode != 0 or asr.returncode != 0:
+                die(f"{name}: seed {seed} crashed (synthesis rc={syn.returncode}, recognition rc={asr.returncode})")
+            lines = [ln.strip() for ln in asr.stdout.splitlines() if ln.strip()]
+            heard = lines[-1] if lines else ""
+            rates.append(compute_transcript_metrics(tts_phrase, heard)[1])
+            print(f"  seed {seed}: wer={rates[-1]:.4f}  {heard!r}")
+        wer = sum(rates) / len(rates)
     ok = wer <= wer_max
     if not ok or os.environ.get("REGRESSION_KEEP_TTS_WAV") == "1":
         _preserve_tts_wav(name, out_wav)
@@ -1732,6 +1761,35 @@ def align_for(name: str, manifest: dict, work_dir: Path, crispasr_bin: Path) -> 
     return 1
 
 
+class PatientHfApi:
+    """HfApi that waits out Hugging Face's rate limit.
+
+    huggingface_hub gives up on "429 Too Many Requests" after about 20 seconds, the
+    limit is counted over five minutes, and all jobs of all our repositories share it.
+    Any other error is raised at once.
+    """
+
+    def __init__(self, api, waits=(60, 120, 180), sleep=time.sleep):
+        self._api, self._waits, self._sleep = api, waits, sleep
+
+    def _call(self, name, **kwargs):
+        for wait in self._waits:
+            try:
+                return getattr(self._api, name)(**kwargs)
+            except Exception as exc:  # noqa: BLE001 - only the 429 is handled
+                if getattr(getattr(exc, "response", None), "status_code", None) != 429:
+                    raise
+                print(f"  Hugging Face rate limit: waiting {wait} s", flush=True)
+                self._sleep(wait)
+        return getattr(self._api, name)(**kwargs)
+
+    def list_repo_files(self, **kwargs):
+        return self._call("list_repo_files", **kwargs)
+
+    def file_exists(self, **kwargs):
+        return self._call("file_exists", **kwargs)
+
+
 def dry_run(manifest: dict, backend_filter: str | None = None) -> int:
     """HEAD-check every pinned HF object referenced by the manifest
     (or just one backend's entries). No downloads, no binary needed.
@@ -1784,7 +1842,7 @@ def dry_run(manifest: dict, backend_filter: str | None = None) -> int:
             os.environ.pop("HF_TOKEN", None)
             os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
 
-    api = HfApi()
+    api = PatientHfApi(HfApi())
     fx_repo = manifest["fixtures"]["repo"]
     fx_rev = manifest["fixtures"]["revision"]
 
