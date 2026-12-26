@@ -19,18 +19,29 @@ TEST_CASE("cpu_convnext: GELU matches the scalar erf form", "[unit][convnext]") 
         x.push_back((float)i * 1e-4f);
     for (float v : {-1e4f, -40.0f, 40.0f, 1e4f, 0.0f, 1e-20f})
         x.push_back(v);
-    std::vector<float> y(x.size());
-    core_cpu_convnext::gelu_erf(x.data(), y.data(), (int64_t)x.size());
-    double worst = 0.0, sum = 0.0;
-    for (size_t i = 0; i < x.size(); i++) {
-        // The scalar form ggml_gelu_erf uses.
-        const float expected = 0.5f * x[i] * (1.0f + std::erf(x[i] * 0.70710678118654752f));
-        const double error = ((double)y[i] - expected) / std::max(1.0, std::fabs((double)expected));
-        worst = std::max(worst, std::fabs(error));
-        sum += error;
+    namespace detail = core_cpu_convnext::detail;
+    std::vector<detail::GeluBlock> forms = {detail::gelu_erf_block};
+#if CRISPASR_CPU_CONVNEXT_X86
+    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma"))
+        forms.push_back(detail::gelu_erf_block_avx2);
+    if (__builtin_cpu_supports("avx512f"))
+        forms.push_back(detail::gelu_erf_block_avx512);
+#endif
+    for (size_t form = 0; form < forms.size(); form++) {
+        CAPTURE(form);
+        std::vector<float> y(x.size());
+        detail::gelu_erf_blocks(forms[form], x.data(), y.data(), (int64_t)x.size());
+        double worst = 0.0, sum = 0.0;
+        for (size_t i = 0; i < x.size(); i++) {
+            // The scalar form ggml_gelu_erf uses.
+            const float expected = 0.5f * x[i] * (1.0f + std::erf(x[i] * 0.70710678118654752f));
+            const double error = ((double)y[i] - expected) / std::max(1.0, std::fabs((double)expected));
+            worst = std::max(worst, std::fabs(error));
+            sum += error;
+        }
+        CHECK(worst < 2.5e-7);                   // one or two units in the last place
+        CHECK(std::fabs(sum / x.size()) < 1e-9); // and no drift to one side
     }
-    CHECK(worst < 2.5e-7);                   // one or two units in the last place
-    CHECK(std::fabs(sum / x.size()) < 1e-9); // and no drift to one side
 }
 
 TEST_CASE("cpu_convnext: causal depthwise convolution", "[unit][convnext]") {

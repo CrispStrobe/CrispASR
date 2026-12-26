@@ -1,8 +1,9 @@
 ## 2026-12-26 — Supertonic: the text encoder 15 times as fast on a CPU
 
-9.8 s of speech on 4 vCPUs: 2.75 to 2.1 s. The text encoder (290 to 20 ms) multiplies with `core/cpu_linear.h` and
-`core/cpu_gemm.h`; the ConvNeXt blocks of the flow (945 to 830 ms per part) use the row-wise convolution and GELU of
-`core/cpu_convnext.h`, which can now repeat the first and the last frame. The samples differ by at most 3 of 32,768.
+9.8 s of speech on 4 vCPUs: 2.75 to 1.85 s. The text encoder (290 to 20 ms) multiplies with `core/cpu_linear.h` and
+`core/cpu_gemm.h`; the ConvNeXt blocks of the flow (945 to 760 ms per part) use the row-wise convolution and GELU of
+`core/cpu_convnext.h`, which can now repeat the first and the last frame and picks AVX2 or AVX-512 for the GELU at run time
+(6 times as fast as before, same results). The samples differ by at most 3 of 32,768.
 `CRISPASR_SUPERTONIC_CPU_OPS=0` keeps ggml's operations.
 
 ## 2026-12-26 — FireRedVAD 18 times as fast on CPUs without a BLAS
