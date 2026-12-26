@@ -4,38 +4,18 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
 
-// Embedded tables: PY_CHAR_CP[], PY_CHAR_PY[], PY_CHAR_N, PY_PHRASE_K[],
-// PY_PHRASE_V[], PY_PHRASE_N, PY_MAX_PHRASE_CHARS. Generated from pypinyin.
+// Embedded tables, packed; generated from pypinyin by tools/gen_pinyin_data.py, which
+// describes the format.
 #include "pinyin_data.inc"
 
 constexpr uint32_t HAN_LO = 0x3100, HAN_HI = 0x9FFF; // F5-TTS is_chinese range
 constexpr uint32_t CP_BU = 0x4E0D;                   // 不
 constexpr uint32_t CP_YI = 0x4E00;                   // 一
-
-struct Tables {
-    std::unordered_map<uint32_t, const char*> ch;    // codepoint -> TONE3
-    std::unordered_map<std::string, const char*> ph; // phrase (UTF-8) -> "syl syl ..."
-    int max_phrase_chars = 1;
-};
-
-const Tables& tables() {
-    static const Tables t = [] {
-        Tables t;
-        t.ch.reserve(PY_CHAR_N * 2);
-        for (int i = 0; i < PY_CHAR_N; ++i)
-            t.ch.emplace(PY_CHAR_CP[i], PY_CHAR_PY[i]);
-        t.ph.reserve(PY_PHRASE_N * 2);
-        for (int i = 0; i < PY_PHRASE_N; ++i)
-            t.ph.emplace(PY_PHRASE_K[i], PY_PHRASE_V[i]);
-        t.max_phrase_chars = PY_MAX_PHRASE_CHARS;
-        return t;
-    }();
-    return t;
-}
 
 // Decode one UTF-8 codepoint at byte offset i; returns codepoint and advances n.
 inline uint32_t utf8_decode(const std::string& s, size_t i, int& n) {
@@ -77,6 +57,67 @@ inline void utf8_append(std::string& out, uint32_t cp) {
         out += (char)(0x80 | ((cp >> 6) & 0x3F));
         out += (char)(0x80 | (cp & 0x3F));
     }
+}
+
+struct Tables {
+    std::vector<std::string> syllables;           // TONE3
+    std::unordered_map<uint32_t, uint16_t> ch;    // codepoint -> syllable
+    std::unordered_map<std::string, uint32_t> ph; // phrase (UTF-8) -> its first entry in `readings`
+    std::vector<uint16_t> readings;               // of the phrases, one syllable per character
+    int max_phrase_chars = 1;
+};
+
+inline uint32_t read_varint(const unsigned char*& p) {
+    uint32_t v = 0;
+    for (int shift = 0;; shift += 7) {
+        const unsigned char b = *p++;
+        v |= (uint32_t)(b & 127) << shift;
+        if (b < 128)
+            return v;
+    }
+}
+
+const Tables& tables() {
+    static const Tables t = [] {
+        Tables t;
+        std::string cur;
+        for (const char* p = PY_SYLLABLES; *p; ++p) {
+            if (*p != ' ') {
+                cur += *p;
+                continue;
+            }
+            t.syllables.push_back(cur);
+            cur.clear();
+        }
+        t.ch.reserve(PY_CHAR_N * 2);
+        const unsigned char* p = PY_CHARS;
+        uint32_t cp = 0;
+        for (int i = 0; i < PY_CHAR_N; ++i) {
+            cp += read_varint(p);
+            t.ch.emplace(cp, (uint16_t)read_varint(p));
+        }
+        t.ph.reserve(PY_PHRASE_N * 2);
+        t.readings.reserve(PY_READING_N);
+        p = PY_PHRASES;
+        uint32_t phrase[16] = {}; // what is shared with the phrase before stays
+        for (int i = 0; i < PY_PHRASE_N; ++i) {
+            const int shared = *p >> 4, n = *p & 15;
+            ++p;
+            for (int k = shared; k < n; ++k, p += 2)
+                phrase[k] = (uint32_t)p[0] | (uint32_t)p[1] << 8;
+            const uint32_t other = read_varint(p);
+            std::string key;
+            const uint32_t first = (uint32_t)t.readings.size();
+            for (int k = 0; k < n; ++k) {
+                utf8_append(key, phrase[k]);
+                t.readings.push_back(other >> k & 1 ? (uint16_t)read_varint(p) : t.ch.at(phrase[k]));
+            }
+            t.ph.emplace(std::move(key), first);
+        }
+        t.max_phrase_chars = PY_MAX_PHRASE_CHARS;
+        return t;
+    }();
+    return t;
 }
 
 inline bool is_han(uint32_t cp) {
@@ -172,31 +213,12 @@ void apply_sandhi(const std::vector<uint32_t>& han, std::vector<std::string>& sy
     sandhi_bu_yi(han, syl, CP_YI);
 }
 
-// Split "syl1 syl2 ..." into syllables.
-std::vector<std::string> split_ws(const char* s) {
-    std::vector<std::string> out;
-    std::string cur;
-    for (const char* p = s; *p; ++p) {
-        if (*p == ' ') {
-            if (!cur.empty()) {
-                out.push_back(cur);
-                cur.clear();
-            }
-        } else {
-            cur += *p;
-        }
-    }
-    if (!cur.empty())
-        out.push_back(cur);
-    return out;
-}
-
 // Default single-char TONE3 (raw, pre-sandhi). Unknown → the char itself.
 std::string char_pinyin(uint32_t cp) {
     const auto& t = tables();
     auto it = t.ch.find(cp);
     if (it != t.ch.end())
-        return it->second;
+        return t.syllables[it->second];
     std::string s;
     utf8_append(s, cp);
     return s;
@@ -283,9 +305,9 @@ std::vector<std::string> convert_char_to_pinyin(const std::string& utf8_in) {
                 auto it = t.ph.find(key);
                 if (it == t.ph.end())
                     continue;
-                std::vector<std::string> word_syl = split_ws(it->second);
-                if ((int)word_syl.size() != L)
-                    continue; // guard: reading count must match char count
+                std::vector<std::string> word_syl;
+                for (int k = 0; k < L; ++k)
+                    word_syl.push_back(t.syllables[t.readings[it->second + k]]);
                 std::vector<uint32_t> word_han(cps.begin() + p, cps.begin() + p + L);
                 apply_sandhi(word_han, word_syl);
                 for (int k = 0; k < L; ++k)
