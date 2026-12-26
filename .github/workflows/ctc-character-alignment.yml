@@ -54,4 +54,5 @@ jobs:
       runner: ubuntu-22.04
       pip: numpy gguf huggingface_hub pyarrow soundfile
       timeout_minutes: '90'
+      ccache: true
     secrets: inherit

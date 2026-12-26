@@ -1017,6 +1017,11 @@ Events and cancellation:
 - Every job waits for its own runner, and a job with `needs:` waits a second
   time. Put checks that take seconds into one job, and add `needs:` only where
   a job uses the result.
+- A job that needs longer than the time between two merges never finishes on `main`:
+  each push cancels it. Build less there and leave the rest to a weekly run, as
+  `win-cuda13-verify.yml` does with the GPU generations.
+- `heavy-cpu.yml` keeps a compiler cache only for callers that set `ccache: true`.
+  Do not set it for a script that publishes files.
 - Jobs are gated by a `changes` job running `.github/scripts/ci_changes.py`.
   It fails open: a dispatch, a schedule, a new or force-pushed base, or any
   error runs everything. To change what counts as relevant, edit the

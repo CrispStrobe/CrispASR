@@ -17,10 +17,18 @@
 # forward-compat shims). GPU execution shares all device code with the proven
 # Linux cuda13 tarball; the Windows-specific deltas are toolchain, packaging,
 # and DLL wiring — which this workflow does prove.
+#
+# Nearly all of the build is ggml-cuda: 150 kernel files, each compiled once per
+# GPU generation, 106 of 119 minutes. None of the three points above depends on
+# how many there are, so pull requests and pushes build the oldest one alone. The
+# weekly run and a manual one build the release's full list. Start one by hand
+# after a change to that list.
 name: Win CUDA13 Verify
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '41 0 * * 6'
   push:
     branches: [main]
     paths:
@@ -41,12 +49,15 @@ on:
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   win-cuda13-verify:
     if: github.event.pull_request.draft != true
     runs-on: windows-2022
+    env:
+      FULL_RELEASE: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      CUDA_ARCHS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '75-real;80-real;86-real;89-real;90-real;90-virtual;120a-real;120-virtual' || '75-real' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,7 +81,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release ^
             -DGGML_CUDA=ON ^
             -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON ^
-            -DCMAKE_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90-real;90-virtual;120a-real;120-virtual" ^
+            -DCMAKE_CUDA_ARCHITECTURES="%CUDA_ARCHS%" ^
             -DCRISPASR_OPUS_FETCH=ON
           cmake --build build --target crispasr-cli crispasr-quantize -j %NUMBER_OF_PROCESSORS%
 
@@ -156,6 +167,7 @@ jobs:
           Write-Host "WIN_CUDA13_VERIFY_OK — packaged exe transcribed jfk.wav via CPU fallback"
 
       - name: Upload the verified package
+        if: env.FULL_RELEASE == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: crispasr-windows-x86_64-cuda13-verify

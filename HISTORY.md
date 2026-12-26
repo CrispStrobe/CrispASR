@@ -1,3 +1,13 @@
+## 2026-12-26 — CI: regression backends share a build
+
+- Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for
+  3 to 40 seconds. Up to six backends share a build now (`tests/regression/run_group.sh`): one job instead of six for a
+  pull request that touches shared code, six instead of 36 every night. Every backend still runs, also after one
+  failed, and the end of the log names each.
+- The step that compares the CLI with the C API on Parakeet had always skipped: the model was deleted before it.
+  It runs now; locally the transcripts agree.
+- The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
+
 ## 2026-12-26 — Voxtral TTS and MOSS-TTS-Local: packed weights on CPU
 
 ggml has faster matrix kernels for weights in its own packed layouts. Cohere Transcribe 2 has used them since
@@ -30,6 +40,31 @@ MOSS-TTS-Local on 14 to 16 s:
   German words. `-l en` keeps `neutral_female`.
 - `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
   for the shorter last layer.
+
+## 2026-12-26 — CI: a two-hour Windows job that never finished
+
+- Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,
+  three of them while running, after 200 runner minutes. 106 of its 119 build minutes compile 150 CUDA files for eight GPU generations each. Pull requests
+  and pushes now build one generation; the weekly run and the release build all eight.
+- The Arabic alignment and Moonshine ONNX tests (`heavy-cpu.yml`) and `linux-isa-fallback-verify` compiled everything
+  anew each time. They now keep main's compiler cache.
+- In 15 hours the repository used 2636 runner minutes: 1327 for pull requests, 1300 for main, 601 of both in runs
+  that were cancelled midway.
+
+## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
+
+- **Phrases missing in longer texts**: the original keeps the dropout of its decoder prenet when it speaks,
+  and needs it. Ours had none. Four texts of about 45 words, read back: 27 of 177 words wrong before, 0 of
+  531 now (three seeds), 0 of 354 with the original, which also loses phrases once its dropout is off.
+  `--seed` and `crispasr_session_set_tts_seed` choose the noise; the same seed gives the same speech.
+- **Text** (`core/speecht5_text.h`): the vocabulary has no digits, umlauts or curly quotes, and all of them
+  were dropped without a word. Numbers are now spelled out, umlauts written as "ae" (48 of 102 German words
+  misheard, against 70 when dropped and 62 with "a"). A line break glued two words together.
+- **Default voice**: `speaker.bin`, published with the model, is downloaded with it and used without
+  `--voice`; 37 of 708 words wrong against 33 of 354 with the zero vector used so far. Over the C ABI nothing was
+  spoken at all until a voice was set.
+- **`speecht5-german-f16.gguf` aborted** on its first sentence, because the first converter wrote biases as
+  F16. They are converted when loading. The speech is hard to understand, with the original weights and code too.
 
 ## 2026-12-25 — The MOSS audio codecs decode faster and need less memory on CPU
 
@@ -103,21 +138,6 @@ Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac
 - The Piper and live translation tests on Windows compiled the same program in two jobs, 10 and 13 minutes for 12
   and 30 seconds of tests. They are one job now (`windows-live.yml`) with the compiler cache, which
   `.github/actions/ccache` now also sets up on Windows. Not run yet; the cache is first saved on `main`.
-
-## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
-
-- **Phrases missing in longer texts**: the original keeps the dropout of its decoder prenet when it speaks,
-  and needs it. Ours had none. Four texts of about 45 words, read back: 27 of 177 words wrong before, 0 of
-  531 now (three seeds), 0 of 354 with the original, which also loses phrases once its dropout is off.
-  `--seed` and `crispasr_session_set_tts_seed` choose the noise; the same seed gives the same speech.
-- **Text** (`core/speecht5_text.h`): the vocabulary has no digits, umlauts or curly quotes, and all of them
-  were dropped without a word. Numbers are now spelled out, umlauts written as "ae" (48 of 102 German words
-  misheard, against 70 when dropped and 62 with "a"). A line break glued two words together.
-- **Default voice**: `speaker.bin`, published with the model, is downloaded with it and used without
-  `--voice`; 37 of 708 words wrong against 33 of 354 with the zero vector used so far. Over the C ABI nothing was
-  spoken at all until a voice was set.
-- **`speecht5-german-f16.gguf` aborted** on its first sentence, because the first converter wrote biases as
-  F16. They are converted when loading. The speech is hard to understand, with the original weights and code too.
 
 ## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
 

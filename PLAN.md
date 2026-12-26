@@ -27,8 +27,25 @@ In this order. Other lanes stay with the sessions that hold them.
   one build and the compiler cache; read the first run and the second one on
   `main`. The Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes of
   compiling in the second) build with Ninja and the compiler cache instead of Visual
-  Studio projects; not run yet. Open: `win-cuda13-verify` (110 minutes; it builds
-  the release for eight GPU targets). **DoD:** each shortened or the reason recorded here.
+  Studio projects. Regression backends share a build, six to a job.
+  `win-cuda13-verify` needs two hours, 106 minutes of them for eight GPU generations.
+  Seven runs in a row were cancelled by the next push, three of them while running,
+  after 200 minutes. Pull requests now build one generation, the weekly run all.
+  `heavy-cpu.yml` keeps a compiler cache for the Arabic and Moonshine tests, and so
+  does `linux-isa-fallback-verify`. **DoD:** each shortened or the reason recorded here.
+- [x] **INT02 — Bring in the branches of 26 December (done, branch
+  `claude/lucid-gates-0j00hn`).** #776, `claude/wizardly-goldberg-0vwdzn` and
+  `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
+  `feat/pokka-tts` and the VoiceStudio roadmap (already on main), nor from
+  `publish/moss-ja-767` (its files are published).
+- [ ] **WEB01 — Rounding in the browser (next, claimed 2026-12-26, branch
+  `claude/lucid-gates-0j00hn`).** Since 2026-12-23 `build-wasm.sh` uses ggml's
+  WebAssembly kernels. They cut off the decimals of 8-bit activations, which every
+  other platform rounds. Only Euphon asks for rounding so far (#778).
+  Compare transcripts and logits of Q8_0, Q5_0 and Q4_0 models in Node: plain C,
+  cut off, rounded. Then switch it on for every backend, or record why not.
+  **DoD:** numbers in HISTORY; in the next release no browser model is less accurate
+  than in v0.8.61.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
@@ -37,8 +54,8 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Tried, stays
   off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
-  more). Next: the other backends with a quantized language model, starting with the ones most used on
-  CPUs. For each: only weights that are the first operand of a matrix product,
+  more). Next, in this order: Qwen3-TTS, then VoxCPM2, CosyVoice 3, Granite Speech and the
+  GGUF translators. For each: only weights that are the first operand of a matrix product,
   `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
   of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
   and after, and the choice; no model slower on a short input.
