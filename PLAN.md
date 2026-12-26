@@ -25,15 +25,22 @@ In this order. Other lanes stay with the sessions that hold them.
   starts 4 jobs for a new ggml instead of 37 (#766); the whole matrix runs weekly
   and on demand. Piper and live translation on Windows share
   one build and the compiler cache; read the first run and the second one on
-  `main`. Open: the Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes
-  of compiling in the second) use Visual Studio projects, which ccache cannot
-  serve, so they need Ninja first; `win-cuda13-verify` (110 minutes; it builds
+  `main`. The Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes of
+  compiling in the second) build with Ninja and the compiler cache instead of Visual
+  Studio projects; not run yet. Open: `win-cuda13-verify` (110 minutes; it builds
   the release for eight GPU targets). **DoD:** each shortened or the reason recorded here.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
+- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Next: the other
+  backends with a quantized language model, starting with the ones most used on
+  CPUs. For each: only weights that are the first operand of a matrix product,
+  `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
+  of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
+  and after, and the choice; no model slower on a short input.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
