@@ -195,9 +195,9 @@ rvc_svc_context* rvc_svc_init_from_file(const char* model_path, rvc_svc_params p
         return nullptr;
     }
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend)
-        ctx->backend = core_cpu_backend::init();
+        ctx->backend = core_cpu_backend::init(params.n_threads);
 
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(model_path, ctx->backend, "rvc", wl)) {

@@ -963,7 +963,8 @@ sidon_context_params sidon_context_default_params() {
 sidon_context* sidon_init_from_file(const char* path, sidon_context_params params) {
     sidon_context* ctx = new sidon_context();
     ctx->params = params;
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    ctx->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     ctx->predictor_vulkan = ci_starts_with(ggml_backend_name(ctx->backend), "Vulkan");
@@ -972,9 +973,9 @@ sidon_context* sidon_init_from_file(const char* path, sidon_context_params param
     // Vulkan shares one backend instance so decoder weights and the predictor
     // output never cross Vulkan queues/devices merely because the stages have
     // separate schedulers.
-    ctx->decoder_backend = ctx->predictor_vulkan
-                               ? ctx->backend
-                               : (params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init());
+    ctx->decoder_backend = ctx->predictor_vulkan ? ctx->backend
+                                                 : (params.use_gpu ? crispasr_init_gpu_backend(params.n_threads)
+                                                                   : core_cpu_backend::init(params.n_threads));
     if (!ctx->decoder_backend)
         ctx->decoder_backend = core_cpu_backend::init();
     ctx->backend_cpu = core_cpu_backend::init();

@@ -23,7 +23,7 @@ int main() {
         return 4;
     }
     crispasr_set_gpu_backend_pref("cuda");
-    auto* probe = crispasr_init_gpu_backend();
+    auto* probe = crispasr_init_gpu_backend(0);
     if (!probe || !ggml_backend_is_cuda(probe)) {
         std::fputs("FAIL: production backend selection did not select CUDA\n", stderr);
         if (probe)

@@ -382,7 +382,7 @@ extern "C" struct firered_asr_context* firered_asr_init_from_file(const char* pa
     // backend_cpu above. Overwriting the pointer without freeing it leaked one
     // ggml backend per init (152 bytes; ASan caught it once the sanitizer job
     // stopped being a no-op). Free it before choosing, so nothing dangles.
-    ggml_backend_t gpu = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ggml_backend_t gpu = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (gpu && core_cpu_backend::is_cpu(gpu)) {
         ggml_backend_free(gpu);
         gpu = nullptr;

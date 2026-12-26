@@ -1082,13 +1082,13 @@ extern "C" struct t5_translate_context* t5_translate_init_from_file(const char* 
     //     identical en->de output, 2.13x wall (slow OpenBLAS baseline). On M1
     //     (Accelerate) neutral — launch-bound (LEARNING 34) — so Metal stays CPU
     //     unless forced. Mirrors LEARNING 34's is_metal gate.
-    c->backend_cpu = core_cpu_backend::init();
+    c->backend_cpu = core_cpu_backend::init(params.n_threads);
     const char* gpu_env = std::getenv("CRISPASR_T5_GPU");
     const bool force_gpu = gpu_env && std::atoi(gpu_env) != 0;
     const bool force_cpu = gpu_env && std::atoi(gpu_env) == 0;
     c->backend = c->backend_cpu;
     if (!force_cpu && (force_gpu || params.use_gpu)) {
-        ggml_backend_t gpu = crispasr_init_gpu_backend();
+        ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
         if (gpu) {
             bool is_metal = false;
 #if defined(GGML_USE_METAL)

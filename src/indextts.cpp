@@ -2333,7 +2333,7 @@ extern "C" struct indextts_context* indextts_init_from_file(const char* path_mod
         delete c;
         return nullptr;
     }
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         if (params.verbosity >= 1 && params.use_gpu) {
             fprintf(stderr, "indextts: GPU backend unavailable, falling back to CPU\n");

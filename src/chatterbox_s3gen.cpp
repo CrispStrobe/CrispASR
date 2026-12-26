@@ -692,7 +692,7 @@ extern "C" struct chatterbox_s3gen_context* chatterbox_s3gen_init_from_file(cons
         if (verbosity >= 1)
             fprintf(stderr, "s3gen: CPU backend threads=%d\n", s3_threads);
     }
-    c->backend = use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = use_gpu ? crispasr_init_gpu_backend(c->n_threads) : c->backend_cpu;
     if (!c->backend) {
         if (verbosity >= 1 && use_gpu) {
             fprintf(stderr, "s3gen: GPU backend unavailable, falling back to CPU\n");

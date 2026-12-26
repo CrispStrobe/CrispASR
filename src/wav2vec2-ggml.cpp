@@ -150,7 +150,7 @@ bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
     // Phase 2: load tensors via core_gguf (backend-buffer-backed)
     // GPU (CUDA/Metal/Vulkan) for scheduler-based ggml graphs; CPU fallback
     // for ops that need direct weight pointer access (via read_f32_vec).
-    model.backend = crispasr_init_gpu_backend();
+    model.backend = crispasr_init_gpu_backend(0);
     if (!model.backend)
         model.backend = core_cpu_backend::init();
     if (!model.backend) {

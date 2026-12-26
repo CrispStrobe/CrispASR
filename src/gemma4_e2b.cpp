@@ -1864,7 +1864,7 @@ extern "C" struct gemma4_e2b_context* gemma4_e2b_init_from_file(const char* path
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 
@@ -2753,8 +2753,7 @@ extern "C" void gemma4_e2b_free(struct gemma4_e2b_context* ctx) {
 extern "C" void gemma4_e2b_set_n_threads(struct gemma4_e2b_context* ctx, int n_threads) {
     if (ctx && n_threads > 0) {
         ctx->n_threads = n_threads;
-        if (ctx->backend_cpu)
-            core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+        core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
     }
 }
 

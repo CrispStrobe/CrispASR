@@ -831,7 +831,7 @@ voice_isolator_context* voice_isolator_init_from_file(const char* path, voice_is
         core_cpu_backend::set_n_threads(m->cpu, params.n_threads);
         if (params.use_gpu) {
             crispasr_set_gpu_device_pref(params.gpu_device);
-            m->backend = crispasr_init_gpu_backend();
+            m->backend = crispasr_init_gpu_backend(params.n_threads);
             if (m->backend && core_cpu_backend::is_cpu(m->backend)) {
                 ggml_backend_free(m->backend);
                 m->backend = nullptr;

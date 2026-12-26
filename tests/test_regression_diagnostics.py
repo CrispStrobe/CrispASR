@@ -247,5 +247,49 @@ else:
             self.assertEqual(evidence["stderr"]["text"], "decoder stalled")
 
 
+class RateLimitTests(unittest.TestCase):
+    class Error(Exception):
+        def __init__(self, status):
+            super().__init__(status)
+            self.response = type("Response", (), {"status_code": status})()
+
+    def api(self, *answers):
+        """An API that raises or returns the given answers in turn, and the waits it caused."""
+        answers, waits = list(answers), []
+
+        class Fake:
+            def file_exists(self, **kwargs):
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        return run_one.PatientHfApi(Fake(), waits=(60, 120), sleep=waits.append), waits
+
+    def check(self, api):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return api.file_exists(repo_id="r", filename="f")
+
+    def test_waits_out_a_rate_limit(self):
+        api, waits = self.api(self.Error(429), self.Error(429), True)
+        self.assertTrue(self.check(api))
+        self.assertEqual(waits, [60, 120])
+
+    def test_missing_file_and_other_errors_do_not_wait(self):
+        api, waits = self.api(False, self.Error(404), ValueError("offline"))
+        self.assertFalse(self.check(api))
+        with self.assertRaises(self.Error):
+            self.check(api)
+        with self.assertRaises(ValueError):
+            self.check(api)
+        self.assertEqual(waits, [])
+
+    def test_gives_up_when_the_limit_stays(self):
+        api, waits = self.api(*[self.Error(429)] * 3)
+        with self.assertRaises(self.Error):
+            self.check(api)
+        self.assertEqual(waits, [60, 120])
+
+
 if __name__ == "__main__":
     unittest.main()

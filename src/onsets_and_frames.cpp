@@ -352,7 +352,7 @@ struct onsets_and_frames_ctx* onsets_and_frames_init_from_file(const char* path,
     //   * CRISPASR_OAF_NO_GPU=1 — forces CPU whatever the caller asked, so one
     //     binary can run both A/B arms.
     const bool no_gpu = crispasr_env::get("CRISPASR_OAF_NO_GPU") != nullptr || !params.use_gpu;
-    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend();
+    ctx->backend = no_gpu ? nullptr : crispasr_init_gpu_backend(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (!ctx->backend) {

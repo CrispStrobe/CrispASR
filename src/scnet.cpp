@@ -1322,7 +1322,7 @@ scnet_context* scnet_init_from_file(const char* path, scnet_params params) {
         core_cpu_backend::set_n_threads(model->cpu, params.n_threads);
         if (params.use_gpu) {
             crispasr_set_gpu_device_pref(params.gpu_device);
-            model->backend = crispasr_init_gpu_backend();
+            model->backend = crispasr_init_gpu_backend(params.n_threads);
             if (model->backend && core_cpu_backend::is_cpu(model->backend)) {
                 ggml_backend_free(model->backend);
                 model->backend = nullptr;

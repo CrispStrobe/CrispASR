@@ -12,7 +12,7 @@ on:
       - src/core/cohere_spec_*.h
       - src/core/cohere_spec_*.cpp
       - src/CMakeLists.txt
-      - tests/CMakeLists.txt
+      - tests/spec-probes.cmake
       - tests/test-cohere-spec-*.cpp
       - tests/test_cohere_spec_*.py
       - tools/cohere_spec_*.py

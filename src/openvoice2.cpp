@@ -390,8 +390,9 @@ extern "C" struct openvoice2_context* openvoice2_init_from_file(const char* path
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
     const char* gpu_gate = crispasr_env::get("CRISPASR_OV2_GPU");
-    ctx->backend =
-        params.use_gpu && gpu_gate && std::strcmp(gpu_gate, "1") == 0 ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu && gpu_gate && std::strcmp(gpu_gate, "1") == 0
+                       ? crispasr_init_gpu_backend(params.n_threads)
+                       : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     if (ctx->verbosity)

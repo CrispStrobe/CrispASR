@@ -436,7 +436,8 @@ extern "C" struct kugelaudio_context* kugelaudio_init_from_file(const char* path
     }
 
     // ── Backend init ────────────────────────────────────────────────────
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    ctx->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     ctx->backend_cpu = core_cpu_backend::init();

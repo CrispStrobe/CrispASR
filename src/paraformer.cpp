@@ -1051,7 +1051,7 @@ paraformer_context* paraformer_init_from_file(const char* path, paraformer_conte
     const bool force_cpu = gpu_env && std::atoi(gpu_env) == 0;
     ctx->backend = ctx->backend_cpu;
     if (!force_cpu && (force_gpu || params.use_gpu)) {
-        ggml_backend_t gpu = crispasr_init_gpu_backend();
+        ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
         if (gpu) {
             bool is_metal = false;
 #if defined(GGML_USE_METAL)

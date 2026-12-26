@@ -1716,17 +1716,17 @@ static void canary_fold_batchnorm(canary_model& model) {
 // Backend selection
 // ===========================================================================
 
-static ggml_backend_t pick_backend() {
+static ggml_backend_t pick_backend(int n_threads) {
     // crispasr_init_gpu_backend() tries all compiled backends in priority
     // order (CUDA > Metal > Vulkan > CPU) and returns the first one
     // that initialises. This replaces the old Metal/CUDA-specific
     // #ifdef chain and adds Vulkan support for free.
-    ggml_backend_t b = crispasr_init_gpu_backend();
-    return b ? b : core_cpu_backend::init();
+    ggml_backend_t b = crispasr_init_gpu_backend(n_threads);
+    return b ? b : core_cpu_backend::init(n_threads);
 }
 
-static ggml_backend_t pick_backend(bool use_gpu) {
-    return use_gpu ? pick_backend() : core_cpu_backend::init();
+static ggml_backend_t pick_backend(bool use_gpu, int n_threads) {
+    return use_gpu ? pick_backend(n_threads) : core_cpu_backend::init(n_threads);
 }
 
 // ===========================================================================
@@ -1875,8 +1875,8 @@ extern "C" struct canary_context* canary_init_from_file(const char* path_model, 
     ctx->params = params;
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
-    ctx->backend = pick_backend(params.use_gpu);
-    ctx->backend_cpu = core_cpu_backend::init();
+    ctx->backend = pick_backend(params.use_gpu, ctx->n_threads);
+    ctx->backend_cpu = core_cpu_backend::init(ctx->n_threads);
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 

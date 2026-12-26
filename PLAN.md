@@ -74,7 +74,9 @@ In this order. Other lanes stay with the sessions that hold them.
   25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
   (median). Fewer than half of the jobs the account starts belong to CrispASR
   and CrispEmbed. The rest is other repositories in the same pool, which
-  changes here cannot help. The changes are in HISTORY.
+  changes here cannot help. The changes are in HISTORY. Nine small jobs run on
+  `ubuntu-slim` now, among them those that others wait for: compare their waits with
+  those of normal runners.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
 - [x] **CI03 — Stop the checks of merged PRs (2026-12-26, branch
@@ -118,9 +120,10 @@ In this order. Other lanes stay with the sessions that hold them.
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
-  Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Tried, stays
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS (HISTORY, 2026-12-26). Tried, stays
   off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
-  more). Next, in this order: Qwen3-TTS, then VoxCPM2, CosyVoice 3, Granite Speech and the
+  more). AMX got faster on 26 December, so measure Qwen3-ASR and MOSS-TTS-Local with it
+  once more. Next, in this order: VoxCPM2, CosyVoice 3, Granite Speech and the
   GGUF translators. For each: only weights that are the first operand of a matrix product,
   `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
   of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
@@ -341,9 +344,17 @@ No external draft weights are included or fetched.
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
 - [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  faster AMX products.
+  faster AMX products and attention. No CI run has finished on it yet.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
+- [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
+- [ ] **Next, in this order (claimed 2026-12-26, branch `claude/wizardly-goldberg-0vwdzn`):**
+  1. [x] The small operations of the encoder graph: GLU takes a quarter of the time.
+     The rest is mostly memory traffic of adding biases (about 6% of the encoder).
+     Fusing them into the matrix products is possible, but was not tried.
+  2. Measure speculation again. The encoder now takes a third less time, so
+     decoding weighs more; the 1.07x to 1.11x above predates this. **DoD:** the same
+     corpora and heads, all pairs exact, total time against tuned greedy.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.

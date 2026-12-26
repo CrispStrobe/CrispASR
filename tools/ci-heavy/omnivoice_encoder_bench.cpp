@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
     ctx->use_gpu = true;
     ctx->n_threads = 4;
     ctx->verbosity = 0;
-    ctx->backend = crispasr_init_gpu_backend();
+    ctx->backend = crispasr_init_gpu_backend(ctx->n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (!load_tokenizer(ctx, argv[1]))

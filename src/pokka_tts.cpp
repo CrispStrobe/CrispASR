@@ -1561,7 +1561,7 @@ struct pokka_tts_context* pokka_tts_init_from_file(const char* path_model, struc
     auto* c = new pokka_tts_context();
     c->p = params;
     c->path = path_model;
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!c->backend)
         c->backend = core_cpu_backend::init();
     if (!c->backend || !load_model(c, path_model)) {

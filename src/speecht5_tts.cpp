@@ -1363,7 +1363,7 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
     ctx->seed = params.seed;
 
     // Backend — prefer GPU (CUDA/Metal/Vulkan) when available + requested
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend) {
         ctx->backend = core_cpu_backend::init();
     }

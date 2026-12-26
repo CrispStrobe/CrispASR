@@ -1894,7 +1894,7 @@ extern "C" struct lfm3_audio_context* lfm3_audio_init_from_file(const char* path
     c->model_path = path_model;
     c->fresh_alloc = env_on("CRISPASR_LFM3_AUDIO_FRESH_ALLOC");
     c->split_embed = env_on("CRISPASR_LFM3_AUDIO_SPLIT_EMBED");
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!c->backend)
         c->backend = core_cpu_backend::init();
     if (!c->backend || !load_model(c, path_model)) {

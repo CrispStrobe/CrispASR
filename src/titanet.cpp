@@ -639,7 +639,7 @@ extern "C" struct titanet_context* titanet_init(const char* model_path, int n_th
             c.n_blocks);
 
     // Phase 2: load weights
-    ctx->backend = crispasr_init_gpu_backend();
+    ctx->backend = crispasr_init_gpu_backend(ctx->n_threads);
     if (!ctx->backend) {
         delete ctx;
         return nullptr;

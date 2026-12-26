@@ -375,7 +375,7 @@ static bool load_t2s(confucius4_tts_context* ctx, const char* path) {
     ctx->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->params.n_threads);
     if (ctx->params.use_gpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(ctx->params.n_threads);
         if (!ctx->backend)
             ctx->backend = ctx->backend_cpu;
     } else {

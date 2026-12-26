@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -1732,6 +1733,35 @@ def align_for(name: str, manifest: dict, work_dir: Path, crispasr_bin: Path) -> 
     return 1
 
 
+class PatientHfApi:
+    """HfApi that waits out Hugging Face's rate limit.
+
+    huggingface_hub gives up on "429 Too Many Requests" after about 20 seconds, the
+    limit is counted over five minutes, and all jobs of all our repositories share it.
+    Any other error is raised at once.
+    """
+
+    def __init__(self, api, waits=(60, 120, 180), sleep=time.sleep):
+        self._api, self._waits, self._sleep = api, waits, sleep
+
+    def _call(self, name, **kwargs):
+        for wait in self._waits:
+            try:
+                return getattr(self._api, name)(**kwargs)
+            except Exception as exc:  # noqa: BLE001 - only the 429 is handled
+                if getattr(getattr(exc, "response", None), "status_code", None) != 429:
+                    raise
+                print(f"  Hugging Face rate limit: waiting {wait} s", flush=True)
+                self._sleep(wait)
+        return getattr(self._api, name)(**kwargs)
+
+    def list_repo_files(self, **kwargs):
+        return self._call("list_repo_files", **kwargs)
+
+    def file_exists(self, **kwargs):
+        return self._call("file_exists", **kwargs)
+
+
 def dry_run(manifest: dict, backend_filter: str | None = None) -> int:
     """HEAD-check every pinned HF object referenced by the manifest
     (or just one backend's entries). No downloads, no binary needed.
@@ -1784,7 +1814,7 @@ def dry_run(manifest: dict, backend_filter: str | None = None) -> int:
             os.environ.pop("HF_TOKEN", None)
             os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
 
-    api = HfApi()
+    api = PatientHfApi(HfApi())
     fx_repo = manifest["fixtures"]["repo"]
     fx_rev = manifest["fixtures"]["revision"]
 

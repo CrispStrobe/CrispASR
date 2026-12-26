@@ -1206,7 +1206,8 @@ extern "C" struct fireredtts3_tts_context* fireredtts3_tts_init_from_file(
     if (ctx->params.max_patches <= 0)
         ctx->params.max_patches = 400;
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    ctx->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     ctx->backend_cpu = core_cpu_backend::init();

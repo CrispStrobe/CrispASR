@@ -15,27 +15,37 @@
   the rows it needs. With the old order of summation in the projection the audio is bit-identical.
 - Packed weights then take a frame from 180 to about 150 ms. `CRISPASR_GGUF_REPACK=0` turns them off.
 
-## 2026-12-26 — Numbers were missing from the speech of FastPitch, BananaMind and MeloTTS
+## 2026-12-26 — CI: a new test no longer starts the speculation and Mac jobs
 
-"In 1984, 82 men came here and paid $20 each" was spoken "In men came here and paid each". Neither their
-characters nor their dictionaries have digits. `core/written_text.h` now spells out numbers, prices and "&", and
-turns typographic punctuation and line breaks into plain ones, in English and German. SpeechT5 uses it too.
-FastPitch also glued two words together at a line break and dropped accented letters.
+Every new C++ test edits `tests/CMakeLists.txt`, and four workflows about other things listed that file: 11 of the last 30
+closed pull requests would have started them for it, 6 of these without any other reason. Nine jobs, one on a Mac, among
+them a real-model run of nine minutes. Their targets are in `tests/spec-probes.cmake` and
+`tests/metal-pipeline-cache.cmake` now, and `tests/test_workflow_triggers.py` keeps it that way.
 
-Spoken and read back, English and German: Kokoro, KittenTTS, Piper and Pokka had no such gap, except that
-Piper says "dollar twenty", which is espeak's reading and also the original's. The usual sentences read back as
-before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
+## 2026-12-26 — `-t` did nothing for many models on CPUs; Qwen3-TTS twice as fast
 
-**Parler and CSM** know digits and quotation marks but babbled over them ("It Akhanaridi uh uh in nineteen eighty
-four"): with typographic quotes, a dash and 7:30 every one of 6 and 6 takes was wrong. Parler now gets the words, as
-in the original's demo, and CSM also commas for quotes, colons and dashes: 6 of 6 and 7 of 8 takes read back right.
-Parler also stopped in the middle of a text (27 of 45 words lost with seed 1): each of its nine codebooks could end on
-its own. As in the original, only the first may, and the others follow. Texts beyond about 15 s still blur at the end.
-Clock times are read as times: "seven oh five", "sieben Uhr dreißig".
+- **`-t` / `n_threads` without a GPU.** Many models keep two backends, one for the GPU and one for the CPU, and set the
+  thread count on the second. Without a GPU the first is a CPU backend too, does all the work, and kept ggml's default
+  of 4 threads: Qwen3-TTS kept 3.3 cores busy with `-t 1`, `-t 2` and `-t 4` alike (now 1.0, 1.9 and 3.3). More than 4
+  threads were never used, and fewer never respected. `crispasr_init_gpu_backend()` now takes the thread count, so a
+  new model cannot forget it; the setters for a running session reach both backends (`set_n_threads_all()`). The
+  CLI's default stays 4. Models that did set both are unchanged. Not measured one by one: the test asks the backend, from
+  inside a graph, how many threads it runs.
+- **Qwen3-TTS 0.6B Q8_0** (4 vCPUs with AMX, 6.6 to 7 s of speech): 97 to 42 ms per frame, the whole command 11.8 to 7.0 s,
+  one short sentence 2.6 to 1.8 s, 60 to 100 MiB more memory. Two changes:
+  - The matrices of the talker and the code predictor go to ggml's packed layout: plain 90, `CPU_REPACK` 53, AMX 42 ms.
+  - The code predictor copied its output matrix before each of 14 steps per frame, 4 ms in all. A CPU only needs the
+    pointer. The samples stay the same.
+- Read back with Qwen3-ASR, plain and packed: 0 and 3 errors in 220 English words, 2 and 1 in 204 German ones (two seeds,
+  voice "eric"). `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: the 1.7B models, voice cloning, ARM.
 
-`--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
-model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
-server too. German BananaMind: 1 error in 102 words.
+## 2026-12-26 — CI: small jobs on the one-CPU runner
+
+Checks that build nothing (secret scan, style and generated files, the change filter of `ci.yml`, the first two
+jobs of Regression and four more) waited 26 to 96 minutes for a normal runner to work for 2 to 87 seconds, and other jobs
+wait for some of them. They ask for `ubuntu-slim` now, which started after 5 minutes on a CrispEmbed PR whose other jobs
+waited 24 or longer. One run is not proof; CI01 in PLAN compares the waits. clang-format comes from PyPI (18.1.8, the
+version `tools/format.sh` asks for) instead of apt.
 
 ## 2026-12-26 — CI: regression backends share a build
 
@@ -80,6 +90,28 @@ MOSS-TTS-Local on 14 to 16 s:
 - `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
   for the shorter last layer.
 
+## 2026-12-26 — Numbers were missing from the speech of FastPitch, BananaMind and MeloTTS
+
+"In 1984, 82 men came here and paid $20 each" was spoken "In men came here and paid each". Neither their
+characters nor their dictionaries have digits. `core/written_text.h` now spells out numbers, prices and "&", and
+turns typographic punctuation and line breaks into plain ones, in English and German. SpeechT5 uses it too.
+FastPitch also glued two words together at a line break and dropped accented letters.
+
+Spoken and read back, English and German: Kokoro, KittenTTS, Piper and Pokka had no such gap, except that
+Piper says "dollar twenty", which is espeak's reading and also the original's. The usual sentences read back as
+before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
+
+**Parler and CSM** know digits and quotation marks but babbled over them ("It Akhanaridi uh uh in nineteen eighty
+four"): with typographic quotes, a dash and 7:30 every one of 6 and 6 takes was wrong. Parler now gets the words, as
+in the original's demo, and CSM also commas for quotes, colons and dashes: 6 of 6 and 7 of 8 takes read back right.
+Parler also stopped in the middle of a text (27 of 45 words lost with seed 1): each of its nine codebooks could end on
+its own. As in the original, only the first may, and the others follow. Texts beyond about 15 s still blur at the end.
+Clock times are read as times: "seven oh five", "sieben Uhr dreißig".
+
+`--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
+model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
+server too. German BananaMind: 1 error in 102 words.
+
 ## 2026-12-26 — The browser build rounds, like every other platform
 
 - **What was wrong**: since 23 December (after v0.8.61, never in a release) `build-wasm.sh` uses ggml's WebAssembly
@@ -107,6 +139,7 @@ MOSS-TTS-Local on 14 to 16 s:
 - **Q4_1 and Q5_1**, among them Whisper's small files, needed a change in ggml (pin `71b58cee`): tiny.en Q5_1 gives
   native's text for 24 of 25 clips instead of 16, base.en Q5_1 for 23 instead of 20.
   `tests/test-wasm-rounding.cpp` checks the five formats in the browser build's CI.
+
 
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
@@ -229,6 +262,31 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
+## 2026-12-26 — CPU attention 1.4 to 2 times as fast
+
+Flash attention on the CPU spent up to a third of its time looking for the largest score of each row, one value
+at a time, more than on either matrix product. The search now uses AVX-512, AVX or NEON, and so do packing the
+keys (x86 only) and the sum of squares in RMS norm. Softmax and argmax use the same search, so this reaches every
+backend that runs them on the CPU. Four threads on a Xeon with AVX-512, alternating with the old build:
+
+| Attention (heads x width, rows x keys) | Before | After |
+| --- | ---: | ---: |
+| 8 x 96, 350 x 350 | 1.54 ms | 0.99 ms |
+| 8 x 160, 350 x 350 | 2.67 ms | 1.85 ms |
+| 16 x 64, 1500 x 1500, F16 keys | 47.5 ms | 24.0 ms |
+| 8 x 128, 1 x 256, F16 keys (a decoder step) | 0.014 ms | 0.014 ms |
+
+The sigmoid gate of the Conformer's GLU called `expf` for every value. `sigmoid`, `exp` and GLU now compute
+glibc's formula for eight values at a time on x86, with the same bits for all 2^32 inputs: 8.4 → 2.0 ms per
+28 s clip.
+
+The encoder of Cohere Transcribe 2 Nano takes 8% less time: median of 16 pairs of runs on a busy host, one long
+clip, order swapped every time (407 → 373 ms). Transcripts, log probabilities and the attention output itself are
+bit-identical, for the 2B model too. `test-cpu-attention-kernels` compares all of these operations with plain
+loops, on AVX-512, AVX2 and, under emulation, NEON. Speed on Arm is not measured.
+
+`CRISPASR_SCHED_PROFILE=shapes` lists every operation by the shapes of its inputs.
 
 ## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 
@@ -1754,6 +1812,7 @@ The first repaired Linux CPU campaign39857487336 also rejects speech acceptance:
 three window cloning arms score2/9, station arms pass, and the utility/DSP
 oracles remain green. This differs from M1 and requires matched original/native
 and judge diagnosis; no fixture selection or threshold relaxation.
+
 
 ## 2026-10-22 — PR521 merged: upstream OmniVoice audio utilities, with a vetted cloning reference
 
@@ -4120,6 +4179,7 @@ audited public proofs and scopes are in docs/dia-self-kv-owned-input-results-
 2026-10-14.md and docs/dia-f32-first-divergence-2026-10-14.md. No runtime, filter,
 seed, default or quality-gate change; no performance or release acceptance.
 
+
 ## Dia complete layer17 diagnosis — 2026-10-14
 
 Whole original/native layer17 replay passes39 metric rows and32 scale controls;
@@ -4130,6 +4190,7 @@ hidden-input drift has the largest measured individual effect in this block.
 Complete coefficients, sources, arrays, methods and binary proof are public:
 docs/historical/dia-layer17-owned-input-results-2026-10-14.md and .json. Native speech
 remains rejected; no Q4/GPU/performance/default or release acceptance.
+
 
 ## Integrated Dia top-k correctness repair (2026-10-15)
 
@@ -4255,6 +4316,7 @@ This is scoped to the pinned F32 runtime and one prompt/seed; current-main
 defaults, additional prompts, GPU/Q4 and performance are not promoted.
 [Speech result](docs/historical/dia-serial-head-results-2026-10-16.md). [Cause](docs/historical/dia-reduction-cause-2026-10-16.md)
 and [hosted replay](docs/historical/dia-reduction-cause-hosted-2026-10-16.json).
+
 
 ## Dia opt-in CPU head arithmetic diagnostic
 
@@ -4666,6 +4728,8 @@ Next bounded task, requiring a new claim before implementation:
 3. Only a new demonstrated runtime defect justifies a production candidate;
    then rerun full decoded speech before performance, Q4 or GPU promotion.
 
+
+
 ## Dia terminal artifact auditor prepared — 2026-10-15
 
 Candidate63468e54 adds independent five-arm source/archive/capture validation
@@ -4909,6 +4973,7 @@ match exactly. Feature branch is removed with source preserved. This is a scoped
 correctness repair; existing full-model speech rejection is unchanged. Main-tip
 CI and release gates are separate. [Receipt](docs/historical/dia-output-protocol-2026-10-15.md).
 
+
 ## Dia key-history producer diagnosis complete — 2026-10-15
 
 Actual original layer0 producer reconstructs979 captured steps within its fixed
@@ -4931,6 +4996,7 @@ only on GitHub-hosted Linux. Hosted38723274160 is submitted with unchanged
 PCM/ASR gates; local complete diagnosis remains accepted. Neither failed hosted
 attempt establishes ASR success. [Receipt](docs/historical/dia-full-codec-preparation-2026-10-15.md).
 
+
 ## Dia hosted codec import dependency corrected — 2026-10-15
 
 Initial hosted38710473906 fails before original reference inference because
@@ -4941,6 +5007,7 @@ huggingface_hub1.10.1 without changing worker math. README command repair87a11e3
 is pushed on the diagnostic branch. Hosted numerical verification remains
 pending; the independently accepted local diagnosis is unaffected.
 [Receipt](docs/historical/dia-full-codec-preparation-2026-10-15.md).
+
 
 ## Dia complete original-DAC diagnosis and CANN probe integration — 2026-10-15
 
@@ -4962,6 +5029,7 @@ stale planning prose. Standalone probe/static SDK consumer repair are integrated
 production kernels/defaults are unchanged. Physical fallback/ACL/model/speed
 remain open. [Receipt](docs/historical/cann-composed-preparation-2026-10-15.md).
 
+
 ## Dia original output protocol: regression and candidate prepared — 2026-10-15
 
 Actual original Torch2.6 generation/output methods produced16 synthetic protocol
@@ -4974,6 +5042,7 @@ the production candidate is now rebased/ff integrated after13 general and10 lint
 checks. Original-DAC
 diagnosis is now independently completed locally. This completes regression preparation, not full speech acceptance.
 [Receipt](docs/historical/dia-output-protocol-2026-10-15.md).
+
 
 ## CANN composed probe: both official SDK final links verified — 2026-10-15
 
@@ -4993,6 +5062,7 @@ context, not for day-to-day reference. Live work is in `PLAN.md`;
 technical deep-dives are in `LEARNINGS.md`.
 
 ---
+
 
 ## Dia complete code reconstruction and original return-slice replay — 2026-10-15
 
@@ -7174,6 +7244,7 @@ commit's numbers, so both the fix and the harness are confirmed.
 
 ---
 
+
 ## DONE 2026-09-30 — #478 voxcpm2 CPU prefill: one batched graph pass, `-t` honoured
 
 The reporter (Windows CPU, 249-position voice-clone prompt, RTF 11.8) traced
@@ -8867,6 +8938,7 @@ and a "one FIXED, one OPEN" title whose body ended "BOTH FOLLOW-UPS NOW
 CLOSED"). Stale-open is the expensive direction of plan drift — it spends a
 session re-deriving finished work. Verify the claim before scheduling against it.
 
+
 ## 2026-08-03 — PLAN compaction: completed threads archived
 
 Moved out of `PLAN.md` so it reads as a plan again. Nothing here is open; each
@@ -9779,6 +9851,7 @@ All quants (F16, Q8_0, Q4_K) produce identical transcript:
 - [x] HuggingFace upload — 3 quants + README
 
 ---
+
 
 ## 2026-08-01 — v0.8.25 release: two new backends, and a decode table that was wrong
 
@@ -16932,6 +17005,7 @@ the same ctx synthesises repeatedly.
 
 ---
 
+
 ## 2026-05-20 voxcpm2-tts: LocEnc per-call ggml graph (PLAN #96 follow-on)
 
 **Change.** Added `build_locenc_graph` + cached `get_or_build_locenc_graph`
@@ -16965,6 +17039,7 @@ in build_prefill_inputs — that loop ate ~2.4 s before, now closer
 to ~0.8 s on Metal.
 
 ---
+
 
 ## 2026-05-20 voxcpm2-tts: SIMD-friendly transposed conv + causal conv layout (PLAN #96 follow-on)
 
@@ -17013,6 +17088,7 @@ for "Hello world" zero-shot Q4_K.
 
 ---
 
+
 ## 2026-05-20 voxcpm2-tts: parallelise VAE decode hot paths (PLAN #96 follow-on)
 
 **Change.** VAE decode was the dominant remaining wall-clock cost
@@ -17048,6 +17124,7 @@ PLAN #96 item.
 
 ---
 
+
 ## 2026-05-20 voxcpm2-tts: multi-bucket TSLM step graph (PLAN #96 follow-on)
 
 **Change.** Replaced the single TSLM-step cgraph cache (Lk=128) with
@@ -17071,6 +17148,7 @@ fires. Short-prompt zero-shot only fires Lk=128 (unchanged). Diff
 harness `voxcpm2-q4_k.gguf` still 14 pass / 0 fail / 3 skip.
 
 ---
+
 
 ## 2026-05-20 voxcpm2-tts: load weights on init_best — Metal live (PLAN #96 done)
 
@@ -17122,6 +17200,7 @@ wall-clock is still in VAE decode); then drop the legacy
 `VOXCPM2_USE_GRAPH=1`.
 
 ---
+
 
 ## 2026-05-19 voxcpm2-tts: graph caching — LocDiT one-shot + TSLM bucketed (PLAN #96 CPU target met)
 
@@ -17175,6 +17254,7 @@ on the backend, `matmul_mv_ggml` is dead. Multi-bucket Lk (128 /
 
 ---
 
+
 ## 2026-05-19 voxcpm2-tts: TSLM per-step ggml graph + backend-resident KV (PLAN #96 partial)
 
 **Problem.** TSLM step (28 MiniCPM-4 layers, T=1) was the #2 AR-step
@@ -17221,6 +17301,7 @@ alone.
 
 ---
 
+
 ## 2026-05-19 voxcpm2-tts: LocDiT per-call ggml graph (PLAN #96 partial)
 
 **Problem.** `cfm_euler_solve` was the AR-step hotspot at 63.7% of
@@ -17259,6 +17340,7 @@ bucket pattern) is the next CPU win; Metal is gated on the matching
 TSLM-step graph (PLAN #96 still-TODO).
 
 ---
+
 
 ## 2026-05-19 Issue #89 — chunking, overlap-save, CTC decode path
 
@@ -22421,6 +22503,7 @@ Completed / shipped / closed roadmap items relocated out of `PLAN.md` so that
 file holds only pending work. Preserved verbatim below (MOVE = fully done;
 SPLIT = done-portion of a section whose small pending remnant stays in PLAN).
 
+
 ## Untrusted-input parser hardening — follow-ups (MOSTLY DONE)
 
 The memory-safety fixes shipped (see HISTORY 2026-07-11). Test/tooling state:
@@ -25473,6 +25556,7 @@ Second compaction pass: PLAN.md now carries only the actionable TODO of each
 open item. The benchmark/A-B logs and completed-work narrative removed from those
 still-open sections are preserved below, keyed by the original PLAN header.
 
+
 ## Scoped next items (for a new agent picking up)
 
 ### qwen3-tts code predictor fused graph (#245, GPU-ONLY) — DONE (CP_DIRECT), verified 2026-07-12
@@ -27077,6 +27161,7 @@ ranked-options list, no completed-work narrative to archive. LEARNING preserved
 in PLAN: the handover's bottleneck theory was wrong, the profiler wasn't; measure
 before building.)
 
+
 ## Archived from PLAN.md — 2026-09-26 documentation audit
 
 The following completed or resolved sections were moved verbatim from the live roadmap.
@@ -28486,6 +28571,7 @@ and excluded. Binary publication is tracked separately from the release page.
 Receipt: `docs/historical/release-v0.8.42-validation.json`. Root notes cleaned up after
 publication; the tag retains their full text.
 
+
 ## DONE 2026-10-08 — data2vec independent transcript parity
 
 Integrated source `3cb9bb48ee1ed7d7a8c26a2032a158480c37661e` corrects the data2vec transcript target to
@@ -28500,6 +28586,7 @@ independent reference. No replacement model/first-layer precision policy was
 shipped. Proof: `docs/historical/data2vec-reference-parity-2026-10-08.json`.
 Released in v0.8.42 after native/lint/full33 gates passed.
 
+
 ## DONE 2026-10-08 — MiMo C ABI device/verbosity forwarding
 
 Integrated source `273b8a40ce833d1d247250d95e2f06fb293ced3d` forwards the requested device and verbosity
@@ -28512,6 +28599,7 @@ clang-tidy and clang-format also pass at that source. Full native CI
 main-tip CI and full33 passed before v0.8.42.
 Evidence: `docs/historical/mimo-cabi-device-2026-10-08.json`. This is parameter-forwarding
 proof, not a GPU/model-inference or performance claim.
+
 
 ## DONE 2026-10-08 — integrated Arabic platform validation
 
@@ -28634,6 +28722,7 @@ are published. All platform jobs are terminal. Immutable tag/source and full
 asset digests are recorded in `docs/historical/release-v0.8.42-validation.json`.
 Pending PR #492 salvage and OmniVoice/VoxCPM2/Echo experiments are excluded.
 
+
 ## Nemotron position-Q4 hybrid CUDA control — 2026-10-10
 
 Fresh-process Kaggle version 1 completed on dual Tesla T4. Independently
@@ -28650,6 +28739,7 @@ The 1,179,413,408-byte hybrid retains only 14,155,776 bytes of Q4 payload:
 8.3% smaller than F16, mostly source precision, no compact-Q4/default pin or
 speed claim. No original streaming parity, specific MMQ trace, or full
 24-layer GPU capture validation is claimed.
+
 
 ## 2026-10-12 — v0.8.43 publication and actual-package validation
 
@@ -28675,6 +28765,7 @@ UTF-8 byte/chunk-loss #533 reports are closed with release/proof links and
 explicit remaining reporter-hardware/benchmark limits. Dolphin #541 follows
 this frozen release and is pending final general CI at this checkpoint.
 
+
 ## 2026-10-12 — Dolphin noncausal decoding and automatic sessions (#541)
 
 Merged #541 as 065ae1fdd7ba1b4d4923ef8d254957f82a0f4f72 after 45 applicable
@@ -28688,6 +28779,7 @@ independently verified. See [full proof](docs/historical/dolphin-noncausal-2026-
 Issue #540 closed by the fix. Published v0.8.43 remains unchanged; reporter
 private clip/Kylin/GCC9 and GPU validation were not reproduced.
 
+
 ## 2026-10-13 — Terminal Dia actual-CUDA cache diagnostic retained
 
 Version 2 at immutable source `35945f527` proves actual T4 scheduler execution
@@ -28697,6 +28789,7 @@ arrays match exactly; F32 cache reaches the CPU step-978/head-2 boundary.
 The prior CPU-routing failure remains retained. Full terminal logs, all 56
 outputs and physical tensor audits are verified in
 [the physical control ledger](docs/historical/dia-cuda-cache-physical-2026-10-13.json).
+
 
 ## 2026-10-13 — Public cache, late-layer and causal diagnostics preserved
 
@@ -28709,6 +28802,7 @@ late-stage replay, rotary primitive and first-draw boundary controls are
 preserved without accepting native speech or changing defaults. [Publication
 receipt](docs/historical/dia-cache-public-proof-2026-10-13.json).
 
+
 ## 2026-10-13 — Completed bounded late-layer replay diagnostic
 
 Corrected hosted job `38382527357` at `ead5a5d5d` passes all 120 stage rows,
@@ -28717,6 +28811,7 @@ out-of-history rejection controls. All 170 files and full log are verified.
 The earlier logging failure stays retained. The separate original-timescale
 experiment rejects speech and leaves complete generated tokens/PCM unchanged;
 no runtime/model/default promotion follows. [Late capture receipt](docs/historical/dia-late-stage-hosted-2026-10-13.json).
+
 
 ## 2026-10-13 — Ascend 310P BF16 capability repair integrated
 
@@ -28761,6 +28856,7 @@ Two-architecture SDK matrix `38365667723` is submitted, including the real
 changed. The bounded physical rerun procedure is documented beside the verified
 original receipt. Candidate secret scans pass all four checks without skips.
 
+
 ## CLAIMED 2026-10-12 — Review and validate PR #544 CANN selection/build coverage
 
 Whole PR description, comments and three contributor commits read at head
@@ -28773,6 +28869,7 @@ contributor history; compilation is not Ascend hardware/model acceptance.
 
 
 </details>
+
 
 ## 2026-10-13 — Actual GPU rotary candidate rejected
 
@@ -28815,6 +28912,7 @@ or a reason to alter the running CPU controls.
 
 </details>
 
+
 ## 2026-10-13 — Dia RMSNorm primitive and CUDA package audits
 
 Actual Torch2.6 and packaged ggml CPU RMSNorm were compared on verified retained
@@ -28848,6 +28946,7 @@ results, including evidence against this hypothesis; no speech/speed promotion.
 
 </details>
 
+
 ## 2026-10-13 — Dia output-head cause isolated
 
 The exact-shape output-head probe reproduces every retained native step-978
@@ -28878,6 +28977,7 @@ results before considering a gated runtime candidate. No seed/filter/quality
 change or speech/speed acceptance follows from an isolated projection.
 
 </details>
+
 
 ## 2026-10-13 — Dia final norm/input alignment and final-main CANN SDK gates
 
@@ -28912,6 +29012,7 @@ its exact source and unchanged physical-operator scope.
 
 </details>
 
+
 ## 2026-10-13 — First decoder normalization and QKV isolation
 
 Block-0 pre-attention norm is byte-identical on all four verified embedding
@@ -28939,6 +29040,7 @@ and input errors before any runtime candidate or full-model run. Preserve
 repeats, negative controls and every result; no quality/seed/filter waiver.
 
 </details>
+
 
 ## 2026-10-13 — Dia actual-projection rotary isolation
 
@@ -28968,6 +29070,7 @@ speech/GPU acceptance. Latest main 921ddd8fa has green secret/Ruby checks;
 general CI/lint remain queued. Open issue updates and PR heads are unchanged.
 
 </details>
+
 
 ## 2026-10-13 — Dia bounded self-attention and cache source replay
 
@@ -29007,6 +29110,7 @@ The pinned-config 3072-slot original cache also reproduces all short-prefix
 Q/K/V/attention outputs and cache history bytes exactly, with exact repeats.
 This checks production cache stride, without claiming late-history acceptance.
 
+
 ## 2026-10-13 — Late-history Dia capture tooling and submission checkpoint
 
 Diagnostic source 42b111c5e adds opt-in original/native self-attention snapshots.
@@ -29017,6 +29121,7 @@ main checkpoint records the protocol and source; runtime changes are not merged.
 queues full original/native OFF/ON/OFF and 72 layer/history snapshots at step 978.
 Full-model, GPU and speech acceptance are pending; rejected controls remain binding.
 [Submission ledger](docs/historical/dia-attention-history-submission-2026-10-13.json).
+
 
 ## 2026-10-13 — Same-input attention replay consumer verified
 
@@ -29050,6 +29155,7 @@ controls; report cross-host/library limitations explicitly. All artifacts stay
 under storage. No model/default/reference/quality-gate changes or release tag.
 
 </details>
+
 
 ## 2026-10-13 — Matching late-attention CUDA bundle submission
 
@@ -29326,6 +29432,7 @@ Rebase/ff8f6aaca integrates the unchanged tested runner. Both official SDK build
 38605386237 remains in progress. No physical NPU, quant, ACL replay or speed
 acceptance. Evidence: docs/historical/cann-model-validator-preparation-2026-10-14.md/.json.
 
+
 ## Official CANN compiler metadata accepted — 2026-10-14
 
 Run38605386237 succeeds on both chips at230d7e490b243e1ecd47606467782e47bd254fe3.
@@ -29337,6 +29444,7 @@ positive/16 negative audit controls pass. Complete public proof is anonymously
 SHA verified. Compiler metadata gap is closed; no retained SDK ELF, physical
 NPU model, ACL replay, quant or performance acceptance. Details:
 docs/historical/cann-model-validator-preparation-2026-10-14.md and .json.
+
 
 ## Dia F32 sampling boundary diagnosed — 2026-10-14
 
@@ -29352,6 +29460,7 @@ audited public proofs and scopes are in docs/dia-self-kv-owned-input-results-
 2026-10-14.md and docs/dia-f32-first-divergence-2026-10-14.md. No runtime, filter,
 seed, default or quality-gate change; no performance or release acceptance.
 
+
 ## Dia complete layer17 diagnosis — 2026-10-14
 
 Whole original/native layer17 replay passes39 metric rows and32 scale controls;
@@ -29362,6 +29471,7 @@ hidden-input drift has the largest measured individual effect in this block.
 Complete coefficients, sources, arrays, methods and binary proof are public:
 docs/historical/dia-layer17-owned-input-results-2026-10-14.md and .json. Native speech
 remains rejected; no Q4/GPU/performance/default or release acceptance.
+
 
 ## Integrated Dia top-k correctness repair (2026-10-15)
 
