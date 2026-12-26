@@ -196,7 +196,8 @@ agent is playing, and report end of turn, interruptions, short responses and the
 rules and thresholds. `/v1/realtime` uses them when a client asks for `turn_detection` `semantic_vad` by
 `session.update`: a turn ends when the model says so instead of after a fixed silence, and a short response over the
 agent (`agent_audio` in the append message) opens none. The default stays as it was. Go, Rust,
-Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. Not in the CLI.
+Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. On the command line, `crispasr --turns`
+prints the events of a recording with the user left and the agent right.
 
 **The bindings** are tested against a library with fixed answers (`tests/fixtures/wrapper-turns.c`). With the real Q8_0
 model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python; JavaScript has
