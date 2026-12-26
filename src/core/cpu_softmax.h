@@ -65,7 +65,8 @@ inline void softmax_portable(float* s, int64_t n) {
 
 // src/ is not compiled for the CPU of the machine: the wide forms are chosen at run time.
 #if CRISPASR_CPU_SOFTMAX_X86
-#define CRISPASR_EXP_COEFFICIENTS {1.3888889e-3f, 8.3333333e-3f, 4.1666667e-2f, 1.6666667e-1f, 0.5f, 1.0f, 1.0f}
+#define CRISPASR_EXP_COEFFICIENTS                                                                                      \
+    { 1.3888889e-3f, 8.3333333e-3f, 4.1666667e-2f, 1.6666667e-1f, 0.5f, 1.0f, 1.0f }
 
 __attribute__((target("avx2,fma"))) inline __m256 exp_nonpositive_avx2(__m256 x) {
     constexpr float c[] = CRISPASR_EXP_COEFFICIENTS;

@@ -68,7 +68,8 @@ def load_shards(path):
 
 def verified_source(root, relative, size, digest, download):
     path = root / relative
-    if path.is_symlink() or root not in path.resolve().parents:
+    # compare resolved paths on both sides: a root reached through a symlinked directory is not unsafe
+    if path.is_symlink() or root.resolve() not in path.resolve().parents:
         raise ValueError(f"unsafe source path: {relative}")
     if not path.exists() and download:
         with urlopen(f"{ROOT}/{relative}", timeout=90) as response:
