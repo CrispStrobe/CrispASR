@@ -1,4 +1,8 @@
-name: Bindings Tests (Rust)
+name: Bindings Tests (Rust, Dart, C#)
+# One job for three bindings: each used to build the same shared library in a job of
+# its own, and to wait for a runner of its own. A failed step does not stop the other
+# bindings (`!cancelled()`). C# on Windows is in bindings-csharp.yml.
+#
 # The Rust crates had no PR-time job at all. release-wrappers.yml's comment
 # claims `cargo check` on both crates runs "on every push", and uses that as the
 # stated reason publishing may use `--no-verify` — but no workflow in this repo
@@ -9,11 +13,38 @@ name: Bindings Tests (Rust)
 # which cargo does not propagate to a DEPENDENT's test binaries. The suite died
 # with "Library not loaded: @rpath/libcrispasr". crispasr/build.rs now re-emits
 # it, so the suite is runnable and therefore worth gating on.
+#
+# The Flutter/Dart binding had no PR-time job. flutter/crispasr/test/chat_test.dart
+# is 600+ lines and its first layer — the symbol-resolution test — is exactly the
+# check that catches an ABI entry point disappearing from libcrispasr, which is
+# the drift tools/check-chat-binding-coverage.py can only see at the text level.
+#
+# Model-gated cases self-skip without CRISPASR_CHAT_TEST_MODEL, so this runs the
+# symbol and pure-Dart layers and nothing that needs a download.
+#
+# The C# bindings had tests (bindings/csharp/CrispASR.Tests) but NOTHING in CI
+# built or ran them. That is exactly how issue #291 shipped: VadSegments'
+# doc-comment promised seconds while the code returned centiseconds, and no build
+# ever compared the two. This job compiles the binding (catching signature drift
+# against the C ABI) and runs the tests against a freshly built libcrispasr.so.
+#
+# Second round of #291 (GeorgeS2019, 2026-08-28): "all xunit tests pass" while
+# no test had ever opened a model, and the Windows DLL layout was untested
+# because Linux .so/.dll names cannot collide. Both are covered now:
+#   * every job sets CRISPASR_CS_REQUIRE_LIVE=1, which turns the tests' silent
+#     "return if the library will not load" skips into failures — without it the
+#     suite is green on a machine with no native library at all;
+#   * a real moonshine GGUF + samples/jfk.wav drive an end-to-end transcribe;
+#   * a windows-latest job (bindings-csharp.yml) puts the native crispasr.dll in the SAME directory as
+#     the managed assembly, which is the layout that used to be impossible.
 on:
   push:
     branches: [main]
     paths:
       - crispasr/**
+      - flutter/crispasr/**
+      - bindings/csharp/**
+      - src/chat.cpp
       - crispasr-sys/**
       - include/**
       - src/crispasr_c_api.cpp
@@ -29,6 +60,9 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - crispasr/**
+      - flutter/crispasr/**
+      - bindings/csharp/**
+      - src/chat.cpp
       - crispasr-sys/**
       - include/**
       - src/crispasr_c_api.cpp
@@ -44,8 +78,17 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+env:
+  # moonshine-tiny is the smallest real ASR GGUF in the registry (~20 MB) and
+  # needs its companion tokenizer.bin in the same directory — which is itself
+  # worth exercising, since a bare .gguf download is a common way to get
+  # "the CLI works, the binding does not".
+  MODEL_URL: https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/moonshine-tiny-q4_k.gguf
+  TOKENIZER_URL: https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/tokenizer.bin
+
 jobs:
   ubuntu-22:
+    name: Rust, Dart and C# against the shared library (ubuntu-22.04)
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-22.04
     steps:
@@ -53,6 +96,13 @@ jobs:
         with:
           submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
+      - uses: dart-lang/setup-dart@v1
+        with:
+          # Keep formatting reproducible; ABI contracts also test an older SDK.
+          sdk: '3.13.6'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
 
       - uses: ./.github/actions/ccache
         with:
@@ -61,7 +111,8 @@ jobs:
       # Build the C library once and point the sys crate at it, rather than
       # letting build.rs run cmake itself into OUT_DIR — same wall-clock, but the
       # build log is visible when it fails.
-      - name: Build libcrispasr
+      - id: build
+        name: Build libcrispasr
         run: |
           cmake -S . -B build \
             -DCMAKE_BUILD_TYPE=Release \
@@ -104,11 +155,13 @@ jobs:
       # failure, so this step cannot decay back into a no-op if the build
       # config above ever changes.
       - name: Backend wiring audit (shipped-library symbols)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python3 tools/check-backend-wiring.py \
             --crispasr ./build/bin/crispasr --require-lib
 
       - name: Python audio C ABI against the shipped shared library
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CRISPASR_TEST_LIB: ${{ github.workspace }}/build/src/libcrispasr.so
         run: |
@@ -116,6 +169,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_python_audio_resample.py -v
 
       - name: cargo check (both crates)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CRISPASR_SYS_LIB_DIR: ${{ github.workspace }}/build
         run: |
@@ -127,6 +181,64 @@ jobs:
       # stays fixed — if the rpath regresses, this step fails to load the
       # library rather than passing quietly.
       - name: cargo test (model-free; gated cases self-skip)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CRISPASR_SYS_LIB_DIR: ${{ github.workspace }}/build
         run: cargo test --manifest-path crispasr/Cargo.toml
+
+      - name: dart analyze + format
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: flutter/crispasr
+        run: |
+          dart pub get
+          dart format --output=none --set-exit-if-changed lib test
+          dart analyze --fatal-infos
+
+      - name: dart test (symbol resolution + pure-Dart; model cases self-skip)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: flutter/crispasr
+        env:
+          CRISPASR_LIB: ${{ github.workspace }}/build/src/libcrispasr.so
+        run: dart test
+
+      - name: C# test model cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache@v4
+        with:
+          path: model-cs
+          key: csharp-moonshine-tiny-q4k-v1
+
+      - name: C# test model download (moonshine-tiny and its tokenizer)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          mkdir -p model-cs
+          for f in "moonshine-tiny-q4_k.gguf:$MODEL_URL" "tokenizer.bin:$TOKENIZER_URL"; do
+            name="${f%%:*}"; url="${f#*:}"
+            if [ ! -s "model-cs/$name" ]; then
+              for i in 1 2 3; do
+                curl -fL --retry 3 --retry-delay 10 -o "model-cs/$name" "$url" && break
+                sleep 15
+              done
+            fi
+          done
+          ls -l model-cs
+
+      - name: dotnet build (compile-time ABI check)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: bindings/csharp
+        run: dotnet build CrispASR/CrispASR.csproj -c Release
+
+      - name: dotnet test (with the model)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: bindings/csharp
+        # CRISPASR_LIBRARY_PATH is the binding's own resolver hook — using it
+        # here also proves the hook works, rather than leaning on the loader's
+        # LD_LIBRARY_PATH handling.
+        env:
+          CRISPASR_LIBRARY_PATH: ${{ github.workspace }}/build/src
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build/src:${{ github.workspace }}/build/ggml/src
+          CRISPASR_CS_REQUIRE_LIVE: '1'
+          CRISPASR_MODEL_ASR: ${{ github.workspace }}/model-cs/moonshine-tiny-q4_k.gguf
+          CRISPASR_AUDIO_SAMPLE: ${{ github.workspace }}/samples/jfk.wav
+          CRISPASR_ASR_BACKEND: moonshine
+        run: dotnet test CrispASR.Tests/CrispASR.Tests.csproj -c Release --verbosity normal
