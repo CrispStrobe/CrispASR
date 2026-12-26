@@ -215,7 +215,7 @@ In this order. Other lanes stay with the sessions that hold them.
   30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
-  `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26).
+  `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; without positions in wav2vec2. Next: Sidon, RVC's
   HuBERT, Moonshine and Hojo ASR, which still build plain attention from products and a softmax (`plain_attention`; measure
   first); then the memory estimate that
