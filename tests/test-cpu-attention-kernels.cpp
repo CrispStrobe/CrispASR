@@ -115,22 +115,26 @@ void exponentials(ggml_backend_t cpu, int n) {
         x[i] = i % 3 ? x[i] * 20 : special[(i / 3) % 14];
     for (int i = 0; i < n; i++)
         x[i] = 0.1f * (float)i - 3; // the gated half stays finite
-    const auto graph = [&](auto op) {
+    // Debug builds of ggml abort when a GLU gives NaN or infinity
+    std::vector<float> x_glu = x;
+    for (float& v : x_glu)
+        v = std::isnan(v) ? 1.0f : v;
+    const auto graph = [&](const std::vector<float>& values, auto op) {
         return run(cpu, [&](ggml_context* g, std::vector<input>& in) {
-            in.push_back({ggml_new_tensor_1d(g, GGML_TYPE_F32, 2 * n), &x});
+            in.push_back({ggml_new_tensor_1d(g, GGML_TYPE_F32, 2 * n), &values});
             return op(g, in[0].t);
         });
     };
-    const auto e = graph([](ggml_context* g, ggml_tensor* t) { return ggml_exp(g, t); });
-    const auto s = graph([](ggml_context* g, ggml_tensor* t) { return ggml_sigmoid(g, t); });
-    const auto u = graph([](ggml_context* g, ggml_tensor* t) { return ggml_siglu_swapped(g, t); });
+    const auto e = graph(x, [](ggml_context* g, ggml_tensor* t) { return ggml_exp(g, t); });
+    const auto s = graph(x, [](ggml_context* g, ggml_tensor* t) { return ggml_sigmoid(g, t); });
+    const auto u = graph(x_glu, [](ggml_context* g, ggml_tensor* t) { return ggml_siglu_swapped(g, t); });
     bool e_ok = true, s_ok = true, u_ok = true;
     for (int i = 0; i < 2 * n; i++) {
         e_ok &= close(((const float*)e.data())[i], expf(x[i]));
         s_ok &= close(((const float*)s.data())[i], 1.0f / (1.0f + expf(-x[i])));
     }
     for (int i = 0; i < n; i++)
-        u_ok &= close(((const float*)u.data())[i], 1.0f / (1.0f + expf(-x[n + i])) * x[i]);
+        u_ok &= close(((const float*)u.data())[i], 1.0f / (1.0f + expf(-x_glu[n + i])) * x_glu[i]);
     check(e_ok, "exp", n, 0, 0);
     check(s_ok, "sigmoid", n, 0, 0);
     check(u_ok, "glu", n, 0, 0);
