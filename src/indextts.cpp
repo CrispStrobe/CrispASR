@@ -2916,6 +2916,11 @@ extern "C" float* indextts_synthesize(struct indextts_context* ctx, const char* 
         return nullptr;
     }
     *out_n_samples = 0;
+    // Without a voice the model speaks fluent nonsense.
+    if (!ctx->ref_cached && (!ref_pcm || ref_n_samples <= 0)) {
+        fprintf(stderr, "indextts: no voice. This model only speaks with the voice of a reference recording.\n");
+        return nullptr;
+    }
 
     indextts_bench_stage _bs_synth("synthesize");
 

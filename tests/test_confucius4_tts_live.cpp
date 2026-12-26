@@ -73,10 +73,18 @@ TEST_CASE("confucius4-tts: synthesize produces non-silent audio", "[confucius4-t
     std::string w2v = sibling(model, "confucius4-tts-w2v-f16.gguf");
     if (!w2v.empty())
         confucius4_tts_set_w2v_path(ctx, w2v.c_str());
-    if (const char* wav = std::getenv("CRISPASR_CONFUCIUS4_VOICE_WAV"); wav && *wav)
-        REQUIRE(confucius4_tts_set_voice_path(ctx, wav) == 0);
-
     int n = 0;
+    // Zero-shot only: it must refuse, not babble, until it has a voice.
+    REQUIRE(confucius4_tts_synthesize(ctx, "Hello there.", "en", &n) == nullptr);
+    REQUIRE(n == 0);
+    const char* wav = std::getenv("CRISPASR_CONFUCIUS4_VOICE_WAV");
+    if (!wav || !*wav) {
+        confucius4_tts_free(ctx);
+        SKIP("refuses without a voice; CRISPASR_CONFUCIUS4_VOICE_WAV not set for the rest");
+        return;
+    }
+    REQUIRE(confucius4_tts_set_voice_path(ctx, wav) == 0);
+
     float* pcm = confucius4_tts_synthesize(ctx, "Hello there.", "en", &n);
     REQUIRE(pcm != nullptr);
     REQUIRE(n > 0);

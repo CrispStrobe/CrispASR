@@ -1,3 +1,19 @@
+## 2026-12-26 — Backends nobody had read back: CSM, VoxCPM2, CosyVoice3, IndexTTS, Confucius4
+
+| Backend | Errors / words | Note |
+|---|---:|---|
+| VoxCPM2 | 1 / 168 | two seeds |
+| CosyVoice3 | 2 / 168 | two seeds |
+| CSM | 14 / 336 | four seeds; sometimes adds a word or stops early, before and after this change |
+| IndexTTS, Confucius4 | not measured | speak only with a reference recording |
+
+- **IndexTTS and Confucius4 without a voice** wrote fluent nonsense, or 0.07 s of noise, and reported success. They
+  now refuse and say why, through the C ABI too.
+- **CSM needs over a quarter less time** (3.2 s instead of 4.4 per second of speech, 4 threads, loading included). Each of its 31 steps per
+  frame transposed an output head again and ran the input projection in a scalar loop. Every synthesis also expanded
+  the whole embedding tables to floats; it now reads the rows it needs (peak memory 1.1 GB instead of 2.9). With the old order
+  of summation in the projection the audio is bit-identical.
+
 ## 2026-12-26 — Numbers were missing from the speech of FastPitch, BananaMind and MeloTTS
 
 "In 1984, 82 men came here and paid $20 each" was spoken "In men came here and paid each". Neither their
