@@ -1,39 +1,63 @@
-name: Piper Windows Live
+name: Windows Live
+
+# Runs the Windows program on real models. Two groups of tests share one build,
+# which takes 10 to 13 minutes without a cached compiler result; the tests take
+# less than a minute.
+#
+# --stream with live translation, otherwise only compiled on Windows: binary
+# stdin, the PeekNamedPipe catch-up probe behind --stream-realtime, and UTF-8
+# text on the command line.
+#
+# Piper: model names resolved in CRISPASR_MODELS_DIR, synthesis from the command
+# line and over HTTP, both read back with Whisper.
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/piper-windows-live.yml'
+      - '.github/workflows/windows-live.yml'
+      - '.github/actions/ccache/action.yml'
+      - 'examples/cli/crispasr_live_translate.h'
+      - 'examples/cli/crispasr_live_translate_sink.h'
       - 'examples/cli/crispasr_model_mgr_cli.cpp'
-      - 'src/crispasr_model_registry.cpp'
+      - 'examples/cli/crispasr_run.cpp'
+      - 'src/CMakeLists.txt'
+      - 'src/core/marian_tokenizer.h'
       - 'src/crispasr_cache.cpp'
       - 'src/crispasr_cache.h'
-      - 'src/CMakeLists.txt'
+      - 'src/crispasr_model_registry.cpp'
+      - 'src/m2m100.cpp'
       - 'src/piper_tts.cpp'
       - 'src/piper_tts.h'
+      - 'tests/live-translate-smoke.py'
       - 'tests/test-dry-run-resolve.sh'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - '.github/workflows/piper-windows-live.yml'
+      - '.github/workflows/windows-live.yml'
+      - '.github/actions/ccache/action.yml'
+      - 'examples/cli/crispasr_live_translate.h'
+      - 'examples/cli/crispasr_live_translate_sink.h'
       - 'examples/cli/crispasr_model_mgr_cli.cpp'
-      - 'src/crispasr_model_registry.cpp'
+      - 'examples/cli/crispasr_run.cpp'
+      - 'src/CMakeLists.txt'
+      - 'src/core/marian_tokenizer.h'
       - 'src/crispasr_cache.cpp'
       - 'src/crispasr_cache.h'
-      - 'src/CMakeLists.txt'
+      - 'src/crispasr_model_registry.cpp'
+      - 'src/m2m100.cpp'
       - 'src/piper_tts.cpp'
       - 'src/piper_tts.h'
+      - 'tests/live-translate-smoke.py'
       - 'tests/test-dry-run-resolve.sh'
 
-# PRs: a newer push to the same PR cancels the older run. main pushes and
-# manual runs get their own group (run_id), so they are never cancelled.
+# A newer push to the same branch cancels the older run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
-  cori-cli-and-server:
+  windows-live:
     if: github.event.pull_request.draft != true
     runs-on: windows-2022
     timeout-minutes: 90
@@ -42,17 +66,50 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build portable CPU CLI (bounded)
+      - uses: ./.github/actions/ccache
+        with:
+          key: windows-live
+
+      - name: Build portable CPU CLI
+        id: build
         shell: pwsh
         run: |
-          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory,TotalVisibleMemorySize
-          Get-CimInstance Win32_Processor | Select-Object LoadPercentage
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
           cmake --build build --target crispasr-cli -j $env:NUMBER_OF_PROCESSORS
+          if ($LASTEXITCODE -ne 0) { throw "build exited $LASTEXITCODE" }
+          ccache -s
+
+      - name: Download live translation models
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke-models | Out-Null
+          $files = @{
+            'parakeet-tdt-0.6b-v3-q4_k.gguf' = 'https://huggingface.co/cstr/parakeet-tdt-0.6b-v3-GGUF/resolve/main/parakeet-tdt-0.6b-v3-q4_k.gguf'
+            'opus-mt-en-de-q8_0.gguf'        = 'https://huggingface.co/cstr/opus-mt-en-de-GGUF/resolve/main/opus-mt-en-de-q8_0.gguf'
+            'opus-mt-de-en-q8_0.gguf'        = 'https://huggingface.co/cstr/opus-mt-de-en-GGUF/resolve/main/opus-mt-de-en-q8_0.gguf'
+            'ggml-silero-v6.2.0.bin'         = 'https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin'
+          }
+          $ProgressPreference = 'SilentlyContinue'
+          foreach ($f in $files.Keys) {
+            Invoke-WebRequest -Uri $files[$f] -OutFile "smoke-models/$f"
+          }
+          Get-ChildItem smoke-models | Select-Object Name, Length
+          if ((Get-Item smoke-models/parakeet-tdt-0.6b-v3-q4_k.gguf).Length -lt 400000000) { throw 'parakeet GGUF is truncated' }
+          if ((Get-Item smoke-models/opus-mt-en-de-q8_0.gguf).Length -lt 70000000) { throw 'Opus-MT GGUF is truncated' }
+
+      - name: Live transcription + translation, file and pipe
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = '1'
+          python tests/live-translate-smoke.py --crispasr build/bin/crispasr.exe --models smoke-models
+          if ($LASTEXITCODE -ne 0) { throw "live-translate smoke test exited $LASTEXITCODE" }
 
       - name: Download Cori Piper and Whisper judge
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force proof-models, proof | Out-Null
@@ -67,6 +124,7 @@ jobs:
           }
 
       - name: Prove bare-name resolution and direct synthesis
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:CRISPASR_MODELS_DIR = (Resolve-Path proof-models).Path
@@ -130,6 +188,7 @@ jobs:
           }
 
       - name: Prove HTTP WAV and chunked PCM
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:CRISPASR_MODELS_DIR = (Resolve-Path proof-models).Path

@@ -106,6 +106,22 @@ fi
 
 echo "$model" | grep -q '^"tdrz"*$'
 
+# Download $1 to $2. A transfer that breaks off, or stands still for 30 seconds,
+# goes on where it stopped. An HTTP error (exit code 22) ends it: curl itself
+# repeats the ones that can pass, such as 429 and 503.
+curl_resume() {
+    for attempt in 1 2 3 4 5; do
+        curl -fL --retry 3 --retry-delay 5 --speed-limit 1000 --speed-time 30 -C - --output "$2" "$1"
+        status=$?
+        if [ $status -eq 0 ] || [ $status -eq 22 ]; then
+            return $status
+        fi
+        printf "Transfer broke off (curl exit code %s), attempt %s of 5.\n" "$status" "$attempt"
+        sleep 5
+    done
+    return $status
+}
+
 # download ggml model
 
 printf "Downloading ggml model %s from '%s' ...\n" "$model" "$src"
@@ -120,16 +136,7 @@ fi
 if [ -x "$(command -v wget2)" ]; then
     wget2 --no-config --progress bar -O ggml-"$model".bin $src/$pfx-"$model".bin
 elif [ -x "$(command -v curl)" ]; then
-    # A dropped connection continues where it stopped (curl's own --retry starts again and skips some errors).
-    for _ in 1 2 3 4 5; do
-        curl -fL -C - --output ggml-"$model".bin $src/$pfx-"$model".bin
-        status=$?
-        case $status in
-            18|28|35|52|55|56|92) sleep 5 ;;
-            *) break ;;
-        esac
-    done
-    (exit $status)
+    curl_resume $src/$pfx-"$model".bin ggml-"$model".bin
 elif [ -x "$(command -v wget)" ]; then
     wget --no-config --quiet --show-progress -O ggml-"$model".bin $src/$pfx-"$model".bin
 else
@@ -153,7 +160,7 @@ if [ "$file_size" -lt 1000000 ]; then
     rm -f ggml-"$model".bin
     sleep 5
     if [ -x "$(command -v curl)" ]; then
-        curl -fL --retry 3 --retry-delay 5 --output ggml-"$model".bin $src/$pfx-"$model".bin
+        curl_resume $src/$pfx-"$model".bin ggml-"$model".bin
     elif [ -x "$(command -v wget)" ]; then
         wget --no-config --quiet --show-progress -O ggml-"$model".bin $src/$pfx-"$model".bin
     fi
