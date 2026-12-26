@@ -93,6 +93,8 @@ MOSS-TTS-Local on 14 to 16 s:
   generator's memory grows with the length of a part.
 - **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
 - Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
+- **Room in the browser build**: its file was within 15 KB of the 15 MiB limit. The Chinese readings of F5-TTS are packed
+  now (`tools/gen_pinyin_data.py`): 1.43 MB less, the same tokens for every character and phrase in them.
 
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
