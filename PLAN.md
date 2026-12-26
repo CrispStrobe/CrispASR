@@ -216,9 +216,10 @@ In this order. Other lanes stay with the sessions that hold them.
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
-  and in Cohere Transcribe, Nemotron and FireRedASR; without positions in wav2vec2. Next: Sidon, RVC's
-  HuBERT, Moonshine and Hojo ASR, which still build plain attention from products and a softmax (`plain_attention`; measure
-  first); then the memory estimate that
+  and in Cohere Transcribe, Nemotron and FireRedASR; without positions in wav2vec2. Next: Sidon (a table of
+  T x T positions: 1.8 GB for 60 s), RVC's HuBERT, LFM3 audio. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
+  Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Then the
+  memory estimate that
   decides when Parakeet splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
   back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and

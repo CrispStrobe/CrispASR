@@ -96,7 +96,7 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori) as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |
@@ -1504,7 +1504,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_SIDON_SPLIT_CONTEXT_MS` — context given to each side of a split chunk
   (default 500 ms).
 - `CRISPASR_SIDON_FASTCONV` — DAC convolution mode (`off`, `k1-f16`, `k1-f32`, or `full`). Unset defaults to
-  `k1-f16` on CUDA and `off` on Vulkan/CPU.
+  `k1-f16` on CUDA and `off` on Vulkan; on a CPU, to the operations that `CRISPASR_PACKED_CONV=0` turns off.
 - `CRISPASR_SIDON_RPE` — relative-position-bias formulation: `bucket-direct`, `bucket`, or `expand` (legacy
   `[head_dim, T, T]` expansion; keeps the Vulkan `mul_mat` batching branch). All three are algebraically
   equivalent. Unset defaults to **AUTO**, resolved per graph build because the choice depends on the input

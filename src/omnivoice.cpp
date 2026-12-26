@@ -983,7 +983,9 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     // ggml_conv_transpose_1d (which materialises a pure-copy im2col at audio
     // rate). Separate ctx+buffer; conv_t1_w_perm stays null when the gate is
     // off, and higgs_decode then keeps the crop path.
-    tok.fc.cpu.on_cpu = core_cpu_backend::is_cpu(tok.backend);
+    // On a CPU both are replaced by the operations of core_dac::fastconv_cache::cpu, unless one is asked for or off.
+    tok.fc.cpu.on_cpu = core_cpu_backend::is_cpu(tok.backend) && !env_str("CRISPASR_OMNIVOICE_CODEC_DECOMP") &&
+                        !env_str("CRISPASR_OMNIVOICE_CODEC_FASTCONV");
     if (codec_decomp_enabled() && !tok.fc.cpu.usable()) {
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;

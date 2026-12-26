@@ -1584,8 +1584,8 @@ int irodori_tts_set_codec_path(struct irodori_tts_context* ctx, const char* code
     // on); =0 restores the legacy cast path (clean A/B). Encode/voice-clone convs
     // stay legacy (rare path).
     {
-        ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->codec_backend);
         const char* e = std::getenv("CRISPASR_IRODORI_FASTCONV");
+        ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->codec_backend) && !e;
         const bool on = !(e && e[0] == '0');
         std::vector<ggml_tensor*> convs = {dac.in_conv_w, dac.out_conv_w, ctx->codec_out_proj_w};
         for (auto& blk : dac.blocks) {

@@ -1,3 +1,28 @@
+## 2026-12-26 — DAC decoders 2 to 3 times as fast on a CPU; OmniVoice and Irodori with packed weights
+
+4 vCPUs with AVX-512 and AMX, Q4_K files (Sidon and Parler Q8_0), the whole command:
+
+| | before | after |
+|---|---|---|
+| Sidon, 11 s of audio | 10.4 s, 1062 MB | 4.9 s, 796 MB |
+| OmniVoice, 4.1 s of speech | 20.3 s, 1177 MB | 14.4 s, 772 MB |
+| Irodori, 4.4 s | 14.4 s, 1567 MB | 9.3 s, 936 MB |
+| Parler, 6.5 s | 12.4 s, 1826 MB | 9.0 s, 1607 MB |
+| Dia, 9.0 s: the audio decoder | 9.2 s, 2589 MB | 4.6 s, 1724 MB |
+| Zonos, 3.1 s | 24.0 s, 2304 MB | 23.5 s, 1875 MB |
+
+- The six share `core/dac_decoder.h`, or its weights. Its convolutions run on the tiles of `core/cpu_conv1d_op.h` and its Snake
+  activations on `core/cpu_snake.h`. New there: transposed convolutions (`conv_transpose_1d`), any number of output channels,
+  padding for strided convolutions, Snake with AVX2 or AVX-512 chosen at run time. The samples differ by at most 2 of 32,768.
+  OmniVoice's audio encoder, for voice samples, takes 200 instead of 460 ms.
+- OmniVoice's language model and Irodori's transformer load into ggml's packed layouts. That moves the samples: the products are
+  the same to 1e-7, but the next layer rounds its input to 8 bits, and sampling or 40 steps of a flow amplify it. The
+  sentences read back the same.
+- Not for Dia: its decoder multiplies by two columns at a time, and packed for AMX it was 15 % slower.
+- `CRISPASR_PACKED_CONV=0` keeps ggml's operations, `CRISPASR_GGUF_REPACK=0` the plain weights. A model's own switch
+  (`CRISPASR_{SIDON,ZONOS,IRODORI}_FASTCONV`, `CRISPASR_OMNIVOICE_CODEC_{FASTCONV,DECOMP}`), if set to anything, still selects
+  the path it names.
+
 ## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
 
 - A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
@@ -9,6 +34,7 @@
 - The browser build no longer limits the scheduler to 2 tensors per node (`GGML_SCHED_MAX_SPLIT_INPUTS`). Kokoro's
   44-second paragraph peaks at 813 MiB there instead of 919, with the same audio (Node, one thread).
 - Not measured on Windows or with a GPU.
+
 ## 2026-12-26 — Parakeet and Canary on a CPU: five minutes of audio in 21 instead of 53 s, 1.0 instead of 4.7 GB
 
 parakeet-tdt-0.6b-v3 Q4_K on 4 vCPUs with AVX-512, the whole command:
