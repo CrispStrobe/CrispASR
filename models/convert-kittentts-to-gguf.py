@@ -43,13 +43,13 @@ GGUF_TYPE_ARRAY = 9
 GGML_TYPE_F32 = 0
 GGML_TYPE_F16 = 1
 
-# Canonical 178-symbol Kokoro / StyleTTS2 IPA vocabulary (matches convert-kokoro-to-gguf.py).
+# The 178 symbols of the kittentts package.
 _STYLETTS2_PAD = "$"
 _STYLETTS2_PUNCT = ';:,.!?¡¿—…"«»“” '
 _STYLETTS2_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _STYLETTS2_IPA = (
     "ɑɐɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽ"
-    "ʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘’̃"
+    "ʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞↓↑→↗↘'\u0329'ᵻ"
 )
 STYLETTS2_DEFAULT_VOCAB = [_STYLETTS2_PAD] + list(_STYLETTS2_PUNCT) + list(_STYLETTS2_LETTERS) + list(_STYLETTS2_IPA)
 

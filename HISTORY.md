@@ -1,3 +1,27 @@
+## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
+
+More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the spoken AI disclosure as errors.
+
+- **KittenTTS** could not be understood (110 of 110 words wrong). It spoke with Kokoro's `af_heart` instead of its
+  own voice, and with misaki's phoneme alphabet where it was trained on espeak's. Two symbols were missing from the
+  converted table; they are added on load. Now 3 of 110. The phoneme part also fixes the C ABI and the bindings.
+- **Parler TTS** sampled from the whole vocabulary. The original's generation config names no `top_k`, which means
+  Transformers' default of 50. 59 → 5 errors in 99 words. `--top-k` sets it.
+- **The last activation of the vocoder in Piper, FastPitch, SpeechT5 and Raon** had the slope 0.1 of the other
+  layers; the originals use 0.01 (it is in Piper's ONNX files, NeMo, Transformers and SpeechBrain). The words
+  stayed readable, but the waveform had a constant offset and a wrong level, for FastPitch almost twice as loud.
+  SpeechT5's correlation with the original's vocoder, same frames: 0.979 → 0.9999. BananaMind really uses 0.1. Raon is
+  not tested (non-commercial weights).
+- **Piper `-m auto -l de`** read German with the American voice (110 of 102 words wrong). It now takes
+  `de_DE-thorsten-medium`: 2 of 102. Languages without a default voice get a warning.
+- **Piper crashed** on a language espeak does not know, such as `de-DE`; it now takes `de`. `-l en` keeps the accent
+  a voice was trained with (espeak's plain "en" is British).
+- **Kokoro and FireRedTTS3 in the server** ignored the language of a request and used the one from the start.
+- **Security: text of a Piper request could run as a shell command** where espeak-ng is installed as a program
+  but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
+  Both now start the program without a shell, as Zonos already did.
+- Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
 ## 2026-12-25 — Mel features three times faster, same bits
 
 `core_mel` multiplied every frame by the full mel filterbank, about 98% of it zeros. It now skips the zeros on

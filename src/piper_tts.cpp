@@ -243,11 +243,9 @@ static bool g_piper_espeak_init_failed = false;
 #ifdef _WIN32
 #define piper_popen _popen
 #define piper_pclose _pclose
-static const char* piper_redir = " 2>NUL";
 #else
 #define piper_popen popen
 #define piper_pclose pclose
-static const char* piper_redir = " 2>/dev/null";
 #endif
 
 // Try in-process phonemization via linked or dlopen'd libespeak-ng.
@@ -269,7 +267,10 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
         }
         g_piper_espeak_inited = true;
     }
-    espeak_SetVoiceByName(voice.c_str());
+    // Without a voice espeak crashes on the first text.
+    if (espeak_SetVoiceByName(voice.c_str()) != EE_OK &&
+        espeak_SetVoiceByName(crispasr::espeak_base_language(voice).c_str()) != EE_OK)
+        return false;
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
@@ -305,7 +306,9 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     }
     if (!dl.loaded)
         return false;
-    dl.SetVoiceByName(voice.c_str());
+    // Without a voice espeak crashes on the first text.
+    if (dl.SetVoiceByName(voice.c_str()) != 0 && dl.SetVoiceByName(crispasr::espeak_base_language(voice).c_str()) != 0)
+        return false;
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
@@ -323,27 +326,6 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     (void)out;
     return false;
 #endif
-}
-
-// popen fallback: shell out to the espeak-ng binary.
-static bool phonemize_espeak_popen(const std::string& voice, const std::string& text, std::string& out) {
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "espeak-ng -q --ipa=3 -v %s \"%s\"%s", voice.c_str(), text.c_str(), piper_redir);
-    FILE* fp = piper_popen(cmd, "r");
-    if (!fp)
-        return false;
-    out.clear();
-    char buf[256];
-    while (fgets(buf, sizeof(buf), fp)) {
-        size_t len = strlen(buf);
-        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-            len--;
-        if (!out.empty() && len > 0)
-            out += ' ';
-        out.append(buf, len);
-    }
-    piper_pclose(fp);
-    return !out.empty();
 }
 
 // Built-in English G2P (LTS rules + optional CMUdict). MIT-licensed,
@@ -460,10 +442,8 @@ static bool phonemize_espeak(const std::string& voice, const std::string& text, 
         crispasr::strip_espeak_lang_markers(out); // #169
         return true;
     }
-    if (phonemize_espeak_popen(voice, text, out)) {
-        crispasr::strip_espeak_lang_markers(out); // #169
+    if (crispasr::phonemize_espeak_popen(voice, text, out))
         return true;
-    }
     return phonemize_builtin(voice, text, out);
 }
 
@@ -1953,8 +1933,8 @@ static bool hifigan_decode(piper_tts_context* pctx,
     ggml_tensor* probe_mrf_last = ggml_cont(gc, x);
     ggml_set_name(probe_mrf_last, "probe_mrf_last");
 
-    // Final: LeakyReLU → conv_post → tanh
-    x = ggml_leaky_relu(gc, x, 0.1f, false);
+    // Final: LeakyReLU → conv_post → tanh. This slope is 0.01 in piper's ONNX files, not 0.1.
+    x = ggml_leaky_relu(gc, x, 0.01f, false);
     x = conv1d_cf(gc, x, w.dec_conv_post_w, nullptr, 1, 3, 1);
     x = ggml_tanh(gc, x);
 
@@ -2516,8 +2496,15 @@ int piper_tts_synthesize_phonemes(struct piper_tts_context* ctx, const char* ipa
 }
 
 void piper_tts_set_language(struct piper_tts_context* ctx, const char* espeak_voice) {
-    if (ctx && espeak_voice)
-        ctx->espeak_voice = espeak_voice;
+    if (!ctx || !espeak_voice)
+        return;
+    // "en" is British to espeak: keep the accent a voice was trained with unless another one is named.
+    const std::string wanted = espeak_voice, base = crispasr::espeak_base_language(wanted);
+    const bool region = wanted != base && wanted != base + "-" + base;
+    if (!region && base == crispasr::espeak_base_language(ctx->hp.espeak_voice))
+        ctx->espeak_voice = ctx->hp.espeak_voice;
+    else
+        ctx->espeak_voice = wanted;
 }
 
 void piper_tts_set_noise_scale(struct piper_tts_context* ctx, float v) {

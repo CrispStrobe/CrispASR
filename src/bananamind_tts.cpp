@@ -415,7 +415,8 @@ static bool load_model(bananamind_tts_context* ctx, const char* path) {
     hp.voc_hp.model_in_dim = hp.n_mels;
     hp.voc_hp.upsample_initial_ch = (int)core_gguf::kv_u32(meta, "bananamind_tts.voc_initial_channels", 256);
     hp.voc_hp.leaky_relu_slope = core_gguf::kv_f32(meta, "bananamind_tts.voc_leaky_relu_slope", 0.1f);
-    hp.voc_hp.normalize_before = false; // BananaMind vocoder has no normalization
+    hp.voc_hp.final_leaky_relu_slope = hp.voc_hp.leaky_relu_slope; // unlike HiFi-GAN's own code
+    hp.voc_hp.normalize_before = false;                            // BananaMind vocoder has no normalization
 
     // Read vocoder array params from GGUF KV
     auto read_u32_array = [&](const char* key, std::vector<int>& out, std::vector<int> fallback) {
