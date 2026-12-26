@@ -2,8 +2,8 @@
 //
 // C[M,N] = alpha * op(A)[M,K] * op(B)[K,N], all row-major, the arguments in the order of cblas_sgemm. Apple's Accelerate
 // where the including file is built with it, else the tiles of core/cpu_packed_conv1d.h: AVX-512, AVX2 or NEON, on all
-// cores if the product is large. Every value adds its K products one by one in F32 like the plain loop, so without alpha
-// the bits are the same as those of `s = 0; for k: s += a * b`.
+// cores if the product is large. Every value adds its K products one by one in F32 like the plain loop, with fused
+// multiply-adds where the CPU has them: the bits of `s = 0; for k: s = fma(a, b, s)`, twice as fast as without.
 //
 // available() is false on other CPUs; callers keep their loops for these.
 #pragma once
@@ -39,6 +39,7 @@ static inline void tiles(bool trans_a, bool trans_b, int M, int N, int K, float 
     core_cpu_conv1d::PackedConv1d b; // N output channels, K input channels, one tap
     b.isa = core_cpu_conv1d::best_isa();
     b.width = core_cpu_conv1d::isa_width(b.isa);
+    b.use_fused();
     const int W = b.width;
     const int columns = (N + W - 1) / W * W; // the last block is filled up with zeros
     b.kernel = 1;

@@ -1,12 +1,14 @@
-## 2026-12-26 — HTDemucs, Piper, MeloTTS, FastPitch, BananaMind, Kokoro and SpeechT5 faster on CPUs without Accelerate
+## 2026-12-26 — Source separation, voice conversion and seven voices faster on CPUs without Accelerate
 
 Several models with hand-written CPU code called Accelerate's matrix product on Macs and ran plain loops elsewhere. They now
-share `core/cpu_gemm.h`: Accelerate, or our tiles for AVX-512, AVX2 and NEON, with the bits of the plain loop. One thread
-does 25 to 45 billion multiply-adds per second with it, the loops did 2. 4 vCPUs, whole command, old and new in turns:
+share `core/cpu_gemm.h`: Accelerate, or our tiles for AVX-512, AVX2 and NEON. One thread does 25 billion multiply-adds per second
+and more with it, the loops did 2. 4 vCPUs, whole command, old and new in turns:
 
 | | Before | Now |
 |---|---|---|
+| Mel-Band RoFormer F16, vocals of 11 s of audio | not done after 500 s | 43 s |
 | HTDemucs Q4_K, stems of 11 s of audio | 120–124 s | 10.8 s |
+| MeanVC 2 Q4_K, 1.6 s of speech (conversion alone) | 2.1 s | 0.25 s |
 | Piper en_US lessac medium, 9 s of speech | 4.3–4.5 s | 0.9 s |
 | MeloTTS en v2, 9 s of speech | 6.0–6.4 s | 3.3–3.4 s |
 | FastPitch Q8_0, 12 s of speech | 3.9–4.1 s | 1.8–2.0 s |
@@ -17,6 +19,10 @@ does 25 to 45 billion multiply-adds per second with it, the loops did 2. 4 vCPUs
 - **HTDemucs**: with the matrix product alone 18 s and the same samples. Its fused ggml graph is faster still (53 s of audio:
   54 against 84 s, 0.8 GiB both), so it is the default now without Accelerate. The stems differ from those of the old path by
   ten 16-bit steps at most (72 dB). `CRISPASR_HTDEMUCS_GGML=0` brings the old path back.
+- **Mel-Band RoFormer**: products, softmax and GELU in SIMD, the mask estimator and the band split on all threads. Builds
+  with OpenBLAS had fast products already. Its fused graph (`CRISPASR_MELBAND_FUSED=1`) takes 34 s but 2.4 GB instead of 0.8,
+  so it stays off on CPUs. Both paths agree within one 16-bit step.
+- **MeanVC 2**: products, and the inverse STFT of `core/istft.h`, which every Vocos model shares. 76 dB to the old output.
 - **Piper**: 80 % of the time was in the WaveNets of its flow, plain loops on every platform, Macs included. Now they
   use the tiled convolution (`conv1d_same`): 1.2 to 0.045 s per sentence.
 - **MeloTTS**: 90 % is the vocoder. ggml transposed every input, gathered the taps of every frame and transposed back.

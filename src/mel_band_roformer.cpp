@@ -31,8 +31,11 @@
 #include "core/gguf_loader.h"      // core_gguf::{open_metadata,kv_u32,load_weights}
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (Change 176, htdemucs pattern)
 #include "core/istft.h"            // core_istft::istft (torch center=True match)
-#include "core/parallel_for.h"     // core_parallel::for_each_chunk
-#include "core/wav_reader.h"       // crispasr::core::read_wav_mono_pcm16 (Change 176 parity)
+#include "core/cpu_convnext.h"
+#include "core/cpu_gemm.h"
+#include "core/cpu_softmax.h"
+#include "core/parallel_for.h" // core_parallel::for_each_chunk
+#include "core/wav_reader.h"   // crispasr::core::read_wav_mono_pcm16 (Change 176 parity)
 
 // BLAS for the linear() SGEMM. #296: the forward is ~264 GFLOP of matmul; without
 // a BLAS backend linear() falls back to a scalar loop that took ~24 min on an 11s
@@ -62,6 +65,7 @@ extern "C" void openblas_set_num_threads(int);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
@@ -471,17 +475,33 @@ bool ref_get(core_gguf::WeightLoad& rw, const char* name, std::vector<float>& ou
 // chunks, RMSNorm each, project to `dim` via the band's Linear, stack ->
 // (T, num_bands, dim). Returns false if any band weight is missing. Contiguous
 // per-band because freq_indices is band-major (see the PLAN band-layout note).
+// fn(band, mutex) for every band, on several threads. Reads weights under the mutex. False if a call returned false.
+template <typename F> bool for_each_band(int nb, int n_threads, uint64_t work_per_band, F&& fn) {
+    std::atomic<bool> ok{true};
+    std::mutex reading;
+    core_parallel::for_each_chunk_work(nb, n_threads, work_per_band, 1u << 20, [&](int b0, int b1) {
+        for (int b = b0; b < b1 && ok.load(std::memory_order_relaxed); b++)
+            if (!fn(b, reading))
+                ok.store(false, std::memory_order_relaxed);
+    });
+    return ok.load();
+}
+
 bool band_split_cpu(core_gguf::WeightLoad& mw, const std::vector<float>& gathered, const std::vector<int>& band_width,
-                    int T, int dim, std::vector<float>& out) {
+                    int T, int dim, std::vector<float>& out, int n_threads) {
     const int nb = (int)band_width.size();
     out.assign((size_t)T * nb * dim, 0.0f);
-    std::vector<float> gamma, wt, bias, x;
-    for (int b = 0; b < nb; b++) {
+    const uint64_t work = (uint64_t)dim * (gathered.size() / nb);
+    return for_each_band(nb, n_threads, work, [&](int b, std::mutex& reading) {
+        std::vector<float> gamma, wt, bias, x;
         const int din = band_width[b];
         const std::string pre = "band_split.to_features." + std::to_string(b);
-        if (!read_f32(mw, pre + ".0.gamma", gamma) || !read_f32(mw, pre + ".1.weight", wt) ||
-            !read_f32(mw, pre + ".1.bias", bias))
-            return false;
+        {
+            std::lock_guard<std::mutex> lock(reading);
+            if (!read_f32(mw, pre + ".0.gamma", gamma) || !read_f32(mw, pre + ".1.weight", wt) ||
+                !read_f32(mw, pre + ".1.bias", bias))
+                return false;
+        }
         // column offset of band b within the gathered feature axis.
         int off = 0;
         for (int j = 0; j < b; j++)
@@ -502,8 +522,8 @@ bool band_split_cpu(core_gguf::WeightLoad& mw, const std::vector<float>& gathere
                 o[oi] = (float)acc;
             }
         }
-    }
-    return true;
+        return true;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -870,41 +890,57 @@ static bool mbr_layer_graph(mel_band_roformer_context* ctx, int L, bool is_time,
     ggml_free(gctx);
     return true;
 }
+bool have_gemm() {
+#if defined(HAVE_BLAS)
+    return true;
+#else
+    return core_cpu_gemm::available();
+#endif
+}
+
+// C[M,N] = alpha * A[M,K] * op(B)[K,N], row-major, on one thread: the band and time loops run in parallel
+void gemm(bool trans_b, int M, int N, int K, float alpha, const float* A, const float* B, int ldb, float* C) {
+#if defined(HAVE_BLAS)
+    cblas_sgemm(CblasRowMajor, CblasNoTrans, trans_b ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, K, B, ldb, 0.0f, C,
+                N);
+#else
+    core_cpu_gemm::run(false, trans_b, M, N, K, alpha, A, K, B, ldb, C, N, /*n_threads=*/1);
+#endif
+}
+
 void linear(const std::vector<float>& x, int T, int din, const std::vector<float>& W, const std::vector<float>* bias,
             int dout, std::vector<float>& y) {
     y.assign((size_t)T * dout, 0.0f);
-#if defined(HAVE_BLAS)
-    // y = x @ W^T (x is T x din row-major, W is dout x din row-major). This SGEMM
-    // is ~264 GFLOP for a full clip and is the entire reason --separate was fast
-    // on macOS (Accelerate) but "hung" for ~24 min elsewhere (#296) — route it
-    // through cblas on every platform that has a BLAS.
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, dout, din, 1.0f, x.data(), din, W.data(), din, 0.0f,
-                y.data(), dout);
-    if (bias)
-        for (int t = 0; t < T; t++)
-            for (int o = 0; o < dout; o++)
-                y[(size_t)t * dout + o] += (*bias)[o];
-#else
-    // No-BLAS fallback: float (not double) accumulation — the torch reference is
-    // float32, so this matches it and vectorizes; still far slower than a BLAS.
-    for (int t = 0; t < T; t++) {
-        const float* xr = x.data() + (size_t)t * din;
-        float* yr = y.data() + (size_t)t * dout;
-        for (int o = 0; o < dout; o++) {
-            float acc = bias ? (*bias)[o] : 0.0f;
-            const float* wr = W.data() + (size_t)o * din;
-            for (int i = 0; i < din; i++)
-                acc += wr[i] * xr[i];
-            yr[o] = acc;
+    if (have_gemm()) {
+        // y = x @ W^T (x is T x din row-major, W is dout x din row-major). This SGEMM
+        // is ~264 GFLOP for a full clip and is the entire reason --separate was fast
+        // on macOS (Accelerate) but "hung" for ~24 min elsewhere (#296) — route it
+        // through cblas on every platform that has a BLAS.
+        gemm(true, T, dout, din, 1.0f, x.data(), W.data(), din, y.data());
+        if (bias)
+            for (int t = 0; t < T; t++)
+                for (int o = 0; o < dout; o++)
+                    y[(size_t)t * dout + o] += (*bias)[o];
+    } else {
+        // No-BLAS fallback: float (not double) accumulation — the torch reference is
+        // float32, so this matches it and vectorizes; still far slower than a BLAS.
+        for (int t = 0; t < T; t++) {
+            const float* xr = x.data() + (size_t)t * din;
+            float* yr = y.data() + (size_t)t * dout;
+            for (int o = 0; o < dout; o++) {
+                float acc = bias ? (*bias)[o] : 0.0f;
+                const float* wr = W.data() + (size_t)o * din;
+                for (int i = 0; i < din; i++)
+                    acc += wr[i] * xr[i];
+                yr[o] = acc;
+            }
         }
     }
-#endif
 }
 
 // Exact GELU (nn.GELU default, erf form): 0.5*x*(1+erf(x/sqrt2)).
 void gelu_erf_inplace(std::vector<float>& v) {
-    for (auto& x : v)
-        x = 0.5f * x * (1.0f + std::erf(x * 0.70710678118654752440f));
+    core_cpu_convnext::gelu_erf(v.data(), v.data(), (int64_t)v.size());
 }
 
 // RMSNorm each of T rows of width dim, in place.
@@ -913,25 +949,28 @@ void rms_rows(std::vector<float>& x, int T, int dim, const std::vector<float>& g
         rms_norm_inplace(x.data() + (size_t)t * dim, dim, gamma.data());
 }
 
-// Adjacent-pair RoPE (rotary_embedding_torch: theta=10000, dim=dim_head, full
-// rotation) applied to one head's [T, dim_head] slice in place. inv_freq[i] =
-// theta^-(2i/dim_head); pair (2i,2i+1) rotated by angle m*inv_freq[i].
-void rope_head(float* qh, int T, int dim_head) {
+// Adjacent-pair RoPE (rotary_embedding_torch: theta=10000, dim=dim_head, full rotation) applied to the [T, dim_head]
+// slices of `count` heads in place: pair (2i,2i+1) of row m rotated by angle m * theta^-(2i/dim_head).
+void rope_heads(float* x, int count, int T, int dim_head) {
     const int half = dim_head / 2;
-    std::vector<double> inv_freq((size_t)half);
+    std::vector<double> c((size_t)T * half), s((size_t)T * half);
     for (int i = 0; i < half; i++) {
-        inv_freq[i] = std::pow(10000.0, -(double)(2 * i) / (double)dim_head);
-    }
-    for (int m = 0; m < T; m++) {
-        float* row = qh + (size_t)m * dim_head;
-        for (int i = 0; i < half; i++) {
-            const double ang = (double)m * inv_freq[i];
-            const double c = std::cos(ang), s = std::sin(ang);
-            const float a = row[2 * i], b = row[2 * i + 1];
-            row[2 * i] = (float)(a * c - b * s);
-            row[2 * i + 1] = (float)(b * c + a * s);
+        const double inv_freq = std::pow(10000.0, -(double)(2 * i) / (double)dim_head);
+        for (int m = 0; m < T; m++) {
+            c[(size_t)m * half + i] = std::cos((double)m * inv_freq);
+            s[(size_t)m * half + i] = std::sin((double)m * inv_freq);
         }
     }
+    for (int h = 0; h < count; h++, x += (size_t)T * dim_head)
+        for (int m = 0; m < T; m++) {
+            float* row = x + (size_t)m * dim_head;
+            const double *cr = c.data() + (size_t)m * half, *sr = s.data() + (size_t)m * half;
+            for (int i = 0; i < half; i++) {
+                const float a = row[2 * i], b = row[2 * i + 1];
+                row[2 * i] = (float)(a * cr[i] - b * sr[i]);
+                row[2 * i + 1] = (float)(b * cr[i] + a * sr[i]);
+            }
+        }
 }
 
 // One RoFormer block (attention + FFN, both pre-RMSNorm, residual) over a
@@ -971,7 +1010,8 @@ bool roformer_block(const RoformerBlockW& w, std::vector<float>& x, int T, int d
     std::vector<float> qkv;
     linear(xn, T, dim, qkv_w, nullptr, inner * 3, qkv); // (T, 3*inner)
     // split into per-head q,k,v: index (qkv*heads + h)*dim_head + d
-    std::vector<float> q(inner * T), k(inner * T), v(inner * T); // per head contiguous: [h][T][dh]
+    std::vector<float> qk(2 * (size_t)inner * T), v(inner * T); // per head contiguous: [h][T][dh], q then k
+    float *q = qk.data(), *k = q + (size_t)inner * T;
     for (int t = 0; t < T; t++)
         for (int h = 0; h < heads; h++)
             for (int d = 0; d < dim_head; d++) {
@@ -980,74 +1020,57 @@ bool roformer_block(const RoformerBlockW& w, std::vector<float>& x, int T, int d
                 k[((size_t)h * T + t) * dim_head + d] = qkv[(size_t)t * inner * 3 + 1 * inner + col];
                 v[((size_t)h * T + t) * dim_head + d] = qkv[(size_t)t * inner * 3 + 2 * inner + col];
             }
-    for (int h = 0; h < heads; h++) {
-        rope_head(q.data() + (size_t)h * T * dim_head, T, dim_head);
-        rope_head(k.data() + (size_t)h * T * dim_head, T, dim_head);
-    }
+    rope_heads(qk.data(), 2 * heads, T, dim_head);
     // attention per head, scale = dim_head^-0.5, full (no mask).
     const float scale = 1.0f / std::sqrt((float)dim_head);
     std::vector<float> attn(inner * T, 0.0f); // [h][T][dh] like q
-#if defined(HAVE_BLAS)
-    // #296: per head, S = scale * Q_h @ K_h^T (T x T) -> softmax rows -> O_h =
-    // S @ V_h (T x dim_head). Two SGEMMs replace the scalar O(T^2*dim_head) triple
-    // loop that dominated run_time; softmax stays in float (matches the reference).
-    std::vector<float> S((size_t)T * T);
-    for (int h = 0; h < heads; h++) {
-        const float* qh = q.data() + (size_t)h * T * dim_head;
-        const float* kh = k.data() + (size_t)h * T * dim_head;
-        const float* vh = v.data() + (size_t)h * T * dim_head;
-        float* oh = attn.data() + (size_t)h * T * dim_head;
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, T, dim_head, scale, qh, dim_head, kh, dim_head, 0.0f,
-                    S.data(), T);
-        for (int m = 0; m < T; m++) {
-            float* sr = S.data() + (size_t)m * T;
-            float mx = -1e30f;
-            for (int n = 0; n < T; n++)
-                if (sr[n] > mx)
-                    mx = sr[n];
-            float sum = 0.0f;
-            for (int n = 0; n < T; n++) {
-                sr[n] = std::exp(sr[n] - mx);
-                sum += sr[n];
+    if (have_gemm()) {
+        // #296: per head, S = scale * Q_h @ K_h^T (T x T) -> softmax rows -> O_h =
+        // S @ V_h (T x dim_head). Two SGEMMs replace the scalar O(T^2*dim_head) triple
+        // loop that dominated run_time; softmax stays in float (matches the reference).
+        std::vector<float> S((size_t)T * T);
+        for (int h = 0; h < heads; h++) {
+            const float* qh = q + (size_t)h * T * dim_head;
+            const float* kh = k + (size_t)h * T * dim_head;
+            const float* vh = v.data() + (size_t)h * T * dim_head;
+            float* oh = attn.data() + (size_t)h * T * dim_head;
+            gemm(true, T, T, dim_head, scale, qh, kh, dim_head, S.data());
+            for (int m = 0; m < T; m++) {
+                core_cpu_softmax::softmax(S.data() + (size_t)m * T, T);
             }
-            const float inv = 1.0f / sum;
-            for (int n = 0; n < T; n++)
-                sr[n] *= inv;
+            gemm(false, T, dim_head, T, 1.0f, S.data(), vh, dim_head, oh);
         }
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, T, dim_head, T, 1.0f, S.data(), T, vh, dim_head, 0.0f,
-                    oh, dim_head);
-    }
-#else
-    std::vector<float> scores(T);
-    for (int h = 0; h < heads; h++) {
-        const float* qh = q.data() + (size_t)h * T * dim_head;
-        const float* kh = k.data() + (size_t)h * T * dim_head;
-        const float* vh = v.data() + (size_t)h * T * dim_head;
-        float* oh = attn.data() + (size_t)h * T * dim_head;
-        for (int m = 0; m < T; m++) {
-            float mx = -1e30f;
-            for (int n = 0; n < T; n++) {
-                float dot = 0.0f;
-                for (int d = 0; d < dim_head; d++)
-                    dot += qh[(size_t)m * dim_head + d] * kh[(size_t)n * dim_head + d];
-                scores[n] = dot * scale;
-                if (scores[n] > mx)
-                    mx = scores[n];
-            }
-            float sum = 0.0f;
-            for (int n = 0; n < T; n++) {
-                scores[n] = std::exp(scores[n] - mx);
-                sum += scores[n];
-            }
-            for (int d = 0; d < dim_head; d++) {
-                float acc = 0.0f;
-                for (int n = 0; n < T; n++)
-                    acc += scores[n] * vh[(size_t)n * dim_head + d];
-                oh[(size_t)m * dim_head + d] = acc / sum;
+    } else {
+        std::vector<float> scores(T);
+        for (int h = 0; h < heads; h++) {
+            const float* qh = q + (size_t)h * T * dim_head;
+            const float* kh = k + (size_t)h * T * dim_head;
+            const float* vh = v.data() + (size_t)h * T * dim_head;
+            float* oh = attn.data() + (size_t)h * T * dim_head;
+            for (int m = 0; m < T; m++) {
+                float mx = -1e30f;
+                for (int n = 0; n < T; n++) {
+                    float dot = 0.0f;
+                    for (int d = 0; d < dim_head; d++)
+                        dot += qh[(size_t)m * dim_head + d] * kh[(size_t)n * dim_head + d];
+                    scores[n] = dot * scale;
+                    if (scores[n] > mx)
+                        mx = scores[n];
+                }
+                float sum = 0.0f;
+                for (int n = 0; n < T; n++) {
+                    scores[n] = std::exp(scores[n] - mx);
+                    sum += scores[n];
+                }
+                for (int d = 0; d < dim_head; d++) {
+                    float acc = 0.0f;
+                    for (int n = 0; n < T; n++)
+                        acc += scores[n] * vh[(size_t)n * dim_head + d];
+                    oh[(size_t)m * dim_head + d] = acc / sum;
+                }
             }
         }
     }
-#endif
     // per-head gating: out[t,h,:] *= sigmoid(gates[t,h]); gates = xn @ gate_w.T + b
     std::vector<float> gates;
     linear(xn, T, dim, gate_w, &gate_b, heads, gates); // (T, heads)
@@ -1190,18 +1213,22 @@ bool run_freq(core_gguf::WeightLoad& mw, int L, std::vector<float>& x, int T, in
 // 2*din) then GLU(-1) -> din. Concat over bands -> (T, sum(din)) = mask_raw.
 // x is the post-stack (T, nb, dim).
 bool mask_estimator(core_gguf::WeightLoad& mw, const std::vector<float>& x, int T, int nb, int dim,
-                    const std::vector<int>& band_width, std::vector<float>& mask_raw) {
+                    const std::vector<int>& band_width, std::vector<float>& mask_raw, int n_threads) {
     int total = 0;
     for (int w : band_width)
         total += w;
     mask_raw.assign((size_t)T * total, 0.0f);
-    std::vector<float> w0, b0, w2, b2, w4, b4, in, h;
-    for (int b = 0; b < nb; b++) {
+    const uint64_t work = (uint64_t)T * dim * dim; // at least: the hidden layers are wider
+    return for_each_band(nb, n_threads, work, [&](int b, std::mutex& reading) {
+        std::vector<float> w0, b0, w2, b2, w4, b4, in;
         const std::string pre = "mask_estimators.0.to_freqs." + std::to_string(b) + ".0.";
-        if (!read_f32(mw, pre + "0.weight", w0) || !read_f32(mw, pre + "0.bias", b0) ||
-            !read_f32(mw, pre + "2.weight", w2) || !read_f32(mw, pre + "2.bias", b2) ||
-            !read_f32(mw, pre + "4.weight", w4) || !read_f32(mw, pre + "4.bias", b4))
-            return false;
+        {
+            std::lock_guard<std::mutex> lock(reading);
+            if (!read_f32(mw, pre + "0.weight", w0) || !read_f32(mw, pre + "0.bias", b0) ||
+                !read_f32(mw, pre + "2.weight", w2) || !read_f32(mw, pre + "2.bias", b2) ||
+                !read_f32(mw, pre + "4.weight", w4) || !read_f32(mw, pre + "4.bias", b4))
+                return false;
+        }
         const int din2 = (int)b4.size(); // 2*din
         const int hid = (int)b0.size();  // 1536
         const int din = din2 / 2;        // band width
@@ -1228,8 +1255,8 @@ bool mask_estimator(core_gguf::WeightLoad& mw, const std::vector<float>& x, int 
             for (int i = 0; i < din; i++)
                 mr[i] = er[i] * (float)(1.0 / (1.0 + std::exp(-(double)er[i + din])));
         }
-    }
-    return true;
+        return true;
+    });
 }
 
 // FFT-based inverse STFT for a power-of-2 n_fft. Numerically equivalent to
@@ -1588,7 +1615,7 @@ bool run_forward(mel_band_roformer_context* ctx, const std::vector<std::vector<f
             bs_ok = band_split_graph(ctx, gathered, T, x);
             lap("band_split(graph)");
         } else {
-            bs_ok = band_split_cpu(ctx->weights, gathered, ctx->band_width, T, dim, x);
+            bs_ok = band_split_cpu(ctx->weights, gathered, ctx->band_width, T, dim, x, ctx->params.n_threads);
             lap("band_split");
         }
         if (!bs_ok)
@@ -1632,7 +1659,7 @@ bool run_forward(mel_band_roformer_context* ctx, const std::vector<std::vector<f
             fprintf(stderr, "  [mbr-prof] run_time(all)  %7.0f ms\n  [mbr-prof] run_freq(all)  %7.0f ms\n", t_time,
                     t_freq);
         tick = clk::now();
-        if (!mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, mask_raw))
+        if (!mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, mask_raw, ctx->params.n_threads))
             return false;
         lap("mask_est");
     } // else: per-layer graph / CPU reference path
@@ -1873,7 +1900,8 @@ int mel_band_roformer_parity(const char* model_gguf, const char* audio_wav, int 
             n_freqs, channels, ctx->freq_indices.size());
 
     std::vector<float> cpu_out, graph_out;
-    const bool cpu_ok = band_split_cpu(ctx->weights, gathered, ctx->band_width, T, hp.dim, cpu_out);
+    const bool cpu_ok =
+        band_split_cpu(ctx->weights, gathered, ctx->band_width, T, hp.dim, cpu_out, ctx->params.n_threads);
     const bool graph_ok = band_split_graph(ctx, gathered, T, graph_out);
     if (!cpu_ok || !graph_ok) {
         fprintf(stderr, "mbr_parity: band-split failed (cpu=%d graph=%d)\n", cpu_ok ? 1 : 0, graph_ok ? 1 : 0);
@@ -1969,7 +1997,8 @@ int mel_band_roformer_parity(const char* model_gguf, const char* audio_wav, int 
             for (int L = 0; L < hp.depth && cpu_chain_ok; L++)
                 cpu_chain_ok = run_time(ctx->weights, L, x, T, nb, dim, heads, dim_head, ctx->params.n_threads) &&
                                run_freq(ctx->weights, L, x, T, nb, dim, heads, dim_head, ctx->params.n_threads);
-            cpu_chain_ok = cpu_chain_ok && mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, cpu_mask);
+            cpu_chain_ok = cpu_chain_ok && mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, cpu_mask,
+                                                          ctx->params.n_threads);
         }
         const bool fused_ok = mbr_fused_graph(ctx, gathered, T, fused_mask);
         if (cpu_chain_ok && fused_ok)
@@ -2103,7 +2132,7 @@ int mel_band_roformer_diff(const char* model_gguf, const char* ref_gguf, const c
         int64_t nn = 0;
         if (ref_get(rw, "band_gathered", ref_bg_in, nn)) {
             std::vector<float> bso;
-            if (band_split_cpu(ctx->weights, ref_bg_in, ctx->band_width, T, hp.dim, bso)) {
+            if (band_split_cpu(ctx->weights, ref_bg_in, ctx->band_width, T, hp.dim, bso, ctx->params.n_threads)) {
                 std::vector<float> ref_bso;
                 int64_t mm = 0;
                 if (ref_get(rw, "band_split_out", ref_bso, mm))
@@ -2125,7 +2154,7 @@ int mel_band_roformer_diff(const char* model_gguf, const char* ref_gguf, const c
         int64_t nn = 0;
         if (ref_get(rw, "band_gathered", ref_bg_in, nn)) {
             std::vector<float> cpu_out, graph_out;
-            if (band_split_cpu(ctx->weights, ref_bg_in, ctx->band_width, T, hp.dim, cpu_out) &&
+            if (band_split_cpu(ctx->weights, ref_bg_in, ctx->band_width, T, hp.dim, cpu_out, ctx->params.n_threads) &&
                 band_split_graph(ctx, ref_bg_in, T, graph_out)) {
                 report("band_split_graph", graph_out, cpu_out);
             } else {
@@ -2221,7 +2250,7 @@ int mel_band_roformer_diff(const char* model_gguf, const char* ref_gguf, const c
                      run_freq(ctx->weights, L, x, T, nb, dim, hp.heads, hp.dim_head, ctx->params.n_threads);
             }
             std::vector<float> mr;
-            if (ok && mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, mr))
+            if (ok && mask_estimator(ctx->weights, x, T, nb, dim, ctx->band_width, mr, ctx->params.n_threads))
                 report("mask_raw", mr, ref_mr);
             else
                 fprintf(stderr, "  mask_raw: SKIP (a weight was missing)\n");
@@ -2321,6 +2350,6 @@ int mel_band_roformer_diff(const char* model_gguf, const char* ref_gguf, const c
 
 namespace mel_band_roformer_test {
 void test_rope_head(float* qh, int T, int dim_head) {
-    rope_head(qh, T, dim_head);
+    rope_heads(qh, 1, T, dim_head);
 }
 } // namespace mel_band_roformer_test

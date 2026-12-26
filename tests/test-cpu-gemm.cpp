@@ -1,10 +1,12 @@
-// core_cpu_gemm (the matrix product of the models without a ggml graph) against the plain loop, bit for bit.
+// core_cpu_gemm (the matrix product of the models without a ggml graph) against the plain loop with the same
+// kind of multiply-add, bit for bit.
 
 #include "core/cpu_gemm.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <random>
 #include <vector>
@@ -31,6 +33,7 @@ std::vector<float> noise(size_t n, unsigned seed) {
 } // namespace
 
 TEST_CASE("cpu_gemm: the bits of the plain loop for every shape, order and stride", "[unit][core][cpu_gemm]") {
+    const bool fused = core_cpu_conv1d::fused_available(core_cpu_conv1d::best_isa());
     for (const shape& s : shapes)
         for (const bool ta : {false, true})
             for (const bool tb : {false, true})
@@ -45,9 +48,11 @@ TEST_CASE("cpu_gemm: the bits of the plain loop for every shape, order and strid
                         for (int m = 0; m < s.M; m++)
                             for (int n = 0; n < s.N; n++) {
                                 float sum = 0;
-                                for (int k = 0; k < s.K; k++)
-                                    sum += A[ta ? (size_t)k * lda + m : (size_t)m * lda + k] *
-                                           B[tb ? (size_t)n * ldb + k : (size_t)k * ldb + n];
+                                for (int k = 0; k < s.K; k++) {
+                                    const float a = A[ta ? (size_t)k * lda + m : (size_t)m * lda + k];
+                                    const float b = B[tb ? (size_t)n * ldb + k : (size_t)k * ldb + n];
+                                    sum = fused ? std::fma(a, b, sum) : sum + a * b;
+                                }
                                 want[(size_t)m * ldc + n] = alpha * sum;
                             }
                         for (const int threads : {1, 3}) {

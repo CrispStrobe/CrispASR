@@ -8211,6 +8211,15 @@ catch_discover_tests(test-cpu-conv1d-op
     PROPERTIES LABELS "unit;core"
 )
 
+# ─── test-cpu-softmax — softmax of a row of attention scores ─
+add_executable(test-cpu-softmax test-cpu-softmax.cpp)
+target_include_directories(test-cpu-softmax PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-softmax PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-cpu-softmax
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
 # ─── test-cpu-adain — adaptive instance norm of (C, T) tensors as one operation ─
 add_executable(test-cpu-adain test-cpu-adain.cpp)
 target_include_directories(test-cpu-adain PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
