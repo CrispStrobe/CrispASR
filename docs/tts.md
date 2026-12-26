@@ -1379,7 +1379,8 @@ second companion `pokka-ja-sudachi.gguf` (~193 MB, same repo, `CRISPASR_POKKA_JA
 the dictionary; without it the readings follow pyopenjtalk-plus with `use_sudachi_kanji_yomi=False` (1.7 % of
 sentences differ). Both companions load only on the first Japanese text. Library users (C API sessions and every binding)
 pass each companion with `set_codec_path` (`crispasr_session_set_codec_path`), or use the variables / sibling
-files; only the CLI downloads. Streaming (`--tts-stream`, `crispasr_session_synthesize_streaming`, or
+files; only the CLI downloads. On an NVIDIA T4 (CUDA), Mini Q8_0 synthesizes at RTF 0.05 and the 421M Pokka at 0.09-0.11 (CPU: 0.17 and
+0.56-0.65); GPU and CPU audio transcribe identically ([measurements](pokka/PLAN.md)). Streaming (`--tts-stream`, `crispasr_session_synthesize_streaming`, or
 `pokka_tts_synthesize_stream` in the library) follows upstream's `stream()`: the vocoder runs as the frames are
 generated and audio arrives in 0.32 s blocks, the first after 3 frames (example: first audio 3.4 s into a
 31 s CPU run); language and voice are settled once for the whole text, and upstream's streaming silence trimmer

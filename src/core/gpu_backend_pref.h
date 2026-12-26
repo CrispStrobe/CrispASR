@@ -235,7 +235,7 @@ inline ggml_backend_t crispasr_init_gpu_backend_any() {
 
     for (size_t i = 0; i < ggml_backend_dev_count(); ++i)
         crispasr_prepare_gpu_device(ggml_backend_dev_get(i));
-    return ggml_backend_init_best();
+    return core_cpu_backend::round_activations(ggml_backend_init_best());
 }
 
 // Without a usable GPU the result is a CPU backend of its own, not the caller's

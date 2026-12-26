@@ -47,6 +47,10 @@ check() {
     done
     if [ "$variant" = single-thread ]; then # note binding without a session
         node tests/test-wasm-piano.cjs ./$js
+        em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Isrc -Iggml/include tests/test-wasm-rounding.cpp \
+            build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1 \
+            -o build-wasm/test-wasm-rounding.cjs
+        node build-wasm/test-wasm-rounding.cjs
     fi
     mkdir -p "wasm-out/$variant"
     cp $js $wasm "wasm-out/$variant/"

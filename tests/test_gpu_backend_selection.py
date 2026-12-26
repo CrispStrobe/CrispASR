@@ -41,6 +41,7 @@ namespace core_cpu_backend {
 inline Backend* init() { return &cpu; }
 inline bool is_cpu(Backend* b) { return b == &cpu; }
 inline void set_n_threads(Backend*, int) {}
+inline Backend* round_activations(Backend* b) { return b; }
 }
 size_t ggml_backend_dev_count() { ++enumerations; return devices.size(); }
 Device* ggml_backend_dev_get(size_t i) { return devices.at(i); }
