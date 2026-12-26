@@ -35,11 +35,13 @@
 
 #include "bark_tts.h"
 #include "core/gguf_loader.h"
+#include "core/lstm.h"
 #include "core/wordpiece.h"
 #include "core/attention.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
+#include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
@@ -53,8 +55,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
 
@@ -233,6 +237,7 @@ struct bark_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
 
     ggml_backend_sched_t sched = nullptr;
@@ -247,6 +252,8 @@ struct bark_context {
             ggml_free(ctx_w);
         if (buf_w)
             core_gguf::release_weight_buffer(buf_w);
+        if (buf_plain)
+            core_gguf::release_weight_buffer(buf_plain);
         if (backend && backend != backend_cpu)
             ggml_backend_free(backend);
         if (backend_cpu)
@@ -1339,107 +1346,104 @@ static std::vector<int32_t> generate_coarse(bark_context* ctx, const std::vector
 
     const int n_h = (int)hp.n_head;
     const int hd = (int)hp.n_embd / n_h;
-    const int max_semantic_ctx = 256;
-    (void)0; // sliding_window=60 used in full implementation
+    const int n_cb = (int)pp.n_coarse_codebooks;
+    const int semantic_window = 256;    // semantic tokens in front of the coarse ones, padded on the right
+    const int max_coarse_history = 630; // most coarse tokens given as context
+    const int window_steps = 60;        // tokens generated before the context moves on
+    const int max_semantic_history = (int)std::floor(max_coarse_history / semantic_to_coarse_ratio);
 
-    // Build semantic token sequence with padding
-    std::vector<int32_t> semantic_padded(max_semantic_ctx, (int32_t)pp.coarse_semantic_pad_token);
-    int sem_len = std::min((int)semantic_tokens.size(), max_semantic_ctx);
-    for (int i = 0; i < sem_len; i++) {
-        semantic_padded[(size_t)(max_semantic_ctx - sem_len + i)] = semantic_tokens[(size_t)i];
-    }
-
-    // Coarse generation: slide through semantic tokens in windows
-    std::vector<int32_t> coarse_out;
-    coarse_out.reserve((size_t)n_steps);
-
-    float temperature = ctx->params.temperature_coarse;
-
-    // Build input: [semantic_padded(256) | COARSE_INFER_TOKEN | coarse_history_from_speaker...]
-    std::vector<int32_t> input_tokens;
-    input_tokens.reserve(max_semantic_ctx + 1 + (size_t)n_steps);
-    input_tokens.insert(input_tokens.end(), semantic_padded.begin(), semantic_padded.end());
-    input_tokens.push_back((int32_t)pp.coarse_infer_token);
-
-    // Append speaker coarse history if available.
-    // coarse_prompt is (2, T) row-major: row 0 = codebook 0, row 1 = codebook 1.
-    // Interleave as full-vocab tokens: semantic_vocab + cb*codebook_size + code.
-    // Truncate history to fit within block_size (keep the tail = most recent).
-    if (ctx->speaker.loaded && !ctx->speaker.coarse_prompt.empty() && ctx->speaker.coarse_prompt_cols > 0) {
-        int hist_T = ctx->speaker.coarse_prompt_cols;
-        // Max history tokens we can fit: block_size - current_input - n_steps
-        int max_hist_tokens = (int)hp.block_size - (int)input_tokens.size() - n_steps;
-        int max_hist_T = max_hist_tokens / (int)pp.n_coarse_codebooks;
-        if (max_hist_T < 0)
-            max_hist_T = 0;
-        int start_t = hist_T - std::min(hist_T, max_hist_T); // keep tail
-        for (int t = start_t; t < hist_T; t++) {
-            for (int cb = 0; cb < (int)pp.n_coarse_codebooks; cb++) {
-                int code = ctx->speaker.coarse_prompt[(size_t)(cb * hist_T + t)];
-                int full_tok = (int)pp.semantic_vocab_size + cb * (int)pp.codebook_size + code;
-                input_tokens.push_back((int32_t)full_tok);
-            }
+    // The voice's own semantic and coarse tokens come first, trimmed so that both cover the same time.
+    std::vector<int32_t> semantic, coarse; // coarse holds ids of the whole vocabulary, codebooks interleaved
+    const auto& sp = ctx->speaker;
+    if (sp.loaded && !sp.semantic_prompt.empty() && sp.coarse_prompt_cols > 0) {
+        const int n_sem = (int)sp.semantic_prompt.size();
+        const int hist_T = sp.coarse_prompt_cols;
+        const int n_sem_hist = std::min(
+            {max_semantic_history, n_sem - n_sem % 2, (int)std::floor(hist_T * n_cb / semantic_to_coarse_ratio)});
+        const int n_coarse_hist = std::min((int)std::lround(n_sem_hist * semantic_to_coarse_ratio), hist_T * n_cb);
+        semantic.assign(sp.semantic_prompt.end() - n_sem_hist, sp.semantic_prompt.end());
+        // The original leaves out the last frame, "a bit of a hack for time alignment (sounds better)".
+        for (int k = hist_T * n_cb - n_coarse_hist; k < (hist_T - 1) * n_cb; k++) {
+            const int cb = k % n_cb;
+            coarse.push_back((int32_t)pp.semantic_vocab_size + cb * (int32_t)pp.codebook_size +
+                             sp.coarse_prompt[(size_t)(cb * hist_T + k / n_cb)]);
         }
     }
+    const int base_semantic = (int)semantic.size();
+    const size_t base_coarse = coarse.size();
+    semantic.insert(semantic.end(), semantic_tokens.begin(), semantic_tokens.end());
 
-    int total_ctx = (int)input_tokens.size() + n_steps;
-    if (total_ctx > (int)hp.block_size)
-        total_ctx = (int)hp.block_size;
-
+    const int kv_ctx = std::min(semantic_window + 1 + max_coarse_history + window_steps, (int)hp.block_size);
     bark_kv_cache kv{};
-    if (!kv_cache_alloc(kv, ctx->backend, total_ctx, n_h, hd, (int)hp.n_layer)) {
+    if (!kv_cache_alloc(kv, ctx->backend, kv_ctx, n_h, hd, (int)hp.n_layer)) {
         fprintf(stderr, "bark: failed to alloc coarse KV cache\n");
         return {};
     }
 
-    // Prefill with context
-    std::vector<float> embeds = compute_embeddings(ctx, ctx->coarse_model, hp, input_tokens, 0, false, 0);
-    int n_input = (int)input_tokens.size();
+    const float temperature = ctx->params.temperature_coarse;
+    float* logits = nullptr;
+    int n_past = 0;
+    int cached_from_semantic = -1;
+    size_t cached_from_coarse = 0;
+    bool ok = true;
+    for (int step = 0; step < n_steps && ok; step++) {
+        if (step % window_steps == 0) {
+            const int semantic_idx = base_semantic + (int)std::lround(step / semantic_to_coarse_ratio);
+            const int from_semantic = std::max(0, semantic_idx - max_semantic_history);
+            const size_t from_coarse =
+                coarse.size() > (size_t)max_coarse_history ? coarse.size() - (size_t)max_coarse_history : 0;
+            // While neither window has moved, the cache still holds exactly this context.
+            if (from_semantic != cached_from_semantic || from_coarse != cached_from_coarse) {
+                std::vector<int32_t> input((size_t)semantic_window, (int32_t)pp.coarse_semantic_pad_token);
+                const int n_sem = std::min((int)semantic.size() - from_semantic, semantic_window);
+                std::copy_n(semantic.begin() + from_semantic, n_sem, input.begin());
+                input.push_back((int32_t)pp.coarse_infer_token);
+                input.insert(input.end(), coarse.begin() + (std::ptrdiff_t)from_coarse, coarse.end());
 
-    float* logits = run_gpt2_forward(ctx, ctx->coarse_model, hp, kv, embeds.data(), n_input, 0, (int)hp.output_vocab);
-    if (!logits) {
-        kv_cache_free(kv);
+                free(logits);
+                std::vector<float> embeds = compute_embeddings(ctx, ctx->coarse_model, hp, input, 0, false, 0);
+                n_past = (int)input.size();
+                logits =
+                    run_gpt2_forward(ctx, ctx->coarse_model, hp, kv, embeds.data(), n_past, 0, (int)hp.output_vocab);
+                cached_from_semantic = from_semantic;
+                cached_from_coarse = from_coarse;
+                if (!logits) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+
+        // The codebooks take turns, and each has its own part of the vocabulary.
+        const int cb_offset = (int)pp.semantic_vocab_size + (step % n_cb) * (int)pp.codebook_size;
+        const int tok = sample_from_logits(logits + cb_offset, (int)pp.codebook_size, temperature, ctx->rng);
+        coarse.push_back((int32_t)(cb_offset + tok));
+        if (step + 1 == n_steps)
+            break;
+
+        std::vector<float> next_emb = compute_embeddings(ctx, ctx->coarse_model, hp, {coarse.back()}, n_past, false, 0);
+        free(logits);
+        logits = run_gpt2_forward(ctx, ctx->coarse_model, hp, kv, next_emb.data(), 1, n_past, (int)hp.output_vocab);
+        n_past++;
+        ok = logits != nullptr;
+    }
+    free(logits);
+    kv_cache_free(kv);
+    if (!ok) {
+        fprintf(stderr, "bark: coarse stage failed\n");
         return {};
     }
 
-    int n_past = n_input;
-
-    // AR decode
-    for (int step = 0; step < n_steps && n_past < total_ctx; step++) {
-        // Determine which codebook we're generating (alternating cb0/cb1)
-        int cb = step % (int)pp.n_coarse_codebooks;
-        int cb_offset = (int)pp.semantic_vocab_size + cb * (int)pp.codebook_size;
-
-        // Sample from logits[cb_offset : cb_offset + codebook_size]
-        int tok = sample_from_logits(logits + cb_offset, (int)pp.codebook_size, temperature, ctx->rng);
-        free(logits);
-        logits = nullptr;
-
-        // Store as full vocab token (offset by semantic_vocab + cb*codebook_size)
-        int full_tok = tok + cb_offset;
-        coarse_out.push_back(tok); // store raw codebook index
-
-        // Next token
-        std::vector<int32_t> next_tok = {(int32_t)full_tok};
-        std::vector<float> next_emb = compute_embeddings(ctx, ctx->coarse_model, hp, next_tok, n_past, false, 0);
-        logits = run_gpt2_forward(ctx, ctx->coarse_model, hp, kv, next_emb.data(), 1, n_past, (int)hp.output_vocab);
-        n_past++;
-
-        if (!logits)
-            break;
+    // Raw codes, still interleaved
+    std::vector<int32_t> coarse_out;
+    coarse_out.reserve((size_t)n_steps);
+    for (size_t k = base_coarse; k < coarse.size(); k++) {
+        const int cb = (int)((k - base_coarse) % (size_t)n_cb);
+        coarse_out.push_back(coarse[k] - (int32_t)pp.semantic_vocab_size - cb * (int32_t)pp.codebook_size);
     }
-
-    if (logits)
-        free(logits);
-    kv_cache_free(kv);
 
     if (ctx->params.verbosity >= 1) {
         fprintf(stderr, "bark: stage 2 produced %d coarse tokens\n", (int)coarse_out.size());
-    }
-
-    // Ensure even number (n_coarse_codebooks = 2)
-    if ((int)coarse_out.size() % (int)pp.n_coarse_codebooks != 0) {
-        coarse_out.resize(coarse_out.size() - coarse_out.size() % pp.n_coarse_codebooks);
     }
 
     bark_dump_int32("coarse_tokens", coarse_out.data(), (int)coarse_out.size());
@@ -1467,78 +1471,72 @@ static std::vector<int32_t> generate_fine(bark_context* ctx, const int32_t* coar
     const int window_size = (int)fh.block_size; // 1024
     float temperature = ctx->params.temperature_fine;
 
-    // Build codes array (n_fine, T) — coarse filled, rest = codebook_size (padding)
-    std::vector<int32_t> codes((size_t)(n_fine * n_timesteps), (int32_t)pp.codebook_size);
-    // The coarse codes come interleaved (cb0_t0, cb1_t0, cb0_t1, cb1_t1, ...)
-    for (int t = 0; t < n_timesteps; t++) {
-        for (int cb = 0; cb < n_coarse_codebooks && cb < n_fine; cb++) {
-            codes[(size_t)(cb * n_timesteps + t)] = coarse_codes[t * n_coarse_codebooks + cb];
-        }
+    // The voice's own codes first (at most half a window), then the coarse codes, then padding: the model looks in
+    // both directions and always gets a full window.
+    const auto& sp = ctx->speaker;
+    const int hist_T = sp.loaded ? sp.fine_prompt_cols : 0;
+    const int n_history = std::min(hist_T, window_size / 2);
+    const int total = std::max(n_history + n_timesteps, window_size);
+    std::vector<int32_t> all((size_t)(n_fine * total), (int32_t)pp.codebook_size);
+    for (int cb = 0; cb < n_fine; cb++) {
+        for (int t = 0; t < n_history; t++)
+            all[(size_t)(cb * total + t)] = sp.fine_prompt[(size_t)(cb * hist_T + hist_T - n_history + t)];
+        for (int t = 0; t < n_timesteps && cb < n_coarse_codebooks; t++)
+            all[(size_t)(cb * total + n_history + t)] = coarse_codes[t * n_coarse_codebooks + cb];
     }
 
-    // For each fine codebook to predict
-    for (int nn = n_coarse_codebooks; nn < n_fine; nn++) {
-        if (ctx->params.verbosity >= 2) {
-            fprintf(stderr, "bark: fine codebook %d/%d\n", nn, n_fine);
-        }
-
-        // Sliding window with step = window_size/2
-        int step_size = window_size / 2;
-        for (int win_start = 0; win_start < n_timesteps; win_start += step_size) {
-            int win_end = std::min(win_start + window_size, n_timesteps);
-            int win_len = win_end - win_start;
-
-            // Sum embeddings of codebooks 0..nn-1, add position embedding
-            std::vector<float> embeds((size_t)(D * win_len), 0.0f);
-            std::vector<float> row_buf((size_t)D);
-
-            for (int t = 0; t < win_len; t++) {
-                // Sum token embeddings for codebooks 0..nn
+    const int step_size = window_size / 2;
+    const int n_windows = 1 + (std::max(0, n_timesteps - (window_size - n_history)) + step_size - 1) / step_size;
+    const int out_vocab = (int)fh.output_vocab;
+    std::vector<float> embeds((size_t)(D * window_size));
+    std::vector<float> row_buf((size_t)D);
+    std::vector<float> all_logits((size_t)(out_vocab * window_size));
+    for (int win = 0; win < n_windows; win++) {
+        const int win_start = std::min(win * step_size, total - window_size);
+        const int fill_from = std::min(n_history + win * step_size, total - step_size) - win_start;
+        for (int nn = n_coarse_codebooks; nn < n_fine; nn++) {
+            // Sum of the embeddings of codebooks 0..nn, and the position
+            std::fill(embeds.begin(), embeds.end(), 0.0f);
+            for (int t = 0; t < window_size; t++) {
+                float* dst = &embeds[(size_t)(t * D)];
                 for (int cb = 0; cb <= nn; cb++) {
-                    int tok = codes[(size_t)(cb * n_timesteps + win_start + t)];
-                    if (tok >= (int)m.token_embds[(size_t)cb]->ne[1])
-                        tok = 0; // clamp
-                    tensor_get_row_f32(m.token_embds[(size_t)cb], tok, row_buf.data(), D);
-                    for (int d = 0; d < D; d++) {
-                        embeds[(size_t)(t * D + d)] += row_buf[(size_t)d];
-                    }
+                    tensor_get_row_f32(m.token_embds[(size_t)cb], all[(size_t)(cb * total + win_start + t)],
+                                       row_buf.data(), D);
+                    for (int d = 0; d < D; d++)
+                        dst[d] += row_buf[(size_t)d];
                 }
-                // Add position embedding
                 tensor_get_row_f32(m.pos_embd, t, row_buf.data(), D);
-                for (int d = 0; d < D; d++) {
-                    embeds[(size_t)(t * D + d)] += row_buf[(size_t)d];
-                }
+                for (int d = 0; d < D; d++)
+                    dst[d] += row_buf[(size_t)d];
             }
 
-            // Build and run fine graph (bidirectional)
-            int cb_idx = nn - (int)fh.n_codes_given; // index into output_heads
-            ggml_cgraph* gf = build_fine_graph(ctx, win_len, cb_idx);
+            ggml_cgraph* gf = build_fine_graph(ctx, window_size, nn - (int)fh.n_codes_given);
             ggml_backend_sched_reset(ctx->sched);
             if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
                 fprintf(stderr, "bark: failed to alloc fine graph\n");
-                break;
+                return {};
             }
             ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "inputs_embeds"), embeds.data(), 0,
-                                    (size_t)(D * win_len) * sizeof(float));
+                                    embeds.size() * sizeof(float));
             if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
                 fprintf(stderr, "bark: fine compute failed\n");
-                break;
+                return {};
             }
+            ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), all_logits.data(), 0,
+                                    all_logits.size() * sizeof(float));
 
-            // Get logits for all positions: (output_vocab, win_len)
-            ggml_tensor* out_t = ggml_graph_get_tensor(gf, "logits");
-            int out_vocab = (int)fh.output_vocab;
-            std::vector<float> all_logits((size_t)(out_vocab * win_len));
-            ggml_backend_tensor_get(out_t, all_logits.data(), 0, all_logits.size() * sizeof(float));
-
-            // Sample for each position in the window
-            for (int t = 0; t < win_len; t++) {
-                int tok = sample_from_logits(&all_logits[(size_t)(t * out_vocab)], (int)pp.codebook_size, temperature,
-                                             ctx->rng);
-                codes[(size_t)(nn * n_timesteps + win_start + t)] = tok;
+            // Only what is new in this window, and nothing beyond the end
+            const int fill_to = std::min(window_size, n_history + n_timesteps - win_start);
+            for (int t = fill_from; t < fill_to; t++) {
+                all[(size_t)(nn * total + win_start + t)] = sample_from_logits(
+                    &all_logits[(size_t)(t * out_vocab)], (int)pp.codebook_size, temperature, ctx->rng);
             }
         }
     }
+
+    std::vector<int32_t> codes((size_t)(n_fine * n_timesteps));
+    for (int cb = 0; cb < n_fine; cb++)
+        std::copy_n(all.begin() + cb * total + n_history, n_timesteps, codes.begin() + cb * n_timesteps);
 
     bark_dump_int32("fine_codes", codes.data(), (int)codes.size());
 
@@ -1549,13 +1547,7 @@ static std::vector<int32_t> generate_fine(bark_context* ctx, const int32_t* coar
 // EnCodec decoder
 // ---------------------------------------------------------------------------
 
-// ELU activation: alpha * (exp(x) - 1) for x < 0, x for x >= 0
-static inline float elu_f(float x, float alpha = 1.0f) {
-    return x >= 0.0f ? x : alpha * (std::exp(x) - 1.0f);
-}
-
-// CPU-based EnCodec decoder implementation.
-// Uses weight-normalized convolutions (folded at decode time).
+// EnCodec decoder. Uses weight-normalized convolutions (folded at decode time).
 // Architecture: pre_conv -> LSTM -> 4x(ELU + ConvTranspose + ResBlock) -> ELU + post_conv -> tanh
 
 // Apply reflect padding to a (C, T) tensor on the left and right.
@@ -1579,164 +1571,6 @@ static std::vector<float> reflect_pad(const float* input, int C, int T, int pad_
         }
     }
     return out;
-}
-
-// Helper: Conv1D on CPU vectors. Layout: (C, T) row-major. No internal padding (caller pads).
-static std::vector<float> cpu_conv1d_nopad(const float* input, int Cin, int T, const float* weight, const float* bias,
-                                           int Cout, int K, int stride, int dilation) {
-    int T_out = (T - dilation * (K - 1) - 1) / stride + 1;
-    if (T_out <= 0)
-        return std::vector<float>((size_t)Cout, 0.0f); // degenerate
-    std::vector<float> out((size_t)(Cout * T_out), 0.0f);
-
-    for (int co = 0; co < Cout; co++) {
-        for (int t = 0; t < T_out; t++) {
-            float sum = bias ? bias[co] : 0.0f;
-            for (int ci = 0; ci < Cin; ci++) {
-                for (int k = 0; k < K; k++) {
-                    int t_in = t * stride + k * dilation;
-                    // weight layout: (K, Cin, Cout) — matching GGUF ne order
-                    sum += weight[(size_t)(co * Cin * K + ci * K + k)] * input[(size_t)(ci * T + t_in)];
-                }
-            }
-            out[(size_t)(co * T_out + t)] = sum;
-        }
-    }
-    return out;
-}
-
-// EnCodec causal Conv1d: left-pad with reflect, then conv with no padding.
-// padding_total = (K-1)*dilation for stride=1
-static std::vector<float> cpu_conv1d_causal(const float* input, int Cin, int T, const float* weight, const float* bias,
-                                            int Cout, int K, int stride, int dilation) {
-    int padding_total = (K - 1) * dilation;
-    // For causal: all padding on left
-    // extra_padding ensures output length = ceil(T / stride) -- for stride=1 it's 0
-    int ideal_T_out = (T + stride - 1) / stride;
-    int T_padded = T + padding_total;
-    int actual_T_out = (T_padded - dilation * (K - 1) - 1) / stride + 1;
-    int extra_padding = (ideal_T_out - actual_T_out) * stride;
-    if (extra_padding < 0)
-        extra_padding = 0;
-    int pad_left = padding_total;
-    int pad_right = extra_padding;
-    std::vector<float> padded = reflect_pad(input, Cin, T, pad_left, pad_right);
-    int T_p = T + pad_left + pad_right;
-    return cpu_conv1d_nopad(padded.data(), Cin, T_p, weight, bias, Cout, K, stride, dilation);
-}
-
-// ConvTranspose1d on CPU (no padding -- produces raw output)
-static std::vector<float> cpu_conv_transpose1d_raw(const float* input, int Cin, int T, const float* weight,
-                                                   const float* bias, int Cout, int K, int stride) {
-    int T_out = (T - 1) * stride + K;
-    std::vector<float> out((size_t)(Cout * T_out), 0.0f);
-
-    for (int co = 0; co < Cout; co++) {
-        for (int ti = 0; ti < T; ti++) {
-            for (int ci = 0; ci < Cin; ci++) {
-                float val = input[(size_t)(ci * T + ti)];
-                for (int k = 0; k < K; k++) {
-                    int t_out = ti * stride + k;
-                    // weight layout: (K, Cout, Cin) for ConvTranspose
-                    out[(size_t)(co * T_out + t_out)] += val * weight[(size_t)(ci * Cout * K + co * K + k)];
-                }
-            }
-        }
-        if (bias) {
-            for (int t = 0; t < T_out; t++) {
-                out[(size_t)(co * T_out + t)] += bias[co];
-            }
-        }
-    }
-    return out;
-}
-
-// EnCodec causal ConvTranspose1d: apply convtr, then trim (kernel-stride) from output.
-// For causal with trim_right_ratio=1.0: all trimming on the right.
-static std::vector<float> cpu_conv_transpose1d_causal(const float* input, int Cin, int T, const float* weight,
-                                                      const float* bias, int Cout, int K, int stride) {
-    std::vector<float> raw = cpu_conv_transpose1d_raw(input, Cin, T, weight, bias, Cout, K, stride);
-    int T_raw = (T - 1) * stride + K;
-    int padding_total = K - stride;
-    // Causal trim_right_ratio = 1.0: trim all from right
-    int padding_right = padding_total; // ceil(padding_total * 1.0) = padding_total
-    int padding_left = 0;              // padding_total - padding_right = 0
-    int T_out = T_raw - padding_left - padding_right;
-    if (T_out <= 0)
-        T_out = 1;
-
-    // Trim: remove padding_left from start, padding_right from end
-    std::vector<float> out((size_t)(Cout * T_out));
-    for (int c = 0; c < Cout; c++) {
-        std::memcpy(&out[(size_t)(c * T_out)], &raw[(size_t)(c * T_raw + padding_left)], (size_t)T_out * sizeof(float));
-    }
-    return out;
-}
-
-// LSTM forward on CPU: processes (C, T) sequence through LSTM
-static std::vector<float> cpu_lstm_forward(const float* input, int C, int T, const bark_encodec_model& enc) {
-    std::vector<float> output((size_t)(C * T), 0.0f);
-    std::vector<float> h((size_t)C, 0.0f);
-    std::vector<float> cell((size_t)C, 0.0f);
-
-    for (int layer = 0; layer < enc.lstm_layers; layer++) {
-        // Read weights from tensors
-        const size_t ws = (size_t)(4 * C * C);
-        std::vector<float> wih(ws), whh(ws);
-        std::vector<float> bih((size_t)(4 * C)), bhh((size_t)(4 * C));
-
-        auto read_f = [](ggml_tensor* t, float* dst, size_t n) { tensor_get_all_f32(t, dst, (int64_t)n); };
-
-        read_f(enc.lstm_wih[(size_t)layer], wih.data(), ws);
-        read_f(enc.lstm_whh[(size_t)layer], whh.data(), ws);
-        read_f(enc.lstm_bih[(size_t)layer], bih.data(), (size_t)(4 * C));
-        read_f(enc.lstm_bhh[(size_t)layer], bhh.data(), (size_t)(4 * C));
-
-        std::fill(h.begin(), h.end(), 0.0f);
-        std::fill(cell.begin(), cell.end(), 0.0f);
-
-        const float* x_ptr = (layer == 0) ? input : output.data();
-
-        for (int t = 0; t < T; t++) {
-            // gates = wih @ x + bih + whh @ h + bhh
-            std::vector<float> gates((size_t)(4 * C), 0.0f);
-            for (int g = 0; g < 4 * C; g++) {
-                float sum_ih = bih[(size_t)g];
-                float sum_hh = bhh[(size_t)g];
-                for (int c = 0; c < C; c++) {
-                    sum_ih += wih[(size_t)(g * C + c)] * x_ptr[(size_t)(c * T + t)];
-                    sum_hh += whh[(size_t)(g * C + c)] * h[(size_t)c];
-                }
-                gates[(size_t)g] = sum_ih + sum_hh;
-            }
-
-            // i, f, g, o gates
-            for (int c = 0; c < C; c++) {
-                float i_gate = 1.0f / (1.0f + std::exp(-gates[(size_t)(0 * C + c)]));
-                float f_gate = 1.0f / (1.0f + std::exp(-gates[(size_t)(1 * C + c)]));
-                float g_gate = std::tanh(gates[(size_t)(2 * C + c)]);
-                float o_gate = 1.0f / (1.0f + std::exp(-gates[(size_t)(3 * C + c)]));
-
-                cell[(size_t)c] = f_gate * cell[(size_t)c] + i_gate * g_gate;
-                h[(size_t)c] = o_gate * std::tanh(cell[(size_t)c]);
-            }
-
-            // Write output for this timestep
-            for (int c = 0; c < C; c++) {
-                output[(size_t)(c * T + t)] = h[(size_t)c];
-            }
-        }
-
-        // For multi-layer LSTM, output of layer i is input to layer i+1
-        // output already contains the result for next layer
-    }
-
-    // Add residual (LSTM in EnCodec has skip connection)
-    for (size_t i = 0; i < (size_t)(C * T); i++) {
-        output[i] += input[i];
-    }
-
-    return output;
 }
 
 static std::vector<float> encodec_decode(bark_context* ctx, const int32_t* fine_tokens, int n_codebooks,
@@ -1770,90 +1604,98 @@ static std::vector<float> encodec_decode(bark_context* ctx, const int32_t* fine_
         }
     }
 
-    // 2. Pre-conv (128 -> 512, k=7, causal reflect-padded)
-    std::vector<float> pre_w = fold_weight_norm(enc.pre_conv_w_g, enc.pre_conv_w_v);
-    std::vector<float> pre_b((size_t)channels[0]);
-    if (enc.pre_conv_b) {
-        ggml_backend_tensor_get(enc.pre_conv_b, pre_b.data(), 0, (size_t)channels[0] * sizeof(float));
-    }
-    std::vector<float> h =
-        cpu_conv1d_causal(z.data(), cb_dim, n_timesteps, pre_w.data(), pre_b.data(), channels[0], 7, 1, 1);
-    int T = (int)h.size() / channels[0];
+    // The layers run as one ggml graph on the CPU. Sequences are (time, channels) in ggml's order.
+    std::vector<uint8_t> weight_meta(ggml_tensor_overhead() * 64);
+    const size_t n_nodes = 512 + (size_t)enc.lstm_layers * (size_t)n_timesteps * 24;
+    std::vector<uint8_t> graph_meta(ggml_tensor_overhead() * n_nodes + ggml_graph_overhead_custom(n_nodes, false));
+    using context_ptr = std::unique_ptr<ggml_context, decltype(&ggml_free)>;
+    using buffer_ptr = std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)>;
+    using alloc_ptr = std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>;
+    context_ptr ctx_weights(ggml_init({weight_meta.size(), weight_meta.data(), /*no_alloc=*/true}), ggml_free);
+    context_ptr ctx_graph(ggml_init({graph_meta.size(), graph_meta.data(), /*no_alloc=*/true}), ggml_free);
+    ggml_context* g = ctx_graph.get();
+    ggml_cgraph* gf = ggml_new_graph_custom(g, n_nodes, false);
 
-    // 3. LSTM
-    h = cpu_lstm_forward(h.data(), channels[0], T, enc);
+    std::vector<std::pair<ggml_tensor*, std::vector<float>>> weights;
+    auto weight = [&](std::vector<float> data, int64_t ne0, int64_t ne1, int64_t ne2) {
+        ggml_tensor* t = ggml_new_tensor_3d(ctx_weights.get(), GGML_TYPE_F32, ne0, ne1, ne2);
+        weights.emplace_back(t, std::move(data));
+        return t;
+    };
+    auto as_stored = [&](ggml_tensor* t) {
+        std::vector<float> data((size_t)ggml_nelements(t));
+        tensor_get_all_f32(t, data.data(), ggml_nelements(t));
+        return weight(std::move(data), t->ne[0], t->ne[1], 1);
+    };
+    auto bias = [&](ggml_tensor* t, int n) {
+        std::vector<float> data((size_t)n, 0.0f);
+        if (t)
+            tensor_get_all_f32(t, data.data(), n);
+        return weight(std::move(data), 1, n, 1);
+    };
+    // Causal convolution: everything is padded on the left, by reflection.
+    auto conv = [&](ggml_tensor* x, ggml_tensor* w_g, ggml_tensor* w_v, ggml_tensor* b, bool padded = false) {
+        const int K = (int)w_v->ne[0];
+        ggml_tensor* w = weight(fold_weight_norm(w_g, w_v), K, w_v->ne[1], w_v->ne[2]);
+        if (K > 1 && !padded)
+            x = ggml_pad_reflect_1d(g, x, K - 1, 0);
+        return ggml_add(g, ggml_conv_1d(g, w, x, 1, 0, 1), bias(b, (int)w_v->ne[2]));
+    };
+
+    // 2. Pre-conv (128 -> 512, k=7). Its input can be shorter than the padding, which ggml's operation refuses.
+    const int pre_pad = (int)enc.pre_conv_w_v->ne[0] - 1;
+    const std::vector<float> z_padded = reflect_pad(z.data(), cb_dim, n_timesteps, pre_pad, 0);
+    ggml_tensor* z_in = ggml_new_tensor_2d(ctx_weights.get(), GGML_TYPE_F32, n_timesteps + pre_pad, cb_dim);
+    ggml_tensor* h = conv(z_in, enc.pre_conv_w_g, enc.pre_conv_w_v, enc.pre_conv_b, /*padded=*/true);
+
+    // 3. LSTM with a skip connection
+    ggml_tensor* seq = ggml_cont(g, ggml_transpose(g, ggml_reshape_2d(g, h, h->ne[0], h->ne[1])));
+    for (size_t il = 0; il < (size_t)enc.lstm_layers; il++) {
+        seq = core_lstm::lstm_unidir(g, gf, seq, as_stored(enc.lstm_wih[il]), as_stored(enc.lstm_whh[il]),
+                                     as_stored(enc.lstm_bih[il]), as_stored(enc.lstm_bhh[il]), channels[0],
+                                     /*reverse=*/false);
+    }
+    h = ggml_add(g, ggml_cont(g, ggml_transpose(g, seq)), h);
 
     // 4. Upsample blocks
     for (int b = 0; b < 4; b++) {
-        auto& blk = enc.blocks[b];
-        int Cin = channels[b];
-        int Cout = channels[b + 1];
-        int stride = ratios[b];
-        int K_up = stride * 2; // kernel = 2*stride for EnCodec ConvTranspose
+        const auto& blk = enc.blocks[b];
+        const int Cout = channels[b + 1];
 
-        // ELU activation
-        for (size_t i = 0; i < (size_t)(Cin * T); i++) {
-            h[i] = elu_f(h[i]);
-        }
+        // ConvTranspose1d (Cin -> Cout), causal: the surplus (K - stride) is cut off on the right
+        const int64_t T_out = h->ne[0] * ratios[b];
+        ggml_tensor* w = weight(fold_weight_norm(blk.convtr_w_g, blk.convtr_w_v), blk.convtr_w_v->ne[0],
+                                blk.convtr_w_v->ne[1], blk.convtr_w_v->ne[2]);
+        h = ggml_conv_transpose_1d(g, w, ggml_elu(g, h), ratios[b], 0, 1);
+        h = ggml_cont(g, ggml_view_2d(g, h, T_out, Cout, h->nb[1], 0));
+        h = ggml_add(g, h, bias(blk.convtr_b, Cout));
 
-        // ConvTranspose1d (Cin -> Cout) — causal: trim (K-stride) from right
-        std::vector<float> up_w = fold_weight_norm(blk.convtr_w_g, blk.convtr_w_v);
-        std::vector<float> up_b((size_t)Cout, 0.0f);
-        if (blk.convtr_b) {
-            ggml_backend_tensor_get(blk.convtr_b, up_b.data(), 0, (size_t)Cout * sizeof(float));
-        }
-        h = cpu_conv_transpose1d_causal(h.data(), Cin, T, up_w.data(), up_b.data(), Cout, K_up, stride);
-        T = (int)h.size() / Cout;
-
-        // ResBlock: ELU -> Conv(k=3, dilation=1) -> ELU -> Conv(k=1) + shortcut
-        std::vector<float> residual = h;
-
-        // ResBlock: first conv (Cout -> Cout/2, k=3, causal reflect-padded)
-        int Cmid = Cout / 2;
-        for (size_t i = 0; i < h.size(); i++)
-            h[i] = elu_f(h[i]);
-        std::vector<float> rw0 = fold_weight_norm(blk.res_conv0_w_g, blk.res_conv0_w_v);
-        std::vector<float> rb0((size_t)Cmid, 0.0f);
-        if (blk.res_conv0_b)
-            ggml_backend_tensor_get(blk.res_conv0_b, rb0.data(), 0, (size_t)Cmid * sizeof(float));
-        h = cpu_conv1d_causal(h.data(), Cout, T, rw0.data(), rb0.data(), Cmid, 3, 1, 1);
-
-        // Second conv (Cout/2 -> Cout, k=1, causal -- k=1 means no padding needed)
-        for (size_t i = 0; i < h.size(); i++)
-            h[i] = elu_f(h[i]);
-        std::vector<float> rw1 = fold_weight_norm(blk.res_conv1_w_g, blk.res_conv1_w_v);
-        std::vector<float> rb1((size_t)Cout, 0.0f);
-        if (blk.res_conv1_b)
-            ggml_backend_tensor_get(blk.res_conv1_b, rb1.data(), 0, (size_t)Cout * sizeof(float));
-        h = cpu_conv1d_causal(h.data(), Cmid, T, rw1.data(), rb1.data(), Cout, 1, 1, 1);
-
-        // Shortcut (Cout -> Cout, k=1, causal)
-        std::vector<float> sw = fold_weight_norm(blk.res_short_w_g, blk.res_short_w_v);
-        std::vector<float> sb((size_t)Cout, 0.0f);
-        if (blk.res_short_b)
-            ggml_backend_tensor_get(blk.res_short_b, sb.data(), 0, (size_t)Cout * sizeof(float));
-        std::vector<float> shortcut = cpu_conv1d_causal(residual.data(), Cout, T, sw.data(), sb.data(), Cout, 1, 1, 1);
-
-        // Add residual
-        for (size_t i = 0; i < h.size(); i++) {
-            h[i] += shortcut[i];
-        }
+        // ResBlock: ELU -> Conv(k=3) -> ELU -> Conv(k=1), plus a shortcut
+        ggml_tensor* r = conv(ggml_elu(g, h), blk.res_conv0_w_g, blk.res_conv0_w_v, blk.res_conv0_b);
+        r = conv(ggml_elu(g, r), blk.res_conv1_w_g, blk.res_conv1_w_v, blk.res_conv1_b);
+        h = ggml_add(g, r, conv(h, blk.res_short_w_g, blk.res_short_w_v, blk.res_short_b));
     }
 
-    // 5. Final: ELU -> Conv1d(32, 1, k=7, causal) -> tanh
-    for (size_t i = 0; i < h.size(); i++)
-        h[i] = elu_f(h[i]);
+    // 5. Final: ELU -> Conv1d(32, 1, k=7) -> tanh
+    h = ggml_tanh(g, conv(ggml_elu(g, h), enc.post_conv_w_g, enc.post_conv_w_v, enc.post_conv_b));
+    ggml_build_forward_expand(gf, h);
 
-    std::vector<float> post_w = fold_weight_norm(enc.post_conv_w_g, enc.post_conv_w_v);
-    std::vector<float> post_b(1, 0.0f);
-    if (enc.post_conv_b)
-        ggml_backend_tensor_get(enc.post_conv_b, post_b.data(), 0, sizeof(float));
-    std::vector<float> pcm = cpu_conv1d_causal(h.data(), channels[4], T, post_w.data(), post_b.data(), 1, 7, 1, 1);
-
-    // tanh
-    for (size_t i = 0; i < pcm.size(); i++) {
-        pcm[i] = std::tanh(pcm[i]);
+    buffer_ptr weight_buffer(ggml_backend_alloc_ctx_tensors(ctx_weights.get(), ctx->backend_cpu),
+                             ggml_backend_buffer_free);
+    alloc_ptr alloc(ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend_cpu)), ggml_gallocr_free);
+    if (!weight_buffer || !ggml_gallocr_alloc_graph(alloc.get(), gf)) {
+        fprintf(stderr, "bark: EnCodec: not enough memory\n");
+        return {};
     }
+    for (const auto& w : weights)
+        ggml_backend_tensor_set(w.first, w.second.data(), 0, w.second.size() * sizeof(float));
+    ggml_backend_tensor_set(z_in, z_padded.data(), 0, z_padded.size() * sizeof(float));
+    if (ggml_backend_graph_compute(ctx->backend_cpu, gf) != GGML_STATUS_SUCCESS) {
+        fprintf(stderr, "bark: EnCodec: compute failed\n");
+        return {};
+    }
+    std::vector<float> pcm((size_t)ggml_nelements(h));
+    ggml_backend_tensor_get(h, pcm.data(), 0, pcm.size() * sizeof(float));
 
     if (ctx->params.verbosity >= 1) {
         fprintf(stderr, "bark: EnCodec produced %d samples (%.2f sec)\n", (int)pcm.size(),
@@ -1913,7 +1755,10 @@ struct bark_context* bark_init_from_file(const char* path_model, struct bark_con
 
     // Load GGUF
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "bark", wl)) {
+    if (!core_gguf::load_weights_repack(
+            path_model, ctx->backend,
+            {"text.blk.", "text.output.", "coarse.blk.", "coarse.output.", "fine.blk.", "fine.output."}, "bark", wl,
+            /*prefer_amx=*/true)) {
         fprintf(stderr, "bark: failed to load '%s'\n", path_model);
         delete ctx;
         return nullptr;
@@ -1921,6 +1766,7 @@ struct bark_context* bark_init_from_file(const char* path_model, struct bark_con
 
     ctx->ctx_w = wl.ctx;
     ctx->buf_w = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
     ctx->tensors = std::move(wl.tensors);
 
     // Load metadata + tokenizer vocab

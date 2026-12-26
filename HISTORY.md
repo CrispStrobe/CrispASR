@@ -1,3 +1,37 @@
+## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for five TTS models
+
+**Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,
+padded them on the wrong side, ignored the semantic tokens of a voice, and stopped when its context was full. The end of
+every longer sentence was missing, and passed for the randomness of a small model. It now moves its window along every
+60 tokens as in the original. The fine stage always gets its full window of 1,024 frames and the voice's own codes.
+
+| Bark small Q8_0, seeds 1 and 2 | Errors in 220 words | Speech | Synthesis (2 threads) |
+|---|---:|---:|---:|
+| before | 79 | 67 s | 272 s |
+| after | 3 | 106 s | 304 s |
+
+Its audio decoder ran in scalar loops on one thread. It is a ggml graph now: 4 s of audio in 0.6 instead of 3.4 s
+(4 threads, loading included), the same samples to within one 16-bit step.
+
+**Packed weights on CPUs** (`CRISPASR_GGUF_REPACK=0` turns them off), 4 vCPUs with AMX, 8-bit files:
+
+| Model | plain | `CPU_REPACK` | AMX |
+|---|---:|---:|---:|
+| Parler, ms per decoder step | 28.1 | 20.0 | 16.3 |
+| Chatterbox v3, language model for 2.6 s of speech | 5.0 to 6.6 s | 3.5 to 3.9 s | 2.9 to 3.1 s |
+| Chatterbox nano, the same | 0.66 to 0.99 s | 0.48 to 0.57 s | 0.47 to 0.51 s |
+| Bark, semantic / fine stage | 2.1 / 0.95 s | 1.3 / 0.89 s | 1.0 / 0.55 s |
+| MioTTS, whole command, seed 3 | 5.0 s | 4.7 s | 4.2 s |
+
+Not packed: Chatterbox's flow model, which got no faster and needed 0.15 GB more. Read back, before and after:
+Chatterbox 0 and 0 errors in 110 words, nano 0 and 1, MioTTS 2 and 3; CSM 0. Not measured: ARM, CPUs without AMX.
+
+**Parler and long sentences.** Beyond about ten seconds it stops early or mumbles, with plain and packed weights. The CLI
+and the server now cut its sentences at clauses, at most 120 characters each: 107 word errors became 16 (45 words, four
+seeds, plain and packed). Bark gets at most 200 characters at a time, as it cannot speak for longer than 15 s. The C ABI
+does not split texts. At first the packed weights looked worse than the plain ones here. With the same codes forced on
+both, the logits differ as much as after disturbing the input by a millionth, and the probability of ending is the same.
+
 ## 2026-12-26 — Backends nobody had read back: CSM, VoxCPM2, CosyVoice3, IndexTTS, Confucius4
 
 | Backend | Errors / words | Note |

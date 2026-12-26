@@ -1348,12 +1348,8 @@ extern "C" struct csm_tts_context* csm_tts_init_from_file(const char* path_model
     // Pass 2: weights
     core_gguf::WeightLoad wl;
     // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
-    auto is_matmul_weight = [](const char* name, void*) -> bool {
-        const std::string n = name;
-        const bool block = n.compare(0, 13, "backbone.blk.") == 0 || n.compare(0, 10, "depth.blk.") == 0;
-        return n == "backbone.codebook0_head.weight" || (block && n.find("_norm") == std::string::npos);
-    };
-    if (!core_gguf::load_weights_repack(path_model, c->backend, is_matmul_weight, nullptr, "csm_tts", wl, nullptr,
+    if (!core_gguf::load_weights_repack(path_model, c->backend,
+                                        {"backbone.blk.", "backbone.codebook0_head.", "depth.blk."}, "csm_tts", wl,
                                         /*prefer_amx=*/true)) {
         fprintf(stderr, "csm_tts: failed to load weights from '%s'\n", path_model);
         delete c;

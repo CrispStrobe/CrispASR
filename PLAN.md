@@ -4,8 +4,8 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 
 - [ ] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
   MeloTTS, Parler, CSM (all fixed), Kokoro, KittenTTS, Pokka, Piper, Qwen3-TTS,
-  Chatterbox, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left: Zonos, OuteTTS,
-  Orpheus; Bark and MioTTS each lost "twenty dollars" or a word once; Piper says
+  Chatterbox, Bark, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left: Zonos, OuteTTS,
+  Orpheus; MioTTS lost "twenty dollars" once; Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
@@ -120,7 +120,8 @@ In this order. Other lanes stay with the sessions that hold them.
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
-  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS (HISTORY, 2026-12-26). Tried, stays
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, CSM, Parler, Chatterbox, Bark,
+  MioTTS (HISTORY, 2026-12-26). Tried, stays
   off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
   more). AMX got faster on 26 December, so measure Qwen3-ASR and MOSS-TTS-Local with it
   once more. Next, in this order: VoxCPM2, CosyVoice 3, Granite Speech and the

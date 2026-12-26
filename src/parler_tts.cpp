@@ -226,6 +226,7 @@ struct parler_tts_context {
     // GGML state
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
@@ -781,7 +782,9 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
         core_cpu_backend::set_n_threads(ctx->backend, params.n_threads);
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "parler_tts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, {"dec.blk.", "dec.lm_head.", "t5enc.blk."},
+                                        "parler_tts", wl, /*prefer_amx=*/true)) {
         fprintf(stderr, "parler_tts: failed to load weights from '%s'\n", path_model);
         if (ctx->backend && ctx->backend != ctx->backend_cpu)
             ggml_backend_free(ctx->backend);
@@ -791,6 +794,7 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     }
     ctx->ctx_w = wl.ctx;
     ctx->buf_w = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
     ctx->tensors = std::move(wl.tensors);
 
     if (params.verbosity >= 1)
@@ -2259,6 +2263,8 @@ void parler_tts_free(struct parler_tts_context* ctx) {
         ggml_free(ctx->ctx_perm);
     if (ctx->buf_w)
         core_gguf::release_weight_buffer(ctx->buf_w);
+    if (ctx->buf_plain)
+        core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->ctx_w)
         ggml_free(ctx->ctx_w);
     if (ctx->backend && ctx->backend != ctx->backend_cpu)
