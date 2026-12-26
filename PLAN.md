@@ -1,3 +1,21 @@
+### Cohere overlap PR #759 validation (2026-12-26, Codex)
+
+Local validation completed on main `b442657109a56b8700bbaa73e3660e80e441081f`.
+Keep overlap opt-in. The independent EN/DE Nano Q8 CPU pilot repaired a German
+relative-clause break but lost one real sentence break in the shifted English
+control. Plain word-error counts were mixed and sensitive to hyphenation.
+The 24 source recordings and two reused-input controls do not qualify a default
+change, 2B, beam search, accelerators, or naturally continuous interviews.
+
+The feature-branch repair rejects reversed recovered-piece ranges before stitching,
+using the existing disjoint retry. The original implementation duplicated a
+word in two independent recovery cases. All 17 candidate stitching regressions,
+the existing native decoder memory tests, the actual retry/restore/cleanup
+control, and 9 benchmark-scoring controls pass. The native controls are retained
+in the existing test target, with no additional GitHub CI jobs. Overlap remains
+opt-in; source patches and complete raw receipts are retained with the test
+report.
+
 ### MOSS diarization #767 (2026-12-25, Codex)
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested

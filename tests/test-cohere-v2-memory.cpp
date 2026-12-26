@@ -42,6 +42,8 @@ static void test_free(ggml_backend_buffer_t buf) {
 #undef ggml_backend_buffer_free
 #undef ggml_backend_alloc_ctx_tensors
 
+#include "fixtures/cohere-v2-overlap.cpp"
+
 static void check_chunks() {
     GGML_ASSERT(chunk_seconds(nullptr, 35) == 35);
     for (const char* v : {"", "0", "-1", "1.5", "12s", "35", "36", "999999999999999999999999"})
@@ -232,10 +234,45 @@ static void check_overlap_merge() {
     GGML_ASSERT(a.text == "wir" && b.text == "heute");
 }
 
+static void check_top_level_overlap_retry() {
+    auto* c = fixture();
+    const int sr = c->m.hp.sample_rate;
+    auto& m = c->m;
+    m.hp.ctc_layer = m.hp.wb_layer = 0;
+    // Valid zero-weight timestamp heads, all views of existing fixture weights.
+    // No CTC vocabulary intentionally makes alignment unavailable and forces retry.
+    m.ctc_w = m.emb;
+    m.ctc_b = m.pre_b[0];
+    m.wb_enc_w = ggml_view_2d(m.ctx, m.emb, 16, 2, m.emb->nb[1], 0);
+    m.wb_enc_b = ggml_view_1d(m.ctx, m.pre_b[0], 2, 0);
+    m.wb_sub = ggml_reshape_3d(m.ctx, m.pre_w[3], 2, 8, 1);
+    m.wb_mel_w = ggml_reshape_3d(m.ctx, m.wb_enc_w, 1, 16, 2);
+    m.wb_mel_b = m.wb_enc_b;
+    m.wb_out_w = ggml_reshape_2d(m.ctx, m.pre_b[0], 2, 2);
+    m.wb_out_b = m.wb_enc_b;
+    c->params.word_timestamps = true;
+    c->overlap_s = 0.25f;
+    c->batch = 2;
+    c->trim = true;
+    const std::vector<float> silence(2 * sr);
+    auto* r = cohere_v2_transcribe_ex(c, silence.data(), 2 * sr, nullptr, nullptr);
+    GGML_ASSERT(r && r->n_tokens == 6);
+    GGML_ASSERT(c->overlap_s == 0.25f);
+    GGML_ASSERT(c->params.word_timestamps && c->batch == 2);
+    for (int i = 0; i < r->n_tokens; ++i)
+        GGML_ASSERT(r->tokens[i] == 0);
+    GGML_ASSERT(!c->sched && !c->dec_cache.sched && !c->kv_buf && !c->kv_ctx);
+    GGML_ASSERT(!c->cross_ctx && !c->cross_buf);
+    cohere_v2_result_free(r);
+    cohere_v2_free(c);
+    GGML_ASSERT(live_kv_buffers == 0);
+}
+
 int main() {
     check_chunks();
     check_batch_order();
     check_overlap_merge();
+    check_overlap_regressions();
     check_word_timestamps();
     auto* c = fixture();
     const int sr = c->m.hp.sample_rate;
@@ -315,5 +352,6 @@ int main() {
     GGML_ASSERT(c->kstep_cache.n_builds > 0 && c->kstep_cache.entries.empty());
     cohere_v2_free(c);
     GGML_ASSERT(live_kv_buffers == 0);
+    check_top_level_overlap_retry();
     return 0;
 }
