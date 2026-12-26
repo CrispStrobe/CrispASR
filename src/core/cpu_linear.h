@@ -1,8 +1,9 @@
 // core_cpu_linear — out[T,N] = x[T,K] @ w[N,K]^T + b[N] on the host CPU.
 //
 // One cblas_sgemm when the including target links crispasr-cpu-blas
-// (HAVE_ACCELERATE on Apple, HAVE_BLAS with OpenBLAS/MKL elsewhere), else a
-// single-threaded double-accumulate loop. Split out of firered_vad.cpp
+// (HAVE_ACCELERATE on Apple, HAVE_BLAS with OpenBLAS/MKL elsewhere), else the
+// tiles of core/cpu_gemm.h (AVX-512, AVX2, NEON), else a single-threaded
+// double-accumulate loop. Split out of firered_vad.cpp
 // (PR #611) so the BLAS path can be checked against the scalar loop in a
 // unit test without a model.
 #pragma once
@@ -14,6 +15,7 @@
 #include <cblas.h>
 #define CORE_CPU_LINEAR_BLAS 1
 #else
+#include "core/cpu_gemm.h"
 #define CORE_CPU_LINEAR_BLAS 0
 #endif
 
@@ -32,6 +34,10 @@ inline void run(const float* x, const float* w, const float* b, float* out, int 
     if (!force_scalar) {
         // w stored as [N,K] -> CblasTrans gives x[T,K] @ w^T[K,N] -> out[T,N]
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, N, K, 1.0f, x, K, w, K, 0.0f, out, N);
+#else
+    if (!force_scalar && core_cpu_gemm::available()) {
+        core_cpu_gemm::run(false, true, T, N, K, 1.0f, x, K, w, K, out, N, /*n_threads=*/0);
+#endif
         if (b) {
             for (int t = 0; t < T; t++)
                 for (int n = 0; n < N; n++)
@@ -39,9 +45,6 @@ inline void run(const float* x, const float* w, const float* b, float* out, int 
         }
         return;
     }
-#else
-    (void)force_scalar;
-#endif
     for (int t = 0; t < T; t++) {
         for (int n = 0; n < N; n++) {
             double s = 0;

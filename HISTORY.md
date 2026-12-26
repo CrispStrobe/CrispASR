@@ -1,3 +1,9 @@
+## 2026-12-26 — FireRedVAD 18 times as fast on CPUs without a BLAS
+
+10.5 minutes of audio on 4 vCPUs: 24.8 to 1.3 s for the whole command, 417 to 326 MB, the same 81 boundaries.
+`core/cpu_linear.h` takes the tiles of `core/cpu_gemm.h` where neither Accelerate nor OpenBLAS is built in. The filters over time
+run over all channels of a frame at once, on every platform.
+
 ## 2026-12-26 — OuteTTS 1.7 times as fast on CPUs; how accurate packed weights are
 
 - **OuteTTS 0.3 1B Q8_0**, one sentence on 4 vCPUs: 15 to 9 s, its matrices go to ggml's packed layout.

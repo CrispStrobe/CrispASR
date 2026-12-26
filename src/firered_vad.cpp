@@ -1,7 +1,7 @@
 // firered_vad.cpp — FireRedVAD runtime (DFSMN-based VAD).
 //
 // The DFSMN is tiny (588K params) — runs entirely on CPU with simple loops.
-// No ggml graph needed. Model loads in <10ms, inference in <50ms for 60s audio.
+// No ggml graph needed.
 
 #include "firered_vad.h"
 #include "core/gguf_loader.h"
@@ -24,8 +24,7 @@
 #include <vector>
 
 // §193 / PR #611: cpu_linear uses cblas_sgemm (Accelerate on Apple, the
-// OpenBLAS/MKL crispasr-cpu-blas found elsewhere); without BLAS the scalar
-// double-accumulate loop is ~8x slower on long audio.
+// OpenBLAS/MKL crispasr-cpu-blas found elsewhere), or our own SIMD tiles.
 // Set CRISPASR_FIRERED_VAD_FORCE_SCALAR=1 to validate the scalar fallback.
 static bool firered_vad_use_scalar() {
     static int v = -1;
@@ -150,75 +149,45 @@ static void cpu_relu(float* x, int n) {
 //   lookahead_filter: Conv1d(P,P, N2, stride=1, padding=(N2-1)*S2, dilation=S2, groups=P)
 // Then: lookback = lb_conv(x)[:,:,:-(N1-1)*S1]  (trim right padding)
 //       lookahead = F.pad(la_conv(x)[:,:,N2*S2:], (0, S2))  (trim left, pad right)
+// So for every frame: out[t] = x[t] + sum_k lb[k] * x[t - (N1-1-k)*S1] + sum_k la[k] * x[t + (k+1)*S2], where frames
+// outside of the audio count as 0. Runs over the P channels of one tap at a time, which are contiguous in x.
 static void cpu_fsmn(const float* x, float* out, const float* lb_w, const float* la_w, int T, int P, int N1, int S1,
                      int N2, int S2) {
-    // x layout: [T, P] row-major
-    // Work in [P, T] layout for conv (transpose)
-    std::vector<float> x_pt(P * T);
-    for (int p = 0; p < P; p++)
-        for (int t = 0; t < T; t++)
-            x_pt[p * T + t] = x[t * P + p];
+    // [P, N] -> [N, P]
+    const auto by_tap = [P](const float* w, int N) {
+        std::vector<float> o((size_t)N * P);
+        for (int p = 0; p < P; p++)
+            for (int k = 0; k < N; k++)
+                o[(size_t)k * P + p] = w[(size_t)p * N + k];
+        return o;
+    };
+    const std::vector<float> lb = by_tap(lb_w, N1), la = by_tap(la_w, N2);
 
-    // Lookback: Conv1d(padding=(N1-1)*S1, dilation=S1, groups=P)
-    // Output length = T + 2*(N1-1)*S1 - S1*(N1-1) = T + (N1-1)*S1
-    int lb_pad = (N1 - 1) * S1;
-    int lb_out_len = T + lb_pad; // T + (N1-1)*S1
-    std::vector<float> lb_conv(P * lb_out_len, 0.0f);
-    core_parallel::for_each_chunk(P, firered_vad_nthreads(), [&](int p0, int p1) {
-        for (int p = p0; p < p1; p++) {
-            for (int t_out = 0; t_out < lb_out_len; t_out++) {
-                float s = 0;
-                for (int k = 0; k < N1; k++) {
-                    int t_in = t_out - lb_pad + k * S1; // input index with padding offset
-                    if (t_in >= 0 && t_in < T)
-                        s += lb_w[p * N1 + k] * x_pt[p * T + t_in];
-                }
-                lb_conv[p * lb_out_len + t_out] = s;
+    core_parallel::for_each_chunk(T, firered_vad_nthreads(), [&](int t0, int t1) {
+        std::vector<float> sum(P);
+        const auto filter = [&](const std::vector<float>& w, int N, int first, int stride, float* y) {
+            std::fill(sum.begin(), sum.end(), 0.0f);
+            float* s = sum.data();
+            for (int k = 0; k < N; k++) {
+                const int t_in = first + k * stride;
+                if (t_in < 0 || t_in >= T)
+                    continue;
+                const float* wk = w.data() + (size_t)k * P;
+                const float* xk = x + (size_t)t_in * P;
+                for (int p = 0; p < P; p++)
+                    s[p] += wk[p] * xk[p];
             }
+            for (int p = 0; p < P; p++)
+                y[p] += s[p];
+        };
+        for (int t = t0; t < t1; t++) {
+            float* y = out + (size_t)t * P;
+            memcpy(y, x + (size_t)t * P, P * sizeof(float));
+            filter(lb, N1, t - (N1 - 1) * S1, S1, y);
+            if (T > 1)
+                filter(la, N2, t + S2, S2, y);
         }
     });
-    // Trim: lookback[:,:,:-(N1-1)*S1] if (N1-1)*S1 > 0, else full
-    // lb_out_len - lb_pad = T, so we take first T elements
-    // → lb_trimmed[p][t] = lb_conv[p * lb_out_len + t] for t < T
-
-    // Start with residual
-    memcpy(out, x, T * P * sizeof(float));
-    // Add lookback
-    for (int p = 0; p < P; p++)
-        for (int t = 0; t < T; t++)
-            out[t * P + p] += lb_conv[p * lb_out_len + t];
-
-    // Lookahead: Conv1d(padding=(N2-1)*S2, dilation=S2, groups=P)
-    if (N2 > 0 && T > 1) {
-        int la_pad = (N2 - 1) * S2;
-        int la_out_len = T + la_pad;
-        std::vector<float> la_conv(P * la_out_len, 0.0f);
-        core_parallel::for_each_chunk(P, firered_vad_nthreads(), [&](int p0, int p1) {
-            for (int p = p0; p < p1; p++) {
-                for (int t_out = 0; t_out < la_out_len; t_out++) {
-                    float s = 0;
-                    for (int k = 0; k < N2; k++) {
-                        int t_in = t_out - la_pad + k * S2;
-                        if (t_in >= 0 && t_in < T)
-                            s += la_w[p * N2 + k] * x_pt[p * T + t_in];
-                    }
-                    la_conv[p * la_out_len + t_out] = s;
-                }
-            }
-        });
-        // Python: memory += F.pad(lookahead[:, :, N2*S2:], (0, S2))
-        // la_conv has la_out_len elements. Skip first N2*S2 elements.
-        // Remaining: la_out_len - N2*S2 = T + (N2-1)*S2 - N2*S2 = T - S2
-        // Then pad right by S2 → length T
-        int skip = N2 * S2;
-        for (int p = 0; p < P; p++)
-            for (int t = 0; t < T; t++) {
-                int la_idx = skip + t;
-                if (la_idx < la_out_len)
-                    out[t * P + p] += la_conv[p * la_out_len + la_idx];
-                // else: padded with 0 (no-op)
-            }
-    }
 }
 
 // Compute 80-dim fbank (same as firered_asr)
@@ -453,7 +422,7 @@ extern "C" int firered_vad_detect(struct firered_vad_context* ctx, const float* 
     int T = n_frames;
 
     // fc1: [T, 80] → [T, 256] + ReLU
-    std::vector<float> h(T * hp.H);
+    std::vector<float> h((size_t)T * hp.H);
     cpu_linear(features.data(), m.fc1_w.data(), m.fc1_b.data(), h.data(), T, hp.idim, hp.H);
     cpu_relu(h.data(), T * hp.H);
 
@@ -478,8 +447,6 @@ extern "C" int firered_vad_detect(struct firered_vad_context* ctx, const float* 
         cpu_linear(tmp_h.data(), b.fc2_w.data(), nullptr, tmp_p.data(), T, hp.H, hp.P);
         // FSMN
         cpu_fsmn(tmp_p.data(), tmp_mem.data(), b.lb_w.data(), b.la_w.data(), T, hp.P, hp.N1, hp.S1, hp.N2, hp.S2);
-        if (i == 0) {
-        }
         // Skip connection
         for (int j = 0; j < T * hp.P; j++)
             mem[j] = tmp_mem[j] + mem[j];

@@ -8212,7 +8212,7 @@ crispasr_preload_asan_for_python_tests(
 # in exactly when CMake found CPU BLAS. No model required.
 add_executable(test-cpu-linear test-cpu-linear.cpp)
 target_include_directories(test-cpu-linear PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(test-cpu-linear PRIVATE Catch2::Catch2WithMain crispasr-cpu-blas)
+target_link_libraries(test-cpu-linear PRIVATE Catch2::Catch2WithMain crispasr-cpu-blas Threads::Threads)
 if(CRISPASR_CPU_BLAS_AVAILABLE)
     target_compile_definitions(test-cpu-linear PRIVATE CRISPASR_EXPECT_CPU_BLAS=1)
 endif()
