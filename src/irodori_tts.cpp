@@ -278,7 +278,8 @@ struct irodori_tts_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_backend_t codec_backend = nullptr;
     ggml_backend_buffer_t buf_weights = nullptr;
-    ggml_context* w_ctx = nullptr; // weight tensor context (kept alive)
+    ggml_backend_buffer_t buf_plain = nullptr; // the rest, if some weights are packed
+    ggml_context* w_ctx = nullptr;             // weight tensor context (kept alive)
 
     // §243: persistent cached DiT step graph (CRISPASR_IRODORI_PERSIST_GRAPH).
     // The DiT graph shape is constant across every ODE/CFG run_dit_forward call of
@@ -1317,7 +1318,13 @@ struct irodori_tts_context* irodori_tts_init_from_file(const char* path_model, s
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "irodori_tts", wl)) {
+    // On a CPU, the weights of attention and MLP, only read by matrix products, go to ggml's packed layouts.
+    const auto only_multiplied = [](const char* name, void*) {
+        return std::strstr(name, ".blk.") && !std::strstr(name, "norm") &&
+               (std::strstr(name, ".attn.w") || std::strstr(name, ".attn.gate") || std::strstr(name, ".mlp.w"));
+    };
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, only_multiplied, nullptr, "irodori_tts", wl, nullptr,
+                                        /*prefer_amx=*/true)) {
         std::fprintf(stderr, "[irodori] failed to load weights\n");
         ggml_backend_free(ctx->backend);
         delete ctx;
@@ -1341,6 +1348,7 @@ struct irodori_tts_context* irodori_tts_init_from_file(const char* path_model, s
     // Keep weight context + buffer alive (tensors reference both)
     ctx->w_ctx = wl.ctx;
     ctx->buf_weights = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
 
     // Try to load embedded SentencePiece model from tensor
 #ifdef IRODORI_HAVE_SENTENCEPIECE
@@ -1386,6 +1394,8 @@ void irodori_tts_free(struct irodori_tts_context* ctx) {
         ggml_free(ctx->codec_ctx);
     if (ctx->buf_weights)
         core_gguf::release_weight_buffer(ctx->buf_weights);
+    if (ctx->buf_plain)
+        core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->w_ctx)
         ggml_free(ctx->w_ctx);
     if (ctx->dit_galloc) // §243 persistent DiT graph
