@@ -1092,12 +1092,16 @@ static std::vector<OpusPacket> parse_block_packets(const uint8_t* block_data, si
         total += (size_t)first_sz;
         // Subsequent sizes are signed deltas from previous
         for (int i = 1; i < n_frames - 1; ++i) {
+            const size_t begin = br.pos;
             uint64_t raw = br.read_vint();
             if (raw == UINT64_MAX)
                 break;
+
             // The value is encoded as unsigned but represents a signed offset
-            // from the previous size. Subtract the bias based on vint length.
-            int64_t delta = (int64_t)raw - (int64_t)((1ULL << (7 * 1)) / 2 - 1); // approximate
+            // from the previous size. Subtract the bias based on VINT length.
+            const size_t len = br.pos - begin;
+            int64_t delta = (int64_t)raw - (int64_t)((1ULL << (7 * len - 1)) - 1);
+
             int64_t sz = (int64_t)sizes.back() + delta;
             if (sz < 0)
                 sz = 0;

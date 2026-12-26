@@ -368,6 +368,28 @@ TEST_CASE("crispasr_audio_load decodes WebM (Opus)", "[audio][unit][webm]") {
     crispasr_audio_free(pcm);
 }
 
+// #771 / #773: MKVToolNix writes EBML-laced blocks. The signed size deltas of a lace use the bias of their own
+// varint length (2^(7n-1) - 1); the demuxer assumed one-byte deltas, so any delta beyond +-63 bytes mis-split the
+// lace and frames were lost (an hour-long remux lost 28 %). samples/jfk-ebml-laced.webm is jfk.webm with its
+// SimpleBlocks re-laced 4 frames each (138 laces, 23 of them with two-byte deltas; ffmpeg decodes both files to
+// identical PCM): it must decode to exactly the same samples.
+TEST_CASE("crispasr_audio_load decodes EBML-laced WebM like the unlaced file", "[audio][unit][webm]") {
+    float *a = nullptr, *b = nullptr;
+    int na = 0, nb = 0, ra = 0, rb = 0;
+    if (crispasr_audio_load(sample("jfk.webm").c_str(), &a, &na, &ra) == -2) {
+        WARN("WebM decoder not available — skipping");
+        return;
+    }
+    REQUIRE(a != nullptr);
+    REQUIRE(crispasr_audio_load(sample("jfk-ebml-laced.webm").c_str(), &b, &nb, &rb) == 0);
+    REQUIRE(b != nullptr);
+    CHECK(rb == ra);
+    REQUIRE(nb == na);
+    CHECK(std::memcmp(a, b, sizeof(float) * (size_t)na) == 0);
+    crispasr_audio_free(a);
+    crispasr_audio_free(b);
+}
+
 // Is the WebM/Opus path built at all? The live-WebM cases below must not
 // silently skip on a decode failure — that is the very regression they guard —
 // so they ask this first and only skip when the *plain* WebM sample fails too.

@@ -196,13 +196,13 @@ public:
         return out;
     }
 
-    // --tts-stream: upstream's chunks as each is done (they concatenate to synthesize()'s output).
+    // --tts-stream: upstream's stream(): audio blocks as the frames are generated (first after ~0.25 s of audio).
     void synthesize_streaming(const std::string& text, const whisper_params& params,
                               crispasr_pcm_stream_callback cb) override {
         const std::string lang = lang_of(params);
         if (!prepare(text, params, lang))
             return;
-        pokka_tts_synthesize_chunked(
+        pokka_tts_synthesize_stream(
             ctx_, text.c_str(), lang.c_str(), nullptr,
             [](const float* pcm, int n, int is_final, void* u) -> int {
                 (*(crispasr_pcm_stream_callback*)u)(pcm, n, is_final != 0);

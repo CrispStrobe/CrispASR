@@ -8,11 +8,13 @@
 // See moss_transcribe_diarize.h for the architecture summary.
 
 #include "moss_transcribe_diarize.h"
+#include "moss_diarize_diff.h"
 #include "core/moss_diarize_segments.h"
 #include "core/win_compat.h"
 
 #include "core/beam_decode.h"
 #include "core/logit_sampler.h"
+#include "core/repetition_penalty.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -197,6 +199,7 @@ struct moss_diarize_vocab {
 };
 
 struct moss_diarize_context {
+    moss_diarize_diff::Trace* trace = nullptr;
     moss_diarize_params params;
     moss_diarize_model model;
     moss_diarize_vocab vocab;
@@ -220,6 +223,7 @@ struct moss_diarize_context {
     int beam_size = 1;
     // #564 sampling for the beam_size == 1 path; temperature <= 0 = greedy.
     float temperature = 0.0f;
+    float repetition_penalty = 1.0f;
     int top_k = 0;
     float top_p = 1.0f;
     uint64_t seed = 0;
@@ -591,10 +595,12 @@ static ggml_cgraph* moss_diarize_build_encoder_graph(moss_diarize_context* ctx, 
     x = ggml_cont(ctx0, ggml_transpose(ctx0, x)); // (d, T_enc)
 
     // Mark conv stem output for diff harness extraction
-    ggml_tensor* conv_out_snap = ggml_cont(ctx0, x);
-    ggml_set_name(conv_out_snap, "conv_stem_out");
-    ggml_set_output(conv_out_snap);
-    ggml_build_forward_expand(gf, conv_out_snap);
+    if (ctx->trace || dump_conv) {
+        ggml_tensor* conv_out_snap = ggml_cont(ctx0, x);
+        ggml_set_name(conv_out_snap, "conv_stem_out");
+        ggml_set_output(conv_out_snap);
+        ggml_build_forward_expand(gf, conv_out_snap);
+    }
 
     // Add learned position embeddings. pos_embed is ggml ne (d, 1500), may be F16.
     ggml_tensor* pos = ggml_view_2d(ctx0, enc.pos_embed_w, d, T_enc, enc.pos_embed_w->nb[1], 0);
@@ -649,6 +655,10 @@ static ggml_cgraph* moss_diarize_build_encoder_graph(moss_diarize_context* ctx, 
         h = ggml_gelu_erf(ctx0, h);
         h = ggml_add(ctx0, ggml_mul_mat(ctx0, blk.ffn_down_w, h), blk.ffn_down_b);
         x = ggml_add(ctx0, residual, h);
+        if (ctx->trace && il == 0) {
+            ggml_set_name(x, "encoder_layer_0");
+            ggml_set_output(x);
+        }
     }
 
     // ln_post
@@ -683,6 +693,19 @@ static float* moss_diarize_run_encoder_chunk(moss_diarize_context* ctx, const fl
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "moss_diarize: encoder compute failed\n");
         return nullptr;
+    }
+    if (ctx->trace && ctx->trace->conv.empty()) {
+        // The reference captures the padded first chunk before trimming.
+        auto capture = [&](const char* name, std::vector<float>& values) {
+            auto* t = ggml_graph_get_tensor(gf, name);
+            if (!t || t->type != GGML_TYPE_F32)
+                return false;
+            values.resize(ggml_nelements(t));
+            ggml_backend_tensor_get(t, values.data(), 0, values.size() * sizeof(float));
+            return true;
+        };
+        if (!capture("conv_stem_out", ctx->trace->conv) || !capture("encoder_layer_0", ctx->trace->encoder_layer_0))
+            return nullptr;
     }
     ggml_tensor* eo = ggml_graph_get_tensor(gf, "encoder_output");
     float* result = (float*)malloc((size_t)d * T_enc * sizeof(float));
@@ -729,7 +752,6 @@ extern "C" float* moss_diarize_run_encoder(struct moss_diarize_context* ctx, con
         return nullptr;
     const auto& hp = ctx->model.hparams;
     const int d = (int)hp.enc_d_model;
-    const int n_mels = (int)hp.n_mels;
     const int hop = (int)hp.hop_length;
     const int merge = (int)hp.audio_merge_size;
     const int sample_rate = (int)hp.sample_rate;
@@ -783,6 +805,9 @@ extern "C" float* moss_diarize_run_encoder(struct moss_diarize_context* ctx, con
             memcpy(mel, padded.data(), padded.size() * sizeof(float));
             mel_T = chunk_mel_frames;
         }
+
+        if (ctx->trace && c == 0)
+            ctx->trace->mel.assign(mel, mel + (size_t)mel_n * mel_T);
 
         // Run encoder on this chunk
         int enc_T = 0;
@@ -954,6 +979,10 @@ static ggml_cgraph* moss_diarize_build_llm_kv_graph(moss_diarize_context* ctx, i
         h = ggml_mul(ctx0, h, blk.ffn_norm_w);
         ggml_tensor* mlp = core_ffn::swiglu(ctx0, h, blk.ffn_gate_w, blk.ffn_up_w, blk.ffn_down_w);
         cur = ggml_add(ctx0, residual, mlp);
+        if (ctx->trace) {
+            ggml_format_name(cur, "decoder_layer_%u", il);
+            ggml_set_output(cur);
+        }
     }
 
     cur = ggml_rms_norm(ctx0, cur, hp.llm_rms_eps);
@@ -1053,19 +1082,10 @@ extern "C" int moss_diarize_tokenize(struct moss_diarize_context* ctx, const cha
         i = j;
         if (chunk.empty())
             continue;
-        size_t k = 0;
-        while (k < chunk.size()) {
-            size_t start = k;
-            if (chunk[k] == ' ' || chunk[k] == '\t' || chunk[k] == '\n')
-                k++;
-            while (k < chunk.size() && chunk[k] != ' ' && chunk[k] != '\t' && chunk[k] != '\n')
-                k++;
-            if (k == start)
-                k++;
-            std::string pre(chunk, start, k - start);
-            std::string encoded = core_bpe::bytes_to_unicode(pre.data(), pre.size());
-            core_bpe::bpe_one(v.token_to_id, v.merge_rank, encoded, result);
-        }
+        // Match the Qwen split before BPE. Whitespace-only splitting can merge
+        // "[S" across the punctuation boundary in the default speaker examples.
+        const auto tokens = core_bpe::tokenize_qwen(v.token_to_id, v.merge_rank, chunk);
+        result.insert(result.end(), tokens.begin(), tokens.end());
     }
     int n = std::min((int)result.size(), max_tokens);
     std::memcpy(out_tokens, result.data(), (size_t)n * sizeof(int32_t));
@@ -1174,6 +1194,17 @@ extern "C" float* moss_diarize_run_llm_kv(struct moss_diarize_context* ctx, cons
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "moss_diarize: llm compute failed\n");
         return nullptr;
+    }
+    if (ctx->trace) {
+        auto& hidden = ctx->trace->hidden;
+        for (uint32_t il = 0; il < hp.llm_layers; ++il) {
+            auto* t = ggml_graph_get_tensor(gf, ("decoder_layer_" + std::to_string(il)).c_str());
+            if (!t || t->type != GGML_TYPE_F32 || t->ne[0] != d || t->ne[1] != n_tokens)
+                return nullptr;
+            const size_t offset = hidden.size();
+            hidden.resize(offset + d);
+            ggml_backend_tensor_get(t, hidden.data() + offset, (n_tokens - 1) * t->nb[1], d * sizeof(float));
+        }
     }
     ggml_tensor* logits_t = ggml_graph_get_tensor(gf, "logits");
     if (!logits_t)
@@ -1298,12 +1329,13 @@ static std::vector<int32_t> moss_diarize_build_prompt(moss_diarize_context* ctx,
 // High-level transcribe
 // ===========================================================================
 
-static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
+static float* moss_diarize_prepare_prompt(moss_diarize_context* ctx, const float* samples, int n_samples,
+                                          int& n_prompt) {
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
     const auto& hp = ctx->model.hparams;
     const int d_llm = (int)hp.llm_dim;
-    moss_diarize_bench_stage _b_total("total");
+
 
     float audio_duration_s = (float)n_samples / (float)hp.sample_rate;
     if (ctx->params.verbosity >= 1)
@@ -1330,6 +1362,10 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         moss_diarize_bench_stage _b("adaptor");
         audio_embeds = moss_diarize_run_adaptor(ctx, encoder_out, T_enc, enc_d, &adapt_T, &adapt_d);
     }
+    if (ctx->trace && audio_embeds) {
+        ctx->trace->encoder_output.assign(encoder_out, encoder_out + (size_t)T_enc * enc_d);
+        ctx->trace->audio_embeds.assign(audio_embeds, audio_embeds + (size_t)adapt_T * adapt_d);
+    }
     free(encoder_out);
     if (!audio_embeds)
         return nullptr;
@@ -1338,7 +1374,9 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
 
     // 4. Build prompt + embed text tokens
     std::vector<int32_t> prompt_ids = moss_diarize_build_prompt(ctx, adapt_T, audio_duration_s);
-    int n_prompt = (int)prompt_ids.size();
+    n_prompt = (int)prompt_ids.size();
+    if (ctx->trace)
+        ctx->trace->prompt_ids.assign(prompt_ids.begin(), prompt_ids.end());
 
     if (ctx->params.verbosity >= 1)
         fprintf(stderr, "moss_diarize: %d enc, %d merged, %d prompt tokens\n", T_enc, adapt_T, n_prompt);
@@ -1379,6 +1417,68 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
     }
     free(audio_embeds);
 
+    return text_embeds;
+}
+
+bool moss_diarize_diff::replay(moss_diarize_context* ctx, const float* samples, int n_samples,
+                               const std::vector<int32_t>& trajectory, Trace& trace) {
+    if (!ctx || ctx->trace || ctx->kv_ctx)
+        return false;
+    const auto& hp = ctx->model.hparams;
+    for (int32_t id : trajectory)
+        if (id < 0 || (uint32_t)id >= hp.llm_vocab_size)
+            return false;
+
+    trace = Trace{};
+    trace.width = (int)hp.llm_dim;
+    trace.encoder_width = (int)hp.enc_d_model;
+    trace.layers = (int)hp.llm_layers;
+    trace.vocab = (int)hp.llm_vocab_size;
+    struct ResetTrace {
+        moss_diarize_context* ctx;
+        ~ResetTrace() { ctx->trace = nullptr; }
+    } reset{ctx};
+    ctx->trace = &trace;
+    int n_prompt = 0;
+    float* input = moss_diarize_prepare_prompt(ctx, samples, n_samples, n_prompt);
+    if (!input)
+        return false;
+    trace.prompt_embeds.assign(input, input + (size_t)n_prompt * trace.width);
+    free(input);
+    if (trajectory.empty())
+        return true;
+    if (trajectory.size() > (size_t)(INT_MAX - n_prompt) ||
+        !moss_diarize_kv_init(ctx, n_prompt + (int)trajectory.size()))
+        return false;
+
+    trace.logits.reserve(trajectory.size() * trace.vocab);
+    trace.hidden.reserve(trajectory.size() * trace.layers * trace.width);
+    // Run the actual prefill and KV path. Never feed native predictions back:
+    // one changed argmax must not move all later comparisons off their prefix.
+    int past = 0;
+    for (size_t step = 0; step < trajectory.size(); ++step) {
+        float* next = step ? moss_diarize_embed_tokens(ctx, &trajectory[step - 1], 1) : nullptr;
+        const int count = step ? 1 : n_prompt;
+        float* row =
+            moss_diarize_run_llm_kv(ctx, step ? next : trace.prompt_embeds.data(), count, past, nullptr, nullptr);
+        free(next);
+        if (!row)
+            return false;
+        trace.predictions.push_back((float)(std::max_element(row, row + trace.vocab) - row));
+        trace.logits.insert(trace.logits.end(), row, row + trace.vocab);
+        free(row);
+        past += count;
+    }
+    return true;
+}
+
+static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
+    moss_diarize_bench_stage _b_total("total");
+    int n_prompt = 0;
+    float* text_embeds = moss_diarize_prepare_prompt(ctx, samples, n_samples, n_prompt);
+    if (!text_embeds)
+        return nullptr;
+    const auto& hp = ctx->model.hparams;
     // 6. KV cache + prefill
     const int max_new = ctx->max_new_tokens > 0 ? ctx->max_new_tokens : 1024;
     int max_ctx = n_prompt + max_new;
@@ -1418,6 +1518,9 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
             int dummy = 0;
             float* lg = moss_diarize_run_llm_kv(c, emb, n, prompt_len, &dummy, &vocab);
             std::free(emb);
+            // Each replay owns its generated suffix. Never penalize the audio prompt.
+            if (lg)
+                core_sampling::apply_repetition_penalty(lg, vocab, toks, n, c->repetition_penalty);
             return lg;
         };
         core_beam_decode::Config cfg;
@@ -1427,6 +1530,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
+        free(logits); // run_with_probs borrows the prefill buffer
         generated = std::move(br.tokens);
         logits = nullptr;
         if (!generated.empty() && generated.back() == (int)hp.im_end_id)
@@ -1439,6 +1543,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         sp.top_p = ctx->top_p;
         std::mt19937_64 rng(ctx->seed != 0 ? ctx->seed : (uint64_t)std::random_device{}());
         for (int step = 0; step < max_new; step++) {
+            core_sampling::apply_repetition_penalty(logits, vocab, generated, ctx->repetition_penalty);
             // NaN-robust argmax (see canary_qwen note): seed -inf, skip non-finite,
             // abort if the whole row is non-finite. Sampling (#564) also skips
             // non-finite logits and returns -1 for an all-non-finite row.
@@ -1544,6 +1649,11 @@ extern "C" void moss_diarize_set_hotwords(struct moss_diarize_context* ctx, cons
 extern "C" void moss_diarize_set_beam_size(struct moss_diarize_context* ctx, int beam_size) {
     if (ctx)
         ctx->beam_size = beam_size > 0 ? beam_size : 1;
+}
+
+extern "C" void moss_diarize_set_repetition_penalty(struct moss_diarize_context* ctx, float penalty) {
+    if (ctx)
+        ctx->repetition_penalty = std::isfinite(penalty) && penalty > 0.0f ? penalty : 1.0f;
 }
 
 extern "C" void moss_diarize_set_sampling(struct moss_diarize_context* ctx, float temperature, int top_k, float top_p,

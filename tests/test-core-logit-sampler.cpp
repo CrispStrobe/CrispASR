@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/logit_sampler.h"
+#include "core/repetition_penalty.h"
 
 #include <cmath>
 #include <limits>
@@ -79,4 +80,21 @@ TEST_CASE("draw frequencies follow softmax(logits / T)", "[unit]") {
         c0 += sample(l.data(), (int)l.size(), p, rng) == 0;
     const double expect = 1.0 / (1.0 + std::exp(-2.0));
     CHECK(std::fabs((double)c0 / n - expect) < 0.01);
+}
+
+TEST_CASE("MOSS repetition penalty uses distinct generated IDs and independent beam histories", "[unit]") {
+    const std::vector<float> original = {8.f, 6.f, -3.f, -4.f};
+    const std::vector<int32_t> generated = {0, 0, 2, -1, 4};
+    auto row = original;
+    core_sampling::apply_repetition_penalty(row.data(), 4, generated, 1.f);
+    CHECK(row == original);
+    core_sampling::apply_repetition_penalty(row.data(), 4, nullptr, 0, 2.f);
+    CHECK(row == original);
+    core_sampling::apply_repetition_penalty(row.data(), 4, generated, 2.f);
+    CHECK(row == std::vector<float>{4.f, 6.f, -6.f, -4.f});
+
+    auto other = original;
+    const int32_t suffix[] = {1, 1, 3};
+    core_sampling::apply_repetition_penalty(other.data(), 4, suffix, 3, 2.f);
+    CHECK(other == std::vector<float>{8.f, 3.f, -3.f, -8.f});
 }

@@ -136,6 +136,7 @@ struct pokka_tts_context {
     bool four_norm = true, gated = true, value_res = true;
     // vocos
     int VD = 640, VL = 10, VUP = 8, NFFT = 960, HOP = 240, VK = 7, VPRE = 3, VPRE_RP = 1;
+    int VLOOK = 2; // pokka.vocos.lookahead_frames: latent frames the vocoder looks ahead (streaming finality)
     float v_ln_eps = 1e-6f, logmag_min = -12.0f, logmag_max = 6.0f;
     std::vector<int> right_pads{1, 1, 1, 1, 1, 1, 0, 0, 0, 0};
 
@@ -250,6 +251,7 @@ static bool load_model(pokka_tts_context* c, const char* path) {
     c->VK = U("pokka.vocos.kernel_size", c->VK);
     c->VPRE = U("pokka.vocos.pre_kernel_size", c->VPRE);
     c->VPRE_RP = U("pokka.vocos.pre_right_pad", c->VPRE_RP);
+    c->VLOOK = U("pokka.vocos.lookahead_frames", c->VLOOK);
     c->v_ln_eps = F("pokka.vocos.ln_eps", c->v_ln_eps);
     c->logmag_min = F("pokka.vocos.log_mag_min", c->logmag_min);
     c->logmag_max = F("pokka.vocos.log_mag_max", c->logmag_max);
@@ -1132,7 +1134,8 @@ static bool mimi_encode(pokka_tts_context* c, const float* pcm, int n, std::vect
 
 static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, const std::vector<float>& voice,
                       uint64_t seed, const float* forced_noise, int n_noise, const float* forced_lat, int n_forced,
-                      int flow_detail, std::vector<float>& audio, int* n_frames_out, pokka_tts_stage_cb cb, void* ud) {
+                      int flow_detail, std::vector<float>& audio, int* n_frames_out, pokka_tts_stage_cb cb, void* ud,
+                      const std::function<bool(const float* lat_denorm)>* on_frame = nullptr) {
     const double t0 = now_ms();
     // per-frame flow_* stages are collected over frames 0..flow_detail-1 and delivered once as (K, cols)
     struct flow_acc {
@@ -1200,6 +1203,13 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
         lats.insert(lats.end(), so.lat.begin(), so.lat.end());
         if (eos_trigger < 0 && step >= c->p.min_steps_before_eos && so.eos > c->p.eos_threshold)
             eos_trigger = step;
+        if (on_frame) { // streaming: hand the de-normalised latent over; false = stop
+            std::vector<float> dnf(c->LAT);
+            for (int j = 0; j < c->LAT; j++)
+                dnf[j] = so.lat[j] * c->emb_std[j] + c->emb_mean[j];
+            if (!(*on_frame)(dnf.data()))
+                break;
+        }
         // next input: the normalised latent (teacher-forced when given)
         next = so.lat;
         if (forced_lat && step < n_forced)
@@ -1228,6 +1238,12 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
     if (cb)
         cb("latents_denorm", dn.data(), F, c->LAT, ud);
     const double t1 = now_ms();
+    if (on_frame) { // the streamer ran the vocoder as the frames arrived
+        audio.clear();
+        if (n_frames_out)
+            *n_frames_out = F;
+        return true;
+    }
     if (!vocos(c, dn, F, audio, cb, ud))
         return false;
     if (n_frames_out)
@@ -1237,6 +1253,201 @@ static bool run_chunk(pokka_tts_context* c, const std::vector<int32_t>& ids, con
                 eos_trigger, t1 - t0, now_ms() - t1);
     return true;
 }
+
+// ---- streaming (upstream model.rs stream_until + vocos decode_step / flush, frontend.rs StreamSilenceTrimmer) ----
+
+// model.rs has_speech_energy: any 10 ms hop above -46 dBFS RMS
+static bool has_speech_energy(const std::vector<float>& pcm) {
+    const size_t HOP = 240;
+    const float THR_SQ = 0.005f * 0.005f;
+    if (pcm.empty())
+        return false;
+    const size_t nf = pcm.size() / HOP;
+    if (nf > 0) {
+        for (size_t f = 0; f < nf; f++) {
+            float ss = 0.0f;
+            for (size_t i = 0; i < HOP; i++)
+                ss += pcm[f * HOP + i] * pcm[f * HOP + i];
+            if (ss > THR_SQ * (float)HOP)
+                return true;
+        }
+        return false;
+    }
+    float ss = 0.0f;
+    for (float x : pcm)
+        ss += x * x;
+    return ss > THR_SQ * (float)pcm.size();
+}
+
+// frontend.rs apply_fade_in / apply_fade_out (raised cosine, at most a quarter of the block)
+static void fade_in(std::vector<float>& pcm, size_t fade) {
+    const size_t k = std::min(fade, pcm.size() / 4);
+    if (k <= 1)
+        return;
+    for (size_t i = 0; i < k; i++)
+        pcm[i] *= 0.5f - 0.5f * std::cos(3.14159265358979323846f * (float)i / (float)(k - 1));
+}
+static void fade_out(std::vector<float>& pcm, size_t fade) {
+    const size_t n = pcm.size(), k = std::min(fade, n / 4);
+    if (k <= 1)
+        return;
+    for (size_t i = 0; i < k; i++)
+        pcm[n - 1 - i] *= 0.5f - 0.5f * std::cos(3.14159265358979323846f * (float)i / (float)(k - 1));
+}
+
+// frontend.rs StreamSilenceTrimmer: drops leading dead air (30 ms cushion), holds trailing silence until speech
+// resumes or the chunk ends (then 50 ms + fade-out). Analysis hops are aligned to each pushed block, as upstream.
+struct StreamTrimmer {
+    static constexpr size_t HOP = 240, LEAD_PAD = 720, TRAIL_PAD = 1200;
+    static constexpr float THR = 0.005f;
+    size_t fade;
+    bool started = false;
+    std::vector<float> lead_ring, pending_tail;
+    explicit StreamTrimmer(size_t f) : fade(f) {}
+    std::vector<float> push(const std::vector<float>& pcm) {
+        std::vector<float> out;
+        if (pcm.empty())
+            return out;
+        const size_t nf = pcm.size() / HOP;
+        long first_act = -1, last_act = -1;
+        if (nf > 0) {
+            for (size_t f = 0; f < nf; f++) {
+                float s = 0.0f;
+                for (size_t i = 0; i < HOP; i++)
+                    s += pcm[f * HOP + i] * pcm[f * HOP + i];
+                if (std::sqrt(s / (float)HOP) > THR) {
+                    if (first_act < 0)
+                        first_act = (long)f;
+                    last_act = (long)f;
+                }
+            }
+        } else {
+            float s = 0.0f;
+            for (float x : pcm)
+                s += x * x;
+            if (std::sqrt(s / (float)pcm.size()) > THR)
+                first_act = last_act = 0;
+        }
+        if (!started) {
+            if (first_act < 0) {
+                lead_ring.insert(lead_ring.end(), pcm.begin(), pcm.end());
+                if (lead_ring.size() > LEAD_PAD)
+                    lead_ring.erase(lead_ring.begin(), lead_ring.begin() + (long)(lead_ring.size() - LEAD_PAD));
+                return out;
+            }
+            started = true;
+            const long la = last_act >= 0 ? last_act : first_act;
+            const size_t first_pos = (size_t)first_act * HOP;
+            const size_t last_end = nf > 0 ? std::min((size_t)(la + 1) * HOP, pcm.size()) : pcm.size();
+            std::vector<float> combined;
+            combined.swap(lead_ring);
+            const size_t lead_len = combined.size();
+            combined.insert(combined.end(), pcm.begin(), pcm.begin() + (long)last_end);
+            const size_t start = lead_len + first_pos > LEAD_PAD ? lead_len + first_pos - LEAD_PAD : 0;
+            out.assign(combined.begin() + (long)start, combined.end());
+            if (fade > 0)
+                fade_in(out, fade);
+            pending_tail.assign(pcm.begin() + (long)last_end, pcm.end());
+            return out;
+        }
+        if (last_act < 0) {
+            pending_tail.insert(pending_tail.end(), pcm.begin(), pcm.end());
+            return out;
+        }
+        const size_t last_end = nf > 0 ? std::min((size_t)(last_act + 1) * HOP, pcm.size()) : pcm.size();
+        out.swap(pending_tail);
+        out.insert(out.end(), pcm.begin(), pcm.begin() + (long)last_end);
+        pending_tail.assign(pcm.begin() + (long)last_end, pcm.end());
+        return out;
+    }
+    std::vector<float> finish() {
+        std::vector<float> out;
+        if (started) {
+            if (pending_tail.empty())
+                return out;
+            out.assign(pending_tail.begin(), pending_tail.begin() + (long)std::min(pending_tail.size(), TRAIL_PAD));
+            if (fade > 0)
+                fade_out(out, fade);
+        } else {
+            out.swap(lead_ring);
+        }
+        return out;
+    }
+};
+
+// Streams one chunk's audio as upstream stream_until does: the first emission after lookahead + 1 frames, then
+// every frame until speech starts (or lookahead + 9 frames), then every `chunk_frames`; the rest at the end
+// (frames still buffered, then the lookahead tail). Each emission is rendered by our offline vocoder over a
+// window that starts `kContext` frames before the first sample not yet emitted (the vocoder's receptive field is
+// ~8 frames), so the emissions concatenate to the offline vocoder output of the chunk.
+struct VocosStreamer {
+    static constexpr int kContext = 12;
+    pokka_tts_context* c;
+    std::function<bool(std::vector<float>&)> emit; // false = stop
+    std::vector<float> dn;
+    int F = 0, buffered = 0, chunk_frames = 4;
+    size_t emitted = 0;
+    bool first_emitted = false, speech_started = false, stopped = false, failed = false;
+    size_t spf() const { return (size_t)c->VUP * c->HOP; }
+    size_t final_samples() const { return F > c->VLOOK ? (size_t)(F - c->VLOOK) * spf() : 0; }
+    bool render(size_t limit, std::vector<float>& out) {
+        out.clear();
+        if (limit <= emitted)
+            return true;
+        const int ws = std::max(0, (int)(emitted / spf()) - kContext);
+        std::vector<float> win(dn.begin() + (long)ws * c->LAT, dn.end()), audio;
+        if (!vocos(c, win, F - ws, audio, nullptr, nullptr))
+            return false;
+        const size_t base = (size_t)ws * spf();
+        out.assign(audio.begin() + (long)(emitted - base), audio.begin() + (long)(limit - base));
+        emitted = limit;
+        return true;
+    }
+    bool push(const float* frame) {
+        dn.insert(dn.end(), frame, frame + c->LAT);
+        F++;
+        buffered++;
+        const int prime = c->VLOOK + 1;
+        const bool want =
+            !first_emitted ? buffered >= prime : (!speech_started ? buffered >= 1 : buffered >= chunk_frames);
+        if (!want)
+            return true;
+        buffered = 0;
+        std::vector<float> pcm;
+        if (!render(final_samples(), pcm)) {
+            failed = true;
+            return false;
+        }
+        if (pcm.empty())
+            return true;
+        first_emitted = true;
+        if (!speech_started && (has_speech_energy(pcm) || F >= prime + 8))
+            speech_started = true;
+        if (!emit(pcm)) {
+            stopped = true;
+            return false;
+        }
+        return true;
+    }
+    bool finish() {
+        if (stopped || failed)
+            return !failed;
+        std::vector<float> pcm;
+        if (buffered > 0) {
+            if (!render(final_samples(), pcm))
+                return false;
+            if (!pcm.empty() && !emit(pcm)) {
+                stopped = true;
+                return true;
+            }
+        }
+        if (!render((size_t)F * spf(), pcm)) // vocoder flush: the lookahead tail
+            return false;
+        if (!pcm.empty() && !emit(pcm))
+            stopped = true;
+        return true;
+    }
+};
 
 static void split_lang(const char* language, const char* variety, std::string& lang, std::string& var) {
     lang = (language && *language) ? language : "en"; // "auto" is kept, see settle_language
@@ -1785,6 +1996,106 @@ static bool synthesize_plan(struct pokka_tts_context* c, const char* text, const
             return false;
     }
     return true;
+}
+
+// Upstream stream_text: the same plan, voice and seeds as synthesize, but each chunk is streamed by its vocoder
+// as the frames are generated and trimmed by StreamSilenceTrimmer (offline synthesis trims the finished chunk
+// instead, so the two outputs differ at chunk edges, as upstream's do). In the last chunk one emission is held
+// back so that the final callback carries `is_final`.
+int pokka_tts_synthesize_stream(struct pokka_tts_context* c, const char* text, const char* language,
+                                const char* variety, pokka_tts_chunk_cb cb, void* user_data) {
+    if (!c || !text || !c->fe_ok || !cb)
+        return -1;
+    std::string lang, var;
+    split_lang(language, variety, lang, var);
+    settle_language(c, text, var, lang);
+    ensure_japanese(c, text, lang);
+    const std::vector<float>* voice = &c->cur_voice;
+    if (!c->voice_explicit) {
+        const voice_preset* v = auto_voice(c, lang, var);
+        if (!v)
+            return -1;
+        voice = &v->lat;
+    }
+    std::vector<std::pair<std::string, bool>> plan;
+    try {
+        const size_t max_tok =
+            c->p.max_tokens_per_chunk > 0 ? (size_t)c->p.max_tokens_per_chunk : pokka_fe::default_max_tokens(lang);
+        plan = c->fe.split_text_for_tts(text, lang, var, max_tok, (size_t)std::max(1, c->p.min_tokens_per_chunk));
+    } catch (const std::exception& e) {
+        fprintf(stderr, "pokka-tts: %s\n", e.what());
+        return -1;
+    }
+    int n_out = 0;
+    bool stop = false;
+    std::vector<float> held; // last chunk only: the emission before the newest one
+    bool have_held = false;
+    auto deliver = [&](std::vector<float>& pcm, bool in_last_chunk) {
+        if (pcm.empty())
+            return true;
+        if (!in_last_chunk) {
+            n_out++;
+            return !(stop = cb(pcm.data(), (int)pcm.size(), 0, user_data) != 0);
+        }
+        if (have_held) {
+            n_out++;
+            if (cb(held.data(), (int)held.size(), 0, user_data) != 0)
+                return !(stop = true);
+        }
+        held.swap(pcm);
+        have_held = true;
+        return true;
+    };
+    const size_t fade = (size_t)std::max(0, c->p.edge_fade_samples);
+    for (size_t ci = 0; ci < plan.size() && !stop; ci++) {
+        const bool last = ci + 1 == plan.size();
+        std::vector<int32_t> ids;
+        try {
+            ids = c->fe.encode(lang, plan[ci].first, var);
+        } catch (const std::exception& e) {
+            fprintf(stderr, "pokka-tts: %s\n", e.what());
+            return -1;
+        }
+        StreamTrimmer trimmer(fade);
+        size_t chunk_samples = 0;
+        VocosStreamer vs{c, nullptr, {}, 0, 0, 4, 0, false, false, false, false};
+        vs.emit = [&](std::vector<float>& pcm) {
+            std::vector<float> out;
+            if (c->p.trim_silence)
+                out = trimmer.push(pcm);
+            else {
+                out = pcm;
+                if (chunk_samples == 0 && fade > 0)
+                    fade_in(out, fade);
+            }
+            chunk_samples += out.size();
+            return deliver(out, last);
+        };
+        const std::function<bool(const float*)> on_frame = [&](const float* f) { return vs.push(f); };
+        std::vector<float> unused;
+        if (!run_chunk(c, ids, *voice, c->p.seed + ci, nullptr, 0, nullptr, 0, 0, unused, nullptr, nullptr, nullptr,
+                       &on_frame) ||
+            vs.failed || !vs.finish())
+            return -1;
+        if (stop || vs.stopped)
+            break;
+        if (c->p.trim_silence) {
+            std::vector<float> tail = trimmer.finish();
+            if (!deliver(tail, last))
+                break;
+        }
+        if (!last) {
+            std::vector<float> pause((size_t)(plan[ci].second ? c->p.paragraph_pause_samples : c->p.pause_samples),
+                                     0.0f);
+            if (!deliver(pause, false))
+                break;
+        }
+    }
+    if (have_held && !stop) {
+        n_out++;
+        cb(held.data(), (int)held.size(), 1, user_data);
+    }
+    return n_out;
 }
 
 float* pokka_tts_synthesize(struct pokka_tts_context* c, const char* text, const char* language, const char* variety,

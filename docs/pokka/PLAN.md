@@ -13,8 +13,15 @@ GGUFs `cstr/pokka-mini-GGUF` / `cstr/pokka-GGUF`, Japanese companions `cstr/pokk
 | C API / sessions / bindings | done; Japanese companions via `set_codec_path` | `src/crispasr_c_api.cpp` |
 | Windows build of the Japanese code | CI fixed (MSVC flags, Go/Ruby archives, wasm budget); Windows mmap + UTF-8 paths awaiting the Windows CI run | HISTORY 2026-12-24/25 |
 
-Open: GPU (CUDA / Vulkan) timings and parity on real hardware (CPU and Kaggle CPU only so far);
-streaming synthesis API (offline chunks only).
+Streaming (2026-12-26): `pokka_tts_synthesize_stream` = upstream `stream_text` / `stream_until`: the same
+emission cadence (first block after lookahead + 1 = 3 frames, one frame at a time until speech energy, then 4),
+finality (F - lookahead) * 1920 samples, flush tail and StreamSilenceTrimmer. Each block is rendered by the
+offline vocoder graph over a window from 12 frames before the first unemitted sample (receptive field ~8 frames);
+live test: blocks == offline vocoder (< 1e-4), first block 1920 samples. Against pokka 1.0.5 `stream()` on two
+sentences: 30 blocks each with the same structure (block edges differ only where the trimmer's energy decisions
+differ: upstream Mini runs Q8 weights), 8.15 vs 8.16 s, both transcribed exactly by Canary-1B.
+
+Open: GPU (CUDA / Vulkan) timings and parity on real hardware (CPU and Kaggle CPU only so far).
 
 ### Integration (stage-1 scaffolding)
 

@@ -12152,9 +12152,9 @@ CA_EXPORT int crispasr_session_synthesize_streaming(crispasr_session* s, const c
         return -1;
 
 #ifdef CA_HAVE_POKKA
-    // Pokka plans its own chunks (upstream's sentence plan, token budget, pauses) and settles "auto" language and the
-    // voice once for the whole text; the chunks it hands over concatenate to exactly the non-streaming output.
-    // Session post-processing as on the generic path below: padding on the first chunk, watermark on every chunk.
+    // Pokka streams as upstream's stream(): its own chunk plan, "auto" language and voice settled once for the
+    // whole text, audio blocks as the frames are generated (first after ~0.25 s of audio, then every 0.32 s).
+    // Session post-processing as on the generic path below: padding on the first block, watermark on every block.
     if (s->pokka_tts_ctx) {
         crispasr_session_warn_unmarked_clone(s);
         struct Relay {
@@ -12164,7 +12164,7 @@ CA_EXPORT int crispasr_session_synthesize_streaming(crispasr_session* s, const c
             int index, pad_ms;
         } relay{s, cb, user_data, 0, s->tts_pad_silence_ms};
         const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
-        const int rc = pokka_tts_synthesize_chunked(
+        const int rc = pokka_tts_synthesize_stream(
             s->pokka_tts_ctx, text, tts_lang.empty() ? "en" : tts_lang.c_str(), nullptr,
             [](const float* pcm, int n, int is_final, void* u) -> int {
                 Relay* r = (Relay*)u;
@@ -15288,7 +15288,7 @@ CA_EXPORT int crispasr_session_set_min_p(crispasr_session* s, float min_p) {
 }
 
 // Set the repetition penalty (1.0 = no penalty). Honoured by
-// chatterbox.
+// chatterbox, tada and moss-diarize.
 CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float r) {
     if (!s)
         return -1;
@@ -15302,6 +15302,12 @@ CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float
 #ifdef CA_HAVE_TADA
     if (s->tada_ctx) {
         tada_set_repetition_penalty(s->tada_ctx, r);
+        touched++;
+    }
+#endif
+#ifdef CA_HAVE_MOSS_DIARIZE
+    if (s->moss_diarize_ctx) {
+        moss_diarize_set_repetition_penalty(s->moss_diarize_ctx, r);
         touched++;
     }
 #endif
