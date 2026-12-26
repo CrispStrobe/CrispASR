@@ -290,9 +290,12 @@ No external draft weights are included or fetched.
   2. [x] Measure speculation again: 1.14x (English Nano), 1.13x (2B) and 1.06x
      (German Nano), all pairs exact,
      [results](docs/validation/cohere-spec-blocks-20261225.md#update-26-december-faster-encoder).
-  3. Greedy decoding, now 30 to 45% of the total. Profile one step, then speed up its
-     largest operation. **DoD:** same bits, less decode time over swapped pairs, or a
-     note that it did not help.
+  3. [x] Greedy decoding, now 30 to 45% of the total: no gain found. A step of Nano reads
+     about 87 MB of weights and cached keys and waits for memory. With weights in the L2
+     cache the largest product takes 10 instead of 48 us. 2 MB pages and prefetching
+     gain at most 3%, within the noise, and were dropped. What can still help is
+     reading less per token: accepted drafts, or cross-attention keys and values in F16
+     (about 6 of the 87 MB, changes the last bits).
   4. A better German head: only 51% of its proposals are accepted (English Nano 69%).
      Train on more varied cleared speech. **DoD:** more accepted on validation, then
      one test run.
