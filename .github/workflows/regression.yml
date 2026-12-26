@@ -132,7 +132,7 @@ jobs:
   # backend jobs below cannot even queue before all of them are through.
   checks:
     if: github.event.pull_request.draft != true && github.event.action != 'closed'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
       contents: read
@@ -140,6 +140,8 @@ jobs:
     outputs:
       groups: ${{ steps.pick.outputs.groups }}
       granite5: ${{ steps.pick.outputs.granite5 }}
+    env:
+      PIP_BREAK_SYSTEM_PACKAGES: 1
     steps:
       - uses: actions/checkout@v6
         with:
@@ -264,8 +266,10 @@ jobs:
   preflight:
     # Granite-only replay checks its own immutable model/reference inputs.
     if: "${{ (inputs.granite5_only != true) && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
+    env:
+      PIP_BREAK_SYSTEM_PACKAGES: 1
     steps:
       - uses: actions/checkout@v6
         with:

@@ -15,6 +15,14 @@
 - Read back with Qwen3-ASR, plain and packed: 0 and 3 errors in 220 English words, 2 and 1 in 204 German ones (two seeds,
   voice "eric"). `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: the 1.7B models, voice cloning, ARM.
 
+## 2026-12-26 — CI: small jobs on the one-CPU runner
+
+Checks that build nothing (secret scan, style and generated files, the change filter of `ci.yml`, the first two
+jobs of Regression and four more) waited 26 to 96 minutes for a normal runner to work for 2 to 87 seconds, and other jobs
+wait for some of them. They ask for `ubuntu-slim` now, which started after 5 minutes on a CrispEmbed PR whose other jobs
+waited 24 or longer. One run is not proof; CI01 in PLAN compares the waits. clang-format comes from PyPI (18.1.8, the
+version `tools/format.sh` asks for) instead of apt.
+
 ## 2026-12-26 — CI: regression backends share a build
 
 - Each regression backend had its own runner, which compiled the same program for 6 to 11 minutes and then tested for

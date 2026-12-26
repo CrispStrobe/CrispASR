@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   select:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
@@ -159,7 +159,7 @@ jobs:
     name: "${{ needs.select.outputs.coverage == 'deferred' && 'Coverage: DEFERRED (queue busy)' || 'Coverage: selected regression' }}"
     needs: [select, regression]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       outcome: ${{ steps.report.outputs.outcome }}

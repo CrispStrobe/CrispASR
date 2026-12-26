@@ -15,7 +15,7 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
 - [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
   English voice. Find out with the original weights whether that is the model.
-- [ ] **CI03 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
+- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
 
@@ -37,7 +37,9 @@ In this order. Other lanes stay with the sessions that hold them.
   25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
   (median). Fewer than half of the jobs the account starts belong to CrispASR
   and CrispEmbed. The rest is other repositories in the same pool, which
-  changes here cannot help. The changes are in HISTORY.
+  changes here cannot help. The changes are in HISTORY. Nine small jobs run on
+  `ubuntu-slim` now, among them those that others wait for: compare their waits with
+  those of normal runners.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
 - [x] **CI03 — Stop the checks of merged PRs (2026-12-26, branch
