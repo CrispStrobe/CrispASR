@@ -353,12 +353,16 @@ No external draft weights are included or fetched.
      per pass. Over whole clips no gain could be shown (decoder 1.037x, 0.988 to 1.095), so the
      goal "the ratio at K=6 rises" is **not** reached. The decoder is only 39% of the total time
      there, which limits speculation to 1.64x for Nano on this CPU ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
-  8. The encoder is the larger part, and 80% of an encoder layer is its twelve Q8_0 matrix
-     products. This was measured on the real graph, by running a layer up to each of its nodes
-     (135 frames, 4 threads, AMX). The bias additions of item 1 cost next to nothing there; the
-     6% came from the profiler, which overstates small nodes. So fusing them is dropped. Look
-     at the AMX product itself: about 0.9e12 multiply-adds per second on four cores, roughly a
-     tenth of what the tiles can do. **DoD:** same bits, encoder time falls in a paired run.
+  8. [x] The encoder is the larger part, and 80% of an encoder layer is its twelve Q8_0 matrix
+     products (measured on the real graph, by running a layer up to each of its nodes; 135
+     frames, 4 threads, AMX). The bias additions of item 1 cost next to nothing there: the 6%
+     came from the profiler, which overstates small nodes. No gain found in the product:
+     every 32 weights have their own scale, so for the same bits each 16x16 tile must be
+     stored, converted and added on its own. One thread needs about 8 ns to load and
+     multiply, 5 to store and 9 to add, and these hardly overlap; today's kernel needs 23.
+     Packing the activations into whole tiles saved 11 to 17% in a test of the kernel alone,
+     but nothing in the encoder (12 clips, 8 pairs: 1.025x by medians, 0.987x by minima),
+     so it was dropped. Faster would need another weight format, with other bits.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
