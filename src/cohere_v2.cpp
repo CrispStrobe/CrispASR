@@ -3351,6 +3351,12 @@ bool overlap_token_cut(const model& m, const decoded_piece& p, const std::vector
 // A shared silence is also a safe splice; otherwise the caller retries with
 // non-overlapping chunks.
 bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bool debug) {
+    // Repetition recovery can split a chunk into pieces shorter than the
+    // overlap. A reversed start or end means this pair does not cover the
+    // shared audio: splicing it alone can leave words in another recovered
+    // piece duplicated. Let the caller retry the input with disjoint chunks.
+    if (next.a < prev.a || next.b < prev.b)
+        return false;
     const double sr = m.hp.sample_rate;
     const double left = next.a / sr, right = prev.b / sr;
     if (right <= left)

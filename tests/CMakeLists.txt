@@ -6894,6 +6894,13 @@ set_tests_properties(test-separate-live PROPERTIES
     LABELS "live;separation"
     TIMEOUT 300)
 
+if(Python3_EXECUTABLE)
+    add_test(NAME test-cohere-overlap-benchmark
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_benchmark_cohere_overlap.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-overlap-benchmark PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 30)
+endif()
+
 # #533: compile native finalization/getters and decode via Python ctypes.
 if(UNIX AND Python3_EXECUTABLE)
     add_test(NAME alignment-cuda-loader
