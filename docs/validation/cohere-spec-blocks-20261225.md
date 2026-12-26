@@ -265,3 +265,37 @@ On all 80 validation clips the new head has 1.142x, 1.171x and 1.161x. A quarter
 the old head at its K save little time, because a pass over seven positions costs about 2.5
 greedy steps. That cost is the next thing to lower, before more training data. The best epoch was
 the eighth of 14, so longer training would not have helped here.
+
+## Update, 26 December: cheaper verification passes
+
+**One pass over seven positions now takes 4 to 11% less time; over whole clips no gain could be
+shown.** All bits are unchanged.
+
+For equal bits, attention was computed one position after the other, in separate graph nodes. The
+cross-attention now takes all positions in one node, with the positions in the outermost dimension:
+ggml then still computes one product per head and position, with the kernel a lone query gets
+(`core_attn::attend_rows`). The softmax also divides the heads between the threads now; it had run on one.
+
+Median of 60 calls, Nano Q8_0, 4 threads, AVX-512, last of several builds:
+
+| Clip | One greedy step, old / new | Pass over 7, old / new | Less time |
+|---|---:|---:|---:|
+| 4.0 s | 1.15 / 1.16 ms | 3.03 / 2.91 ms | 4% |
+| 10.8 s | 1.18 / 1.15 ms | 3.15 / 2.83 ms | 10% |
+| 23.1 s | 1.29 / 1.21 ms | 3.65 / 3.24 ms | 11% |
+
+All logits of every greedy step have the same checksum in both builds, and all 6,083 checked rows of
+the passes equal the greedy rows.
+
+Whole clips: 40 validation clips, K=6, new English head, both builds in one process taking turns,
+three counted runs per clip and arm (95% over clips), no token differs:
+
+| | Total time | Decoder |
+|---|---:|---:|
+| Greedy, old / new | 1.011x (0.981 to 1.044) | 1.013x (0.968 to 1.062) |
+| Speculative, old / new | 0.998x (0.954 to 1.037) | 1.037x (0.988 to 1.095) |
+
+The rest of the clip hides it. For the 10.8 s clip the encoder takes about 100 ms, the cross keys and
+values and the prompt about 6 ms, and the 40 tokens about 47 ms with greedy decoding. Over 20
+validation clips the greedy decoder is 39% of the total time (2,121 of 5,457 ms), so even free decoding
+would give no more than 1.64x. Neither cheaper passes nor a better head can bring 2x for Nano on this CPU.

@@ -348,8 +348,17 @@ No external draft weights are included or fetched.
      Its six `thread_local` vectors no longer corrupt the heap with MinGW.
   6. [x] The same for English: 1.12x against 1.10x for the old head in the same session, within
      the noise ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
-  7. A pass over seven positions costs about 2.5 greedy steps. Find out where that time goes,
-     then lower it. **DoD:** same bits, the validation ratio at K=6 rises.
+  7. [x] A pass over seven positions costs about 2.5 greedy steps, much of it in separate graph
+     nodes for each position. The cross-attention is one node now: same bits, 4 to 11% less time
+     per pass. Over whole clips no gain could be shown (decoder 1.037x, 0.988 to 1.095), so the
+     goal "the ratio at K=6 rises" is **not** reached. The decoder is only 39% of the total time
+     there, which limits speculation to 1.64x for Nano on this CPU ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
+  8. The encoder is the larger part, and 80% of an encoder layer is its twelve Q8_0 matrix
+     products. This was measured on the real graph, by running a layer up to each of its nodes
+     (135 frames, 4 threads, AMX). The bias additions of item 1 cost next to nothing there; the
+     6% came from the profiler, which overstates small nodes. So fusing them is dropped. Look
+     at the AMX product itself: about 0.9e12 multiply-adds per second on four cores, roughly a
+     tenth of what the tiles can do. **DoD:** same bits, encoder time falls in a paired run.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
