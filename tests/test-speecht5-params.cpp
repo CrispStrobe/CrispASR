@@ -3,7 +3,12 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "core/speecht5_text.h"
 #include "speecht5_tts.h"
+
+#include <map>
+#include <string>
+#include <vector>
 
 TEST_CASE("speecht5_params: default values are sensible", "[unit][speecht5]") {
     struct speecht5_tts_params p = speecht5_tts_default_params();
@@ -37,5 +42,122 @@ TEST_CASE("speecht5_init: empty path returns nullptr", "[unit][speecht5]") {
 
 TEST_CASE("speecht5_free: NULL context is a no-op", "[unit][speecht5]") {
     speecht5_tts_free(nullptr);
+    speecht5_tts_set_seed(nullptr, 1);
+    speecht5_tts_set_language(nullptr, "de");
+    REQUIRE_FALSE(speecht5_tts_use_default_speaker(nullptr));
     SUCCEED("speecht5_tts_free tolerated a NULL ctx.");
+}
+
+namespace {
+// The vocabulary of microsoft/speecht5_tts.
+std::map<std::string, int> speecht5_vocab() {
+    const char* pieces[] = {"<s>",
+                            "<pad>",
+                            "</s>",
+                            "<unk>",
+                            "\xe2\x96\x81",
+                            "e",
+                            "t",
+                            "a",
+                            "o",
+                            "n",
+                            "i",
+                            "h",
+                            "s",
+                            "r",
+                            "d",
+                            "l",
+                            "u",
+                            "c",
+                            "m",
+                            "f",
+                            "w",
+                            "g",
+                            "y",
+                            ",",
+                            "p",
+                            "b",
+                            ".",
+                            "v",
+                            "k",
+                            "\"",
+                            "I",
+                            "'",
+                            "T",
+                            "A",
+                            "S",
+                            "H",
+                            ";",
+                            "x",
+                            "W",
+                            "-",
+                            "B",
+                            "?",
+                            "C",
+                            "M",
+                            "!",
+                            "q",
+                            "j",
+                            "E",
+                            "N",
+                            "P",
+                            "O",
+                            "D",
+                            "L",
+                            "G",
+                            "R",
+                            "F",
+                            "Y",
+                            "z",
+                            "J",
+                            ":",
+                            "K",
+                            "U",
+                            "V",
+                            ")",
+                            "(",
+                            "Q",
+                            "Z",
+                            "]",
+                            "[",
+                            "X",
+                            "\xe2\x80\x94",
+                            "/",
+                            "\xc3\xa6",
+                            "\xc3\xa9"};
+    std::map<std::string, int> v;
+    for (const char* p : pieces)
+        v.emplace(p, (int)v.size());
+    return v;
+}
+std::string speecht5_read(const std::string& text, const std::string& lang = "en") {
+    const auto vocab = speecht5_vocab();
+    std::string out;
+    for (int id : core_speecht5_text::encode(vocab, text, lang))
+        for (const auto& kv : vocab)
+            if (kv.second == id)
+                out += id == 4 ? "_" : kv.first;
+    return out;
+}
+} // namespace
+
+TEST_CASE("speecht5_text: whitespace as in the original", "[unit][speecht5]") {
+    // Token ids of transformers' SpeechT5Tokenizer.
+    REQUIRE(core_speecht5_text::encode(speecht5_vocab(), "  two  spaces ", "en") ==
+            std::vector<int32_t>{4, 6, 20, 8, 4, 12, 24, 7, 17, 5, 12, 2});
+    REQUIRE(core_speecht5_text::encode(speecht5_vocab(), "a\nb", "en") == std::vector<int32_t>{4, 7, 4, 25, 2});
+    REQUIRE(speecht5_read("Tab\tx\r\ny") == "_Tab_x_y</s>");
+}
+
+TEST_CASE("speecht5_text: characters outside the vocabulary", "[unit][speecht5]") {
+    REQUIRE(speecht5_read("caf\xc3\xa9 fa\xc3\xa7\x61\x64\x65") == "_caf\xc3\xa9_facade</s>");
+    REQUIRE(speecht5_read("It\xe2\x80\x99s \xe2\x80\x9cok\xe2\x80\x9d\xe2\x80\xa6") == "_It's_\"ok\"...</s>");
+    REQUIRE(speecht5_read("Gr\xc3\xb6\xc3\x9f\x65 \xc3\x9c\x62\x65r") == "_Groesse_Ueber</s>");
+    REQUIRE(speecht5_read("a \xf0\x9f\x98\x80 b") == "_a_b</s>"); // emoji
+}
+
+TEST_CASE("speecht5_text: numbers", "[unit][speecht5]") {
+    REQUIRE(speecht5_read("In 1984, 82 men") == "_In_nineteen_eighty_four,_eighty_two_men</s>");
+    REQUIRE(speecht5_read("um 12 Uhr", "de") == "_um_zwoelf_Uhr</s>");
+    REQUIRE(speecht5_read("um 12 Uhr", "de-DE") == "_um_zwoelf_Uhr</s>");
 }

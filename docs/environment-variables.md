@@ -1535,7 +1535,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### SpeechT5
 
-- `CRISPASR_SPEECHT5_DUMP_DIR`
+- `CRISPASR_SPEECHT5_DUMP_DIR` (also turns the decoder's dropout off, to compare with a reference)
 - `CRISPASR_SPEECHT5_FASTCONV`
 - `CRISPASR_SPEECHT5_FASTCONV_DEBUG`
 - `CRISPASR_SPEECHT5_TTS_BENCH`

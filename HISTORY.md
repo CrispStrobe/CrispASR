@@ -1,3 +1,18 @@
+## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
+
+- **Phrases missing in longer texts**: the original keeps the dropout of its decoder prenet when it speaks,
+  and needs it. Ours had none. Four texts of about 45 words, read back: 27 of 177 words wrong before, 0 of
+  354 now (two seeds), 0 of 354 with the original, which also loses phrases once its dropout is off.
+  `--seed` and `crispasr_session_set_tts_seed` choose the noise; the same seed gives the same speech.
+- **Text** (`core/speecht5_text.h`): the vocabulary has no digits, umlauts or curly quotes, and all of them
+  were dropped without a word. Numbers are now spelled out, umlauts written as "ae" (48 of 102 German words
+  misheard, against 70 when dropped and 62 with "a"). A line break glued two words together.
+- **Default voice**: `speaker.bin`, published with the model, is downloaded with it and used without
+  `--voice`; 14 of 354 words wrong against 33 with the zero vector used so far. Over the C ABI nothing was
+  spoken at all until a voice was set.
+- **`speecht5-german-f16.gguf` aborted** on its first sentence, because the first converter wrote biases as
+  F16. They are converted when loading. The speech is hard to understand, with the original weights and code too.
+
 ## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
 
 More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the spoken AI disclosure as errors.

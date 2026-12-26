@@ -11768,6 +11768,8 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #ifdef CA_HAVE_SPEECHT5
     if (s->speecht5_ctx) {
         // SpeechT5 emits 16 kHz mono float; PCM is malloc'd, freed via crispasr_pcm_free.
+        const std::string tts_lang = !s->target_language.empty() ? s->target_language : s->source_language;
+        speecht5_tts_set_language(s->speecht5_ctx, tts_lang.c_str());
         return speecht5_tts_synthesize(s->speecht5_ctx, text, out_n_samples);
     }
 #endif
@@ -15000,6 +15002,12 @@ CA_EXPORT int crispasr_session_set_tts_seed(crispasr_session* s, uint64_t seed) 
 #ifdef CA_HAVE_PARLER_TTS
     if (s->parler_tts_ctx) {
         parler_tts_set_seed(s->parler_tts_ctx, seed);
+        touched++;
+    }
+#endif
+#ifdef CA_HAVE_SPEECHT5
+    if (s->speecht5_ctx) {
+        speecht5_tts_set_seed(s->speecht5_ctx, seed);
         touched++;
     }
 #endif
