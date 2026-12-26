@@ -1,3 +1,15 @@
+## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
+
+- A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
+  Linux and macOS back that with memory only when it is written to; Windows and the browser count it at once. It now
+  takes blocks that double as they are needed, 7 MiB for the same size (ggml #14, pin `1cca5ab9`). This covers the
+  schedulers of all models, MOSS-TTS-Local's of 262,144 nodes among them.
+- Peak address space: Whisper base 945 → 554 MiB, Moonshine tiny 615 → 224, Parakeet v3 1293 → 1098. The texts are the
+  same, and the audio of Kokoro and KittenTTS is the same to the bit.
+- The browser build no longer limits the scheduler to 2 tensors per node (`GGML_SCHED_MAX_SPLIT_INPUTS`). Kokoro's
+  44-second paragraph peaks at 813 MiB there instead of 919, with the same audio (Node, one thread).
+- Not measured on Windows or with a GPU.
+
 ## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
 
 Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op
