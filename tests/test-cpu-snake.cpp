@@ -1,6 +1,7 @@
 // core/cpu_snake.h and the 1-D convolution of core/conv_channels_first.h against their definitions, and the snake
 // against the five-node graph it replaces.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "core/activation.h"
 #include "core/conv_channels_first.h"
@@ -63,7 +64,8 @@ TEST_CASE("Snake op matches the graph of ggml nodes", "[unit][snake]") {
     ggml_free(g);
 }
 
-TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x, all causal", "[unit][snake]") {
+TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x", "[unit][snake]") {
+    const bool centered = GENERATE(false, true);
     std::mt19937 rng(5);
     std::normal_distribution<float> nd;
     for (const int T : {1, 2, 5, 6, 40}) {
@@ -77,7 +79,7 @@ TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x, all causal", "[unit][
         for (ggml_tensor* t : {x, alpha, beta, up, down})
             for (int64_t i = 0; i < ggml_nelements(t); i++)
                 ((float*)t->data)[i] = (t == up || t == down ? 0.3f : 1.0f) * nd(rng);
-        ggml_tensor* y = core_cpu_snake::alias_free_causal(g, x, alpha, beta, up, down);
+        ggml_tensor* y = core_cpu_snake::alias_free(g, x, alpha, beta, up, down, centered);
         ggml_cgraph* gf = ggml_new_graph(g);
         ggml_build_forward_expand(gf, y);
         core_cpu_backend::compute(g, gf, 3); // T = 1 and 2 leave threads without a row
@@ -86,17 +88,21 @@ TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x, all causal", "[unit][
             std::vector<double> s(2 * T, 0.0);
             for (int n = 0; n < 2 * T; n++) {
                 for (int k = 0; k < K; k++) {
-                    const int m = n - (K - 1) + k; // in the signal with a zero after every sample
-                    if (m >= 0 && m % 2 == 0)
-                        s[n] += 2.0 * ((float*)up->data)[k] * ((float*)x->data)[m / 2 * C + c];
+                    // m: in the signal with a zero after every sample. Centered is a transposed convolution, which
+                    // adds the kernel at every sample, after 5 repeated ones and without the first 15 results.
+                    const int m = centered ? n + 15 - k - 10 : n - (K - 1) + k;
+                    if (m % 2 == 0 && (centered || m >= 0))
+                        s[n] += 2.0 * ((float*)up->data)[k] *
+                                ((float*)x->data)[std::min(std::max(m / 2, 0), T - 1) * C + c];
                 }
                 s[n] += std::sin(a * s[n]) * std::sin(a * s[n]) / b;
             }
             for (int t = 0; t < T; t++) {
                 double want = 0.0;
                 for (int k = 0; k < K; k++)
-                    want += (double)((float*)down->data)[k] * s[std::max(0, 2 * t - (K - 1) + k)];
-                CAPTURE(T, c, t);
+                    want += (double)((float*)down->data)[k] *
+                            s[std::min(std::max(0, 2 * t - (centered ? 5 : K - 1) + k), 2 * T - 1)];
+                CAPTURE(centered, T, c, t);
                 REQUIRE(std::fabs(((float*)y->data)[t * C + c] - want) < 2e-4 * (1.0 + std::fabs(want)));
             }
         }

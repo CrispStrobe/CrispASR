@@ -860,6 +860,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_INDEXTTS_VOCODER_AA`
 - `CRISPASR_INDEXTTS_VOCODER_RAW`
 - `CRISPASR_INDEXTTS_VOC_BENCH`
+- `CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST` — `0` runs the older, slower CPU graph of
+  the vocoder that Confucius4 shares.
 - `CRISPASR_INDEXTTS_VOC_FORCE_GPU`
 
 ### Irodori TTS

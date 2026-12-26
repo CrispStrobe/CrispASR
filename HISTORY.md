@@ -1,3 +1,14 @@
+## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
+
+Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op
+and convolutions without transposed copies. On 4 cores 9.8 s became 2.5 for 5.1 s of audio (IndexTTS) and 11.9 became
+4.3 for 5.0 s (Confucius4). It also runs on the CPU when the rest is on a GPU, so that time was lost there too.
+`CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST=0` brings the old graph back.
+
+Checked without cloning anybody: the mel spectrogram of a synthetic sentence through the Confucius4 vocoder differs from
+the old output by -106 dB and reads back without an error, random latents through the IndexTTS vocoder by -115 dB. Not
+checked: speech from text of the two models, and the speed on Apple CPUs, where the old path used Accelerate.
+
 ## 2026-12-26 — dots.tts three times as fast on a CPU; Bark voices were read scrambled
 
 **dots.tts** needed 76 s for 3 s of speech on 4 cores and now 26 s (Q4_K, 16 steps, model loading not counted):

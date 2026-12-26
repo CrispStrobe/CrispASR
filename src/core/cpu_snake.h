@@ -64,7 +64,10 @@ inline void fir6(const float* const x[6], const float w[6], float* y, int64_t n)
         y[c] = w0 * x0[c] + w1 * x1[c] + w2 * x2[c] + w3 * x3[c] + w4 * x4[c] + w5 * x5[c];
 }
 
-inline void alias_free_op(ggml_tensor* dst, int ith, int nth, void*) {
+// Where the window of 12 taps lies. Causal: up to the current sample, with zeros before the start when going up.
+// Centered: half a window ahead, with the first and the last sample repeated.
+inline void alias_free_op(ggml_tensor* dst, int ith, int nth, void* centered_flag) {
+    const bool centered = centered_flag != nullptr;
     const ggml_tensor* x = dst->src[0];
     const int64_t n = x->ne[0], T = x->ne[1];
     const int64_t begin = T * ith / nth, end = T * (ith + 1) / nth;
@@ -79,35 +82,39 @@ inline void alias_free_op(ggml_tensor* dst, int ith, int nth, void*) {
     // Every other sample of the zero-stuffed signal is 0, so an output row has six terms.
     float up_even[6], up_odd[6], down_even[6], down_odd[6];
     for (int j = 0; j < 6; j++) {
-        up_even[j] = 2.0f * up[2 * j + 1];
-        up_odd[j] = 2.0f * up[2 * j];
+        up_even[j] = 2.0f * up[centered ? 11 - 2 * j : 2 * j + 1]; // centered: a transposed convolution
+        up_odd[j] = 2.0f * up[centered ? 10 - 2 * j : 2 * j];
         down_even[j] = down[2 * j];
         down_odd[j] = down[2 * j + 1];
     }
+    const int64_t first_even = centered ? -3 : -5, first_odd = centered ? -2 : -5; // of the six input rows
+    const int64_t ahead = centered ? 6 : 0;                                        // rows at the doubled rate after 2t
 
     // The last 12 rows at the doubled rate, row i in ring[i % 12], and three rows to work in.
     std::vector<float> scratch((size_t)n * (kTaps + 3), 0.0f);
-    float* const zeros = scratch.data() + kTaps * n; // before the start
+    float* const zeros = scratch.data() + kTaps * n;
     float* const tmp = zeros + n;
     float* const tmp2 = tmp + n;
     auto ring = [&](int64_t i) { return scratch.data() + (i % kTaps) * n; };
+    auto clamp = [](int64_t i, int64_t size) { return std::min(std::max<int64_t>(i, 0), size - 1); };
     auto activate = [&](int64_t i) { // row i >= 0 at the doubled rate
         const float* rows[6];
         for (int j = 0; j < 6; j++) {
-            const int64_t t = i / 2 - 5 + j;
-            rows[j] = t < 0 ? zeros : (const float*)x->data + t * n;
+            const int64_t t = i / 2 + (i % 2 ? first_odd : first_even) + j;
+            rows[j] = t < 0 && !centered ? zeros : (const float*)x->data + clamp(t, T) * n;
         }
         fir6(rows, i % 2 ? up_odd : up_even, tmp, n);
         snake(tmp, alpha.data(), inv_beta.data(), ring(i), n);
     };
-    int64_t next = std::max<int64_t>(0, 2 * begin - (kTaps - 1));
+    int64_t next = std::max<int64_t>(0, 2 * begin + ahead - (kTaps - 1));
     for (int64_t t = begin; t < end; t++) {
-        for (; next <= 2 * t; next++)
+        const int64_t last = 2 * t + ahead;
+        for (; next <= std::min(last, 2 * T - 1); next++)
             activate(next);
-        const float *even[6], *odd[6]; // the rows 2t - 11 .. 2t, with row 0 repeated before the start
+        const float *even[6], *odd[6]; // the rows last - 11 .. last
         for (int j = 0; j < 6; j++) {
-            even[j] = ring(std::max<int64_t>(0, 2 * t - 11 + 2 * j));
-            odd[j] = ring(std::max<int64_t>(0, 2 * t - 10 + 2 * j));
+            even[j] = ring(clamp(last - 11 + 2 * j, 2 * T));
+            odd[j] = ring(clamp(last - 10 + 2 * j, 2 * T));
         }
         float* y = (float*)dst->data + t * n;
         fir6(even, down_even, y, n);
@@ -126,10 +133,12 @@ inline ggml_tensor* snake_alpha(ggml_context* ctx, ggml_tensor* x, ggml_tensor* 
     return ggml_map_custom2(ctx, x, alpha, detail::snake_op, GGML_N_TASKS_MAX, nullptr);
 }
 
-// Alias-free SnakeBeta of a causal BigVGAN v2 (Activation1d) on x (C, T) F32: up 2x with 12 taps, x + sin^2(e^alpha x) /
-// e^beta, down 2x with 12 taps. alpha, beta: C values; the filters: 12 values, the same for all channels; F16 or F32.
-inline ggml_tensor* alias_free_causal(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta,
-                                      ggml_tensor* up_filter, ggml_tensor* down_filter) {
+// Alias-free SnakeBeta of BigVGAN v2 (Activation1d) on x (C, T) F32: up 2x with 12 taps, x + sin^2(e^alpha x) / e^beta,
+// down 2x with 12 taps. Not centered is the causal version. alpha, beta: C values; the filters: 12 values, the same for
+// all channels; F16 or F32.
+inline ggml_tensor* alias_free(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta,
+                               ggml_tensor* up_filter, ggml_tensor* down_filter, bool centered) {
+    static int flag;
     GGML_ASSERT(x->type == GGML_TYPE_F32 && ggml_is_contiguous(x) && ggml_is_matrix(x));
     GGML_ASSERT(ggml_nelements(alpha) == x->ne[0] && ggml_nelements(beta) == x->ne[0]);
     GGML_ASSERT(ggml_nelements(up_filter) >= detail::kTaps && ggml_nelements(down_filter) >= detail::kTaps);
@@ -137,7 +146,7 @@ inline ggml_tensor* alias_free_causal(ggml_context* ctx, ggml_tensor* x, ggml_te
     for (int i = 1; i < 5; i++)
         GGML_ASSERT((args[i]->type == GGML_TYPE_F16 || args[i]->type == GGML_TYPE_F32) && ggml_is_contiguous(args[i]));
     return ggml_custom_4d(ctx, GGML_TYPE_F32, x->ne[0], x->ne[1], 1, 1, args, 5, detail::alias_free_op,
-                          GGML_N_TASKS_MAX, nullptr);
+                          GGML_N_TASKS_MAX, centered ? &flag : nullptr);
 }
 
 } // namespace core_cpu_snake

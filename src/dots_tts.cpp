@@ -2191,7 +2191,7 @@ static bool dots_same_filter_for_all(const ggml_tensor* f) {
 static ggml_tensor* dots_alias_free_act(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta,
                                         ggml_tensor* up_filter, ggml_tensor* down_filter, bool cpu) {
     if (cpu && dots_same_filter_for_all(up_filter) && dots_same_filter_for_all(down_filter))
-        return core_cpu_snake::alias_free_causal(ctx, x, alpha, beta, up_filter, down_filter);
+        return core_cpu_snake::alias_free(ctx, x, alpha, beta, up_filter, down_filter, /*centered=*/false);
     const int C = (int)x->ne[0];
     const int T = (int)x->ne[1];
     const int K = (int)up_filter->ne[0]; // 12
