@@ -501,7 +501,7 @@ suffixes.
 - `CRISPASR_S3GEN_ENCODER_CPU`
 - `CRISPASR_S3GEN_FASTCONV`
 - `CRISPASR_S3GEN_FASTCONV_DEBUG`
-- \`CRISPASR_S3GEN_SIMDCONV\` — opt into the CPU HiFT packed SIMD path for all 72 ResBlock Conv1d kernels; default off. Stays OPT-IN deliberately: the Kaggle A/B measured a 5.4 % s3gen REGRESSION on Xeon avx512f against the contributor's 1.25x win on Zen 4 — micro-arch dependent; A/B on your own hardware before enabling.
+- `CRISPASR_S3GEN_SIMDCONV` — CPU-only packed SIMD path for the 72 HiFT ResBlock convolutions of Chatterbox. On by default with AVX2 and AVX-512 since 2026-12-26 (4 vCPUs: vocoder 0.66 to 0.51 s, 1-LSB-equal output), off elsewhere, where nobody has measured it. `0` for the ggml path, `1` to force it.
 - `CRISPASR_S3GEN_SIMDCONV_DEBUG` — print pack count, selected ISA, and CPU/GPU fallback status.
 - `CRISPASR_S3GEN_RC_AS_MUL_MAT`
 - `CRISPASR_S3GEN_VOCODER_CPU`
@@ -586,7 +586,7 @@ suffixes.
 - `CRISPASR_COSYVOICE3_DUMP_TOKENS`
 - `CRISPASR_COSYVOICE3_FASTCONV`
 - `CRISPASR_COSYVOICE3_FASTCONV_DEBUG`
-- `CRISPASR_COSYVOICE3_SIMDCONV` — CPU-only direct SIMD Conv1d path for the 72 HiFT ResBlock convolutions; **default ON** since the Kaggle quiet-box A/B (1.07x on Xeon avx512f, 1.34x on Zen 4, output 1-LSB-equal, roundtrip exact). Set `=0` for the ggml path.
+- `CRISPASR_COSYVOICE3_SIMDCONV` — CPU-only packed SIMD path for the 72 HiFT ResBlock convolutions and their Snake activations; default on (4 vCPUs with AVX-512, 2026-12-26: vocoder 0.55 s, ggml path 0.81 s, 1-LSB-equal output). `0` for the ggml path.
 - `CRISPASR_COSYVOICE3_SIMDCONV_DEBUG` — print pack count, selected ISA, and GPU fallback status.
 - `CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0` — on a CPU, run the flow with the graph the GPU backends use
   (default: faster forms of the rotary embedding, the position convolutions and Mish).

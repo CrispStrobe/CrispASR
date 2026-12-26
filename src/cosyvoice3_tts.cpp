@@ -40,9 +40,11 @@
 #include "core/gguf_loader.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (FASTCONV kernel bake)
 #include "core/cpu_mish.h"
+#include "core/cpu_snake.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (SIMDCONV load-time pack)
 #include "core/cosyvoice3_hift_simdconv.h"
 #include "core/hift_simdconv.h"
+#include "core/sched_prof.h"
 #include "core/audio_resample.h"
 #include "core/fft.h"
 #include "core/mel.h"
@@ -541,7 +543,7 @@ inline ggml_status cv3_sched_compute(cosyvoice3_tts_context* ctx, ggml_cgraph* g
     if (ctx->dispatch_cpu) // §304 hybrid: compute HiFT on the CPU backend
         return ggml_backend_graph_compute(ctx->backend_cpu, gf);
     return ctx->use_gpu_gallocr ? ggml_backend_graph_compute(ctx->backend, gf)
-                                : ggml_backend_sched_graph_compute(ctx->sched, gf);
+                                : core_sched_prof::compute(ctx->sched, gf, "cosyvoice3");
 }
 
 // The flow's graphs run on the CPU, where some of their parts have a faster form.
@@ -4111,26 +4113,16 @@ ggml_tensor* cv3_hift_simd_from_tm(ggml_context* ctx, ggml_tensor* x_tm) {
     return core_hift_simdconv::from_time_major(ctx, x_tm);
 }
 
-// Snake on ne=(C,T): alpha is (C,1), broadcast over time. Keeping Snake in
-// the island avoids four extra layout conversions per sub-block.
-ggml_tensor* cv3_snake_tm(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
-    ggml_tensor* a = ggml_reshape_2d(ctx, alpha, (int)alpha->ne[0], 1);
-    ggml_tensor* ax = ggml_mul(ctx, x, a);
-    ggml_tensor* s = ggml_sin(ctx, ax);
-    ggml_tensor* s2 = ggml_mul(ctx, s, s);
-    ggml_tensor* a_safe = ggml_scale_bias(ctx, a, 1.0f, 1e-9f);
-    return ggml_add(ctx, x, ggml_div(ctx, s2, a_safe));
-}
-
 // SIMDCONV ResBlock consumes/returns the time-major island ne=(C,T). Dilation
 // is part of each load-time PackedConv, so the custom op has no ephemeral
-// userdata and the graph may safely outlive this builder call.
+// userdata and the graph may safely outlive this builder call. Snake runs in
+// the island too, as one op instead of six.
 ggml_tensor* cv3_hift_resblock_fwd_simd_tm(ggml_context* ctx, ggml_tensor* x, const cv3_hift_resblock& rb,
                                            int n_threads) {
     for (int j = 0; j < 3; j++) {
-        ggml_tensor* xt = cv3_snake_tm(ctx, x, rb.a1_alpha[j]);
+        ggml_tensor* xt = core_cpu_snake::snake_alpha(ctx, x, rb.a1_alpha[j]);
         xt = core_hift_simdconv::conv_tm(ctx, xt, rb.c1_simd[j], n_threads);
-        xt = cv3_snake_tm(ctx, xt, rb.a2_alpha[j]);
+        xt = core_cpu_snake::snake_alpha(ctx, xt, rb.a2_alpha[j]);
         xt = core_hift_simdconv::conv_tm(ctx, xt, rb.c2_simd[j], n_threads);
         x = ggml_add(ctx, x, xt);
     }
@@ -4170,8 +4162,14 @@ std::vector<float> cv3_hift_istft(const float* conv_post_out, int T_stft, int T_
     std::vector<float> win_sum((size_t)n_samples, 0.0f);
 
     std::vector<float> win(n_fft);
+    float cs[n_freq][n_fft], sn[n_freq][n_fft];
     for (int i = 0; i < n_fft; i++) {
         win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * (float)i / (float)n_fft));
+        for (int f = 0; f < n_freq; f++) {
+            const float angle = 2.0f * (float)M_PI * (float)f * (float)i / (float)n_fft;
+            cs[f][i] = std::cos(angle);
+            sn[f][i] = std::sin(angle);
+        }
     }
 
     for (int frame = 0; frame < T_stft; frame++) {
@@ -4189,12 +4187,9 @@ std::vector<float> cv3_hift_istft(const float* conv_post_out, int T_stft, int T_
         // real-valued time-domain signal (the conjugate symmetry is implicit).
         for (int n = 0; n < n_fft && (start + n) < n_samples; n++) {
             float sample = re[0];
-            for (int f = 1; f < n_freq - 1; f++) {
-                const float angle = 2.0f * (float)M_PI * (float)f * (float)n / (float)n_fft;
-                sample += 2.0f * (re[f] * std::cos(angle) - im[f] * std::sin(angle));
-            }
-            const float angle_ny = 2.0f * (float)M_PI * (float)(n_freq - 1) * (float)n / (float)n_fft;
-            sample += re[n_freq - 1] * std::cos(angle_ny) - im[n_freq - 1] * std::sin(angle_ny);
+            for (int f = 1; f < n_freq - 1; f++)
+                sample += 2.0f * (re[f] * cs[f][n] - im[f] * sn[f][n]);
+            sample += re[n_freq - 1] * cs[n_freq - 1][n] - im[n_freq - 1] * sn[n_freq - 1][n];
             sample /= (float)n_fft;
             wav[start + n] += sample * win[n];
             win_sum[start + n] += win[n] * win[n];
@@ -4322,14 +4317,16 @@ void cv3_hift_sinegen_msource_cpu(const float* f0_mel, int T_mel,
 
     // Upsample by 480 (nearest, causal=True) then sin. Compose with the
     // sine_amp scaling, uv mask, and noise injection in a single pass.
+    float sine[CV3_HIFT_HARMONICS] = {}; // the same for all samples of a mel frame
     for (int t = 0; t < T_audio; t++) {
         const int t_mel = t / CV3_HIFT_UPSAMPLE_SCALE;
         const float uv = (f0_up[t] > CV3_HIFT_VOICED_THR) ? 1.0f : 0.0f;
+        for (int h = 0; h < CV3_HIFT_HARMONICS && t % CV3_HIFT_UPSAMPLE_SCALE == 0; h++)
+            sine[h] = std::sin(phase_down[(size_t)t_mel * CV3_HIFT_HARMONICS + h]) * CV3_HIFT_SINE_AMP * uv;
         const float noise_amp = uv * CV3_HIFT_NOISE_STD + (1.0f - uv) * CV3_HIFT_SINE_AMP / 3.0f;
         for (int h = 0; h < CV3_HIFT_HARMONICS; h++) {
-            const float sine = std::sin(phase_down[(size_t)t_mel * CV3_HIFT_HARMONICS + h]) * CV3_HIFT_SINE_AMP * uv;
             const float noise = noise_amp * noise_buf[(size_t)t * CV3_HIFT_HARMONICS + h];
-            sine_waves_out[(size_t)t * CV3_HIFT_HARMONICS + h] = sine + noise;
+            sine_waves_out[(size_t)t * CV3_HIFT_HARMONICS + h] = sine[h] + noise;
         }
     }
 
@@ -4379,8 +4376,14 @@ void cv3_hift_source_stft_cpu(const float* sine_merge, int T_audio, float* s_stf
 
     // Periodic Hann window.
     std::vector<float> win((size_t)n_fft);
+    float cs[n_freq][n_fft], sn[n_freq][n_fft];
     for (int i = 0; i < n_fft; i++) {
         win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * (float)i / (float)n_fft));
+        for (int f = 0; f < n_freq; f++) {
+            const float angle = -2.0f * (float)M_PI * (float)f * (float)i / (float)n_fft;
+            cs[f][i] = std::cos(angle);
+            sn[f][i] = std::sin(angle);
+        }
     }
 
     // For each frame, naive DFT (n_fft=16 — O(N²) is trivially fine here).
@@ -4393,9 +4396,8 @@ void cv3_hift_source_stft_cpu(const float* sine_merge, int T_audio, float* s_stf
             float im = 0.0f;
             for (int n = 0; n < n_fft; n++) {
                 const float x = padded[start + n] * win[n];
-                const float angle = -2.0f * (float)M_PI * (float)f * (float)n / (float)n_fft;
-                re += x * std::cos(angle);
-                im += x * std::sin(angle);
+                re += x * cs[f][n];
+                im += x * sn[f][n];
             }
             s_stft_out[(size_t)f * T_stft + (size_t)frame] = re;
             s_stft_out[(size_t)(n_freq + f) * T_stft + (size_t)frame] = im;

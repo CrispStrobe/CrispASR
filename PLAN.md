@@ -142,7 +142,9 @@ In this order. Other lanes stay with the sessions that hold them.
   error rates. (2) ggml's CPU rotary embedding computes the sine and cosine of all channels when
   only some are turned: fix it in the fork (`ggml_rope_cache_init` gets `ne0` where `n_dims` would
   do) and look for other models that turn only a part. (3) VoxCPM2's voice cloning encodes
-  the reference with the old channel order. (4) CosyVoice 3's vocoder, a quarter of its time.
+  the reference with the old channel order. (4) Chatterbox: a word of its LLM takes 47 ms and a
+  step of its flow 525 ms (4 vCPUs, Q8_0), without packed weights. (5) The packed convolutions on
+  ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,

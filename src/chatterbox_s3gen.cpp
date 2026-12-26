@@ -823,7 +823,11 @@ extern "C" struct chatterbox_s3gen_context* chatterbox_s3gen_init_from_file(cons
     // rollback; this model adapter contributes only tensor names + symmetric padding.
     {
         const char* e = std::getenv("CRISPASR_S3GEN_SIMDCONV");
-        const bool requested = e && *e && e[0] != '0';
+        // On by default where it was measured to be faster than ggml: AVX2 and AVX-512.
+        const auto isa = core_chatterbox_hift_simdconv::best_isa();
+        const bool requested = e && *e ? e[0] != '0'
+                                       : isa == core_chatterbox_hift_simdconv::Isa::avx512f ||
+                                             isa == core_chatterbox_hift_simdconv::Isa::avx2;
         // is_cpu(), not `backend == backend_cpu`: a context can hold a separate
         // CPU backend instance for compute, and the pointer compare then reads
         // "GPU" under --no-gpu (the parakeet pick_backend lesson) — which would
@@ -857,12 +861,12 @@ extern "C" struct chatterbox_s3gen_context* chatterbox_s3gen_init_from_file(cons
         const int expected = 72;
         c->hift_simdconv_enabled = pack.finish(expected);
         const int packed = pack.count();
-        if (std::getenv("CRISPASR_S3GEN_SIMDCONV_DEBUG") || (requested && verbosity >= 1)) {
-            const char* isa = c->hift_simdconv_enabled
-                                  ? core_chatterbox_hift_simdconv::isa_name(c->hift_main_simd[0].c1[0].isa)
-                                  : "fallback";
+        if (std::getenv("CRISPASR_S3GEN_SIMDCONV_DEBUG") || (e && *e && requested && verbosity >= 1)) {
+            const char* isa_used = c->hift_simdconv_enabled
+                                       ? core_chatterbox_hift_simdconv::isa_name(c->hift_main_simd[0].c1[0].isa)
+                                       : "fallback";
             fprintf(stderr, "s3gen: HiFT SIMDCONV %s: packed %d/%d ResBlock convs, isa=%s%s\n",
-                    c->hift_simdconv_enabled ? "ON" : "OFF", packed, expected, isa,
+                    c->hift_simdconv_enabled ? "ON" : "OFF", packed, expected, isa_used,
                     requested && !cpu_vocoder ? " (GPU vocoder -> ggml fallback)" : "");
         }
     }

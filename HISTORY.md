@@ -1,3 +1,25 @@
+## 2026-12-26 — Vocoder of CosyVoice 3 three times as fast on CPUs, Chatterbox's on by default
+
+4 vCPUs, 5 s of speech, time of the vocoder:
+
+| | SIMD path before | SIMD path now | ggml path |
+|---|---|---|---|
+| CosyVoice 3, AVX-512 | 1.59–1.66 s | 0.55–0.56 s | 0.81 s |
+| CosyVoice 3, AVX2 | not measured | 0.71 s | 0.95 s |
+| Chatterbox v3, AVX-512 | 1.32–1.39 s | 0.51 s | 0.66–0.68 s |
+| Chatterbox v3, AVX2 | not measured | 0.59 s | 0.68–0.69 s |
+
+- 86 % of the time was in our own convolution (`core/cpu_packed_conv1d.h`). It added everything into one register, so each
+  addition waited for the one before. Now it computes 8 frames of 48 channels at once (AVX2: 5 of 16, ARM64: 4 of 16),
+  each value still in the order of the scalar loop: 44 to 78 before, 187 to 213 billion multiply-adds per second now, and the
+  same bits. New test with sizes that reach these tiles. The ARM code gives the same bits in an emulator, its speed is
+  not measured.
+- Chatterbox had this path off, because it was 5 % slower than ggml on a Xeon. That no longer holds, so it is on with
+  AVX2 and AVX-512. Its audio differs from the ggml path by one 16-bit step at most.
+- CosyVoice 3 computed the same 144 sines and cosines for every STFT frame, and each sine of its source signal 480
+  times. Its Snake activation is one operation instead of six; it moves the audio by one 16-bit step at most (93 dB).
+- `CRISPASR_SCHED_PROFILE` works for CosyVoice 3.
+
 ## 2026-12-26 — Beam search 2 to 4 times as fast in the backends with one cache for all beams
 
 4 vCPUs, `-bs 5`, whole command, old and new in turns:
