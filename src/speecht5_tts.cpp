@@ -29,6 +29,7 @@
 #include "core/attention.h"
 #include "core/crispasr_env.h"
 #include "core/decoder_kv_views.h"
+#include "core/speecht5_text.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -42,7 +43,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
+#include <random>
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
@@ -162,52 +165,8 @@ struct speecht5_tokenizer {
         return !vocab.empty();
     }
 
-    std::vector<int32_t> encode(const std::string& text) const {
-        std::vector<int32_t> ids;
-        // SpeechT5 uses a SentencePiece char-level tokenizer that prepends ▁
-        // at the start of text and replaces spaces with ▁.
-        const std::string sp_marker = "\xe2\x96\x81"; // "▁"
-
-        // Prepend ▁ at start (SentencePiece convention)
-        auto sp_it = token_to_id.find(sp_marker);
-        if (sp_it != token_to_id.end()) {
-            ids.push_back(sp_it->second);
-        }
-
-        size_t i = 0;
-        while (i < text.size()) {
-            if (text[i] == ' ') {
-                // Spaces become ▁
-                if (sp_it != token_to_id.end()) {
-                    ids.push_back(sp_it->second);
-                }
-                i++;
-                continue;
-            }
-            // Try longest match first (for multi-byte UTF-8 chars)
-            bool found = false;
-            for (int len = 4; len >= 1; len--) {
-                if (i + len > text.size())
-                    continue;
-                std::string sub = text.substr(i, len);
-                auto it = token_to_id.find(sub);
-                if (it != token_to_id.end()) {
-                    ids.push_back(it->second);
-                    i += len;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                i++; // skip unknown characters
-            }
-        }
-        // Append EOS (</s> = id 2 for SpeechT5)
-        auto eos_it = token_to_id.find("</s>");
-        if (eos_it != token_to_id.end()) {
-            ids.push_back(eos_it->second);
-        }
-        return ids;
+    std::vector<int32_t> encode(const std::string& text, const std::string& lang) const {
+        return core_speecht5_text::encode(token_to_id, text, lang);
     }
 };
 
@@ -230,11 +189,18 @@ struct speecht5_tts_context {
     int verbosity = 1;
     float threshold = 0.5f;
     int max_len = 0;
+    uint64_t seed = 0;
+    std::mt19937 rng; // prenet dropout
+    std::string language = "en";
 
     // Pre-permuted HiFi-GAN upsample weights for decomposed col2im path
     std::vector<ggml_tensor*> ups_w_perm;
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
+
+    // F32 copies of biases stored as F16, see promote_f16_vectors
+    ggml_context* ctx_f32 = nullptr;
+    ggml_backend_buffer_t buf_f32 = nullptr;
 
     // FASTCONV: baked F32 copies of the vocoder's F16 conv kernels, so the
     // fork's per-graph F16→F32 cast becomes a no-op (docs/perf-sweep/PLAN.md).
@@ -251,6 +217,7 @@ struct speecht5_tts_context {
 
     // Speaker embedding (512-dim x-vector)
     std::vector<float> speaker_emb;
+    std::vector<float> default_speaker; // the file next to the model, or zeros
 
     // Decoder self-attention KV cache.
     // For each decoder layer, we store accumulated K and V vectors.
@@ -691,8 +658,11 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     ggml_set_input(dec_pe); // filled from dec_pe_step parameter below (after alloc)
 
     // ── Prenet ──
-    // 2x Linear + ReLU. The original also applies its random dropout here when generating; left out,
-    // because the text reads back equally well without and the output stays reproducible.
+    // 2x Linear + ReLU + dropout. The original keeps this dropout when it generates, and needs it:
+    // without it, it leaves out phrases of longer texts.
+    ggml_tensor* dropout = ggml_new_tensor_2d(gc, GGML_TYPE_F32, hp.prenet_units, hp.prenet_layers);
+    ggml_set_name(dropout, "prenet_dropout");
+    ggml_set_input(dropout);
     ggml_tensor* x = ggml_reshape_2d(gc, mel_input, hp.num_mel_bins, 1); // (mel, 1)
     for (int j = 0; j < hp.prenet_layers; j++) {
         std::string pn = "dec.prenet." + std::to_string(j);
@@ -703,6 +673,7 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
             if (pb)
                 x = ggml_add(gc, x, pb);
             x = ggml_relu(gc, x);
+            x = ggml_mul(gc, x, ggml_view_1d(gc, dropout, hp.prenet_units, j * dropout->nb[1]));
         }
     }
 
@@ -1046,6 +1017,13 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     // Set inputs
     mg.set_input(mel_input, prev_mel_frame.data(), hp.num_mel_bins * sizeof(float));
 
+    // Each unit is dropped with p = 0.5, the others are doubled. Off for comparisons with a reference.
+    std::vector<float> keep((size_t)hp.prenet_units * hp.prenet_layers, 1.0f);
+    if (!crispasr_env::get("CRISPASR_SPEECHT5_DUMP_DIR"))
+        for (float& k : keep)
+            k = (ctx->rng() >> 31) ? 2.0f : 0.0f;
+    mg.set_input(dropout, keep.data(), keep.size() * sizeof(float));
+
     // Normalized speaker embedding
     std::vector<float> spk_norm_data(hp.speaker_dim, 0.0f);
     if (!ctx->speaker_emb.empty()) {
@@ -1326,12 +1304,63 @@ struct speecht5_tts_params speecht5_tts_default_params(void) {
     return p;
 }
 
+// The x-vector published with the model. Zeros, a voice the model never heard in training, where it
+// is missing: they speak too, with about twice the mistakes.
+static std::vector<float> load_default_speaker(const std::string& model_path, int dim) {
+    const size_t slash = model_path.find_last_of("/\\");
+    const std::string dir = slash == std::string::npos ? "" : model_path.substr(0, slash + 1);
+    std::vector<float> speaker((size_t)dim);
+    for (const char* name : {"speecht5-speaker.bin", "speaker.bin"}) {
+        std::ifstream f(dir + name, std::ios::binary | std::ios::ate);
+        const std::streamoff size = (std::streamoff)(speaker.size() * sizeof(float));
+        if (!f || f.tellg() != size)
+            continue;
+        f.seekg(0);
+        if (f.read((char*)speaker.data(), size))
+            return speaker;
+    }
+    return std::vector<float>((size_t)dim, 0.0f);
+}
+
+// Files from the first converter (speecht5-german-f16.gguf) hold biases and scales as F16, which
+// the CPU cannot add to F32. Replaces them by F32 copies.
+static bool promote_f16_vectors(speecht5_tts_context* ctx) {
+    std::vector<ggml_tensor**> found;
+    for (auto& kv : ctx->tensors())
+        if (kv.second->type == GGML_TYPE_F16 && ggml_n_dims(kv.second) == 1)
+            found.push_back(&kv.second);
+    if (found.empty())
+        return true;
+
+    ctx->ctx_f32 = ggml_init({ggml_tensor_overhead() * found.size(), nullptr, true});
+    if (!ctx->ctx_f32)
+        return false;
+    std::vector<ggml_tensor*> copies;
+    for (ggml_tensor** t : found)
+        copies.push_back(ggml_new_tensor(ctx->ctx_f32, GGML_TYPE_F32, GGML_MAX_DIMS, (*t)->ne));
+    ctx->buf_f32 = ggml_backend_alloc_ctx_tensors(ctx->ctx_f32, ctx->backend);
+    if (!ctx->buf_f32)
+        return false;
+    ggml_backend_buffer_set_usage(ctx->buf_f32, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    for (size_t i = 0; i < found.size(); i++) {
+        const int64_t n = ggml_nelements(copies[i]);
+        std::vector<ggml_fp16_t> half((size_t)n);
+        std::vector<float> full((size_t)n);
+        ggml_backend_tensor_get(*found[i], half.data(), 0, half.size() * sizeof(ggml_fp16_t));
+        ggml_fp16_to_fp32_row(half.data(), full.data(), n);
+        ggml_backend_tensor_set(copies[i], full.data(), 0, full.size() * sizeof(float));
+        *found[i] = copies[i];
+    }
+    return true;
+}
+
 struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5_tts_params params) {
     auto* ctx = new speecht5_tts_context();
     ctx->n_threads = params.n_threads;
     ctx->verbosity = params.verbosity;
     ctx->threshold = params.threshold;
     ctx->max_len = params.max_len;
+    ctx->seed = params.seed;
 
     // Backend — prefer GPU (CUDA/Metal/Vulkan) when available + requested
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
@@ -1433,6 +1462,12 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
         return nullptr;
     }
 
+    if (!promote_f16_vectors(ctx)) {
+        fprintf(stderr, "speecht5: out of memory\n");
+        speecht5_tts_free(ctx);
+        return nullptr;
+    }
+
     // Permute HiFi-GAN upsample ConvTranspose1d weights
     {
         const int n = ctx->voc_hp.num_upsamples();
@@ -1477,7 +1512,17 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
         ctx->max_len = hp.max_speech_positions / hp.reduction_factor;
     }
 
+    ctx->default_speaker = load_default_speaker(path, hp.speaker_dim);
+    speecht5_tts_use_default_speaker(ctx);
+
     return ctx;
+}
+
+bool speecht5_tts_use_default_speaker(struct speecht5_tts_context* ctx) {
+    if (!ctx)
+        return false;
+    ctx->speaker_emb = ctx->default_speaker;
+    return std::any_of(ctx->speaker_emb.begin(), ctx->speaker_emb.end(), [](float x) { return x != 0.0f; });
 }
 
 int speecht5_tts_set_speaker(struct speecht5_tts_context* ctx, const float* xvector, int dim) {
@@ -1500,9 +1545,10 @@ float* speecht5_tts_synthesize(struct speecht5_tts_context* ctx, const char* tex
     }
 
     speecht5_tts_bench_stage _bs_synth("synthesize");
+    ctx->rng.seed((uint32_t)(ctx->seed ^ (ctx->seed >> 32)));
 
     // Tokenize
-    std::vector<int32_t> token_ids = ctx->tokenizer.encode(text);
+    std::vector<int32_t> token_ids = ctx->tokenizer.encode(text, ctx->language);
     if (token_ids.empty()) {
         fprintf(stderr, "speecht5: failed to tokenize text\n");
         return nullptr;
@@ -1631,6 +1677,16 @@ float* speecht5_tts_synthesize(struct speecht5_tts_context* ctx, const char* tex
     return pcm;
 }
 
+void speecht5_tts_set_seed(struct speecht5_tts_context* ctx, uint64_t seed) {
+    if (ctx)
+        ctx->seed = seed;
+}
+
+void speecht5_tts_set_language(struct speecht5_tts_context* ctx, const char* lang) {
+    if (ctx)
+        ctx->language = lang ? lang : "";
+}
+
 void speecht5_tts_pcm_free(float* pcm) {
     free(pcm);
 }
@@ -1642,6 +1698,10 @@ void speecht5_tts_free(struct speecht5_tts_context* ctx) {
             ggml_backend_buffer_free(ctx->buf_perm);
         if (ctx->ctx_perm)
             ggml_free(ctx->ctx_perm);
+        if (ctx->buf_f32)
+            ggml_backend_buffer_free(ctx->buf_f32);
+        if (ctx->ctx_f32)
+            ggml_free(ctx->ctx_f32);
     }
     delete ctx;
 }

@@ -1047,6 +1047,7 @@ TEST_CASE("registry: Pocket-TTS language checkpoints are wired", "[unit][registr
 TEST_CASE("registry: speecht5 has entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("speecht5", e));
+    REQUIRE(e.companion_filename == "speecht5-speaker.bin"); // speecht5_tts_init looks for this name
 }
 
 TEST_CASE("registry: fastpitch has entry", "[unit][registry]") {
