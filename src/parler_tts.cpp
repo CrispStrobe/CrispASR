@@ -228,6 +228,7 @@ struct parler_tts_context {
     ggml_backend_buffer_t buf_w = nullptr;
     ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
+    core_dac::fastconv_cache dac_fc; // only its CPU operations
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
 
@@ -803,7 +804,8 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     bind_tensors(ctx);
 
     // Permute DAC ConvTranspose1d weights for decomposed path
-    {
+    ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    if (!ctx->dac_fc.cpu.usable()) {
         const int n = 4; // DAC always has 4 decoder blocks
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
@@ -1092,7 +1094,9 @@ int parler_tts_set_description(struct parler_tts_context* ctx, const char* descr
 // Conv1d: x is (C_in, T), w is (K, C_in, C_out) per ggml convention, b is (C_out,)
 // Returns (C_out, T_out) with same-padding for stride=1.
 static ggml_tensor* dac_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride, int pad,
-                               int dilation) {
+                               int dilation, const core_dac::fastconv_cache& fc) {
+    if (stride == 1 && fc.cpu.usable())
+        return fc.cpu.conv1d(ctx, x, w, b, pad, dilation);
     const int Cout = (int)w->ne[2];
     ggml_tensor* xt = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C_in)
     ggml_tensor* y = ggml_conv_1d(ctx, w, xt, stride, pad, dilation);
@@ -1109,7 +1113,9 @@ static ggml_tensor* dac_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w
 // ConvTranspose1d: x is (C_in, T), w is (K, C_out, C_in) per ggml convention
 // Applies padding by cropping output. Returns (C_out, T_out).
 static ggml_tensor* dac_conv_transpose_1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm,
-                                          ggml_tensor* b, int stride, int pad) {
+                                          ggml_tensor* b, int stride, int pad, const core_dac::fastconv_cache& fc) {
+    if (fc.cpu.can_transpose(w, stride))
+        return fc.cpu.conv_transpose_1d(ctx, x, w, b, stride, pad, pad);
     if (w_perm) {
         const int K = (int)w->ne[0];
         ggml_tensor* y = core_convt::convt1d_decomp(ctx, x, w_perm, nullptr, stride, K, pad, pad);
@@ -1134,12 +1140,13 @@ static ggml_tensor* dac_conv_transpose_1d(ggml_context* ctx, ggml_tensor* x, ggm
 }
 
 // ResidualUnit: snake -> conv(k=7,d) -> snake -> conv(k=1) -> add residual
-static ggml_tensor* dac_res_unit(ggml_context* ctx, ggml_tensor* x, const core_dac::DacResUnit& ru, int dilation) {
-    ggml_tensor* y = core_dac::snake(ctx, x, ru.alpha0);
+static ggml_tensor* dac_res_unit(ggml_context* ctx, ggml_tensor* x, const core_dac::DacResUnit& ru, int dilation,
+                                 const core_dac::fastconv_cache& fc) {
+    ggml_tensor* y = core_dac::snake(ctx, x, ru.alpha0, &fc);
     int pad0 = dilation * (7 - 1) / 2;
-    y = dac_conv1d(ctx, y, ru.conv0_w, ru.conv0_b, 1, pad0, dilation);
-    y = core_dac::snake(ctx, y, ru.alpha1);
-    y = dac_conv1d(ctx, y, ru.conv1_w, ru.conv1_b, 1, 0, 1);
+    y = dac_conv1d(ctx, y, ru.conv0_w, ru.conv0_b, 1, pad0, dilation, fc);
+    y = core_dac::snake(ctx, y, ru.alpha1, &fc);
+    y = dac_conv1d(ctx, y, ru.conv1_w, ru.conv1_b, 1, 0, 1, fc);
     return ggml_add(ctx, x, y);
 }
 
@@ -1231,7 +1238,7 @@ float* parler_tts_synthesize(struct parler_tts_context* ctx, const char* text, i
     ggml_tensor* x = z_q;
 
     // Input conv: Conv1d(1024, 1536, k=7, p=3)
-    x = dac_conv1d(ctx0, x, dac.in_conv_w, dac.in_conv_b, 1, 3, 1);
+    x = dac_conv1d(ctx0, x, dac.in_conv_w, dac.in_conv_b, 1, 3, 1, ctx->dac_fc);
 
     // 4 decoder blocks
     for (int b = 0; b < dac_cfg.n_decoder_blocks; b++) {
@@ -1239,20 +1246,20 @@ float* parler_tts_synthesize(struct parler_tts_context* ctx, const char* text, i
         int stride = dac_cfg.upsampling_ratios[b];
 
         // Snake activation
-        x = core_dac::snake(ctx0, x, blk.snake_alpha);
+        x = core_dac::snake(ctx0, x, blk.snake_alpha, &ctx->dac_fc);
 
         // ConvTranspose1d (upsample): padding = stride/2
-        x = dac_conv_transpose_1d(ctx0, x, blk.up_w, blk.up_w_perm, blk.up_b, stride, stride / 2);
+        x = dac_conv_transpose_1d(ctx0, x, blk.up_w, blk.up_w_perm, blk.up_b, stride, stride / 2, ctx->dac_fc);
 
         // 3 residual units with dilations 1, 3, 9
         for (int r = 0; r < 3; r++) {
-            x = dac_res_unit(ctx0, x, blk.res[r], dac_cfg.residual_dilations[r]);
+            x = dac_res_unit(ctx0, x, blk.res[r], dac_cfg.residual_dilations[r], ctx->dac_fc);
         }
     }
 
     // Final: Snake -> Conv1d(96, 1, k=7, p=3) -> Tanh
-    x = core_dac::snake(ctx0, x, dac.out_snake_alpha);
-    x = dac_conv1d(ctx0, x, dac.out_conv_w, dac.out_conv_b, 1, 3, 1);
+    x = core_dac::snake(ctx0, x, dac.out_snake_alpha, &ctx->dac_fc);
+    x = dac_conv1d(ctx0, x, dac.out_conv_w, dac.out_conv_b, 1, 3, 1, ctx->dac_fc);
     x = ggml_tanh(ctx0, x);
 
     // x is (1, T_out) - squeeze to 1D

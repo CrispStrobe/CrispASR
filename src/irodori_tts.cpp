@@ -1574,6 +1574,7 @@ int irodori_tts_set_codec_path(struct irodori_tts_context* ctx, const char* code
     // on); =0 restores the legacy cast path (clean A/B). Encode/voice-clone convs
     // stay legacy (rare path).
     {
+        ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->codec_backend);
         const char* e = std::getenv("CRISPASR_IRODORI_FASTCONV");
         const bool on = !(e && e[0] == '0');
         std::vector<ggml_tensor*> convs = {dac.in_conv_w, dac.out_conv_w, ctx->codec_out_proj_w};
@@ -1595,7 +1596,11 @@ int irodori_tts_set_codec_path(struct irodori_tts_context* ctx, const char* code
 
 // Strided downsample conv (encoder). x:(Cin,T) w:(K,Cin,Cout) k=2*stride,
 // pad=stride/2 (SAME-none). Returns (Cout, T/stride).
-static ggml_tensor* enc_downsample_conv(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride) {
+static ggml_tensor* enc_downsample_conv(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
+                                        const core_dac::fastconv_cache& fc) {
+    if (fc.cpu.usable())
+        if (ggml_tensor* y = fc.cpu.conv1d_strided(g, x, w, b, stride, stride / 2))
+            return y;
     const int Cout = (int)w->ne[2];
     ggml_tensor* y = ggml_cont(g, ggml_transpose(g, x));                         // (T, Cin)
     y = ggml_conv_1d(g, w, y, /*stride=*/stride, /*pad=*/stride / 2, /*dil=*/1); // (T_out, Cout, 1)
@@ -1608,11 +1613,12 @@ static ggml_tensor* enc_downsample_conv(ggml_context* g, ggml_tensor* x, ggml_te
 }
 
 // Encoder ResidualUnit: Snake→Conv(k7,dil)→Snake→Conv(k1)→+x (all SAME).
-static ggml_tensor* enc_res_unit(ggml_context* g, ggml_tensor* x, const irodori_dacvae_encoder::ResUnit& u, int dil) {
-    ggml_tensor* y = core_dac::snake(g, x, u.alpha0);
-    y = core_dac::conv1d(g, y, u.conv0_w, u.conv0_b, 7, dil);
-    y = core_dac::snake(g, y, u.alpha1);
-    y = core_dac::conv1d(g, y, u.conv1_w, u.conv1_b, 1);
+static ggml_tensor* enc_res_unit(ggml_context* g, ggml_tensor* x, const irodori_dacvae_encoder::ResUnit& u, int dil,
+                                 const core_dac::fastconv_cache* fc) {
+    ggml_tensor* y = core_dac::snake(g, x, u.alpha0, fc);
+    y = core_dac::conv1d(g, y, u.conv0_w, u.conv0_b, 7, dil, fc);
+    y = core_dac::snake(g, y, u.alpha1, fc);
+    y = core_dac::conv1d(g, y, u.conv1_w, u.conv1_b, 1, 1, fc);
     return ggml_add(g, x, y);
 }
 
@@ -1637,22 +1643,24 @@ static int run_dacvae_encoder(irodori_tts_context* ctx, const float* wave, int n
     ggml_set_name(wav_in, "wav_in");
     ggml_set_input(wav_in);
 
-    ggml_tensor* h = core_dac::conv1d(g, wav_in, enc.in_conv_w, enc.in_conv_b, 7); // (64, T)
+    // Only the operations for a CPU, not the matrix products of FASTCONV.
+    const core_dac::fastconv_cache* fc = ctx->dac_fc.cpu.usable() ? &ctx->dac_fc : nullptr;
+    ggml_tensor* h = core_dac::conv1d(g, wav_in, enc.in_conv_w, enc.in_conv_b, 7, 1, fc); // (64, T)
     h = ggml_cast(g, h, GGML_TYPE_F32);
     for (size_t i = 0; i < enc.blocks.size(); i++) {
         const auto& blk = enc.blocks[i];
-        h = enc_res_unit(g, h, blk.res[0], 1);
-        h = enc_res_unit(g, h, blk.res[1], 3);
-        h = enc_res_unit(g, h, blk.res[2], 9);
-        h = core_dac::snake(g, h, blk.down_snake_alpha);
-        h = enc_downsample_conv(g, h, blk.down_w, blk.down_b, enc.rates[i]);
+        h = enc_res_unit(g, h, blk.res[0], 1, fc);
+        h = enc_res_unit(g, h, blk.res[1], 3, fc);
+        h = enc_res_unit(g, h, blk.res[2], 9, fc);
+        h = core_dac::snake(g, h, blk.down_snake_alpha, fc);
+        h = enc_downsample_conv(g, h, blk.down_w, blk.down_b, enc.rates[i], ctx->dac_fc);
         h = ggml_cont(g, h);
         h = ggml_cast(g, h, GGML_TYPE_F32);
     }
-    h = core_dac::snake(g, h, enc.out_snake_alpha);
-    h = core_dac::conv1d(g, h, enc.out_conv_w, enc.out_conv_b, 3); // (1024, T)
+    h = core_dac::snake(g, h, enc.out_snake_alpha, fc);
+    h = core_dac::conv1d(g, h, enc.out_conv_w, enc.out_conv_b, 3, 1, fc); // (1024, T)
     h = ggml_cast(g, h, GGML_TYPE_F32);
-    h = core_dac::conv1d(g, h, enc.in_proj_w, enc.in_proj_b, 1); // (2*codebook_dim, T)
+    h = core_dac::conv1d(g, h, enc.in_proj_w, enc.in_proj_b, 1, 1, fc); // (2*codebook_dim, T)
     h = ggml_cast(g, h, GGML_TYPE_F32);
 
     const int T = (int)h->ne[1];
@@ -2537,7 +2545,7 @@ static std::vector<float> decode_dac_window(irodori_tts_context* ctx, const floa
         h = ggml_cast(g, h, GGML_TYPE_F32);
     }
     if (dac.out_snake_alpha)
-        h = core_dac::snake(g, h, dac.out_snake_alpha);
+        h = core_dac::snake(g, h, dac.out_snake_alpha, fc);
     if (dac.out_conv_w) {
         h = core_dac::conv1d(g, h, dac.out_conv_w, dac.out_conv_b, 7, 1, fc);
         h = ggml_cast(g, h, GGML_TYPE_F32);

@@ -398,6 +398,7 @@ struct omnivoice_context {
     ggml_context* ctx_w = nullptr; // weight context
     ggml_backend_t backend = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the rest, if some weights are packed
     ggml_context* ctx_packed = nullptr;
     ggml_backend_buffer_t buf_packed = nullptr;
 
@@ -466,7 +467,7 @@ static bool load_model(omnivoice_context* ctx, const char* path) {
     auto& hp = ctx->hp;
     auto& m = ctx->model;
 
-    struct gguf_init_params gp = {/*.no_alloc=*/true, /*.ctx=*/&ctx->ctx_w};
+    struct gguf_init_params gp = {/*.no_alloc=*/true, /*.ctx=*/nullptr};
     struct gguf_context* gf = gguf_init_from_file(path, gp);
     if (!gf) {
         fprintf(stderr, "omnivoice: failed to open %s\n", path);
@@ -530,7 +531,45 @@ static bool load_model(omnivoice_context* ctx, const char* path) {
                 hp.audio_mask_id);
     }
 
-    // Allocate tensors
+    // Create the backend. use_gpu picks the best GPU (CUDA/Metal/Vulkan);
+    // CRISPASR_OMNIVOICE_CPU=1 forces CPU. Only the LLM iterative loop runs here
+    // — the DAC codec stays on CPU (see load_tokenizer). Falls back to CPU if
+    // GPU init fails.
+    {
+        const char* e = std::getenv("CRISPASR_OMNIVOICE_CPU");
+        const bool force_cpu = e && *e && *e != '0';
+        ctx->backend = (ctx->use_gpu && !force_cpu) ? crispasr_init_gpu_backend(ctx->n_threads) : nullptr;
+        if (!ctx->backend)
+            ctx->backend = core_cpu_backend::init();
+    }
+    if (!ctx->backend) {
+        fprintf(stderr, "omnivoice: failed to init backend\n");
+        gguf_free(gf);
+        return false;
+    }
+    if (core_cpu_backend::is_cpu(ctx->backend))
+        core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
+    if (ctx->verbosity >= 1)
+        fprintf(stderr, "omnivoice: compute backend = %s\n", ggml_backend_name(ctx->backend));
+
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts. Packed projections
+    // (CRISPASR_OMNIVOICE_PACKED_PROJ) join the plain ones.
+    {
+        core_gguf::WeightLoad wl;
+        std::vector<std::string> packed;
+        if (!env_bool("CRISPASR_OMNIVOICE_PACKED_PROJ"))
+            packed = {"llm.blk.", "audio_output."};
+        if (!core_gguf::load_weights_repack(path, ctx->backend, packed, "omnivoice", wl, /*prefer_amx=*/true)) {
+            fprintf(stderr, "omnivoice: failed to load weights from '%s'\n", path);
+            gguf_free(gf);
+            return false;
+        }
+        ctx->ctx_w = wl.ctx;
+        ctx->buf_w = wl.buf;
+        ctx->buf_plain = wl.buf_cpu;
+    }
+
+    // Find the tensors
     auto find = [&](const char* name) -> ggml_tensor* { return ggml_get_tensor(ctx->ctx_w, name); };
 
     m.token_embd_w = find("llm.token_embd.weight");
@@ -586,63 +625,6 @@ static bool load_model(omnivoice_context* ctx, const char* path) {
         return false;
     }
 
-    // Create backend + buffer. use_gpu picks the best GPU (CUDA/Metal/Vulkan);
-    // CRISPASR_OMNIVOICE_CPU=1 forces CPU. Only the LLM iterative loop runs here
-    // — the DAC codec stays on CPU (see load_tokenizer). Falls back to CPU if
-    // GPU init fails.
-    {
-        const char* e = std::getenv("CRISPASR_OMNIVOICE_CPU");
-        const bool force_cpu = e && *e && *e != '0';
-        ctx->backend = (ctx->use_gpu && !force_cpu) ? crispasr_init_gpu_backend(ctx->n_threads) : nullptr;
-        if (!ctx->backend)
-            ctx->backend = core_cpu_backend::init();
-    }
-    if (!ctx->backend) {
-        fprintf(stderr, "omnivoice: failed to init backend\n");
-        gguf_free(gf);
-        return false;
-    }
-    if (core_cpu_backend::is_cpu(ctx->backend))
-        core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
-    if (ctx->verbosity >= 1)
-        fprintf(stderr, "omnivoice: compute backend = %s\n", ggml_backend_name(ctx->backend));
-
-    ctx->buf_w = ggml_backend_alloc_ctx_tensors(ctx->ctx_w, ctx->backend);
-    if (!ctx->buf_w) {
-        fprintf(stderr, "omnivoice: failed to allocate weight buffer\n");
-        gguf_free(gf);
-        return false;
-    }
-
-    // Load tensor data from file
-    {
-        FILE* fp = fopen(path, "rb");
-        if (!fp) {
-            fprintf(stderr, "omnivoice: cannot reopen %s\n", path);
-            gguf_free(gf);
-            return false;
-        }
-        int n_tensors = gguf_get_n_tensors(gf);
-        for (int i = 0; i < n_tensors; i++) {
-            const char* name = gguf_get_tensor_name(gf, i);
-            ggml_tensor* t = ggml_get_tensor(ctx->ctx_w, name);
-            if (!t)
-                continue;
-            size_t offset = gguf_get_data_offset(gf) + gguf_get_tensor_offset(gf, i);
-            fseek(fp, (long)offset, SEEK_SET);
-            size_t nbytes = ggml_nbytes(t);
-            std::vector<uint8_t> tmp(nbytes);
-            if (fread(tmp.data(), 1, nbytes, fp) != nbytes) {
-                fprintf(stderr, "omnivoice: short read for %s\n", name);
-                fclose(fp);
-                gguf_free(gf);
-                return false;
-            }
-            ggml_backend_tensor_set(t, tmp.data(), 0, nbytes);
-        }
-        fclose(fp);
-    }
-
     // Load vocab
     {
         int idx = gguf_find_key(gf, "tokenizer.ggml.tokens");
@@ -691,6 +673,8 @@ static bool load_model(omnivoice_context* ctx, const char* path) {
 
     if (ctx->verbosity >= 1) {
         size_t total = ggml_backend_buffer_get_size(ctx->buf_w);
+        if (ctx->buf_plain)
+            total += ggml_backend_buffer_get_size(ctx->buf_plain);
         fprintf(stderr, "omnivoice: loaded %s (%.2f GB)\n", path, total / 1e9);
     }
 
@@ -999,7 +983,8 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     // ggml_conv_transpose_1d (which materialises a pure-copy im2col at audio
     // rate). Separate ctx+buffer; conv_t1_w_perm stays null when the gate is
     // off, and higgs_decode then keeps the crop path.
-    if (codec_decomp_enabled()) {
+    tok.fc.cpu.on_cpu = core_cpu_backend::is_cpu(tok.backend);
+    if (codec_decomp_enabled() && !tok.fc.cpu.usable()) {
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;
         for (auto& blk : tok.dec_blocks) {
@@ -1292,9 +1277,11 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
         int stride = tok.upsampling_ratios[b];
 
         // Snake → ConvTranspose1d (baked-F32 kernel selects the direct _f32 CPU path)
-        h = core_dac::snake(ctx0, h, blk.snake_alpha);
+        h = core_dac::snake(ctx0, h, blk.snake_alpha, fc);
         int pad = (int)std::ceil((double)stride / 2.0);
-        if (blk.conv_t1_w_perm) {
+        if (fc->cpu.can_transpose(blk.conv_t1_w, stride)) {
+            h = fc->cpu.conv_transpose_1d(ctx0, h, blk.conv_t1_w, blk.conv_t1_b, stride, pad, pad);
+        } else if (blk.conv_t1_w_perm) {
             // Decomposed upsampler: mul_mat + col2im_1d, no audio-rate im2col copy.
             h = core_convt::convt1d_decomp(ctx0, h, blk.conv_t1_w_perm, blk.conv_t1_b, stride,
                                            (int)blk.conv_t1_w->ne[0], pad, pad);
@@ -1305,9 +1292,9 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
         // 3 ResidualUnits (d=1, 3, 9)
         for (int r = 0; r < 3; r++) {
             auto& ru = blk.res[r];
-            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha);
+            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv1_w, ru.conv1_b, 7, dilations[r], fc);
-            y = core_dac::snake(ctx0, y, ru.snake2_alpha);
+            y = core_dac::snake(ctx0, y, ru.snake2_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv2_w, ru.conv2_b, 1, 1, fc); // k=1 → matmul
             h = ggml_add(ctx0, h, y);
         }
@@ -1315,7 +1302,7 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
     }
 
     // Final: Snake → Conv1d(32, 1, k=7) — no Tanh (HiggsAudio removes it)
-    h = core_dac::snake(ctx0, h, tok.dec_snake_alpha);
+    h = core_dac::snake(ctx0, h, tok.dec_snake_alpha, fc);
     h = core_dac::conv1d(ctx0, h, tok.dec_conv2_w, tok.dec_conv2_b, 7, 1, fc);
 
     // Output: (1, T_pcm) → flatten
@@ -2876,6 +2863,11 @@ static bool prepare_encoder_fastconv(ov_higgs_tokenizer& tok) {
 }
 
 static const core_dac::fastconv_cache* encoder_fastconv(ov_higgs_tokenizer& tok) {
+    if (tok.backend && core_cpu_backend::is_cpu(tok.backend) && !env_str("CRISPASR_OMNIVOICE_ENCODER_FASTCONV")) {
+        tok.enc_fc.cpu.on_cpu = true;
+        if (tok.enc_fc.cpu.usable())
+            return &tok.enc_fc;
+    }
     return encoder_fastconv_enabled(tok) && prepare_encoder_fastconv(tok) ? &tok.enc_fc : nullptr;
 }
 
@@ -3138,6 +3130,9 @@ struct ov_ref_gguf {
 // stride-1 only). x (Cin, T), w (K, Cin, Cout) → (Cout, T_out); explicit pad.
 static ggml_tensor* enc_conv1d_strided(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
                                        int pad, const core_dac::fastconv_cache* fc = nullptr) {
+    if (fc && fc->cpu.usable())
+        if (ggml_tensor* y = fc->cpu.conv1d_strided(ctx, x, w, b, stride, pad))
+            return y;
     if (fc)
         w = fc->get(w);
     const int Cout = (int)w->ne[2];
@@ -3198,13 +3193,13 @@ static std::vector<float> higgs_acoustic_encode(omnivoice_context* ctx, const fl
         auto& blk = tok.enc_blocks[bl];
         for (int r = 0; r < 3; r++) {
             auto& ru = blk.res[r];
-            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha);
+            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv1_w, ru.conv1_b, 7, dil[r], fc);
-            y = core_dac::snake(ctx0, y, ru.snake2_alpha);
+            y = core_dac::snake(ctx0, y, ru.snake2_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv2_w, ru.conv2_b, 1, 1, fc);
             h = ggml_add(ctx0, h, y);
         }
-        h = core_dac::snake(ctx0, h, blk.snake1_alpha);
+        h = core_dac::snake(ctx0, h, blk.snake1_alpha, fc);
         char snm[20];
         snprintf(snm, sizeof(snm), "ac_b%d_snake", bl);
         tag(h, snm);
@@ -3216,7 +3211,7 @@ static std::vector<float> higgs_acoustic_encode(omnivoice_context* ctx, const fl
         snprintf(nm, sizeof(nm), "ac_block%d", bl);
         tag(h, nm);
     }
-    h = core_dac::snake(ctx0, h, tok.enc_snake1_alpha);
+    h = core_dac::snake(ctx0, h, tok.enc_snake1_alpha, fc);
     tag(h, "ac_snake1");
     h = core_dac::conv1d(ctx0, h, tok.enc_conv2_w, tok.enc_conv2_b, 3, 1, fc); // (256, T25)
     ggml_set_name(h, "e_acoustic");
@@ -4556,8 +4551,8 @@ void omnivoice_free(struct omnivoice_context* ctx) {
         ggml_backend_buffer_free(ctx->buf_packed);
     if (ctx->ctx_packed)
         ggml_free(ctx->ctx_packed);
-    if (ctx->buf_w)
-        ggml_backend_buffer_free(ctx->buf_w);
+    core_gguf::release_weight_buffer(ctx->buf_w);
+    core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->backend)
         ggml_backend_free(ctx->backend);
     if (ctx->ctx_w)

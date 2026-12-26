@@ -2980,7 +2980,8 @@ static bool load_dac_codec(zonos_tts_context* ctx) {
     }
 
     // Permute DAC ConvTranspose1d weights for decomposed col2im path
-    {
+    ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    if (!ctx->dac_fc.cpu.usable()) {
         const int n = 4;
         ggml_tensor* srcs[4];
         ggml_tensor** dsts_arr[4];

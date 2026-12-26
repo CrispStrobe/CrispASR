@@ -161,16 +161,13 @@ struct PackedConv1d {
             std::memcpy(bias.data(), bias_oc, static_cast<std::size_t>(output_channels) * sizeof(float));
 
         for (int oc = 0; oc < output_channels; oc += width) {
-            const int block = oc / width;
-            for (int k = 0; k < kernel; ++k) {
-                for (int ic = 0; ic < input_channels; ++ic) {
-                    float* dst =
-                        weights.data() + ((static_cast<std::size_t>(block) * kernel + k) * input_channels + ic) * width;
-                    for (int lane = 0; lane < width; ++lane) {
-                        const int out = oc + lane;
-                        dst[lane] = weights_ocick[static_cast<std::size_t>(out) * input_channels * kernel +
-                                                  static_cast<std::size_t>(ic) * kernel + k];
-                    }
+            float* const block = weights.data() + static_cast<std::size_t>(oc) * kernel * input_channels;
+            for (int ic = 0; ic < input_channels; ++ic) { // the K values of one kernel lie together
+                for (int lane = 0; lane < width; ++lane) {
+                    const float* from =
+                        weights_ocick + (static_cast<std::size_t>(oc + lane) * input_channels + ic) * kernel;
+                    for (int k = 0; k < kernel; ++k)
+                        block[(static_cast<std::size_t>(k) * input_channels + ic) * width + lane] = from[k];
                 }
             }
         }

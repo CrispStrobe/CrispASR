@@ -14,12 +14,19 @@
 #include <cstring>
 #include <vector>
 
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+#define CRISPASR_CPU_SNAKE_X86 1
+#include <immintrin.h>
+#else
+#define CRISPASR_CPU_SNAKE_X86 0
+#endif
+
 namespace core_cpu_snake {
 
 // y = x + sin^2(alpha * x) * inv_alpha for one row of n channels. sin^2 has period pi, so the argument is reduced to
 // [-pi/2, pi/2] without tracking a sign. Absolute error of the sine: about 2e-7 for |alpha * x| up to 1000.
 // No branches or calls: compilers vectorize it.
-inline void snake(const float* x, const float* alpha, const float* inv_alpha, float* y, int64_t n) {
+inline void snake_portable(const float* x, const float* alpha, const float* inv_alpha, float* y, int64_t n) {
     // pi in parts; k * the first two is exact for |k| < 2^13.
     constexpr float kPiA = 3.140625f, kPiB = 9.67025756835937e-4f, kPiC = 6.2783295e-7f, kInvPi = 0.318309886f;
     for (int64_t c = 0; c < n; c++) {
@@ -32,6 +39,64 @@ inline void snake(const float* x, const float* alpha, const float* inv_alpha, fl
                                  t * (8.3333333e-3f + t * (-1.9841270e-4f + t * (2.7557319e-6f + t * -2.5052108e-8f))));
         y[c] = x[c] + s * s * inv_alpha[c];
     }
+}
+
+#if CRISPASR_CPU_SNAKE_X86
+// The same, chosen at run time: this code is compiled for any x86 CPU, which leaves compilers with four lanes.
+__attribute__((target("avx2,fma"))) inline void snake_avx2(const float* x, const float* alpha, const float* inv_alpha,
+                                                           float* y, int64_t n) {
+    int64_t c = 0;
+    for (; c + 8 <= n; c += 8) {
+        const __m256 in = _mm256_loadu_ps(x + c);
+        const __m256 v = _mm256_mul_ps(_mm256_loadu_ps(alpha + c), in);
+        const __m256 k = _mm256_round_ps(_mm256_mul_ps(v, _mm256_set1_ps(0.318309886f)), 0x08);
+        __m256 r = _mm256_fnmadd_ps(k, _mm256_set1_ps(3.140625f), v);
+        r = _mm256_fnmadd_ps(k, _mm256_set1_ps(9.67025756835937e-4f), r);
+        r = _mm256_fnmadd_ps(k, _mm256_set1_ps(6.2783295e-7f), r);
+        const __m256 t = _mm256_mul_ps(r, r);
+        __m256 p = _mm256_fmadd_ps(t, _mm256_set1_ps(-2.5052108e-8f), _mm256_set1_ps(2.7557319e-6f));
+        p = _mm256_fmadd_ps(t, p, _mm256_set1_ps(-1.9841270e-4f));
+        p = _mm256_fmadd_ps(t, p, _mm256_set1_ps(8.3333333e-3f));
+        p = _mm256_fmadd_ps(t, p, _mm256_set1_ps(-1.6666667e-1f));
+        const __m256 sine = _mm256_fmadd_ps(_mm256_mul_ps(r, t), p, r);
+        _mm256_storeu_ps(y + c, _mm256_fmadd_ps(_mm256_mul_ps(sine, sine), _mm256_loadu_ps(inv_alpha + c), in));
+    }
+    snake_portable(x + c, alpha + c, inv_alpha + c, y + c, n - c);
+}
+
+__attribute__((target("avx512f"))) inline void snake_avx512(const float* x, const float* alpha, const float* inv_alpha,
+                                                            float* y, int64_t n) {
+    for (int64_t c = 0; c < n; c += 16) {
+        const __mmask16 m = n - c >= 16 ? (__mmask16)0xffff : (__mmask16)((1u << (n - c)) - 1);
+        const __m512 in = _mm512_maskz_loadu_ps(m, x + c);
+        const __m512 v = _mm512_mul_ps(_mm512_maskz_loadu_ps(m, alpha + c), in);
+        const __m512 k = _mm512_roundscale_ps(_mm512_mul_ps(v, _mm512_set1_ps(0.318309886f)), 0x08);
+        __m512 r = _mm512_fnmadd_ps(k, _mm512_set1_ps(3.140625f), v);
+        r = _mm512_fnmadd_ps(k, _mm512_set1_ps(9.67025756835937e-4f), r);
+        r = _mm512_fnmadd_ps(k, _mm512_set1_ps(6.2783295e-7f), r);
+        const __m512 t = _mm512_mul_ps(r, r);
+        __m512 p = _mm512_fmadd_ps(t, _mm512_set1_ps(-2.5052108e-8f), _mm512_set1_ps(2.7557319e-6f));
+        p = _mm512_fmadd_ps(t, p, _mm512_set1_ps(-1.9841270e-4f));
+        p = _mm512_fmadd_ps(t, p, _mm512_set1_ps(8.3333333e-3f));
+        p = _mm512_fmadd_ps(t, p, _mm512_set1_ps(-1.6666667e-1f));
+        const __m512 sine = _mm512_fmadd_ps(_mm512_mul_ps(r, t), p, r);
+        _mm512_mask_storeu_ps(y + c, m,
+                              _mm512_fmadd_ps(_mm512_mul_ps(sine, sine), _mm512_maskz_loadu_ps(m, inv_alpha + c), in));
+    }
+}
+#endif
+
+inline void snake(const float* x, const float* alpha, const float* inv_alpha, float* y, int64_t n) {
+    static const auto form = [] {
+#if CRISPASR_CPU_SNAKE_X86
+        if (__builtin_cpu_supports("avx512f"))
+            return snake_avx512;
+        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma"))
+            return snake_avx2;
+#endif
+        return snake_portable;
+    }();
+    form(x, alpha, inv_alpha, y, n);
 }
 
 namespace detail {

@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 struct sidon_hparams {
     int layers = 8;
@@ -212,7 +213,8 @@ static ggml_tensor* req(sidon_model& m, const std::string& name) {
     return tensor;
 }
 
-static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend) {
+static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend,
+                       const core_cpu_conv1d::PackedConvs& decoder_convs) {
     gguf_context* gctx = core_gguf::open_metadata(path);
     if (!gctx)
         return false;
@@ -399,7 +401,7 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend)
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;
         for (int i = 0; i < decoder_blocks; ++i) {
-            if (!d.blocks[i].up_w)
+            if (!d.blocks[i].up_w || decoder_convs.can_transpose(d.blocks[i].up_w, d.config.upsampling_ratios[i]))
                 continue;
             srcs.push_back(d.blocks[i].up_w);
             dsts.push_back(&d.blocks[i].up_w_perm);
@@ -986,7 +988,8 @@ sidon_context* sidon_init_from_file(const char* path, sidon_context_params param
         core_cpu_backend::set_n_threads(ctx->decoder_backend, nt);
     if (ctx->backend_cpu)
         core_cpu_backend::set_n_threads(ctx->backend_cpu, nt);
-    if (!load_model(ctx->model, path, ctx->backend)) {
+    ctx->decoder_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->decoder_backend);
+    if (!load_model(ctx->model, path, ctx->backend, ctx->decoder_fc.cpu)) {
         sidon_free(ctx);
         return nullptr;
     }
@@ -1128,7 +1131,8 @@ std::vector<float> sidon_extract_hidden(sidon_context* ctx, const float* pcm_16k
     }
     set_predictor_inputs(ctx, feats, T);
     core_quant_bcast::audit(ctx->predictor_graph, "sidon");
-    if (ggml_backend_sched_graph_compute(ctx->predictor_sched, ctx->predictor_graph) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->predictor_sched, ctx->predictor_graph, "sidon-predictor") !=
+        GGML_STATUS_SUCCESS) {
         std::fprintf(stderr, "sidon: predictor graph compute failed\n");
         release_predictor_workspace(ctx);
         return {};
@@ -1277,7 +1281,7 @@ static std::vector<float> decode_features(sidon_context* ctx, const std::vector<
         const float* chunk_features = features.data() + (size_t)chunk_start * width;
         ggml_backend_tensor_set(ctx->decoder_input, chunk_features, 0, (size_t)chunk_frames * width * sizeof(float));
         core_quant_bcast::audit(ctx->decoder_graph, "sidon");
-        if (ggml_backend_sched_graph_compute(ctx->decoder_sched, ctx->decoder_graph) != GGML_STATUS_SUCCESS) {
+        if (core_sched_prof::compute(ctx->decoder_sched, ctx->decoder_graph, "sidon-decoder") != GGML_STATUS_SUCCESS) {
             std::fprintf(stderr, "sidon: decoder graph compute failed\n");
             return {};
         }
@@ -1427,7 +1431,8 @@ static std::vector<float> sidon_restore_exact(sidon_context* ctx, const float* s
     set_predictor_inputs(ctx, feats, T);
     predictor_start = clock::now();
     core_quant_bcast::audit(ctx->predictor_graph, "sidon");
-    if (ggml_backend_sched_graph_compute(ctx->predictor_sched, ctx->predictor_graph) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->predictor_sched, ctx->predictor_graph, "sidon-predictor") !=
+        GGML_STATUS_SUCCESS) {
         std::fprintf(stderr, "sidon: predictor graph compute failed\n");
         release_predictor_workspace(ctx);
         release_decoder_workspace(ctx);
@@ -1693,7 +1698,8 @@ std::vector<float> sidon_mt_latents_batch(sidon_context* ctx, const std::vector<
     ggml_backend_tensor_set(ctx->target_activity, target, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
     ggml_backend_tensor_set(ctx->background_activity, background, 0, (size_t)T * (size_t)n_speakers * sizeof(float));
     core_quant_bcast::audit(ctx->predictor_graph, "mtsidon");
-    if (ggml_backend_sched_graph_compute(ctx->predictor_sched, ctx->predictor_graph) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->predictor_sched, ctx->predictor_graph, "sidon-predictor") !=
+        GGML_STATUS_SUCCESS) {
         std::fprintf(stderr, "sidon: MT-Sidon encoder compute failed\n");
         release_predictor_workspace(ctx);
         return {};

@@ -65,8 +65,7 @@ static inline std::vector<float> to_f32(const ggml_tensor* t) {
     } else if (t->type == GGML_TYPE_F16) {
         std::vector<ggml_fp16_t> tmp((size_t)n);
         ggml_backend_tensor_get(t, tmp.data(), 0, (size_t)n * sizeof(ggml_fp16_t));
-        for (int64_t i = 0; i < n; i++)
-            out[(size_t)i] = ggml_fp16_to_fp32(tmp[(size_t)i]);
+        ggml_fp16_to_fp32_row(tmp.data(), out.data(), n);
     } else {
         // Quantized: read the tensor's native bytes, then dequantize via the
         // type's to_float trait (block-aligned rows — ne[0] is a multiple of the
