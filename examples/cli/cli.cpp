@@ -1206,9 +1206,9 @@ static bool whisper_params_parse(int argc, char** argv, whisper_params& params) 
         exit(1);
     }
 
-    // Resolve the subtitle default from the requested language before LID or
-    // backend dispatch can replace it with a concrete language.
-    params.split_cjk = params.split_cjk || params.language != "auto";
+    // Resolve the default length target before language detection or backend
+    // dispatch can replace the requested language with a concrete language.
+    params.cjk_length_split = params.cjk_length_split && params.language != "auto";
     return true;
 }
 
@@ -1233,9 +1233,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.max_context);
     fprintf(out, "  -sp,       --split-on-punct       [%-7s] split subtitle lines at sentence-ending punctuation\n",
             params.split_on_punct ? "true" : "false");
-    fprintf(out, "             --split-cjk            enable CJK rules with -sp (on by default for fixed languages)\n");
-    fprintf(out, "             --no-cjk-length-split  [%-7s] disable the default 42-character CJK limit\n",
-            params.cjk_length_split ? "false" : "true");
+    fprintf(out, "             --split-cjk            enable CJK rules with -sp (on by default)\n");
+    fprintf(out,
+            "             --no-cjk-length-split  disable the default 42-character CJK target "
+            "(off with -l auto)\n");
     fprintf(out, "  -ml N,     --max-len N            [%-7d] maximum segment length in characters\n", params.max_len);
     fprintf(out,
             "             --hotwords LIST       [%-7s] comma-separated keyword list to bias recognition "
