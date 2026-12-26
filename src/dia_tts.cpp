@@ -63,7 +63,6 @@
 #include <utility>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
-#include "core/sched_prof.h"
 
 // ===========================================================================
 // Bench instrumentation — `DIA_BENCH=1` for per-stage timings.
@@ -1112,7 +1111,7 @@ static float* dac_decode(dia_tts_context* ctx, const std::vector<uint32_t>& filt
     }
 
     // Compute
-    ggml_status st = core_sched_prof::compute(ctx->sched, gf, "dia-dac");
+    ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
     if (st != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "dia_dac: graph compute failed (status=%d)\n", (int)st);
         ggml_free(ctx0);
@@ -1422,7 +1421,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "enc_mask"), enc_mask.data(), 0,
                                 enc_mask.size() * sizeof(float));
 
-        ggml_status st = core_sched_prof::compute(ctx->sched, gf, "dia-encoder");
+        ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
         if (st != GGML_STATUS_SUCCESS) {
             fprintf(stderr, "dia_tts: encoder compute failed (status=%d)\n", (int)st);
             ggml_free(ctx0);
@@ -1551,7 +1550,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "cross_positions"), positions.data(), 0,
                                 positions.size() * sizeof(int32_t));
 
-        ggml_status st = core_sched_prof::compute(ctx->sched, gf, "dia-cross");
+        ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
         if (st != GGML_STATUS_SUCCESS) {
             fprintf(stderr, "dia_tts: cross-attn compute failed\n");
             ggml_free(ctx0);
@@ -2042,7 +2041,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
             }
 
             // Compute
-            ggml_status st = core_sched_prof::compute(ctx->sched, gf, "dia-decoder");
+            ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
             if (st != GGML_STATUS_SUCCESS) {
                 fprintf(stderr, "dia_tts: decoder step %u compute failed\n", step);
                 ggml_free(ctx0);
