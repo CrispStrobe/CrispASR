@@ -14,7 +14,7 @@ on:
       - tools/cmake_graphviz_targets.py
       - tools/sync_go_cgo_ldflags.py
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - bindings/go/**
       - crispasr.h
@@ -28,11 +28,11 @@ on:
       - tools/sync_go_cgo_ldflags.py
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   cgo-ldflags-drift:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -50,7 +50,7 @@ jobs:
           python tools/sync_go_cgo_ldflags.py --check --dot /tmp/crispasr.dot
 
   ubuntu-22:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-22.04
     env:
       # The build tool runs one compiler at a time unless told otherwise, on a

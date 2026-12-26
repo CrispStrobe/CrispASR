@@ -120,7 +120,7 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
 
-## 2026-12-26 — AMX products take 25 to 60% less time, Cohere's encoder a quarter
+## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 
 The AMX kernels for Q8_0, Q4_0 and Q4_1 weights updated the result matrix after every 32 inputs. If its rows
 are 1024, 1280 or 1536 floats long, they compete for the same few places in the L1 cache. ggml now collects

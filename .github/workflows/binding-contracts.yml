@@ -16,7 +16,7 @@ on:
       - 'include/crispasr*.h'
       - '.github/workflows/binding-contracts.yml'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - 'crispasr/**'
       - 'crispasr-sys/**'
@@ -35,14 +35,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   # One job for all languages: each contract takes about a minute, and a job of
   # its own waited over an hour for a runner. The last step runs every contract
   # even if one, or an SDK set-up, failed; the runner is strict about missing SDKs.
   contract:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
