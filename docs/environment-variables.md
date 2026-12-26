@@ -96,7 +96,7 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS and OpenVoice 2 graphs as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |

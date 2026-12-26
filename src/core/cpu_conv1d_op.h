@@ -43,6 +43,9 @@ public:
         return b ? ggml_add(g, y, b) : y;
     }
 
+    // Whether conv1d() uses tiles for most widths. If so, keep activations as (C, T) throughout.
+    bool usable() const { return on_cpu && enabled() && best_isa() != Isa::scalar; }
+
     static bool enabled() {
         static const bool on = [] {
             const char* e = std::getenv("CRISPASR_PACKED_CONV");

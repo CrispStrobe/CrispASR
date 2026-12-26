@@ -363,6 +363,7 @@ struct bananamind_tts_context {
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
     core_dac::fastconv_cache voc_fc;
+    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
 
     // Helper
     ggml_tensor* W(const std::string& name) const {
@@ -1268,7 +1269,8 @@ static std::vector<float> run_vocoder(bananamind_tts_context* ctx, const std::ve
     // ups_w_perm selects the decomposed mul_mat + col2im_1d transpose-conv
     // (empty under CRISPASR_BANANAMIND_VOC_LEGACY=1 → old ggml_conv_transpose_1d
     // branch); voc_fc is the FASTCONV F32 kernel cache (disabled likewise).
-    ggml_tensor* wav = core_hifigan::forward(gc, mel_t, ctx->tensors, "voc", hp.voc_hp, ctx->ups_w_perm, &ctx->voc_fc);
+    ggml_tensor* wav =
+        core_hifigan::forward(gc, mel_t, ctx->tensors, "voc", hp.voc_hp, ctx->ups_w_perm, &ctx->voc_fc, &ctx->convs);
     ggml_set_name(wav, "voc_wav_out");
     ggml_set_output(wav);
 
@@ -1409,7 +1411,8 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         // bananamind build keeps voc.* in F32 (even the q8_0 one), so this
         // bakes 0 kernels there and only pays off for a future F16 build.
         const char* e = crispasr_env::get("CRISPASR_BANANAMIND_FASTCONV");
-        const bool on = !e || (e[0] != '0');
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        const bool on = e ? e[0] != '0' : !ctx->convs.usable();
         auto convs = core_hifigan::collect_fastconv_kernels(ctx->tensors, "voc", ctx->hp.voc_hp);
         ctx->voc_fc.bake(ctx->backend, convs, on);
         if (crispasr_env::get("CRISPASR_BANANAMIND_FASTCONV_DEBUG")) {

@@ -1,4 +1,4 @@
-## 2026-12-26 — HTDemucs ten times, Piper five times and MeloTTS nearly twice as fast on CPUs without Accelerate
+## 2026-12-26 — HTDemucs, Piper, MeloTTS, FastPitch, BananaMind, Kokoro and SpeechT5 faster on CPUs without Accelerate
 
 Several models with hand-written CPU code called Accelerate's matrix product on Macs and ran plain loops elsewhere. They now
 share `core/cpu_gemm.h`: Accelerate, or our tiles for AVX-512, AVX2 and NEON, with the bits of the plain loop. One thread
@@ -9,6 +9,10 @@ does 25 to 45 billion multiply-adds per second with it, the loops did 2. 4 vCPUs
 | HTDemucs Q4_K, stems of 11 s of audio | 120–124 s | 10.8 s |
 | Piper en_US lessac medium, 9 s of speech | 4.3–4.5 s | 0.9 s |
 | MeloTTS en v2, 9 s of speech | 6.0–6.4 s | 3.3–3.4 s |
+| FastPitch Q8_0, 12 s of speech | 3.9–4.1 s | 1.8–2.0 s |
+| BananaMind en Q8_0, 12 s of speech | 2.1–2.5 s | 1.2–1.3 s |
+| Kokoro Q8_0, 8 s of speech | 8.9–9.8 s | 5.6–5.8 s |
+| SpeechT5 F16, 5 s of speech | 1.1–1.2 s | 0.9 s |
 
 - **HTDemucs**: with the matrix product alone 18 s and the same samples. Its fused ggml graph is faster still (53 s of audio:
   54 against 84 s, 0.8 GiB both), so it is the default now without Accelerate. The stems differ from those of the old path by
@@ -18,7 +22,13 @@ does 25 to 45 billion multiply-adds per second with it, the loops did 2. 4 vCPUs
 - **MeloTTS**: 90 % is the vocoder. ggml transposed every input, gathered the taps of every frame and transposed back.
   `core/cpu_conv1d_op.h` puts our convolution into the graph, which reads the tensors as they are: 2.6 to 1.25 s for 5 s of
   speech at 44.1 kHz. Piper and OpenVoice 2 use it too (`CRISPASR_PACKED_CONV=0`: ggml's operations).
-- The speech of Piper and MeloTTS differs from before by a few 16-bit steps at most (86 dB).
+- **FastPitch, BananaMind, SpeechT5** share `core/hifigan.h`, which now keeps activations as (C, T) on a CPU and uses the
+  same operation. They also need 35 to 50 MB less: the tiles replace the F32 copies of the kernels.
+- **Kokoro**: the same in its generator and AdaIN blocks, plus AdaIN (`core/cpu_adain.h`) and Snake as single operations.
+  100 MB less. A sentence still runs the generator twice and earlier stages up to a dozen times; another branch
+  changes that.
+- The speech differs from before by a few 16-bit steps at most (83 to 93 dB). Kokoro's differs more (43 dB): rounding of
+  F0 adds up in the phase of the harmonics. With the F0 of the old path it is one step.
 - Silero's language detector and parts of F5-TTS and OpenVoice 2 use the matrix product as well; not measured.
 
 ## 2026-12-26 — Parakeet twice and Nemotron 3.5 five times as fast on CPUs without Accelerate

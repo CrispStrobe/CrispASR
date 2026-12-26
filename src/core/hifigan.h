@@ -25,13 +25,15 @@
 //   6. h = tanh(h)
 //
 // All weight-norm is pre-fused in the GGUF tensors. Convolutions use
-// ggml_conv_1d (stride-1 dilated) and ggml_conv_transpose_1d (upsampling).
+// ggml_conv_1d (stride-1 dilated) and ggml_conv_transpose_1d (upsampling), with activations as (T, C). A caller that
+// passes a usable PackedConvs gets tiled convolutions on (C, T) activations instead: twice as fast on a CPU.
 // Weight tensor layout: GGUF stores (out_ch, in_ch, kernel) = ggml (ne0=kernel,
 // ne1=in_ch, ne2=out_ch) which is what ggml_conv_1d expects.
 
 #pragma once
 
 #include "conv.h"
+#include "core/cpu_conv1d_op.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (shared FASTCONV)
 #include "ggml.h"
 
@@ -164,12 +166,19 @@ static inline ggml_tensor* conv_transpose_1d(ggml_context* ctx, ggml_tensor* x, 
 //     residual = x
 //     x = LeakyReLU(x) -> Conv1d(x, k, d) -> LeakyReLU -> Conv1d(x, k, 1)
 //     x = x + residual
+//
+// x is (T, C), or (C, T) if `convs` is given and usable.
 
 static inline ggml_tensor* resblock_forward(ggml_context* ctx, ggml_tensor* x,
                                             const std::map<std::string, ggml_tensor*>& tensors,
                                             const std::string& prefix, int kernel_size,
                                             const std::vector<int>& dilations, float slope,
-                                            const core_dac::fastconv_cache* fc = nullptr) {
+                                            const core_dac::fastconv_cache* fc = nullptr,
+                                            core_cpu_conv1d::PackedConvs* convs = nullptr) {
+    const bool tiled = convs && convs->usable();
+    const auto conv = [&](ggml_tensor* in, ggml_tensor* w, ggml_tensor* b, int pad, int dilation) {
+        return tiled ? convs->conv1d(ctx, in, w, b, pad, dilation) : conv1d(ctx, in, w, b, 1, pad, dilation, fc);
+    };
     for (int d = 0; d < (int)dilations.size(); d++) {
         ggml_tensor* residual = x;
 
@@ -178,14 +187,14 @@ static inline ggml_tensor* resblock_forward(ggml_context* ctx, ggml_tensor* x,
         std::string c1w = prefix + ".convs1." + std::to_string(d) + ".weight";
         std::string c1b = prefix + ".convs1." + std::to_string(d) + ".bias";
         int pad1 = dilations[d] * (kernel_size - 1) / 2;
-        x = conv1d(ctx, x, T(tensors, c1w), T(tensors, c1b), 1, pad1, dilations[d], fc);
+        x = conv(x, T(tensors, c1w), T(tensors, c1b), pad1, dilations[d]);
 
         // Second conv: dilation=1
         x = leaky_relu(ctx, x, slope);
         std::string c2w = prefix + ".convs2." + std::to_string(d) + ".weight";
         std::string c2b = prefix + ".convs2." + std::to_string(d) + ".bias";
         int pad2 = (kernel_size - 1) / 2;
-        x = conv1d(ctx, x, T(tensors, c2w), T(tensors, c2b), 1, pad2, 1, fc);
+        x = conv(x, T(tensors, c2w), T(tensors, c2b), pad2, 1);
 
         // Residual connection
         x = ggml_add(ctx, x, residual);
@@ -238,13 +247,16 @@ static inline std::vector<ggml_tensor*> collect_fastconv_kernels(const std::map<
 //             or empty to use the old conv_transpose_1d path. When
 //             provided, must have hp.num_upsamples() elements (nullptr
 //             entries fall back to the old path for that stage).
+// convs: tiled convolutions for graphs on a CPU. Used if usable().
 //
 // Returns: (1, T_audio) F32, mono waveform in [-1, 1].
 
 static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
                                    const std::map<std::string, ggml_tensor*>& tensors, const std::string& prefix,
                                    const hparams& hp, const std::vector<ggml_tensor*>& ups_w_perm = {},
-                                   const core_dac::fastconv_cache* fc = nullptr) {
+                                   const core_dac::fastconv_cache* fc = nullptr,
+                                   core_cpu_conv1d::PackedConvs* convs = nullptr) {
+    const bool tiled = convs && convs->usable();
     ggml_tensor* x = mel;
 
     // Optional normalization: (mel - mean) / scale
@@ -262,7 +274,12 @@ static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
     }
 
     // conv_pre: Conv1d(mel_dim, init_ch, k=7, s=1, p=3)
-    x = conv1d(ctx, x, T(tensors, prefix + ".conv_pre.weight"), T(tensors, prefix + ".conv_pre.bias"), 1, 3, 1, fc);
+    ggml_tensor* pre_w = T(tensors, prefix + ".conv_pre.weight");
+    ggml_tensor* pre_b = T(tensors, prefix + ".conv_pre.bias");
+    if (tiled)
+        x = convs->conv1d(ctx, ggml_cont(ctx, ggml_transpose(ctx, x)), pre_w, pre_b, 3); // (C, T) from here on
+    else
+        x = conv1d(ctx, x, pre_w, pre_b, 1, 3, 1, fc);
 
     // Upsample stages
     for (int i = 0; i < hp.num_upsamples(); i++) {
@@ -275,7 +292,15 @@ static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
         std::string ups_w = prefix + ".ups." + std::to_string(i) + ".weight";
         std::string ups_b = prefix + ".ups." + std::to_string(i) + ".bias";
         ggml_tensor* wp = (i < (int)ups_w_perm.size()) ? ups_w_perm[i] : nullptr;
-        x = conv_transpose_1d(ctx, x, T(tensors, ups_w), wp, T(tensors, ups_b), rate, pad);
+        if (tiled && wp) {
+            x = core_convt::convt1d_decomp(ctx, x, wp, T(tensors, ups_b), rate, ksize, pad, pad);
+        } else {
+            if (tiled)
+                x = ggml_cont(ctx, ggml_transpose(ctx, x));
+            x = conv_transpose_1d(ctx, x, T(tensors, ups_w), wp, T(tensors, ups_b), rate, pad);
+            if (tiled)
+                x = ggml_cont(ctx, ggml_transpose(ctx, x));
+        }
 
         // MRF: sum of resblocks / num_kernels
         ggml_tensor* res_sum = nullptr;
@@ -288,7 +313,7 @@ static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
                                                        : hp.resblock_dilation_sizes[0];
 
             ggml_tensor* rb_out =
-                resblock_forward(ctx, x, tensors, rb_prefix, rb_kernel, rb_dilations, hp.leaky_relu_slope, fc);
+                resblock_forward(ctx, x, tensors, rb_prefix, rb_kernel, rb_dilations, hp.leaky_relu_slope, fc, convs);
             if (res_sum == nullptr) {
                 res_sum = rb_out;
             } else {
@@ -301,6 +326,8 @@ static inline ggml_tensor* forward(ggml_context* ctx, ggml_tensor* mel,
 
     // Final activation + conv_post + tanh
     x = leaky_relu(ctx, x, hp.final_leaky_relu_slope);
+    if (tiled)
+        x = ggml_cont(ctx, ggml_transpose(ctx, x));
     x = conv1d(ctx, x, T(tensors, prefix + ".conv_post.weight"), T(tensors, prefix + ".conv_post.bias"), 1, 3, 1, fc);
     x = ggml_tanh(ctx, x);
 

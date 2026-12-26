@@ -148,10 +148,9 @@ In this order. Other lanes stay with the sessions that hold them.
   30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
-  `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS and Silero LID (HISTORY,
-  2026-12-26). Open: MeanVC 2 and Mel-Band RoFormer (matrix products), the vocoders in `core/hifigan.h` (SpeechT5,
-  FastPitch, BananaMind), RVC and Kokoro (the convolution as an operation), and measurements of F5-TTS and
-  OpenVoice 2. **DoD:** time before and after, samples compared, for each.
+  `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
+  `core/hifigan.h` (HISTORY, 2026-12-26). Open: MeanVC 2 and Mel-Band RoFormer (matrix products), RVC (the
+  convolution as an operation; no published model to test with), and measurements of F5-TTS and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,

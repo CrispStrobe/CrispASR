@@ -448,6 +448,7 @@ struct f5_tts_context {
     std::map<std::string, ggml_tensor*> hifigan_ts;
     core_hifigan::hparams voc_hp;
     std::vector<ggml_tensor*> ups_w_perm;
+    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
     std::string ref_text;
@@ -1838,7 +1839,8 @@ static std::vector<float> hifigan_decode_ggml(f5_tts_context* ctx, const float* 
     ggml_set_name(mel_in, "voc_mel_in");
     ggml_set_input(mel_in);
 
-    ggml_tensor* audio = core_hifigan::forward(mg.ctx, mel_in, ctx->hifigan_ts, "voc", ctx->voc_hp, ctx->ups_w_perm);
+    ggml_tensor* audio = core_hifigan::forward(mg.ctx, mel_in, ctx->hifigan_ts, "voc", ctx->voc_hp, ctx->ups_w_perm,
+                                               nullptr, &ctx->convs);
     ggml_set_name(audio, "audio_out");
     ggml_set_output(audio);
 
@@ -2623,6 +2625,7 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
         const int n = vhp.num_upsamples();
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {
             auto it2 = ctx->hifigan_ts.find("voc.ups." + std::to_string(i) + ".weight");

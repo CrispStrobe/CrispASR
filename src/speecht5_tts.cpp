@@ -206,6 +206,7 @@ struct speecht5_tts_context {
     // fork's per-graph F16→F32 cast becomes a no-op (docs/perf-sweep/PLAN.md).
     // Gated CRISPASR_SPEECHT5_FASTCONV; disabled → legacy path unchanged.
     core_dac::fastconv_cache voc_fc;
+    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
 
     // §202 Cross-attention K/V pre-computed from encoder output (constant per utterance).
     // Shape: [decoder_layers] tensors, each (hidden_size, T_enc) on device.
@@ -1258,7 +1259,8 @@ static std::vector<float> run_vocoder(speecht5_tts_context* ctx,
     ggml_set_input(mel_in);
 
     // Run HiFi-GAN — input is (T, C_in) = (T_mel, mel_dim)
-    ggml_tensor* waveform = core_hifigan::forward(gc, mel_in, ts, "voc", vhp, ctx->ups_w_perm, &ctx->voc_fc);
+    ggml_tensor* waveform =
+        core_hifigan::forward(gc, mel_in, ts, "voc", vhp, ctx->ups_w_perm, &ctx->voc_fc, &ctx->convs);
 
     ggml_set_name(waveform, "waveform");
 
@@ -1489,7 +1491,8 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
     // set CRISPASR_SPEECHT5_FASTCONV=0 for the legacy A/B arm).
     {
         const char* e = std::getenv("CRISPASR_SPEECHT5_FASTCONV");
-        const bool on = !e || (e[0] != '0');
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        const bool on = e ? e[0] != '0' : !ctx->convs.usable();
         auto convs = core_hifigan::collect_fastconv_kernels(ctx->tensors(), "voc", ctx->voc_hp);
         ctx->voc_fc.bake(ctx->backend, convs, on);
         if (std::getenv("CRISPASR_SPEECHT5_FASTCONV_DEBUG")) {

@@ -34,10 +34,14 @@
 #include "core/align.h"
 #include "core/attention.h"
 #include "core/conv.h"
+#include "core/cpu_adain.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_snake.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (FASTCONV kernel bake)
 #include "core/gguf_loader.h"
 #include "core/lstm.h"
 #include "core/parallel_for.h"
+#include "core/sched_prof.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 #include "core/phoneme_dialect.h" // #316: one G2P, several phoneme conventions
@@ -237,6 +241,9 @@ struct kokoro_context {
     // FASTCONV: baked F32 copies of the F16 conv kernels (cast-kill). Owns its own
     // ctx+buffer; freed in kokoro_free before the backend.
     core_dac::fastconv_cache fc;
+
+    // On a CPU: tiled convolutions, and AdaIN and Snake as single operations.
+    core_cpu_conv1d::PackedConvs convs;
 
     // Voice pack (secondary GGUF).
     kokoro_voice_pack vp;
@@ -643,7 +650,7 @@ static float* kokoro_run_text_enc(kokoro_context* c, const int32_t* raw_ids, int
     ggml_tensor* in_ids = ggml_graph_get_tensor(gf, "ids");
     ggml_backend_tensor_set(in_ids, padded.data(), 0, (size_t)L * sizeof(int32_t));
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "kokoro") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: text_enc graph compute failed\n");
         return nullptr;
     }
@@ -705,7 +712,7 @@ static float* kokoro_run_bert(kokoro_context* c, const int32_t* raw_ids, int n_r
         positions[i] = i;
     ggml_backend_tensor_set(in_pos, positions.data(), 0, (size_t)L * sizeof(int32_t));
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "kokoro") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: bert graph compute failed\n");
         return nullptr;
     }
@@ -767,9 +774,12 @@ static inline float* kokoro_align_repeat(const float* features, int D, int L, co
 
 static const float kAdaIn1dEps = 1e-5f; // PyTorch InstanceNorm1d default
 
-static inline ggml_tensor* kokoro_adain1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* style, ggml_tensor* fc_w,
-                                          ggml_tensor* fc_b, const char* dbg_prefix = nullptr) {
+static inline ggml_tensor* kokoro_adain1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                          ggml_tensor* style, ggml_tensor* fc_w, ggml_tensor* fc_b,
+                                          const char* dbg_prefix = nullptr) {
     const int C = (int)x->ne[0];
+    if (convs.on_cpu && !dbg_prefix)
+        return core_cpu_adain::adain(ctx, x, ggml_add(ctx, ggml_mul_mat(ctx, fc_w, style), fc_b));
 
     // Instance norm: transpose (C, T) → (T, C); ggml_norm normalises
     // along ne[0]=T per other dim ⇒ per-channel mean+var along T;
@@ -882,11 +892,11 @@ static inline ggml_tensor* kokoro_pool_2x_depthwise(ggml_context* ctx, ggml_tens
 
 static const float kAdainLeakySlope = 0.2f;
 
-static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, ggml_tensor* x, ggml_tensor* style,
-                                               ggml_tensor* adain1_w, ggml_tensor* adain1_b, ggml_tensor* adain2_w,
-                                               ggml_tensor* adain2_b, ggml_tensor* conv1_w, ggml_tensor* conv1_b,
-                                               ggml_tensor* conv2_w, ggml_tensor* conv2_b, ggml_tensor* pool_w,
-                                               ggml_tensor* pool_b, ggml_tensor* conv1x1_w,
+static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                               ggml_tensor* style, ggml_tensor* adain1_w, ggml_tensor* adain1_b,
+                                               ggml_tensor* adain2_w, ggml_tensor* adain2_b, ggml_tensor* conv1_w,
+                                               ggml_tensor* conv1_b, ggml_tensor* conv2_w, ggml_tensor* conv2_b,
+                                               ggml_tensor* pool_w, ggml_tensor* pool_b, ggml_tensor* conv1x1_w,
                                                const char* dbg_prefix = nullptr) {
     const bool upsample = (pool_w != nullptr);
     const int dim_in = (int)x->ne[0];
@@ -907,7 +917,7 @@ static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, ggml_tensor* x
         std::snprintf(ad1_prefix_buf, sizeof(ad1_prefix_buf), "%s_adain1", dbg_prefix);
         ad1_prefix = ad1_prefix_buf;
     }
-    ggml_tensor* xt = kokoro_adain1d(ctx, x, style, adain1_w, adain1_b, ad1_prefix); // (Cin, T)
+    ggml_tensor* xt = kokoro_adain1d(ctx, convs, x, style, adain1_w, adain1_b, ad1_prefix); // (Cin, T)
     xt = ggml_leaky_relu(ctx, xt, kAdainLeakySlope, /*inplace=*/false);
     tag(xt, "after_lr1");
 
@@ -919,6 +929,8 @@ static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, ggml_tensor* x
     // conv1: Conv1d(dim_in → dim_out, k=3, pad=1). Layout flow:
     //   (Cin, T') → transpose → (T', Cin) → ggml_conv_1d → (T', Cout, 1) → squeeze → (T', Cout) → transpose → (Cout, T')
     auto conv_k3 = [&](ggml_tensor* in, ggml_tensor* w, ggml_tensor* b) -> ggml_tensor* {
+        if (convs.on_cpu)
+            return convs.conv1d(ctx, in, w, b, /*pad=*/1);
         const int Tin = (int)in->ne[1];
         ggml_tensor* y = ggml_cont(ctx, ggml_transpose(ctx, in)); // (T, Cin)
         y = ggml_conv_1d(ctx, w, y, /*s*/ 1, /*p*/ 1, /*d*/ 1);   // (T, Cout, 1)
@@ -938,7 +950,7 @@ static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, ggml_tensor* x
         std::snprintf(ad2_prefix_buf, sizeof(ad2_prefix_buf), "%s_adain2", dbg_prefix);
         ad2_prefix = ad2_prefix_buf;
     }
-    xt = kokoro_adain1d(ctx, xt, style, adain2_w, adain2_b, ad2_prefix); // (Cout, T')
+    xt = kokoro_adain1d(ctx, convs, xt, style, adain2_w, adain2_b, ad2_prefix); // (Cout, T')
     xt = ggml_leaky_relu(ctx, xt, kAdainLeakySlope, /*inplace=*/false);
     tag(xt, "after_lr2");
     xt = conv_k3(xt, conv2_w, conv2_b); // (Cout, T')
@@ -953,7 +965,9 @@ static inline ggml_tensor* kokoro_adain_resblk(ggml_context* ctx, ggml_tensor* x
         ggml_tensor* sc_dup = ggml_concat(ctx, sc_3d, sc_3d, /*dim=*/1); // (Cin, 2, T)
         sc = ggml_cont(ctx, ggml_reshape_2d(ctx, sc_dup, sc->ne[0], 2 * (int)sc->ne[1]));
     }
-    if (conv1x1_w) {
+    if (conv1x1_w && convs.on_cpu) {
+        sc = convs.conv1d(ctx, sc, conv1x1_w, nullptr);
+    } else if (conv1x1_w) {
         // Conv1d k=1, no bias. (Cin, T') → transpose → (T', Cin) → conv → (T', Cout, 1) → reshape → transpose
         const int Tin = (int)sc->ne[1];
         ggml_tensor* sct = ggml_cont(ctx, ggml_transpose(ctx, sc));         // (T', Cin)
@@ -1184,7 +1198,7 @@ static float* kokoro_run_predictor(kokoro_context* c, const int32_t* raw_ids, in
     ggml_backend_tensor_set(in_bd, bp, 0, (size_t)n_bp * sizeof(float));
     std::free(bp);
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "kokoro") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: predictor graph compute failed\n");
         return nullptr;
     }
@@ -1372,7 +1386,8 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
             std::snprintf(dbg0_buf, sizeof(dbg0_buf), "dbg_pred_%s_0", stage_branch);
             dbg0 = dbg0_buf;
         }
-        y = kokoro_adain_resblk(ctx0, y, style_pred, w0.a1w, w0.a1b, w0.a2w, w0.a2b, w0.c1w, w0.c1b, w0.c2w, w0.c2b,
+        y = kokoro_adain_resblk(ctx0, c->convs, y, style_pred, w0.a1w, w0.a1b, w0.a2w, w0.a2b, w0.c1w, w0.c1b, w0.c2w,
+                                w0.c2b,
                                 /*pool*/ nullptr, nullptr, /*conv1x1*/ nullptr, dbg0);
         // Tag each AdainResBlk1d output as `pred_{f0,n}_{k}_out` so
         // crispasr-diff can compare them against the Python reference
@@ -1385,8 +1400,8 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
             ggml_set_output(y);
             ggml_build_forward_expand(gf, y);
         }
-        y = kokoro_adain_resblk(ctx0, y, style_pred, w1.a1w, w1.a1b, w1.a2w, w1.a2b, w1.c1w, w1.c1b, w1.c2w, w1.c2b,
-                                w1.poolw, w1.poolb, w1.sc);
+        y = kokoro_adain_resblk(ctx0, c->convs, y, style_pred, w1.a1w, w1.a1b, w1.a2w, w1.a2b, w1.c1w, w1.c1b, w1.c2w,
+                                w1.c2b, w1.poolw, w1.poolb, w1.sc);
         {
             char nm[32];
             std::snprintf(nm, sizeof(nm), "pred_%s_1_out", stage_branch);
@@ -1395,7 +1410,8 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
             ggml_set_output(y);
             ggml_build_forward_expand(gf, y);
         }
-        y = kokoro_adain_resblk(ctx0, y, style_pred, w2.a1w, w2.a1b, w2.a2w, w2.a2b, w2.c1w, w2.c1b, w2.c2w, w2.c2b,
+        y = kokoro_adain_resblk(ctx0, c->convs, y, style_pred, w2.a1w, w2.a1b, w2.a2w, w2.a2b, w2.c1w, w2.c1b, w2.c2w,
+                                w2.c2b,
                                 /*pool*/ nullptr, nullptr, /*conv1x1*/ nullptr);
         {
             char nm[32];
@@ -1515,7 +1531,7 @@ static float* kokoro_run_f0n(kokoro_context* c, const int32_t* raw_ids, int n_ra
     ggml_backend_tensor_set(in_en, en, 0, (size_t)D * T_frames * sizeof(float));
     std::free(en);
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "kokoro") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: F0Ntrain graph compute failed\n");
         return nullptr;
     }
@@ -1648,7 +1664,7 @@ static ggml_cgraph* kokoro_build_graph_decoder_body(kokoro_context* c, int T_fra
 
     {
         auto e = load_decoder_resblk("dec.encode", /*has_pool=*/false);
-        x = kokoro_adain_resblk(ctx0, x, style_dec, e.a1w, e.a1b, e.a2w, e.a2b, e.c1w, e.c1b, e.c2w, e.c2b,
+        x = kokoro_adain_resblk(ctx0, c->convs, x, style_dec, e.a1w, e.a1b, e.a2w, e.a2b, e.c1w, e.c1b, e.c2w, e.c2b,
                                 /*pool*/ nullptr, nullptr, e.sc); // (1024, T)
     }
     ggml_tensor* dec_encode_out = ggml_cont(ctx0, x);
@@ -1682,8 +1698,8 @@ static ggml_cgraph* kokoro_build_graph_decoder_body(kokoro_context* c, int T_fra
         std::snprintf(prefix, sizeof(prefix), "dec.decode.%d", il);
         const bool has_pool = (il == 3);
         auto w = load_decoder_resblk(prefix, has_pool);
-        x = kokoro_adain_resblk(ctx0, xc, style_dec, w.a1w, w.a1b, w.a2w, w.a2b, w.c1w, w.c1b, w.c2w, w.c2b, w.poolw,
-                                w.poolb, w.sc);
+        x = kokoro_adain_resblk(ctx0, c->convs, xc, style_dec, w.a1w, w.a1b, w.a2w, w.a2b, w.c1w, w.c1b, w.c2w, w.c2b,
+                                w.poolw, w.poolb, w.sc);
     }
     // After block 3 (upsample=True): x is (512, 2*T_frames).
     ggml_tensor* dec_decode_3_out = ggml_cont(ctx0, x);
@@ -1789,7 +1805,7 @@ static float* kokoro_run_decoder_body(kokoro_context* c, const int32_t* raw_ids,
     std::free(f0);
     std::free(nc);
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "kokoro") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: decoder-body graph compute failed\n");
         return nullptr;
     }
@@ -1847,7 +1863,10 @@ static float* kokoro_run_decoder_body(kokoro_context* c, const int32_t* raw_ids,
 
 // Snake-α activation. Thin alias to core_act::snake_alpha — see that
 // header for the (1, C, 1) layout convention and Metal-typing notes.
-static inline ggml_tensor* kokoro_snake1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
+static inline ggml_tensor* kokoro_snake1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                          ggml_tensor* alpha) {
+    if (convs.on_cpu)
+        return core_cpu_snake::snake_alpha(ctx, x, alpha);
     return core_act::snake_alpha(ctx, x, alpha);
 }
 
@@ -1903,11 +1922,13 @@ static void kokoro_load_resblock1(const kokoro_context* c, kokoro_resblock1_w& w
 // Conv1d helper used by AdaINResBlock1: kernel size K, dilation d, same-padding.
 // in: (Cin, T) F32. w: ne=(K, Cin, Cout) F16. b: ne=(Cout,) F32.
 // Returns (Cout, T) F32.
-static inline ggml_tensor* kokoro_conv1d_kd(ggml_context* ctx, ggml_tensor* in, ggml_tensor* w, ggml_tensor* b, int K,
-                                            int d) {
+static inline ggml_tensor* kokoro_conv1d_kd(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* in,
+                                            ggml_tensor* w, ggml_tensor* b, int K, int d) {
     const int Tin = (int)in->ne[1];
     const int Cout = (int)w->ne[2];
-    const int p = d * (K - 1) / 2;                            // same-padding for stride=1
+    const int p = d * (K - 1) / 2; // same-padding for stride=1
+    if (convs.on_cpu)
+        return convs.conv1d(ctx, in, w, b, p, d);
     ggml_tensor* y = ggml_cont(ctx, ggml_transpose(ctx, in)); // (T, Cin)
     y = ggml_conv_1d(ctx, w, y, /*s*/ 1, p, d);               // (T, Cout, 1)
     if (b) {
@@ -1918,15 +1939,15 @@ static inline ggml_tensor* kokoro_conv1d_kd(ggml_context* ctx, ggml_tensor* in, 
     return ggml_cont(ctx, ggml_transpose(ctx, y)); // (Cout, T)
 }
 
-static inline ggml_tensor* kokoro_resblock1_forward(ggml_context* ctx, ggml_tensor* x, ggml_tensor* style,
-                                                    const kokoro_resblock1_w& w) {
+static inline ggml_tensor* kokoro_resblock1_forward(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs,
+                                                    ggml_tensor* x, ggml_tensor* style, const kokoro_resblock1_w& w) {
     for (int j = 0; j < 3; j++) {
-        ggml_tensor* xt = kokoro_adain1d(ctx, x, style, w.a1w[j], w.a1b[j]);
-        xt = kokoro_snake1d(ctx, xt, w.alpha1[j]);
-        xt = kokoro_conv1d_kd(ctx, xt, w.c1w[j], w.c1b[j], w.K, w.dilations[j]);
-        xt = kokoro_adain1d(ctx, xt, style, w.a2w[j], w.a2b[j]);
-        xt = kokoro_snake1d(ctx, xt, w.alpha2[j]);
-        xt = kokoro_conv1d_kd(ctx, xt, w.c2w[j], w.c2b[j], w.K, /*d=*/1);
+        ggml_tensor* xt = kokoro_adain1d(ctx, convs, x, style, w.a1w[j], w.a1b[j]);
+        xt = kokoro_snake1d(ctx, convs, xt, w.alpha1[j]);
+        xt = kokoro_conv1d_kd(ctx, convs, xt, w.c1w[j], w.c1b[j], w.K, w.dilations[j]);
+        xt = kokoro_adain1d(ctx, convs, xt, style, w.a2w[j], w.a2b[j]);
+        xt = kokoro_snake1d(ctx, convs, xt, w.alpha2[j]);
+        xt = kokoro_conv1d_kd(ctx, convs, xt, w.c2w[j], w.c2b[j], w.K, /*d=*/1);
         x = ggml_add(ctx, xt, x);
     }
     return x;
@@ -1967,8 +1988,10 @@ static inline ggml_tensor* kokoro_convt1d_pad(ggml_context* ctx, ggml_tensor* in
 // and stride may be non-trivial (k=12,s=6 for noise_convs[0]; k=1,s=1 for
 // noise_convs[1]). Does PyTorch-style same-output handling via explicit
 // padding param.
-static inline ggml_tensor* kokoro_conv1d_ks(ggml_context* ctx, ggml_tensor* in, ggml_tensor* w, ggml_tensor* b, int s,
-                                            int p) {
+static inline ggml_tensor* kokoro_conv1d_ks(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* in,
+                                            ggml_tensor* w, ggml_tensor* b, int s, int p) {
+    if (convs.on_cpu && s == 1)
+        return convs.conv1d(ctx, in, w, b, p);
     const int Cout = (int)w->ne[2];
     ggml_tensor* y = ggml_cont(ctx, ggml_transpose(ctx, in)); // (T, Cin)
     y = ggml_conv_1d(ctx, w, y, s, p, /*d*/ 1);               // (T_out, Cout, 1)
@@ -2371,12 +2394,12 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
         ggml_tensor* x_source;
         if (i == 0) {
             // k=12, s=6, p=(s+1)/2=3
-            x_source = kokoro_conv1d_ks(ctx0, har, nc0_w, nc0_b, /*s*/ 6, /*p*/ 3);
-            x_source = kokoro_resblock1_forward(ctx0, x_source, style, noise_res0);
+            x_source = kokoro_conv1d_ks(ctx0, c->convs, har, nc0_w, nc0_b, /*s*/ 6, /*p*/ 3);
+            x_source = kokoro_resblock1_forward(ctx0, c->convs, x_source, style, noise_res0);
         } else {
             // k=1, s=1, p=0
-            x_source = kokoro_conv1d_ks(ctx0, har, nc1_w, nc1_b, /*s*/ 1, /*p*/ 0);
-            x_source = kokoro_resblock1_forward(ctx0, x_source, style, noise_res1);
+            x_source = kokoro_conv1d_ks(ctx0, c->convs, har, nc1_w, nc1_b, /*s*/ 1, /*p*/ 0);
+            x_source = kokoro_resblock1_forward(ctx0, c->convs, x_source, style, noise_res1);
         }
 
         // x = ups[i](x)  with PyTorch padding handled via post-crop
@@ -2402,7 +2425,7 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
         // Average of n_rb resblocks at indices i*n_rb + 0..n_rb-1.
         ggml_tensor* xs = nullptr;
         for (int j = 0; j < n_rb; j++) {
-            ggml_tensor* xj = kokoro_resblock1_forward(ctx0, x, style, resblocks[(size_t)(i * n_rb + j)]);
+            ggml_tensor* xj = kokoro_resblock1_forward(ctx0, c->convs, x, style, resblocks[(size_t)(i * n_rb + j)]);
             xs = (xs == nullptr) ? xj : ggml_add(ctx0, xs, xj);
         }
         x = ggml_scale(ctx0, xs, 1.0f / (float)n_rb);
@@ -2416,7 +2439,7 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
     ggml_build_forward_expand(gf, gen_pre_post);
 
     // conv_post: Conv1d(128, 22, k=7, p=3). Same-padding output length = T_har.
-    x = kokoro_conv1d_ks(ctx0, gen_pre_post, cp_w, cp_b, /*s*/ 1, /*p*/ 3); // (22, T_har)
+    x = kokoro_conv1d_ks(ctx0, c->convs, gen_pre_post, cp_w, cp_b, /*s*/ 1, /*p*/ 3); // (22, T_har)
 
     // Split (22, T_har) along ne[0]: rows 0..10 = mag-side, 11..21 = phase-side.
     // View along ne[0] is non-contiguous (stride between rows mismatches ne[0]),
@@ -2534,7 +2557,7 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
     std::free(x_in);
     std::free(har);
 
-    if (ggml_backend_sched_graph_compute(c->gen_sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->gen_sched, gf, "kokoro generator") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kokoro: generator graph compute failed\n");
         return nullptr;
     }
@@ -2833,6 +2856,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
     if (!c->backend)
         c->backend = c->backend_cpu;
     c->gen_backend = params.gen_force_metal ? c->backend : c->backend_cpu;
+    c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend) && core_cpu_conv1d::PackedConvs::enabled();
 
     // ---- Pass 2: weights ----
     core_gguf::WeightLoad wl;
@@ -2886,7 +2910,8 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
     // CRISPASR_KOKORO_FASTCONV (default on — numerically equivalent).
     {
         const char* env = getenv("CRISPASR_KOKORO_FASTCONV");
-        const bool fc_on = !env || env[0] != '0';
+        // On a CPU `convs` has its own copy of these kernels.
+        const bool fc_on = env ? env[0] != '0' : !c->convs.on_cpu;
         std::vector<ggml_tensor*> kernels;
         for (auto& kv : c->tensors) {
             ggml_tensor* w = kv.second;

@@ -8211,6 +8211,15 @@ catch_discover_tests(test-cpu-conv1d-op
     PROPERTIES LABELS "unit;core"
 )
 
+# ─── test-cpu-adain — adaptive instance norm of (C, T) tensors as one operation ─
+add_executable(test-cpu-adain test-cpu-adain.cpp)
+target_include_directories(test-cpu-adain PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-adain PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-adain
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
 # ─── test-gpu-plugin-hint — GPU plugin load-failure advice wording (#606) ────
 add_executable(test-gpu-plugin-hint test-gpu-plugin-hint.cpp)
 target_include_directories(test-gpu-plugin-hint PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli)
