@@ -56,6 +56,27 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   four new cases (10 assertions). clang-format 18.1.8 passes. Delivery uses one
   combined patch and existing CI, with no extra workflow dispatches.
 
+### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
+
+Rounds one and two are in HISTORY (25 and 26 December). In this order:
+
+- [ ] **TRB01 — Ordinary written text (P1, in progress).** SpeechT5 dropped digits,
+  umlauts, curly quotes and line breaks without a word. Say the same text with
+  numbers, a price, quotes, a dash and a line break through every backend that can
+  run here, in English and German. Where something is missing or the neighbouring
+  words suffer, compare with the original's own text processing before changing
+  ours. **DoD:** a table of backends in HISTORY; every loss fixed or named.
+- [ ] **TRB02 — Backends nobody has read back yet (P1).** VoxCPM2, CosyVoice3, CSM,
+  Confucius4, OmniVoice and IndexTTS: fixed sentences and one text of about 45
+  words, several seeds. Compare sampling defaults with the original's generation
+  config, which was the fault in Parler, MioTTS and ArkTTS. MOSS stays with
+  `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
+- [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
+  English voice. Find out with the original weights whether that is the model.
+- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
+  the same shared library in a job of its own: 6 to 7 minutes of work after a
+  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+
 ### MOSS diarization #767 (2026-12-25, Codex)
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
@@ -96,7 +117,12 @@ In this order. Other lanes stay with the sessions that hold them.
   Seven runs in a row were cancelled by the next push, three of them while running,
   after 200 minutes. Pull requests now build one generation, the weekly run all.
   `heavy-cpu.yml` keeps a compiler cache for the Arabic and Moonshine tests, and so
-  does `linux-isa-fallback-verify`. **DoD:** each shortened or the reason recorded here.
+  does `linux-isa-fallback-verify`. The SPEC-08 and Cohere v2 workflows started eight
+  jobs of 1 to 13 minutes that waited up to two hours each; now one runner per workflow
+  does its models in turn, three in all. Read their first times.
+  Not worth it: skipping on `main` what the PR ran on the same files. Only 7 of the last
+  40 merges had the tree their PR tested, and the test for it would wait for a runner too.
+  **DoD:** each shortened or the reason recorded here.
 - [x] **INT02 — Bring in the branches of 26 December (done, branch
   `claude/lucid-gates-0j00hn`).** #776, `claude/wizardly-goldberg-0vwdzn` and
   `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
