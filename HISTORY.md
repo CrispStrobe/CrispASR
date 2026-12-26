@@ -129,6 +129,9 @@ them a real-model run of nine minutes. Their targets are in `tests/spec-probes.c
   - The matrices of the talker and the code predictor go to ggml's packed layout: plain 90, `CPU_REPACK` 53, AMX 42 ms.
   - The code predictor copied its output matrix before each of 14 steps per frame, 4 ms in all. A CPU only needs the
     pointer. The samples stay the same.
+- Its regression check now scores five seeds instead of one, against the same limit. With one it failed by chance: on an
+  AVX2 CPU the recogniser misheard a word in 8 of 30 sentences with plain weights and in 8 of 30 with packed ones.
+- **MOSS-TTS-Local** lost 40 bytes per small graph; the new test of its depth cache showed that under AddressSanitizer.
 - Read back with Qwen3-ASR, plain and packed: 0 and 3 errors in 220 English words, 2 and 1 in 204 German ones (two seeds,
   voice "eric"). `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: the 1.7B models, voice cloning, ARM.
 

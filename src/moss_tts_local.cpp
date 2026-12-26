@@ -636,6 +636,7 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
     ggml_set_name(out, "input_embeds");
     ggml_set_output(out);
     ggml_build_forward_expand(gf, out);
+    ggml_free(ctx0); // the graph stays: it is in compute_meta
 
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
@@ -744,6 +745,7 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
     ggml_set_name(cur, "local_hidden");
     ggml_set_output(cur);
     ggml_build_forward_expand(gf, cur);
+    ggml_free(ctx0); // the graph stays: it is in compute_meta
 
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
@@ -783,6 +785,7 @@ static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const 
     ggml_set_name(y, "y");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);
+    ggml_free(ctx0); // the graph stays: it is in compute_meta
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
@@ -808,6 +811,7 @@ static float* mtl_embed_audio_code(moss_tts_local_context* ctx, int k, int32_t c
     ggml_set_name(e, "e");
     ggml_set_output(e);
     ggml_build_forward_expand(gf, e);
+    ggml_free(ctx0); // the graph stays: it is in compute_meta
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
