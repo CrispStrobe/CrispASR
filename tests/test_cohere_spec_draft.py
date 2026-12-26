@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -349,6 +350,52 @@ class ManifestTests(unittest.TestCase):
         meta, w = parse_gguf(a.output_dir / "head.gguf")
         self.assertNotIn(draft.PREFIX + "synthetic_only", meta)
         self.assertTrue(np.isfinite(draft.reference(c, w, x)).all())
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional PyTorch not installed")
+    def test_interrupted_training_continues_with_the_same_result(self):
+        # Several training clips, so that their order after the interruption matters.
+        first = next(row for row in self.obj["samples"] if row["split"] == "train")
+        for i in range(6):
+            path = self.root / f"train{i}.npz"
+            np.savez(path, features=np.full((4, 4), i - 2.5, dtype=np.float32),
+                     target_ids=np.array([i % 3], dtype=np.int32))
+            self.obj["samples"].append({**first, "id": f"more{i}", "path": path.name, "audio_sha256": f"{i + 9:064x}",
+                                        "feature_sha256": draft.digest_file(path)})
+        self.add_test_sample()
+
+        def options(name, **changes):
+            values = {"attest_derivative_rights": True, "manifest": self.path, "hidden_dim": 3, "layers": 1,
+                      "kernel_size": 3, "license": "MIT", "epochs": 5, "seed": 3, "threads": 1, "lr": 1e-2,
+                      "weight_decay": .01, "device": "cpu", "compact_vocab": True, "checkpoint": True,
+                      "output_dir": self.root / name}
+            return argparse.Namespace(**{**values, **changes})
+
+        class Interrupted(Exception):
+            pass
+
+        def stop_after(epochs):
+            save, saved = draft.save_training_state, []
+
+            def wrapped(*a):
+                save(*a)
+                saved.append(1)
+                if len(saved) == epochs:
+                    raise Interrupted
+            return mock.patch.object(draft, "save_training_state", wrapped)
+
+        whole = draft.train(options("whole", checkpoint=False))
+        parts = options("parts")
+        for _ in range(2):
+            with stop_after(2), self.assertRaises(Interrupted):
+                draft.train(parts)
+        self.assertEqual([p.name for p in parts.output_dir.iterdir()], ["checkpoint.npz"])
+        for changes in ({"lr": 1e-3}, {"seed": 4}, {"epochs": 3}):
+            with self.assertRaises(ValueError):
+                draft.train(options("parts", **changes))
+        self.assertEqual(draft.train(parts), whole)
+        self.assertFalse((parts.output_dir / "checkpoint.npz").exists())
+        with self.assertRaises(FileExistsError):  # a finished run is never overwritten
+            draft.train(parts)
 
 
 if __name__ == "__main__":

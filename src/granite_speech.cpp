@@ -6,6 +6,7 @@
 //   3. 40-layer Granite 1B LLM (GQA 16/4, μP multipliers, RoPE)
 
 #include "granite_speech.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/crispasr_env.h"
 #include <chrono>
@@ -677,7 +678,8 @@ extern "C" int32_t* granite_speech_tokenize(struct granite_speech_context* ctx, 
 
     // Build the marker list once (lazily, cached on the context would be
     // cleaner, but the cost is negligible — O(vocab) string compares).
-    static thread_local std::vector<std::pair<std::string, int32_t>> specials;
+    static thread_local core_tls::object<std::vector<std::pair<std::string, int32_t>>> tls_specials;
+    std::vector<std::pair<std::string, int32_t>>& specials = *tls_specials;
     static thread_local const granite_speech_context* specials_for = nullptr;
     if (specials_for != ctx) {
         specials.clear();

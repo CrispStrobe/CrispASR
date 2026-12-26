@@ -17,6 +17,7 @@
 // extraction logic (single codebook, no 7-slot de-interleave).
 
 #include "outetts.h"
+#include "core/thread_object.h"
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/outetts_text.h"
@@ -475,7 +476,8 @@ static float* embed_tokens(outetts_context* c, const int32_t* ids, int n) {
     if (n == 1) {
         const ggml_tensor* w = c->talker.token_embd_w;
         const size_t row_bytes = ggml_row_size(w->type, d);
-        static thread_local std::vector<uint8_t> raw;
+        static thread_local core_tls::object<std::vector<uint8_t>> tls_raw;
+        std::vector<uint8_t>& raw = *tls_raw;
         if (raw.size() < row_bytes)
             raw.resize(row_bytes);
         ggml_backend_tensor_get(w, raw.data(), (size_t)ids[0] * row_bytes, row_bytes);

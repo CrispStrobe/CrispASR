@@ -14,6 +14,9 @@ transcripts, features or weights.
 > [last section](#update-faster-greedy-same-day) has the current figures:
 > speculation is 1.07x to 1.11x faster than a greedy that is itself about 1.9x to 2x
 > faster than before this work. The pinned ggml now has the kernels.
+> On 26 December a faster encoder raised that to
+> [1.06x to 1.14x](#update-26-december-faster-encoder), and a better
+> [German head](#update-26-december-a-better-german-head) the lowest of these to 1.12x.
 
 ## What changed
 
@@ -173,3 +176,55 @@ Verifying Granite drafts at K=16 then beats greedy, 1.18x in total on 8 clips,
 where plain weights lose (0.76x). Greedy itself is no faster and peak memory rises from 1.85 to
 3.26 GB, so it is off by default. It passed the exactness check: 0 differing rows
 and 32 of 32 clips.
+
+## Update, 26 December: faster encoder
+
+ggml's AMX products, attention and GLU got faster, with the same bits. Decoding is now
+a larger part of greedy's time, so the same drafts save more of it. K=4, the same heads
+and test clips, one run each:
+
+| Set | Clips faster | Total time ratio | 95% interval over clips | Decoder ratio | Decoding in greedy, before → now |
+|---|---:|---:|---:|---:|---:|
+| English Nano | 62/68 | 1.141x | 1.112 to 1.171 | 1.38x | 33% → 43% |
+| German Nano | 50/70 | 1.062x | 1.028 to 1.097 | 1.17x | 35% → 45% |
+| English 2B | 64/68 | 1.133x | 1.112 to 1.154 | 1.61x | 24% → 30% |
+
+All 824 pairs, warmups included, matched live greedy in every bit. English gained 0.03 to
+0.06, German nothing. The German head has 51% of its proposals accepted, English Nano 69%
+and 2B 59%, so German gains depend on a better head. With one run per set, 0.03 is
+within the noise named above; the 2B gain is larger than that.
+
+## Update, 26 December: a better German head
+
+**With three times the training data and a wider head, German gains 1.12x instead of 1.07x.**
+Every output still matches greedy.
+
+| | Old head | New head |
+|---|---:|---:|
+| Training clips / hours | 1,351 / 5.6 | 4,179 / about 17 |
+| Training readers | 48 | 90 |
+| Hidden size, layers | 256, 4 | 384, 4 |
+| Token errors, validation / test | 16.2% / 20.5% | 9.9% / 11.8% |
+| Width, chosen on validation | K=4 | K=6 |
+| Test, passes / tokens | 5,034 / 12,363 | 3,336 / 12,363 |
+| Test, clips faster | 51/70 | 60/70 |
+| Test, total time ratio | 1.074x (1.048 to 1.101) | 1.124x (1.093 to 1.155) |
+| Test, decoder ratio | 1.18x | 1.36x |
+
+Both heads ran on the same 70 test clips one after the other, 280 pairs each with warmups,
+all with the same bits as live greedy. The head and K were fixed on validation before the test
+was run once. The clips themselves had been used by earlier runs.
+
+What made the difference, on 40 validation clips (passes for 2,496 tokens; total time ratio of
+three runs for the new heads, one for the old):
+
+| Head | K=4 | K=6 | K=8 | Ratio at K=6 |
+|---|---:|---:|---:|---:|
+| Old, 256 wide | 954 | 792 | | 1.11x |
+| New data, 256 wide | 860 | 680 | 603 | 1.14x to 1.15x |
+| New data, 384 wide | 816 | 635 | 545 | 1.12x to 1.16x |
+
+In total time the two new heads are equal within the noise. The wider one was taken because its
+decoder ratio was better, 1.40x to 1.46x against 1.37x to 1.43x. Its best epoch was the last of
+14, so longer training may help. All training data are read audiobooks; conversational speech
+was not tested.

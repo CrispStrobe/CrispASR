@@ -8,6 +8,7 @@
 // Tokenizer: BPE (262K vocab) stored in GGUF.
 
 #include "gemma4_e2b.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
@@ -442,8 +443,10 @@ static void g4e_fft(float* in, int N, float* out) {
 }
 
 static void g4e_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)

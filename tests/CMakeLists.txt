@@ -24,6 +24,11 @@ target_link_libraries(test-cpu-attention-kernels PRIVATE crispasr-core)
 add_test(NAME cpu-attention-kernels COMMAND test-cpu-attention-kernels)
 set_tests_properties(cpu-attention-kernels PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-rope test-cpu-rope.cpp)
+target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
+add_test(NAME cpu-rope COMMAND test-cpu-rope)
+set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
@@ -4207,7 +4212,8 @@ target_link_libraries(test-cohere-v2-memory PRIVATE ggml ggml-base Threads::Thre
 add_test(NAME cohere-v2-memory COMMAND test-cohere-v2-memory)
 set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
 
-# The optional reference directory contains the base revision's cohere_v2.cpp.
+# The optional reference directory contains the base revision's cohere_v2.cpp
+# and headers.
 # Keep the ggml revision, compiler flags and harness identical across both arms.
 function(cohere_v2_benchmark target)
     add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp
@@ -4250,6 +4256,15 @@ target_link_libraries(test-boundary-casing PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(test-boundary-casing
     TEST_SPEC "[boundary-casing]"
     PROPERTIES LABELS "unit;cohere_v2;issue-746"
+)
+
+# ─── test-thread-object — thread_local objects that MinGW does not destroy too late
+add_executable(test-thread-object test-thread-object.cpp)
+target_include_directories(test-thread-object PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-thread-object PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-thread-object
+    TEST_SPEC "[thread-object]"
+    PROPERTIES LABELS "unit"
 )
 
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
@@ -7069,6 +7084,14 @@ add_test(NAME test-release-workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_release_workflow.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(test-release-workflow PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
+# A thread_local object with a destructor corrupts the heap with MinGW (src/core/thread_object.h).
+add_test(NAME test-thread-local
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_thread_local.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-thread-local PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 

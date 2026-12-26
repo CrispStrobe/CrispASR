@@ -400,8 +400,9 @@ No external draft weights are included or fetched.
   [results](docs/validation/cohere-spec-blocks-20261225.md).
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
+- [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
 - [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  faster AMX products and attention. No CI run has finished on it yet.
+  RoPE and MinGW fixes.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -409,9 +410,23 @@ No external draft weights are included or fetched.
   1. [x] The small operations of the encoder graph: GLU takes a quarter of the time.
      The rest is mostly memory traffic of adding biases (about 6% of the encoder).
      Fusing them into the matrix products is possible, but was not tried.
-  2. Measure speculation again. The encoder now takes a third less time, so
-     decoding weighs more; the 1.07x to 1.11x above predates this. **DoD:** the same
-     corpora and heads, all pairs exact, total time against tuned greedy.
+  2. [x] Measure speculation again: 1.14x (English Nano), 1.13x (2B) and 1.06x
+     (German Nano), all pairs exact,
+     [results](docs/validation/cohere-spec-blocks-20261225.md#update-26-december-faster-encoder).
+  3. [x] Greedy decoding, now 30 to 45% of the total: no gain found. A step of Nano reads
+     about 87 MB of weights and cached keys and waits for memory. With weights in the L2
+     cache the largest product takes 10 instead of 48 us. 2 MB pages and prefetching
+     gain at most 3%, within the noise, and were dropped. What can still help is
+     reading less per token: accepted drafts, or cross-attention keys and values in F16
+     (about 6 of the 87 MB, changes the last bits).
+  4. [x] A better German head: 1.12x instead of 1.07x, from three times the data, a wider
+     head and K=6 (same document).
+  5. [x] ggml's CPU RoPE prepared sine and cosine for all channels although only `n_dims` are
+     turned, and read `freq_factors` past its end. Same bits, `tests/test-cpu-rope.cpp`.
+     Its six `thread_local` vectors no longer corrupt the heap with MinGW.
+  6. The same for English (in progress): 10,000 instead of 4,000 LibriSpeech clips from the
+     same 251 readers, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
+     Varied speech, beyond audiobooks, is a separate step.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.

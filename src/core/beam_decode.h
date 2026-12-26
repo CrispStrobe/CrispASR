@@ -105,6 +105,7 @@
 
 #pragma once
 
+#include "thread_object.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -220,7 +221,8 @@ inline void top_k_log_softmax(const float* logits, int vocab, int K, std::vector
     // keeps capacity; the heap is rebuilt from scratch below, so the result is
     // bit-identical to a fresh vector. (§176r follow-up)
     using Pair = std::pair<float, int>;
-    static thread_local std::vector<Pair> heap;
+    static thread_local core_tls::object<std::vector<Pair>> tls_heap;
+    std::vector<Pair>& heap = *tls_heap;
     heap.clear();
     heap.reserve((size_t)K);
     for (int i = 0; i < vocab; i++) {

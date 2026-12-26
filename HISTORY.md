@@ -297,6 +297,25 @@ version `tools/format.sh` asks for) instead of apt.
   It runs now; locally the transcripts agree.
 - The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
 
+## 2026-12-26 — 14 models never freed the contexts of their graphs
+
+- About 40 bytes per graph, 47 places; the graphs themselves live in a buffer that is reused. Found by LeakSanitizer in
+  the depth cache test of MOSS-TTS-Local: 960 contexts before, none after. The other places have the same one-line fix
+  (`ggml_context_ptr`). Checked on audio: OmniASR LLM 300M, Nemotron 3.5 and MOSS-Transcribe-Diarize.
+
+## 2026-12-26 — Windows with MinGW: heap corruption when a thread ended
+
+- The live translation test on Windows sometimes ended with 0xC0000374 after correct output. MinGW frees the
+  `thread_local` storage of a thread before it runs the destructors in it, so on every thread but the main one a
+  `thread_local std::vector` freed a pointer read from freed memory. The released Windows builds use MSVC and are not
+  affected.
+- `src/core/thread_object.h` holds such objects now, in 52 places; `tests/test_thread_local.py` keeps new ones out.
+  Checked with a MinGW build under Wine with heap warnings: 8 bad frees before, none after (with ggml's own six
+  vectors changed as well).
+- Not covered: `examples/server/httplib.h`, which keeps some regular expressions per thread.
+- To repeat: build with `x86_64-w64-mingw32-g++-posix`, start Wine with `env -i` and `WINEDEBUG=warn+heap`, and look
+  for the block `FEEEFEEEFEEEFEE6`.
+
 ## 2026-12-26 — Voxtral TTS and MOSS-TTS-Local: packed weights on CPU
 
 ggml has faster matrix kernels for weights in its own packed layouts. Cohere Transcribe 2 has used them since
@@ -529,6 +548,12 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
+## 2026-12-26 — MT-Sidon can match the input level
+
+`--mtsidon-match-input-level` scales all separated tracks by one gain, so that together they are as loud as the
+input. The contribution (#702) had been merged into `feat/mt-sidon-675` two days after that branch went into
+`main`, so it was missing here. Off by default.
 
 ## 2026-12-26 — CPU attention 1.4 to 2 times as fast
 

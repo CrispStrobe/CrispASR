@@ -143,6 +143,9 @@ struct whisper_params {
     // MT-Sidon only: restore all speakers in one batched predictor pass
     // (old Python Sidon serial_speakers=false; faster, K x activation VRAM).
     bool mtsidon_batch_speakers = false;
+    // MT-Sidon only: scale restored tracks together so they sum to the raw
+    // input mixture's RMS level (upstream Sidon PR #26).
+    bool mtsidon_match_input_level = false;
 
     // Turn-taking (#764). --turns prints when a voice agent should answer or
     // stop, from the user's (left) and the agent's (right) channel. Runs the

@@ -27,8 +27,8 @@
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
-#include "ggml-cpp.h"
 #include "ggml-cpu.h"
+#include "ggml-cpp.h"
 
 #include <algorithm>
 #include <cctype>
@@ -607,8 +607,8 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
     const int stride = 1 + n_vq;
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8 * n_vq + 64, false);
 
     ggml_tensor* text_ids = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_pos);
@@ -636,7 +636,6 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
     ggml_set_name(out, "input_embeds");
     ggml_set_output(out);
     ggml_build_forward_expand(gf, out);
-    ggml_free(ctx0); // the graph stays: it is in compute_meta
 
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
@@ -680,8 +679,8 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
     const float scale = 1.0f / std::sqrt((float)hd);
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 512, false);
 
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, S);
@@ -745,7 +744,6 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
     ggml_set_name(cur, "local_hidden");
     ggml_set_output(cur);
     ggml_build_forward_expand(gf, cur);
-    ggml_free(ctx0); // the graph stays: it is in compute_meta
 
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
@@ -775,8 +773,8 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
 static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const float* hidden, int in_dim,
                              int out_dim) {
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16, false);
     ggml_tensor* h = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, in_dim, 1);
     ggml_set_name(h, "h");
@@ -785,7 +783,6 @@ static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const 
     ggml_set_name(y, "y");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);
-    ggml_free(ctx0); // the graph stays: it is in compute_meta
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
@@ -801,8 +798,8 @@ static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const 
 static float* mtl_embed_audio_code(moss_tts_local_context* ctx, int k, int32_t code) {
     const int d = (int)ctx->model.hparams.local_hidden;
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16, false);
     ggml_tensor* id = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, 1);
     ggml_set_name(id, "id");
@@ -811,7 +808,6 @@ static float* mtl_embed_audio_code(moss_tts_local_context* ctx, int k, int32_t c
     ggml_set_name(e, "e");
     ggml_set_output(e);
     ggml_build_forward_expand(gf, e);
-    ggml_free(ctx0); // the graph stays: it is in compute_meta
     ggml_backend_sched_reset(ctx->step_sched);
     if (!ggml_backend_sched_alloc_graph(ctx->step_sched, gf))
         return nullptr;
@@ -1466,8 +1462,7 @@ extern "C" moss_tts_local_context* moss_tts_local_init_from_file(const char* pat
     moss_tts_local_context* ctx = new moss_tts_local_context();
     ctx->params = params;
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
-    ctx->backend =
-        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     ctx->backend_cpu = core_cpu_backend::init();
