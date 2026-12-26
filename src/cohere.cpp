@@ -1987,7 +1987,7 @@ struct cohere_context* cohere_init_from_file(const char* path_model, struct cohe
     {
         const char* dev_env = crispasr_env::get("CRISPASR_COHERE_DEVICE");
         if (dev_env && strlen(dev_env) > 0) {
-            ctx->ggml_backend = ggml_backend_init_by_name(dev_env, nullptr);
+            ctx->ggml_backend = core_cpu_backend::round_activations(ggml_backend_init_by_name(dev_env, nullptr));
             if (!ctx->ggml_backend) {
                 fprintf(stderr, "cohere: WARNING: COHERE_DEVICE='%s' not available, falling back\n", dev_env);
             }

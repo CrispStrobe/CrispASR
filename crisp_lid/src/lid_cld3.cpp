@@ -16,6 +16,7 @@
 #include "ggml.h"
 #include "gguf.h"
 
+#include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 
 #include <algorithm>
@@ -746,7 +747,7 @@ extern "C" struct lid_cld3_context* lid_cld3_init_from_file(const char* gguf_pat
     // ggml graph), but core_gguf::load_weights wants one to allocate
     // the buffer. Use a CPU backend; we'll dequantize off the buffer
     // and never run an op on the ggml side.
-    ggml_backend_t cpu = ggml_backend_init_by_name("CPU", nullptr);
+    ggml_backend_t cpu = core_cpu_backend::round_activations(ggml_backend_init_by_name("CPU", nullptr));
     if (!cpu) {
         fprintf(stderr, "lid_cld3: failed to init CPU backend\n");
         return nullptr;

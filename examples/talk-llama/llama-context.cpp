@@ -16,6 +16,10 @@
 #include <limits>
 #include <stdexcept>
 
+#ifdef __EMSCRIPTEN__
+#include "ggml-cpu.h"
+#endif
+
 //
 // llama_context
 //
@@ -240,6 +244,10 @@ llama_context::llama_context(const llama_model& model, llama_context_params para
         if (backend_cpu == nullptr) {
             throw std::runtime_error("failed to initialize CPU backend");
         }
+#ifdef __EMSCRIPTEN__
+        // CrispASR: see core_cpu_backend::round_activations (src/core/ggml_cpu_backend.h)
+        ggml_backend_cpu_set_wasm_q8_0_rounding(backend_cpu, true);
+#endif
         backends.emplace_back(backend_cpu);
 
         // create a list of the set_n_threads functions in the backends

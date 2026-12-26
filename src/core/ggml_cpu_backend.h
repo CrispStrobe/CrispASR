@@ -41,12 +41,25 @@
 
 namespace core_cpu_backend {
 
+// ggml's WebAssembly SIMD code cuts off the decimals of 8-bit activations unless the
+// backend is told to round, as every other platform does. Pass every CPU backend that
+// is not made by init() through here. Returns `b`; does nothing outside the browser
+// build and for null or a GPU.
+inline ggml_backend_t round_activations(ggml_backend_t b) {
+#ifdef __EMSCRIPTEN__
+    if (b && ggml_backend_is_cpu(b)) {
+        ggml_backend_cpu_set_wasm_q8_0_rounding(b, true);
+    }
+#endif
+    return b;
+}
+
 #ifndef GGML_BACKEND_DL
 
 // Statically linked CPU backend: call straight through. Identical to what the
 // call sites did before, so the shipped build is byte-for-byte the same.
 inline ggml_backend_t init() {
-    return ggml_backend_cpu_init();
+    return round_activations(ggml_backend_cpu_init());
 }
 // Null-tolerant in BOTH branches. Under DL the registry lookup can legitimately
 // fail, so call sites are allowed to pass null; the direct path must then not
@@ -109,7 +122,15 @@ inline bool is_metal(ggml_backend_t b) {
 
 // Compute a graph on the CPU. Direct call: identical to every existing site.
 inline enum ggml_status compute(ggml_context* ctx, ggml_cgraph* gf, int n_threads) {
+#ifdef __EMSCRIPTEN__
+    // The same steps with a plan that rounds, see round_activations().
+    ggml_cplan p = ggml_graph_plan(gf, n_threads, nullptr);
+    p.wasm_q8_0_round = true;
+    p.work_data = (uint8_t*)ggml_new_buffer(ctx, p.work_size);
+    return ggml_graph_compute(gf, &p);
+#else
     return ggml_graph_compute_with_ctx(ctx, gf, n_threads);
+#endif
 }
 
 // The CPU backend's quantise-from-F32 kernel for `type`, or nullptr when it has
@@ -123,7 +144,11 @@ inline ggml_from_float_t from_float_for(enum ggml_type type) {
 // Plan + compute, kept separate so a hot loop can size its work buffer once and
 // reuse it across frames (the VAD per-frame and wav2vec2 per-layer paths).
 inline ggml_cplan plan(ggml_cgraph* gf, int n_threads, ggml_threadpool_t pool = nullptr) {
-    return ggml_graph_plan(gf, n_threads, pool);
+    ggml_cplan p = ggml_graph_plan(gf, n_threads, pool);
+#ifdef __EMSCRIPTEN__
+    p.wasm_q8_0_round = true;
+#endif
+    return p;
 }
 inline enum ggml_status compute_planned(ggml_cgraph* gf, ggml_cplan* p, int /*n_threads*/) {
     return ggml_graph_compute(gf, p);

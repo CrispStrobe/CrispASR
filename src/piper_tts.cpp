@@ -48,6 +48,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
 
