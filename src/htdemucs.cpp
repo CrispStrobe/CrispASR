@@ -650,7 +650,7 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
         const char* e = getenv("CRISPASR_HTDEMUCS_GPU");
         const bool may_gpu = (e && *e) ? atoi(e) != 0 : params.use_gpu;
         if (may_gpu) {
-            gpu_probe = crispasr_init_gpu_backend();
+            gpu_probe = crispasr_init_gpu_backend(params.n_threads);
             if (gpu_probe && core_cpu_backend::is_cpu(gpu_probe)) {
                 ggml_backend_free(gpu_probe);
                 gpu_probe = nullptr;
@@ -660,11 +660,11 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
     htdemucs_resolve_gates(params.use_gpu, gpu_probe != nullptr);
     const htdemucs_gates::Resolved gates = htdemucs_gates_resolved();
     if (gates.use_graph) {
-        ctx->backend = gates.gpu_backend ? gpu_probe : core_cpu_backend::init();
+        ctx->backend = gates.gpu_backend ? gpu_probe : core_cpu_backend::init(params.n_threads);
         if (!ctx->backend)
-            ctx->backend = core_cpu_backend::init();
+            ctx->backend = core_cpu_backend::init(params.n_threads);
     } else {
-        ctx->backend = core_cpu_backend::init();
+        ctx->backend = core_cpu_backend::init(params.n_threads);
     }
     if (gpu_probe && ctx->backend != gpu_probe)
         ggml_backend_free(gpu_probe);

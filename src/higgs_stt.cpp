@@ -1330,7 +1330,8 @@ extern "C" higgs_stt_context* higgs_stt_init_from_file(const char* path, higgs_s
 
     // Try GPU backend first (Metal, CUDA, Vulkan...), fall back to CPU.
     // crispasr_init_gpu_backend() picks the highest-priority available backend.
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : core_cpu_backend::init();
+    ctx->backend =
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : core_cpu_backend::init(params.n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     ctx->backend_cpu = core_cpu_backend::init();

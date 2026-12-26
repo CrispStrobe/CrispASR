@@ -19,6 +19,7 @@
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/hifigan.h"
 #include "core/lstm.h"
+#include "core/written_text.h"
 #include "core/crispasr_env.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -136,6 +137,7 @@ struct bananamind_hparams {
     core_hifigan::hparams voc_hp;
 
     // Ampersand replacement
+    std::string language = "en-us";
     std::string ampersand_replacement = " and ";
 };
 
@@ -409,6 +411,7 @@ static bool load_model(bananamind_tts_context* ctx, const char* path) {
     hp.mel_normalized = (hp.mel_std > 0.01f && hp.mel_std != 1.0f);
 
     // Ampersand replacement
+    hp.language = core_gguf::kv_str(meta, "bananamind_tts.language", "en-us");
     hp.ampersand_replacement = core_gguf::kv_str(meta, "bananamind_tts.ampersand_replacement", " and ");
 
     // Vocoder hparams
@@ -1348,7 +1351,7 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
     // backend. Keeping it would put two CPU backends in the scheduler and
     // silently drop params.n_threads (set_n_threads was applied to
     // backend_cpu, not to that one), so detect it and collapse back.
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (ctx->backend && ctx->backend != ctx->backend_cpu && core_cpu_backend::is_cpu(ctx->backend)) {
         ggml_backend_free(ctx->backend);
         ctx->backend = ctx->backend_cpu;
@@ -1450,7 +1453,7 @@ int bananamind_tts_synthesize(struct bananamind_tts_context* ctx, const char* te
     *sample_rate_out = ctx->hp.sample_rate;
 
     // Tokenize
-    std::vector<int> token_ids = ctx->tokenizer.encode(std::string(text));
+    std::vector<int> token_ids = ctx->tokenizer.encode(core_written_text::read_out(text, ctx->hp.language));
     if (token_ids.size() <= 2) { // only BOS+EOS
         fprintf(stderr, "bananamind_tts: empty text after tokenization\n");
         return 0;

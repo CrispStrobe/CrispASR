@@ -501,7 +501,7 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
 
     // Load weights
     if (params.use_gpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
     }
     if (!ctx->backend) {
         ctx->backend = core_cpu_backend::init();

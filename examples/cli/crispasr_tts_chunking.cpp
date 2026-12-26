@@ -391,6 +391,13 @@ std::vector<std::string> crispasr_tts_plan_chunks_for_backend(const std::string&
             return {text};
     }
 
+    // Parler mumbles or stops in sentences of more than about ten seconds; Bark cannot speak for longer than 15 at a
+    // time. Cut long sentences at clauses.
+    if (backend_name.rfind("parler", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 120);
+    if (backend_name.rfind("bark", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 200);
+
     std::vector<std::string> result = crispasr_tts_split_sentences(text, max_chars);
     if (result.empty())
         result.push_back(text);

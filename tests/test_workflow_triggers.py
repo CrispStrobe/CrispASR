@@ -35,6 +35,16 @@ class WorkflowTriggers(unittest.TestCase):
             checked += 1
         self.assertGreater(checked, 20)
 
+    def test_new_tests_start_only_general_ci(self):
+        # Every new test edits tests/CMakeLists.txt. A workflow for one target keeps that
+        # target in a .cmake file of its own and names that file instead.
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            on = yaml.safe_load(path.read_text(encoding="utf-8")).get(True)
+            for event in ("push", "pull_request"):
+                paths = ((on.get(event) or {}).get("paths") or []) if isinstance(on, dict) else []
+                with self.subTest(path.name, event=event):
+                    self.assertNotIn("tests/CMakeLists.txt", paths)
+
     def test_finds_problems(self):
         on = {"push": {"branches": ["main"]}, "pull_request": {"types": ["opened"]}}
         bad = {True: on, "concurrency": {"group": "x-${{ github.ref }}"}, "jobs": {"a": {}}}

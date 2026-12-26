@@ -1,6 +1,14 @@
 // One process per configuration. Report the main scheduler and decoder K/V
 // separately from Linux RSS. Include the selected implementation for private
 // buffer inspection. Neither the model nor the runtime ABI needs test hooks.
+#include "core/gpu_backend_pref.h"
+
+// The base build compiles an older cohere_v2.cpp with the headers of this tree. Before #782 this function took no
+// thread count, and a CPU backend from it had ggml's 4 threads.
+inline ggml_backend_t crispasr_init_gpu_backend() {
+    return crispasr_init_gpu_backend(4);
+}
+
 #include "cohere_v2.cpp"
 #include "core/ggml_cpu_backend.h"
 

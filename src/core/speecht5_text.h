@@ -8,9 +8,8 @@
 #pragma once
 
 #include "core/bert_norm.h"
-#include "core/num2words_de.h"
-#include "core/num2words_en.h"
 #include "core/unicode_categ.h"
+#include "core/written_text.h"
 
 #include <cstdint>
 #include <map>
@@ -37,30 +36,11 @@ inline std::string respell(uint32_t cp) {
         return "Ue";
     case 0x00DF:
         return "ss";
-    case 0x2018: // single quotes, low and high
-    case 0x2019:
-    case 0x201A:
-    case 0x201B:
-        return "'";
-    case 0x201C: // double quotes and guillemets
-    case 0x201D:
-    case 0x201E:
-    case 0x201F:
-    case 0x00AB:
-    case 0x00BB:
-        return "\"";
-    case 0x2010: // hyphens and the en dash
-    case 0x2011:
-    case 0x2013:
-        return "-";
-    case 0x2026:
-        return "...";
-    case 0x00A0: // spaces
-    case 0x202F:
-    case 0x2009:
-        return " ";
     default: {
-        std::string base; // without its accent
+        std::string base = core_written_text::ascii_punctuation(cp);
+        if (!base.empty())
+            return base;
+        // Without its accent.
         core_bert::lower_strip_cp(cp, base);
         return base;
     }
@@ -70,8 +50,7 @@ inline std::string respell(uint32_t cp) {
 // lang: "de" reads numbers in German, anything else in English.
 inline std::vector<int32_t> encode(const std::map<std::string, int>& vocab, const std::string& text,
                                    const std::string& lang) {
-    const std::string words =
-        lang.compare(0, 2, "de") == 0 ? core_num2words_de::expand(text) : core_num2words_en::expand(text);
+    const std::string words = core_written_text::read_out(text, lang, "\xe2\x80\x94"); // it knows the em dash
 
     std::vector<int32_t> ids;
     auto id = [&](const std::string& piece) {

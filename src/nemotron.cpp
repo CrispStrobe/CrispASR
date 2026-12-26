@@ -3017,7 +3017,7 @@ extern "C" struct nemotron_context* nemotron_init_from_file(const char* path_mod
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
     if (params.use_gpu) {
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(params.n_threads);
     }
     if (!ctx->backend) {
         ctx->backend = ctx->backend_cpu;

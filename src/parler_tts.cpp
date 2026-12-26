@@ -32,6 +32,7 @@
 #include "core/dac_decoder.h"
 #include "core/gguf_loader.h"
 #include "core/sentencepiece.h"
+#include "core/written_text.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/attention.h"
 #include "core/crispasr_env.h"
@@ -225,6 +226,7 @@ struct parler_tts_context {
     // GGML state
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
@@ -238,6 +240,7 @@ struct parler_tts_context {
     std::vector<float> enc_hidden; // (T_desc, d_model) flat
     int enc_T = 0;                 // number of tokens in cached encoding
     bool enc_cached = false;
+    std::string language; // of the text
 
     // Cached cross-attention KV per decoder layer
     // These are computed once from enc_hidden and stored in model.dec_layers[i].cross_k/v_cache
@@ -772,14 +775,16 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     // Pass 2: allocate backend buffer and load weights
     ctx->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     if (core_cpu_backend::is_cpu(ctx->backend))
         core_cpu_backend::set_n_threads(ctx->backend, params.n_threads);
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "parler_tts", wl)) {
+    // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, {"dec.blk.", "dec.lm_head.", "t5enc.blk."},
+                                        "parler_tts", wl, /*prefer_amx=*/true)) {
         fprintf(stderr, "parler_tts: failed to load weights from '%s'\n", path_model);
         if (ctx->backend && ctx->backend != ctx->backend_cpu)
             ggml_backend_free(ctx->backend);
@@ -789,6 +794,7 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     }
     ctx->ctx_w = wl.ctx;
     ctx->buf_w = wl.buf;
+    ctx->buf_plain = wl.buf_cpu;
     ctx->tensors = std::move(wl.tensors);
 
     if (params.verbosity >= 1)
@@ -1154,7 +1160,13 @@ float* parler_tts_synthesize(struct parler_tts_context* ctx, const char* text, i
     int32_t* codes;
     {
         parler_tts_bench_stage _bs("ar_decode");
-        codes = parler_tts_synthesize_codes(ctx, text, &n_codes);
+        // Digits and typographic punctuation make it babble. The original's demo spells out numbers too.
+        const std::string& lang = ctx->language;
+        const bool numbers =
+            lang.empty() || lang == "auto" || lang.compare(0, 2, "en") == 0 || core_written_text::is_german(lang);
+        const std::string words =
+            numbers ? core_written_text::read_out(text, lang) : core_written_text::plain_punctuation(text);
+        codes = parler_tts_synthesize_codes(ctx, words.c_str(), &n_codes);
     }
     if (!codes || n_codes <= 0)
         return nullptr;
@@ -1745,6 +1757,9 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
     std::vector<int32_t> delayed_codes;
     const int n_prompt = (int)prompt_ids.size();
     std::vector<bool> eos_reached(num_codebooks, false);
+    // Only codebooks up to this one may end: the speech ends in codebook 0 first and the others follow, one per
+    // step (ParlerTTSLogitsProcessor). A codebook that ended alone took the rest of the speech with it.
+    int first_unfinished = 0;
 
     // Helper to set graph inputs
     auto safe_set = [&](ggml_cgraph* g, const char* name, const void* data, size_t sz) -> bool {
@@ -2139,6 +2154,8 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
         // Read logits and sample for each codebook
         std::vector<int32_t> step_tokens(num_codebooks);
         bool all_eos = true;
+        if (eos_reached[first_unfinished] && first_unfinished < num_codebooks - 1)
+            first_unfinished++;
 
         for (int k = 0; k < num_codebooks; k++) {
             char buf[64];
@@ -2152,6 +2169,9 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
                         logits[0], logits[1], logits[2], logits[3], logits[4],
                         (int)(std::max_element(logits.begin(), logits.end()) - logits.begin()));
             }
+
+            if (k > first_unfinished)
+                logits[dc.eos_token_id] = -INFINITY;
 
             // Delay pattern: codebook k starts producing after k steps
             if (gen_step < k) {
@@ -2243,6 +2263,8 @@ void parler_tts_free(struct parler_tts_context* ctx) {
         ggml_free(ctx->ctx_perm);
     if (ctx->buf_w)
         core_gguf::release_weight_buffer(ctx->buf_w);
+    if (ctx->buf_plain)
+        core_gguf::release_weight_buffer(ctx->buf_plain);
     if (ctx->ctx_w)
         ggml_free(ctx->ctx_w);
     if (ctx->backend && ctx->backend != ctx->backend_cpu)
@@ -2253,13 +2275,18 @@ void parler_tts_free(struct parler_tts_context* ctx) {
 }
 
 void parler_tts_set_n_threads(struct parler_tts_context* ctx, int n_threads) {
-    if (ctx && ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+    if (ctx)
+        core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperature) {
     if (ctx)
         ctx->params.temperature = temperature;
+}
+
+void parler_tts_set_language(struct parler_tts_context* ctx, const char* language) {
+    if (ctx)
+        ctx->language = language ? language : "";
 }
 
 void parler_tts_set_seed(struct parler_tts_context* ctx, uint64_t seed) {

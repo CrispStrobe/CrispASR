@@ -2084,6 +2084,19 @@ static ggml_backend_sched_t cp_step0_pick_sched(qwen3_tts_context* c) {
 // step is: blit lm_head into the slot, tensor_set the inputs, one
 // ggml_backend_graph_compute, read logits.
 
+// Make the persistent T=1 graphs use `lm_head`. A CPU only needs the pointers;
+// copying took 4 ms per frame. Elsewhere the graph's weight has a fixed address.
+static void set_lm_head_slot(qwen3_tts_context* c, ggml_tensor* lm_head) {
+    ggml_tensor* slot = c->cp_lm_head_slot;
+    if (core_cpu_backend::is_cpu(c->backend)) {
+        slot->buffer = lm_head->buffer;
+        slot->data = lm_head->data;
+        slot->extra = lm_head->extra; // the packed layout's kernels
+    } else {
+        ggml_backend_tensor_copy(lm_head, slot);
+    }
+}
+
 static bool cp_direct_init(qwen3_tts_context* c) {
     if (c->cp_dir_state != 0) {
         return c->cp_dir_state > 0;
@@ -2178,7 +2191,7 @@ static float* run_code_pred_direct(qwen3_tts_context* c, const float* embeds, in
     const double t0 = bench ? now_ms() : 0.0;
 
     if (n_tokens == 1) {
-        ggml_backend_tensor_copy(lm_head, c->cp_lm_head_slot);
+        set_lm_head_slot(c, lm_head);
     }
     std::vector<int32_t> positions(n_tokens);
     for (int i = 0; i < n_tokens; i++) {
@@ -2240,12 +2253,11 @@ float* run_code_pred_kv(qwen3_tts_context* c, const float* embeds, int n_tokens,
     // unsupported — falls through to the sched paths below.
     //
     // Default policy (validated 2026-07-10, md5-identical WAV everywhere):
-    // ON when the code_pred runs on a GPU backend — M1 Metal ~equal on an
-    // idle box but ~3x faster under load (the sched path degrades badly
-    // under contention), CUDA P100 11% faster. OFF on CPU, where there is
-    // no dispatch cost to save and the per-step lm_head slot blit
-    // (~2.2 MB memcpy x14/frame) makes it ~2x SLOWER. Env always wins.
-    const bool cp_direct_default = c->backend && c->backend != c->backend_cpu;
+    // on a GPU backend — M1 Metal ~equal on an idle box but ~3x faster under
+    // load (the sched path degrades badly under contention), CUDA P100 11%
+    // faster. On a CPU it was slower while each step copied its lm_head
+    // (~2.2 MB x14/frame); set_lm_head_slot() no longer does. Env always wins.
+    const bool cp_direct_default = c->backend != nullptr;
     if (env_bool_default("CRISPASR_QWEN3_TTS_CP_DIRECT", cp_direct_default) && !c->cp_cpu_pinned &&
         (n_tokens == 1 || (n_tokens == 2 && n_past == 0))) {
         float* r_dir = run_code_pred_direct(c, embeds, n_tokens, n_past, lm_head);
@@ -2294,7 +2306,7 @@ float* run_code_pred_kv(qwen3_tts_context* c, const float* embeds, int n_tokens,
     // to update.
     const bool use_slot = (o15 && n_tokens == 1 && c->cp_lm_head_slot && !c->cp_cpu_pinned);
     if (use_slot) {
-        ggml_backend_tensor_copy(lm_head, c->cp_lm_head_slot);
+        set_lm_head_slot(c, lm_head);
     }
 
     // Step-0 cache (PLAN #52 step 4 follow-on, gated QWEN3_TTS_CP_STEP0_CACHE=1):
@@ -6209,7 +6221,7 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_codec_only(const char* codec
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
@@ -6356,14 +6368,28 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_from_file(const char* path_m
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : c->backend_cpu;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
     qwen3_tts_route_off_vulkan(c, params.verbosity);
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights_fit(path_model, c->backend, c->backend_cpu, "qwen3_tts", wl)) {
+    // On a CPU, matrices go to ggml's packed layout: AMX 42, CPU_REPACK 53, plain 90 ms
+    // per frame (0.6B Q8_0, 4 vCPUs). CRISPASR_QWEN3_TTS_FUSED_QKV
+    // reads them back, so it needs the plain one.
+    auto is_matmul_weight = [](const char* name, void*) -> bool {
+        const std::string n = name;
+        if (n.find("norm") != std::string::npos || n.size() < 7 || n.compare(n.size() - 7, 7, ".weight") != 0)
+            return false;
+        return n.rfind("talker.blk.", 0) == 0 || n.rfind("code_pred.blk.", 0) == 0 ||
+               n.rfind("talker.output.", 0) == 0 || n.rfind("code_pred.output.", 0) == 0 ||
+               n.rfind("talker.text_proj.", 0) == 0;
+    };
+    const bool pack = core_cpu_backend::is_cpu(c->backend) && !env_bool("CRISPASR_QWEN3_TTS_FUSED_QKV");
+    if (!(pack ? core_gguf::load_weights_repack(path_model, c->backend, is_matmul_weight, nullptr, "qwen3_tts", wl,
+                                                nullptr, /*prefer_amx=*/true)
+               : core_gguf::load_weights_fit(path_model, c->backend, c->backend_cpu, "qwen3_tts", wl))) {
         fprintf(stderr, "qwen3_tts: failed to load weights from '%s'\n", path_model);
         delete c;
         return nullptr;
@@ -6534,10 +6560,12 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_from_file(const char* path_m
     // enabling graph reuse without reset/alloc for steps i=2..14.
     if (!c->code_pred.lm_head.empty() && c->code_pred.lm_head[0] && !c->cp_cpu_pinned) {
         ggml_tensor* proto = c->code_pred.lm_head[0];
-        const size_t slot_bytes = ggml_nbytes(proto);
-        c->cp_lm_slot_buf = ggml_backend_alloc_buffer(c->backend, slot_bytes);
-        if (c->cp_lm_slot_buf) {
-            ggml_init_params sp = {ggml_tensor_overhead(), nullptr, /*no_alloc=*/true};
+        ggml_init_params sp = {ggml_tensor_overhead(), nullptr, /*no_alloc=*/true};
+        if (core_cpu_backend::is_cpu(c->backend)) {
+            c->cp_lm_slot_ctx = ggml_init(sp);
+            c->cp_lm_head_slot = ggml_new_tensor_2d(c->cp_lm_slot_ctx, proto->type, proto->ne[0], proto->ne[1]);
+            set_lm_head_slot(c, proto);
+        } else if ((c->cp_lm_slot_buf = ggml_backend_alloc_buffer(c->backend, ggml_nbytes(proto)))) {
             c->cp_lm_slot_ctx = ggml_init(sp);
             c->cp_lm_head_slot = ggml_new_tensor_2d(c->cp_lm_slot_ctx, proto->type, proto->ne[0], proto->ne[1]);
             void* base = ggml_backend_buffer_get_base(c->cp_lm_slot_buf);
@@ -8415,9 +8443,7 @@ extern "C" void qwen3_tts_set_n_threads(struct qwen3_tts_context* ctx, int n_thr
         return;
     }
     ctx->n_threads = n_threads;
-    if (ctx->backend_cpu) {
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
-    }
+    core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 extern "C" float* qwen3_tts_compute_speaker_mel(struct qwen3_tts_context* /*ctx*/, const float* audio, int n_samples,

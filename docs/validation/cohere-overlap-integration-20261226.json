@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "date": "2026-12-26",
+  "base_main": "ab9e7f41af6bbc7891755c8d2cad8b4e3aa9ac73",
+  "original_feature_head": "cd864a0f1ca322caa30a42fe460a915d82651f5d",
+  "ggml_commit": "71b58cee0e4c613c848da13512f1d51b4c12ec5d",
+  "compiler": "c++ (Debian 14.2.0-19) 14.2.0",
+  "scope": "CPU model-free integration of recovered overlap chunks with deferred timestamp corrections",
+  "source_sha256": {
+    "src/cohere_v2.cpp": "faf27fb0275dd70194898652bf0bd25ab8fa755711612d6717015d7a7863b7e5",
+    "tests/test-cohere-v2-memory.cpp": "64862f82204b0ca937f63e54fc913626886e2745db652d5cc5f08b1a0f4b1920",
+    "tests/fixtures/cohere-v2-overlap.cpp": "e3e81df8b646ceb21c33a6904070ec660583a1a9b1b5c6d3f740553c5ccecbcb",
+    "src/core/mel.cpp": "d8f88ebdbe5c22ff526b3602046f512c39ba52ac02bdf52ac22a54e47b69b218",
+    "src/core/gguf_loader.cpp": "bdeccc4ca415a98e818077f91cca28ffd315f4ee87ba014c53b446020c7457dd",
+    "src/align.cpp": "3ae903f7d37d0190b09923c89cbaabb03fb3ad7aac160ad2b52e93aa3848a8f4",
+    "src/core/cohere_spec_head.cpp": "77e1babfca12e44790b026f69ef63aaf6938eab4953104341f3cc7d42f70bdb1",
+    "tests/test_cohere_overlap_regressions.py": "94674c2ca8a09156cd1e9917292df97174a690734ed697292ca4a87021e8e94f",
+    "tests/test_benchmark_cohere_overlap.py": "e7bea787fee248945244d9fad4f27b16d4bbce42752240f0a8aff3650d24d60e",
+    "tools/benchmark_cohere_overlap.py": "d0ffa259d5d7f5be279fba59316af19c795c466f8c843739b6243ec15e63d0b3",
+    "tests/CMakeLists.txt": "7c730c1a9dc276c659ca9b4d34a8e006e5154f67db1136f3c1a7ae522c25b0ce"
+  },
+  "negative_control": {
+    "source_commit": "ab9e7f41af6bbc7891755c8d2cad8b4e3aa9ac73",
+    "tests": [
+      "test_recovered_previous_chunk_falls_back_or_preserves_words",
+      "test_recovered_next_chunk_falls_back_or_preserves_words"
+    ],
+    "expected_failures": 2,
+    "observed_failures": 2,
+    "errors": 0,
+    "failure": "before hello again again later tail instead of before hello again later tail"
+  },
+  "python_checks": [
+    {
+      "group": "overlap regression fixtures",
+      "tests": 18,
+      "exit_code": 0
+    },
+    {
+      "group": "benchmark scoring and integrity",
+      "tests": 9,
+      "exit_code": 0
+    },
+    {
+      "group": "text integrity",
+      "tests": 18,
+      "exit_code": 0
+    },
+    {
+      "group": "retry failures",
+      "tests": 8,
+      "exit_code": 0
+    }
+  ],
+  "python_test_count": 53,
+  "scoring_import_without_resource": {
+    "tests": 9,
+    "exit_code": 0,
+    "scope": "model-free helpers; not Windows native benchmark qualification"
+  },
+  "native": {
+    "build": {
+      "command": [
+        "c++",
+        "--param",
+        "ggc-min-expand=10",
+        "--param",
+        "ggc-min-heapsize=16384",
+        "-std=c++17",
+        "-O0",
+        "-g0",
+        "-DNDEBUG",
+        "-fPIC",
+        "-fopenmp",
+        "-DGGML_MAX_NAME=128",
+        "-DGGML_USE_CPU",
+        "-DGGML_SHARED",
+        "-DGGML_BACKEND_SHARED",
+        "-I<REPO>/src",
+        "-I<REPO>/include",
+        "-I<REPO>/ggml/include",
+        "-I<REPO>/ggml/src",
+        "-I<DEPENDENCY_CACHE>/third_party/c2pa-audio/src",
+        "-I<DEPENDENCY_CACHE>/build/_deps/catch2-src/src",
+        "-I<DEPENDENCY_CACHE>/build/_deps/catch2-build/generated-includes",
+        "<REPO>/tests/test-cohere-v2-memory.cpp",
+        "-o",
+        "<REPO>/build-overlap/test-cohere-v2-memory-integration",
+        "<REPO>/build-overlap/mel.o",
+        "<REPO>/build-overlap/gguf_loader.o",
+        "<REPO>/build-overlap/align.o",
+        "<REPO>/build-overlap/cohere_spec_head.o",
+        "-L<REPO>/build-overlap/ggml/src",
+        "-lggml",
+        "-lggml-cpu",
+        "-lggml-base",
+        "-ldl",
+        "-pthread",
+        "-fopenmp",
+        "-Wl,-rpath,<REPO>/build-overlap/ggml/src"
+      ],
+      "exit_code": 0,
+      "seconds": 119.442,
+      "phase_cumulative_peak_child_rss_kib": 281668
+    },
+    "run": {
+      "command": [
+        "<REPO>/build-overlap/test-cohere-v2-memory-integration"
+      ],
+      "exit_code": 0,
+      "seconds": 3.904,
+      "phase_cumulative_peak_child_rss_kib": 281668
+    },
+    "overlap_cases": [
+      "recovered_previous",
+      "recovered_next",
+      "safe_recovered",
+      "safe_recovered_deferred",
+      "equal_start",
+      "equal_end",
+      "equal_interval",
+      "three_chunks",
+      "punctuation",
+      "cjk_bytes",
+      "unmatched",
+      "missing_alignment",
+      "cross_word_token",
+      "timing_clip",
+      "jitter_inside",
+      "jitter_outside",
+      "shared_silence",
+      "empty_middle"
+    ],
+    "existing_timestamp_and_error_controls": "passed",
+    "actual_retry_restore_cleanup": "passed",
+    "sources_unchanged_during_validation": true
+  },
+  "boundary_casing": {
+    "cases": 14,
+    "assertions": 531,
+    "exit_code": 0
+  },
+  "ctc_alignment": {
+    "cases": 4,
+    "assertions": 25,
+    "exit_code": 0
+  },
+  "format": {
+    "version": "18.1.8",
+    "check_exit_code": 0
+  },
+  "ci_registration": {
+    "name": "test-cohere-overlap-benchmark",
+    "labels": [
+      "unit",
+      "cohere_v2"
+    ],
+    "requires": "Python3_EXECUTABLE",
+    "timeout_seconds": 30,
+    "new_workflow_jobs": 0
+  },
+  "limits": [
+    "No new model inference or model downloads in this integration check.",
+    "No new GPU, 2B, beam-search, live-speech quality or performance qualification.",
+    "Overlap remains opt-in.",
+    "Hosted checks are tracked separately on the pull request."
+  ]
+}

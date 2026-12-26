@@ -9,6 +9,7 @@ on:
       - tests/test-cohere-v2-memory.cpp
       - tests/cohere-v2-memory-bench.cpp
       - tools/cohere_v2_memory_bench.py
+      - tools/ci-heavy/cohere_v2_memory_model.sh
       - .github/workflows/cohere-v2-memory.yml
   workflow_dispatch:
 
@@ -21,22 +22,11 @@ concurrency:
 
 jobs:
   replay:
+    # Both models on one runner, see cohere-v2-spec.yml.
     if: github.event.pull_request.draft != true
-    name: ${{ matrix.size }} Q8_0 CPU
+    name: 2B and Nano Q8_0 CPU
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - size: 2B
-            repo: cohere-transcribe-2.0-GGUF
-            rev: 2965d8452a2b9f951439f66bc287ec469a4118af
-            file: cohere-transcribe-2-q8_0.gguf
-          - size: Nano
-            repo: cohere-transcribe-2.0-nano-GGUF
-            rev: 9a191d6b52e9f34aeb69411cb801c0ec4931f857
-            file: cohere-transcribe-2-nano-q8_0.gguf
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +34,7 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Compare the base and proposed implementations in the same build
+        id: build
         env:
           # First parent of the merge under test, which this shallow checkout has;
           # the event's base commit is missing from it once main has moved on.
@@ -63,26 +54,27 @@ jobs:
             -DGGML_NATIVE=ON -DGGML_BLAS=OFF -DCRISPASR_COHERE_V2_REFERENCE_DIR="$PWD/reference"
           cmake --build build --target test-cohere-v2-memory cohere-v2-memory-base cohere-v2-memory-bench -j 4
           ctest --test-dir build --no-tests=error --output-on-failure -R '^cohere-v2-memory$'
-      - name: Verify the model against the existing parity manifest
+      - name: Short, long and repeated short audio with word timestamps, 2B
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
-          MODEL: ${{ matrix.file }}
-          REPO: ${{ matrix.repo }}
-          REV: ${{ matrix.rev }}
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 4 --retry-all-errors --max-time 300 \
-            "https://huggingface.co/cstr/$REPO/resolve/$REV/$MODEL" -o model.gguf
-          jq -er --arg name "$MODEL" '.targets[] | select(.file == $name) | .gguf_sha256 + "  model.gguf"' \
-            tools/cohere_v2_parity_manifest.json | sha256sum --check
-      - name: Replay short, long and repeated short audio with word timestamps
-        run: python3 tools/cohere_v2_memory_bench.py --model model.gguf
+          MODEL: cohere-transcribe-2-q8_0.gguf
+          REPO: cohere-transcribe-2.0-GGUF
+          REV: 2965d8452a2b9f951439f66bc287ec469a4118af
+        run: bash tools/ci-heavy/cohere_v2_memory_model.sh 2B
+      - name: Short, long and repeated short audio with word timestamps, Nano
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          MODEL: cohere-transcribe-2-nano-q8_0.gguf
+          REPO: cohere-transcribe-2.0-nano-GGUF
+          REV: 9a191d6b52e9f34aeb69411cb801c0ec4931f857
+        run: bash tools/ci-heavy/cohere_v2_memory_model.sh Nano
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cohere-v2-memory-${{ matrix.size }}-${{ github.sha }}
+          name: cohere-v2-memory-${{ github.sha }}
           path: |
-            memory-results/*.csv
-            memory-results/*.txt
-            memory-results/summary.md
+            memory-results/*/*.csv
+            memory-results/*/*.txt
+            memory-results/*/summary.md
             build/Testing/Temporary/LastTest.log
           retention-days: 14

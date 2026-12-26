@@ -665,12 +665,12 @@ struct audioseal_ctx* audioseal_init_from_file(const char* path, struct audiosea
 
     // Backend
     if (params.use_gpu) {
-        c->backend = crispasr_init_gpu_backend();
+        c->backend = crispasr_init_gpu_backend(params.n_threads);
     }
     if (!c->backend) {
-        c->backend = core_cpu_backend::init();
+        c->backend = core_cpu_backend::init(params.n_threads);
     }
-    c->backend_cpu = core_cpu_backend::init();
+    c->backend_cpu = core_cpu_backend::init(params.n_threads);
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;

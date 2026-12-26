@@ -97,7 +97,7 @@ int confucius4_tts_set_conditioning(struct confucius4_tts_context* ctx, const fl
 // Synthesize text to 22050 Hz mono float32 PCM.
 // `lang` is a language code (e.g. "en", "zh", "ja", "ko").
 // Returns malloc'd float[*out_n_samples]. Caller frees with confucius4_tts_pcm_free().
-// Returns nullptr on failure.
+// Returns nullptr on failure, and without a voice (set_voice_path, set_speaker or set_conditioning).
 float* confucius4_tts_synthesize(struct confucius4_tts_context* ctx, const char* text, const char* lang,
                                  int* out_n_samples);
 

@@ -298,7 +298,7 @@ extern "C" struct whisper_vad_encdec_context* whisper_vad_encdec_init(const char
     // fall back to CPU. Opt out with CRISPASR_VAD_ENCDEC_CPU=1 for A/B.
     ctx->backend = nullptr;
     if (!getenv("CRISPASR_VAD_ENCDEC_CPU"))
-        ctx->backend = crispasr_init_gpu_backend();
+        ctx->backend = crispasr_init_gpu_backend(ctx->n_threads);
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init();
     if (core_cpu_backend::is_cpu(ctx->backend))

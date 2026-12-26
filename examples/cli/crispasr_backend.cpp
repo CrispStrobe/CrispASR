@@ -2,6 +2,7 @@
 
 #include "crispasr_backend.h"
 #include "whisper_params.h"
+#include "crispasr_model_registry.h"
 #ifdef CRISPASR_HAS_ONNX
 #include "moonshine_onnx.h"
 #endif
@@ -141,7 +142,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_meanvc2_backend();
 // Factory
 // ---------------------------------------------------------------------------
 
-std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requested_name) {
+static std::unique_ptr<CrispasrBackend> make_backend(const std::string& requested_name) {
     const std::string name = core_backend::canonical_runtime_name(requested_name);
     // "tiron" (#295) is a Whisper large-v3 checkpoint with inline <|speakerN|>
     // markers — it runs on the whisper backend, which auto-detects the speaker
@@ -418,8 +419,22 @@ std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& requ
     if (name == "omnivoice" || name == "omnivoice-tts" || name == "omnivoice_tts" || name == "omnivoice-singing")
         return crispasr_make_omnivoice_backend();
 
-    fprintf(stderr, "crispasr: error: unknown backend '%s'\n", name.c_str());
     return nullptr;
+}
+
+std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& name) {
+    auto backend = make_backend(name);
+    if (!backend)
+        fprintf(stderr, "crispasr: error: unknown backend '%s'\n", name.c_str());
+    return backend;
+}
+
+std::string crispasr_backend_for_model(const std::string& name, const std::string& model_path) {
+    CrispasrRegistryEntry entry;
+    if (make_backend(name) || !crispasr_registry_lookup(name, entry))
+        return name;
+    const std::string detected = crispasr_detect_backend_from_gguf(model_path);
+    return detected.empty() ? name : detected;
 }
 
 std::vector<std::string> crispasr_list_backends() {

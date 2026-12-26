@@ -1091,7 +1091,7 @@ extern "C" struct cosyvoice3_tts_context* cosyvoice3_tts_init_from_file(const ch
     // CUDA machines.  All stages use the shared backend scheduler below and
     // can therefore follow their GPU-resident weights, with CPU retained as
     // the fallback for unsupported operations.
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend) {
         if (params.use_gpu && params.verbosity >= 1) {
             fprintf(stderr, "cosyvoice3_tts: GPU backend unavailable, falling back to CPU\n");
@@ -1306,8 +1306,7 @@ extern "C" void cosyvoice3_tts_set_n_threads(struct cosyvoice3_tts_context* ctx,
     if (!ctx)
         return;
     ctx->n_threads = n_threads > 0 ? n_threads : 4;
-    if (ctx->backend_cpu)
-        core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
+    core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
 }
 
 extern "C" void cosyvoice3_tts_set_seed(struct cosyvoice3_tts_context* ctx, uint64_t seed) {

@@ -3349,6 +3349,12 @@ bool overlap_token_cut(const model& m, const decoded_piece& p, const std::vector
 // A shared silence is also a safe splice; otherwise the caller retries with
 // non-overlapping chunks.
 bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bool debug) {
+    // Repetition recovery can split a chunk into pieces shorter than the
+    // overlap. A reversed start or end means this pair does not cover the
+    // shared audio: splicing it alone can leave words in another recovered
+    // piece duplicated. Let the caller retry the input with disjoint chunks.
+    if (next.a < prev.a || next.b < prev.b)
+        return false;
     const double sr = m.hp.sample_rate;
     const double left = next.a / sr, right = prev.b / sr;
     if (right <= left)
@@ -3643,7 +3649,7 @@ extern "C" struct cohere_v2_context* cohere_v2_init_from_file(const char* path,
     c->params = params;
     c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     // Auto-selection can return a second CPU backend with ggml's default thread count.
     if (!c->backend || core_cpu_backend::is_cpu(c->backend)) {
         ggml_backend_free(c->backend);

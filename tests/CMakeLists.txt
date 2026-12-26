@@ -61,17 +61,7 @@ target_include_directories(test-cohere-spec-fingerprint PRIVATE
 add_test(NAME cohere-spec-fingerprint COMMAND test-cohere-spec-fingerprint)
 set_tests_properties(cohere-spec-fingerprint PROPERTIES LABELS "unit;cohere_v2")
 
-# Opt-in resident benchmark library; no dependency on unrelated backends.
-if(UNIX AND NOT EMSCRIPTEN)
-    add_library(spec-external-probe SHARED EXCLUDE_FROM_ALL spec-external-probe.cpp)
-    target_link_libraries(spec-external-probe PRIVATE cohere_v2 qwen3_asr parakeet)
-    target_compile_features(spec-external-probe PRIVATE cxx_std_17)
-    set_target_properties(spec-external-probe PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-    add_library(cohere-v2-spec-probe SHARED EXCLUDE_FROM_ALL cohere-v2-spec-probe.cpp)
-    target_link_libraries(cohere-v2-spec-probe PRIVATE cohere_v2)
-    set_target_properties(cohere-v2-spec-probe PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-endif()
+include(spec-probes.cmake)
 
 # ─── Catch2 — unit - test framework(pytest analogue) ──────────────────────────
 #Fetched at configure time; pinned to a specific tag for reproducibility.
@@ -2455,6 +2445,24 @@ catch_discover_tests(test-csm-params
     PROPERTIES LABELS "unit;csm"
 )
 
+# ─── test-core-lstm-nodes — the node bound of core_lstm::lstm_bidir(). No model. ─
+add_executable(test-core-lstm-nodes test-core-lstm-nodes.cpp)
+target_include_directories(test-core-lstm-nodes PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-core-lstm-nodes PRIVATE Catch2::Catch2WithMain ggml)
+catch_discover_tests(test-core-lstm-nodes
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
+# ─── test-phoneme-split — where Kokoro divides a text it cannot take at once. No model. ─
+add_executable(test-phoneme-split test-phoneme-split.cpp)
+target_include_directories(test-phoneme-split PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-phoneme-split PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-phoneme-split
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
 # ─── test-kokoro-params — Catch2 unit tests for kokoro_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-kokoro-params
@@ -3456,33 +3464,7 @@ catch_discover_tests(test-flash-attn-defaults
 # persistent MTLBinaryArchive cache (PLAN #88 / CrisperWeaver §5.18).
 # Built only with Metal on Apple; runners without a device explicitly skip
 # runtime checks. ────────
-if (APPLE AND GGML_METAL)
-    add_executable(test-metal-pipeline-cache
-        test-metal-pipeline-cache.mm
-    )
-    target_include_directories(test-metal-pipeline-cache PRIVATE
-        ${PROJECT_SOURCE_DIR}/ggml/include
-        ${PROJECT_SOURCE_DIR}/ggml/src/ggml-metal
-    )
-    target_link_libraries(test-metal-pipeline-cache PRIVATE
-        Catch2::Catch2WithMain
-        ggml-metal
-        "-framework Metal"
-        objc
-    )
-    # Match the host C++ standard the rest of the tests use (the
-    # .mm file mixes Catch2 templates + filesystem with Obj-C
-    # frameworks, needs C++17 minimum for <filesystem>).
-    set_target_properties(test-metal-pipeline-cache PROPERTIES
-        OBJCXX_STANDARD 17
-        OBJCXX_STANDARD_REQUIRED ON
-    )
-    catch_discover_tests(test-metal-pipeline-cache
-        TEST_SPEC "[unit]"
-        PROPERTIES LABELS "unit"
-                   SKIP_REGULAR_EXPRESSION "All tests skipped"
-    )
-endif()
+include(metal-pipeline-cache.cmake)
 
 # ─── test_chunk_context — Catch2 unit tests for the energy-minima chunker (issue #89)
 #
@@ -5913,6 +5895,15 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-core-npy — core/npy.h: integer arrays in either memory order ─
+add_executable(test-core-npy test-core-npy.cpp)
+target_include_directories(test-core-npy PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-core-npy PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-core-npy
+    TEST_SPEC "[unit][npy]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
 add_executable(test-cpu-snake test-cpu-snake.cpp)
 target_include_directories(test-cpu-snake PRIVATE
@@ -6918,6 +6909,13 @@ set_tests_properties(test-separate-live PROPERTIES
     LABELS "live;separation"
     TIMEOUT 300)
 
+if(Python3_EXECUTABLE)
+    add_test(NAME test-cohere-overlap-benchmark
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_benchmark_cohere_overlap.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-overlap-benchmark PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 30)
+endif()
+
 # #533: compile native finalization/getters and decode via Python ctypes.
 if(UNIX AND Python3_EXECUTABLE)
     add_test(NAME alignment-cuda-loader
@@ -7450,6 +7448,15 @@ catch_discover_tests(test-num2words-fr-es
     PROPERTIES
         LABELS unit
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+)
+
+# ─── test-written-text — numbers, quotes, dashes and line breaks for small-vocabulary TTS (hermetic, unit)
+add_executable(test-written-text test-written-text.cpp)
+target_include_directories(test-written-text PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-written-text PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-written-text
+    TEST_SPEC "[written-text]"
+    PROPERTIES LABELS "unit;tts"
 )
 
 # ─── test-num2words-de — German number expansion for the built-in G2P (hermetic, unit)

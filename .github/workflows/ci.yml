@@ -51,7 +51,7 @@ jobs:
   # force-pushed base, or any error answers native=true.
   changes:
     if: github.event.pull_request.draft != true && github.event.action != 'closed'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       native: ${{ steps.filter.outputs.native }}

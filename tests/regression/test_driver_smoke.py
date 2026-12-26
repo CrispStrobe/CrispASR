@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from types import SimpleNamespace
@@ -798,11 +799,46 @@ class TtsBackendsSchemaTests(unittest.TestCase):
             self.assertTrue(0.0 <= wer_max <= 1.0,
                 f"{name}.wer_max = {wer_max} out of [0,1]")
 
+            # Extra seeds: whole numbers, none twice and none equal to the first.
+            seeds = [int(entry.get("tts_seed", 1234))] + entry.get("tts_extra_seeds", [])
+            self.assertTrue(all(type(x) is int for x in seeds), f"{name}.tts_extra_seeds")
+            self.assertEqual(len(seeds), len(set(seeds)), f"{name}: a seed twice")
+
             # tts_phrase must be a non-empty string.
             self.assertIsInstance(entry["tts_phrase"], str,
                 f"{name}.tts_phrase must be a string")
             self.assertGreater(len(entry["tts_phrase"].strip()), 0,
                 f"{name}.tts_phrase must be non-empty")
+
+    def test_extra_seeds_gate_the_mean(self):
+        entry = {"name": "voice", "gguf": {"repo": "r", "file": "f", "revision": "0"},
+                 "voice_preset": "eric", "tts_phrase": "one two three four five", "wer_max": 0.1,
+                 "roundtrip_asr_backend": "asr", "tts_extra_seeds": [1, 2]}
+        manifest = {"tts_backends": [entry],
+                    "backends": [{"name": "asr", "backend_id": "asr", "gguf": entry["gguf"]}]}
+
+        def run(heard):
+            seeds = []
+
+            def fake(cmd, check, timeout, label):
+                if label == "tts-synth":
+                    seeds.append(cmd[cmd.index("--seed") + 1])
+                    Path(cmd[cmd.index("--tts-output") + 1]).write_bytes(b"x" * 2000)
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                return SimpleNamespace(returncode=0, stdout=heard[len(seeds) - 1], stderr="")
+
+            with tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(run_one, "hf_download", return_value=Path("f.gguf")), \
+                    mock.patch.object(run_one, "_preserve_tts_wav"), \
+                    mock.patch.object(run_one, "_run_captured", side_effect=fake):
+                failed = run_one.tts_roundtrip_for("voice", manifest, Path(d), Path("crispasr"))
+            self.assertEqual(seeds, ["1234", "1", "2"])
+            return failed
+
+        good, slip = "One two three four five.", "one two tree four five"
+        self.assertEqual(run([good, good, good]), 0)
+        self.assertEqual(run([slip, good, good]), 0)  # 1 of 15 words
+        self.assertEqual(run([good, slip, slip]), 1)  # 2 of 15 words
 
     def test_tts_entries_name_is_unique_against_asr_entries(self):
         # `run_one.py main()` dispatches on name across both lists.

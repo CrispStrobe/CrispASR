@@ -156,7 +156,7 @@ session tokens or other metadata; see the source audit linked above.
 | Rust | ASR/auxiliary APIs, safe PCM voice references; safe result fields and task/TTS gaps pending. |
 | Java | ASR/auxiliary APIs and session controls; result and task/TTS gaps pending. |
 | Ruby | ASR/auxiliary APIs and session controls; result and task/TTS gaps pending. |
-| C# / .NET | Broad music/conversion API; shared tokens, replay-noise validation and initial TTS additions now have model-free .NET/ABI proof; auxiliary API/hosted acceptance remains pending. Dedicated workflow: `bindings-csharp.yml`. |
+| C# / .NET | Broad music/conversion API; shared tokens, replay-noise validation and initial TTS additions now have model-free .NET/ABI proof; auxiliary API/hosted acceptance remains pending. CI: `bindings-rust.yml` (Linux), `bindings-csharp.yml` (Windows). |
 | JavaScript / WASM | Session ASR/setters, piano/programs and chords; result and additional task/TTS gaps pending, subject to WASM backend availability. |
 
 > **Setter coverage.** The wrappers share many session controls, but the claim

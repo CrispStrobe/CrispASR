@@ -506,7 +506,7 @@ Rules when you touch one of these structs:
    enums on `as i32`; a reorder or mid-enum insertion silently routes
    calls to the wrong method. The index-parity tests pin this.
 
-**C# is CI-tested** (`.github/workflows/bindings-csharp.yml`) — it compiles the
+**C# is CI-tested** (`.github/workflows/bindings-rust.yml` on Linux, `bindings-csharp.yml` on Windows) — it compiles the
 binding against the ABI and runs `CrispASR.Tests` on **ubuntu and windows**, each
 against a real moonshine GGUF and `samples/jfk.wav`, with
 `CRISPASR_CS_REQUIRE_LIVE=1` so a skipped live test is a failure. Do not let it
@@ -1023,6 +1023,13 @@ Events and cancellation:
 - Every job waits for its own runner, and a job with `needs:` waits a second
   time. Put checks that take seconds into one job, and add `needs:` only where
   a job uses the result.
+- Do not list `tests/CMakeLists.txt` in a workflow's `paths`: every new test edits it.
+  Put the targets that only this workflow builds into a file of their own, as
+  `tests/spec-probes.cmake`, and list that. `tests/test_workflow_triggers.py` checks this.
+- Jobs without a build that take a minute or two run on `ubuntu-slim`: one CPU, 5 GB
+  of memory, in a container, and stopped after 15 minutes. In the first run it started
+  after 5 minutes while normal runners took 24. It counts towards the same limit of
+  concurrent jobs.
 - A job that needs longer than the time between two merges never finishes on `main`:
   each push cancels it. Build less there and leave the rest to a weekly run, as
   `win-cuda13-verify.yml` does with the GPU generations.

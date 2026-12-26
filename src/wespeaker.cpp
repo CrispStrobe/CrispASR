@@ -558,7 +558,7 @@ extern "C" struct wespeaker_context* wespeaker_init_from_file(const char* path_m
     ctx->n_threads = params.n_threads > 0 ? params.n_threads : 4;
 
     ctx->backend_cpu = core_cpu_backend::init();
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     // n_threads used to be stored and never applied, so every context silently

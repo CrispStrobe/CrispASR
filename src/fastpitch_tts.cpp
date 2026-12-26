@@ -10,6 +10,8 @@
 #include "core/align.h"
 #include "core/gguf_loader.h"
 #include "core/hifigan.h"
+#include "core/bert_norm.h"
+#include "core/written_text.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
@@ -340,7 +342,7 @@ static fastpitch_tts_context* load_model(const char* path, fastpitch_tts_params 
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     // On a CPU-only build crispasr_init_gpu_backend() falls through to
     // ggml_backend_init_best() and hands back a SECOND, DISTINCT CPU backend;
     // keeping it silently dropped params.n_threads (set_n_threads was applied
@@ -832,7 +834,7 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
     }
 
     if (token_ids.empty()) {
-        token_ids = tokenize_text(ctx, text);
+        token_ids = tokenize_text(ctx, core_bert::lower_strip_accents(core_written_text::read_out(text, "en")).c_str());
     }
 
     if (token_ids.empty()) {

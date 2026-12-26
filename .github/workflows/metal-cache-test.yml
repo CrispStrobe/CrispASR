@@ -8,7 +8,7 @@ on:
       - ggml
       - tests/test-metal-pipeline-cache.mm
       - tests/metal-cache-ci.sh
-      - tests/CMakeLists.txt
+      - tests/metal-pipeline-cache.cmake
       - .github/workflows/metal-cache-test.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
@@ -16,7 +16,7 @@ on:
       - ggml
       - tests/test-metal-pipeline-cache.mm
       - tests/metal-cache-ci.sh
-      - tests/CMakeLists.txt
+      - tests/metal-pipeline-cache.cmake
       - .github/workflows/metal-cache-test.yml
 
 permissions:

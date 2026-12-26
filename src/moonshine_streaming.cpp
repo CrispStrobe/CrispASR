@@ -304,7 +304,7 @@ extern "C" struct moonshine_streaming_context* moonshine_streaming_init_from_fil
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     ctx->use_gpu = (ctx->backend != ctx->backend_cpu);
@@ -1236,8 +1236,7 @@ extern "C" void moonshine_streaming_free(struct moonshine_streaming_context* ctx
 extern "C" void moonshine_streaming_set_n_threads(struct moonshine_streaming_context* ctx, int n_threads) {
     if (ctx && n_threads > 0) {
         ctx->n_threads = n_threads;
-        if (ctx->backend_cpu)
-            core_cpu_backend::set_n_threads(ctx->backend_cpu, n_threads);
+        core_cpu_backend::set_n_threads_all(n_threads, ctx->backend, ctx->backend_cpu);
     }
 }
 

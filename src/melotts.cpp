@@ -27,6 +27,7 @@
 #include "ggml-cpu.h"
 
 #include "core/conv.h"
+#include "core/written_text.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -2776,7 +2777,7 @@ struct melotts_context* melotts_init_from_file(const char* path_model, struct me
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : ctx->backend_cpu;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 
@@ -2905,6 +2906,9 @@ void melotts_free(struct melotts_context* ctx) {
 int melotts_synthesize(struct melotts_context* ctx, const char* text, float** pcm_out, int* sample_rate_out) {
     if (!ctx || !text || !pcm_out)
         return 0;
+    // For the phonemes and for BERT alike, whose words must match.
+    const std::string words = core_written_text::read_out(text, "en");
+    text = words.c_str();
 
     g_melotts_ctx = ctx;
     melotts_bench_stage _bs_synth("synthesize");

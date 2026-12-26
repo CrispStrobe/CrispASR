@@ -316,9 +316,9 @@ btc_chords_context* btc_chords_init_from_file(const char* model_path, btc_chords
     hp.inst_len_sec = core_gguf::kv_f32(meta, "btc.inst_len_sec", 10.0f);
     gguf_free(meta);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend() : nullptr;
+    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend)
-        ctx->backend = core_cpu_backend::init();
+        ctx->backend = core_cpu_backend::init(params.n_threads);
 
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(model_path, ctx->backend, "btc", wl)) {

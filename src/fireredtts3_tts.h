@@ -65,9 +65,15 @@ int fireredtts3_tts_set_voice_pcm(struct fireredtts3_tts_context* ctx, const flo
 // voice was set via set_voice_pcm.
 int fireredtts3_tts_set_ref_text(struct fireredtts3_tts_context* ctx, const char* text);
 
-// Language tag ("English", "Chinese", "German", ... — upstream tag names).
-// Default: the baked prompt's language, else "English".
+// Language of the text: an ISO code ("de", "de-DE"), an upstream tag name ("German") or one of its dialects
+// ("ZH_Sichuan"). "" or "auto" is the language of the built-in prompt, which is also what stays after an unknown
+// one; that returns nonzero.
+// The model speaks in the manner of its reference: a text in another language than the prompt's gets its accent, up to
+// being hard to understand. Use set_voice_pcm with a speaker of the language.
 int fireredtts3_tts_set_language(struct fireredtts3_tts_context* ctx, const char* language);
+
+// The upstream tag name of a language as above, "" if there is none. Dialects are not covered.
+const char* fireredtts3_tts_language_tag(const char* language);
 
 // Synthesize text to 24 kHz mono float32 PCM. Returns malloc'd
 // float[*out_n_samples]; caller frees with fireredtts3_tts_pcm_free().

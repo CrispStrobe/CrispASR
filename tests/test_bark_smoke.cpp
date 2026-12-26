@@ -6,6 +6,7 @@
 //   5. Peak amplitude sanity (not silence)
 //   6. Seed reproducibility
 //   7. Temperature + seed setters
+//   8. Speech longer than one window of the coarse stage
 //
 // Build:
 //   g++ -std=c++17 -O2 -o test_bark tests/test_bark_smoke.cpp \
@@ -226,6 +227,20 @@ int main(int argc, char** argv) {
         // order — cos < 1.0 is expected and not a bug.
     }
     if (pcm5) bark_pcm_free(pcm5);
+
+    // ---------------------------------------------------------------
+    // The coarse stage must move its window along: without that nothing after 5.1 s was spoken.
+    fprintf(stderr, "\n=== Test 8: More than one window ===\n");
+    bark_set_seed(ctx, 42);
+    int n6 = 0;
+    float* pcm6 = bark_synthesize(ctx,
+                                  "She opened the letter slowly, read it twice, and put it back into the drawer "
+                                  "without a word, and then she went out into the garden to look for her brother.",
+                                  &n6);
+    fprintf(stderr, "  %.2f sec\n", (float)n6 / 24000.0f);
+    if (pcm6 && n6 > 6 * 24000) PASS("long sentence is not cut off");
+    else FAIL("long sentence is cut off");
+    if (pcm6) bark_pcm_free(pcm6);
 
     bark_pcm_free(pcm1);
     bark_free(ctx);
