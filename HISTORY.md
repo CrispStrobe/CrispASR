@@ -1,3 +1,25 @@
+## 2026-12-26 — Orpheus: a quarter faster on a CPU, a German model that never loaded, and the RoPE of Llama 3.2
+
+- **`lex-au-orpheus-de` loads.** The registry has pointed at this GGUF since May, but llama.cpp made it, with other
+  tensor and key names, so every start ended with "required tensor not found". The loader reads both kinds now and
+  rotates Q and K in the order such files use. Voices `jana`, `thomas` and `max`; 0 errors in 102 German words.
+- **Registry names open through the C ABI.** `crispasr_session_open_explicit` refused many names that the registry
+  itself hands out (`kartoffel-orpheus-de-natural`, `bananamind-tts-de`, `qwen3-tts-1.7b-customvoice`). For a name the
+  registry knows, the GGUF now decides which runtime opens. Unknown names still fail.
+- **Speed.** The output layer computed 128,256 text tokens at each step, which cannot be part of an answer: 42.6 s became
+  34.2 for 4 s of speech (Q4_K, 4 cores), with equal samples. Packed weights bring the time per token down by a tenth more.
+  With the old run's tokens given, their logits differ from the plain ones by a KL of 0.0006, as much as a disturbance
+  of 1e-6 makes. Generation also stops at the end-of-speech token (128258); it used to run on into text tokens for a few
+  steps, and markers in the middle of a sentence could shift the seven-token frames.
+- **RoPE scaling.** The configs of Orpheus and TADA ask for the `llama3` scaling, and the ports had left it out. It is in
+  (`llama3_rope.h`), for GGUFs that exist too, with the factors llama.cpp stores. It is a matter of fidelity, not a gain
+  that was heard: six real recordings became between 0.025 nats per token more and 0.016 less likely, and both ways
+  read back alike. `CRISPASR_LLAMA3_ROPE=0` leaves it out.
+
+Read back: Orpheus 1 error in 110 words and 1 in 202 on two texts of 101 words (the old build 0, without scaling 1), numbers,
+prices, quotes and times right in 6 of 6; TADA 1B 3 in 220 and 1 in 303 (4 and 1 before). Not run: TADA 3B, the
+Kartoffel models, any GPU.
+
 ## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
 
 Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op

@@ -18,7 +18,7 @@
 //         <|audio_eom|>=128261, <|audio_end|>=128257]
 //      (verbatim from canopyai/Orpheus-TTS:engine_class.py).
 //   3. Prefill, then AR-decode on a persistent KV cache until we sample
-//      <|audio_end|> (128257) again or hit max_audio_tokens.
+//      end-of-speech (128258) or hit max_audio_tokens.
 //   4. Filter to <custom_token_N> ids only, de-interleave per the 7-slot
 //      layout (slot 0→c0, slots 1+4→c1, slots 2,3,5,6→c2), and drive
 //      the SNAC C++ decoder for 24 kHz mono PCM.
@@ -30,6 +30,7 @@
 #include "core/gguf_loader.h"
 #include "core/attention.h"
 #include "core/snac.h"
+#include "llama3_rope.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
@@ -93,6 +94,9 @@ struct orpheus_hp {
     uint32_t max_pos = 131072;
     float rope_theta = 500000.0f;
     float rms_norm_eps = 1e-5f;
+    llama3_rope::config rope_scaling;
+    // A GGUF made by llama.cpp: other tensor names, and Q and K in the order of ggml's NORMAL rope.
+    bool llama_cpp = false;
 
     // Audio wrapper / codec slot tokens (literal IDs from
     // orpheus_tts_pypi/orpheus_tts/{engine_class.py,decoder.py}).
@@ -101,8 +105,11 @@ struct orpheus_hp {
     uint32_t audio_end_a = 128260;
     uint32_t audio_end_b = 128261;
     uint32_t audio_end = 128257;
-    uint32_t custom_token_offset = 128266; // <custom_token_0> id
-    uint32_t custom_token_count = 7 * 4096;
+    uint32_t custom_token_offset = 128256; // <custom_token_0>. The first ten are markers, then come the codes.
+    uint32_t custom_token_count = 10 + 7 * 4096;
+    uint32_t end_of_speech = 128258; // <custom_token_2>
+    // The first token the output layer computes. Those before it are text, which has no place in the answer.
+    uint32_t first_output = 128256;
 
     // SNAC slot layout — 7 LM tokens / super-frame, codes per book = [1,2,4]
     uint32_t super_frame_slots = 7;
@@ -182,6 +189,8 @@ struct orpheus_context {
     static constexpr int kBucketLks[kBucketN] = {512, 1024, 2048, 4096};
     std::array<OrpheusBucket, kBucketN> ar_buckets{};
 
+    llama3_rope::factors rope_factors;
+
     // SNAC codec (lazy-loaded on first orpheus_synthesize call).
     std::string snac_codec_path;
     snac_decoder_ctx* snac_dec = nullptr;
@@ -208,6 +217,7 @@ struct orpheus_context {
         if (kv_ctx) {
             ggml_free(kv_ctx);
         }
+        rope_factors.free();
         if (ctx_w) {
             ggml_free(ctx_w);
         }
@@ -238,6 +248,12 @@ static std::string lower(const std::string& s) {
 static bool bind_talker(orpheus_context* c) {
     auto& t = c->talker;
     auto& tensors = c->tensors;
+    if (c->hp.llama_cpp) {
+        std::map<std::string, ggml_tensor*> renamed;
+        for (const auto& kv : tensors)
+            renamed["talker." + kv.first] = kv.second;
+        tensors = std::move(renamed);
+    }
 
     t.token_embd_w = core_gguf::require(tensors, "talker.token_embd.weight", "orpheus");
     t.output_norm_w = core_gguf::require(tensors, "talker.output_norm.weight", "orpheus");
@@ -294,6 +310,21 @@ static void load_metadata(orpheus_context* c, gguf_context* g) {
     hp.max_pos = core_gguf::kv_u32(g, "orpheus.talker.max_pos", hp.max_pos);
     hp.rope_theta = core_gguf::kv_f32(g, "orpheus.talker.rope_theta", hp.rope_theta);
     hp.rms_norm_eps = core_gguf::kv_f32(g, "orpheus.talker.rms_norm_eps", hp.rms_norm_eps);
+    hp.rope_scaling = llama3_rope::read_config(g, "orpheus.talker");
+
+    hp.llama_cpp = core_gguf::kv_str(g, "general.architecture", "orpheus") == "llama";
+    if (hp.llama_cpp) {
+        hp.n_layers = core_gguf::kv_u32(g, "llama.block_count", hp.n_layers);
+        hp.d_model = core_gguf::kv_u32(g, "llama.embedding_length", hp.d_model);
+        hp.n_heads = core_gguf::kv_u32(g, "llama.attention.head_count", hp.n_heads);
+        hp.n_kv_heads = core_gguf::kv_u32(g, "llama.attention.head_count_kv", hp.n_kv_heads);
+        hp.head_dim = core_gguf::kv_u32(g, "llama.attention.key_length", hp.d_model / std::max(1u, hp.n_heads));
+        hp.ff_dim = core_gguf::kv_u32(g, "llama.feed_forward_length", hp.ff_dim);
+        hp.vocab_size = core_gguf::kv_u32(g, "llama.vocab_size", hp.vocab_size);
+        hp.max_pos = core_gguf::kv_u32(g, "llama.context_length", hp.max_pos);
+        hp.rope_theta = core_gguf::kv_f32(g, "llama.rope.freq_base", hp.rope_theta);
+        hp.rms_norm_eps = core_gguf::kv_f32(g, "llama.attention.layer_norm_rms_epsilon", hp.rms_norm_eps);
+    }
 
     hp.audio_start = core_gguf::kv_u32(g, "orpheus.audio_start_token", hp.audio_start);
     hp.audio_pre_end = core_gguf::kv_u32(g, "orpheus.audio_pre_end_token", hp.audio_pre_end);
@@ -309,6 +340,14 @@ static void load_metadata(orpheus_context* c, gguf_context* g) {
 
     hp.tts_model_type = core_gguf::kv_str(g, "orpheus.tts_model_type", hp.tts_model_type.c_str());
     hp.spk_names = core_gguf::kv_str_array(g, "orpheus.spk_names");
+    if (hp.llama_cpp && hp.spk_names.empty()) {
+        // Such files do not name their voices. These are the ones Canopy Labs lists for its models.
+        const std::vector<std::string> languages = core_gguf::kv_str_array(g, "general.languages");
+        if (std::find(languages.begin(), languages.end(), "de") != languages.end())
+            hp.spk_names = {"jana", "thomas", "max"};
+        else
+            hp.spk_names = {"tara", "leah", "jess", "leo", "dan", "mia", "zac", "zoe"};
+    }
 
     // Tokenizer (Llama-3.2 BPE in tokenizer.ggml.tokens / .merges).
     auto tok = core_gguf::kv_str_array(g, "tokenizer.ggml.tokens");
@@ -319,6 +358,11 @@ static void load_metadata(orpheus_context* c, gguf_context* g) {
             c->vocab.token_to_id[c->vocab.id_to_token[i]] = i;
         }
     }
+    const auto first_custom = c->vocab.token_to_id.find("<custom_token_0>");
+    if (first_custom != c->vocab.token_to_id.end())
+        hp.custom_token_offset = (uint32_t)first_custom->second;
+    hp.end_of_speech = hp.custom_token_offset + 2;
+    hp.first_output = std::min(hp.custom_token_offset, hp.audio_end);
     auto merges = core_gguf::kv_str_array(g, "tokenizer.ggml.merges");
     for (size_t i = 0; i < merges.size(); i++) {
         c->vocab.merge_rank[merges[i]] = (int32_t)i;
@@ -397,7 +441,7 @@ extern "C" struct orpheus_context* orpheus_init_from_file(const char* path_model
     const bool do_split =
         c->backend_cpu && c->backend_cpu != c->backend && n_gpu_layers_env >= 0 && n_gpu_layers_env < total_layers;
     if (do_split) {
-        core_gguf::LayerSplitConfig cfg{"talker.blk.", n_gpu_layers_env};
+        core_gguf::LayerSplitConfig cfg{c->hp.llama_cpp ? "blk." : "talker.blk.", n_gpu_layers_env};
         if (!core_gguf::load_weights_split(path_model, c->backend, c->backend_cpu, core_gguf::is_gpu_tensor_with_prefix,
                                            &cfg, "orpheus", wl)) {
             fprintf(stderr, "orpheus: split load failed from '%s'\n", path_model);
@@ -407,7 +451,10 @@ extern "C" struct orpheus_context* orpheus_init_from_file(const char* path_model
         fprintf(stderr, "orpheus: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
     } else {
-        if (!core_gguf::load_weights(path_model, c->backend, "orpheus", wl)) {
+        // On a CPU, weights that only take part in matrix products go to ggml's packed layouts.
+        if (!core_gguf::load_weights_repack(path_model, c->backend, {c->hp.llama_cpp ? "blk." : "talker.blk."},
+                                            "orpheus", wl,
+                                            /*prefer_amx=*/true)) {
             fprintf(stderr, "orpheus: failed to load weights from '%s'\n", path_model);
             delete c;
             return nullptr;
@@ -420,6 +467,18 @@ extern "C" struct orpheus_context* orpheus_init_from_file(const char* path_model
 
     if (!bind_talker(c)) {
         fprintf(stderr, "orpheus: tensor binding failed\n");
+        delete c;
+        return nullptr;
+    }
+
+    if (!c->rope_factors.init(c->hp.rope_scaling, (int)c->hp.head_dim, c->hp.rope_theta, c->backend, "orpheus")) {
+        delete c;
+        return nullptr;
+    }
+
+    if ((int64_t)c->hp.first_output >= c->talker.output_w->ne[1]) {
+        fprintf(stderr, "orpheus: the output layer has no audio tokens (%lld rows, audio starts at %u)\n",
+                (long long)c->talker.output_w->ne[1], c->hp.first_output);
         delete c;
         return nullptr;
     }
@@ -636,6 +695,9 @@ static ggml_cgraph* build_graph_talker_kv(orpheus_context* c, int n_past, int n_
         /*qk_norm_eps*/ 0.0f, // Llama-3 has no Q/K norm
         /*gqa_mode*/ core_attn::GQA_MANUAL_CONT,
     };
+    kvp.rope_freq_factors = c->rope_factors.tensor;
+    if (hp.llama_cpp)
+        kvp.rope_type = GGML_ROPE_TYPE_NORMAL;
     core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
 
     ggml_tensor* eff_kv_indices = fixed_kv_len > 0 ? positions : nullptr;
@@ -668,7 +730,11 @@ static ggml_cgraph* build_graph_talker_kv(orpheus_context* c, int n_past, int n_
     if (T > 1) {
         cur = ggml_view_2d(ctx0, cur, d, 1, cur->nb[1], (size_t)(T - 1) * cur->nb[1]);
     }
-    cur = ggml_mul_mat(ctx0, c->talker.output_w, cur);
+    ggml_tensor* out_w = c->talker.output_w;
+    cur = ggml_mul_mat(ctx0,
+                       ggml_view_2d(ctx0, out_w, out_w->ne[0], out_w->ne[1] - hp.first_output, out_w->nb[1],
+                                    hp.first_output * out_w->nb[1]),
+                       cur);
     ggml_set_name(cur, "logits");
     ggml_build_forward_expand(gf, cur);
     if (!arena_ctx)
@@ -715,7 +781,7 @@ static float* embed_tokens(orpheus_context* c, const int32_t* ids, int n) {
 
 static float* run_talker_kv_bucket(orpheus_context* c, const float* embeds, int n_past);
 
-// Returns logits at the last position (vocab,), malloc'd. Caller frees.
+// Returns logits at the last position, from token first_output on, malloc'd. Caller frees.
 static float* run_talker_kv(orpheus_context* c, const float* embeds, int n_tokens, int n_past) {
     // §176b: Lk-bucketed fast path for single-step decode.
     //
@@ -748,7 +814,7 @@ static float* run_talker_kv(orpheus_context* c, const float* embeds, int n_token
     }
     const auto& hp = c->hp;
     const int d = (int)hp.d_model;
-    const int vocab = (int)hp.vocab_size;
+    const int vocab = (int)(c->talker.output_w->ne[1] - hp.first_output);
     const int Lk = n_past + n_tokens;
 
     std::vector<int32_t> positions(n_tokens);
@@ -835,7 +901,7 @@ static float* run_talker_kv_bucket(orpheus_context* c, const float* embeds, int 
     const auto& bk = c->ar_buckets[idx];
     const int d = (int)c->hp.d_model;
     const int Lk = bk.lk;
-    const int vocab = (int)c->hp.vocab_size;
+    const int vocab = (int)(c->talker.output_w->ne[1] - c->hp.first_output);
 
     // Reuse the prefill scheduler (c->sched) rather than a dedicated step-sched.
     // The §176b design used a separate ar_step_sched and reused its allocation
@@ -1025,21 +1091,20 @@ extern "C" int32_t* orpheus_synthesize_codes(struct orpheus_context* ctx, const 
     }
     n_past += (int)prompt_ids.size();
 
-    // AR loop. Sample a token from the last logits, append, decode-step,
-    // until we see audio_end (128257) outside the codec block, or until
-    // we hit max_audio_tokens. We do NOT stop on audio_end_b/audio_pre_end:
-    // for the unsloth/canopylabs ID layout, 128261/128009 are either
-    // Llama-3 specials or text_N<10 reserved markers that the reference
-    // `tokens_decoder` filters silently rather than terminating on.
+    // AR loop. Sample a token from the last logits, append, decode-step, until the model says end_of_speech
+    // (or audio_end), or until we hit max_audio_tokens. The other markers are skipped, as the reference
+    // `tokens_decoder` does.
     std::vector<int32_t> custom_ids;
     custom_ids.reserve(max_audio);
     const int top_k = 50; // engine_class.py default sampling shape
+    const int n_logits = (int)(ctx->talker.output_w->ne[1] - hp.first_output);
     const bool debug = ctx->params.verbosity >= 2 || crispasr_env::get("CRISPASR_ORPHEUS_DEBUG") != nullptr;
     int n_dropped = 0;
     int first_tok = -1;
     int last_tok = -1;
     for (int step = 0; step < max_audio; step++) {
-        int tok = sample_logits(logits, (int)hp.vocab_size, ctx->params.temperature, top_k, &ctx->rng_state);
+        const int tok =
+            (int)hp.first_output + sample_logits(logits, n_logits, ctx->params.temperature, top_k, &ctx->rng_state);
         free(logits);
         logits = nullptr;
         if (first_tok < 0) {
@@ -1054,10 +1119,10 @@ extern "C" int32_t* orpheus_synthesize_codes(struct orpheus_context* ctx, const 
                     tok - (int)hp.custom_token_offset);
         }
 
-        if (tok == (int)hp.audio_end) {
+        if (tok == (int)hp.end_of_speech || tok == (int)hp.audio_end) {
             break;
         }
-        if (tok >= (int)hp.custom_token_offset && tok < (int)hp.custom_token_offset + (int)hp.custom_token_count) {
+        if (tok >= (int)hp.custom_token_offset + 10 && tok < (int)hp.custom_token_offset + (int)hp.custom_token_count) {
             custom_ids.push_back(tok);
         } else {
             n_dropped++;

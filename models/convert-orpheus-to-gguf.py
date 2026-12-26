@@ -324,6 +324,16 @@ def main():
     u32("orpheus.talker.vocab_size", vocab_size)
     u32("orpheus.talker.max_pos", max_pos)
     f32("orpheus.talker.rope_theta", rope_theta)
+    scaling = cfg.get("rope_scaling") or {}
+    rope_type = scaling.get("rope_type", scaling.get("type", "none"))
+    if rope_type not in ("llama3", "none"):
+        sys.exit(f"unsupported rope_scaling: {scaling}")
+    w.add_string("orpheus.talker.rope_scaling_type", rope_type)
+    if rope_type == "llama3":
+        f32("orpheus.talker.rope_scaling_factor", scaling["factor"])
+        f32("orpheus.talker.rope_low_freq_factor", scaling["low_freq_factor"])
+        f32("orpheus.talker.rope_high_freq_factor", scaling["high_freq_factor"])
+        u32("orpheus.talker.rope_orig_max_pos", scaling["original_max_position_embeddings"])
     f32("orpheus.talker.rms_norm_eps", rms_norm_eps)
 
     # SNAC slot-layout constants (also embedded in the C++ runtime — keep

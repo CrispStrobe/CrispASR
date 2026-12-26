@@ -1562,8 +1562,9 @@ fine-tune trained on natural speech recordings,
 `--backend kartoffel-orpheus-de-synthetic` for a 4-speaker variant
 with explicit emotion + outburst control (`Martin - Sad: Oh, ich
 bin so traurig.`), or `--backend lex-au-orpheus-de` for lex-au's
-German Q8_0 mirror. All three reuse the same orpheus runtime + SNAC
-codec.
+German Q8_0 mirror (`--voice jana`, `thomas` or `max`). All three reuse
+the same orpheus runtime + SNAC codec. GGUFs that llama.cpp made from an
+Orpheus fine-tune load too, as that mirror is one.
 
 ## Chatterbox — flow-matching TTS, voice cloning + multilingual
 

@@ -1290,6 +1290,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Orpheus
 
+- `CRISPASR_LLAMA3_ROPE` — `0` leaves out the RoPE scaling of Llama 3.2 in Orpheus and TADA,
+  as they ran until December 2026. For comparisons.
 - `CRISPASR_ORPHEUS_BENCH`
 - `CRISPASR_ORPHEUS_BUCKET`
 - `CRISPASR_ORPHEUS_DEBUG`

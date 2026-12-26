@@ -3993,7 +3993,10 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 #ifdef CA_HAVE_ORPHEUS
-    if (s->backend == "orpheus" || s->backend == "orpheus-tts") {
+    // The CLI's names. A fine-tune converted by llama.cpp says "llama" in its GGUF, so only the name can bring it here.
+    if (s->backend == "orpheus" || s->backend == "orpheus-tts" || s->backend == "orpheus3b" ||
+        s->backend.rfind("kartoffel-orpheus", 0) == 0 || s->backend == "kartoffel_orpheus" ||
+        s->backend.rfind("lex-au-orpheus", 0) == 0) {
         s->backend = "orpheus";
         orpheus_context_params p = orpheus_context_default_params();
         p.use_gpu = g_open_use_gpu_tls;
@@ -4894,8 +4897,17 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 
-    // Unknown or unsupported-in-this-build backend.
+    // Not a runtime of its own, or one this build lacks.
     delete s;
+
+    // The model registry has a name for each published variant ("bananamind-tts-de"), more than the list above. The
+    // GGUF says which runtime such a model needs.
+    CrispasrRegistryEntry entry;
+    char detected[64] = {0};
+    if (crispasr_registry_lookup(backend_name, entry) &&
+        crispasr_detect_backend_from_gguf(model_path, detected, (int)sizeof(detected)) > 0 &&
+        core_backend::canonical_runtime_name(detected) != core_backend::canonical_runtime_name(backend_name))
+        return crispasr_session_open_explicit(model_path, detected, n_threads);
     return nullptr;
 }
 

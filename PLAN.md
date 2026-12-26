@@ -2,10 +2,10 @@
 
 Rounds one and two are in HISTORY (25 and 26 December). In this order:
 
-- [ ] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
+- [x] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
   MeloTTS, Parler, CSM (all fixed), Kokoro, KittenTTS, Pokka, Piper, Qwen3-TTS,
-  Chatterbox, Bark, OuteTTS, Zonos, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left:
-  Orpheus; MioTTS lost "twenty dollars" once; Piper says
+  Chatterbox, Bark, OuteTTS, Zonos, CosyVoice3, VoxCPM2 and Orpheus (HISTORY, 26 December).
+  MioTTS says "twenty dollars" right in 7 of 8 seeds, so losing it was chance. Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
@@ -17,9 +17,9 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   memory, 0 errors in 110 words. A voice on the new path is only checked by numbers.
 - [x] **CPU03 — The vocoder of IndexTTS and Confucius4 (P3).** 9.8 s to 2.5 for 5.1 s of audio,
   11.9 to 4.3 for 5.0 s. Checked with a mel spectrogram of synthetic speech, not from text.
-- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
-  the same shared library in a job of its own: 6 to 7 minutes of work after a
-  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+- [x] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** One job instead of
+  three, every test step kept, green on `af13e38c9`.
+
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
 
 - [x] Integrate main `ab9e7f41` into the recovery feature branch while preserving
@@ -97,28 +97,6 @@ report.
   cases. Seven pure output targets pass 53/53 CTests; the old formatter fails
   four new cases (10 assertions). clang-format 18.1.8 passes. Delivery uses one
   combined patch and existing CI, with no extra workflow dispatches.
-
-### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
-
-Rounds one and two are in HISTORY (25 and 26 December). In this order:
-
-- [ ] **TRB01 — Ordinary written text (P1, in progress).** SpeechT5 dropped digits,
-  umlauts, curly quotes and line breaks without a word. Say the same text with
-  numbers, a price, quotes, a dash and a line break through every backend that can
-  run here, in English and German. Where something is missing or the neighbouring
-  words suffer, compare with the original's own text processing before changing
-  ours. **DoD:** a table of backends in HISTORY; every loss fixed or named.
-- [ ] **TRB02 — Backends nobody has read back yet (P1).** VoxCPM2, CosyVoice3, CSM,
-  Confucius4, OmniVoice and IndexTTS: fixed sentences and one text of about 45
-  words, several seeds. Compare sampling defaults with the original's generation
-  config, which was the fault in Parler, MioTTS and ArkTTS. MOSS stays with
-  `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
-- [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
-  model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
-  with a German reference, which needs someone's consent to clone it.
-- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
-  the same shared library in a job of its own: 6 to 7 minutes of work after a
-  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
 
 ### MOSS diarization #767 (2026-12-25, Codex)
 

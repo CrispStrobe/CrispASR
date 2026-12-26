@@ -13,6 +13,7 @@
 #include "core/tada_prompt.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "llama3_rope.h"
 
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -93,6 +94,7 @@ struct tada_hp {
     uint32_t vocab_size = 128256;
     uint32_t max_pos = 131072;
     float rope_theta = 500000.0f;
+    llama3_rope::config rope_scaling;
     float rms_norm_eps = 1e-5f;
 
     // TADA-specific
@@ -192,6 +194,8 @@ struct tada_context {
     ggml_backend_sched_t sched = nullptr;
     std::vector<uint8_t> compute_meta;
 
+    llama3_rope::factors rope_factors;
+
     // KV cache (positive path)
     ggml_context* kv_ctx = nullptr;
     ggml_backend_buffer_t kv_buf = nullptr;
@@ -283,6 +287,7 @@ static void load_metadata(tada_context* c, gguf_context* g) {
     hp.vocab_size = core_gguf::kv_u32(g, "tada.talker.vocab_size", hp.vocab_size);
     hp.max_pos = core_gguf::kv_u32(g, "tada.talker.max_pos", hp.max_pos);
     hp.rope_theta = core_gguf::kv_f32(g, "tada.talker.rope_theta", hp.rope_theta);
+    hp.rope_scaling = llama3_rope::read_config(g, "tada.talker");
     hp.rms_norm_eps = core_gguf::kv_f32(g, "tada.talker.rms_norm_eps", hp.rms_norm_eps);
 
     hp.acoustic_dim = core_gguf::kv_u32(g, "tada.acoustic_dim", hp.acoustic_dim);
@@ -546,6 +551,7 @@ static ggml_cgraph* build_graph_talker_kv(tada_context* c, int n_past, int n_tok
     core_attn::KvSelfAttnParams kvp = {
         n_q, n_kv, hd, n_kv_grp, (int)hp.max_pos, theta, 0.0f, 0.0f, attn_scale, 0.0f, core_attn::GQA_MANUAL_CONT,
     };
+    kvp.rope_freq_factors = c->rope_factors.tensor;
     core_attn::use_view_kv(kvp, core_attn::view_kv_enabled(c->backend, nullptr, false));
     // On the native Vulkan path the F16 KV cache can't be GQA-expanded: Vulkan has
     // no REPEAT f16→f16 pipeline (aborts "Missing op: REPEAT for f16 to f16" on
@@ -2209,6 +2215,10 @@ struct tada_context* tada_init_from_file(const char* path_model, struct tada_con
         delete c;
         return nullptr;
     }
+    if (!c->rope_factors.init(c->hp.rope_scaling, (int)c->hp.head_dim, c->hp.rope_theta, c->backend, "tada")) {
+        tada_free(c);
+        return nullptr;
+    }
 
     // ── Scheduler ──
     ggml_backend_t backends[2] = {c->backend, c->backend_cpu};
@@ -3596,6 +3606,7 @@ void tada_free(struct tada_context* ctx) {
         ggml_backend_buffer_free(ctx->kv_neg_buf);
     if (ctx->kv_neg_ctx)
         ggml_free(ctx->kv_neg_ctx);
+    ctx->rope_factors.free();
     if (ctx->kv_buf)
         ggml_backend_buffer_free(ctx->kv_buf);
     if (ctx->kv_ctx)
