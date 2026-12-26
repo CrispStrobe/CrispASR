@@ -42,14 +42,19 @@ In this order. Other lanes stay with the sessions that hold them.
   `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
   `feat/pokka-tts` and the VoiceStudio roadmap (already on main), nor from
   `publish/moss-ja-767` (its files are published).
-- [ ] **WEB01 — Rounding in the browser (next, claimed 2026-12-26, branch
-  `claude/lucid-gates-0j00hn`).** Since 2026-12-23 `build-wasm.sh` uses ggml's
-  WebAssembly kernels. They cut off the decimals of 8-bit activations, which every
-  other platform rounds. Only Euphon asks for rounding so far (#778).
-  Compare transcripts and logits of Q8_0, Q5_0 and Q4_0 models in Node: plain C,
-  cut off, rounded. Then switch it on for every backend, or record why not.
-  **DoD:** numbers in HISTORY; in the next release no browser model is less accurate
-  than in v0.8.61.
+- [x] **WEB01 — Rounding in the browser (done 2026-12-26, branch
+  `claude/lucid-gates-0j00hn`).** Every CPU backend of the browser build rounds;
+  numbers in HISTORY.
+- [ ] **WEB02 — The same for Q4_1 and Q5_1 (next, claimed 2026-12-26, before the
+  next release).** ggml's switch covers Q8_0 activations only, so Whisper's Q5_1
+  files stay cut off: 16 (tiny.en) and 20 (base.en) of 25 clips with native's text,
+  24 and 23 with a trial kernel that rounds. The change is in the ggml fork:
+  a converter for Q8_1 next to the one for Q8_0, about 50 lines, tested; then
+  the new pin here.
+- [ ] **WEB03 — Memory in the browser (P2).** Kokoro still takes 1.7 GiB for five
+  seconds of speech. Look at its two schedulers of 262,144 nodes and `compute_meta`,
+  then at the three backends with the largest graphs.
+  **DoD:** measured per stage; under 1 GiB, or the reason recorded.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

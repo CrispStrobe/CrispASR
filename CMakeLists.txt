@@ -72,6 +72,11 @@ if (EMSCRIPTEN)
         set(CMAKE_SYSTEM_PROCESSOR wasm)
     endif()
 
+    # ggml's scheduler keeps room for this many tensors per node that move between
+    # devices, times two: 1 GB for 65536 nodes. Elsewhere such memory costs nothing until
+    # it is used; here it counts against the 4 GB. There is one device, so none move.
+    add_compile_definitions(GGML_SCHED_MAX_SPLIT_INPUTS=2)
+
     set(BUILD_SHARED_LIBS_DEFAULT OFF)
 
     set(CMAKE_CXX_STANDARD 17)
