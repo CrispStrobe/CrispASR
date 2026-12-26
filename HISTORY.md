@@ -1,3 +1,10 @@
+## 2026-12-26 — CI: a new test no longer starts the speculation and Mac jobs
+
+Every new C++ test edits `tests/CMakeLists.txt`, and four workflows about other things listed that file: 11 of the last 30
+closed pull requests would have started them for it, 6 of these without any other reason. Nine jobs, one on a Mac, among
+them a real-model run of nine minutes. Their targets are in `tests/spec-probes.cmake` and
+`tests/metal-pipeline-cache.cmake` now, and `tests/test_workflow_triggers.py` keeps it that way.
+
 ## 2026-12-26 — `-t` did nothing for many models on CPUs; Qwen3-TTS twice as fast
 
 - **`-t` / `n_threads` without a GPU.** Many models keep two backends, one for the GPU and one for the CPU, and set the

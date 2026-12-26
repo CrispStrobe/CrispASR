@@ -14,7 +14,7 @@ on:
       - tests/spec-external-probe.cpp
       - tests/fixtures/spec-external-stub.cpp
       - tests/test_spec_external.py
-      - tests/CMakeLists.txt
+      - tests/spec-probes.cmake
       - tools/benchmark_spec_external.py
       - tools/fetch_spec_external_inputs.py
       - .github/workflows/spec-external.yml

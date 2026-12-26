@@ -1023,6 +1023,9 @@ Events and cancellation:
 - Every job waits for its own runner, and a job with `needs:` waits a second
   time. Put checks that take seconds into one job, and add `needs:` only where
   a job uses the result.
+- Do not list `tests/CMakeLists.txt` in a workflow's `paths`: every new test edits it.
+  Put the targets that only this workflow builds into a file of their own, as
+  `tests/spec-probes.cmake`, and list that. `tests/test_workflow_triggers.py` checks this.
 - Jobs without a build that take a minute or two run on `ubuntu-slim`: one CPU, 5 GB
   of memory, in a container, and stopped after 15 minutes. In the first run it started
   after 5 minutes while normal runners took 24. It counts towards the same limit of

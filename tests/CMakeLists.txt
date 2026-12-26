@@ -56,17 +56,7 @@ target_include_directories(test-cohere-spec-fingerprint PRIVATE
 add_test(NAME cohere-spec-fingerprint COMMAND test-cohere-spec-fingerprint)
 set_tests_properties(cohere-spec-fingerprint PROPERTIES LABELS "unit;cohere_v2")
 
-# Opt-in resident benchmark library; no dependency on unrelated backends.
-if(UNIX AND NOT EMSCRIPTEN)
-    add_library(spec-external-probe SHARED EXCLUDE_FROM_ALL spec-external-probe.cpp)
-    target_link_libraries(spec-external-probe PRIVATE cohere_v2 qwen3_asr parakeet)
-    target_compile_features(spec-external-probe PRIVATE cxx_std_17)
-    set_target_properties(spec-external-probe PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-    add_library(cohere-v2-spec-probe SHARED EXCLUDE_FROM_ALL cohere-v2-spec-probe.cpp)
-    target_link_libraries(cohere-v2-spec-probe PRIVATE cohere_v2)
-    set_target_properties(cohere-v2-spec-probe PROPERTIES
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-endif()
+include(spec-probes.cmake)
 
 # ─── Catch2 — unit - test framework(pytest analogue) ──────────────────────────
 #Fetched at configure time; pinned to a specific tag for reproducibility.
@@ -3451,33 +3441,7 @@ catch_discover_tests(test-flash-attn-defaults
 # persistent MTLBinaryArchive cache (PLAN #88 / CrisperWeaver §5.18).
 # Built only with Metal on Apple; runners without a device explicitly skip
 # runtime checks. ────────
-if (APPLE AND GGML_METAL)
-    add_executable(test-metal-pipeline-cache
-        test-metal-pipeline-cache.mm
-    )
-    target_include_directories(test-metal-pipeline-cache PRIVATE
-        ${PROJECT_SOURCE_DIR}/ggml/include
-        ${PROJECT_SOURCE_DIR}/ggml/src/ggml-metal
-    )
-    target_link_libraries(test-metal-pipeline-cache PRIVATE
-        Catch2::Catch2WithMain
-        ggml-metal
-        "-framework Metal"
-        objc
-    )
-    # Match the host C++ standard the rest of the tests use (the
-    # .mm file mixes Catch2 templates + filesystem with Obj-C
-    # frameworks, needs C++17 minimum for <filesystem>).
-    set_target_properties(test-metal-pipeline-cache PROPERTIES
-        OBJCXX_STANDARD 17
-        OBJCXX_STANDARD_REQUIRED ON
-    )
-    catch_discover_tests(test-metal-pipeline-cache
-        TEST_SPEC "[unit]"
-        PROPERTIES LABELS "unit"
-                   SKIP_REGULAR_EXPRESSION "All tests skipped"
-    )
-endif()
+include(metal-pipeline-cache.cmake)
 
 # ─── test_chunk_context — Catch2 unit tests for the energy-minima chunker (issue #89)
 #
