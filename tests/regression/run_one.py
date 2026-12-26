@@ -562,11 +562,19 @@ def transcript_gate(entry: dict, actual: str) -> tuple[bool, list[str]]:
       * space-delimited: WER (invariant to punctuation/case decode ties); CER
         is reported as advisory only. The diff-harness stages catch drift.
       * CJK / no-whitespace: CER (whitespace-split WER is degenerate there).
+    accepted_transcripts lists further complete transcripts, for a model that is
+    undecided between two words. They must match in every word: no tolerance is
+    added to them, unlike a WER allowance, which would let any word be wrong.
     Returns (ok, printable lines).
     """
     expected = entry["expected_transcript"]
     if actual == expected:
         return True, ["\033[32m  PASS\033[0m  (byte-equal)", f"    {actual!r}"]
+    for other in entry.get("accepted_transcripts", []):
+        cer, wer = compute_transcript_metrics(other, actual)
+        if (wer if " " in other.strip() else cer) == 0:
+            return True, ["\033[32m  PASS\033[0m  (accepted alternative)", f"    expected: {expected!r}",
+                          f"    actual:   {actual!r}"]
     tol = entry.get("transcript_tolerance") or {"cer_max": 0.0, "wer_max": 0.0}
     cer, wer = compute_transcript_metrics(expected, actual)
     cer_max = float(tol.get("cer_max", 0.0))
@@ -594,7 +602,8 @@ def validate_exact_diff_transcript(entry: dict) -> None:
 
 def exact_diff_transcript_gate(entry: dict, actual: str) -> tuple[bool, list[str]]:
     """The F16 control always requires zero error against the original target."""
-    return transcript_gate({**entry, "transcript_tolerance": {"cer_max": 0.0, "wer_max": 0.0}}, actual)
+    return transcript_gate({**entry, "accepted_transcripts": [],
+                            "transcript_tolerance": {"cer_max": 0.0, "wer_max": 0.0}}, actual)
 
 
 def verify_transcript_reference(entry: dict, reference: Path, sample: Path,
