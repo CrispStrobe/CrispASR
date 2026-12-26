@@ -35,7 +35,8 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
         ggml_tensor* u = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, heads);
         ggml_tensor* v = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, heads);
         ggml_tensor* mask = with_mask ? ggml_new_tensor_2d(ctx, GGML_TYPE_F32, T, T) : nullptr;
-        const auto part = [&](int i) {
+        // Clang before 16 cannot capture structured bindings by reference
+        const auto part = [&, T = T, heads = heads, D = D](int i) {
             return ggml_view_3d(ctx, qkv, D, heads, T, D * sizeof(float), qkv->nb[1], (size_t)i * d * sizeof(float));
         };
         ggml_tensor* q = ggml_view_2d(ctx, qkv, d, T, qkv->nb[1], 0);
