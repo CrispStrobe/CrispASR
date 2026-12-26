@@ -1,3 +1,27 @@
+## 2026-12-26 — AMX products take 25 to 60% less time, Cohere's encoder a quarter
+
+The AMX kernels for Q8_0, Q4_0 and Q4_1 weights updated the result matrix after every 32 inputs. If its rows
+are 1024, 1280 or 1536 floats long, they compete for the same few places in the L1 cache. ggml now collects
+each 32x32 block separately and copies it once, converts the scale of each input row once instead of once per
+tile, and splits the work evenly when the last rows are few. Four threads on a Xeon with AMX, Q8_0:
+
+| Product (inputs x outputs, rows) | Before | After |
+| --- | ---: | ---: |
+| 768 x 2304, 350 | 0.68 ms | 0.50 ms |
+| 2304 x 768, 350 | 0.69 ms | 0.54 ms |
+| 768 x 1536, 350 | 0.66 ms | 0.34 ms |
+| 1024 x 1024, 98 | 0.25 ms | 0.10 ms |
+
+Cohere Transcribe 2 Nano, four long clips, five alternating rounds, best round: encoder 1318 → 1003 ms,
+everything 1731 → 1415 ms. The 2B model, two clips, three rounds: 3511 → 2364 ms. Tokens and log probabilities
+are identical. The K types (Q4_K to Q6_K) are not faster; a first version made Q4_K 5% slower and was changed.
+
+`test-amx-mul-mat` compares all six types with the portable code. It found an older bug: with 32 inputs and at
+least 32 rows, a product added to whatever the output held before.
+
+The nightly test of Granite Speech 4.1 now accepts "but what you can do" besides "ask what you can do": the
+Q4_K model is undecided there and the CPU decides. Any other difference still fails.
+
 ## 2026-12-25 — Mel features three times faster, same bits
 
 `core_mel` multiplied every frame by the full mel filterbank, about 98% of it zeros. It now skips the zeros on
