@@ -26,6 +26,11 @@ Spoken and read back, English and German: Kokoro, KittenTTS, Piper and Pokka had
 Piper says "dollar twenty", which is espeak's reading and also the original's. The usual sentences read back as
 before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
 
+**Parler and CSM** know digits and quotation marks but babbled over them ("It Akhanaridi uh uh in nineteen eighty
+four"): with typographic quotes, a dash and 7:30 every one of 6 and 6 takes was wrong. Parler now gets the words, as
+in the original's demo, and CSM also commas for quotes, colons and dashes: 6 of 6 and 7 of 8 takes read back right.
+Clock times are read as times: "seven oh five", "sieben Uhr dreißig".
+
 `--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
 model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
 server too. German BananaMind: 1 error in 102 words.

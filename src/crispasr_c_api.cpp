@@ -11855,6 +11855,8 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         // Parler outputs 44.1 kHz mono.
         // Temperature/seed set at open time or via set_temperature/set_tts_seed
         int n44 = 0;
+        parler_tts_set_language(s->parler_tts_ctx,
+                                (!s->target_language.empty() ? s->target_language : s->source_language).c_str());
         float* pcm44 = parler_tts_synthesize(s->parler_tts_ctx, text, &n44);
         if (!pcm44 || n44 <= 0) {
             if (pcm44)

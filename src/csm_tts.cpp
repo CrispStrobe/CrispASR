@@ -27,6 +27,7 @@
 #include "core/conv.h"
 #include "core/bpe.h"
 #include "core/ffn.h"
+#include "core/written_text.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -1486,7 +1487,8 @@ extern "C" float* csm_tts_synthesize_with_reference(struct csm_tts_context* ctx,
     std::vector<int32_t> text_tokens;
     {
         csm_bench_stage _b("tokenize");
-        text_tokens = tokenize_text(m, std::string(text));
+        // It speaks nonsense in the place of quotation marks, colons and dashes. English only.
+        text_tokens = tokenize_text(m, core_written_text::commas_only(core_written_text::read_out(text, "en")));
     }
     if (text_tokens.empty()) {
         fprintf(stderr, "csm_tts: empty text after tokenization\n");

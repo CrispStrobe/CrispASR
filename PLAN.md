@@ -3,9 +3,10 @@
 Rounds one and two are in HISTORY (25 and 26 December). In this order:
 
 - [ ] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
-  MeloTTS, Kokoro, KittenTTS, Piper and Pokka (HISTORY, 26 December). Left: Qwen3-TTS,
-  MioTTS, Bark, Chatterbox, Parler, Zonos, OuteTTS and Orpheus, and Piper's "$20" as
-  "dollar twenty", which the original says too.
+  MeloTTS, Parler, CSM (all fixed), Kokoro, KittenTTS, Pokka, Piper, Qwen3-TTS,
+  Chatterbox, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left: Zonos, OuteTTS,
+  Orpheus; Bark and MioTTS each lost "twenty dollars" or a word once; Piper says
+  "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
   rights to a voice has to run them; OmniVoice needs its licence accepted.

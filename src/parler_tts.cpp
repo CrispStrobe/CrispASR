@@ -32,6 +32,7 @@
 #include "core/dac_decoder.h"
 #include "core/gguf_loader.h"
 #include "core/sentencepiece.h"
+#include "core/written_text.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/attention.h"
 #include "core/crispasr_env.h"
@@ -238,6 +239,7 @@ struct parler_tts_context {
     std::vector<float> enc_hidden; // (T_desc, d_model) flat
     int enc_T = 0;                 // number of tokens in cached encoding
     bool enc_cached = false;
+    std::string language; // of the text
 
     // Cached cross-attention KV per decoder layer
     // These are computed once from enc_hidden and stored in model.dec_layers[i].cross_k/v_cache
@@ -1154,7 +1156,13 @@ float* parler_tts_synthesize(struct parler_tts_context* ctx, const char* text, i
     int32_t* codes;
     {
         parler_tts_bench_stage _bs("ar_decode");
-        codes = parler_tts_synthesize_codes(ctx, text, &n_codes);
+        // Digits and typographic punctuation make it babble. The original's demo spells out numbers too.
+        const std::string& lang = ctx->language;
+        const bool numbers =
+            lang.empty() || lang == "auto" || lang.compare(0, 2, "en") == 0 || core_written_text::is_german(lang);
+        const std::string words =
+            numbers ? core_written_text::read_out(text, lang) : core_written_text::plain_punctuation(text);
+        codes = parler_tts_synthesize_codes(ctx, words.c_str(), &n_codes);
     }
     if (!codes || n_codes <= 0)
         return nullptr;
@@ -2260,6 +2268,11 @@ void parler_tts_set_n_threads(struct parler_tts_context* ctx, int n_threads) {
 void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperature) {
     if (ctx)
         ctx->params.temperature = temperature;
+}
+
+void parler_tts_set_language(struct parler_tts_context* ctx, const char* language) {
+    if (ctx)
+        ctx->language = language ? language : "";
 }
 
 void parler_tts_set_seed(struct parler_tts_context* ctx, uint64_t seed) {
