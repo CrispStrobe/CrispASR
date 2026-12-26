@@ -272,6 +272,14 @@ using IsMatmulWeight = bool (*)(const char* tensor_name, void* user);
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked = nullptr, bool prefer_amx = false);
 
+// Q8_0 copies of the F32 and F16 matrices in `slots`, for models published with an unquantized encoder; each slot
+// then points to its copy. In ggml's packed layout where the host has one for Q8_0. A 1x1 convolution kernel,
+// ne = (1, in, out), becomes the matrix (in, out). Same condition as for load_weights_repack(): only matrix products
+// may read them, as first operand. Leaves alone what is on another backend, already quantized, or has rows that do not
+// divide by 32. Returns how many it converted; free `buf` and then `ctx`.
+int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t cpu_backend, bool prefer_amx,
+                         int n_threads, ggml_context*& ctx, ggml_backend_buffer_t& buf);
+
 // A packed second copy of `src`, for a weight that mat-muls share with another op.
 // A tied LM head is the usual case: the token embedding is read by GET_ROWS, so
 // load_weights_repack() has to leave it plain. Returns null when `src` is not a 2-D

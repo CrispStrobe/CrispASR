@@ -10,6 +10,8 @@
 #include "ggml-metal.h"
 #endif
 
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -20,6 +22,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 
 // core_cpu_backend:: is used unconditionally below (the zero-copy CPU mmap
@@ -1439,6 +1442,78 @@ ggml_tensor* packed_copy(const ggml_tensor* src, ggml_backend_t cpu_backend, boo
     ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     ggml_backend_tensor_set(t, src->data, 0, ggml_nbytes(src));
     return t;
+}
+
+int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t cpu_backend, bool prefer_amx,
+                         int n_threads, ggml_context*& ctx, ggml_backend_buffer_t& buf) {
+    ctx = nullptr;
+    buf = nullptr;
+    if (!core_cpu_backend::is_cpu(cpu_backend))
+        return 0;
+    struct Job {
+        ggml_tensor** slot;
+        ggml_tensor* copy;
+    };
+    std::vector<Job> jobs;
+    for (ggml_tensor** slot : slots) {
+        const ggml_tensor* t = slot ? *slot : nullptr;
+        if (!t || !t->data || !t->buffer || !ggml_backend_buffer_is_host(t->buffer) || !ggml_is_contiguous(t) ||
+            (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_F16))
+            continue;
+        const bool kernel = ggml_n_dims(t) == 3 && t->ne[0] == 1;
+        if ((ggml_n_dims(t) == 2 || kernel) && t->ne[kernel ? 1 : 0] % ggml_blck_size(GGML_TYPE_Q8_0) == 0)
+            jobs.push_back({slot, nullptr});
+    }
+    if (jobs.empty())
+        return 0;
+    ctx = ggml_init({/*.mem_size=*/ggml_tensor_overhead() * (jobs.size() + 1), /*.mem_buffer=*/nullptr,
+                     /*.no_alloc=*/true});
+    if (!ctx)
+        return 0;
+    ggml_backend_buffer_type_t buft = repack_enabled() ? repack_buft(prefer_amx) : nullptr;
+    for (Job& j : jobs) {
+        const ggml_tensor* t = *j.slot;
+        const int d = t->ne[0] == 1 ? 1 : 0;
+        j.copy = ggml_new_tensor_2d(ctx, GGML_TYPE_Q8_0, t->ne[d], t->ne[d + 1]);
+        ggml_format_name(j.copy, "%s (q8_0)", ggml_get_name(t));
+        if (buft && !buft_accepts(buft, GGML_TYPE_Q8_0, j.copy->ne[0], j.copy->ne[1]))
+            buft = nullptr;
+    }
+    buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft ? buft : core_cpu_backend::buffer_type());
+    if (!buf) {
+        ggml_free(ctx);
+        ctx = nullptr;
+        return 0;
+    }
+    ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+    ggml_quantize_init(GGML_TYPE_Q8_0);
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        std::vector<float> f32;
+        std::vector<uint8_t> q8;
+        for (size_t i = next++; i < jobs.size(); i = next++) {
+            const ggml_tensor* t = *jobs[i].slot;
+            ggml_tensor* copy = jobs[i].copy;
+            const float* src = (const float*)t->data;
+            if (t->type == GGML_TYPE_F16) {
+                f32.resize((size_t)ggml_nelements(t));
+                ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data, f32.data(), ggml_nelements(t));
+                src = f32.data();
+            }
+            q8.resize(ggml_nbytes(copy));
+            ggml_quantize_chunk(GGML_TYPE_Q8_0, src, q8.data(), 0, copy->ne[1], copy->ne[0], nullptr);
+            ggml_backend_tensor_set(copy, q8.data(), 0, q8.size());
+        }
+    };
+    std::vector<std::thread> threads;
+    for (int i = 1; i < std::min<int>(n_threads, (int)jobs.size()); i++)
+        threads.emplace_back(work);
+    work();
+    for (std::thread& t : threads)
+        t.join();
+    for (const Job& j : jobs)
+        *j.slot = j.copy;
+    return (int)jobs.size();
 }
 
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,

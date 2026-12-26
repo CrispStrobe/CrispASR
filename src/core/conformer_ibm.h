@@ -34,6 +34,14 @@
 
 namespace core_conformer_ibm {
 
+// A 1x1 convolution as a matrix product. The kernel is (1, in, out), or the matrix (in, out) after
+// core_gguf::quantize_matrices_q8(), which a packed layout does not allow to reshape.
+static inline ggml_tensor* pointwise(ggml_context* ctx0, ggml_tensor* kernel, ggml_tensor* x) {
+    if (ggml_n_dims(kernel) == 3)
+        kernel = ggml_reshape_2d(ctx0, kernel, kernel->ne[1], kernel->ne[2]);
+    return ggml_mul_mat(ctx0, kernel, x);
+}
+
 // FFN module (Macaron half-step): LayerNorm → up → SiLU → down. Both
 // FFN1 and FFN2 use this — caller picks the per-block weights.
 //
@@ -160,8 +168,7 @@ static inline bool run_conv_module(std::vector<uint8_t>& compute_meta, ggml_back
         cur = ggml_add(ctx0, cur, norm_b);
 
     if (up_w) {
-        int in_ch = (int)up_w->ne[1], out_ch = (int)up_w->ne[2];
-        cur = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, up_w, in_ch, out_ch), cur);
+        cur = pointwise(ctx0, up_w, cur);
         if (up_b)
             cur = ggml_add(ctx0, cur, up_b);
     }
@@ -189,8 +196,7 @@ static inline bool run_conv_module(std::vector<uint8_t>& compute_meta, ggml_back
     cur = ggml_silu(ctx0, cur);
 
     if (down_w) {
-        int in_ch = (int)down_w->ne[1], out_ch = (int)down_w->ne[2];
-        cur = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, down_w, in_ch, out_ch), cur);
+        cur = pointwise(ctx0, down_w, cur);
         if (down_b)
             cur = ggml_add(ctx0, cur, down_b);
     }

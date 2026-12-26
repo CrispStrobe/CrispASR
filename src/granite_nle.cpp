@@ -1009,9 +1009,7 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
             if (b.conv_norm_b)
                 x = ggml_add(ctx0, x, b.conv_norm_b);
             if (b.conv_up_w) {
-                int in_ch = (int)b.conv_up_w->ne[1];
-                int out_ch = (int)b.conv_up_w->ne[2];
-                x = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, b.conv_up_w, in_ch, out_ch), x);
+                x = core_conformer_ibm::pointwise(ctx0, b.conv_up_w, x);
                 if (b.conv_up_b)
                     x = ggml_add(ctx0, x, b.conv_up_b);
             }
@@ -1041,9 +1039,7 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
             x = ggml_silu(ctx0, x);
 
             if (b.conv_down_w) {
-                int in_ch = (int)b.conv_down_w->ne[1];
-                int out_ch = (int)b.conv_down_w->ne[2];
-                x = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, b.conv_down_w, in_ch, out_ch), x);
+                x = core_conformer_ibm::pointwise(ctx0, b.conv_down_w, x);
                 if (b.conv_down_b)
                     x = ggml_add(ctx0, x, b.conv_down_b);
             }
