@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include "thread_object.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -132,8 +133,10 @@ static inline void fft_mixed_radix_r2c(float* in, int N, float* out) {
 // a correct N-point real DFT (matches the reference transform the callers'
 // mel filterbanks were built for) instead of the heap-overrunning radix-2.
 static inline void fft_nonpow2_r2c(const float* in, int N, float* out) {
-    static thread_local std::vector<float> mr_in;
-    static thread_local std::vector<float> mr_out;
+    static thread_local core_tls::object<std::vector<float>> tls_mr_in;
+    std::vector<float>& mr_in = *tls_mr_in;
+    static thread_local core_tls::object<std::vector<float>> tls_mr_out;
+    std::vector<float>& mr_out = *tls_mr_out;
     if ((int)mr_in.size() < 4 * N)
         mr_in.assign((size_t)4 * N, 0.0f);
     if ((int)mr_out.size() < 8 * N)
@@ -158,8 +161,10 @@ static inline void fft_radix2(float* in, int N, float* out) {
         return;
     }
     // Thread-local scratch for the in-place transform.
-    static thread_local std::vector<float> scratch_re;
-    static thread_local std::vector<float> scratch_im;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_re;
+    std::vector<float>& scratch_re = *tls_scratch_re;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_im;
+    std::vector<float>& scratch_im = *tls_scratch_im;
     if ((int)scratch_re.size() < N)
         scratch_re.resize((size_t)N);
     if ((int)scratch_im.size() < N)
@@ -183,8 +188,10 @@ static inline void fft_radix2_wrapper(const float* in, int N, float* out) {
         fft_nonpow2_r2c(in, N, out);
         return;
     }
-    static thread_local std::vector<float> scratch_re;
-    static thread_local std::vector<float> scratch_im;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_re;
+    std::vector<float>& scratch_re = *tls_scratch_re;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_im;
+    std::vector<float>& scratch_im = *tls_scratch_im;
     if ((int)scratch_re.size() < N)
         scratch_re.resize((size_t)N);
     if ((int)scratch_im.size() < N)

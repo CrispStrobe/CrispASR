@@ -20,6 +20,264 @@ Read back: Orpheus 1 error in 110 words and 1 in 202 on two texts of 101 words (
 prices, quotes and times right in 6 of 6; TADA 1B 3 in 220 and 1 in 303 (4 and 1 before). Not run: TADA 3B, the
 Kartoffel models, any GPU.
 
+## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
+
+- A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
+  Linux and macOS back that with memory only when it is written to; Windows and the browser count it at once. It now
+  takes blocks that double as they are needed, 7 MiB for the same size (ggml #14, pin `1cca5ab9`). This covers the
+  schedulers of all models, MOSS-TTS-Local's of 262,144 nodes among them.
+- Peak address space: Whisper base 945 → 554 MiB, Moonshine tiny 615 → 224, Parakeet v3 1293 → 1098. The texts are the
+  same, and the audio of Kokoro and KittenTTS is the same to the bit.
+- The browser build no longer limits the scheduler to 2 tensors per node (`GGML_SCHED_MAX_SPLIT_INPUTS`). Kokoro's
+  44-second paragraph peaks at 813 MiB there instead of 919, with the same audio (Node, one thread).
+- Not measured on Windows or with a GPU.
+## 2026-12-26 — Parakeet and Canary on a CPU: five minutes of audio in 21 instead of 53 s, 1.0 instead of 4.7 GB
+
+parakeet-tdt-0.6b-v3 Q4_K on 4 vCPUs with AVX-512, the whole command:
+
+| audio | before | after |
+|---|---|---|
+| 11 s | 1.45 s, 704 MB | 1.33 s, 572 MB |
+| 60 s | 5.2 s, 1.4 GB | 3.6 s, 0.6 GB |
+| 300 s | 53.4 s, 4.7 GB | 20.8 s, 1.0 GB |
+
+- `core/cpu_relpos_attention.h`: the attention with relative positions as one operation. The graph built a table of T x (2T-1)
+  position scores per head, of which each query needs T, and copied, scaled, centred and converted it. The operation takes 40
+  queries at a time: scores, softmax and values stay in the cache (44 to 8 s of the five minutes).
+- `core/cpu_conv_subsampling.h`: the convolutions at the input without im2col, which wrote the input out nine times.
+- `core/cpu_softmax.h` picks AVX2 or AVX-512 at run time (10 times as fast), also for Mel-Band RoFormer.
+
+The texts are the same but for one comma in the five minutes. The operations are in every model with `core/fastconformer.h`'s
+blocks: Parakeet, Canary, Canary-CTC, Canary-Qwen, LFM2-Audio. `CRISPASR_FC_CPU_OPS=0` keeps the old graph.
+
+The same attention in the models with a copy of the block. They split long audio themselves, so the table was smaller:
+
+| Q4_K, 60 s of audio | before | after |
+|---|---|---|
+| Cohere Transcribe | 12.3 s | 8.3 s (with the matrices packed for AMX; 10.1 s without) |
+| Nemotron 3.5 ASR | 5.1 s, 300 s: 23.8 s | 4.8 s, 300 s: 20.0 s |
+| FireRedASR 2 | 31.4 s | 27.7 s, with the decoder below 18.5 s |
+| wav2vec2, HuBERT (also the time alignment) | 16.3 s | 9.7 s |
+
+Parakeet packs its feed-forward matrices for AMX too (the encoder 10-15 % faster), on other CPUs neither does: `CPU_REPACK` was
+not faster. Nemotron's text differs in punctuation and once in two words. That is rounding: the old graph with its input
+scaled by 1 + 2e-7 moves the encoder's output as much (1.2 % of its size, either way) and loses the same two words.
+
+FireRedASR's decoder is written by hand, and its loops ran without AVX: of 11 s outside the matrix products, cross attention
+took 7. `core/cpu_packed_attention.h` packs the encoder's keys and values once per head and sends all beams through them
+together; the attention over the growing history and the GELU (`core/cpu_gelu.h`) got vector forms chosen at run time.
+wav2vec2 has the attention without positions (`plain_attention`), and its seven convolutions no longer gather all their
+inputs into one table first (`PackedConvs::conv1d_strided`).
+
+## 2026-12-26 — Supertonic: the text encoder 15 times as fast on a CPU
+
+9.8 s of speech on 4 vCPUs: 2.75 to 1.85 s. The text encoder (290 to 20 ms) multiplies with `core/cpu_linear.h` and
+`core/cpu_gemm.h`; the ConvNeXt blocks of the flow (945 to 760 ms per part) use the row-wise convolution and GELU of
+`core/cpu_convnext.h`, which can now repeat the first and the last frame and picks AVX2 or AVX-512 for the GELU at run time
+(6 times as fast as before, same results). The samples differ by at most 3 of 32,768.
+`CRISPASR_SUPERTONIC_CPU_OPS=0` keeps ggml's operations.
+
+## 2026-12-26 — FireRedVAD 18 times as fast on CPUs without a BLAS
+
+10.5 minutes of audio on 4 vCPUs: 24.8 to 1.3 s for the whole command, 417 to 326 MB, the same 81 boundaries.
+`core/cpu_linear.h` takes the tiles of `core/cpu_gemm.h` where neither Accelerate nor OpenBLAS is built in. The filters over time
+run over all channels of a frame at once, on every platform.
+
+## 2026-12-26 — OuteTTS 1.7 times as fast on CPUs; how accurate packed weights are
+
+- **OuteTTS 0.3 1B Q8_0**, one sentence on 4 vCPUs: 15 to 9 s, its matrices go to ggml's packed layout.
+  Read back with Qwen3-ASR over three seeds: 64 wrong words of 636 before, 80 now. English 5 and 16 of 330, German 59 and
+  64 of 306; three of the six runs got better, three worse. A few sentences that go wrong as a whole make up most of it.
+  `CRISPASR_GGUF_REPACK=0` restores the plain layout.
+- **Packed products are as accurate as plain ones.** Against exact products of the same quantized weights the relative error
+  is the same to four digits for Q8_0, Q4_0 and Q4_K, on AVX2, AVX-512 and AMX, with 1 to 32 columns and an outlier in each.
+  The samples still change, because the rounding does, and with a sampled voice another word can come out.
+
+## 2026-12-26 — Source separation, voice conversion and seven voices faster on CPUs without Accelerate
+
+Several models with hand-written CPU code called Accelerate's matrix product on Macs and ran plain loops elsewhere. They now
+share `core/cpu_gemm.h`: Accelerate, or our tiles for AVX-512, AVX2 and NEON. One thread does 25 billion multiply-adds per second
+and more with it, the loops did 2. 4 vCPUs, whole command, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| Mel-Band RoFormer F16, vocals of 11 s of audio | not done after 500 s | 43 s |
+| HTDemucs Q4_K, stems of 11 s of audio | 120–124 s | 10.8 s |
+| MeanVC 2 Q4_K, 1.6 s of speech (conversion alone) | 2.1 s | 0.25 s |
+| Piper en_US lessac medium, 9 s of speech | 4.3–4.5 s | 0.9 s |
+| MeloTTS en v2, 9 s of speech | 6.0–6.4 s | 3.3–3.4 s |
+| FastPitch Q8_0, 12 s of speech | 3.9–4.1 s | 1.8–2.0 s |
+| BananaMind en Q8_0, 12 s of speech | 2.1–2.5 s | 1.2–1.3 s |
+| Kokoro Q8_0, 8 s of speech | 8.9–9.8 s | 5.6–5.8 s |
+| SpeechT5 F16, 5 s of speech | 1.1–1.2 s | 0.9 s |
+
+- **HTDemucs**: with the matrix product alone 18 s and the same samples. Its fused ggml graph is faster still (53 s of audio:
+  54 against 84 s, 0.8 GiB both), so it is the default now without Accelerate. The stems differ from those of the old path by
+  ten 16-bit steps at most (72 dB). `CRISPASR_HTDEMUCS_GGML=0` brings the old path back.
+- **Mel-Band RoFormer**: products, softmax and GELU in SIMD, the mask estimator and the band split on all threads. Builds
+  with OpenBLAS had fast products already. Its fused graph (`CRISPASR_MELBAND_FUSED=1`) takes 34 s but 2.4 GB instead of 0.8,
+  so it stays off on CPUs. Both paths agree within one 16-bit step.
+- **MeanVC 2**: products, and the inverse STFT of `core/istft.h`, which every Vocos model shares. 76 dB to the old output.
+- **Piper**: 80 % of the time was in the WaveNets of its flow, plain loops on every platform, Macs included. Now they
+  use the tiled convolution (`conv1d_same`): 1.2 to 0.045 s per sentence.
+- **MeloTTS**: 90 % is the vocoder. ggml transposed every input, gathered the taps of every frame and transposed back.
+  `core/cpu_conv1d_op.h` puts our convolution into the graph, which reads the tensors as they are: 2.6 to 1.25 s for 5 s of
+  speech at 44.1 kHz. Piper and OpenVoice 2 use it too (`CRISPASR_PACKED_CONV=0`: ggml's operations).
+- **FastPitch, BananaMind, SpeechT5** share `core/hifigan.h`, which now keeps activations as (C, T) on a CPU and uses the
+  same operation. They also need 35 to 50 MB less: the tiles replace the F32 copies of the kernels.
+- **Kokoro**: the same in its generator and AdaIN blocks, plus AdaIN (`core/cpu_adain.h`) and Snake as single operations.
+  100 MB less. With each stage run once (below) as well, 9 s of speech take 1.5 instead of 6.1 s, 566 instead of 783 MB.
+- The speech differs from before by a few 16-bit steps at most (83 to 93 dB). Kokoro's differs more (43 dB): rounding of
+  F0 adds up in the phase of the harmonics. With the F0 of the old path it is one step.
+- Silero's language detector and parts of F5-TTS and OpenVoice 2 use the matrix product as well; not measured.
+
+## 2026-12-26 — Parakeet twice and Nemotron 3.5 five times as fast on CPUs without Accelerate
+
+The text decoder of both (LSTM and joint network) ran as plain loops wherever Apple's Accelerate is missing, so on every
+Linux and Windows CPU. Its ggml graphs existed, but only Phonon-2 and GPUs used them. Now every CPU with AVX2 and F16C or
+NEON does. 4 vCPUs, whole command, Q4_K, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| Parakeet TDT 0.6B v3, 11 s of audio | 1.6–1.8 s | 0.9–1.0 s |
+| Parakeet TDT 0.6B v3, 53 s of audio | 6.4–6.7 s | 2.9–3.6 s |
+| Parakeet, 53 s, encoder in windows | 6.5–7.7 s | 3.1–3.7 s |
+| Nemotron 3.5 ASR 0.6B, 11 s of audio | 3.5 s | 1.0 s |
+| Nemotron 3.5 ASR 0.6B, 53 s of audio | 16.7–17.3 s | 3.0–4.0 s |
+
+- 240 LibriSpeech clips: Parakeet 318 to 118 s, all texts the same. Nemotron 790 to 107 s, 174 and 173 word errors of
+  5233, nine texts differ.
+- `CRISPASR_PARAKEET_GGML_DECODE=0` and `CRISPASR_NEMOTRON_GGML_DECODE=0` bring the loops back.
+- A decoder with one LSTM layer crashed in these graphs: the state of the missing second layer was written to a tensor
+  without memory. `tests/test-rnnt-ggml.cpp` compares the graphs with the formulas, with one layer and with two.
+- **Gemma 4 E2B Q4_K**: packed weights, 11 s of audio 5.8 to 5.1 s, 53 s 29.3 to 24.9 s, the same texts, 0.04 GiB more.
+
+## 2026-12-26 — VoxCPM2 reads a reference voice about three times as fast on CPUs
+
+The audio encoder keeps the channels contiguous now, like the decoder: 11 s of reference 3.1–4.1 to 1.2 s (4 vCPUs). Its
+strided convolutions are one matrix product each. Largest difference to the separate reference encoder: 3.7e-5, before
+3.4e-5. `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` restores the old order for both.
+
+## 2026-12-26 — Granite Speech's encoder in Q8_0 on CPUs; Chatterbox a third faster
+
+- **Granite Speech 3.3.** The published Q4_K files keep the encoder in F32, 1.6 GB. On CPUs its matrices are converted to
+  Q8_0 while loading, if the LLM is quantized (`CRISPASR_GRANITE_ENC_Q8=0`: not). 4 vCPUs, whole command: 11 s of
+  audio 7.5 to 6.4 s, 44 s of audio 20.1 to 14.6 s. Word errors on 240 LibriSpeech clips: 4.17 % before, 4.03 % now, nine
+  texts differ. Memory 4.49 to 4.98 GiB at the peak, because the file stays mapped.
+- **Chatterbox v3, Q8_0**, 4 vCPUs, 4.2 s of speech, whole synthesis 9.6–9.9 to 6.5–6.7 s:
+  packed weights (LLM 48 to 27 ms per token), the passes with and without text as one batch of two (31 to 25–27 ms, measured
+  later under more load), the Mish activation as one operation (flow 460 to 425 ms per step) and the vocoder below.
+- Rounding alone changes Chatterbox's samples: scaling the input of the old Mish by 1 + 1.2e-7 moves the audio as far (14 dB)
+  as the new one does (11 dB), with the same distance of the spectra, 0.7 dB. With the F16 file both are 0.07 dB.
+- The packed weights lose no accuracy: fed the same 124 tokens, Chatterbox's logits (spread 3.7) are 0.034 away from those
+  of the same weights in F16 with the old settings and 0.038 with the new ones; the probabilities of the next token
+  differ by 0.86 % and 0.90 %. Read back with Qwen3-ASR, old and new: English
+  0 and 2 wrong words of 330 (three seeds), German 9 and 16 of 1311 (13 seeds), in 9 and 13 of 103 sentences. Most are the same
+  two places in both, "pflanzt Tomaten" heard as "pflanzte" and "ihre Koffer" as "ihr Koffer". More in this sample with the
+  new path, too few to tell from chance.
+- **A CPU taken for a GPU.** Without a GPU, `crispasr_init_gpu_backend()` returns a CPU backend of its own, so
+  `backend != backend_cpu` was true and Chatterbox, Nemotron, the Nemotron 3 diarizer, VibeVoice and others took their GPU paths
+  unless started with `-ng`. `core_cpu_backend::gpu_or_cpu()` keeps the one CPU backend. Nemotron: same text, no
+  measurable difference in time.
+
+## 2026-12-26 — Vocoder of CosyVoice 3 three times as fast on CPUs, Chatterbox's on by default
+
+4 vCPUs, 5 s of speech, time of the vocoder:
+
+| | SIMD path before | SIMD path now | ggml path |
+|---|---|---|---|
+| CosyVoice 3, AVX-512 | 1.59–1.66 s | 0.55–0.56 s | 0.81 s |
+| CosyVoice 3, AVX2 | not measured | 0.71 s | 0.95 s |
+| Chatterbox v3, AVX-512 | 1.32–1.39 s | 0.51 s | 0.66–0.68 s |
+| Chatterbox v3, AVX2 | not measured | 0.59 s | 0.68–0.69 s |
+
+- 86 % of the time was in our own convolution (`core/cpu_packed_conv1d.h`). It added everything into one register, so each
+  addition waited for the one before. Now it computes 8 frames of 48 channels at once (AVX2: 5 of 16, ARM64: 4 of 16),
+  each value still in the order of the scalar loop: 44 to 78 before, 187 to 213 billion multiply-adds per second now, and the
+  same bits. New test with sizes that reach these tiles. The ARM code gives the same bits in an emulator, its speed is
+  not measured.
+- Chatterbox had this path off, because it was 5 % slower than ggml on a Xeon. That no longer holds, so it is on with
+  AVX2 and AVX-512. Its audio differs from the ggml path by one 16-bit step at most.
+- CosyVoice 3 computed the same 144 sines and cosines for every STFT frame, and each sine of its source signal 480
+  times. Its Snake activation is one operation instead of six; it moves the audio by one 16-bit step at most (93 dB).
+- `CRISPASR_SCHED_PROFILE` works for CosyVoice 3.
+
+## 2026-12-26 — Beam search 2 to 4 times as fast in the backends with one cache for all beams
+
+4 vCPUs, `-bs 5`, whole command, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| Qwen3-ASR 0.6B Q4_K, 11 s of audio | 10.3–11.1 s | 4.2–4.4 s |
+| Qwen3-ASR 0.6B Q4_K, 44 s of audio | 63 s | 17–18 s |
+| Granite Speech 3.3 2B Q4_K, 11 s of audio | 31–33 s | 17–18 s |
+
+- Before, every beam decoded its whole text again for every word. Now it decodes one word: the cache of the others is
+  copied out after they were decoded and back when the beam's turn comes. On a GPU, where copying would need a transfer,
+  only the words after those that two beams share are decoded again.
+- Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe, Qwen3-ASR and Voxtral use this
+  code; only the two in the table were measured. All of them take one beam by default. `CRISPASR_BEAM_FULL_REPLAY=1`
+  brings back the old way.
+- The text is the same except for two punctuation marks in the 44 s clip ("you," became "you;"). In Qwen3-ASR the logits of
+  all 130 passes of the 11 s clip are, bit for bit, those of decoding each text one word at a time. The old way decoded many words
+  at once, which rounds differently. Not checked at that level for Granite.
+- `replay_fn` now gets the position of the first word it is handed, not always the end of the prompt. MOSS-Transcribe-Diarize
+  counted its repetition penalty from there and takes the whole text now.
+
+## 2026-12-26 — Translators with beams 3 to 5 times as fast on CPUs
+
+4 vCPUs, English to German (Opus-MT: German to English), the time of the translation without loading, same text before
+and after:
+
+| | Before | Now |
+|---|---|---|
+| M2M-100 418M Q8_0, 5 beams (default), 41 / 206 characters | 1.6 / 4.9 s | 0.5 / 1.6 s |
+| Opus-MT Q8_0, its default beams, 48 / 224 characters | 0.21 / 0.73 s | 0.07 / 0.28 s |
+| MADLAD 3B Q4_K, 4 beams, 41 characters | 9.4 s | 2.5 s |
+
+- All beams go through one graph per word, which reads every weight matrix once instead of once per beam; in the
+  cross-attention a beam is just another query. The self-attention cache has a slot per beam (`core/kv_slots.h`). MADLAD
+  even replayed each beam's whole text for every word. CPUs only; `CRISPASR_M2M100_BATCH_BEAM=0` and
+  `CRISPASR_T5_BATCH_BEAM=0` for the old way. WMT21 shares the code of M2M-100, not measured.
+- M2M-100 and Opus-MT also got packed weights. MADLAD did not: 10 % per translation, but a second more at every start.
+- 16 sentences, 7 language pairs, 1 to 8 beams: 15 translations are the same. One Japanese sentence changed, to the
+  better one ("until then" instead of "after that"), through the rounding of the packed weights, not through the shared graph.
+- Tried and dropped: a vectorized log-sum-exp for the beam scores. On a generic x86-64 build it took 0.96 instead of
+  0.64 ms per beam, with AVX-512 0.52.
+
+## 2026-12-26 — CosyVoice 3 and VoxCPM2 up to twice as fast on CPUs
+
+4 vCPUs (AVX-512 VNNI, AMX), Q4_K and Q8_0 files, whole command including the start:
+
+| | Before | `CPU_REPACK` | AMX (default) |
+|---|---|---|---|
+| CosyVoice 3, 5.4 s of speech | 16.2 s | 9.3 s | 8.2 s |
+| – flow, ten steps | 10.0 s | 5.2 s | 3.8 s |
+| – speech LLM | 3.1 s | 1.6 s | 1.8 s |
+| VoxCPM2, 4.8 s of speech | 16.1 s | 10.9 s | 9.2 s |
+| – flow, per step | 357–363 ms | 204–222 ms | 174 ms |
+| – audio decoder | 2.3–2.5 s | 1.0 s | 1.0 s |
+| Granite Speech 3.3 2B, 11 s of audio | 8.1 s | 7.4 s | 6.7 s |
+| Granite Speech 3.3 2B, 44 s of audio | 19.8 s | 19.9 s | 18.7 s |
+
+- The matrices of the transformer blocks go to ggml's packed layouts. That is all Granite Speech got; its encoder,
+  unquantized in this file, takes half the time. Peak memory: CosyVoice 3 0.96 to 1.00 GiB, VoxCPM2 2.39 to 2.30, Granite
+  Speech 40 MiB more.
+- CosyVoice 3's flow, three changes, on CPUs only (`CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0` for the old ones):
+  - It rotates the first 64 of 1024 channels by position. ggml computes a sine and a cosine for every channel pair of the
+    tensor, turned or not: 250 of 995 ms per step. It gets the first head only now. Bit-identical.
+  - The position convolutions gave the windows (3 MB) to the matrix product as first operand, which is read again for
+    every few output channels. The kernels come first now, and four copies per group are gone. Bit-identical.
+  - Mish as one vectorized operation (`core/cpu_mish.h`), closer to the exact function than the `expf()` and `tanhf()` it
+    replaces.
+- VoxCPM2: the last flow layer computes the four rows that are read; the audio decoder keeps the channels contiguous (the
+  samples differ by at most one 16-bit step, `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` for the old order).
+- A take differs from the one the same seed gave before. Both flows amplify rounding: with the old code, scaling
+  CosyVoice 3's input by 1 + 2e-7 moves its output by up to 0.7 of 15, as much as the new Mish does.
+- Read back with Parakeet, plain against packed weights: CosyVoice 3 in German (four seeds) 2 and 3 errors in 408 words, in
+  English (one seed) none in 110 words; VoxCPM2 (one seed) none in 110 English and 88 German words. One German sentence is
+  left out there: the plain run lost it to the time limit, the packed run had no error in it.
+
 ## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
 
 Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op
@@ -185,6 +443,26 @@ version `tools/format.sh` asks for) instead of apt.
 - The step that compares the CLI with the C API on Parakeet had always skipped: the model was deleted before it.
   It runs now; locally the transcripts agree.
 - The static Opus build runs after the AMR one in the same job: 36 seconds more instead of a runner of its own.
+
+## 2026-12-26 — 14 models never freed the contexts of their graphs
+
+- About 40 bytes per graph, 49 places; the graphs themselves live in a buffer that is reused. Found by LeakSanitizer in
+  the depth cache test of MOSS-TTS-Local: 960 contexts before, none after. The other places have the same one-line fix
+  (`ggml_context_ptr`). Checked on audio: OmniASR LLM 300M, Nemotron 3.5, MOSS-Transcribe-Diarize and VibeVoice
+  ASR Streaming 1.5B.
+
+## 2026-12-26 — Windows with MinGW: heap corruption when a thread ended
+
+- The live translation test on Windows sometimes ended with 0xC0000374 after correct output. MinGW frees the
+  `thread_local` storage of a thread before it runs the destructors in it, so on every thread but the main one a
+  `thread_local std::vector` freed a pointer read from freed memory. The released Windows builds use MSVC and are not
+  affected.
+- `src/core/thread_object.h` holds such objects now, in 52 places; `tests/test_thread_local.py` keeps new ones out.
+  Checked with a MinGW build under Wine with heap warnings: 8 bad frees before, none after (with ggml's own six
+  vectors changed as well).
+- Not covered: `examples/server/httplib.h`, which keeps some regular expressions per thread.
+- To repeat: build with `x86_64-w64-mingw32-g++-posix`, start Wine with `env -i` and `WINEDEBUG=warn+heap`, and look
+  for the block `FEEEFEEEFEEEFEE6`.
 
 ## 2026-12-26 — Voxtral TTS and MOSS-TTS-Local: packed weights on CPU
 
@@ -418,6 +696,12 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
+## 2026-12-26 — MT-Sidon can match the input level
+
+`--mtsidon-match-input-level` scales all separated tracks by one gain, so that together they are as loud as the
+input. The contribution (#702) had been merged into `feat/mt-sidon-675` two days after that branch went into
+`main`, so it was missing here. Off by default.
 
 ## 2026-12-26 — CPU attention 1.4 to 2 times as fast
 

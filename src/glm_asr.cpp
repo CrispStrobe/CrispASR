@@ -17,6 +17,7 @@
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/mel.h"
@@ -880,6 +881,7 @@ static char* glm_asr_transcribe_impl(struct glm_asr_context* ctx, const float* s
             std::free(emb);
             return lg;
         };
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto r = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         free(logits);
         gen_ids = std::move(r.tokens);

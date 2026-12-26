@@ -34,3 +34,23 @@ TEST_CASE("m2m100_free: NULL context is a no-op", "[unit][m2m100]") {
     m2m100_free(nullptr);
     SUCCEED("m2m100_free tolerated a NULL ctx.");
 }
+
+// ── packed CPU layouts ──────────────────────────────────────────────────────
+
+#include "core/seq2seq_weight_policy.h"
+
+TEST_CASE("m2m100: only the matrices of the layers are packed", "[unit][m2m100]") {
+    using core_seq2seq::is_layer_matrix;
+    for (const char* n : {"enc.blk.0.attn_q.weight", "dec.blk.11.attn_o.weight", "dec.blk.3.cross_k.weight",
+                          "enc.blk.5.ffn_up.weight", "dec.blk.0.ffn_down.weight", "dec.blk.0.ffn_gate.weight"}) {
+        CAPTURE(n);
+        CHECK(is_layer_matrix(n, nullptr));
+    }
+    // read by row, added, or multiplied element by element
+    for (const char* n : {"enc.blk.0.attn_rel_b.weight", "dec.blk.0.attn_q.bias", "dec.blk.0.attn_rms.weight",
+                          "enc.blk.0.attn_ln.weight", "enc.blk.0.ffn_norm.weight", "shared.embed.weight",
+                          "lm_head.weight", "dec.output_norm.weight"}) {
+        CAPTURE(n);
+        CHECK_FALSE(is_layer_matrix(n, nullptr));
+    }
+}

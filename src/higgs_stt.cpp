@@ -13,6 +13,7 @@
 // See qwen3-asr-todo.md for the full plan.
 
 #include "higgs_stt.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/crispasr_env.h"
 #include "../crisp_audio/include/crisp_audio.h"
@@ -588,8 +589,10 @@ static void higgs_stt_fft(float* in, int N, float* out) {
 // ~4N extra floats past the input pointer). Wrap it to match core_mel's
 // const-input FftR2C signature, same trick as voxtral / voxtral4b.
 static void higgs_stt_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)
@@ -1211,6 +1214,7 @@ extern "C" const char* higgs_stt_token_text(higgs_stt_context* ctx, int id) {
 // model gets them for free.
 #include "core/bpe.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/ngram_loop_fix.h"   // core_ngram::fix_loops (shared with moss-transcribe)
 #include "core/ggml_cpu_backend.h"
@@ -1634,6 +1638,7 @@ extern "C" char* higgs_stt_transcribe(higgs_stt_context* ctx, const float* sampl
         cfg.vocab_size = vs;
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = T_prompt;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         logits = nullptr; // ownership transferred to core_beam_decode
         out_ids = std::move(br.tokens);

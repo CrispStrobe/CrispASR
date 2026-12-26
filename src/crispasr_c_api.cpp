@@ -86,6 +86,7 @@
 #include "crispasr_suitability.h"     // CRVS01 versioned suitability contract
 #include "crispasr_punc_model.h"      // shared --punc-model alias resolution (CLI/server/C-ABI parity)
 #include "core/beam_decode.h"         // Shared autoregressive beam-search decode helper
+#include "core/kv_slots.h"            // Beams take their words back from copies of the KV cache
 #include "core/greedy_decode.h"       // Shared autoregressive greedy decode helper
 #include "core/lang_names.h"          // Shared ISO-639-1 → English language-name map
 #include "core/tts_lang.h"            // Chatterbox cross-lingual clone predicate
@@ -5816,6 +5817,7 @@ template <typename Ctx> struct VoxtralFamilyOps {
     typedef float* (*EmbedTokensFn)(Ctx*, const int32_t*, int);
     typedef bool (*KvInitFn)(Ctx*, int);
     typedef void (*KvResetFn)(Ctx*);
+    typedef int (*KvTensorsFn)(Ctx*, ggml_tensor**, int);
     typedef float* (*RunLlmKvFn)(Ctx*, const float*, int, int, int*, int*);
     typedef const uint8_t* (*TokenTextFn)(Ctx*, int, int*);
 
@@ -5825,6 +5827,7 @@ template <typename Ctx> struct VoxtralFamilyOps {
     EmbedTokensFn embed_tokens = nullptr;
     KvInitFn kv_init = nullptr;
     KvResetFn kv_reset = nullptr;
+    KvTensorsFn kv_tensors = nullptr;
     RunLlmKvFn run_llm_kv = nullptr;
     TokenTextFn token_text = nullptr;
 
@@ -6012,6 +6015,7 @@ static crispasr_session_result* run_voxtral_family(Ctx* ctx, const VoxtralFamily
         bcfg.vocab_size = out_vocab;
         bcfg.beam_size = beam_size;
         bcfg.prompt_len = total_tokens;
+        core_kv_slots::keep_words(bcfg, ctx, ops.kv_tensors);
         auto br = core_beam_decode::run_with_probs(ctx, prefill_last, replay, bcfg);
         ops.kv_reset(ctx);
         std::free(logits);
@@ -7932,6 +7936,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             bcfg.vocab_size = vocab;
             bcfg.beam_size = s->beam_size;
             bcfg.prompt_len = prompt_len_q3;
+            core_kv_slots::keep_words(bcfg, s->qwen3_ctx, qwen3_asr_kv_tensors);
             auto br = core_beam_decode::run_with_probs(s->qwen3_ctx, logits + last_off, replay, bcfg);
             qwen3_asr_kv_reset(s->qwen3_ctx);
             dec.tokens = std::move(br.tokens);
@@ -8247,6 +8252,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             bcfg.vocab_size = vocab;
             bcfg.beam_size = s->beam_size;
             bcfg.prompt_len = total_prompt;
+            core_kv_slots::keep_words(bcfg, s->granite_ctx, granite_speech_kv_tensors);
             auto br = core_beam_decode::run_with_probs(s->granite_ctx, logits, replay, bcfg);
             granite_speech_kv_reset(s->granite_ctx);
             dec.tokens = std::move(br.tokens);
@@ -8327,6 +8333,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         ops.embed_tokens = &voxtral_embed_tokens;
         ops.kv_init = &voxtral_kv_init;
         ops.kv_reset = &voxtral_kv_reset;
+        ops.kv_tensors = &voxtral_kv_tensors;
         ops.run_llm_kv = &voxtral_run_llm_kv;
         ops.token_text = &voxtral_token_text;
         ops.audio_pad_id = 24; // Tekken <audio_pad>

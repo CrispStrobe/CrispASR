@@ -17,6 +17,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -1121,6 +1122,7 @@ static ggml_cgraph* omniasr_build_dec_graph(omniasr_context* ctx, int n_past, in
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
 
     ggml_tensor* cur = nullptr;
@@ -1228,6 +1230,7 @@ static ggml_cgraph* omniasr_build_prefill_graph(omniasr_context* ctx, int d_enc,
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 32768, false);
 
     ggml_tensor* enc = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d_enc, T_enc);

@@ -34,6 +34,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -401,8 +402,7 @@ extern "C" struct vibevoice_context* vibevoice_init_from_file(const char* path_m
     ctx->backend_cpu = core_cpu_backend::init();
     if (ctx->backend_cpu)
         core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
-    if (ctx->backend && core_cpu_backend::is_cpu(ctx->backend))
-        core_cpu_backend::set_n_threads(ctx->backend, params.n_threads > 0 ? params.n_threads : 4);
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     if (!ctx->backend) {
         delete ctx;
         return nullptr;
@@ -841,6 +841,7 @@ static ggml_cgraph* build_tokenizer_encoder_graph(vibevoice_context* ctx, const 
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(graph_context ? nullptr : ctx0);
     if (graph_context)
         *graph_context = ctx0;
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
@@ -1629,6 +1630,7 @@ static ggml_cgraph* vibevoice_build_asr_decoder_graph(vibevoice_context* ctx, in
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     ggml_tensor* embeds = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -3052,6 +3054,7 @@ static ggml_cgraph* build_pred_head_graph(vibevoice_context* ctx, int n_frames) 
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     ggml_tensor* noisy = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, vae_dim, n_frames);
@@ -3213,6 +3216,7 @@ static ggml_cgraph* build_vae_decoder_graph(vibevoice_context* ctx, int n_frames
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(graph_context ? nullptr : ctx0);
     if (graph_context)
         *graph_context = ctx0;
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
@@ -3374,6 +3378,7 @@ static std::vector<float> run_qwen2_prefill_no_kv(vibevoice_context* ctx, const 
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     ggml_tensor* emb_t = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -3480,6 +3485,7 @@ static std::vector<float> run_lm_hidden_states(vibevoice_context* ctx, const int
     size_t mem = ctx->compute_meta.size();
     ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
     ggml_tensor* emb_t = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -3662,6 +3668,7 @@ static bool run_base_tts_decoder(vibevoice_context* ctx, const float* embeds, in
         size_t mem = ctx->compute_meta.size();
         ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
         ggml_context* ctx0 = ggml_init(ip);
+        const ggml_context_ptr ctx0_owner(ctx0);
         ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
         ggml_tensor* embeds = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -4614,6 +4621,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
         size_t mem = ctx->compute_meta.size();
         ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
         ggml_context* ctx0 = ggml_init(ip);
+        const ggml_context_ptr ctx0_owner(ctx0);
         ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
         ggml_tensor* inp = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, prefix_len);
@@ -4657,6 +4665,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
             size_t mem = ctx->compute_meta.size();
             ggml_init_params ip2 = {mem, ctx->compute_meta.data(), true};
             ggml_context* ctx2 = ggml_init(ip2);
+            const ggml_context_ptr ctx2_owner(ctx2);
             ggml_cgraph* gf2 = ggml_new_graph_custom(ctx2, 256, false);
 
             int32_t type_id = 1; // text
@@ -5304,6 +5313,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
         size_t mem = ctx->compute_meta.size();
         ggml_init_params ip = {mem, ctx->compute_meta.data(), true};
         ggml_context* ctx0 = ggml_init(ip);
+        const ggml_context_ptr ctx0_owner(ctx0);
         ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 65536, false);
 
         ggml_tensor* emb_t = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hp.d_lm, n_tokens);
@@ -5582,6 +5592,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
             size_t mem = ctx->compute_meta.size();
             ggml_init_params ip3 = {mem, ctx->compute_meta.data(), true};
             ggml_context* ctx3 = ggml_init(ip3);
+            const ggml_context_ptr ctx3_owner(ctx3);
             ggml_cgraph* gf3 = ggml_new_graph_custom(ctx3, 256, false);
             int32_t type_id = 0; // speech
             ggml_tensor* idx = ggml_new_tensor_1d(ctx3, GGML_TYPE_I32, 1);
@@ -5848,6 +5859,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
                     size_t mem2 = ctx->compute_meta.size();
                     ggml_init_params ip_e = {mem2, ctx->compute_meta.data(), true};
                     ggml_context* ctx_e = ggml_init(ip_e);
+                    const ggml_context_ptr ctx_e_owner(ctx_e);
                     ggml_cgraph* gf_e = ggml_new_graph_custom(ctx_e, 256, false);
                     ggml_tensor* h_in = ggml_new_tensor_1d(ctx_e, GGML_TYPE_F32, d_lm);
                     ggml_set_name(h_in, "eos_in");

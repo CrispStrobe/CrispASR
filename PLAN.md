@@ -163,9 +163,9 @@ In this order. Other lanes stay with the sessions that hold them.
   call each other. The others use theirs in the diff harness and tests only.
 - [x] **TTS11 — Kokoro: texts of more than 510 phonemes (done 2026-12-26).** Divided
   and joined in the runtime, for every caller; HISTORY has the read-back.
-- [ ] **WEB04 — Memory: the schedulers of all models (branch `claude/lucid-gates-0j00hn`).**
-  Solved in ggml instead of model by model: a scheduler grows with its graphs, 7 MiB
-  instead of 5.3 GiB for 262,144 nodes (ggml #14). Open: move the pin to it.
+- [x] **WEB04 — Memory: the schedulers of all models (done 2026-12-26).** Solved in
+  ggml: a scheduler grows with its graphs, 7 MiB instead of 5.3 GiB for 262,144
+  nodes (ggml #14, pin `1cca5ab9`).
 - [x] **WEB05 — Kokoro: a paragraph in the browser (done 2026-12-26).** 919 MiB
   instead of 2.3 GiB; HISTORY has the read-back.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
@@ -174,15 +174,43 @@ In this order. Other lanes stay with the sessions that hold them.
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
-  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, CSM, Parler, Chatterbox, Bark,
-  MioTTS, OuteTTS, Zonos (HISTORY, 2026-12-26). Tried, stays
-  off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
-  more). AMX got faster on 26 December, so measure Qwen3-ASR and MOSS-TTS-Local with it
-  once more. Next, in this order: VoxCPM2, CosyVoice 3, Granite Speech and the
-  GGUF translators. For each: only weights that are the first operand of a matrix product,
-  `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
-  of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
-  and after, and the choice; no model slower on a short input.
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
+  Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
+  (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
+  per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
+  5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
+  MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
+  a matrix product, `CPU_REPACK` against AMX on a short and a long input in turns, peak
+  memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
+  rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
+  short input.
+- [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
+  prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
+  ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
+  ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
+- [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
+  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
+  30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
+  touch them have landed, and a check in the lint workflow finds an init without it.
+- [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
+  `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
+  and in Cohere Transcribe, Nemotron and FireRedASR; without positions in wav2vec2. Next: Sidon, RVC's
+  HuBERT, Moonshine and Hojo ASR, which still build plain attention from products and a softmax (`plain_attention`; measure
+  first); then the memory estimate that
+  decides when Parakeet splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
+  back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
+- [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
+  `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
+  `core/hifigan.h`, MeanVC 2 and Mel-Band RoFormer (HISTORY, 2026-12-26). Open: RVC (the convolution as an
+  operation; no published model to test with), and measurements of F5-TTS and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
+  MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
+  (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
+  Qwen3-ASR, Voxtral) decode one word per beam and step (HISTORY, 2026-12-26): they copy the
+  cache of the other words (`core_kv_slots::keep_words`), for caches in main memory. Open:
+  a cache on a GPU still replays the words two beams differ in; one graph for all beams,
+  as far as it is faster still, for a model somebody uses with `--beam-size`.
+  **DoD:** same text on ten clips, time before and after.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
@@ -398,8 +426,9 @@ No external draft weights are included or fetched.
   [results](docs/validation/cohere-spec-blocks-20261225.md).
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
+- [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
 - [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  faster AMX products and attention. No CI run has finished on it yet.
+  RoPE and MinGW fixes.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -407,9 +436,37 @@ No external draft weights are included or fetched.
   1. [x] The small operations of the encoder graph: GLU takes a quarter of the time.
      The rest is mostly memory traffic of adding biases (about 6% of the encoder).
      Fusing them into the matrix products is possible, but was not tried.
-  2. Measure speculation again. The encoder now takes a third less time, so
-     decoding weighs more; the 1.07x to 1.11x above predates this. **DoD:** the same
-     corpora and heads, all pairs exact, total time against tuned greedy.
+  2. [x] Measure speculation again: 1.14x (English Nano), 1.13x (2B) and 1.06x
+     (German Nano), all pairs exact,
+     [results](docs/validation/cohere-spec-blocks-20261225.md#update-26-december-faster-encoder).
+  3. [x] Greedy decoding, now 30 to 45% of the total: no gain found. A step of Nano reads
+     about 87 MB of weights and cached keys and waits for memory. With weights in the L2
+     cache the largest product takes 10 instead of 48 us. 2 MB pages and prefetching
+     gain at most 3%, within the noise, and were dropped. What can still help is
+     reading less per token: accepted drafts, or cross-attention keys and values in F16
+     (about 6 of the 87 MB, changes the last bits).
+  4. [x] A better German head: 1.12x instead of 1.07x, from three times the data, a wider
+     head and K=6 (same document).
+  5. [x] ggml's CPU RoPE prepared sine and cosine for all channels although only `n_dims` are
+     turned, and read `freq_factors` past its end. Same bits, `tests/test-cpu-rope.cpp`.
+     Its six `thread_local` vectors no longer corrupt the heap with MinGW.
+  6. [x] The same for English: 1.12x against 1.10x for the old head in the same session, within
+     the noise ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
+  7. [x] A pass over seven positions costs about 2.5 greedy steps, much of it in separate graph
+     nodes for each position. The cross-attention is one node now: same bits, 4 to 11% less time
+     per pass. Over whole clips no gain could be shown (decoder 1.037x, 0.988 to 1.095), so the
+     goal "the ratio at K=6 rises" is **not** reached. The decoder is only 39% of the total time
+     there, which limits speculation to 1.64x for Nano on this CPU ([numbers](docs/validation/cohere-spec-blocks-20261225.md)).
+  8. [x] The encoder is the larger part, and 80% of an encoder layer is its twelve Q8_0 matrix
+     products (measured on the real graph, by running a layer up to each of its nodes; 135
+     frames, 4 threads, AMX). The bias additions of item 1 cost next to nothing there: the 6%
+     came from the profiler, which overstates small nodes. No gain found in the product:
+     every 32 weights have their own scale, so for the same bits each 16x16 tile must be
+     stored, converted and added on its own. One thread needs about 8 ns to load and
+     multiply, 5 to store and 9 to add, and these hardly overlap; today's kernel needs 23.
+     Packing the activations into whole tiles saved 11 to 17% in a test of the kernel alone,
+     but nothing in the encoder (12 clips, 8 pairs: 1.025x by medians, 0.987x by minima),
+     so it was dropped. Faster would need another weight format, with other bits.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.

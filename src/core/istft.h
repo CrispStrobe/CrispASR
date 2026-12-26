@@ -38,6 +38,7 @@
 
 #pragma once
 
+#include "core/cpu_gemm.h"
 #include "core/parallel_for.h"
 
 #if defined(HAVE_ACCELERATE)
@@ -188,6 +189,9 @@ private:
 
 // Below this the direct sum is as fast.
 constexpr int kIrfftPlanMin = 64;
+// Without a BLAS, transforms up to this size are faster as a matrix product (core/cpu_gemm.h; 4 cores with AVX-512: 400
+// points 18 against 24 ms for 3000 frames, 512 points 33 against 26).
+constexpr int kMatrixMax = 400;
 
 // One frame of the scalar path: polar spectrum -> time samples. Kept out of
 // line so the serial loop and the parallel tiles execute the SAME machine code;
@@ -290,7 +294,11 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
     };
 
 #if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
-    if (n_freq >= 3) {
+    constexpr bool blas = true;
+#else
+    constexpr bool blas = false;
+#endif
+    if (n_freq >= 3 && (blas || (core_cpu_gemm::available() && n_fft <= kMatrixMax))) {
         // Odd transforms have no Nyquist bin: their highest positive bin
         // also has a conjugate partner and must participate in the GEMM.
         const int K = n_freq - 2 + n_fft % 2;
@@ -326,12 +334,13 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
 
         const auto& M_cos = basis_ptr->M_cos;
         const auto& M_sin = basis_ptr->M_sin;
-        const size_t bytes_per_frame = ((size_t)2 * K + n_fft) * sizeof(float);
+        const size_t bytes_per_frame = ((size_t)2 * K + (blas ? 1 : 2) * n_fft) * sizeof(float);
         const int tile_frames =
             force_serial ? 1 : (int)std::min((size_t)T_frames, std::max((size_t)1, scratch_bytes / bytes_per_frame));
         std::vector<float> spec_re((size_t)tile_frames * K);
         std::vector<float> spec_im((size_t)tile_frames * K);
         std::vector<float> frames((size_t)tile_frames * n_fft);
+        std::vector<float> frames_im(blas ? 0 : frames.size());
 
         for (int first = 0; first < T_frames;) {
             const int count = std::min(tile_frames, T_frames - first);
@@ -360,10 +369,20 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
                                                        }
                                                    }
                                                });
+#if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
             cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, count, n_fft, K, 1.0f, spec_re.data(), K, M_cos.data(),
                         K, 0.0f, frames.data(), n_fft);
             cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, count, n_fft, K, 1.0f, spec_im.data(), K, M_sin.data(),
                         K, 1.0f, frames.data(), n_fft);
+#else
+            const int nt = force_serial ? 1 : n_threads;
+            core_cpu_gemm::run(false, true, count, n_fft, K, 1.0f, spec_re.data(), K, M_cos.data(), K, frames.data(),
+                               n_fft, nt);
+            core_cpu_gemm::run(false, true, count, n_fft, K, 1.0f, spec_im.data(), K, M_sin.data(), K, frames_im.data(),
+                               n_fft, nt);
+            for (size_t i = 0; i < (size_t)count * n_fft; i++)
+                frames[i] += frames_im[i];
+#endif
 
             for (int local = 0; local < count; local++) {
                 const int t = first + local;
@@ -378,9 +397,7 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
             }
             first += count;
         }
-    } else
-#endif
-    {
+    } else {
         // A transform's cost depends on N, not merely on the number of
         // frames. In particular Kokoro's N=20 frames should stay serial for
         // short clips. Resolve before allocating to preserve one-frame memory.

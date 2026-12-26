@@ -12,12 +12,14 @@
 #include "crispasr_imatrix.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
 
 #include "core/attention.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/bpe.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -556,6 +558,7 @@ static ggml_cgraph* ark_build_encoder_graph(ark_asr_context* ctx, int T_mel) {
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* c = ggml_init(ip);
+    const ggml_context_ptr c_owner(c);
     ggml_cgraph* gf = ggml_new_graph_custom(c, 16384, false);
 
     ggml_tensor* mel = ggml_new_tensor_2d(c, GGML_TYPE_F32, T_mel, n_mels);
@@ -660,6 +663,7 @@ static ggml_cgraph* ark_build_decoder_graph(ark_asr_context* ctx, int T, int n_p
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* c = ggml_init(ip);
+    const ggml_context_ptr c_owner(c);
     ggml_cgraph* gf = ggml_new_graph_custom(c, 16384, false);
 
     ggml_tensor* text_ids = ggml_new_tensor_1d(c, GGML_TYPE_I32, T);
@@ -1139,6 +1143,7 @@ static std::string ark_transcribe_window(ark_asr_context* ctx, const float* pcm,
         cfg.vocab_size = vocab;
         cfg.beam_size = beam;
         cfg.prompt_len = T;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         logits = nullptr; // ownership transferred to core_beam_decode
         gen = std::move(br.tokens);

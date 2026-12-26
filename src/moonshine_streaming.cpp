@@ -12,6 +12,7 @@
 //  - Encoder/decoder may have different hidden sizes (small/medium)
 
 #include "moonshine_streaming.h"
+#include "core/thread_object.h"
 #include "core/beam_decode.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
@@ -304,8 +305,7 @@ extern "C" struct moonshine_streaming_context* moonshine_streaming_init_from_fil
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
-    if (!ctx->backend)
-        ctx->backend = ctx->backend_cpu;
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     ctx->use_gpu = (ctx->backend != ctx->backend_cpu);
 
     // Load weights via core_gguf (mmap, backend buffer). §232: on GPU, split
@@ -1317,7 +1317,8 @@ extern "C" const char* moonshine_streaming_token_text(struct moonshine_streaming
         return "";
     // moonshine-streaming uses the same shared moonshine tokenizer as moonshine.
     // Single-id detokenize via token_to_piece (returns empty for special tokens).
-    static thread_local std::string scratch;
+    static thread_local core_tls::object<std::string> tls_scratch;
+    std::string& scratch = *tls_scratch;
     scratch = ctx->tokenizer.token_to_piece(id);
     return scratch.c_str();
 }

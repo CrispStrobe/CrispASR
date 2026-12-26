@@ -1293,7 +1293,7 @@ the §232 campaign. Verified against current code, not carried from this doc.
 | **P1** | granite/moss Metal decode | Per-op dispatch ~100ms/step; ggml-metal has no ICB replay | Dominant Metal decode cost |
 | **P2** | Scalar CPU hotpaths | RNN-T LSTM pred+joint; granite cpu_linear+depthwise; paraformer CIF; rvq encode; istft IRFFT; titanet mel front-end; diarize `apply_xcorr` | Per-token/frame scalar loops |
 | ~~P2~~ **CLOSED** | parakeet | Batched TDT decode validated on Kaggle CPU (#81, 2026-07-18): **0.73–0.80× = SLOWER**, byte-identical → keep default OFF, do NOT flip | Predicted win, measured a loss |
-| **OPEN** | parakeet CPU vs onnx-asr | crispasr parakeet-tdt CPU 4.0×/3.0× vs onnx-asr int8 8.6×/5.8× ⇒ **~2.1× slower on CPU** (the real #81 residual). Needs a CPU BLAS/kernel lever — batched decode is ruled out | GPU is fine (P100 36.9×/50.9×) |
+| **OPEN** | parakeet CPU vs onnx-asr | Was ~2.1× slower on CPU (4.0×/3.0× against 8.6×/5.8× for onnx-asr int8, #81). Since 2026-12-26 the text decoder uses ggml instead of plain loops: 53 s of audio 6.5 to 3.1 s on 4 vCPUs (HISTORY). Measure both once more on the machine of #81 | GPU is fine (P100 36.9×/50.9×) |
 | **DONE** | align_wav2vec2_ctc | Current shared §176e context cache reuses the model by path; the old per-call reload warning is superseded. CPU CTC workspace experiment: see the 2026-10-18 receipt above. | No reload fix remains to implement |
 | **P2** | paraformer | CPU-only, no GPU backend (leaks 256MB buffer) | GPU offload available |
 | **P3** | Threading | Hardcoded default 4 threads in ~90 sites; only whisper-core caps to `min(4, hw)` | Idle cores on big hosts |

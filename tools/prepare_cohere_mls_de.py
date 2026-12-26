@@ -68,7 +68,8 @@ def load_shards(path):
 
 def verified_source(root, relative, size, digest, download):
     path = root / relative
-    if path.is_symlink() or root not in path.resolve().parents:
+    # compare resolved paths on both sides: a root reached through a symlinked directory is not unsafe
+    if path.is_symlink() or root.resolve() not in path.resolve().parents:
         raise ValueError(f"unsafe source path: {relative}")
     if not path.exists() and download:
         with urlopen(f"{ROOT}/{relative}", timeout=90) as response:
@@ -86,8 +87,10 @@ def verified_source(root, relative, size, digest, download):
     return data
 
 
-def clips(data, reader, book, count, limit=100):
-    """Use only individual regular FLAC members, at most limit. Never extract paths from a tar."""
+def clips(data, reader, book, count, limit=100, minimum=None):
+    """Use only individual regular FLAC members, at most limit. Never extract paths from a tar.
+
+    Yields count clips, or with a minimum as many as there are up to count."""
     pattern = re.compile(rf"{reader}_{book}_[0-9]{{6}}\.flac")
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
         members = {}
@@ -96,7 +99,7 @@ def clips(data, reader, book, count, limit=100):
                     or not 0 < entry.size <= 2_000_000 or len(members) >= limit):
                 raise ValueError(f"invalid or duplicate MLS member: {entry.name}")
             members[entry.name] = entry
-        if len(members) < count:
+        if len(members) < (count if minimum is None else minimum):
             raise ValueError("insufficient MLS clips")
         for name in sorted(members)[:count]:
             with archive.extractfile(members[name]) as stream:
@@ -115,6 +118,8 @@ def prepare(args):
         raise ValueError("expected 1..8 training clips per reader, or 1..100 with --shards")
     if not 1 <= args.per_heldout_speaker <= (100 if args.shards else 1):
         raise ValueError("expected one clip per dev and test reader, or 1..100 with --shards")
+    if args.min_train_speaker is not None and not (args.shards and 1 <= args.min_train_speaker <= args.per_train_speaker):
+        raise ValueError("--min-train-speaker needs --shards and a value from 1 to --per-train-speaker")
     ffmpeg = args.ffmpeg.resolve(strict=True)
     if not ffmpeg.is_file() or not os.access(ffmpeg, os.X_OK):
         raise ValueError("expected an executable local ffmpeg")
@@ -123,13 +128,13 @@ def prepare(args):
     info = dict(source=SLR, revision=REVISION, root=ROOT, attribution=ATTRIBUTION, license="CC-BY-4.0",
                 license_url=LICENSE, rights_attestation=args.rights_attestation, ffmpeg_sha256=sha256(ffmpeg),
                 documents={}, archives=[], per_train_speaker=args.per_train_speaker,
-                per_heldout_speaker=args.per_heldout_speaker,
+                per_heldout_speaker=args.per_heldout_speaker, min_train_speaker=args.min_train_speaker,
                 shards_sha256=sha256(args.shards) if args.shards else None,
                 selection="lexicographic FLAC names per reader, round-robin over readers in shard order",
                 conversion="FLAC to mono 16000 Hz PCM16 WAV, metadata removed, no text used")
     samples = []
     record = dict(schema_version=1, teacher_sha256=args.teacher_sha256, preparation=info, samples=samples)
-    readers, books, source_hashes, pcm_hashes = set(), set(), set(), set()
+    readers, books, source_hashes, pcm_hashes = set(), {}, set(), set()
     turns = {}
     try:
         for name, size, digest in DOCUMENTS:
@@ -138,16 +143,18 @@ def prepare(args):
             info["documents"][name] = digest
         for split, name, size, digest in shards:
             reader, book, _ = name.split("_")
-            if reader in readers or book in books:
+            # Two training readers may read one book. Held-out books must be new to everyone.
+            if reader in readers or (book in books and not split == books[book] == "train"):
                 raise ValueError("duplicate MLS speaker or book")
             readers.add(reader)
-            books.add(book)
+            books[book] = split
             relative = f"{split}/audio/{name}"
             data = verified_source(source, relative, size, digest, args.download)
             info["archives"].append(dict(path=relative, bytes=size, sha256=digest))
             count = args.per_train_speaker if split == "train" else args.per_heldout_speaker
+            minimum = args.min_train_speaker if split == "train" else None
             for turn, (member, flac) in enumerate(clips(data, reader, book, count,
-                                                            400 if args.shards else 100)):
+                                                        400 if args.shards else 100, minimum)):
                 original = hashlib.sha256(flac).hexdigest()
                 if original in source_hashes:
                     raise ValueError("duplicate MLS source FLAC")
@@ -192,6 +199,8 @@ def main(argv=None):
     parser.add_argument("--shards", type=Path, help="JSON list of additional pinned shards replacing the built-in pilot")
     parser.add_argument("--per-heldout-speaker", type=int, default=1, help="clips per dev and test reader, default 1")
     parser.add_argument("--per-train-speaker", type=int, default=3, help="clips per training reader, default 3")
+    parser.add_argument("--min-train-speaker", type=int,
+                        help="with --shards: accept training readers with at least this many clips")
     parser.add_argument("--teacher-sha256", type=digest_arg, required=True)
     parser.add_argument("--rights-attestation", required=True, help="record actual source and attribution review")
     parser.add_argument("--ffmpeg", type=Path, required=True)

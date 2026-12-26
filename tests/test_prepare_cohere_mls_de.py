@@ -43,7 +43,7 @@ class PrepareGerman(unittest.TestCase):
         self.output = root / "out"
         self.args = argparse.Namespace(source_dir=self.source, output=self.output, download=False,
                                        rights_attestation="Test only", per_train_speaker=1,
-                                       per_heldout_speaker=1, shards=None,
+                                       per_heldout_speaker=1, min_train_speaker=None, shards=None,
                                        teacher_sha256="b" * 64, ffmpeg=Path(shutil.which("ffmpeg") or sys.executable))
 
     def test_pins_bounded_and_disjoint(self):
@@ -71,6 +71,12 @@ class PrepareGerman(unittest.TestCase):
         self.assertEqual(len(set(books)), len(books))
         self.assertFalse(pilot_test.intersection(readers))  # already used to debug and choose K
         self.assertEqual({split for split, *_ in shards}, set(mls.SPLIT))
+        large = mls.load_shards(path.with_name("cohere_mls_de_shards_large.json"))
+        self.assertLess(set(shards), set(large))
+        self.assertEqual([x for x in large if x[0] != "train"], [x for x in shards if x[0] != "train"])
+        self.assertEqual(len({x[1].split("_")[0] for x in large}), len(large))
+        held = {x[1].split("_")[1] for x in large if x[0] != "train"}
+        self.assertFalse(held.intersection(x[1].split("_")[1] for x in large if x[0] == "train"))
         good = json.loads(path.read_text())
         bad = Path(self.source.parent) / "shards.json"
         for field, value in (("split", "all"), ("name", "../1_2_000.tar.gz"), ("bytes", 0), ("sha256", "A" * 64)):
@@ -114,6 +120,9 @@ class PrepareGerman(unittest.TestCase):
         self.assertEqual(list(mls.clips(buf, "1", "2", 1)), [(good, b"a")])
         with self.assertRaisesRegex(ValueError, "insufficient"):
             list(mls.clips(buf, "1", "2", 3))
+        self.assertEqual(len(list(mls.clips(buf, "1", "2", 3, minimum=2))), 2)
+        with self.assertRaisesRegex(ValueError, "insufficient"):
+            list(mls.clips(buf, "1", "2", 4, minimum=3))
         with self.assertRaisesRegex(ValueError, "invalid or duplicate"):
             next(mls.clips(buf, "1", "2", 1, limit=1))
         for name, content in [(good, b"c"), (later, None), ("../" + later, b"c"),
@@ -131,6 +140,26 @@ class PrepareGerman(unittest.TestCase):
             mls.prepare(self.args)
         self.assertFalse((self.output / "audio.json").exists())
         self.assertFalse(json.loads((self.output / "incomplete.json").read_text())["complete"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs local ffmpeg")
+    def test_only_training_readers_share_a_book(self):
+        def pin(start, split, reader, book):
+            cmd = [str(self.args.ffmpeg), "-nostdin", "-v", "error", "-ss", str(start),
+                   "-i", str(ROOT / "samples/jfk.wav"), "-t", "0.1", "-threads", "1", "-f", "flac", "-"]
+            stem = f"{reader}_{book}"
+            path = self.source / split / "audio" / f"{stem}_000.tar.gz"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive([(stem + "_000000.flac", subprocess.check_output(cmd))]))
+            return split, path.name, path.stat().st_size, mls.sha256(path)
+        pins = [pin(1, "train", 1, 7), pin(2, "train", 2, 7), pin(3, "dev", 3, 8), pin(4, "test", 4, 9)]
+        with mock.patch.object(mls, "SHARDS", pins), mock.patch.object(mls, "DOCUMENTS", ()):
+            mls.prepare(self.args)
+            for number, extra in enumerate((("test", 5, 7), ("train", 6, 8), ("dev", 8, 9))):
+                self.args.output = self.output.with_name(f"bad{number}")
+                pins.append(pin(5 + number, *extra))
+                with self.assertRaisesRegex(ValueError, "duplicate MLS speaker or book"):
+                    mls.prepare(self.args)
+                pins.pop()
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "needs local ffmpeg")
     def test_ffmpeg_and_de_extractor(self):

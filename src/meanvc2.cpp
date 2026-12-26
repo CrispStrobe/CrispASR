@@ -4,6 +4,7 @@
 #include "meanvc2.h"
 
 #include "core/arch_backend_map.h"
+#include "core/cpu_gemm.h"
 #include "core/fft.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
@@ -16,9 +17,7 @@
 #include "ggml-cpu.h"
 #include "ggml.h"
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
-#elif defined(CRISPASR_HAVE_BLAS)
+#if defined(CRISPASR_HAVE_BLAS) && !defined(HAVE_ACCELERATE)
 #include <cblas.h>
 #endif
 
@@ -272,31 +271,49 @@ static void fft_radix2(float* re, float* im, int N, int sign) {
     }
 }
 
+static bool have_gemm() {
+#if defined(CRISPASR_HAVE_BLAS) && !defined(HAVE_ACCELERATE)
+    return true;
+#else
+    return core_cpu_gemm::available();
+#endif
+}
+
+// C[M,N] = A[M,K] * op(B)[K,N], row-major
+static void gemm(bool trans_b, int M, int N, int K, const float* A, const float* B, int ldb, float* C) {
+#if defined(CRISPASR_HAVE_BLAS) && !defined(HAVE_ACCELERATE)
+    cblas_sgemm(CblasRowMajor, CblasNoTrans, trans_b ? CblasTrans : CblasNoTrans, M, N, K, 1.0f, A, K, B, ldb, 0.0f, C,
+                N);
+#else
+    core_cpu_gemm::run(false, trans_b, M, N, K, 1.0f, A, K, B, ldb, C, N, /*n_threads=*/1);
+#endif
+}
+
 static void cpu_gemm_linear(const float* x, const float* w, const float* b, float* out, int M, int K, int N) {
     // x: (M, K), w: (N, K) row-major PyTorch weight, out: (M, N)
-#if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, M, N, K, 1.0f, x, K, w, K, 0.0f, out, N);
-    if (b) {
+    if (have_gemm()) {
+        gemm(true, M, N, K, x, w, K, out);
+        if (b) {
+            for (int m = 0; m < M; m++) {
+                float* row = out + m * N;
+                for (int n = 0; n < N; n++) {
+                    row[n] += b[n];
+                }
+            }
+        }
+    } else {
         for (int m = 0; m < M; m++) {
-            float* row = out + m * N;
             for (int n = 0; n < N; n++) {
-                row[n] += b[n];
+                float sum = b ? b[n] : 0.0f;
+                const float* w_row = w + n * K;
+                const float* x_row = x + m * K;
+                for (int k = 0; k < K; k++) {
+                    sum += x_row[k] * w_row[k];
+                }
+                out[m * N + n] = sum;
             }
         }
     }
-#else
-    for (int m = 0; m < M; m++) {
-        for (int n = 0; n < N; n++) {
-            float sum = b ? b[n] : 0.0f;
-            const float* w_row = w + n * K;
-            const float* x_row = x + m * K;
-            for (int k = 0; k < K; k++) {
-                sum += x_row[k] * w_row[k];
-            }
-            out[m * N + n] = sum;
-        }
-    }
-#endif
 }
 
 static void dequant_tensor_to_float(const ggml_tensor* t, std::vector<float>& buf) {
@@ -606,97 +623,95 @@ static std::vector<float> run_fastu2pp_asr(meanvc2_context* ctx, const float* au
         // Subsampling: Conv0 -> ReLU -> Conv2 -> ReLU -> Linear(4864, 256)
         // Conv0: input (1, 19, 80), weight (256, 1, 3, 3), stride 2 -> out (256, 9, 39)
         std::fill(c0.begin(), c0.end(), 0.0f);
-#if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
-        for (int oh = 0; oh < 9; oh++) {
-            for (int ow = 0; ow < 39; ow++) {
-                int s = oh * 39 + ow;
-                for (int kh = 0; kh < 3; kh++) {
-                    for (int kw = 0; kw < 3; kw++) {
-                        col0[(kh * 3 + kw) * 351 + s] = fb_chunk[(oh * 2 + kh) * 80 + (ow * 2 + kw)];
-                    }
-                }
-            }
-        }
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, 256, 351, 9, 1.0f, conv0_w.data(), 9, col0.data(), 351,
-                    0.0f, c0.data(), 351);
-        for (int oc = 0; oc < 256; oc++) {
-            float b = conv0_b.empty() ? 0.0f : conv0_b[oc];
-            float* row = c0.data() + oc * 351;
-            for (int i = 0; i < 351; i++) {
-                float val = row[i] + b;
-                row[i] = val > 0.0f ? val : 0.0f; // ReLU
-            }
-        }
-#else
-        for (int oc = 0; oc < 256; oc++) {
-            float b = conv0_b.empty() ? 0.0f : conv0_b[oc];
-            const float* kw = conv0_w.data() + oc * 9;
+        if (have_gemm()) {
             for (int oh = 0; oh < 9; oh++) {
-                int ih = oh * 2;
                 for (int ow = 0; ow < 39; ow++) {
-                    int iw = ow * 2;
-                    float s = b;
+                    int s = oh * 39 + ow;
                     for (int kh = 0; kh < 3; kh++) {
-                        for (int kw_i = 0; kw_i < 3; kw_i++) {
-                            s += fb_chunk[(ih + kh) * 80 + (iw + kw_i)] * kw[kh * 3 + kw_i];
+                        for (int kw = 0; kw < 3; kw++) {
+                            col0[(kh * 3 + kw) * 351 + s] = fb_chunk[(oh * 2 + kh) * 80 + (ow * 2 + kw)];
                         }
                     }
-                    c0[(oc * 9 + oh) * 39 + ow] = s > 0.0f ? s : 0.0f; // ReLU
+                }
+            }
+            gemm(false, 256, 351, 9, conv0_w.data(), col0.data(), 351, c0.data());
+            for (int oc = 0; oc < 256; oc++) {
+                float b = conv0_b.empty() ? 0.0f : conv0_b[oc];
+                float* row = c0.data() + oc * 351;
+                for (int i = 0; i < 351; i++) {
+                    float val = row[i] + b;
+                    row[i] = val > 0.0f ? val : 0.0f; // ReLU
+                }
+            }
+        } else {
+            for (int oc = 0; oc < 256; oc++) {
+                float b = conv0_b.empty() ? 0.0f : conv0_b[oc];
+                const float* kw = conv0_w.data() + oc * 9;
+                for (int oh = 0; oh < 9; oh++) {
+                    int ih = oh * 2;
+                    for (int ow = 0; ow < 39; ow++) {
+                        int iw = ow * 2;
+                        float s = b;
+                        for (int kh = 0; kh < 3; kh++) {
+                            for (int kw_i = 0; kw_i < 3; kw_i++) {
+                                s += fb_chunk[(ih + kh) * 80 + (iw + kw_i)] * kw[kh * 3 + kw_i];
+                            }
+                        }
+                        c0[(oc * 9 + oh) * 39 + ow] = s > 0.0f ? s : 0.0f; // ReLU
+                    }
                 }
             }
         }
-#endif
 
         // Conv2: input (256, 9, 39), weight (256, 256, 3, 3), stride 2 -> out (256, 4, 19)
         std::fill(c2.begin(), c2.end(), 0.0f);
-#if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
-        for (int oh = 0; oh < 4; oh++) {
-            for (int ow = 0; ow < 19; ow++) {
-                int s_idx = oh * 19 + ow;
-                for (int ic = 0; ic < 256; ic++) {
-                    const float* in_plane = c0.data() + (ic * 9) * 39;
-                    for (int kh = 0; kh < 3; kh++) {
-                        for (int kw_i = 0; kw_i < 3; kw_i++) {
-                            int k_idx = (ic * 3 + kh) * 3 + kw_i;
-                            col2[k_idx * 76 + s_idx] = in_plane[(oh * 2 + kh) * 39 + (ow * 2 + kw_i)];
-                        }
-                    }
-                }
-            }
-        }
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, 256, 76, 2304, 1.0f, conv2_w.data(), 2304, col2.data(),
-                    76, 0.0f, gemm2.data(), 76);
-        for (int oh = 0; oh < 4; oh++) {
-            for (int oc = 0; oc < 256; oc++) {
-                float b = conv2_b.empty() ? 0.0f : conv2_b[oc];
-                for (int ow = 0; ow < 19; ow++) {
-                    float s = gemm2[oc * 76 + (oh * 19 + ow)] + b;
-                    c2[(oh * 256 + oc) * 19 + ow] = s > 0.0f ? s : 0.0f; // Shape (4, 256, 19)
-                }
-            }
-        }
-#else
-        for (int oc = 0; oc < 256; oc++) {
-            float b = conv2_b.empty() ? 0.0f : conv2_b[oc];
+        if (have_gemm()) {
             for (int oh = 0; oh < 4; oh++) {
-                int ih = oh * 2;
                 for (int ow = 0; ow < 19; ow++) {
-                    int iw = ow * 2;
-                    float s = b;
+                    int s_idx = oh * 19 + ow;
                     for (int ic = 0; ic < 256; ic++) {
-                        const float* kw = conv2_w.data() + (oc * 256 + ic) * 9;
                         const float* in_plane = c0.data() + (ic * 9) * 39;
                         for (int kh = 0; kh < 3; kh++) {
                             for (int kw_i = 0; kw_i < 3; kw_i++) {
-                                s += in_plane[(ih + kh) * 39 + (iw + kw_i)] * kw[kh * 3 + kw_i];
+                                int k_idx = (ic * 3 + kh) * 3 + kw_i;
+                                col2[k_idx * 76 + s_idx] = in_plane[(oh * 2 + kh) * 39 + (ow * 2 + kw_i)];
                             }
                         }
                     }
-                    c2[(oh * 256 + oc) * 19 + ow] = s > 0.0f ? s : 0.0f; // Shape (4, 256, 19)
+                }
+            }
+            gemm(false, 256, 76, 2304, conv2_w.data(), col2.data(), 76, gemm2.data());
+            for (int oh = 0; oh < 4; oh++) {
+                for (int oc = 0; oc < 256; oc++) {
+                    float b = conv2_b.empty() ? 0.0f : conv2_b[oc];
+                    for (int ow = 0; ow < 19; ow++) {
+                        float s = gemm2[oc * 76 + (oh * 19 + ow)] + b;
+                        c2[(oh * 256 + oc) * 19 + ow] = s > 0.0f ? s : 0.0f; // Shape (4, 256, 19)
+                    }
+                }
+            }
+        } else {
+            for (int oc = 0; oc < 256; oc++) {
+                float b = conv2_b.empty() ? 0.0f : conv2_b[oc];
+                for (int oh = 0; oh < 4; oh++) {
+                    int ih = oh * 2;
+                    for (int ow = 0; ow < 19; ow++) {
+                        int iw = ow * 2;
+                        float s = b;
+                        for (int ic = 0; ic < 256; ic++) {
+                            const float* kw = conv2_w.data() + (oc * 256 + ic) * 9;
+                            const float* in_plane = c0.data() + (ic * 9) * 39;
+                            for (int kh = 0; kh < 3; kh++) {
+                                for (int kw_i = 0; kw_i < 3; kw_i++) {
+                                    s += in_plane[(ih + kh) * 39 + (iw + kw_i)] * kw[kh * 3 + kw_i];
+                                }
+                            }
+                        }
+                        c2[(oh * 256 + oc) * 19 + ow] = s > 0.0f ? s : 0.0f; // Shape (4, 256, 19)
+                    }
                 }
             }
         }
-#endif
 
         // Linear out: flatten 256 * 19 = 4864 -> 256 per time step (T=4), scaled by sqrt(d_model) = 16.0f
         cpu_gemm_linear(c2.data(), out_w.data(), out_b.data(), h.data(), 4, 4864, 256);
@@ -1409,46 +1424,45 @@ static std::vector<float> run_vocos_decode(meanvc2_context* ctx, const float* me
 
     // 1. Conv1d embed: input (80, T), weight (320, 80, 7), pad 3 -> out (320, T)
     std::vector<float> x_ct(D * T, 0.0f);
-#if defined(HAVE_ACCELERATE) || defined(CRISPASR_HAVE_BLAS)
-    std::vector<float> col_embed(80 * 7 * T);
-    for (int t = 0; t < T; t++) {
-        for (int ic = 0; ic < 80; ic++) {
-            const float* in_row = mel_80_t + ic * T;
-            for (int k = 0; k < 7; k++) {
-                int in_t = t + k - 3;
-                float val = (in_t >= 0 && in_t < T) ? in_row[in_t] : 0.0f;
-                col_embed[(ic * 7 + k) * T + t] = val;
-            }
-        }
-    }
-    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, D, T, 80 * 7, 1.0f, embed_w.data(), 80 * 7, col_embed.data(),
-                T, 0.0f, x_ct.data(), T);
-    for (int oc = 0; oc < D; oc++) {
-        float b = embed_b.empty() ? 0.0f : embed_b[oc];
-        float* row = x_ct.data() + oc * T;
+    if (have_gemm()) {
+        std::vector<float> col_embed(80 * 7 * T);
         for (int t = 0; t < T; t++) {
-            row[t] += b;
-        }
-    }
-#else
-    for (int oc = 0; oc < D; oc++) {
-        float b = embed_b.empty() ? 0.0f : embed_b[oc];
-        const float* kw = embed_w.data() + oc * 80 * 7;
-        for (int t = 0; t < T; t++) {
-            float s = b;
             for (int ic = 0; ic < 80; ic++) {
-                const float* mel_row = mel_80_t + ic * T;
+                const float* in_row = mel_80_t + ic * T;
                 for (int k = 0; k < 7; k++) {
                     int in_t = t + k - 3;
-                    if (in_t >= 0 && in_t < T) {
-                        s += mel_row[in_t] * kw[ic * 7 + k];
-                    }
+                    float val = (in_t >= 0 && in_t < T) ? in_row[in_t] : 0.0f;
+                    col_embed[(ic * 7 + k) * T + t] = val;
                 }
             }
-            x_ct[oc * T + t] = s;
+        }
+        gemm(false, D, T, 80 * 7, embed_w.data(), col_embed.data(), T, x_ct.data());
+        for (int oc = 0; oc < D; oc++) {
+            float b = embed_b.empty() ? 0.0f : embed_b[oc];
+            float* row = x_ct.data() + oc * T;
+            for (int t = 0; t < T; t++) {
+                row[t] += b;
+            }
+        }
+    } else {
+        for (int oc = 0; oc < D; oc++) {
+            float b = embed_b.empty() ? 0.0f : embed_b[oc];
+            const float* kw = embed_w.data() + oc * 80 * 7;
+            for (int t = 0; t < T; t++) {
+                float s = b;
+                for (int ic = 0; ic < 80; ic++) {
+                    const float* mel_row = mel_80_t + ic * T;
+                    for (int k = 0; k < 7; k++) {
+                        int in_t = t + k - 3;
+                        if (in_t >= 0 && in_t < T) {
+                            s += mel_row[in_t] * kw[ic * 7 + k];
+                        }
+                    }
+                }
+                x_ct[oc * T + t] = s;
+            }
         }
     }
-#endif
 
     // 2. Initial LayerNorm: transpose to (T, D)
     std::vector<float> x_td(T * D);

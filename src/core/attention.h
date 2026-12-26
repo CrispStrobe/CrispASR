@@ -721,6 +721,20 @@ inline ggml_tensor* kv_history(ggml_context* ctx0, ggml_tensor* layer_view, bool
     return view_kv && !ggml_is_quantized(layer_view->type) ? layer_view : ggml_cont(ctx0, layer_view);
 }
 
+// Attention without a mask for T queries of H heads, q: (hd, H, T), where every query gets the bits it gets alone.
+// k: (hd, Tk, H), vt: (Tk, hd, H).
+// Two queries in one product would go through another kernel, with sums in another order. So the queries are the
+// outermost dimension, and ggml computes one product per head and query. Returns (hd*H, T).
+static inline ggml_tensor* attend_rows(ggml_context* g, ggml_tensor* q, ggml_tensor* k, ggml_tensor* vt, float scale) {
+    const int64_t hd = q->ne[0], H = q->ne[1], T = q->ne[2], Tk = k->ne[1];
+    ggml_tensor* s = ggml_mul_mat(g, k, ggml_reshape_4d(g, q, hd, 1, H, T)); // (Tk, 1, H, T)
+    ggml_prec_set_acc(s, GGML_PREC_F32);
+    // ggml's softmax divides the second dimension between the threads.
+    s = ggml_soft_max_ext(g, ggml_reshape_2d(g, s, Tk, H * T), nullptr, scale, 0.0f);
+    ggml_tensor* o = ggml_mul_mat(g, vt, ggml_reshape_4d(g, s, Tk, 1, H, T)); // (hd, 1, H, T)
+    return ggml_reshape_2d(g, o, hd * H, T);
+}
+
 // KV-cached self-attention. Writes the new K/V into the persistent cache
 // slice at [n_past, n_past + T) for layer `il`, then reads the full history
 // [0, n_past + T) back out and runs flash-attention against Q.
@@ -1064,7 +1078,13 @@ static inline ggml_tensor* kv_self_attn(ggml_context* ctx0, ggml_cgraph* gf, ggm
         if (use_eager) {
             ggml_tensor* scores = ggml_mul_mat(ctx0, Kfull, Q); // (Lk, T, n_q)
             ggml_prec_set_acc(scores, GGML_PREC_F32);
-            scores = ggml_soft_max_ext(ctx0, scores, causal_mask, p.attn_scale, 0.0f);
+            if (view_kv && T == 1 && !causal_mask) {
+                // One row per head: ggml's softmax divides the second dimension between the threads.
+                scores = ggml_soft_max_ext(ctx0, ggml_reshape_2d(ctx0, scores, Lk, n_q), nullptr, p.attn_scale, 0.0f);
+                scores = ggml_reshape_3d(ctx0, scores, Lk, 1, n_q);
+            } else {
+                scores = ggml_soft_max_ext(ctx0, scores, causal_mask, p.attn_scale, 0.0f);
+            }
             ggml_tensor* Vt; // (Lk, hd, n_q)
             if (p.rowwise && x->ne[1] > 1 && view_kv) {
                 if (!rows_Vt) {

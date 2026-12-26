@@ -25,6 +25,7 @@ extern "C" {
 #endif
 
 struct granite_speech_context;
+struct ggml_tensor;
 
 struct granite_speech_context_params {
     int n_threads;
@@ -62,6 +63,9 @@ float* granite_speech_run_projector(struct granite_speech_context* ctx, const fl
 // KV cache for LLM
 bool granite_speech_kv_init(struct granite_speech_context* ctx, int max_ctx);
 void granite_speech_kv_reset(struct granite_speech_context* ctx);
+// The tensors of the KV cache, of the shape (head_dim, positions, heads, layers): stores up to `cap` of them in `out` and
+// returns how many there are. For core_kv_slots::keep_words(); valid until the cache is created anew.
+int granite_speech_kv_tensors(struct granite_speech_context* ctx, struct ggml_tensor** out, int cap);
 
 // Run LLM forward with KV cache. Returns last-token logits (vocab,) F32.
 float* granite_speech_run_llm_kv(struct granite_speech_context* ctx, const float* inputs_embeds, int n_tokens,

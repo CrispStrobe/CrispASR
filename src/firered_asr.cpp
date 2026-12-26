@@ -19,6 +19,8 @@
 #include "core/cpu_attention.h" // cpu_dot + cpu_online_softmax_accumulate (shared)
 #include "core/parallel_for.h"
 #include "core/cpu_model_kernels.h"
+#include "core/cpu_gelu.h"
+#include "core/cpu_packed_attention.h"
 #include "core/firered_decoder.h"
 #include "core/step_graph_cache.h"
 #include "core/fastconformer.h" // core_conformer::rel_shift (ggml rel-pos attention)
@@ -1344,7 +1346,8 @@ static void hybrid_encoder(const float* subsampled, int T, int flat_dim, firered
     // CRISPASR_FIRERED_GGML_ATTN=1 forces in-graph regardless of size.
     const int ggml_attn_mode = firered_ggml_attn_mode();
     bool ggml_attn = (ggml_attn_mode != 0);
-    if (ggml_attn_mode == 2) {
+    const bool cpu_op = ggml_attn && core_conformer::fc_cpu_ops(sctx->backend); // no [T,T,nh] scores
+    if (ggml_attn_mode == 2 && !cpu_op) {
         const size_t score_elems = (size_t)T * T * nh;
         const size_t kMaxScoreElems = 64ull * 1024 * 1024; // ~256 MB/tensor @ f32
         if (score_elems > kMaxScoreElems) {
@@ -1465,7 +1468,14 @@ static void hybrid_encoder(const float* subsampled, int T, int flat_dim, firered
             //   attn = softmax((AC + BD)·scale) · V
             // rel_shift reproduces the CPU pos_idx = T-1-tq+tk (= T-1+k-q); see
             // core/fastconformer.h. Runs on the active backend (GPU offload).
-            if (ggml_attn) {
+            if (cpu_op) {
+                ggml_tensor* attn = core_cpu_relpos::attention(ctx0, q, ggml_reshape_3d(ctx0, k, hd, nh, T),
+                                                               ggml_reshape_3d(ctx0, v, hd, nh, T), p,
+                                                               b.mhsa.pos_bias_u, b.mhsa.pos_bias_v, nullptr);
+                ggml_set_name(attn, "attn_out");
+                ggml_set_output(attn);
+                ggml_build_forward_expand(gf, attn);
+            } else if (ggml_attn) {
                 const float attn_scale = 1.0f / sqrtf((float)hd);
                 // pos_bias_u/v are stored F16 in the GGUF; q is F32 → cast the
                 // biases so the broadcast add is a supported same-type op (CPU
@@ -2586,6 +2596,18 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
             }
         }
 
+        // Without the serial switch and with tiles for this CPU, the packed form replaces K_enc and V_enc.
+        const int nh_dec = hp.n_head_dec;
+        const int hd_dec = d / nh_dec;
+        std::vector<core_cpu_attn::PackedAttention> cross(hp.n_layers_dec);
+        const bool cpu_ops = !crispasr_firered_serial() && core_conformer::fc_cpu_ops(ctx->backend_cpu);
+        for (int li = 0; cpu_ops && li < hp.n_layers_dec; li++) {
+            if (!cross[li].set(K_enc[li].data(), V_enc[li].data(), T_sub, nh_dec, hd_dec, d, ctx->n_threads))
+                break;
+            std::vector<float>().swap(K_enc[li]);
+            std::vector<float>().swap(V_enc[li]);
+        }
+
         int64_t t_weight_cache = ggml_time_us() - t_weight_cache0;
         if (ctx->params.verbosity >= 1 || crispasr_env::get("CRISPASR_FIRERED_BENCH"))
             fprintf(stderr, "firered_asr: decoder weights cached + K/V pre-computed in %.1fms\n", t_weight_cache / 1e3);
@@ -2650,8 +2672,6 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
         // Only beam 0 starts active; others start with -inf score
         for (int b = 1; b < beam_size; b++)
             beams[b].score = -1e9f;
-        int nh_dec = hp.n_head_dec;
-        int hd_dec = d / nh_dec;
         const float inv_sqrt_hd_dec = 1.0f / sqrtf((float)hd_dec);
 
         if (ctx->params.verbosity >= 1)
@@ -2723,6 +2743,13 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                         std::vector<float> sa_out(d, 0);
                         for (int h = 0; h < nh_dec; h++) {
                             std::vector<float> scores(n_hist);
+                            if (cpu_ops) {
+                                const size_t at = (size_t)h * hd_dec;
+                                core_cpu_attn::attend_rows(Q_sa.data() + at, sa_k_hist.data() + at,
+                                                           sa_v_hist.data() + at, n_hist, hd_dec, d, inv_sqrt_hd_dec,
+                                                           scores.data(), sa_out.data() + at);
+                                continue;
+                            }
                             for (int t = 0; t < n_hist; t++) {
                                 double s = 0;
                                 for (int dd = 0; dd < hd_dec; dd++)
@@ -2753,7 +2780,9 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                     fr_vecmat(ctx, blk.xattn.w_qs, blk.xattn.w_qs_b, xn.data(), Qx.data(), d, d);
 
                     std::vector<float> attn_out(d, 0);
-                    for (int h = 0; h < nh_dec; h++) {
+                    if (cross[li].ready())
+                        cross[li].run(Qx.data(), attn_out.data(), 1, d, inv_sqrt_hd_dec, ctx->n_threads);
+                    for (int h = 0; h < nh_dec && !cross[li].ready(); h++) {
                         std::vector<float> scores(T_sub);
                         for (int t = 0; t < T_sub; t++) {
                             double s = 0;
@@ -2778,7 +2807,9 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                     cpu_layernorm(x.data(), c.mlp_norm_w.data(), c.mlp_norm_b.data(), xn.data(), 1, d);
                     std::vector<float> h_up(c.di);
                     fr_vecmat(ctx, blk.mlp_w1, blk.mlp_b1, xn.data(), h_up.data(), d, c.di);
-                    for (int i = 0; i < c.di; i++) {
+                    if (cpu_ops)
+                        core_cpu_gelu::gelu_tanh(&h_up[0], &h_up[0], c.di);
+                    for (int i = 0; i < c.di && !cpu_ops; i++) {
                         float v = h_up[i];
                         h_up[i] = 0.5f * v * (1.0f + tanhf(0.7978845608f * (v + 0.044715f * v * v * v)));
                     }
@@ -2951,6 +2982,12 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                     memset(sa_out, 0, d * sizeof(float));
                     for (int h = 0; h < nh_dec; h++) {
                         std::vector<float> scores(n_hist);
+                        if (cpu_ops) {
+                            const size_t at = (size_t)h * hd_dec;
+                            core_cpu_attn::attend_rows(Q_sa + at, sa_k_hist.data() + at, sa_v_hist.data() + at, n_hist,
+                                                       hd_dec, d, inv_sqrt_hd_dec, scores.data(), sa_out + at);
+                            continue;
+                        }
                         for (int t = 0; t < n_hist; t++)
                             scores[t] = cpu_dot(Q_sa + h * hd_dec, sa_k_hist.data() + t * d + h * hd_dec, hd_dec) *
                                         inv_sqrt_hd_dec;
@@ -2982,7 +3019,10 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                            d, d);
 
                 // Per-beam cross-attention scoring (shared K_enc/V_enc)
-                if (crispasr_firered_serial() || n_active * nh_dec <= 1) {
+                if (cross[li].ready()) {
+                    cross[li].run(Qx_batch.data(), xattn_out_batch.data(), n_active, d, inv_sqrt_hd_dec,
+                                  ctx->n_threads);
+                } else if (crispasr_firered_serial() || n_active * nh_dec <= 1) {
                     for (int a = 0; a < n_active; ++a) {
                         for (int h = 0; h < nh_dec; ++h) {
                             cpu_online_softmax_accumulate(
@@ -3026,7 +3066,9 @@ static char* firered_asr_transcribe_impl(struct firered_asr_context* ctx, const 
                 proj_batch(blk.mlp_w1, blk.mlp_b1, c.mlp_w1, c.mlp_b1, XN.data(), h_up_batch.data(), d, c.di);
                 for (int a = 0; a < n_active; a++) {
                     float* h_up = h_up_batch.data() + a * c.di;
-                    for (int i = 0; i < c.di; i++) {
+                    if (cpu_ops)
+                        core_cpu_gelu::gelu_tanh(&h_up[0], &h_up[0], c.di);
+                    for (int i = 0; i < c.di && !cpu_ops; i++) {
                         float v = h_up[i];
                         h_up[i] = 0.5f * v * (1.0f + tanhf(0.7978845608f * (v + 0.044715f * v * v * v)));
                     }

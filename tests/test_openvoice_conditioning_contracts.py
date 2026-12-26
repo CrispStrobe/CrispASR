@@ -86,6 +86,9 @@ class NumericalRecipeContracts(unittest.TestCase):
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include "core/cpu_gemm.h"
+static bool force_scalar=false;
+static bool ov2_use_scalar(){return force_scalar || !core_cpu_gemm::available();}
 struct ggml_tensor {long ne[4];std::vector<float> data;};
 static std::deque<ggml_tensor> weights;
 static ggml_tensor* tensor(int first,std::initializer_list<float> data){
@@ -100,7 +103,7 @@ struct openvoice2_context {
  struct {int hidden_channels=2,inter_channels=2,spec_channels=2,gin_channels=2,
              n_wn_layers_enc_q=1,n_wn_layers_flow=1,n_flow_blocks=1;bool zero_g=true;} hp;
  struct {posterior enc_q;std::vector<ov2_flow_block> flow_blocks;} w;
- float tau=0;std::vector<float> posterior_noise;std::mt19937 rng{42};
+ float tau=0;std::vector<float> posterior_noise;std::mt19937 rng{42};int n_threads=2;
 };
 static void dump_stage(openvoice2_context*,const char*,const float*,size_t){}
 static ov2_wn_block wn(){
@@ -115,6 +118,7 @@ static ov2_wn_block wn(){
         main=r"""
 static bool close(float a,float b){return std::abs(a-b)<1e-6f;}
 int main(int argc,char** argv){
+ force_scalar=std::string(argv[2])=="loops";
  if(std::string(argv[1])=="bias"){
   openvoice2_context ctx;
   ctx.w.enc_q={tensor(1,{1,0,0,1}),tensor(2,{0,0}),
@@ -156,19 +160,23 @@ int main(int argc,char** argv){
 """
         path=Path(cls.temp.name);(path/'test.cpp').write_text(preamble+functions+main)
         cls.binary=path/'test'
-        subprocess.run(['c++','-std=c++17','-I',str(ROOT/'src'),str(path/'test.cpp'),'-o',str(cls.binary)],check=True)
+        subprocess.run(['c++','-std=c++17','-I',str(ROOT/'src'),str(path/'test.cpp'),'-pthread','-o',str(cls.binary)],check=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def check_both_paths(self, case):
+        for path in ('loops','matrix product'):
+            with self.subTest(path=path):
+                result=subprocess.run([str(self.binary),case,path],capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+
     def test_zero_speaker_keeps_learned_conditioning_bias(self):
-        result=subprocess.run([str(self.binary),'bias'],capture_output=True,text=True)
-        self.assertEqual(result.returncode,0,result.stderr)
+        self.check_both_paths('bias')
 
     def test_forward_couples_before_flip_and_reverse_is_its_inverse(self):
-        result=subprocess.run([str(self.binary),'flow'],capture_output=True,text=True)
-        self.assertEqual(result.returncode,0,result.stderr)
+        self.check_both_paths('flow')
 
 
 

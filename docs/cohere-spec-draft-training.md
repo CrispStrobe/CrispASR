@@ -64,6 +64,10 @@ checkpoint, with lower validation CTC loss breaking ties. The trainer records
 exact-ID rate and matching-prefix fraction too. These are teacher-ID metrics.
 Human WER and verified proposal acceptance require separate measurements.
 
+With `--checkpoint`, training saves its state in the output directory after
+every epoch, and the same command continues an interrupted run. The result is
+the same as without the interruption. The checkpoint is removed at the end.
+
 The fresh output directory contains `head.gguf`, numeric `weights.npz`,
 `contract.json` and `training-report.json`. The receipt records the seed,
 versions, dimensions, hyperparameters, per-epoch validation metrics, split

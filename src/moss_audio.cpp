@@ -9,11 +9,13 @@
 #include "core/win_compat.h"
 
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -921,6 +923,7 @@ static ggml_cgraph* moss_audio_build_adapter_graph(moss_audio_context* ctx, int 
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     // Input: encoder output (T_enc, d_enc)
@@ -1360,6 +1363,7 @@ static ggml_cgraph* moss_audio_build_llm_kv_graph(
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Inputs
@@ -2165,6 +2169,7 @@ static char* moss_audio_process_impl(struct moss_audio_context* ctx, const float
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
 
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         generated = std::move(br.tokens);
         // logits ownership transferred to core_beam_decode

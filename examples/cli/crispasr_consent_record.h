@@ -35,6 +35,7 @@
 
 #pragma once
 
+#include "core/thread_object.h"
 #include "core/crispasr_sha256.h"
 
 #include <atomic>
@@ -139,7 +140,8 @@ inline const std::string& run_id() {
 // record emitted while handling it. Empty on surfaces that never set it, and
 // omitted from the record in that case.
 inline std::string& request_id_storage() {
-    static thread_local std::string id;
+    static thread_local core_tls::object<std::string> tls_id;
+    std::string& id = *tls_id;
     return id;
 }
 

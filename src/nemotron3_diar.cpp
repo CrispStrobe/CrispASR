@@ -15,6 +15,7 @@
 // Host: mel, 8x feature stacking + projection, the chunk loop and the cache.
 
 #include "nemotron3_diar.h"
+#include "core/thread_object.h"
 
 #include "core/crispasr_env.h"
 #include "core/ggml_cpu_backend.h"
@@ -156,7 +157,9 @@ void fft_r2c(const float* in, int N, float* out) {
     // 14 ms per streaming chunk (#466, T4 low_latency: 1.2 s of 4.2 s). Same
     // expressions as before, so the values - and the spectrum - are bit-identical.
     thread_local int tw_n = 0;
-    thread_local std::vector<double> tw; // stage len at offset len/2 - 1: (cos, sin) pairs
+    // stage len at offset len/2 - 1: (cos, sin) pairs
+    static thread_local core_tls::object<std::vector<double>> tls_tw;
+    std::vector<double>& tw = *tls_tw;
     if (tw_n != N) {
         tw.assign((size_t)2 * N, 0.0);
         for (int len = 2; len <= N; len <<= 1) {
@@ -686,8 +689,7 @@ extern "C" nemotron3_diar_context* nemotron3_diar_init_from_file(const char* pat
     c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads);
     c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
-    if (!c->backend)
-        c->backend = c->backend_cpu;
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     if (!load(c, path)) {
         nemotron3_diar_free(c);
         return nullptr;

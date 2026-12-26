@@ -24,6 +24,11 @@ target_link_libraries(test-cpu-attention-kernels PRIVATE crispasr-core)
 add_test(NAME cpu-attention-kernels COMMAND test-cpu-attention-kernels)
 set_tests_properties(cpu-attention-kernels PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-rope test-cpu-rope.cpp)
+target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
+add_test(NAME cpu-rope COMMAND test-cpu-rope)
+set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
@@ -645,6 +650,23 @@ target_link_libraries(test-gpu-backend-pref PRIVATE
     ggml
 )
 catch_discover_tests(test-gpu-backend-pref
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# The transducer decoder's graphs (Parakeet, Nemotron) against the plain formulas.
+add_executable(test-rnnt-ggml
+    test-rnnt-ggml.cpp
+)
+target_include_directories(test-rnnt-ggml PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-rnnt-ggml PRIVATE
+    Catch2::Catch2WithMain
+    ggml
+)
+catch_discover_tests(test-rnnt-ggml
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit"
 )
@@ -4190,7 +4212,8 @@ target_link_libraries(test-cohere-v2-memory PRIVATE ggml ggml-base Threads::Thre
 add_test(NAME cohere-v2-memory COMMAND test-cohere-v2-memory)
 set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
 
-# The optional reference directory contains the base revision's cohere_v2.cpp.
+# The optional reference directory contains the base revision's cohere_v2.cpp
+# and headers.
 # Keep the ggml revision, compiler flags and harness identical across both arms.
 function(cohere_v2_benchmark target)
     add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp
@@ -4233,6 +4256,15 @@ target_link_libraries(test-boundary-casing PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(test-boundary-casing
     TEST_SPEC "[boundary-casing]"
     PROPERTIES LABELS "unit;cohere_v2;issue-746"
+)
+
+# ─── test-thread-object — thread_local objects that MinGW does not destroy too late
+add_executable(test-thread-object test-thread-object.cpp)
+target_include_directories(test-thread-object PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-thread-object PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-thread-object
+    TEST_SPEC "[thread-object]"
+    PROPERTIES LABELS "unit"
 )
 
 # ─── test-align-sentinel — forced-alignment collapse detector (PLAN.md §W3).
@@ -5850,6 +5882,36 @@ catch_discover_tests(test-cpu-convnext
     PROPERTIES LABELS "unit"
 )
 
+# core/cpu_relpos_attention.h: the attention of the Conformer encoders on a CPU. No model required.
+add_executable(test-cpu-relpos-attention test-cpu-relpos-attention.cpp)
+target_include_directories(test-cpu-relpos-attention PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-relpos-attention PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-relpos-attention
+    TEST_SPEC "[unit][cpu_relpos_attention]"
+    PROPERTIES LABELS "unit"
+)
+
+# core/cpu_packed_attention.h: attention of hand-written CPU loops. No model required.
+add_executable(test-cpu-packed-attention test-cpu-packed-attention.cpp)
+target_include_directories(test-cpu-packed-attention PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-packed-attention PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-packed-attention
+    TEST_SPEC "[unit][cpu_packed_attention]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-view-kv — core/attention.h decoder K/V views: default and parity ────
 add_executable(test-view-kv test-view-kv.cpp)
 target_include_directories(test-view-kv PRIVATE
@@ -5878,6 +5940,15 @@ target_link_libraries(test-decoder-kv-views PRIVATE
 catch_discover_tests(test-decoder-kv-views
     TEST_SPEC "[unit][decoder_kv_views]"
     PROPERTIES LABELS "unit;attention"
+)
+
+# ─── test-cpu-mish — core/cpu_mish.h against its definition ─────────────────────
+add_executable(test-cpu-mish test-cpu-mish.cpp)
+target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-mish PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-mish
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
 )
 
 # ─── test-core-npy — core/npy.h: integer arrays in either memory order ─
@@ -7062,6 +7133,14 @@ set_tests_properties(test-release-workflow PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 
+# A thread_local object with a destructor corrupts the heap with MinGW (src/core/thread_object.h).
+add_test(NAME test-thread-local
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_thread_local.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-thread-local PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
 # Configure-level guard for the #261/#302 portable CPU contract. The cache is
 # the only authoritative proof that every optional ggml x86 ISA stayed OFF;
 # source-text checks cannot catch a newly-defaulted ggml option. Bash is not a
@@ -7322,7 +7401,7 @@ catch_discover_tests(test-lfm3-audio-prompt
 # ─── test-beam-hf — core_beam_decode HF semantics vs real transformers generate() (hermetic, unit)
 add_executable(test-beam-hf test-beam-hf.cpp)
 target_include_directories(test-beam-hf PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test-beam-hf PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(test-beam-hf PRIVATE Catch2::Catch2WithMain ggml ggml-base)
 catch_discover_tests(test-beam-hf
     TEST_SPEC "[beam]"
     PROPERTIES
@@ -8172,7 +8251,7 @@ crispasr_preload_asan_for_python_tests(
 # in exactly when CMake found CPU BLAS. No model required.
 add_executable(test-cpu-linear test-cpu-linear.cpp)
 target_include_directories(test-cpu-linear PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(test-cpu-linear PRIVATE Catch2::Catch2WithMain crispasr-cpu-blas)
+target_link_libraries(test-cpu-linear PRIVATE Catch2::Catch2WithMain crispasr-cpu-blas Threads::Threads)
 if(CRISPASR_CPU_BLAS_AVAILABLE)
     target_compile_definitions(test-cpu-linear PRIVATE CRISPASR_EXPECT_CPU_BLAS=1)
 endif()
@@ -8194,6 +8273,47 @@ target_link_libraries(test-packed-linear PRIVATE Catch2::Catch2WithMain Threads:
 catch_discover_tests(test-packed-linear
     TEST_SPEC "[unit][core][packed_linear]"
     PROPERTIES LABELS "unit;core;gigaam"
+)
+
+# ─── test-cpu-gemm — core_cpu_gemm against the plain loop, bit for bit (no
+# contraction in this file, as above). No model required.
+if (NOT MSVC)
+    set_source_files_properties(test-cpu-gemm.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+add_executable(test-cpu-gemm test-cpu-gemm.cpp)
+target_include_directories(test-cpu-gemm PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-gemm PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-cpu-gemm
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
+# ─── test-cpu-conv1d-op — the tiled Conv1d as a graph operation against
+# ggml's own path. No model required.
+add_executable(test-cpu-conv1d-op test-cpu-conv1d-op.cpp)
+target_include_directories(test-cpu-conv1d-op PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-conv1d-op PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-conv1d-op
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
+# ─── test-cpu-softmax — softmax of a row of attention scores ─
+add_executable(test-cpu-softmax test-cpu-softmax.cpp)
+target_include_directories(test-cpu-softmax PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-softmax PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-cpu-softmax
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
+# ─── test-cpu-adain — adaptive instance norm of (C, T) tensors as one operation ─
+add_executable(test-cpu-adain test-cpu-adain.cpp)
+target_include_directories(test-cpu-adain PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-adain PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-adain
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
 )
 
 # ─── test-gpu-plugin-hint — GPU plugin load-failure advice wording (#606) ────

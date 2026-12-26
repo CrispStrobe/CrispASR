@@ -362,6 +362,16 @@ inline ggml_backend_t init(int n_threads) {
     return b;
 }
 
+// Without a GPU, crispasr_init_gpu_backend() returns a CPU backend of its own. Frees that one and returns
+// `backend_cpu` instead, so that `backend != backend_cpu` means "on a GPU". Null becomes `backend_cpu` too.
+inline ggml_backend_t gpu_or_cpu(ggml_backend_t backend, ggml_backend_t backend_cpu) {
+    if (backend == backend_cpu || (backend && !(backend_cpu && is_cpu(backend))))
+        return backend;
+    if (backend)
+        ggml_backend_free(backend);
+    return backend_cpu;
+}
+
 // For `*_set_n_threads()`: without a GPU, `backend` and `backend_cpu` are often two
 // CPU instances, and only `backend` computes. Leaves GPU and null backends alone.
 inline void set_n_threads_all(int n, ggml_backend_t backend, ggml_backend_t backend_cpu) {

@@ -1,0 +1,721 @@
+{
+ "schema_version": 1,
+ "revision": "2e83e61823b4c47dcbcb1980bb88601274127609",
+ "selection": "The 77 archives of cohere_mls_de_shards.json with the same dev and test readers, plus the smallest archive (3 to 64 MB) of every other training reader whose book is not in the MLS dev or test split. Training readers may share a book. No audio or text inspected.",
+ "shards": [
+  {
+   "split": "train",
+   "name": "1649_5880_000.tar.gz",
+   "bytes": 8083423,
+   "sha256": "fbeadc841f911ebd06f7e0f89bb8c243e6dddc523a224c3862fa1af608ec196d"
+  },
+  {
+   "split": "train",
+   "name": "10625_11710_000.tar.gz",
+   "bytes": 8086072,
+   "sha256": "9e863eefabb8b0c51067b02018d54a9a68754750a8a45574726c2ce0b077435a"
+  },
+  {
+   "split": "train",
+   "name": "10163_9417_000.tar.gz",
+   "bytes": 8166047,
+   "sha256": "328842409ba861fcf90162e2208c4a74b8566e18d6c2cdd93e0e17685c28d5c7"
+  },
+  {
+   "split": "train",
+   "name": "3885_7246_000.tar.gz",
+   "bytes": 8343329,
+   "sha256": "d76760e2e3af04767253972cb39c8d8d7d3f7b87e792f817ced7552f5557da4a"
+  },
+  {
+   "split": "train",
+   "name": "10179_10824_000.tar.gz",
+   "bytes": 8565189,
+   "sha256": "78bd7c81834c626cdf5c67b87fea26c21aed58fc4ee2f811e335a0794f5480bf"
+  },
+  {
+   "split": "train",
+   "name": "8294_11990_000.tar.gz",
+   "bytes": 8636563,
+   "sha256": "1587fe99ab196f87230f4010cbc0705db30ee8502b91d2b124460560f89e01f4"
+  },
+  {
+   "split": "train",
+   "name": "1724_2130_000.tar.gz",
+   "bytes": 8666881,
+   "sha256": "a7792c51f4e712089d761ab809fb405bd39c80bb2bda4b4bf8e0d72a4ccb18ef"
+  },
+  {
+   "split": "train",
+   "name": "1998_4352_000.tar.gz",
+   "bytes": 8706298,
+   "sha256": "809486e37e9263491a697f04d67080af1527c6ae0004f64bc240d33246b8cfb8"
+  },
+  {
+   "split": "train",
+   "name": "11927_12836_000.tar.gz",
+   "bytes": 8922791,
+   "sha256": "a58afa3db3dead05b4953730a76e81ba31ceaef4939842055b9085c825c44539"
+  },
+  {
+   "split": "train",
+   "name": "327_172_000.tar.gz",
+   "bytes": 9023235,
+   "sha256": "c836034e2f08625b6fa2817801694ba3810d3e96a95f1b93d2050a38f05e8e5d"
+  },
+  {
+   "split": "train",
+   "name": "6880_11151_000.tar.gz",
+   "bytes": 9324258,
+   "sha256": "d2ecf95fdf6afa937c9d6b7526169d065fb895e857481dae9afd498d6126600f"
+  },
+  {
+   "split": "train",
+   "name": "2422_4652_001.tar.gz",
+   "bytes": 9590863,
+   "sha256": "bc6811f2552a46d23b23f27fe9c97d1e756d308be65c59a0ecd19e4485e65bfe"
+  },
+  {
+   "split": "train",
+   "name": "12415_14713_000.tar.gz",
+   "bytes": 9846140,
+   "sha256": "d1d29d68d17efddb4c1b3b01140ccdd9e922fcc7ea1be67c91834646e7cc815a"
+  },
+  {
+   "split": "train",
+   "name": "19_4118_000.tar.gz",
+   "bytes": 10005212,
+   "sha256": "32541b649caf289605a68a6ab3e5846887c714acfe1af8136029bbdd6b563ad2"
+  },
+  {
+   "split": "train",
+   "name": "9287_8745_000.tar.gz",
+   "bytes": 10081698,
+   "sha256": "0cce80f6cbc967f0efaa6b5bcc8cda251947a65493d88ca36844ae32973dee22"
+  },
+  {
+   "split": "train",
+   "name": "10791_10656_000.tar.gz",
+   "bytes": 10286930,
+   "sha256": "63e4e71e43dbe60699bdec2e2002261b44c0ba196337136f69cd69cd2db7c48c"
+  },
+  {
+   "split": "train",
+   "name": "6905_5154_000.tar.gz",
+   "bytes": 10538556,
+   "sha256": "178a449f108b5981a65875398dc508dc2af7af0acdf8c76a8f6c7b14902f73e8"
+  },
+  {
+   "split": "train",
+   "name": "12275_14593_000.tar.gz",
+   "bytes": 10675377,
+   "sha256": "4ed2aa4b831bd259565439d2820252f9990f7fb8415e577147d1f68f3e0b06f4"
+  },
+  {
+   "split": "train",
+   "name": "9639_10388_000.tar.gz",
+   "bytes": 10811340,
+   "sha256": "5fe51d349cf5e6be6141142a971860ce5c9729a808092b114fc52cd94f22b7b8"
+  },
+  {
+   "split": "train",
+   "name": "20_454_000.tar.gz",
+   "bytes": 10948382,
+   "sha256": "a8a28b2b045f1633f20562a7fbc1af72e504637220edb04e5d209a55f18d7521"
+  },
+  {
+   "split": "train",
+   "name": "11480_11675_000.tar.gz",
+   "bytes": 11089929,
+   "sha256": "882e37d092bfce16b4ffb86078570e81085de97e4274ecb7ff19e5737ddde94b"
+  },
+  {
+   "split": "train",
+   "name": "4542_3469_000.tar.gz",
+   "bytes": 11272198,
+   "sha256": "2ed453de4e89de2cafce6be024bfa9239fa4d882c2716dbc0c22a2f0dd2021e6"
+  },
+  {
+   "split": "train",
+   "name": "13726_14339_000.tar.gz",
+   "bytes": 11707040,
+   "sha256": "f2074791dc7d883d450b521bb6dfa3c53e0c482bf47905cfd39dc80a7f509082"
+  },
+  {
+   "split": "train",
+   "name": "5055_8174_001.tar.gz",
+   "bytes": 11920967,
+   "sha256": "13c2832e55552301e54b9fc8d7cf7a1d0062989de9df2d1ecb7c0fc26752ccb4"
+  },
+  {
+   "split": "train",
+   "name": "2909_6599_000.tar.gz",
+   "bytes": 12547352,
+   "sha256": "b812771e80bd28811d438e6997376ec66444fbfc5d5beb454982f3f64ee5947c"
+  },
+  {
+   "split": "train",
+   "name": "5753_12234_001.tar.gz",
+   "bytes": 12716629,
+   "sha256": "e335125064d7a8b6a39fb0191541520cad6417fd99e95171644c8c4bfeea3dba"
+  },
+  {
+   "split": "train",
+   "name": "287_539_000.tar.gz",
+   "bytes": 12728767,
+   "sha256": "a84ac4475d95fd04d279ca772f6ebaa47fd1b62cbb1dadf720c90493e097952f"
+  },
+  {
+   "split": "train",
+   "name": "9207_8538_000.tar.gz",
+   "bytes": 13085093,
+   "sha256": "d1ea65710e6e0fa7d93945d40d2f009e04a35bb36588f2cc47e201552b70ad79"
+  },
+  {
+   "split": "train",
+   "name": "5424_2866_001.tar.gz",
+   "bytes": 13751307,
+   "sha256": "71a289cd874c82e095cf86e8a07fb552322cbdda14eb5003ff1e118f1f106c5a"
+  },
+  {
+   "split": "train",
+   "name": "2037_1892_002.tar.gz",
+   "bytes": 13779736,
+   "sha256": "734ba8ccd15cfcb693d2e1b8cc483968cb220772dd84cc72a960f93419e99803"
+  },
+  {
+   "split": "train",
+   "name": "2602_2110_000.tar.gz",
+   "bytes": 14332580,
+   "sha256": "7e9502c2d51ca4711327e4b509637d178b07bb771ac10780b5ee8c6b367566b7"
+  },
+  {
+   "split": "train",
+   "name": "4576_3619_000.tar.gz",
+   "bytes": 14644790,
+   "sha256": "5cd9e7115e31f449506a0adfe2b5375af9af092cb5e309e796fd9e1953205ef8"
+  },
+  {
+   "split": "train",
+   "name": "4536_9215_001.tar.gz",
+   "bytes": 15991543,
+   "sha256": "328f16ba73272f56e827be0abd5c1ecb8b2fa947390d2d0a5a6fedfad14b402e"
+  },
+  {
+   "split": "train",
+   "name": "6315_5157_000.tar.gz",
+   "bytes": 16442008,
+   "sha256": "07739ed84fc4c941e1f8374d2281d95f81f0db32cf85aa16185196fe5820ae26"
+  },
+  {
+   "split": "train",
+   "name": "10148_11442_004.tar.gz",
+   "bytes": 18205402,
+   "sha256": "c60ca042b7f492db05ed2d89c45e2e832d983edee169bf6f8e51aa4c03f37248"
+  },
+  {
+   "split": "train",
+   "name": "5244_7958_000.tar.gz",
+   "bytes": 18758427,
+   "sha256": "e5b5f102ea8872b0bc8f6eaefb144ae851b7fe4995e6b5030cf0dcfbe05a3f79"
+  },
+  {
+   "split": "train",
+   "name": "5675_4214_000.tar.gz",
+   "bytes": 19295842,
+   "sha256": "b085e2f51a1b7d99e86169dbfdc39701747bf8fa97d2d089df20cd995b65061b"
+  },
+  {
+   "split": "train",
+   "name": "11299_11184_000.tar.gz",
+   "bytes": 20128545,
+   "sha256": "c69d7687dedca7a8e09a2232dc6313038391d00d584c7c5f22df3531b382881d"
+  },
+  {
+   "split": "train",
+   "name": "7242_6902_000.tar.gz",
+   "bytes": 21642228,
+   "sha256": "8d0909b48f2e8e5eea109624545d918e800680ef66124d83d5b4994a3167c2d7"
+  },
+  {
+   "split": "train",
+   "name": "146_686_001.tar.gz",
+   "bytes": 22156248,
+   "sha256": "6a493f73a40ea28e1174560fef637173ea41155bed521608420864691ee9a88b"
+  },
+  {
+   "split": "train",
+   "name": "3503_2891_000.tar.gz",
+   "bytes": 22507181,
+   "sha256": "d2235859393dde12cf0e3ab6fdd60908844321c84409656226ade89d4fd3d370"
+  },
+  {
+   "split": "train",
+   "name": "1897_1639_000.tar.gz",
+   "bytes": 23767817,
+   "sha256": "a4253c7faee79fdd7e8e2fe45cf5b25d93053cdc5ba78acd952a9590b2ffa1fe"
+  },
+  {
+   "split": "train",
+   "name": "9565_10506_006.tar.gz",
+   "bytes": 24853595,
+   "sha256": "4e8b82aa2506b11412017a67d6e50cea487ea8ecc12c0afe162e253586dd9361"
+  },
+  {
+   "split": "train",
+   "name": "6507_6962_000.tar.gz",
+   "bytes": 30482900,
+   "sha256": "7a2e6bab0659cb4a859da4cecb695d34ff6efbfcb186b55887a571356263eba3"
+  },
+  {
+   "split": "train",
+   "name": "3990_7713_002.tar.gz",
+   "bytes": 33013789,
+   "sha256": "9863c201c1ac4f01b44829cddea4a2ec9ef3e822072466576ed3b0d064376018"
+  },
+  {
+   "split": "train",
+   "name": "8470_8192_002.tar.gz",
+   "bytes": 34271482,
+   "sha256": "93e0dd0ecf8ba58a0e3ccf5235894ada26c5447a080926b1e2f6a540f03460cf"
+  },
+  {
+   "split": "train",
+   "name": "252_3649_000.tar.gz",
+   "bytes": 38710172,
+   "sha256": "57fa5d2d44d1e555fef37ab630484cc4b31be9fe4454df5ce250ec4fdb758b0f"
+  },
+  {
+   "split": "train",
+   "name": "253_723_000.tar.gz",
+   "bytes": 39358559,
+   "sha256": "e957c7e3de11188efbd0fb29470f7f9eb2353e9c3c617caa2f2522b0d8c22812"
+  },
+  {
+   "split": "train",
+   "name": "10614_11039_000.tar.gz",
+   "bytes": 3049893,
+   "sha256": "5fa695e00c64a69641819e3364a17056f6bf44cc82b1e209108e3a5b0c748ec5"
+  },
+  {
+   "split": "train",
+   "name": "11328_11184_000.tar.gz",
+   "bytes": 3387397,
+   "sha256": "a023ec6d7501d73f85be73577ce35140673fb40748b66c826290340a55d96e6e"
+  },
+  {
+   "split": "train",
+   "name": "8732_7958_000.tar.gz",
+   "bytes": 3504356,
+   "sha256": "43a4933fa33c8f80ba71b4649678ea90df1ba398c94d136dc29689d1dca6a7b1"
+  },
+  {
+   "split": "train",
+   "name": "11481_11184_000.tar.gz",
+   "bytes": 3626841,
+   "sha256": "f09490e79d6485ff7e8e6fbd7339b2949a568918c13ebdd6eeec2871dbf4b16a"
+  },
+  {
+   "split": "train",
+   "name": "4463_3469_000.tar.gz",
+   "bytes": 3656930,
+   "sha256": "223beca00f3d3594b974c9931cd83b2493455ba440e9fa9e2b796b45aa6792bd"
+  },
+  {
+   "split": "train",
+   "name": "11497_11184_000.tar.gz",
+   "bytes": 3691977,
+   "sha256": "9386d349627ba5ea28c4ec734edca9fd311ba81736e1ee2902b51af6a90e23da"
+  },
+  {
+   "split": "train",
+   "name": "10819_10824_000.tar.gz",
+   "bytes": 3773479,
+   "sha256": "ab24ddcb834f18c9e00a003d3c98ea7f63af3d19d1c895bd585888a7a3e9802a"
+  },
+  {
+   "split": "train",
+   "name": "10904_10840_000.tar.gz",
+   "bytes": 3829041,
+   "sha256": "6794cdbb60f7a02d48111bd393e7e135c8a30c66cdadf79429869590c87f28cf"
+  },
+  {
+   "split": "train",
+   "name": "6826_5157_000.tar.gz",
+   "bytes": 4048511,
+   "sha256": "f4505c8f0611df92a68e7eb92f38d8acbaf829aef11aa6706aca1e711578c2c5"
+  },
+  {
+   "split": "train",
+   "name": "10162_9417_000.tar.gz",
+   "bytes": 4315404,
+   "sha256": "2f0fc2ca8e2b53ddbd3769b906ddf1367c25e6447bc8371b48aeef6f845950a5"
+  },
+  {
+   "split": "train",
+   "name": "6611_5157_000.tar.gz",
+   "bytes": 4361775,
+   "sha256": "02ab1349b43ca7be00b20e1453507f1ad219aa20086f1fcdd648aae5c61e4514"
+  },
+  {
+   "split": "train",
+   "name": "4468_3619_000.tar.gz",
+   "bytes": 4900361,
+   "sha256": "481f0da175521d3bd66b29fb145778592181c03fcfd72df625b49a08f32be83d"
+  },
+  {
+   "split": "train",
+   "name": "8675_8745_000.tar.gz",
+   "bytes": 5185039,
+   "sha256": "8e8b75bdb3908cd5d4b561665ec6c1c2e9be4a524873d9effa4ad989c39b456e"
+  },
+  {
+   "split": "train",
+   "name": "10536_10388_000.tar.gz",
+   "bytes": 5442079,
+   "sha256": "44074d83dfb1c648a5c8547c6eefafd6e9366aba84da6a6123a547ef33bdf15e"
+  },
+  {
+   "split": "train",
+   "name": "8704_7958_000.tar.gz",
+   "bytes": 5573039,
+   "sha256": "b1c0d315ed274cff702db8793ab5e2fda4b5a38419cb3adcec591404ab2a644f"
+  },
+  {
+   "split": "train",
+   "name": "2497_2746_000.tar.gz",
+   "bytes": 6122331,
+   "sha256": "a857c5a12e5c1659b4c8f25e6fe38139c41bf64d563e1a8dca297c7bdf8f699e"
+  },
+  {
+   "split": "train",
+   "name": "10087_11184_000.tar.gz",
+   "bytes": 6203640,
+   "sha256": "363e17bf8fb2315eb4c9f8eca31a1361152d2c74bd568387a92e6ed18c19edee"
+  },
+  {
+   "split": "train",
+   "name": "9515_8745_000.tar.gz",
+   "bytes": 6334675,
+   "sha256": "706c0a2c85b801a1dc0229bd66ac13c71d38fa7bb19c7716c4d54de98eb57751"
+  },
+  {
+   "split": "train",
+   "name": "3698_3469_000.tar.gz",
+   "bytes": 6420776,
+   "sha256": "5d25a4d8ded5f5c4f6894e2a819458334586572b238adc9f1fe5b328b105f09f"
+  },
+  {
+   "split": "train",
+   "name": "7579_7072_000.tar.gz",
+   "bytes": 6514371,
+   "sha256": "663fa914e9b3eb1604ec7422464734b8598fde301b88b2f9388966988e45e882"
+  },
+  {
+   "split": "train",
+   "name": "5632_5157_000.tar.gz",
+   "bytes": 6702059,
+   "sha256": "c9ebfdc32a41147c8ba8810fb15767023ba786b329b708dad0d689d57a22abd4"
+  },
+  {
+   "split": "train",
+   "name": "4414_4214_000.tar.gz",
+   "bytes": 6899415,
+   "sha256": "e58e22a94feefbd4c976ed3dbc067d471534c6027c7238b5e7686bef8862a887"
+  },
+  {
+   "split": "train",
+   "name": "2234_3619_000.tar.gz",
+   "bytes": 7138794,
+   "sha256": "15f9420c75999cf0e898d065f78a8b0bfb15e5eafe9498be1c97b0a2843b5e2f"
+  },
+  {
+   "split": "train",
+   "name": "11413_11039_000.tar.gz",
+   "bytes": 7261808,
+   "sha256": "7cfe1278a757d90a972a72607e088954089ce515af4e25f799aade132489e230"
+  },
+  {
+   "split": "train",
+   "name": "9241_8745_000.tar.gz",
+   "bytes": 7745800,
+   "sha256": "60c166109649e69cbff30546f8b2bb64f68c367524102accd8d6188fff686b8e"
+  },
+  {
+   "split": "train",
+   "name": "13626_14339_000.tar.gz",
+   "bytes": 13032335,
+   "sha256": "144ee7126cde472107be0b32c977ea437b0488ec815f0fe0d7ad142b7f271d98"
+  },
+  {
+   "split": "train",
+   "name": "6982_5880_000.tar.gz",
+   "bytes": 13577541,
+   "sha256": "ee9f0900617389ccb15620ffc022f8eab4f1a2062480f68c3f61acf89248678b"
+  },
+  {
+   "split": "train",
+   "name": "7194_5880_000.tar.gz",
+   "bytes": 15258290,
+   "sha256": "27f1704f1f65c432275d68c95dbcb9f2eb86b6fb0fb9760447ba7619417841a5"
+  },
+  {
+   "split": "train",
+   "name": "11546_11151_000.tar.gz",
+   "bytes": 15261774,
+   "sha256": "aac7221888c25e25846a701a9f83b42758da1b6e4badf4dfd563cc9982aa715d"
+  },
+  {
+   "split": "train",
+   "name": "7202_6599_000.tar.gz",
+   "bytes": 15335143,
+   "sha256": "1f717b76e5868414199241509e63ed64d90301b0fccfc3628a4a58feef3a12e2"
+  },
+  {
+   "split": "train",
+   "name": "9132_9417_000.tar.gz",
+   "bytes": 15551858,
+   "sha256": "07a74754e2642cc41d321e09dbe15d2cec99935320ccc25066d25e5ae1d09ff1"
+  },
+  {
+   "split": "train",
+   "name": "8659_10388_000.tar.gz",
+   "bytes": 16109380,
+   "sha256": "79981087930e469e58a1031d78dff8c999049fd6d6718455402574c1cac2b679"
+  },
+  {
+   "split": "train",
+   "name": "6719_5880_000.tar.gz",
+   "bytes": 19261451,
+   "sha256": "ad8d331cfffa6cfa2cc60f7b572e0b258c7f57d42f859c13474f3409cbdd1734"
+  },
+  {
+   "split": "train",
+   "name": "2946_3469_000.tar.gz",
+   "bytes": 19358889,
+   "sha256": "0fdcde818770c3bc72bbdcdeb7ffe7133deb9354212dcc9e644a609bd6872f85"
+  },
+  {
+   "split": "train",
+   "name": "4174_8745_000.tar.gz",
+   "bytes": 22460754,
+   "sha256": "8572c11e0eae2670fb7d10837b598fe2534b6f1ef86013bb16e4999bc089ac11"
+  },
+  {
+   "split": "train",
+   "name": "5405_4352_000.tar.gz",
+   "bytes": 23781659,
+   "sha256": "534701c6ecba1c990790cf355366234066233e64fa682462a39003cb03102784"
+  },
+  {
+   "split": "train",
+   "name": "9610_9417_000.tar.gz",
+   "bytes": 24391700,
+   "sha256": "28bfce318ac8e00f48a90cc52ad55c013f2582ff5fd90916a1ddd8eb63dfc40f"
+  },
+  {
+   "split": "train",
+   "name": "7328_6849_001.tar.gz",
+   "bytes": 48276006,
+   "sha256": "e031bdbf8742eeac213b04396f6d47828540c1cd3356294c82a46729620f87b3"
+  },
+  {
+   "split": "train",
+   "name": "4650_3619_000.tar.gz",
+   "bytes": 50484787,
+   "sha256": "d09732dc1be8448c18acc5b22827914f29a1cd2e7a8a885d581abd3dfd947c49"
+  },
+  {
+   "split": "train",
+   "name": "3797_2825_000.tar.gz",
+   "bytes": 52024039,
+   "sha256": "e38d0069169738bb05747cc3d5479ddb378382ce789f80802a19a15a6d48c46e"
+  },
+  {
+   "split": "train",
+   "name": "12899_14593_000.tar.gz",
+   "bytes": 59507174,
+   "sha256": "654a1eb02f28d30b181b1c13063f212e29089f8297da022de712161528fad8bc"
+  },
+  {
+   "split": "train",
+   "name": "4533_3852_001.tar.gz",
+   "bytes": 62881871,
+   "sha256": "b6bfdc9bd4885f4197b42cf5762d59f81ab4312217e41b7896dbbca6bc3affe7"
+  },
+  {
+   "split": "dev",
+   "name": "9514_12264_000.tar.gz",
+   "bytes": 4366765,
+   "sha256": "5044e6af61c3b277f11d1d7ca0c05aa485c81782d511ca1cf3d5426607c77f42"
+  },
+  {
+   "split": "dev",
+   "name": "8743_8270_000.tar.gz",
+   "bytes": 6671388,
+   "sha256": "c9ed2963a71ba5031420c86c50768c409d1fa241387f6ff2167590985f675160"
+  },
+  {
+   "split": "dev",
+   "name": "5595_4852_000.tar.gz",
+   "bytes": 14299004,
+   "sha256": "99f80ad566f91ac4012daba5f5f0198d1683ff5c26ea36b5cc357be935726376"
+  },
+  {
+   "split": "dev",
+   "name": "4001_2999_000.tar.gz",
+   "bytes": 20854230,
+   "sha256": "cbc3160843ffc0f779dd5a510a0d5d627921063877e5620b97119da5bb2131a6"
+  },
+  {
+   "split": "dev",
+   "name": "4730_4772_000.tar.gz",
+   "bytes": 21688113,
+   "sha256": "059edb41738e45301e51667df51edec6ae74e0acdf65ce1f0a8e76e66978ce05"
+  },
+  {
+   "split": "dev",
+   "name": "8325_6882_000.tar.gz",
+   "bytes": 22898591,
+   "sha256": "7606cb135afd6f8dacdacde21aac0661397bf97583ffd5ec0b6d07bc2f3de148"
+  },
+  {
+   "split": "dev",
+   "name": "10870_10823_000.tar.gz",
+   "bytes": 24055802,
+   "sha256": "091d6c328faab83789ff4ce8d7e9d51aafec85f7180178fbf3f8240015ec902d"
+  },
+  {
+   "split": "dev",
+   "name": "13871_14768_000.tar.gz",
+   "bytes": 29027576,
+   "sha256": "3f876ec53ded8b854711089a1a700cb1013ced1ef86755e9d7f70be437ee3159"
+  },
+  {
+   "split": "dev",
+   "name": "8769_5821_000.tar.gz",
+   "bytes": 29935292,
+   "sha256": "d46ce29ee949951ccf3d193e69cd3f7080f53658b55c1bd6914a96f2e2be81ed"
+  },
+  {
+   "split": "dev",
+   "name": "3277_2086_000.tar.gz",
+   "bytes": 31513491,
+   "sha256": "135fc9bbf4aed5d123a208c52e7ea6d3c1eedb667db48e340f8791b1fc6c5fdf"
+  },
+  {
+   "split": "dev",
+   "name": "5934_4654_000.tar.gz",
+   "bytes": 32283185,
+   "sha256": "84d68c249b7bfe95fbb2261102e84e0712020531f53bab35e8ec413cf1e559e6"
+  },
+  {
+   "split": "test",
+   "name": "4739_2620_000.tar.gz",
+   "bytes": 7491084,
+   "sha256": "a2e0e528f586760575756c91bc2a2c9aa6ed0c4ce7fc7b860a7b06edbd65a94f"
+  },
+  {
+   "split": "test",
+   "name": "7624_6814_000.tar.gz",
+   "bytes": 7594436,
+   "sha256": "b56e989aa36668d837dc3ba20d76a1c88729dc934e1571bb6e9b68b929a27b8a"
+  },
+  {
+   "split": "test",
+   "name": "4705_13109_000.tar.gz",
+   "bytes": 8201442,
+   "sha256": "d89d0f06f7eab8b8709f605e45581578d0b467b8dd99f873b7ab3ed45470d6f6"
+  },
+  {
+   "split": "test",
+   "name": "1054_869_000.tar.gz",
+   "bytes": 10298063,
+   "sha256": "2518e7ac3ad51da1a854faa901f037a5060f02f3291fc1ff26a34b91975f183a"
+  },
+  {
+   "split": "test",
+   "name": "3040_719_000.tar.gz",
+   "bytes": 15204893,
+   "sha256": "b09a5e3ceae6e7a0d06d8b25c0a5ff8fdf40295e18a9e7d216f00d42650b1eba"
+  },
+  {
+   "split": "test",
+   "name": "7456_6660_000.tar.gz",
+   "bytes": 18606333,
+   "sha256": "80d239108c812ec64f1d7be3f122b5d8f721da349733d4f30635a06a8d41a38e"
+  },
+  {
+   "split": "test",
+   "name": "3052_2124_000.tar.gz",
+   "bytes": 21435389,
+   "sha256": "0244263d6ca27c06c12d36db4743e0b699322f43d0ab00307fd74b5dad127c9b"
+  },
+  {
+   "split": "test",
+   "name": "12379_8674_000.tar.gz",
+   "bytes": 23711147,
+   "sha256": "0f05e444ca6b61b8b125d06ee22f61b5cdd22aaf10f2a6a40c5f2830bdfe1acd"
+  },
+  {
+   "split": "test",
+   "name": "7261_6264_000.tar.gz",
+   "bytes": 27905211,
+   "sha256": "170ca050e6c1007355d6590b4032ce30a2c3e22a68e7d33e15a3440fd5fcf768"
+  },
+  {
+   "split": "test",
+   "name": "3588_1614_000.tar.gz",
+   "bytes": 28240414,
+   "sha256": "74ba5d5432bf6b9f4e41ee4dea1652c55f14a3a2aeda1224711cc36d2938a09d"
+  },
+  {
+   "split": "test",
+   "name": "7120_5144_000.tar.gz",
+   "bytes": 28485521,
+   "sha256": "e6160a6dd59e68ee980a19ac24fb91aa200a6c32524e7a8ac04c670375ab9769"
+  },
+  {
+   "split": "test",
+   "name": "91_82_000.tar.gz",
+   "bytes": 28921515,
+   "sha256": "b86dc7e2b01ab2ee47e7b46369cd4700ed94b766d1c1c6c0600f00939f339387"
+  },
+  {
+   "split": "test",
+   "name": "7406_6765_000.tar.gz",
+   "bytes": 29341740,
+   "sha256": "63979052d7e299a6fcfd1de20886d792a5d8372c32110fba593177c445138110"
+  },
+  {
+   "split": "test",
+   "name": "9494_8747_000.tar.gz",
+   "bytes": 29983675,
+   "sha256": "d0719942c93118510e10cf8152b1d1843677f789a0d20992ba98b5ab1d9ba51e"
+  },
+  {
+   "split": "test",
+   "name": "4911_3957_000.tar.gz",
+   "bytes": 30720967,
+   "sha256": "3eb03734b7cc1c359395866a98d170eabfd81f9d9b0ffc1f7ee01cecc5efc79f"
+  },
+  {
+   "split": "test",
+   "name": "2252_1599_000.tar.gz",
+   "bytes": 31039425,
+   "sha256": "ab65c026dd48228f96ebb5b8a591ca5a3e3b70b6818e423c4a79b7ee2a82dc25"
+  },
+  {
+   "split": "test",
+   "name": "1874_931_000.tar.gz",
+   "bytes": 31730154,
+   "sha256": "1af6d783a1bb386c4cb8234b20dccf1a29e579c2fb2c22b59ee3a3fb8e146901"
+  },
+  {
+   "split": "test",
+   "name": "278_2431_000.tar.gz",
+   "bytes": 31831831,
+   "sha256": "60ebb76ec00584e87fba1f12f4b510ba757319148151c00d7b4ca11bd7c01695"
+  }
+ ]
+}

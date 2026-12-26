@@ -5,6 +5,7 @@
 #include "core/cpu_exact_rows.h"
 #include "core/ggml_cpu_backend.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -166,6 +167,61 @@ void check_attention(ggml_backend_t backend) {
                   std::memcmp(out[0].data(), out[1].data(), out[0].size() * sizeof(float)) == 0);
         }
 }
+
+// attend_rows over T queries, one at a time or together, against the plain product for a lone query.
+std::vector<float> run_rows(ggml_backend_t backend, ggml_type type, int Tk, const std::vector<float>& qs, bool plain) {
+    constexpr int hd = 128, H = 8;
+    const int T = (int)(qs.size() / (hd * H));
+    ggml_init_params ip = {64 * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true};
+    ggml_context* c = ggml_init(ip);
+    ggml_cgraph* gf = ggml_new_graph(c);
+    ggml_tensor* q = ggml_new_tensor_3d(c, GGML_TYPE_F32, hd, H, T);
+    ggml_tensor* k = ggml_new_tensor_3d(c, type, hd, Tk, H);
+    ggml_tensor* vt = ggml_new_tensor_3d(c, type, Tk, hd, H);
+    const float scale = 1.0f / std::sqrt((float)hd);
+    ggml_tensor* y;
+    if (plain) {
+        GGML_ASSERT(T == 1);
+        ggml_tensor* s = ggml_mul_mat(c, k, ggml_reshape_3d(c, q, hd, 1, H));
+        y = ggml_mul_mat(c, vt, ggml_soft_max_ext(c, s, nullptr, scale, 0.0f));
+    } else {
+        y = core_attn::attend_rows(c, q, k, vt, scale);
+    }
+    ggml_build_forward_expand(gf, y);
+    ggml_backend_buffer_t b = ggml_backend_alloc_ctx_tensors(c, backend);
+    rng.seed(11); // the same keys and values on every call
+    for (ggml_tensor* t : {k, vt}) {
+        const auto x = noise((size_t)ggml_nelements(t), 1.0f);
+        std::vector<char> data(ggml_nbytes(t));
+        ggml_quantize_chunk(type, x.data(), data.data(), 0, t->ne[1] * t->ne[2], t->ne[0], nullptr);
+        ggml_backend_tensor_set(t, data.data(), 0, data.size());
+    }
+    ggml_backend_tensor_set(q, qs.data(), 0, ggml_nbytes(q));
+    std::vector<float> out(qs.size());
+    CHECK(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+    ggml_backend_tensor_get(y, out.data(), 0, ggml_nbytes(y));
+    ggml_backend_buffer_free(b);
+    ggml_free(c);
+    return out;
+}
+
+void check_attend_rows(ggml_backend_t backend) {
+    constexpr size_t row = 128 * 8;
+    constexpr int T = 9;
+    rng.seed(5);
+    const auto q = noise(row * T, 1.0f);
+    for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16})
+        for (const int Tk : {1, 7, 50, 135, 289}) {
+            const auto together = run_rows(backend, type, Tk, q, false);
+            for (int i = 0; i < T; i++) {
+                const std::vector<float> qi(q.begin() + i * row, q.begin() + (i + 1) * row);
+                for (const bool plain : {false, true}) {
+                    const auto alone = run_rows(backend, type, Tk, qi, plain);
+                    CHECK(std::memcmp(alone.data(), &together[i * row], row * sizeof(float)) == 0);
+                }
+            }
+        }
+}
 } // namespace
 
 int main() {
@@ -187,6 +243,7 @@ int main() {
             }
         }
         check_attention(backend);
+        check_attend_rows(backend);
     }
     ggml_backend_free(backend);
     if (!failures)

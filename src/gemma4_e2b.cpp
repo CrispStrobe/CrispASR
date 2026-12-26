@@ -8,6 +8,7 @@
 // Tokenizer: BPE (262K vocab) stored in GGUF.
 
 #include "gemma4_e2b.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
@@ -15,6 +16,7 @@
 #include "core/lang_names.h"
 #include "core/gguf_loader.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/greedy_decode.h"
 #include "core/mel.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -35,6 +37,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 // ===========================================================================
 // Bench instrumentation — `GEMMA4_E2B_BENCH=1` for per-stage timings.
@@ -440,8 +443,10 @@ static void g4e_fft(float* in, int N, float* out) {
 }
 
 static void g4e_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)
@@ -1417,7 +1422,7 @@ static float* g4e_run_llm_kv(gemma4_e2b_context* ctx, const float* inputs_embeds
         ggml_backend_tensor_set(factors_in, factors.data(), 0, factors.size() * sizeof(float));
     }
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "gemma4") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "gemma4_e2b: llm_kv graph compute failed\n");
         return nullptr;
     }
@@ -1480,7 +1485,7 @@ static float* g4e_embed_tokens(gemma4_e2b_context* ctx, const int32_t* ids, int 
 
     ggml_tensor* ids_in = ggml_graph_get_tensor(gf, "input_ids");
     ggml_backend_tensor_set(ids_in, ids, 0, (size_t)n * sizeof(int32_t));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "gemma4") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     ggml_tensor* out = ggml_graph_get_tensor(gf, "embeds");
@@ -1684,6 +1689,10 @@ static char* g4e_run_prompt(gemma4_e2b_context* ctx, const std::vector<int32_t>&
         bcfg.vocab_size = vocab;
         bcfg.beam_size = ctx->beam_size;
         bcfg.prompt_len = total;
+        std::vector<ggml_tensor*> kv = {ctx->kv_k, ctx->kv_v};
+        if (ctx->kv_k_full)
+            kv.insert(kv.end(), {ctx->kv_k_full, ctx->kv_v_full});
+        core_kv_slots::keep_words(bcfg, kv);
         auto br = core_beam_decode::run_with_probs(ctx, prefill_logits, replay, bcfg);
         dec_tokens = std::move(br.tokens);
         dec_probs = std::move(br.probs);
@@ -1864,7 +1873,9 @@ extern "C" struct gemma4_e2b_context* gemma4_e2b_init_from_file(const char* path
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
+    ctx->backend = params.use_gpu
+                       ? core_cpu_backend::gpu_or_cpu(crispasr_init_gpu_backend(params.n_threads), ctx->backend_cpu)
+                       : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
 
@@ -1891,7 +1902,17 @@ extern "C" struct gemma4_e2b_context* gemma4_e2b_init_from_file(const char* path
         fprintf(stderr, "gemma4_e2b: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
     } else {
-        if (!core_gguf::load_weights(path_model, ctx->backend, "gemma4_e2b", wl)) {
+        // On CPUs the matrices go into ggml's packed layouts; only matrix products read them. The token embeddings stay
+        // plain.
+        const auto is_matrix = [](const char* name, void*) {
+            const std::string t(name);
+            if (t.size() <= 7 || t.compare(t.size() - 7, 7, ".weight") != 0 || t.find("norm") != std::string::npos)
+                return false;
+            return t.rfind("llm.layers.", 0) == 0 || t == "llm.per_layer_model_projection.weight" ||
+                   (t.rfind("audio.layers.", 0) == 0 && t.find(".dw") == std::string::npos);
+        };
+        if (!core_gguf::load_weights_repack(path_model, ctx->backend, is_matrix, nullptr, "gemma4_e2b", wl, nullptr,
+                                            /*prefer_amx=*/true)) {
             fprintf(stderr, "gemma4_e2b: failed to load weights from '%s'\n", path_model);
             delete ctx;
             return nullptr;
@@ -2372,7 +2393,7 @@ static char* gemma4_e2b_transcribe_impl(struct gemma4_e2b_context* ctx, const fl
         }
     }
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, enc_gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, enc_gf, "gemma4") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "gemma4_e2b: encoder graph compute failed\n");
         ggml_free(ectx);
         return nullptr;
@@ -2669,7 +2690,7 @@ extern "C" float* gemma4_e2b_run_encoder(struct gemma4_e2b_context* ctx, const f
             ggml_backend_tensor_set(pm, pm_buf.data(), 0, pm_buf.size() * sizeof(ggml_fp16_t));
         }
     }
-    if (ggml_backend_sched_graph_compute(ctx->sched, enc_gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, enc_gf, "gemma4") != GGML_STATUS_SUCCESS) {
         ggml_free(ectx);
         return nullptr;
     }

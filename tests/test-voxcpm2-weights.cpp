@@ -43,6 +43,22 @@ TEST_CASE("VoxCPM2 keeps every reference encoder block on the host (#661)", "[un
     }
 }
 
+TEST_CASE("VoxCPM2 packs only matrices of the transformer blocks", "[unit][voxcpm2-tts]") {
+    using voxcpm2_weights::is_block_matrix;
+    for (const char* name : {"tslm.blk.27.ffn_down.weight", "ralm.blk.0.attn_k.weight", "locenc.blk.0.attn_q.weight",
+                             "locdit.blk.11.attn_output.weight"}) {
+        CAPTURE(name);
+        CHECK(is_block_matrix(name, nullptr));
+    }
+    // Read row by row, as plain floats, or not a matrix at all.
+    for (const char* name :
+         {"tslm.token_embd.weight", "tslm.blk.0.attn_norm.weight", "locdit.blk.0.ffn_norm.weight", "locdit.blk.0.bias",
+          "proj.fusion.weight", "vae.enc.blk.0.res.0.1.weight_v", "other.tslm.blk.0.attn_q.weight", ".weight"}) {
+        CAPTURE(name);
+        CHECK_FALSE(is_block_matrix(name, nullptr));
+    }
+}
+
 TEST_CASE("VoxCPM2 drops only known graph-only block prefixes", "[unit][voxcpm2-tts]") {
     for (const char* name :
          {"tslm.blk.27.ffn_down.weight", "locenc.blk.0.attn_k.weight", "locdit.blk.11.attn_norm.weight"}) {

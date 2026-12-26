@@ -1,6 +1,7 @@
 // src/core/kaldi_fbank.cpp — see kaldi_fbank.h for the contract.
 
 #include "kaldi_fbank.h"
+#include "thread_object.h"
 #include "parallel_for.h"
 
 #include <algorithm>
@@ -178,11 +179,14 @@ std::vector<float> compute_fbank(const float* pcm, int n_samples, const FbankPar
         int first_bin = 0;
         int last_bin = 0;
     };
-    static thread_local std::vector<float> mel_fb;
-    static thread_local std::vector<MelRange> mel_ranges;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb;
+    std::vector<float>& mel_fb = *tls_mel_fb;
+    static thread_local core_tls::object<std::vector<MelRange>> tls_mel_ranges;
+    std::vector<MelRange>& mel_ranges = *tls_mel_ranges;
     // Everything the bank depends on: a thread that alternates configurations
     // must never be handed the previous one's filters.
-    static thread_local std::vector<float> mel_fb_key;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb_key;
+    std::vector<float>& mel_fb_key = *tls_mel_fb_key;
     const std::vector<float> key = {(float)p.sample_rate, (float)n_fft, (float)n_mels,
                                     p.low_freq,           p.high_freq,  (float)p.mel_domain_triangles};
     if (mel_fb_key != key || mel_fb.empty()) {
@@ -201,7 +205,8 @@ std::vector<float> compute_fbank(const float* pcm, int n_samples, const FbankPar
         }
     }
 
-    static thread_local std::vector<float> window;
+    static thread_local core_tls::object<std::vector<float>> tls_window;
+    std::vector<float>& window = *tls_window;
     static thread_local int window_sig = 0;
     const int win_sig = win * 4 + (int)p.window_type;
     if (window_sig != win_sig || window.empty()) {
@@ -299,7 +304,14 @@ std::vector<float> compute_fbank(const float* pcm, int n_samples, const FbankPar
     } else {
         // Thread-local scratch avoids per-call heap allocation for the FFT
         // buffers and windowed frame (§176f).
-        static thread_local std::vector<float> fft_re, fft_im, frame, power;
+        static thread_local core_tls::object<std::vector<float>> tls_fft_re;
+        static thread_local core_tls::object<std::vector<float>> tls_fft_im;
+        static thread_local core_tls::object<std::vector<float>> tls_frame;
+        static thread_local core_tls::object<std::vector<float>> tls_power;
+        std::vector<float>& fft_re = *tls_fft_re;
+        std::vector<float>& fft_im = *tls_fft_im;
+        std::vector<float>& frame = *tls_frame;
+        std::vector<float>& power = *tls_power;
         if ((int)fft_re.size() < n_fft) {
             fft_re.resize((size_t)n_fft);
             fft_im.resize((size_t)n_fft);

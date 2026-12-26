@@ -20,6 +20,7 @@
 #include "crispasr_backend_utils.h"
 #include "whisper_params.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/greedy_decode.h"
 
 #include "voxtral4b.h"
@@ -196,6 +197,7 @@ public:
                 bcfg.vocab_size = vocab;
                 bcfg.beam_size = params.beam_size;
                 bcfg.prompt_len = T_prompt;
+                core_kv_slots::keep_words(bcfg, ctx_, voxtral4b_kv_tensors);
                 auto br = core_beam_decode::run_with_probs(ctx_, logits, replay, bcfg);
                 free(logits);
 

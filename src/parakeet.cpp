@@ -543,10 +543,14 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
 
     // ---- pass 2: load tensor data via the shared helper ----
     core_gguf::WeightLoad wl;
-    const bool repack = parakeet_ffn_mode("repack") && core_cpu_backend::is_cpu(backend);
-    const bool loaded =
-        repack ? core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr, "parakeet.ffn", wl)
-               : core_gguf::load_weights(path, backend, "parakeet", wl);
+    // AMX is 10-15 % faster over the whole encoder, CPU_REPACK is not faster (HISTORY, 2026-12-26).
+    const bool repack = core_cpu_backend::is_cpu(backend) &&
+                        (parakeet_ffn_mode("repack") ||
+                         (!crispasr_env::get("CRISPASR_PARAKEET_FFN") &&
+                          !crispasr_env::get("CRISPASR_PARAKEET_ENCODER_BLAS") && core_gguf::amx_available()));
+    const bool loaded = repack ? core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr,
+                                                                "parakeet.ffn", wl, nullptr, true)
+                               : core_gguf::load_weights(path, backend, "parakeet", wl);
     if (!loaded)
         return false;
     model.ctx = wl.ctx;
@@ -1081,7 +1085,9 @@ static ggml_cgraph* parakeet_build_graph_encoder(parakeet_context* ctx, int T_me
 
     // ----- Pre-encode (dw_striding subsampling 8×) -----
     int T = 0;
-    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T);
+    ggml_tensor* cur =
+        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, nullptr,
+                                         nullptr, core_conformer::fc_cpu_ops(ctx->backend));
     cur = parakeet_build_fv_insert(ctx0, m, cur, T);
 
     // ----- xscaling: NeMo's RelPositionalEncoding multiplies the encoder
@@ -1131,6 +1137,7 @@ static ggml_cgraph* parakeet_build_graph_encoder(parakeet_context* ctx, int T_me
         kLayerNormEps,   hp.att_context_left, hp.att_context_right, (int)hp.global_tokens,
     };
     bp.manual_attn = !ctx->params.use_flash || core_conformer::fc_gpu_manual_attn(ctx->backend);
+    bp.cpu_attn = ctx->params.use_flash && core_conformer::fc_cpu_ops(ctx->backend);
     for (uint32_t il = 0; il < hp.n_layers; il++) {
         cur = core_conformer::build_block(ctx0, cur, pos_enc, T, m.enc[il], bp, local_mask, nullptr, window_band_mask);
     }
@@ -2468,8 +2475,7 @@ struct parakeet_emitted_token {
 };
 
 // Predictor LSTM and joint decoding share persistent core_rnnt_ggml graphs.
-// Default on CUDA/Vulkan and native AVX2/F16C Phonon-2 CPU builds; Apple keeps
-// Accelerate and other CPU models keep their existing scalar/BLAS defaults.
+// Default on CUDA/Vulkan and on CPUs (core_rnnt_ggml::faster_on_cpu); Apple keeps Accelerate.
 // CRISPASR_PARAKEET_GGML_DECODE=1/0 overrides selection; RNNT_GGML_PERSTEP
 // selects the legacy per-step graph path.
 //
@@ -2480,18 +2486,8 @@ struct parakeet_emitted_token {
 // can ask the question WITHOUT building the decoder — the long-form pipeline
 // needs it to decide whether encode and decode may overlap on two threads
 // (they may not when both drive ctx->backend). Keep the two in lockstep.
-// The Phonon-2 CPU sweep and 21-clip corpus cover the native x86 kernels.
-// Leave other models/ISAs and Apple Accelerate on their existing defaults.
 static bool parakeet_native_cpu_decode_default(const parakeet_context* ctx) {
-    if (crispasr_env::get("CRISPASR_PARAKEET_FORCE_SCALAR"))
-        return false;
-#if defined(HAVE_ACCELERATE)
-    (void)ctx;
-    return false;
-#else
-    return ctx->model.phonon2 && core_cpu_backend::is_cpu(ctx->backend) && core_cpu_backend::has_feature("AVX2") &&
-           core_cpu_backend::has_feature("F16C");
-#endif
+    return !crispasr_env::get("CRISPASR_PARAKEET_FORCE_SCALAR") && core_rnnt_ggml::faster_on_cpu(ctx->backend);
 }
 
 static bool parakeet_ggml_decode_active(const parakeet_context* ctx) {
@@ -2514,8 +2510,7 @@ static bool parakeet_ggml_decode_active(const parakeet_context* ctx) {
 // first operation was still the T*640*1024 encoder projection in a scalar CPU
 // loop on non-Apple builds. The Q4 P100 A/B cut varied-audio TDT wall time from
 // 2.56 s to 1.15 s with an identical 301-word transcript, so use the backend
-// projection by default on the measured CUDA path and native Phonon-2 CPU
-// path. Other GPU backends remain opt-in until transcript and timing evidence
+// projection by default on the measured CUDA path and on CPUs. Other GPU backends remain opt-in until transcript and timing evidence
 // supports them; `=0` retains the CPU scalar/BLAS projection fallback.
 static bool parakeet_gpu_encoder_projection(const parakeet_context* ctx) {
     if (const char* e = crispasr_env::get("CRISPASR_RNNT_GPU_ENC_PROJ"))
@@ -4336,7 +4331,9 @@ static ggml_cgraph* parakeet_build_graph_encoder_dump(parakeet_context* ctx, int
     ggml_set_input(mel);
 
     int T = 0;
-    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T);
+    ggml_tensor* cur =
+        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, nullptr,
+                                         nullptr, core_conformer::fc_cpu_ops(ctx->backend));
     cur = parakeet_build_fv_insert(ctx0, m, cur, T);
 
     // Tag pre-encode output BEFORE the xscaling (after the Fluid Speech
@@ -4373,6 +4370,7 @@ static ggml_cgraph* parakeet_build_graph_encoder_dump(parakeet_context* ctx, int
         kLayerNormEps,   hp.att_context_left, hp.att_context_right, (int)hp.global_tokens,
     };
     bp.manual_attn = !ctx->params.use_flash || core_conformer::fc_gpu_manual_attn(ctx->backend);
+    bp.cpu_attn = ctx->params.use_flash && core_conformer::fc_cpu_ops(ctx->backend);
     for (uint32_t il = 0; il < hp.n_layers; il++) {
         cur = core_conformer::build_block(ctx0, cur, pos_enc, T, m.enc[il], bp, local_mask_dump);
         char nm[64];
@@ -5040,7 +5038,10 @@ extern "C" struct parakeet_result* parakeet_transcribe_chunked(struct parakeet_c
             : (use_maes   ? parakeet_tdt_maes_decode(ctx, enc_all.data(), T_enc_total, d_model, ctx->decode_beam_size,
                                                      ctx->maes_num_steps, ctx->maes_gamma, ctx->maes_beta)
                : use_beam ? parakeet_tdt_beam_decode(ctx, enc_all.data(), T_enc_total, d_model, ctx->decode_beam_size)
-                          : parakeet_tdt_decode_batched(ctx, enc_all.data(), T_enc_total, d_model));
+               // the batched decoder has BLAS or plain loops only
+               : parakeet_ggml_decode_active(ctx)
+                   ? parakeet_tdt_decode(ctx, enc_all.data(), T_enc_total, d_model)
+                   : parakeet_tdt_decode_batched(ctx, enc_all.data(), T_enc_total, d_model));
 
     if (crispasr_env::get("CRISPASR_PARAKEET_DEBUG"))
         fprintf(stderr, "parakeet: %s decode OK (%d tokens from %d enc frames)\n",

@@ -165,7 +165,7 @@ def load_input(path, teacher_sha, language="en"):
         if rel.is_absolute():
             raise ValueError(f"{label}: path must be relative to the input manifest")
         source = local_file(path.parent / rel)
-        if path.parent not in source.parents:
+        if path.parent.resolve() not in source.parents:  # both resolved: a symlinked manifest dir is not an escape
             raise ValueError(f"{label}: path escapes the input manifest directory")
         pcm = read_pcm(source, audio_sha)
         # Different RIFF metadata can obscure duplicate recordings in WAV

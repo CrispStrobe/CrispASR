@@ -628,7 +628,8 @@ def train(args):
     val_samples = [s for s in dataset.samples if s.split == "val"]
     test_samples = [s for s in dataset.samples if s.split == "test"]
     out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=False)
+    checkpoint = out / "checkpoint.npz" if getattr(args, "checkpoint", False) else None
+    out.mkdir(parents=True, exist_ok=checkpoint is not None and checkpoint.is_file())
 
     def one(sample):
         x, y = read_sample(dataset, sample)
@@ -657,7 +658,18 @@ def train(args):
     best_score = None
     best_epoch = 0
     history = []
-    for epoch in range(1, args.epochs + 1):
+    # Not the number of epochs: the learning rate is constant, so more of them continue the same run.
+    identity = {"manifest_sha256": dataset.sha256, "contract": dataclasses.asdict(c), "compact": compact is not None,
+                "seed": args.seed, "device": args.device, "threads": args.threads, "lr": args.lr,
+                "weight_decay": args.weight_decay, "torch_version": str(torch.__version__)}
+    if checkpoint is not None and checkpoint.is_file():
+        progress, best = load_training_state(checkpoint, identity, model, opt)
+        history, best_epoch = progress["history"], progress["best_epoch"]
+        best_score = tuple(progress["best_score"])
+        require(len(history) <= args.epochs, "checkpoint has more epochs than requested")
+        for _ in history:
+            rng.shuffle(train_samples)
+    for epoch in range(len(history) + 1, args.epochs + 1):
         model.train()
         rng.shuffle(train_samples)
         loss_sum = 0.0
@@ -687,6 +699,9 @@ def train(args):
         score = (measured["token_error_rate"], measured["val_ctc_loss"])
         if best_score is None or score < best_score:
             best, best_score, best_epoch = model.export_weights(), score, epoch
+        if checkpoint is not None:
+            save_training_state(checkpoint, identity, model, opt,
+                                {"history": history, "best_epoch": best_epoch, "best_score": best_score}, best)
     require(digest_file(dataset.path) == dataset.sha256, "manifest changed during training")
     require(best is not None, "no finite validated model")
     if compact is not None:
@@ -708,7 +723,45 @@ def train(args):
     if compact is not None:
         report.update(compact.receipt())
     write_json(out / "training-report.json", report)
+    if checkpoint is not None:
+        checkpoint.unlink(missing_ok=True)
     return report
+
+
+def save_training_state(path, identity, model, opt, progress, best):
+    """Write the state after an epoch. NPZ with numeric arrays only, like the weights; replaces the file at once."""
+    arrays = {"meta": np.frombuffer(json.dumps({"identity": identity, **progress}, allow_nan=False).encode(),
+                                    dtype=np.uint8)}
+    for name, value in model.state_dict().items():
+        arrays["model/" + name] = value.cpu().numpy()
+    for i, state in opt.state_dict()["state"].items():
+        for name, value in state.items():
+            arrays[f"opt/{i}/{name}"] = value.cpu().numpy()
+    for name, value in best.items():
+        arrays["best/" + name] = value
+    partial = path.with_name("partial-" + path.name)
+    np.savez(partial, **arrays)
+    partial.replace(path)
+
+
+def load_training_state(path, identity, model, opt):
+    """Restore model and optimizer. Return the progress and the best weights so far."""
+    import torch
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {name: data[name] for name in data.files}
+    progress = json.loads(arrays.pop("meta").tobytes())
+    require(progress.pop("identity") == identity, "checkpoint is from a different training run")
+
+    def group(prefix):
+        return {name[len(prefix):]: value for name, value in arrays.items() if name.startswith(prefix)}
+
+    model.load_state_dict({name: torch.from_numpy(value) for name, value in group("model/").items()})
+    state = {}
+    for name, value in group("opt/").items():
+        i, key = name.split("/")
+        state.setdefault(int(i), {})[key] = torch.from_numpy(value)
+    opt.load_state_dict({"state": state, "param_groups": opt.state_dict()["param_groups"]})
+    return progress, group("best/")
 
 
 def verified_test_checkpoint(manifest, directory):
@@ -838,6 +891,8 @@ def main(argv=None):
     p.add_argument("--weight-decay", type=float, default=.01)
     p.add_argument("--compact-vocab", action="store_true",
                    help="Train only on observed training IDs and blank. Validate and export the full v1 vocabulary.")
+    p.add_argument("--checkpoint", action="store_true",
+                   help="Save the state after every epoch. The same command continues an interrupted run.")
     p = commands.add_parser("evaluate-test", help="evaluate the reserved test split with the pinned trained checkpoint")
     p.add_argument("--manifest", required=True)
     p.add_argument("--training-dir", required=True)

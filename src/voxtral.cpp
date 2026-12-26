@@ -11,6 +11,7 @@
 // vocab=131072). No biases anywhere.
 
 #include "voxtral.h"
+#include "core/thread_object.h"
 
 #include "voxtral_tekken_vocab.h" // #338/#472 active-vocabulary bound + pre-tokenizer
 #include "core/gpu_layers.h"
@@ -508,8 +509,10 @@ static void voxtral_fft(float* in, int N, float* out) {
 // and needs 4*N slots, so we wrap it here with a local scratch vector
 // that copies the input and discards any writes.
 static void voxtral_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)
@@ -1221,6 +1224,16 @@ extern "C" bool voxtral_kv_init(voxtral_context* ctx, int max_ctx) {
 extern "C" void voxtral_kv_reset(voxtral_context* ctx) {
     if (ctx)
         ctx->kv_n_used = 0;
+}
+
+extern "C" int voxtral_kv_tensors(struct voxtral_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
 }
 
 // #472: every caller-supplied id becomes a row index into token_embd. Refuse

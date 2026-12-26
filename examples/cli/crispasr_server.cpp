@@ -1799,6 +1799,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             mp.gpu_device = params.gpu_device;
             mp.diarizer_path = diarizer.c_str();
             mp.batch_speakers = params.mtsidon_batch_speakers;
+            mp.match_input_level = params.mtsidon_match_input_level;
             sep_ctx->mts_ctx = mt_sidon_init_from_file(sep_resolved.c_str(), mp);
             if (!sep_ctx->mts_ctx) {
                 fprintf(stderr, "crispasr-server: failed to load mtsidon from '%s'\n", sep_resolved.c_str());

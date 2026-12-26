@@ -31,6 +31,10 @@ struct mt_sidon_params {
     // speakers of a pass in one batched predictor graph instead of one pass per
     // speaker. Faster on multi-speaker audio, uses K x activation VRAM.
     bool batch_speakers;
+    // Opt-in (upstream Sidon PR #26 / --match-input-level): scale all restored
+    // tracks of a recording by one shared gain so, summed, they have the raw
+    // input mixture's RMS level. Relative speaker balance is preserved.
+    bool match_input_level;
 };
 
 struct mt_sidon_result {

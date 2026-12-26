@@ -5,6 +5,7 @@
 // trim (deferred). See chatterbox_ve.h for the pipeline contract.
 
 #include "chatterbox_ve.h"
+#include "core/thread_object.h"
 
 #include "core/fft.h"
 #include "core/mel.h"
@@ -219,14 +220,16 @@ std::vector<float> compute_mel(const float* pcm_16k, int n_samples, int& T_out) 
     if (!pcm_16k || n_samples <= 0)
         return {};
 
-    static thread_local std::vector<float> hann;
+    static thread_local core_tls::object<std::vector<float>> tls_hann;
+    std::vector<float>& hann = *tls_hann;
     if ((int)hann.size() != kWin) {
         make_hann_periodic(kWin, hann);
     }
 
     // Slaney-mel filterbank (40 bins, fmin=0, fmax=8 kHz). Layout MelsFreqs
     // (n_mels rows × n_freqs columns) — what core_mel expects by default.
-    static thread_local std::vector<float> mel_fb;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb;
+    std::vector<float>& mel_fb = *tls_mel_fb;
     if (mel_fb.empty()) {
         mel_fb = core_mel::build_slaney_fb(kSampleRate, kNFft, kNMels, kFmin, kFmax, core_mel::FbLayout::MelsFreqs);
     }

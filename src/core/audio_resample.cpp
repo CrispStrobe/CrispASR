@@ -1,6 +1,7 @@
 // src/core/audio_resample.cpp — see header for the contract.
 
 #include "audio_resample.h"
+#include "thread_object.h"
 #include "parallel_for.h"
 
 #include <algorithm>
@@ -154,7 +155,8 @@ std::vector<float> resample_polyphase(const float* in, int n_in, int src_rate, i
         }
     };
     static thread_local FilterKey cached_filter_key = {0, 0, 0, 0.0f};
-    static thread_local std::vector<float> cached_filter;
+    static thread_local core_tls::object<std::vector<float>> tls_cached_filter;
+    std::vector<float>& cached_filter = *tls_cached_filter;
 
     const FilterKey cur_key = {L, M, num_zeros, kaiser_beta};
     if (!(cached_filter_key == cur_key) || cached_filter.empty()) {

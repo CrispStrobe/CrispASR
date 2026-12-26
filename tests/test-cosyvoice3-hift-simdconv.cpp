@@ -119,3 +119,38 @@ TEST_CASE("CosyVoice3 HiFT SIMDCONV falls back when channel width cannot be vect
     REQUIRE(conv.isa == core_cv3_hift_simdconv::Isa::scalar);
     REQUIRE(conv.width == 1);
 }
+
+// Long and wide enough for the tiles of several frames and channel blocks, with what is left over at the end.
+TEST_CASE("Packed Conv1d tiles are bit-identical to the scalar loop", "[unit][tts][cosyvoice3][simdconv]") {
+    using core_cpu_conv1d::Isa;
+    const auto in_tf = [](float x) { return x < 0.0f ? 0.1f * x : x; };
+    const auto out_tf = [](float x) { return x + 1.0f; };
+    for (const Isa isa : {Isa::neon, Isa::avx2, Isa::avx512f}) {
+        if (!core_cpu_conv1d::isa_available(isa))
+            continue;
+        for (const int out_ch : {16, 48, 80, 112})
+            for (const int K : {1, 3, 7})
+                for (const int dilation : {1, 3})
+                    for (const int pad : {0, (K - 1) * dilation / 2, (K - 1) * dilation}) // ahead, centred, causal
+                        for (const int T : {5, 61}) {
+                            const int in_ch = 37;
+                            std::vector<float> w((size_t)K * in_ch * out_ch), b((size_t)out_ch), x((size_t)T * in_ch);
+                            fill_rounding(w, 5);
+                            fill_rounding(b, 6);
+                            fill_rounding(x, 7);
+                            core_cpu_conv1d::PackedConv1d scalar, simd;
+                            REQUIRE(scalar.reset(w.data(), b.data(), K, in_ch, out_ch, dilation, pad, Isa::scalar));
+                            REQUIRE(simd.reset(w.data(), b.data(), K, in_ch, out_ch, dilation, pad, isa));
+                            REQUIRE(simd.isa == isa);
+                            std::vector<float> want((size_t)T * out_ch), got(want.size(), -1.0f);
+                            scalar.run(x.data(), want.data(), T, 1, in_tf, out_tf);
+                            for (const int threads : {1, 4}) {
+                                simd.run(x.data(), got.data(), T, threads, in_tf, out_tf);
+                                INFO(core_cpu_conv1d::isa_name(isa) << " out " << out_ch << " K " << K << " dilation "
+                                                                    << dilation << " pad " << pad << " T " << T
+                                                                    << " threads " << threads);
+                                REQUIRE(std::memcmp(want.data(), got.data(), want.size() * sizeof(float)) == 0);
+                            }
+                        }
+    }
+}

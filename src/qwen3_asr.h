@@ -19,6 +19,7 @@ extern "C" {
 #endif
 
 struct qwen3_asr_context;
+struct ggml_tensor;
 
 struct qwen3_asr_context_params {
     int n_threads;
@@ -138,6 +139,9 @@ bool qwen3_asr_kv_grow(struct qwen3_asr_context* ctx, int max_ctx);
 // Reset the cache pointer to 0 (does NOT zero memory). Call at the start of
 // each new utterance.
 void qwen3_asr_kv_reset(struct qwen3_asr_context* ctx);
+// The tensors of the KV cache, of the shape (head_dim, positions, heads, layers): stores up to `cap` of them in `out` and
+// returns how many there are. For core_kv_slots::keep_words(); valid until the cache is created anew.
+int qwen3_asr_kv_tensors(struct qwen3_asr_context* ctx, struct ggml_tensor** out, int cap);
 
 // Run the LLM forward writing into the persistent KV cache.
 float* qwen3_asr_run_llm_kv(struct qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,

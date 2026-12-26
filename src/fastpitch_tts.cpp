@@ -173,6 +173,7 @@ struct fastpitch_tts_context {
 
     // Pre-permuted HiFi-GAN upsample weights for decomposed col2im path
     std::vector<ggml_tensor*> ups_w_perm;
+    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
 };
@@ -392,6 +393,7 @@ static fastpitch_tts_context* load_model(const char* path, fastpitch_tts_params 
         const int n = hp.voc_hp.num_upsamples();
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {
             std::string wname = "voc.ups." + std::to_string(i) + ".weight";
@@ -1123,7 +1125,8 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
             ggml_set_input(mel_in);
 
             // Run shared HiFi-GAN forward
-            ggml_tensor* audio = core_hifigan::forward(gc4, mel_in, ctx->tensors, "voc", hp.voc_hp, ctx->ups_w_perm);
+            ggml_tensor* audio = core_hifigan::forward(gc4, mel_in, ctx->tensors, "voc", hp.voc_hp, ctx->ups_w_perm,
+                                                       nullptr, &ctx->convs);
 
             ggml_set_name(audio, "audio_out");
             ggml_set_output(audio);

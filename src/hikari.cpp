@@ -28,6 +28,7 @@
 // common case that is ~5 encoder frames and 2 decoder positions per step.
 
 #include "hikari.h"
+#include "core/thread_object.h"
 
 #include "core/bpe.h"
 #include "core/fft.h"
@@ -343,7 +344,10 @@ static bool alloc_caches(hikari_context* c) {
 
 // Raw log10 mel of frame m of `x` (length n), torch.stft center=True reflect.
 static void raw_mel_frame(const hikari_context* c, const float* x, int n, int m, float* out80) {
-    static thread_local std::vector<float> buf(kNFft), spec(2 * kNFft);
+    static thread_local core_tls::object<std::vector<float>> tls_buf;
+    static thread_local core_tls::object<std::vector<float>> tls_spec;
+    std::vector<float>& buf = tls_buf.get([] { return std::vector<float>(kNFft); });
+    std::vector<float>& spec = tls_spec.get([] { return std::vector<float>(2 * kNFft); });
     for (int k = 0; k < kNFft; k++) {
         int idx = m * kHop - kNFft / 2 + k;
         if (idx < 0)
@@ -912,9 +916,9 @@ extern "C" hikari_context* hikari_init_from_file(const char* path, hikari_contex
     const bool force_cpu = ge && std::atoi(ge) == 0;
     if (!force_cpu && params.use_gpu) {
         if (ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads)) {
-            c->backend = gpu;
+            c->backend = core_cpu_backend::gpu_or_cpu(gpu, c->backend_cpu);
             if (params.verbosity >= 1)
-                fprintf(stderr, "hikari: GPU backend %s\n", ggml_backend_name(gpu));
+                fprintf(stderr, "hikari: backend %s\n", ggml_backend_name(c->backend));
         }
     }
     core_gguf::WeightLoad wl;

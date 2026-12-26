@@ -98,7 +98,11 @@ It excludes the first pilot's test readers and shares no reader or book across
 archives. It allows up to 100 clips per reader through `--per-train-speaker`
 and `--per-heldout-speaker`, limited by the smallest archive. Rows alternate
 between readers so that [nested subsets](cohere-spec-minilibrispeech.md#larger-training-corpus-and-learning-curves)
-keep reader variety. The preparation tools leave human text out of training.
+keep reader variety. `tools/cohere_mls_de_shards_large.json` adds 42 training
+readers and keeps the development and test readers. Training readers may share a
+book there, held-out books stay new to everyone. With `--min-train-speaker 5`,
+readers with fewer clips than `--per-train-speaker` give all they have.
+The preparation tools leave human text out of training.
 Keep licensed human transcripts separately for [WER](cohere-spec-benchmark.md#human-references).
 
 ## Extract pinned features and targets
