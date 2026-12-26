@@ -8,7 +8,7 @@ splitting and adds teacher-forced decoder parity checks. Keep the published
 quantization stable while evaluating selective F16 on Japanese recordings.
 Long-form repetition on representative dialogue remains to be evaluated.
 
-### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
+### Runner queue, then MOSS-TTS-Local on a GPU (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
 In this order. Other lanes stay with the sessions that hold them.
 
@@ -16,44 +16,48 @@ In this order. Other lanes stay with the sessions that hold them.
   25 December: a job waits 68 minutes for a Linux runner and 96 for a Mac
   (median). Fewer than half of the jobs the account starts belong to CrispASR
   and CrispEmbed. The rest is other repositories in the same pool, which
-  changes here cannot help. Done on the branch: compiler cache for Linux jobs
-  (same sources: 486 to 9 seconds; #766: 168 seconds; #762 with a new ggml:
-  290 seconds), cppcheck
-  on four cores with stored results, parallel Go and Ruby builds, one Mac job
-  instead of two for the Metal cache test, fewer waits in the regression
-  workflow, and CrispEmbed's format check on Linux.
+  changes here cannot help. The changes are in HISTORY.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
-- [ ] **CI02 — The remaining long jobs (in progress).** Done on the branch: the
-  browser build is two jobs instead of five (three variants only link again),
-  seven gate jobs that always answered "yes" are gone with the queue wait
-  each added, two Windows jobs compile on all four cores instead of two, and
-  Lint is two jobs instead of eleven. Its quick checks ran for 9 to 36 seconds
-  each and waited about 90 minutes, each for a runner of its own. The six
-  binding contracts (27 to 77 seconds each) are one job for the same reason.
-  On `claude/lucid-gates-0j00hn` (#766): `build.yml` starts 4 jobs for a new ggml
-  instead of 37, the whole matrix runs weekly; changes to bindings alone no longer
-  start CI's platform jobs, nor `README.md` the Docker builds.
-  Open: clang-tidy (16 minutes), one build for the two Windows jobs that use the
-  same CPU program, and `win-cuda13-verify` (110 minutes; it builds the release for
-  eight GPU targets). **DoD:** each shortened or the reason
-  recorded here.
+- [ ] **CI02 — The remaining long jobs (in progress).** clang-tidy (13 to 21
+  minutes) now keeps the reports and objects of unchanged files (774 to 28
+  seconds locally); read its time after the first runs on `main`. `build.yml`
+  starts 4 jobs for a new ggml instead of 37 (#766); the whole matrix runs weekly
+  and on demand. Piper and live translation on Windows share
+  one build and the compiler cache; read the first run and the second one on
+  `main`. Open: the Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes
+  of compiling in the second) use Visual Studio projects, which ccache cannot
+  serve, so they need Ninja first.
+  `win-cuda13-verify` needs two hours, 106 minutes of them for eight GPU generations.
+  Seven runs in a row were cancelled by the next push, three of them while running,
+  after 200 minutes. Pull requests now build one generation, the weekly run all.
+  `heavy-cpu.yml` keeps a compiler cache for the Arabic and Moonshine tests, and so
+  does `linux-isa-fallback-verify`. **DoD:** each shortened or the reason recorded here.
+- [x] **INT02 — Bring in the branches of 26 December (done, branch
+  `claude/lucid-gates-0j00hn`).** #776, `claude/wizardly-goldberg-0vwdzn` and
+  `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
+  `feat/pokka-tts` and the VoiceStudio roadmap (already on main), nor from
+  `publish/moss-ja-767` (its files are published).
+- [ ] **WEB01 — Rounding in the browser (next, claimed 2026-12-26, branch
+  `claude/lucid-gates-0j00hn`).** Since 2026-12-23 `build-wasm.sh` uses ggml's
+  WebAssembly kernels. They cut off the decimals of 8-bit activations, which every
+  other platform rounds. Only Euphon asks for rounding so far (#778).
+  Compare transcripts and logits of Q8_0, Q5_0 and Q4_0 models in Node: plain C,
+  cut off, rounded. Then switch it on for every backend, or record why not.
+  **DoD:** numbers in HISTORY; in the next release no browser model is less accurate
+  than in v0.8.61.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
-- [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve (P2, next
-  coding lane).** The published Q8_0 and Q4_K files were judged before the
-  position-encoding fix of 2026-12-24. Repeat F16, Q8_0 and Q4_K with fixed
-  seeds on short and long English and German text. Report endings, word errors
-  from native ASR, speed and memory. Keep the current default until the numbers
-  are in. **DoD:** the lists under VT04 and VT06 below, CPU part.
-  MOSS-VoiceGenerator is done (2026-12-25, 4 CPU threads, two seeds, words read
-  back with Qwen3-ASR): no English errors in 220 words with any file; Chinese 0
-  (F16), 1 (Q8_0) and 2 (Q4_K) in 104 characters; no clip ran on. Synthesis took
-  3.0, 2.5 and 2.0 seconds per second of speech and 5.1, 3.9 and 3.2 GiB of
-  memory. Nobody has listened to them, so F16 stays the default.
+- [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
+  The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
+  the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
+  three, then decide whether Q8_0 (5.7 instead of 9.1 GB) becomes the default;
+  Metal and CUDA (also the codec's block size, `CRISPASR_MOSS_CODEC_CHUNK`, and
+  a MOSS-TTS v1.5 clip over 20 seconds, which now runs in blocks there); Twelve's
+  own files.
 
 ### Native speculative ASR decoding (2026-12-23)
 
@@ -261,8 +265,9 @@ No external draft weights are included or fetched.
   Includes why two GPU projects report 2.3x to 4.1x:
   [results](docs/validation/cohere-spec-blocks-20261225.md).
 - [x] Move the ggml pin to the packed Q8_0 kernels.
-- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn`, which the pin now
-  names, into the fork's main branch.
+- [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
+- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
+  faster AMX products.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [ ] Measure channels-first convolutions and K/V views on Arm.

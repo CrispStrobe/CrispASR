@@ -1352,7 +1352,7 @@ extern "C" moss_tts_context* moss_tts_init_from_file(const char* path, moss_tts_
     backends[n_be++] = ctx->backend;
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
         backends[n_be++] = ctx->backend_cpu;
-    ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be, 16384, false, false);
+    ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be, 65536, false, false);
     ctx->compute_meta.resize(ggml_tensor_overhead() * 16384 + ggml_graph_overhead_custom(16384, false));
 
     if (params.verbosity >= 1)

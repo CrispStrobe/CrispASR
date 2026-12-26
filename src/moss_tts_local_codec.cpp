@@ -7,12 +7,13 @@
 // input_proj AND output_proj on EVERY stage, GELU-erf FFN, and a stereo
 // (channel-interleaved) output. See moss_tts_local_codec.h for the pipeline.
 //
-// NOT yet parity-checked end-to-end: the ASR round-trip on Kaggle (HARD RULE #3)
-// is the acceptance gate.
+// The acceptance gate is the ASR round trip (tools/tts_asr_roundtrip.py).
 
 #include "moss_tts_local_codec.h"
 
 #include "core/gguf_loader.h"
+#include "core/sched_prof.h"
+#include "core/window_attention.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -39,15 +40,6 @@ constexpr int RVQ_DIM = 512;
 constexpr int OUT_DIM = 768;
 constexpr int NUM_CH = 2;
 constexpr int DOWNSAMPLE_RATE = 3840; // per output channel; interleaved hop = 3840*2
-
-// Query-chunk size for the codec attention. The decoder transformers are causal
-// + sliding-window (context <= 400), so a dense T x T attention is unnecessary
-// and blows up (T reaches t_audio*32 = 100k+ at the final stage -> O(T^2) OOM).
-// Chunking queries into QCHUNK-sized blocks, each attending only its windowed
-// keys, bounds peak memory to O(QCHUNK * (QCHUNK + context)) with byte-identical
-// output (this is the HF reference's query_chunk_size=1500 path). QCHUNK must be
-// > the max context (400).
-constexpr int QCHUNK = 2048;
 
 struct StageSpec {
     int input_dim;
@@ -133,6 +125,7 @@ static_assert(ENCODER_STAGES[5].patch_after == 0, "enc.11 feeds the quantizer di
 struct Codec {
     ggml_backend_t backend = nullptr;
     ggml_backend_sched_t sched = nullptr;
+    core_attn::WindowBlocks blocks; // of the windowed attention
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
@@ -250,13 +243,10 @@ ggml_tensor* build_layer_norm(ggml_context* g, ggml_tensor* x, ggml_tensor* w, g
 }
 
 // x: (d_model, T). Fused QKV (no bias) -> RoPE (adjacent-pair, base 1e4) ->
-// QUERY-CHUNKED sliding-window causal SDPA (scale 1/sqrt(head_dim)) -> out proj.
-// Each query block [q0,q1) attends only its windowed keys [max(0,q0-ctx+1), q1),
-// so peak memory is O(QCHUNK*(QCHUNK+ctx)) not O(T^2) — numerically identical to
-// a dense pass. mask_b0: (T0,T0) block-0 mask (T0=min(QCHUNK,T)); mask_int:
-// ((QCHUNK+ctx-1), QCHUNK) shared interior band (null when T<=QCHUNK).
+// causal attention over the last `context` positions (core/window_attention.h) -> out proj.
 ggml_tensor* build_attention(ggml_context* g, ggml_tensor* x, const Codec::Layer& L, int d_model, int n_heads,
-                             ggml_tensor* pos, int context, ggml_tensor* mask_b0, ggml_tensor* mask_int) {
+                             ggml_tensor* pos, int context, const std::vector<ggml_tensor*>& masks,
+                             const core_attn::WindowBlocks& blocks) {
     const int head_dim = d_model / n_heads;
     const int T = (int)x->ne[1];
     const float attn_scale = 1.0f / std::sqrt((float)head_dim);
@@ -277,30 +267,7 @@ ggml_tensor* build_attention(ggml_context* g, ggml_tensor* x, const Codec::Layer
     K = ggml_cont(g, ggml_permute(g, K, 0, 2, 1, 3));               // (head_dim, T, n_heads)
     ggml_tensor* Vt = ggml_cont(g, ggml_permute(g, V, 1, 2, 0, 3)); // (T, head_dim, n_heads)
 
-    ggml_tensor* out = nullptr; // accumulated (head_dim, T, n_heads)
-    for (int q0 = 0; q0 < T; q0 += QCHUNK) {
-        const int q1 = q0 + QCHUNK < T ? q0 + QCHUNK : T;
-        const int Qc = q1 - q0;
-        const int kw0 = (q0 == 0) ? 0 : (q0 - (context - 1) > 0 ? q0 - (context - 1) : 0);
-        const int Kw = q1 - kw0;
-
-        ggml_tensor* Qb = ggml_cont(g, ggml_view_3d(g, Q, head_dim, Qc, n_heads, Q->nb[1], Q->nb[2], q0 * Q->nb[1]));
-        ggml_tensor* Kb = ggml_cont(g, ggml_view_3d(g, K, head_dim, Kw, n_heads, K->nb[1], K->nb[2], kw0 * K->nb[1]));
-        // Vt is (T, head_dim, n_heads); take key-rows [kw0, q1) along dim0.
-        ggml_tensor* Vb =
-            ggml_cont(g, ggml_view_3d(g, Vt, Kw, head_dim, n_heads, Vt->nb[1], Vt->nb[2], kw0 * Vt->nb[0]));
-
-        ggml_tensor* sc = ggml_mul_mat(g, Kb, Qb); // (Kw, Qc, n_heads)
-
-        ggml_tensor* m = (q0 == 0) ? mask_b0 : mask_int;
-        if (Kw != (int)m->ne[0] || Qc != (int)m->ne[1]) // partial (last) block -> top-left band
-            m = ggml_cont(g, ggml_view_2d(g, m, Kw, Qc, m->nb[1], 0));
-        sc = ggml_soft_max_ext(g, sc, m, attn_scale, 0.0f);
-
-        ggml_tensor* ab = ggml_mul_mat(g, Vb, sc); // (head_dim, Qc, n_heads)
-        out = out ? ggml_concat(g, out, ab, 1) : ab;
-    }
-
+    ggml_tensor* out = core_attn::window_attention(g, Q, K, Vt, masks, context, attn_scale, blocks);
     out = ggml_cont(g, ggml_permute(g, out, 0, 2, 1, 3)); // (head_dim, n_heads, T)
     out = ggml_reshape_2d(g, out, d_model, T);
     out = ggml_mul_mat(g, L.attn_out, out); // (d_model, T)
@@ -310,9 +277,10 @@ ggml_tensor* build_attention(ggml_context* g, ggml_tensor* x, const Codec::Layer
 // Pre-norm layer: x + ls1*attn(LN1(x)); x + ls2*ffn(LN2(x)). FFN = Linear ->
 // GELU(erf) -> Linear (no bias). LayerScale is per-channel (d_model).
 ggml_tensor* build_layer(ggml_context* g, ggml_tensor* x, const Codec::Layer& L, int d_model, int n_heads,
-                         ggml_tensor* pos, int context, ggml_tensor* mask_b0, ggml_tensor* mask_int) {
+                         ggml_tensor* pos, int context, const std::vector<ggml_tensor*>& masks,
+                         const core_attn::WindowBlocks& blocks) {
     ggml_tensor* y = build_layer_norm(g, x, L.norm1_w, L.norm1_b);
-    y = build_attention(g, y, L, d_model, n_heads, pos, context, mask_b0, mask_int);
+    y = build_attention(g, y, L, d_model, n_heads, pos, context, masks, blocks);
     y = ggml_mul(g, y, to_f32(g, L.layer_scale_1));
     x = ggml_add(g, x, y);
 
@@ -326,11 +294,13 @@ ggml_tensor* build_layer(ggml_context* g, ggml_tensor* x, const Codec::Layer& L,
 }
 
 // ProjectedTransformer: input_proj -> N layers -> output_proj (both always).
-ggml_tensor* build_stage(ggml_context* g, ggml_tensor* x, const Codec::Stage& S, ggml_tensor* pos, ggml_tensor* mask_b0,
-                         ggml_tensor* mask_int) {
+ggml_tensor* build_stage(ggml_context* g, ggml_tensor* x, const Codec::Stage& S, ggml_tensor* pos, ggml_tensor* mask,
+                         const core_attn::WindowBlocks& blocks) {
+    const int context = S.spec.context;
+    const std::vector<ggml_tensor*> masks = core_attn::window_block_masks(g, mask, (int)x->ne[1], context, blocks);
     x = ggml_mul_mat(g, S.iproj, x); // (d_model, T)
     for (const auto& L : S.layers)
-        x = build_layer(g, x, L, S.spec.d_model, S.spec.n_heads, pos, S.spec.context, mask_b0, mask_int);
+        x = build_layer(g, x, L, S.spec.d_model, S.spec.n_heads, pos, context, masks, blocks);
     x = ggml_mul_mat(g, S.oproj, x); // (output_dim, T)
     return x;
 }
@@ -362,27 +332,6 @@ ggml_tensor* patch_downsample(ggml_context* g, ggml_tensor* x, int patch) {
     return y;
 }
 
-// Block-0 mask (T0 x T0, key-major): key kv, query q both global from 0.
-// additive: 0 if kv<=q && q-kv<ctx else -inf.  flat = q*T0 + kv (ne0=key fast).
-void fill_mask_b0(std::vector<float>& buf, int T0, int context) {
-    buf.assign((size_t)T0 * T0, 0.f);
-    for (int q = 0; q < T0; q++)
-        for (int kv = 0; kv < T0; kv++)
-            buf[(size_t)q * T0 + kv] = (kv <= q && (q - kv) < context) ? 0.f : -INFINITY;
-}
-
-// Interior-block band mask (Kw_max x QCHUNK, key-major). For an interior query
-// block the keys start ctx-1 before the block, so key-local j and query-local i
-// are valid iff j>=i && j-i<ctx (see build_attention derivation).
-// Kw_max = QCHUNK + context - 1.  flat = i*Kw_max + j (ne0=key fast).
-void fill_mask_interior(std::vector<float>& buf, int context) {
-    const int kw_max = QCHUNK + context - 1;
-    buf.assign((size_t)kw_max * QCHUNK, 0.f);
-    for (int i = 0; i < QCHUNK; i++)
-        for (int j = 0; j < kw_max; j++)
-            buf[(size_t)i * kw_max + j] = (j >= i && (j - i) < context) ? 0.f : -INFINITY;
-}
-
 } // namespace
 
 // ===========================================================================
@@ -395,6 +344,7 @@ Codec* load(const char* path, ggml_backend_t backend, ggml_backend_sched_t sched
     auto* c = new Codec();
     c->backend = backend;
     c->sched = sched;
+    c->blocks = core_attn::WindowBlocks::for_backend(backend, "CRISPASR_MOSS_CODEC_CHUNK");
 
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(path, backend, "moss_tts_local_codec", wl)) {
@@ -628,32 +578,22 @@ std::vector<int32_t> encode(Codec* c, const float* interleaved, int64_t n_sample
     for (int s = 1; s < 6; s++)
         T_at[s] = T_at[s - 1] / ENCODER_STAGES[s - 1].patch_after;
 
-    std::array<ggml_tensor*, 6> pos_T{}, mask_b0{}, mask_int{};
+    std::array<ggml_tensor*, 6> pos_T{}, mask_T{};
     for (int s = 0; s < 6; s++) {
         pos_T[s] = ggml_new_tensor_1d(g, GGML_TYPE_I32, T_at[s]);
         char nm[16];
         snprintf(nm, sizeof(nm), "epos_%d", s);
         ggml_set_name(pos_T[s], nm);
         ggml_set_input(pos_T[s]);
-        const int T0 = T_at[s] < QCHUNK ? T_at[s] : QCHUNK;
-        mask_b0[s] = ggml_new_tensor_2d(g, GGML_TYPE_F32, T0, T0);
-        snprintf(nm, sizeof(nm), "emb0_%d", s);
-        ggml_set_name(mask_b0[s], nm);
-        ggml_set_input(mask_b0[s]);
-        if (T_at[s] > QCHUNK) {
-            const int kwm = QCHUNK + ENCODER_STAGES[s].context - 1;
-            mask_int[s] = ggml_new_tensor_2d(g, GGML_TYPE_F32, kwm, QCHUNK);
-            snprintf(nm, sizeof(nm), "emint_%d", s);
-            ggml_set_name(mask_int[s], nm);
-            ggml_set_input(mask_int[s]);
-        } else {
-            mask_int[s] = nullptr;
-        }
+        mask_T[s] = core_attn::new_window_mask(g, T_at[s], ENCODER_STAGES[s].context, c->blocks);
+        snprintf(nm, sizeof(nm), "emask_%d", s);
+        ggml_set_name(mask_T[s], nm);
+        ggml_set_input(mask_T[s]);
     }
 
     ggml_tensor* x = patch_downsample(g, wav, CODEC_ENC_PRE_PATCH); // (240, T0)
     for (int s = 0; s < 6; s++) {
-        x = build_stage(g, x, c->enc_stages[s], pos_T[s], mask_b0[s], mask_int[s]);
+        x = build_stage(g, x, c->enc_stages[s], pos_T[s], mask_T[s], c->blocks);
         if (ENCODER_STAGES[s].patch_after > 0)
             x = patch_downsample(g, x, ENCODER_STAGES[s].patch_after);
     }
@@ -704,18 +644,10 @@ std::vector<int32_t> encode(Codec* c, const float* interleaved, int64_t n_sample
         for (int t = 0; t < T_at[s]; t++)
             pbuf[(size_t)t] = t;
         ggml_backend_tensor_set(pos_T[s], pbuf.data(), 0, pbuf.size() * sizeof(int32_t));
-        std::vector<float> mbuf;
-        const int T0 = T_at[s] < QCHUNK ? T_at[s] : QCHUNK;
-        fill_mask_b0(mbuf, T0, ENCODER_STAGES[s].context);
-        ggml_backend_tensor_set(mask_b0[s], mbuf.data(), 0, mbuf.size() * sizeof(float));
-        if (mask_int[s]) {
-            std::vector<float> ibuf;
-            fill_mask_interior(ibuf, ENCODER_STAGES[s].context);
-            ggml_backend_tensor_set(mask_int[s], ibuf.data(), 0, ibuf.size() * sizeof(float));
-        }
+        core_attn::fill_window_mask(mask_T[s], ENCODER_STAGES[s].context);
     }
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "moss_tts_local_codec") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "moss_tts_local_codec: encode compute failed\n");
         ggml_free(g);
         return {};
@@ -754,27 +686,17 @@ std::vector<float> decode(Codec* c, const int32_t* codes, int n_vq, int t_audio)
     T_at[0] = t_audio;
     for (int s = 1; s < 6; s++)
         T_at[s] = T_at[s - 1] * DECODER_STAGES[s - 1].patch_after;
-    std::array<ggml_tensor*, 6> pos_T{}, mask_b0{}, mask_int{};
+    std::array<ggml_tensor*, 6> pos_T{}, mask_T{};
     for (int s = 0; s < 6; s++) {
         pos_T[s] = ggml_new_tensor_1d(g, GGML_TYPE_I32, T_at[s]);
         char nm[16];
         snprintf(nm, sizeof(nm), "pos_%d", s);
         ggml_set_name(pos_T[s], nm);
         ggml_set_input(pos_T[s]);
-        const int T0 = T_at[s] < QCHUNK ? T_at[s] : QCHUNK;
-        mask_b0[s] = ggml_new_tensor_2d(g, GGML_TYPE_F32, T0, T0);
-        snprintf(nm, sizeof(nm), "mb0_%d", s);
-        ggml_set_name(mask_b0[s], nm);
-        ggml_set_input(mask_b0[s]);
-        if (T_at[s] > QCHUNK) {
-            const int kwm = QCHUNK + DECODER_STAGES[s].context - 1;
-            mask_int[s] = ggml_new_tensor_2d(g, GGML_TYPE_F32, kwm, QCHUNK);
-            snprintf(nm, sizeof(nm), "mint_%d", s);
-            ggml_set_name(mask_int[s], nm);
-            ggml_set_input(mask_int[s]);
-        } else {
-            mask_int[s] = nullptr;
-        }
+        mask_T[s] = core_attn::new_window_mask(g, T_at[s], DECODER_STAGES[s].context, c->blocks);
+        snprintf(nm, sizeof(nm), "mask_%d", s);
+        ggml_set_name(mask_T[s], nm);
+        ggml_set_input(mask_T[s]);
     }
 
     // Quantizer.decode_codes: Sum_i q.oproj(codebook[i][codes_i]) -> global oproj.
@@ -789,7 +711,7 @@ std::vector<float> decode(Codec* c, const int32_t* codes, int n_vq, int t_audio)
     x = ggml_add(g, x, to_f32(g, c->quant_oproj_b));
 
     for (int s = 0; s < 6; s++) {
-        x = build_stage(g, x, c->stages[s], pos_T[s], mask_b0[s], mask_int[s]);
+        x = build_stage(g, x, c->stages[s], pos_T[s], mask_T[s], c->blocks);
         x = patch_upsample(g, x, c->stages[s].spec.patch_after);
     }
     // x is now (1, t_audio * 7680) mono channel-interleaved.
@@ -817,19 +739,10 @@ std::vector<float> decode(Codec* c, const int32_t* codes, int n_vq, int t_audio)
         for (int t = 0; t < T_at[s]; t++)
             p[(size_t)t] = t;
         ggml_backend_tensor_set(pos_T[s], p.data(), 0, p.size() * sizeof(int32_t));
-        const int ctx = DECODER_STAGES[s].context;
-        const int T0 = T_at[s] < QCHUNK ? T_at[s] : QCHUNK;
-        std::vector<float> b0;
-        fill_mask_b0(b0, T0, ctx);
-        ggml_backend_tensor_set(mask_b0[s], b0.data(), 0, b0.size() * sizeof(float));
-        if (mask_int[s]) {
-            std::vector<float> mi;
-            fill_mask_interior(mi, ctx);
-            ggml_backend_tensor_set(mask_int[s], mi.data(), 0, mi.size() * sizeof(float));
-        }
+        core_attn::fill_window_mask(mask_T[s], DECODER_STAGES[s].context);
     }
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "moss_tts_local_codec") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "moss_tts_local_codec: decode compute failed\n");
         ggml_free(g);
         return {};
