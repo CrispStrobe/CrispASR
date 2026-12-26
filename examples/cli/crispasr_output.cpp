@@ -145,7 +145,8 @@ static int utf8_len(const std::string& s) {
 // For CJK text without sentence-ending punctuation (e.g. many ASR backends
 // don't produce 。for Japanese), falls back to splitting at clause breaks
 // (、，) or at ~42 CJK characters — a typical subtitle line length.
-static std::vector<std::pair<std::string, float>> split_text_at_punct(const std::string& text) {
+static std::vector<std::pair<std::string, float>> split_text_at_punct(const std::string& text, bool split_cjk = true,
+                                                                      bool cjk_length_split = true) {
     std::vector<std::pair<std::string, float>> sentences;
     size_t start = 0;
     size_t len = text.size();
@@ -185,7 +186,7 @@ static std::vector<std::pair<std::string, float>> split_text_at_punct(const std:
     // re-split at clause breaks (、，) or at ~42 character boundaries.
     // Guard with text_has_cjk: long English sentences with only a trailing
     // period must not be split at raw character boundaries (#150).
-    if (sentences.size() <= 1 && utf8_len(text) > 42 && text_has_cjk(text)) {
+    if (split_cjk && cjk_length_split && sentences.size() <= 1 && utf8_len(text) > 42 && text_has_cjk(text)) {
         sentences.clear();
         start = 0;
         int chars_since_split = 0;
@@ -360,13 +361,37 @@ static std::vector<std::string> pack_text_to_maxlen(const std::string& text, int
 // measured words only as local timing anchors. A single timed "..." must not
 // decide whether the entire recording is rebuilt from an incomplete stream.
 static void append_cjk_display_segments(const crispasr_segment& seg, int max_len, bool split_on_punct,
-                                        std::vector<crispasr_disp_segment>& out) {
+                                        bool cjk_length_split, std::vector<crispasr_disp_segment>& out) {
     const auto mapped = core_transcript::project(seg.text, seg.words, seg.t0, seg.t1);
     const auto& units = mapped.units;
     if (units.empty())
         return;
     const size_t first_output = out.size();
-    const int limit = max_len > 1 ? max_len : split_on_punct ? 42 : 0;
+    // #771: one segment can hold several languages (Cohere v2 returns a whole recording as one segment). The CJK
+    // rules -- the implicit 42-character target, clause breaks, the 8 s / silence breaks -- apply only inside
+    // sentences that contain CJK text; other sentences split at sentence ends (and an explicit --max-len) only,
+    // as a segment without CJK text does.
+    std::vector<char> cjk_sentence(units.size(), 0);
+    {
+        size_t sb = 0;
+        bool has = false;
+        for (size_t i = 0; i < units.size(); ++i) {
+            const uint32_t cp = units[i].cp;
+            has = has || (cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x3400 && cp <= 0x9FFF) ||
+                  (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF66 && cp <= 0xFF9D) || (cp >= 0x20000 && cp <= 0x3134F);
+            const bool end = i + 1 == units.size() ||
+                             (is_sentence_end_at(mapped.text, units[i].begin) > 0 &&
+                              (units[i].cp != '.' || crispasr_period_ends_sentence(mapped.text, units[i].begin)) &&
+                              !(i + 1 < units.size() && is_sentence_end_at(mapped.text, units[i + 1].begin) > 0));
+            if (end) {
+                for (size_t j = sb; j <= i; ++j)
+                    cjk_sentence[j] = has;
+                sb = i + 1;
+                has = false;
+            }
+        }
+    }
+    const int cjk_limit = max_len > 1 ? max_len : (split_on_punct && cjk_length_split) ? 42 : 0;
     // Text-only timing remains an estimate. Duration/silence decisions require
     // measured anchors; preserve the historical text-only sentence behavior.
     const bool timed_bounds = split_on_punct && mapped.matched_words > 0;
@@ -501,12 +526,14 @@ static void append_cjk_display_segments(const crispasr_segment& seg, int max_len
     bool sentence_pending = false;
     for (size_t i = 0; i < units.size(); ++i) {
         const auto& u = units[i];
+        const bool cjk = cjk_sentence[i] != 0;
+        const int limit = cjk ? cjk_limit : (max_len > 1 ? max_len : 0);
         const bool inside_ascii_word = i > start && ascii_word(units[i - 1].cp) && ascii_word(u.cp);
         const bool overflow = limit > 0 && chars >= limit &&
                               (!inside_ascii_word || max_len > 1 || chars >= 2 * limit) &&
                               !core_unicode::is_punct_p(u.cp) && !core_transcript::whitespace(u.cp);
-        const bool duration_break = timed_bounds && u.speech && first_speech >= 0 && (u.t1 - first_speech > 800);
-        const bool gap_break = timed_bounds && u.speech && first_speech >= 0 && (u.t0 - last_speech >= 100);
+        const bool duration_break = cjk && timed_bounds && u.speech && first_speech >= 0 && (u.t1 - first_speech > 800);
+        const bool gap_break = cjk && timed_bounds && u.speech && first_speech >= 0 && (u.t0 - last_speech >= 100);
         const bool time_break = duration_break || gap_break;
         if (i > start && (overflow || (time_break && !inside_ascii_word))) {
             size_t split_at = i;
@@ -548,7 +575,7 @@ static void append_cjk_display_segments(const crispasr_segment& seg, int max_len
         const bool next_closes = i + 1 < units.size() && (closing_mark(units[i + 1].cp) ||
                                                           is_sentence_end_at(mapped.text, units[i + 1].begin) > 0);
         const bool clause_end =
-            split_on_punct && max_len <= 0 && chars >= 20 && is_clause_break_at(mapped.text, u.begin) > 0;
+            cjk && split_on_punct && max_len <= 0 && chars >= 20 && is_clause_break_at(mapped.text, u.begin) > 0;
         if ((sentence_pending && !next_closes) || clause_end) {
             flush(i + 1);
             sentence_pending = false;
@@ -583,12 +610,14 @@ void crispasr_warn_if_segments_backward(const std::vector<crispasr_segment>& seg
 }
 
 std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector<crispasr_segment>& segments,
-                                                               int max_len, bool split_on_punct) {
+                                                               int max_len, bool split_on_punct, bool split_cjk,
+                                                               bool cjk_length_split) {
     std::vector<crispasr_disp_segment> out;
 
     for (const auto& seg : segments) {
-        if (max_len != 1 && (split_on_punct || max_len > 1) && core_transcript::has_unspaced_cjk(seg.text)) {
-            append_cjk_display_segments(seg, max_len, split_on_punct, out);
+        if (split_cjk && max_len != 1 && (split_on_punct || max_len > 1) &&
+            core_transcript::has_unspaced_cjk(seg.text)) {
+            append_cjk_display_segments(seg, max_len, split_on_punct, cjk_length_split, out);
             continue;
         }
         // Easy path: no word data, or no splitting/max_len requested.
@@ -607,7 +636,7 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
             // timing; otherwise emit the whole text as one segment).
             if (max_len <= 0) {
                 if (split_on_punct) {
-                    auto sentences = split_text_at_punct(seg.text);
+                    auto sentences = split_text_at_punct(seg.text, split_cjk, cjk_length_split);
                     if (sentences.size() <= 1) {
                         out.push_back({seg.t0, seg.t1, seg.text, seg.speaker});
                     } else {
@@ -633,7 +662,7 @@ std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector
             // interpolate timestamps by cumulative character length.
             std::vector<std::string> sentences;
             if (split_on_punct) {
-                for (const auto& sf : split_text_at_punct(seg.text))
+                for (const auto& sf : split_text_at_punct(seg.text, split_cjk, cjk_length_split))
                     sentences.push_back(sf.first);
             }
             if (sentences.empty())
