@@ -33,6 +33,11 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
 // Returns false if the espeak-ng binary is not on $PATH.
 bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out);
 
+// "de" for "de-DE", which espeak does not know. For a second try only: "pt-BR" and others it does know.
+inline std::string espeak_base_language(const std::string& lang) {
+    return lang.substr(0, lang.find_first_of("-_"));
+}
+
 // Built-in English G2P: LTS rules (always available, zero deps) +
 // optional CMUdict (134K words, auto-loaded from ~/.cache/crispasr/cmudict.dict
 // or CRISPASR_CMUDICT_PATH env var) + optional neural G2P (GRU seq2seq).

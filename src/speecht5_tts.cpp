@@ -691,7 +691,8 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     ggml_set_input(dec_pe); // filled from dec_pe_step parameter below (after alloc)
 
     // ── Prenet ──
-    // 2x Linear + ReLU (no dropout at inference)
+    // 2x Linear + ReLU. The original also applies its random dropout here when generating; left out,
+    // because the text reads back equally well without and the output stays reproducible.
     ggml_tensor* x = ggml_reshape_2d(gc, mel_input, hp.num_mel_bins, 1); // (mel, 1)
     for (int j = 0; j < hp.prenet_layers; j++) {
         std::string pn = "dec.prenet." + std::to_string(j);

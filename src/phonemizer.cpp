@@ -2,6 +2,7 @@
 
 #include "phonemizer.h"
 #include "espeak_dlopen.h"
+#include "core/subprocess.h"
 #include "core/g2p_en.h"
 #include "core/g2p_inflect.h" // #316: pronounce regular inflections from their stems
 #include "core/g2p_de.h"
@@ -650,7 +651,7 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
     if (!dl.loaded)
         return false;
     if (g_espeak_voice != lang) {
-        if (dl.SetVoiceByName(lang.c_str()) != 0)
+        if (dl.SetVoiceByName(lang.c_str()) != 0 && dl.SetVoiceByName(espeak_base_language(lang).c_str()) != 0)
             return false;
         g_espeak_voice = lang;
     }
@@ -670,45 +671,23 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
 
 // ── espeak-ng via popen ──────────────────────────────────────────────
 
+// Without a shell: text and language can come from a server request.
 bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out) {
-#ifdef _WIN32
-#define PHON_POPEN _popen
-#define PHON_PCLOSE _pclose
-    const char* redir = " 2>NUL";
-#else
-#define PHON_POPEN popen
-#define PHON_PCLOSE pclose
-    const char* redir = " 2>/dev/null";
-#endif
-    std::string cmd = "espeak-ng -q --ipa=3 -v ";
-    cmd += lang;
-    cmd += " '";
-    for (char c : text) {
-        if (c == '\'')
-            cmd += "'\\''";
-        else
-            cmd += c;
-    }
-    cmd += "'";
-    cmd += redir;
-    FILE* fp = PHON_POPEN(cmd.c_str(), "r");
-    if (!fp)
-        return false;
     out.clear();
+    core_subprocess::ReadPipe p;
+    if (lang.empty() || !p.open({"espeak-ng", "-q", "--ipa=3", "-v", lang, "--", text}))
+        return false;
     char buf[256];
-    while (fgets(buf, sizeof(buf), fp)) {
-        size_t len = strlen(buf);
-        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-            len--;
-        if (!out.empty() && len > 0)
-            out += ' ';
-        out.append(buf, len);
-    }
-    PHON_PCLOSE(fp);
+    while (fgets(buf, sizeof(buf), p.out))
+        out += buf;
+    p.close();
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+        out.pop_back();
+    for (char& c : out)
+        if (c == '\n' || c == '\r')
+            c = ' ';
     strip_espeak_lang_markers(out);
     return !out.empty();
-#undef PHON_POPEN
-#undef PHON_PCLOSE
 }
 
 } // namespace crispasr

@@ -3,6 +3,7 @@
 #include "ws_bind.h"
 #include "core/realtime_turn_buffer.h"
 #include "core/crispasr_env.h"
+#include "crispasr_turn_names.h"
 #include "crispasr_vad.h"
 #include <algorithm>
 #include <atomic>
@@ -532,12 +533,9 @@ struct rt_session {
     }
 
     void send_turn_event(const crispasr_turn_event& e, int64_t at) {
-        static const char* const names[] = {"speech_start",     "speech_end",  "end_of_turn", "barge_in",
-                                            "user_backchannel", "backchannel", "filler",      "user_laugh",
-                                            "raised_voice",     "whisper",     "filled_pause"};
         nlohmann::json evt;
         evt["type"] = "crispasr.turn_event";
-        evt["event"] = names[e.type - 1];
+        evt["event"] = crispasr_turn_event_name(e.type);
         evt["at_ms"] = ms(at);
         evt["decided_ms"] = ms(turns_start + std::llround(e.time_s * 16000));
         evt["probability"] = e.probability;

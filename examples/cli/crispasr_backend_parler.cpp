@@ -59,6 +59,8 @@ public:
         // CLI default is 0.0 (greedy for ASR), so override unless user explicitly set -tp.
         cp.temperature = (p.temperature > 0.0f) ? p.temperature : 1.0f;
         cp.seed = p.seed;
+        if (p.tts_top_k >= 0)
+            cp.top_k = p.tts_top_k;
 
         std::string model_path = p.model;
         model_path = crispasr_resolve_model_cli(model_path, p.backend, p.no_prints, p.cache_dir, p.auto_download, "");
