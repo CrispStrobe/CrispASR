@@ -109,6 +109,7 @@ jobs:
               - 'tools/test_vulkan_sdk_download.py'
               - '.github/workflows/ci.yml'
               - '.github/scripts/ci_changes.py'
+              - '.github/actions/**'
               - 'tests/test_windows_unicode_inference.py'
               - 'tests/test_windows_unicode_cli.py'
             windows_unicode:
@@ -749,13 +750,21 @@ jobs:
       - name: Vulkan SDK download retry checks
         run: python tools/test_vulkan_sdk_download.py
 
+      - uses: ./.github/actions/msvc-env
+
+      - uses: ./.github/actions/ccache
+        with:
+          key: ci-windows
+
       # CRISPASR_BUILD_TESTS stays ON here (unlike the other smoke-only
       # platform jobs) so the speaker-db unit tests below actually run.
       # This is the only CI leg that exercises the .spkr v2 Windows write
       # path (CreateDirectoryA branch in src/speaker_db.cpp) and the
       # tests/test-speaker-db.cpp _WIN32 make_temp_dir() path.
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCRISPASR_BUILD_TESTS=ON -DBUILD_SHARED_LIBS=ON
+        run: >
+          cmake -S . -B build -G "Ninja Multi-Config" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          -DCMAKE_BUILD_TYPE=Release -DCRISPASR_BUILD_TESTS=ON -DBUILD_SHARED_LIBS=ON
 
       - name: Build
         run: cmake --build build --config Release --target crispasr-cli --target crispasr-lib -j $env:NUMBER_OF_PROCESSORS
