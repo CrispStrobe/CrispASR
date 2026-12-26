@@ -22,7 +22,7 @@ static model words_model(std::initializer_list<const char*> words) {
 
 static bool same_piece(const decoded_piece& a, const decoded_piece& b) {
     if (a.text != b.text || a.ids != b.ids || a.lp != b.lp || a.a != b.a || a.b != b.b || a.frames != b.frames ||
-        a.align_error != b.align_error || a.words.size() != b.words.size())
+        a.align_error != b.align_error || a.words.size() != b.words.size() || a.deferred != b.deferred)
         return false;
     for (size_t i = 0; i < a.words.size(); ++i)
         if (a.words[i].word != b.words[i].word || a.words[i].t0 != b.words[i].t0 || a.words[i].t1 != b.words[i].t1)
@@ -53,7 +53,7 @@ static result_ptr check_result(const model& m, const batches_type& batches, cons
     return r;
 }
 
-static void recovered(bool previous, bool safe) {
+static void recovered(bool previous, bool safe, bool corrected = false) {
     auto m = words_model({"before", "hello", "again", "later", "tail"});
     const int sr = m.hp.sample_rate;
     batches_type batches;
@@ -112,13 +112,50 @@ static void recovered(bool previous, bool safe) {
                         66 * sr};
         batches = {{a}, {b, c}};
     }
+    if (!safe) {
+        // A rejected schedule must preserve deferred timing corrections too.
+        for (auto& batch : batches)
+            for (auto& piece : batch)
+                for (const auto& word : piece.words)
+                    piece.deferred.emplace_back((int)std::lround(word.t0 * 100) + 5,
+                                                (int)std::lround(word.t1 * 100) - 5);
+    } else if (corrected) {
+        // Keep distinct corrections on both retained and discarded words.
+        // Stitch decisions still use the original anchors from each decode.
+        batches[0][0].deferred = {{2910, 2940}};
+        batches[0][1].deferred = {{160, 170}, {340, 350}, {460, 470}};
+        batches[1][0].deferred = {{60, 70}, {240, 260}, {360, 370}, {510, 540}};
+    }
+    const auto original = batches;
     const bool joined = stitch_overlaps(m, batches, false);
     if (safe)
         require(joined, "safe recovered pieces outside overlap must still stitch");
     // Conservative disjoint retry is valid. A future generalized join must
     // instead preserve the exact words and their monotone absolute times.
-    if (joined)
-        check_result(m, batches, "before hello again later tail");
+    if (!joined) {
+        for (size_t i = 0; i < batches.size(); ++i)
+            for (size_t j = 0; j < batches[i].size(); ++j)
+                require(same_piece(batches[i][j], original[i][j]), "rejected recovery changed decoded state");
+        return;
+    }
+    auto r = check_result(m, batches, "before hello again later tail");
+    if (corrected) {
+        require(same_piece(batches[0][0], original[0][0]), "disjoint recovered prefix changed");
+        require(batches[0][1].deferred == std::vector<std::pair<int, int>>{{160, 170}},
+                "discarded left-word corrections survived the splice");
+        require(batches[1][0].deferred == std::vector<std::pair<int, int>>{{240, 260}, {360, 370}, {510, 540}},
+                "right-word corrections no longer follow the retained words");
+        require(r->n_tokens == 5 && r->n_words == 5, "corrected recovery changed output lengths");
+        const float expected_lp[] = {-1, -2, -6, -7, -8};
+        const float expected_start[] = {29.1f, 31.6f, 33.4f, 34.6f, 36.1f};
+        const float expected_end[] = {29.4f, 31.7f, 33.6f, 34.7f, 36.4f};
+        for (int i = 0; i < 5; ++i) {
+            require(r->tokens[i] == i && r->token_logprobs[i] == expected_lp[i],
+                    "timing corrections changed token or probability provenance");
+            require(r->words[i].t0 == expected_start[i] && r->words[i].t1 == expected_end[i],
+                    "recovered word received the wrong timing correction or absolute offset");
+        }
+    }
 }
 
 static void three_chunks() {
@@ -365,6 +402,8 @@ static void check_overlap_regression_case(const std::string& name) {
         recovered(false, false);
     else if (name == "safe_recovered")
         recovered(true, true);
+    else if (name == "safe_recovered_deferred")
+        recovered(true, true, true);
     else if (name == "equal_start")
         equal_bounds(true, false);
     else if (name == "equal_end")
@@ -395,8 +434,8 @@ static void check_overlap_regression_case(const std::string& name) {
 
 static void check_overlap_regressions() {
     for (const char* name :
-         {"recovered_previous", "recovered_next", "safe_recovered", "equal_start", "equal_end", "equal_interval",
-          "three_chunks", "punctuation", "cjk_bytes", "unmatched", "missing_alignment", "cross_word_token",
-          "timing_clip", "jitter_inside", "jitter_outside", "shared_silence", "empty_middle"})
+         {"recovered_previous", "recovered_next", "safe_recovered", "safe_recovered_deferred", "equal_start",
+          "equal_end", "equal_interval", "three_chunks", "punctuation", "cjk_bytes", "unmatched", "missing_alignment",
+          "cross_word_token", "timing_clip", "jitter_inside", "jitter_outside", "shared_silence", "empty_middle"})
         check_overlap_regression_case(name);
 }

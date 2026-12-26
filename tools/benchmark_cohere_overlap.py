@@ -13,7 +13,6 @@ import math
 import os
 from pathlib import Path
 import re
-import resource
 import sys
 import time
 import unicodedata
@@ -118,6 +117,8 @@ def integrity(result, seconds):
 
 
 def main():
+    import resource
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)

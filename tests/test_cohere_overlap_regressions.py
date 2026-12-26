@@ -85,6 +85,9 @@ int main(int argc, char** argv) {
     def test_recovered_pieces_outside_overlap_still_stitch(self):
         self.check_case('safe_recovered')
 
+    def test_safe_recovery_preserves_deferred_corrections(self):
+        self.check_case('safe_recovered_deferred')
+
     def test_equal_start_recovered_pieces_still_stitch(self):
         self.check_case('equal_start')
 
