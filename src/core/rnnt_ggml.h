@@ -22,10 +22,25 @@
 
 #include <vector>
 
+#include "core/ggml_cpu_backend.h"
 #include "ggml-backend.h"
 #include "ggml.h"
 
 namespace core_rnnt_ggml {
+
+// Whether these graphs are the way to decode on this CPU. The alternative is a loop over F32 copies of the weights,
+// which no compiler vectorizes without reordering the sums: 10 to 15 times as slow on 4 AVX-512 cores. Apple's
+// Accelerate does those loops well, so builds with it keep them, and so do CPUs without half-precision kernels.
+static inline bool faster_on_cpu(ggml_backend_t backend) {
+#if defined(HAVE_ACCELERATE)
+    (void)backend;
+    return false;
+#else
+    return core_cpu_backend::is_cpu(backend) &&
+           ((core_cpu_backend::has_feature("AVX2") && core_cpu_backend::has_feature("F16C")) ||
+            core_cpu_backend::has_feature("NEON"));
+#endif
+}
 
 // One LSTM layer as ggml ops. x/h_in/c_in are [H]; returns h' ([H]), writes c'.
 static inline ggml_tensor* lstm_layer(ggml_context* c0, ggml_tensor* x, ggml_tensor* w_ih, ggml_tensor* b_ih,
@@ -90,8 +105,10 @@ static inline void predictor_step(ggml_backend_sched_t sched, ggml_tensor* embed
     ggml_backend_tensor_set(tok, &tid, 0, sizeof(int32_t));
     ggml_backend_tensor_set(h0i, h0.data(), 0, H * sizeof(float));
     ggml_backend_tensor_set(c0i, c0.data(), 0, H * sizeof(float));
-    ggml_backend_tensor_set(h1i, h1.data(), 0, H * sizeof(float));
-    ggml_backend_tensor_set(c1i, c1.data(), 0, H * sizeof(float));
+    if (has_l1) { // else outside the graph, without memory
+        ggml_backend_tensor_set(h1i, h1.data(), 0, H * sizeof(float));
+        ggml_backend_tensor_set(c1i, c1.data(), 0, H * sizeof(float));
+    }
     ggml_backend_sched_graph_compute(sched, gf);
 
     h0.resize(H);
@@ -271,8 +288,10 @@ static inline void decoder_predictor(Decoder& d, int token_id, std::vector<float
     ggml_backend_tensor_set(d.p_tok, &tid, 0, sizeof(int32_t));
     ggml_backend_tensor_set(d.p_h0i, h0.data(), 0, nb);
     ggml_backend_tensor_set(d.p_c0i, c0.data(), 0, nb);
-    ggml_backend_tensor_set(d.p_h1i, h1.data(), 0, nb);
-    ggml_backend_tensor_set(d.p_c1i, c1.data(), 0, nb);
+    if (d.has_l1) { // else outside the graph, without memory
+        ggml_backend_tensor_set(d.p_h1i, h1.data(), 0, nb);
+        ggml_backend_tensor_set(d.p_c1i, c1.data(), 0, nb);
+    }
     ggml_backend_graph_compute(d.backend, d.pgf);
     h0.resize(d.H);
     c0.resize(d.H);

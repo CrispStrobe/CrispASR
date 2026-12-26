@@ -67,6 +67,7 @@ static bool nemotron_force_scalar() {
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 // ===========================================================================
 // Bench instrumentation — `NEMOTRON_BENCH=1` for per-stage timings.
@@ -219,6 +220,7 @@ struct nemotron_model {
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // CPU: the weights that stay out of the packed layouts
 
     // Q8_0 repack of the F16 conv pw1/pw2 weights (issue #81, CRISPASR_FC_PW_Q8).
     // Note: no fuse_qkv here — nemotron's streaming block builder reads the
@@ -627,11 +629,21 @@ static bool nemotron_load_model(nemotron_model& model, nemotron_vocab& vocab,
 
     // ---- pass 2: load tensor data ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "nemotron", wl)) {
+    // On CPUs the encoder's matrices go into ggml's packed layouts; only matrix products read them.
+    const auto is_matrix = [](const char* name, void*) {
+        const std::string t(name);
+        if (t.rfind("encoder.layers.", 0) != 0 || t.size() <= 7 || t.compare(t.size() - 7, 7, ".weight") != 0)
+            return false;
+        return t.find(".ff1.") != std::string::npos || t.find(".ff2.") != std::string::npos ||
+               t.find(".attn.") != std::string::npos || t.find(".conv.pw") != std::string::npos;
+    };
+    if (!core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "nemotron", wl, nullptr,
+                                        /*prefer_amx=*/true)) {
         return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_plain = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
 
     // ---- bind named tensors ----
@@ -998,6 +1010,12 @@ struct nemotron_stream_block_outputs {
     ggml_tensor* r_proj = nullptr;
 };
 
+// The kernel of a 1x1 convolution, (in, out) or (1, in, out), as a matrix. One that is a matrix already must not go
+// through a view: ggml finds packed weights by the tensor itself.
+static ggml_tensor* nemotron_pointwise_matrix(ggml_context* ctx0, ggml_tensor* w) {
+    return w->ne[2] == 1 ? w : ggml_reshape_2d(ctx0, w, w->ne[1], w->ne[2]);
+}
+
 // ---- Streaming block: split into stages with separate cache inputs ----
 // new_in:    (d, T_new) — new frames for this chunk
 // cache_ch:  (d, T_cache) — cached post-FFN1 frames from previous chunks (or nullptr)
@@ -1127,7 +1145,7 @@ static ggml_tensor* nemotron_build_block_streaming(ggml_context* ctx0, ggml_tens
     // ---- Conv module (new frames only, with conv state cache) ----
     ggml_tensor* inpConv = cur;
     x = ggml_norm_affine(ctx0, cur, e.norm_conv_w, e.norm_conv_b, eps);
-    ggml_tensor* pw1_w = ggml_reshape_2d(ctx0, e.conv_pw1_w, d, 2 * d);
+    ggml_tensor* pw1_w = nemotron_pointwise_matrix(ctx0, e.conv_pw1_w);
     ggml_tensor* cnv = mm_bias(pw1_w, x, e.conv_pw1_b);
     cnv = ggml_siglu_swapped(ctx0, cnv);
 
@@ -1182,7 +1200,7 @@ static ggml_tensor* nemotron_build_block_streaming(ggml_context* ctx0, ggml_tens
     }
     cnv = ggml_silu(ctx0, cnv);
 
-    ggml_tensor* pw2_w = ggml_reshape_2d(ctx0, e.conv_pw2_w, d, d);
+    ggml_tensor* pw2_w = nemotron_pointwise_matrix(ctx0, e.conv_pw2_w);
     cnv = mm_bias(pw2_w, cnv, e.conv_pw2_b);
     cur = ggml_add(ctx0, inpConv, cnv);
 
@@ -1278,7 +1296,7 @@ static ggml_tensor* nemotron_build_block(ggml_context* ctx0, ggml_tensor* cur, g
     ggml_tensor* inpConv = cur;
     x = ggml_norm_affine(ctx0, cur, e.norm_conv_w, e.norm_conv_b, eps);
 
-    ggml_tensor* pw1_w = ggml_reshape_2d(ctx0, e.conv_pw1_w, d, 2 * d);
+    ggml_tensor* pw1_w = nemotron_pointwise_matrix(ctx0, e.conv_pw1_w);
     ggml_tensor* cnv = mm_bias(pw1_w, x, e.conv_pw1_b);
     // NeMo Conformer GLU: first_half * sigmoid(second_half) = swapped siglu
     // ggml_siglu does sigmoid(first) * second; ggml_siglu_swapped does first * sigmoid(second)
@@ -1306,7 +1324,7 @@ static ggml_tensor* nemotron_build_block(ggml_context* ctx0, ggml_tensor* cur, g
     }
     cnv = ggml_silu(ctx0, cnv);
 
-    ggml_tensor* pw2_w = ggml_reshape_2d(ctx0, e.conv_pw2_w, d, d);
+    ggml_tensor* pw2_w = nemotron_pointwise_matrix(ctx0, e.conv_pw2_w);
     cnv = mm_bias(pw2_w, cnv, e.conv_pw2_b);
     cur = ggml_add(ctx0, inpConv, cnv);
 
@@ -1457,7 +1475,7 @@ static bool nemotron_run_encoder(nemotron_context* ctx, const float* mel, int n_
     }
 
     // Run
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "nemotron") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "nemotron: encoder graph compute failed\n");
         return false;
     }
@@ -1849,7 +1867,7 @@ static bool nemotron_run_encoder_chunked(nemotron_context* ctx, const float* pre
             }
 
             const auto tb2 = std::chrono::steady_clock::now();
-            if (ggml_backend_sched_graph_compute(ctx->sched, cg.gf) != GGML_STATUS_SUCCESS) {
+            if (core_sched_prof::compute(ctx->sched, cg.gf, "nemotron") != GGML_STATUS_SUCCESS) {
                 fprintf(stderr, "nemotron: GPU-cache streaming chunk %d compute failed\n", ci);
                 return false;
             }
@@ -1960,7 +1978,7 @@ static bool nemotron_run_encoder_chunked(nemotron_context* ctx, const float* pre
             }
             ggml_backend_tensor_set(pos_t, pe.data(), 0, pe.size() * sizeof(float));
 
-            if (ggml_backend_sched_graph_compute(ctx->sched, lg.gf) != GGML_STATUS_SUCCESS) {
+            if (core_sched_prof::compute(ctx->sched, lg.gf, "nemotron") != GGML_STATUS_SUCCESS) {
                 fprintf(stderr, "nemotron: streaming layer %d compute failed\n", il);
                 return false;
             }
@@ -2146,7 +2164,7 @@ static bool nemotron_joint_proj_all_gpu(nemotron_context* ctx, const float* enc,
         return false;
     }
     ggml_backend_tensor_set(in, enc, 0, (size_t)T_enc * d_model * sizeof(float));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "nemotron") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "nemotron: joint.enc GPU graph compute failed\n");
         ggml_free(ctx0);
         return false;
@@ -2276,11 +2294,12 @@ struct nemotron_emitted_token {
 
 // §232 — GPU decode via the shared core_rnnt_ggml helpers. Default ON when the
 // decode backend is a GPU (P100 A/B: 12.38× faster, transcript-identical —
-// LEARNINGS 33); cblas on CPU. Override NEMOTRON_GGML_DECODE=1/0; RNNT_GGML_PERSTEP
+// LEARNINGS 33) and on CPUs without Accelerate (core_rnnt_ggml::faster_on_cpu). Override NEMOTRON_GGML_DECODE=1/0; RNNT_GGML_PERSTEP
 // = per-step path. Returns whether to use ggml, and builds `gdec` when so.
 // Shared by every nemotron decode variant (greedy, beam, maes).
 static bool nemotron_init_ggml_decoder(nemotron_context* ctx, core_rnnt_ggml::Decoder& gdec) {
-    bool ggml_dec = !core_cpu_backend::is_cpu(ctx->backend);
+    bool ggml_dec = !core_cpu_backend::is_cpu(ctx->backend) ||
+                    (!nemotron_force_scalar() && core_rnnt_ggml::faster_on_cpu(ctx->backend));
     // ggml decode wins on CUDA/Vulkan (slow CPU BLAS: P100 5-12x) but LOSES on
     // Metal, where Apple Accelerate cblas beats the small-matmul GPU decode (M1
     // parakeet total ~16x cblas vs ~11x ggml). Default OFF on Metal (LEARNINGS 34).
@@ -2352,14 +2371,14 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_decode(nemotron_context
     else
         predictor_step(W, blank_id, state, pred_out);
 
-    // Precompute all encoder-side joint projections on the GPU to avoid
+    // Precompute all encoder-side joint projections in one matrix product to avoid
     // per-timestep CPU projection overhead during RNNT decoding.
     std::vector<float> all_proj_e_gpu;
     double joint_enc_proj_cpu_ms = 0.0;
-    if (ctx->backend != ctx->backend_cpu && nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_JOINT")) {
+    if (core_cpu_backend::is_cpu(ctx->backend) ? ggml_dec : nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_JOINT")) {
         nemotron_bench_stage _b("joint_enc_proj");
         if (!nemotron_joint_proj_all_gpu(ctx, enc, T_enc, d_model, all_proj_e_gpu)) {
-            fprintf(stderr, "nemotron: GPU joint.enc projection failed, falling back to CPU\n");
+            fprintf(stderr, "nemotron: joint.enc projection in one graph failed, falling back to the loop\n");
             all_proj_e_gpu.clear();
         }
     }
@@ -3073,6 +3092,8 @@ extern "C" void nemotron_free(struct nemotron_context* ctx) {
     ctx->model.pw_q8.free();
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
@@ -3124,7 +3145,7 @@ static bool nemotron_run_preencode(nemotron_context* ctx, const float* mel, int 
         return false;
     }
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "mel"), mel, 0, (size_t)hp.n_mels * T_mel * sizeof(float));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "nemotron") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "nemotron: pre-encode compute failed\n");
         ggml_free(ctx0);
         return false;
@@ -3233,7 +3254,7 @@ static bool nemotron_apply_prompt_gpu(nemotron_context* ctx, std::vector<float>&
         return false;
     }
     ggml_backend_tensor_set(in, prompt_in.data(), 0, prompt_in.size() * sizeof(float));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "nemotron") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "nemotron: prompt GPU graph compute failed\n");
         ggml_free(ctx0);
         return false;
@@ -3484,7 +3505,7 @@ static nemotron_result* nemotron_transcribe_impl(nemotron_context* ctx, const fl
                 ggml_tensor* mel_in = ggml_graph_get_tensor(gf, "mel");
                 ggml_backend_tensor_set(mel_in, mel.data(), 0, mel.size() * sizeof(float));
 
-                if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+                if (core_sched_prof::compute(ctx->sched, gf, "nemotron") != GGML_STATUS_SUCCESS) {
                     fprintf(stderr, "nemotron: pre-encode compute failed\n");
                     ggml_free(ctx0);
                     return nullptr;
