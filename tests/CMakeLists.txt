@@ -4208,7 +4208,8 @@ target_link_libraries(test-cohere-v2-memory PRIVATE ggml ggml-base Threads::Thre
 add_test(NAME cohere-v2-memory COMMAND test-cohere-v2-memory)
 set_tests_properties(cohere-v2-memory PROPERTIES LABELS "unit;cohere_v2")
 
-# The optional reference directory contains the base revision's cohere_v2.cpp.
+# The optional reference directory contains the base revision's cohere_v2.cpp
+# and headers.
 # Keep the ggml revision, compiler flags and harness identical across both arms.
 function(cohere_v2_benchmark target)
     add_executable(${target} EXCLUDE_FROM_ALL cohere-v2-memory-bench.cpp

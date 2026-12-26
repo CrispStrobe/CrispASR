@@ -53,7 +53,9 @@ jobs:
           git rev-parse "$BASE" HEAD
           git -C ggml rev-parse HEAD
           mkdir reference
-          git show "$BASE:src/cohere_v2.cpp" > reference/cohere_v2.cpp
+          # With its own headers: the base calls helpers as they were then.
+          git archive "$BASE" src |
+            tar -x -C reference --strip-components=1 --wildcards src/cohere_v2.cpp 'src/*.h'
           sha256sum reference/cohere_v2.cpp src/cohere_v2.cpp samples/jfk.wav
           lscpu | head -n 24
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
