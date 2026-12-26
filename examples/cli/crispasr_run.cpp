@@ -2238,8 +2238,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
         }
         crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
-        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct,
-                                                      params.split_cjk, params.cjk_length_split);
+        const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                      params.cjk_length_split);
         const bool show_timestamps =
             !params.no_timestamps &&
             (params.output_srt || params.output_vtt || params.max_len > 0 || params.print_colors || params.diarize);
@@ -2878,8 +2878,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             }
             crispasr_translate_segments(seg_tr, slice_segs, &tr_hist);
 
-            auto disp = crispasr_make_disp_segments(slice_segs, params.max_len, params.split_on_punct,
-                                                    params.split_cjk, params.cjk_length_split);
+            auto disp = crispasr_make_disp_segments(slice_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                    params.cjk_length_split);
 
             // Print SRT entries progressively to stdout
             for (const auto& d : disp) {
@@ -3028,8 +3028,8 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
     }
     crispasr_translate_segments(seg_tr, all_segs, &tr_hist);
 
-    const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct,
-                                                  params.split_cjk, params.cjk_length_split);
+    const auto disp = crispasr_make_disp_segments(all_segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                  params.cjk_length_split);
 
     const bool show_timestamps = !params.no_timestamps && (params.output_srt || params.output_vtt ||
                                                            params.max_len > 0 || params.print_colors || params.diarize);

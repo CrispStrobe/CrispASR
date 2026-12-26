@@ -148,7 +148,7 @@ static int utf8_len(const std::string& s) {
 // When CJK rules are enabled, the text-only fallback can also use clause
 // breaks and the default character limit.
 static std::vector<std::pair<std::string, float>> split_text_at_punct(const std::string& text, bool split_cjk,
-                                                                    bool cjk_length_split) {
+                                                                      bool cjk_length_split) {
     std::vector<std::pair<std::string, float>> sentences;
     size_t start = 0;
     size_t len = text.size();
@@ -552,8 +552,8 @@ static void append_projected_display_segments(const crispasr_segment& seg, int m
             sentence_pending = false;
         const bool next_closes = i + 1 < units.size() && (closing_mark(units[i + 1].cp) ||
                                                           is_sentence_end_at(mapped.text, units[i + 1].begin) > 0);
-        const bool clause_end = split_cjk && max_len <= 0 && chars >= cjk_min_clause_len &&
-                                is_clause_break_at(mapped.text, u.begin) > 0;
+        const bool clause_end =
+            split_cjk && max_len <= 0 && chars >= cjk_min_clause_len && is_clause_break_at(mapped.text, u.begin) > 0;
         if ((sentence_pending && !next_closes) || clause_end) {
             flush(i + 1);
             sentence_pending = false;
