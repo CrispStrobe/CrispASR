@@ -15,6 +15,43 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+### Cohere overlap integration with #783 (2026-12-26, Codex)
+
+- [x] Integrate main `ab9e7f41` into the recovery feature branch while preserving
+  the omitted-speech timing and subtitle fixes already on main.
+- [x] Preserve deferred corrections when rejecting recovered schedules, and
+  check retained/discarded corrections, absolute times and token provenance
+  on a safe recovery. All 18 overlap cases and the full native memory/error,
+  timestamp and retry/restore/cleanup program pass against exact ggml `71b58cee`.
+  Current main still fails both duplicated-word recovery controls.
+- [x] Pass 53 Python checks (18 overlap, 9 benchmark, 18 text integrity,
+  8 retry failures), 14 boundary-casing cases / 531 assertions and 4 CTC
+  alignment cases / 25 assertions. clang-format 18.1.8 and diff checks pass.
+- [x] Register the model-free benchmark scoring controls in the existing
+  unit tier, with portable imports and no additional workflow jobs.
+
+[Portable integration receipt](docs/validation/cohere-overlap-integration-20261226.json)
+pins the tested source files and native commands. This is a model-free CPU
+integration check; the earlier live speech and performance limits still apply.
+Overlap remains opt-in.
+
+### Cohere overlap PR #759 validation (2026-12-26, Codex)
+
+Local validation completed on main `b442657109a56b8700bbaa73e3660e80e441081f`.
+Keep overlap opt-in. The independent EN/DE Nano Q8 CPU pilot repaired a German
+relative-clause break but lost one real sentence break in the shifted English
+control. Plain word-error counts were mixed and sensitive to hyphenation.
+The 24 source recordings and two reused-input controls do not qualify a default
+change, 2B, beam search, accelerators, or naturally continuous interviews.
+
+The feature-branch repair rejects reversed recovered-piece ranges before stitching,
+using the existing disjoint retry. The original implementation duplicated a
+word in two independent recovery cases. All 17 candidate stitching regressions,
+the existing native decoder memory tests, the actual retry/restore/cleanup
+control, and 9 benchmark-scoring controls pass. The native controls are retained
+in the existing test target, with no additional GitHub CI jobs. Overlap remains
+opt-in; source patches and complete raw receipts are retained with the test
+report.
 
 ### #783 omitted-speech word timing review (2026-12-26, Codex)
 
