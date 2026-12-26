@@ -226,6 +226,10 @@ static bool whisper_params_parse_arg_general(int argc, char** argv, int& i, whis
         params.max_len = std::stoi(ARGV_NEXT);
     } else if (arg == "-sp" || arg == "--split-on-punct") {
         params.split_on_punct = true;
+    } else if (arg == "--split-cjk") {
+        params.split_cjk = true;
+    } else if (arg == "--no-cjk-length-split") {
+        params.cjk_length_split = false;
     } else if (arg == "-bo" || arg == "--best-of") {
         params.best_of = std::stoi(ARGV_NEXT);
     } else if (arg == "-bs" || arg == "--beam-size") {
@@ -1202,6 +1206,9 @@ static bool whisper_params_parse(int argc, char** argv, whisper_params& params) 
         exit(1);
     }
 
+    // Resolve the subtitle default from the requested language before LID or
+    // backend dispatch can replace it with a concrete language.
+    params.split_cjk = params.split_cjk || params.language != "auto";
     return true;
 }
 
@@ -1226,6 +1233,9 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.max_context);
     fprintf(out, "  -sp,       --split-on-punct       [%-7s] split subtitle lines at sentence-ending punctuation\n",
             params.split_on_punct ? "true" : "false");
+    fprintf(out, "             --split-cjk            enable CJK rules with -sp (on by default for fixed languages)\n");
+    fprintf(out, "             --no-cjk-length-split  [%-7s] disable the default 42-character CJK limit\n",
+            params.cjk_length_split ? "false" : "true");
     fprintf(out, "  -ml N,     --max-len N            [%-7d] maximum segment length in characters\n", params.max_len);
     fprintf(out,
             "             --hotwords LIST       [%-7s] comma-separated keyword list to bias recognition "
@@ -3547,7 +3557,8 @@ int main(int argc, char** argv) {
             // then convert back to crispasr_segment for the writers (which
             // only read t0/t1/text/speaker for non-token formats).
             if (params.split_on_punct || params.max_len > 0) {
-                auto disp = crispasr_make_disp_segments(segs, params.max_len, params.split_on_punct);
+                auto disp = crispasr_make_disp_segments(segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                        params.cjk_length_split);
                 std::vector<crispasr_segment> resplit;
                 resplit.reserve(disp.size());
                 for (auto& d : disp) {

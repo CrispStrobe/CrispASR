@@ -45,17 +45,18 @@ struct crispasr_disp_segment {
 //   max_len = 1 -> one display segment per word (requires words populated)
 //   max_len > 1 -> split at word boundaries when accumulated text would
 //                  exceed max_len characters
-// split_on_punct: additionally split at sentence-ending punctuation (. ! ?)
+// split_on_punct: additionally split at sentence-ending punctuation (. ! ? 。 ！ ？)
 //   This creates natural subtitle lines even when segments are long.
 //   Works with and without word-level timestamps.
-//   Japanese/Chinese retain the original decoder text and use word timestamps
-//   as local anchors. Sparse punctuation falls back to 42 characters (unless
-//   max_len is explicit), and timed text also splits near 8 seconds or at
-//   1-second silence gaps. Unalignable text is retained with a neighboring cue
-//   rather than discarded or exported as a zero-duration cue, so invalid
-//   timing input can exceed these bounds. Malformed UTF-8 bytes become U+FFFD.
+// split_cjk: with split_on_punct, add CJK clause breaks and split timed text
+//   near 8 seconds or at 1-second silence gaps.
+// cjk_length_split: allow the default 42-character target under CJK rules.
+//   Japanese/Chinese subtitle text comes from the decoder, using word times
+//   as local anchors. Text with unusable timing stays with a neighboring cue.
+//   Malformed UTF-8 bytes become U+FFFD.
 std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector<crispasr_segment>& segments,
-                                                               int max_len, bool split_on_punct = false);
+                                                               int max_len, bool split_on_punct = false,
+                                                               bool split_cjk = true, bool cjk_length_split = true);
 
 // Issue #356: the cue stream the writers emit must be non-decreasing in start
 // time. Note WHICH start time — crispasr_make_disp_segments reads the WORD

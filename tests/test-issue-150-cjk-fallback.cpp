@@ -7,8 +7,7 @@
 // was actually CJK.  On the reporter's English clip the word "about" was
 // split across two SRT entries as "abo" / "ut".
 //
-// The fix: text_has_cjk() gates the 42-char fallback so it only fires for
-// text containing CJK/kana/Hangul characters.
+// The 42-character fallback requires enabled CJK rules and CJK text.
 
 #include "crispasr_output.h"
 
@@ -41,7 +40,7 @@ TEST_CASE("issue #150: long English sentence with trailing period → one displa
     std::vector<crispasr_segment> segs{seg};
 
     // The failing condition: split_on_punct=true, max_len=0, words empty.
-    auto disp = crispasr_make_disp_segments(segs, /*max_len=*/0, /*split_on_punct=*/true);
+    auto disp = crispasr_make_disp_segments(segs, /*max_len=*/0, /*split_on_punct=*/true, /*split_cjk=*/true);
 
     // Before fix: 7 segments of ~42 chars each, splitting "about" → "abo"/"ut".
     // After fix: exactly 1 segment (the whole sentence).
@@ -89,15 +88,32 @@ TEST_CASE("issue #150: very short English text (≤42 chars) → one segment",
 TEST_CASE("issue #150: long Japanese text without sentence-end → CJK fallback still fires",
           "[unit][output][issue-150][cjk]") {
     // A plausible long Japanese transcript with no 。 markers (some ASR
-    // backends omit them).  utf8_len > 42 AND text_has_cjk → fallback fires.
+    // backends omit them).
     const char* ja_text =
         "会話スレッドで見たように代理スレッドがその情報を追跡し続けシリアライズしてデシリアライズ"
         "することができますそしてさまざまな会話を保存することもできます";
     crispasr_segment seg = make_wordless(0, 2000, ja_text);
-    auto disp = crispasr_make_disp_segments({seg}, 0, true);
+    auto disp = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
 
     // Should be split into multiple segments (CJK fallback active).
     REQUIRE(disp.size() > 1);
+}
+
+TEST_CASE("#771 text-only Hangul fallback respects the CJK options", "[unit][output][issue-150][issue-771]") {
+    std::string text;
+    for (int i = 0; i < 50; ++i)
+        text += "한";
+    const auto seg = make_wordless(0, 500, text);
+
+    CHECK(crispasr_make_disp_segments({seg}, 0, true).size() == 2);
+    CHECK(crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/false).size() == 1);
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true, /*cjk_length_split=*/false);
+    REQUIRE(cues.size() == 1);
+    CHECK(cues[0].text == text);
+
+    CHECK(crispasr_make_disp_segments({seg}, 1, true).size() == 2);
+    CHECK(crispasr_make_disp_segments({seg}, 1, true, /*split_cjk=*/false).size() == 1);
+    CHECK(crispasr_make_disp_segments({seg}, 1, true, /*split_cjk=*/true, /*cjk_length_split=*/false).size() == 1);
 }
 
 TEST_CASE("issue #150: short Japanese text (≤42 codepoints) → no CJK split",

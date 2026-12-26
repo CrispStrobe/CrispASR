@@ -86,7 +86,7 @@ TEST_CASE("#668 sparse punctuation is bounded inside a multi-sentence transcript
     seg.text += "終わり。";
     seg.words.push_back({"終わり", 4000, 4100});
     seg.t1 = 4200;
-    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
     REQUIRE(cues.size() > 3);
     CHECK(joined(cues) == seg.text);
     for (const auto& cue : cues) {
@@ -138,11 +138,79 @@ TEST_CASE("#668 text-only CJK fallback applies to each long sentence", "[unit][o
         seg.text += "文";
     seg.text += "。最後。";
     seg.t1 = 6000;
-    const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
     REQUIRE(cues.size() == 5);
     CHECK(joined(cues) == seg.text);
     for (const auto& cue : cues)
         CHECK(characters(cue.text) <= 43); // closing punctuation stays attached
+}
+
+TEST_CASE("#771 CJK text does not impose CJK rules on a mixed transcript", "[unit][output][issue-668][issue-771]") {
+    crispasr_segment seg;
+    const std::string english = "This long opening sentence has enough words to cross the old character limit.";
+    seg.text = english + " 次です。";
+    seg.t1 = 1675;
+
+    const auto wordless = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/false);
+    REQUIRE(wordless.size() == 2);
+    CHECK(wordless[0].text == english);
+    CHECK(wordless[1].text == "次です。");
+
+    seg.words = {{"This long opening sentence", 0, 360},
+                 {"has enough words to cross the old character limit", 540, 1570},
+                 {"次です", 1570, 1675}};
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/false);
+    REQUIRE(cues.size() == 2);
+    CHECK(cues[0].text == english);
+    CHECK(cues[0].t1 == 1570);
+    CHECK(cues[1].text == "次です。");
+    CHECK(cues[1].t0 == 1570);
+
+    const auto cjk_cues = crispasr_make_disp_segments({seg}, 0, true);
+    CHECK(cjk_cues.size() > cues.size());
+}
+
+TEST_CASE("#771 disabling the 42-character target retains punctuation and explicit max-len",
+          "[unit][output][issue-668][issue-771]") {
+    crispasr_segment seg;
+    std::string long_clause;
+    for (int i = 0; i < 60; ++i)
+        long_clause += "あ";
+    seg.text = long_clause + "、残りの文章です。最後です！";
+    seg.t1 = 500;
+
+    const auto defaults = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true, /*cjk_length_split=*/false);
+    REQUIRE(cues.size() == 3);
+    CHECK(cues[0].text == long_clause + "、");
+    CHECK(cues[1].text == "残りの文章です。");
+    CHECK(cues[2].text == "最後です！");
+    REQUIRE_FALSE(defaults.empty());
+    CHECK(characters(defaults[0].text) <= 42);
+
+    const auto limited = crispasr_make_disp_segments({seg}, 15, true, /*split_cjk=*/true, /*cjk_length_split=*/false);
+    CHECK(limited.size() > cues.size());
+    CHECK(joined(limited) == seg.text);
+}
+
+TEST_CASE("#771 disabling the 42-character target retains duration and silence breaks",
+          "[unit][output][issue-668][issue-771]") {
+    crispasr_segment seg;
+    for (int i = 0; i < 10; ++i) {
+        seg.text += "あ";
+        seg.words.push_back({"あ", i * 100, (i + 1) * 100});
+    }
+    seg.text += "最後";
+    seg.words.push_back({"最後", 1300, 1450});
+    seg.t1 = 1450;
+
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true, /*cjk_length_split=*/false);
+    REQUIRE(cues.size() == 3);
+    CHECK(joined(cues) == seg.text);
+    CHECK(cues[0].t1 <= 800);
+    CHECK(cues[1].t0 == cues[0].t1);
+    CHECK(cues[1].t1 == 1000);
+    CHECK(cues[2].t0 == 1300);
 }
 
 TEST_CASE("#668 zero-duration alignment cannot create zero-duration CJK cues", "[unit][output][issue-668]") {
@@ -224,7 +292,7 @@ TEST_CASE("#667 duration-capped Japanese cues snap earlier to avoid mid-word spl
             t += 38;
             pos += n;
         }
-        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
         REQUIRE(cues.size() == 2);
         CHECK(joined(cues) == seg.text);
         CHECK(cues[0].text == "今日も雨の街を歩き続けて、");
@@ -245,7 +313,7 @@ TEST_CASE("#667 duration-capped Japanese cues snap earlier to avoid mid-word spl
         };
         for (const auto& item : timed)
             seg.words.push_back({item.first, item.second.first, item.second.second});
-        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
         REQUIRE(cues.size() == 2);
         CHECK(joined(cues) == seg.text);
         CHECK(cues[0].text == "あの日の約束をずっと胸に抱えて");
@@ -268,7 +336,7 @@ TEST_CASE("#667 duration-capped Japanese cues snap earlier to avoid mid-word spl
             t += 50;
             pos += n;
         }
-        const auto cues = crispasr_make_disp_segments({seg}, 0, true);
+        const auto cues = crispasr_make_disp_segments({seg}, 0, true, /*split_cjk=*/true);
         REQUIRE(cues.size() == 2);
         CHECK(joined(cues) == seg.text);
         CHECK(cues[0].text == "あいうえおかきくけこさしすせそ");

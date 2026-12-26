@@ -27,6 +27,8 @@ struct whisper_params {
     int32_t max_context = -1;
     int32_t max_len = 0;
     bool split_on_punct = false;
+    bool split_cjk = false;
+    bool cjk_length_split = true;
     int32_t best_of = whisper_full_default_params(CRISPASR_SAMPLING_GREEDY).greedy.best_of;
     int32_t beam_size = -1; // -1 = greedy; beam search only when explicitly set via -bs N
     int32_t audio_ctx = 0;
