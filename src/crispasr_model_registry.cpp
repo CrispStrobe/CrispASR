@@ -1880,7 +1880,9 @@ constexpr Entry k_registry[] = {
     // speaker conditioning; pass via --voice <xvector.bin> or set_voice().
     {"speecht5", "speecht5-tts-f16.gguf",
      "https://huggingface.co/cstr/speecht5-tts-GGUF/resolve/main/speecht5-tts-f16.gguf",
-     "~300 MB", nullptr, nullptr},
+     "~300 MB", "speecht5-speaker.bin",
+     "https://huggingface.co/cstr/speecht5-tts-GGUF/resolve/1816c99e668528ea8286a8bc6b9d3f4591a4a07d/speaker.bin",
+     "2 KB"},
 
     // Parler TTS Mini v1.1: prompt-conditioned TTS (~900M). T5 encoder +
     // MusicGen decoder + DAC 44.1 kHz codec. Describe the voice in text
