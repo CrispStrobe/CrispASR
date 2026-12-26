@@ -185,9 +185,9 @@ In this order. Other lanes stay with the sessions that hold them.
   call each other. The others use theirs in the diff harness and tests only.
 - [x] **TTS11 — Kokoro: texts of more than 510 phonemes (done 2026-12-26).** Divided
   and joined in the runtime, for every caller; HISTORY has the read-back.
-- [ ] **WEB04 — Memory: the schedulers of all models (branch `claude/lucid-gates-0j00hn`).**
-  Solved in ggml instead of model by model: a scheduler grows with its graphs, 7 MiB
-  instead of 5.3 GiB for 262,144 nodes (ggml #14). Open: move the pin to it.
+- [x] **WEB04 — Memory: the schedulers of all models (done 2026-12-26).** Solved in
+  ggml: a scheduler grows with its graphs, 7 MiB instead of 5.3 GiB for 262,144
+  nodes (ggml #14, pin `1cca5ab9`).
 - [x] **WEB05 — Kokoro: a paragraph in the browser (done 2026-12-26).** 919 MiB
   instead of 2.3 GiB; HISTORY has the read-back.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
