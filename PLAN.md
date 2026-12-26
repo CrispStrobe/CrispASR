@@ -300,14 +300,13 @@ No external draft weights are included or fetched.
      gain at most 3%, within the noise, and were dropped. What can still help is
      reading less per token: accepted drafts, or cross-attention keys and values in F16
      (about 6 of the 87 MB, changes the last bits).
-  4. A better German head (in progress): only 51% of its proposals are accepted
-     (English Nano 69%). 90 instead of 48 readers and up to 80 instead of 30 clips each,
-     same recipe, same validation and test readers. **DoD:** more accepted on
-     validation, then one test run. German audiobooks only, so this says nothing yet
-     about conversational speech.
+  4. [x] A better German head: 1.12x instead of 1.07x, from three times the data, a wider
+     head and K=6 (same document).
   5. ggml's CPU RoPE prepares sine and cosine for all channels although only `n_dims` are
      turned, and reads `freq_factors` past its end when a tensor has more. Fix after the
      ggml merge above. **DoD:** same bits, a test with fewer turned channels.
+  6. The same for English: the Nano head has 14 hours of audiobooks and is 256 wide. More
+     varied speech, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
