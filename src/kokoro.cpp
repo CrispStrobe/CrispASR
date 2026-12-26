@@ -244,6 +244,7 @@ struct kokoro_context {
 
     // Phoneme cache (lang \0 text → IPA). Lives for the life of the context.
     kokoro_phoneme_cache phon_cache;
+    bool kitten = false; // KittenTTS: Kokoro's architecture, but espeak's phoneme spelling
 };
 
 namespace {
@@ -2798,6 +2799,13 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
             if (!t.empty())
                 c->vocab.token_to_id[t] = i;
         }
+        c->kitten = core_gguf::kv_str(g, "general.name", "").rfind("kitten", 0) == 0;
+        if (c->kitten && c->vocab.id_to_token.size() == 176 && hp.n_token == 178) {
+            // The first conversion lacks the end of the table: "wanted" and "roses" lost a vowel.
+            c->vocab.token_to_id.erase("\u0303");
+            c->vocab.token_to_id["\u0329"] = 175;
+            c->vocab.token_to_id["\u1d7b"] = 177;
+        }
         // StyleTTS2/Kokoro convention: index 0 is the "$" pad token.
         c->vocab.pad_id = 0;
 
@@ -3274,10 +3282,12 @@ bool phonemize_espeak_lib(const std::string& lang, const std::string& text, std:
     }
     if (g_espeak_voice != lang) {
 #if defined(CRISPASR_HAVE_ESPEAK_NG)
-        if (espeak_SetVoiceByName(lang.c_str()) != EE_OK) {
+        if (espeak_SetVoiceByName(lang.c_str()) != EE_OK &&
+            espeak_SetVoiceByName(crispasr::espeak_base_language(lang).c_str()) != EE_OK) {
 #elif defined(CRISPASR_ESPEAK_DLOPEN)
         auto& dl = espeak_dl_get();
-        if (!dl.loaded || dl.SetVoiceByName(lang.c_str()) != 0) {
+        if (!dl.loaded || (dl.SetVoiceByName(lang.c_str()) != 0 &&
+                           dl.SetVoiceByName(crispasr::espeak_base_language(lang).c_str()) != 0)) {
 #endif
             fprintf(stderr, "kokoro: espeak_SetVoiceByName('%s') failed — falling back to popen\n", lang.c_str());
             return false;
@@ -3306,35 +3316,7 @@ bool phonemize_espeak_lib(const std::string& lang, const std::string& text, std:
 // popen("espeak-ng …") fallback. Always available; used when libespeak-ng
 // is not compiled in or its in-process init failed.
 bool phonemize_popen(const std::string& lang, const std::string& text, std::string& out) {
-    std::string cmd = "espeak-ng -q --ipa=3 -v ";
-    cmd += lang;
-    cmd += " '";
-    for (char c : text) {
-        if (c == '\'')
-            cmd += "'\\''";
-        else
-            cmd += c;
-    }
-    cmd += "'";
-#ifdef _WIN32
-#define CRISPASR_POPEN _popen
-#define CRISPASR_PCLOSE _pclose
-#else
-#define CRISPASR_POPEN popen
-#define CRISPASR_PCLOSE pclose
-#endif
-    FILE* f = CRISPASR_POPEN(cmd.c_str(), "r");
-    if (!f) {
-        fprintf(stderr, "kokoro: failed to popen espeak-ng — is it installed?\n");
-        return false;
-    }
-    out.clear();
-    char buf[1024];
-    while (size_t n = std::fread(buf, 1, sizeof(buf), f))
-        out.append(buf, n);
-    CRISPASR_PCLOSE(f);
-    rstrip_inplace(out);
-    return !out.empty();
+    return crispasr::phonemize_espeak_popen(lang, text, out);
 }
 
 // Post-process Mandarin/Chinese phonemes from espeak-ng.  espeak emits
@@ -3419,7 +3401,9 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
         if (skip_builtin)
             return false;
         bool ok = false;
-        if (lang == "en" || lang == "en-us" || lang == "en-gb") {
+        if (ctx->kitten)
+            ok = crispasr::phonemize_builtin_tts(lang.empty() ? "en-us" : lang, text, out);
+        else if (lang == "en" || lang == "en-us" || lang == "en-gb") {
             // #316: prefer misaki's own lexicon — Kokoro was trained on its
             // output, and CMUdict disagrees with it on ~42% of words (stress
             // and unstressed vowels, not spelling). Falls back automatically
@@ -3437,16 +3421,18 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
     };
 
     // Lambda: try espeak phonemizers (lib then popen).
+    // espeak's "en" is British; the models are American.
+    const std::string espeak_lang = lang == "en" ? "en-us" : lang;
     auto try_espeak = [&]() -> bool {
         if (skip_espeak)
             return false;
 #if defined(CRISPASR_HAVE_ESPEAK_NG) || defined(CRISPASR_ESPEAK_DLOPEN)
-        if (phonemize_espeak_lib(lang, effective_text, out)) {
+        if (phonemize_espeak_lib(espeak_lang, effective_text, out)) {
             crispasr::strip_espeak_lang_markers(out); // #169
             return true;
         }
 #endif
-        if (phonemize_popen(lang, effective_text, out)) {
+        if (phonemize_popen(espeak_lang, effective_text, out)) {
             crispasr::strip_espeak_lang_markers(out); // #169
             return true;
         }
@@ -3477,7 +3463,7 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
             return !(v && *v && strcmp(v, "0") == 0);
         }();
         const bool is_en = lang.empty() || lang.rfind("en", 0) == 0;
-        if (is_en && misaki_ipa)
+        if (is_en && misaki_ipa && !ctx->kitten)
             out = core_phoneme::convert(out, core_phoneme::Dialect::Misaki);
         // #316 German. Two separate things, and only the first is on:
         //

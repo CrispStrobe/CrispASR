@@ -1818,8 +1818,8 @@ static std::vector<float> hifigan_decode(f5_tts_context* ctx, const float* mel_d
         (void)has;
     }
 
-    // final LeakyReLU → conv_post: Conv1d(ch, 1, k=7, pad=3) → tanh
-    cpu_leaky_relu(x, slope);
+    // final LeakyReLU (slope 0.01, not the other layers') → conv_post: Conv1d(ch, 1, k=7, pad=3) → tanh
+    cpu_leaky_relu(x, 0.01f);
     std::vector<float> out((size_t)1 * T, 0.0f);
     cpu_conv1d(x.data(), ch, T, get("voc.conv_post.weight").data(), get("voc.conv_post.bias").data(), 1, 7, 3, 1,
                out.data(), ctx->n_threads);

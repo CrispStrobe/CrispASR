@@ -70,16 +70,9 @@ public:
         // Load speaker embedding from --voice
         if (!p.tts_voice.empty()) {
             load_speaker(p.tts_voice, p.no_prints);
-        } else {
-            // Use a default zero speaker embedding
-            // (the model needs a speaker embedding to work)
-            std::vector<float> default_spk(512, 0.0f);
-            // Use a reasonable default: all zeros will produce generic voice
-            speecht5_tts_set_speaker(ctx_, default_spk.data(), 512);
-            if (!p.no_prints) {
-                fprintf(stderr, "crispasr[speecht5]: using zero speaker embedding. "
-                                "Pass --voice <xvector.bin> for better results.\n");
-            }
+        } else if (!speecht5_tts_use_default_speaker(ctx_) && !p.no_prints) {
+            fprintf(stderr, "crispasr[speecht5]: no speaker.bin next to the model, using a zero speaker "
+                            "embedding. Pass --voice <xvector.bin> for better results.\n");
         }
 
         return true;
@@ -92,7 +85,12 @@ public:
         // Load speaker if changed
         if (!params.tts_voice.empty() && params.tts_voice != last_voice_) {
             load_speaker(params.tts_voice, params.no_prints);
+        } else if (params.tts_voice.empty() && !last_voice_.empty()) {
+            speecht5_tts_use_default_speaker(ctx_); // not the voice of the request before
+            last_voice_.clear();
         }
+        speecht5_tts_set_seed(ctx_, params.seed);
+        speecht5_tts_set_language(ctx_, params.language.c_str());
 
         int n = 0;
         float* pcm = speecht5_tts_synthesize(ctx_, text.c_str(), &n);

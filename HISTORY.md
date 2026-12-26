@@ -1,4 +1,4 @@
-## 2026-12-26 — AMX products take 25 to 60% less time, Cohere's encoder a quarter
+## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
 
 The AMX kernels for Q8_0, Q4_0 and Q4_1 weights updated the result matrix after every 32 inputs. If its rows
 are 1024, 1280 or 1536 floats long, they compete for the same few places in the L1 cache. ggml now collects
@@ -21,6 +21,44 @@ least 32 rows, a product added to whatever the output held before.
 
 The nightly test of Granite Speech 4.1 now accepts "but what you can do" besides "ask what you can do": the
 Q4_K model is undecided there and the CPU decides. Any other difference still fails.
+## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
+
+- **Phrases missing in longer texts**: the original keeps the dropout of its decoder prenet when it speaks,
+  and needs it. Ours had none. Four texts of about 45 words, read back: 27 of 177 words wrong before, 0 of
+  531 now (three seeds), 0 of 354 with the original, which also loses phrases once its dropout is off.
+  `--seed` and `crispasr_session_set_tts_seed` choose the noise; the same seed gives the same speech.
+- **Text** (`core/speecht5_text.h`): the vocabulary has no digits, umlauts or curly quotes, and all of them
+  were dropped without a word. Numbers are now spelled out, umlauts written as "ae" (48 of 102 German words
+  misheard, against 70 when dropped and 62 with "a"). A line break glued two words together.
+- **Default voice**: `speaker.bin`, published with the model, is downloaded with it and used without
+  `--voice`; 37 of 708 words wrong against 33 of 354 with the zero vector used so far. Over the C ABI nothing was
+  spoken at all until a voice was set.
+- **`speecht5-german-f16.gguf` aborted** on its first sentence, because the first converter wrote biases as
+  F16. They are converted when loading. The speech is hard to understand, with the original weights and code too.
+
+## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
+
+More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the spoken AI disclosure as errors.
+
+- **KittenTTS** could not be understood (110 of 110 words wrong). It spoke with Kokoro's `af_heart` instead of its
+  own voice, and with misaki's phoneme alphabet where it was trained on espeak's. Two symbols were missing from the
+  converted table; they are added on load. Now 3 of 110. The phoneme part also fixes the C ABI and the bindings.
+- **Parler TTS** sampled from the whole vocabulary. The original's generation config names no `top_k`, which means
+  Transformers' default of 50. 59 → 5 errors in 99 words. `--top-k` sets it.
+- **The last activation of the vocoder in Piper, FastPitch, SpeechT5 and Raon** had the slope 0.1 of the other
+  layers; the originals use 0.01 (it is in Piper's ONNX files, NeMo, Transformers and SpeechBrain). The words
+  stayed readable, but the waveform had a constant offset and a wrong level, for FastPitch almost twice as loud.
+  SpeechT5's correlation with the original's vocoder, same frames: 0.979 → 0.9999. BananaMind really uses 0.1. Raon is
+  not tested (non-commercial weights).
+- **Piper `-m auto -l de`** read German with the American voice (110 of 102 words wrong). It now takes
+  `de_DE-thorsten-medium`: 2 of 102. Languages without a default voice get a warning.
+- **Piper crashed** on a language espeak does not know, such as `de-DE`; it now takes `de`. `-l en` keeps the accent
+  a voice was trained with (espeak's plain "en" is British).
+- **Kokoro and FireRedTTS3 in the server** ignored the language of a request and used the one from the start.
+- **Security: text of a Piper request could run as a shell command** where espeak-ng is installed as a program
+  but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
+  Both now start the program without a shell, as Zonos already did.
+- Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
 
 ## 2026-12-25 — Mel features three times faster, same bits
 
@@ -196,7 +234,8 @@ agent is playing, and report end of turn, interruptions, short responses and the
 rules and thresholds. `/v1/realtime` uses them when a client asks for `turn_detection` `semantic_vad` by
 `session.update`: a turn ends when the model says so instead of after a fixed silence, and a short response over the
 agent (`agent_audio` in the append message) opens none. The default stays as it was. Go, Rust,
-Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. Not in the CLI.
+Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. On the command line, `crispasr --turns`
+prints the events of a recording with the user left and the agent right.
 
 **The bindings** are tested against a library with fixed answers (`tests/fixtures/wrapper-turns.c`). With the real Q8_0
 model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python; JavaScript has

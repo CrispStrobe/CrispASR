@@ -34,7 +34,7 @@ struct speecht5_tts_params {
     bool use_gpu;
     float threshold; // stop token threshold (default 0.5)
     int max_len;     // max output length in reduction frames (0=auto, default ~4000/reduction)
-    uint64_t seed;   // RNG seed for prenet dropout (0=deterministic, no dropout at inference)
+    uint64_t seed;   // seed of the prenet dropout; every value, 0 too, gives the same speech each time
 };
 
 struct speecht5_tts_params speecht5_tts_default_params(void);
@@ -51,6 +51,16 @@ int speecht5_tts_set_speaker(struct speecht5_tts_context* ctx, const float* xvec
 // Caller frees result with speecht5_tts_pcm_free().
 // Returns nullptr on failure.
 float* speecht5_tts_synthesize(struct speecht5_tts_context* ctx, const char* text, int* out_n_samples);
+
+// Back to the voice after loading: speecht5-speaker.bin or speaker.bin next to the model, else zeros
+// (returns false).
+bool speecht5_tts_use_default_speaker(struct speecht5_tts_context* ctx);
+
+// Language in which numbers are read: "de", or English for anything else.
+void speecht5_tts_set_language(struct speecht5_tts_context* ctx, const char* lang);
+
+// Seed for the next synthesis.
+void speecht5_tts_set_seed(struct speecht5_tts_context* ctx, uint64_t seed);
 
 void speecht5_tts_pcm_free(float* pcm);
 

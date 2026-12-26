@@ -29,6 +29,16 @@ target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
 set_tests_properties(conv-channels-first PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-hifigan-final-slope test-hifigan-final-slope.cpp)
+target_link_libraries(test-hifigan-final-slope PRIVATE crispasr-core)
+add_test(NAME hifigan-final-slope COMMAND test-hifigan-final-slope)
+set_tests_properties(hifigan-final-slope PROPERTIES LABELS "unit;tts")
+
+add_executable(test-espeak-command test-espeak-command.cpp)
+target_link_libraries(test-espeak-command PRIVATE crispasr-core)
+add_test(NAME espeak-command COMMAND test-espeak-command)
+set_tests_properties(espeak-command PROPERTIES LABELS "unit;tts;espeak")
+
 add_executable(test-cohere-spec-head test-cohere-spec-head.cpp)
 target_link_libraries(test-cohere-spec-head PRIVATE cohere_v2)
 add_test(NAME cohere-spec-head COMMAND test-cohere-spec-head)
@@ -6723,6 +6733,14 @@ add_test(NAME test-server-progress
 set_tests_properties(test-server-progress PROPERTIES
     LABELS "live;server"
     TIMEOUT 600)
+
+# ─── test-cli-turns — `crispasr --turns` (#764): wrong usage always, a conversation
+# if CRISPASR_MODEL_EUPHON_VADR is set.
+if(CRISPASR_BUILD_EXAMPLES AND Python3_Interpreter_FOUND)
+    add_test(NAME test-cli-turns
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-cli-turns.py $<TARGET_FILE:crispasr-cli>)
+    set_tests_properties(test-cli-turns PROPERTIES LABELS "unit;vad;euphon-vadr" TIMEOUT 300)
+endif()
 
 # ─── test-server-turn-taking — live: turn_detection "semantic_vad" on /v1/realtime
 # (#764). Needs CRISPASR_MODEL_EUPHON_VADR and CRISPASR_MODEL; SKIPs otherwise.
