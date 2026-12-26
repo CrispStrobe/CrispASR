@@ -11739,6 +11739,9 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_FIREREDTTS3
     if (s->fireredtts3_ctx) {
+        // An unknown one leaves the language of the voice prompt.
+        fireredtts3_tts_set_language(s->fireredtts3_ctx,
+                                     (!s->target_language.empty() ? s->target_language : s->source_language).c_str());
         return fireredtts3_tts_synthesize(s->fireredtts3_ctx, text, out_n_samples);
     }
 #endif

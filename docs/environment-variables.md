@@ -663,6 +663,10 @@ suffixes.
 - `CRISPASR_DOTS_EOS_THRESHOLD`
 - `CRISPASR_DOTS_FAST`
 - `CRISPASR_DOTS_FM_AB`
+- `CRISPASR_DOTS_FM_CACHE` — `0` computes the whole history of a sentence in every
+  flow step, as a GPU does. By default a CPU keeps K and V of it.
+- `CRISPASR_DOTS_FM_CACHE_MB` — most memory for that, default 1536, which is about 21 s
+  of speech at 16 steps. What does not fit is computed in every step.
 - `CRISPASR_DOTS_FM_DUMP`
 - `CRISPASR_DOTS_FUSED_STEP`
 - `CRISPASR_DOTS_MAX_PATCHES`
@@ -866,6 +870,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_INDEXTTS_VOCODER_AA`
 - `CRISPASR_INDEXTTS_VOCODER_RAW`
 - `CRISPASR_INDEXTTS_VOC_BENCH`
+- `CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST` — `0` runs the older, slower CPU graph of
+  the vocoder that Confucius4 shares.
 - `CRISPASR_INDEXTTS_VOC_FORCE_GPU`
 
 ### Irodori TTS

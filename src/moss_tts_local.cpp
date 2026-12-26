@@ -27,7 +27,6 @@
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
-#include "ggml-cpp.h"
 #include "ggml-cpu.h"
 
 #include <algorithm>
@@ -607,8 +606,7 @@ static float* mtl_input_embeddings(moss_tts_local_context* ctx, const int32_t* g
     const int stride = 1 + n_vq;
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 8 * n_vq + 64, false);
 
     ggml_tensor* text_ids = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_pos);
@@ -679,8 +677,7 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
     const float scale = 1.0f / std::sqrt((float)hd);
 
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 512, false);
 
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, S);
@@ -773,8 +770,7 @@ static float* mtl_local_forward(moss_tts_local_context* ctx, const float* inputs
 static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const float* hidden, int in_dim,
                              int out_dim) {
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16, false);
     ggml_tensor* h = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, in_dim, 1);
     ggml_set_name(h, "h");
@@ -798,8 +794,7 @@ static float* mtl_apply_head(moss_tts_local_context* ctx, ggml_tensor* w, const 
 static float* mtl_embed_audio_code(moss_tts_local_context* ctx, int k, int32_t code) {
     const int d = (int)ctx->model.hparams.local_hidden;
     ggml_init_params ip = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
-    const ggml_context_ptr owner(ggml_init(ip));
-    ggml_context* ctx0 = owner.get();
+    ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16, false);
     ggml_tensor* id = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, 1);
     ggml_set_name(id, "id");

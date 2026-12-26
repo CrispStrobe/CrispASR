@@ -48,35 +48,6 @@ std::string discover_redae(const std::string& model_path) {
     return "";
 }
 
-// ISO code / lowercase name → FireRed language tag (upstream MULTI_LANG_TAGS).
-std::string frt_language_tag(const std::string& lang) {
-    struct Row {
-        const char* iso;
-        const char* tag;
-    };
-    static const Row rows[] = {
-        {"zh", "Chinese"},    {"en", "English"},    {"yue", "Cantonese"}, {"ja", "Japanese"}, {"ko", "Korean"},
-        {"es", "Spanish"},    {"fr", "French"},     {"ru", "Russian"},    {"ar", "Arabic"},   {"tr", "Turkish"},
-        {"id", "Indonesian"}, {"pt", "Portuguese"}, {"it", "Italian"},    {"nl", "Dutch"},    {"vi", "Vietnamese"},
-        {"de", "German"},     {"uk", "Ukrainian"},  {"th", "Thai"},       {"pl", "Polish"},   {"ro", "Romanian"},
-        {"el", "Greek"},      {"cs", "Czech"},      {"fi", "Finnish"},    {"hi", "Hindi"},
-    };
-    if (lang.empty() || lang == "auto")
-        return "";
-    for (const auto& r : rows) {
-        if (lang == r.iso)
-            return r.tag;
-        // full name, case-insensitive first letter tolerated
-        std::string t = r.tag;
-        std::string l = lang;
-        if (!l.empty())
-            l[0] = (char)toupper((unsigned char)l[0]);
-        if (l == t)
-            return t;
-    }
-    return "";
-}
-
 class Fireredtts3Backend : public CrispasrBackend {
 public:
     Fireredtts3Backend() = default;
@@ -100,8 +71,8 @@ public:
         cp.verbosity = p.no_prints ? 0 : 1;
         cp.use_gpu = crispasr_backend_should_use_gpu(p);
         cp.seed = p.seed;
-        if (p.tts_steps > 0)
-            cp.n_timesteps = p.tts_steps;
+        if (p.tts_num_steps > 0) // tts_steps has the default of VibeVoice
+            cp.n_timesteps = p.tts_num_steps;
         if (p.tts_cfg_scale > 0.0f)
             cp.cfg_scale = p.tts_cfg_scale;
 
@@ -173,13 +144,10 @@ public:
             return {};
         if (params.seed != 0)
             fireredtts3_tts_set_seed(ctx_, params.seed);
-        // FireRed tag from --language, empty for the prompt's own. A server request may differ from the last one.
-        const std::string tag = frt_language_tag(params.language);
-        fireredtts3_tts_set_language(ctx_, tag.c_str());
-        if (tag.empty() && !params.language.empty() && params.language != "auto" && params.language != "en")
+        // Empty for the prompt's own language. A server request may differ from the last one.
+        if (fireredtts3_tts_set_language(ctx_, params.language.c_str()) != 0)
             fprintf(stderr,
-                    "crispasr[fireredtts3]: language '%s' is not a FireRedTTS3 tag — using the prompt "
-                    "default\n",
+                    "crispasr[fireredtts3]: language '%s' is not one of FireRedTTS3 — using that of the voice prompt\n",
                     params.language.c_str());
         int n = 0;
         float* pcm = fireredtts3_tts_synthesize(ctx_, text.c_str(), &n);

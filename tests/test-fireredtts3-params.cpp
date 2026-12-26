@@ -6,6 +6,8 @@
 
 #include "fireredtts3_tts.h"
 
+#include <string>
+
 TEST_CASE("fireredtts3_params: default values are sensible", "[unit][fireredtts3]") {
     struct fireredtts3_tts_context_params p = fireredtts3_tts_context_default_params();
 
@@ -26,6 +28,21 @@ TEST_CASE("fireredtts3_init_from_file: null path returns nullptr", "[unit][firer
     struct fireredtts3_tts_context_params p = fireredtts3_tts_context_default_params();
     REQUIRE(fireredtts3_tts_init_from_file(nullptr, p) == nullptr);
     REQUIRE(fireredtts3_tts_init_from_file("", p) == nullptr);
+}
+
+TEST_CASE("fireredtts3 language names", "[unit][fireredtts3]") {
+    const auto tag = [](const char* l) { return std::string(fireredtts3_tts_language_tag(l)); };
+    REQUIRE(tag("de") == "German");
+    REQUIRE(tag("de-DE") == "German");
+    REQUIRE(tag("DE") == "German");
+    REQUIRE(tag("German") == "German");
+    REQUIRE(tag("german") == "German");
+    REQUIRE(tag("yue") == "Cantonese");
+    REQUIRE(tag("fi") == "Finnish");
+    REQUIRE(tag("fil") == ""); // Filipino is not Finnish
+    REQUIRE(tag("auto") == "");
+    REQUIRE(tag("") == "");
+    REQUIRE(tag(nullptr) == "");
 }
 
 TEST_CASE("fireredtts3 setters tolerate a NULL context", "[unit][fireredtts3]") {

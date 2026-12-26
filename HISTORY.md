@@ -245,6 +245,64 @@ and after:
   English (one seed) none in 110 words; VoxCPM2 (one seed) none in 110 English and 88 German words. One German sentence is
   left out there: the plain run lost it to the time limit, the packed run had no error in it.
 
+## 2026-12-26 — The vocoder of IndexTTS and Confucius4 three to four times as fast
+
+Their BigVGAN works on (channels, time) on a CPU now, as in dots.tts: the anti-aliased activation as one vectorized op
+and convolutions without transposed copies. On 4 cores 9.8 s became 2.5 for 5.1 s of audio (IndexTTS) and 11.9 became
+4.3 for 5.0 s (Confucius4). It also runs on the CPU when the rest is on a GPU, so that time was lost there too.
+`CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST=0` brings the old graph back.
+
+Checked without cloning anybody: the mel spectrogram of a synthetic sentence through the Confucius4 vocoder differs from
+the old output by -106 dB and reads back without an error, random latents through the IndexTTS vocoder by -115 dB. Not
+checked: speech from text of the two models, and the speed on Apple CPUs, where the old path used Accelerate.
+
+## 2026-12-26 — dots.tts three times as fast on a CPU; Bark voices were read scrambled
+
+**dots.tts** needed 76 s for 3 s of speech on 4 cores and now 26 s (Q4_K, 16 steps, model loading not counted):
+
+- **Flow model, 60 s, now 20.** Every step computed the whole sentence so far, for both guidance arms. But the rows
+  before the newest hidden state attend to earlier rows only, and depend on the step and the arm, not on the noise. So
+  each step and arm has a K/V cache, and a patch computes 10 rows however long the sentence is. The modulation is
+  computed once per sentence, and both arms share a batch. With the noise and history of the old path given, the
+  latents differ from it by 0.0007 of their norm; disturbing the old path by 1e-6 gives 0.0006.
+- **Vocoder, 15 s, now 5.** The anti-aliased activation took 11 of them in a dozen nodes with a transposition between
+  each two. It is one op now (`core/cpu_snake.h`), and the convolutions keep the channels together
+  (`core/conv_channels_first.h`). Samples equal to one step of 16 bits.
+- **Peak memory** for 8 s of speech is 1.21 GB beside the model, 1.36 before: the cache takes 2.4 MB per latent frame
+  or hidden state and is gone before the vocoder starts. `CRISPASR_DOTS_FM_CACHE_MB` limits it.
+
+Read back: 0 errors in 110 words. The old build was stopped after two of the five sentences. The path with a voice was compared by numbers, with a made-up speaker vector, and not listened to. GPUs keep their graph.
+
+**Bark with a voice.** The published voices store `coarse_prompt` in Fortran order, and our reader ignored the flag, so
+the voice's two codebooks came in scrambled. It always did. Since the coarse stage uses the voice's history as in the
+original (entry below), it cost words: 20 errors in 72 with `en_speaker_3`, 8 before that change, and now 9, most of them
+an "uh" or "and" of the model's own. The regression check in CI found it; the readback had been without a voice.
+`core/npy.h` reads both orders, and a voice with codes out of range or the wrong shape is refused.
+
+## 2026-12-26 — FireRedTTS3 six times as fast on a CPU; three backends ran the step count of VibeVoice
+
+FireRedTTS3 needed 97 s for 4 s of speech on 4 cores and now 17 s, whole command. What it was:
+
+- **The language model had no K/V cache** and computed the whole sequence again for each 0.16 s of speech: 16.7 s, now
+  1.5 with packed weights.
+- **Twenty flow steps instead of ten.** `--tts-steps` has the default 20, for VibeVoice, and FireRedTTS3, dots.tts and
+  Confucius4 took it for a wish of the user. They run their own 10, 16 and 25 now, and `CRISPASR_DOTS_FAST` works in the
+  command line tool. Through the C ABI it was right.
+- **The modulation of the flow model**, 9.4 M weights a layer, was computed for each arm, step and patch although it
+  depends on the step alone. Now once per model. Both guidance arms share a batch on a CPU, and the steps a graph:
+  flow 69 s, now 12.5.
+- **The inverse Fourier transform** of `core/istft.h` summed directly, with a sine and a cosine per term. It is a
+  mixed-radix FFT in double precision now, from size 64 up. The decoder of FireRedTTS3 takes 1.6 s instead of 9.1, and
+  MioTTS 3.4 s instead of 10.0 for a sentence, with the same samples. LFM2-Audio, MeanVC2 and MioCodec share it.
+
+Read back in English: 0 errors in 110 words.
+
+**German, French, Spanish and Italian** come out as gibberish with the built-in voice, which speaks English. It is not
+the quantization (F16 does the same) and not the number of the language tag (all 24 tried). The model card says that the
+output inherits the speaking style of the reference, and measures 0.7 % word errors in German with German references.
+There is a note on stderr now. The C ABI never passed the language on; it does, and takes "de" as well as "German".
+Not tested: a German reference, and the new graph on GPUs, where the two arms stay apart.
+
 ## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for seven TTS models
 
 **Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,

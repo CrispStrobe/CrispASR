@@ -137,6 +137,26 @@ TEST_CASE("core_istft: matches independent full-DFT reference (fuzz)", "[unit][c
     }
 }
 
+TEST_CASE("core_istft: the fast inverse transform gives the samples of the direct sum", "[unit][core-istft]") {
+    Rng rng(0x5EED);
+    // the sizes in use, then odd, prime and prime times two
+    for (int n : {64, 400, 1280, 1920, 1, 2, 3, 81, 97, 194, 1001}) {
+        const int n_freq = n / 2 + 1;
+        std::vector<float> re(n_freq), im(n_freq), direct(n), fast(n);
+        for (int k = 0; k < n_freq; k++) {
+            re[k] = (float)(rng.uni() * 8.0 - 4.0);
+            im[k] = (float)(rng.uni() * 8.0 - 4.0); // bins 0 and N/2 included, which have to be taken as real
+        }
+        core_istft::irfft_hermitian(re.data(), im.data(), n, direct.data());
+        core_istft::irfft_plan::scratch scratch;
+        core_istft::irfft_plan(n).run(re.data(), im.data(), fast.data(), scratch);
+        for (int i = 0; i < n; i++) {
+            INFO("n=" << n << " sample " << i);
+            REQUIRE(std::fabs(direct[i] - fast[i]) <= 1e-6f * std::max(std::fabs(direct[i]), 1e-3f));
+        }
+    }
+}
+
 TEST_CASE("core_istft: forward-STFT → iSTFT recovers a sinusoid (round-trip)", "[unit][core-istft]") {
     const int n_fft = 16, hop = 4; // hop = n_fft/4 → Hann COLA holds
     const int T = 24;

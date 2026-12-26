@@ -10,8 +10,13 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
   rights to a voice has to run them; OmniVoice needs its licence accepted.
-- [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
-  English voice. Find out with the original weights whether that is the model.
+- [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
+  model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
+  with a German reference, which needs someone's consent to clone it.
+- [x] **CPU02 — dots.tts on a CPU (P2).** 76 s to 26 for 3 s of speech on 4 cores, less
+  memory, 0 errors in 110 words. A voice on the new path is only checked by numbers.
+- [x] **CPU03 — The vocoder of IndexTTS and Confucius4 (P3).** 9.8 s to 2.5 for 5.1 s of audio,
+  11.9 to 4.3 for 5.0 s. Checked with a mel spectrogram of synthetic speech, not from text.
 - [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
@@ -108,8 +113,9 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   words, several seeds. Compare sampling defaults with the original's generation
   config, which was the fault in Parler, MioTTS and ArkTTS. MOSS stays with
   `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
-- [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
-  English voice. Find out with the original weights whether that is the model.
+- [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
+  model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
+  with a German reference, which needs someone's consent to clone it.
 - [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.

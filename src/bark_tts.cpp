@@ -36,6 +36,7 @@
 #include "bark_tts.h"
 #include "core/gguf_loader.h"
 #include "core/lstm.h"
+#include "core/npy.h"
 #include "core/wordpiece.h"
 #include "core/attention.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -1845,130 +1846,6 @@ uint32_t bark_sample_rate(const struct bark_context* ctx) {
 // Minimal NPZ/NPY parser for speaker prompt loading
 // ---------------------------------------------------------------------------
 
-// Parse a .npy buffer: magic, version, header dict -> raw data.
-// Returns int32 vector (casts from int64/int32/int16 as needed).
-// shape_out: filled with dimensions; empty on failure.
-static std::vector<int32_t> parse_npy_to_int32(const uint8_t* data, size_t len, std::vector<int>& shape_out) {
-    shape_out.clear();
-    if (len < 10 || data[0] != 0x93 || data[1] != 'N' || data[2] != 'U' || data[3] != 'M' || data[4] != 'P' ||
-        data[5] != 'Y') {
-        return {};
-    }
-
-    // Version 1.0 or 2.0
-    uint8_t major = data[6];
-    uint32_t hdr_len = 0;
-    size_t hdr_off = 0;
-    if (major == 1) {
-        hdr_len = (uint32_t)data[8] | ((uint32_t)data[9] << 8);
-        hdr_off = 10;
-    } else if (major == 2) {
-        if (len < 12)
-            return {};
-        hdr_len =
-            (uint32_t)data[8] | ((uint32_t)data[9] << 8) | ((uint32_t)data[10] << 16) | ((uint32_t)data[11] << 24);
-        hdr_off = 12;
-    } else {
-        return {};
-    }
-
-    if (hdr_off + hdr_len > len)
-        return {};
-
-    // Parse header dict: {'descr': '<i8', 'fortran_order': False, 'shape': (N,), }
-    std::string hdr((const char*)data + hdr_off, hdr_len);
-    size_t data_start = hdr_off + hdr_len;
-
-    // Find dtype
-    int elem_bytes = 0;
-    bool is_signed = true;
-    auto descr_pos = hdr.find("'descr'");
-    if (descr_pos == std::string::npos)
-        descr_pos = hdr.find("\"descr\"");
-    if (descr_pos != std::string::npos) {
-        // Find the dtype string like '<i8', '<i4', '<i2'
-        auto q1 = hdr.find('\'', descr_pos + 7);
-        if (q1 == std::string::npos)
-            q1 = hdr.find('"', descr_pos + 7);
-        if (q1 != std::string::npos) {
-            auto q2 = hdr.find(hdr[q1], q1 + 1);
-            if (q2 != std::string::npos) {
-                std::string dtype = hdr.substr(q1 + 1, q2 - q1 - 1);
-                // Parse: [<>|][iuf][1248]
-                for (char c : dtype) {
-                    if (c == 'u')
-                        is_signed = false;
-                    if (c >= '1' && c <= '8')
-                        elem_bytes = c - '0';
-                }
-            }
-        }
-    }
-    if (elem_bytes == 0)
-        return {};
-
-    // Parse shape
-    auto shape_pos = hdr.find("'shape'");
-    if (shape_pos == std::string::npos)
-        shape_pos = hdr.find("\"shape\"");
-    if (shape_pos != std::string::npos) {
-        auto p1 = hdr.find('(', shape_pos);
-        auto p2 = hdr.find(')', shape_pos);
-        if (p1 != std::string::npos && p2 != std::string::npos) {
-            std::string shape_str = hdr.substr(p1 + 1, p2 - p1 - 1);
-            // Parse comma-separated integers
-            size_t pos = 0;
-            while (pos < shape_str.size()) {
-                while (pos < shape_str.size() && (shape_str[pos] == ' ' || shape_str[pos] == ','))
-                    pos++;
-                if (pos >= shape_str.size())
-                    break;
-                int val = 0;
-                while (pos < shape_str.size() && shape_str[pos] >= '0' && shape_str[pos] <= '9') {
-                    val = val * 10 + (shape_str[pos] - '0');
-                    pos++;
-                }
-                shape_out.push_back(val);
-            }
-        }
-    }
-
-    // Compute total elements
-    int64_t n_elements = 1;
-    for (int s : shape_out)
-        n_elements *= s;
-    if (n_elements <= 0)
-        return {};
-
-    size_t data_bytes = (size_t)(n_elements * elem_bytes);
-    if (data_start + data_bytes > len)
-        return {};
-
-    // Convert to int32
-    const uint8_t* raw = data + data_start;
-    std::vector<int32_t> result((size_t)n_elements);
-    (void)is_signed; // all bark prompts are non-negative, cast is safe
-
-    if (elem_bytes == 8) {
-        const int64_t* src = (const int64_t*)raw;
-        for (int64_t i = 0; i < n_elements; i++)
-            result[(size_t)i] = (int32_t)src[i];
-    } else if (elem_bytes == 4) {
-        const int32_t* src = (const int32_t*)raw;
-        for (int64_t i = 0; i < n_elements; i++)
-            result[(size_t)i] = src[i];
-    } else if (elem_bytes == 2) {
-        const int16_t* src = (const int16_t*)raw;
-        for (int64_t i = 0; i < n_elements; i++)
-            result[(size_t)i] = (int32_t)src[i];
-    } else {
-        for (int64_t i = 0; i < n_elements; i++)
-            result[(size_t)i] = (int32_t)raw[i];
-    }
-
-    return result;
-}
-
 // Minimal ZIP local file header parser (for .npz = zip of .npy files)
 struct npz_entry {
     std::string name;
@@ -2062,6 +1939,9 @@ int bark_set_speaker_npz(struct bark_context* ctx, const char* npz_path) {
 
     ctx->speaker = bark_speaker_prompt{};
     bool found_semantic = false, found_coarse = false, found_fine = false;
+    auto valid = [](const std::vector<int32_t>& codes, uint32_t n) {
+        return std::all_of(codes.begin(), codes.end(), [n](int32_t c) { return c >= 0 && c < (int32_t)n; });
+    };
 
     for (auto& entry : entries) {
         // Strip .npy extension for matching
@@ -2070,37 +1950,32 @@ int bark_set_speaker_npz(struct bark_context* ctx, const char* npz_path) {
             key.resize(key.size() - 4);
 
         std::vector<int> shape;
-        std::vector<int32_t> arr = parse_npy_to_int32(entry.data.data(), entry.data.size(), shape);
+        std::vector<int32_t> arr = core_npy::to_int32(entry.data.data(), entry.data.size(), shape);
         if (arr.empty())
             continue;
 
         if (key == "semantic_prompt") {
             ctx->speaker.semantic_prompt = std::move(arr);
-            found_semantic = true;
+            found_semantic = shape.size() == 1 && valid(ctx->speaker.semantic_prompt, ctx->pp.semantic_vocab_size);
             if (ctx->params.verbosity >= 2) {
                 fprintf(stderr, "bark: loaded semantic_prompt (%d tokens)\n", (int)ctx->speaker.semantic_prompt.size());
             }
         } else if (key == "coarse_prompt") {
             ctx->speaker.coarse_prompt = std::move(arr);
-            // shape should be (n_coarse_codebooks, T)
-            if (shape.size() >= 2) {
-                ctx->speaker.coarse_prompt_cols = shape[1];
-            } else if (shape.size() == 1) {
-                ctx->speaker.coarse_prompt_cols = shape[0];
-            }
-            found_coarse = true;
+            const int rows = (int)ctx->pp.n_coarse_codebooks;
+            ctx->speaker.coarse_prompt_cols = shape.back();
+            found_coarse =
+                shape.size() == 2 && shape[0] == rows && valid(ctx->speaker.coarse_prompt, ctx->pp.codebook_size);
             if (ctx->params.verbosity >= 2) {
                 fprintf(stderr, "bark: loaded coarse_prompt (%d elements, cols=%d)\n",
                         (int)ctx->speaker.coarse_prompt.size(), ctx->speaker.coarse_prompt_cols);
             }
         } else if (key == "fine_prompt") {
             ctx->speaker.fine_prompt = std::move(arr);
-            if (shape.size() >= 2) {
-                ctx->speaker.fine_prompt_cols = shape[1];
-            } else if (shape.size() == 1) {
-                ctx->speaker.fine_prompt_cols = shape[0];
-            }
-            found_fine = true;
+            const int rows = (int)ctx->pp.n_fine_codebooks;
+            ctx->speaker.fine_prompt_cols = shape.back();
+            found_fine =
+                shape.size() == 2 && shape[0] == rows && valid(ctx->speaker.fine_prompt, ctx->pp.codebook_size);
             if (ctx->params.verbosity >= 2) {
                 fprintf(stderr, "bark: loaded fine_prompt (%d elements, cols=%d)\n",
                         (int)ctx->speaker.fine_prompt.size(), ctx->speaker.fine_prompt_cols);

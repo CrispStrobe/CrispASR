@@ -31,8 +31,8 @@ public:
         if (p.temperature > 0.0f)
             cp.temperature = p.temperature;
         cp.seed = p.seed;
-        if (p.tts_steps > 0)
-            cp.ode_steps = p.tts_steps;
+        if (p.tts_num_steps > 0) // tts_steps has the default of VibeVoice
+            cp.ode_steps = p.tts_num_steps;
 
         ctx_ = confucius4_tts_init_from_file(p.model.c_str(), cp);
         if (!ctx_) {

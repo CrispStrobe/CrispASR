@@ -53,6 +53,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -101,6 +102,97 @@ static inline void irfft_hermitian(const float* spec_re, const float* spec_im, i
     }
 }
 
+// The same sum as irfft_hermitian() in O(N log N), for every N: a mixed-radix transform over the prime factors of N,
+// in double precision, so the samples round to the same floats except where the direct sum is on the edge.
+class irfft_plan {
+public:
+    explicit irfft_plan(int n) : n_(n), cos_(n), sin_(n) {
+        for (int i = 0; i < n; i++) {
+            cos_[i] = std::cos(2.0 * M_PI * i / n);
+            sin_[i] = std::sin(2.0 * M_PI * i / n);
+        }
+        int rest = n;
+        for (int p = 2; rest > 1; p++) {
+            for (; rest % p == 0; rest /= p)
+                factors_.push_back(p);
+        }
+    }
+
+    struct scratch {
+        std::vector<double> in, out, leg;
+    };
+
+    // Spectrum bins 0 .. N/2 to N real samples.
+    void run(const float* spec_re, const float* spec_im, float* out, scratch& s) const {
+        s.in.assign((size_t)2 * n_, 0.0);
+        s.out.resize((size_t)2 * n_);
+        s.leg.resize((size_t)2 * (factors_.empty() ? 1 : factors_.back()));
+        s.in[0] = spec_re[0];
+        for (int k = 1; k < n_ - k; k++) {
+            s.in[2 * k] = s.in[2 * (n_ - k)] = spec_re[k];
+            s.in[2 * k + 1] = spec_im[k];
+            s.in[2 * (n_ - k) + 1] = -(double)spec_im[k];
+        }
+        if (n_ % 2 == 0)
+            s.in[n_] = spec_re[n_ / 2]; // real for real signals
+        transform(s.in.data(), s.out.data(), n_, 1, 0, s.leg.data());
+        const double inv_n = 1.0 / n_;
+        for (int i = 0; i < n_; i++)
+            out[i] = (float)(s.out[2 * i] * inv_n);
+    }
+
+private:
+    // Decimation in time: every stride-th value of in, len of them.
+    void transform(const double* in, double* out, int len, int stride, size_t factor, double* leg) const {
+        if (len == 1) {
+            out[0] = in[0];
+            out[1] = in[1];
+            return;
+        }
+        const int p = factors_[factor];
+        const int m = len / p;
+        for (int r = 0; r < p; r++)
+            transform(in + (size_t)2 * r * stride, out + (size_t)2 * r * m, m, stride * p, factor + 1, leg);
+        for (int k = 0; k < m; k++) {
+            for (int r = 0; r < p; r++) {
+                const double* v = out + (size_t)2 * (r * m + k);
+                const size_t w = (size_t)r * k * stride; // below n_
+                leg[2 * r] = v[0] * cos_[w] - v[1] * sin_[w];
+                leg[2 * r + 1] = v[0] * sin_[w] + v[1] * cos_[w];
+            }
+            if (p == 2) {
+                double* a = out + (size_t)2 * k;
+                double* b = a + (size_t)2 * m;
+                a[0] = leg[0] + leg[2];
+                a[1] = leg[1] + leg[3];
+                b[0] = leg[0] - leg[2];
+                b[1] = leg[1] - leg[3];
+                continue;
+            }
+            for (int q = 0; q < p; q++) {
+                double re = leg[0], im = leg[1];
+                for (int r = 1; r < p; r++) {
+                    const size_t w = (size_t)((int64_t)r * q % p) * (size_t)(n_ / p);
+                    re += leg[2 * r] * cos_[w] - leg[2 * r + 1] * sin_[w];
+                    im += leg[2 * r] * sin_[w] + leg[2 * r + 1] * cos_[w];
+                }
+                out[(size_t)2 * (q * m + k)] = re;
+                out[(size_t)2 * (q * m + k) + 1] = im;
+            }
+        }
+    }
+
+    int n_;
+    std::vector<double> cos_, sin_;
+    std::vector<int> factors_; // ascending
+};
+
+// Below this the direct sum is as fast.
+constexpr int kIrfftPlanMin = 64;
+// Without a BLAS, transforms up to this size are faster as a matrix product (core/cpu_gemm.h; 4 cores with AVX-512: 400
+// points 18 against 24 ms for 3000 frames, 512 points 33 against 26).
+constexpr int kMatrixMax = 400;
+
 // One frame of the scalar path: polar spectrum -> time samples. Kept out of
 // line so the serial loop and the parallel tiles execute the SAME machine code;
 // inlined separately at two call sites the compiler vectorized / FMA-fused them
@@ -111,13 +203,17 @@ __attribute__((noinline))
 __declspec(noinline)
 #endif
 static void
-istft_scalar_frame(const float* m_row, const float* p_row, int n_fft, float* frame_re, float* frame_im, float* out) {
+istft_scalar_frame(const float* m_row, const float* p_row, int n_fft, float* frame_re, float* frame_im, float* out,
+                   const irfft_plan* plan, irfft_plan::scratch& scratch) {
     const int n_freq = n_fft / 2 + 1;
     for (int f = 0; f < n_freq; f++) {
         frame_re[f] = m_row[f] * std::cos(p_row[f]);
         frame_im[f] = m_row[f] * std::sin(p_row[f]);
     }
-    irfft_hermitian(frame_re, frame_im, n_fft, out);
+    if (plan)
+        plan->run(frame_re, frame_im, out, scratch);
+    else
+        irfft_hermitian(frame_re, frame_im, n_fft, out);
 }
 
 // Build a periodic Hann window of length N:
@@ -202,7 +298,7 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
 #else
     constexpr bool blas = false;
 #endif
-    if (n_freq >= 3 && (blas || core_cpu_gemm::available())) {
+    if (n_freq >= 3 && (blas || (core_cpu_gemm::available() && n_fft <= kMatrixMax))) {
         // Odd transforms have no Nyquist bin: their highest positive bin
         // also has a conjugate partner and must participate in the GEMM.
         const int K = n_freq - 2 + n_fft % 2;
@@ -302,19 +398,23 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
             first += count;
         }
     } else {
-        // A transform's cost depends on N^2, not merely on the number of
+        // A transform's cost depends on N, not merely on the number of
         // frames. In particular Kokoro's N=20 frames should stay serial for
         // short clips. Resolve before allocating to preserve one-frame memory.
-        const uint64_t work_per_frame = (uint64_t)n_fft * (n_fft / 2);
+        std::unique_ptr<const irfft_plan> plan;
+        if (n_fft >= kIrfftPlanMin)
+            plan = std::make_unique<const irfft_plan>(n_fft);
+        const uint64_t work_per_frame = (uint64_t)n_fft * (plan ? 16 : n_fft / 2);
         const int nt =
             force_serial ? 1 : core_parallel::resolve_threads_for_work(T_frames, n_threads, work_per_frame, 65536);
         if (nt == 1) {
             std::vector<float> frame_re(n_freq);
             std::vector<float> frame_im(n_freq);
             std::vector<float> frame(n_fft);
+            irfft_plan::scratch scratch;
             for (int t = 0; t < T_frames; t++) {
                 istft_scalar_frame(mag + (size_t)t * n_freq, phase + (size_t)t * n_freq, n_fft, frame_re.data(),
-                                   frame_im.data(), frame.data());
+                                   frame_im.data(), frame.data(), plan.get(), scratch);
                 overlap_add(t, frame.data());
             }
         } else {
@@ -326,10 +426,11 @@ static inline std::vector<float> istft(const float* mag, const float* phase, int
                 core_parallel::for_each_chunk_work(count, nt, work_per_frame, 65536, [&](int begin, int end) {
                     std::vector<float> frame_re(n_freq);
                     std::vector<float> frame_im(n_freq);
+                    irfft_plan::scratch scratch;
                     for (int local = begin; local < end; local++) {
                         const int t = first + local;
                         istft_scalar_frame(mag + (size_t)t * n_freq, phase + (size_t)t * n_freq, n_fft, frame_re.data(),
-                                           frame_im.data(), frames.data() + (size_t)local * n_fft);
+                                           frame_im.data(), frames.data() + (size_t)local * n_fft, plan.get(), scratch);
                     }
                 });
                 // Only independent transforms run concurrently. Keep the
