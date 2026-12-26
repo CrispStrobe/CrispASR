@@ -144,11 +144,10 @@ In this order. Other lanes stay with the sessions that hold them.
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) VoxCPM2's
   voice cloning encodes the reference with the old channel order. (4) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
-- [ ] **CPU04 — Models that take a CPU for a GPU.** Without a GPU, `crispasr_init_gpu_backend()`
-  returns a CPU backend of its own, and `backend != backend_cpu` is true. Chatterbox chose GPU paths that
-  way and one of them read packed weights (HISTORY, 2026-12-26). `core_cpu_backend::gpu_or_cpu()` after the
-  init is the fix. Go through the other callers whose comparison decides more than
-  the number of backends. **DoD:** each caller fixed or listed as harmless; a lint that finds new ones.
+- [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
+  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
+  30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
+  touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
