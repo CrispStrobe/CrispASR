@@ -99,7 +99,12 @@ In this order. Other lanes stay with the sessions that hold them.
   Seven runs in a row were cancelled by the next push, three of them while running,
   after 200 minutes. Pull requests now build one generation, the weekly run all.
   `heavy-cpu.yml` keeps a compiler cache for the Arabic and Moonshine tests, and so
-  does `linux-isa-fallback-verify`. **DoD:** each shortened or the reason recorded here.
+  does `linux-isa-fallback-verify`. The SPEC-08 and Cohere v2 workflows started eight
+  jobs of 1 to 13 minutes that waited up to two hours each; now one runner per workflow
+  does its models in turn, three in all. Read their first times.
+  Not worth it: skipping on `main` what the PR ran on the same files. Only 7 of the last
+  40 merges had the tree their PR tested, and the test for it would wait for a runner too.
+  **DoD:** each shortened or the reason recorded here.
 - [x] **INT02 — Bring in the branches of 26 December (done, branch
   `claude/lucid-gates-0j00hn`).** #776, `claude/wizardly-goldberg-0vwdzn` and
   `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
