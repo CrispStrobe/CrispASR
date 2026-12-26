@@ -1,3 +1,16 @@
+### #771 subtitle preservation and test discovery (2026-12-26, Codex)
+
+- [x] Follow-up on `b4426571`: retain decoder text and local timing anchors when
+  `--no-split-cjk` disables the CJK splitting defaults. Five additional cases
+  cover incomplete alignment, digits, both opt-outs, explicit length limits,
+  and mixed-language timing with pauses and without alignment words.
+- [x] Register every unit/output case in the subtitle executable with CTest;
+  the old issue-specific selector excluded the existing four #771 regressions.
+  Actual discovery now includes all 21 subtitle cases, including all nine #771
+  cases. Seven pure output targets pass 53/53 CTests; the old formatter fails
+  four new cases (10 assertions). clang-format 18.1.8 passes. Delivery uses one
+  combined patch and existing CI, with no extra workflow dispatches.
+
 ### MOSS diarization #767 (2026-12-25, Codex)
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
