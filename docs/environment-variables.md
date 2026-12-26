@@ -589,6 +589,7 @@ suffixes.
 - `CRISPASR_COSYVOICE3_FASTCONV_DEBUG`
 - `CRISPASR_COSYVOICE3_SIMDCONV` — CPU-only packed SIMD path for the 72 HiFT ResBlock convolutions and their Snake activations; default on (4 vCPUs with AVX-512, 2026-12-26: vocoder 0.55 s, ggml path 0.81 s, 1-LSB-equal output). `0` for the ggml path.
 - `CRISPASR_COSYVOICE3_SIMDCONV_DEBUG` — print pack count, selected ISA, and GPU fallback status.
+- `CRISPASR_SUPERTONIC_CPU_OPS=0` — on a CPU, run Supertonic's flow and vocoder with the graph the GPU backends use
 - `CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0` — on a CPU, run the flow with the graph the GPU backends use
   (default: faster forms of the rotary embedding, the position convolutions and Mish).
 - `CRISPASR_COSYVOICE3_FLOW_STEPS`

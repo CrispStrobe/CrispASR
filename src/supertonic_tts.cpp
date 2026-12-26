@@ -38,6 +38,10 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 
+#include "core/crispasr_env.h"
+#include "core/cpu_convnext.h"
+#include "core/cpu_gemm.h"
+#include "core/cpu_linear.h"
 #include "core/gguf_loader.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gpu_backend_pref.h"
@@ -113,6 +117,7 @@ struct supertonic_context {
     supertonic_context_params params{};
     ggml_backend_t backend = nullptr; // graph backend (vf + vocoder)
     ggml_backend_t backend_cpu = nullptr;
+    bool cpu_ops = false; // the graphs use the operations of core/cpu_convnext.h
     core_gguf::WeightLoad weights;
 
     // hparams
@@ -260,20 +265,23 @@ static ggml_tensor* st_req(core_gguf::tensor_map& tm, const std::string& name) {
 
 // y[T,O] = x[T,I] @ w(O,I)^T + b
 static void cpu_linear(const float* x, const float* w, const float* b, int T, int I, int O, float* y) {
-    for (int t = 0; t < T; t++) {
-        for (int o = 0; o < O; o++) {
-            float s = b ? b[o] : 0.0f;
-            const float* wr = w + (size_t)o * I;
-            const float* xr = x + (size_t)t * I;
-            for (int i = 0; i < I; i++)
-                s += xr[i] * wr[i];
-            y[(size_t)t * O + o] = s;
-        }
-    }
+    core_cpu_linear::run(x, w, b, y, T, I, O);
 }
 
-static inline float gelu_erf(float x) {
-    return 0.5f * x * (1.0f + erff(x * 0.70710678118654752440f));
+// C[M,N] = alpha * A[M,K] @ B[K,N], B given as [N,K] if trans_b
+static void cpu_matmul(bool trans_b, int M, int N, int K, float alpha, const float* A, int lda, const float* B, int ldb,
+                       float* C, int ldc) {
+    if (core_cpu_gemm::available()) {
+        core_cpu_gemm::run(false, trans_b, M, N, K, alpha, A, lda, B, ldb, C, ldc, /*n_threads=*/0);
+        return;
+    }
+    for (int m = 0; m < M; m++)
+        for (int n = 0; n < N; n++) {
+            float s = 0;
+            for (int k = 0; k < K; k++)
+                s += A[(size_t)m * lda + k] * (trans_b ? B[(size_t)n * ldb + k] : B[(size_t)k * ldb + n]);
+            C[(size_t)m * ldc + n] = alpha * s;
+        }
 }
 
 static void cpu_layernorm(float* x, const float* w, const float* b, int T, int C, float eps) {
@@ -299,28 +307,16 @@ static void cpu_layernorm(float* x, const float* w, const float* b, int T, int C
 static void cpu_convnext(std::vector<float>& x, const st_convnext_cpu& cn, int T, int C, float eps) {
     const int K = (int)(cn.dw_w.size() / C);
     const int pad = (K / 2) * cn.dil;
-    std::vector<float> y((size_t)T * C);
-    // depthwise conv with edge padding
-    for (int t = 0; t < T; t++) {
-        for (int c = 0; c < C; c++) {
-            float s = cn.dw_b[c];
-            for (int k = 0; k < K; k++) {
-                int tt = t + k * cn.dil - pad;
-                if (tt < 0)
-                    tt = 0;
-                if (tt >= T)
-                    tt = T - 1;
-                s += cn.dw_w[(size_t)c * K + k] * x[(size_t)tt * C + c];
-            }
-            y[(size_t)t * C + c] = s;
-        }
-    }
+    std::vector<float> y((size_t)T * C), kernel(cn.dw_w.size());
+    for (int c = 0; c < C; c++)
+        for (int k = 0; k < K; k++)
+            kernel[(size_t)k * C + c] = cn.dw_w[(size_t)c * K + k];
+    core_cpu_convnext::edge_dw_conv(x.data(), kernel.data(), cn.dw_b.data(), y.data(), C, K, T, 0, T, cn.dil, pad);
     cpu_layernorm(y.data(), cn.ln_w.data(), cn.ln_b.data(), T, C, eps);
     const int I = (int)(cn.pw1_b.size());
     std::vector<float> h((size_t)T * I);
     cpu_linear(y.data(), cn.pw1_w.data(), cn.pw1_b.data(), T, C, I, h.data());
-    for (auto& v : h)
-        v = gelu_erf(v);
+    core_cpu_convnext::gelu_erf(h.data(), h.data(), (int64_t)h.size());
     cpu_linear(h.data(), cn.pw2_w.data(), cn.pw2_b.data(), T, I, C, y.data());
     for (int t = 0; t < T; t++)
         for (int c = 0; c < C; c++)
@@ -341,13 +337,8 @@ static void cpu_vits_attn(const std::vector<float>& x, const st_vits_layer& L, i
     std::vector<float> scores((size_t)T * T);
     for (int h = 0; h < H; h++) {
         const int off = h * D;
+        cpu_matmul(true, T, T, D, inv, Q.data() + off, C, K.data() + off, C, scores.data(), T);
         for (int i = 0; i < T; i++) {
-            for (int j = 0; j < T; j++) {
-                float s = 0;
-                for (int d = 0; d < D; d++)
-                    s += Q[(size_t)i * C + off + d] * K[(size_t)j * C + off + d];
-                scores[(size_t)i * T + j] = s * inv;
-            }
             const int j0 = std::max(0, i - W), j1 = std::min(T, i + W + 1);
             for (int j = j0; j < j1; j++) {
                 const int r = j - i + W;
@@ -370,13 +361,8 @@ static void cpu_vits_attn(const std::vector<float>& x, const st_vits_layer& L, i
             for (int j = 0; j < T; j++)
                 scores[(size_t)i * T + j] /= sum;
         }
+        cpu_matmul(false, T, D, T, 1.0f, scores.data(), T, V.data() + off, C, attn_out.data() + off, C);
         for (int i = 0; i < T; i++) {
-            for (int d = 0; d < D; d++) {
-                float s = 0;
-                for (int j = 0; j < T; j++)
-                    s += scores[(size_t)i * T + j] * V[(size_t)j * C + off + d];
-                attn_out[(size_t)i * C + off + d] = s;
-            }
             const int j0 = std::max(0, i - W), j1 = std::min(T, i + W + 1);
             for (int j = j0; j < j1; j++) {
                 const int r = j - i + W;
@@ -792,20 +778,28 @@ static ggml_tensor* g_edge_pad(ggml_context* g, ggml_tensor* x, int pl, int pr) 
 // CAUSAL — the full (K-1)*dil on the LEFT (measured from the ONNX Pad
 // outputs, tools/kaggle/supertonic-434; a symmetric pad time-shifts every
 // conv and decorrelates the audio while keeping its magnitude).
+// `on_cpu`: the convolution and GELU of core/cpu_convnext.h, which read the rows as they are.
 static ggml_tensor* g_convnext(ggml_context* g, ggml_tensor* x, ggml_tensor* const w[9], int dil, float eps,
-                               bool causal) {
+                               bool causal, bool on_cpu) {
     const int K = (int)w[0]->ne[0];
-    ggml_tensor* xt = ggml_cont(g, ggml_transpose(g, x)); // (T,C)
-    xt = causal ? g_edge_pad(g, xt, (K - 1) * dil, 0) : g_edge_pad(g, xt, (K / 2) * dil, (K / 2) * dil);
-    ggml_tensor* dw = ggml_conv_1d_dw(g, w[0], xt, 1, 0, dil); // (T,C)
-    dw = ggml_add(g, dw, ggml_reshape_2d(g, w[1], 1, w[1]->ne[0]));
-    ggml_tensor* y = ggml_cont(g, ggml_transpose(g, dw)); // (C,T)
+    const int left = (causal ? K - 1 : K / 2) * dil;
+    on_cpu = on_cpu && core_cpu_convnext::dw_conv_supported(w[0], w[1]);
+    ggml_tensor* y;
+    if (on_cpu) {
+        y = core_cpu_convnext::edge_dw_conv(g, x, w[0], w[1], dil, left);
+    } else {
+        ggml_tensor* xt = ggml_cont(g, ggml_transpose(g, x)); // (T,C)
+        xt = g_edge_pad(g, xt, left, causal ? 0 : left);
+        ggml_tensor* dw = ggml_conv_1d_dw(g, w[0], xt, 1, 0, dil); // (T,C)
+        dw = ggml_add(g, dw, ggml_reshape_2d(g, w[1], 1, w[1]->ne[0]));
+        y = ggml_cont(g, ggml_transpose(g, dw)); // (C,T)
+    }
     y = ggml_norm(g, y, eps);
     y = ggml_add(g, ggml_mul(g, y, w[2]), w[3]);
     y = ggml_mul_mat(g, w[4], y); // (I,T)
     if (w[5])
         y = ggml_add(g, y, w[5]);
-    y = ggml_gelu_erf(g, y);
+    y = on_cpu ? core_cpu_convnext::gelu_erf(g, y) : ggml_gelu_erf(g, y);
     y = ggml_mul_mat(g, w[6], y); // (C,T)
     if (w[7])
         y = ggml_add(g, y, w[7]);
@@ -855,13 +849,13 @@ static ggml_tensor* g_vf_half(supertonic_context* ctx, ggml_context* g, ggml_ten
         const st_vf_block& B = ctx->vf_blocks[b];
         // convnext_0 x4
         for (int i = 0; i < 4; i++)
-            x = g_convnext(g, x, B.cn[i], B.cn_dil[i], ctx->vf_convnext_eps, /*causal=*/false);
+            x = g_convnext(g, x, B.cn[i], B.cn_dil[i], ctx->vf_convnext_eps, /*causal=*/false, ctx->cpu_ops);
         // time cond
         ggml_tensor* tc = ggml_mul_mat(g, B.time_w, t_emb); // (512,1)
         tc = ggml_add(g, tc, B.time_b);
         x = ggml_add(g, x, tc);
         // convnext_1
-        x = g_convnext(g, x, B.cn[4], B.cn_dil[4], ctx->vf_convnext_eps, /*causal=*/false);
+        x = g_convnext(g, x, B.cn[4], B.cn_dil[4], ctx->vf_convnext_eps, /*causal=*/false, ctx->cpu_ops);
         // rotary text cross-attn (8 heads x 64)
         {
             ggml_tensor* q = ggml_add(g, ggml_mul_mat(g, B.attn_qw, x), B.attn_qb);    // (512,N)
@@ -886,7 +880,7 @@ static ggml_tensor* g_vf_half(supertonic_context* ctx, ggml_context* g, ggml_ten
             x = ggml_add(g, ggml_mul(g, x, B.attn_ln_w), B.attn_ln_b);
         }
         // convnext_2
-        x = g_convnext(g, x, B.cn[5], B.cn_dil[5], ctx->vf_convnext_eps, /*causal=*/false);
+        x = g_convnext(g, x, B.cn[5], B.cn_dil[5], ctx->vf_convnext_eps, /*causal=*/false, ctx->cpu_ops);
         // GST style cross-attn (2 heads x 128, keys tanh'd)
         {
             ggml_tensor* q = ggml_add(g, ggml_mul_mat(g, B.st_qw, x), B.st_qb);  // (256,N)
@@ -910,7 +904,7 @@ static ggml_tensor* g_vf_half(supertonic_context* ctx, ggml_context* g, ggml_ten
         }
     }
     for (int i = 0; i < 4; i++)
-        x = g_convnext(g, x, ctx->vf_last_cn[i], 1, ctx->vf_convnext_eps, /*causal=*/false);
+        x = g_convnext(g, x, ctx->vf_last_cn[i], 1, ctx->vf_convnext_eps, /*causal=*/false, ctx->cpu_ops);
     return ggml_mul_mat(g, ctx->vf_proj_out, x); // (144,N)
 }
 
@@ -1044,8 +1038,11 @@ struct supertonic_context* supertonic_init_from_file(const char* path_model, sup
         delete ctx;
         return nullptr;
     }
-    if (core_cpu_backend::is_cpu(ctx->backend))
+    if (core_cpu_backend::is_cpu(ctx->backend)) {
         core_cpu_backend::set_n_threads(ctx->backend, params.n_threads > 0 ? params.n_threads : 4);
+        const char* e = crispasr_env::get("CRISPASR_SUPERTONIC_CPU_OPS"); // 0: ggml's operations
+        ctx->cpu_ops = !(e && *e == '0');
+    }
 
     if (!core_gguf::load_weights(path_model, ctx->backend, "supertonic", ctx->weights)) {
         supertonic_free(ctx);
@@ -1454,7 +1451,7 @@ static bool st_run_vocoder(supertonic_context* ctx, const std::vector<float>& la
     h = ggml_add(g, h, ggml_reshape_2d(g, ctx->voc_embed_b, 1, 512));
     h = ggml_cont(g, ggml_transpose(g, h)); // (512,T6)
     for (int i = 0; i < 10; i++)
-        h = g_convnext(g, h, ctx->voc_cn[i], ctx->voc_cn_dil[i], ctx->voc_convnext_eps, /*causal=*/true);
+        h = g_convnext(g, h, ctx->voc_cn[i], ctx->voc_cn_dil[i], ctx->voc_convnext_eps, /*causal=*/true, ctx->cpu_ops);
     // folded BatchNorm
     h = ggml_add(g, ggml_mul(g, h, bnsc), bnsh);
     // head layer1 k3 EDGE pad 1

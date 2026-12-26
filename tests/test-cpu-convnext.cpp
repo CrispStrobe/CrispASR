@@ -7,8 +7,10 @@
 #include "ggml-cpu.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
+#include <random>
 #include <vector>
 
 TEST_CASE("cpu_convnext: GELU matches the scalar erf form", "[unit][convnext]") {
@@ -99,5 +101,45 @@ TEST_CASE("cpu_convnext: causal depthwise convolution", "[unit][convnext]") {
             ggml_free(ctx);
             ggml_backend_free(backend);
         }
+    }
+}
+
+TEST_CASE("cpu_convnext: depthwise convolution with repeated ends", "[unit][convnext]") {
+    constexpr int kChannels = 19;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> uniform(-1.0f, 1.0f);
+    for (const auto [frames, taps, dilation, left] :
+         {std::array{1, 5, 1, 2}, {3, 5, 8, 16}, {50, 5, 4, 8}, {50, 7, 2, 12}, {40, 3, 1, 0}}) {
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, 4);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, kChannels, frames);
+        ggml_tensor* kernel = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, taps, 1, kChannels);
+        ggml_tensor* bias = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, kChannels);
+        ggml_tensor* conv = core_cpu_convnext::edge_dw_conv(ctx, x, kernel, bias, dilation, left);
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, conv);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        std::vector<float> xv(ggml_nelements(x)), kv(ggml_nelements(kernel)), bv(kChannels), out(xv.size());
+        for (auto* v : {&xv, &kv, &bv})
+            for (float& f : *v)
+                f = uniform(rng);
+        ggml_backend_tensor_set(x, xv.data(), 0, ggml_nbytes(x));
+        ggml_backend_tensor_set(kernel, kv.data(), 0, ggml_nbytes(kernel));
+        ggml_backend_tensor_set(bias, bv.data(), 0, ggml_nbytes(bias));
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        ggml_backend_tensor_get(conv, out.data(), 0, ggml_nbytes(conv));
+        for (int t = 0; t < frames; t++)
+            for (int c = 0; c < kChannels; c++) {
+                double sum = bv[c];
+                for (int k = 0; k < taps; k++)
+                    sum += (double)kv[c * taps + k] *
+                           xv[std::clamp(t - left + k * dilation, 0, frames - 1) * kChannels + c];
+                REQUIRE(std::fabs(out[t * kChannels + c] - sum) < 2e-6);
+            }
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
     }
 }
