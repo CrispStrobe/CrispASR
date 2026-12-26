@@ -14,6 +14,8 @@ push / pull_request          -> only the nightly backends the change can affect:
 
     python tools/regression_select.py --event push --base <sha> [--head HEAD]
 Prints a JSON list (GitHub Actions `fromJSON` input) on stdout.
+With --groups, prints a list of space-separated groups instead: one job builds
+the program once and tests every backend of its group.
 With --granite5, prints true/false for the separate Granite5 acceptance job.
 """
 import argparse, json, subprocess, sys
@@ -48,6 +50,9 @@ SHARED_PREFIXES = ("src/core/", "src/CMakeLists.txt", "CMakeLists.txt", "ggml", 
                    "examples/cli/CMakeLists.txt", "examples/cli/crispasr_backend.", "examples/cli/whisper_params",
                    "tests/regression/", "tools/regression_select.py", ".github/workflows/regression.yml",
                    "examples/crispasr-diff", "examples/cli/crispasr_diff")
+
+# Building takes about eight minutes, most backends under 30 seconds.
+GROUP_SIZE = 6
 
 GRANITE5_PREFIXES = (
     "src/core/", "src/granite_speech", "src/crispasr_model_registry", "src/crispasr_c_api",
@@ -142,6 +147,12 @@ def select(changed, nightly, changed_manifest=None):
     return sorted(dict.fromkeys(picked), key=nightly.index)
 
 
+def groups(names, size=GROUP_SIZE):
+    """Spread the names over as few jobs as hold them, neighbours apart."""
+    n = -(-len(names) // size)
+    return [" ".join(names[i::n]) for i in range(n)]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--event", required=True)
@@ -149,28 +160,33 @@ def main():
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--changed", nargs="*", help="explicit changed-file list (tests)")
     ap.add_argument("--granite5", action="store_true", help="print the Granite5 acceptance selection as true/false")
+    ap.add_argument("--groups", action="store_true", help="print groups of backends that share a job")
     a = ap.parse_args()
+
+    def show(names):
+        print(json.dumps(groups(names) if a.groups else names))
+
     if a.granite5:
         print("true" if select_granite5(a.event, a.changed, a.base, a.head) else "false")
         return
     nightly = json.loads((ROOT / "tests/regression/nightly_matrix.json").read_text())["nightly"]
     if a.event in ("schedule", "workflow_dispatch"):
-        print(json.dumps(nightly))
+        show(nightly)
         return
     changed = a.changed
     if changed is None:
         if not a.base or set(a.base) == {"0"}:  # new branch / unknown base: be safe, run the core set
-            print(json.dumps([n for n in CORE if n in nightly]))
+            show([n for n in CORE if n in nightly])
             return
         out = subprocess.run(["git", "diff", "--name-only", a.base, a.head], capture_output=True, text=True, cwd=ROOT)
         if out.returncode != 0:
-            print(json.dumps([n for n in CORE if n in nightly]))
+            show([n for n in CORE if n in nightly])
             return
         changed = [l for l in out.stdout.splitlines() if l]
     affected = None
     if "tests/regression/manifest.json" in changed and a.base and set(a.base) != {"0"}:
         affected = manifest_changes(a.base, a.head)
-    print(json.dumps(select(changed, nightly, affected)))
+    show(select(changed, nightly, affected))
 
 
 if __name__ == "__main__":

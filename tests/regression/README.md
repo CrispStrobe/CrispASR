@@ -132,11 +132,12 @@ Env knobs (see `run_one.py` docstring for the full list):
 ## CI
 
 `.github/workflows/regression.yml` runs nightly at 04:00 UTC
-(`workflow_dispatch` also available). The matrix builds the CLI +
-diff binary once per backend, downloads pinned artifacts from HF,
-asserts both transcript and diff thresholds, and frees disk before
-exiting. Each backend is its own matrix entry with
-`fail-fast: false` so one bad backend doesn't mask the rest.
+(`workflow_dispatch` also available). A job builds the CLI + diff binary
+once and tests up to six backends with it (`run_group.sh`): each downloads
+its pinned artifacts from HF, asserts both transcript and diff thresholds,
+and frees its disk space before the next one starts. A failed backend
+doesn't stop the others; the end of the log names every backend that
+passed or failed.
 
 ## Fast-track: transcript-only entry (`skip_diff`)
 

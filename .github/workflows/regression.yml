@@ -2,7 +2,8 @@
 # full design rationale. Highlights:
 #
 #   - Nightly cron (04:00 UTC) + workflow_dispatch.
-#   - Matrix per backend with fail-fast: false so one regression
+#   - Up to six backends per job, sharing one build; every backend runs even
+#     after another failed, and fail-fast is false, so one regression
 #     surfaces all the others on the same run.
 #   - Downloads pinned-revision GGUFs + pinned-revision reference dumps
 #     from HuggingFace; never relies on `main` HEAD. This protects us
@@ -137,7 +138,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      matrix: ${{ steps.pick.outputs.matrix }}
+      groups: ${{ steps.pick.outputs.groups }}
       granite5: ${{ steps.pick.outputs.granite5 }}
     steps:
       - uses: actions/checkout@v6
@@ -221,7 +222,7 @@ jobs:
                 echo '::error::diagnostic_backend and granite5_only cannot both be set'
                 exit 1
               fi
-              printf 'matrix=["%s"]\n' "$DIAGNOSTIC_BACKEND" >> "$GITHUB_OUTPUT"
+              printf 'groups=["%s"]\n' "$DIAGNOSTIC_BACKEND" >> "$GITHUB_OUTPUT"
               echo 'granite5=false' >> "$GITHUB_OUTPUT"
               echo "selected diagnostic backend: $DIAGNOSTIC_BACKEND"
               exit 0
@@ -229,7 +230,7 @@ jobs:
             *) echo '::error::diagnostic_backend must be none, csm-1b, or data2vec-base'; exit 1 ;;
           esac
           if [ "$GRANITE5_ONLY" = true ]; then
-            echo 'matrix=[]' >> "$GITHUB_OUTPUT"
+            echo 'groups=[]' >> "$GITHUB_OUTPUT"
             echo 'granite5=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -248,8 +249,8 @@ jobs:
             done
           fi
           echo "base: $BASE"
-          m=$(python3 tools/regression_select.py --event "$EVENT" --base "$BASE" --head HEAD)
-          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          m=$(python3 tools/regression_select.py --groups --event "$EVENT" --base "$BASE" --head HEAD)
+          echo "groups=$m" >> "$GITHUB_OUTPUT"
           granite5=$(python3 tools/regression_select.py --granite5 --event "$EVENT" --base "$BASE" --head HEAD)
           echo "granite5=$granite5" >> "$GITHUB_OUTPUT"
           echo "selected: $m"
@@ -354,16 +355,18 @@ jobs:
     # Preflight still runs and reports on its own; each backend job fails on
     # its own download if an artifact is really gone.
     needs: checks
-    if: "${{ (needs.checks.outputs.matrix != '[]' && needs.checks.outputs.matrix != '') && github.event.pull_request.draft != true }}"
+    if: "${{ (needs.checks.outputs.groups != '[]' && needs.checks.outputs.groups != '') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
         # Full list: tests/regression/nightly_matrix.json (heavy backends go
         # through the Kaggle full sweep instead). Push/PR get the affected subset.
-        backend: ${{ fromJSON(needs.checks.outputs.matrix) }}
+        # One entry holds up to six names: every backend tests the same program,
+        # building it takes about eight minutes and most tests under 30 seconds.
+        backends: ${{ fromJSON(needs.checks.outputs.groups) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -398,7 +401,7 @@ jobs:
       - uses: ./.github/actions/ccache
         with:
           key: regression
-          # Every backend builds the same program.
+          # Every group builds the same program.
           save: ${{ strategy.job-index == 0 }}
 
       - name: Configure + build crispasr-cli (+ crispasr-diff for full-diff backends)
@@ -416,35 +419,25 @@ jobs:
           #
           # Also build crispasr-diff unconditionally — the binary is
           # tiny and building it costs <10 s, much less than adding
-          # conditional logic per matrix backend.
+          # conditional logic per backend.
           cmake --build build-regression --target crispasr-cli crispasr-diff -j"$(nproc)"
 
-      - name: Run regression for ${{ matrix.backend }}
+      - name: Run regression for ${{ matrix.backends }}
         env:
           BUILD_DIR: build-regression
-          WORK_DIR: ${{ runner.temp }}/regression-${{ matrix.backend }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_ENABLE_HF_TRANSFER: "0"
           HF_HUB_DOWNLOAD_TIMEOUT: "120"
-          REGRESSION_BACKEND: ${{ matrix.backend }}
-          REGRESSION_DIAGNOSTICS_DIR: ${{ runner.temp }}/regression-diagnostics-${{ matrix.backend }}
+          REGRESSION_BACKENDS: ${{ matrix.backends }}
           REGRESSION_KEEP_TTS_WAV: ${{ inputs.diagnostic_backend == 'csm-1b' && '1' || '0' }}
-        run: |
-          mkdir -p "$WORK_DIR"
-          # Capture the real sampled path whenever CSM fails on a runner whose
-          # ISA cannot be requested in advance. Each trace is bounded to2048
-          # sampling records. Explicit manual CSM controls retain both outcomes.
-          if [ "$REGRESSION_BACKEND" = csm-1b ]; then
-            mkdir -p "$REGRESSION_DIAGNOSTICS_DIR"
-            export CRISPASR_CSM_TRACE_PREFIX="$REGRESSION_DIAGNOSTICS_DIR/sampled"
-          fi
-          tests/regression/run_one.py "$REGRESSION_BACKEND"
+        # Every backend runs, also after one failed; the summary names each.
+        run: tests/regression/run_group.sh $REGRESSION_BACKENDS
 
       - name: Retain CSM/data2vec diagnostics and host/build evidence
-        if: (failure() || inputs.diagnostic_backend == matrix.backend) && (matrix.backend == 'csm-1b' || matrix.backend == 'data2vec-base')
+        if: (failure() || inputs.diagnostic_backend == matrix.backends) && (contains(matrix.backends, 'csm-1b') || contains(matrix.backends, 'data2vec-base'))
         env:
-          REGRESSION_DIAGNOSTICS_DIR: ${{ runner.temp }}/regression-diagnostics-${{ matrix.backend }}
+          REGRESSION_DIAGNOSTICS_DIR: ${{ runner.temp }}/regression-diagnostics
         run: |
           python - <<'PY'
           import os
@@ -476,10 +469,10 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
-        if: (failure() || inputs.diagnostic_backend == matrix.backend) && (matrix.backend == 'csm-1b' || matrix.backend == 'data2vec-base')
+        if: (failure() || inputs.diagnostic_backend == matrix.backends) && (contains(matrix.backends, 'csm-1b') || contains(matrix.backends, 'data2vec-base'))
         with:
-          name: regression-diagnostics-${{ matrix.backend }}
-          path: ${{ runner.temp }}/regression-diagnostics-${{ matrix.backend }}/
+          name: regression-diagnostics-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/regression-diagnostics/
           if-no-files-found: error
           retention-days: 7
 
@@ -490,7 +483,7 @@ jobs:
       # just fetched. continue-on-error + skip-guards mean it can never break
       # the regression job; it reports PASS/FAIL/SKIP for visibility.
       - name: Cross-surface parity (parakeet, best-effort)
-        if: startsWith(matrix.backend, 'parakeet')
+        if: ${{ !cancelled() && contains(matrix.backends, 'parakeet') }}
         continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -499,8 +492,7 @@ jobs:
               -DBUILD_SHARED_LIBS=ON -DCRISPASR_BUILD_TESTS=OFF -DCRISPASR_BUILD_EXAMPLES=OFF || exit 0
           cmake --build build-shared --target crispasr-lib -j"$(nproc)" || exit 0
           pip install -q numpy || true
-          model=$(find "${{ runner.temp }}/regression-${{ matrix.backend }}" ~/.cache/huggingface \
-                   -name '*.gguf' 2>/dev/null | head -1)
+          model=$(find "$RUNNER_TEMP"/regression-parakeet* -name '*.gguf' ! -name '*ref*' 2>/dev/null | sort | head -1)
           lib=$(find build-shared -name 'libcrispasr.so' | head -1)
           [ -n "$model" ] && [ -n "$lib" ] || { echo "SKIP: model/lib not found"; exit 0; }
           CRISPASR_BIN=build-regression/bin/crispasr CRISPASR_LIB_PATH="$lib" \
@@ -513,5 +505,5 @@ jobs:
           # Belt-and-braces; the runner gets nuked anyway, but keep the
           # cleanup explicit so a `KEEP_WORK=1` local invocation doesn't
           # accidentally leak after porting.
-          rm -rf "${{ runner.temp }}/regression-${{ matrix.backend }}" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP"/regression-parakeet* 2>/dev/null || true
           df -h /

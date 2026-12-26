@@ -459,7 +459,16 @@ jobs:
   # warns. With g++ alone the job proves nothing about the toolchain the report
   # came from (clang 21 on Termux). Both compilers default to C++17 here, so the
   # matrix is the whole guard.
-  linux-amr-fetch:
+  #
+  # The g++ job then switches the same build directory to
+  # -DCRISPASR_OPUS_FETCH=ON, which statically builds ogg + opus + opusfile (for
+  # platforms without a system opusfile). OFF by default, so nothing else in the
+  # matrix compiles it — same rot risk as the AMR path (opusfile is
+  # autotools-only, so its sources are hand-listed in src/CMakeLists.txt: an
+  # upstream layout change or a missing symbol would only surface here). It
+  # decodes samples/jfk.webm (Opus-in-WebM) through the static libs, with the
+  # same false-green guard. Only the library's own files are compiled again.
+  linux-codec-fetch:
     needs: changes
     if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
     runs-on: ubuntu-latest
@@ -469,7 +478,7 @@ jobs:
         include:
           - { cc: gcc,   cxx: g++     }
           - { cc: clang, cxx: clang++ }
-    name: linux-amr-fetch (${{ matrix.cxx }})
+    name: linux-codec-fetch (${{ matrix.cxx }})
     steps:
       - uses: actions/checkout@v6
         with:
@@ -500,49 +509,24 @@ jobs:
       - name: Decode AMR end-to-end (samples/jfk.amr)
         run: ./build-amr/bin/test-audio-formats "[amr]"
 
-  # ====================================================================
-  # Linux x86_64 — Opus FetchContent static build (opt-in gate guard)
-  # ====================================================================
-  # Sibling of linux-amr-fetch: -DCRISPASR_OPUS_FETCH=ON statically builds
-  # ogg + opus + opusfile (for platforms without a system opusfile). OFF by
-  # default, so nothing else in the matrix compiles it — same rot risk as the
-  # AMR path (opusfile is autotools-only, so its sources are hand-listed in
-  # src/CMakeLists.txt: an upstream layout change or a missing symbol would
-  # only surface here). This job builds it and decodes samples/jfk.webm
-  # (Opus-in-WebM) through the static libs. Same false-green guard: the
-  # configure step asserts the gate actually turned ON.
-  linux-opus-fetch:
-    needs: changes
-    if: "${{ (!cancelled() && needs.changes.outputs.native != 'false') && github.event.pull_request.draft != true }}"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-
-      - name: Install dependencies
-        run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake g++ libopenblas-dev
-
-      - uses: ./.github/actions/ccache
-        with:
-          key: linux-opus-fetch
-
       - name: Configure (Opus FetchContent static) + assert gate enabled
+        if: matrix.cxx == 'g++'
         run: |
-          cmake -S . -B build-opus \
-            -DCMAKE_BUILD_TYPE=Release -DGGML_OPENBLAS=ON -DGGML_NATIVE=OFF \
-            -DCRISPASR_BUILD_TESTS=ON -DCRISPASR_OPUS=ON -DCRISPASR_OPUS_FETCH=ON \
-            2>&1 | tee cfg.log
-          grep -q "\.opus via FetchContent static" cfg.log || {
+          cmake -S . -B build-amr \
+            -DCRISPASR_AMR=OFF -DCRISPASR_AMR_FETCH=OFF -DCRISPASR_OPUS=ON -DCRISPASR_OPUS_FETCH=ON \
+            2>&1 | tee cfg-opus.log
+          grep -q "\.opus via FetchContent static" cfg-opus.log || {
             echo "::error::CRISPASR_OPUS_FETCH did not enable — the Opus static gate is not actually being tested (would give a false green)";
             exit 1;
           }
 
       - name: Build audio-format tests (compiles + links opus/ogg/opusfile static)
-        run: cmake --build build-opus --target test-audio-formats -j $(nproc)
+        if: matrix.cxx == 'g++'
+        run: cmake --build build-amr --target test-audio-formats -j $(nproc)
 
       - name: Decode Opus-in-WebM end-to-end (samples/jfk.webm)
-        run: ./build-opus/bin/test-audio-formats "[webm]"
+        if: matrix.cxx == 'g++'
+        run: ./build-amr/bin/test-audio-formats "[webm]"
 
   # ====================================================================
   # Linux x86_64 — ASan/UBSan on the audio-format decoders (untrusted input)
