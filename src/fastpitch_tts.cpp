@@ -10,6 +10,8 @@
 #include "core/align.h"
 #include "core/gguf_loader.h"
 #include "core/hifigan.h"
+#include "core/bert_norm.h"
+#include "core/written_text.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
@@ -832,7 +834,7 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
     }
 
     if (token_ids.empty()) {
-        token_ids = tokenize_text(ctx, text);
+        token_ids = tokenize_text(ctx, core_bert::lower_strip_accents(core_written_text::read_out(text, "en")).c_str());
     }
 
     if (token_ids.empty()) {

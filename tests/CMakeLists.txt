@@ -7388,6 +7388,15 @@ catch_discover_tests(test-num2words-fr-es
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
 
+# ─── test-written-text — numbers, quotes, dashes and line breaks for small-vocabulary TTS (hermetic, unit)
+add_executable(test-written-text test-written-text.cpp)
+target_include_directories(test-written-text PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-written-text PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-written-text
+    TEST_SPEC "[written-text]"
+    PROPERTIES LABELS "unit;tts"
+)
+
 # ─── test-num2words-de — German number expansion for the built-in G2P (hermetic, unit)
 add_executable(test-num2words-de test-num2words-de.cpp)
 target_include_directories(test-num2words-de PRIVATE ${PROJECT_SOURCE_DIR}/src)
