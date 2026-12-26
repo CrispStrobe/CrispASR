@@ -66,6 +66,12 @@ if (NOT DEFINED GIT_SHA1)
 endif()
 
 if (EMSCRIPTEN)
+    # emcmake calls the processor x86. ggml then finds no kernels for it and takes its
+    # plain C ones: Euphon VAD-R needs 3x as long.
+    if (NOT CMAKE_SYSTEM_PROCESSOR MATCHES "wasm")
+        set(CMAKE_SYSTEM_PROCESSOR wasm)
+    endif()
+
     set(BUILD_SHARED_LIBS_DEFAULT OFF)
 
     set(CMAKE_CXX_STANDARD 17)
