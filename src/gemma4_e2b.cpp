@@ -15,6 +15,7 @@
 #include "core/lang_names.h"
 #include "core/gguf_loader.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/greedy_decode.h"
 #include "core/mel.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -1684,6 +1685,10 @@ static char* g4e_run_prompt(gemma4_e2b_context* ctx, const std::vector<int32_t>&
         bcfg.vocab_size = vocab;
         bcfg.beam_size = ctx->beam_size;
         bcfg.prompt_len = total;
+        std::vector<ggml_tensor*> kv = {ctx->kv_k, ctx->kv_v};
+        if (ctx->kv_k_full)
+            kv.insert(kv.end(), {ctx->kv_k_full, ctx->kv_v_full});
+        core_kv_slots::keep_words(bcfg, kv);
         auto br = core_beam_decode::run_with_probs(ctx, prefill_logits, replay, bcfg);
         dec_tokens = std::move(br.tokens);
         dec_probs = std::move(br.probs);

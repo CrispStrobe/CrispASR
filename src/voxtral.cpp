@@ -1223,6 +1223,16 @@ extern "C" void voxtral_kv_reset(voxtral_context* ctx) {
         ctx->kv_n_used = 0;
 }
 
+extern "C" int voxtral_kv_tensors(struct voxtral_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
+}
+
 // #472: every caller-supplied id becomes a row index into token_embd. Refuse
 // the whole batch rather than let ggml_get_rows read past the table (CPU
 // asserts; CUDA silently decodes <unk>).

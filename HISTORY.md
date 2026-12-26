@@ -1,3 +1,25 @@
+## 2026-12-26 — Beam search 2 to 4 times as fast in the backends with one cache for all beams
+
+4 vCPUs, `-bs 5`, whole command, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| Qwen3-ASR 0.6B Q4_K, 11 s of audio | 10.3–11.1 s | 4.2–4.4 s |
+| Qwen3-ASR 0.6B Q4_K, 44 s of audio | 63 s | 17–18 s |
+| Granite Speech 3.3 2B Q4_K, 11 s of audio | 31–33 s | 17–18 s |
+
+- Before, every beam decoded its whole text again for every word. Now it decodes one word: the cache of the others is
+  copied out after they were decoded and back when the beam's turn comes. On a GPU, where copying would need a transfer,
+  only the words after those that two beams share are decoded again.
+- Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe, Qwen3-ASR and Voxtral use this
+  code; only the two in the table were measured. All of them take one beam by default. `CRISPASR_BEAM_FULL_REPLAY=1`
+  brings back the old way.
+- The text is the same except for two punctuation marks in the 44 s clip ("you," became "you;"). In Qwen3-ASR the logits of
+  all 130 passes of the 11 s clip are, bit for bit, those of decoding each text one word at a time. The old way decoded many words
+  at once, which rounds differently. Not checked at that level for Granite.
+- `replay_fn` now gets the position of the first word it is handed, not always the end of the prompt. MOSS-Transcribe-Diarize
+  counted its repetition penalty from there and takes the whole text now.
+
 ## 2026-12-26 — Translators with beams 3 to 5 times as fast on CPUs
 
 4 vCPUs, English to German (Opus-MT: German to English), the time of the translation without loading, same text before

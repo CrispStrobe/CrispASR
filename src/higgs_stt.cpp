@@ -1211,6 +1211,7 @@ extern "C" const char* higgs_stt_token_text(higgs_stt_context* ctx, int id) {
 // model gets them for free.
 #include "core/bpe.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/ngram_loop_fix.h"   // core_ngram::fix_loops (shared with moss-transcribe)
 #include "core/ggml_cpu_backend.h"
@@ -1634,6 +1635,7 @@ extern "C" char* higgs_stt_transcribe(higgs_stt_context* ctx, const float* sampl
         cfg.vocab_size = vs;
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = T_prompt;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         logits = nullptr; // ownership transferred to core_beam_decode
         out_ids = std::move(br.tokens);

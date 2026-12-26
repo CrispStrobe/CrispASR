@@ -13,6 +13,7 @@
 #include "core/win_compat.h"
 
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -1410,6 +1411,7 @@ static char* jais_asr_impl(struct jais_asr_context* ctx, const float* samples, i
         cfg.vocab_size = vocab;
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         generated = std::move(br.tokens);
         logits = nullptr;

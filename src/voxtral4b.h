@@ -25,6 +25,7 @@ extern "C" {
 #endif
 
 struct voxtral4b_context;
+struct ggml_tensor;
 
 struct voxtral4b_context_params {
     int n_threads;
@@ -55,6 +56,9 @@ float* voxtral4b_embed_tokens(struct voxtral4b_context* ctx, const int32_t* inpu
 
 bool voxtral4b_kv_init(struct voxtral4b_context* ctx, int max_ctx);
 void voxtral4b_kv_reset(struct voxtral4b_context* ctx);
+// The tensors of the KV cache, of the shape (head_dim, positions, heads, layers): stores up to `cap` of them in `out` and
+// returns how many there are. For core_kv_slots::keep_words(); valid until the cache is created anew.
+int voxtral4b_kv_tensors(struct voxtral4b_context* ctx, struct ggml_tensor** out, int cap);
 
 float* voxtral4b_run_llm_kv(struct voxtral4b_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                             int* out_n_tokens, int* out_vocab_size);

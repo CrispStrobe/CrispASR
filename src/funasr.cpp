@@ -14,6 +14,7 @@
 
 #include "core/attention.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/bpe.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -2155,6 +2156,7 @@ static std::string funasr_transcribe_impl(funasr_context* ctx, const float* pcm,
         bcfg.vocab_size = (int)hp.llm_vocab_size;
         bcfg.beam_size = ctx->beam_size;
         bcfg.prompt_len = total_prompt;
+        core_kv_slots::keep_words(bcfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits.data(), replay, bcfg);
         for (size_t i = 0; i < br.tokens.size(); i++) {
             if (br.tokens[i] == (int32_t)hp.eos_token_id)

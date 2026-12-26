@@ -18,6 +18,7 @@
 #include "core/bpe.h"
 #include "core/greedy_decode.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/ngram_loop_fix.h"
 #include "core/gguf_loader.h"
 #include "core/qwen3_stream.h"
@@ -359,6 +360,7 @@ public:
             cfg.beam_size = params.beam_size;
             cfg.prompt_len = prompt_len;
 
+            core_kv_slots::keep_words(cfg, ctx_, qwen3_asr_kv_tensors);
             auto beam_r = core_beam_decode::run_with_probs(ctx_, last_logits, replay, cfg);
             free(logits);
 

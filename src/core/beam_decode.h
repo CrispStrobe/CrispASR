@@ -14,14 +14,18 @@
 // decode step) keep KV in a single context-owned buffer. To avoid adding
 // a per-backend `kv_save` / `kv_restore` API, we exploit the fact that
 // every call to "advance the LM by these tokens at this n_past" lets us
-// write KV slots at any logical position. Each step rebuilds each beam's
-// KV by replaying its full generated suffix from the post-prompt anchor.
+// write KV slots at any logical position. Each step replays, for each beam,
+// the words after those it shares with the beam the cache held last.
 //
-// Cost: O(beam_size × T²/2) extra forward work for T generated tokens vs
-// greedy's O(T). Acceptable for beam_size = 2-4 since the audio encoder
-// typically dominates wall time on these backends. If perf is bad on
-// long generations, the right next step is `*_kv_save` / `*_kv_restore`
-// per backend, not making this helper smarter.
+// Cost: one forward per beam and step, of as many tokens as the beams differ
+// in. Worst case, beams that differ from their first word on, O(beam_size ×
+// T²/2) for T generated tokens vs greedy's O(T). With a cache in main memory
+// `core_kv_slots::keep_words(cfg, {kv_k, kv_v})` makes it one token each: the
+// words come back by copying.
+// `run_with_probs_branched` avoids that for the price of copying the cache,
+// `run_hf_batched` decodes all beams in one graph.
+//
+// The notes below were written when every beam replayed its whole text.
 //
 //     WHAT THAT ASSUMPTION ACTUALLY SAYS — IT IS NARROWER THAN IT READS.
 // "The audio encoder dominates" is not a claim about ASR. It is a claim about
@@ -59,11 +63,15 @@
 //   * Running the prompt prefill so KV slots [0, prompt_len) hold the
 //     prompt's K/V.
 //   * Capturing the prefill logits at the last prompt position.
-//   * Providing a `replay_fn(ctx, tokens, n_tokens, prompt_len)` that
-//     overwrites KV slots [prompt_len, prompt_len + n_tokens) with the
-//     given suffix's K/V and returns the last-position logits as a
-//     malloc'd `float*` of size `vocab_size` (or nullptr on failure).
-//     The helper free()s the returned buffer.
+//   * Providing a `replay_fn(ctx, tokens, n_tokens, n_past)` that
+//     overwrites KV slots [n_past, n_past + n_tokens) with the given
+//     tokens' K/V and returns the last-position logits as a malloc'd
+//     `float*` of size `vocab_size` (or nullptr on failure). The helper
+//     free()s the returned buffer. n_past is prompt_len plus the words
+//     that the cache still holds from the beam before: beams mostly
+//     differ in their last words only, and just those are replayed.
+//     `tokens` points into the beam's text, which begins at
+//     `tokens - (n_past - prompt_len)`.
 //   * Resetting KV after `run_with_probs` returns (state is undefined
 //     since each beam-step overwrites slots).
 //
@@ -146,6 +154,10 @@ struct Config {
     // Logits processors that run AFTER log_softmax in beam search (e.g. the
     // repetition penalty): log_probs[vocab], the beam's generated tokens.
     std::function<void(float*, const int32_t*, int)> logprob_processor;
+    // --- run_with_probs only: what the KV cache holds for one position, to and from a buffer. With both set, a beam
+    // gets its words back by copying and each step decodes one word per beam. core_kv_slots::keep_words() sets them.
+    std::function<void(int, std::vector<uint8_t>&)> save_word;
+    std::function<void(int, const std::vector<uint8_t>&)> load_word;
 };
 
 inline Semantics resolve_semantics(const Config& cfg) {
@@ -407,6 +419,77 @@ inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, St
     return result;
 }
 
+// What run_with_probs knows of the KV cache behind the prompt.
+struct ReplayState {
+    using Word = std::shared_ptr<const std::vector<uint8_t>>;
+    struct Kept {
+        std::vector<int32_t> text;
+        std::vector<Word> words; // the cache of each word of the text; beams with a common beginning share it
+    };
+    std::vector<int32_t> held; // the text in the cache
+    std::vector<Kept> kept;    // the texts of the step before, with Config::save_word
+};
+
+// Next-token logits for each text (nullptr = none wanted; left empty after a failure). The next text is always the one
+// that shares most with the text in the cache. Of the rest, the words decoded in earlier steps are copied back if the
+// caller can do that, else decoded again. CRISPASR_BEAM_FULL_REPLAY=1 decodes every text from its first word.
+template <typename Ctx, typename ReplayFn>
+inline void replay_texts(Ctx* ctx, ReplayFn& replay_fn, const Config& cfg, ReplayState& state,
+                         std::vector<const std::vector<int32_t>*> texts, std::vector<std::vector<float>>& logits) {
+    const char* env = std::getenv("CRISPASR_BEAM_FULL_REPLAY");
+    const bool full = env && *env && std::strcmp(env, "0") != 0;
+    const bool keep = !full && cfg.save_word && cfg.load_word;
+    std::vector<int32_t>& held = state.held;
+    std::vector<ReplayState::Kept> kept;
+    logits.assign(texts.size(), {});
+    while (true) {
+        int best = -1;
+        size_t shared = 0;
+        for (size_t i = 0; i < texts.size(); i++) {
+            if (!texts[i] || texts[i]->empty())
+                continue;
+            const std::vector<int32_t>& t = *texts[i];
+            size_t n = 0;
+            while (!full && n < held.size() && n + 1 < t.size() && t[n] == held[n]) // the last word gives the logits
+                n++;
+            if (best < 0 || n > shared) {
+                best = (int)i;
+                shared = n;
+            }
+        }
+        if (best < 0)
+            break;
+        const std::vector<int32_t>& t = *texts[(size_t)best];
+        std::vector<ReplayState::Word> words;
+        if (keep) {
+            for (const auto& k : state.kept)
+                if (k.text.size() + 1 == t.size() && std::equal(k.text.begin(), k.text.end(), t.begin()))
+                    words = k.words;
+            if (words.size() + 1 == t.size())
+                for (; shared + 1 < t.size(); shared++)
+                    cfg.load_word(cfg.prompt_len + (int)shared, *words[shared]);
+        }
+        float* lg = replay_fn(ctx, t.data() + shared, (int)(t.size() - shared), cfg.prompt_len + (int)shared);
+        if (lg) {
+            logits[(size_t)best].assign(lg, lg + cfg.vocab_size);
+            std::free(lg);
+            held = t;
+            if (keep) {
+                while (words.size() < t.size()) {
+                    std::vector<uint8_t> row;
+                    cfg.save_word(cfg.prompt_len + (int)words.size(), row);
+                    words.push_back(std::make_shared<const std::vector<uint8_t>>(std::move(row)));
+                }
+                kept.push_back({t, std::move(words)});
+            }
+        } else {
+            held.assign(t.begin(), t.begin() + (ptrdiff_t)shared);
+        }
+        texts[(size_t)best] = nullptr;
+    }
+    state.kept = std::move(kept);
+}
+
 template <typename State, typename ExpandFn>
 inline Result hf_search(const float* prefill_logits, const Config& cfg, State seed_child, ExpandFn expand) {
     const int V = cfg.vocab_size;
@@ -431,9 +514,9 @@ inline Result hf_search(const float* prefill_logits, const Config& cfg, State se
 // Template parameters:
 //   Ctx      : the model's opaque context type.
 //   ReplayFn : callable with signature
-//                `float * (Ctx*, const int32_t* tokens, int n_tokens, int prompt_len)`.
-//              Must overwrite KV slots [prompt_len, prompt_len + n_tokens)
-//              and return a malloc'd `float*` containing the last-position
+//                `float * (Ctx*, const int32_t* tokens, int n_tokens, int n_past)`.
+//              Must overwrite KV slots [n_past, n_past + n_tokens), leave
+//              those before n_past alone, and return a malloc'd `float*` containing the last-position
 //              logits ([vocab_size, 1]). Returning nullptr terminates that
 //              beam.
 //
@@ -453,12 +536,18 @@ inline Result run_with_probs(Ctx* ctx, const float* prefill_logits, ReplayFn rep
 
     const int B = (cfg.beam_size > 0) ? cfg.beam_size : 1;
     const int V = cfg.vocab_size;
+    detail::ReplayState state;
 
     if (resolve_semantics(cfg) == Semantics::HF) {
         struct NoState {};
-        return detail::hf_search<NoState>(prefill_logits, cfg, NoState{}, [&](detail::HfBeam<NoState>& b) -> float* {
-            return replay_fn(ctx, b.tokens.data(), (int)b.tokens.size(), cfg.prompt_len);
-        });
+        return detail::hf_search_batch<NoState>(
+            prefill_logits, cfg, NoState{},
+            [&](std::vector<detail::HfBeam<NoState>>& running, std::vector<std::vector<float>>& logits) {
+                std::vector<const std::vector<int32_t>*> texts;
+                for (const auto& b : running) // at -1e9: a hit beam kept only to fill B, never selectable again
+                    texts.push_back(b.score <= 0.5f * -1.0e9f ? nullptr : &b.tokens);
+                detail::replay_texts(ctx, replay_fn, cfg, state, std::move(texts), logits);
+            });
     }
 
     auto is_eos = [&](int id) {
@@ -501,6 +590,12 @@ inline Result run_with_probs(Ctx* ctx, const float* prefill_logits, ReplayFn rep
         std::vector<Cand> cands;
         cands.reserve((size_t)B * (size_t)B + (size_t)B);
 
+        std::vector<const std::vector<int32_t>*> texts;
+        for (const auto& b : beams)
+            texts.push_back(b.finished ? nullptr : &b.tokens);
+        std::vector<std::vector<float>> logits;
+        detail::replay_texts(ctx, replay_fn, cfg, state, std::move(texts), logits);
+
         for (size_t bi = 0; bi < beams.size(); bi++) {
             auto& b = beams[bi];
             if (b.finished) {
@@ -511,16 +606,14 @@ inline Result run_with_probs(Ctx* ctx, const float* prefill_logits, ReplayFn rep
                 continue;
             }
 
-            float* lg = replay_fn(ctx, b.tokens.data(), (int)b.tokens.size(), cfg.prompt_len);
-            if (!lg) {
+            if (logits[bi].empty()) {
                 b.finished = true;
                 continue;
             }
 
             std::vector<int> ids;
             std::vector<double> lps;
-            detail::top_k_log_softmax(lg, V, B, ids, lps);
-            std::free(lg);
+            detail::top_k_log_softmax(logits[bi].data(), V, B, ids, lps);
 
             for (size_t j = 0; j < ids.size(); j++) {
                 Cand c;

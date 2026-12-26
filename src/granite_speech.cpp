@@ -2207,6 +2207,16 @@ extern "C" void granite_speech_kv_reset(struct granite_speech_context* ctx) {
         ggml_backend_buffer_clear(ctx->kv_buf, 0);
 }
 
+extern "C" int granite_speech_kv_tensors(struct granite_speech_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
+}
+
 // ===========================================================================
 // Granite LLM graph (40 layers, GQA 16/4, μP multipliers)
 // ===========================================================================

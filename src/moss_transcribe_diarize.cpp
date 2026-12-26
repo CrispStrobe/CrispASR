@@ -13,6 +13,7 @@
 #include "core/win_compat.h"
 
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/logit_sampler.h"
 #include "core/repetition_penalty.h"
 
@@ -1511,16 +1512,17 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
     if (ctx->beam_size > 1 && ctx->temperature > 0.0f && ctx->params.verbosity >= 1)
         fprintf(stderr, "moss_diarize: beam search active; sampling settings ignored\n");
     if (ctx->beam_size > 1) {
-        auto replay = [&vocab](moss_diarize_context* c, const int32_t* toks, int n, int prompt_len) -> float* {
+        auto replay = [&vocab, n_prompt](moss_diarize_context* c, const int32_t* toks, int n, int n_past) -> float* {
             float* emb = moss_diarize_embed_tokens(c, toks, n);
             if (!emb)
                 return nullptr;
             int dummy = 0;
-            float* lg = moss_diarize_run_llm_kv(c, emb, n, prompt_len, &dummy, &vocab);
+            float* lg = moss_diarize_run_llm_kv(c, emb, n, n_past, &dummy, &vocab);
             std::free(emb);
-            // Each replay owns its generated suffix. Never penalize the audio prompt.
+            // The penalty counts the beam's whole text, also the words the cache held. Never the audio prompt.
+            const int shared = n_past - n_prompt;
             if (lg)
-                core_sampling::apply_repetition_penalty(lg, vocab, toks, n, c->repetition_penalty);
+                core_sampling::apply_repetition_penalty(lg, vocab, toks - shared, shared + n, c->repetition_penalty);
             return lg;
         };
         core_beam_decode::Config cfg;
@@ -1529,6 +1531,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
         cfg.vocab_size = vocab;
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         free(logits); // run_with_probs borrows the prefill buffer
         generated = std::move(br.tokens);

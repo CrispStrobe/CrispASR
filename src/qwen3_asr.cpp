@@ -2222,6 +2222,17 @@ extern "C" void qwen3_asr_kv_reset(qwen3_asr_context* ctx) {
         ctx->kv_n_used = 0;
 }
 
+extern "C" int qwen3_asr_kv_tensors(struct qwen3_asr_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    const int n = (int)ctx->kv_k_l.size();
+    for (int il = 0; il < n && 2 * il + 1 < cap; il++) {
+        out[2 * il] = ctx->kv_k_l[il];
+        out[2 * il + 1] = ctx->kv_v_l[il];
+    }
+    return 2 * n;
+}
+
 static float* qwen3_asr_run_llm_kv_impl(qwen3_asr_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                                         int* out_n_tokens, int* out_vocab_size, bool last_token_only) {
     if (!ctx || !inputs_embeds || n_tokens <= 0 || n_past < 0 ||

@@ -143,13 +143,14 @@ In this order. Other lanes stay with the sessions that hold them.
   only some are turned: fix it in the fork (`ggml_rope_cache_init` gets `ne0` where `n_dims` would
   do) and look for other models that turn only a part. (3) VoxCPM2's voice cloning encodes
   the reference with the old channel order. (4) CosyVoice 3's vocoder, a quarter of its time.
-- [ ] **CPU03 — All beams in one graph for more models.** Cohere Transcribe 2, M2M-100,
-  Opus-MT and MADLAD do it (`core_beam_decode::run_hf_batched`, `core/kv_slots.h`), FireRed
-  with a search of its own. All others take one beam by default, so this helps only with
-  `--beam-size`. First those that replay a beam's whole text for every word: Ark-ASR, FunASR,
-  Gemma 4, GLM-ASR, Higgs, Jais, MOSS-Audio, MOSS-Transcribe, Qwen3-ASR and Granite in the C
-  API, MADLAD on a GPU. **DoD:** same text as with one graph per beam on ten clips, time
-  before and after.
+- [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
+  MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
+  (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
+  Qwen3-ASR, Voxtral) decode one word per beam and step (HISTORY, 2026-12-26): they copy the
+  cache of the other words (`core_kv_slots::keep_words`), for caches in main memory. Open:
+  a cache on a GPU still replays the words two beams differ in; one graph for all beams,
+  as far as it is faster still, for a model somebody uses with `--beam-size`.
+  **DoD:** same text on ten clips, time before and after.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the

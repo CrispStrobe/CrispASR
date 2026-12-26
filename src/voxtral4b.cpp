@@ -1406,6 +1406,16 @@ extern "C" void voxtral4b_kv_reset(voxtral4b_context* ctx) {
         ggml_backend_buffer_clear(ctx->kv_buf, 0);
 }
 
+extern "C" int voxtral4b_kv_tensors(struct voxtral4b_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
+}
+
 // LLM forward with KV cache
 extern "C" float* voxtral4b_run_llm_kv(voxtral4b_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
                                        int* out_n_tokens, int* out_vocab_size) {
