@@ -222,7 +222,10 @@ and after:
   samples differ by at most one 16-bit step, `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` for the old order).
 - A take differs from the one the same seed gave before. Both flows amplify rounding: with the old code, scaling
   CosyVoice 3's input by 1 + 2e-7 moves its output by up to 0.7 of 15, as much as the new Mish does.
-- @@R2@@
+- Read back with Parakeet, plain against packed weights: CosyVoice 3 in German (four seeds) 2 and 3 errors in 408 words, in
+  English (one seed) none in 110 words; VoxCPM2 (one seed) none in 110 English and 88 German words. One German sentence is
+  left out there: the plain run lost it to the time limit, the packed run had no error in it.
+
 ## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for seven TTS models
 
 **Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,

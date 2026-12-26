@@ -543,10 +543,14 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
 
     // ---- pass 2: load tensor data via the shared helper ----
     core_gguf::WeightLoad wl;
-    const bool repack = parakeet_ffn_mode("repack") && core_cpu_backend::is_cpu(backend);
-    const bool loaded =
-        repack ? core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr, "parakeet.ffn", wl)
-               : core_gguf::load_weights(path, backend, "parakeet", wl);
+    // AMX is 10-15 % faster over the whole encoder, CPU_REPACK is not faster (HISTORY, 2026-12-26).
+    const bool repack = core_cpu_backend::is_cpu(backend) &&
+                        (parakeet_ffn_mode("repack") ||
+                         (!crispasr_env::get("CRISPASR_PARAKEET_FFN") &&
+                          !crispasr_env::get("CRISPASR_PARAKEET_ENCODER_BLAS") && core_gguf::amx_available()));
+    const bool loaded = repack ? core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr,
+                                                                "parakeet.ffn", wl, nullptr, true)
+                               : core_gguf::load_weights(path, backend, "parakeet", wl);
     if (!loaded)
         return false;
     model.ctx = wl.ctx;

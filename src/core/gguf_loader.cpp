@@ -1358,6 +1358,11 @@ static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
     return amx ? amx : find("CPU_REPACK");
 }
 
+bool amx_available() {
+    ggml_backend_buffer_type_t buft = repack_buft(true);
+    return buft && std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0;
+}
+
 // The AMX buffer type attaches its traits to every tensor and packs whatever
 // quantized weight it is given, but its supports_op() then refuses other shapes.
 // ggml would read the packed bytes as an ordinary tensor, so check the shape here.

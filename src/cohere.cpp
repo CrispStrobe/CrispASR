@@ -14,6 +14,7 @@
 #include "cohere-arch.h"
 #include "cohere_lang.h"
 #include "core/lid_probe.h"
+#include "core/fastconformer.h"
 #include "ggml.h"
 #include "ggml-cpp.h"
 #include "ggml-cpu.h"
@@ -487,6 +488,7 @@ struct cohere_model {
     // ggml bookkeeping
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the other weights if `buf` holds packed ones
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -634,43 +636,53 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
     ggml_set_input(mel);
 
     // --- Subsampling ---
-    // conv.0: [n_mels, T_mel, 1] -> [64, T/2, 256]
-    struct ggml_tensor* cur = ggml_conv_2d(ctx0, model.pre_conv0_w, mel, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(
-        ctx0, cur,
-        ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv0_b, 1, 1, model.pre_conv0_b->ne[0], 1), GGML_TYPE_F32));
-    cur = ggml_relu(ctx0, cur);
+    // [n_mels, T_mel] -> [W3*256, H3]
+    const bool cpu_ops = core_conformer::fc_cpu_ops(ctx->ggml_backend);
+    struct ggml_tensor* cur;
+    struct ggml_tensor* const convs[10] = {model.pre_conv0_w, model.pre_conv0_b, model.pre_conv2_w, model.pre_conv2_b,
+                                           model.pre_conv3_w, model.pre_conv3_b, model.pre_conv5_w, model.pre_conv5_b,
+                                           model.pre_conv6_w, model.pre_conv6_b};
+    if (cpu_ops && core_cpu_subsampling::supported(convs)) {
+        cur = core_cpu_subsampling::subsample(ctx0, mel, convs);
+    } else {
+        // conv.0: [n_mels, T_mel, 1] -> [64, T/2, 256]
+        cur = ggml_conv_2d(ctx0, model.pre_conv0_w, mel, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(ctx0, cur,
+                       ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv0_b, 1, 1, model.pre_conv0_b->ne[0], 1),
+                                 GGML_TYPE_F32));
+        cur = ggml_relu(ctx0, cur);
 
-    // conv.2: depthwise [64, T/2, 256] -> [32, T/4, 256]
-    cur = ggml_conv_2d_dw(ctx0, model.pre_conv2_w, cur, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(
-        ctx0, cur,
-        ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv2_b, 1, 1, model.pre_conv2_b->ne[0], 1), GGML_TYPE_F32));
-    // conv.3: pointwise [32, T/4, 256] -> [32, T/4, 256]
-    cur = ggml_conv_2d(ctx0, model.pre_conv3_w, cur, 1, 1, 0, 0, 1, 1);
-    cur = ggml_add(
-        ctx0, cur,
-        ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv3_b, 1, 1, model.pre_conv3_b->ne[0], 1), GGML_TYPE_F32));
-    cur = ggml_relu(ctx0, cur);
+        // conv.2: depthwise [64, T/2, 256] -> [32, T/4, 256]
+        cur = ggml_conv_2d_dw(ctx0, model.pre_conv2_w, cur, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(ctx0, cur,
+                       ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv2_b, 1, 1, model.pre_conv2_b->ne[0], 1),
+                                 GGML_TYPE_F32));
+        // conv.3: pointwise [32, T/4, 256] -> [32, T/4, 256]
+        cur = ggml_conv_2d(ctx0, model.pre_conv3_w, cur, 1, 1, 0, 0, 1, 1);
+        cur = ggml_add(ctx0, cur,
+                       ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv3_b, 1, 1, model.pre_conv3_b->ne[0], 1),
+                                 GGML_TYPE_F32));
+        cur = ggml_relu(ctx0, cur);
 
-    // conv.5: depthwise [32, T/4, 256] -> [16, T/8, 256]
-    cur = ggml_conv_2d_dw(ctx0, model.pre_conv5_w, cur, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(
-        ctx0, cur,
-        ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv5_b, 1, 1, model.pre_conv5_b->ne[0], 1), GGML_TYPE_F32));
-    // conv.6: pointwise [16, T/8, 256] -> [16, T/8, 256]
-    cur = ggml_conv_2d(ctx0, model.pre_conv6_w, cur, 1, 1, 0, 0, 1, 1);
-    cur = ggml_add(
-        ctx0, cur,
-        ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv6_b, 1, 1, model.pre_conv6_b->ne[0], 1), GGML_TYPE_F32));
-    cur = ggml_relu(ctx0, cur);
+        // conv.5: depthwise [32, T/4, 256] -> [16, T/8, 256]
+        cur = ggml_conv_2d_dw(ctx0, model.pre_conv5_w, cur, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(ctx0, cur,
+                       ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv5_b, 1, 1, model.pre_conv5_b->ne[0], 1),
+                                 GGML_TYPE_F32));
+        // conv.6: pointwise [16, T/8, 256] -> [16, T/8, 256]
+        cur = ggml_conv_2d(ctx0, model.pre_conv6_w, cur, 1, 1, 0, 0, 1, 1);
+        cur = ggml_add(ctx0, cur,
+                       ggml_cast(ctx0, ggml_reshape_4d(ctx0, model.pre_conv6_b, 1, 1, model.pre_conv6_b->ne[0], 1),
+                                 GGML_TYPE_F32));
+        cur = ggml_relu(ctx0, cur);
 
-    // Flatten: [W3, H3, 256] -> [W3, 256, H3] -> [W3*256, H3]
-    int H3 = cur->ne[1];
-    int W3 = cur->ne[0];
-    cur = ggml_cont(ctx0, ggml_permute(ctx0, cur, 0, 2, 1, 3)); // [W3, C, H3]
-    cur = ggml_reshape_2d(ctx0, cur, W3 * 256, H3);
+        // Flatten: [W3, H3, 256] -> [W3, 256, H3] -> [W3*256, H3]
+        const int H3 = (int)cur->ne[1], W3 = (int)cur->ne[0];
+        cur = ggml_cont(ctx0, ggml_permute(ctx0, cur, 0, 2, 1, 3)); // [W3, C, H3]
+        cur = ggml_reshape_2d(ctx0, cur, W3 * 256, H3);
+    }
     cohere_log_tensor("after_flatten", cur);
+    const int H3 = (int)cur->ne[1];
 
     // pre_out: [4096, H3] -> [d, H3]
     cur = ggml_add(ctx0, ggml_mul_mat(ctx0, model.pre_out_w, cur), model.pre_out_b);
@@ -708,32 +720,39 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
 
         struct ggml_tensor* R = ggml_mul_mat(ctx0, layer.attn_pos_w, pos_enc); // [d, 2T-1]
 
-        struct ggml_tensor* Q_u = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, layer.attn_pos_bias_u, d));
-        struct ggml_tensor* Q_v = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, layer.attn_pos_bias_v, d));
+        struct ggml_tensor* attn_out;
+        if (cpu_ops) {
+            attn_out = core_cpu_relpos::attention(ctx0, Q, ggml_reshape_3d(ctx0, K, head_dim, n_heads, T),
+                                                  ggml_reshape_3d(ctx0, V, head_dim, n_heads, T), R,
+                                                  layer.attn_pos_bias_u, layer.attn_pos_bias_v, nullptr);
+        } else {
+            struct ggml_tensor* Q_u = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, layer.attn_pos_bias_u, d));
+            struct ggml_tensor* Q_v = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, layer.attn_pos_bias_v, d));
 
-        Q_u = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_u, head_dim, n_heads, T), 0, 2, 1, 3);     // [hd, T, H]
-        Q_v = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_v, head_dim, n_heads, T), 0, 2, 1, 3);     // [hd, T, H]
-        K = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K, head_dim, n_heads, T), 0, 2, 1, 3);         // [hd, T, H]
-        R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3); // [hd, 2T-1, H]
+            Q_u = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_u, head_dim, n_heads, T), 0, 2, 1, 3);     // [hd, T, H]
+            Q_v = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_v, head_dim, n_heads, T), 0, 2, 1, 3);     // [hd, T, H]
+            K = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K, head_dim, n_heads, T), 0, 2, 1, 3);         // [hd, T, H]
+            R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3); // [hd, 2T-1, H]
 
-        // Q_u / Q_v are src1 of mul_mat — CPU kernel handles non-contiguous src1 natively.
-        // K and R are src0 and must be contiguous (ggml_mul_mat asserts nb[0]==element_size and !transposed).
-        struct ggml_tensor* AC = ggml_mul_mat(ctx0, ggml_cont(ctx0, K), Q_u);     // [T, T, H]
-        struct ggml_tensor* BD_raw = ggml_mul_mat(ctx0, ggml_cont(ctx0, R), Q_v); // [2T-1, T, H]
+            // Q_u / Q_v are src1 of mul_mat — CPU kernel handles non-contiguous src1 natively.
+            // K and R are src0 and must be contiguous (ggml_mul_mat asserts nb[0]==element_size and !transposed).
+            struct ggml_tensor* AC = ggml_mul_mat(ctx0, ggml_cont(ctx0, K), Q_u);     // [T, T, H]
+            struct ggml_tensor* BD_raw = ggml_mul_mat(ctx0, ggml_cont(ctx0, R), Q_v); // [2T-1, T, H]
 
-        struct ggml_tensor* BD = cohere_rel_shift(ctx0, BD_raw); // [T, T, H]
+            struct ggml_tensor* BD = cohere_rel_shift(ctx0, BD_raw); // [T, T, H]
 
-        struct ggml_tensor* scores = ggml_add_inplace(ctx0, AC, BD);
-        scores = ggml_scale_inplace(ctx0, scores, 1.0f / sqrtf((float)head_dim));
-        scores = ggml_soft_max_inplace(ctx0, scores);
+            struct ggml_tensor* scores = ggml_add_inplace(ctx0, AC, BD);
+            scores = ggml_scale_inplace(ctx0, scores, 1.0f / sqrtf((float)head_dim));
+            scores = ggml_soft_max_inplace(ctx0, scores);
 
-        struct ggml_tensor* V_reshaped = ggml_reshape_3d(ctx0, V, head_dim, n_heads, T);
+            struct ggml_tensor* V_reshaped = ggml_reshape_3d(ctx0, V, head_dim, n_heads, T);
 
-        // V_trans is transposed (nb[0] > nb[1]) so ggml_cont is required before mul_mat.
-        struct ggml_tensor* V_trans = ggml_permute(ctx0, V_reshaped, 1, 2, 0, 3);            // [T, hd, H]
-        struct ggml_tensor* attn_out = ggml_mul_mat(ctx0, ggml_cont(ctx0, V_trans), scores); // [hd, T, H]
+            // V_trans is transposed (nb[0] > nb[1]) so ggml_cont is required before mul_mat.
+            struct ggml_tensor* V_trans = ggml_permute(ctx0, V_reshaped, 1, 2, 0, 3); // [T, hd, H]
+            attn_out = ggml_mul_mat(ctx0, ggml_cont(ctx0, V_trans), scores);          // [hd, T, H]
 
-        attn_out = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, attn_out, 0, 2, 1, 3)), d, T);
+            attn_out = ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, attn_out, 0, 2, 1, 3)), d, T);
+        }
 
         attn_out = ggml_add(ctx0, ggml_mul_mat(ctx0, layer.attn_out_w, attn_out), layer.attn_out_b);
         cur = ggml_add(ctx0, inpAtn, attn_out);
@@ -1227,11 +1246,22 @@ static bool cohere_load_model(cohere_model& model, cohere_vocab& vocab, const ch
     // Second pass: tensor data via shared helper
     {
         core_gguf::WeightLoad wl;
-        if (!core_gguf::load_weights(path, backend, "cohere", wl)) {
+        // The matrices of the encoder in AMX's layout, if the CPU has it.
+        const auto is_encoder_matrix = [](const char* name, void*) {
+            const std::string n = name;
+            return n.compare(0, 8, "enc.blk.") == 0 &&
+                   (n.find(".ff") != std::string::npos || n.find(".attn.") != std::string::npos) &&
+                   n.find("norm") == std::string::npos && n.size() > 7 && n.compare(n.size() - 7, 7, ".weight") == 0;
+        };
+        const bool loaded =
+            core_cpu_backend::is_cpu(backend) && core_gguf::amx_available()
+                ? core_gguf::load_weights_repack(path, backend, is_encoder_matrix, nullptr, "cohere", wl, nullptr, true)
+                : core_gguf::load_weights(path, backend, "cohere", wl);
+        if (!loaded)
             return false;
-        }
         model.ctx = wl.ctx;
         model.buf = wl.buf;
+        model.buf_plain = wl.buf_cpu;
         model.tensors = std::move(wl.tensors);
 
         struct ggml_tensor* tp = model.tensors["enc.proj.weight"];
@@ -2113,6 +2143,8 @@ void cohere_free(struct cohere_context* ctx) {
         ggml_backend_buffer_free(ctx->kv_buf);
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->ggml_backend)
         ggml_backend_free(ctx->ggml_backend);
     if (ctx->ggml_backend_cpu && ctx->ggml_backend_cpu != ctx->ggml_backend)
@@ -2997,7 +3029,9 @@ struct cohere_result* cohere_transcribe_ex(struct cohere_context* ctx, const flo
     } // end else (greedy path)
 
     // Snapshot memory
-    perf.mem_model_buf = ctx->model.buf ? ggml_backend_buffer_get_size(ctx->model.buf) : 0;
+    perf.mem_model_buf = 0;
+    for (ggml_backend_buffer_t b : {ctx->model.buf, ctx->model.buf_plain})
+        perf.mem_model_buf += b ? ggml_backend_buffer_get_size(b) : 0;
     perf.mem_kv_buf = (ctx->kv_k && ctx->kv_k->buffer) ? ggml_backend_buffer_get_size(ctx->kv_k->buffer) : 0;
     perf.mem_compute_meta = ctx->compute_meta.size();
     perf.t_total_us = ggml_time_us() - t_total_start;
