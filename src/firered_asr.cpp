@@ -1344,7 +1344,8 @@ static void hybrid_encoder(const float* subsampled, int T, int flat_dim, firered
     // CRISPASR_FIRERED_GGML_ATTN=1 forces in-graph regardless of size.
     const int ggml_attn_mode = firered_ggml_attn_mode();
     bool ggml_attn = (ggml_attn_mode != 0);
-    if (ggml_attn_mode == 2) {
+    const bool cpu_op = ggml_attn && core_conformer::fc_cpu_ops(sctx->backend); // no [T,T,nh] scores
+    if (ggml_attn_mode == 2 && !cpu_op) {
         const size_t score_elems = (size_t)T * T * nh;
         const size_t kMaxScoreElems = 64ull * 1024 * 1024; // ~256 MB/tensor @ f32
         if (score_elems > kMaxScoreElems) {
@@ -1465,7 +1466,14 @@ static void hybrid_encoder(const float* subsampled, int T, int flat_dim, firered
             //   attn = softmax((AC + BD)·scale) · V
             // rel_shift reproduces the CPU pos_idx = T-1-tq+tk (= T-1+k-q); see
             // core/fastconformer.h. Runs on the active backend (GPU offload).
-            if (ggml_attn) {
+            if (cpu_op) {
+                ggml_tensor* attn = core_cpu_relpos::attention(ctx0, q, ggml_reshape_3d(ctx0, k, hd, nh, T),
+                                                               ggml_reshape_3d(ctx0, v, hd, nh, T), p,
+                                                               b.mhsa.pos_bias_u, b.mhsa.pos_bias_v, nullptr);
+                ggml_set_name(attn, "attn_out");
+                ggml_set_output(attn);
+                ggml_build_forward_expand(gf, attn);
+            } else if (ggml_attn) {
                 const float attn_scale = 1.0f / sqrtf((float)hd);
                 // pos_bias_u/v are stored F16 in the GGUF; q is F32 → cast the
                 // biases so the broadcast add is a supported same-type op (CPU

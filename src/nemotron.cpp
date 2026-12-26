@@ -1254,41 +1254,48 @@ static ggml_tensor* nemotron_build_block(ggml_context* ctx0, ggml_tensor* cur, g
     ggml_tensor* V = mm_bias(e.attn_v_w, x, e.attn_v_b);
     ggml_tensor* R = ggml_mul_mat(ctx0, e.attn_pos_w, pos_enc);
 
-    ggml_tensor* Q_u = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_u, d));
-    ggml_tensor* Q_v = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_v, d));
-
-    Q_u = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_u, head_dim, n_heads, T), 0, 2, 1, 3);
-    Q_v = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_v, head_dim, n_heads, T), 0, 2, 1, 3);
-    K_ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K_, head_dim, n_heads, T), 0, 2, 1, 3);
-    R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3);
-
-    ggml_tensor* BD_raw = ggml_mul_mat(ctx0, ggml_cont(ctx0, R), Q_v);
-    ggml_tensor* BD = core_conformer::rel_shift(ctx0, BD_raw);
-
-    const float scale = 1.0f / sqrtf((float)head_dim);
-    ggml_tensor* BD_c = ggml_cont(ctx0, BD);
-    ggml_tensor* BD_scaled = ggml_scale(ctx0, BD_c, scale);
-
-    // Additive attention bias in F32 = scale*BD [+ window -inf mask]. The manual
-    // SDPA adds this directly; the fused path casts it to F16 internally.
-    ggml_tensor* attn_bias_f32;
-    if (window_mask) {
-        // window_mask is (T, T) F16 with -inf outside the window, 0 inside.
-        // BD_scaled is (T, T, n_heads) F32; broadcast the window mask over heads.
-        ggml_tensor* wm_f32 = ggml_cast(ctx0, window_mask, GGML_TYPE_F32);
-        ggml_tensor* wm_3d = ggml_reshape_3d(ctx0, wm_f32, T, T, 1);
-        attn_bias_f32 =
-            ggml_add(ctx0, BD_scaled, ggml_repeat(ctx0, wm_3d, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, T, T, n_heads)));
+    ggml_tensor* attn_out;
+    if (p.cpu_attn && !core_sdpa::flash_enabled("CRISPASR_NEMOTRON_FLASH")) {
+        attn_out = core_cpu_relpos::attention(
+            ctx0, Q, ggml_reshape_3d(ctx0, K_, head_dim, n_heads, T), ggml_reshape_3d(ctx0, V, head_dim, n_heads, T), R,
+            e.pos_bias_u, e.pos_bias_v, window_mask ? ggml_cast(ctx0, window_mask, GGML_TYPE_F32) : nullptr);
     } else {
-        attn_bias_f32 = BD_scaled;
+        ggml_tensor* Q_u = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_u, d));
+        ggml_tensor* Q_v = ggml_add(ctx0, Q, ggml_reshape_1d(ctx0, e.pos_bias_v, d));
+
+        Q_u = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_u, head_dim, n_heads, T), 0, 2, 1, 3);
+        Q_v = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q_v, head_dim, n_heads, T), 0, 2, 1, 3);
+        K_ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K_, head_dim, n_heads, T), 0, 2, 1, 3);
+        R = ggml_permute(ctx0, ggml_reshape_3d(ctx0, R, head_dim, n_heads, 2 * T - 1), 0, 2, 1, 3);
+
+        ggml_tensor* BD_raw = ggml_mul_mat(ctx0, ggml_cont(ctx0, R), Q_v);
+        ggml_tensor* BD = core_conformer::rel_shift(ctx0, BD_raw);
+
+        const float scale = 1.0f / sqrtf((float)head_dim);
+        ggml_tensor* BD_c = ggml_cont(ctx0, BD);
+        ggml_tensor* BD_scaled = ggml_scale(ctx0, BD_c, scale);
+
+        // Additive attention bias in F32 = scale*BD [+ window -inf mask]. The manual
+        // SDPA adds this directly; the fused path casts it to F16 internally.
+        ggml_tensor* attn_bias_f32;
+        if (window_mask) {
+            // window_mask is (T, T) F16 with -inf outside the window, 0 inside.
+            // BD_scaled is (T, T, n_heads) F32; broadcast the window mask over heads.
+            ggml_tensor* wm_f32 = ggml_cast(ctx0, window_mask, GGML_TYPE_F32);
+            ggml_tensor* wm_3d = ggml_reshape_3d(ctx0, wm_f32, T, T, 1);
+            attn_bias_f32 = ggml_add(ctx0, BD_scaled,
+                                     ggml_repeat(ctx0, wm_3d, ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, T, T, n_heads)));
+        } else {
+            attn_bias_f32 = BD_scaled;
+        }
+
+        // Keep Q/K/V as permuted views; the fused path consumes this layout directly
+        // and the manual path conts them internally.
+        ggml_tensor* V_ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, V, head_dim, n_heads, T), 0, 2, 1, 3);
+
+        attn_out = core_sdpa::attn(ctx0, Q_u, K_, V_, attn_bias_f32, d, T, scale,
+                                   core_sdpa::flash_enabled("CRISPASR_NEMOTRON_FLASH"));
     }
-
-    // Keep Q/K/V as permuted views; the fused path consumes this layout directly
-    // and the manual path conts them internally.
-    ggml_tensor* V_ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, V, head_dim, n_heads, T), 0, 2, 1, 3);
-
-    ggml_tensor* attn_out = core_sdpa::attn(ctx0, Q_u, K_, V_, attn_bias_f32, d, T, scale,
-                                            core_sdpa::flash_enabled("CRISPASR_NEMOTRON_FLASH"));
 
     attn_out = mm_bias(e.attn_out_w, attn_out, e.attn_out_b);
     cur = ggml_add(ctx0, inpAttn, attn_out);
@@ -1399,6 +1406,7 @@ static ggml_cgraph* nemotron_build_graph_encoder(nemotron_context* ctx, int T_me
     bp.head_dim = (int)hp.head_dim;
     bp.K = (int)hp.conv_kernel;
     bp.ln_eps = kLayerNormEps;
+    bp.cpu_attn = core_conformer::fc_cpu_ops(ctx->backend);
 
     for (uint32_t il = 0; il < hp.n_layers; il++) {
         cur = nemotron_build_block(ctx0, cur, pos_enc, T, m.enc[il], bp, window_mask_t);
@@ -1554,6 +1562,7 @@ static bool nemotron_run_encoder_chunked(nemotron_context* ctx, const float* pre
     bp.head_dim = (int)hp.head_dim;
     bp.K = K;
     bp.ln_eps = kLayerNormEps;
+    bp.cpu_attn = core_conformer::fc_cpu_ops(ctx->backend);
 
     // Streaming graph cache keyed by (layer, T_new, T_cache).
     // Uses nemotron_build_block_streaming: FFN1 on new only, Q from new,

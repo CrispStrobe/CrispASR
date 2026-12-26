@@ -17,6 +17,18 @@ parakeet-tdt-0.6b-v3 Q4_K on 4 vCPUs with AVX-512, the whole command:
 The texts are the same but for one comma in the five minutes. The operations are in every model with `core/fastconformer.h`'s
 blocks: Parakeet, Canary, Canary-CTC, Canary-Qwen, LFM2-Audio. `CRISPASR_FC_CPU_OPS=0` keeps the old graph.
 
+The same attention in the models with a copy of the block. They split long audio themselves, so the table was smaller:
+
+| Q4_K, 60 s of audio | before | after |
+|---|---|---|
+| Cohere Transcribe | 12.3 s | 8.3 s (with the matrices packed for AMX; 10.1 s without) |
+| Nemotron 3.5 ASR | 5.1 s, 300 s: 23.8 s | 4.8 s, 300 s: 20.0 s |
+| FireRedASR 2 | 31.4 s | 27.7 s (the decoder is what remains) |
+
+Parakeet packs its feed-forward matrices for AMX too (the encoder 10-15 % faster), on other CPUs neither does: `CPU_REPACK` was
+not faster. Nemotron's text differs in punctuation and once in two words. That is rounding: the old graph with its input
+scaled by 1 + 2e-7 moves the encoder's output as much (1.2 % of its size, either way) and loses the same two words.
+
 ## 2026-12-26 — Supertonic: the text encoder 15 times as fast on a CPU
 
 9.8 s of speech on 4 vCPUs: 2.75 to 1.85 s. The text encoder (290 to 20 ms) multiplies with `core/cpu_linear.h` and

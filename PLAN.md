@@ -210,9 +210,9 @@ In this order. Other lanes stay with the sessions that hold them.
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26).
-  Open: the copies in Cohere Transcribe, Nemotron and FireRedASR; then the memory estimate that
-  decides when Parakeet splits long audio, which still counts the old tables. **DoD:** time and peak memory at 11, 60 and 300 s
-  before and after, texts compared.
+  and in Cohere Transcribe, Nemotron and FireRedASR. Open: FireRedASR's decoder; the memory estimate that
+  decides when Parakeet splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
+  back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
   `core/hifigan.h`, MeanVC 2 and Mel-Band RoFormer (HISTORY, 2026-12-26). Open: RVC (the convolution as an
