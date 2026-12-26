@@ -116,6 +116,111 @@ static void check_word_timestamps() {
     GGML_ASSERT(words[1].t0 == 0.08 && words[1].t1 == 0.09);
     for (bool refine : {false, true})
         GGML_ASSERT(!align("a b", 4, refine) && words.empty() && !error.empty());
+
+    // The best path takes 'a' from one utterance and 'b' from another.
+    auto blanks = [](int frames) {
+        std::vector<float> logits(frames * 3, -20.f);
+        for (int t = 0; t < frames; ++t)
+            logits[3 * t + 2] = 0;
+        return logits;
+    };
+    auto gap = [&](int frames, float early_b, float late_a, float peak = 6.f) {
+        auto logits = blanks(frames);
+        logits[0] = logits[3 * (frames - 1) + 1] = peak;
+        logits[3 * 1 + 1] = early_b;
+        logits[3 * (frames - 2)] = late_a;
+        return logits;
+    };
+    auto check = [&](const char* text, const std::vector<float>& logits, double start, double end) {
+        const int frames = (int)logits.size() / 3;
+        for (bool refine : {false, true}) {
+            error.clear();
+            GGML_ASSERT(align_words(&c, text, "en", nullptr, frames * 8, logits, std::vector<float>(16 * frames),
+                                    frames, refine, words, error));
+            GGML_ASSERT(error.empty() && words.size() == 1 && words[0].word == text);
+            GGML_ASSERT(words[0].t0 == start && words[0].t1 == end);
+        }
+    };
+    const auto late = gap(20, -8, -2);
+    check("ab", late, 1.44, 1.60);
+    check("ab", gap(20, -2, -8), 0.00, 0.16);
+    check("ab", gap(20, -8, -8), 0.00, 1.60); // tie
+    // One supported label is insufficient when the whole path loses to blank.
+    check("ab", gap(20, -18, -14), 0.00, 1.60);
+    check("ab", gap(20, -14, -18), 0.00, 1.60);
+    check("ab", gap(20, -12, -6), 0.00, 1.60); // winning path ties blank
+    check("ab", gap(20, -6, -12), 0.00, 1.60);
+    // If both paths beat blank, only a unique complete match can disambiguate them.
+    check("ab", gap(20, -4, -2), 0.00, 1.60);
+    check("ab", gap(20, 1, 2), 0.00, 1.60);
+    check("ab", gap(20, -4, 2), 1.44, 1.60);
+    check("ab", gap(20, 2, -4), 0.00, 0.16);
+    check("ab", gap(20, -8, -2, -1), 0.00, 1.60); // blank wins everywhere
+    check("ab", gap(14, -8, -2), 0.00, 1.12);     // exactly two windows
+    check("ab", gap(16, -8, -2), 0.00, 1.28);     // complete paths' windows touch
+    check("ab", gap(17, -8, -2), 1.20, 1.36);     // one frame between windows
+    auto repeated = gap(20, -8, -2);
+    repeated[3 * 19] = 6;
+    repeated[3 * 17] = -1;
+    check("aa", repeated, 1.36, 1.60); // frame 18 must be blank
+    auto multiple = gap(29, -8, -2);
+    multiple[3 * 14 + 1] = 6;
+    multiple[3 * 28] = 6;
+    check("aba", multiple, 0.00, 2.32);
+
+    GGML_ASSERT(align_words(&c, "a b", "en", nullptr, 160, late, {}, 20, false, words, error));
+    GGML_ASSERT(words.size() == 2 && words[0].t1 == 0.08 && words[1].t0 == 1.52);
+    std::vector<float> wb(320, -10.f);
+    wb[145] = wb[160 + 158] = 10;
+    GGML_ASSERT(align_words(&c, "ab", "en", nullptr, 160, late, wb, 20, true, words, error));
+    GGML_ASSERT(words.size() == 1 && words[0].t0 == 1.45 && words[0].t1 == 1.58);
+
+    // Reusing an output vector must not carry corrections into a later call.
+    for (bool refine : {false, true}) {
+        std::vector<std::pair<int, int>> deferred{{144, 160}};
+        error.clear();
+        GGML_ASSERT(align_words(&c, "a b", "en", nullptr, 160, late, wb, 20, refine, words, error, &deferred));
+        GGML_ASSERT(deferred.empty() && words.size() == 2 && error.empty());
+        deferred = {{144, 160}};
+        GGML_ASSERT(align_words(&c, "", "en", nullptr, 160, late, wb, 20, refine, words, error, &deferred));
+        GGML_ASSERT(deferred.empty() && words.empty() && error.empty());
+        deferred = {{144, 160}};
+        GGML_ASSERT(!align_words(&c, "a a a", "en", nullptr, 16, std::vector<float>(6), std::vector<float>(32), 2,
+                                 refine, words, error, &deferred));
+        GGML_ASSERT(deferred.empty() && words.empty() && !error.empty());
+    }
+
+    // Both chunks decode the same two words but favor opposite ends of
+    // the first one. Timestamp recovery must not change the splice.
+    auto piece = [&](int offset, int seconds, int first, bool early, bool refine) {
+        decoded_piece p{100 * seconds, "ab a", {0, 1, 2, 0, 1}, {-1, -2, -3, -4, -5}, {}, ""};
+        p.a = offset * c.m.hp.sample_rate;
+        p.b = (offset + seconds) * c.m.hp.sample_rate;
+        const int frames = (p.frames + 7) / 8;
+        auto logits = blanks(frames);
+        auto ab = early ? gap(33, -2, -8) : gap(33, -8, -2);
+        std::copy(ab.begin(), ab.end(), logits.begin() + 3 * first);
+        logits[3 * (first + 34)] = 6;
+        GGML_ASSERT(align_words(&c, p.text, "en", nullptr, p.frames, logits, std::vector<float>(2 * p.frames), frames,
+                                refine, p.words, p.align_error, &p.deferred));
+        return p;
+    };
+    for (bool refine : {false, true})
+        for (bool early : {false, true}) {
+            auto prev = piece(0, 30, 329, early, refine);
+            auto next = piece(26, 35, 4, !early, refine);
+            prev.lp[1] = -9;
+            const auto ids = next.ids;
+            const auto lp = next.lp;
+            GGML_ASSERT(stitch_overlap(c.m, prev, next, false));
+            auto* r = assemble_result(c.m.hp, {{prev, next}}, "en", true, true);
+            GGML_ASSERT(r && std::string(r->text) == "ab a" && r->n_words == 2 && r->n_tokens == 5);
+            GGML_ASSERT(std::equal(ids.begin(), ids.end(), r->tokens) &&
+                        std::equal(lp.begin(), lp.end(), r->token_logprobs));
+            GGML_ASSERT(r->words[0].t0 == (early ? 28.80f : 26.32f) && r->words[0].t1 == (early ? 28.96f : 26.48f));
+            GGML_ASSERT(r->words[1].t0 == 29.04f && r->words[1].t1 == 29.12f);
+            cohere_v2_result_free(r);
+        }
 }
 
 // Zero weights give deterministic token 0 on every step. Use the subsampler,
@@ -195,28 +300,77 @@ static void check_batch_order() {
 
 static void check_overlap_merge() {
     model m;
-    m.vocab = {"\xE2\x96\x81wir", "\xE2\x96\x81in", "\xE2\x96\x81" "einem", "\xE2\x96\x81Netzwerk", ".", ",",
-               "\xE2\x96\x81" "das", "\xE2\x96\x81" "hie\xC3\x9F", "\xE2\x96\x81ja", "\xE2\x96\x81heute"};
+    m.vocab = {"\xE2\x96\x81wir",
+               "\xE2\x96\x81in",
+               "\xE2\x96\x81"
+               "einem",
+               "\xE2\x96\x81Netzwerk",
+               ".",
+               ",",
+               "\xE2\x96\x81"
+               "das",
+               "\xE2\x96\x81"
+               "hie\xC3\x9F",
+               "\xE2\x96\x81ja",
+               "\xE2\x96\x81heute"};
     const int sr = m.hp.sample_rate;
-    decoded_piece a{3500, "wir in einem Netzwerk.", {0, 1, 2, 3, 4}, {-1, -2, -3, -4, -5},
+    decoded_piece a{3500,
+                    "wir in einem Netzwerk.",
+                    {0, 1, 2, 3, 4},
+                    {-1, -2, -3, -4, -5},
                     {{"wir", 30.0, 30.5}, {"in", 31.5, 31.7}, {"einem", 32.6, 32.8}, {"Netzwerk.", 33.6, 34.0}},
-                    "", 0, 35 * sr};
-    decoded_piece b{3500, "in einem Netzwerk, das hie\xC3\x9F", {1, 2, 3, 5, 6, 7}, {-2, -3, -4, -5, -6, -7},
-                    {{"in", 0.5, 0.7}, {"einem", 1.6, 1.8}, {"Netzwerk,", 2.6, 3.0}, {"das", 4.2, 4.4},
-                     {"hie\xC3\x9F", 4.5, 4.8}}, "", 31 * sr, 66 * sr};
+                    "",
+                    0,
+                    35 * sr};
+    decoded_piece b{
+        3500,
+        "in einem Netzwerk, das hie\xC3\x9F",
+        {1, 2, 3, 5, 6, 7},
+        {-2, -3, -4, -5, -6, -7},
+        {{"in", 0.5, 0.7}, {"einem", 1.6, 1.8}, {"Netzwerk,", 2.6, 3.0}, {"das", 4.2, 4.4}, {"hie\xC3\x9F", 4.5, 4.8}},
+        "",
+        31 * sr,
+        66 * sr};
+    b.deferred.resize(b.words.size());
+    b.deferred[2] = {270, 310}; // follows "Netzwerk," through the splice, capped at its original end
+    auto clipped_a = a, clipped_b = b;
+    clipped_a.words[1].t1 = 32.7;
+    clipped_a.deferred.resize(clipped_a.words.size());
+    clipped_a.deferred[1] = {3265, 3270}; // entirely beyond the splice-shortened end
+    clipped_a.deferred[2] = {3270, 3280}; // discarded with the previous chunk's suffix
     GGML_ASSERT(stitch_overlap(m, a, b, false));
     GGML_ASSERT(a.text == "wir in" && b.text == "einem Netzwerk, das hie\xC3\x9F");
     auto* r = assemble_result(m.hp, {{a, b}}, "de", true, true);
     GGML_ASSERT(r && std::string(r->text) == "wir in einem Netzwerk, das hie\xC3\x9F");
     GGML_ASSERT(r->n_words == 6 && r->words[2].t0 == 32.6f && r->words[4].t0 == 35.2f);
+    GGML_ASSERT(r->words[3].t0 == 33.7f && r->words[3].t1 == 34.f);
     GGML_ASSERT(r->n_tokens == 7 && r->tokens[4] == 5 && r->token_logprobs[4] == -5.f);
+    GGML_ASSERT(stitch_overlap(m, clipped_a, clipped_b, false));
+    GGML_ASSERT(clipped_a.words.back().t1 == 32.6 && clipped_a.deferred.size() == clipped_a.words.size());
+    auto* clipped = assemble_result(m.hp, {{clipped_a, clipped_b}}, "de", true, true);
+    GGML_ASSERT(clipped && std::string(clipped->text) == r->text && clipped->n_words == r->n_words &&
+                clipped->n_tokens == r->n_tokens);
+    GGML_ASSERT(std::equal(r->tokens, r->tokens + r->n_tokens, clipped->tokens) &&
+                std::equal(r->token_logprobs, r->token_logprobs + r->n_tokens, clipped->token_logprobs));
+    GGML_ASSERT(clipped->words[1].t0 == 31.5f && clipped->words[1].t1 == 32.6f);
+    for (int i = 0; i < clipped->n_words; ++i) {
+        GGML_ASSERT(clipped->words[i].t0 < clipped->words[i].t1);
+        if (i != 1)
+            GGML_ASSERT(clipped->words[i].t0 == r->words[i].t0 && clipped->words[i].t1 == r->words[i].t1);
+    }
+    cohere_v2_result_free(clipped);
     cohere_v2_result_free(r);
 
     // Two instances of the same word are distinguished by their times.
-    a = {3500, "ja ja heute", {8, 8, 9}, {-1, -1, -1},
-         {{"ja", 31.3, 31.5}, {"ja", 32.1, 32.3}, {"heute", 33.1, 33.4}}, "", 0, 35 * sr};
-    b = {3500, "ja heute", {8, 9}, {-1, -1},
-         {{"ja", 1.1, 1.3}, {"heute", 2.1, 2.4}}, "", 31 * sr, 66 * sr};
+    a = {3500,
+         "ja ja heute",
+         {8, 8, 9},
+         {-1, -1, -1},
+         {{"ja", 31.3, 31.5}, {"ja", 32.1, 32.3}, {"heute", 33.1, 33.4}},
+         "",
+         0,
+         35 * sr};
+    b = {3500, "ja heute", {8, 9}, {-1, -1}, {{"ja", 1.1, 1.3}, {"heute", 2.1, 2.4}}, "", 31 * sr, 66 * sr};
     GGML_ASSERT(stitch_overlap(m, a, b, false));
     GGML_ASSERT(a.text + " " + b.text == "ja ja heute");
 

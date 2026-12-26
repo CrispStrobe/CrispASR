@@ -357,3 +357,109 @@ TEST_CASE("#771 CJK-only segments keep their rules", "[unit][output][issue-771]"
     const auto cues = crispasr_make_disp_segments({seg}, 0, true);
     CHECK(cues.size() >= 2);
 }
+
+TEST_CASE("#771 --no-split-cjk preserves incomplete alignment text and digits", "[unit][output][issue-771]") {
+    crispasr_segment seg;
+    seg.text = "寿司を100個。";
+    seg.t1 = 220;
+    seg.speaker = "speaker_1";
+    seg.words = {{"司", 100, 120}, {"を", 120, 140}, {"1", 140, 160}, {"00", 160, 180}, {"個", 180, 200}};
+
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, false);
+    REQUIRE(cues.size() == 1);
+    CHECK(cues[0].text == seg.text);
+    CHECK(cues[0].t0 == 0);
+    CHECK(cues[0].t1 == 200);
+    CHECK(cues[0].speaker == seg.speaker);
+}
+
+TEST_CASE("#771 --no-split-cjk retains local anchors across mixed sentences", "[unit][output][issue-771]") {
+    crispasr_segment seg;
+    seg.text = "Sushi is ready. 寿司を100個。 Tea is ready.";
+    seg.t1 = 70000;
+    seg.words = {{"Sushi is ready", 100, 250}, {"司を100個", 28618, 28762}, {"Tea is ready", 56866, 57000}};
+
+    const auto cues = crispasr_make_disp_segments({seg}, 0, true, false);
+    REQUIRE(cues.size() == 3);
+    CHECK(cues[0].text == "Sushi is ready.");
+    CHECK(cues[1].text == "寿司を100個。");
+    CHECK(cues[2].text == "Tea is ready.");
+    CHECK(cues[0].t0 == 100);
+    CHECK(cues[0].t1 == 250);
+    CHECK(cues[1].t1 == 28762);
+    CHECK(cues[2].t0 == 56866);
+    CHECK(cues[2].t1 == 57000);
+}
+
+TEST_CASE("#771 CJK opt-outs control automatic breaks independently", "[unit][output][issue-771]") {
+    crispasr_segment seg;
+    int64_t t = 100;
+    for (int i = 0; i < 50; ++i) {
+        if (i == 30)
+            t += 150; // measured silence, independent of the character target
+        seg.text += "文";
+        seg.words.push_back({"文", t, t + 20});
+        t += 20;
+        if (i == 24)
+            seg.text += "、";
+    }
+    seg.text += "。";
+    seg.t1 = t + 100;
+
+    const auto no_cjk = crispasr_make_disp_segments({seg}, 0, true, false);
+    REQUIRE(no_cjk.size() == 1);
+    CHECK(no_cjk[0].text == seg.text);
+    CHECK(no_cjk[0].t0 == 100);
+    CHECK(no_cjk[0].t1 == t);
+
+    const auto no_length = crispasr_make_disp_segments({seg}, 0, true, true, false);
+    REQUIRE(no_length.size() >= 2);
+    CHECK(joined(no_length) == seg.text);
+    for (const auto& cue : no_length)
+        CHECK(cue.t1 - cue.t0 <= 800);
+}
+
+TEST_CASE("#771 --no-split-cjk retains explicit length limits and original text", "[unit][output][issue-771]") {
+    crispasr_segment seg;
+    seg.text = "寿司を100個注文します";
+    seg.t1 = 350;
+    seg.words = {{"司", 100, 120}, {"を", 120, 140}, {"100", 140, 170}, {"個", 170, 190}, {"注文します", 190, 300}};
+    for (const bool split_on_punct : {false, true}) {
+        const auto cues = crispasr_make_disp_segments({seg}, 5, split_on_punct, false);
+        CHECK(joined(cues) == seg.text);
+        for (const auto& cue : cues) {
+            CHECK(characters(cue.text) <= 5);
+            CHECK(cue.t1 > cue.t0);
+        }
+    }
+}
+
+TEST_CASE("#771 mixed Latin sentences ignore CJK duration and silence defaults", "[unit][output][issue-771]") {
+    auto seg = mixed_segment();
+    int64_t t = 1104, english_end = 0;
+    for (auto& word : seg.words) {
+        word.t0 = t;
+        t += core_transcript::has_unspaced_cjk(word.text) ? 12 : 60;
+        word.t1 = t;
+        if (word.text == "pay.")
+            english_end = t;
+        if (word.text == "the")
+            t += 150; // Latin pause must not activate CJK silence splitting.
+    }
+    seg.t1 = t;
+    const std::string english = "On previous servers, when I would go to the mechanics, I would never pay.";
+    const std::string french = "Je suis allé au marché ce matin pour acheter des fruits et des légumes frais.";
+
+    const auto timed = crispasr_make_disp_segments({seg}, 0, true);
+    REQUIRE(!timed.empty());
+    CHECK(timed[0].text == english);
+    CHECK(timed[0].t0 == 1104);
+    CHECK(timed[0].t1 == english_end);
+    CHECK(timed[0].t1 - timed[0].t0 > 800);
+    CHECK(has_cue(timed, french));
+
+    seg.words.clear();
+    const auto text_only = crispasr_make_disp_segments({seg}, 0, true);
+    CHECK(has_cue(text_only, english));
+    CHECK(has_cue(text_only, french));
+}

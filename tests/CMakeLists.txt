@@ -3760,7 +3760,7 @@ catch_discover_tests(test-issue-150-cjk-fallback
     PROPERTIES LABELS "unit;output;issue-150"
 )
 
-# Japanese transcript preservation and local subtitle timing (#668).
+# Japanese transcript preservation, local timing and mixed-language splitting (#668, #771).
 add_executable(test-issue-668-subtitles
     test-issue-668-subtitles.cpp
     ${PROJECT_SOURCE_DIR}/examples/cli/crispasr_output.cpp
@@ -3771,8 +3771,8 @@ target_include_directories(test-issue-668-subtitles PRIVATE
 )
 target_link_libraries(test-issue-668-subtitles PRIVATE Catch2::Catch2WithMain)
 catch_discover_tests(test-issue-668-subtitles
-    TEST_SPEC "[issue-668]"
-    PROPERTIES LABELS "unit;output;issue-668"
+    TEST_SPEC "[unit][output]"
+    PROPERTIES LABELS "unit;output;issue-668;issue-771"
 )
 
 # Multi-model ROVER ensemble & MOSS-Transcribe-Diarize speaker-turn transfer (#712).
