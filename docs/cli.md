@@ -241,6 +241,9 @@ document (issue #228).
 | `--vad-export FILE` | Compute VAD boundaries and write them to `FILE` as JSON, then exit. Implies `--vad`. No ASR model needed — standalone verb |
 | `--vad-import FILE` | Read segment boundaries from `FILE` instead of running VAD — reuse boundaries across backends without recomputing VAD (issue #227). Implies `--vad` |
 | `--vad-import-strict` | With `--vad-import`, refuse (rather than warn) if the file's chunk length differs from this run |
+| `--turns` | Turn-taking for voice agents: print when the user has finished, interrupts or only responds shortly, then exit. No ASR model needed ([below](#turn-taking---turns-764)) |
+| `--turns-format FMT` | `text` (default) or `json`, one object per line |
+| `--turns-set NAME=N` | Change a threshold of the turn-taking rules; repeatable |
 | `--vad-export-raw FILE` | Like `--vad-export`, but writes raw VAD **speech segments** (chunk-length-independent). Imports at any `--chunk-seconds`, re-chunked per run. Implies `--vad` |
 | `-ck N`, `--chunk-seconds N` | Fallback chunk size when VAD is off (default 30 s). Backends declaring `CAP_UNBOUNDED_INPUT` / `CAP_INTERNAL_CHUNKING` handle long audio themselves and ignore it unless you pass it explicitly (`cohere_v2`: at most 35). Cuts land at the quietest 100 ms in the last 5 s of each window; a resulting slice with no speech above the recording's noise floor is skipped rather than transcribed (#471; `CRISPASR_ENERGY_SILENCE_GATE=0` keeps it) |
 | `--chunk-overlap F` | Overlap context (seconds) at chunk boundaries (default 3.0) |
@@ -293,6 +296,33 @@ there are also long passages of music alone, Silero for everything else.
 
 A path works for the pair as well, here and in the C API and the bindings:
 `-vm ggml-silero-v6.3.0.bin+euphon-vad-r-q8_0.gguf`.
+
+#### Turn-taking (`--turns`, #764)
+
+Shows on a recording what [`TurnDetector`](bindings.md#turn-taking-for-voice-agents) and the
+server's [`semantic_vad`](server.md#turns-decided-by-a-model-semantic_vad) decide live, for
+example to choose thresholds. The left channel is the user, the right one the agent. A mono
+file is the user alone, so nothing can be interrupted. It downloads Euphon VAD-R (6.8 MB)
+on first use; `-vm` takes a path.
+
+```bash
+crispasr --turns -f call.wav
+crispasr --turns -f call.wav --turns-format json --turns-set eot_threshold=0.5
+
+# one file each, or the agent on the left
+ffmpeg -i user.wav -i agent.wav -filter_complex "join=inputs=2:channel_layout=stereo" call.wav
+ffmpeg -i swapped.wav -af "pan=stereo|c0=c1|c1=c0" call.wav
+```
+
+```
+2.86	speech_end	2.70	0.008
+3.30	end_of_turn	2.70	0.664
+```
+
+The columns are: when it was decided, the event, when the speech, silence or sound began, and
+the probability that decided it; then `timeout` if only the length of the silence ended the
+turn. The options are listed at `crispasr_turns_set_option` in `include/crispasr.h`. `-ot` and
+`-d` limit the time.
 
 #### `--sensitivity` — the four decode thresholds as one knob
 

@@ -25,8 +25,9 @@
 #include "crispasr_translate_llm.h" // translation-LLM names (--translate-model)
 #include "crispasr_output.h"        // crispasr_make_disp_segments — split-on-punct (#29)
 #include "crispasr_server.h"        // crispasr_run_server()
-#include "crispasr_vad_cli.h"       // crispasr_resolve_vad_model — auto-DL silero (#33)
-#include "text_lid_dispatch.h"      // text LID dispatcher for --lid-on-transcript (fastText or CLD3)
+#include "crispasr_turns_cli.h"
+#include "crispasr_vad_cli.h"  // crispasr_resolve_vad_model — auto-DL silero (#33)
+#include "text_lid_dispatch.h" // text LID dispatcher for --lid-on-transcript (fastText or CLD3)
 
 #include <cmath>
 #include <algorithm>
@@ -1060,6 +1061,12 @@ static bool whisper_params_parse_arg_streaming_tts2(int argc, char** argv, int& 
         params.chords = true; // chord recognition task — btc
     } else if (arg == "--chords-format") {
         params.chords_format = ARGV_NEXT;
+    } else if (arg == "--turns") {
+        params.turns = true; // turn-taking for voice agents (#764)
+    } else if (arg == "--turns-format") {
+        params.turns_format = ARGV_NEXT;
+    } else if (arg == "--turns-set") {
+        params.turns_options.push_back(ARGV_NEXT);
     } else if (arg == "--pitch") {
         params.pitch = true; // pitch (F0) task — crepe
     } else if (arg == "--pitch-format") {
@@ -1956,6 +1963,16 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --sep-output-dir DIR        [%-7s] directory for separated stems (default: next to "
             "input)\n",
             params.sep_output_dir.empty() ? "none" : params.sep_output_dir.c_str());
+    fprintf(out,
+            "             --turns                     [%-7s] turn-taking for voice agents: prints when the user has "
+            "finished, interrupts or only responds shortly (left channel: user, right: agent; Euphon VAD-R)\n",
+            params.turns ? "true" : "false");
+    fprintf(out, "             --turns-format FMT          [%-7s] text, or json: one object per line\n",
+            params.turns_format.empty() ? "text" : params.turns_format.c_str());
+    fprintf(out,
+            "             --turns-set NAME=N          [%-7s] change a threshold, e.g. eot_threshold=0.5; "
+            "repeatable\n",
+            params.turns_options.empty() ? "model" : "set");
     fprintf(out,
             "             --pitch                     [%-7s] pitch (F0) task; prints time_ms/f0_hz/voiced_prob per "
             "frame (crepe, arch auto-detected)\n",
@@ -3043,6 +3060,15 @@ int main(int argc, char** argv) {
     // whisper.
     if (params.separate) {
         return crispasr_run_backend(params);
+    }
+
+    // --turns needs the audio and the VAD model only.
+    if (params.turns && !params.server) {
+        if (params.fname_inp.empty()) {
+            fprintf(stderr, "crispasr: error: --turns needs an audio file (-f)\n");
+            return 2;
+        }
+        return crispasr_run_turns(params);
     }
 
     // --pitch is a standalone pitch-estimation verb, same shape as --separate:

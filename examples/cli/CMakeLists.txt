@@ -132,6 +132,7 @@ add_executable(${TARGET}
     crispasr_tab_cli.cpp
     crispasr_backend_tabcnn.cpp
     crispasr_pitch_cli.cpp
+    crispasr_turns_cli.cpp
     crispasr_lid_cli.cpp
     crispasr_diarize_cli.cpp
     crispasr_output.cpp
