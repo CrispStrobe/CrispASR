@@ -61,6 +61,7 @@
 #include "voxtral_tts.h"
 #include "higgs_stt.h"
 #include "moss_transcribe_diarize.h"
+#include "moss_diarize_diff.h"
 #include "qwen3_asr.h"
 #include "dots_scribe.h"
 #include "core/qwen3_prompt.h"
@@ -10832,76 +10833,77 @@ int main(int argc, char** argv) {
             return 4;
         }
 
-        // mel_spectrogram + conv_stem_out: single 30s chunk
-        float* mel_for_enc = nullptr;
-        int mel_n = 0, mel_T = 0;
-        {
-            int chunk_samples = std::min((int)samples.size(), 480000);
-            std::vector<float> chunk(480000, 0.0f);
-            std::memcpy(chunk.data(), samples.data(), (size_t)chunk_samples * sizeof(float));
-            mel_for_enc = moss_diarize_compute_mel(ctx, chunk.data(), 480000, &mel_n, &mel_T);
-            if (mel_for_enc) {
-                auto rep = ref.compare("mel_spectrogram", mel_for_enc, (size_t)mel_n * mel_T);
-                print_row("mel_spectrogram", rep, COS_THRESHOLD);
-                record(rep);
-            } else {
-                printf("[ERR ] mel_spectrogram         compute_mel returned null\n");
-                n_fail++;
+        // A legacy archive can stop at the adaptor. Never silently compare a
+        // prefix of a decoder tensor or use a generated token as an unchecked index.
+        const auto ids = ref.get_f32("greedy_ids");
+        const bool decoder = ref.has("logits") || ref.has("decoder_hidden") || ref.has("greedy_ids");
+        std::vector<int32_t> trajectory;
+        if (decoder) {
+            if (ref.shape("greedy_ids") != std::vector<int64_t>{(int64_t)ids.second} ||
+                !moss_diarize_diff::read_trajectory(ids.first, ids.second, trajectory)) {
+                fprintf(stderr, "moss-diarize: expected 1..1024 valid greedy_ids for decoder replay\n");
+                moss_diarize_free(ctx);
+                return 4;
             }
+        } else {
+            printf("[INFO] no decoder trajectory in reference, rerun dump_reference.py for decoder checks\n");
+        }
+        moss_diarize_diff::Trace t;
+        if (!moss_diarize_diff::replay(ctx, samples.data(), (int)samples.size(), trajectory, t)) {
+            fprintf(stderr, "moss-diarize: native stage replay failed\n");
+            moss_diarize_free(ctx);
+            return 4;
         }
 
-        // conv_stem_out: dump via env, compare against ref
-        {
-            // Scratch file next to the reference, not a hardcoded machine path.
-            std::string conv_dump = dirname_of(ref_path) + "/.moss-diarize-conv-stem.bin";
-            setenv("CRISPASR_MOSS_DIARIZE_DUMP_CONV", conv_dump.c_str(), 1);
-        }
-
-        // encoder_output + audio_embeds: full chunked pipeline
-        {
-            int T_enc = 0, enc_d = 0;
-            float* enc = moss_diarize_run_encoder(ctx, samples.data(), (int)samples.size(), &T_enc, &enc_d);
-            if (enc) {
-                auto rep = ref.compare("encoder_output", enc, (size_t)T_enc * enc_d);
-                print_row("encoder_output", rep, COS_THRESHOLD);
-                record(rep);
-
-                int adapt_T = 0, adapt_d = 0;
-                float* adapted = moss_diarize_run_adaptor(ctx, enc, T_enc, enc_d, &adapt_T, &adapt_d);
-                if (adapted) {
-                    auto rep2 = ref.compare("audio_embeds", adapted, (size_t)adapt_T * adapt_d);
-                    print_row("audio_embeds", rep2, COS_THRESHOLD);
-                    record(rep2);
-                    free(adapted);
-                } else {
-                    printf("[ERR ] audio_embeds            run_adaptor returned null\n");
-                    n_fail++;
-                }
-                free(enc);
-            } else {
-                printf("[ERR ] encoder_output          run_encoder returned null\n");
-                n_fail++;
+        // GGUF dimension zero is the contiguous row width. Ref::shape
+        // removes singleton outer dimensions, including single-step captures.
+        auto check = [&](const char* name, const std::vector<float>& data, int width, int layers = 1,
+                         bool exact = false) {
+            if (!ref.has(name))
+                return;
+            std::vector<int64_t> shape{width};
+            if (layers > 1)
+                shape.push_back(layers);
+            const size_t stride = (size_t)width * layers;
+            if (stride && data.size() / stride > 1)
+                shape.push_back((int64_t)(data.size() / stride));
+            if (!stride || data.empty() || data.size() % stride || ref.shape(name) != shape ||
+                ref.get_f32(name).second != data.size()) {
+                printf("[FAIL] %-22s shape mismatch (%zu native values, %zu reference)\n", name, data.size(),
+                       ref.get_f32(name).second);
+                ++n_fail;
+                return;
             }
-        }
-        if (mel_for_enc)
-            free(mel_for_enc);
-
-        // conv_stem_out: read dumped file and compare
-        {
-            // Scratch file next to the reference, not a hardcoded machine path.
-            std::string conv_dump = dirname_of(ref_path) + "/.moss-diarize-conv-stem.bin";
-            FILE* f = fopen(conv_dump.c_str(), "rb");
-            if (f) {
-                fseek(f, 0, SEEK_END);
-                size_t sz = ftell(f);
-                fseek(f, 0, SEEK_SET);
-                std::vector<float> cs(sz / sizeof(float));
-                (void)!fread(cs.data(), sizeof(float), cs.size(), f);
-                fclose(f);
-                auto rep = ref.compare("conv_stem_out", cs.data(), cs.size());
-                print_row("conv_stem_out", rep, COS_THRESHOLD);
-                record(rep);
+            auto r = ref.compare(name, data.data(), data.size(), crispasr_diff::Ref::COS_FIRST_DIM);
+            bool match = !exact || r.max_abs == 0;
+            std::string info;
+            if (layers > 1 && r.cos_min_row >= 0)
+                info = "worst step=" + std::to_string(r.cos_min_row / layers) +
+                       " layer=" + std::to_string(r.cos_min_row % layers);
+            if (std::string(name) == "logits") {
+                const auto top = ref.compare_argmax(name, data.data(), data.size());
+                info = "top1=" + std::to_string(top.top1_match) + "/" + std::to_string(top.top1_total);
+                match = top.top1_match == top.top1_total && (size_t)top.top1_total == trajectory.size();
             }
+            print_row(name, r, COS_THRESHOLD, info.c_str(), match);
+            if (match)
+                record(r);
+            else
+                ++n_fail;
+        };
+        check("mel_spectrogram", t.mel, 3000);
+        check("conv_stem_out", t.conv, t.encoder_width);
+        check("encoder_layer_0", t.encoder_layer_0, t.encoder_width);
+        check("encoder_output", t.encoder_output, t.encoder_width);
+        check("audio_embeds", t.audio_embeds, t.width);
+        check("prompt_ids", t.prompt_ids, (int)t.prompt_ids.size(), 1, true);
+        check("prompt_embeds", t.prompt_embeds, t.width);
+        check("decoder_hidden", t.hidden, t.width, t.layers);
+        check("logits", t.logits, t.vocab);
+        check("greedy_ids", t.predictions, (int)t.predictions.size(), 1, true);
+        if (!n_pass && !n_fail) {
+            fprintf(stderr, "moss-diarize: reference has no comparable stages\n");
+            ++n_fail;
         }
 
         moss_diarize_free(ctx);

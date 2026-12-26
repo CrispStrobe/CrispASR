@@ -1929,6 +1929,11 @@ catch_discover_tests(test-higgs-stt
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
 )
 
+add_executable(test-moss-diarize test-moss-diarize.cpp)
+target_link_libraries(test-moss-diarize PRIVATE Catch2::Catch2WithMain moss_transcribe_diarize)
+catch_discover_tests(test-moss-diarize TEST_SPEC "[unit]" PROPERTIES LABELS "unit;moss-diarize")
+catch_discover_tests(test-moss-diarize TEST_SPEC "[live]" PROPERTIES LABELS live SKIP_RETURN_CODE 4)
+
 # ─── test - moss-audio — live integration tests for MOSS-Audio-4B audio understanding
 add_executable(test-moss-audio
     test_moss_audio_live.cpp
