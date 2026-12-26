@@ -182,7 +182,8 @@ static std::string format(const char* fmt, ...) {
 
 static bool ggml_graph_compute_helper(struct ggml_cgraph* graph, int n_threads, ggml_abort_callback abort_callback,
                                       void* abort_callback_data) {
-    ggml_backend_ptr backend{ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr)};
+    ggml_backend_ptr backend{
+        core_cpu_backend::round_activations(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr))};
 
     auto* reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(backend.get()));
 
@@ -1886,7 +1887,8 @@ static std::vector<ggml_backend_t> whisper_backend_init(const whisper_context_pa
         }
     }
 
-    ggml_backend_t backend_cpu = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+    ggml_backend_t backend_cpu =
+        core_cpu_backend::round_activations(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr));
     if (backend_cpu == nullptr) {
         throw std::runtime_error("failed to initialize CPU backend");
     }
@@ -10600,7 +10602,8 @@ static void whisper_exp_compute_token_level_timestamps_dtw(struct whisper_contex
     struct ggml_cgraph* gf = ggml_new_graph(gctx);
     ggml_build_forward_expand(gf, w);
 
-    ggml_backend_ptr backend{ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr)};
+    ggml_backend_ptr backend{
+        core_cpu_backend::round_activations(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr))};
     ggml_backend_graph_compute(backend.get(), gf);
 
     ggml_tensor* alignment = dtw_and_backtrace(gctx, w);
