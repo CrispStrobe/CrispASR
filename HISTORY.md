@@ -247,6 +247,33 @@ server too. German BananaMind: 1 error in 102 words.
   native's text for 24 of 25 clips instead of 16, base.en Q5_1 for 23 instead of 20.
   `tests/test-wasm-rounding.cpp` checks the five formats in the browser build's CI.
 
+## 2026-12-26 — Kokoro and KittenTTS: two to three times as fast, and long sentences no longer abort
+
+- **Speed**: a synthesis ran the generator and the decoder twice, F0Ntrain 6 times, the predictor and BERT 16 times,
+  because each stage ran those before it again and returned one output at a time. Now each runs once. The audio is the
+  same to the bit (Kokoro Q8_0, KittenTTS F16, texts of 4 to 21 seconds).
+
+| Six sentences, 4 vCPUs | Before | After |
+|---|---|---|
+| Kokoro Q8_0 | 20.4 s, 795 MiB | 8.5 s, 697 MiB |
+| KittenTTS nano F16 | 9.4 s, 400 MiB | 3.0 s, 279 MiB |
+| Kokoro Q8_0 in the browser build, first sentence, one thread | 43.7 s | 17.5 s |
+| the same, memory after six | 2890 MiB | 863 MiB |
+
+- **Abort**: a sentence of more than about 400 phonemes ended the process, over the C ABI the caller's too, because the
+  graph had room for 65,536 nodes. It is now sized by the text (`core_lstm::bidir_max_nodes`); 28 seconds from one
+  sentence, read back without an error.
+- **Long texts**: more than 510 phonemes gave no audio over the C ABI (bindings, browser), and could in the CLI too, which
+  divides by characters. `kokoro_synthesize_phonemes` now divides at sentences, then clauses, commas and words
+  (`src/core/phoneme_split.h`), and joins the audio. A paragraph of eight sentences and a 96-word sentence without a
+  comma, read back with Whisper base Q8_0: Kokoro 1 and 0 wrong words of 135 and 96, KittenTTS 0 and 2.
+  In the browser build (Node, one thread, no real browser) the paragraph took 2.3 GiB, because the generator's memory grows with the length of a part.
+  There a part is at most 150 phonemes long where punctuation allows it (`CRISPASR_KOKORO_PART_PHONEMES`), and the
+  longest one goes first, so that the others fit into its memory: 919 MiB, 44 seconds of speech in 170 s, read back without an error.
+- **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
+- Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
+- **Room in the browser build**: its file was within 15 KB of the 15 MiB limit. The Chinese readings of F5-TTS are packed
+  now (`tools/gen_pinyin_data.py`): 1.43 MB less, the same tokens for every character and phrase in them.
 
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 

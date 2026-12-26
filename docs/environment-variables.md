@@ -905,6 +905,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_KOKORO_G2P`
 - `CRISPASR_KOKORO_GEN_FORCE_METAL` / `CRISPASR_KOKORO_GEN_GPU` — either one puts
   the generator (vocoder) stage on Metal.
+- `CRISPASR_KOKORO_PART_PHONEMES` — a longer text is synthesized in parts of at
+  most this many phonemes, where punctuation allows it. Default 510, the model's
+  limit, and 150 in the browser build. Smaller parts need less memory.
 - `CRISPASR_KOKORO_SEED`
 - `CRISPASR_KOKORO_USE_GPU`
 - `CRISPASR_KOKORO_VOICE_GGUF`

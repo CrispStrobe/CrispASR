@@ -141,11 +141,18 @@ In this order. Other lanes stay with the sessions that hold them.
   `71b58cee`: the fork's `crispstrobe-ops` with its pull request 13, and the AMX
   products of `90ebce8f`, which are not merged there yet. The next pin has to
   contain both.
-- [ ] **WEB03 — Memory in the browser (in progress, branch
-  `claude/lucid-gates-0j00hn`).** Kokoro still takes 1.7 GiB for five
-  seconds of speech. Look at its two schedulers of 262,144 nodes and `compute_meta`,
-  then at the three backends with the largest graphs.
-  **DoD:** measured per stage; under 1 GiB, or the reason recorded.
+- [x] **WEB03 — Memory in the browser: Kokoro (done 2026-12-26).** 863 MiB instead of
+  2.9 GiB; HISTORY has the numbers.
+- [x] **TTS10 — Stages that run more than once (done 2026-12-26).** By reading the
+  code of every model with named stages: only Kokoro's synthesis called stages that
+  call each other. The others use theirs in the diff harness and tests only.
+- [x] **TTS11 — Kokoro: texts of more than 510 phonemes (done 2026-12-26).** Divided
+  and joined in the runtime, for every caller; HISTORY has the read-back.
+- [ ] **WEB04 — Memory: the schedulers of all models (branch `claude/lucid-gates-0j00hn`).**
+  Solved in ggml instead of model by model: a scheduler grows with its graphs, 7 MiB
+  instead of 5.3 GiB for 262,144 nodes (ggml #14). Open: move the pin to it.
+- [x] **WEB05 — Kokoro: a paragraph in the browser (done 2026-12-26).** 919 MiB
+  instead of 2.3 GiB; HISTORY has the read-back.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
