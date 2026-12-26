@@ -6,6 +6,9 @@ Captures the architectural boundaries the C++ runtime reproduces:
   mel_spectrogram   80-bin log-mel from WhisperFeatureExtractor (per 30s chunk)
   encoder_output    Whisper encoder output (concatenated valid frames from all chunks)
   audio_embeds      after 4x merge + VQAdaptor (the audio→LLM boundary)
+  prompt_ids, prompt_embeds   after audio scatter, including time markers
+  decoder_hidden    last position of each decoder block [step, layer, hidden]
+  logits, greedy_ids   raw prediction and selected token at each step
   generated_text    greedy transcript from model.generate()
 
 `audio_embeds` is the gate stage: if this matches, the audio pipeline is correct
@@ -17,7 +20,6 @@ low_cpu_mem_usage=True + torch.float32 (no bf16→f32 expansion spike).
 
 from __future__ import annotations
 
-import gc
 from pathlib import Path
 from typing import Dict, Set
 
@@ -30,6 +32,7 @@ DEFAULT_STAGES = [
     "encoder_layer_0",
     "encoder_output",
     "audio_embeds",
+    "prompt_ids", "prompt_embeds", "decoder_hidden", "logits", "greedy_ids",
     "generated_text",
 ]
 
@@ -145,11 +148,12 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
                 captures["encoder_layer_0"] = t.detach().clone()
             handles.append(enc.layers[0].register_forward_hook(_cap_l0))
 
-        with torch.no_grad():
-            whisper_out = enc(input_features, return_dict=True).last_hidden_state
-
-        for h in handles:
-            h.remove()
+        try:
+            with torch.no_grad():
+                whisper_out = enc(input_features, return_dict=True).last_hidden_state
+        finally:
+            for h in handles:
+                h.remove()
 
         # conv_stem_out: apply gelu (hook captured pre-gelu), then permute to (T, D)
         if "conv_stem_out" in stages and "conv_stem_out_raw" in captures:
@@ -185,23 +189,67 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str],
             adapted = torch.cat([f.squeeze(0) for f in audio_features], dim=0)
             out["audio_embeds"] = adapted.detach().cpu().float().numpy()
 
-    # ---- generated_text: greedy decode ----
-    if "generated_text" in stages:
-        try:
-            with torch.no_grad():
-                gen_ids = model.generate(
-                    **inputs,
-                    max_new_tokens=max_new_tokens,
-                    do_sample=False,
-                )
-            prompt_len = input_ids.shape[1]
-            text = processor.tokenizer.decode(
-                gen_ids[0, prompt_len:], skip_special_tokens=True
-            )
+    if "prompt_ids" in stages:
+        out["prompt_ids"] = input_ids[0].cpu().numpy()
+
+    # Each row predicts one token, starting with the last position of prefill.
+    # Clone slices so a one-row capture cannot keep the full prefill alive.
+    if stages & {"prompt_embeds", "decoder_hidden", "logits", "greedy_ids", "generated_text"}:
+        ids = _capture_decoder(model, inputs, stages, max_new_tokens, out)
+        if "generated_text" in stages:
+            text = processor.tokenizer.decode(ids, skip_special_tokens=True)
             out["generated_text"] = text
             print(f"  generated_text: {text[:200]!r}")
-        except Exception as e:
-            print(f"  generated_text skipped: {e}")
-            out["generated_text"] = ""
 
     return out
+
+
+def _capture_decoder(model, inputs, stages, max_new_tokens, out):
+    """Collect raw, unpenalized greedy predictions on a single reference trajectory."""
+    import torch
+
+    if not 1 <= max_new_tokens <= 1024:
+        raise ValueError("MOSS decoder reference requires 1..1024 tokens")
+    input_ids = inputs["input_ids"]
+    lm = model.model.language_model
+    handles = []
+    layers = []
+    logits = []
+
+    def capture_prompt(module, args, kwargs):
+        if "prompt_embeds" not in out:
+            out["prompt_embeds"] = kwargs["inputs_embeds"][0].detach().float().cpu().numpy().copy()
+
+    def last_row(dst):
+        def capture(module, args, output):
+            x = output[0] if isinstance(output, tuple) else output
+            dst.append(x[0, -1].detach().float().cpu().numpy().copy())
+        return capture
+
+    try:
+        if "prompt_embeds" in stages:
+            handles.append(lm.register_forward_pre_hook(capture_prompt, with_kwargs=True))
+        if "decoder_hidden" in stages:
+            for layer in lm.layers:
+                handles.append(layer.register_forward_hook(last_row(layers)))
+        if "logits" in stages:
+            handles.append(model.lm_head.register_forward_hook(last_row(logits)))
+        with torch.no_grad():
+            gen_ids = model.generate(
+                **inputs, max_new_tokens=max_new_tokens, do_sample=False,
+                num_beams=1, repetition_penalty=1.0,
+            )
+    finally:
+        for handle in handles:
+            handle.remove()
+
+    ids = gen_ids[0, input_ids.shape[1]:].cpu().numpy()
+    if "decoder_hidden" in stages:
+        out["decoder_hidden"] = np.stack(layers).reshape(len(ids), len(lm.layers), -1)
+    if "logits" in stages:
+        out["logits"] = np.stack(logits)
+        if not np.array_equal(out["logits"].argmax(axis=1), ids):
+            raise ValueError("MOSS reference generation must use raw greedy logits")
+    if stages & {"greedy_ids", "decoder_hidden", "logits"}:
+        out["greedy_ids"] = ids
+    return ids

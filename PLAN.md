@@ -3,8 +3,10 @@
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
 [Japanese v1.1](docs/moss-diarize-ja.md) f16 and Q8_0 through Python Session.
 Both have 685 tensors. Registered under `moss-diarize-ja-nsfw` with Q8_0 as
-the default. Verify both public files before merging. Follow up by
-checking long-form repetition on representative audio with the reporter.
+the default. Public file hashes verified. The follow-up fixes Qwen prompt
+splitting and adds teacher-forced decoder parity checks. Keep the published
+quantization stable while evaluating selective F16 on Japanese recordings.
+Long-form repetition on representative dialogue remains to be evaluated.
 
 ### Runner queue, then MOSS-TTS-Local files (claimed 2026-12-25, branch `claude/zealous-davinci-fciib8`)
 
