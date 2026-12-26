@@ -1,3 +1,19 @@
+## 2026-12-26 — Granite Speech's encoder in Q8_0 on CPUs; Chatterbox a third faster
+
+- **Granite Speech 3.3.** The published Q4_K files keep the encoder in F32, 1.6 GB. On CPUs its matrices are converted to
+  Q8_0 while loading, if the LLM is quantized (`CRISPASR_GRANITE_ENC_Q8=0`: not). 4 vCPUs, whole command: 11 s of
+  audio 7.5 to 6.4 s, 44 s of audio 20.1 to 14.6 s. Word errors on 240 LibriSpeech clips: 4.17 % before, 4.03 % now, nine
+  texts differ. Memory 4.49 to 4.98 GiB at the peak, because the file stays mapped.
+- **Chatterbox v3, Q8_0**, 4 vCPUs, 4.2 s of speech, whole synthesis 9.6–9.9 to 6.5–6.7 s:
+  packed weights (LLM 48 to 27 ms per token), the passes with and without text as one batch of two (31 to 25–27 ms, measured
+  later under more load), the Mish activation as one operation (flow 460 to 425 ms per step) and the vocoder below.
+- Rounding alone changes Chatterbox's samples: scaling the input of the old Mish by 1 + 1.2e-7 moves the audio as far (14 dB)
+  as the new one does (11 dB), with the same distance of the spectra, 0.7 dB. With the F16 file both are 0.07 dB.
+- **A CPU taken for a GPU.** Without a GPU, `crispasr_init_gpu_backend()` returns a CPU backend of its own, so
+  `backend != backend_cpu` was true and Chatterbox, Nemotron, the Nemotron 3 diarizer, VibeVoice and others took their GPU paths
+  unless started with `-ng`. `core_cpu_backend::gpu_or_cpu()` keeps the one CPU backend. Nemotron: same text, no
+  measurable difference in time.
+
 ## 2026-12-26 — Vocoder of CosyVoice 3 three times as fast on CPUs, Chatterbox's on by default
 
 4 vCPUs, 5 s of speech, time of the vocoder:

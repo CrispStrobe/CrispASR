@@ -2138,8 +2138,7 @@ struct tada_context* tada_init_from_file(const char* path_model, struct tada_con
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads);
     c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
-    if (!c->backend)
-        c->backend = c->backend_cpu;
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
 
     // On Vulkan, TADA's default scheduler path miscomputes: ggml_backend_sched
     // splits the FM-head and talker graphs across GPU/CPU (because GGML_OP_REPEAT

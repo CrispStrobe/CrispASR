@@ -21,7 +21,10 @@
 #include "chatterbox_s3tok.h"
 #include "core/chatterbox_f0_conv.h"
 #include "core/chatterbox_hift_simdconv.h"
+#include "core/cpu_mish.h"
+#include "core/cpu_snake.h"
 #include "core/hift_simdconv.h"
+#include "core/sched_prof.h"
 #include "core/conv.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (shared FASTCONV)
 #include "core/gguf_loader.h"
@@ -697,8 +700,8 @@ extern "C" struct chatterbox_s3gen_context* chatterbox_s3gen_init_from_file(cons
         if (verbosity >= 1 && use_gpu) {
             fprintf(stderr, "s3gen: GPU backend unavailable, falling back to CPU\n");
         }
-        c->backend = c->backend_cpu;
     }
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     // unet_pin_mm_cpu intentionally left false: partial GPU→CPU pinning causes
     // NaN via ggml scheduler sync issues at large T_mel. See unet_pin_mm_cpu comment.
 
@@ -750,7 +753,17 @@ extern "C" struct chatterbox_s3gen_context* chatterbox_s3gen_init_from_file(cons
                 fprintf(stderr, "s3gen: UNet GPU-resident (GGML_PREC_F32 mul_mat); "
                                 "set CRISPASR_S3GEN_UNET_CPU=1 to revert\n");
             }
-            loaded = core_gguf::load_weights(path, c->backend, "s3gen", wl);
+            // Packed for the CPU: the matrices of the speech tokenizer, the encoder and the flow, which only matrix
+            // products read. (Their convolutions are F16 or F32 with three dimensions and stay as they are.)
+            const auto is_matrix = [](const char* name, void*) {
+                for (const char* prefix : {"s3.tok.enc.", "s3.fe.", "s3.fd."})
+                    if (std::strncmp(name, prefix, std::strlen(prefix)) == 0)
+                        return std::strstr(name, ".attn") || std::strstr(name, ".mlp.") || std::strstr(name, ".ff.") ||
+                               std::strstr(name, ".sa.l");
+                return false;
+            };
+            loaded = core_gguf::load_weights_repack(path, c->backend, is_matrix, nullptr, "s3gen", wl, nullptr,
+                                                    /*prefer_amx=*/true);
         }
     }
     if (!loaded) {
@@ -1760,7 +1773,7 @@ static std::vector<float> run_conformer_encoder(chatterbox_s3gen_context* c, con
 
     // Two-pass execution: first compute to get matrix_bd_raw, then apply
     // CPU-side rel_shift and re-run for the attention + FFN.
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "chatterbox.encoder") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "s3gen: conformer compute failed\n");
         return {};
     }
@@ -1938,12 +1951,15 @@ static ggml_tensor* causal_conv1d(ggml_context* ctx, ggml_tensor* x, // input: (
 // overflows to inf or underflows to 0 — and the 4-op cascade also accumulated
 // roughly 4× more per-element rounding than the native softplus, which the CFM
 // Euler solver then amplified across 10 steps on GPU. PLAN #83 round 6.
-static ggml_tensor* ggml_mish(ggml_context* ctx, ggml_tensor* x) {
+static ggml_tensor* s3gen_mish(ggml_context* ctx, ggml_tensor* x, bool cpu) {
+    if (cpu)
+        return core_cpu_mish::mish(ctx, x);
     return ggml_mul(ctx, x, ggml_tanh(ctx, ggml_softplus(ctx, x)));
 }
 
 static ggml_tensor* causal_block1d(ggml_context* ctx, ggml_tensor* x, // (C, T)
-                                   ggml_tensor* conv_w, ggml_tensor* conv_b, ggml_tensor* ln_w, ggml_tensor* ln_b) {
+                                   ggml_tensor* conv_w, ggml_tensor* conv_b, ggml_tensor* ln_w, ggml_tensor* ln_b,
+                                   bool cpu) {
     // PLAN #83 r9 follow-up #3: probe intermediates of one specific causal_block1d
     // call to bisect within the first resnet block. Set
     // CRISPASR_S3GEN_UNET_PROBE_BLOCK1=<N> where N is the (0-based) sequential
@@ -2011,7 +2027,7 @@ static ggml_tensor* causal_block1d(ggml_context* ctx, ggml_tensor* x, // (C, T)
     }
     x = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C)
     probe_name(x, "after_transpose_out");
-    x = ggml_mish(ctx, x);
+    x = s3gen_mish(ctx, x, cpu);
     probe_name(x, "after_mish");
     return x;
 }
@@ -2039,10 +2055,10 @@ static ggml_tensor* causal_resnet_block(ggml_context* ctx, ggml_tensor* x, ggml_
     ggml_tensor* residual = x;
 
     // block1: CausalConv1d(k=3) + LayerNorm + Mish
-    x = causal_block1d(ctx, x, W("b1.0.weight"), W("b1.0.bias"), W("b1.2.weight"), W("b1.2.bias"));
+    x = causal_block1d(ctx, x, W("b1.0.weight"), W("b1.0.bias"), W("b1.2.weight"), W("b1.2.bias"), !c->unet_on_gpu);
 
     // Time MLP: Mish → linear(1024 → C_out) → add broadcast over T
-    ggml_tensor* t_proj_in = ggml_mish(ctx, t_emb);
+    ggml_tensor* t_proj_in = s3gen_mish(ctx, t_emb, !c->unet_on_gpu);
     ggml_tensor* t_proj = mul_mat_hp(ctx, W("mlp.1.weight"), t_proj_in);
     ggml_tensor* t_b = W("mlp.1.bias");
     if (t_b)
@@ -2051,7 +2067,7 @@ static ggml_tensor* causal_resnet_block(ggml_context* ctx, ggml_tensor* x, ggml_
     x = ggml_add(ctx, x, t_proj);
 
     // block2: CausalConv1d(k=3) + LayerNorm + Mish
-    x = causal_block1d(ctx, x, W("b2.0.weight"), W("b2.0.bias"), W("b2.2.weight"), W("b2.2.bias"));
+    x = causal_block1d(ctx, x, W("b2.0.weight"), W("b2.0.bias"), W("b2.2.weight"), W("b2.2.bias"), !c->unet_on_gpu);
 
     // Residual conv (if dimensions differ)
     ggml_tensor* rc_w = W("rc.weight");
@@ -2203,7 +2219,8 @@ static ggml_tensor* causal_conv1d_b2(ggml_context* ctx, ggml_tensor* x, // (T, C
 
 // CausalBlock1D for batch=2. Skips the per-call debug probing machinery.
 static ggml_tensor* causal_block1d_b2(ggml_context* ctx, ggml_tensor* x, // (T, C_in, 2)
-                                      ggml_tensor* conv_w, ggml_tensor* conv_b, ggml_tensor* ln_w, ggml_tensor* ln_b) {
+                                      ggml_tensor* conv_w, ggml_tensor* conv_b, ggml_tensor* ln_w, ggml_tensor* ln_b,
+                                      bool cpu) {
     x = causal_conv1d_b2(ctx, x, conv_w, conv_b); // (T, C_out, 2)
     x = ggml_cont(ctx, ggml_transpose(ctx, x));   // (C_out, T, 2)
     x = ggml_norm(ctx, x, 1e-5f);                 // norm over C_out for each (T, batch)
@@ -2212,7 +2229,7 @@ static ggml_tensor* causal_block1d_b2(ggml_context* ctx, ggml_tensor* x, // (T, 
     if (ln_b)
         x = ggml_add(ctx, x, ln_b);
     x = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C_out, 2)
-    x = ggml_mish(ctx, x);
+    x = s3gen_mish(ctx, x, cpu);
     return x;
 }
 
@@ -2228,10 +2245,10 @@ static ggml_tensor* causal_resnet_block_b2(ggml_context* ctx, ggml_tensor* x, gg
 
     ggml_tensor* residual = x; // (T, C_in, 2)
 
-    x = causal_block1d_b2(ctx, x, W("b1.0.weight"), W("b1.0.bias"), W("b1.2.weight"), W("b1.2.bias"));
+    x = causal_block1d_b2(ctx, x, W("b1.0.weight"), W("b1.0.bias"), W("b1.2.weight"), W("b1.2.bias"), !c->unet_on_gpu);
 
     // Time MLP — same t_emb for both passes (identical time step); broadcast to all T and both batch items.
-    ggml_tensor* t_proj_in = ggml_mish(ctx, t_emb);                      // (1024,)
+    ggml_tensor* t_proj_in = s3gen_mish(ctx, t_emb, !c->unet_on_gpu);    // (1024,)
     ggml_tensor* t_proj = mul_mat_hp(ctx, W("mlp.1.weight"), t_proj_in); // (C_out,)
     ggml_tensor* t_b = W("mlp.1.bias");
     if (t_b)
@@ -2239,7 +2256,7 @@ static ggml_tensor* causal_resnet_block_b2(ggml_context* ctx, ggml_tensor* x, gg
     t_proj = ggml_reshape_2d(ctx, t_proj, 1, (int)t_proj->ne[0]); // (1, C_out) broadcasts over (T, C_out, 2)
     x = ggml_add(ctx, x, t_proj);
 
-    x = causal_block1d_b2(ctx, x, W("b2.0.weight"), W("b2.0.bias"), W("b2.2.weight"), W("b2.2.bias"));
+    x = causal_block1d_b2(ctx, x, W("b2.0.weight"), W("b2.0.bias"), W("b2.2.weight"), W("b2.2.bias"), !c->unet_on_gpu);
 
     ggml_tensor* rc_w = W("rc.weight");
     if (rc_w) {
@@ -2427,7 +2444,7 @@ static ggml_cgraph* build_graph_unet1d_b2(chatterbox_s3gen_context* c, int T_mel
         ggml_tensor* fb_ln_w = T(c, "s3.fd.fb.block.2.weight");
         ggml_tensor* fb_ln_b = T(c, "s3.fd.fb.block.2.bias");
         if (fb_w)
-            x = causal_block1d_b2(ctx0, x, fb_w, fb_b, fb_ln_w, fb_ln_b);
+            x = causal_block1d_b2(ctx0, x, fb_w, fb_b, fb_ln_w, fb_ln_b, !c->unet_on_gpu);
         if (mask)
             x = ggml_mul(ctx0, x, mask); // (T, 1) broadcasts ✓
 
@@ -2629,7 +2646,7 @@ static ggml_cgraph* build_graph_unet1d(chatterbox_s3gen_context* c, int T_mel) {
         ggml_tensor* fb_ln_w = T(c, "s3.fd.fb.block.2.weight");
         ggml_tensor* fb_ln_b = T(c, "s3.fd.fb.block.2.bias");
         if (fb_w)
-            x = causal_block1d(ctx0, x, fb_w, fb_b, fb_ln_w, fb_ln_b);
+            x = causal_block1d(ctx0, x, fb_w, fb_b, fb_ln_w, fb_ln_b, !c->unet_on_gpu);
         if (mask)
             x = ggml_mul(ctx0, x, mask);
 
@@ -2900,7 +2917,7 @@ static std::vector<float> cfm_euler_solve(chatterbox_s3gen_context* c,
                 ggml_backend_tensor_set(ggml_graph_get_tensor(gf_b2, "mask"), mask_data.data(), 0,
                                         mask_data.size() * sizeof(float));
 
-                if (ggml_backend_sched_graph_compute(c->sched, gf_b2) != GGML_STATUS_SUCCESS) {
+                if (core_sched_prof::compute(c->sched, gf_b2, "chatterbox.flow") != GGML_STATUS_SUCCESS) {
                     fprintf(stderr, "s3gen: UNet1D b2 compute failed\n");
                     break;
                 }
@@ -2963,7 +2980,7 @@ static std::vector<float> cfm_euler_solve(chatterbox_s3gen_context* c,
                                     t_sin.size() * sizeof(float));
             ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "mask"), mask_data.data(), 0,
                                     mask_data.size() * sizeof(float));
-            if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+            if (core_sched_prof::compute(c->sched, gf, "chatterbox.flow") != GGML_STATUS_SUCCESS) {
                 fprintf(stderr, "s3gen: UNet1D compute failed\n");
                 return {};
             }
@@ -3163,14 +3180,7 @@ static ggml_tensor* hift_simd_from_tm(ggml_context* ctx, ggml_tensor* x_tm) {
 }
 
 static ggml_tensor* hift_snake_tm(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
-    if (!alpha)
-        return x;
-    ggml_tensor* a = ggml_reshape_2d(ctx, alpha, (int)alpha->ne[0], 1);
-    ggml_tensor* ax = ggml_mul(ctx, x, a);
-    ggml_tensor* s = ggml_sin(ctx, ax);
-    ggml_tensor* s2 = ggml_mul(ctx, s, s);
-    ggml_tensor* a_safe = ggml_scale_bias(ctx, a, 1.0f, 1e-9f);
-    return ggml_add(ctx, x, ggml_div(ctx, s2, a_safe));
+    return alpha ? core_cpu_snake::snake_alpha(ctx, x, alpha) : x;
 }
 
 static ggml_tensor* hift_resblock_simd_tm(ggml_context* ctx, chatterbox_s3gen_context* c, ggml_tensor* x,
@@ -3764,7 +3774,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
         }
     }
 
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "chatterbox.vocoder") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "s3gen: vocoder compute failed\n");
         return std::vector<float>(T_mel * 480, 0.0f);
     }

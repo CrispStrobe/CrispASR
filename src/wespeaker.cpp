@@ -559,8 +559,7 @@ extern "C" struct wespeaker_context* wespeaker_init_from_file(const char* path_m
 
     ctx->backend_cpu = core_cpu_backend::init();
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
-    if (!ctx->backend)
-        ctx->backend = ctx->backend_cpu;
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     // n_threads used to be stored and never applied, so every context silently
     // ran at ggml's default no matter what the caller asked for — and any
     // attempt to run several contexts at once oversubscribed the machine by

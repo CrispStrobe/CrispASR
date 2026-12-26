@@ -3017,9 +3017,7 @@ extern "C" struct nemotron_context* nemotron_init_from_file(const char* path_mod
     if (params.use_gpu) {
         ctx->backend = crispasr_init_gpu_backend(params.n_threads);
     }
-    if (!ctx->backend) {
-        ctx->backend = ctx->backend_cpu;
-    }
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     if (params.verbosity > 0) {
         fprintf(stderr, "nemotron: backend = %s\n", ggml_backend_name(ctx->backend));
     }

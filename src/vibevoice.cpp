@@ -401,8 +401,7 @@ extern "C" struct vibevoice_context* vibevoice_init_from_file(const char* path_m
     ctx->backend_cpu = core_cpu_backend::init();
     if (ctx->backend_cpu)
         core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
-    if (ctx->backend && core_cpu_backend::is_cpu(ctx->backend))
-        core_cpu_backend::set_n_threads(ctx->backend, params.n_threads > 0 ? params.n_threads : 4);
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     if (!ctx->backend) {
         delete ctx;
         return nullptr;

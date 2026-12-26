@@ -486,7 +486,7 @@ suffixes.
 - `CRISPASR_CHATTERBOX_SEED`
 - `CRISPASR_CHATTERBOX_SYN_TEXT`
 - `CRISPASR_CHATTERBOX_T3_BUCKET_REUSE`
-- `CRISPASR_CHATTERBOX_T3_CFG_B2`
+- `CRISPASR_CHATTERBOX_T3_CFG_B2` — compute the passes with and without text as one batch of two. Default on for CPUs (4 vCPUs, Q8_0: 31 to 25–27 ms per token), off on GPUs.
 - `CRISPASR_CHATTERBOX_T3_CFG_BUCKET`
 - `CRISPASR_CHATTERBOX_T3_SEED`
 - `CRISPASR_CHATTERBOX_TEMP`
@@ -782,6 +782,7 @@ suffixes.
 - `CRISPASR_GRANITE_DEC_PROFILE`
 - `CRISPASR_GRANITE_DISABLE_ENCODER_GRAPH`
 - `CRISPASR_GRANITE_ENC_F16`
+- `CRISPASR_GRANITE_ENC_Q8` — Granite Speech on CPUs converts the F32 or F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_GRANITE_FORCE_SCALAR`
 - `CRISPASR_GRANITE_NLE_BENCH`
 - `CRISPASR_GRANITE_NLE_EDIT_DUMP`

@@ -304,8 +304,7 @@ extern "C" struct moonshine_streaming_context* moonshine_streaming_init_from_fil
     core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
 
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
-    if (!ctx->backend)
-        ctx->backend = ctx->backend_cpu;
+    ctx->backend = core_cpu_backend::gpu_or_cpu(ctx->backend, ctx->backend_cpu);
     ctx->use_gpu = (ctx->backend != ctx->backend_cpu);
 
     // Load weights via core_gguf (mmap, backend buffer). §232: on GPU, split

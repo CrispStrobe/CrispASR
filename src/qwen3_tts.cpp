@@ -6222,9 +6222,7 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_codec_only(const char* codec
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
     c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
-    if (!c->backend) {
-        c->backend = c->backend_cpu;
-    }
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     qwen3_tts_route_off_vulkan(c, params.verbosity);
 
     if (!load_codec(c, codec_path)) {
@@ -6369,9 +6367,7 @@ extern "C" struct qwen3_tts_context* qwen3_tts_init_from_file(const char* path_m
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
     c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
-    if (!c->backend) {
-        c->backend = c->backend_cpu;
-    }
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     qwen3_tts_route_off_vulkan(c, params.verbosity);
 
     core_gguf::WeightLoad wl;

@@ -38,7 +38,7 @@ inline void snake_op(ggml_tensor* dst, const ggml_tensor* x, const ggml_tensor* 
     for (int64_t c = 0; c < n; c++) {
         a[c] = alpha->type == GGML_TYPE_F16 ? ggml_fp16_to_fp32(((const ggml_fp16_t*)alpha->data)[c])
                                             : ((const float*)alpha->data)[c];
-        inv[c] = 1.0f / a[c];
+        inv[c] = a[c] != 0.0f ? 1.0f / a[c] : 0.0f; // the limit for alpha = 0 is y = x
     }
     for (int64_t t = rows * ith / nth; t < rows * (ith + 1) / nth; t++)
         snake((const float*)x->data + t * n, a.data(), inv.data(), (float*)dst->data + t * n, n);

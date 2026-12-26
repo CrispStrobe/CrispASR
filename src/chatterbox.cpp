@@ -46,6 +46,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 namespace {
 
@@ -776,6 +777,7 @@ struct chatterbox_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_w_plain = nullptr; // the other tensors when buf_w holds packed matrices
     std::map<std::string, ggml_tensor*> tensors;
 
     // Voice clone — separate WeightLoad for runtime-loaded conds bundle.
@@ -921,6 +923,8 @@ struct chatterbox_context {
             ggml_free(ctx_w);
         if (buf_w)
             core_gguf::release_weight_buffer(buf_w);
+        if (buf_w_plain)
+            core_gguf::release_weight_buffer(buf_w_plain);
         if (backend && backend != backend_cpu)
             ggml_backend_free(backend);
         if (backend_cpu)
@@ -1899,7 +1903,7 @@ static bool run_t3_kv_b2(chatterbox_context* c, const float* embeds, int n_past,
                                 c->rope_freq_factors.size() * sizeof(float));
 
     int64_t t_c0 = s_bench_b2 ? ggml_time_us() : 0;
-    if (ggml_backend_sched_graph_compute(c->t3_sched_b2, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->t3_sched_b2, gf, "chatterbox.t3") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "chatterbox: T3 b2 compute failed\n");
         return false;
     }
@@ -2046,7 +2050,7 @@ static float* run_t3_kv_bucket(chatterbox_context* c, const float* embeds, int n
                                 (size_t)Lk * sizeof(ggml_fp16_t));
     }
 
-    if (ggml_backend_sched_graph_compute(step_sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(step_sched, gf, "chatterbox.t3") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "chatterbox: t3_bucket compute failed\n");
         return nullptr;
     }
@@ -2123,7 +2127,7 @@ static float* run_t3_kv(chatterbox_context* c, const float* embeds, int n_tokens
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                                 mask.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "chatterbox.t3") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "chatterbox: T3 compute failed\n");
         return nullptr;
     }
@@ -2799,7 +2803,7 @@ static float* run_t3_gpt2_kv(chatterbox_context* c, const float* embeds, int n_t
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                                 mask.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "chatterbox.t3") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "kartoffelbox: T3 GPT-2 compute failed\n");
         return nullptr;
     }
@@ -3223,8 +3227,8 @@ extern "C" struct chatterbox_context* chatterbox_init_from_file(const char* path
         if (params.verbosity >= 1 && effective_use_gpu) {
             fprintf(stderr, "chatterbox: GPU backend unavailable, falling back to CPU\n");
         }
-        c->backend = c->backend_cpu;
     }
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
 
     // Pass 2: weights
     if (params.verbosity >= 1) {
@@ -3233,12 +3237,18 @@ extern "C" struct chatterbox_context* chatterbox_init_from_file(const char* path
     }
     {
         core_gguf::WeightLoad wl;
-        if (!core_gguf::load_weights(path_model, c->backend, "chatterbox", wl)) {
+        // Packed for the CPU: the matrices of the blocks and the speech head, which only matrix products read.
+        const auto is_matrix = [](const char* name, void*) {
+            return std::strncmp(name, "t3.blk.", 7) == 0 || std::strcmp(name, "t3.speech_head.weight") == 0;
+        };
+        if (!core_gguf::load_weights_repack(path_model, c->backend, is_matrix, nullptr, "chatterbox", wl, nullptr,
+                                            /*prefer_amx=*/true)) {
             delete c;
             return nullptr;
         }
         c->ctx_w = wl.ctx;
         c->buf_w = wl.buf;
+        c->buf_w_plain = wl.buf_cpu;
         c->tensors = std::move(wl.tensors);
     }
     if (params.verbosity >= 1) {
@@ -3444,15 +3454,14 @@ extern "C" int32_t* chatterbox_synthesize_tokens(struct chatterbox_context* ctx,
     // 5. CFG setup: build unconditioned prefill if cfg_weight > 0
     const float cfg_w = ctx->params.cfg_weight;
     const bool use_cfg = (!is_gpt2 && cfg_w > 0.0f && ctx->kv_k_cfg);
-    // §214: opt into the batched-CFG B=2 decode (cond+uncond as one B=2 forward).
-    // Default OFF (legacy sequential cond+uncond) until token-parity + a real
-    // quiet-machine speedup are demonstrated. Requires the CFG uncond cache.
-    bool use_b2 = use_cfg && []() {
+    // §214: the batched-CFG B=2 decode (cond+uncond as one B=2 forward). On by default on the CPU, where it reads the
+    // weights once instead of twice per token; opt-in on GPUs, where nobody has measured it on a quiet machine.
+    bool use_b2 = use_cfg && [&]() {
         const char* s = std::getenv("CRISPASR_CHATTERBOX_T3_CFG_B2");
-        return s && (s[0] == '1' || s[0] == 'y' || s[0] == 'Y');
+        return s && *s ? s[0] == '1' || s[0] == 'y' || s[0] == 'Y' : ctx->backend == ctx->backend_cpu;
     }();
-    // B2 is bit-identical to the legacy sequential cond+uncond path on CPU (all
-    // weight quants) and on GPU with F16 weights, but DEGENERATES on GPU with
+    // B2 computes the same as the legacy sequential cond+uncond path, up to rounding, on CPU
+    // and on GPU with F16 weights, but DEGENERATES on GPU with
     // quantized T3 weights: Metal's batched (ne[2]=2) quantized mat-vec does not
     // hit the PREC_F32 mul_mv_q*_K exact-dot kernel that the single-token legacy
     // decode uses, so the batched quant matmul drifts and the speech-token loop
