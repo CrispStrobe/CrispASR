@@ -57,6 +57,10 @@ jobs:
       - name: Install deps
         run: sudo apt-get update && sudo apt-get install -y cmake g++ qemu-user
 
+      - uses: ./.github/actions/ccache
+        with:
+          key: linux-isa-fallback
+
       - name: Build (GGML_BACKEND_DL + GGML_CPU_ALL_VARIANTS, release-CUDA-leg shape)
         run: |
           cmake -S . -B build \
