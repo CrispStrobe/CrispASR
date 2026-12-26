@@ -1544,17 +1544,60 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         return true;
     };
 
-    if (!bind_partition(rbuft, rep_tensors, out.buf) || !bind_partition(dbuft, def_tensors, out.buf_cpu)) {
+    const size_t data_off = gguf_get_data_offset(gctx);
+    if (!bind_partition(rbuft, rep_tensors, out.buf)) {
         free_weights(out);
         gguf_free(gctx);
         return false;
     }
 
+    // The plain weights stay in the mapped file, as in load_weights(). Only the packed ones cost a copy.
+    bool plain_mapped = false;
+    if (mmap_loader_enabled() && !def_tensors.empty()) {
+        MappedFile mf(path, /*writable=*/true);
+        bool ok = mf.ok && data_off <= mf.size;
+        for (ggml_tensor* t : def_tensors) {
+            const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
+            const size_t off = tid < 0 ? 0 : gguf_get_tensor_offset(gctx, tid);
+            ok = ok && tid >= 0 && off <= mf.size - data_off && ggml_nbytes(t) <= mf.size - data_off - off;
+        }
+        if (ok) {
+            // cppcheck-suppress uninitvar
+            auto* mctx = new mmap_buffer_ctx{};
+            mctx->mmap_base = mf.base;
+            mctx->mmap_size = mf.size;
+            mctx->tensor_base = (char*)mf.base + data_off;
+            out.buf_cpu =
+                ggml_backend_buffer_init(core_cpu_backend::buffer_type(), mmap_buffer_iface, mctx, mf.size - data_off);
+            if (out.buf_cpu) {
+                for (ggml_tensor* t : def_tensors)
+                    ggml_backend_tensor_alloc(
+                        out.buf_cpu, t,
+                        (char*)mctx->tensor_base +
+                            gguf_get_tensor_offset(gctx, gguf_find_tensor(gctx, ggml_get_name(t))));
+                mf.release();
+                plain_mapped = true;
+            } else {
+                delete mctx;
+            }
+        }
+    }
+    if (!plain_mapped && !bind_partition(dbuft, def_tensors, out.buf_cpu)) {
+        free_weights(out);
+        gguf_free(gctx);
+        return false;
+    }
+    const std::vector<ggml_tensor*> to_copy = [&] {
+        std::vector<ggml_tensor*> v = rep_tensors;
+        if (!plain_mapped)
+            v.insert(v.end(), def_tensors.begin(), def_tensors.end());
+        return v;
+    }();
+
     // Copy. Every tensor goes through ggml_backend_tensor_set, which is a
     // memcpy for the default partition and the repack rewrite for the other.
     // There is no zero-copy variant of that second one — see the header.
     MappedFile mf(path);
-    const size_t data_off = gguf_get_data_offset(gctx);
     if (!mf.ok) {
         FILE* fp = detail::open_read(path);
         if (!fp) {
@@ -1564,7 +1607,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
             return false;
         }
         std::vector<uint8_t> tbuf;
-        for (ggml_tensor* t = ggml_get_first_tensor(out.ctx); t; t = ggml_get_next_tensor(out.ctx, t)) {
+        for (ggml_tensor* t : to_copy) {
             const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
             if (tid < 0)
                 continue;
@@ -1585,7 +1628,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         }
         fclose(fp);
     } else {
-        for (ggml_tensor* t = ggml_get_first_tensor(out.ctx); t; t = ggml_get_next_tensor(out.ctx, t)) {
+        for (ggml_tensor* t : to_copy) {
             const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
             if (tid < 0)
                 continue;
@@ -1602,6 +1645,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                 return false;
             }
             ggml_backend_tensor_set(t, (const char*)mf.base + data_off + off, 0, nbytes);
+            mf.drop_pages(data_off + off, nbytes);
         }
     }
 

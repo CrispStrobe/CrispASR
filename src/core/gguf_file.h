@@ -109,6 +109,20 @@ struct MappedFile {
         ok = true;
 #endif
     }
+    // The caller has copied `n` bytes at `offset`: give their pages back, so that a
+    // copying load does not hold the file and the copy at once. If they are used
+    // again, they are read from the file again. Not for bytes that were written to.
+    void drop_pages(size_t offset, size_t n) const {
+#if !defined(_WIN32)
+        const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        const size_t begin = (offset + page - 1) / page * page, end = (offset + n) / page * page;
+        if (ok && end > begin && end <= size)
+            madvise((char*)base + begin, end - begin, MADV_DONTNEED);
+#else
+        (void)offset;
+        (void)n;
+#endif
+    }
     ~MappedFile() {
 #if defined(_WIN32)
         if (base)

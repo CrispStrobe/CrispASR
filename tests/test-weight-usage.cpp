@@ -6,9 +6,19 @@
 #include "gguf.h"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+
+// Null removes the variable.
+static void set_env(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value ? value : "");
+#else
+    value ? setenv(name, value, 1) : unsetenv(name);
+#endif
+}
 
 TEST_CASE("CANN names are bounded suffixes and cover fused projections", "[unit][weight-usage]") {
     ggml_context* ctx = ggml_init({16384, nullptr, true});
@@ -138,6 +148,55 @@ TEST_CASE("CANN chunk coverage rejects holes, overlap counts and invalid ranges"
     coverage.clear();
     CHECK_FALSE(coverage.add(0, 99, 100));
     CHECK(coverage.add(99, 1, 100));
+}
+
+// The weights that are not packed are used where they are in the file. Without mmap they are copied.
+TEST_CASE("The plain part of a repack load is mapped, and right without mmap too", "[unit][weight-usage]") {
+    const char* path = "weight-repack-map-test.gguf";
+    ggml_context* ctx = ggml_init({1 << 20, nullptr, false});
+    REQUIRE(ctx);
+    gguf_context* g = gguf_init_empty();
+    for (const char* name : {"packed", "plain"}) {
+        ggml_tensor* t = ggml_new_tensor_2d(ctx, GGML_TYPE_Q4_K, 256, 64);
+        ggml_set_name(t, name);
+        std::vector<float> x((size_t)ggml_nelements(t));
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] = std::sin((name[1] == 'l' ? 0.21f : 0.37f) * (float)i);
+        ggml_quantize_chunk(GGML_TYPE_Q4_K, x.data(), t->data, 0, 64, 256, nullptr);
+        gguf_add_tensor(g, t);
+    }
+    REQUIRE(gguf_write_to_file(g, path, false));
+    gguf_free(g);
+
+    ggml_backend_t backend = ggml_backend_cpu_init();
+    REQUIRE(backend);
+    const auto matmul = [](const char* name, void*) { return std::strcmp(name, "packed") == 0; };
+    const char* before = std::getenv("CRISPASR_GGUF_MMAP");
+    const std::string saved = before ? before : "";
+    for (const char* mmap : {"1", "0"}) {
+        INFO("CRISPASR_GGUF_MMAP=" << mmap);
+        set_env("CRISPASR_GGUF_MMAP", mmap);
+        core_gguf::WeightLoad wl;
+        int n = 0;
+        REQUIRE(core_gguf::load_weights_repack(path, backend, matmul, nullptr, "map-test", wl, &n));
+        const ggml_tensor* want = ggml_get_tensor(ctx, "plain");
+        std::vector<char> got(ggml_nbytes(want));
+        ggml_backend_tensor_get(wl.tensors.at("plain"), got.data(), 0, got.size());
+        CHECK(std::memcmp(got.data(), want->data, got.size()) == 0);
+        if (n == 1) { // this CPU has a packed layout
+            REQUIRE(wl.buf_cpu);
+            // A buffer over the file covers all of it, a copy only its own tensor.
+            const bool whole_file = ggml_backend_buffer_get_size(wl.buf_cpu) >= 2 * got.size();
+            CHECK(whole_file == (mmap[0] == '1'));
+        }
+        core_gguf::free_weights(wl);
+        CHECK(wl.buf == nullptr);
+        CHECK(wl.buf_cpu == nullptr);
+    }
+    set_env("CRISPASR_GGUF_MMAP", before ? saved.c_str() : nullptr);
+    ggml_backend_free(backend);
+    ggml_free(ctx);
+    std::remove(path);
 }
 
 // A packed weight that ggml then cannot multiply is read as an ordinary one.

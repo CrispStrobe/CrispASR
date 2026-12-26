@@ -130,6 +130,7 @@ struct mtl_model {
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -242,9 +243,18 @@ static bool mtl_load_model(mtl_model& model, mtl_vocab& vocab, const char* path,
         core_gguf::free_metadata(gctx);
     }
 
+    // On a CPU, the backbone's quantized matrices go to ggml's packed layouts.
+    auto is_matmul_weight = [](const char* name, void*) -> bool {
+        const std::string n = name;
+        return n.rfind("llm.blk.", 0) == 0 &&
+               (n.find(".attn.") != std::string::npos || n.find(".ffn.") != std::string::npos) &&
+               n.find("norm") == std::string::npos;
+    };
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "moss_tts_local", wl))
+    if (!core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, "moss_tts_local", wl, nullptr,
+                                        /*prefer_amx=*/true))
         return false;
+    model.buf_plain = wl.buf_cpu;
     model.ctx = wl.ctx;
     model.buf = wl.buf;
     model.tensors = std::move(wl.tensors);
@@ -1493,6 +1503,8 @@ extern "C" void moss_tts_local_free(moss_tts_local_context* ctx) {
         ggml_free(ctx->kv_ctx);
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

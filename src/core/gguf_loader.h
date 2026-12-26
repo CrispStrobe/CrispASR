@@ -236,8 +236,8 @@ bool load_weights_fit(const char* path, ggml_backend_t backend, ggml_backend_t c
 //     not inferred: the mmap path binds tensor->data straight into the file map
 //     and never calls set_tensor at all, while repacking is precisely a
 //     set_tensor that rewrites the bytes into a buffer the buft owns. The two
-//     cannot coexist for the same tensor. Expect load-time and RSS cost in
-//     exchange for GEMM throughput, and measure both.
+//     cannot coexist for the same tensor, so the packed weights take load time
+//     and cannot be paged out to the file. The plain ones stay mapped.
 
 // Returns true when the CPU repack buffer type on THIS host has a repacked
 // kernel for a 2-D tensor of this type and shape — i.e. when putting such a
