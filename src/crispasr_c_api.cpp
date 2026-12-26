@@ -11650,6 +11650,7 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_VOXTRAL_TTS
     if (s->voxtral_tts_ctx) {
+        voxtral_tts_set_language(s->voxtral_tts_ctx, s->source_language.c_str());
         const char* voice = s->voxtral_tts_voice.empty() ? nullptr : s->voxtral_tts_voice.c_str();
         float* pcm = voxtral_tts_synthesize(s->voxtral_tts_ctx, text, voice, out_n_samples);
         if (!pcm && s->last_synth_error.empty() && voxtral_tts_last_error(s->voxtral_tts_ctx)) {

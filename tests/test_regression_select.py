@@ -1,5 +1,6 @@
 """Model-free tests for tools/regression_select.py (the Regression matrix picker)."""
 import json
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -74,6 +75,50 @@ class TestGranite5Select(unittest.TestCase):
                 with redirect_stdout(output):
                     rs.main()
                 self.assertEqual(output.getvalue(), expected)
+
+
+class TestRegressionGroups(unittest.TestCase):
+    def test_every_backend_is_in_exactly_one_group(self):
+        for n in range(len(NIGHTLY) + 1):
+            groups = rs.groups(NIGHTLY[:n])
+            self.assertEqual(sorted(" ".join(groups).split()), sorted(NIGHTLY[:n]))
+            self.assertTrue(all(1 <= len(g.split()) <= rs.GROUP_SIZE for g in groups), groups)
+
+    def test_core_set_is_one_job(self):
+        self.assertEqual(rs.groups(rs.CORE), [" ".join(rs.CORE)])
+
+    def test_cli(self):
+        for arguments, expected in ((["--changed", "README.md"], []), (["--changed", "src/canary.cpp"], ["canary-1b-v2"])):
+            output = StringIO()
+            with patch.object(sys, "argv", ["regression_select.py", "--groups", "--event", "push", *arguments]):
+                with redirect_stdout(output):
+                    rs.main()
+            self.assertEqual(json.loads(output.getvalue()), expected)
+
+    def run_group(self, *names):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "one"
+            fake.write_text("#!/usr/bin/env bash\n"
+                            'echo "ran $1 $(basename "$WORK_DIR") keep=${KEEP_WORK:-0} trace=${CRISPASR_CSM_TRACE_PREFIX:+yes}"\n'
+                            '[ "$1" != bad ]\n')
+            fake.chmod(0o755)
+            return subprocess.run(["bash", str(rs.ROOT / "tests/regression/run_group.sh"), *names], text=True,
+                                  capture_output=True, env={**os.environ, "RUNNER_TEMP": tmp, "RUN_ONE": str(fake)})
+
+    def test_a_failure_does_not_stop_the_group_and_is_reported(self):
+        r = self.run_group("bad", "parakeet-x", "csm-1b")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ran bad regression-bad keep=0 trace=\n", r.stdout)
+        self.assertIn("ran parakeet-x regression-parakeet-x keep=1 trace=\n", r.stdout)
+        self.assertIn("ran csm-1b regression-csm-1b keep=0 trace=yes\n", r.stdout)
+        self.assertIn("passed 2 of 3", r.stdout)
+        self.assertIn("::error::regression failed: bad", r.stdout)
+
+    def test_a_good_group_passes_and_an_empty_one_does_not(self):
+        self.assertEqual(self.run_group("a", "b").returncode, 0)
+        self.assertEqual(self.run_group().returncode, 2)
 
 
 class TestRegressionSelect(unittest.TestCase):

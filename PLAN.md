@@ -46,9 +46,9 @@ In this order. Other lanes stay with the sessions that hold them.
   starts 4 jobs for a new ggml instead of 37 (#766); the whole matrix runs weekly
   and on demand. Piper and live translation on Windows share
   one build and the compiler cache; read the first run and the second one on
-  `main`. Open: the Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes
-  of compiling in the second) use Visual Studio projects, which ccache cannot
-  serve, so they need Ninja first.
+  `main`. The Windows jobs in `ci.yml` and `bindings-csharp.yml` (13 minutes of
+  compiling in the second) build with Ninja and the compiler cache instead of Visual
+  Studio projects. Regression backends share a build, six to a job.
   `win-cuda13-verify` needs two hours, 106 minutes of them for eight GPU generations.
   Seven runs in a row were cancelled by the next push, three of them while running,
   after 200 minutes. Pull requests now build one generation, the weekly run all.
@@ -72,6 +72,14 @@ In this order. Other lanes stay with the sessions that hold them.
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
+- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Tried, stays
+  off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
+  more). Next, in this order: Qwen3-TTS, then VoxCPM2, CosyVoice 3, Granite Speech and the
+  GGUF translators. For each: only weights that are the first operand of a matrix product,
+  `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
+  of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
+  and after, and the choice; no model slower on a short input.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the
