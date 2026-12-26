@@ -50,12 +50,15 @@ struct crispasr_disp_segment {
 //   Works with and without word-level timestamps.
 //   Japanese/Chinese retain the original decoder text and use word timestamps
 //   as local anchors. Sparse punctuation falls back to 42 characters (unless
-//   max_len is explicit), and timed text also splits near 8 seconds or at
-//   1-second silence gaps. Unalignable text is retained with a neighboring cue
+//   max_len is explicit; cjk_length_split = false drops this target), and timed
+//   text also splits near 8 seconds or at 1-second silence gaps. These CJK rules
+//   apply per sentence: in a segment mixing languages (#771), sentences without
+//   CJK text split at sentence ends only. split_cjk = false turns them off. Unalignable text is retained with a neighboring cue
 //   rather than discarded or exported as a zero-duration cue, so invalid
 //   timing input can exceed these bounds. Malformed UTF-8 bytes become U+FFFD.
 std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector<crispasr_segment>& segments,
-                                                               int max_len, bool split_on_punct = false);
+                                                               int max_len, bool split_on_punct = false,
+                                                               bool split_cjk = true, bool cjk_length_split = true);
 
 // Issue #356: the cue stream the writers emit must be non-decreasing in start
 // time. Note WHICH start time — crispasr_make_disp_segments reads the WORD
