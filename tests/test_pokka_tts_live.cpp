@@ -367,3 +367,55 @@ TEST_CASE("pokka-tts: chunked synthesis concatenates to the one-shot output", "[
     pokka_tts_pcm_free(one);
     pokka_tts_free(ctx);
 }
+
+TEST_CASE("pokka-tts: streamed vocoder blocks equal the offline vocoder", "[pokka][live]") {
+    const char* model = std::getenv("CRISPASR_MODEL_POKKA");
+    if (!model || !*model || !exists(model)) {
+        SKIP("CRISPASR_MODEL_POKKA not set / not present");
+        return;
+    }
+#ifdef POKKA_TTS_STUB
+    SKIP("the Pokka runtime is not in this build yet (src/pokka_tts_stub.cpp)");
+    return;
+#endif
+    auto p = pokka_tts_context_default_params();
+    p.n_threads = 4;
+    p.verbosity = 0;
+    p.use_gpu = false;
+    p.trim_silence = false; // raw vocoder blocks: no streaming trimmer, no fades
+    p.edge_fade_samples = 0;
+    auto* ctx = pokka_tts_init_from_file(model, p);
+    REQUIRE(ctx != nullptr);
+    const char* text = "The morning train was late again."; // one chunk
+    std::vector<int32_t> ids(256);
+    const int n_ids = pokka_tts_encode_text(ctx, text, "en", nullptr, ids.data(), (int)ids.size());
+    REQUIRE(n_ids > 0);
+    int n_off = 0;
+    float* off = pokka_tts_synthesize_tokens(ctx, ids.data(), n_ids, p.seed, &n_off, nullptr);
+    REQUIRE(off != nullptr);
+    struct Blocks {
+        std::vector<float> pcm;
+        std::vector<int> sizes;
+    } b;
+    const int n = pokka_tts_synthesize_stream(
+        ctx, text, "en", nullptr,
+        [](const float* pcm, int k, int, void* u) -> int {
+            auto* x = (Blocks*)u;
+            x->pcm.insert(x->pcm.end(), pcm, pcm + k);
+            x->sizes.push_back(k);
+            return 0;
+        },
+        &b);
+    REQUIRE(n >= 3);
+    REQUIRE((int)b.pcm.size() == n_off);
+    double maxd = 0;
+    for (int i = 0; i < n_off; i++)
+        maxd = std::max(maxd, (double)std::fabs(b.pcm[i] - off[i]));
+    CHECK(maxd < 1e-4); // windowed rendering == the whole-chunk vocoder (summation order only)
+    // upstream's cadence: lookahead + 1 = 3 frames first, whole frames (1920 samples) throughout
+    CHECK(b.sizes[0] == 1920);
+    for (int s : b.sizes)
+        CHECK(s % 1920 == 0);
+    pokka_tts_pcm_free(off);
+    pokka_tts_free(ctx);
+}
