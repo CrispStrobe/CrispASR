@@ -1,3 +1,13 @@
+## 2026-12-26 — CI: a two-hour Windows job that never finished
+
+- Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,
+  three of them while running, after 200 runner minutes. 106 of its 119 build minutes compile 150 CUDA files for eight GPU generations each. Pull requests
+  and pushes now build one generation; the weekly run and the release build all eight.
+- The Arabic alignment and Moonshine ONNX tests (`heavy-cpu.yml`) and `linux-isa-fallback-verify` compiled everything
+  anew each time. They now keep main's compiler cache.
+- In 15 hours the repository used 2636 runner minutes: 1327 for pull requests, 1300 for main, 601 of both in runs
+  that were cancelled midway.
+
 ## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
 
 - **Phrases missing in longer texts**: the original keeps the dropout of its decoder prenet when it speaks,
