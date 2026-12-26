@@ -1024,6 +1024,7 @@ static ggml_cgraph* gigaam_build_graph_encoder(gigaam_context* ctx, int T_mel, b
     ggml_build_forward_expand(gf, cur);
     if (out_ctx0)
         *out_ctx0 = ctx0;
+    ggml_free(ctx0);
     return gf;
 }
 
@@ -1402,6 +1403,7 @@ static ggml_cgraph* gigaam_build_graph_zapformer(gigaam_context* ctx, int T_mel,
     ggml_build_forward_expand(gf, x);
     if (out_ctx0)
         *out_ctx0 = ctx0;
+    ggml_free(ctx0);
     return gf;
 }
 

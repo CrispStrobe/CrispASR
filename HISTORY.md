@@ -1,3 +1,14 @@
+## 2026-12-26 — OuteTTS 1.7 times as fast on CPUs; how accurate packed weights are
+
+- **OuteTTS 0.3 1B Q8_0**, one sentence on 4 vCPUs: 15 to 9 s, its matrices go to ggml's packed layout.
+  Read back with Qwen3-ASR over three seeds: 64 wrong words of 636 before, 80 now. English 5 and 16 of 330, German 59 and
+  64 of 306; three of the six runs got better, three worse. A few sentences that go wrong as a whole make up most of it.
+  `CRISPASR_GGUF_REPACK=0` restores the plain layout.
+- **Packed products are as accurate as plain ones.** Against exact products of the same quantized weights the relative error
+  is the same to four digits for Q8_0, Q4_0 and Q4_K, on AVX2, AVX-512 and AMX, with 1 to 32 columns and an outlier in each.
+  The samples still change, because the rounding does, and with a sampled voice another word can come out.
+- **GigaAM** never freed 40 bytes per graph, one graph per call. The other runtimes with this leak are fixed separately.
+
 ## 2026-12-26 — Source separation, voice conversion and seven voices faster on CPUs without Accelerate
 
 Several models with hand-written CPU code called Accelerate's matrix product on Macs and ran plain loops elsewhere. They now

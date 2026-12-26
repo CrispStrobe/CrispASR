@@ -46,6 +46,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 namespace {
 
@@ -492,7 +493,7 @@ static float* embed_tokens(outetts_context* c, const int32_t* ids, int n) {
         return nullptr;
     }
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "input_ids"), ids, 0, (size_t)n * sizeof(int32_t));
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "outetts") != GGML_STATUS_SUCCESS) {
         return nullptr;
     }
     ggml_tensor* out = ggml_graph_get_tensor(gf, "embeds");
@@ -567,7 +568,7 @@ static float* run_talker_kv_bucket(outetts_context* c, const float* embeds, int 
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                             mask.size() * sizeof(ggml_fp16_t));
 
-    if (ggml_backend_sched_graph_compute(step_sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(step_sched, gf, "outetts") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     const int vocab = (int)c->hp.vocab_size;
@@ -622,7 +623,7 @@ static float* run_talker_kv(outetts_context* c, const float* embeds, int n_token
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                                 mask.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "outetts") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "outetts: talker_kv compute failed\n");
         return nullptr;
     }
@@ -896,14 +897,25 @@ extern "C" struct outetts_context* outetts_init_from_file(const char* path_model
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
+    c->backend = params.use_gpu
+                     ? core_cpu_backend::gpu_or_cpu(crispasr_init_gpu_backend(params.n_threads), c->backend_cpu)
+                     : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, c->backend, "outetts", wl)) {
+    // On CPUs the matrices go into ggml's packed layouts; only matrix products read them. A tied head reads the token
+    // embedding, which stays plain.
+    const auto is_matrix = [](const char* name, void*) {
+        const std::string t(name);
+        return t == "talker.output.weight" ||
+               (t.rfind("talker.blk.", 0) == 0 && t.size() > 7 && t.compare(t.size() - 7, 7, ".weight") == 0 &&
+                t.find("norm") == std::string::npos);
+    };
+    if (!core_gguf::load_weights_repack(path_model, c->backend, is_matrix, nullptr, "outetts", wl, nullptr,
+                                        /*prefer_amx=*/true)) {
         fprintf(stderr, "outetts: failed to load weights from '%s'\n", path_model);
         delete c;
         return nullptr;
