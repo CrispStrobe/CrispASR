@@ -1,7 +1,9 @@
-// core/cpu_snake.h against the definition in double precision, and against the five-node graph it replaces.
+// core/cpu_snake.h and the 1-D convolution of core/conv_channels_first.h against their definitions, and the snake
+// against the five-node graph it replaces.
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/activation.h"
+#include "core/conv_channels_first.h"
 #include "core/cpu_snake.h"
 #include "core/ggml_cpu_backend.h"
 
@@ -59,4 +61,92 @@ TEST_CASE("Snake op matches the graph of ggml nodes", "[unit][snake]") {
         REQUIRE(std::fabs(((float*)one->data)[i] - w) <= 4e-6f + 1e-6f * std::fabs(w));
     }
     ggml_free(g);
+}
+
+TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x, all causal", "[unit][snake]") {
+    std::mt19937 rng(5);
+    std::normal_distribution<float> nd;
+    for (const int T : {1, 2, 5, 6, 40}) {
+        const int C = 7, K = 12;
+        ggml_context* g = ggml_init({(size_t)2 << 20, nullptr, false});
+        ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, C, T);
+        ggml_tensor* alpha = ggml_new_tensor_1d(g, GGML_TYPE_F32, C);
+        ggml_tensor* beta = ggml_new_tensor_1d(g, GGML_TYPE_F32, C);
+        ggml_tensor* up = ggml_new_tensor_3d(g, GGML_TYPE_F32, K, 1, 1);
+        ggml_tensor* down = ggml_new_tensor_3d(g, GGML_TYPE_F32, K, 1, 1);
+        for (ggml_tensor* t : {x, alpha, beta, up, down})
+            for (int64_t i = 0; i < ggml_nelements(t); i++)
+                ((float*)t->data)[i] = (t == up || t == down ? 0.3f : 1.0f) * nd(rng);
+        ggml_tensor* y = core_cpu_snake::alias_free_causal(g, x, alpha, beta, up, down);
+        ggml_cgraph* gf = ggml_new_graph(g);
+        ggml_build_forward_expand(gf, y);
+        core_cpu_backend::compute(g, gf, 3); // T = 1 and 2 leave threads without a row
+        for (int c = 0; c < C; c++) {
+            const double a = std::exp((double)((float*)alpha->data)[c]), b = std::exp((double)((float*)beta->data)[c]);
+            std::vector<double> s(2 * T, 0.0);
+            for (int n = 0; n < 2 * T; n++) {
+                for (int k = 0; k < K; k++) {
+                    const int m = n - (K - 1) + k; // in the signal with a zero after every sample
+                    if (m >= 0 && m % 2 == 0)
+                        s[n] += 2.0 * ((float*)up->data)[k] * ((float*)x->data)[m / 2 * C + c];
+                }
+                s[n] += std::sin(a * s[n]) * std::sin(a * s[n]) / b;
+            }
+            for (int t = 0; t < T; t++) {
+                double want = 0.0;
+                for (int k = 0; k < K; k++)
+                    want += (double)((float*)down->data)[k] * s[std::max(0, 2 * t - (K - 1) + k)];
+                CAPTURE(T, c, t);
+                REQUIRE(std::fabs(((float*)y->data)[t * C + c] - want) < 2e-4 * (1.0 + std::fabs(want)));
+            }
+        }
+        ggml_free(g);
+    }
+}
+
+TEST_CASE("Channels-first 1-D convolution matches its definition", "[unit][snake]") {
+    std::mt19937 rng(6);
+    std::normal_distribution<float> nd;
+    const int C = 5, O = 3;
+    struct Case {
+        int K, dilation, pad, T;
+        ggml_type type;
+    };
+    for (const Case& k : {Case{1, 1, 0, 4, GGML_TYPE_F32}, Case{7, 3, 9, 30, GGML_TYPE_F32},
+                          Case{7, 3, 18, 30, GGML_TYPE_F16}, Case{5, 2, 8, 2, GGML_TYPE_F16}}) {
+        ggml_context* g = ggml_init({(size_t)2 << 20, nullptr, false});
+        ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, C, k.T);
+        ggml_tensor* w = ggml_new_tensor_3d(g, k.type, k.K, C, O);
+        for (int i = 0; i < C * k.T; i++)
+            ((float*)x->data)[i] = nd(rng);
+        std::vector<float> weight((size_t)k.K * C * O);
+        for (size_t i = 0; i < weight.size(); i++) {
+            weight[i] = ggml_fp16_to_fp32(ggml_fp32_to_fp16(nd(rng)));
+            if (k.type == GGML_TYPE_F16)
+                ((ggml_fp16_t*)w->data)[i] = ggml_fp32_to_fp16(weight[i]);
+            else
+                ((float*)w->data)[i] = weight[i];
+        }
+        ggml_tensor* y = core_conv_cf::conv_1d(g, w, x, k.dilation, k.pad);
+        ggml_cgraph* gf = ggml_new_graph(g);
+        ggml_build_forward_expand(gf, y);
+        core_cpu_backend::compute(g, gf, 3);
+        REQUIRE(y->ne[0] == O);
+        REQUIRE(y->ne[1] == k.T);
+        for (int t = 0; t < k.T; t++) {
+            for (int o = 0; o < O; o++) {
+                double want = 0.0;
+                for (int c = 0; c < C; c++) {
+                    for (int i = 0; i < k.K; i++) {
+                        const int from = t - k.pad + i * k.dilation;
+                        if (from >= 0 && from < k.T)
+                            want += (double)weight[(size_t)(o * C + c) * k.K + i] * ((float*)x->data)[from * C + c];
+                    }
+                }
+                CAPTURE(k.K, k.dilation, k.pad, t, o);
+                REQUIRE(std::fabs(((float*)y->data)[t * O + o] - want) < 1e-4);
+            }
+        }
+        ggml_free(g);
+    }
 }

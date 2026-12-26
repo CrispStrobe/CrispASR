@@ -13,8 +13,11 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.
-- [ ] **CPU02 — dots.tts on a CPU (P2).** 79 s for 3 s of speech on 4 cores. Look for what
-  FireRedTTS3 had: modulation computed anew in each step, arms apart, plain weights.
+- [x] **CPU02 — dots.tts on a CPU (P2).** 76 s to 26 for 3 s of speech on 4 cores, less
+  memory, 0 errors in 110 words. A voice on the new path is only checked by numbers.
+- [ ] **CPU03 — The anti-aliased activation of IndexTTS and Confucius4 (P3).** Their BigVGAN
+  calls `sinf()` per value; `core/cpu_snake.h` has a vectorized one. Their readback needs a
+  reference voice.
 - [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.

@@ -37,12 +37,15 @@
 
 #include "chatterbox_campplus.h"
 #include "core/activation.h"
+#include "core/cpu_snake.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/adaln.h"
 #include "core/attention.h"
 #include "core/audio_resample.h"
 #include "core/bpe.h"
 #include "core/conv.h"
+#include "core/conv_channels_first.h"
+#include "core/env_gate.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/lstm.h"
@@ -1632,6 +1635,14 @@ static void dots_run_fused_dit(dots_tts_context* ctx, dots_fused_dit_graph& g, c
     ggml_backend_tensor_get(g.out_patch, out_vel_patch, 0, ggml_nbytes(g.out_patch));
 }
 
+static int dots_cfg_interval(int override) {
+    if (override > 0)
+        return override;
+    const char* e = std::getenv("CRISPASR_DOTS_CFG_INTERVAL");
+    const int k = e ? atoi(e) : 1;
+    return k < 1 ? 1 : k;
+}
+
 // Flow-matching ODE driver (core.fm_solver_step + _flow_matching_step_fm).
 //   input_seq / cfg_seq: (fm_total_len, dit_dim) row-major. The two CFG branches
 //     differ only in the history hidden slots (real hidden_proj vs hidden_proj(0)).
@@ -1673,11 +1684,7 @@ static void dots_flow_match_core(dots_tts_context* ctx, const float* input_seq, 
     // the uncond forward. Only active when K>1, so at the default both forwards run
     // every step and the result is byte-for-byte the legacy path. Gated
     // CRISPASR_DOTS_CFG_INTERVAL.
-    const int cfg_interval = cfg_interval_override > 0 ? cfg_interval_override : [] {
-        const char* e = std::getenv("CRISPASR_DOTS_CFG_INTERVAL");
-        const int k = e ? atoi(e) : 1;
-        return k < 1 ? 1 : k;
-    }();
+    const int cfg_interval = dots_cfg_interval(cfg_interval_override);
     const bool interval_on = cfg_interval > 1;
     std::vector<float> vel_u_cache; // last computed uncond velocity; reused between recomputes
     static bool dbg_printed = false;
@@ -1787,6 +1794,300 @@ static void dots_flow_match_core(dots_tts_context* ctx, const float* input_seq, 
     std::memcpy(out_latent, z.data(), n_latent * sizeof(float));
 }
 
+// ---------------------------------------------------------------------------
+// The same ODE with the history of the sentence kept in K/V caches (CPU)
+// ---------------------------------------------------------------------------
+//
+// The rows of the FM sequence before the newest hidden state attend to earlier rows only. Within a sentence they
+// depend on the ODE step and the guidance arm, and not on the noise. So with a cache for each step and arm, a patch
+// computes 10 rows per step: the patch before, the newest hidden state and the noise slots, however long the
+// sentence is. That is 74 KB for each position, step and arm, hence the limit; rows beyond it are computed every time.
+
+struct dots_fm_cache {
+    struct Step {
+        ggml_context* ctx = nullptr;
+        ggml_backend_buffer_t buf = nullptr;
+        ggml_tensor* kv[4] =
+            {}; // K and V of the conditional arm, then of the other: (head_dim, capacity, n_heads, n_layers)
+        std::vector<float> modulation; // AdaLN of all blocks and the final layer, arm after arm
+    };
+    std::vector<Step> steps;
+    int capacity = 0;
+    int limit = 0;  // positions
+    int n_past = 0; // valid rows
+
+    dots_fm_cache() = default;
+    dots_fm_cache(const dots_fm_cache&) = delete;
+    dots_fm_cache& operator=(const dots_fm_cache&) = delete;
+    ~dots_fm_cache() { release(); }
+    void release() {
+        for (Step& s : steps) {
+            ggml_backend_buffer_free(s.buf);
+            ggml_free(s.ctx);
+        }
+        steps.clear();
+        capacity = 0;
+    }
+
+    // One step after the other, so that never two copies of everything exist.
+    bool grow(const dots_tts_context* c, int positions) {
+        const auto& dit = c->dit;
+        if (positions <= capacity)
+            return true;
+        const int cap = std::min(limit, (positions + 63) / 64 * 64);
+        for (Step& s : steps) {
+            Step bigger;
+            ggml_init_params ip = {4 * ggml_tensor_overhead(), nullptr, true};
+            bigger.ctx = ggml_init(ip);
+            if (!bigger.ctx)
+                return false;
+            for (ggml_tensor*& t : bigger.kv)
+                t = ggml_new_tensor_4d(bigger.ctx, GGML_TYPE_F16, dit.head_dim, cap, dit.n_heads, dit.n_layers);
+            bigger.buf = ggml_backend_alloc_ctx_tensors(bigger.ctx, c->backend);
+            if (!bigger.buf) {
+                ggml_free(bigger.ctx);
+                return false;
+            }
+            for (int i = 0; i < 4 && s.buf; i++)
+                for (int64_t l = 0; l < dit.n_layers; l++)
+                    for (int64_t h = 0; h < dit.n_heads; h++)
+                        std::memcpy((char*)bigger.kv[i]->data + l * bigger.kv[i]->nb[3] + h * bigger.kv[i]->nb[2],
+                                    (const char*)s.kv[i]->data + l * s.kv[i]->nb[3] + h * s.kv[i]->nb[2],
+                                    (size_t)n_past * s.kv[i]->nb[1]);
+            ggml_backend_buffer_free(s.buf);
+            ggml_free(s.ctx);
+            bigger.modulation = std::move(s.modulation);
+            s = std::move(bigger);
+        }
+        capacity = cap;
+        return true;
+    }
+};
+
+// Starts a sentence. False if the backend or the settings want the other path.
+static bool dots_fm_cache_init(dots_tts_context* ctx, dots_fm_cache& cache, int num_steps, const float* g_cond) {
+    const auto& dit = ctx->dit;
+    if (!core_cpu_backend::is_cpu(ctx->backend) || core_env::explicitly_off("CRISPASR_DOTS_FM_CACHE") ||
+        !dit.time_mlp_0_w || !dit.in_proj_w || !dit.final_proj_w)
+        return false;
+    int megabytes = 1536;
+    if (const char* e = std::getenv("CRISPASR_DOTS_FM_CACHE_MB"))
+        megabytes = std::max(0, std::atoi(e));
+    const size_t per_position = (size_t)4 * num_steps * dit.n_layers * dit.hidden_size * ggml_type_size(GGML_TYPE_F16);
+    cache.steps.resize(num_steps);
+    cache.limit = (int)((size_t)megabytes * 1024 * 1024 / per_position);
+
+    // AdaLN of every step and arm, which nothing else changes
+    const int D = (int)dit.hidden_size, t_dim = (int)dit.time_mlp_0_w->ne[0];
+    std::vector<float> t_sin, one, g((size_t)2 * D, 0.0f);
+    for (int i = 0; i < num_steps; i++) {
+        dots_timestep_embed((float)i * (1.0f / (float)num_steps), t_dim, one);
+        t_sin.insert(t_sin.end(), one.begin(), one.end());
+    }
+    if (g_cond) // the conditional arm only
+        std::copy(g_cond, g_cond + D, g.begin());
+    const size_t n_tensors = 8 * dit.n_layers + 64;
+    ggml_init_params ip = {n_tensors * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true};
+    ggml_context* ctx0 = ggml_init(ip);
+    if (!ctx0)
+        return false;
+    ggml_cgraph* gf = ggml_new_graph(ctx0);
+    ggml_tensor* t_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, t_dim, num_steps);
+    ggml_set_input(t_in);
+    ggml_tensor* g_in = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, D, 1, 2);
+    ggml_set_input(g_in);
+    auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+        x = ggml_mul_mat(ctx0, w, x);
+        return b ? ggml_add(ctx0, x, b) : x;
+    };
+    ggml_tensor* c =
+        linear(dit.time_mlp_1_w, dit.time_mlp_1_b, ggml_silu(ctx0, linear(dit.time_mlp_0_w, dit.time_mlp_0_b, t_in)));
+    c = ggml_add(ctx0, ggml_repeat_4d(ctx0, c, D, num_steps, 2, 1), g_in);
+    c = ggml_silu(ctx0, c); // (D, steps, arms)
+    std::vector<ggml_tensor*> outs;
+    for (const auto& b : dit.blocks)
+        outs.push_back(linear(b.adaln_w, b.adaln_b, c));
+    outs.push_back(linear(dit.final_adaln_w, dit.final_adaln_b, c));
+    for (ggml_tensor* o : outs) {
+        ggml_set_output(o);
+        ggml_build_forward_expand(gf, o);
+    }
+    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
+    bool ok = ggml_gallocr_alloc_graph(ga, gf);
+    if (ok) {
+        ggml_backend_tensor_set(t_in, t_sin.data(), 0, ggml_nbytes(t_in));
+        ggml_backend_tensor_set(g_in, g.data(), 0, ggml_nbytes(g_in));
+        ok = ggml_backend_graph_compute(ctx->backend, gf) == GGML_STATUS_SUCCESS;
+    }
+    for (int i = 0; ok && i < num_steps; i++) {
+        for (int arm = 0; arm < 2; arm++) {
+            for (const ggml_tensor* o : outs) {
+                const float* row = (const float*)((const char*)o->data + arm * o->nb[2] + i * o->nb[1]);
+                cache.steps[i].modulation.insert(cache.steps[i].modulation.end(), row, row + o->ne[0]);
+            }
+        }
+    }
+    ggml_gallocr_free(ga);
+    ggml_free(ctx0);
+    return ok;
+}
+
+// The velocity of the noise slots at one ODE step, for both arms (arms = 2) or the conditional one.
+// seq: per arm the rows n_past .. total - patch_size of its FM sequence; keep: rows to have in the cache afterwards.
+static bool dots_fm_cached_step(dots_tts_context* ctx, dots_fm_cache& cache, int step_index, int arms,
+                                const float* const seq[2], int total, int patch_size, int keep, const float* z,
+                                float* const vel[2]) {
+    const auto& dit = ctx->dit;
+    const int D = (int)dit.hidden_size, hd = (int)dit.head_dim, nh = (int)dit.n_heads, L = (int)dit.n_layers;
+    const dots_fm_cache::Step& step = cache.steps[step_index];
+    const int n_past = cache.n_past;
+    const int T = total - n_past;
+    const int known = T - patch_size;
+
+    const size_t n_tensors = 110 * L + 128;
+    ggml_init_params ip = {n_tensors * ggml_tensor_overhead() + ggml_graph_overhead_custom(n_tensors, false), nullptr,
+                           true};
+    ggml_context* ctx0 = ggml_init(ip);
+    if (!ctx0)
+        return false;
+    ggml_cgraph* gf = ggml_new_graph_custom(ctx0, n_tensors, false);
+    auto input = [&](ggml_type type, int64_t ne0, int64_t ne1, int64_t ne2) {
+        ggml_tensor* t = ggml_new_tensor_3d(ctx0, type, ne0, ne1, ne2);
+        ggml_set_input(t);
+        return t;
+    };
+    auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+        x = ggml_mul_mat(ctx0, w, x);
+        return b ? ggml_add(ctx0, x, b) : x;
+    };
+    ggml_tensor* known_in = input(GGML_TYPE_F32, D, known, arms);
+    ggml_tensor* z_in = input(GGML_TYPE_F32, ctx->latent_dim, patch_size, 1);
+    ggml_tensor* mod_in = input(GGML_TYPE_F32, (int64_t)step.modulation.size() / 2, arms, 1);
+    ggml_tensor* pos_in = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T);
+    ggml_set_input(pos_in);
+    ggml_tensor* mask_in = input(GGML_TYPE_F16, total, T, 1);
+
+    auto chunk = [&](int i) { // (D, 1, arms)
+        return ggml_view_3d(ctx0, mod_in, D, 1, arms, mod_in->nb[1], mod_in->nb[1], (size_t)i * D * sizeof(float));
+    };
+    ggml_tensor* zp = linear(ctx->proj.coord_proj_w, ctx->proj.coord_proj_b, z_in);
+    ggml_tensor* cur = ggml_concat(ctx0, known_in, ggml_repeat_4d(ctx0, zp, D, patch_size, arms, 1), 1);
+    cur = linear(dit.in_proj_w, dit.in_proj_b, cur);
+
+    for (int il = 0; il < L; il++) {
+        const auto& B = dit.blocks[il];
+        const int m = 6 * il; // shift, scale and gate of the attention, then of the FFN
+        ggml_tensor* x = core_adaln::apply_norm_modulation(ctx0, cur, chunk(m + 1), chunk(m));
+        auto heads = [&](ggml_tensor* w) { return ggml_reshape_4d(ctx0, ggml_mul_mat(ctx0, w, x), hd, nh, T, arms); };
+        auto rope = [&](ggml_tensor* t) {
+            return ggml_rope_ext(ctx0, t, pos_in, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, dit.rope_theta, 1.0f, 0.0f, 1.0f,
+                                 0.0f, 0.0f);
+        };
+        auto normed = [&](ggml_tensor* t, ggml_tensor* w) {
+            return w ? ggml_mul(ctx0, ggml_rms_norm(ctx0, t, 1e-6f), w) : t;
+        };
+        ggml_tensor* Q = ggml_cont(ctx0, ggml_permute(ctx0, rope(normed(heads(B.q_proj), B.q_norm)), 0, 2, 1, 3));
+        ggml_tensor* K = ggml_permute(ctx0, rope(normed(heads(B.k_proj), B.k_norm)), 0, 2, 1, 3); // (hd, T, nh, arms)
+        ggml_tensor* V = ggml_permute(ctx0, heads(B.v_proj), 0, 2, 1, 3);
+
+        ggml_tensor* joined = nullptr;
+        for (int arm = 0; arm < arms; arm++) {
+            auto of_arm = [&](ggml_tensor* t, int rows) {
+                return ggml_view_3d(ctx0, t, hd, rows, nh, t->nb[1], t->nb[2], arm * t->nb[3]);
+            };
+            // The rows 0 .. total of this arm, from the cache and from t. All of it goes through the cache if it fits.
+            auto history = [&](ggml_tensor* t, ggml_tensor* store) {
+                const bool fits = total <= cache.capacity;
+                const int rows = fits ? T : keep - n_past;
+                const size_t layer = (size_t)il * store->nb[3];
+                if (rows > 0) {
+                    ggml_tensor* slot = ggml_view_3d(ctx0, store, hd, rows, nh, store->nb[1], store->nb[2],
+                                                     layer + (size_t)n_past * store->nb[1]);
+                    ggml_build_forward_expand(gf, ggml_cpy(ctx0, of_arm(t, rows), slot));
+                }
+                if (fits)
+                    return ggml_view_3d(ctx0, store, hd, total, nh, store->nb[1], store->nb[2], layer);
+                ggml_tensor* now = ggml_cast(ctx0, of_arm(t, T), store->type);
+                if (n_past == 0)
+                    return now;
+                return ggml_concat(ctx0, ggml_view_3d(ctx0, store, hd, n_past, nh, store->nb[1], store->nb[2], layer),
+                                   now, 1);
+            };
+            ggml_tensor* a =
+                ggml_flash_attn_ext(ctx0, of_arm(Q, T), history(K, step.kv[2 * arm]), history(V, step.kv[2 * arm + 1]),
+                                    mask_in, 1.0f / std::sqrt((float)hd), 0.0f, 0.0f);
+            a = ggml_reshape_2d(ctx0, a, D, T);
+            joined = joined ? ggml_concat(ctx0, joined, a, 2) : a;
+        }
+        cur = core_adaln::gated_residual(ctx0, cur, linear(B.o_proj, B.o_proj_b, joined), chunk(m + 2));
+        x = core_adaln::apply_norm_modulation(ctx0, cur, chunk(m + 4), chunk(m + 3));
+        x = linear(B.ffn_down, B.ffn_down_b, ggml_gelu(ctx0, linear(B.ffn_up, B.ffn_up_b, x)));
+        cur = core_adaln::gated_residual(ctx0, cur, x, chunk(m + 5));
+    }
+    // the final layer has its shift first, see dots_build_dit_body()
+    cur = ggml_view_3d(ctx0, cur, D, patch_size, arms, cur->nb[1], cur->nb[2], (size_t)known * cur->nb[1]);
+    cur = core_adaln::apply_norm_modulation(ctx0, cur, chunk(6 * L + 1), chunk(6 * L));
+    cur = linear(dit.final_proj_w, dit.final_proj_b, cur); // (latent_dim, patch_size, arms)
+    ggml_set_output(cur);
+    ggml_build_forward_expand(gf, cur);
+
+    ggml_gallocr_t ga = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
+    bool ok = ggml_gallocr_alloc_graph(ga, gf);
+    if (ok) {
+        std::vector<int32_t> pos(T);
+        std::vector<ggml_fp16_t> mask((size_t)total * T, ggml_fp32_to_fp16(0.0f));
+        for (int i = 0; i < T; i++) {
+            pos[i] = n_past + i;
+            if (i < known - 1) // history is causal, the newest hidden state sees the noise slots too
+                std::fill(mask.begin() + (size_t)i * total + n_past + i + 1, mask.begin() + (size_t)(i + 1) * total,
+                          ggml_fp32_to_fp16(-INFINITY));
+        }
+        for (int arm = 0; arm < arms; arm++)
+            ggml_backend_tensor_set(known_in, seq[arm], arm * known_in->nb[2], known_in->nb[2]);
+        ggml_backend_tensor_set(z_in, z, 0, ggml_nbytes(z_in));
+        ggml_backend_tensor_set(mod_in, step.modulation.data(), 0, ggml_nbytes(mod_in));
+        ggml_backend_tensor_set(pos_in, pos.data(), 0, ggml_nbytes(pos_in));
+        ggml_backend_tensor_set(mask_in, mask.data(), 0, ggml_nbytes(mask_in));
+        ok = ggml_backend_graph_compute(ctx->backend, gf) == GGML_STATUS_SUCCESS;
+        for (int arm = 0; ok && arm < arms; arm++)
+            ggml_backend_tensor_get(cur, vel[arm], arm * cur->nb[2], cur->nb[2]);
+    }
+    ggml_gallocr_free(ga);
+    ggml_free(ctx0);
+    return ok;
+}
+
+// As dots_flow_match_core(), for the next patch of the sentence the cache belongs to.
+static bool dots_flow_match_cached(dots_tts_context* ctx, dots_fm_cache& cache, const float* input_seq,
+                                   const float* cfg_seq, int fm_total_len, int patch_size, const float* noise,
+                                   float cfg_scale, float* out_latent, int cfg_interval_override) {
+    const int D = (int)ctx->dit.hidden_size;
+    const int n_latent = patch_size * ctx->latent_dim;
+    const int num_steps = (int)cache.steps.size();
+    const int cfg_interval = dots_cfg_interval(cfg_interval_override);
+    // The newest hidden state still changes: it saw this patch's noise. The next patch computes it again.
+    const int history = fm_total_len - patch_size - 1;
+    const int keep = std::min(history, cache.limit);
+    if (!cache.grow(ctx, std::min(fm_total_len, cache.limit)))
+        return false;
+
+    std::vector<float> z(noise, noise + n_latent), vc(n_latent), vu(n_latent);
+    const float* const seq[2] = {input_seq + (size_t)cache.n_past * D, cfg_seq + (size_t)cache.n_past * D};
+    float* const vel[2] = {vc.data(), vu.data()};
+    const float dt = 1.0f / (float)num_steps;
+    for (int step = 0; step < num_steps; step++) {
+        // Interval-CFG skips the same steps in every patch, so the caches of the others stay complete.
+        const bool both = step == 0 || step == num_steps - 1 || step % cfg_interval == 0;
+        if (!dots_fm_cached_step(ctx, cache, step, both ? 2 : 1, seq, fm_total_len, patch_size, keep, z.data(), vel))
+            return false;
+        for (int i = 0; i < n_latent; i++)
+            z[i] += dt * (vc[i] + cfg_scale * (vc[i] - vu[i]));
+    }
+    cache.n_past = std::max(cache.n_past, keep);
+    std::memcpy(out_latent, z.data(), n_latent * sizeof(float));
+    return true;
+}
+
 // EOS predictor (core.eos_proj): Linear(llm_dim→llm_dim) → SiLU → Linear(→2).
 // Returns the stop probability = softmax(logits)[1] (reference
 // _should_stop_after_current_audio: eos_proj(h).softmax(-1)[..., 1] > threshold).
@@ -1811,8 +2112,13 @@ static float dots_eos_prob(dots_tts_context* ctx, const float* llm_hidden) {
 // ── Conv1d helper (channel-first: (C, T) in, (C_out, T_out) out) ────────────
 // Weight layout: (K, C_in, C_out) in ggml. dots Conv1d: causal => full left-pad
 // dilation*(K-1); non-causal => symmetric pad dilation*(K-1)/2 (output T == in T).
-static ggml_tensor* dots_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1,
-                                bool causal = true) {
+static ggml_tensor* dots_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation,
+                                bool causal, bool cpu) {
+    if (cpu) {
+        const int pad = (int)(w->ne[0] - 1) * dilation / (causal ? 1 : 2);
+        ggml_tensor* y = core_conv_cf::conv_1d(ctx, w, x, dilation, pad);
+        return b ? ggml_add(ctx, y, b) : y;
+    }
     int K = (int)w->ne[0];
     int Cout = (int)w->ne[2];
     int T_in = (int)x->ne[1];
@@ -1865,6 +2171,16 @@ static ggml_tensor* dots_convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor*
     return y;
 }
 
+// Whether a (12, 1, C) filter in host memory has the same taps for every channel.
+static bool dots_same_filter_for_all(const ggml_tensor* f) {
+    if (f->ne[0] != 12 || (f->type != GGML_TYPE_F16 && f->type != GGML_TYPE_F32))
+        return false;
+    for (int64_t c = 1; c < f->ne[2]; c++)
+        if (std::memcmp(f->data, (const char*)f->data + c * f->nb[2], f->nb[2]) != 0)
+            return false;
+    return true;
+}
+
 // ── Alias-free SnakeBeta activation (BigVGAN v2 Activation1d, causal) ─────────
 // x (C,T) channel-first -> (C,T). upsample 2x (depthwise transposed conv with
 // the kaiser-sinc filter) -> SnakeBeta -> downsample 2x. The filters are
@@ -1873,7 +2189,9 @@ static ggml_tensor* dots_convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor*
 //   up:   zero-insert along T -> dw-conv(filter, pad 11) -> keep first 2T, x2
 //   down: replicate-pad-left 11 -> dw-conv(filter, stride 2)
 static ggml_tensor* dots_alias_free_act(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta,
-                                        ggml_tensor* up_filter, ggml_tensor* down_filter) {
+                                        ggml_tensor* up_filter, ggml_tensor* down_filter, bool cpu) {
+    if (cpu && dots_same_filter_for_all(up_filter) && dots_same_filter_for_all(down_filter))
+        return core_cpu_snake::alias_free_causal(ctx, x, alpha, beta, up_filter, down_filter);
     const int C = (int)x->ne[0];
     const int T = (int)x->ne[1];
     const int K = (int)up_filter->ne[0]; // 12
@@ -1914,15 +2232,15 @@ static ggml_tensor* dots_alias_free_act(ggml_context* ctx, ggml_tensor* x, ggml_
 // ── AMPBlock1 forward (one resblock) ────────────────────────────────────────
 // Structure: 3× (alias-free SnakeBeta → dilated_conv1 → alias-free SnakeBeta → conv2) + residual
 static ggml_tensor* dots_resblock_fwd(ggml_context* ctx, ggml_tensor* x, const dots_voc_resblock& rb,
-                                      const int dilations[3]) {
+                                      const int dilations[3], bool cpu) {
     for (int d = 0; d < 3; d++) {
         // AMPBlock1: residual added PER dilation iteration (x = conv_chain(x) + x).
         ggml_tensor* xt = dots_alias_free_act(ctx, x, rb.act_alpha[d * 2], rb.act_beta[d * 2], rb.act_up_filter[d * 2],
-                                              rb.act_down_filter[d * 2]);
-        xt = dots_conv1d(ctx, xt, rb.convs1_w[d], rb.convs1_b[d], dilations[d]);
+                                              rb.act_down_filter[d * 2], cpu);
+        xt = dots_conv1d(ctx, xt, rb.convs1_w[d], rb.convs1_b[d], dilations[d], /*causal=*/true, cpu);
         xt = dots_alias_free_act(ctx, xt, rb.act_alpha[d * 2 + 1], rb.act_beta[d * 2 + 1], rb.act_up_filter[d * 2 + 1],
-                                 rb.act_down_filter[d * 2 + 1]);
-        xt = dots_conv1d(ctx, xt, rb.convs2_w[d], rb.convs2_b[d], 1);
+                                 rb.act_down_filter[d * 2 + 1], cpu);
+        xt = dots_conv1d(ctx, xt, rb.convs2_w[d], rb.convs2_b[d], 1, /*causal=*/true, cpu);
         x = ggml_add(ctx, xt, x);
     }
     return x;
@@ -1950,6 +2268,8 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
                      (float)n_samples / (float)voc.sample_rate, (int)voc.sample_rate);
     }
 
+    const bool cpu = core_cpu_backend::is_cpu(ctx->backend);
+
     // Build ggml graph
     // The graph is large: 6 upsample stages × (conv_transpose + 3 resblocks × 8 ops each)
     // 6 stages × 3 resblocks × (6 snake_beta + 6 conv + 6 add) + MI-LSTM + conv_pre/post
@@ -1972,7 +2292,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
 
     // Step 0: post_proj (pointwise Conv1d 128→128) — applied before the MI layer.
     if (voc.post_proj_w)
-        x = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false);
+        x = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false, cpu);
 
     // Step 1: dec_mi_layer — Linear(128→512) → SLSTM[4-layer LSTM(512)+skip] → Linear(512→128)
     if (voc.mi_in_w && voc.lstm_w_ih[0]) {
@@ -1994,7 +2314,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
     }
 
     // Step 2: conv_pre — Conv1d(128→1536, k=5), NON-causal (symmetric pad 2)
-    x = dots_conv1d(ctx0, x, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false);
+    x = dots_conv1d(ctx0, x, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false, cpu);
 
     // Step 3: 6 upsample stages — causal ConvTranspose1d, then 3 AMPBlock1 averaged.
     const int dilations[3] = {1, 3, 5};
@@ -2007,15 +2327,15 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
         int rb_base = si * 3;
         ggml_tensor* xs = nullptr;
         for (int j = 0; j < 3; j++) {
-            ggml_tensor* rj = dots_resblock_fwd(ctx0, x, voc.resblocks[rb_base + j], dilations);
+            ggml_tensor* rj = dots_resblock_fwd(ctx0, x, voc.resblocks[rb_base + j], dilations, cpu);
             xs = xs ? ggml_add(ctx0, xs, rj) : rj;
         }
         x = ggml_scale(ctx0, xs, 1.0f / 3.0f);
     }
 
     // Step 4: alias-free SnakeBeta (post) + conv_post (causal, k=7, no bias)
-    x = dots_alias_free_act(ctx0, x, voc.post_alpha, voc.post_beta, voc.post_up_filter, voc.post_down_filter);
-    x = dots_conv1d(ctx0, x, voc.post_conv_w, nullptr, 1, /*causal=*/true);
+    x = dots_alias_free_act(ctx0, x, voc.post_alpha, voc.post_beta, voc.post_up_filter, voc.post_down_filter, cpu);
+    x = dots_conv1d(ctx0, x, voc.post_conv_w, nullptr, 1, /*causal=*/true, cpu);
     // dots config use_tanh_at_final=false → clamp to [-1, 1] (not tanh).
     x = ggml_clamp(ctx0, x, -1.0f, 1.0f);
 
@@ -2692,6 +3012,9 @@ float* dots_tts_synthesize(struct dots_tts_context* ctx, const char* text, int* 
     const char* penc_verify_env = std::getenv("CRISPASR_DOTS_PENC_VERIFY");
     const bool penc_verify = penc_verify_env && *penc_verify_env && *penc_verify_env != '0';
 
+    dots_fm_cache fm_cache;
+    const bool fm_cached = dots_fm_cache_init(ctx, fm_cache, ode_steps, ctx->has_voice ? ctx->g_cond.data() : nullptr);
+
     int n_patches_done = 0;
     for (int patch_idx = 0; patch_idx < max_patches; patch_idx++) {
         dots_bench_stage b_patch("patch_generate");
@@ -2708,34 +3031,6 @@ float* dots_tts_synthesize(struct dots_tts_context* ctx, const char* text, int* 
         seq_c.resize((size_t)fm_total_len * dit_dim, 0.0f);
         seq_u.resize((size_t)fm_total_len * dit_dim, 0.0f);
 
-        // Block-causal FM attn mask + pos ids (model._build_fm_attn_mask/_pos_ids,
-        // hidden_patch_size=1, no history bucket padding → latent_start=fm_seq_len).
-        std::vector<float> mask((size_t)fm_total_len * fm_total_len, -INFINITY);
-        std::vector<int32_t> pos(fm_total_len, 0);
-        {
-            auto attend = [&](int q, int k) { mask[(size_t)q * fm_total_len + k] = 0.0f; };
-            int block_start = fm_seq_len - 1; // hidden_patch_size = 1
-            for (int q = 0; q < block_start; q++)
-                for (int k = 0; k <= q; k++)
-                    attend(q, k);
-            for (int q = block_start; q < fm_seq_len; q++) {
-                for (int k = 0; k < fm_seq_len; k++)
-                    attend(q, k);
-                for (int k = latent_start; k < fm_total_len; k++)
-                    attend(q, k);
-            }
-            for (int q = latent_start; q < fm_total_len; q++) {
-                for (int k = 0; k < fm_seq_len; k++)
-                    attend(q, k);
-                for (int k = latent_start; k < fm_total_len; k++)
-                    attend(q, k);
-            }
-            for (int i = 0; i < fm_seq_len; i++)
-                pos[i] = i;
-            for (int i = 0; i < patch_size; i++)
-                pos[latent_start + i] = fm_seq_len + i;
-        }
-
         std::vector<float> noise((size_t)patch_size * latent_dim);
         std::normal_distribution<float> normal(0.0f, 1.0f);
         for (auto& v : noise)
@@ -2744,9 +3039,45 @@ float* dots_tts_synthesize(struct dots_tts_context* ctx, const char* text, int* 
         std::vector<float> z_norm((size_t)patch_size * latent_dim);
         {
             dots_bench_stage b2("flow_match");
-            dots_flow_match_core(ctx, seq_c.data(), seq_u.data(), fm_total_len, latent_start, mask.data(), pos.data(),
-                                 noise.data(), ode_steps, cfg_scale, z_norm.data(),
-                                 ctx->has_voice ? ctx->g_cond.data() : nullptr, fast_profile ? 2 : 0);
+            const int interval = fast_profile ? 2 : 0;
+            if (fm_cached) {
+                if (!dots_flow_match_cached(ctx, fm_cache, seq_c.data(), seq_u.data(), fm_total_len, patch_size,
+                                            noise.data(), cfg_scale, z_norm.data(), interval)) {
+                    std::fprintf(stderr, "dots_tts: flow step failed\n");
+                    return nullptr;
+                }
+            } else {
+                // Block-causal FM attn mask + pos ids (model._build_fm_attn_mask/_pos_ids,
+                // hidden_patch_size=1, no history bucket padding → latent_start=fm_seq_len).
+                std::vector<float> mask((size_t)fm_total_len * fm_total_len, -INFINITY);
+                std::vector<int32_t> pos(fm_total_len, 0);
+                {
+                    auto attend = [&](int q, int k) { mask[(size_t)q * fm_total_len + k] = 0.0f; };
+                    int block_start = fm_seq_len - 1; // hidden_patch_size = 1
+                    for (int q = 0; q < block_start; q++)
+                        for (int k = 0; k <= q; k++)
+                            attend(q, k);
+                    for (int q = block_start; q < fm_seq_len; q++) {
+                        for (int k = 0; k < fm_seq_len; k++)
+                            attend(q, k);
+                        for (int k = latent_start; k < fm_total_len; k++)
+                            attend(q, k);
+                    }
+                    for (int q = latent_start; q < fm_total_len; q++) {
+                        for (int k = 0; k < fm_seq_len; k++)
+                            attend(q, k);
+                        for (int k = latent_start; k < fm_total_len; k++)
+                            attend(q, k);
+                    }
+                    for (int i = 0; i < fm_seq_len; i++)
+                        pos[i] = i;
+                    for (int i = 0; i < patch_size; i++)
+                        pos[latent_start + i] = fm_seq_len + i;
+                }
+                dots_flow_match_core(ctx, seq_c.data(), seq_u.data(), fm_total_len, latent_start, mask.data(),
+                                     pos.data(), noise.data(), ode_steps, cfg_scale, z_norm.data(),
+                                     ctx->has_voice ? ctx->g_cond.data() : nullptr, interval);
+            }
         }
 
         // Denormalize for penc + vocoder; keep z_norm for FM history.
@@ -2818,6 +3149,8 @@ float* dots_tts_synthesize(struct dots_tts_context* ctx, const char* text, int* 
         std::fprintf(stderr, "dots_tts: no latents generated\n");
         return nullptr;
     }
+
+    fm_cache.release(); // the vocoder needs the memory
 
     // 4. Vocoder decode
     float* pcm = nullptr;
@@ -3336,7 +3669,8 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
     ggml_set_input(x);
 
     // post_proj (Conv1d k=1, non-causal — k=1 so padding is moot)
-    ggml_tensor* h = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false);
+    ggml_tensor* h = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false,
+                                 core_cpu_backend::is_cpu(ctx->backend));
     ggml_tensor* post_only = h;
     ggml_set_name(post_only, "post_only");
     ggml_set_output(post_only);
@@ -3359,7 +3693,8 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
     ggml_set_name(mi_out, "mi_out");
     ggml_set_output(mi_out);
     // conv_pre (non-causal, symmetric pad 2)
-    ggml_tensor* cp = dots_conv1d(ctx0, h, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false);
+    ggml_tensor* cp = dots_conv1d(ctx0, h, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false,
+                                  core_cpu_backend::is_cpu(ctx->backend));
     ggml_set_name(cp, "conv_pre");
     ggml_set_output(cp);
     // Bisection: stage-0 upsample + resblocks.
@@ -3369,7 +3704,8 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
     ggml_set_output(u0);
     ggml_tensor* xs = nullptr;
     for (int j = 0; j < 3; j++) {
-        ggml_tensor* rj = dots_resblock_fwd(ctx0, u0, voc.resblocks[j], dilations);
+        ggml_tensor* rj =
+            dots_resblock_fwd(ctx0, u0, voc.resblocks[j], dilations, core_cpu_backend::is_cpu(ctx->backend));
         xs = xs ? ggml_add(ctx0, xs, rj) : rj;
     }
     ggml_tensor* st0 = ggml_scale(ctx0, xs, 1.0f / 3.0f);
@@ -3575,7 +3911,7 @@ extern "C" int dots_tts_act_diff(const char* ref_gguf, int verbosity) {
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, C, T);
     ggml_set_name(x, "act_x");
     ggml_set_input(x);
-    ggml_tensor* y = dots_alias_free_act(ctx0, x, alpha, beta, upf, dnf);
+    ggml_tensor* y = dots_alias_free_act(ctx0, x, alpha, beta, upf, dnf, core_cpu_backend::is_cpu(ctx->backend));
     ggml_set_name(y, "act_y");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);

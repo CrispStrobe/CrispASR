@@ -5862,6 +5862,15 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-core-npy — core/npy.h: integer arrays in either memory order ─
+add_executable(test-core-npy test-core-npy.cpp)
+target_include_directories(test-core-npy PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-core-npy PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-core-npy
+    TEST_SPEC "[unit][npy]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
 add_executable(test-cpu-snake test-cpu-snake.cpp)
 target_include_directories(test-cpu-snake PRIVATE

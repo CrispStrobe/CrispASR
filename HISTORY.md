@@ -1,3 +1,26 @@
+## 2026-12-26 — dots.tts three times as fast on a CPU; Bark voices were read scrambled
+
+**dots.tts** needed 76 s for 3 s of speech on 4 cores and now 26 s (Q4_K, 16 steps, model loading not counted):
+
+- **Flow model, 60 s, now 20.** Every step computed the whole sentence so far, for both guidance arms. But the rows
+  before the newest hidden state attend to earlier rows only, and depend on the step and the arm, not on the noise. So
+  each step and arm has a K/V cache, and a patch computes 10 rows however long the sentence is. The modulation is
+  computed once per sentence, and both arms share a batch. With the noise and history of the old path given, the
+  latents differ from it by 0.0007 of their norm; disturbing the old path by 1e-6 gives 0.0006.
+- **Vocoder, 15 s, now 5.** The anti-aliased activation took 11 of them in a dozen nodes with a transposition between
+  each two. It is one op now (`core/cpu_snake.h`), and the convolutions keep the channels together
+  (`core/conv_channels_first.h`). Samples equal to one step of 16 bits.
+- **Peak memory** for 8 s of speech is 1.21 GB beside the model, 1.36 before: the cache takes 2.4 MB per latent frame
+  or hidden state and is gone before the vocoder starts. `CRISPASR_DOTS_FM_CACHE_MB` limits it.
+
+Read back: 0 errors in 110 words. The old build was stopped after two of the five sentences. The path with a voice was compared by numbers, with a made-up speaker vector, and not listened to. GPUs keep their graph.
+
+**Bark with a voice.** The published voices store `coarse_prompt` in Fortran order, and our reader ignored the flag, so
+the voice's two codebooks came in scrambled. It always did. Since the coarse stage uses the voice's history as in the
+original (entry below), it cost words: 20 errors in 72 with `en_speaker_3`, 8 before that change, and now 9, most of them
+an "uh" or "and" of the model's own. The regression check in CI found it; the readback had been without a voice.
+`core/npy.h` reads both orders, and a voice with codes out of range or the wrong shape is refused.
+
 ## 2026-12-26 — FireRedTTS3 six times as fast on a CPU; three backends ran the step count of VibeVoice
 
 FireRedTTS3 needed 97 s for 4 s of speech on 4 cores and now 17 s, whole command. What it was:
