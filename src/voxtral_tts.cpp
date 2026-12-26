@@ -261,6 +261,7 @@ struct voxtral_tts_context {
     // Voice name list (for list_voices API)
     std::vector<std::string> voice_names;
     std::vector<const char*> voice_name_ptrs;
+    std::string language; // of the text, for the default voice
 
     // Flow-matching noise RNG (xorshift64, matching the reference C port so the
     // acoustic sample is reproducible; the semantic path is deterministic argmax).
@@ -1726,7 +1727,8 @@ extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* t
     }
 
     // Step 2: Get voice embedding
-    std::string voice_name = voice ? voice : "neutral_female";
+    std::string voice_name =
+        voice && *voice ? voice : voxtral_tts_default_voice(ctx->voice_name_ptrs.data(), ctx->language.c_str());
     auto vit = m.voice_tensors.find(voice_name);
     if (vit == m.voice_tensors.end() && !m.voice_tensors.empty()) {
         if (ctx->verbosity >= 1)
@@ -1887,6 +1889,25 @@ extern "C" int voxtral_tts_sample_rate(void) {
 extern "C" void voxtral_tts_set_seed(voxtral_tts_context* ctx, uint64_t seed) {
     if (ctx)
         ctx->rng_state = seed ? seed : 0x12345678ABCDEF01ULL;
+}
+
+extern "C" void voxtral_tts_set_language(voxtral_tts_context* ctx, const char* language) {
+    if (ctx)
+        ctx->language = language ? language : "";
+}
+
+extern "C" const char* voxtral_tts_default_voice(const char* const* names, const char* language) {
+    std::string lang = language ? language : "";
+    lang = lang.substr(0, lang.find_first_of("-_"));
+    for (char& c : lang)
+        if (c >= 'A' && c <= 'Z')
+            c += 'a' - 'A';
+    if (names && lang.size() == 2)
+        for (const char* kind : {"_female", "_male"})
+            for (const char* const* name = names; *name; ++name)
+                if (lang + kind == *name)
+                    return *name;
+    return "neutral_female";
 }
 
 extern "C" const char* const* voxtral_tts_list_voices(voxtral_tts_context* ctx, int* out_n_voices) {

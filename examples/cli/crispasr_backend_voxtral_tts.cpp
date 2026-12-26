@@ -40,6 +40,8 @@ public:
         if (params.seed != 0)
             voxtral_tts_set_seed(ctx_, (uint64_t)params.seed);
 
+        // The voices are native speakers of one language each. A server request may differ from the last one.
+        voxtral_tts_set_language(ctx_, params.language.c_str());
         const char* voice = params.tts_voice.empty() ? nullptr : params.tts_voice.c_str();
         int n_samples = 0;
         float* pcm = voxtral_tts_synthesize(ctx_, text.c_str(), voice, &n_samples);
