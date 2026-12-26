@@ -238,8 +238,17 @@ Java, C#, Ruby, Dart and JavaScript have the same `TurnDetector` as Python. On t
 prints the events of a recording with the user left and the agent right.
 
 **The bindings** are tested against a library with fixed answers (`tests/fixtures/wrapper-turns.c`). With the real Q8_0
-model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python; JavaScript has
-not run with the real model.
+model, on 22 s with both channels, Go, Rust, Java, C#, Ruby and Dart gave the same 18 events as Python, and so did the
+JavaScript class in Node (one thread, 3.2 s). In the browser build, ggml cuts off the decimals of 8-bit activations
+unless told to round: probabilities were up to 0.043 off and some events 40 ms, now 0.0015 and none. Euphon asks for
+rounding; the other models do not yet.
+
+**One hour** with both channels takes `crispasr --turns` 61 s with 2 CPU threads, with the same rate of events in
+the last ten minutes as in the first.
+
+**Browser builds by a plain `emcmake cmake ..`** (the README, `deploy-wasm.sh`, the demo workflow) had ggml's plain C
+kernels, because emcmake calls the processor x86. Only `build-wasm.sh` corrected that; `CMakeLists.txt` does now.
+Euphon needed 9 s instead of 3 for the 22 s.
 
 **Same results as the original** ONNX model (fp32) and Python rules, on four 30 s clips, two of them with an audible
 agent: all eight outputs within 0.0000011 (F32) and 0.03 (Q8_0). F32 gives the same 100 events at the same times; with
