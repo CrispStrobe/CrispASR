@@ -1,3 +1,22 @@
+## 2026-12-26 — The browser build: F32 and F16 matrix products in blocks
+
+ggml had no block kernel for WebAssembly. Every value of an F32 or F16 matrix product, and so of every convolution, was
+one dot product, and F16 weights went through a table again for each of them. The kernel that other CPUs use now runs
+there in blocks of 4x2, and F16 weights are widened 16 rows at a time (ggml #16, pin `850c0049`).
+
+| Node, one thread | before | after |
+|---|---:|---:|
+| Kokoro Q8_0, a sentence of 4.5 s | 18.7 to 22.2 s | 12.4 to 14.8 s |
+| KittenTTS F16, a sentence of 5.3 s | 7.9 s | 4.3 s |
+| KittenTTS F16, a paragraph of 54 s | 106 s | 51 s |
+| Moonshine tiny F16, three clips | 2.4 to 3.3 s | 2.0 to 2.8 s |
+
+- Blocks of 4x3, as on x86, need 17 of 16 registers without a fused multiply-add and are 10% slower.
+- Read back with Whisper base: Kokoro 0 errors in 135 words, KittenTTS 3 in 135 and 2 in 96 (2 and 2 before; the third is
+  at a place that was misheard before, and Parakeet hears it right).
+- `ggml/tests/test-mul-mat-f32.cpp` compares every leftover size with a plain loop. The browser build's CI runs it on one
+  thread and on three. It passed in Chromium 159 too; whole models ran in Node only.
+
 ## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
 
 - A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
