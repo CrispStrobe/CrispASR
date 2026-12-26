@@ -306,8 +306,9 @@ No external draft weights are included or fetched.
   5. [x] ggml's CPU RoPE prepared sine and cosine for all channels although only `n_dims` are
      turned, and read `freq_factors` past its end. Same bits, `tests/test-cpu-rope.cpp`.
      Its six `thread_local` vectors no longer corrupt the heap with MinGW.
-  6. The same for English: the Nano head has 14 hours of audiobooks and is 256 wide. More
-     varied speech, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
+  6. The same for English (in progress): 12,000 instead of 4,000 LibriSpeech clips from the
+     same 251 readers, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
+     Varied speech, beyond audiobooks, is a separate step.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
