@@ -179,8 +179,9 @@ release. Check the SHA-256 manifest before reusing DLLs from an older download;
 a CUDA version bump changes the filenames, which is your signal to re-fetch.
 
 The Windows CUDA 13 recipe is proven in CI by
-`.github/workflows/win-cuda13-verify.yml`: it rebuilds the exact release
-package on a GPU-less `windows-2022` runner, asserts the `*64_13.dll` wiring
+`.github/workflows/win-cuda13-verify.yml`: every week it rebuilds the exact
+release package on a GPU-less `windows-2022` runner (for pull requests, with the
+kernels of one GPU generation), asserts the `*64_13.dll` wiring
 (`dumpbin /dependents` on `ggml-cuda.dll`), and runs the packaged
 `crispasr.exe` end-to-end on `samples/jfk.wav` — which also proves the zip's
 CPU fallback on a machine with no NVIDIA driver.

@@ -39,6 +39,10 @@ on:
       validation_group:
         default: ''
         type: string
+      ccache:
+        description: Keep the compiler cache of main between runs (Linux)
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       script:
@@ -159,6 +163,25 @@ jobs:
           [ ${#rest[@]} -eq 0 ] || python -m pip install -q "${rest[@]}"
           python -m pip list 2>/dev/null | grep -i -E "^(torch|transformers|numpy|onnx|huggingface)" || true
 
+      # Not .github/actions/ccache: this job's environment holds credentials, which
+      # its third-party action would see. Same settings as there.
+      - name: Install ccache
+        if: inputs.ccache && runner.os == 'Linux'
+        run: |
+          bash tools/ci-apt.sh update
+          bash tools/ci-apt.sh install -y --no-install-recommends ccache
+          {
+            echo 'CCACHE_COMPILERCHECK=%compiler% -march=native -### -E -x c /dev/null'
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo 'CCACHE_MAXSIZE=400M'
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        if: inputs.ccache && runner.os == 'Linux'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: heavy-ccache-${{ inputs.runner }}-${{ inputs.script }}-${{ github.run_id }}
+          restore-keys: heavy-ccache-${{ inputs.runner }}-${{ inputs.script }}-
+
       - name: Run ${{ inputs.script }}
         run: |
           read -ra argv <<< "$ARGS"
@@ -172,6 +195,12 @@ jobs:
           else
             "${cmd[@]}"
           fi
+
+      - uses: actions/cache/save@v4
+        if: inputs.ccache && runner.os == 'Linux' && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: heavy-ccache-${{ inputs.runner }}-${{ inputs.script }}-${{ github.run_id }}
 
       - name: Job summary
         if: always()

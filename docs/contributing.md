@@ -1008,6 +1008,12 @@ Events and cancellation:
 - A newer push to the same PR or to `main` cancels the older run. Lint Deep is
   the exception: it keeps one running and one pending run, because a cancelled
   run would store no results for the next.
+- Merging or closing a PR cancels its unfinished checks, because `main` runs the
+  same workflows on the merged code. For this, workflows with both triggers list
+  `closed`, use the PR number in their `concurrency` group, and skip their jobs
+  for that event, so it needs no runner. Use the number, not `github.ref`: after
+  a merge that is `main`, whose own checks would be cancelled. Workflows that run
+  only on PRs finish. `tests/test_workflow_triggers.py` checks this.
 - Linux compile jobs share a compiler cache through `.github/actions/ccache`.
   Only `main` saves it; PRs read what `main` saved last. Give each build
   configuration its own `key`. The cache is separate per CPU type, so
@@ -1017,6 +1023,11 @@ Events and cancellation:
 - Every job waits for its own runner, and a job with `needs:` waits a second
   time. Put checks that take seconds into one job, and add `needs:` only where
   a job uses the result.
+- A job that needs longer than the time between two merges never finishes on `main`:
+  each push cancels it. Build less there and leave the rest to a weekly run, as
+  `win-cuda13-verify.yml` does with the GPU generations.
+- `heavy-cpu.yml` keeps a compiler cache only for callers that set `ccache: true`.
+  Do not set it for a script that publishes files.
 - Jobs are gated by a `changes` job running `.github/scripts/ci_changes.py`.
   It fails open: a dispatch, a schedule, a new or force-pushed base, or any
   error runs everything. To change what counts as relevant, edit the

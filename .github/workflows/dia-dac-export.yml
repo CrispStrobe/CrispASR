@@ -12,7 +12,7 @@ on:
       - '.github/workflows/dia-dac-export.yml'
       - '.github/workflows/heavy-cpu.yml'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - 'models/convert-dia-dac-to-gguf.py'
       - 'tools/dia_dac_export.py'
@@ -26,7 +26,7 @@ on:
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 permissions:
   contents: read
@@ -34,7 +34,7 @@ permissions:
 
 jobs:
   original-export:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     uses: ./.github/workflows/heavy-cpu.yml
     with:
       script: tools/ci-heavy/dia_dac_converter_validate.py

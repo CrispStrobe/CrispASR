@@ -51,7 +51,7 @@ on:
   # only the backends the change can affect (tools/regression_select.py; shared
   # code selects a small core set). Docs-only changes do not trigger it.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - 'tests/regression/**'
       - 'tests/test_python_diarize_turns.py'
@@ -117,7 +117,7 @@ permissions:
 # is cancelled (the nightly no longer needs an event-scoped group for that).
 # `select` still diffs a push against the newest SUCCESSFUL main push run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   # Tier 0: schema + parser smoke test. Runs in <2 seconds with no
@@ -130,7 +130,7 @@ jobs:
   # job. They take seconds each, but every job waits for its own runner, and the
   # backend jobs below cannot even queue before all of them are through.
   checks:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -262,7 +262,7 @@ jobs:
   # API calls for N backends.
   preflight:
     # Granite-only replay checks its own immutable model/reference inputs.
-    if: "${{ (inputs.granite5_only != true) && github.event.pull_request.draft != true }}"
+    if: "${{ (inputs.granite5_only != true) && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -300,7 +300,7 @@ jobs:
   # full-sweep job (`tools/test-all-backends.py` on a Kaggle kernel) instead.
   granite5:
     needs: checks
-    if: "${{ (needs.checks.outputs.granite5 == 'true') && github.event.pull_request.draft != true }}"
+    if: "${{ (needs.checks.outputs.granite5 == 'true') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -354,7 +354,7 @@ jobs:
     # Preflight still runs and reports on its own; each backend job fails on
     # its own download if an artifact is really gone.
     needs: checks
-    if: "${{ (needs.checks.outputs.matrix != '[]' && needs.checks.outputs.matrix != '') && github.event.pull_request.draft != true }}"
+    if: "${{ (needs.checks.outputs.matrix != '[]' && needs.checks.outputs.matrix != '') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:

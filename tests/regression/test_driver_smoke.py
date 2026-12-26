@@ -139,6 +139,11 @@ class ManifestSchemaTests(unittest.TestCase):
                     f"{entry['name']}: skip_diff=true but fixture_ref_path is also set — "
                     f"remove skip_diff once the ref dump is in cstr/crispasr-regression-fixtures")
 
+            others = entry.get("accepted_transcripts", [])
+            self.assertIsInstance(others, list, entry["name"])
+            for text in others:
+                self.assertTrue(isinstance(text, str) and text.strip(), entry["name"])
+                self.assertNotEqual(text, entry["expected_transcript"], entry["name"])
             # Optional transcript_tolerance block — opt-in WER/CER bar
             # for backends whose decoder ties on punctuation/case
             # boundaries (e.g. glm-asr-nano). Schema:
@@ -433,6 +438,19 @@ class ThresholdEvaluationTests(unittest.TestCase):
                                                 "and so my fellow americas ask not")[0])
         zh = {"expected_transcript": "我们都是好朋友"}
         self.assertFalse(run_one.transcript_gate(zh, "我们都是好朋")[0])
+
+    def test_accepted_transcripts(self):
+        """Only the listed sentence passes besides the expected one, word for word,
+        and the full-precision control does not accept it."""
+        e = {"expected_transcript": "Ask not, ask what you can do.",
+             "accepted_transcripts": ["Ask not, but what you can do."]}
+        for text, ok in (("ask not ask what you can do", True), ("ask not but what you can do", True),
+                         ("ask not and what you can do", False), ("ask not but what you can", False)):
+            self.assertEqual(run_one.transcript_gate(e, text)[0], ok, text)
+        self.assertFalse(run_one.exact_diff_transcript_gate(e, "ask not but what you can do")[0])
+        zh = {"expected_transcript": "我们都是好朋友", "accepted_transcripts": ["我们都是好朋"]}
+        self.assertTrue(run_one.transcript_gate(zh, "我们都是好朋")[0])
+        self.assertFalse(run_one.transcript_gate(zh, "我们是好朋")[0])
 
     def test_manifest_gate_kwargs(self):
         """Every stage_threshold_default in the manifest is a sane cosine, and

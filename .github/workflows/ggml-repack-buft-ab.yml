@@ -45,7 +45,7 @@ on:
       - examples/cli/crispasr_repack_probe.cpp
       - src/core/gguf_loader.cpp
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - .github/workflows/ggml-repack-buft-ab.yml
       - examples/cli/crispasr_repack_probe.cpp
@@ -54,11 +54,11 @@ on:
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   ab:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:
@@ -224,7 +224,7 @@ jobs:
   #      against the VPS's 1.29x and 0.96x?
   # ===========================================================================
   end-to-end:
-    if: inputs.end_to_end && github.event.pull_request.draft != true
+    if: inputs.end_to_end && github.event.pull_request.draft != true && github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:

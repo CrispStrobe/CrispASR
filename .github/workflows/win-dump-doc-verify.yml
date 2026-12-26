@@ -18,7 +18,7 @@ on:
       - docs/windows-illegal-instruction-dumps.md
       - .github/workflows/win-dump-doc-verify.yml
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - docs/windows-illegal-instruction-dumps.md
       - .github/workflows/win-dump-doc-verify.yml
@@ -26,11 +26,11 @@ on:
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   win-dump-doc-verify:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: windows-2022
     timeout-minutes: 30
     steps:

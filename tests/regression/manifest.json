@@ -269,6 +269,8 @@
       },
       "sample": "samples/jfk.wav",
       "expected_transcript": "and so, my fellow americans, ask not what your country can do for you, ask what you can do for your country.",
+      "accepted_transcripts": ["and so, my fellow americans, ask not what your country can do for you, but what you can do for your country."],
+      "accepted_transcripts_note": "Q4_K near-tie, 2026-12-26: \" ask\" leads \" but\" by 0.09 to 0.34 in the logits depending on the CPU kernels, the next closest decision by 1.5. One runner decoded \"but\", the re-run \"ask\". \"ask\" is what is said. Accept this one sentence rather than a WER allowance.",
       "expected_transcript_source": "re-baked 2026-07-13 from nightly run 29232149677 (ubuntu-x86 OpenBLAS CI); word-identical to the prior CPU capture (WER=0), differs only in decode-tie punctuation/case",
       "source_model": "ibm-granite/granite-speech-4.1-2b",
       "source_model_note": "Added 2026-09-07 to unblock the Kaggle rebake, which refused every entry with 'manifest entry has no source_model'. Taken from this model's own published GGUF card in hf_readmes/ where one exists, otherwise HEADed against the HF API before being written — a fuzzy card match had produced granite-speech-4.1-2b -> granite-speech-3.2-8b, which is wrong and was caught by printing which card each id came from.",

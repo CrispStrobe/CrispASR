@@ -57,7 +57,7 @@ on:
       - tools/check-backend-wiring.py
       - .github/workflows/bindings-rust.yml
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - crispasr/**
       - flutter/crispasr/**
@@ -76,7 +76,7 @@ on:
       - .github/workflows/bindings-rust.yml
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 env:
   # moonshine-tiny is the smallest real ASR GGUF in the registry (~20 MB) and
@@ -89,7 +89,7 @@ env:
 jobs:
   ubuntu-22:
     name: Rust, Dart and C# against the shared library (ubuntu-22.04)
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6

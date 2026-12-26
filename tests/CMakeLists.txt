@@ -19,6 +19,11 @@ target_link_libraries(test-amx-tile-state PRIVATE crispasr-core)
 add_test(NAME amx-tile-state COMMAND test-amx-tile-state)
 set_tests_properties(amx-tile-state PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
+target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
+add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
+set_tests_properties(amx-mul-mat PROPERTIES LABELS "unit;cohere_v2")
+
 add_executable(test-conv-channels-first test-conv-channels-first.cpp)
 target_link_libraries(test-conv-channels-first PRIVATE crispasr-core)
 add_test(NAME conv-channels-first COMMAND test-conv-channels-first)
@@ -2903,6 +2908,37 @@ target_link_libraries(test-moss-tts-local-params PRIVATE
 catch_discover_tests(test-moss-tts-local-params
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;moss_tts_local"
+)
+
+add_executable(test-moss-tts-local-depth-cache
+    test-moss-tts-local-depth-cache.cpp
+)
+target_include_directories(test-moss-tts-local-depth-cache PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-moss-tts-local-depth-cache PRIVATE
+    Catch2::Catch2WithMain
+    moss_tts_local
+)
+catch_discover_tests(test-moss-tts-local-depth-cache
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;moss_tts_local"
+)
+
+add_executable(test-window-attention
+    test-window-attention.cpp
+)
+target_include_directories(test-window-attention PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-window-attention PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core
+    ggml
+)
+catch_discover_tests(test-window-attention
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
 )
 
 # ─── test-tada-params — Catch2 unit tests for tada_context_params defaults

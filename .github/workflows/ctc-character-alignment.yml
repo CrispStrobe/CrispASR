@@ -2,7 +2,7 @@ name: CTC character alignment
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - 'src/align.*'
       - 'src/core/align_*.h'
@@ -43,15 +43,16 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   arabic-q4:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     uses: ./.github/workflows/heavy-cpu.yml
     with:
       script: tools/ci-heavy/issue490_characters.py
       runner: ubuntu-22.04
       pip: numpy gguf huggingface_hub pyarrow soundfile
       timeout_minutes: '90'
+      ccache: true
     secrets: inherit

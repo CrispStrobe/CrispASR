@@ -12,6 +12,15 @@ before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
 `--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
 model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
 server too. German BananaMind: 1 error in 102 words.
+## 2026-12-26 — CI: a two-hour Windows job that never finished
+
+- Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,
+  three of them while running, after 200 runner minutes. 106 of its 119 build minutes compile 150 CUDA files for eight GPU generations each. Pull requests
+  and pushes now build one generation; the weekly run and the release build all eight.
+- The Arabic alignment and Moonshine ONNX tests (`heavy-cpu.yml`) and `linux-isa-fallback-verify` compiled everything
+  anew each time. They now keep main's compiler cache.
+- In 15 hours the repository used 2636 runner minutes: 1327 for pull requests, 1300 for main, 601 of both in runs
+  that were cancelled midway.
 
 ## 2026-12-26 — SpeechT5 left out phrases, digits and umlauts; its German model crashed
 
@@ -27,6 +36,79 @@ server too. German BananaMind: 1 error in 102 words.
   spoken at all until a voice was set.
 - **`speecht5-german-f16.gguf` aborted** on its first sentence, because the first converter wrote biases as
   F16. They are converted when loading. The speech is hard to understand, with the original weights and code too.
+
+## 2026-12-25 — The MOSS audio codecs decode faster and need less memory on CPU
+
+Their transformers look back at most 125 to 1000 positions. The codec of MOSS-TTS v1.5 and MOSS-VoiceGenerator
+computed attention over the whole clip, so its memory grew with the square of the length. The one of MOSS-TTS-Local
+worked in blocks of 2048 queries, larger than its window. Both now share `core/window_attention.h`: blocks of 128
+queries on a CPU, which read keys and values in place, and blocks of 2048 elsewhere. A clip has at most 64 blocks;
+longer ones get larger blocks. Decoding on 4 vCPUs (AVX-512 VNNI):
+
+| | Before | After |
+|---|---|---|
+| MOSS-TTS v1.5, 40 s of audio | 15.0 s, 884 MiB of buffers | 9.8 s, 89 MiB |
+| MOSS-TTS v1.5, 40 s, encoding a voice | 13.4 s | 10.5 s |
+| MOSS-TTS-Local, 4 s of audio | 4.3 s, 175 MiB | 3.3 s, 40 MiB |
+
+- MOSS-TTS-Local, whole command, 4 s of speech with Q4_K: 16.8–17.9 to 14.3–15.2 s together with the entry below
+  (measured on a busier machine than the table there). Samples differ by at most one 16-bit step.
+- MOSS-TTS v1.5: the decoded difference is 65 dB below the signal on real speech, and 6 of 4416 codes of an encoded
+  voice change. The attention agrees to rounding (`tests/test-window-attention.cpp`, against dense attention);
+  ggml's GELU table, which rounds its input to 16 bits, enlarges it. With an exact GELU the difference is 100 times
+  smaller, and with `CRISPASR_MOSS_CODEC_CHUNK=2048` the output is that of the old code.
+- Not measured: Metal, CUDA.
+
+## 2026-12-25 — MOSS-TTS-Local: 9–21 % faster on CPU, and its smaller files measured
+
+Same audio samples as before in F16, Q8_0 and Q4_K. Whole command, 4 vCPUs (AVX-512 VNNI):
+
+| | Before | After |
+|---|---|---|
+| Q4_K, 39 s of speech | 153 s | 121 s |
+| Q4_K, 4 s of speech | 15.2–16.2 s | 13.7–14.5 s |
+| Q8_0, 4 s | 17.7–18.3 s | 14.8–15.7 s |
+| F16, 4 s | 24.1–26.7 s | 22.7–23.7 s |
+
+- The transformer that writes the 12 codes of a frame computed the frame so far again for each code. It now
+  keeps its keys and values (`core/decoder_kv_views.h`), and embedding, transformer and heads are one graph
+  instead of three. `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV=0` is the old way; a test on a small random model
+  compares both.
+- The backbone reads its K/V cache in place, like the other backends (`CRISPASR_VIEW_KV`, on for CPUs only).
+- The generation steps have their own small graph scheduler. The one they shared is sized for the codec, and
+  its tables were cleared for every graph.
+- `CRISPASR_MOSS_TTS_LOCAL_BENCH=1` prints seconds per stage. What is left is mostly the backbone, limited by
+  memory bandwidth.
+
+**The smaller files are usable since the position-encoding fix of 2026-12-24.** Read back with Qwen3-ASR, fixed
+seeds, one paragraph three times and 6–8 short sentences per language; every take stopped by itself:
+
+| File | Size | English errors, 437 words | German errors, 408 words | Peak memory |
+|---|---|---|---|---|
+| F16 | 9.1 GB | 3 | 0 | 9.4 GiB |
+| Q8_0 | 5.7 GB | 3 | 3 | 6.2 GiB |
+| Q4_K | 3.9 GB | 4 | 6 | 4.5 GiB |
+
+MOSS-VoiceGenerator, two seeds: no English errors in 220 words with any file; Chinese 0 (F16), 1 (Q8_0) and
+2 (Q4_K) in 104 characters. 3.0, 2.5 and 2.0 seconds of work per second of speech, 5.1, 3.9 and 3.2 GiB.
+Nobody has listened to any of these yet, so F16 stays the default for both. Not measured: Metal, CUDA.
+
+## 2026-12-25 — CI: fewer jobs, less compiling
+
+Median wait for a runner on 24 and 25 December: 68 minutes on Linux, 96 on a Mac. No test was removed.
+
+- Compiler cache for Linux jobs: 486 to 9 seconds with the same sources, 168 after a source PR, 290 after a new
+  ggml.
+- Lint is two jobs instead of eleven, the browser build two instead of five, the binding contracts one instead
+  of six, the Metal cache test one Mac job instead of two. Seven gate jobs that always said "yes" are gone.
+- cppcheck and clang-tidy keep the reports of unchanged files (`.github/scripts/cached_clang_tidy.py`: the
+  preprocessed source with comments and macros, settings, options and version have to match). The clang-tidy build with nothing changed: 774 to 28 seconds on
+  four cores, with the same 56,994 warnings.
+- `models/download-ggml-model.sh` resumes a broken transfer. One stalled download had failed an ARM job before
+  it compiled anything.
+- The Piper and live translation tests on Windows compiled the same program in two jobs, 10 and 13 minutes for 12
+  and 30 seconds of tests. They are one job now (`windows-live.yml`) with the compiler cache, which
+  `.github/actions/ccache` now also sets up on Windows. Not run yet; the cache is first saved on `main`.
 
 ## 2026-12-25 — TTS read back, second round: KittenTTS was gibberish, Parler babbled, four vocoders were off
 
@@ -51,6 +133,30 @@ More backends through `tools/tts_asr_roundtrip.py`, which no longer counts the s
   but not as a library: it went into double quotes unescaped. Kokoro left the language unquoted in the same place.
   Both now start the program without a shell, as Zonos already did.
 - Bark, BananaMind, Chatterbox, Pokka and MeloTTS read back without a fault of ours.
+
+## 2026-12-26 — AMX products take 20 to 60% less time, Cohere's encoder a quarter
+
+The AMX kernels for Q8_0, Q4_0 and Q4_1 weights updated the result matrix after every 32 inputs. If its rows
+are 1024, 1280 or 1536 floats long, they compete for the same few places in the L1 cache. ggml now collects
+each 32x32 block separately and copies it once, converts the scale of each input row once instead of once per
+tile, and splits the work evenly when the last rows are few. Four threads on a Xeon with AMX, Q8_0:
+
+| Product (inputs x outputs, rows) | Before | After |
+| --- | ---: | ---: |
+| 768 x 2304, 350 | 0.68 ms | 0.50 ms |
+| 2304 x 768, 350 | 0.69 ms | 0.54 ms |
+| 768 x 1536, 350 | 0.66 ms | 0.34 ms |
+| 1024 x 1024, 98 | 0.25 ms | 0.10 ms |
+
+Cohere Transcribe 2 Nano, four long clips, five alternating rounds, best round: encoder 1318 → 1003 ms,
+everything 1731 → 1415 ms. The 2B model, two clips, three rounds: 3511 → 2364 ms. Tokens and log probabilities
+are identical. The K types (Q4_K to Q6_K) are not faster; a first version made Q4_K 5% slower and was changed.
+
+`test-amx-mul-mat` compares all six types with the portable code. It found an older bug: with 32 inputs and at
+least 32 rows, a product added to whatever the output held before.
+
+The nightly test of Granite Speech 4.1 now accepts "but what you can do" besides "ask what you can do": the
+Q4_K model is undecided there and the CPU decides. Any other difference still fails.
 
 ## 2026-12-25 — Mel features three times faster, same bits
 

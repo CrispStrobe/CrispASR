@@ -21,6 +21,7 @@ build/
 build-*/
 build_*/
 wasm-out/
+.clang-tidy-cache/
 tmp/
 
 # In-source cmake artifacts (from accidental in-source cmake runs)
