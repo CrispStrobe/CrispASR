@@ -5975,6 +5975,21 @@ catch_discover_tests(test-cpu-snake
     PROPERTIES LABELS "unit;vocoder"
 )
 
+# ─── test-cpu-byte-weights — core/cpu_byte_weights.h against the plain loop and the rewritten graph ─
+add_executable(test-cpu-byte-weights test-cpu-byte-weights.cpp)
+target_include_directories(test-cpu-byte-weights PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-cpu-byte-weights PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-core ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-cpu-byte-weights
+    TEST_SPEC "[unit][cpu]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-ggml-cpu-ops — the ggml CPU kernels CrispASR patches, against their definitions ─
 add_executable(test-ggml-cpu-ops test-ggml-cpu-ops.cpp)
 target_include_directories(test-ggml-cpu-ops PRIVATE

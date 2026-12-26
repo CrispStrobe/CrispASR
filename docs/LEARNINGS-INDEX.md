@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (353 lessons)
+## Index by topic (354 lessons)
 
 **Security & untrusted input** (2)
 
@@ -249,7 +249,7 @@ cross-reference when you already know which model you are touching.
 - L18178 — imatrix quant SHIPPED
 - L20125 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
 
-**Perf measurement & A/B discipline** (11)
+**Perf measurement & A/B discipline** (12)
 
 - L94 — A benchmark adapter must satisfy the loader's dtype contract, not just preserve weight bytes
 - L138 — An A/B on a shared box needs a load check and a min-of-N — one benchmark number is worth nothing
@@ -262,6 +262,7 @@ cross-reference when you already know which model you are touching.
 - L11859 — Cross-backend bug-sweep methodology — pair the cap survey with an empirical A/B
 - L13796 — §176 runtime optimization audit methodology
 - L19462 — 2026-09-26 — a faster weight dtype can still lose when converted at every model load
+- L20192 — A matrix times one or two vectors is a memory benchmark: halve the bytes, keep the activations
 
 **Long-form audio, VAD & chunking** (9)
 

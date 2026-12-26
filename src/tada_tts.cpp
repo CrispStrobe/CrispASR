@@ -8,10 +8,12 @@
 #include "tada_encoder.h" // in-memory make-ref (#201): encoder + aligner over PCM
 #include "core/gguf_loader.h"
 #include "core/attention.h"
+#include "core/cpu_byte_weights.h"
 #include "core/ffn.h"
 #include "core/bpe.h"
 #include "core/tada_prompt.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
+#include "core/sched_prof.h"
 #include "core/crispasr_env.h"
 #include "llama3_rope.h"
 
@@ -239,7 +241,10 @@ struct tada_context {
     // inert, reproducing the original §176b set byte-for-byte.
     static constexpr int kBucketN = 7;
     static constexpr int kBucketLks[kBucketN] = {64, 128, 256, 512, 1024, 2048, 4096};
-    std::array<TadaBucket, kBucketN> ar_buckets{};
+    std::array<TadaBucket, 2 * kBucketN> ar_buckets{}; // without the logits, then with them
+
+    // CPU: copies with 8 bits per weight of the F16 matrices that every step reads.
+    core_cpu_byte_weights::Weights byte_weights;
     ggml_backend_sched_t ar_step_sched = nullptr;
 
     // Fixed-shape FM velocity graph cache.
@@ -603,8 +608,73 @@ static ggml_cgraph* build_graph_talker_kv(tada_context* c, int n_past, int n_tok
         ggml_build_forward_expand(gf, logits);
     }
 
+    c->byte_weights.apply(gf);
     if (!arena_ctx)
         ggml_free(ctx0);
+    return gf;
+}
+
+// One step of the guidance pair: column 0 with the KV cache of the text, column 1 with the one of the pad tokens. Every
+// matrix is read once for both, and reading it is most of the time of a step on a CPU. The attentions stay separate.
+// CPU backend, flash attention on the caches in place, one token per column.
+static ggml_cgraph* build_graph_talker_pair(tada_context* c, int n_past, bool compute_logits) {
+    const auto& hp = c->hp;
+    const int d = (int)hp.d_model, hd = (int)hp.head_dim, n_q = (int)hp.n_heads, n_kv = (int)hp.n_kv_heads;
+    const int Lk = n_past + 1;
+    GGML_ASSERT(Lk <= c->kv_max_ctx);
+
+    ggml_context* g = ggml_init({c->compute_meta.size(), c->compute_meta.data(), true});
+    ggml_cgraph* gf = ggml_new_graph_custom(g, 16384, false);
+    ggml_tensor* cur = ggml_new_tensor_2d(g, GGML_TYPE_F32, d, 2);
+    ggml_set_name(cur, "inputs_embeds");
+    ggml_set_input(cur);
+    ggml_tensor* positions = ggml_new_tensor_1d(g, GGML_TYPE_I32, 2);
+    ggml_set_name(positions, "positions");
+    ggml_set_input(positions);
+
+    auto rope = [&](ggml_tensor* x, int heads) {
+        return ggml_rope_ext(g, ggml_reshape_3d(g, x, hd, heads, 2), positions, c->rope_factors.tensor, hd,
+                             GGML_ROPE_TYPE_NEOX, (int)hp.max_pos, hp.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    };
+    for (uint32_t il = 0; il < hp.n_layers; il++) {
+        const auto& b = c->talker.blocks[il];
+        ggml_tensor* x = ggml_mul(g, ggml_rms_norm(g, cur, hp.rms_norm_eps), b.attn_norm_w);
+        ggml_tensor* q = rope(ggml_mul_mat(g, b.attn_q_w, x), n_q);
+        ggml_tensor* k = rope(ggml_mul_mat(g, b.attn_k_w, x), n_kv);
+        ggml_tensor* v = ggml_reshape_3d(g, ggml_mul_mat(g, b.attn_v_w, x), hd, n_kv, 2);
+        ggml_tensor* both = nullptr;
+        for (int s = 0; s < 2; s++) {
+            auto history = [&](ggml_tensor* cache, ggml_tensor* now) {
+                const size_t layer = il * cache->nb[3];
+                now = ggml_view_3d(g, now, hd, 1, n_kv, now->nb[1], now->nb[1], s * now->nb[2]);
+                ggml_tensor* slot =
+                    ggml_view_3d(g, cache, hd, 1, n_kv, cache->nb[1], cache->nb[2], layer + n_past * cache->nb[1]);
+                ggml_build_forward_expand(gf, ggml_cpy(g, now, slot));
+                ggml_tensor* all = ggml_view_3d(g, cache, hd, Lk, n_kv, cache->nb[1], cache->nb[2], layer);
+                return core_attn::kv_history(g, all, true);
+            };
+            ggml_tensor* ks = history(s ? c->kv_neg_k : c->kv_k, k);
+            ggml_tensor* vs = history(s ? c->kv_neg_v : c->kv_v, v);
+            ggml_tensor* qs = ggml_view_3d(g, q, hd, 1, n_q, q->nb[1], q->nb[1], s * q->nb[2]);
+            ggml_tensor* a = ggml_flash_attn_ext(g, qs, ks, vs, nullptr, 1.0f / std::sqrt((float)hd), /*max_bias*/ 0.0f,
+                                                 /*logit_softcap*/ 0.0f);
+            a = ggml_reshape_2d(g, a, hd * n_q, 1);
+            both = both ? ggml_concat(g, both, a, 1) : a;
+        }
+        cur = ggml_add(g, cur, ggml_mul_mat(g, b.attn_output_w, both));
+        x = ggml_mul(g, ggml_rms_norm(g, cur, hp.rms_norm_eps), b.ffn_norm_w);
+        cur = ggml_add(g, cur, core_ffn::swiglu(g, x, b.ffn_gate_w, b.ffn_up_w, b.ffn_down_w));
+    }
+    cur = ggml_mul(g, ggml_rms_norm(g, cur, hp.rms_norm_eps), c->talker.output_norm_w);
+    ggml_set_name(cur, "hidden_state");
+    ggml_build_forward_expand(gf, cur);
+    if (compute_logits) {
+        ggml_tensor* logits = ggml_mul_mat(g, c->talker.output_w, ggml_view_1d(g, cur, d, 0));
+        ggml_set_name(logits, "logits");
+        ggml_build_forward_expand(gf, logits);
+    }
+    c->byte_weights.apply(gf);
+    ggml_free(g);
     return gf;
 }
 
@@ -699,6 +769,7 @@ static ggml_cgraph* build_graph_fm_step(tada_context* c, ggml_context* arena_ctx
         ggml_set_name(h, "velocity");
         ggml_build_forward_expand(gf, h);
     }
+    c->byte_weights.apply(gf);
 
     if (!arena_ctx)
         ggml_free(ctx0);
@@ -799,6 +870,7 @@ static ggml_cgraph* build_graph_fm_step_b2(tada_context* c, ggml_context* arena_
         ggml_set_name(h, "velocity_b2");
         ggml_build_forward_expand(gf, h);
     }
+    c->byte_weights.apply(gf);
 
     if (!arena_ctx)
         ggml_free(ctx0);
@@ -882,6 +954,7 @@ static ggml_cgraph* build_graph_fm_step_batch(tada_context* c, int B, ggml_conte
         ggml_set_name(h, "velocity_b");
         ggml_build_forward_expand(gf, h);
     }
+    c->byte_weights.apply(gf);
 
     return gf;
 }
@@ -945,7 +1018,7 @@ static bool run_fm_step_batch(tada_context* c, const float* noisy_b, float times
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "t_emb_sin"), t_emb, 0, 256 * sizeof(float));
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "cond_b"), cond_b, 0, (size_t)hid * B * sizeof(float));
 
-        if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS)
+        if (core_sched_prof::compute(sched, gf, "tada") != GGML_STATUS_SUCCESS)
             return false;
     }
 
@@ -1221,8 +1294,8 @@ static ggml_backend_sched_t tada_step_sched_lazy(tada_context* c) {
     return c->ar_step_sched;
 }
 
-static ggml_cgraph* tada_get_or_build_bucket(tada_context* c, int idx) {
-    auto& bk = c->ar_buckets[idx];
+static ggml_cgraph* tada_get_or_build_bucket(tada_context* c, int idx, bool logits) {
+    auto& bk = c->ar_buckets[idx + (logits ? tada_context::kBucketN : 0)];
     if (bk.gf)
         return bk.gf;
     bk.lk = tada_context::kBucketLks[idx];
@@ -1231,7 +1304,7 @@ static ggml_cgraph* tada_get_or_build_bucket(tada_context* c, int idx) {
     bk.ctx = ggml_init(ip);
     if (!bk.ctx)
         return nullptr;
-    bk.gf = build_graph_talker_kv(c, 0, 1, true, nullptr, nullptr, bk.lk, bk.ctx);
+    bk.gf = build_graph_talker_kv(c, 0, 1, logits, nullptr, nullptr, bk.lk, bk.ctx);
     return bk.gf;
 }
 
@@ -1247,7 +1320,7 @@ static talker_result run_talker_kv_bucket(tada_context* c, const float* embeds, 
     const int idx = tada_pick_bucket(c, n_past + 1);
     if (idx < 0)
         return res;
-    ggml_cgraph* gf = tada_get_or_build_bucket(c, idx);
+    ggml_cgraph* gf = tada_get_or_build_bucket(c, idx, need_logits);
     if (!gf)
         return res;
     // Vulkan native path: direct compute on the backend (no {backend,CPU} sched).
@@ -1267,7 +1340,7 @@ static talker_result run_talker_kv_bucket(tada_context* c, const float* embeds, 
     }
     const int d = (int)c->hp.d_model;
     const int vocab = (int)c->hp.vocab_size;
-    const int Lk = c->ar_buckets[idx].lk;
+    const int Lk = tada_context::kBucketLks[idx];
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "inputs_embeds"), embeds, 0, (size_t)d * sizeof(float));
     int32_t pos = n_past;
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "positions"), &pos, 0, sizeof(int32_t));
@@ -1373,6 +1446,46 @@ static talker_result run_talker_kv(tada_context* c, const float* embeds, int n_t
     return res;
 }
 
+// Whether both passes of a step can go through build_graph_talker_pair(). CRISPASR_TADA_TALKER_PAIR=0 disables it.
+static bool tada_talker_pair_enabled(const tada_context* c) {
+    static const bool on = []() {
+        const char* e = std::getenv("CRISPASR_TADA_TALKER_PAIR");
+        return !(e && e[0] == '0');
+    }();
+    return on && c->kv_neg_k && core_cpu_backend::is_cpu(c->backend);
+}
+
+// The step at n_past for the text (out[0], with the logits if wanted) and the pad token (out[1]).
+static bool run_talker_pair(tada_context* c, const float* embeds, const float* neg_embeds, int n_past, bool need_logits,
+                            talker_result out[2]) {
+    if (n_past + 1 > c->kv_max_ctx) {
+        fprintf(stderr, "tada: kv overflow (%d+1 > %d)\n", n_past, c->kv_max_ctx);
+        return false;
+    }
+    ggml_cgraph* gf = build_graph_talker_pair(c, n_past, need_logits);
+    ggml_backend_sched_reset(c->sched);
+    if (!ggml_backend_sched_alloc_graph(c->sched, gf))
+        return false;
+    const size_t bytes = (size_t)c->hp.d_model * sizeof(float);
+    ggml_tensor* in = ggml_graph_get_tensor(gf, "inputs_embeds");
+    ggml_backend_tensor_set(in, embeds, 0, bytes);
+    ggml_backend_tensor_set(in, neg_embeds, bytes, bytes);
+    const int32_t positions[2] = {n_past, n_past};
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "positions"), positions, 0, sizeof(positions));
+    if (core_sched_prof::compute(c->sched, gf, "tada") != GGML_STATUS_SUCCESS)
+        return false;
+    for (int s = 0; s < 2; s++) {
+        out[s].hidden = (float*)malloc(bytes);
+        ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "hidden_state"), out[s].hidden, s * bytes, bytes);
+    }
+    if (need_logits) {
+        const size_t size = (size_t)c->hp.vocab_size * sizeof(float);
+        out[0].logits = (float*)malloc(size);
+        ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), out[0].logits, 0, size);
+    }
+    return true;
+}
+
 static ggml_backend_sched_t tada_fm_step_sched_lazy(tada_context* c) {
     if (c->fm_step_sched)
         return c->fm_step_sched;
@@ -1446,7 +1559,7 @@ static void run_fm_step(tada_context* c, const float* noisy_z, float timestep, c
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "t_emb_sin"), t_emb, 0, 256 * sizeof(float));
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "fm_cond"), cond_input, 0, (size_t)hid * sizeof(float));
 
-        if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS) {
+        if (core_sched_prof::compute(sched, gf, "tada") != GGML_STATUS_SUCCESS) {
             fprintf(stderr, "tada: fm_step compute failed\n");
             return;
         }
@@ -1634,7 +1747,7 @@ static bool run_fm_step_b2(tada_context* c, const float* noisy_z, float timestep
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "fm_cond_b2"), cond_b2.data(), 0,
                                 cond_b2.size() * sizeof(float));
 
-        if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS)
+        if (core_sched_prof::compute(sched, gf, "tada") != GGML_STATUS_SUCCESS)
             return false;
     }
 
@@ -2213,6 +2326,19 @@ struct tada_context* tada_init_from_file(const char* path_model, struct tada_con
         fprintf(stderr, "tada: failed to bind tensors\n");
         delete c;
         return nullptr;
+    }
+    if (core_cpu_backend::is_cpu(c->backend)) {
+        const int64_t t0 = ggml_time_us();
+        for (const auto& b : c->talker.blocks)
+            for (const ggml_tensor* w :
+                 {b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.ffn_gate_w, b.ffn_up_w, b.ffn_down_w})
+                c->byte_weights.add(w, params.n_threads);
+        for (const auto& l : c->fm.layers)
+            for (const ggml_tensor* w : {l.adaln_w, l.ffn_gate_w, l.ffn_up_w, l.ffn_down_w})
+                c->byte_weights.add(w, params.n_threads);
+        if (params.verbosity >= 1 && c->byte_weights.size() > 0)
+            fprintf(stderr, "tada: %zu F16 matrices packed to 8 bits in %.0f ms\n", c->byte_weights.size(),
+                    (ggml_time_us() - t0) / 1e3);
     }
     if (!c->rope_factors.init(c->hp.rope_scaling, (int)c->hp.head_dim, c->hp.rope_theta, c->backend, "tada")) {
         tada_free(c);
@@ -2994,7 +3120,8 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
         // so the first generated token is predicted after all inputs are processed.
         // For subsequent steps (step >= num_prompt), we are in the generation phase
         // and logits are always needed (need_logits is always true since step grows).
-        bool need_logits = (step >= num_prompt - 1);
+        // The token after the last step is never read.
+        bool need_logits = (step >= num_prompt - 1 && step + 1 < total_steps);
 
         // Build step embedding (positive path)
         float* emb = build_step_embedding(ctx, cur_token, cur_acoustic.data(), cur_mask, cur_t_before, cur_t_after);
@@ -3003,9 +3130,28 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
             return nullptr;
         }
 
-        // LLM forward (positive — uses real tokens)
+        // Negative pass for CFG: same acoustic and time, but the token replaced with pad. Python batches positive and
+        // negative prefill with identical masked embeddings. After prefill, negative_step_output keeps chat structural
+        // tokens and replaces content with pad.
+        float* neg_emb = nullptr;
+        const bool is_structural = (cur_token == start_header || cur_token == end_header || cur_token == eot);
+        const int32_t neg_token = (step < prefill_len || is_structural) ? cur_token : pad_id;
+        if (cfg_scale != 1.0f && ctx->kv_neg_k)
+            neg_emb = build_step_embedding(ctx, neg_token, cur_acoustic.data(), cur_mask, cur_t_before, cur_t_after);
+
+        // LLM forward (positive — uses real tokens), on a CPU together with the negative one
         const int64_t t_pos0 = s_talker_timing ? ggml_time_us() : 0;
-        talker_result tr = run_talker_kv(ctx, emb, 1, n_past, need_logits);
+        talker_result tr = {nullptr, nullptr};
+        float* neg_hidden = nullptr;
+        if (neg_emb && tada_talker_pair_enabled(ctx)) {
+            talker_result pair[2] = {};
+            if (run_talker_pair(ctx, emb, neg_emb, n_past, need_logits, pair)) {
+                tr = pair[0];
+                neg_hidden = pair[1].hidden;
+            }
+        } else {
+            tr = run_talker_kv(ctx, emb, 1, n_past, need_logits);
+        }
         if (s_talker_timing) {
             const int64_t dt = ggml_time_us() - t_pos0;
             if (n_talker_pos == 0)
@@ -3015,23 +3161,13 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
         }
         free(emb);
         if (!tr.hidden) {
+            free(neg_emb);
             fprintf(stderr, "tada: talker failed at step %d\n", step);
             return nullptr;
         }
 
-        // LLM forward (negative — pad token substituted for CFG)
-        // Build neg embedding: same acoustic/time, but token replaced with pad
-        float* neg_hidden = nullptr;
-        if (cfg_scale != 1.0f && ctx->kv_neg_k) {
-            // Python batches positive and negative prefill with identical
-            // masked embeddings. After prefill, negative_step_output keeps
-            // chat structural tokens and replaces content with pad.
-            bool is_structural = (cur_token == start_header || cur_token == end_header || cur_token == eot);
-            int32_t neg_token = (step < prefill_len || is_structural) ? cur_token : pad_id;
-
-            float* neg_emb =
-                build_step_embedding(ctx, neg_token, cur_acoustic.data(), cur_mask, cur_t_before, cur_t_after);
-            if (neg_emb) {
+        if (neg_emb) {
+            if (!neg_hidden) {
                 const int64_t t_neg0 = s_talker_timing ? ggml_time_us() : 0;
                 talker_result neg_tr = run_talker_kv(ctx, neg_emb, 1, n_past, false, ctx->kv_neg_k, ctx->kv_neg_v);
                 if (s_talker_timing) {
@@ -3041,9 +3177,9 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
                     t_talker_neg_us += dt;
                     n_talker_neg++;
                 }
-                free(neg_emb);
                 neg_hidden = neg_tr.hidden; // caller frees
             }
+            free(neg_emb);
 
             if (ctx->params.verbosity >= 2 && (step < 3 || (step >= shift && step < shift + 3))) {
                 float neg_rms = 0, pos_rms = 0;

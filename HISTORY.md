@@ -1,3 +1,21 @@
+## 2026-12-26 — TADA on a CPU: 29 instead of 51 s for 32 s of speech
+
+TADA 1B Q4_K, 4 vCPUs with AVX-512, a text of 101 words, mean of three seeds: 50.8 → 28.7 s. One step of the model went
+from 326 to 170 ms, the codec from 10.3 to 5.5 s.
+
+- **F16 matrices as 8-bit copies** (`core/cpu_byte_weights.h`). Each of the ten steps of the flow head read 755 MB of
+  F16 weights for two vectors, at 70 % of the memory's speed. The copies hold 8 bits per weight and a scale per 32, and
+  the activations stay F32. The head differs from the exact result by 45 dB, as does the original in its own bfloat16
+  (45 dB); of 1,968 predicted durations 16 changed, 17 with bfloat16. Q8_0 in ggml rounds the activations too: 42 dB.
+- **One pass for both sides of the guidance.** Text and pad token went through the language model one after the other.
+  Now every matrix is read once for both; the attentions stay separate.
+- **No unused output layer.** Every step multiplied with the 525 MB of the token embedding for logits that only text
+  beyond the end of the input needs. This holds on GPUs too. Equal samples.
+- **Codec**: the tiled convolutions and the Snake of `core/`. The samples differ by one step of 16 bits at most.
+
+Read back: 4 errors in 330 words (6 before), the long text 1 in 303 (1 before). Loading takes 0.5 s longer and the
+copies 0.7 GB. Not run: TADA 3B, AVX2 beyond the unit test, any GPU.
+
 ## 2026-12-26 — Orpheus: a quarter faster on a CPU, a German model that never loaded, and the RoPE of Llama 3.2
 
 - **`lex-au-orpheus-de` loads.** The registry has pointed at this GGUF since May, but llama.cpp made it, with other

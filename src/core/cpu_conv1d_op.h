@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace core_cpu_conv1d {
@@ -44,6 +45,30 @@ public:
         ggml_tensor* y = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, dilation);
         y = ggml_cont(g, ggml_transpose(g, y));
         return b ? ggml_add(g, y, b) : y;
+    }
+
+    // conv1d() to one output channel, as at the end of a vocoder: (1, T). The K frames under the kernel are one row of
+    // (C_in, T), so an output is one dot product. ggml writes the input out K times for it.
+    ggml_tensor* conv1d_mono(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad) {
+        if (!on_cpu || !enabled() || x->type != GGML_TYPE_F32 || !ggml_is_matrix(x) || x->ne[0] != w->ne[1] ||
+            w->ne[2] != 1 || 2 * pad != w->ne[0] - 1)
+            return conv1d(g, x, w, b, pad);
+        if (!ggml_is_contiguous(x))
+            x = ggml_cont(g, x);
+        std::unique_ptr<Mono>& c = mono_[std::make_pair(w, b)];
+        if (!c) {
+            const int64_t K = w->ne[0], C = w->ne[1];
+            const std::vector<float> weights = core_cpu::to_f32(w);
+            c.reset(new Mono);
+            c->pad = pad;
+            c->bias = b ? core_cpu::to_f32(b)[0] : 0.0f;
+            c->weights.resize((size_t)(K * C));
+            for (int64_t i = 0; i < C; i++)
+                for (int64_t k = 0; k < K; k++)
+                    c->weights[(size_t)(k * C + i)] = weights[(size_t)(i * K + k)];
+        }
+        ggml_tensor* args[] = {x};
+        return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX, c.get());
     }
 
     // The same without padding and with a stride: (C_out, (T - K) / stride + 1), or null without tiles for this width.
@@ -94,6 +119,36 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
+    struct Mono {
+        std::vector<float> weights; // C_in values of the first frame, then of the next
+        float bias = 0.0f;
+        int64_t pad = 0;
+    };
+
+    static void compute_mono(ggml_tensor* dst, int ith, int nth, void* userdata) {
+        const auto* conv = static_cast<const Mono*>(userdata);
+        const ggml_tensor* x = dst->src[0];
+        const int64_t C = x->ne[0], T = x->ne[1], K = (int64_t)conv->weights.size() / C;
+        for (int64_t t = T * ith / nth; t < T * (ith + 1) / nth; t++) {
+            const int64_t first = std::max<int64_t>(0, t - conv->pad), end = std::min(T, t - conv->pad + K);
+            const float* a = (const float*)x->data + first * C;
+            const float* b = conv->weights.data() + (first - (t - conv->pad)) * C;
+            const int64_t n = (end - first) * C;
+            constexpr int lanes = 16;
+            float sums[lanes] = {};
+            int64_t i = 0;
+            for (; i + lanes <= n; i += lanes)
+                for (int l = 0; l < lanes; l++)
+                    sums[l] += a[i + l] * b[i + l];
+            float sum = conv->bias;
+            for (; i < n; i++)
+                sum += a[i] * b[i];
+            for (const float s : sums)
+                sum += s;
+            ((float*)dst->data)[t] = sum;
+        }
+    }
+
     static void compute_strided(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);
         const ggml_tensor* x = dst->src[0];
@@ -110,6 +165,7 @@ private:
     }
 
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int, int>, std::unique_ptr<PackedConv1d>> convs_;
+    std::map<std::pair<ggml_tensor*, ggml_tensor*>, std::unique_ptr<Mono>> mono_;
 };
 
 } // namespace core_cpu_conv1d
