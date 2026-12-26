@@ -24,6 +24,11 @@ target_link_libraries(test-cpu-attention-kernels PRIVATE crispasr-core)
 add_test(NAME cpu-attention-kernels COMMAND test-cpu-attention-kernels)
 set_tests_properties(cpu-attention-kernels PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-cpu-rope test-cpu-rope.cpp)
+target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
+add_test(NAME cpu-rope COMMAND test-cpu-rope)
+set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)

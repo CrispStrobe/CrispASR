@@ -282,8 +282,9 @@ No external draft weights are included or fetched.
   [results](docs/validation/cohere-spec-blocks-20261225.md).
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
+- [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
 - [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  faster AMX products and attention. No CI run has finished on it yet.
+  RoPE and MinGW fixes.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -302,11 +303,9 @@ No external draft weights are included or fetched.
      (about 6 of the 87 MB, changes the last bits).
   4. [x] A better German head: 1.12x instead of 1.07x, from three times the data, a wider
      head and K=6 (same document).
-  5. ggml's CPU RoPE prepares sine and cosine for all channels although only `n_dims` are
-     turned, and reads `freq_factors` past its end when a tensor has more. Fix after the
-     ggml merge above. **DoD:** same bits, a test with fewer turned channels.
-     In the same commit: `core_tls::object` for the six `thread_local` vectors in `ops.cpp` and
-     `sgemm.cpp` (HISTORY, 2026-12-26, heap corruption with MinGW).
+  5. [x] ggml's CPU RoPE prepared sine and cosine for all channels although only `n_dims` are
+     turned, and read `freq_factors` past its end. Same bits, `tests/test-cpu-rope.cpp`.
+     Its six `thread_local` vectors no longer corrupt the heap with MinGW.
   6. The same for English: the Nano head has 14 hours of audiobooks and is 256 wide. More
      varied speech, 384 wide, K up to 8. **DoD:** faster on validation, then one test run.
 - [ ] Measure channels-first convolutions and K/V views on Arm.

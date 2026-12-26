@@ -16,7 +16,7 @@
   affected.
 - `src/core/thread_object.h` holds such objects now, in 52 places; `tests/test_thread_local.py` keeps new ones out.
   Checked with a MinGW build under Wine with heap warnings: 8 bad frees before, none after (with ggml's own six
-  vectors changed as well, which follows with the next ggml pin).
+  vectors changed as well).
 - Not covered: `examples/server/httplib.h`, which keeps some regular expressions per thread.
 - To repeat: build with `x86_64-w64-mingw32-g++-posix`, start Wine with `env -i` and `WINEDEBUG=warn+heap`, and look
   for the block `FEEEFEEEFEEEFEE6`.
