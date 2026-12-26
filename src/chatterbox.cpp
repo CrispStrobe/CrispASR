@@ -777,7 +777,7 @@ struct chatterbox_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
-    ggml_backend_buffer_t buf_w_plain = nullptr; // the other tensors when buf_w holds packed matrices
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
     std::map<std::string, ggml_tensor*> tensors;
 
     // Voice clone — separate WeightLoad for runtime-loaded conds bundle.
@@ -923,8 +923,8 @@ struct chatterbox_context {
             ggml_free(ctx_w);
         if (buf_w)
             core_gguf::release_weight_buffer(buf_w);
-        if (buf_w_plain)
-            core_gguf::release_weight_buffer(buf_w_plain);
+        if (buf_plain)
+            core_gguf::release_weight_buffer(buf_plain);
         if (backend && backend != backend_cpu)
             ggml_backend_free(backend);
         if (backend_cpu)
@@ -3237,18 +3237,14 @@ extern "C" struct chatterbox_context* chatterbox_init_from_file(const char* path
     }
     {
         core_gguf::WeightLoad wl;
-        // Packed for the CPU: the matrices of the blocks and the speech head, which only matrix products read.
-        const auto is_matrix = [](const char* name, void*) {
-            return std::strncmp(name, "t3.blk.", 7) == 0 || std::strcmp(name, "t3.speech_head.weight") == 0;
-        };
-        if (!core_gguf::load_weights_repack(path_model, c->backend, is_matrix, nullptr, "chatterbox", wl, nullptr,
+        if (!core_gguf::load_weights_repack(path_model, c->backend, {"t3.blk.", "t3.speech_head."}, "chatterbox", wl,
                                             /*prefer_amx=*/true)) {
             delete c;
             return nullptr;
         }
         c->ctx_w = wl.ctx;
         c->buf_w = wl.buf;
-        c->buf_w_plain = wl.buf_cpu;
+        c->buf_plain = wl.buf_cpu;
         c->tensors = std::move(wl.tensors);
     }
     if (params.verbosity >= 1) {

@@ -1,3 +1,21 @@
+### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
+
+Rounds one and two are in HISTORY (25 and 26 December). In this order:
+
+- [ ] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
+  MeloTTS, Parler, CSM (all fixed), Kokoro, KittenTTS, Pokka, Piper, Qwen3-TTS,
+  Chatterbox, Bark, OuteTTS, Zonos, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left:
+  Orpheus; MioTTS lost "twenty dollars" once; Piper says
+  "$20" as "dollar twenty", as the original does.
+- [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
+  CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
+  rights to a voice has to run them; OmniVoice needs its licence accepted.
+- [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
+  English voice. Find out with the original weights whether that is the model.
+- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
+  the same shared library in a job of its own: 6 to 7 minutes of work after a
+  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+
 ### #783 omitted-speech word timing review (2026-12-26, Codex)
 
 - [x] Review the gap-recovery scoring and deferred overlap corrections on
@@ -136,7 +154,8 @@ In this order. Other lanes stay with the sessions that hold them.
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
-  Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4 (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
+  Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
+  (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
   MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
@@ -902,7 +921,6 @@ CrispASR in the procedural-engine session.
   Minimal review branch is based on current main892936099; qualified runtime
   files/ggml pin and operator source hashes match. Normal exact-head PR CI,
   GPU/Metal/performance and publication remain unproven/held.
-
 
 - Historical first converter-repair attempt (superseded by the padding result):
   frozen source6486d6f8 on
@@ -1841,7 +1859,6 @@ Each lane gives the start state, the exact steps, the acceptance and what to do 
 
 - **Done:** release run 41675510092 succeeded on attempt 2 (52 assets); wrappers 41675510012 and Docker 41675510045 succeeded.
 
-
 - **Start state:** release run **41675510092** (workflow `release.yml`, triggered by the tag push). Language wrappers **41675510012**; Docker publish **41675510045** (re-run after an accidental cancel). At hand-off all three were queued or in progress.
 - **Do:**
   1. `gh run watch 41675510092 -R CrispStrobe/CrispASR`. Poll at most every 5 min; a bursty poll loop hit the API rate limit once.
@@ -1859,7 +1876,6 @@ Each lane gives the start state, the exact steps, the acceptance and what to do 
   - B rebuilt different bytes, and PyPI kept A's files. The first wheel audit, against B, failed at the PyPI readback (`downloaded == record`).
   - Fix: `gh run rerun 41706418193 --failed`, which completed A's GPU index publish, then audit with `wheel_run=<A>`.
   - Next time: the audit's `wheel_run` must be the run whose `publish-pypi` actually uploaded. Check `upload_time` on PyPI against the runs.
-
 
 - **Depends on:** R1, and the automatic `Release Python wheels` run, which starts via `workflow_run` when Release completes. Find it with `gh run list -w release-python-wheels.yml -L3`. Pages must also deploy the wheel index commit.
 - **Do:**
@@ -2213,7 +2229,6 @@ Updated 2026-10-30 18:05 UTC: Haas-ja-v1.0 Japanese ASR and MeanVC2 streaming ze
 | 7 | Qualify remaining upstream safety candidates | Short DTW (`d28102214`) passed CI **40903036393**, Lint **40903042314** and full inference **40903516297** ([receipt](docs/historical/whisper-dtw-short-2026-10-29.json)). VAD offset and vocab-bounds remain on validation branches pending rights-cleared model checks. |
 | Holds | #557, #558, #532, #483, #461, #456, MUSA | See the handoff for explicit approval, evidence, device and rights limits. Do not close #557 or publish private paths. |
 
-
 - OpenVoice stage diagnosis owner: current agent, starting from the accepted paired adapter `8a5bb390b`. The warm converter comparison shows a large CPU-flow versus CUDA-original gap but has no native phase breakdown. Prepare a hosted-only run on the same qualified inputs and application, retaining unchanged waveform gates and reporting stage timers without private audio or embeddings. Do not infer a cause or change neural math until measured.
 
 - Recent-model timing: [Nemotron T4 paired receipt](docs/historical/nemotron-original-t4-benchmark-2026-10-29.json) records one public clip, three measured calls per engine, GPU execution and zero WER. Native F16 and original F32 differ in precision; process medians include model load and do not establish a steady-state ranking. A separate native frame-count diagnostic is prepared. Granite's first paired run failed before inference on a truncated hash; the corrected run produced native warmup timings but failed before original inference because its snapshot omitted the chat template. The repaired third run completed with zero WER and GPU execution; see [the T4 receipt](docs/historical/granite5-original-t4-benchmark-2026-10-29.json) for precision and timing-boundary limits. The [CSM T4 receipt](docs/historical/csm-original-t4-benchmark-2026-10-29.json) records the private original-without-watermark comparison with different precision and load-inclusive timing. The [OpenVoice T4 receipt](docs/historical/openvoice-original-t4-benchmark-2026-10-29.json) records two accepted warm conversions: native CPU flows/CUDA vocoder are much slower than the original CUDA converter. Full original Melo synthesis and comparable step/fork measurements remain outstanding.
@@ -2395,7 +2410,6 @@ instructions remain in gitignored local Markdown.
   exact; invalid mode/count/input/F16 overflow controls and0.25 perturbation pass.
   [Receipt](docs/vibevoice/prefill-kv-mode-control-2026-11-15.json).
 - No native rebuild,7B/GPU run, production-default or threshold change.
-
 
 2026-12-03 evidence correction and GPU audit: the downloaded raw receipt shows
 English logits, CLI and Session PASS; Korean logits FAIL. Earlier English-failure

@@ -3555,6 +3555,13 @@ float* confucius4_tts_synthesize(confucius4_tts_context* ctx, const char* text, 
 
     load_conditioning_from_env(ctx);
 
+    // Without a voice the model stops after a few codes or babbles.
+    if (!ctx->has_condition_emb && !ctx->has_speaker) {
+        fprintf(stderr, "confucius4: no voice. This model only speaks with the voice of a reference recording.\n");
+        *out_n_samples = 0;
+        return nullptr;
+    }
+
     // Step 1: Tokenize text
     std::vector<int32_t> text_ids;
     const char* env_ids = std::getenv("CRISPASR_CONFUCIUS4_TEXT_IDS");

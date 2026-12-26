@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (349 lessons)
+## Index by topic (350 lessons)
 
 **Security & untrusted input** (2)
 
@@ -263,7 +263,7 @@ cross-reference when you already know which model you are touching.
 - L13784 — §176 runtime optimization audit methodology
 - L19450 — 2026-09-26 — a faster weight dtype can still lose when converted at every model load
 
-**Long-form audio, VAD & chunking** (8)
+**Long-form audio, VAD & chunking** (9)
 
 - L2297 — LLM-ASR (SALM) instruction-echo on short windows is genuine model behaviour, not a port bug — gate the input, don't chase the prompt
 - L2350 — The Mimi codec transformer must be causal — non-causal silently truncates long audio; the >250-frame WER A/B settled it (2026-07)
@@ -273,6 +273,7 @@ cross-reference when you already know which model you are touching.
 - L15643 — #227 "--vad-import wants ggml-tiny" = LID not VAD
 - L15865 — #300 streaming diarization SHIPPED
 - L16461 — #89 parakeet-ja long-form FIXED
+- L20140 — A TTS that loses the end of its sentences: check the windows before blaming the model
 
 **Tokenizers, prompts, language & text** (22)
 

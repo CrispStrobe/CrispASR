@@ -280,6 +280,11 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
 int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t cpu_backend, bool prefer_amx,
                          int n_threads, ggml_context*& ctx, ggml_backend_buffer_t& buf);
 
+// The same for a transformer whose weights have regular names: packs every "*.weight" that starts with one
+// of `prefixes`, apart from norms.
+bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,
+                         const char* model_tag, WeightLoad& out, bool prefer_amx);
+
 // A packed second copy of `src`, for a weight that mat-muls share with another op.
 // A tied LM head is the usual case: the token embedding is read by GET_ROWS, so
 // load_weights_repack() has to leave it plain. Returns null when `src` is not a 2-D

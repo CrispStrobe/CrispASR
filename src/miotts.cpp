@@ -124,6 +124,7 @@ struct miotts_context {
     // Backend
     ggml_backend_t backend = nullptr;
     ggml_backend_buffer_t buf_weights = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
 
     // LLM weights
     ggml_tensor* token_embd = nullptr;
@@ -208,7 +209,9 @@ struct miotts_context {
         if (buf_kv)
             ggml_backend_buffer_free(buf_kv);
         if (buf_weights)
-            ggml_backend_buffer_free(buf_weights);
+            core_gguf::release_weight_buffer(buf_weights);
+        if (buf_plain)
+            core_gguf::release_weight_buffer(buf_plain);
         if (ctx_kv)
             ggml_free(ctx_kv);
         if (ctx_weights)
@@ -288,7 +291,7 @@ miotts_context* miotts_init_from_file(const char* path_model, miotts_context_par
     }
 
     // Load GGUF
-    gguf_init_params gip = {/*.no_alloc=*/true, /*.ctx=*/&c->ctx_weights};
+    gguf_init_params gip = {/*.no_alloc=*/true, /*.ctx=*/nullptr};
     gguf_context* meta = gguf_init_from_file(path_model, gip);
     if (!meta) {
         fprintf(stderr, "miotts: failed to load '%s'\n", path_model);
@@ -309,39 +312,18 @@ miotts_context* miotts_init_from_file(const char* path_model, miotts_context_par
                 hp.codec_n_fft);
     }
 
-    // Allocate weight buffer
-    c->buf_weights = ggml_backend_alloc_ctx_tensors(c->ctx_weights, c->backend);
-    if (!c->buf_weights) {
-        fprintf(stderr, "miotts: failed to allocate weight buffer\n");
-        gguf_free(meta);
-        return nullptr;
-    }
-
-    // Load weights from GGUF into the allocated buffer
+    // On a CPU, the matrices of the language model go to ggml's packed layouts.
     {
-        FILE* f = fopen(path_model, "rb");
-        if (!f) {
-            fprintf(stderr, "miotts: cannot open '%s'\n", path_model);
+        core_gguf::WeightLoad wl;
+        if (!core_gguf::load_weights_repack(path_model, c->backend, {"blk."}, "miotts", wl,
+                                            /*prefer_amx=*/true)) {
+            fprintf(stderr, "miotts: failed to load weights from '%s'\n", path_model);
             gguf_free(meta);
             return nullptr;
         }
-        const size_t data_offset = gguf_get_data_offset(meta);
-        const int n_tensors = gguf_get_n_tensors(meta);
-        for (int i = 0; i < n_tensors; i++) {
-            const char* name = gguf_get_tensor_name(meta, i);
-            ggml_tensor* t = ggml_get_tensor(c->ctx_weights, name);
-            if (!t)
-                continue;
-            const size_t offset = data_offset + gguf_get_tensor_offset(meta, i);
-            const size_t nbytes = ggml_nbytes(t);
-            fseek(f, (long)offset, SEEK_SET);
-            std::vector<uint8_t> buf(nbytes);
-            if (fread(buf.data(), 1, nbytes, f) != nbytes) {
-                fprintf(stderr, "miotts: short read on tensor '%s'\n", name);
-            }
-            ggml_backend_tensor_set(t, buf.data(), 0, nbytes);
-        }
-        fclose(f);
+        c->ctx_weights = wl.ctx;
+        c->buf_weights = wl.buf;
+        c->buf_plain = wl.buf_cpu;
     }
 
     // Resolve LLM weight pointers
