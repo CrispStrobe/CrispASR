@@ -19,8 +19,11 @@ static int g_cpu_n_threads = 4;
 #include "voxcpm2_weight_policy.h"
 #include "core/attention.h"
 #include "core/conv.h"
+#include "core/cpu_convnext.h"
+#include "core/cpu_snake.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
+#include "core/quant_bcast.h"
 #include "core/torch_rng.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -365,6 +368,7 @@ struct voxcpm2_context {
     // GGUF weight storage — owned here (CPU-resident when GPU is discrete)
     ggml_context* ggml_ctx = nullptr;
     ggml_backend_buffer_t weight_buf = nullptr;
+    ggml_backend_buffer_t weight_buf_cpu = nullptr; // what stays plain when the rest is packed
     std::map<std::string, ggml_tensor*> tensors;
 
     // GPU weight mirrors.  On discrete GPUs (Vulkan, CUDA) the primary
@@ -384,6 +388,8 @@ struct voxcpm2_context {
     // is not host memory. Saves a full host copy of the LMs (~RAM = VRAM).
     // CRISPASR_VOXCPM2_HOST_WEIGHTS=1 restores the full host copy.
     bool host_blk_dropped = false;
+    // The block matrices are in one of ggml's packed CPU layouts.
+    bool weights_packed = false;
 
     // Runtime params
     int n_threads = 4;
@@ -2693,27 +2699,42 @@ static ggml_tensor* build_locdit_body(voxcpm2_context* ctx, ggml_context* ctx0, 
     // Bidirectional == no causal mask. No KV cache (full T each call).
     // We can't reuse core_attn::kv_self_attn (it requires a KV cache);
     // inline the smaller bidir-attn path here.
+
+    // The packed CPU kernels work on groups of rows: two blocks of 11 leave more of them
+    // over than one of 22.
+    auto mat = [&](ggml_tensor* w, ggml_tensor* v) -> ggml_tensor* {
+        return ctx->weights_packed ? core_quant_bcast::mul_mat_fold_batch(ctx0, w, v) : ggml_mul_mat(ctx0, w, v);
+    };
     for (uint32_t il = 0; il < hp.locdit_n_layers; il++) {
         const vox_enc_layer& L = W.locdit_layers[il];
-        ggml_tensor* residual = cur;
+        // Only the last P positions are read, so the last layer computes no others.
+        // ggml takes another attention kernel for so few rows, which rounds differently:
+        // only where the packed kernels already do.
+        const int Tq = ctx->weights_packed && il + 1 == hp.locdit_n_layers ? P : T;
+        auto tail = [&](ggml_tensor* v) -> ggml_tensor* {
+            return ggml_cont(ctx0, ggml_view_3d(ctx0, v, d, P, B, v->nb[1], v->nb[2], (size_t)x_offset * v->nb[1]));
+        };
+        ggml_tensor* residual = Tq == T ? cur : tail(cur);
 
         // RMSNorm + scale (norm1)
         ggml_tensor* x = ggml_rms_norm(ctx0, cur, eps);
         x = ggml_mul(ctx0, x, L.norm1_w);
 
         // Q/K/V projections (no biases on LocDiT/LocEnc attn)
-        ggml_tensor* Q = ggml_mul_mat(ctx0, L.attn_q_w, x);
-        ggml_tensor* K = ggml_mul_mat(ctx0, L.attn_k_w, x);
-        ggml_tensor* V = ggml_mul_mat(ctx0, L.attn_v_w, x);
+        ggml_tensor* Q = mat(L.attn_q_w, Tq == T ? x : tail(x));
+        ggml_tensor* K = mat(L.attn_k_w, x);
+        ggml_tensor* V = mat(L.attn_v_w, x);
 
-        Q = ggml_reshape_4d(ctx0, Q, hd, n_q, T, B);
+        Q = ggml_reshape_4d(ctx0, Q, hd, n_q, Tq, B);
         K = ggml_reshape_4d(ctx0, K, hd, n_kv, T, B);
         V = ggml_reshape_4d(ctx0, V, hd, n_kv, T, B);
 
         // LongRoPE (NEOX) with tslm_rope_short factors. Same theta /
         // n_ctx_orig as TSLM (LocDiT inherits MiniCPM RoPE config via
         // model_copy(deep=True)).
-        Q = ggml_rope_ext(ctx0, Q, positions, kvp.rope_freq_factors, hd, GGML_ROPE_TYPE_NEOX, kvp.n_ctx_orig,
+        ggml_tensor* pos_q =
+            Tq == T ? positions : ggml_view_1d(ctx0, positions, P, (size_t)x_offset * ggml_type_size(positions->type));
+        Q = ggml_rope_ext(ctx0, Q, pos_q, kvp.rope_freq_factors, hd, GGML_ROPE_TYPE_NEOX, kvp.n_ctx_orig,
                           kvp.rope_theta, /*freq_scale*/ 1.0f, /*ext_factor*/ 0.0f, /*attn_factor*/ 1.0f, 0.0f, 0.0f);
         K = ggml_rope_ext(ctx0, K, positions, kvp.rope_freq_factors, hd, GGML_ROPE_TYPE_NEOX, kvp.n_ctx_orig,
                           kvp.rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
@@ -2747,17 +2768,17 @@ static ggml_tensor* build_locdit_body(voxcpm2_context* ctx, ggml_context* ctx0, 
         // required for voxcpm2.
         ggml_tensor* attn = ggml_flash_attn_ext(ctx0, Q, K, V, /*mask=*/nullptr, ascale, /*max_bias*/ 0.0f,
                                                 /*logit_softcap*/ 0.0f);
-        attn = ggml_reshape_3d(ctx0, attn, hd * n_q, T, B);
+        attn = ggml_reshape_3d(ctx0, attn, hd * n_q, Tq, B);
 
         // Output projection (no bias on attn)
-        attn = ggml_mul_mat(ctx0, L.attn_o_w, attn);
+        attn = mat(L.attn_o_w, attn);
         cur = ggml_add(ctx0, residual, attn);
 
         // Pre-FFN norm + scale, SwiGLU, residual
         residual = cur;
         x = ggml_rms_norm(ctx0, cur, eps);
         x = ggml_mul(ctx0, x, L.norm2_w);
-        ggml_tensor* mlp = core_ffn::swiglu(ctx0, x, L.ffn_gate_w, L.ffn_up_w, L.ffn_down_w);
+        ggml_tensor* mlp = mat(L.ffn_down_w, ggml_mul(ctx0, ggml_silu(ctx0, mat(L.ffn_gate_w, x)), mat(L.ffn_up_w, x)));
         cur = ggml_add(ctx0, residual, mlp);
     }
 
@@ -2765,9 +2786,12 @@ static ggml_tensor* build_locdit_body(voxcpm2_context* ctx, ggml_context* ctx0, 
     // Slice positions [x_offset, x_offset+P) out of [d, T=11]. View is
     // contiguous along d, strided along T (which is already contiguous
     // for cur), so ggml_view_2d works directly without ggml_cont.
-    ggml_tensor* x_tail = ggml_view_3d(ctx0, cur, d, P, B, cur->nb[1], cur->nb[2], (size_t)x_offset * cur->nb[1]);
-    if (B > 1)
-        x_tail = ggml_cont(ctx0, x_tail); // batch rows are strided in the view
+    ggml_tensor* x_tail = cur;
+    if (cur->ne[1] != P) {
+        x_tail = ggml_view_3d(ctx0, cur, d, P, B, cur->nb[1], cur->nb[2], (size_t)x_offset * cur->nb[1]);
+        if (B > 1)
+            x_tail = ggml_cont(ctx0, x_tail); // batch rows are strided in the view
+    }
     ggml_tensor* normed = ggml_rms_norm(ctx0, x_tail, eps);
     if (W.locdit_norm_w) {
         normed = ggml_mul(ctx0, normed, W.locdit_norm_w);
@@ -4582,111 +4606,172 @@ static std::vector<float> vae_decode_graph(voxcpm2_context* ctx, const std::vect
     };
     auto InvAlpha = [&](const std::string& prefix) -> ggml_tensor* { return Wget(prefix + ".alpha.inv"); };
 
-    // Layer 0: depthwise k=7, channels=64
-    const bool dw_shift = vae_dw_shift_for(ctx->backend);
-    cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.0"), Bias("vae.dec.layer.0"),
-                             /*dilation*/ 1, /*depthwise*/ true, dw_shift);
-
-    const bool trace = vox_env_bool("CRISPASR_VOXCPM2_VAE_TRACE");
-    if (trace) {
-        ggml_set_name(cur, "g_after_layer0");
-        ggml_set_output(cur);
-    }
-
-    // Layer 1: 1x1 dense, 64 → 2048
-    cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.1"), Bias("vae.dec.layer.1"),
-                             /*dilation*/ 1, /*depthwise*/ false);
-    if (trace) {
-        ggml_set_name(cur, "g_after_layer1");
-        ggml_set_output(cur);
-    }
-
     static const int up_rates[] = {8, 6, 5, 2, 2, 2};
     static const int dilations[] = {1, 3, 9};
+    const bool trace = vox_env_bool("CRISPASR_VOXCPM2_VAE_TRACE");
 
-    for (int b = 0; b < 6; b++) {
-        const int layer_idx = b + 2;
-        const std::string lp = "vae.dec.layer." + std::to_string(layer_idx);
-        const std::string sr_pfx = "vae.dec.sr_cond." + std::to_string(layer_idx);
+    // The same decoder on [C, T] tensors, for the CPU: there a 1x1 convolution is a plain
+    // matrix product, and the depthwise ones need no im2col, which copies the input K times.
+    auto decode_channels_first = [&](ggml_tensor* x) -> ggml_tensor* {
+        auto dw = [&](ggml_tensor* v, const std::string& name, int dilation) -> ggml_tensor* {
+            ggml_tensor *w = Wget(name), *b = Bias(name);
+            return v && core_cpu_convnext::dw_conv_supported(w, b)
+                       ? core_cpu_convnext::causal_dw_conv(ctx0, v, w, b, dilation)
+                       : nullptr;
+        };
+        auto pointwise = [&](ggml_tensor* v, const std::string& name) -> ggml_tensor* {
+            ggml_tensor *w = Wget(name), *b = Bias(name);
+            if (!v || !w || !b || w->ne[0] != 1)
+                return nullptr;
+            return ggml_add(ctx0, ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, w, w->ne[1], w->ne[2]), v), b);
+        };
+        auto snake = [&](ggml_tensor* v, const std::string& name) -> ggml_tensor* {
+            ggml_tensor* a = Alpha(name);
+            return v && a ? core_cpu_snake::snake_alpha(ctx0, v, a) : v;
+        };
 
-        // SR conditioning: x = x * sr_scale + sr_bias (per-channel broadcast over T)
-        ggml_tensor* sr_scale = Wget(sr_pfx + ".sr_scale");
-        if (sr_scale) {
-            const int C = (int)sr_scale->ne[0];
-            ggml_tensor* s2 = ggml_reshape_2d(ctx0, sr_scale, 1, C);
-            cur = ggml_mul(ctx0, cur, s2);
-            ggml_tensor* sr_bias = Wget(sr_pfx + ".sr_bias");
-            if (sr_bias) {
-                ggml_tensor* b2 = ggml_reshape_2d(ctx0, sr_bias, 1, C);
-                cur = ggml_add(ctx0, cur, b2);
+        x = ggml_cont(ctx0, ggml_transpose(ctx0, x)); // [T, C] -> [C, T]
+        x = pointwise(dw(x, "vae.dec.layer.0", 1), "vae.dec.layer.1");
+        for (int b = 0; b < 6 && x; b++) {
+            const std::string layer = std::to_string(b + 2);
+            const std::string lp = "vae.dec.layer." + layer, sr = "vae.dec.sr_cond." + layer;
+            if (ggml_tensor* scale = Wget(sr + ".sr_scale")) {
+                x = ggml_mul(ctx0, x, scale);
+                if (ggml_tensor* offset = Wget(sr + ".sr_bias"))
+                    x = ggml_add(ctx0, x, offset);
             }
-        }
-
-        if (trace && b == 0) {
-            ggml_set_name(cur, "g_block_0_sr");
-            ggml_set_output(cur);
-        }
-
-        // Snake before upsample
-        if (Alpha(lp + ".block.0") && InvAlpha(lp + ".block.0")) {
-            cur = snake1d_ggml(ctx0, cur, Alpha(lp + ".block.0"), InvAlpha(lp + ".block.0"));
-        }
-
-        if (trace && b == 0) {
-            ggml_set_name(cur, "g_block_0_snake");
-            ggml_set_output(cur);
-        }
-
-        // Transposed conv (upsample)
-        {
+            x = snake(x, lp + ".block.0");
             ggml_tensor* wp = Wget(lp + ".block.1.perm");
-            if (wp) {
-                const int K = (int)(wp->ne[1] / vae_decoder_block_out_ch(b));
-                cur = core_convt::convt1d_decomp_tf(ctx0, cur, wp, Bias(lp + ".block.1"), up_rates[b], K,
-                                                    /*crop_left=*/0, /*crop_right=*/K - up_rates[b]);
-            } else {
-                cur =
-                    causal_transposed_conv1d_ggml(ctx0, cur, Wget(lp + ".block.1"), Bias(lp + ".block.1"), up_rates[b]);
+            if (!wp)
+                return nullptr;
+            x = core_convt::convt1d_causal_decomp(ctx0, x, wp, Bias(lp + ".block.1"), up_rates[b],
+                                                  (int)(wp->ne[1] / vae_decoder_block_out_ch(b)));
+            for (int r = 0; r < 3 && x; r++) {
+                const std::string rp = lp + ".block." + std::to_string(r + 2);
+                ggml_tensor* y = snake(dw(snake(x, rp + ".0"), rp + ".1", dilations[r]), rp + ".2");
+                y = pointwise(y, rp + ".3");
+                x = y ? ggml_add(ctx0, y, x) : nullptr;
             }
         }
+        // The last convolution has one output channel: a depthwise one, summed over the channels.
+        ggml_tensor *w = Wget("vae.dec.layer.9"), *b = Bias("vae.dec.layer.9");
+        if (!x || !w || !b || w->ne[1] != x->ne[0] || w->ne[2] != 1)
+            return nullptr;
+        ggml_tensor* zero = ggml_scale(ctx0, Alpha("vae.dec.layer.8"), 0.0f);
+        x = core_cpu_convnext::causal_dw_conv(ctx0, snake(x, "vae.dec.layer.8"), w, zero);
+        return ggml_add(ctx0, ggml_sum_rows(ctx0, x), b);
+    };
+    const bool channels_first = !trace && core_cpu_backend::is_cpu(ctx->backend) &&
+                                vox_env_bool_default_on("CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST");
+    if (channels_first)
+        cur = decode_channels_first(in);
+    if (!channels_first || !cur) {
+        cur = in;
+
+        // Layer 0: depthwise k=7, channels=64
+        const bool dw_shift = vae_dw_shift_for(ctx->backend);
+        cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.0"), Bias("vae.dec.layer.0"),
+                                 /*dilation*/ 1, /*depthwise*/ true, dw_shift);
+
         if (trace) {
-            std::string nm = "g_block_" + std::to_string(b) + "_upsample";
-            ggml_set_name(cur, nm.c_str());
+            ggml_set_name(cur, "g_after_layer0");
             ggml_set_output(cur);
         }
 
-        // 3x causal residual units (.block.{2,3,4} with dilations 1, 3, 9)
-        for (int r = 0; r < 3; r++) {
-            const std::string rp = lp + ".block." + std::to_string(r + 2);
-            ggml_tensor* residual = cur;
-            // snake0
-            if (Alpha(rp + ".0") && InvAlpha(rp + ".0")) {
-                cur = snake1d_ggml(ctx0, cur, Alpha(rp + ".0"), InvAlpha(rp + ".0"));
-            }
-            // dilated depthwise conv k=7
-            cur = causal_conv1d_ggml(ctx0, cur, Wget(rp + ".1"), Bias(rp + ".1"), dilations[r], /*depthwise*/ true,
-                                     dw_shift);
-            // snake2
-            if (Alpha(rp + ".2") && InvAlpha(rp + ".2")) {
-                cur = snake1d_ggml(ctx0, cur, Alpha(rp + ".2"), InvAlpha(rp + ".2"));
-            }
-            // 1x1 dense
-            cur = causal_conv1d_ggml(ctx0, cur, Wget(rp + ".3"), Bias(rp + ".3"), /*dilation*/ 1, /*depthwise*/ false);
-            cur = ggml_add(ctx0, cur, residual);
-        }
+        // Layer 1: 1x1 dense, 64 → 2048
+        cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.1"), Bias("vae.dec.layer.1"),
+                                 /*dilation*/ 1, /*depthwise*/ false);
         if (trace) {
-            std::string nm = "g_block_" + std::to_string(b) + "_residuals";
-            ggml_set_name(cur, nm.c_str());
+            ggml_set_name(cur, "g_after_layer1");
             ggml_set_output(cur);
         }
-    }
 
-    // Final snake (layer.8) + final conv (layer.9, K=7 → 1 channel) + tanh
-    if (Alpha("vae.dec.layer.8") && InvAlpha("vae.dec.layer.8")) {
-        cur = snake1d_ggml(ctx0, cur, Alpha("vae.dec.layer.8"), InvAlpha("vae.dec.layer.8"));
+
+        for (int b = 0; b < 6; b++) {
+            const int layer_idx = b + 2;
+            const std::string lp = "vae.dec.layer." + std::to_string(layer_idx);
+            const std::string sr_pfx = "vae.dec.sr_cond." + std::to_string(layer_idx);
+
+            // SR conditioning: x = x * sr_scale + sr_bias (per-channel broadcast over T)
+            ggml_tensor* sr_scale = Wget(sr_pfx + ".sr_scale");
+            if (sr_scale) {
+                const int C = (int)sr_scale->ne[0];
+                ggml_tensor* s2 = ggml_reshape_2d(ctx0, sr_scale, 1, C);
+                cur = ggml_mul(ctx0, cur, s2);
+                ggml_tensor* sr_bias = Wget(sr_pfx + ".sr_bias");
+                if (sr_bias) {
+                    ggml_tensor* b2 = ggml_reshape_2d(ctx0, sr_bias, 1, C);
+                    cur = ggml_add(ctx0, cur, b2);
+                }
+            }
+
+            if (trace && b == 0) {
+                ggml_set_name(cur, "g_block_0_sr");
+                ggml_set_output(cur);
+            }
+
+            // Snake before upsample
+            if (Alpha(lp + ".block.0") && InvAlpha(lp + ".block.0")) {
+                cur = snake1d_ggml(ctx0, cur, Alpha(lp + ".block.0"), InvAlpha(lp + ".block.0"));
+            }
+
+            if (trace && b == 0) {
+                ggml_set_name(cur, "g_block_0_snake");
+                ggml_set_output(cur);
+            }
+
+            // Transposed conv (upsample)
+            {
+                ggml_tensor* wp = Wget(lp + ".block.1.perm");
+                if (wp) {
+                    const int K = (int)(wp->ne[1] / vae_decoder_block_out_ch(b));
+                    cur = core_convt::convt1d_decomp_tf(ctx0, cur, wp, Bias(lp + ".block.1"), up_rates[b], K,
+                                                        /*crop_left=*/0, /*crop_right=*/K - up_rates[b]);
+                } else {
+                    cur = causal_transposed_conv1d_ggml(ctx0, cur, Wget(lp + ".block.1"), Bias(lp + ".block.1"),
+                                                        up_rates[b]);
+                }
+            }
+            if (trace) {
+                std::string nm = "g_block_" + std::to_string(b) + "_upsample";
+                ggml_set_name(cur, nm.c_str());
+                ggml_set_output(cur);
+            }
+
+            // 3x causal residual units (.block.{2,3,4} with dilations 1, 3, 9)
+            for (int r = 0; r < 3; r++) {
+                const std::string rp = lp + ".block." + std::to_string(r + 2);
+                ggml_tensor* residual = cur;
+                // snake0
+                if (Alpha(rp + ".0") && InvAlpha(rp + ".0")) {
+                    cur = snake1d_ggml(ctx0, cur, Alpha(rp + ".0"), InvAlpha(rp + ".0"));
+                }
+                // dilated depthwise conv k=7
+                cur = causal_conv1d_ggml(ctx0, cur, Wget(rp + ".1"), Bias(rp + ".1"), dilations[r], /*depthwise*/ true,
+                                         dw_shift);
+                // snake2
+                if (Alpha(rp + ".2") && InvAlpha(rp + ".2")) {
+                    cur = snake1d_ggml(ctx0, cur, Alpha(rp + ".2"), InvAlpha(rp + ".2"));
+                }
+                // 1x1 dense
+                cur = causal_conv1d_ggml(ctx0, cur, Wget(rp + ".3"), Bias(rp + ".3"), /*dilation*/ 1,
+                                         /*depthwise*/ false);
+                cur = ggml_add(ctx0, cur, residual);
+            }
+            if (trace) {
+                std::string nm = "g_block_" + std::to_string(b) + "_residuals";
+                ggml_set_name(cur, nm.c_str());
+                ggml_set_output(cur);
+            }
+        }
+
+        // Final snake (layer.8) + final conv (layer.9, K=7 → 1 channel) + tanh
+        if (Alpha("vae.dec.layer.8") && InvAlpha("vae.dec.layer.8")) {
+            cur = snake1d_ggml(ctx0, cur, Alpha("vae.dec.layer.8"), InvAlpha("vae.dec.layer.8"));
+        }
+        cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.9"), Bias("vae.dec.layer.9"),
+                                 /*dilation*/ 1, /*depthwise*/ false);
     }
-    cur = causal_conv1d_ggml(ctx0, cur, Wget("vae.dec.layer.9"), Bias("vae.dec.layer.9"),
-                             /*dilation*/ 1, /*depthwise*/ false);
     cur = ggml_tanh(ctx0, cur);
     ggml_set_name(cur, "pcm");
     ggml_set_output(cur);
@@ -6408,13 +6493,19 @@ static bool vox_load_weights(voxcpm2_context* ctx, const char* path) {
         loaded = load_weights_filtered(path, weight_backend, vox_is_vae_tensor, nullptr, "voxcpm2-vae", wl);
     else if (split_host)
         loaded = load_weights_filtered(path, weight_backend, voxcpm2_weights::keep_on_host, nullptr, "voxcpm2", wl);
-    else
+    else if (core_cpu_backend::is_cpu(ctx->backend)) {
+        int n_packed = 0;
+        loaded = load_weights_repack(path, weight_backend, voxcpm2_weights::is_block_matrix, nullptr, "voxcpm2", wl,
+                                     &n_packed, /*prefer_amx=*/true);
+        ctx->weights_packed = n_packed > 0;
+    } else
         loaded = load_weights(path, weight_backend, "voxcpm2", wl);
     if (!loaded)
         return false;
 
     ctx->ggml_ctx = wl.ctx;
     ctx->weight_buf = wl.buf;
+    ctx->weight_buf_cpu = wl.buf_cpu;
     ctx->tensors = std::move(wl.tensors);
 
     if (split_host) {
@@ -7676,6 +7767,10 @@ void voxcpm2_free(struct voxcpm2_context* ctx) {
     if (ctx->weight_buf) {
         core_gguf::release_weight_buffer(ctx->weight_buf);
         ctx->weight_buf = nullptr;
+    }
+    if (ctx->weight_buf_cpu) {
+        core_gguf::release_weight_buffer(ctx->weight_buf_cpu);
+        ctx->weight_buf_cpu = nullptr;
     }
     if (ctx->ggml_ctx) {
         ggml_free(ctx->ggml_ctx);

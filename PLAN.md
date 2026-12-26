@@ -128,14 +128,28 @@ In this order. Other lanes stay with the sessions that hold them.
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
-  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS (HISTORY, 2026-12-26). Tried, stays
-  off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
-  more). AMX got faster on 26 December, so measure Qwen3-ASR and MOSS-TTS-Local with it
-  once more. Next, in this order: VoxCPM2, CosyVoice 3, Granite Speech and the
-  GGUF translators. For each: only weights that are the first operand of a matrix product,
-  `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
-  of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
-  and after, and the choice; no model slower on a short input.
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
+  Speech, M2M-100, Opus-MT (HISTORY, 2026-12-26). Tried, stays off: MADLAD (a second more
+  per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
+  5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
+  MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
+  a matrix product, `CPU_REPACK` against AMX on a short and a long input in turns, peak
+  memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
+  rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
+  short input.
+- [ ] **CPU02 — What the profiles showed, by gain.** (1) Granite Speech's encoder is F32 in
+  the published Q4_K file (1.8 of 3.3 GB) and half of the time: try Q8_0, with word
+  error rates. (2) ggml's CPU rotary embedding computes the sine and cosine of all channels when
+  only some are turned: fix it in the fork (`ggml_rope_cache_init` gets `ne0` where `n_dims` would
+  do) and look for other models that turn only a part. (3) VoxCPM2's voice cloning encodes
+  the reference with the old channel order. (4) CosyVoice 3's vocoder, a quarter of its time.
+- [ ] **CPU03 — All beams in one graph for more models.** Cohere Transcribe 2, M2M-100,
+  Opus-MT and MADLAD do it (`core_beam_decode::run_hf_batched`, `core/kv_slots.h`), FireRed
+  with a search of its own. All others take one beam by default, so this helps only with
+  `--beam-size`. First those that replay a beam's whole text for every word: Ark-ASR, FunASR,
+  Gemma 4, GLM-ASR, Higgs, Jais, MOSS-Audio, MOSS-Transcribe, Qwen3-ASR and Granite in the C
+  API, MADLAD on a GPU. **DoD:** same text as with one graph per beam on ten clips, time
+  before and after.
 - [ ] **VT04 / VT06 — Smaller files for MOSS-TTS-Local and Twelve: the default.**
   The CPU comparison is done (HISTORY, 2026-12-25): all endings right, close to
   the same word errors in F16, Q8_0 and Q4_K. Open: somebody listens to the

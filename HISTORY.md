@@ -1,3 +1,55 @@
+## 2026-12-26 — Translators with beams 3 to 5 times as fast on CPUs
+
+4 vCPUs, English to German (Opus-MT: German to English), the time of the translation without loading, same text before
+and after:
+
+| | Before | Now |
+|---|---|---|
+| M2M-100 418M Q8_0, 5 beams (default), 41 / 206 characters | 1.6 / 4.9 s | 0.5 / 1.6 s |
+| Opus-MT Q8_0, its default beams, 48 / 224 characters | 0.21 / 0.73 s | 0.07 / 0.28 s |
+| MADLAD 3B Q4_K, 4 beams, 41 characters | 9.4 s | 2.5 s |
+
+- All beams go through one graph per word, which reads every weight matrix once instead of once per beam; in the
+  cross-attention a beam is just another query. The self-attention cache has a slot per beam (`core/kv_slots.h`). MADLAD
+  even replayed each beam's whole text for every word. CPUs only; `CRISPASR_M2M100_BATCH_BEAM=0` and
+  `CRISPASR_T5_BATCH_BEAM=0` for the old way. WMT21 shares the code of M2M-100, not measured.
+- M2M-100 and Opus-MT also got packed weights. MADLAD did not: 10 % per translation, but a second more at every start.
+- 16 sentences, 7 language pairs, 1 to 8 beams: 15 translations are the same. One Japanese sentence changed, to the
+  better one ("until then" instead of "after that"), through the rounding of the packed weights, not through the shared graph.
+- Tried and dropped: a vectorized log-sum-exp for the beam scores. On a generic x86-64 build it took 0.96 instead of
+  0.64 ms per beam, with AVX-512 0.52.
+
+## 2026-12-26 — CosyVoice 3 and VoxCPM2 up to twice as fast on CPUs
+
+4 vCPUs (AVX-512 VNNI, AMX), Q4_K and Q8_0 files, whole command including the start:
+
+| | Before | `CPU_REPACK` | AMX (default) |
+|---|---|---|---|
+| CosyVoice 3, 5.4 s of speech | 16.2 s | 9.3 s | 8.2 s |
+| – flow, ten steps | 10.0 s | 5.2 s | 3.8 s |
+| – speech LLM | 3.1 s | 1.6 s | 1.8 s |
+| VoxCPM2, 4.8 s of speech | 16.1 s | 10.9 s | 9.2 s |
+| – flow, per step | 357–363 ms | 204–222 ms | 174 ms |
+| – audio decoder | 2.3–2.5 s | 1.0 s | 1.0 s |
+| Granite Speech 3.3 2B, 11 s of audio | 8.1 s | 7.4 s | 6.7 s |
+| Granite Speech 3.3 2B, 44 s of audio | 19.8 s | 19.9 s | 18.7 s |
+
+- The matrices of the transformer blocks go to ggml's packed layouts. That is all Granite Speech got; its encoder,
+  unquantized in this file, takes half the time. Peak memory: CosyVoice 3 0.96 to 1.00 GiB, VoxCPM2 2.39 to 2.30, Granite
+  Speech 40 MiB more.
+- CosyVoice 3's flow, three changes, on CPUs only (`CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0` for the old ones):
+  - It rotates the first 64 of 1024 channels by position. ggml computes a sine and a cosine for every channel pair of the
+    tensor, turned or not: 250 of 995 ms per step. It gets the first head only now. Bit-identical.
+  - The position convolutions gave the windows (3 MB) to the matrix product as first operand, which is read again for
+    every few output channels. The kernels come first now, and four copies per group are gone. Bit-identical.
+  - Mish as one vectorized operation (`core/cpu_mish.h`), closer to the exact function than the `expf()` and `tanhf()` it
+    replaces.
+- VoxCPM2: the last flow layer computes the four rows that are read; the audio decoder keeps the channels contiguous (the
+  samples differ by at most one 16-bit step, `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` for the old order).
+- A take differs from the one the same seed gave before. Both flows amplify rounding: with the old code, scaling
+  CosyVoice 3's input by 1 + 2e-7 moves its output by up to 0.7 of 15, as much as the new Mish does.
+- Read back with Qwen3-ASR, old and new: @@READBACK@@
+
 ## 2026-12-26 — CI: a new test no longer starts the speculation and Mac jobs
 
 Every new C++ test edits `tests/CMakeLists.txt`, and four workflows about other things listed that file: 11 of the last 30

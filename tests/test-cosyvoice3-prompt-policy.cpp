@@ -6,6 +6,7 @@
 // hermetic tests here.
 
 #include "cosyvoice3_prompt_policy.h"
+#include "cosyvoice3_weight_policy.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -66,4 +67,22 @@ TEST_CASE("the band and the token rate are upstream's constants", "[unit][cosyvo
     // 25 Hz speech tokens; the flow's token_mel_ratio=2 puts mel at 50 Hz and
     // HiFT's hop of 480 at 24 kHz puts audio back at 50 frames/s.
     REQUIRE(kSecondsPerSpeechToken * 25.0 == 1.0);
+}
+
+TEST_CASE("only matrices of the transformer blocks are packed", "[unit][cosyvoice3]") {
+    using cosyvoice3_weights::is_block_matrix;
+    for (const char* name :
+         {"blk.0.attn_q.weight", "blk.23.attn_output.weight", "blk.3.ffn_down.weight", "cosyvoice3.flow.dit.blk.0.adaln.w",
+          "cosyvoice3.flow.dit.blk.21.attn.o.w", "cosyvoice3.flow.dit.blk.7.ffn.l2.w"}) {
+        CAPTURE(name);
+        CHECK(is_block_matrix(name, nullptr));
+    }
+    // Embeddings are read by row, convolution kernels by im2col, norms and biases elementwise.
+    for (const char* name :
+         {"token_embd.weight", "output.weight", "cosyvoice3.speech_embd.weight", "blk.0.attn_norm.weight",
+          "blk.0.attn_q.bias", "cosyvoice3.flow.input_embd.w", "cosyvoice3.flow.pre_la.conv1.w",
+          "cosyvoice3.flow.dit.conv_pos.c1.w", "cosyvoice3.flow.dit.blk.0.attn.q.b", "cosyvoice3.flow.dit.blk."}) {
+        CAPTURE(name);
+        CHECK_FALSE(is_block_matrix(name, nullptr));
+    }
 }

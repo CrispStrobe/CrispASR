@@ -5862,6 +5862,15 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-cpu-mish — core/cpu_mish.h against its definition ─────────────────────
+add_executable(test-cpu-mish test-cpu-mish.cpp)
+target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-mish PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-mish
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-snake — core/cpu_snake.h against its definition and the node graph ─
 add_executable(test-cpu-snake test-cpu-snake.cpp)
 target_include_directories(test-cpu-snake PRIVATE
@@ -7288,7 +7297,7 @@ catch_discover_tests(test-lfm3-audio-prompt
 # ─── test-beam-hf — core_beam_decode HF semantics vs real transformers generate() (hermetic, unit)
 add_executable(test-beam-hf test-beam-hf.cpp)
 target_include_directories(test-beam-hf PRIVATE ${PROJECT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(test-beam-hf PRIVATE Catch2::Catch2WithMain)
+target_link_libraries(test-beam-hf PRIVATE Catch2::Catch2WithMain ggml ggml-base)
 catch_discover_tests(test-beam-hf
     TEST_SPEC "[beam]"
     PROPERTIES

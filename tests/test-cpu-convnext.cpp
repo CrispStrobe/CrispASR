@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 TEST_CASE("cpu_convnext: GELU matches the scalar erf form", "[unit][convnext]") {
@@ -33,7 +34,14 @@ TEST_CASE("cpu_convnext: GELU matches the scalar erf form", "[unit][convnext]") 
 TEST_CASE("cpu_convnext: causal depthwise convolution", "[unit][convnext]") {
     constexpr int kChannels = 19, kTaps = 7;
     for (const ggml_type type : {GGML_TYPE_F32, GGML_TYPE_F16}) {
-        for (const int frames : {1, 3, 7, 50}) { // fewer frames than taps, threads or both, too
+        for (const auto [frames, dilation] : {std::pair{1, 1},
+                                              {3, 1},
+                                              {7, 1},
+                                              {50, 1}, // fewer frames than taps, threads or both, too
+                                              {1, 3},
+                                              {20, 3},
+                                              {50, 9},
+                                              {60, 9}}) {
             ggml_backend_t backend = ggml_backend_cpu_init();
             ggml_backend_cpu_set_n_threads(backend, 4);
             ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
@@ -42,7 +50,7 @@ TEST_CASE("cpu_convnext: causal depthwise convolution", "[unit][convnext]") {
             ggml_tensor* bias = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, kChannels);
             REQUIRE(core_cpu_convnext::dw_conv_supported(kernel, bias));
             CHECK_FALSE(core_cpu_convnext::dw_conv_supported(kernel, nullptr));
-            ggml_tensor* conv = core_cpu_convnext::causal_dw_conv(ctx, x, kernel, bias);
+            ggml_tensor* conv = core_cpu_convnext::causal_dw_conv(ctx, x, kernel, bias, dilation);
             ggml_tensor* gelu = core_cpu_convnext::gelu_erf(ctx, conv);
             ggml_set_output(conv);
             ggml_cgraph* gf = ggml_new_graph(ctx);
@@ -76,13 +84,13 @@ TEST_CASE("cpu_convnext: causal depthwise convolution", "[unit][convnext]") {
                 for (int c = 0; c < kChannels; c++) {
                     double sum = b[(size_t)c];
                     for (int k = 0; k < kTaps; k++) {
-                        const int from = t - (kTaps - 1) + k;
+                        const int from = t - (kTaps - 1 - k) * dilation;
                         if (from >= 0)
                             sum += (double)w[(size_t)(c * kTaps + k)] * in[(size_t)(from * kChannels + c)];
                     }
                     worst = std::max(worst, std::fabs(got[(size_t)(t * kChannels + c)] - sum));
                 }
-            INFO("frames " << frames << ", type " << ggml_type_name(type));
+            INFO("frames " << frames << ", dilation " << dilation << ", type " << ggml_type_name(type));
             CHECK(worst < 2e-6);
             core_cpu_convnext::gelu_erf(got.data(), expected_gelu.data(), (int64_t)got.size());
             CHECK(activated == expected_gelu);

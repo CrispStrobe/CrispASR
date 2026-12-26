@@ -55,18 +55,18 @@ inline void gelu_erf(const float* x, float* y, int64_t n) {
 }
 
 // Causal depthwise convolution, rows [t0, t1) of y[t][c] = bias[c] +
-// sum_k kernel[c][k] * x[t - (K - 1) + k][c]; x is zero before its start.
+// sum_k kernel[c][k] * x[t - (K - 1 - k) * dilation][c]; x is zero before its start.
 // `kernel_by_tap` is the kernel as [k][c]; `bias` may be null.
 inline void causal_dw_conv(const float* x, const float* kernel_by_tap, const float* bias, float* y, int64_t channels,
-                           int64_t taps, int64_t t0, int64_t t1) {
+                           int64_t taps, int64_t t0, int64_t t1, int64_t dilation = 1) {
     for (int64_t t = t0; t < t1; t++) {
         float* out = y + t * channels;
         if (bias)
             std::copy(bias, bias + channels, out);
         else
             std::fill(out, out + channels, 0.0f);
-        for (int64_t k = std::max<int64_t>(0, taps - 1 - t); k < taps; k++) {
-            const float* in = x + (t - (taps - 1) + k) * channels;
+        for (int64_t k = std::max<int64_t>(0, taps - 1 - t / dilation); k < taps; k++) {
+            const float* in = x + (t - (taps - 1 - k) * dilation) * channels;
             const float* w = kernel_by_tap + k * channels;
             for (int64_t c = 0; c < channels; c++)
                 out[c] += w[c] * in[c];
@@ -89,7 +89,7 @@ inline void gelu_erf_op(ggml_tensor* dst, const ggml_tensor* x, int ith, int nth
 }
 
 inline void causal_dw_conv_op(ggml_tensor* dst, const ggml_tensor* x, const ggml_tensor* kernel,
-                              const ggml_tensor* bias, int ith, int nth, void*) {
+                              const ggml_tensor* bias, int ith, int nth, void* userdata) {
     const int64_t channels = x->ne[0], taps = kernel->ne[0];
     std::vector<float> w((size_t)(channels * taps));
     for (int64_t c = 0; c < channels; c++)
@@ -102,7 +102,7 @@ inline void causal_dw_conv_op(ggml_tensor* dst, const ggml_tensor* x, const ggml
     int64_t begin, end;
     thread_range(x->ne[1], ith, nth, begin, end);
     causal_dw_conv((const float*)x->data, w.data(), (const float*)bias->data, (float*)dst->data, channels, taps, begin,
-                   end);
+                   end, (int64_t)(intptr_t)userdata);
 }
 
 } // namespace detail
@@ -120,10 +120,12 @@ inline bool dw_conv_supported(const ggml_tensor* kernel, const ggml_tensor* bias
 }
 
 // x [C, T] -> [C, T].
-inline ggml_tensor* causal_dw_conv(ggml_context* ctx, ggml_tensor* x, ggml_tensor* kernel, ggml_tensor* bias) {
+inline ggml_tensor* causal_dw_conv(ggml_context* ctx, ggml_tensor* x, ggml_tensor* kernel, ggml_tensor* bias,
+                                   int dilation = 1) {
     GGML_ASSERT(x->type == GGML_TYPE_F32 && ggml_is_contiguous(x) && ggml_n_dims(x) <= 2);
     GGML_ASSERT(dw_conv_supported(kernel, bias) && ggml_nelements(bias) == x->ne[0]);
-    return ggml_map_custom3(ctx, x, kernel, bias, detail::causal_dw_conv_op, GGML_N_TASKS_MAX, nullptr);
+    return ggml_map_custom3(ctx, x, kernel, bias, detail::causal_dw_conv_op, GGML_N_TASKS_MAX,
+                            (void*)(intptr_t)dilation);
 }
 
 } // namespace core_cpu_convnext

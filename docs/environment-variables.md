@@ -215,6 +215,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_T5_NO_KV_REUSE` | `1` re-forwards the whole decoder prefix each step instead of appending to the KV cache. Same output, much slower; an A/B lever for isolating cache bugs (#333). |
 | `CRISPASR_T5_KEEP_EMBED` | `1` keeps `shared.embed.*` and `lm_head.*` at source precision when quantizing a T5 model. **Off by default because it was measured and loses**: on madlad400 it makes q8_0 3.38→3.62 GB and q4_k 2.04→2.41 GB for a worst-stage cosine that does not improve (0.999922→0.999920, 0.992929→0.992606). The Q4_K loss accumulates through the 32 encoder blocks, not in the embedding lookup (#333). |
 | `CRISPASR_MARIAN_KEEP` | Which tensors `crispasr-quantize` holds at source precision for a Marian / Opus-MT model: `none` (default), `embed` (the tied `shared.embed.weight`), or a comma list of name fragments. **`none` is the measured default**: keeping the embedding nearly doubles the file (q8_0 84→111 MB, q4_k 47→89 MB) for 0–2 more sentences that match the reference exactly. |
+| `CRISPASR_M2M100_BATCH_BEAM` | `0` decodes each beam of M2M-100, WMT21 and Opus-MT in its own graph. On a CPU all beams share one graph by default: same text, about 2–3× faster. |
 | `CRISPASR_M2M100_BEAM_REPLAY` | `1` restores the old m2m100 / Opus-MT beam search that replays each beam's whole prefix per step instead of snapshotting the decoder cache. Same output, 2–4× slower; for A/B only. |
 | `CRISPASR_STREAM_VAD_FULL` | `1` makes `--stream` re-score the whole window with the VAD on every step from a reset state, as before 2026-10. The default scores each new 32 ms frame once and keeps Silero's recurrent state (30-86 ms → 3-6 ms per step, same segments in A/B). Other VAD models always re-scan. |
 | `CRISPASR_LT_DRAFT_AGREE` | `0` makes `--live-translate` drafts translate the whole open text instead of only the words the last two partials agree on. The default rewrites what it shows 2–13× less (normalized erasure 0.71/0.64/0.05 against 1.98/1.45/0.66, German speech, Opus-MT) at ~12 % fewer correct early words. |
@@ -586,6 +587,8 @@ suffixes.
 - `CRISPASR_COSYVOICE3_FASTCONV_DEBUG`
 - `CRISPASR_COSYVOICE3_SIMDCONV` — CPU-only direct SIMD Conv1d path for the 72 HiFT ResBlock convolutions; **default ON** since the Kaggle quiet-box A/B (1.07x on Xeon avx512f, 1.34x on Zen 4, output 1-LSB-equal, roundtrip exact). Set `=0` for the ggml path.
 - `CRISPASR_COSYVOICE3_SIMDCONV_DEBUG` — print pack count, selected ISA, and GPU fallback status.
+- `CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0` — on a CPU, run the flow with the graph the GPU backends use
+  (default: faster forms of the rotary embedding, the position convolutions and Mish).
 - `CRISPASR_COSYVOICE3_FLOW_STEPS`
 - `CRISPASR_COSYVOICE3_FORCE_GALLOCR`
 - `CRISPASR_COSYVOICE3_GREEDY`
@@ -1547,6 +1550,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### T5 translate
 
+- `CRISPASR_T5_BATCH_BEAM` — `0`: with several beams each beam replays its whole text for every word. On a CPU all beams share one graph by default: same text, about 5× faster with 4 beams.
 - `CRISPASR_T5_DIFF`
 - `CRISPASR_T5_GPU`
 - `CRISPASR_T5_TRANSLATE_BENCH`
@@ -1734,6 +1738,8 @@ end-to-end cosine cannot do.
   until their parity is validated.
 - `CRISPASR_VOXCPM2_USE_GRAPH` — persistent-graph decode. **Default ON**; `0` opts out.
 - `CRISPASR_VOXCPM2_USE_REF`
+- `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` — on a CPU, decode the audio in the layout the GPU backends use
+  (default: channels first, about three times as fast; the samples differ by at most one 16-bit step).
 - `CRISPASR_VOXCPM2_VAE_ENC_DIFF`
 - `CRISPASR_VOXCPM2_VAE_TRACE`
 - `CRISPASR_VOXCPM2_VAE_MAX_SAMPLES` - maximum 16 kHz input samples accepted by one `voxcpm2-vae` upscaling call

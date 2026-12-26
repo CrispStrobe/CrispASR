@@ -471,6 +471,18 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
         }
         fprintf(stderr, "granite_speech: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
+    } else if (core_cpu_backend::is_cpu(backend)) {
+        // The LLM's matrices, which only matrix products read, go into ggml's packed
+        // layouts. The encoder's names start with "enc.", the projector's with "proj.".
+        const auto is_llm_matrix = [](const char* name, void*) {
+            const std::string t(name);
+            return t == "output.weight" || (t.rfind("blk.", 0) == 0 && t.find("norm") == std::string::npos &&
+                                            t.size() > 7 && t.compare(t.size() - 7, 7, ".weight") == 0);
+        };
+        if (!core_gguf::load_weights_repack(path, backend, is_llm_matrix, nullptr, "granite_speech", wl, nullptr,
+                                            /*prefer_amx=*/true)) {
+            return false;
+        }
     } else {
         if (!core_gguf::load_weights(path, backend, "granite_speech", wl)) {
             return false;

@@ -15,6 +15,7 @@
 #include "core/beam_decode.h"
 #include "core/repeat_break.h"
 #include "core/gguf_loader.h"
+#include "core/kv_slots.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (§232 t5 GPU path)
 #include "core/crispasr_env.h"
 #if defined(GGML_USE_METAL)
@@ -178,6 +179,8 @@ struct t5_translate_context {
     ggml_tensor* kv_v = nullptr;
     ggml_context* kv_ctx = nullptr;
     ggml_backend_buffer_t kv_buf = nullptr;
+    int kv_slots = 1; // one history per beam when all beams share a graph
+    std::vector<uint8_t> kv_reorder;
     int kv_max_ctx = 0;
 
     // Cross-attention KV cache
@@ -553,7 +556,7 @@ static std::string detokenize(const t5_tokenizer& tok, const std::vector<int>& i
 
 // ── KV cache allocation ──────────────────────────────────────────
 
-static bool alloc_kv_cache(t5_translate_context* c, int max_ctx) {
+static bool alloc_kv_cache(t5_translate_context* c, int max_ctx, int slots = 1) {
     const auto& hp = c->model.hp;
     const int hd = hp.d_kv;
     const int nh = hp.n_heads;
@@ -571,8 +574,9 @@ static bool alloc_kv_cache(t5_translate_context* c, int max_ctx) {
     size_t ctx_size = ggml_tensor_overhead() * 2 + 64;
     ggml_init_params params = {ctx_size, nullptr, true};
     c->kv_ctx = ggml_init(params);
-    c->kv_k = ggml_new_tensor_4d(c->kv_ctx, GGML_TYPE_F16, hd, max_ctx, nh, nl);
-    c->kv_v = ggml_new_tensor_4d(c->kv_ctx, GGML_TYPE_F16, hd, max_ctx, nh, nl);
+    c->kv_k =
+        ggml_new_tensor_4d(c->kv_ctx, GGML_TYPE_F16, hd, max_ctx, nh, nl * slots); // layer il, slot b: il * slots + b
+    c->kv_v = ggml_new_tensor_4d(c->kv_ctx, GGML_TYPE_F16, hd, max_ctx, nh, nl * slots);
     ggml_set_name(c->kv_k, "kv_k");
     ggml_set_name(c->kv_v, "kv_v");
     c->kv_buf = ggml_backend_alloc_ctx_tensors(c->kv_ctx, c->backend);
@@ -580,6 +584,7 @@ static bool alloc_kv_cache(t5_translate_context* c, int max_ctx) {
         return false;
     ggml_backend_buffer_clear(c->kv_buf, 0);
     c->kv_max_ctx = max_ctx;
+    c->kv_slots = slots;
     return true;
 }
 
@@ -817,13 +822,18 @@ static bool compute_cross_kv(t5_translate_context* c, const float* enc_out, int 
 
 // ── Decoder graph ────────────────────────────────────────────────
 
-static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, int offset) {
+// `beams` > 1: one token for each beam (n_tokens is 1), every beam with its own slot of the self-attention
+// cache. For the cross-attention, whose keys and values all beams share, a beam is just another query.
+static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, int offset, int beams = 1) {
+    GGML_ASSERT(beams == 1 || (n_tokens == 1 && beams <= c->kv_slots));
     const auto& m = c->model;
     const auto& hp = m.hp;
     const int D = hp.d_model;
     const int nh = hp.n_heads;
     const int hd = hp.d_kv;
     const int Lk = offset + n_tokens;
+    const int rows = n_tokens * beams;
+    const size_t layer = (size_t)c->kv_slots * c->kv_k->nb[3];
 
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
@@ -831,7 +841,7 @@ static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, i
 
     const bool dbg = t5_diff_capture();
 
-    ggml_tensor* inp = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_tokens);
+    ggml_tensor* inp = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, rows);
     ggml_set_name(inp, "dec_tokens");
     ggml_set_input(inp);
 
@@ -873,27 +883,21 @@ static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, i
         ggml_tensor* K = ggml_mul_mat(ctx0, l.attn_k, cur);
         ggml_tensor* V = ggml_mul_mat(ctx0, l.attn_v, cur);
 
-        Q = ggml_permute(ctx0, ggml_reshape_3d(ctx0, Q, hd, nh, n_tokens), 0, 2, 1, 3);
-        ggml_tensor* K_new = ggml_permute(ctx0, ggml_reshape_3d(ctx0, K, hd, nh, n_tokens), 0, 2, 1, 3);
-        ggml_tensor* V_new = ggml_permute(ctx0, ggml_reshape_3d(ctx0, V, hd, nh, n_tokens), 0, 2, 1, 3);
+        Q = ggml_permute(ctx0, ggml_reshape_4d(ctx0, Q, hd, nh, n_tokens, beams), 0, 2, 1, 3);
+        ggml_tensor* K_new = ggml_permute(ctx0, ggml_reshape_4d(ctx0, K, hd, nh, n_tokens, beams), 0, 2, 1, 3);
+        ggml_tensor* V_new = ggml_permute(ctx0, ggml_reshape_4d(ctx0, V, hd, nh, n_tokens, beams), 0, 2, 1, 3);
 
         // Write to KV cache
-        ggml_tensor* k_view =
-            ggml_view_4d(ctx0, c->kv_k, hd, n_tokens, nh, 1, c->kv_k->nb[1], c->kv_k->nb[2], c->kv_k->nb[3],
-                         (size_t)il * c->kv_k->nb[3] + (size_t)offset * c->kv_k->nb[1]);
-        ggml_tensor* v_view =
-            ggml_view_4d(ctx0, c->kv_v, hd, n_tokens, nh, 1, c->kv_v->nb[1], c->kv_v->nb[2], c->kv_v->nb[3],
-                         (size_t)il * c->kv_v->nb[3] + (size_t)offset * c->kv_v->nb[1]);
-        ggml_build_forward_expand(gf, ggml_cpy(ctx0, K_new, k_view));
-        ggml_build_forward_expand(gf, ggml_cpy(ctx0, V_new, v_view));
+        auto kv_view = [&](ggml_tensor* kv, int from, int n) {
+            return ggml_view_4d(ctx0, kv, hd, n, nh, beams, kv->nb[1], kv->nb[2], kv->nb[3],
+                                (size_t)il * layer + (size_t)from * kv->nb[1]);
+        };
+        ggml_build_forward_expand(gf, ggml_cpy(ctx0, K_new, kv_view(c->kv_k, offset, n_tokens)));
+        ggml_build_forward_expand(gf, ggml_cpy(ctx0, V_new, kv_view(c->kv_v, offset, n_tokens)));
 
         // Read full KV history and cast from F16 to F32
-        ggml_tensor* Kfull = ggml_cast(
-            ctx0, ggml_view_3d(ctx0, c->kv_k, hd, Lk, nh, c->kv_k->nb[1], c->kv_k->nb[2], (size_t)il * c->kv_k->nb[3]),
-            GGML_TYPE_F32);
-        ggml_tensor* Vfull = ggml_cast(
-            ctx0, ggml_view_3d(ctx0, c->kv_v, hd, Lk, nh, c->kv_v->nb[1], c->kv_v->nb[2], (size_t)il * c->kv_v->nb[3]),
-            GGML_TYPE_F32);
+        ggml_tensor* Kfull = ggml_cast(ctx0, kv_view(c->kv_k, 0, Lk), GGML_TYPE_F32);
+        ggml_tensor* Vfull = ggml_cast(ctx0, kv_view(c->kv_v, 0, Lk), GGML_TYPE_F32);
 
         // Manual attention: KQ + pos_bias + causal_mask → softmax → V
         ggml_tensor* kq = ggml_mul_mat(ctx0, Kfull, Q); // (Lk, n_tokens, nh)
@@ -907,7 +911,7 @@ static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, i
         ggml_tensor* kqv = ggml_mul_mat(ctx0, v_t, kq); // (hd, n_tokens, nh)
 
         cur = ggml_cont(ctx0, ggml_permute(ctx0, kqv, 0, 2, 1, 3));
-        cur = ggml_reshape_2d(ctx0, cur, nh * hd, n_tokens);
+        cur = ggml_reshape_2d(ctx0, cur, nh * hd, rows);
         cur = ggml_mul_mat(ctx0, l.attn_o, cur);
         cur = ggml_add(ctx0, cur, residual);
 
@@ -916,7 +920,7 @@ static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, i
         cur = t5_rms_norm(ctx0, cur, l.cross_rms, hp.layer_norm_eps);
 
         ggml_tensor* CQ = ggml_mul_mat(ctx0, l.cross_q, cur);
-        CQ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, CQ, hd, nh, n_tokens), 0, 2, 1, 3);
+        CQ = ggml_permute(ctx0, ggml_reshape_3d(ctx0, CQ, hd, nh, rows), 0, 2, 1, 3);
 
         ggml_tensor* CK = c->cross_kv_k[il];
         ggml_tensor* CV = c->cross_kv_v[il];
@@ -929,7 +933,7 @@ static ggml_cgraph* build_decoder_graph(t5_translate_context* c, int n_tokens, i
         ggml_tensor* ca_kqv = ggml_mul_mat(ctx0, cv_t, ca_kq);
 
         cur = ggml_cont(ctx0, ggml_permute(ctx0, ca_kqv, 0, 2, 1, 3));
-        cur = ggml_reshape_2d(ctx0, cur, nh * hd, n_tokens);
+        cur = ggml_reshape_2d(ctx0, cur, nh * hd, rows);
         cur = ggml_mul_mat(ctx0, l.cross_o, cur);
         cur = ggml_add(ctx0, cur, residual);
 
@@ -1006,16 +1010,18 @@ static std::vector<float> run_encoder(t5_translate_context* c, const std::vector
 
 // ── Run decoder step ─────────────────────────────────────────────
 
-static std::vector<float> run_decoder_step(t5_translate_context* c, const int* tokens, int n_tokens, int offset) {
+// Logits of the last token, or with `beams` > 1 those of every beam (vocab_size each).
+static std::vector<float> run_decoder_step(t5_translate_context* c, const int* tokens, int n_tokens, int offset,
+                                           int beams = 1) {
     const auto& hp = c->model.hp;
     const int Lk = offset + n_tokens;
 
-    ggml_cgraph* gf = build_decoder_graph(c, n_tokens, offset);
+    ggml_cgraph* gf = build_decoder_graph(c, n_tokens, offset, beams);
     ggml_backend_sched_reset(c->sched);
     if (!ggml_backend_sched_alloc_graph(c->sched, gf))
         return {};
 
-    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "dec_tokens"), tokens, 0, n_tokens * sizeof(int32_t));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "dec_tokens"), tokens, 0, n_tokens * beams * sizeof(int32_t));
 
     // Compute position bucket indices for decoder (causal / unidirectional)
     std::vector<int32_t> buckets((size_t)n_tokens * Lk);
@@ -1038,8 +1044,8 @@ static std::vector<float> run_decoder_step(t5_translate_context* c, const int* t
     if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS)
         return {};
 
-    std::vector<float> out(hp.vocab_size);
-    ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), out.data(), 0, hp.vocab_size * sizeof(float));
+    std::vector<float> out((size_t)hp.vocab_size * beams);
+    ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), out.data(), 0, out.size() * sizeof(float));
     return out;
 }
 
@@ -1109,6 +1115,7 @@ extern "C" struct t5_translate_context* t5_translate_init_from_file(const char* 
 
     {
         core_gguf::WeightLoad wl;
+        // Not packed: about 10 % per translation, but a second more at every start (3B Q4_K).
         if (!core_gguf::load_weights(path_model, c->backend, "t5", wl)) {
             if (c->backend != c->backend_cpu) {
                 if (params.verbosity >= 1) {
@@ -1214,7 +1221,13 @@ extern "C" char* t5_translate(struct t5_translate_context* ctx, const char* text
         return nullptr;
 
     // KV cache
-    if (!alloc_kv_cache(ctx, max_new_tokens + 4))
+    // On a CPU all beams go through one graph, which reads every weight matrix once per word.
+    // CRISPASR_T5_BATCH_BEAM=0: each beam replays its whole text for every word, as on a GPU.
+    const char* env_batch = std::getenv("CRISPASR_T5_BATCH_BEAM");
+    const bool batch_beam = ctx->beam_size > 1 && !(env_batch && *env_batch == '0') &&
+                            core_cpu_backend::is_cpu(ctx->backend) &&
+                            core_beam_decode::resolve_semantics({}) == core_beam_decode::Semantics::HF;
+    if (!alloc_kv_cache(ctx, max_new_tokens + 4, batch_beam ? ctx->beam_size : 1))
         return nullptr;
 
     // Greedy decode
@@ -1242,7 +1255,29 @@ extern "C" char* t5_translate(struct t5_translate_context* ctx, const char* text
         bcfg.vocab_size = hp.vocab_size;
         bcfg.beam_size = ctx->beam_size;
         bcfg.prompt_len = prompt_len;
-        auto br = core_beam_decode::run_with_probs(ctx, logits.data(), replay, bcfg);
+        core_beam_decode::Result br;
+        if (batch_beam) {
+            bool failed = false;
+            const size_t V = (size_t)hp.vocab_size;
+            auto step = [&](const std::vector<int>& src, const std::vector<int32_t>& toks,
+                            const std::vector<char>& skip, int n_past, std::vector<std::vector<float>>& lg) {
+                if (failed)
+                    return false;
+                core_kv_slots::reorder(ctx->kv_k, ctx->kv_slots, src, n_past, ctx->kv_reorder);
+                core_kv_slots::reorder(ctx->kv_v, ctx->kv_slots, src, n_past, ctx->kv_reorder);
+                const auto all = run_decoder_step(ctx, toks.data(), 1, n_past, (int)toks.size());
+                failed = all.empty();
+                for (size_t b = 0; !failed && b < toks.size(); b++)
+                    if (!skip[b])
+                        lg[b].assign(all.begin() + (ptrdiff_t)(b * V), all.begin() + (ptrdiff_t)((b + 1) * V));
+                return !failed;
+            };
+            br = core_beam_decode::run_hf_batched(logits.data(), bcfg, step);
+            if (failed)
+                return nullptr;
+        } else {
+            br = core_beam_decode::run_with_probs(ctx, logits.data(), replay, bcfg);
+        }
         for (int32_t t : br.tokens) {
             if (t == hp.eos_token_id)
                 break;
