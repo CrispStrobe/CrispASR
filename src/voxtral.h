@@ -37,6 +37,7 @@ extern "C" {
 #endif
 
 struct voxtral_context;
+struct ggml_tensor;
 
 struct voxtral_context_params {
     int n_threads;
@@ -88,6 +89,9 @@ float* voxtral_embed_tokens(struct voxtral_context* ctx, const int32_t* input_id
 // KV cache lifecycle (same pattern as qwen3_asr).
 bool voxtral_kv_init(struct voxtral_context* ctx, int max_ctx);
 void voxtral_kv_reset(struct voxtral_context* ctx);
+// The tensors of the KV cache, of the shape (head_dim, positions, heads, layers): stores up to `cap` of them in `out` and
+// returns how many there are. For core_kv_slots::keep_words(); valid until the cache is created anew.
+int voxtral_kv_tensors(struct voxtral_context* ctx, struct ggml_tensor** out, int cap);
 
 // Run the LLM forward writing into the persistent KV cache.
 // Returns last-token logits (vocab,) F32. Caller frees with free().

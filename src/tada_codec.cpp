@@ -740,8 +740,7 @@ static tada_codec_context* tada_codec_init_from_file_impl(const char* path, int 
         }
         core_cpu_backend::set_n_threads(c->backend_cpu, n_threads);
         c->backend = use_gpu ? crispasr_init_gpu_backend(c->n_threads) : c->backend_cpu;
-        if (!c->backend)
-            c->backend = c->backend_cpu;
+        c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     }
 
     // #192: the codec miscomputes on Vulkan/MoltenVK for non-trivial sequence

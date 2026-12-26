@@ -265,6 +265,7 @@ struct mt_sidon_params mt_sidon_default_params(void) {
     p.verbosity = 1;
     p.diarizer_path = nullptr;
     p.batch_speakers = false;
+    p.match_input_level = false;
     return p;
 }
 
@@ -288,6 +289,8 @@ struct mt_sidon_context* mt_sidon_init_from_file(const char* path, struct mt_sid
     ctx->params.diarizer_path = nullptr; // not owned
     if (const char* e = std::getenv("CRISPASR_MTSIDON_BATCH_SPEAKERS"); e && e[0])
         ctx->params.batch_speakers = std::atoi(e) != 0;
+    if (const char* e = std::getenv("CRISPASR_MTSIDON_MATCH_INPUT_LEVEL"); e && e[0])
+        ctx->params.match_input_level = std::atoi(e) != 0;
     if (params.use_gpu)
         crispasr_set_gpu_device_pref(params.gpu_device);
 
@@ -343,6 +346,9 @@ struct mt_sidon_result* mt_sidon_separate(struct mt_sidon_context* ctx, const fl
             return nullptr;
         }
     }
+    std::vector<float> raw_mix;
+    if (ctx->params.match_input_level)
+        raw_mix = wave;
     plan::scale_peak(wave);
 
     const bool too_long = (double)n_samples > (double)k_single_pass_s * plan::k_sample_rate;
@@ -356,6 +362,8 @@ struct mt_sidon_result* mt_sidon_separate(struct mt_sidon_context* ctx, const fl
     if (!(too_long || too_big ? separate_windows(ctx, wave, n_speakers, tracks)
                               : separate_single(ctx, wave, n_speakers, tracks)))
         return nullptr;
+    if (ctx->params.match_input_level && !raw_mix.empty())
+        plan::match_mixture_level(tracks.waves, raw_mix);
 
     auto* r = static_cast<mt_sidon_result*>(std::calloc(1, sizeof(mt_sidon_result)));
     if (!r)

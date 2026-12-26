@@ -408,10 +408,10 @@ or Apple performance improvement is claimed.
 
 ## CPU optimization controls
 
-On Phonon-2 CPU builds with AVX2 and F16C, prediction and joint decoding use
-persistent ggml graphs by default, including one bulk encoder-to-joint projection.
-Apple retains Accelerate; other CPU models and instruction sets retain their
-previous paths. `CRISPASR_PARAKEET_GGML_DECODE=0` restores the scalar decoder
+On CPUs with AVX2 and F16C or with NEON, prediction and joint decoding of all
+Parakeet models use persistent ggml graphs by default, including one bulk
+encoder-to-joint projection. Apple retains Accelerate; other instruction sets
+retain the plain loops. `CRISPASR_PARAKEET_GGML_DECODE=0` restores the scalar decoder
 on Linux. `CRISPASR_RNNT_GPU_ENC_PROJ=0` independently restores the CPU
 projection. These controls also allow A/B comparisons against the original.
 

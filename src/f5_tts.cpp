@@ -38,9 +38,7 @@
 #include "core/crispasr_env.h"
 #include "core/pinyin_g2p.h" // #294: Chinese g2p (jieba-min + pypinyin TONE3)
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
-#endif
+#include "core/cpu_gemm.h"
 
 #include <algorithm>
 #include <cassert>
@@ -450,6 +448,7 @@ struct f5_tts_context {
     std::map<std::string, ggml_tensor*> hifigan_ts;
     core_hifigan::hparams voc_hp;
     std::vector<ggml_tensor*> ups_w_perm;
+    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
     std::string ref_text;
@@ -682,7 +681,7 @@ static std::vector<std::string> convert_to_pinyin(const std::string& text) {
 }
 
 // Forward declaration (defined after FFT helpers, used here for text encoder ConvNeXt blocks)
-static void f5_linear(const float* x, const float* W, const float* bias, float* y, int T, int K, int N);
+static void f5_linear(const float* x, const float* W, const float* bias, float* y, int T, int K, int N, int n_threads);
 
 // ── Text Encoder (embedding + sinusoidal pos + ConvNeXtV2 blocks) ─
 
@@ -804,7 +803,7 @@ static std::vector<float> compute_text_embed(f5_tts_context* ctx, const int32_t*
 
         // 3. Pointwise up: (T, D) × (inter_dim, D)^T → (T, inter_dim)
         std::vector<float> up_out(T * inter_dim);
-        f5_linear(conv_out.data(), pw_up_w.data(), pw_up_b.data(), up_out.data(), T, D, inter_dim);
+        f5_linear(conv_out.data(), pw_up_w.data(), pw_up_b.data(), up_out.data(), T, D, inter_dim, ctx->n_threads);
 
         // 4. GELU (exact: x * 0.5 * (1 + erf(x/sqrt(2))))
         for (auto& v : up_out) {
@@ -843,7 +842,7 @@ static std::vector<float> compute_text_embed(f5_tts_context* ctx, const int32_t*
 
         // 6. Pointwise down: (T, inter_dim) × (D, inter_dim)^T → (T, D)
         std::vector<float> down_out(T * D);
-        f5_linear(up_out.data(), pw_down_w.data(), pw_down_b.data(), down_out.data(), T, inter_dim, D);
+        f5_linear(up_out.data(), pw_down_w.data(), pw_down_b.data(), down_out.data(), T, inter_dim, D, ctx->n_threads);
 
         // 7. Residual
         for (int i = 0; i < T * D; i++) {
@@ -1043,22 +1042,18 @@ static std::vector<float> compute_mel_spectrogram(const float* pcm_24k, int n_sa
 // Bypass Accelerate (validate scalar == GEMM, or run on non-Apple): set
 // F5_FORCE_SCALAR=1.
 static bool f5_use_scalar() {
-#if defined(HAVE_ACCELERATE)
-    static const bool force_scalar = crispasr_env::get("CRISPASR_F5_FORCE_SCALAR") != nullptr;
+    static const bool force_scalar =
+        !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_F5_FORCE_SCALAR") != nullptr;
     return force_scalar;
-#else
-    return true;
-#endif
 }
 
 // y[T,N] = x[T,K] @ W[N,K]^T + bias[N]  (PyTorch nn.Linear). PLAN §182:
 // Accelerate cblas_sgemm replaces the scalar triple loops in the F5 DiT
 // (input projection) and Vocos vocoder (pointwise projections) — together the
 // bulk of CPU compute. The scalar fallback is the previous behaviour.
-static void f5_linear(const float* x, const float* W, const float* bias, float* y, int T, int K, int N) {
-#if defined(HAVE_ACCELERATE)
+static void f5_linear(const float* x, const float* W, const float* bias, float* y, int T, int K, int N, int n_threads) {
     if (!f5_use_scalar()) {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, N, K, 1.0f, x, K, W, K, 0.0f, y, N);
+        core_cpu_gemm::run(false, true, T, N, K, 1.0f, x, K, W, K, y, N, n_threads);
         if (bias) {
             for (int t = 0; t < T; t++) {
                 float* row = y + (size_t)t * N;
@@ -1068,7 +1063,6 @@ static void f5_linear(const float* x, const float* W, const float* bias, float* 
         }
         return;
     }
-#endif
     for (int t = 0; t < T; t++) {
         const float* xr = x + (size_t)t * K;
         float* yr = y + (size_t)t * N;
@@ -1087,9 +1081,8 @@ static void f5_linear(const float* x, const float* W, const float* bias, float* 
 // Output (T, C). PLAN §182: per-group im2col + cblas_sgemm replaces the DiT's
 // ConvPositionEmbedding scalar loop (~4 GFLOP/pass, the DiT's worst hot spot).
 static void f5_grouped_conv1d(const float* in, const float* wt, const float* bias, float* out, int T, int C, int K,
-                              int pad, int groups) {
+                              int pad, int groups, int n_threads) {
     const int cpg = C / groups; // channels per group (in == out)
-#if defined(HAVE_ACCELERATE)
     if (!f5_use_scalar()) {
         std::vector<float> col((size_t)cpg * K * T);
         std::vector<float> Wg((size_t)cpg * cpg * K);
@@ -1110,8 +1103,8 @@ static void f5_grouped_conv1d(const float* in, const float* wt, const float* bia
                 std::memcpy(Wg.data() + (size_t)oc * cpg * K, wt + (size_t)(c0 + oc) * cpg * K,
                             (size_t)cpg * K * sizeof(float));
             // og(cpg, T) = Wg(cpg, cpg*K) @ col(cpg*K, T)
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, cpg, T, cpg * K, 1.0f, Wg.data(), cpg * K,
-                        col.data(), T, 0.0f, og.data(), T);
+            core_cpu_gemm::run(false, false, cpg, T, cpg * K, 1.0f, Wg.data(), cpg * K, col.data(), T, og.data(), T,
+                               n_threads);
             for (int oc = 0; oc < cpg; oc++) {
                 float b = bias ? bias[c0 + oc] : 0.0f;
                 const float* orow = og.data() + (size_t)oc * T;
@@ -1121,7 +1114,6 @@ static void f5_grouped_conv1d(const float* in, const float* wt, const float* bia
         }
         return;
     }
-#endif
     for (int g = 0; g < groups; g++) {
         const int c0 = g * cpg;
         for (int oc = c0; oc < c0 + cpg; oc++)
@@ -1526,7 +1518,7 @@ static std::vector<float> f5_compute_hidden(f5_tts_context* ctx, const float* x_
     // Linear projection: (T, 712) → (T, 1024) — use pre-cached F32 weights
     std::vector<float> hidden(T * dim, 0.0f);
     f5_linear(cat_input.data(), ctx->emb_cache.input_proj_w.data(), ctx->emb_cache.input_proj_b.data(), hidden.data(),
-              T, cat_dim, dim);
+              T, cat_dim, dim, ctx->n_threads);
 
     if (step_idx == 0 && !drop_audio_cond) {
         dump_stage(ctx, "input_proj_out", hidden.data(), hidden.size());
@@ -1538,7 +1530,7 @@ static std::vector<float> f5_compute_hidden(f5_tts_context* ctx, const float* x_
 
         auto grouped_conv_mish = [&](const std::vector<float>& input, const float* wt, const float* bias) {
             std::vector<float> output(T * dim, 0.0f);
-            f5_grouped_conv1d(input.data(), wt, bias, output.data(), T, dim, K, pad_k, groups);
+            f5_grouped_conv1d(input.data(), wt, bias, output.data(), T, dim, K, pad_k, groups, ctx->n_threads);
             for (auto& v : output) {
                 float sp = logf(1.0f + expf(v));
                 v = v * tanhf(sp);
@@ -1847,7 +1839,8 @@ static std::vector<float> hifigan_decode_ggml(f5_tts_context* ctx, const float* 
     ggml_set_name(mel_in, "voc_mel_in");
     ggml_set_input(mel_in);
 
-    ggml_tensor* audio = core_hifigan::forward(mg.ctx, mel_in, ctx->hifigan_ts, "voc", ctx->voc_hp, ctx->ups_w_perm);
+    ggml_tensor* audio = core_hifigan::forward(mg.ctx, mel_in, ctx->hifigan_ts, "voc", ctx->voc_hp, ctx->ups_w_perm,
+                                               nullptr, &ctx->convs);
     ggml_set_name(audio, "audio_out");
     ggml_set_output(audio);
 
@@ -1934,7 +1927,7 @@ static std::vector<float> vocos_decode(f5_tts_context* ctx, const float* mel_dat
 
         // 3. Pointwise up: Linear(512, 1536)
         std::vector<float> up_out(T * inter_dim, 0.0f);
-        f5_linear(x_td.data(), bc.pw_up_w.data(), bc.pw_up_b.data(), up_out.data(), T, D, inter_dim);
+        f5_linear(x_td.data(), bc.pw_up_w.data(), bc.pw_up_b.data(), up_out.data(), T, D, inter_dim, ctx->n_threads);
 
         // 4. GELU (exact: x * 0.5 * (1 + erf(x/sqrt(2))))
         for (auto& v : up_out) {
@@ -1943,7 +1936,8 @@ static std::vector<float> vocos_decode(f5_tts_context* ctx, const float* mel_dat
 
         // 5. Pointwise down: Linear(1536, 512)
         std::vector<float> down_out(T * D, 0.0f);
-        f5_linear(up_out.data(), bc.pw_down_w.data(), bc.pw_down_b.data(), down_out.data(), T, inter_dim, D);
+        f5_linear(up_out.data(), bc.pw_down_w.data(), bc.pw_down_b.data(), down_out.data(), T, inter_dim, D,
+                  ctx->n_threads);
 
         // 6. Layer scale (gamma)
         for (int t = 0; t < T; t++)
@@ -1970,7 +1964,7 @@ static std::vector<float> vocos_decode(f5_tts_context* ctx, const float* mel_dat
 
     // Linear projection
     std::vector<float> head_out(T * out_dim);
-    f5_linear(x_td.data(), vc.head_w.data(), vc.head_b.data(), head_out.data(), T, D, out_dim);
+    f5_linear(x_td.data(), vc.head_w.data(), vc.head_b.data(), head_out.data(), T, D, out_dim, ctx->n_threads);
 
     // Split into magnitude and phase, each (T, 513)
     // head_out is (T, 1026) row-major. First 513 = magnitude, last 513 = phase.
@@ -2631,6 +2625,7 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
         const int n = vhp.num_upsamples();
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {
             auto it2 = ctx->hifigan_ts.find("voc.ups." + std::to_string(i) + ".weight");

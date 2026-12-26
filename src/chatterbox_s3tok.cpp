@@ -8,6 +8,7 @@
 // See chatterbox_s3tok.h for the pipeline contract.
 
 #include "chatterbox_s3tok.h"
+#include "core/thread_object.h"
 
 #include "core/fft.h"
 #include "core/mel.h"
@@ -99,14 +100,16 @@ std::vector<float> compute_log_mel(const float* pcm_16k, int n_samples, int& T_o
     if (!pcm_16k || n_samples <= 0)
         return {};
 
-    static thread_local std::vector<float> hann;
+    static thread_local core_tls::object<std::vector<float>> tls_hann;
+    std::vector<float>& hann = *tls_hann;
     if ((int)hann.size() != kNFft) {
         make_hann_periodic(kNFft, hann);
     }
 
     // librosa.filters.mel(sr=16000, n_fft=400, n_mels=128) — defaults: htk=False,
     // norm='slaney'. core_mel::build_slaney_fb matches.
-    static thread_local std::vector<float> mel_fb;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb;
+    std::vector<float>& mel_fb = *tls_mel_fb;
     if (mel_fb.empty()) {
         mel_fb = core_mel::build_slaney_fb(kSampleRate, kNFft, kNMels, /*fmin*/ 0.0f, /*fmax*/ 8000.0f,
                                            core_mel::FbLayout::MelsFreqs);

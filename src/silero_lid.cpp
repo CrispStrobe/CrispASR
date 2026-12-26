@@ -21,9 +21,7 @@
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
-#endif
+#include "core/cpu_gemm.h"
 
 #include <algorithm>
 #include <chrono>
@@ -285,22 +283,17 @@ static int silero_lid_max_samples() {
 // (Accelerate) is the bulk of the win. Set SILERO_FORCE_SCALAR=1 to validate
 // scalar == GEMM or run on non-Apple.
 static bool silero_use_scalar() {
-#if defined(HAVE_ACCELERATE)
-    static const bool force_scalar = crispasr_env::get("CRISPASR_SILERO_FORCE_SCALAR") != nullptr;
+    static const bool force_scalar =
+        !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_SILERO_FORCE_SCALAR") != nullptr;
     return force_scalar;
-#else
-    return true;
-#endif
 }
 
 // C[M,N] = A[M,K] @ B[K,N]  (all row-major, no bias). cblas, scalar fallback.
-static void silero_mm(const float* A, const float* B, float* C, int M, int N, int K) {
-#if defined(HAVE_ACCELERATE)
+static void silero_mm(const float* A, const float* B, float* C, int M, int N, int K, int n_threads) {
     if (!silero_use_scalar()) {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, M, N, K, 1.0f, A, K, B, N, 0.0f, C, N);
+        core_cpu_gemm::run(false, false, M, N, K, 1.0f, A, K, B, N, C, N, n_threads);
         return;
     }
-#endif
     for (int i = 0; i < M; i++)
         for (int j = 0; j < N; j++) {
             float s = 0.f;
@@ -316,7 +309,8 @@ static void silero_mm(const float* A, const float* B, float* C, int M, int N, in
 // adds the ORIGINAL block input as a skip connection after the pointwise conv.
 // When C_in != C_out, the residual is projected via the block's `proj` weight.
 static void dw_sep_conv1d(const float* in, int C_in, int T_in, const float* dw_w, const float* dw_b, int K,
-                          const float* pw_w, const float* pw_b, int C_out, float* out, bool add_residual = true) {
+                          const float* pw_w, const float* pw_b, int C_out, float* out, bool add_residual,
+                          int n_threads) {
     int pad = K / 2;
     // Depthwise: [C_in, 1, K] with same padding
     std::vector<float> dw_out(C_in * T_in, 0.f);
@@ -333,7 +327,7 @@ static void dw_sep_conv1d(const float* in, int C_in, int T_in, const float* dw_w
     }
     // Pointwise: out[C_out,T] = pw_w[C_out,C_in] @ dw_out[C_in,T], then bias +
     // optional residual + ReLU.
-    silero_mm(pw_w, dw_out.data(), out, C_out, T_in, C_in);
+    silero_mm(pw_w, dw_out.data(), out, C_out, T_in, C_in, n_threads);
     for (int co = 0; co < C_out; co++) {
         for (int t = 0; t < T_in; t++) {
             float sum = out[co * T_in + t] + pw_b[co];
@@ -367,7 +361,7 @@ static void layer_norm_ct(float* data, int C, int T, const float* w, const float
 
 // Simple self-attention: Q/K/V from combined QKV, output projection, residual
 static void self_attention(float* x, int D, int T, const float* qkv_w, const float* qkv_b, const float* out_w,
-                           const float* out_b) {
+                           const float* out_b, int n_threads) {
     // x is [D, T] in channel-first layout.
     // Transpose to [T, D] for matmul.
     std::vector<float> xt(T * D);
@@ -379,7 +373,7 @@ static void self_attention(float* x, int D, int T, const float* qkv_w, const flo
     // ONNX MatMul: output = input @ weight, weight shape (D, 3D).
     // GGUF stores (D, 3D) as ne=(3D, D) → data[d * 3D + j] = weight[d, j].
     std::vector<float> qkv(T * 3 * D);
-    silero_mm(xt.data(), qkv_w, qkv.data(), T, 3 * D, D); // [T,3D] = xt[T,D] @ qkv_w[D,3D]
+    silero_mm(xt.data(), qkv_w, qkv.data(), T, 3 * D, D, n_threads); // [T,3D] = xt[T,D] @ qkv_w[D,3D]
     for (int t = 0; t < T; t++)
         for (int j = 0; j < 3 * D; j++)
             qkv[t * 3 * D + j] += qkv_b[j];
@@ -428,7 +422,7 @@ static void self_attention(float* x, int D, int T, const float* qkv_w, const flo
     // Output projection: attn @ out_w + out_b → [T, D]
     // out_w stored as (D, D) → data[dd * D + d] = weight[dd, d]
     std::vector<float> proj(T * D);
-    silero_mm(attn.data(), out_w, proj.data(), T, D, D); // [T,D] = attn[T,D] @ out_w[D,D]
+    silero_mm(attn.data(), out_w, proj.data(), T, D, D, n_threads); // [T,D] = attn[T,D] @ out_w[D,D]
     for (int t = 0; t < T; t++)
         for (int d = 0; d < D; d++)
             proj[t * D + d] += out_b[d];
@@ -441,7 +435,7 @@ static void self_attention(float* x, int D, int T, const float* qkv_w, const flo
 
 // Simple FFN: linear1 → relu → linear2, residual
 static void ffn_residual(float* x, int D, int T, const float* ff1_w, const float* ff1_b, const float* ff2_w,
-                         const float* ff2_b) {
+                         const float* ff2_b, int n_threads) {
     // x is [D, T]. Transpose to [T, D], run FFN, add back.
     std::vector<float> xt(T * D), mid(T * D), out(T * D);
     for (int t = 0; t < T; t++)
@@ -449,13 +443,13 @@ static void ffn_residual(float* x, int D, int T, const float* ff1_w, const float
             xt[t * D + d] = x[d * T + t];
 
     // linear1: x @ ff1_w + ff1_b → ReLU. ff1_w stored as (D, D) → data[dd*D+d]
-    silero_mm(xt.data(), ff1_w, mid.data(), T, D, D);
+    silero_mm(xt.data(), ff1_w, mid.data(), T, D, D, n_threads);
     for (int t = 0; t < T; t++)
         for (int d = 0; d < D; d++)
             mid[t * D + d] = std::max(0.f, mid[t * D + d] + ff1_b[d]);
 
     // linear2
-    silero_mm(mid.data(), ff2_w, out.data(), T, D, D);
+    silero_mm(mid.data(), ff2_w, out.data(), T, D, D, n_threads);
     for (int t = 0; t < T; t++)
         for (int d = 0; d < D; d++)
             out[t * D + d] += ff2_b[d];
@@ -1067,7 +1061,7 @@ static bool silero_lid_forward_legacy(silero_lid_context* ctx, const float* samp
             // (they'll be applied after the proj add below)
             bool has_proj = (cb.proj_w != nullptr);
             dw_sep_conv1d(cur.data(), C_in, T, dw_w_f, dw_b_f, 5, pw_w_f, pw_b_f, C_out, out.data(),
-                          /*add_residual=*/!has_proj);
+                          /*add_residual=*/!has_proj, ctx->n_threads);
 
 
             // For the LAST block of each stage (which changes channel count),
@@ -1083,7 +1077,8 @@ static bool silero_lid_forward_legacy(silero_lid_context* ctx, const float* samp
                 // proj applies to cur (block input), NOT out (conv output)!
                 // proj: (C_proj, C_in, 1) where C_in = original channel count
                 std::vector<float> proj_res(C_proj * T);
-                silero_mm(pj_w, cur.data(), proj_res.data(), C_proj, T, C); // [C_proj,T] = pj_w[C_proj,C] @ cur[C,T]
+                silero_mm(pj_w, cur.data(), proj_res.data(), C_proj, T, C,
+                          ctx->n_threads); // [C_proj,T] = pj_w[C_proj,C] @ cur[C,T]
                 if (pj_b)
                     for (int co = 0; co < C_proj; co++)
                         for (int t = 0; t < T; t++)
@@ -1110,13 +1105,13 @@ static bool silero_lid_forward_legacy(silero_lid_context* ctx, const float* samp
             // POST-norm transformer (ONNX confirmed: no LN before QKV)
             // 1. Self-attention (adds residual internally)
             self_attention(cur.data(), D, T, (const float*)tx.qkv_w->data, (const float*)tx.qkv_b->data,
-                           (const float*)tx.out_w->data, (const float*)tx.out_b->data);
+                           (const float*)tx.out_w->data, (const float*)tx.out_b->data, ctx->n_threads);
             // 2. Post-attention LayerNorm
             if (tx.norm1_w)
                 layer_norm_ct(cur.data(), D, T, (const float*)tx.norm1_w->data, (const float*)tx.norm1_b->data);
             // 3. FFN (adds residual internally)
             ffn_residual(cur.data(), D, T, (const float*)tx.ff1_w->data, (const float*)tx.ff1_b->data,
-                         (const float*)tx.ff2_w->data, (const float*)tx.ff2_b->data);
+                         (const float*)tx.ff2_w->data, (const float*)tx.ff2_b->data, ctx->n_threads);
             // 4. Post-FFN LayerNorm
             if (tx.norm2_w)
                 layer_norm_ct(cur.data(), D, T, (const float*)tx.norm2_w->data, (const float*)tx.norm2_b->data);

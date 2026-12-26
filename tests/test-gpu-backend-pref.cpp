@@ -206,3 +206,14 @@ TEST_CASE("backend-validation: invalid and unavailable device ordinals fail", "[
     REQUIRE(request.valid);
     REQUIRE(core_backend_validation::init(request, false) == nullptr);
 }
+
+TEST_CASE("gpu_or_cpu keeps one CPU backend", "[unit]") {
+    crispasr_set_gpu_backend_pref("cpu");
+    ggml_backend_t cpu = core_cpu_backend::init(), other = crispasr_init_gpu_backend(2);
+    REQUIRE(core_cpu_backend::is_cpu(other));
+    REQUIRE(other != cpu); // what made `backend != backend_cpu` read "on a GPU"
+    REQUIRE(core_cpu_backend::gpu_or_cpu(other, cpu) == cpu);
+    REQUIRE(core_cpu_backend::gpu_or_cpu(nullptr, cpu) == cpu);
+    REQUIRE(core_cpu_backend::gpu_or_cpu(cpu, cpu) == cpu);
+    ggml_backend_free(cpu);
+}

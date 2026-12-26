@@ -21,6 +21,7 @@
 #include "whisper_params.h"
 #include "core/greedy_decode.h"
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 #include "core/ngram_loop_fix.h" // core_ngram::fix_loops (issue #218)
 
 #include "granite_speech.h"
@@ -335,6 +336,7 @@ public:
             cfg.beam_size = params.beam_size;
             cfg.prompt_len = total_prompt;
 
+            core_kv_slots::keep_words(cfg, ctx_, granite_speech_kv_tensors);
             auto beam_r = core_beam_decode::run_with_probs(ctx_, logits, replay, cfg);
             free(logits);
 

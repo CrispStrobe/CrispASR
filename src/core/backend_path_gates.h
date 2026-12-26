@@ -49,8 +49,10 @@ struct Resolved {
     bool gpu_backend = false;
 };
 
+// graph_on_cpu: the fused graph is the faster path on this CPU too, so AUTO takes it
+// when neither <PREFIX>_GGML nor <PREFIX>_FUSED is set.
 inline Resolved resolve(const char* env_gpu, const char* env_ggml, const char* env_fused, bool caller_use_gpu,
-                        bool have_real_gpu) {
+                        bool have_real_gpu, bool graph_on_cpu = false) {
     bool want_gpu = caller_use_gpu;
     if (env_gpu && *env_gpu)
         want_gpu = atoi(env_gpu) != 0;
@@ -61,11 +63,12 @@ inline Resolved resolve(const char* env_gpu, const char* env_ggml, const char* e
     const bool fused_forced = env_fused && *env_fused;
     const bool fused_forced_on = fused_forced && atoi(env_fused) != 0;
 
-    r.use_graph =
-        ggml_forced ? (atoi(env_ggml) != 0) : (gpu || fused_forced_on); // FUSED=1 alone implies the graph it needs
-    r.use_fused = fused_forced ? fused_forced_on : gpu;                 // AUTO: fused exactly on GPU
-    r.use_fused = r.use_fused && r.use_graph;                           // fused cannot outlive the graph path
-    r.gpu_backend = gpu && r.use_graph;                                 // the legacy path is CPU by construction
+    const bool auto_cpu = graph_on_cpu && !ggml_forced && !fused_forced;
+    r.use_graph = ggml_forced ? (atoi(env_ggml) != 0)
+                              : (gpu || auto_cpu || fused_forced_on); // FUSED=1 alone implies the graph it needs
+    r.use_fused = fused_forced ? fused_forced_on : (gpu || auto_cpu);
+    r.use_fused = r.use_fused && r.use_graph; // fused cannot outlive the graph path
+    r.gpu_backend = gpu && r.use_graph;       // the legacy path is CPU by construction
     return r;
 }
 

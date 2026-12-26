@@ -2745,8 +2745,7 @@ if(APPLE)
     target_link_libraries(firered-vad PUBLIC ${ACCELERATE_LIB})
     target_compile_definitions(firered-vad PRIVATE HAVE_ACCELERATE ACCELERATE_NEW_LAPACK)
 else()
-    # cpu_linear() takes the cblas_sgemm path under HAVE_BLAS; without it the
-    # DFSMN layers run a scalar loop, ~8x slower on long audio.
+    # cpu_linear() takes the cblas_sgemm path under HAVE_BLAS, else core/cpu_gemm.h.
     target_link_libraries(firered-vad PRIVATE crispasr-cpu-blas)
 endif()
 

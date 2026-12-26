@@ -284,3 +284,76 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
     ggml_backend_free(backend);
     std::remove(path);
 }
+
+// Published encoders in F32: a CPU converts their matrices while loading.
+TEST_CASE("Unquantized matrices become Q8_0 ones that multiply the same", "[unit][weight-usage]") {
+    ggml_backend_t backend = ggml_backend_cpu_init();
+    REQUIRE(backend);
+    ggml_context* ctx = ggml_init({16 * ggml_tensor_overhead(), nullptr, true});
+    REQUIRE(ctx);
+    ggml_tensor* f32 = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, 40);
+    ggml_tensor* f16 = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 256, 64);
+    ggml_tensor* kernel = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 1, 256, 64);
+    ggml_tensor* kernel_2d = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 256, 64);
+    ggml_tensor* odd = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 100, 8);
+    ggml_tensor* conv = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 3, 64, 64);
+    ggml_tensor* q4 = ggml_new_tensor_2d(ctx, GGML_TYPE_Q4_K, 256, 64);
+    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+    REQUIRE(buf);
+    for (ggml_tensor* t : {f32, f16, kernel, kernel_2d, odd, conv, q4}) {
+        std::vector<float> w((size_t)ggml_nelements(t));
+        for (size_t i = 0; i < w.size(); ++i)
+            w[i] = std::sin(0.37f * (float)i) * 0.1f;
+        if (t->type == GGML_TYPE_F32)
+            std::memcpy(t->data, w.data(), ggml_nbytes(t));
+        else
+            ggml_quantize_chunk(t->type, w.data(), t->data, 0, t->ne[1], t->ne[0], nullptr);
+    }
+    std::vector<float> x(256 * 5);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = std::cos(0.11f * (float)i);
+
+    const char* before = std::getenv("CRISPASR_GGUF_REPACK");
+    const std::string saved = before ? before : "";
+    for (const char* repack : {"0", "1"})
+        for (const int threads : {1, 3}) {
+            INFO("CRISPASR_GGUF_REPACK=" << repack << " threads " << threads);
+            set_env("CRISPASR_GGUF_REPACK", repack);
+            ggml_tensor *a = f32, *b = f16, *c = kernel, *d = odd, *e = conv, *f = q4, *missing = nullptr;
+            ggml_context* q8_ctx = nullptr;
+            ggml_backend_buffer_t q8_buf = nullptr;
+            CHECK(core_gguf::quantize_matrices_q8({&a, &b, &c, &d, &e, &f, &missing}, backend, true, threads, q8_ctx,
+                                                  q8_buf) == 3);
+            REQUIRE(q8_ctx);
+            REQUIRE(q8_buf);
+            CHECK(d == odd);
+            CHECK(e == conv);
+            CHECK(f == q4);
+            CHECK(missing == nullptr);
+            const std::pair<ggml_tensor*, ggml_tensor*> pairs[] = {{f32, a}, {f16, b}, {kernel_2d, c}};
+            for (const auto& [plain, q8] : pairs) {
+                CHECK(q8->type == GGML_TYPE_Q8_0);
+                REQUIRE(ggml_are_same_shape(plain, q8));
+                const auto want = core_cpu_exact_rows::mul_rows(backend, plain, x.data(), 5);
+                const auto got = core_cpu_exact_rows::mul_rows(backend, q8, x.data(), 5);
+                REQUIRE(want.size() == got.size());
+                float worst = 0;
+                for (size_t i = 0; i < want.size(); ++i)
+                    worst = std::max(worst, std::fabs(want[i] - got[i]));
+                CHECK(worst < 0.02f);
+                CHECK(worst > 0.0f); // the copy was used, not the source
+            }
+            ggml_backend_buffer_free(q8_buf);
+            ggml_free(q8_ctx);
+        }
+    set_env("CRISPASR_GGUF_REPACK", before ? saved.c_str() : nullptr);
+
+    ggml_context* none_ctx = nullptr;
+    ggml_backend_buffer_t none_buf = nullptr;
+    CHECK(core_gguf::quantize_matrices_q8({&odd, &q4}, backend, true, 2, none_ctx, none_buf) == 0);
+    CHECK(none_ctx == nullptr);
+    CHECK(none_buf == nullptr);
+    ggml_backend_buffer_free(buf);
+    ggml_free(ctx);
+    ggml_backend_free(backend);
+}

@@ -6,6 +6,7 @@
 //   - Same projector topology (stack-4-frames + 2×Linear)
 
 #include "voxtral4b.h"
+#include "core/thread_object.h"
 
 #include "voxtral_tekken_vocab.h" // #338 active-vocabulary bound
 #include "core/gpu_layers.h"
@@ -526,8 +527,10 @@ static void voxtral4b_fft(float* in, int N, float* out) {
 // input buffer during recursion, so we wrap it with a thread-local
 // scratch copy to satisfy core_mel::FftR2C's const input contract.
 static void voxtral4b_fft_wrapper(const float* in, int N, float* out) {
-    static thread_local std::vector<float> scratch_in;
-    static thread_local std::vector<float> scratch_out;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_in;
+    std::vector<float>& scratch_in = *tls_scratch_in;
+    static thread_local core_tls::object<std::vector<float>> tls_scratch_out;
+    std::vector<float>& scratch_out = *tls_scratch_out;
     if ((int)scratch_in.size() < 4 * N)
         scratch_in.assign((size_t)4 * N, 0.0f);
     if ((int)scratch_out.size() < 8 * N)
@@ -1404,6 +1407,16 @@ extern "C" bool voxtral4b_kv_init(voxtral4b_context* ctx, int max_ctx) {
 extern "C" void voxtral4b_kv_reset(voxtral4b_context* ctx) {
     if (ctx && ctx->kv_buf)
         ggml_backend_buffer_clear(ctx->kv_buf, 0);
+}
+
+extern "C" int voxtral4b_kv_tensors(struct voxtral4b_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
 }
 
 // LLM forward with KV cache

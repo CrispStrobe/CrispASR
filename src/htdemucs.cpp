@@ -17,9 +17,7 @@
 #include "core/fft.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h> // cblas_sgemm — CrossTransformer is 86% of runtime
-#endif
+#include "core/cpu_gemm.h" // CrossTransformer is 86% of runtime
 
 #include <algorithm>
 #include <cassert>
@@ -64,6 +62,7 @@ static bool htdemucs_profile() {
     return v != 0;
 }
 
+static int htd_threads = 0; // of the last model, like the gates; 0: as many as are useful
 static double htd_now_ms();
 static bool htdemucs_use_ggml();
 static bool htdemucs_use_fused();
@@ -639,8 +638,8 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
     // is ~20x faster than CPU/BLAS (RTF 0.37 vs 7.4, RTX 3090 Ti), while
     // per-layer graphs — GPU or CPU — measured SLOWER than BLAS. The AUTO
     // defaults in htdemucs_gates::resolve() therefore pick graph+fused+GPU
-    // exactly when a real GPU is present, and the legacy BLAS path otherwise
-    // — a CPU-only host sees no behavior change. Probe the GPU backend first
+    // when a real GPU is present and on CPUs without Accelerate, and the
+    // legacy BLAS path otherwise. Probe the GPU backend first
     // (the DL registry hands back CPU or null on GPU-less hosts) so AUTO
     // resolves against reality, not against the build flags.
     ggml_backend_t gpu_probe = nullptr;
@@ -658,6 +657,7 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
         }
     }
     htdemucs_resolve_gates(params.use_gpu, gpu_probe != nullptr);
+    htd_threads = params.n_threads;
     const htdemucs_gates::Resolved gates = htdemucs_gates_resolved();
     if (gates.use_graph) {
         ctx->backend = gates.gpu_backend ? gpu_probe : core_cpu_backend::init(params.n_threads);
@@ -937,27 +937,21 @@ static std::vector<float> read_tensor_f32(ggml_tensor* t) {
 // regression-bisection mechanism; do not remove it.
 // ---------------------------------------------------------------------------
 static bool htdemucs_use_blas() {
-#if defined(HAVE_ACCELERATE)
     static int v = -1;
     if (v < 0) {
         const char* e = getenv("CRISPASR_HTDEMUCS_BLAS");
-        v = (e && atoi(e) == 0) ? 0 : 1; // default ON
+        v = (e && atoi(e) == 0) || !core_cpu_gemm::available() ? 0 : 1; // default ON
     }
     return v != 0;
-#else
-    return false;
-#endif
 }
 
 // C[M,N] = A[M,K] * B[K,N], all row-major. Falls back to a cache-blocked scalar
 // loop when Accelerate is unavailable or the gate is off.
 static void htd_gemm(int M, int N, int K, const float* A, const float* B, float* C) {
-#if defined(HAVE_ACCELERATE)
     if (htdemucs_use_blas()) {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, M, N, K, 1.0f, A, K, B, N, 0.0f, C, N);
+        core_cpu_gemm::run(false, false, M, N, K, 1.0f, A, K, B, N, C, N, htd_threads);
         return;
     }
-#endif
     std::fill(C, C + (size_t)M * N, 0.0f);
     for (int i = 0; i < M; i++)
         for (int k = 0; k < K; k++) {
@@ -993,7 +987,12 @@ static bool g_htd_gates_set = false;
 
 static void htdemucs_resolve_gates(bool caller_use_gpu, bool have_real_gpu) {
     g_htd_gates = htdemucs_gates::resolve(getenv("CRISPASR_HTDEMUCS_GPU"), getenv("CRISPASR_HTDEMUCS_GGML"),
-                                          getenv("CRISPASR_HTDEMUCS_FUSED"), caller_use_gpu, have_real_gpu);
+                                          getenv("CRISPASR_HTDEMUCS_FUSED"), caller_use_gpu, have_real_gpu,
+#if defined(HAVE_ACCELERATE)
+                                          /*graph_on_cpu=*/false);
+#else
+                                          /*graph_on_cpu=*/true);
+#endif
     g_htd_gates_set = true;
 }
 
@@ -2505,14 +2504,11 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                     // (head_dim, seq) block with row stride seq_len. scores =
                     // Q_h^T * K_h -> (seq, seq); sgemm reads the slices in place
                     // via lda/ldb, no packing needed.
-#if defined(HAVE_ACCELERATE)
                     if (htdemucs_use_blas()) {
-                        cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, seq_len, seq_len, head_dim, scale,
-                                    Q + (size_t)hoff * seq_len, seq_len, K + (size_t)hoff * seq_len, seq_len, 0.0f,
-                                    scores.data(), seq_len);
-                    } else
-#endif
-                    {
+                        core_cpu_gemm::run(true, false, seq_len, seq_len, head_dim, scale, Q + (size_t)hoff * seq_len,
+                                           seq_len, K + (size_t)hoff * seq_len, seq_len, scores.data(), seq_len,
+                                           htd_threads);
+                    } else {
                         for (int s1 = 0; s1 < seq_len; s1++)
                             for (int s2 = 0; s2 < seq_len; s2++) {
                                 float dot = 0;
@@ -2537,14 +2533,11 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                     }
                     // attn_out_h[hd, s1] = sum_s2 V_h[hd, s2] * scores[s1, s2]
                     //   = V_h (head_dim, seq) * scores^T (seq, seq)
-#if defined(HAVE_ACCELERATE)
                     if (htdemucs_use_blas()) {
-                        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, head_dim, seq_len, seq_len, 1.0f,
-                                    V + (size_t)hoff * seq_len, seq_len, scores.data(), seq_len, 0.0f,
-                                    attn_out.data() + (size_t)hoff * seq_len, seq_len);
-                    } else
-#endif
-                    {
+                        core_cpu_gemm::run(false, true, head_dim, seq_len, seq_len, 1.0f, V + (size_t)hoff * seq_len,
+                                           seq_len, scores.data(), seq_len, attn_out.data() + (size_t)hoff * seq_len,
+                                           seq_len, htd_threads);
+                    } else {
                         for (int s1 = 0; s1 < seq_len; s1++)
                             for (int hd = 0; hd < head_dim; hd++) {
                                 float sum = 0;
@@ -2748,14 +2741,11 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                         int hoff = h * head_dim;
                         // scores[q_s, k_s] = Q_h^T * K_h for this head
                         std::vector<float> scores((size_t)q_seq * k_seq);
-#if defined(HAVE_ACCELERATE)
                         if (htdemucs_use_blas()) {
-                            cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans, q_seq, k_seq, head_dim, scale,
-                                        Q.data() + (size_t)hoff * q_seq, q_seq, K.data() + (size_t)hoff * k_seq, k_seq,
-                                        0.0f, scores.data(), k_seq);
-                        } else
-#endif
-                        {
+                            core_cpu_gemm::run(true, false, q_seq, k_seq, head_dim, scale,
+                                               Q.data() + (size_t)hoff * q_seq, q_seq, K.data() + (size_t)hoff * k_seq,
+                                               k_seq, scores.data(), k_seq, htd_threads);
+                        } else {
                             for (int qs = 0; qs < q_seq; qs++)
                                 for (int ks = 0; ks < k_seq; ks++) {
                                     float dot = 0;
@@ -2779,14 +2769,11 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                                 scores[(size_t)qs * k_seq + ks] /= se;
                         }
                         // weighted sum of V: V_h (head_dim, k_seq) * scores^T (k_seq, q_seq)
-#if defined(HAVE_ACCELERATE)
                         if (htdemucs_use_blas()) {
-                            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, head_dim, q_seq, k_seq, 1.0f,
-                                        V.data() + (size_t)hoff * k_seq, k_seq, scores.data(), k_seq, 0.0f,
-                                        attn_out.data() + (size_t)hoff * q_seq, q_seq);
-                        } else
-#endif
-                        {
+                            core_cpu_gemm::run(false, true, head_dim, q_seq, k_seq, 1.0f,
+                                               V.data() + (size_t)hoff * k_seq, k_seq, scores.data(), k_seq,
+                                               attn_out.data() + (size_t)hoff * q_seq, q_seq, htd_threads);
+                        } else {
                             for (int qs = 0; qs < q_seq; qs++)
                                 for (int hd = 0; hd < head_dim; hd++) {
                                     float sum = 0;

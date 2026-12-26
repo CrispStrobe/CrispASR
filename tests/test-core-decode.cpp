@@ -57,15 +57,15 @@ static float* mock_llm(MockCtx* ctx, const float* embeds, int n_tokens, int n_pa
 }
 
 // Beam-decode replay callback (takes ctx as first arg from template)
-static float* mock_replay(MockCtx* ctx, const int32_t* toks, int n_toks, int prompt_len) {
+static float* mock_replay(MockCtx* ctx, const int32_t* toks, int n_toks, int n_past) {
     (void)toks;
-    (void)prompt_len;
     ctx->call_count++;
     float* logits = (float*)malloc(sizeof(float) * ctx->vocab);
     for (int i = 0; i < ctx->vocab; i++)
         logits[i] = -10.0f;
-    // Generate hot_tok for first 3 tokens, then EOS
-    if (n_toks < 3)
+    // hot_tok until the text has 3 tokens, then EOS. The prompt is empty in these tests, and only the words that the
+    // cache does not hold arrive here, so the position tells the length.
+    if (n_past + n_toks < 3)
         logits[ctx->hot_tok] = 5.0f;
     else
         logits[ctx->eos] = 5.0f;

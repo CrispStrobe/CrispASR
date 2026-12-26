@@ -6,6 +6,7 @@
 //   3. 40-layer Granite 1B LLM (GQA 16/4, μP multipliers, RoPE)
 
 #include "granite_speech.h"
+#include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/crispasr_env.h"
 #include <chrono>
@@ -13,6 +14,7 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+#include "core/env_gate.h"
 #include "core/ffn.h"
 #include "core/attention.h"
 #include "core/bpe.h"
@@ -270,6 +272,8 @@ struct granite_speech_model {
     ggml_backend_buffer_t buf = nullptr;
     // PLAN #69a: optional second buffer for layers spilled to CPU.
     ggml_backend_buffer_t buf_cpu = nullptr;
+    ggml_context* q8_ctx = nullptr; // encoder matrices converted at load, see quantize_encoder()
+    ggml_backend_buffer_t q8_buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -471,6 +475,23 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
         }
         fprintf(stderr, "granite_speech: layer offload: gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
+    } else if (core_cpu_backend::is_cpu(backend)) {
+        // The matrices of the LLM and of the encoder's feed-forward and attention layers, which only matrix
+        // products read, go into ggml's packed layouts. Those that are not quantized stay plain, like the encoder
+        // in most files.
+        const auto is_matrix = [](const char* name, void*) {
+            const std::string t(name);
+            if (t.size() <= 7 || t.compare(t.size() - 7, 7, ".weight") != 0 || t.find("norm") != std::string::npos)
+                return false;
+            if (t.rfind("enc.blk.", 0) == 0)
+                return t.find(".ff") != std::string::npos || t.find(".attn_q.") != std::string::npos ||
+                       t.find(".attn_kv.") != std::string::npos || t.find(".attn_out.") != std::string::npos;
+            return t == "output.weight" || t.rfind("blk.", 0) == 0;
+        };
+        if (!core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "granite_speech", wl, nullptr,
+                                            /*prefer_amx=*/true)) {
+            return false;
+        }
     } else {
         if (!core_gguf::load_weights(path, backend, "granite_speech", wl)) {
             return false;
@@ -612,6 +633,22 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
     return true;
 }
 
+// The published Q4_K files keep the encoder in F32, 1.6 GB that a CPU has to read for every 200 frames. There its
+// large matrices are converted to Q8_0 while loading. Only for files whose LLM is quantized, so that F16 files stay the
+// reference. CRISPASR_GRANITE_ENC_Q8=0 leaves them as they are.
+static void quantize_encoder(granite_speech_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
+    if (core_env::explicitly_off("CRISPASR_GRANITE_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
+        m.llm.blocks.empty() || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
+        return;
+    std::vector<ggml_tensor**> slots;
+    for (auto& b : m.encoder.blocks)
+        slots.insert(slots.end(), {&b.ff1_up_w, &b.ff1_down_w, &b.ff2_up_w, &b.ff2_down_w, &b.attn_q_w, &b.attn_kv_w,
+                                   &b.attn_out_w, &b.conv_up_w, &b.conv_down_w});
+    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
+    if (n > 0 && verbosity >= 1)
+        fprintf(stderr, "granite_speech: %d encoder matrices converted to Q8_0\n", n);
+}
+
 // ===========================================================================
 // Public API (stubs — to be implemented)
 // ===========================================================================
@@ -641,7 +678,8 @@ extern "C" int32_t* granite_speech_tokenize(struct granite_speech_context* ctx, 
 
     // Build the marker list once (lazily, cached on the context would be
     // cleaner, but the cost is negligible — O(vocab) string compares).
-    static thread_local std::vector<std::pair<std::string, int32_t>> specials;
+    static thread_local core_tls::object<std::vector<std::pair<std::string, int32_t>>> tls_specials;
+    std::vector<std::pair<std::string, int32_t>>& specials = *tls_specials;
     static thread_local const granite_speech_context* specials_for = nullptr;
     if (specials_for != ctx) {
         specials.clear();
@@ -731,6 +769,8 @@ extern "C" struct granite_speech_context* granite_speech_init_from_file(const ch
         granite_speech_free(ctx); // frees the backends this ctx already owns
         return nullptr;
     }
+
+    quantize_encoder(ctx->model, ctx->backend, ctx->n_threads, params.verbosity);
 
     // Load tokenizer vocab + (optional) BPE merges. The vocab is needed
     // for both decode (id->string) and encode (string->id); the merges
@@ -906,6 +946,10 @@ extern "C" void granite_speech_free(struct granite_speech_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_cpu)
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
+    if (ctx->model.q8_buf)
+        ggml_backend_buffer_free(ctx->model.q8_buf);
+    if (ctx->model.q8_ctx)
+        ggml_free(ctx->model.q8_ctx);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
@@ -1340,9 +1384,7 @@ static ggml_cgraph* granite_build_encoder(granite_speech_context* ctx, int T, bo
                 x = ggml_add(ctx0, x, b.conv_norm_b);
             if (b.conv_up_w) {
                 // conv_up_w ne=(1, 1024, 4096) — 1×1 conv, reshape to (1024, 4096) for matmul
-                int in_ch = (int)b.conv_up_w->ne[1];
-                int out_ch = (int)b.conv_up_w->ne[2];
-                x = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, b.conv_up_w, in_ch, out_ch), x);
+                x = core_conformer_ibm::pointwise(ctx0, b.conv_up_w, x);
                 if (b.conv_up_b)
                     x = ggml_add(ctx0, x, b.conv_up_b);
             }
@@ -1402,9 +1444,7 @@ static ggml_cgraph* granite_build_encoder(granite_speech_context* ctx, int T, bo
 
             // Pointwise down: conv_down_w ne=(1, 2048, 1024)
             if (b.conv_down_w) {
-                int in_ch = (int)b.conv_down_w->ne[1];
-                int out_ch = (int)b.conv_down_w->ne[2];
-                x = ggml_mul_mat(ctx0, ggml_reshape_2d(ctx0, b.conv_down_w, in_ch, out_ch), x);
+                x = core_conformer_ibm::pointwise(ctx0, b.conv_down_w, x);
                 if (b.conv_down_b)
                     x = ggml_add(ctx0, x, b.conv_down_b);
             }
@@ -2195,6 +2235,16 @@ extern "C" void granite_speech_kv_reset(struct granite_speech_context* ctx) {
         ggml_backend_buffer_clear(ctx->kv_buf, 0);
 }
 
+extern "C" int granite_speech_kv_tensors(struct granite_speech_context* ctx, struct ggml_tensor** out, int cap) {
+    if (!ctx || !ctx->kv_k)
+        return 0;
+    if (cap >= 2) {
+        out[0] = ctx->kv_k;
+        out[1] = ctx->kv_v;
+    }
+    return 2;
+}
+
 // ===========================================================================
 // Granite LLM graph (40 layers, GQA 16/4, μP multipliers)
 // ===========================================================================
@@ -2399,7 +2449,8 @@ static bool granite_dec_use_gallocr(granite_speech_context* ctx) {
         const char* name = ggml_backend_name(ctx->backend);
         const bool is_cuda = name && (std::strstr(name, "CUDA") || std::strstr(name, "ROCm") ||
                                       std::strstr(name, "HIP") || std::strstr(name, "MUSA"));
-        const bool split = ctx->model.buf_cpu != nullptr; // some weights on CPU
+        // some weights on the CPU; a CPU backend with packed weights also has two buffers
+        const bool split = ctx->model.buf_cpu != nullptr && !core_cpu_backend::is_cpu(ctx->backend);
         use = !is_cuda && !split;
     }
     if (const char* s = std::getenv("CRISPASR_GRANITE_DEC_GALLOCR"))

@@ -27,9 +27,8 @@
 #include "core/tts_ref_cache.h" // content-addressed reference-embedding cache
 #include "core/crispasr_env.h"
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
-#endif
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_gemm.h"
 
 #include <algorithm>
 #include <cassert>
@@ -79,17 +78,6 @@ struct openvoice2_bench_stage {
 
 static void read_f32(const ggml_tensor* t, std::vector<float>& out) {
     out = core_cpu::to_f32(t); // F32/F16/quantized-safe
-}
-
-// Local conv1d_cf helper (channels-first conv1d via ggml)
-static ggml_tensor* conv1d_cf(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride = 1,
-                              int pad = 0, int dilation = 1) {
-    ggml_tensor* xT = ggml_cont(ctx, ggml_transpose(ctx, x));
-    ggml_tensor* y = ggml_conv_1d(ctx, w, xT, stride, pad, dilation);
-    y = ggml_cont(ctx, ggml_transpose(ctx, y));
-    if (b)
-        y = ggml_add(ctx, y, b);
-    return y;
 }
 
 // ── Hyperparameters ──────────────────────────────────────────────────
@@ -209,9 +197,11 @@ struct ov2_weights {
 // ── Context ──────────────────────────────────────────────────────────
 
 struct openvoice2_context {
+    core_cpu_conv1d::PackedConvs convs;
     openvoice2_hparams hp;
     ov2_weights w;
 
+    int n_threads = 4;
     ggml_backend_t backend;
     ggml_backend_t backend_cpu;
     ggml_backend_sched_t sched;
@@ -389,12 +379,14 @@ extern "C" struct openvoice2_context* openvoice2_init_from_file(const char* path
         return nullptr;
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
+    ctx->n_threads = params.n_threads;
     const char* gpu_gate = crispasr_env::get("CRISPASR_OV2_GPU");
     ctx->backend = params.use_gpu && gpu_gate && std::strcmp(gpu_gate, "1") == 0
                        ? crispasr_init_gpu_backend(params.n_threads)
                        : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
+    ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
     if (ctx->verbosity)
         fprintf(stderr, "openvoice2: vocoder backend %s (reference encoder and flows run on CPU)\n",
                 ggml_backend_name(ctx->backend));
@@ -582,18 +574,14 @@ static void stft_magnitude(const float* pcm, int n_samples, int fft_size, int ho
 // hand-rolled CPU scalar convs. PLAN §176d: Accelerate cblas_sgemm. Set
 // OV2_FORCE_SCALAR=1 to validate scalar == GEMM or run on non-Apple.
 static bool ov2_use_scalar() {
-#if defined(HAVE_ACCELERATE)
-    static const bool fs = crispasr_env::get("CRISPASR_OV2_FORCE_SCALAR") != nullptr;
+    static const bool fs = !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_OV2_FORCE_SCALAR") != nullptr;
     return fs;
-#else
-    return true;
-#endif
 }
 
 static void wavenet_forward(const ov2_wn_block& wn, int n_layers, int hidden, int T,
-                            const std::vector<float>& x_in,   // (hidden, T)
-                            const std::vector<float>& g_cond, // (2*hidden*n_layers, 1) or empty
-                            std::vector<float>& out) {        // (hidden, T)
+                            const std::vector<float>& x_in,           // (hidden, T)
+                            const std::vector<float>& g_cond,         // (2*hidden*n_layers, 1) or empty
+                            std::vector<float>& out, int n_threads) { // (hidden, T)
     // x_in layout: [t * hidden + c]
     std::vector<float> h = x_in; // working copy
     std::vector<float> skip_sum(hidden * T, 0.0f);
@@ -613,7 +601,6 @@ static void wavenet_forward(const ov2_wn_block& wn, int n_layers, int hidden, in
         // Dilated conv1d: (hidden, T) -> (2*hidden, T). conv_out is [T, out_ch].
         int pad = (k_size - 1) * dilation / 2;
         std::vector<float> conv_out(out_ch * T, 0.0f);
-#if defined(HAVE_ACCELERATE)
         if (!ov2_use_scalar()) {
             // im2col into colT[T, K] (K = hidden*k_size, k-index = ic*k_size+ki),
             // then conv_out[T,out_ch] = colT[T,K] @ w_in[out_ch,K]^T + b_in.
@@ -630,14 +617,12 @@ static void wavenet_forward(const ov2_wn_block& wn, int n_layers, int hidden, in
                         crow[ic * k_size + ki] = hrow[ic];
                 }
             }
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, out_ch, K, 1.0f, colT.data(), K, w_in.data(), K,
-                        0.0f, conv_out.data(), out_ch);
+            core_cpu_gemm::run(false, true, T, out_ch, K, 1.0f, colT.data(), K, w_in.data(), K, conv_out.data(), out_ch,
+                               n_threads);
             for (int t = 0; t < T; t++)
                 for (int oc = 0; oc < out_ch; oc++)
                     conv_out[t * out_ch + oc] += b_in[oc];
-        } else
-#endif
-        {
+        } else {
             for (int t = 0; t < T; t++) {
                 for (int oc = 0; oc < out_ch; oc++) {
                     float sum = b_in[oc];
@@ -683,17 +668,14 @@ static void wavenet_forward(const ov2_wn_block& wn, int n_layers, int hidden, in
         int rs_out = (int)layer.res_skip_b->ne[0];
 
         std::vector<float> rs(rs_out * T, 0.0f);
-#if defined(HAVE_ACCELERATE)
         if (!ov2_use_scalar()) {
             // rs[T,rs_out] = gated[T,hidden] @ w_rs[rs_out,hidden]^T + b_rs (k=1 conv)
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, rs_out, hidden, 1.0f, gated.data(), hidden,
-                        w_rs.data(), hidden, 0.0f, rs.data(), rs_out);
+            core_cpu_gemm::run(false, true, T, rs_out, hidden, 1.0f, gated.data(), hidden, w_rs.data(), hidden,
+                               rs.data(), rs_out, n_threads);
             for (int t = 0; t < T; t++)
                 for (int oc = 0; oc < rs_out; oc++)
                     rs[t * rs_out + oc] += b_rs[oc];
-        } else
-#endif
-        {
+        } else {
             for (int t = 0; t < T; t++) {
                 for (int oc = 0; oc < rs_out; oc++) {
                     float sum = b_rs[oc];
@@ -954,7 +936,7 @@ static void enc_q_forward(openvoice2_context* ctx, const std::vector<float>& spe
 
     // WaveNet
     std::vector<float> wn_out;
-    wavenet_forward(eq.wn, hp.n_wn_layers_enc_q, hidden, T, h, g_cond, wn_out);
+    wavenet_forward(eq.wn, hp.n_wn_layers_enc_q, hidden, T, h, g_cond, wn_out, ctx->n_threads);
 
     dump_stage(ctx, "enc_q_wn_out", wn_out.data(), wn_out.size());
 
@@ -1047,7 +1029,7 @@ static void flow_wavenet(openvoice2_context* ctx, std::vector<float>& z, int T, 
 
         // WaveNet
         std::vector<float> wn_out;
-        wavenet_forward(fb.wn, hp.n_wn_layers_flow, hidden, T, h, g_cond, wn_out);
+        wavenet_forward(fb.wn, hp.n_wn_layers_flow, hidden, T, h, g_cond, wn_out, ctx->n_threads);
 
         // Post conv: (hidden → half, k=1)
         std::vector<float> w_post, b_post;
@@ -1147,14 +1129,14 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
     };
 
     // conv_pre: (inter_channels, T) → (upsample_initial_ch=512, T)
-    ggml_tensor* x = conv1d_cf(gc, x_input, dec.conv_pre_w, dec.conv_pre_b, 1, 3, 1);
+    ggml_tensor* x = ctx->convs.conv1d(gc, x_input, dec.conv_pre_w, dec.conv_pre_b, 3, 1);
 
     snapshot("dec_conv_pre", x);
 
     // Speaker conditioning: x += cond(g)
     if (g_input && dec.cond_w) {
         ggml_tensor* g_2d = ggml_reshape_2d(gc, g_input, gin, 1);
-        ggml_tensor* g_proj = conv1d_cf(gc, g_2d, dec.cond_w, dec.cond_b);
+        ggml_tensor* g_proj = ctx->convs.conv1d(gc, g_2d, dec.cond_w, dec.cond_b);
         x = ggml_add(gc, x, g_proj);
     }
 
@@ -1190,9 +1172,9 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
                 int p = (rk * d - d) / 2;
 
                 ggml_tensor* yt = ggml_leaky_relu(gc, y, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.convs1[di], rb.convs1_b[di], 1, p, d);
+                yt = ctx->convs.conv1d(gc, yt, rb.convs1[di], rb.convs1_b[di], p, d);
                 yt = ggml_leaky_relu(gc, yt, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.convs2[di], rb.convs2_b[di], 1, (rk - 1) / 2, 1);
+                yt = ctx->convs.conv1d(gc, yt, rb.convs2[di], rb.convs2_b[di], (rk - 1) / 2, 1);
                 y = ggml_add(gc, y, yt);
             }
 
@@ -1209,7 +1191,7 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
 
     // Final F.leaky_relu uses its default 0.01 slope; upsample blocks use 0.1.
     x = ggml_leaky_relu(gc, x, 0.01f, false);
-    x = conv1d_cf(gc, x, dec.conv_post_w, dec.conv_post_b, 1, 3, 1);
+    x = ctx->convs.conv1d(gc, x, dec.conv_post_w, dec.conv_post_b, 3, 1);
     x = ggml_tanh(gc, x);
 
     // Build and compute graph

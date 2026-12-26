@@ -49,7 +49,7 @@ inline void snake_op(ggml_tensor* dst, const ggml_tensor* x, const ggml_tensor* 
     const std::vector<float> a = to_floats(alpha, n);
     std::vector<float> inv((size_t)n);
     for (int64_t c = 0; c < n; c++)
-        inv[c] = 1.0f / a[c];
+        inv[c] = a[c] != 0.0f ? 1.0f / a[c] : 0.0f; // the limit for alpha = 0 is y = x
     for (int64_t t = rows * ith / nth; t < rows * (ith + 1) / nth; t++)
         snake((const float*)x->data + t * n, a.data(), inv.data(), (float*)dst->data + t * n, n);
 }

@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -83,6 +84,10 @@ struct w2v_enc_layer {
 // Full model
 // ---------------------------------------------------------------------------
 
+namespace core_cpu_conv1d {
+class PackedConvs;
+}
+
 struct wav2vec2_model {
     wav2vec2_hparams hparams;
 
@@ -111,6 +116,9 @@ struct wav2vec2_model {
     // freed tensor pointer, and two live models never share cache state.
     // mutable: the compute path takes `const wav2vec2_model&` and populates it.
     mutable std::unordered_map<const ggml_tensor*, std::vector<float>> tensor_cache;
+
+    // The convolutions in front, packed at their first use on a CPU (core/cpu_conv1d_op.h).
+    std::shared_ptr<core_cpu_conv1d::PackedConvs> convs;
 
     wav2vec2_model() = default;
     wav2vec2_model(const wav2vec2_model&) = delete;

@@ -1318,9 +1318,7 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
     const bool aa_blocks_gpu = c->use_aa && !aa_use_native() && !aa_use_opvariant() && !force_gpu_with_aa;
     const bool effective_use_gpu = use_gpu && !aa_blocks_gpu;
     c->backend = effective_use_gpu ? crispasr_init_gpu_backend(c->n_threads) : c->backend_cpu;
-    if (!c->backend) {
-        c->backend = c->backend_cpu;
-    }
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     if (use_gpu && aa_blocks_gpu) {
         fprintf(stderr, "indextts-voc: GPU disabled for vocoder — AA SnakeBeta custom op is CPU-only;\n");
         fprintf(stderr, "             Metal↔CPU sync per AMP block makes GPU slower. Override knobs:\n");

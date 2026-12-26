@@ -17,6 +17,7 @@
 // extraction logic (single codebook, no 7-slot de-interleave).
 
 #include "outetts.h"
+#include "core/thread_object.h"
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/outetts_text.h"
@@ -47,6 +48,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 namespace {
 
@@ -474,7 +476,8 @@ static float* embed_tokens(outetts_context* c, const int32_t* ids, int n) {
     if (n == 1) {
         const ggml_tensor* w = c->talker.token_embd_w;
         const size_t row_bytes = ggml_row_size(w->type, d);
-        static thread_local std::vector<uint8_t> raw;
+        static thread_local core_tls::object<std::vector<uint8_t>> tls_raw;
+        std::vector<uint8_t>& raw = *tls_raw;
         if (raw.size() < row_bytes)
             raw.resize(row_bytes);
         ggml_backend_tensor_get(w, raw.data(), (size_t)ids[0] * row_bytes, row_bytes);
@@ -493,7 +496,7 @@ static float* embed_tokens(outetts_context* c, const int32_t* ids, int n) {
         return nullptr;
     }
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "input_ids"), ids, 0, (size_t)n * sizeof(int32_t));
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "outetts") != GGML_STATUS_SUCCESS) {
         return nullptr;
     }
     ggml_tensor* out = ggml_graph_get_tensor(gf, "embeds");
@@ -568,7 +571,7 @@ static float* run_talker_kv_bucket(outetts_context* c, const float* embeds, int 
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                             mask.size() * sizeof(ggml_fp16_t));
 
-    if (ggml_backend_sched_graph_compute(step_sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(step_sched, gf, "outetts") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     const int vocab = (int)c->hp.vocab_size;
@@ -623,7 +626,7 @@ static float* run_talker_kv(outetts_context* c, const float* embeds, int n_token
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                                 mask.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "outetts") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "outetts: talker_kv compute failed\n");
         return nullptr;
     }
@@ -901,7 +904,9 @@ extern "C" struct outetts_context* outetts_init_from_file(const char* path_model
         return nullptr;
     }
     core_cpu_backend::set_n_threads(c->backend_cpu, c->n_threads);
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
+    c->backend = params.use_gpu
+                     ? core_cpu_backend::gpu_or_cpu(crispasr_init_gpu_backend(params.n_threads), c->backend_cpu)
+                     : c->backend_cpu;
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }

@@ -29,8 +29,10 @@
 #define _USE_MATH_DEFINES
 
 #include "cosyvoice3_tts.h"
+#include "core/thread_object.h"
 
 #include "cosyvoice3_prompt_policy.h" // #334 min/max token-per-text laws
+#include "cosyvoice3_weight_policy.h"
 
 #include "core/quant_bcast.h"
 #include "core/attention.h"
@@ -38,9 +40,12 @@
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (FASTCONV kernel bake)
-#include "core/cpu_ops.h"     // core_cpu::to_f32 (SIMDCONV load-time pack)
+#include "core/cpu_mish.h"
+#include "core/cpu_snake.h"
+#include "core/cpu_ops.h" // core_cpu::to_f32 (SIMDCONV load-time pack)
 #include "core/cosyvoice3_hift_simdconv.h"
 #include "core/hift_simdconv.h"
+#include "core/sched_prof.h"
 #include "core/audio_resample.h"
 #include "core/fft.h"
 #include "core/mel.h"
@@ -226,6 +231,7 @@ struct cv3_flow {
     // Flow-side ggml context + buffer (separate from the LM's).
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
+    ggml_backend_buffer_t buf_w_cpu = nullptr; // what stays plain when the matrices are packed
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -538,7 +544,14 @@ inline ggml_status cv3_sched_compute(cosyvoice3_tts_context* ctx, ggml_cgraph* g
     if (ctx->dispatch_cpu) // §304 hybrid: compute HiFT on the CPU backend
         return ggml_backend_graph_compute(ctx->backend_cpu, gf);
     return ctx->use_gpu_gallocr ? ggml_backend_graph_compute(ctx->backend, gf)
-                                : ggml_backend_sched_graph_compute(ctx->sched, gf);
+                                : core_sched_prof::compute(ctx->sched, gf, "cosyvoice3");
+}
+
+// The flow's graphs run on the CPU, where some of their parts have a faster form.
+// CRISPASR_COSYVOICE3_FLOW_CPU_OPS=0 keeps the one the GPU backends use.
+inline bool cv3_flow_cpu(const cosyvoice3_tts_context* ctx) {
+    const char* e = crispasr_env::get("CRISPASR_COSYVOICE3_FLOW_CPU_OPS");
+    return core_cpu_backend::is_cpu(ctx->backend) && !(e && e[0] == '0');
 }
 
 inline bool cv3_env_true(const char* name) {
@@ -783,7 +796,8 @@ std::vector<float> cv3_compute_s3tok_log_mel(const float* pcm_16k, int n_samples
     constexpr int kHop = 160;
     constexpr int kNMels = 128;
 
-    static thread_local std::vector<float> hann;
+    static thread_local core_tls::object<std::vector<float>> tls_hann;
+    std::vector<float>& hann = *tls_hann;
     if ((int)hann.size() != kNFft) {
         hann.resize(kNFft);
         for (int i = 0; i < kNFft; i++) {
@@ -791,7 +805,8 @@ std::vector<float> cv3_compute_s3tok_log_mel(const float* pcm_16k, int n_samples
         }
     }
 
-    static thread_local std::vector<float> mel_fb;
+    static thread_local core_tls::object<std::vector<float>> tls_mel_fb;
+    std::vector<float>& mel_fb = *tls_mel_fb;
     if (mel_fb.empty()) {
         mel_fb = core_mel::build_slaney_fb(kSampleRate, kNFft, kNMels, /*fmin*/ 0.0f, /*fmax*/ 8000.0f,
                                            core_mel::FbLayout::MelsFreqs);
@@ -996,6 +1011,15 @@ extern "C" struct cosyvoice3_tts_context_params cosyvoice3_tts_context_default_p
     return p;
 }
 
+// On a CPU the transformer matrices go into ggml's packed layouts.
+static bool cv3_load_block_weights(const char* path, ggml_backend_t backend, const char* tag,
+                                   core_gguf::WeightLoad& wl) {
+    if (!core_cpu_backend::is_cpu(backend))
+        return core_gguf::load_weights(path, backend, tag, wl);
+    return core_gguf::load_weights_repack(path, backend, cosyvoice3_weights::is_block_matrix, nullptr, tag, wl, nullptr,
+                                          /*prefer_amx=*/true);
+}
+
 extern "C" struct cosyvoice3_tts_context* cosyvoice3_tts_init_from_file(const char* path_model,
                                                                         struct cosyvoice3_tts_context_params params) {
     auto* ctx = new cosyvoice3_tts_context();
@@ -1128,7 +1152,7 @@ extern "C" struct cosyvoice3_tts_context* cosyvoice3_tts_init_from_file(const ch
 
     // ---- Weight pass ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "cosyvoice3_tts", wl)) {
+    if (!cv3_load_block_weights(path_model, ctx->backend, "cosyvoice3_tts", wl)) {
         fprintf(stderr, "cosyvoice3_tts: failed to load weights from '%s'\n", path_model);
         delete ctx;
         return nullptr;
@@ -1277,6 +1301,8 @@ extern "C" void cosyvoice3_tts_free(struct cosyvoice3_tts_context* ctx) {
         ggml_free(ctx->ctx_w);
     if (ctx->flow.buf_w)
         core_gguf::release_weight_buffer(ctx->flow.buf_w);
+    if (ctx->flow.buf_w_cpu)
+        core_gguf::release_weight_buffer(ctx->flow.buf_w_cpu);
     if (ctx->flow.ctx_w)
         ggml_free(ctx->flow.ctx_w);
     ctx->hift.hift_fc.free(); // FASTCONV baked kernels (before the backend is freed)
@@ -2276,12 +2302,13 @@ extern "C" int cosyvoice3_tts_init_flow_from_file(struct cosyvoice3_tts_context*
 
     // ---- Weight pass ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, ctx->backend, "cosyvoice3_tts:flow", wl)) {
+    if (!cv3_load_block_weights(path, ctx->backend, "cosyvoice3_tts:flow", wl)) {
         fprintf(stderr, "cosyvoice3_tts: init_flow: load_weights failed for '%s'\n", path);
         return -1;
     }
     ctx->flow.ctx_w = wl.ctx;
     ctx->flow.buf_w = wl.buf;
+    ctx->flow.buf_w_cpu = wl.buf_cpu;
     ctx->flow.tensors = std::move(wl.tensors);
 
     auto require_t = [&](const std::string& name) -> ggml_tensor* {
@@ -2697,7 +2724,9 @@ namespace {
 // Mish = x * tanh(softplus(x)). ggml has ggml_softplus + ggml_tanh; chatterbox
 // also exposes its own Mish helper but it's static to that .cpp. Local copy
 // is cheap and keeps phase 3c self-contained.
-ggml_tensor* cv3_mish(ggml_context* ctx, ggml_tensor* x) {
+ggml_tensor* cv3_mish(ggml_context* ctx, ggml_tensor* x, bool cpu) {
+    if (cpu)
+        return core_cpu_mish::mish(ctx, x);
     ggml_tensor* sp = ggml_softplus(ctx, x);
     ggml_tensor* th = ggml_tanh(ctx, sp);
     return ggml_mul(ctx, x, th);
@@ -2709,7 +2738,7 @@ ggml_tensor* cv3_mish(ggml_context* ctx, ggml_tensor* x) {
 //                                 along the out dim.
 // b: (C,) F32 — per-channel bias.
 // Output: (C, T) with the same length T (left-pad K-1 on T, conv pad=0).
-ggml_tensor* cv3_causal_grouped_conv1d(ggml_context* ctx, ggml_tensor* h, ggml_tensor* w, ggml_tensor* b) {
+ggml_tensor* cv3_causal_grouped_conv1d(ggml_context* ctx, ggml_tensor* h, ggml_tensor* w, ggml_tensor* b, bool cpu) {
     const int K = (int)w->ne[0];
     const int C_per_g = (int)w->ne[1];
     const int C = (int)w->ne[2];
@@ -2726,6 +2755,18 @@ ggml_tensor* cv3_causal_grouped_conv1d(ggml_context* ctx, ggml_tensor* h, ggml_t
         // chatterbox_s3gen::causal_conv1d for the established convention).
         ggml_tensor* h_g = ggml_view_2d(ctx, h, C_per_g, T, h->nb[1], c0 * h->nb[0]);
         h_g = ggml_cont(ctx, ggml_transpose(ctx, h_g)); // (T, C_per_g)
+        if (cpu) {
+            // ggml_conv_1d has the windows (megabytes) as the first operand, which the
+            // CPU kernel reads again for every few of the C_per_g kernels. With the kernels
+            // first they stay in the cache, and the result is (C_per_g, T) already.
+            ggml_tensor* k_g = ggml_view_3d(ctx, w, K, C_per_g, C_per_g, w->nb[1], w->nb[2], c0 * w->nb[2]);
+            ggml_tensor* win = ggml_im2col(ctx, k_g, h_g, 1, 0, K - 1, 0, 1, 0, false, GGML_TYPE_F32);
+            win = ggml_view_2d(ctx, win, K * C_per_g, T, win->nb[1], 0); // drop the K-1 windows at the end
+            ggml_tensor* y = ggml_mul_mat(ctx, ggml_reshape_2d(ctx, k_g, K * C_per_g, C_per_g), win);
+            y = ggml_add(ctx, y, ggml_view_1d(ctx, b, C_per_g, c0 * b->nb[0]));
+            out = out ? ggml_concat(ctx, out, y, 0) : y;
+            continue;
+        }
         // Per-group weight slice: (K, C_per_g, C_per_g).
         ggml_tensor* w_g = ggml_view_3d(ctx, w, K, C_per_g, C_per_g, w->nb[1], w->nb[2], c0 * w->nb[2]);
         w_g = ggml_cont(ctx, w_g);
@@ -2961,10 +3002,11 @@ ggml_cgraph* cv3_build_in_pipe_graph(cosyvoice3_tts_context* ctx, int T_mel) {
     ggml_set_output(proj);
 
     // ---- conv_pos_embed: 2× grouped causal conv1d (k=31, groups=16) + Mish ----
-    ggml_tensor* pos = cv3_causal_grouped_conv1d(ctx0, proj, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b);
-    pos = cv3_mish(ctx0, pos);
-    pos = cv3_causal_grouped_conv1d(ctx0, pos, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b);
-    pos = cv3_mish(ctx0, pos);
+    ggml_tensor* pos =
+        cv3_causal_grouped_conv1d(ctx0, proj, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b, cv3_flow_cpu(ctx));
+    pos = cv3_mish(ctx0, pos, cv3_flow_cpu(ctx));
+    pos = cv3_causal_grouped_conv1d(ctx0, pos, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b, cv3_flow_cpu(ctx));
+    pos = cv3_mish(ctx0, pos, cv3_flow_cpu(ctx));
     ggml_set_name(pos, "in_pipe_pos");
     ggml_set_output(pos);
 
@@ -3060,11 +3102,30 @@ float* cv3_extract_in_pipe_stage(cosyvoice3_tts_context* ctx, const float* pre_l
 // Note: AdaLN-Final's chunk order is (scale, shift) — opposite of the
 // per-block AdaLN which is (shift, scale, gate) × {msa, mlp}.
 
+// Partial RoPE of x (d, T, B): positions turn the first hd of the d = hd * n_h channels, that
+// is, the first head only (see cv3_build_flow_dit_block_graph). Returns (hd, n_h, T, B).
+ggml_tensor* cv3_partial_rope(ggml_context* ctx, ggml_tensor* x, ggml_tensor* positions, int n_h, int hd,
+                              float rope_theta, bool cpu) {
+    const int64_t T = x->ne[1], B = x->ne[2];
+    auto rope = [&](ggml_tensor* v) {
+        return ggml_rope_ext(ctx, v, positions, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, rope_theta, 1.0f, 0.0f, 1.0f,
+                             0.0f, 0.0f);
+    };
+    if (!cpu)
+        return ggml_reshape_4d(ctx, rope(ggml_reshape_4d(ctx, x, (int64_t)hd * n_h, 1, T, B)), hd, n_h, T, B);
+    // ggml's CPU kernel computes a sine and a cosine for every channel pair of the tensor,
+    // not only for the hd it turns: a quarter of the time of a step. So give it the first head only.
+    x = ggml_reshape_4d(ctx, x, hd, n_h, T, B);
+    ggml_tensor* first = ggml_view_4d(ctx, x, hd, 1, T, B, x->nb[1], x->nb[2], x->nb[3], 0);
+    ggml_tensor* rest = ggml_view_4d(ctx, x, hd, n_h - 1, T, B, x->nb[1], x->nb[2], x->nb[3], x->nb[1]);
+    return ggml_concat(ctx, rope(first), rest, 1);
+}
+
 // Inline per-block forward (matches cv3_build_flow_dit_block_graph but
 // without the debug `dbg_*` named outputs). Takes pre-computed
 // `silu(t_emb)` so we don't recompute the silu 22 times.
 ggml_tensor* cv3_dit_block_apply(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* t_silu, ggml_tensor* positions,
-                                 const cv3_dit_block& b, int d, int n_h, int hd, float rope_theta) {
+                                 const cv3_dit_block& b, int d, int n_h, int hd, float rope_theta, bool cpu) {
     const float ln_eps = 1e-6f;
     const float attn_scale = 1.0f / std::sqrt((float)hd);
     const int T = (int)x->ne[1];
@@ -3087,14 +3148,8 @@ ggml_tensor* cv3_dit_block_apply(ggml_context* ctx0, ggml_tensor* x, ggml_tensor
     ggml_tensor* Q = ggml_add(ctx0, ggml_mul_mat(ctx0, b.attn_q_w, h_a), b.attn_q_b);
     ggml_tensor* K = ggml_add(ctx0, ggml_mul_mat(ctx0, b.attn_k_w, h_a), b.attn_k_b);
     ggml_tensor* V = ggml_add(ctx0, ggml_mul_mat(ctx0, b.attn_v_w, h_a), b.attn_v_b);
-    Q = ggml_reshape_3d(ctx0, Q, d, 1, T);
-    K = ggml_reshape_3d(ctx0, K, d, 1, T);
-    Q = ggml_rope_ext(ctx0, Q, positions, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
-                      0.0f);
-    K = ggml_rope_ext(ctx0, K, positions, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
-                      0.0f);
-    Q = ggml_reshape_3d(ctx0, Q, hd, n_h, T);
-    K = ggml_reshape_3d(ctx0, K, hd, n_h, T);
+    Q = cv3_partial_rope(ctx0, Q, positions, n_h, hd, rope_theta, cpu);
+    K = cv3_partial_rope(ctx0, K, positions, n_h, hd, rope_theta, cpu);
     V = ggml_reshape_3d(ctx0, V, hd, n_h, T);
     Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
     K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
@@ -3173,7 +3228,7 @@ static inline ggml_tensor* CV3MM(ggml_context* c, ggml_tensor* w, ggml_tensor* x
 
 ggml_tensor* cv3_dit_block_apply_batched(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* t_silu,
                                          ggml_tensor* positions, const cv3_dit_block& b, int d, int n_h, int hd,
-                                         float rope_theta) {
+                                         float rope_theta, bool cpu) {
     const float ln_eps = 1e-6f;
     const float attn_scale = 1.0f / std::sqrt((float)hd);
     const int T = (int)x->ne[1];
@@ -3196,14 +3251,8 @@ ggml_tensor* cv3_dit_block_apply_batched(ggml_context* ctx0, ggml_tensor* x, ggm
     ggml_tensor* Q = ggml_add(ctx0, CV3MM(ctx0, b.attn_q_w, h_a), b.attn_q_b);
     ggml_tensor* K = ggml_add(ctx0, CV3MM(ctx0, b.attn_k_w, h_a), b.attn_k_b);
     ggml_tensor* V = ggml_add(ctx0, CV3MM(ctx0, b.attn_v_w, h_a), b.attn_v_b);
-    Q = ggml_reshape_4d(ctx0, Q, d, 1, T, B);
-    K = ggml_reshape_4d(ctx0, K, d, 1, T, B);
-    Q = ggml_rope_ext(ctx0, Q, positions, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
-                      0.0f);
-    K = ggml_rope_ext(ctx0, K, positions, nullptr, hd, GGML_ROPE_TYPE_NORMAL, 0, rope_theta, 1.0f, 0.0f, 1.0f, 0.0f,
-                      0.0f);
-    Q = ggml_reshape_4d(ctx0, Q, hd, n_h, T, B);
-    K = ggml_reshape_4d(ctx0, K, hd, n_h, T, B);
+    Q = cv3_partial_rope(ctx0, Q, positions, n_h, hd, rope_theta, cpu);
+    K = cv3_partial_rope(ctx0, K, positions, n_h, hd, rope_theta, cpu);
     V = ggml_reshape_4d(ctx0, V, hd, n_h, T, B);
     Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
     K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
@@ -3256,7 +3305,7 @@ ggml_cgraph* cv3_build_dit_full_graph(cosyvoice3_tts_context* ctx, int T_mel) {
     ggml_tensor* t_silu = ggml_silu(ctx0, t_emb);
 
     for (int il = 0; il < L; il++) {
-        x = cv3_dit_block_apply(ctx0, x, t_silu, positions, f.blocks[il], d, n_h, hd, rope_theta);
+        x = cv3_dit_block_apply(ctx0, x, t_silu, positions, f.blocks[il], d, n_h, hd, rope_theta, cv3_flow_cpu(ctx));
     }
 
     // norm_out: AdaLayerNormZero_Final — chunk(emb, 2) yields (scale, shift)
@@ -3469,10 +3518,11 @@ ggml_cgraph* cv3_build_estimator_full_graph(cosyvoice3_tts_context* ctx, int T_m
     proj = ggml_add(ctx0, proj, f.dit_in_proj_b);
 
     // ---- conv_pos_embed: 2× grouped causal conv1d-31 + Mish, + residual ----
-    ggml_tensor* pos_h = cv3_causal_grouped_conv1d(ctx0, proj, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b);
-    pos_h = cv3_mish(ctx0, pos_h);
-    pos_h = cv3_causal_grouped_conv1d(ctx0, pos_h, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b);
-    pos_h = cv3_mish(ctx0, pos_h);
+    ggml_tensor* pos_h =
+        cv3_causal_grouped_conv1d(ctx0, proj, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b, cv3_flow_cpu(ctx));
+    pos_h = cv3_mish(ctx0, pos_h, cv3_flow_cpu(ctx));
+    pos_h = cv3_causal_grouped_conv1d(ctx0, pos_h, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b, cv3_flow_cpu(ctx));
+    pos_h = cv3_mish(ctx0, pos_h, cv3_flow_cpu(ctx));
     ggml_tensor* h = ggml_add(ctx0, pos_h, proj); // (dit_dim, T_mel) — input to first DiT block.
 
     // ---- Shared silu(t_emb) for all 22 blocks + norm_out ----
@@ -3480,7 +3530,8 @@ ggml_cgraph* cv3_build_estimator_full_graph(cosyvoice3_tts_context* ctx, int T_m
 
     // ---- 22-block DiT stack ----
     for (int il = 0; il < L; il++) {
-        h = cv3_dit_block_apply(ctx0, h, t_silu, positions, f.blocks[il], dit_dim, n_h, hd, rope_theta);
+        h = cv3_dit_block_apply(ctx0, h, t_silu, positions, f.blocks[il], dit_dim, n_h, hd, rope_theta,
+                                cv3_flow_cpu(ctx));
     }
 
     // ---- norm_out (AdaLN-Final, chunk order (scale, shift)) ----
@@ -3558,10 +3609,11 @@ ggml_cgraph* cv3_build_estimator_cfg_graph(cosyvoice3_tts_context* ctx, int T_me
         ggml_tensor* spk_bc = ggml_repeat(ctx0, spk, spk_template);
         ggml_tensor* catted = ggml_concat(ctx0, ggml_concat(ctx0, ggml_concat(ctx0, x, cond, 0), mu, 0), spk_bc, 0);
         ggml_tensor* h = ggml_add(ctx0, ggml_mul_mat(ctx0, f.dit_in_proj_w, catted), f.dit_in_proj_b);
-        ggml_tensor* pos = cv3_causal_grouped_conv1d(ctx0, h, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b);
-        pos = cv3_mish(ctx0, pos);
-        pos = cv3_causal_grouped_conv1d(ctx0, pos, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b);
-        pos = cv3_mish(ctx0, pos);
+        ggml_tensor* pos =
+            cv3_causal_grouped_conv1d(ctx0, h, f.dit_conv_pos_c1_w, f.dit_conv_pos_c1_b, cv3_flow_cpu(ctx));
+        pos = cv3_mish(ctx0, pos, cv3_flow_cpu(ctx));
+        pos = cv3_causal_grouped_conv1d(ctx0, pos, f.dit_conv_pos_c2_w, f.dit_conv_pos_c2_b, cv3_flow_cpu(ctx));
+        pos = cv3_mish(ctx0, pos, cv3_flow_cpu(ctx));
         return ggml_add(ctx0, pos, h);
     };
 
@@ -3569,7 +3621,8 @@ ggml_cgraph* cv3_build_estimator_cfg_graph(cosyvoice3_tts_context* ctx, int T_me
     ggml_tensor* h_u = ggml_reshape_3d(ctx0, input_branch(mu_u, spk_u, cond_u), dit_dim, T_mel, 1);
     ggml_tensor* h = ggml_concat(ctx0, h_c, h_u, 2);
     for (int il = 0; il < L; il++)
-        h = cv3_dit_block_apply_batched(ctx0, h, t_silu, positions, f.blocks[il], dit_dim, n_h, hd, fh.rope_theta);
+        h = cv3_dit_block_apply_batched(ctx0, h, t_silu, positions, f.blocks[il], dit_dim, n_h, hd, fh.rope_theta,
+                                        cv3_flow_cpu(ctx));
 
     ggml_tensor* nmod = ggml_add(ctx0, ggml_mul_mat(ctx0, f.dit_norm_out_w, t_silu), f.dit_norm_out_b);
     const size_t fs = sizeof(float);
@@ -4063,26 +4116,16 @@ ggml_tensor* cv3_hift_simd_from_tm(ggml_context* ctx, ggml_tensor* x_tm) {
     return core_hift_simdconv::from_time_major(ctx, x_tm);
 }
 
-// Snake on ne=(C,T): alpha is (C,1), broadcast over time. Keeping Snake in
-// the island avoids four extra layout conversions per sub-block.
-ggml_tensor* cv3_snake_tm(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
-    ggml_tensor* a = ggml_reshape_2d(ctx, alpha, (int)alpha->ne[0], 1);
-    ggml_tensor* ax = ggml_mul(ctx, x, a);
-    ggml_tensor* s = ggml_sin(ctx, ax);
-    ggml_tensor* s2 = ggml_mul(ctx, s, s);
-    ggml_tensor* a_safe = ggml_scale_bias(ctx, a, 1.0f, 1e-9f);
-    return ggml_add(ctx, x, ggml_div(ctx, s2, a_safe));
-}
-
 // SIMDCONV ResBlock consumes/returns the time-major island ne=(C,T). Dilation
 // is part of each load-time PackedConv, so the custom op has no ephemeral
-// userdata and the graph may safely outlive this builder call.
+// userdata and the graph may safely outlive this builder call. Snake runs in
+// the island too, as one op instead of six.
 ggml_tensor* cv3_hift_resblock_fwd_simd_tm(ggml_context* ctx, ggml_tensor* x, const cv3_hift_resblock& rb,
                                            int n_threads) {
     for (int j = 0; j < 3; j++) {
-        ggml_tensor* xt = cv3_snake_tm(ctx, x, rb.a1_alpha[j]);
+        ggml_tensor* xt = core_cpu_snake::snake_alpha(ctx, x, rb.a1_alpha[j]);
         xt = core_hift_simdconv::conv_tm(ctx, xt, rb.c1_simd[j], n_threads);
-        xt = cv3_snake_tm(ctx, xt, rb.a2_alpha[j]);
+        xt = core_cpu_snake::snake_alpha(ctx, xt, rb.a2_alpha[j]);
         xt = core_hift_simdconv::conv_tm(ctx, xt, rb.c2_simd[j], n_threads);
         x = ggml_add(ctx, x, xt);
     }
@@ -4122,8 +4165,14 @@ std::vector<float> cv3_hift_istft(const float* conv_post_out, int T_stft, int T_
     std::vector<float> win_sum((size_t)n_samples, 0.0f);
 
     std::vector<float> win(n_fft);
+    float cs[n_freq][n_fft], sn[n_freq][n_fft];
     for (int i = 0; i < n_fft; i++) {
         win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * (float)i / (float)n_fft));
+        for (int f = 0; f < n_freq; f++) {
+            const float angle = 2.0f * (float)M_PI * (float)f * (float)i / (float)n_fft;
+            cs[f][i] = std::cos(angle);
+            sn[f][i] = std::sin(angle);
+        }
     }
 
     for (int frame = 0; frame < T_stft; frame++) {
@@ -4141,12 +4190,9 @@ std::vector<float> cv3_hift_istft(const float* conv_post_out, int T_stft, int T_
         // real-valued time-domain signal (the conjugate symmetry is implicit).
         for (int n = 0; n < n_fft && (start + n) < n_samples; n++) {
             float sample = re[0];
-            for (int f = 1; f < n_freq - 1; f++) {
-                const float angle = 2.0f * (float)M_PI * (float)f * (float)n / (float)n_fft;
-                sample += 2.0f * (re[f] * std::cos(angle) - im[f] * std::sin(angle));
-            }
-            const float angle_ny = 2.0f * (float)M_PI * (float)(n_freq - 1) * (float)n / (float)n_fft;
-            sample += re[n_freq - 1] * std::cos(angle_ny) - im[n_freq - 1] * std::sin(angle_ny);
+            for (int f = 1; f < n_freq - 1; f++)
+                sample += 2.0f * (re[f] * cs[f][n] - im[f] * sn[f][n]);
+            sample += re[n_freq - 1] * cs[n_freq - 1][n] - im[n_freq - 1] * sn[n_freq - 1][n];
             sample /= (float)n_fft;
             wav[start + n] += sample * win[n];
             win_sum[start + n] += win[n] * win[n];
@@ -4274,14 +4320,16 @@ void cv3_hift_sinegen_msource_cpu(const float* f0_mel, int T_mel,
 
     // Upsample by 480 (nearest, causal=True) then sin. Compose with the
     // sine_amp scaling, uv mask, and noise injection in a single pass.
+    float sine[CV3_HIFT_HARMONICS] = {}; // the same for all samples of a mel frame
     for (int t = 0; t < T_audio; t++) {
         const int t_mel = t / CV3_HIFT_UPSAMPLE_SCALE;
         const float uv = (f0_up[t] > CV3_HIFT_VOICED_THR) ? 1.0f : 0.0f;
+        for (int h = 0; h < CV3_HIFT_HARMONICS && t % CV3_HIFT_UPSAMPLE_SCALE == 0; h++)
+            sine[h] = std::sin(phase_down[(size_t)t_mel * CV3_HIFT_HARMONICS + h]) * CV3_HIFT_SINE_AMP * uv;
         const float noise_amp = uv * CV3_HIFT_NOISE_STD + (1.0f - uv) * CV3_HIFT_SINE_AMP / 3.0f;
         for (int h = 0; h < CV3_HIFT_HARMONICS; h++) {
-            const float sine = std::sin(phase_down[(size_t)t_mel * CV3_HIFT_HARMONICS + h]) * CV3_HIFT_SINE_AMP * uv;
             const float noise = noise_amp * noise_buf[(size_t)t * CV3_HIFT_HARMONICS + h];
-            sine_waves_out[(size_t)t * CV3_HIFT_HARMONICS + h] = sine + noise;
+            sine_waves_out[(size_t)t * CV3_HIFT_HARMONICS + h] = sine[h] + noise;
         }
     }
 
@@ -4331,8 +4379,14 @@ void cv3_hift_source_stft_cpu(const float* sine_merge, int T_audio, float* s_stf
 
     // Periodic Hann window.
     std::vector<float> win((size_t)n_fft);
+    float cs[n_freq][n_fft], sn[n_freq][n_fft];
     for (int i = 0; i < n_fft; i++) {
         win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * (float)i / (float)n_fft));
+        for (int f = 0; f < n_freq; f++) {
+            const float angle = -2.0f * (float)M_PI * (float)f * (float)i / (float)n_fft;
+            cs[f][i] = std::cos(angle);
+            sn[f][i] = std::sin(angle);
+        }
     }
 
     // For each frame, naive DFT (n_fft=16 — O(N²) is trivially fine here).
@@ -4345,9 +4399,8 @@ void cv3_hift_source_stft_cpu(const float* sine_merge, int T_audio, float* s_stf
             float im = 0.0f;
             for (int n = 0; n < n_fft; n++) {
                 const float x = padded[start + n] * win[n];
-                const float angle = -2.0f * (float)M_PI * (float)f * (float)n / (float)n_fft;
-                re += x * std::cos(angle);
-                im += x * std::sin(angle);
+                re += x * cs[f][n];
+                im += x * sn[f][n];
             }
             s_stft_out[(size_t)f * T_stft + (size_t)frame] = re;
             s_stft_out[(size_t)(n_freq + f) * T_stft + (size_t)frame] = im;

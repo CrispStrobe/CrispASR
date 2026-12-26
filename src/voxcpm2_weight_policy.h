@@ -19,4 +19,16 @@ inline bool keep_on_host(const char* name, void*) {
     return !starts_with("tslm.blk.") && !starts_with("locenc.blk.") && !starts_with("locdit.blk.");
 }
 
+// Matrices of the four transformers, which are read by matrix products only, in
+// the graphs as in the eager kernels. They can go into ggml's packed CPU layouts.
+inline bool is_block_matrix(const char* name, void*) {
+    const std::string_view tensor(name);
+    const auto starts_with = [tensor](std::string_view prefix) { return tensor.substr(0, prefix.size()) == prefix; };
+    const std::string_view suffix = ".weight";
+    return (starts_with("tslm.blk.") || starts_with("ralm.blk.") || starts_with("locenc.blk.") ||
+            starts_with("locdit.blk.")) &&
+           tensor.size() > suffix.size() && tensor.substr(tensor.size() - suffix.size()) == suffix &&
+           tensor.find("norm") == std::string_view::npos;
+}
+
 } // namespace voxcpm2_weights

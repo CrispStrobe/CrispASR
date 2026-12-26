@@ -645,8 +645,7 @@ extern "C" struct dolphin_context* dolphin_init_from_file(const char* path, stru
     c->backend_cpu = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(c->backend_cpu, params.n_threads > 0 ? params.n_threads : 4);
     c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
-    if (!c->backend)
-        c->backend = c->backend_cpu;
+    c->backend = core_cpu_backend::gpu_or_cpu(c->backend, c->backend_cpu);
     c->compute_meta.resize(ggml_tensor_overhead() * 16384 + ggml_graph_overhead_custom(16384, false));
     if (!load(c->model, path, c->backend)) {
         fprintf(stderr, "dolphin: failed to load '%s'\n", path);

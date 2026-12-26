@@ -57,6 +57,7 @@
 
 #pragma once
 
+#include "thread_object.h"
 #include <cmath>
 #include <algorithm>
 #include <cstdint>
@@ -122,7 +123,8 @@ static inline int sample_temp(const float* logits, int vocab, float temperature,
     // Thread-local scratch avoids a heap alloc per decode step (~one
     // malloc per token across all AR backends). The vector persists
     // across calls; we only resize when vocab grows.
-    static thread_local std::vector<double> probs;
+    static thread_local core_tls::object<std::vector<double>> tls_probs;
+    std::vector<double>& probs = *tls_probs;
     if ((int)probs.size() < vocab)
         probs.resize((size_t)vocab);
     double sum = 0.0;

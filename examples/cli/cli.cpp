@@ -632,6 +632,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.diarize_num_speakers = std::stoi(ARGV_NEXT);
     } else if (arg == "--mtsidon-batch-speakers") {
         params.mtsidon_batch_speakers = true;
+    } else if (arg == "--mtsidon-match-input-level" || arg == "--match-input-level") {
+        params.mtsidon_match_input_level = true;
     } else if (arg == "--cache-dir") {
         params.cache_dir = ARGV_NEXT;
     } else if (arg == "--alt") {
@@ -1855,6 +1857,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --mtsidon-batch-speakers [%-7s] MT-Sidon: restore all speakers in one batched "
             "pass (faster, K x activation VRAM; env CRISPASR_MTSIDON_BATCH_SPEAKERS=1)\n",
             params.mtsidon_batch_speakers ? "on" : "off");
+    fprintf(out,
+            "             --mtsidon-match-input-level [%-7s] MT-Sidon: scale tracks to sum to the raw "
+            "input RMS (alias --match-input-level; env CRISPASR_MTSIDON_MATCH_INPUT_LEVEL=1)\n",
+            params.mtsidon_match_input_level ? "on" : "off");
     fprintf(out,
             "             --tts-steps N            [%-7d] diffusion/ODE steps (vibevoice 10-20; irodori 40; "
             "chatterbox/f5/tada)\n",

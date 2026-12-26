@@ -607,7 +607,9 @@ static ggml_cgraph* canary_qwen_build_graph_encoder(canary_qwen_context* ctx, in
     ggml_set_input(mel);
 
     int T = 0;
-    ggml_tensor* cur = core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T);
+    ggml_tensor* cur =
+        core_conformer::build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T, nullptr, nullptr,
+                                         nullptr, core_conformer::fc_cpu_ops(ctx->backend));
 
     ggml_tensor* pos_enc = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, (int)hp.enc_d_model, 2 * T - 1);
     ggml_set_name(pos_enc, "pos_enc");
@@ -617,6 +619,7 @@ static ggml_cgraph* canary_qwen_build_graph_encoder(canary_qwen_context* ctx, in
         (int)hp.enc_d_model, (int)hp.enc_n_heads, (int)hp.enc_head_dim, (int)hp.conv_kernel, kLayerNormEps,
     };
     bp.manual_attn = core_conformer::fc_gpu_manual_attn(ctx->backend);
+    bp.cpu_attn = core_conformer::fc_cpu_ops(ctx->backend);
     for (uint32_t il = 0; il < hp.enc_n_layers; il++) {
         cur = core_conformer::build_block(ctx0, cur, pos_enc, T, m.enc[il], bp);
     }

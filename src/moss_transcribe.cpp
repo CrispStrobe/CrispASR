@@ -14,12 +14,14 @@
 #include "core/win_compat.h"
 
 #include "core/beam_decode.h"
+#include "core/kv_slots.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "crispasr_imatrix.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
+#include "ggml-cpp.h"
 #include "gguf.h"
 
 #include <algorithm>
@@ -663,6 +665,7 @@ static ggml_cgraph* moss_transcribe_build_encoder_xf_graph(moss_transcribe_conte
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Input: hidden states (d, T_enc), conv_out + pos already applied on host.
@@ -913,6 +916,7 @@ static ggml_cgraph* moss_transcribe_build_adapter_graph(moss_transcribe_context*
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     ggml_tensor* enc_out = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d_enc, T_enc);
@@ -974,6 +978,7 @@ static ggml_cgraph* moss_transcribe_build_llm_kv_graph(moss_transcribe_context* 
 
     struct ggml_init_params gparams = {ctx->compute_meta.size(), ctx->compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(gparams);
+    const ggml_context_ptr ctx0_owner(ctx0);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     ggml_tensor* embeds_in = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, d, n_tokens);
@@ -1429,6 +1434,7 @@ static char* moss_transcribe_impl(struct moss_transcribe_context* ctx, const flo
         cfg.vocab_size = vocab;
         cfg.beam_size = ctx->beam_size;
         cfg.prompt_len = n_prompt;
+        core_kv_slots::keep_words(cfg, {ctx->kv_k, ctx->kv_v});
         auto br = core_beam_decode::run_with_probs(ctx, logits, replay, cfg);
         generated = std::move(br.tokens);
         logits = nullptr;
