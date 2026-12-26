@@ -612,6 +612,11 @@ extern "C" struct euphon_vadr_stream* euphon_vadr_stream_new(const struct euphon
     st->backend = core_cpu_backend::init();
     if (!st->backend)
         return nullptr;
+#ifdef __EMSCRIPTEN__
+    // ggml's WebAssembly code cuts off the decimals of 8-bit activations unless told to
+    // round. That moved probabilities by up to 0.04 and some events by 40 ms.
+    ggml_backend_cpu_set_wasm_q8_0_rounding(st->backend, true);
+#endif
 
     // Channels per attention, in the order the graph runs them.
     std::vector<int> channels(model->channel_layers.size(), with_agent ? 2 : 1);
