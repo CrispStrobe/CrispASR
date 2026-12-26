@@ -1,3 +1,47 @@
+## 2026-12-26 — HTDemucs ten times, Piper five times and MeloTTS nearly twice as fast on CPUs without Accelerate
+
+Several models with hand-written CPU code called Accelerate's matrix product on Macs and ran plain loops elsewhere. They now
+share `core/cpu_gemm.h`: Accelerate, or our tiles for AVX-512, AVX2 and NEON, with the bits of the plain loop. One thread
+does 25 to 45 billion multiply-adds per second with it, the loops did 2. 4 vCPUs, whole command, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| HTDemucs Q4_K, stems of 11 s of audio | 120–124 s | 10.8 s |
+| Piper en_US lessac medium, 9 s of speech | 4.3–4.5 s | 0.9 s |
+| MeloTTS en v2, 9 s of speech | 6.0–6.4 s | 3.3–3.4 s |
+
+- **HTDemucs**: with the matrix product alone 18 s and the same samples. Its fused ggml graph is faster still (53 s of audio:
+  54 against 84 s, 0.8 GiB both), so it is the default now without Accelerate. The stems differ from those of the old path by
+  ten 16-bit steps at most (72 dB). `CRISPASR_HTDEMUCS_GGML=0` brings the old path back.
+- **Piper**: 80 % of the time was in the WaveNets of its flow, plain loops on every platform, Macs included. Now they
+  use the tiled convolution (`conv1d_same`): 1.2 to 0.045 s per sentence.
+- **MeloTTS**: 90 % is the vocoder. ggml transposed every input, gathered the taps of every frame and transposed back.
+  `core/cpu_conv1d_op.h` puts our convolution into the graph, which reads the tensors as they are: 2.6 to 1.25 s for 5 s of
+  speech at 44.1 kHz. Piper and OpenVoice 2 use it too (`CRISPASR_PACKED_CONV=0`: ggml's operations).
+- The speech of Piper and MeloTTS differs from before by a few 16-bit steps at most (86 dB).
+- Silero's language detector and parts of F5-TTS and OpenVoice 2 use the matrix product as well; not measured.
+
+## 2026-12-26 — Parakeet twice and Nemotron 3.5 five times as fast on CPUs without Accelerate
+
+The text decoder of both (LSTM and joint network) ran as plain loops wherever Apple's Accelerate is missing, so on every
+Linux and Windows CPU. Its ggml graphs existed, but only Phonon-2 and GPUs used them. Now every CPU with AVX2 and F16C or
+NEON does. 4 vCPUs, whole command, Q4_K, old and new in turns:
+
+| | Before | Now |
+|---|---|---|
+| Parakeet TDT 0.6B v3, 11 s of audio | 1.6–1.8 s | 0.9–1.0 s |
+| Parakeet TDT 0.6B v3, 53 s of audio | 6.4–6.7 s | 2.9–3.6 s |
+| Parakeet, 53 s, encoder in windows | 6.5–7.7 s | 3.1–3.7 s |
+| Nemotron 3.5 ASR 0.6B, 11 s of audio | 3.5 s | 1.0 s |
+| Nemotron 3.5 ASR 0.6B, 53 s of audio | 16.7–17.3 s | 3.0–4.0 s |
+
+- 240 LibriSpeech clips: Parakeet 318 to 118 s, all texts the same. Nemotron 790 to 107 s, 174 and 173 word errors of
+  5233, nine texts differ.
+- `CRISPASR_PARAKEET_GGML_DECODE=0` and `CRISPASR_NEMOTRON_GGML_DECODE=0` bring the loops back.
+- A decoder with one LSTM layer crashed in these graphs: the state of the missing second layer was written to a tensor
+  without memory. `tests/test-rnnt-ggml.cpp` compares the graphs with the formulas, with one layer and with two.
+- **Gemma 4 E2B Q4_K**: packed weights, 11 s of audio 5.8 to 5.1 s, 53 s 29.3 to 24.9 s, the same texts, 0.04 GiB more.
+
 ## 2026-12-26 — VoxCPM2 reads a reference voice about three times as fast on CPUs
 
 The audio encoder keeps the channels contiguous now, like the decoder: 11 s of reference 3.1–4.1 to 1.2 s (4 vCPUs). Its
@@ -15,6 +59,9 @@ strided convolutions are one matrix product each. Largest difference to the sepa
   later under more load), the Mish activation as one operation (flow 460 to 425 ms per step) and the vocoder below.
 - Rounding alone changes Chatterbox's samples: scaling the input of the old Mish by 1 + 1.2e-7 moves the audio as far (14 dB)
   as the new one does (11 dB), with the same distance of the spectra, 0.7 dB. With the F16 file both are 0.07 dB.
+- The packed weights lose no accuracy: fed the same 124 tokens, Chatterbox's logits (spread 3.7) are 0.034 away from those
+  of the same weights in F16 with the old settings and 0.038 with the new ones; the probabilities of the next token
+  differ by 0.86 % and 0.90 %. Read back with Qwen3-ASR: @@CB@@
 - **A CPU taken for a GPU.** Without a GPU, `crispasr_init_gpu_backend()` returns a CPU backend of its own, so
   `backend != backend_cpu` was true and Chatterbox, Nemotron, the Nemotron 3 diarizer, VibeVoice and others took their GPU paths
   unless started with `-ng`. `core_cpu_backend::gpu_or_cpu()` keeps the one CPU backend. Nemotron: same text, no
@@ -114,7 +161,7 @@ and after:
   samples differ by at most one 16-bit step, `CRISPASR_VOXCPM2_VAE_CHANNELS_FIRST=0` for the old order).
 - A take differs from the one the same seed gave before. Both flows amplify rounding: with the old code, scaling
   CosyVoice 3's input by 1 + 2e-7 moves its output by up to 0.7 of 15, as much as the new Mish does.
-- Read back with Qwen3-ASR, old and new: @@READBACK@@
+- @@R2@@
 
 ## 2026-12-26 — CI: a new test no longer starts the speculation and Mac jobs
 

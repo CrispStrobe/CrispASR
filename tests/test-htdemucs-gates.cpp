@@ -27,6 +27,23 @@ TEST_CASE("htdemucs gates: AUTO on a CPU-only host = legacy BLAS, unchanged", "[
     REQUIRE_FALSE(r.gpu_backend);
 }
 
+TEST_CASE("htdemucs gates: AUTO on a CPU without Accelerate = fused graph on the CPU", "[unit][htdemucs]") {
+    const auto at = [](const char* gpu, const char* ggml, const char* fused, bool have_gpu) {
+        return resolve(gpu, ggml, fused, true, have_gpu, /*graph_on_cpu=*/true);
+    };
+    for (const auto r : {at(nullptr, nullptr, nullptr, false), at("0", nullptr, nullptr, true)}) {
+        REQUIRE(r.use_graph);
+        REQUIRE(r.use_fused);
+        REQUIRE_FALSE(r.gpu_backend);
+    }
+    REQUIRE(at(nullptr, nullptr, nullptr, true).gpu_backend);
+    // the variables still choose every other path
+    REQUIRE_FALSE(at(nullptr, "0", nullptr, false).use_graph);
+    REQUIRE_FALSE(at(nullptr, nullptr, "0", false).use_graph);
+    REQUIRE(at(nullptr, "1", nullptr, false).use_graph);
+    REQUIRE_FALSE(at(nullptr, "1", nullptr, false).use_fused);
+}
+
 TEST_CASE("htdemucs gates: GPU=0 opts out even though the CLI defaults use_gpu=true", "[unit][htdemucs]") {
     const auto r = resolve("0", nullptr, nullptr, /*caller_use_gpu=*/true, true);
     REQUIRE_FALSE(r.gpu_backend);

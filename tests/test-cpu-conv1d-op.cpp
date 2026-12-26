@@ -1,0 +1,85 @@
+// core_cpu_conv1d::PackedConvs (the tiled convolution as a graph operation) against ggml's own path on (C, T) tensors.
+
+#include "core/cpu_conv1d_op.h"
+#include "core/ggml_cpu_backend.h"
+#include "ggml-alloc.h"
+#include "ggml-backend.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <random>
+#include <vector>
+
+namespace {
+
+struct shape {
+    int K, C_in, C_out, T, dilation;
+    bool bias;
+};
+
+} // namespace
+
+TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both ends", "[unit][core][cpu_conv1d_op]") {
+    // C_out 48 fills whole tiles, 40 and 20 use narrower vectors, 1 and 29 fall back; T shorter than the kernel's reach
+    for (const shape s : {shape{7, 80, 48, 50, 1, true}, shape{11, 16, 40, 200, 5, true}, shape{3, 32, 20, 33, 3, false},
+                          shape{1, 24, 16, 17, 1, true}, shape{11, 8, 16, 9, 5, true}, shape{7, 16, 1, 64, 1, false},
+                          shape{3, 12, 29, 21, 1, true}})
+        for (const int threads : {1, 3}) {
+            INFO("K " << s.K << " C " << s.C_in << "->" << s.C_out << " T " << s.T << " d " << s.dilation << " threads "
+                      << threads);
+            ggml_backend_t cpu = core_cpu_backend::init(threads);
+            ggml_context* wg = ggml_init({ggml_tensor_overhead() * 4, nullptr, true});
+            ggml_tensor* w = ggml_new_tensor_3d(wg, GGML_TYPE_F16, s.K, s.C_in, s.C_out);
+            ggml_tensor* b = s.bias ? ggml_new_tensor_1d(wg, GGML_TYPE_F32, s.C_out) : nullptr;
+            ggml_backend_buffer_t wbuf = ggml_backend_alloc_ctx_tensors(wg, cpu);
+            std::mt19937 rng(3);
+            std::normal_distribution<float> d;
+            std::vector<ggml_fp16_t> wv((size_t)ggml_nelements(w));
+            for (auto& v : wv)
+                v = ggml_fp32_to_fp16(d(rng));
+            ggml_backend_tensor_set(w, wv.data(), 0, ggml_nbytes(w));
+            std::vector<float> bv((size_t)s.C_out), xv((size_t)s.C_in * s.T);
+            for (float& v : bv)
+                v = d(rng);
+            for (float& v : xv)
+                v = d(rng);
+            if (b)
+                ggml_backend_tensor_set(b, bv.data(), 0, ggml_nbytes(b));
+
+            std::vector<float> result[2];
+            for (const bool packed : {false, true}) {
+                core_cpu_conv1d::PackedConvs convs;
+                convs.on_cpu = packed;
+                ggml_context* g = ggml_init({ggml_tensor_overhead() * 64 + ggml_graph_overhead(), nullptr, true});
+                ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, s.C_in, s.T);
+                ggml_set_input(x);
+                ggml_tensor* y = convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
+                const bool simd = core_cpu_conv1d::best_isa() != core_cpu_conv1d::Isa::scalar && s.C_out % 4 == 0;
+                if (!packed || s.C_out % 4 != 0)
+                    CHECK(y->op != GGML_OP_CUSTOM);
+                else if (simd && s.C_out % 8 == 0)
+                    CHECK(y->op == GGML_OP_CUSTOM);
+                REQUIRE(y->ne[0] == s.C_out);
+                REQUIRE(y->ne[1] == s.T);
+                ggml_cgraph* gf = ggml_new_graph(g);
+                ggml_build_forward_expand(gf, y);
+                ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(cpu));
+                REQUIRE(ggml_gallocr_alloc_graph(alloc, gf));
+                ggml_backend_tensor_set(x, xv.data(), 0, ggml_nbytes(x));
+                REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+                result[packed].resize((size_t)ggml_nelements(y));
+                ggml_backend_tensor_get(y, result[packed].data(), 0, ggml_nbytes(y));
+                ggml_gallocr_free(alloc);
+                ggml_free(g);
+            }
+            float worst = 0;
+            for (size_t i = 0; i < result[0].size(); i++)
+                worst = std::max(worst, std::fabs(result[0][i] - result[1][i]));
+            CHECK(worst < 1e-4f); // of sums around 10 to 30
+            ggml_backend_buffer_free(wbuf);
+            ggml_free(wg);
+            ggml_backend_free(cpu);
+        }
+}

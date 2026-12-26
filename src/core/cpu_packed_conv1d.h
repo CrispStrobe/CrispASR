@@ -74,6 +74,18 @@ inline bool isa_available(Isa isa) {
     return false;
 }
 
+// AVX-512F and NEON on ARM64 always have the instruction, AVX2 is a separate feature from FMA.
+inline bool fused_available(Isa isa) {
+#if CRISPASR_CPU_PACKED_CONV1D_X86
+    return isa == Isa::avx512f || (isa == Isa::avx2 && __builtin_cpu_supports("fma"));
+#elif defined(__aarch64__)
+    return isa == Isa::neon;
+#else
+    (void)isa;
+    return false;
+#endif
+}
+
 inline Isa best_isa() {
     static const Isa isa = [] {
 #if CRISPASR_CPU_PACKED_CONV1D_X86
@@ -122,6 +134,8 @@ struct PackedConv1d {
     int left_padding = 0;
     int width = 1;
     Isa isa = Isa::scalar;
+    // Fused multiply-add: faster and rounded once less, but no longer the bits of the scalar loop. See use_fused().
+    bool fused = false;
     std::vector<float> weights; // [OC_block][K][IC][lane]
     std::vector<float> bias;    // [OC]
 
@@ -162,6 +176,9 @@ struct PackedConv1d {
         }
         return true;
     }
+
+    // For callers that do not need the same bits on every CPU.
+    void use_fused() { fused = fused_available(isa); }
 
     bool valid() const {
         return kernel > 0 && input_channels > 0 && output_channels > 0 && dilation > 0 && left_padding >= 0 &&
@@ -257,7 +274,18 @@ CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void run_scalar_rows(const PackedC
 // flight hide the latency of the additions, and each weight is loaded once for all frames. Taps [k0, k1) must lie
 // within the input for all frames from t on.
 #if CRISPASR_CPU_PACKED_CONV1D_NEON
-template <int NB, int NT, class InputTransform, class OutputTransform>
+template <bool Fused>
+CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline float32x4_t add_product_neon(float32x4_t sum, float32x4_t w,
+                                                                           float32x4_t x) {
+    CRISPASR_CPU_PACKED_CONV1D_CLANG_NO_CONTRACT
+#if defined(__aarch64__)
+    if constexpr (Fused)
+        return vfmaq_f32(sum, w, x);
+#endif
+    return vaddq_f32(sum, vmulq_f32(w, x));
+}
+
+template <bool Fused, int NB, int NT, class InputTransform, class OutputTransform>
 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_neon(const PackedConv1d& conv, const float* input,
                                                              float* output, int t, int block, int k0, int k1,
                                                              InputTransform input_transform,
@@ -287,7 +315,7 @@ CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_neon(const PackedConv1d&
                 const float32x4_t x = vdupq_n_f32(input_transform(in[r * ic_n + ic]));
                 CRISPASR_CPU_PACKED_CONV1D_UNROLL
                 for (int j = 0; j < NB; ++j)
-                    acc[r][j] = vaddq_f32(acc[r][j], vmulq_f32(w[j], x));
+                    acc[r][j] = add_product_neon<Fused>(acc[r][j], w[j], x);
             }
         }
     }
@@ -304,7 +332,7 @@ CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_neon(const PackedConv1d&
 }
 
 // The tiles for run_tiled(). Together with the weights and a product they fit the registers.
-struct NeonTile {
+template <bool Fused> struct NeonTile {
 #if defined(__aarch64__)
     static constexpr int blocks = 4, frames = 4;
 #else
@@ -313,21 +341,21 @@ struct NeonTile {
     template <int NB, int NT, class InputTransform, class OutputTransform>
     static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
                     InputTransform input_transform, OutputTransform output_transform) {
-        tile_neon<NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
+        tile_neon<Fused, NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
     }
 };
 #endif
 
 #if CRISPASR_CPU_PACKED_CONV1D_X86
 #if defined(__clang__)
-#define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 __attribute__((target("avx2")))
+#define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 __attribute__((target("avx2,fma")))
 #define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 __attribute__((target("avx512f")))
 #else
-#define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 __attribute__((target("avx2")))
+#define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 __attribute__((target("avx2,fma")))
 #define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 __attribute__((target("avx512f")))
 #endif
 
-template <int NB, int NT, class InputTransform, class OutputTransform>
+template <bool Fused, int NB, int NT, class InputTransform, class OutputTransform>
 CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_avx2(
     const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
     InputTransform input_transform, OutputTransform output_transform) {
@@ -356,7 +384,10 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT in
                 const __m256 x = _mm256_set1_ps(input_transform(in[r * ic_n + ic]));
                 CRISPASR_CPU_PACKED_CONV1D_UNROLL
                 for (int j = 0; j < NB; ++j)
-                    acc[r][j] = _mm256_add_ps(acc[r][j], _mm256_mul_ps(w[j], x));
+                    if constexpr (Fused)
+                        acc[r][j] = _mm256_fmadd_ps(w[j], x, acc[r][j]);
+                    else
+                        acc[r][j] = _mm256_add_ps(acc[r][j], _mm256_mul_ps(w[j], x));
             }
         }
     }
@@ -373,16 +404,16 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT in
 }
 
 // The tiles for run_tiled(). Together with the weights and a product they fit the registers.
-struct Avx2Tile {
+template <bool Fused> struct Avx2Tile {
     static constexpr int blocks = 2, frames = 5;
     template <int NB, int NT, class InputTransform, class OutputTransform>
     static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
                     InputTransform input_transform, OutputTransform output_transform) {
-        tile_avx2<NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
+        tile_avx2<Fused, NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
     }
 };
 
-template <int NB, int NT, class InputTransform, class OutputTransform>
+template <bool Fused, int NB, int NT, class InputTransform, class OutputTransform>
 CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_avx512(
     const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
     InputTransform input_transform, OutputTransform output_transform) {
@@ -411,7 +442,10 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT 
                 const __m512 x = _mm512_set1_ps(input_transform(in[r * ic_n + ic]));
                 CRISPASR_CPU_PACKED_CONV1D_UNROLL
                 for (int j = 0; j < NB; ++j)
-                    acc[r][j] = _mm512_add_ps(acc[r][j], _mm512_mul_ps(w[j], x));
+                    if constexpr (Fused)
+                        acc[r][j] = _mm512_fmadd_ps(w[j], x, acc[r][j]);
+                    else
+                        acc[r][j] = _mm512_add_ps(acc[r][j], _mm512_mul_ps(w[j], x));
             }
         }
     }
@@ -428,12 +462,12 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT 
 }
 
 // The tiles for run_tiled(). Together with the weights and a product they fit the registers.
-struct Avx512Tile {
+template <bool Fused> struct Avx512Tile {
     static constexpr int blocks = 3, frames = 8;
     template <int NB, int NT, class InputTransform, class OutputTransform>
     static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
                     InputTransform input_transform, OutputTransform output_transform) {
-        tile_avx512<NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
+        tile_avx512<Fused, NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
     }
 };
 #endif
@@ -493,27 +527,41 @@ inline void PackedConv1d::run_rows(const float* input, float* output, int frames
                                    InputTransform input_transform, OutputTransform output_transform) const {
     assert(valid());
     assert(input && output && frames >= 0 && begin >= 0 && begin <= end && end <= frames);
+    const auto tiles = [&](auto tile) {
+        detail::run_tiled<decltype(tile)>(*this, input, output, frames, begin, end, input_transform, output_transform);
+    };
     switch (isa) {
 #if CRISPASR_CPU_PACKED_CONV1D_X86
     case Isa::avx512f:
-        detail::run_tiled<detail::Avx512Tile>(*this, input, output, frames, begin, end, input_transform,
-                                              output_transform);
+        fused ? tiles(detail::Avx512Tile<true>{}) : tiles(detail::Avx512Tile<false>{});
         return;
     case Isa::avx2:
-        detail::run_tiled<detail::Avx2Tile>(*this, input, output, frames, begin, end, input_transform,
-                                            output_transform);
+        fused ? tiles(detail::Avx2Tile<true>{}) : tiles(detail::Avx2Tile<false>{});
         return;
 #endif
 #if CRISPASR_CPU_PACKED_CONV1D_NEON
     case Isa::neon:
-        detail::run_tiled<detail::NeonTile>(*this, input, output, frames, begin, end, input_transform,
-                                            output_transform);
+        fused ? tiles(detail::NeonTile<true>{}) : tiles(detail::NeonTile<false>{});
         return;
 #endif
     default:
         detail::run_scalar_rows(*this, input, output, frames, begin, end, input_transform, output_transform);
         return;
     }
+}
+
+// A convolution whose weights are used once: "same" padding, input and output [T][C], weights [OC][IC][K].
+inline bool conv1d_same(const float* input, float* output, int frames, const float* weights, const float* bias,
+                        int kernel_size, int n_input_channels, int n_output_channels, int dilation, int n_threads) {
+    PackedConv1d conv;
+    if (!conv.reset(weights, bias, kernel_size, n_input_channels, n_output_channels, dilation,
+                    (kernel_size - 1) * dilation / 2))
+        return false;
+    // 4M multiply-adds are worth a thread
+    core_parallel::for_each_chunk_work(frames, n_threads, (uint64_t)kernel_size * n_input_channels * n_output_channels,
+                                       1u << 22,
+                                       [&](int begin, int end) { conv.run_rows(input, output, frames, begin, end); });
+    return true;
 }
 
 } // namespace core_cpu_conv1d

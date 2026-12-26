@@ -45,16 +45,15 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_gemm.h"
 static bool melotts_use_scalar() {
-    static int v = -1;
-    if (v < 0)
-        v = (crispasr_env::get("CRISPASR_MELOTTS_FORCE_SCALAR") != nullptr) ? 1 : 0;
-    return v != 0;
+    static const bool force_scalar =
+        !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_MELOTTS_FORCE_SCALAR") != nullptr;
+    return force_scalar;
 }
-#endif
 
 // ===========================================================================
 // Bench instrumentation — `MELOTTS_BENCH=1` for per-stage timings.
@@ -888,6 +887,7 @@ struct melotts_weights {
 // ── Context ───────────────────────────────────────────────────────
 
 struct melotts_context {
+    core_cpu_conv1d::PackedConvs convs;
     melotts_hparams hp;
     melotts_weights w;
     melotts_g2p g2p;
@@ -1019,16 +1019,6 @@ static ggml_tensor* layer_norm(ggml_context* ctx, ggml_tensor* x, ggml_tensor* g
 
 // ── Conv1d channels-first helper ──────────────────────────────────
 
-static ggml_tensor* conv1d_cf(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride = 1,
-                              int pad = 0, int dilation = 1) {
-    ggml_tensor* xT = ggml_cont(ctx, ggml_transpose(ctx, x));
-    ggml_tensor* y = ggml_conv_1d(ctx, w, xT, stride, pad, dilation);
-    y = ggml_cont(ctx, ggml_transpose(ctx, y));
-    if (b)
-        y = ggml_add(ctx, y, b);
-    return y;
-}
-
 // ── CPU attention with relative position bias ─────────────────────
 // Identical to piper_tts.cpp but extracted for reuse.
 
@@ -1036,7 +1026,7 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
                                            const melotts_enc_layer& layer, int C, int T, int H, int D,
                                            int W, // W=window_size(4)
                                            const float* spk_cond, int spk_dim, int cond_layer_idx, int cur_layer,
-                                           std::vector<float>& out) {
+                                           std::vector<float>& out, int n_threads) {
     // 1. Linear projections via 1x1 conv weights
     std::vector<float> wq, bq, wk, bk, wv, bv;
     read_tensor_f32(layer.conv_q_w, wq);
@@ -1061,17 +1051,13 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
     }
 
     std::vector<float> Q(C * T), K(C * T), V(C * T);
-#if defined(HAVE_ACCELERATE)
     if (!melotts_use_scalar()) {
         // Q/K/V[T,C] = x_in[T,C] @ w^T[C,C] + bias[C]
         // Weight layout: w[ci + co*C] = column-major [C_in × C_out].
         // CblasTrans on B makes BLAS read w as row-major [C_out × C_in]^T = [C_in × C_out].
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x_in.data(), C, wq.data(), C, 0.0f,
-                    Q.data(), C);
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x_in.data(), C, wk.data(), C, 0.0f,
-                    K.data(), C);
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x_in.data(), C, wv.data(), C, 0.0f,
-                    V.data(), C);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x_in.data(), C, wq.data(), C, Q.data(), C, n_threads);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x_in.data(), C, wk.data(), C, K.data(), C, n_threads);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x_in.data(), C, wv.data(), C, V.data(), C, n_threads);
         for (int t = 0; t < T; t++) {
             for (int c = 0; c < C; c++) {
                 Q[t * C + c] += bq[c];
@@ -1079,9 +1065,7 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
                 V[t * C + c] += bv[c];
             }
         }
-    } else
-#endif
-    {
+    } else {
         for (int t = 0; t < T; t++) {
             for (int co = 0; co < C; co++) {
                 float sq = bq[co], sk = bk[co], sv = bv[co];
@@ -1111,15 +1095,12 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
         int ch_off = h * D;
 
         std::vector<float> scores(T * T);
-#if defined(HAVE_ACCELERATE)
         if (!melotts_use_scalar()) {
             // scores[T,T] = inv_sqrt_d * Q_h[T,D] @ K_h[T,D]^T
             // Q_h has non-contiguous rows (stride C instead of D); lda=C handles this.
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, T, D, inv_sqrt_d, Q.data() + ch_off, C,
-                        K.data() + ch_off, C, 0.0f, scores.data(), T);
-        } else
-#endif
-        {
+            core_cpu_gemm::run(false, true, T, T, D, inv_sqrt_d, Q.data() + ch_off, C, K.data() + ch_off, C,
+                               scores.data(), T, n_threads);
+        } else {
             for (int i = 0; i < T; i++) {
                 for (int j = 0; j < T; j++) {
                     float s = 0;
@@ -1158,11 +1139,10 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
         }
 
         // V accumulation: out_h[T,D] = scores[T,T] @ V_h[T,D] + rel_val_bias
-#if defined(HAVE_ACCELERATE)
         if (!melotts_use_scalar()) {
             std::vector<float> tmp(T * D, 0.0f);
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, T, D, T, 1.0f, scores.data(), T, V.data() + ch_off,
-                        C, 0.0f, tmp.data(), D);
+            core_cpu_gemm::run(false, false, T, D, T, 1.0f, scores.data(), T, V.data() + ch_off, C, tmp.data(), D,
+                               n_threads);
             // Relative value bias — same 2W+1 window
             for (int i = 0; i < T; i++) {
                 int j0 = std::max(0, i - W), j1 = std::min(T, i + W + 1);
@@ -1175,9 +1155,7 @@ static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T
             }
             for (int t = 0; t < T; t++)
                 std::memcpy(out.data() + t * C + ch_off, tmp.data() + t * D, D * sizeof(float));
-        } else
-#endif
-        {
+        } else {
             for (int i = 0; i < T; i++) {
                 for (int d = 0; d < D; d++) {
                     float s = 0;
@@ -1394,7 +1372,7 @@ static void text_encoder_forward(melotts_context* ctx, const std::vector<int>& p
 
         // Attention with relative position bias (CPU)
         std::vector<float> attn_out;
-        cpu_multihead_attention_relpos(x, layer, C, T, H, D, W, nullptr, 0, -1, (int)il, attn_out);
+        cpu_multihead_attention_relpos(x, layer, C, T, H, D, W, nullptr, 0, -1, (int)il, attn_out, ctx->n_threads);
 
         // Output projection
         std::vector<float> o;
@@ -1417,9 +1395,9 @@ static void text_encoder_forward(melotts_context* ctx, const std::vector<int>& p
             ggml_set_name(x_in, "ffn_in");
             ggml_set_input(x_in);
 
-            ggml_tensor* ff = conv1d_cf(gc, x_in, layer.ffn_c1_w, layer.ffn_c1_b, 1, ffn_pad, 1);
+            ggml_tensor* ff = ctx->convs.conv1d(gc, x_in, layer.ffn_c1_w, layer.ffn_c1_b, ffn_pad, 1);
             ff = ggml_relu(gc, ff);
-            ff = conv1d_cf(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, 1, ffn_pad, 1);
+            ff = ctx->convs.conv1d(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, ffn_pad, 1);
 
             ggml_cgraph* gf = ggml_new_graph_custom(gc, 1024, false);
             ggml_build_forward_expand(gf, ff);
@@ -1452,7 +1430,7 @@ static void text_encoder_forward(melotts_context* ctx, const std::vector<int>& p
         ggml_set_name(x_in, "proj_in");
         ggml_set_input(x_in);
 
-        ggml_tensor* proj = conv1d_cf(gc, x_in, w.proj_w, w.proj_b);
+        ggml_tensor* proj = ctx->convs.conv1d(gc, x_in, w.proj_w, w.proj_b);
 
         ggml_cgraph* gf = ggml_new_graph_custom(gc, 256, false);
         ggml_build_forward_expand(gf, proj);
@@ -1860,13 +1838,13 @@ static void dp_forward(melotts_context* ctx,
         ggml_set_name(x_in, "dp_in");
         ggml_set_input(x_in);
 
-        ggml_tensor* h = conv1d_cf(gc, x_in, w.dp_conv1_w, w.dp_conv1_b, 1, 1, 1);
+        ggml_tensor* h = ctx->convs.conv1d(gc, x_in, w.dp_conv1_w, w.dp_conv1_b, 1, 1);
         h = ggml_relu(gc, h);
         h = layer_norm(gc, h, w.dp_norm1_g, w.dp_norm1_b);
-        h = conv1d_cf(gc, h, w.dp_conv2_w, w.dp_conv2_b, 1, 1, 1);
+        h = ctx->convs.conv1d(gc, h, w.dp_conv2_w, w.dp_conv2_b, 1, 1);
         h = ggml_relu(gc, h);
         h = layer_norm(gc, h, w.dp_norm2_g, w.dp_norm2_b);
-        h = conv1d_cf(gc, h, w.dp_proj_w, w.dp_proj_b);
+        h = ctx->convs.conv1d(gc, h, w.dp_proj_w, w.dp_proj_b);
 
         ggml_cgraph* gf = ggml_new_graph_custom(gc, 1024, false);
         ggml_build_forward_expand(gf, h);
@@ -1956,7 +1934,7 @@ static void transformer_coupling_forward(melotts_context* ctx, const melotts_flo
 
         // Attention
         std::vector<float> attn_out;
-        cpu_multihead_attention_relpos(x, layer, hidden, T, H, D, W, nullptr, 0, -1, il, attn_out);
+        cpu_multihead_attention_relpos(x, layer, hidden, T, H, D, W, nullptr, 0, -1, il, attn_out, ctx->n_threads);
 
         std::vector<float> o;
         cpu_conv1x1(attn_out, layer.conv_o_w, layer.conv_o_b, hidden, hidden, T, o);
@@ -1974,9 +1952,9 @@ static void transformer_coupling_forward(melotts_context* ctx, const melotts_flo
             ggml_set_name(x_t, "tf_ffn_in");
             ggml_set_input(x_t);
 
-            ggml_tensor* ff = conv1d_cf(gc, x_t, layer.ffn_c1_w, layer.ffn_c1_b, 1, ffn_pad, 1);
+            ggml_tensor* ff = ctx->convs.conv1d(gc, x_t, layer.ffn_c1_w, layer.ffn_c1_b, ffn_pad, 1);
             ff = ggml_relu(gc, ff);
-            ff = conv1d_cf(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, 1, ffn_pad, 1);
+            ff = ctx->convs.conv1d(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, ffn_pad, 1);
 
             ggml_cgraph* gf = ggml_new_graph_custom(gc, 1024, false);
             ggml_build_forward_expand(gf, ff);
@@ -2102,14 +2080,14 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
     }
 
     // conv_pre
-    ggml_tensor* x = conv1d_cf(gc, x_input, w.dec_conv_pre_w, w.dec_conv_pre_b, 1, 3, 1);
+    ggml_tensor* x = ctx->convs.conv1d(gc, x_input, w.dec_conv_pre_w, w.dec_conv_pre_b, 3, 1);
 
     // Speaker conditioning: x += cond(g)
     // dec.cond is Conv1d(gin, upsample_initial_ch, 1) — 1x1 conv on (gin,1)
     if (g_input && w.dec_cond_w) {
-        // Reshape g to (gin, 1) for conv1d_cf
+        // Reshape g to (gin, 1) for the convolution
         ggml_tensor* g_2d = ggml_reshape_2d(gc, g_input, gin, 1);
-        ggml_tensor* g_proj = conv1d_cf(gc, g_2d, w.dec_cond_w, w.dec_cond_b);
+        ggml_tensor* g_proj = ctx->convs.conv1d(gc, g_2d, w.dec_cond_w, w.dec_cond_b);
         // g_proj is (upsample_initial_channel, 1) — broadcast add over T
         x = ggml_add(gc, x, g_proj);
     }
@@ -2146,9 +2124,9 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
                 int d = (int)hp.resblock_dilations[ri][0];
                 int p = (rk * d - d) / 2;
                 ggml_tensor* yt = ggml_leaky_relu(gc, y, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv1_0_w, rb.conv1_0_b, 1, p, d);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv1_0_w, rb.conv1_0_b, p, d);
                 yt = ggml_leaky_relu(gc, yt, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv2_0_w, rb.conv2_0_b, 1, (rk - 1) / 2, 1);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv2_0_w, rb.conv2_0_b, (rk - 1) / 2, 1);
                 y = ggml_add(gc, y, yt);
             }
             // Pair 1: dilation=3
@@ -2156,9 +2134,9 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
                 int d = (int)hp.resblock_dilations[ri][1];
                 int p = (rk * d - d) / 2;
                 ggml_tensor* yt = ggml_leaky_relu(gc, y, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv1_1_w, rb.conv1_1_b, 1, p, d);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv1_1_w, rb.conv1_1_b, p, d);
                 yt = ggml_leaky_relu(gc, yt, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv2_1_w, rb.conv2_1_b, 1, (rk - 1) / 2, 1);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv2_1_w, rb.conv2_1_b, (rk - 1) / 2, 1);
                 y = ggml_add(gc, y, yt);
             }
             // Pair 2: dilation=5
@@ -2166,9 +2144,9 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
                 int d = (int)hp.resblock_dilations[ri][2];
                 int p = (rk * d - d) / 2;
                 ggml_tensor* yt = ggml_leaky_relu(gc, y, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv1_2_w, rb.conv1_2_b, 1, p, d);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv1_2_w, rb.conv1_2_b, p, d);
                 yt = ggml_leaky_relu(gc, yt, 0.1f, false);
-                yt = conv1d_cf(gc, yt, rb.conv2_2_w, rb.conv2_2_b, 1, (rk - 1) / 2, 1);
+                yt = ctx->convs.conv1d(gc, yt, rb.conv2_2_w, rb.conv2_2_b, (rk - 1) / 2, 1);
                 y = ggml_add(gc, y, yt);
             }
 
@@ -2190,7 +2168,7 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
         ggml_set_output(before_post);
         ggml_set_output(post_activation);
     }
-    x = conv1d_cf(gc, x, w.dec_conv_post_w, nullptr, 1, 3, 1);
+    x = ctx->convs.conv1d(gc, x, w.dec_conv_post_w, nullptr, 3, 1);
     x = ggml_tanh(gc, x);
 
     // Build and compute
@@ -2207,7 +2185,7 @@ static bool hifigan_decode(melotts_context* ctx, const std::vector<float>& z, co
     if (g_input && !g_vec.empty())
         ggml_backend_tensor_set(g_input, g_vec.data(), 0, gin * sizeof(float));
 
-    ggml_backend_sched_graph_compute(mg.sched, gf);
+    core_sched_prof::compute(mg.sched, gf, "melotts vocoder");
 
     if (!ctx->dump_dir.empty()) {
         const auto backend = ggml_backend_sched_get_tensor_backend(mg.sched, post_activation);
@@ -2780,6 +2758,7 @@ struct melotts_context* melotts_init_from_file(const char* path_model, struct me
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
+    ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
 
     if (!load_weights(ctx, path_model)) {
         melotts_free(ctx);

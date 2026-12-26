@@ -649,6 +649,23 @@ catch_discover_tests(test-gpu-backend-pref
     PROPERTIES LABELS "unit"
 )
 
+# The transducer decoder's graphs (Parakeet, Nemotron) against the plain formulas.
+add_executable(test-rnnt-ggml
+    test-rnnt-ggml.cpp
+)
+target_include_directories(test-rnnt-ggml PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-rnnt-ggml PRIVATE
+    Catch2::Catch2WithMain
+    ggml
+)
+catch_discover_tests(test-rnnt-ggml
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # Regression guard for polyphase resampler gain compensation.
 add_executable(test-audio-resample
     test-audio-resample.cpp
@@ -8169,6 +8186,29 @@ target_link_libraries(test-packed-linear PRIVATE Catch2::Catch2WithMain Threads:
 catch_discover_tests(test-packed-linear
     TEST_SPEC "[unit][core][packed_linear]"
     PROPERTIES LABELS "unit;core;gigaam"
+)
+
+# ─── test-cpu-gemm — core_cpu_gemm against the plain loop, bit for bit (no
+# contraction in this file, as above). No model required.
+if (NOT MSVC)
+    set_source_files_properties(test-cpu-gemm.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+add_executable(test-cpu-gemm test-cpu-gemm.cpp)
+target_include_directories(test-cpu-gemm PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-gemm PRIVATE Catch2::Catch2WithMain Threads::Threads)
+catch_discover_tests(test-cpu-gemm
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
+# ─── test-cpu-conv1d-op — the tiled Conv1d as a graph operation against
+# ggml's own path. No model required.
+add_executable(test-cpu-conv1d-op test-cpu-conv1d-op.cpp)
+target_include_directories(test-cpu-conv1d-op PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-conv1d-op PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-conv1d-op
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
 )
 
 # ─── test-gpu-plugin-hint — GPU plugin load-failure advice wording (#606) ────

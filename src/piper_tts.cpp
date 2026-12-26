@@ -24,6 +24,7 @@
 
 #include "core/conv.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
+#include "core/cpu_packed_conv1d.h"
 #include "core/g2p_de.h"
 #include "core/g2p_en.h"
 #include "core/g2p_es.h"
@@ -51,16 +52,15 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
-#if defined(HAVE_ACCELERATE)
-#include <Accelerate/Accelerate.h>
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_gemm.h"
 static bool piper_use_scalar() {
-    static int v = -1;
-    if (v < 0)
-        v = (crispasr_env::get("CRISPASR_PIPER_FORCE_SCALAR") != nullptr) ? 1 : 0;
-    return v != 0;
+    static const bool force_scalar =
+        !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_PIPER_FORCE_SCALAR") != nullptr;
+    return force_scalar;
 }
-#endif
 
 // ===========================================================================
 // Bench instrumentation — `PIPER_TTS_BENCH=1` for per-stage timings.
@@ -590,6 +590,7 @@ struct piper_weights {
 // ── Context ────────────────────────────────────────────────────────
 
 struct piper_tts_context {
+    core_cpu_conv1d::PackedConvs convs;
     piper_hparams hp;
     piper_weights w;
     std::vector<phoneme_map_entry> pmap;
@@ -755,26 +756,15 @@ static ggml_tensor* layer_norm(ggml_context* ctx, ggml_tensor* x, ggml_tensor* g
 // Input:  x (C_in, T), w (K, C_in, C_out) [ggml layout], b (C_out,)
 // Output: (C_out, T_out) where T_out depends on padding.
 
-static ggml_tensor* conv1d_cf(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride = 1,
-                              int pad = 0, int dilation = 1) {
-    // ggml_conv_1d expects (T, C_in) input; our x is (C_in, T)
-    ggml_tensor* xT = ggml_cont(ctx, ggml_transpose(ctx, x));         // (T, C_in)
-    ggml_tensor* y = ggml_conv_1d(ctx, w, xT, stride, pad, dilation); // (T_out, C_out)
-    y = ggml_cont(ctx, ggml_transpose(ctx, y));                       // (C_out, T_out)
-    if (b) {
-        y = ggml_add(ctx, y, b);
-    }
-    return y;
-}
-
 // ── CPU attention with windowed relative position bias ─────────────
 // VITS uses relative position embeddings (window_size=4 → 9 positions).
 // All data layout: [t * C + c] for (C, T) tensors (channel-major per timestep).
 
-static void cpu_multihead_attention_relpos(
-    const std::vector<float>& x,                                     // (C, T) input
-    const piper_enc_layer& layer, int C, int T, int H, int D, int W, // W = window_size
-    std::vector<float>& out) // (C, T) output (attention result before output proj)
+static void cpu_multihead_attention_relpos(const std::vector<float>& x, // (C, T) input
+                                           const piper_enc_layer& layer, int C, int T, int H, int D,
+                                           int W, // W = window_size
+                                           std::vector<float>& out,
+                                           int n_threads) // (C, T) output (attention result before output proj)
 {
     // 1. Linear projections via 1x1 conv weights
     std::vector<float> wq, bq, wk, bk, wv, bv;
@@ -787,16 +777,12 @@ static void cpu_multihead_attention_relpos(
 
     // Q, K, V: (C, T) via 1x1 conv. ne=[1,C,C] → flat[ci + co*C]
     std::vector<float> Q(C * T), K(C * T), V(C * T);
-#if defined(HAVE_ACCELERATE)
     if (!piper_use_scalar()) {
         // Q/K/V[T,C] = x[T,C] @ w^T[C,C] + bias[C]
         // Weight layout: w[ci + co*C] = column-major; CblasTrans reads as [C_in × C_out].
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x.data(), C, wq.data(), C, 0.0f, Q.data(),
-                    C);
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x.data(), C, wk.data(), C, 0.0f, K.data(),
-                    C);
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, C, C, 1.0f, x.data(), C, wv.data(), C, 0.0f, V.data(),
-                    C);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x.data(), C, wq.data(), C, Q.data(), C, n_threads);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x.data(), C, wk.data(), C, K.data(), C, n_threads);
+        core_cpu_gemm::run(false, true, T, C, C, 1.0f, x.data(), C, wv.data(), C, V.data(), C, n_threads);
         for (int t = 0; t < T; t++) {
             for (int c = 0; c < C; c++) {
                 Q[t * C + c] += bq[c];
@@ -804,9 +790,7 @@ static void cpu_multihead_attention_relpos(
                 V[t * C + c] += bv[c];
             }
         }
-    } else
-#endif
-    {
+    } else {
         for (int t = 0; t < T; t++) {
             for (int co = 0; co < C; co++) {
                 float sq = bq[co], sk = bk[co], sv = bv[co];
@@ -842,13 +826,10 @@ static void cpu_multihead_attention_relpos(
 
         // 3a. Attention scores: Q_h@K_h^T / sqrt(D) + relative key bias
         std::vector<float> scores(T * T);
-#if defined(HAVE_ACCELERATE)
         if (!piper_use_scalar()) {
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, T, T, D, inv_sqrt_d, Q.data() + ch_off, C,
-                        K.data() + ch_off, C, 0.0f, scores.data(), T);
-        } else
-#endif
-        {
+            core_cpu_gemm::run(false, true, T, T, D, inv_sqrt_d, Q.data() + ch_off, C, K.data() + ch_off, C,
+                               scores.data(), T, n_threads);
+        } else {
             for (int i = 0; i < T; i++) {
                 for (int j = 0; j < T; j++) {
                     float s = 0;
@@ -888,11 +869,10 @@ static void cpu_multihead_attention_relpos(
         }
 
         // 3c. V accumulation + relative value bias
-#if defined(HAVE_ACCELERATE)
         if (!piper_use_scalar()) {
             std::vector<float> tmp(T * D, 0.0f);
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, T, D, T, 1.0f, scores.data(), T, V.data() + ch_off,
-                        C, 0.0f, tmp.data(), D);
+            core_cpu_gemm::run(false, false, T, D, T, 1.0f, scores.data(), T, V.data() + ch_off, C, tmp.data(), D,
+                               n_threads);
             for (int i = 0; i < T; i++) {
                 int j0 = std::max(0, i - W), j1 = std::min(T, i + W + 1);
                 for (int j = j0; j < j1; j++) {
@@ -904,9 +884,7 @@ static void cpu_multihead_attention_relpos(
             }
             for (int t = 0; t < T; t++)
                 std::memcpy(out.data() + t * C + ch_off, tmp.data() + t * D, D * sizeof(float));
-        } else
-#endif
-        {
+        } else {
             for (int i = 0; i < T; i++) {
                 for (int d = 0; d < D; d++) {
                     float s = 0;
@@ -1014,7 +992,7 @@ static void text_encoder_forward(piper_tts_context* ctx, const std::vector<int64
 
         // Attention with relative position bias (CPU)
         std::vector<float> attn_out;
-        cpu_multihead_attention_relpos(x, layer, C, T, H, D, W, attn_out);
+        cpu_multihead_attention_relpos(x, layer, C, T, H, D, W, attn_out, ctx->n_threads);
 
         // Output projection (1x1 conv)
         std::vector<float> o;
@@ -1040,9 +1018,9 @@ static void text_encoder_forward(piper_tts_context* ctx, const std::vector<int64
             ggml_set_name(x_in, "ffn_in");
             ggml_set_input(x_in);
 
-            ggml_tensor* ff = conv1d_cf(gc, x_in, layer.ffn_c1_w, layer.ffn_c1_b, 1, 1, 1);
+            ggml_tensor* ff = ctx->convs.conv1d(gc, x_in, layer.ffn_c1_w, layer.ffn_c1_b, 1, 1);
             ff = ggml_relu(gc, ff);
-            ff = conv1d_cf(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, 1, 1, 1);
+            ff = ctx->convs.conv1d(gc, ff, layer.ffn_c2_w, layer.ffn_c2_b, 1, 1);
 
             ggml_cgraph* gf = ggml_new_graph_custom(gc, 1024, false);
             ggml_build_forward_expand(gf, ff);
@@ -1083,7 +1061,7 @@ static void text_encoder_forward(piper_tts_context* ctx, const std::vector<int64
         ggml_set_name(x_in, "proj_in");
         ggml_set_input(x_in);
 
-        ggml_tensor* proj = conv1d_cf(gc, x_in, w.proj_w, w.proj_b);
+        ggml_tensor* proj = ctx->convs.conv1d(gc, x_in, w.proj_w, w.proj_b);
 
         ggml_cgraph* gf = ggml_new_graph_custom(gc, 256, false);
         ggml_build_forward_expand(gf, proj);
@@ -1481,16 +1459,8 @@ static void sdp_forward(piper_tts_context* ctx,
     read_tensor_f32(w.dp_pre_b, b_pre2);
 
     // 1x1 conv: dp.pre on h_enc → h
-    std::vector<float> h(C * T, 0.0f);
-    for (int t = 0; t < T; t++) {
-        for (int co = 0; co < C; co++) {
-            float s = b_pre2[co];
-            for (int ci = 0; ci < C; ci++) {
-                s += h_enc[t * C + ci] * w_pre2[ci + co * C];
-            }
-            h[t * C + co] = s;
-        }
-    }
+    std::vector<float> h((size_t)C * T);
+    core_cpu_conv1d::conv1d_same(h_enc.data(), h.data(), T, w_pre2.data(), b_pre2.data(), 1, C, C, 1, ctx->n_threads);
     dump_stage(ctx, "sdp_pre", h.data(), h.size());
 
     // 2. DDSConv conditioning
@@ -1503,16 +1473,9 @@ static void sdp_forward(piper_tts_context* ctx,
     read_tensor_f32(w.dp_proj_w, w_proj2);
     read_tensor_f32(w.dp_proj_b, b_proj2);
 
-    std::vector<float> h_cond(C * T, 0.0f);
-    for (int t = 0; t < T; t++) {
-        for (int co = 0; co < C; co++) {
-            float s = b_proj2[co];
-            for (int ci = 0; ci < C; ci++) {
-                s += h_dds[t * C + ci] * w_proj2[ci + co * C];
-            }
-            h_cond[t * C + co] = s;
-        }
-    }
+    std::vector<float> h_cond((size_t)C * T);
+    core_cpu_conv1d::conv1d_same(h_dds.data(), h_cond.data(), T, w_proj2.data(), b_proj2.data(), 1, C, C, 1,
+                                 ctx->n_threads);
     dump_stage(ctx, "sdp_proj", h_cond.data(), h_cond.size());
 
     if (ctx->verbosity >= 2) {
@@ -1648,7 +1611,6 @@ static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
         const auto& wn = fb.wn[il];
         int K = (int)pctx->hp.wn_kernel_size; // 5
         int dilation = 1;                     // VITS flow uses dilation_rate=1
-        int pad = ((K - 1) * dilation) / 2;   // = 2 for K=5, d=1
 
         // Read in_layer weights
         int in_ch = hidden, out_ch = 2 * hidden;
@@ -1656,41 +1618,22 @@ static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
         read_tensor_f32(wn.in_w, w_in);
         read_tensor_f32(wn.in_b, b_in);
 
-        // Dilated conv: pad input
-        int T_padded = T + 2 * pad;
-        std::vector<float> xp(in_ch * T_padded, 0.0f);
-        for (int t = 0; t < T; t++) {
-            for (int c = 0; c < in_ch; c++) {
-                xp[(t + pad) * in_ch + c] = x[t * in_ch + c];
-            }
-        }
-
-        // Conv with dilation
-        std::vector<float> conv_out(out_ch * T, 0.0f);
-        for (int t = 0; t < T; t++) {
-            for (int oc = 0; oc < out_ch; oc++) {
-                float sum = b_in[oc];
-                for (int k = 0; k < K; k++) {
-                    int ti = t + k * dilation;
-                    for (int ic = 0; ic < in_ch; ic++) {
-                        // Weight layout in ggml: (K, C_in, C_out)
-                        // ggml ne=[K,Cin,Cout]: flat[k + ci*K + co*K*Cin]
-                        sum += xp[ti * in_ch + ic] * w_in[k + ic * K + oc * K * in_ch];
-                    }
-                }
-                conv_out[t * out_ch + oc] = sum;
-            }
-        }
+        // Dilated conv; ggml ne=[K,Cin,Cout]
+        std::vector<float> conv_out((size_t)out_ch * T);
+        core_cpu_conv1d::conv1d_same(x.data(), conv_out.data(), T, w_in.data(), b_in.data(), K, in_ch, out_ch, dilation,
+                                     pctx->n_threads);
 
         // Gated activation: tanh(first half) * sigmoid(second half)
         std::vector<float> gated(hidden * T);
-        for (int t = 0; t < T; t++) {
-            for (int c = 0; c < hidden; c++) {
-                float a = tanhf(conv_out[t * out_ch + c]);
-                float b = 1.0f / (1.0f + expf(-conv_out[t * out_ch + hidden + c]));
-                gated[t * hidden + c] = a * b;
+        core_parallel::for_each_chunk_work(T, pctx->n_threads, (uint64_t)hidden * 16, 65536, [&](int t0, int t1) {
+            for (int t = t0; t < t1; t++) {
+                for (int c = 0; c < hidden; c++) {
+                    float a = tanhf(conv_out[t * out_ch + c]);
+                    float b = 1.0f / (1.0f + expf(-conv_out[t * out_ch + hidden + c]));
+                    gated[t * hidden + c] = a * b;
+                }
             }
-        }
+        });
 
         // Res+skip layer: 1x1 conv
         int res_skip_out_ch = (int)wn.res_b->ne[0]; // bias = output channels
@@ -1699,17 +1642,9 @@ static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
         read_tensor_f32(wn.res_w, w_rs);
         read_tensor_f32(wn.res_b, b_rs);
 
-        std::vector<float> rs_out_data(res_skip_out_ch * T, 0.0f);
-        for (int t = 0; t < T; t++) {
-            for (int oc = 0; oc < res_skip_out_ch; oc++) {
-                float sum = b_rs[oc];
-                for (int ic = 0; ic < hidden; ic++) {
-                    // ggml 1x1 conv ne=[1,hidden,rs_out]: flat[ic + oc*hidden]
-                    sum += gated[t * hidden + ic] * w_rs[ic + oc * hidden];
-                }
-                rs_out_data[t * res_skip_out_ch + oc] = sum;
-            }
-        }
+        std::vector<float> rs_out_data((size_t)res_skip_out_ch * T);
+        core_cpu_conv1d::conv1d_same(gated.data(), rs_out_data.data(), T, w_rs.data(), b_rs.data(), 1, hidden,
+                                     res_skip_out_ch, 1, pctx->n_threads);
 
         if (il < n_layers - 1) {
             // Non-last layer: split into residual (hidden) + skip (hidden)
@@ -1768,17 +1703,9 @@ static void flow_inverse(piper_tts_context* pctx,
         read_tensor_f32(fb.pre_w, w_pre);
         read_tensor_f32(fb.pre_b, b_pre);
 
-        std::vector<float> h(hidden * T, 0.0f);
-        for (int t = 0; t < T; t++) {
-            for (int oc = 0; oc < hidden; oc++) {
-                float sum = b_pre[oc];
-                for (int ic = 0; ic < half; ic++) {
-                    // ggml 1x1 conv ne=[1,half,hidden]: flat[ic + oc*half]
-                    sum += z0[t * half + ic] * w_pre[ic + oc * half];
-                }
-                h[t * hidden + oc] = sum;
-            }
-        }
+        std::vector<float> h((size_t)hidden * T);
+        core_cpu_conv1d::conv1d_same(z0.data(), h.data(), T, w_pre.data(), b_pre.data(), 1, half, hidden, 1,
+                                     pctx->n_threads);
 
         // Dump pre conv output
         {
@@ -1814,17 +1741,9 @@ static void flow_inverse(piper_tts_context* pctx,
         read_tensor_f32(fb.post_w, w_post);
         read_tensor_f32(fb.post_b, b_post);
 
-        std::vector<float> m(half * T, 0.0f);
-        for (int t = 0; t < T; t++) {
-            for (int oc = 0; oc < half; oc++) {
-                float sum = b_post[oc];
-                for (int ic = 0; ic < hidden; ic++) {
-                    // ggml 1x1 conv ne=[1,hidden,half]: flat[ic + oc*hidden]
-                    sum += wn_out[t * hidden + ic] * w_post[ic + oc * hidden];
-                }
-                m[t * half + oc] = sum;
-            }
-        }
+        std::vector<float> m((size_t)half * T);
+        core_cpu_conv1d::conv1d_same(wn_out.data(), m.data(), T, w_post.data(), b_post.data(), 1, hidden, half, 1,
+                                     pctx->n_threads);
 
         // Dump flow block m
         {
@@ -1870,7 +1789,7 @@ static bool hifigan_decode(piper_tts_context* pctx,
     ggml_set_input(x_input);
 
     // conv_pre: (inter → upsample_initial_channel, k=7, pad=3)
-    ggml_tensor* x = conv1d_cf(gc, x_input, w.dec_conv_pre_w, w.dec_conv_pre_b, 1, 3, 1);
+    ggml_tensor* x = pctx->convs.conv1d(gc, x_input, w.dec_conv_pre_w, w.dec_conv_pre_b, 3, 1);
 
     // Probe: conv_pre output
     ggml_tensor* probe_conv_pre = ggml_cont(gc, x);
@@ -1911,11 +1830,11 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
             // ResBlock: two sub-blocks, each with LeakyReLU → dilated conv → residual
             ggml_tensor* y1 = ggml_leaky_relu(gc, x, 0.1f, false);
-            y1 = conv1d_cf(gc, y1, rb.conv0_w, rb.conv0_b, 1, pad0, d0);
+            y1 = pctx->convs.conv1d(gc, y1, rb.conv0_w, rb.conv0_b, pad0, d0);
             y1 = ggml_add(gc, y1, x); // residual after conv0
 
             ggml_tensor* xr = ggml_leaky_relu(gc, y1, 0.1f, false);
-            xr = conv1d_cf(gc, xr, rb.conv1_w, rb.conv1_b, 1, pad1, d1);
+            xr = pctx->convs.conv1d(gc, xr, rb.conv1_w, rb.conv1_b, pad1, d1);
             xr = ggml_add(gc, xr, y1); // residual after conv1
 
             if (sum_rb == nullptr) {
@@ -1936,7 +1855,7 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
     // Final: LeakyReLU → conv_post → tanh. This slope is 0.01 in piper's ONNX files, not 0.1.
     x = ggml_leaky_relu(gc, x, 0.01f, false);
-    x = conv1d_cf(gc, x, w.dec_conv_post_w, nullptr, 1, 3, 1);
+    x = pctx->convs.conv1d(gc, x, w.dec_conv_post_w, nullptr, 3, 1);
     x = ggml_tanh(gc, x);
 
     // Build and compute
@@ -1954,7 +1873,7 @@ static bool hifigan_decode(piper_tts_context* pctx,
     // Set input
     ggml_backend_tensor_set(x_input, z.data(), 0, z.size() * sizeof(float));
 
-    ggml_backend_sched_graph_compute(mg.sched, gf);
+    core_sched_prof::compute(mg.sched, gf, "piper vocoder");
 
     // Dump decoder probes
     if (!pctx->dump_dir.empty()) {
@@ -2254,6 +2173,7 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
+    ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
 
     if (!load_weights(ctx, path_model)) {
         piper_tts_free(ctx);

@@ -96,6 +96,7 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS and OpenVoice 2 graphs as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |
@@ -693,7 +694,8 @@ suffixes.
   is ~250x faster on GPU and cosine-1.000000 identical).
 - `CRISPASR_F5_VOCODE_MEL` — debug probe: vocode this mel dump directly,
   bypassing the DiT (used for the CPU-vs-graph vocoder parity A/B).
-- `CRISPASR_F5_FORCE_SCALAR`
+- `CRISPASR_F5_FORCE_SCALAR` — `1` runs the matrix products of the DiT input projection and the Vocos vocoder
+  as plain loops instead of Accelerate or `core/cpu_gemm.h`.
 - `CRISPASR_F5_REF_MAX_SEC` — clip the reference audio to this many seconds before it drives the duration estimate (upstream parity: 12 s). Default `12`; set `0` to disable the clip.
 - `CRISPASR_F5_REF_TRIM_SILENCE` — strip leading/trailing silence and collapse internal silences >~1 s in the reference audio (upstream parity). Default on; set `0` to disable.
 - `CRISPASR_F5_TEXT_LEN_BYTES`
@@ -795,8 +797,8 @@ suffixes.
 ### HTDemucs (source separation)
 
 - `CRISPASR_HTDEMUCS_BLAS` — route the CrossTransformer matmuls through
-  `cblas_sgemm` (default **ON** where Accelerate is available). `=0` selects the
-  scalar path. The transformer is ~86% of an unoptimised forward pass, so this is
+  Accelerate or, elsewhere, `core/cpu_gemm.h` (default **ON** with Accelerate,
+  AVX2, AVX-512 or NEON). `=0` selects the scalar path. The transformer is ~86% of an unoptimised forward pass, so this is
   the dominant knob (measured 44x on the transformer, 4.6x overall).
 - `CRISPASR_HTDEMUCS_FASTCONV` — batched im2col + one GEMM for the CPU convs
   (default **ON**). `=0` selects the original per-time-frame scalar path.
@@ -807,13 +809,13 @@ suffixes.
 - `CRISPASR_HTDEMUCS_GGML` — run the ggml graph path instead of CPU/BLAS.
   Since #414 the default is **AUTO**: ON exactly when a real GPU backend is
   present and permitted (where the fused graph measured ~20x faster than
-  BLAS — RTF 0.37 vs 7.4 on an RTX 3090 Ti), OFF on CPU-only hosts (where
-  graphs measured slower than BLAS). `=1`/`=0` force either way.
+  BLAS — RTF 0.37 vs 7.4 on an RTX 3090 Ti) and on CPUs in builds without
+  Accelerate (54 against 84 s for 53 s of audio), OFF on CPU-only hosts with
+  Accelerate (where graphs measured slower than BLAS). `=1`/`=0` force either way.
 - `CRISPASR_HTDEMUCS_GPU` — GPU permission (CUDA > Metal > Vulkan). Default
   AUTO follows the caller's use_gpu (CLI default on); an explicit `=0`/`=1`
   beats the caller in both directions — so `=0` genuinely opts out even
-  though the CLI defaults `use_gpu=true` (#414 review catch). On GPU-less
-  hosts everything resolves to the BLAS path regardless.
+  though the CLI defaults `use_gpu=true` (#414 review catch).
 - `CRISPASR_HTDEMUCS_NO_BCAST_CAST` — disable the issue-#398 fix that casts
   non-F32 affine/bias weights to F32 in-graph before broadcast add/mul sites
   (bisection aid). With `=1` the pre-fix graph is rebuilt, which on CUDA
@@ -825,7 +827,8 @@ suffixes.
 - `CRISPASR_HTDEMUCS_SKIP_TIME` — skip the time branch (bisection aid).
 - `CRISPASR_HTDEMUCS_FUSED` — single fused graph (encoder+transformer+decoder
   on-device, no per-layer host↔device roundtrips). Default **AUTO**: ON with
-  the GPU graph path (#414), OFF otherwise. `=1` alone implies the graph path
+  the GPU graph path (#414) and on CPUs in builds without Accelerate, OFF
+  otherwise. `=1` alone implies the graph path
   it needs; `=0` on GPU keeps the per-layer-graph bisection arm.
   The full decision table is unit-locked in tests/test-htdemucs-gates.cpp.
 - `CRISPASR_HTDEMUCS_MEMSTATS` — log each weight-cache admission and the running
@@ -980,7 +983,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 - `CRISPASR_MELOTTS_BENCH`
 - `CRISPASR_MELOTTS_BERT`
-- `CRISPASR_MELOTTS_FORCE_SCALAR`
+- `CRISPASR_MELOTTS_FORCE_SCALAR` — `1` runs the matrix products of the attention of the text encoder and the flow
+  as plain loops instead of Accelerate or `core/cpu_gemm.h`.
 - `CRISPASR_MELOTTS_WEIGHT_CACHE`
 
 ### Mimi codec
@@ -1169,7 +1173,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   ignored on some GPUs (P100/sm_60), where it drifts the RNNT emission. Set only
   where the precision hint is honoured (read per call).
 - `CRISPASR_NEMOTRON_FORCE_SCALAR`
-- `CRISPASR_NEMOTRON_GGML_DECODE`
+- `CRISPASR_NEMOTRON_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
+  CPUs with AVX2 and F16C or NEON in builds without Accelerate. `0` runs the
+  plain loops, `1` forces the graphs.
 - `CRISPASR_NEMOTRON_GPU_DIRECT_CONV` — `1` enables direct-convolution kernels in
   the GPU pre-encode (part of the #424 fast path; off by default).
 - `CRISPASR_NEMOTRON_GPU_FASTPATH` — `1` enables all four #424 GPU
@@ -1274,7 +1280,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 - `CRISPASR_OPENVOICE2_BENCH`
 - `CRISPASR_OV2_DUMP_DIR`
-- `CRISPASR_OV2_FORCE_SCALAR`
+- `CRISPASR_OV2_FORCE_SCALAR` — `1` runs the matrix products of the WaveNets of the flow
+  as plain loops instead of Accelerate or `core/cpu_gemm.h`.
 - `CRISPASR_OV2_NO_NORMALIZE`
 - `CRISPASR_OV2_TAU`
 
@@ -1322,7 +1329,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_PARAKEET_ENC_CACHE`
 - `CRISPASR_PARAKEET_ENC_PROBE`
 - `CRISPASR_PARAKEET_FORCE_SCALAR`
-- `CRISPASR_PARAKEET_GGML_DECODE`
+- `CRISPASR_PARAKEET_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
+  CPUs with AVX2 and F16C or NEON in builds without Accelerate, and on GPUs where it
+  is faster. `0` runs the plain loops, `1` forces the graphs.
 - `CRISPASR_PARAKEET_INTERNAL_CHUNKING`
 - `CRISPASR_PARAKEET_LONGFORM`
 - `CRISPASR_PARAKEET_LONGFORM_WINDOW`
@@ -1357,7 +1366,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Piper
 
-- `CRISPASR_PIPER_FORCE_SCALAR`
+- `CRISPASR_PIPER_FORCE_SCALAR` — `1` runs the matrix products of the attention of the text encoder
+  as plain loops instead of Accelerate or `core/cpu_gemm.h`.
 - `CRISPASR_PIPER_TTS_BENCH`
 - `CRISPASR_PIPER_WEIGHT_CACHE`
 
@@ -1531,7 +1541,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Silero LID
 
-- `CRISPASR_SILERO_FORCE_SCALAR`
+- `CRISPASR_SILERO_FORCE_SCALAR` — `1` runs the matrix products of the Silero language detector
+  as plain loops instead of Accelerate or `core/cpu_gemm.h`.
 - `CRISPASR_SILERO_LID_BENCH`
 - `CRISPASR_SILERO_LID_DEBUG`
 - `CRISPASR_SILERO_LID_DUMP`

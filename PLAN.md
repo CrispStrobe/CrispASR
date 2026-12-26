@@ -129,7 +129,7 @@ In this order. Other lanes stay with the sessions that hold them.
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
-  Speech, Chatterbox, M2M-100, Opus-MT (HISTORY, 2026-12-26). Tried, stays off: MADLAD (a second more
+  Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4 (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
   MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
@@ -147,6 +147,11 @@ In this order. Other lanes stay with the sessions that hold them.
   models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
   30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
   touch them have landed, and a check in the lint workflow finds an init without it.
+- [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
+  `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS and Silero LID (HISTORY,
+  2026-12-26). Open: MeanVC 2 and Mel-Band RoFormer (matrix products), the vocoders in `core/hifigan.h` (SpeechT5,
+  FastPitch, BananaMind), RVC and Kokoro (the convolution as an operation), and measurements of F5-TTS and
+  OpenVoice 2. **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
