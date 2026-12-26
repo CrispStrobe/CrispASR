@@ -68,13 +68,12 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **WEB01 — Rounding in the browser (done 2026-12-26, branch
   `claude/lucid-gates-0j00hn`).** Every CPU backend of the browser build rounds;
   numbers in HISTORY.
-- [ ] **WEB02 — The same for Q4_1 and Q5_1 (next, claimed 2026-12-26, before the
-  next release).** ggml's switch covers Q8_0 activations only, so Whisper's Q5_1
-  files stay cut off: 16 (tiny.en) and 20 (base.en) of 25 clips with native's text,
-  24 and 23 with a trial kernel that rounds. The change is in the ggml fork:
-  a converter for Q8_1 next to the one for Q8_0, about 50 lines, tested; then
-  the new pin here.
-- [ ] **WEB03 — Memory in the browser (P2).** Kokoro still takes 1.7 GiB for five
+- [x] **WEB02 — The same for Q4_1 and Q5_1 (done 2026-12-26).** ggml pin
+  `71b58cee`: the fork's `crispstrobe-ops` with its pull request 13, and the AMX
+  products of `90ebce8f`, which are not merged there yet. The next pin has to
+  contain both.
+- [ ] **WEB03 — Memory in the browser (in progress, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro still takes 1.7 GiB for five
   seconds of speech. Look at its two schedulers of 262,144 nodes and `compute_meta`,
   then at the three backends with the largest graphs.
   **DoD:** measured per stage; under 1 GiB, or the reason recorded.

@@ -1,8 +1,8 @@
 // test-wasm-rounding.cpp: CPU backends of the browser build round 8-bit activations.
 //
 // ggml's WebAssembly SIMD code cuts the decimals off unless told to round. Run by
-// tests/wasm-ci.sh against the libraries of the real build. The weights are 127, 1, 1, ...
-// and the input is 127, 0.6, 0.6, ...: 0.6 counts as 1 when rounded, as 0 when cut off.
+// tests/wasm-ci.sh against the libraries of the real build. The weights are all 1 and the
+// input is 127, 0.6, 0.6, ...: 0.6 counts as 1 when rounded, as 0 when cut off.
 #include "core/ggml_cpu_backend.h"
 #include "ggml.h"
 
@@ -18,12 +18,12 @@ struct product {
     ggml_tensor* out;
     ggml_cgraph* graph = ggml_new_graph(ctx);
 
-    product() {
+    explicit product(ggml_type type = GGML_TYPE_Q8_0) {
         std::vector<float> w(N, 1.0f), x(N, 0.6f);
-        w[0] = x[0] = 127.0f;
-        ggml_tensor* a = ggml_new_tensor_2d(ctx, GGML_TYPE_Q8_0, N, 1);
+        x[0] = 127.0f;
+        ggml_tensor* a = ggml_new_tensor_2d(ctx, type, N, 1);
         ggml_tensor* b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, N, 1);
-        ggml_quantize_chunk(GGML_TYPE_Q8_0, w.data(), a->data, 0, 1, N, nullptr);
+        ggml_quantize_chunk(type, w.data(), a->data, 0, 1, N, nullptr);
         for (int i = 0; i < N; i++)
             ((float*)b->data)[i] = x[i];
         out = ggml_mul_mat(ctx, a, b);
@@ -41,18 +41,19 @@ static void check(const char* name, float got, float want) {
     failed += !ok;
 }
 
-static float on(ggml_backend_t b) {
-    product p;
+static float on(ggml_backend_t b, ggml_type type = GGML_TYPE_Q8_0) {
+    product p(type);
     const bool ok = b && ggml_backend_graph_compute(b, p.graph) == GGML_STATUS_SUCCESS;
     ggml_backend_free(b);
     return ok ? p.value() : -1.0f;
 }
 
 int main() {
-    const float rounded = 127 * 127 + (N - 1), cut = 127 * 127;
+    const float rounded = 127 + (N - 1), cut = 127;
     // If this one changes, ggml rounds by itself and round_activations() can go.
     check("ggml alone", on(ggml_backend_cpu_init()), cut);
-    check("init", on(core_cpu_backend::init()), rounded);
+    for (ggml_type type : {GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1})
+        check(ggml_type_name(type), on(core_cpu_backend::init(), type), rounded);
     check("round_activations",
           on(core_cpu_backend::round_activations(ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr))),
           rounded);

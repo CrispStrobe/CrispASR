@@ -112,7 +112,9 @@ server too. German BananaMind: 1 error in 102 words.
   costs nothing until it is used; in the browser it counts against the 4 GB, though there is only one device. With 4
   tensors per node a scheduler for 8192 nodes takes 3 instead of 147 MiB, one for 65,536 about 75 instead of 1250.
   Kokoro, six sentences: 1.7 instead of 2.9 GiB, the audio unchanged to the bit.
-- **Still cut off: Q4_1 and Q5_1**, among them Whisper's small files. ggml's switch does not cover them; PLAN WEB02.
+- **Q4_1 and Q5_1**, among them Whisper's small files, needed a change in ggml (pin `71b58cee`): tiny.en Q5_1 gives
+  native's text for 24 of 25 clips instead of 16, base.en Q5_1 for 23 instead of 20.
+  `tests/test-wasm-rounding.cpp` checks the five formats in the browser build's CI.
 
 
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
