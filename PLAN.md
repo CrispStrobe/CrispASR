@@ -200,10 +200,8 @@ In this order. Other lanes stay with the sessions that hold them.
   memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
   rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
   short input.
-- [ ] **CPU02 — What the profiles showed, by gain.** (1) ggml's CPU rotary embedding computes the
-  sine and cosine of all channels when only some are turned: fix it in the fork
-  (`ggml_rope_cache_init` gets `ne0` where `n_dims` would do) and look for other models that turn
-  only a part. (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
+- [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
+  prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
 - [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
