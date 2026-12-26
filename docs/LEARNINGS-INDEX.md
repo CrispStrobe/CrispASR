@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (350 lessons)
+## Index by topic (351 lessons)
 
 **Security & untrusted input** (2)
 
@@ -395,7 +395,7 @@ cross-reference when you already know which model you are touching.
 - L19863 — M1 OmniVoice attention copies and warm shader-cache controls
 - L19960 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
 
-**Uncategorised** (16)
+**Uncategorised** (17)
 
 - L201 — A stage timer can hide per-process setup — two very different GPUs showing the same time is the tell (2026-09-29, #461)
 - L219 — Keeping the old path "for safety" and re-running it can double the cost (2026-09-30, #478)
@@ -413,6 +413,7 @@ cross-reference when you already know which model you are touching.
 - L20012 — 2026-11-22 — CTC prefix beam search had the two repeat rules swapped
 - L20024 — 2026-11-22 — test infrastructure that only worked on the VPS
 - L20063 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
+- L20155 — A slow model may do the work twice: count the calls before tuning the kernels
 
 ## Cross-reference by model / family
 

@@ -1,3 +1,27 @@
+## 2026-12-26 — FireRedTTS3 six times as fast on a CPU; three backends ran the step count of VibeVoice
+
+FireRedTTS3 needed 97 s for 4 s of speech on 4 cores and now 17 s, whole command. What it was:
+
+- **The language model had no K/V cache** and computed the whole sequence again for each 0.16 s of speech: 16.7 s, now
+  1.5 with packed weights.
+- **Twenty flow steps instead of ten.** `--tts-steps` has the default 20, for VibeVoice, and FireRedTTS3, dots.tts and
+  Confucius4 took it for a wish of the user. They run their own 10, 16 and 25 now, and `CRISPASR_DOTS_FAST` works in the
+  command line tool. Through the C ABI it was right.
+- **The modulation of the flow model**, 9.4 M weights a layer, was computed for each arm, step and patch although it
+  depends on the step alone. Now once per model. Both guidance arms share a batch on a CPU, and the steps a graph:
+  flow 69 s, now 12.5.
+- **The inverse Fourier transform** of `core/istft.h` summed directly, with a sine and a cosine per term. It is a
+  mixed-radix FFT in double precision now, from size 64 up. The decoder of FireRedTTS3 takes 1.6 s instead of 9.1, and
+  MioTTS 3.4 s instead of 10.0 for a sentence, with the same samples. LFM2-Audio, MeanVC2 and MioCodec share it.
+
+Read back in English: 0 errors in 110 words.
+
+**German, French, Spanish and Italian** come out as gibberish with the built-in voice, which speaks English. It is not
+the quantization (F16 does the same) and not the number of the language tag (all 24 tried). The model card says that the
+output inherits the speaking style of the reference, and measures 0.7 % word errors in German with German references.
+There is a note on stderr now. The C ABI never passed the language on; it does, and takes "de" as well as "German".
+Not tested: a German reference, and the new graph on GPUs, where the two arms stay apart.
+
 ## 2026-12-26 — Bark cut every sentence off after five seconds; packed weights for seven TTS models
 
 **Bark.** The coarse stage was not the original's. It saw only the first 256 semantic tokens, which is 5.1 s of speech,

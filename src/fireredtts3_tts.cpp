@@ -39,6 +39,7 @@
 #include "ggml.h"
 
 #include "chatterbox_campplus.h"
+#include "core/attention.h"
 #include "core/audio_resample.h"
 #include "core/bpe.h"
 #include "core/env_gate.h"
@@ -47,6 +48,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/istft.h"
+#include "core/sched_prof.h"
 #include "core/torch_rng.h"
 #include "core/wav_reader.h"
 
@@ -153,7 +155,8 @@ struct fireredtts3_tts_context {
 
     // Weight storage
     ggml_context* core_ctx = nullptr;
-    ggml_backend_buffer_t core_buf = nullptr;
+    ggml_backend_buffer_t core_buf = nullptr;       // packed language model weights on a CPU, otherwise everything
+    ggml_backend_buffer_t core_buf_plain = nullptr; // the others, when core_buf is packed
     std::map<std::string, ggml_tensor*> core_tensors;
     ggml_context* redae_ctx = nullptr;
     ggml_backend_buffer_t redae_buf = nullptr;
@@ -231,6 +234,17 @@ struct fireredtts3_tts_context {
     chatterbox_campplus::cb_campplus_runtime campp_rt{};
     bool has_campp = false;
 
+    // K/V of the backbone, (head_dim, kv_max_ctx, n_kv_heads, n_layers)
+    ggml_context* kv_ctx = nullptr;
+    ggml_backend_buffer_t kv_buf = nullptr;
+    ggml_tensor* kv_k = nullptr;
+    ggml_tensor* kv_v = nullptr;
+    int kv_max_ctx = 0;
+
+    // Shift, scale and gate of every DiT layer, then shift and scale of the last one, per time step. They depend on
+    // nothing but the step.
+    std::vector<std::vector<float>> dit_mod;
+
     // Tokenizer
     std::vector<std::string> id_to_token;
     std::unordered_map<std::string, int32_t> token_to_id;
@@ -249,7 +263,8 @@ struct fireredtts3_tts_context {
     int voice_T = 0;
     std::vector<float> voice_spk;
     std::string ref_text;
-    std::string language; // empty = prompt default
+    std::string language;     // empty = prompt default
+    std::string accent_noted; // language that got the note about the built-in voice
 
     // Params
     fireredtts3_tts_context_params params{};
@@ -315,7 +330,7 @@ static bool frt_graph_alloc(fireredtts3_tts_context* ctx, frt_graph& g) {
 }
 
 static bool frt_graph_compute(fireredtts3_tts_context* ctx, frt_graph& g) {
-    if (ggml_backend_sched_graph_compute(ctx->sched, g.gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, g.gf, "fireredtts3") != GGML_STATUS_SUCCESS) {
         std::fprintf(stderr, "fireredtts3: graph compute failed\n");
         ggml_free(g.ctx0);
         g.ctx0 = nullptr;
@@ -362,7 +377,7 @@ static void frt_fill_mask(std::vector<float>& m, int T, bool causal, int window,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Qwen3 stack (shared by backbone + RedAE encoder/downsample/decoder)
+// Qwen3 stack (shared by RedAE encoder/downsample/decoder)
 // Full forward, no KV cache. cur: (d, T). Returns pre-norm hidden? No —
 // applies the final RMSNorm with `final_norm_w` when non-null.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -457,20 +472,21 @@ static ggml_tensor* frt_linear(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* 
     return y;
 }
 
-// Full attention with biases + NORMAL rope (modules.py Attention). x: (d, T).
+// Full attention with biases + NORMAL rope (modules.py Attention). x: (d, T) or (d, T, B).
 static ggml_tensor* frt_dit_attn(ggml_context* ctx0, const frt_ditblock& b, ggml_tensor* x, ggml_tensor* positions,
                                  ggml_tensor* mask, int n_heads) {
     const int d = (int)x->ne[0];
     const int T = (int)x->ne[1];
+    const int B = (int)x->ne[2];
     const int hd = d / n_heads;
     const float scale = 1.0f / std::sqrt((float)hd);
 
     ggml_tensor* Q = frt_linear(ctx0, b.q_w, b.q_b, x);
     ggml_tensor* K = frt_linear(ctx0, b.k_w, b.k_b, x);
     ggml_tensor* V = frt_linear(ctx0, b.v_w, b.v_b, x);
-    Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, T);
-    K = ggml_reshape_3d(ctx0, K, hd, n_heads, T);
-    V = ggml_reshape_3d(ctx0, V, hd, n_heads, T);
+    Q = ggml_reshape_4d(ctx0, Q, hd, n_heads, T, B);
+    K = ggml_reshape_4d(ctx0, K, hd, n_heads, T, B);
+    V = ggml_reshape_4d(ctx0, V, hd, n_heads, T, B);
 
     // x_transformers adjacent-pair RoPE over the full head dim, theta 1e4
     Q = ggml_rope_ext(ctx0, Q, positions, nullptr, hd, 0, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
@@ -488,7 +504,7 @@ static ggml_tensor* frt_dit_attn(ggml_context* ctx0, const frt_ditblock& b, ggml
     ggml_tensor* V2 = ggml_cont(ctx0, ggml_permute(ctx0, V, 1, 0, 2, 3));
     ggml_tensor* attn = ggml_mul_mat(ctx0, V2, scores);
     attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
-    attn = ggml_reshape_2d(ctx0, attn, d, T);
+    attn = ggml_reshape_3d(ctx0, attn, d, T, B);
     return frt_linear(ctx0, b.o_w, b.o_b, attn);
 }
 
@@ -601,11 +617,46 @@ static bool frt_penc_forward(fireredtts3_tts_context* ctx, const float* latents,
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Backbone LLM forward: embeds (2048, T) host → hidden (2048, T) host
+// Backbone LLM forward: T new rows of embeds (2048, T) at position n_past → their hidden (2048, T), host to host.
+// The rows before them come from the K/V cache.
 // ─────────────────────────────────────────────────────────────────────────────
 
-static bool frt_llm_forward(fireredtts3_tts_context* ctx, const float* embeds, int T, std::vector<float>& hidden) {
+static bool frt_kv_reserve(fireredtts3_tts_context* ctx, int max_ctx) {
+    if (ctx->kv_k && ctx->kv_max_ctx >= max_ctx)
+        return true;
+    ggml_backend_buffer_free(ctx->kv_buf);
+    ggml_free(ctx->kv_ctx);
+    ctx->kv_buf = nullptr;
+    ctx->kv_k = ctx->kv_v = nullptr;
+    ctx->kv_max_ctx = 0;
+    ggml_init_params ip = {ggml_tensor_overhead() * 2, nullptr, true};
+    ctx->kv_ctx = ggml_init(ip);
+    if (!ctx->kv_ctx)
+        return false;
+    const auto type = core_attn::kv_dtype_pair_from_env("fireredtts3");
+    ctx->kv_k =
+        ggml_new_tensor_4d(ctx->kv_ctx, type.k, ctx->llm_head_dim, max_ctx, ctx->llm_kv_heads, ctx->llm_n_layers);
+    ctx->kv_v =
+        ggml_new_tensor_4d(ctx->kv_ctx, type.v, ctx->llm_head_dim, max_ctx, ctx->llm_kv_heads, ctx->llm_n_layers);
+    ctx->kv_buf = ggml_backend_alloc_ctx_tensors(
+        ctx->kv_ctx, core_attn::kv_backend_from_env(ctx->backend, ctx->backend_cpu, "fireredtts3"));
+    if (!ctx->kv_buf) {
+        std::fprintf(stderr, "fireredtts3: no memory for %d positions of K/V cache\n", max_ctx);
+        ctx->kv_k = ctx->kv_v = nullptr;
+        return false;
+    }
+    ggml_backend_buffer_clear(ctx->kv_buf, 0);
+    ctx->kv_max_ctx = max_ctx;
+    return true;
+}
+
+static bool frt_llm_forward(fireredtts3_tts_context* ctx, const float* embeds, int T, int n_past,
+                            std::vector<float>& hidden) {
     frt_bench_stage bench_("llm_forward");
+    if (n_past + T > ctx->kv_max_ctx) {
+        std::fprintf(stderr, "fireredtts3: %d positions exceed the K/V cache of %d\n", n_past + T, ctx->kv_max_ctx);
+        return false;
+    }
     frt_graph g = frt_graph_begin(ctx);
 
     ggml_tensor* x = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, ctx->llm_d, T);
@@ -614,20 +665,37 @@ static bool frt_llm_forward(fireredtts3_tts_context* ctx, const float* embeds, i
     ggml_tensor* positions = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_I32, T);
     ggml_set_name(positions, "positions");
     ggml_set_input(positions);
-    ggml_tensor* mask = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, T, T);
-    ggml_set_name(mask, "mask");
-    ggml_set_input(mask);
+    ggml_tensor* mask = nullptr; // one row sees everything
+    if (T > 1) {
+        mask = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F16, n_past + T, T);
+        ggml_set_name(mask, "mask");
+        ggml_set_input(mask);
+    }
 
-    frt_qwen3_dims dm;
-    dm.n_layers = ctx->llm_n_layers;
-    dm.d_model = ctx->llm_d;
-    dm.n_heads = ctx->llm_heads;
-    dm.n_kv_heads = ctx->llm_kv_heads;
-    dm.head_dim = ctx->llm_head_dim;
-    dm.rope_theta = ctx->llm_theta;
-    dm.rms_eps = ctx->llm_eps;
+    core_attn::KvSelfAttnParams p{};
+    p.n_heads = ctx->llm_heads;
+    p.n_kv_heads = ctx->llm_kv_heads;
+    p.head_dim = ctx->llm_head_dim;
+    p.n_kv_grp = ctx->llm_heads / ctx->llm_kv_heads;
+    p.rope_theta = ctx->llm_theta;
+    p.rope_beta_fast = 32.0f;
+    p.rope_beta_slow = 1.0f;
+    p.attn_scale = 1.0f / std::sqrt((float)ctx->llm_head_dim);
+    p.qk_norm_eps = ctx->llm_eps;
+    p.gqa_mode = core_attn::GQA_MANUAL_CONT;
+    core_attn::use_view_kv(p, core_attn::view_kv_enabled(ctx->backend, nullptr, false));
 
-    ggml_tensor* h = frt_qwen3_forward(g.ctx0, x, ctx->llm_blocks, ctx->llm_norm_w, positions, mask, dm);
+    ggml_tensor* h = x;
+    for (int il = 0; il < ctx->llm_n_layers; il++) {
+        const auto& b = ctx->llm_blocks[il];
+        ggml_tensor* n = ggml_mul(g.ctx0, ggml_rms_norm(g.ctx0, h, ctx->llm_eps), b.attn_norm_w);
+        h = ggml_add(g.ctx0, h,
+                     core_attn::kv_self_attn(g.ctx0, g.gf, n, b.q_w, b.k_w, b.v_w, b.o_w, b.q_norm_w, b.k_norm_w,
+                                             positions, mask, ctx->kv_k, ctx->kv_v, il, n_past, p));
+        n = ggml_mul(g.ctx0, ggml_rms_norm(g.ctx0, h, ctx->llm_eps), b.ffn_norm_w);
+        h = ggml_add(g.ctx0, h, core_ffn::swiglu(g.ctx0, n, b.gate_w, b.up_w, b.down_w));
+    }
+    h = ggml_mul(g.ctx0, ggml_rms_norm(g.ctx0, h, ctx->llm_eps), ctx->llm_norm_w);
     ggml_set_name(h, "hidden");
     ggml_set_output(h);
     ggml_build_forward_expand(g.gf, h);
@@ -639,11 +707,15 @@ static bool frt_llm_forward(fireredtts3_tts_context* ctx, const float* embeds, i
     ggml_backend_tensor_set(x, embeds, 0, (size_t)ctx->llm_d * T * sizeof(float));
     std::vector<int32_t> pos(T);
     for (int i = 0; i < T; i++)
-        pos[i] = i;
+        pos[i] = n_past + i;
     ggml_backend_tensor_set(positions, pos.data(), 0, pos.size() * sizeof(int32_t));
-    std::vector<float> m;
-    frt_fill_mask(m, T, /*causal=*/true, 0, 0);
-    ggml_backend_tensor_set(mask, m.data(), 0, m.size() * sizeof(float));
+    if (mask) {
+        std::vector<ggml_fp16_t> m((size_t)(n_past + T) * T, ggml_fp32_to_fp16(0.0f));
+        for (int i = 0; i < T; i++)
+            std::fill(m.begin() + (size_t)i * (n_past + T) + n_past + i + 1, m.begin() + (size_t)(i + 1) * (n_past + T),
+                      ggml_fp32_to_fp16(-INFINITY));
+        ggml_backend_tensor_set(mask, m.data(), 0, m.size() * sizeof(ggml_fp16_t));
+    }
 
     if (!frt_graph_compute(ctx, g))
         return false;
@@ -654,93 +726,109 @@ static bool frt_llm_forward(fireredtts3_tts_context* ctx, const float* embeds, i
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DiT flow: one Euler step. Builds cond+uncond arms in one graph.
+// DiT flow
 //   xt      (64, 12)   history(8, clean) + current(4, noisy)
 //   cond3   (2048, 3)  raw last-3 backbone hiddens (dit_head applied in-graph)
 //   spk     (512,)
-//   t_sin   (256,)     host-computed sinusoidal timestep features
-// Output: vt (64, 12) for both arms.
 // ─────────────────────────────────────────────────────────────────────────────
 
-static ggml_tensor* frt_dit_body(fireredtts3_tts_context* ctx, ggml_context* ctx0, ggml_tensor* x_in,
-                                 ggml_tensor* t_emb, ggml_tensor* positions, int T) {
-    // x_in: (1600, T); t_emb: (1024, 1)
-    ggml_tensor* x = frt_linear(ctx0, ctx->dit_in_w, ctx->dit_in_b, x_in); // (1024, T)
+// Computes ctx->dit_mod for the time steps t. That is 9.4 M weights a layer, far more than the layer itself has.
+static bool frt_dit_prepare_modulation(fireredtts3_tts_context* ctx, const std::vector<float>& t) {
+    frt_bench_stage bench_("dit_modulation");
+    const int nt = (int)t.size();
+    // Host sinusoidal timestep features (SinusPositionEmbedding, scale=1000)
+    const int half = 128;
+    std::vector<float> t_sin((size_t)nt * 2 * half);
+    for (int i = 0; i < nt; i++) {
+        for (int k = 0; k < half; k++) {
+            const double a = 1000.0 * (double)t[i] * std::exp(-(std::log(10000.0) / (half - 1)) * k);
+            t_sin[(size_t)i * 2 * half + k] = (float)std::sin(a);
+            t_sin[(size_t)i * 2 * half + half + k] = (float)std::cos(a);
+        }
+    }
+
+    frt_graph g = frt_graph_begin(ctx);
+    ggml_tensor* tsin_in = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, 2 * half, nt);
+    ggml_set_name(tsin_in, "t_sin");
+    ggml_set_input(tsin_in);
+    // t embedding MLP: Linear(256→1024) → SiLU → Linear(1024→1024), then the SiLU in front of every AdaLN
+    ggml_tensor* t_emb = ggml_silu(g.ctx0, frt_linear(g.ctx0, ctx->dit_tm0_w, ctx->dit_tm0_b, tsin_in));
+    t_emb = ggml_silu(g.ctx0, frt_linear(g.ctx0, ctx->dit_tm2_w, ctx->dit_tm2_b, t_emb));
+    std::vector<ggml_tensor*> outs;
+    for (const auto& b : ctx->dit_blocks)
+        outs.push_back(frt_linear(g.ctx0, b.adaln_w, b.adaln_b, t_emb));                       // (9216, nt)
+    outs.push_back(frt_linear(g.ctx0, ctx->dit_final_adaln_w, ctx->dit_final_adaln_b, t_emb)); // (2048, nt)
+    for (ggml_tensor* o : outs) {
+        ggml_set_output(o);
+        ggml_build_forward_expand(g.gf, o);
+    }
+    if (!frt_graph_alloc(ctx, g)) {
+        frt_graph_end(g);
+        return false;
+    }
+    ggml_backend_tensor_set(tsin_in, t_sin.data(), 0, t_sin.size() * sizeof(float));
+    if (!frt_graph_compute(ctx, g))
+        return false;
+    std::vector<std::vector<float>> mod(nt);
+    for (ggml_tensor* o : outs) {
+        const size_t n = (size_t)o->ne[0];
+        for (int i = 0; i < nt; i++) {
+            mod[i].resize(mod[i].size() + n);
+            ggml_backend_tensor_get(o, mod[i].data() + mod[i].size() - n, (size_t)i * o->nb[1], n * sizeof(float));
+        }
+    }
+    frt_graph_end(g);
+    ctx->dit_mod = std::move(mod);
+    return true;
+}
+
+// Convolution with kernel 3 and padding 1 of x (C, T, B) by w (3, C, C'); returns (C', T, B). ggml_conv_1d mixes up
+// batches and wants the channels last.
+static ggml_tensor* frt_conv3(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+    x = ggml_cont(ctx0, ggml_permute(ctx0, x, 1, 0, 2, 3));                        // (T, C, B)
+    x = ggml_im2col(ctx0, w, x, 1, 0, 1, 0, 1, 0, /*is_2D=*/false, GGML_TYPE_F32); // (3 C, T, B)
+    return frt_linear(ctx0, ggml_reshape_2d(ctx0, w, w->ne[0] * w->ne[1], w->ne[2]), b, x);
+}
+
+// One evaluation. x_in: (1600, T, B), one batch entry per guidance arm; mod: a row of ctx->dit_mod. Returns (64, T, B).
+static ggml_tensor* frt_dit_body(fireredtts3_tts_context* ctx, ggml_context* ctx0, ggml_tensor* x_in, ggml_tensor* mod,
+                                 ggml_tensor* positions) {
+    const int d = ctx->dit_d;
+    ggml_tensor* x = frt_linear(ctx0, ctx->dit_in_w, ctx->dit_in_b, x_in); // (1024, T, B)
 
     for (int il = 0; il < ctx->dit_layers; il++) {
         const auto& b = ctx->dit_blocks[il];
-        // AdaLN: SiLU(t_emb) → Linear → 9 chunks of (1024, 1)
-        ggml_tensor* ada = frt_linear(ctx0, b.adaln_w, b.adaln_b, ggml_silu(ctx0, t_emb)); // (9216, 1)
-        const int d = ctx->dit_d;
-        auto chunk = [&](int i) {
-            return ggml_cont(ctx0, ggml_view_2d(ctx0, ada, d, 1, ada->nb[1], (size_t)i * d * ggml_element_size(ada)));
+        // 9 chunks of (1024, 1): shift, scale and gate of attention, FFN and convolution
+        auto chunk = [&](int i) { return ggml_view_1d(ctx0, mod, d, ((size_t)il * 9 + i) * d * sizeof(float)); };
+        auto normed = [&](ggml_tensor* w, int first) {
+            return frt_modulate(ctx0, ggml_mul(ctx0, ggml_rms_norm(ctx0, x, 1e-6f), w), chunk(first), chunk(first + 1));
         };
-        ggml_tensor* shift_msa = chunk(0);
-        ggml_tensor* scale_msa = chunk(1);
-        ggml_tensor* gate_msa = chunk(2);
-        ggml_tensor* shift_mlp = chunk(3);
-        ggml_tensor* scale_mlp = chunk(4);
-        ggml_tensor* gate_mlp = chunk(5);
-        ggml_tensor* shift_conv = chunk(6);
-        ggml_tensor* scale_conv = chunk(7);
-        ggml_tensor* gate_conv = chunk(8);
+        auto gated = [&](ggml_tensor* h, int gate) { return ggml_add(ctx0, x, ggml_mul(ctx0, h, chunk(gate))); };
 
-        // Attn branch
-        ggml_tensor* h = ggml_rms_norm(ctx0, x, 1e-6f);
-        h = ggml_mul(ctx0, h, b.norm1_w);
-        h = frt_modulate(ctx0, h, shift_msa, scale_msa);
-        h = frt_dit_attn(ctx0, b, h, positions, nullptr, ctx->dit_heads);
-        x = ggml_add(ctx0, x, ggml_mul(ctx0, h, gate_msa));
-
-        // Conv branch: (1024, T) → transpose (T, 1024) → conv k=3 p=1 → Mish
-        // → conv k=3 p=1 → transpose back
-        h = ggml_rms_norm(ctx0, x, 1e-6f);
-        h = ggml_mul(ctx0, h, b.norm2_w);
-        h = frt_modulate(ctx0, h, shift_conv, scale_conv);
-        ggml_tensor* hc = ggml_cont(ctx0, ggml_transpose(ctx0, h)); // (T, 1024)
-        hc = ggml_conv_1d(ctx0, b.conv0_w, hc, 1, 1, 1);            // (T, 1024)
-        if (b.conv0_b)
-            hc = ggml_add(ctx0, hc, ggml_reshape_2d(ctx0, b.conv0_b, 1, ctx->dit_d));
-        hc = frt_mish(ctx0, hc);
-        hc = ggml_conv_1d(ctx0, b.conv2_w, hc, 1, 1, 1);
-        if (b.conv2_b)
-            hc = ggml_add(ctx0, hc, ggml_reshape_2d(ctx0, b.conv2_b, 1, ctx->dit_d));
-        h = ggml_cont(ctx0, ggml_transpose(ctx0, hc)); // (1024, T)
-        x = ggml_add(ctx0, x, ggml_mul(ctx0, h, gate_conv));
-
-        // FFN branch
-        h = ggml_rms_norm(ctx0, x, 1e-6f);
-        h = ggml_mul(ctx0, h, b.norm3_w);
-        h = frt_modulate(ctx0, h, shift_mlp, scale_mlp);
-        h = frt_dit_ffn(ctx0, b, h);
-        x = ggml_add(ctx0, x, ggml_mul(ctx0, h, gate_mlp));
+        x = gated(frt_dit_attn(ctx0, b, normed(b.norm1_w, 0), positions, nullptr, ctx->dit_heads), 2);
+        ggml_tensor* h = frt_mish(ctx0, frt_conv3(ctx0, b.conv0_w, b.conv0_b, normed(b.norm2_w, 6)));
+        x = gated(frt_conv3(ctx0, b.conv2_w, b.conv2_b, h), 8);
+        x = gated(frt_dit_ffn(ctx0, b, normed(b.norm3_w, 3)), 5);
     }
 
     // FinalLayer: LayerNorm (no affine, eps 1e-6) + modulate(shift, scale) + linear
-    ggml_tensor* ada = frt_linear(ctx0, ctx->dit_final_adaln_w, ctx->dit_final_adaln_b, ggml_silu(ctx0, t_emb));
-    const int d = ctx->dit_d;
-    ggml_tensor* f_shift = ggml_cont(ctx0, ggml_view_2d(ctx0, ada, d, 1, ada->nb[1], 0));
-    ggml_tensor* f_scale =
-        ggml_cont(ctx0, ggml_view_2d(ctx0, ada, d, 1, ada->nb[1], (size_t)d * ggml_element_size(ada)));
-    ggml_tensor* h = ggml_norm(ctx0, x, 1e-6f); // LayerNorm without affine
-    h = frt_modulate(ctx0, h, f_shift, f_scale);
-    return frt_linear(ctx0, ctx->dit_final_w, ctx->dit_final_b, h); // (64, T)
+    const size_t last = (size_t)ctx->dit_layers * 9 * d * sizeof(float);
+    ggml_tensor* h = frt_modulate(ctx0, ggml_norm(ctx0, x, 1e-6f), ggml_view_1d(ctx0, mod, d, last),
+                                  ggml_view_1d(ctx0, mod, d, last + d * sizeof(float)));
+    return frt_linear(ctx0, ctx->dit_final_w, ctx->dit_final_b, h); // (64, T, B)
 }
 
 // One flow ODE solve for the current patch (all n_timesteps Euler steps).
 // hist (8*64), noise (4*64) — both frame-major host arrays.
-// cond3 (3*2048) row-major host; spk (512). Returns the denoised current
-// patch (4*64) in out; optionally records per-step xt for debugging.
+// cond3 (3*2048) row-major host; spk (512). Returns the denoised current patch (4*64) in out.
 static bool frt_flow_solve(fireredtts3_tts_context* ctx, const float* hist, const float* noise, const float* cond3,
                            const float* spk, std::vector<float>& out) {
-    frt_bench_stage bench_("flow_solve");
-    const int ps = ctx->patch_size;                   // 4
-    const int hl = ctx->n_hist_patches * ps;          // 8
-    const int T = hl + ps;                            // 12
-    const int ld = ctx->redae_dim;                    // 64
-    const int nt = ctx->params.n_timesteps;           // 10
-    const float cfg = ctx->params.cfg_scale;          // 2.0
-    const int in_ch = ld + ctx->dit_d + ctx->spk_dim; // 1600
+    const int ps = ctx->patch_size;          // 4
+    const int hl = ctx->n_hist_patches * ps; // 8
+    const int T = hl + ps;                   // 12
+    const int ld = ctx->redae_dim;           // 64
+    const int nt = ctx->params.n_timesteps;  // 10
+    const float cfg = ctx->params.cfg_scale; // 2.0
 
     // t_span = 1 - cos(linspace(0, 1, nt+1) * pi/2)
     std::vector<float> t_span(nt + 1);
@@ -748,110 +836,83 @@ static bool frt_flow_solve(fireredtts3_tts_context* ctx, const float* hist, cons
         float u = (float)i / (float)nt;
         t_span[i] = 1.0f - std::cos(u * 0.5f * (float)M_PI);
     }
+    if ((int)ctx->dit_mod.size() != nt &&
+        !frt_dit_prepare_modulation(ctx, std::vector<float>(t_span.begin(), t_span.end() - 1)))
+        return false;
+    frt_bench_stage bench_("flow_solve");
 
     // xt: (T, 64) frame-major (frame t at xt[t*64..])
     std::vector<float> xt((size_t)T * ld);
     std::memcpy(xt.data(), hist, (size_t)hl * ld * sizeof(float));
     std::memcpy(xt.data() + (size_t)hl * ld, noise, (size_t)ps * ld * sizeof(float));
 
-    for (int ti = 0; ti < nt; ti++) {
-        const float t = t_span[ti];
-        const float dt = t_span[ti + 1] - t_span[ti];
+    // One graph for all steps
+    frt_graph g = frt_graph_begin(ctx);
+    auto input = [&](const char* name, ggml_type type, int64_t ne0, int64_t ne1) {
+        ggml_tensor* t = ggml_new_tensor_2d(g.ctx0, type, ne0, ne1);
+        ggml_set_name(t, name);
+        ggml_set_input(t);
+        return t;
+    };
+    ggml_tensor* xt_in = input("xt", GGML_TYPE_F32, ld, T);
+    ggml_tensor* cond3_in = input("cond3", GGML_TYPE_F32, ctx->llm_d, ctx->n_hist_patches + 1);
+    ggml_tensor* spk_in = input("spk", GGML_TYPE_F32, ctx->spk_dim, 1);
+    ggml_tensor* mod_in = input("modulation", GGML_TYPE_F32, (int64_t)ctx->dit_mod[0].size(), 1);
+    ggml_tensor* positions = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_I32, T);
+    ggml_set_name(positions, "positions");
+    ggml_set_input(positions);
 
-        // Host sinusoidal timestep features (SinusPositionEmbedding, scale=1000)
-        const int half = 128;
-        std::vector<float> t_sin(2 * half);
-        for (int k = 0; k < half; k++) {
-            double f = std::exp(-(std::log(10000.0) / (half - 1)) * k);
-            double a = 1000.0 * (double)t * f;
-            t_sin[k] = (float)std::sin(a);
-            t_sin[half + k] = (float)std::cos(a);
-        }
+    // cond: dit_head(cond3) → (1024, 3) → repeat_interleave(ps) → (1024, T)
+    ggml_tensor* bc = frt_linear(g.ctx0, ctx->dit_head_w, ctx->dit_head_b, cond3_in); // (1024, 3)
+    bc = ggml_reshape_3d(g.ctx0, bc, ctx->dit_d, 1, ctx->n_hist_patches + 1);
+    bc = ggml_repeat_4d(g.ctx0, bc, ctx->dit_d, ps, ctx->n_hist_patches + 1, 1);
+    bc = ggml_cont(g.ctx0, ggml_reshape_2d(g.ctx0, bc, ctx->dit_d, T));
+    ggml_tensor* cond = ggml_concat(g.ctx0, bc, ggml_repeat_4d(g.ctx0, spk_in, ctx->spk_dim, T, 1, 1), 0); // (1536, T)
 
-        frt_graph g = frt_graph_begin(ctx);
-
-        ggml_tensor* xt_in = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, ld, T);
-        ggml_set_input(xt_in);
-        ggml_set_name(xt_in, "xt");
-        ggml_tensor* cond3_in = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, ctx->llm_d, ctx->n_hist_patches + 1);
-        ggml_set_input(cond3_in);
-        ggml_set_name(cond3_in, "cond3");
-        ggml_tensor* spk_in = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_F32, ctx->spk_dim);
-        ggml_set_input(spk_in);
-        ggml_set_name(spk_in, "spk");
-        ggml_tensor* tsin_in = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, 256, 1);
-        ggml_set_input(tsin_in);
-        ggml_set_name(tsin_in, "t_sin");
-        ggml_tensor* positions = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_I32, T);
-        ggml_set_input(positions);
-        ggml_set_name(positions, "positions");
-
-        // t embedding MLP: Linear(256→1024) → SiLU → Linear(1024→1024)
-        ggml_tensor* t_emb = frt_linear(g.ctx0, ctx->dit_tm0_w, ctx->dit_tm0_b, tsin_in);
-        t_emb = ggml_silu(g.ctx0, t_emb);
-        t_emb = frt_linear(g.ctx0, ctx->dit_tm2_w, ctx->dit_tm2_b, t_emb); // (1024, 1)
-
-        // cond: dit_head(cond3) → (1024, 3) → repeat_interleave(ps) → (1024, T)
-        ggml_tensor* bc = frt_linear(g.ctx0, ctx->dit_head_w, ctx->dit_head_b, cond3_in); // (1024, 3)
-        bc = ggml_reshape_3d(g.ctx0, bc, ctx->dit_d, 1, ctx->n_hist_patches + 1);
-        bc = ggml_repeat_4d(g.ctx0, bc, ctx->dit_d, ps, ctx->n_hist_patches + 1, 1);
-        bc = ggml_cont(g.ctx0, ggml_reshape_2d(g.ctx0, bc, ctx->dit_d, T));
-        // spk broadcast (512, T)
-        ggml_tensor* spk2 = ggml_reshape_2d(g.ctx0, spk_in, ctx->spk_dim, 1);
-        ggml_tensor* spkT = ggml_repeat(g.ctx0, spk2, ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, ctx->spk_dim, T));
-        ggml_tensor* cond = ggml_concat(g.ctx0, bc, spkT, 0); // (1536, T)
-
-        // cond arm
-        ggml_tensor* x_cond = ggml_concat(g.ctx0, xt_in, cond, 0); // (1600, T)
-        ggml_tensor* v_cond = frt_dit_body(ctx, g.ctx0, x_cond, t_emb, positions, T);
-        ggml_set_name(v_cond, "v_cond");
-        ggml_set_output(v_cond);
-        ggml_build_forward_expand(g.gf, v_cond);
-
-        ggml_tensor* v_uncond = nullptr;
-        if (cfg > 0.0f) {
-            ggml_tensor* zeros = ggml_scale(g.ctx0, cond, 0.0f);
-            ggml_tensor* x_un = ggml_concat(g.ctx0, xt_in, zeros, 0);
-            v_uncond = frt_dit_body(ctx, g.ctx0, x_un, t_emb, positions, T);
-            ggml_set_name(v_uncond, "v_uncond");
-            ggml_set_output(v_uncond);
-            ggml_build_forward_expand(g.gf, v_uncond);
-        }
-
-        if (!frt_graph_alloc(ctx, g)) {
-            frt_graph_end(g);
-            return false;
-        }
-        ggml_backend_tensor_set(xt_in, xt.data(), 0, xt.size() * sizeof(float));
-        ggml_backend_tensor_set(cond3_in, cond3, 0, (size_t)ctx->llm_d * (ctx->n_hist_patches + 1) * sizeof(float));
-        ggml_backend_tensor_set(spk_in, spk, 0, (size_t)ctx->spk_dim * sizeof(float));
-        ggml_backend_tensor_set(tsin_in, t_sin.data(), 0, 256 * sizeof(float));
-        std::vector<int32_t> pos(T);
-        for (int i = 0; i < T; i++)
-            pos[i] = i;
-        ggml_backend_tensor_set(positions, pos.data(), 0, pos.size() * sizeof(int32_t));
-
-        if (!frt_graph_compute(ctx, g))
-            return false;
-
-        std::vector<float> vc((size_t)T * ld), vu;
-        ggml_backend_tensor_get(v_cond, vc.data(), 0, vc.size() * sizeof(float));
-        if (v_uncond) {
-            vu.resize((size_t)T * ld);
-            ggml_backend_tensor_get(v_uncond, vu.data(), 0, vu.size() * sizeof(float));
-        }
-        frt_graph_end(g);
-
-        // vt = (1+cfg)*v_cond - cfg*v_uncond; Euler-update ONLY the last patch
-        for (int f = hl; f < T; f++) {
-            for (int c = 0; c < ld; c++) {
-                float v = vc[(size_t)f * ld + c];
-                if (v_uncond)
-                    v = (1.0f + cfg) * v - cfg * vu[(size_t)f * ld + c];
-                xt[(size_t)f * ld + c] += dt * v;
-            }
+    const bool guided = cfg > 0.0f;
+    ggml_tensor* x_cond = ggml_concat(g.ctx0, xt_in, cond, 0); // (1600, T)
+    ggml_tensor* x_uncond = guided ? ggml_concat(g.ctx0, xt_in, ggml_scale(g.ctx0, cond, 0.0f), 0) : nullptr;
+    // A CPU reads the weights once for both arms. Untested on GPUs, which keep one after the other.
+    const bool joint = guided && core_cpu_backend::is_cpu(ctx->backend);
+    ggml_tensor* v_cond =
+        frt_dit_body(ctx, g.ctx0, joint ? ggml_concat(g.ctx0, x_cond, x_uncond, 2) : x_cond, mod_in, positions);
+    ggml_tensor* v_uncond = guided && !joint ? frt_dit_body(ctx, g.ctx0, x_uncond, mod_in, positions) : nullptr;
+    for (ggml_tensor* v : {v_cond, v_uncond}) {
+        if (v) {
+            ggml_set_output(v);
+            ggml_build_forward_expand(g.gf, v);
         }
     }
+
+    if (!frt_graph_alloc(ctx, g)) {
+        frt_graph_end(g);
+        return false;
+    }
+    std::vector<int32_t> pos(T);
+    for (int i = 0; i < T; i++)
+        pos[i] = i;
+    const size_t arm = (size_t)T * ld;
+    std::vector<float> vc(arm), vu(guided ? arm : 0);
+    for (int ti = 0; ti < nt; ti++) {
+        // all of them each time: the allocator may reuse the memory of an input after its last use
+        ggml_backend_tensor_set(xt_in, xt.data(), 0, xt.size() * sizeof(float));
+        ggml_backend_tensor_set(cond3_in, cond3, 0, ggml_nbytes(cond3_in));
+        ggml_backend_tensor_set(spk_in, spk, 0, ggml_nbytes(spk_in));
+        ggml_backend_tensor_set(mod_in, ctx->dit_mod[ti].data(), 0, ggml_nbytes(mod_in));
+        ggml_backend_tensor_set(positions, pos.data(), 0, ggml_nbytes(positions));
+        if (!frt_graph_compute(ctx, g))
+            return false;
+        ggml_backend_tensor_get(v_cond, vc.data(), 0, arm * sizeof(float));
+        if (guided)
+            ggml_backend_tensor_get(joint ? v_cond : v_uncond, vu.data(), joint ? arm * sizeof(float) : 0,
+                                    arm * sizeof(float));
+
+        // vt = (1+cfg)*v_cond - cfg*v_uncond; Euler-update ONLY the last patch
+        const float dt = t_span[ti + 1] - t_span[ti];
+        for (size_t i = (size_t)hl * ld; i < arm; i++)
+            xt[i] += dt * (guided ? (1.0f + cfg) * vc[i] - cfg * vu[i] : vc[i]);
+    }
+    frt_graph_end(g);
 
     out.assign(xt.begin() + (size_t)hl * ld, xt.end());
     return true;
@@ -1281,12 +1342,17 @@ extern "C" struct fireredtts3_tts_context* fireredtts3_tts_init_from_file(
     // ---- weights ----
     {
         core_gguf::WeightLoad wl;
-        if (!core_gguf::load_weights(path_model, ctx->backend, "fireredtts3", wl)) {
+        const bool loaded = core_cpu_backend::is_cpu(ctx->backend)
+                                ? core_gguf::load_weights_repack(path_model, ctx->backend, {"frt.llm.layers."},
+                                                                 "fireredtts3", wl, /*prefer_amx=*/true)
+                                : core_gguf::load_weights(path_model, ctx->backend, "fireredtts3", wl);
+        if (!loaded) {
             fireredtts3_tts_free(ctx);
             return nullptr;
         }
         ctx->core_ctx = wl.ctx;
         ctx->core_buf = wl.buf;
+        ctx->core_buf_plain = wl.buf_cpu;
         ctx->core_tensors = std::move(wl.tensors);
     }
     const auto& tm = ctx->core_tensors;
@@ -1573,8 +1639,35 @@ extern "C" int fireredtts3_tts_set_ref_text(struct fireredtts3_tts_context* ctx,
 extern "C" int fireredtts3_tts_set_language(struct fireredtts3_tts_context* ctx, const char* language) {
     if (!ctx || !language)
         return 1;
-    ctx->language = language;
-    return 0;
+    ctx->language.clear();
+    if (!*language || std::strcmp(language, "auto") == 0)
+        return 0;
+    ctx->language = fireredtts3_tts_language_tag(language);
+    if (ctx->language.empty() && ctx->token_to_id.count("<|" + std::string(language) + "|>"))
+        ctx->language = language; // a dialect
+    return ctx->language.empty() ? 1 : 0;
+}
+
+extern "C" const char* fireredtts3_tts_language_tag(const char* language) {
+    static const char* const rows[][2] = {
+        {"zh", "Chinese"},    {"en", "English"},    {"yue", "Cantonese"}, {"ja", "Japanese"}, {"ko", "Korean"},
+        {"es", "Spanish"},    {"fr", "French"},     {"ru", "Russian"},    {"ar", "Arabic"},   {"tr", "Turkish"},
+        {"id", "Indonesian"}, {"pt", "Portuguese"}, {"it", "Italian"},    {"nl", "Dutch"},    {"vi", "Vietnamese"},
+        {"de", "German"},     {"uk", "Ukrainian"},  {"th", "Thai"},       {"pl", "Polish"},   {"ro", "Romanian"},
+        {"el", "Greek"},      {"cs", "Czech"},      {"fi", "Finnish"},    {"hi", "Hindi"},
+    };
+    std::string l = language ? language : "";
+    for (char& c : l)
+        c = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    for (const auto& row : rows) {
+        std::string name = row[1];
+        name[0] = (char)(name[0] - 'A' + 'a');
+        const size_t n = std::strlen(row[0]);
+        const bool code = l.compare(0, n, row[0]) == 0 && (l.size() == n || l[n] == '-');
+        if (code || l == name)
+            return row[1];
+    }
+    return "";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1690,7 +1783,7 @@ static bool frt_generate(fireredtts3_tts_context* ctx, const std::vector<int32_t
     // embeds = [spk_llm, text, penc_prompt] (rows of llm_d)
     const int d = ctx->llm_d;
     std::vector<float> embeds;
-    embeds.reserve((size_t)(1 + ids.size() + P + ctx->params.max_patches) * d);
+    embeds.reserve((size_t)(1 + ids.size() + P) * d);
     embeds.insert(embeds.end(), spk_llm.begin(), spk_llm.end());
     embeds.insert(embeds.end(), text_embeds.begin(), text_embeds.end());
     embeds.insert(embeds.end(), penc_prompt.begin(), penc_prompt.end());
@@ -1710,11 +1803,15 @@ static bool frt_generate(fireredtts3_tts_context* ctx, const std::vector<int32_t
     const int min_steps = 6;
     int n_steps = 0;
 
+    int n_past = 0;
+    if (!frt_kv_reserve(ctx, (int)(embeds.size() / d) + ctx->params.max_patches))
+        return false;
     for (int step = 0; step < ctx->params.max_patches; step++) {
-        const int T = (int)embeds.size() / d;
+        const int T = (int)embeds.size() / d; // the prompt, then one patch at a time
         std::vector<float> hidden;
-        if (!frt_llm_forward(ctx, embeds.data(), T, hidden))
+        if (!frt_llm_forward(ctx, embeds.data(), T, n_past, hidden))
             return false;
+        n_past += T;
         if (dbg && step == 0)
             dbg->llm_prefill_out = hidden;
 
@@ -1766,7 +1863,7 @@ static bool frt_generate(fireredtts3_tts_context* ctx, const std::vector<int32_t
         std::vector<float> pe;
         if (!frt_penc_forward(ctx, patch.data(), ps, pe))
             return false;
-        embeds.insert(embeds.end(), pe.begin(), pe.end());
+        embeds = std::move(pe);
         n_steps++;
         if (ctx->params.verbosity >= 2)
             std::fprintf(stderr, "fireredtts3: step %d stop=%.3f\n", step, score);
@@ -1814,6 +1911,15 @@ extern "C" float* fireredtts3_tts_synthesize(struct fireredtts3_tts_context* ctx
         return nullptr;
     }
     lang = !ctx->language.empty() ? ctx->language : ctx->dprompt_lang;
+    if (ctx->voice_latents.empty() && lang != ctx->dprompt_lang && lang != ctx->accent_noted &&
+        ctx->params.verbosity >= 1) {
+        std::fprintf(
+            stderr,
+            "fireredtts3: the built-in voice speaks %s. %s will have its accent and be hard to understand; set a "
+            "voice that speaks it\n",
+            ctx->dprompt_lang.c_str(), lang.c_str());
+        ctx->accent_noted = lang; // once per language
+    }
 
     std::vector<int32_t> ids;
     if (!frt_tokenize(ctx, lang, ref_text + std::string(text), ids))
@@ -1870,8 +1976,14 @@ extern "C" void fireredtts3_tts_free(struct fireredtts3_tts_context* ctx) {
         core_gguf::release_weight_buffer(ctx->redae_buf);
     if (ctx->redae_ctx)
         ggml_free(ctx->redae_ctx);
+    if (ctx->kv_buf)
+        ggml_backend_buffer_free(ctx->kv_buf);
+    if (ctx->kv_ctx)
+        ggml_free(ctx->kv_ctx);
     if (ctx->core_buf)
         core_gguf::release_weight_buffer(ctx->core_buf);
+    if (ctx->core_buf_plain)
+        core_gguf::release_weight_buffer(ctx->core_buf_plain);
     if (ctx->core_ctx)
         ggml_free(ctx->core_ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
