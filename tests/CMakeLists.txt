@@ -2457,6 +2457,24 @@ catch_discover_tests(test-csm-params
     PROPERTIES LABELS "unit;csm"
 )
 
+# ─── test-core-lstm-nodes — the node bound of core_lstm::lstm_bidir(). No model. ─
+add_executable(test-core-lstm-nodes test-core-lstm-nodes.cpp)
+target_include_directories(test-core-lstm-nodes PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-core-lstm-nodes PRIVATE Catch2::Catch2WithMain ggml)
+catch_discover_tests(test-core-lstm-nodes
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
+# ─── test-phoneme-split — where Kokoro divides a text it cannot take at once. No model. ─
+add_executable(test-phoneme-split test-phoneme-split.cpp)
+target_include_directories(test-phoneme-split PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-phoneme-split PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-phoneme-split
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;kokoro"
+)
+
 # ─── test-kokoro-params — Catch2 unit tests for kokoro_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-kokoro-params
