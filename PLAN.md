@@ -305,6 +305,9 @@ No external draft weights are included or fetched.
      same recipe, same validation and test readers. **DoD:** more accepted on
      validation, then one test run. German audiobooks only, so this says nothing yet
      about conversational speech.
+  5. ggml's CPU RoPE prepares sine and cosine for all channels although only `n_dims` are
+     turned, and reads `freq_factors` past its end when a tensor has more. Fix after the
+     ggml merge above. **DoD:** same bits, a test with fewer turned channels.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
