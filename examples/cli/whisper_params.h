@@ -27,6 +27,8 @@ struct whisper_params {
     int32_t max_context = -1;
     int32_t max_len = 0;
     bool split_on_punct = false;
+    bool split_cjk = true;        // --no-split-cjk: no CJK subtitle rules (clause / 42-char / 8 s breaks)
+    bool cjk_length_split = true; // --no-cjk-length-split: CJK rules without the implicit 42-character target
     int32_t best_of = whisper_full_default_params(CRISPASR_SAMPLING_GREEDY).greedy.best_of;
     int32_t beam_size = -1; // -1 = greedy; beam search only when explicitly set via -bs N
     int32_t audio_ctx = 0;

@@ -227,6 +227,10 @@ static bool whisper_params_parse_arg_general(int argc, char** argv, int& i, whis
         params.max_len = std::stoi(ARGV_NEXT);
     } else if (arg == "-sp" || arg == "--split-on-punct") {
         params.split_on_punct = true;
+    } else if (arg == "--no-split-cjk") {
+        params.split_cjk = false;
+    } else if (arg == "--no-cjk-length-split") {
+        params.cjk_length_split = false;
     } else if (arg == "-bo" || arg == "--best-of") {
         params.best_of = std::stoi(ARGV_NEXT);
     } else if (arg == "-bs" || arg == "--beam-size") {
@@ -1233,6 +1237,9 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             params.max_context);
     fprintf(out, "  -sp,       --split-on-punct       [%-7s] split subtitle lines at sentence-ending punctuation\n",
             params.split_on_punct ? "true" : "false");
+    fprintf(out,
+            "             --no-split-cjk         no CJK subtitle rules with -sp (clause, 42-character, 8 s breaks)\n");
+    fprintf(out, "             --no-cjk-length-split  CJK rules without the implicit 42-character target\n");
     fprintf(out, "  -ml N,     --max-len N            [%-7d] maximum segment length in characters\n", params.max_len);
     fprintf(out,
             "             --hotwords LIST       [%-7s] comma-separated keyword list to bias recognition "
@@ -3573,7 +3580,8 @@ int main(int argc, char** argv) {
             // then convert back to crispasr_segment for the writers (which
             // only read t0/t1/text/speaker for non-token formats).
             if (params.split_on_punct || params.max_len > 0) {
-                auto disp = crispasr_make_disp_segments(segs, params.max_len, params.split_on_punct);
+                auto disp = crispasr_make_disp_segments(segs, params.max_len, params.split_on_punct, params.split_cjk,
+                                                        params.cjk_length_split);
                 std::vector<crispasr_segment> resplit;
                 resplit.reserve(disp.size());
                 for (auto& d : disp) {
