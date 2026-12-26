@@ -19,6 +19,10 @@ In this order. Other lanes stay with the sessions that hold them.
   changes here cannot help. The changes are in HISTORY.
   **DoD:** runner minutes per PR and median wait measured again after a week,
   with no test removed.
+- [x] **CI03 — Stop the checks of merged PRs (2026-12-26, branch
+  `claude/wizardly-goldberg-0vwdzn`).** In 11 hours, 257 of 1,731 runner minutes
+  went into PRs that had already merged, and `main` ran the same jobs again. A
+  merge now cancels them, in the 29 workflows that also run on `main`.
 - [ ] **CI02 — The remaining long jobs (in progress).** clang-tidy (13 to 21
   minutes) now keeps the reports and objects of unchanged files (774 to 28
   seconds locally); read its time after the first runs on `main`. `build.yml`

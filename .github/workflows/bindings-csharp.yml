@@ -25,7 +25,7 @@ on:
       - 'src/crispasr_c_api.cpp'
       - '.github/workflows/bindings-csharp.yml'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - 'bindings/csharp/**'
       - 'include/crispasr_session.h'
@@ -34,7 +34,7 @@ on:
       - '.github/workflows/bindings-csharp.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 env:
   # moonshine-tiny is the smallest real ASR GGUF in the registry (~20 MB) and
@@ -46,7 +46,7 @@ env:
 
 jobs:
   ubuntu:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v6
@@ -123,7 +123,7 @@ jobs:
   # layout: native DLL + its ggml siblings in the test output directory,
   # alongside the managed assembly.
   windows:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6

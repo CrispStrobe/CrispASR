@@ -33,7 +33,7 @@ on:
       - 'tests/live-translate-smoke.py'
       - 'tests/test-dry-run-resolve.sh'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - '.github/workflows/windows-live.yml'
       - '.github/actions/ccache/action.yml'
@@ -54,11 +54,11 @@ on:
 
 # A newer push to the same branch cancels the older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   windows-live:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: windows-2022
     timeout-minutes: 90
     steps:

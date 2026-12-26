@@ -102,7 +102,7 @@ on:
       - 'src/core/ggml_cpu_backend.h'
       - 'docs/**.md'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     branches: [main]
     paths:
       - '**.cpp'
@@ -202,7 +202,7 @@ on:
 # is ever cancelled -- the nightly floor above no longer needs a separate
 # event-scoped group to survive the next push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   # Every check that takes seconds, in one job. Each used to be a job of its own
@@ -215,7 +215,7 @@ jobs:
   # new or force-pushed base / any error -> all true. Checks of generated files
   # are not gated.
   checks:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     name: quick checks (style, generated files, bindings, docs)
     runs-on: ubuntu-latest
     steps:
@@ -515,7 +515,7 @@ jobs:
   # missing system headers or wrong C++ standard.
   # ---------------------------------------------------------------------------
   clang-tidy:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     name: clang-tidy (lint / types / security)
     runs-on: ubuntu-latest
     steps:

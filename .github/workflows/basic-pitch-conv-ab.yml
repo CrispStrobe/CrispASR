@@ -33,7 +33,7 @@ on:
       - tests/basic-pitch-conv-ab.cpp
       - tests/test-basic-pitch-conv.cpp
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - .github/workflows/basic-pitch-conv-ab.yml
       - src/core/basic_pitch_conv.h
@@ -44,11 +44,11 @@ on:
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 jobs:
   ab:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:

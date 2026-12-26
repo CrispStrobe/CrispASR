@@ -17,7 +17,7 @@ on:
       - 'tests/test_reuse*'
       - 'tests/fixtures/reuse*'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - '.github/workflows/reuse-research.yml'
       - 'cmake/CrispasrReuse*.cmake'
@@ -33,12 +33,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
 
 jobs:
   research:
-    if: github.event.pull_request.draft != true
+    if: github.event.pull_request.draft != true && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
