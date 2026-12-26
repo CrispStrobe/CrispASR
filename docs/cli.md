@@ -184,7 +184,7 @@ The CLI leaves this filter and `CUDA_VISIBLE_DEVICES` unchanged.
 | `--no-timestamps` | Plain text only, no timing |
 | `-ml N` | Max chars per display segment. `0`=unlimited, `1`=per-word, `N`=split at word boundaries |
 | `-sp`, `--split-on-punct` | Split subtitle lines at sentence-ending punctuation (`. ! ?`). Creates readable subtitles even for CTC models that produce long segments. Sentences with Japanese/Chinese text also split at clause marks, near 42 characters and at 8 s / 1 s silence; other sentences of the same segment do not (#771) |
-| `--no-split-cjk` | With `-sp`: no CJK rules (clause marks, 42 characters, 8 s / silence breaks) |
+| `--no-split-cjk` | With `-sp`: no CJK rules (clause marks, 42 characters, 8 s / silence breaks). Retains the original transcript and local timing anchors; explicit `--max-len` still applies |
 | `--no-cjk-length-split` | With `-sp`: CJK rules without the implicit 42-character target |
 
 ### JSON layout
