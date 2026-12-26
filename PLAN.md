@@ -35,8 +35,9 @@ In this order. Other lanes stay with the sessions that hold them.
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
-  Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Next: the other
-  backends with a quantized language model, starting with the ones most used on
+  Transcribe 2, Voxtral TTS, MOSS-TTS-Local (HISTORY, 2026-12-26). Tried, stays
+  off: Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to 5.9–6.3 s, 0.2 GB
+  more). Next: the other backends with a quantized language model, starting with the ones most used on
   CPUs. For each: only weights that are the first operand of a matrix product,
   `CPU_REPACK` against AMX on a short and a long input, peak memory, and the read-back
   of `tools/tts_asr_roundtrip.py` or a word error rate. **DoD:** a table of model, time before
