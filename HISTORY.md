@@ -80,6 +80,34 @@ MOSS-TTS-Local on 14 to 16 s:
 - `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
   for the shorter last layer.
 
+## 2026-12-26 — The browser build rounds, like every other platform
+
+- **What was wrong**: since 23 December (after v0.8.61, never in a release) `build-wasm.sh` uses ggml's WebAssembly
+  kernels, two to three times as fast as plain C. They cut off the decimals of 8-bit activations. Only Euphon asked
+  for rounding. Every CPU backend now does: `core_cpu_backend::round_activations()`, called by `init()`, the GPU
+  chooser, Whisper and llama.cpp; `tools/check-cpu-backend-include.py` rejects a CPU backend made without it.
+- **Measured** in Node with every third clip of LibriSpeech dummy (25 clips, 414 words), one thread, against the
+  native build: clips with the same text, and the mean difference of the word probabilities.
+
+| Model | Cut off | Rounded |
+|---|---|---|
+| Whisper tiny.en Q8_0 | 16 of 25, 0.0156 | 23 of 25, 0.0044 |
+| Whisper base.en Q8_0 | 16 of 25, 0.0107 | 23 of 25, 0.0043 |
+| Moonshine tiny Q8_0 | 18 of 25, 0.0103 | 24 of 25, 0.0027 |
+| Moonshine tiny Q4_K (narrow layers in other formats) | 14 of 25, 0.0096 | 23 of 25, 0.0033 |
+
+- Plain C differs from native by as much as the rounded build. The word errors do not show the difference: 161 cut
+  off, 164 rounded, 168 native, of 1656.
+- **Speech**: Kokoro Q8_0 says the same six sentences with and without rounding, every word right when read back by
+  Whisper base.en; the lengths are the same too. No other speech model was run in the browser build.
+- **Memory**: ggml's scheduler kept room for 60 tensors per graph node that move between devices. Elsewhere that
+  costs nothing until it is used; in the browser it counts against the 4 GB, though there is only one device. With 4
+  tensors per node a scheduler for 8192 nodes takes 3 instead of 147 MiB, one for 65,536 about 75 instead of 1250.
+  Kokoro, six sentences: 1.7 instead of 2.9 GiB, the audio unchanged to the bit.
+- **Q4_1 and Q5_1**, among them Whisper's small files, needed a change in ggml (pin `71b58cee`): tiny.en Q5_1 gives
+  native's text for 24 of 25 clips instead of 16, base.en Q5_1 for 23 instead of 20.
+  `tests/test-wasm-rounding.cpp` checks the five formats in the browser build's CI.
+
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
 - Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,

@@ -16,6 +16,46 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   the same shared library in a job of its own: 6 to 7 minutes of work after a
   median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
 
+### #783 omitted-speech word timing review (2026-12-26, Codex)
+
+- [x] Review the gap-recovery scoring and deferred overlap corrections on
+  current main. A candidate must beat blank over the whole word; negative
+  scores and ties now preserve its original anchors. Four directional score
+  controls, deferred-state reuse and a correction outside splice-shortened
+  bounds cover the additional cases without changing transcript selection.
+- [x] The original helper fails the new negative-score control; the amended
+  helper passes the exact timestamp, overlap and batch-order test functions
+  in a source-extracted native probe, also under ASan/UBSan. The probe links
+  the real CTC aligner with scaffolded model storage, not neural inference.
+  LSan is unavailable under ptrace. Full runtime compilation was killed by
+  the local memory limit; no full-runtime pass is claimed for the amendment.
+- [x] Existing checks pass: CTC alignment 4 cases / 25 assertions, boundary
+  casing 14 cases / 531 assertions, text integrity 18 cases, retry failures
+  8 cases; clang-format 18.1.8 and diff whitespace checks pass. The Python
+  probes use an unoptimized compiler wrapper to stay within local memory.
+- [x] Verified the contributor's exact original head `bc174b02`: all 14 jobs
+  in [CI 51929999044](https://github.com/aimansour/CrispASR/actions/runs/51929999044)
+  pass, as do Nano/2B Q8_0
+  [CPU output and memory replays](https://github.com/aimansour/CrispASR/actions/runs/51930002450).
+  These upstream runs do not qualify the amendment or independently reproduce
+  the reported Arabic/Portuguese corrections. Preserve that distinction.
+- [x] Deliver the combined review in one merge without extra workflow
+  dispatches. The base repository's original PR checks remain queued at
+  review completion; no hosted pass is claimed for the amended commit.
+
+### #771 subtitle preservation and test discovery (2026-12-26, Codex)
+
+- [x] Follow-up on `b4426571`: retain decoder text and local timing anchors when
+  `--no-split-cjk` disables the CJK splitting defaults. Five additional cases
+  cover incomplete alignment, digits, both opt-outs, explicit length limits,
+  and mixed-language timing with pauses and without alignment words.
+- [x] Register every unit/output case in the subtitle executable with CTest;
+  the old issue-specific selector excluded the existing four #771 regressions.
+  Actual discovery now includes all 21 subtitle cases, including all nine #771
+  cases. Seven pure output targets pass 53/53 CTests; the old formatter fails
+  four new cases (10 assertions). clang-format 18.1.8 passes. Delivery uses one
+  combined patch and existing CI, with no extra workflow dispatches.
+
 ### MOSS diarization #767 (2026-12-25, Codex)
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested
@@ -60,14 +100,18 @@ In this order. Other lanes stay with the sessions that hold them.
   `feat/pokka-gpu-kaggle`. Nothing left to take from `claude/view-kv-x86-cpu`,
   `feat/pokka-tts` and the VoiceStudio roadmap (already on main), nor from
   `publish/moss-ja-767` (its files are published).
-- [ ] **WEB01 — Rounding in the browser (next, claimed 2026-12-26, branch
-  `claude/lucid-gates-0j00hn`).** Since 2026-12-23 `build-wasm.sh` uses ggml's
-  WebAssembly kernels. They cut off the decimals of 8-bit activations, which every
-  other platform rounds. Only Euphon asks for rounding so far (#778).
-  Compare transcripts and logits of Q8_0, Q5_0 and Q4_0 models in Node: plain C,
-  cut off, rounded. Then switch it on for every backend, or record why not.
-  **DoD:** numbers in HISTORY; in the next release no browser model is less accurate
-  than in v0.8.61.
+- [x] **WEB01 — Rounding in the browser (done 2026-12-26, branch
+  `claude/lucid-gates-0j00hn`).** Every CPU backend of the browser build rounds;
+  numbers in HISTORY.
+- [x] **WEB02 — The same for Q4_1 and Q5_1 (done 2026-12-26).** ggml pin
+  `71b58cee`: the fork's `crispstrobe-ops` with its pull request 13, and the AMX
+  products of `90ebce8f`, which are not merged there yet. The next pin has to
+  contain both.
+- [ ] **WEB03 — Memory in the browser (in progress, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro still takes 1.7 GiB for five
+  seconds of speech. Look at its two schedulers of 262,144 nodes and `compute_meta`,
+  then at the three backends with the largest graphs.
+  **DoD:** measured per stage; under 1 GiB, or the reason recorded.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
@@ -700,6 +744,13 @@ CrispASR in the procedural-engine session.
   - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
 - **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
 
+### Cohere v2 word timestamps across omitted speech
+
+- `fix/cohere-v2-intra-word-gaps` (2026-12-26) realigns a word whose CTC
+  labels straddle a single long gap, using the existing encoder output.
+  Nano and 2B Q8_0 on CPU kept identical word times on 28 unmodified
+  FLEURS clips in both timestamp modes.
+
 ### Cohere v2 word timestamps on short chunks
 
 - `fix/cohere-v2-ctc-timestamps` (2026-12-18) splits CTC frames only when
@@ -802,7 +853,6 @@ CrispASR in the procedural-engine session.
   Minimal review branch is based on current main892936099; qualified runtime
   files/ggml pin and operator source hashes match. Normal exact-head PR CI,
   GPU/Metal/performance and publication remain unproven/held.
-
 
 - Historical first converter-repair attempt (superseded by the padding result):
   frozen source6486d6f8 on
@@ -1741,7 +1791,6 @@ Each lane gives the start state, the exact steps, the acceptance and what to do 
 
 - **Done:** release run 41675510092 succeeded on attempt 2 (52 assets); wrappers 41675510012 and Docker 41675510045 succeeded.
 
-
 - **Start state:** release run **41675510092** (workflow `release.yml`, triggered by the tag push). Language wrappers **41675510012**; Docker publish **41675510045** (re-run after an accidental cancel). At hand-off all three were queued or in progress.
 - **Do:**
   1. `gh run watch 41675510092 -R CrispStrobe/CrispASR`. Poll at most every 5 min; a bursty poll loop hit the API rate limit once.
@@ -1759,7 +1808,6 @@ Each lane gives the start state, the exact steps, the acceptance and what to do 
   - B rebuilt different bytes, and PyPI kept A's files. The first wheel audit, against B, failed at the PyPI readback (`downloaded == record`).
   - Fix: `gh run rerun 41706418193 --failed`, which completed A's GPU index publish, then audit with `wheel_run=<A>`.
   - Next time: the audit's `wheel_run` must be the run whose `publish-pypi` actually uploaded. Check `upload_time` on PyPI against the runs.
-
 
 - **Depends on:** R1, and the automatic `Release Python wheels` run, which starts via `workflow_run` when Release completes. Find it with `gh run list -w release-python-wheels.yml -L3`. Pages must also deploy the wheel index commit.
 - **Do:**
@@ -2113,7 +2161,6 @@ Updated 2026-10-30 18:05 UTC: Haas-ja-v1.0 Japanese ASR and MeanVC2 streaming ze
 | 7 | Qualify remaining upstream safety candidates | Short DTW (`d28102214`) passed CI **40903036393**, Lint **40903042314** and full inference **40903516297** ([receipt](docs/historical/whisper-dtw-short-2026-10-29.json)). VAD offset and vocab-bounds remain on validation branches pending rights-cleared model checks. |
 | Holds | #557, #558, #532, #483, #461, #456, MUSA | See the handoff for explicit approval, evidence, device and rights limits. Do not close #557 or publish private paths. |
 
-
 - OpenVoice stage diagnosis owner: current agent, starting from the accepted paired adapter `8a5bb390b`. The warm converter comparison shows a large CPU-flow versus CUDA-original gap but has no native phase breakdown. Prepare a hosted-only run on the same qualified inputs and application, retaining unchanged waveform gates and reporting stage timers without private audio or embeddings. Do not infer a cause or change neural math until measured.
 
 - Recent-model timing: [Nemotron T4 paired receipt](docs/historical/nemotron-original-t4-benchmark-2026-10-29.json) records one public clip, three measured calls per engine, GPU execution and zero WER. Native F16 and original F32 differ in precision; process medians include model load and do not establish a steady-state ranking. A separate native frame-count diagnostic is prepared. Granite's first paired run failed before inference on a truncated hash; the corrected run produced native warmup timings but failed before original inference because its snapshot omitted the chat template. The repaired third run completed with zero WER and GPU execution; see [the T4 receipt](docs/historical/granite5-original-t4-benchmark-2026-10-29.json) for precision and timing-boundary limits. The [CSM T4 receipt](docs/historical/csm-original-t4-benchmark-2026-10-29.json) records the private original-without-watermark comparison with different precision and load-inclusive timing. The [OpenVoice T4 receipt](docs/historical/openvoice-original-t4-benchmark-2026-10-29.json) records two accepted warm conversions: native CPU flows/CUDA vocoder are much slower than the original CUDA converter. Full original Melo synthesis and comparable step/fork measurements remain outstanding.
@@ -2295,7 +2342,6 @@ instructions remain in gitignored local Markdown.
   exact; invalid mode/count/input/F16 overflow controls and0.25 perturbation pass.
   [Receipt](docs/vibevoice/prefill-kv-mode-control-2026-11-15.json).
 - No native rebuild,7B/GPU run, production-default or threshold change.
-
 
 2026-12-03 evidence correction and GPU audit: the downloaded raw receipt shows
 English logits, CLI and Session PASS; Korean logits FAIL. Earlier English-failure

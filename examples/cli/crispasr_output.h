@@ -53,7 +53,9 @@ struct crispasr_disp_segment {
 //   max_len is explicit; cjk_length_split = false drops this target), and timed
 //   text also splits near 8 seconds or at 1-second silence gaps. These CJK rules
 //   apply per sentence: in a segment mixing languages (#771), sentences without
-//   CJK text split at sentence ends only. split_cjk = false turns them off. Unalignable text is retained with a neighboring cue
+//   CJK text split at sentence ends only. split_cjk = false turns off these
+//   rules while retaining decoder text, local timing anchors and explicit
+//   max_len limits. Unalignable text is retained with a neighboring cue
 //   rather than discarded or exported as a zero-duration cue, so invalid
 //   timing input can exceed these bounds. Malformed UTF-8 bytes become U+FFFD.
 std::vector<crispasr_disp_segment> crispasr_make_disp_segments(const std::vector<crispasr_segment>& segments,

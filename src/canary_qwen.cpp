@@ -1289,7 +1289,7 @@ extern "C" struct canary_qwen_context* canary_qwen_init_from_file(const char* pa
     ctx->params = params;
     ctx->n_threads = params.n_threads;
 
-    ctx->backend_cpu = ggml_backend_init_by_name("cpu", nullptr);
+    ctx->backend_cpu = core_cpu_backend::round_activations(ggml_backend_init_by_name("cpu", nullptr));
     if (!ctx->backend_cpu) {
         delete ctx;
         return nullptr;

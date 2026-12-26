@@ -37,7 +37,10 @@ std::vector<int> initialized;
 const char* coopmat = nullptr; // what ggml sees when it creates the device
 Backend cpu{-1}, automatic{-2};
 namespace core_metal_cache { inline bool apply() { return false; } }
-namespace core_cpu_backend { inline Backend* init() { return &cpu; } }
+namespace core_cpu_backend {
+inline Backend* init() { return &cpu; }
+inline Backend* round_activations(Backend* b) { return b; }
+}
 size_t ggml_backend_dev_count() { ++enumerations; return devices.size(); }
 Device* ggml_backend_dev_get(size_t i) { return devices.at(i); }
 ggml_backend_dev_type ggml_backend_dev_type(Device* dev) { return dev->type; }
