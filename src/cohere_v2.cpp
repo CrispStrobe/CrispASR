@@ -3101,13 +3101,77 @@ struct word_time {
     double t0, t1;
 };
 
+constexpr int kCtcStep = 8; // spectrogram frames per encoder frame
+
+// Omitted speech can attract the first or last labels of a nearby word.
+// If the gap exceeds both refinement windows, try the whole word on each
+// side without moving any other word's CTC anchors.
+ctc_label_span word_span(const float* logits, int V, int blank, const std::vector<int>& labels,
+                         const ctc_label_span* spans, int window) {
+    const ctc_label_span original{spans[0].start, spans[labels.size() - 1].end};
+    if (window <= 0 || labels.size() == 1)
+        return original;
+    auto large_gap = [window](ctc_label_span a, ctc_label_span b) {
+        return (b.start - a.end) * kCtcStep > 2LL * window;
+    };
+    size_t cut = 0;
+    for (size_t i = 1; i < labels.size(); ++i) {
+        if (large_gap(spans[i - 1], spans[i])) {
+            if (cut) // more than two possible locations
+                return original;
+            cut = i;
+        }
+    }
+    if (!cut)
+        return original;
+
+    const int margin = window / kCtcStep;
+    ctc_label_span sides[] = {{original.start, spans[cut - 1].end + margin}, {spans[cut].start - margin, original.end}};
+    double score[2] = {};
+    size_t supported[2] = {};
+    for (int s = 0; s < 2; ++s) {
+        auto& side = sides[s];
+        const float* rows = logits + (size_t)side.start * V;
+        const auto path = ctc_forced_align_labels(rows, side.end - side.start, V, labels, blank);
+        if (path.empty())
+            return original;
+        // Compare against blank on the same frames. Log-softmax cancels and
+        // any extra blank frames in the longer window cost nothing.
+        for (size_t i = 0; i < path.size(); ++i) {
+            if (i && large_gap(path[i - 1], path[i]))
+                return original;
+            bool matched = false;
+            for (int t = path[i].start; t < path[i].end; ++t) {
+                const float* row = rows + (size_t)t * V;
+                const double delta = (double)row[labels[i]] - row[blank];
+                score[s] += delta;
+                matched |= delta > 0;
+            }
+            supported[s] += matched;
+        }
+        side = {side.start + path.front().start, side.start + path.back().end};
+    }
+    if (!large_gap(sides[0], sides[1]) || score[0] == score[1])
+        return original;
+    const int best = score[0] > score[1] ? 0 : 1;
+    const int other = 1 - best;
+    // A strong prefix alone can beat blank. If both sides do, require the
+    // winner to be the only side with evidence for every label.
+    if (score[other] > 0 && (supported[best] < labels.size() || supported[other] == labels.size()))
+        return original;
+    return supported[best] ? sides[best] : original;
+}
+
 // Word times (seconds, relative to the chunk) for one chunk's transcript.
 bool align_words(cohere_v2_context* c, const std::string& text, const std::string& lang, const float* mel, int T_mel,
                  const std::vector<float>& ctc_logits, const std::vector<float>& wb, int T_enc, bool boundary_mode,
-                 std::vector<word_time>& out, std::string& error) {
+                 std::vector<word_time>& out, std::string& error,
+                 std::vector<std::pair<int, int>>* deferred = nullptr) {
     const auto& m = c->m;
     const auto& hp = m.hp;
     out.clear();
+    if (deferred)
+        deferred->clear();
     if (m.ctc_blank < 0) {
         error = "this GGUF has no word timestamp vocabulary (re-convert it)";
         return false;
@@ -3119,7 +3183,7 @@ bool align_words(cohere_v2_context* c, const std::string& text, const std::strin
         labels.insert(labels.end(), w.labels.begin(), w.labels.end());
     if (labels.empty())
         return true;
-    const int frames = (T_mel + 7) / 8; // ceil(spectrogram frames / subsampling)
+    const int frames = (T_mel + kCtcStep - 1) / kCtcStep;
     const int T = std::min(frames, T_enc);
     // CTC needs a blank between equal labels, including across words. Like the
     // reference processor, split each frame in two only if the target needs it.
@@ -3140,14 +3204,24 @@ bool align_words(cohere_v2_context* c, const std::string& text, const std::strin
         return false;
     }
     const double hop_s = (double)hp.hop / hp.sample_rate;
-    const int step = split ? 4 : 8; // spectrogram frames per CTC step
+    const int step = split ? kCtcStep / 2 : kCtcStep;
     std::vector<std::pair<double, double>> anchors;
     anchors.reserve(words.size());
     size_t li = 0;
     for (const auto& w : words) {
-        const int start = spans[li].start;
+        auto span = word_span(logits.data(), V, m.ctc_blank, w.labels, spans.data() + li, split ? 0 : hp.wb_window);
+        // Stitching uses word times to choose which tokens survive. Keep its
+        // original anchors and defer corrections until after the splice.
+        if (deferred) {
+            const ctc_label_span original{spans[li].start, spans[li + w.labels.size() - 1].end};
+            if (span.start != original.start || span.end != original.end) {
+                deferred->resize(words.size());
+                (*deferred)[anchors.size()] = {span.start * step, span.end * step};
+                span = original;
+            }
+        }
         li += w.labels.size();
-        anchors.emplace_back(start * step, spans[li - 1].end * step);
+        anchors.emplace_back(span.start * step, span.end * step);
     }
     auto use_ctc = [&]() {
         // The last half of a padded encoder frame can start past the audio.
@@ -3180,6 +3254,11 @@ bool align_words(cohere_v2_context* c, const std::string& text, const std::strin
     }
     for (size_t i = 0; i < words.size(); i++)
         out.push_back({words[i].word, bounds[i].first * hop_s, bounds[i].second * hop_s});
+    if (deferred) {
+        for (auto& span : *deferred)
+            if (span.second && place_boundaries(ss, es, {span}, hp.wb_window, hp.wb_penalty, hp.wb_min_dur, bounds))
+                span = bounds.front();
+    }
     return true;
 }
 
@@ -3198,8 +3277,10 @@ struct decoded_piece {
     std::vector<float> lp;
     std::vector<word_time> words;
     std::string align_error;
-    // Last so positional initialisers of the fields above stay valid (tests).
     int a = 0, b = 0; // samples [a, b) of the input
+    // Only populated for overlapping chunks with a correction. Entries follow
+    // words, in mel frames, with {0, 0} for unchanged words.
+    std::vector<std::pair<int, int>> deferred = {};
 };
 
 // Match the timed units back to the original text, ignoring whitespace but
@@ -3331,10 +3412,14 @@ bool stitch_overlap(const model& m, decoded_piece& prev, decoded_piece& next, bo
         prev.ids.resize(a.token);
         prev.lp.resize(a.token);
         prev.words.resize(i);
+        if (!prev.deferred.empty())
+            prev.deferred.resize(i);
         next.text.erase(0, b.suffix_start);
         next.ids.erase(next.ids.begin(), next.ids.begin() + b.token);
         next.lp.erase(next.lp.begin(), next.lp.begin() + b.token);
         next.words.erase(next.words.begin(), next.words.begin() + j);
+        if (!next.deferred.empty())
+            next.deferred.erase(next.deferred.begin(), next.deferred.begin() + j);
         return true;
     };
     for (const auto& c : candidates)
@@ -3460,8 +3545,21 @@ cohere_v2_result* assemble_result(const hparams& hp, const std::vector<std::vect
                 texts.push_back(st.text);
             if (overlapping)
                 offset_s = st.a / (double)hp.sample_rate;
-            for (const auto& w : st.words)
-                words.push_back({w.word, offset_s + w.t0, offset_s + w.t1});
+            for (size_t i = 0; i < st.words.size(); ++i) {
+                const auto& w = st.words[i];
+                double start = w.t0, end = w.t1;
+                if (!st.deferred.empty() && st.deferred[i].second) {
+                    // A splice may have shortened the retained word.
+                    const double hop = (double)hp.hop / hp.sample_rate;
+                    const double a = std::max(start, st.deferred[i].first * hop);
+                    const double b = std::min(end, st.deferred[i].second * hop);
+                    if (a < b) {
+                        start = a;
+                        end = b;
+                    }
+                }
+                words.push_back({w.word, offset_s + start, offset_s + end});
+            }
             if (!st.align_error.empty())
                 align_error += (align_error.empty() ? "" : " ") + st.align_error;
             // Use spectrogram length even for silence and failed alignment.
@@ -4176,7 +4274,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                         t.c_str());
             if (want_words && !t.empty())
                 align_words(c, t, lang, st.mel.data(), st.T, st.h_ctc, st.h_wb, st.T_enc,
-                            c->params.timestamp_mode != COHERE_V2_TIMESTAMPS_CTC, piece.words, piece.align_error);
+                            c->params.timestamp_mode != COHERE_V2_TIMESTAMPS_CTC, piece.words, piece.align_error,
+                            overlap > 0 ? &piece.deferred : nullptr);
             if (bench) {
                 fprintf(stderr,
                         "%s: bench %.2f s audio: mel %.0f ms, encoder %.0f ms, decode %.0f ms (%zu tokens, %.1f "

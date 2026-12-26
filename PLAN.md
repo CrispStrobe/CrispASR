@@ -670,6 +670,13 @@ CrispASR in the procedural-engine session.
   - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
 - **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
 
+### Cohere v2 word timestamps across omitted speech
+
+- `fix/cohere-v2-intra-word-gaps` (2026-12-26) realigns a word whose CTC
+  labels straddle a single long gap, using the existing encoder output.
+  Nano and 2B Q8_0 on CPU kept identical word times on 28 unmodified
+  FLEURS clips in both timestamp modes.
+
 ### Cohere v2 word timestamps on short chunks
 
 - `fix/cohere-v2-ctc-timestamps` (2026-12-18) splits CTC frames only when

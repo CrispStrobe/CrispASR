@@ -455,8 +455,14 @@ arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
 - **Word timestamps:** the CTC head (encoder block 8, vocabulary derived from the
   tokenizer and stored in the GGUF) is force-aligned on 80 ms frames. If the labels
   and blanks between adjacent repeats need more frames, `ctc_forced_align_labels`
-  scores each frame in two 40 ms steps. The word boundary head (block 18 / 24 +
-  log-mel, dilated GroupNorm/GELU convs) refines the anchors on a 10 ms grid.
+  scores each frame in two 40 ms steps. On the 80 ms grid, if a word contains
+  one blank gap longer than twice the boundary window, the aligner tries the
+  whole word on each side. If both paths beat blank, only the higher-scoring
+  path with unique support for all labels can win. Overlapping or touching
+  refinement windows and inconclusive scores keep the original anchors.
+  The word boundary head (block 18 / 24 + log-mel, dilated GroupNorm/GELU
+  convs) refines the anchors on a 10 ms grid. Overlap stitching uses the
+  original times to select tokens, then narrows the retained words' times.
   Infeasible refinement keeps valid CTC times and reports a warning in `align_error`.
   `CRISPASR_COHERE_V2_TIMESTAMPS=ctc` uses the CTC times directly.
 - **Long audio:** split like the upstream feature extractor — no overlap, each chunk
