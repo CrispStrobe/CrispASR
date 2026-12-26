@@ -32,11 +32,25 @@ runs:
         # "-march=native", so an object built on a newer CPU would otherwise be
         # reused on an older one and stop with an illegal instruction.
         echo 'CCACHE_COMPILERCHECK=%compiler% -march=native -### -E -x c /dev/null' >> "$GITHUB_ENV"
-    - name: Compare compilers by content
+    # The action below would install it with unzip, which the runner image lacks.
+    # It skips that when it finds ccache.
+    - name: Install ccache (Windows)
       if: runner.os == 'Windows'
-      shell: bash
-      run: echo 'CCACHE_COMPILERCHECK=content' >> "$GITHUB_ENV"
-    # Installs ccache itself on Windows.
+      shell: pwsh
+      run: |
+        $name = 'ccache-4.11.3-windows-x86_64'
+        $zip = "$env:RUNNER_TEMP\$name.zip"
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -MaximumRetryCount 5 -RetryIntervalSec 10 -OutFile $zip `
+          -Uri "https://github.com/ccache/ccache/releases/download/v4.11.3/$name.zip"
+        $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+        if ($hash -ne 'bfd031cad091b7db7e68c3303be542b0f7fee7a3e716d76ec6f7e6c7ef4b3526') { throw "unexpected SHA-256 $hash" }
+        Expand-Archive -Force $zip "$env:RUNNER_TEMP"
+        & "$env:RUNNER_TEMP\$name\ccache.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "ccache exited $LASTEXITCODE" }
+        "$env:RUNNER_TEMP\$name" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+        # Modification times of the compiler differ between runners.
+        'CCACHE_COMPILERCHECK=content' | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
     - uses: hendrikmuhs/ccache-action@v1.2.16
       with:
         key: ${{ inputs.key }}
