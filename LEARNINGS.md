@@ -20217,4 +20217,6 @@ warning says so while quantizing; the file name and the documentation do not. Al
 before trusting its name. (3) Look at the score of a decision per frame, not only at when it fires: a value that lingers at
 the threshold is a precision problem. (4) A mix is not the sum of its parts: with the `Q4_0` matrices in Q8_0 and only
 `ffn.down` left in Q4_K there were 12 errors in 660 words, with all of them in Q8_0 5. Read back the very file that ships.
-(5) On a CPU with packed weights Q8_0 costs little time here (18 against 16 s), Q5_0 has no packed kernels.
+(5) The type alone convicts nobody: CosyVoice 3's language model has the same width and the same `Q4_0`, and reads back
+as well as its F16 (1 error in 440 English words; 6 in 306 German ones, 5 with F16). It samples its end token from a
+distribution, where VibeVoice compares one number with a threshold. (6) On a CPU with packed weights Q8_0 costs little time here (18 against 16 s), Q5_0 has no packed kernels.
