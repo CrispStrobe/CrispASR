@@ -1,3 +1,24 @@
+### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
+
+Rounds one and two are in HISTORY (25 and 26 December). In this order:
+
+- [ ] **TRB01 — Ordinary written text (P1, in progress).** SpeechT5 dropped digits,
+  umlauts, curly quotes and line breaks without a word. Say the same text with
+  numbers, a price, quotes, a dash and a line break through every backend that can
+  run here, in English and German. Where something is missing or the neighbouring
+  words suffer, compare with the original's own text processing before changing
+  ours. **DoD:** a table of backends in HISTORY; every loss fixed or named.
+- [ ] **TRB02 — Backends nobody has read back yet (P1).** VoxCPM2, CosyVoice3, CSM,
+  Confucius4, OmniVoice and IndexTTS: fixed sentences and one text of about 45
+  words, several seeds. Compare sampling defaults with the original's generation
+  config, which was the fault in Parler, MioTTS and ArkTTS. MOSS stays with
+  `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
+- [ ] **TRB03 — FireRedTTS3 in German (P2).** Hard to understand with the built-in
+  English voice. Find out with the original weights whether that is the model.
+- [ ] **CI03 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
+  the same shared library in a job of its own: 6 to 7 minutes of work after a
+  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+
 ### MOSS diarization #767 (2026-12-25, Codex)
 
 Implemented the opt-in session repetition penalty. Converted and CPU-tested

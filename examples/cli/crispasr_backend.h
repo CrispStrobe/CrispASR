@@ -506,6 +506,10 @@ public:
 // the backend was not compiled in. Caller owns the returned pointer.
 std::unique_ptr<CrispasrBackend> crispasr_create_backend(const std::string& name);
 
+// Many models of the registry ("parakeet-v2", "bananamind-tts-de") are no backend of their own. If
+// `name` is one of those, returns the backend that runs `model_path`, from the file; else `name`.
+std::string crispasr_backend_for_model(const std::string& name, const std::string& model_path);
+
 // Detect the backend from GGUF metadata. Reads the "general.architecture"
 // key using gguf_init_from_file() and maps it to a backend name. Returns
 // an empty string if detection fails.

@@ -506,7 +506,7 @@ Rules when you touch one of these structs:
    enums on `as i32`; a reorder or mid-enum insertion silently routes
    calls to the wrong method. The index-parity tests pin this.
 
-**C# is CI-tested** (`.github/workflows/bindings-csharp.yml`) — it compiles the
+**C# is CI-tested** (`.github/workflows/bindings-rust.yml` on Linux, `bindings-csharp.yml` on Windows) — it compiles the
 binding against the ABI and runs `CrispASR.Tests` on **ubuntu and windows**, each
 against a real moonshine GGUF and `samples/jfk.wav`, with
 `CRISPASR_CS_REQUIRE_LIVE=1` so a skipped live test is a failure. Do not let it

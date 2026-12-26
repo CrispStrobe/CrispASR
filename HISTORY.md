@@ -58,6 +58,21 @@ MOSS-TTS-Local on 14 to 16 s:
 - `CRISPASR_GGUF_REPACK=0` gives the old samples. Not measured: ARM and Apple CPUs. A GPU build is unaffected, except
   for the shorter last layer.
 
+## 2026-12-26 — Numbers were missing from the speech of FastPitch, BananaMind and MeloTTS
+
+"In 1984, 82 men came here and paid $20 each" was spoken "In men came here and paid each". Neither their
+characters nor their dictionaries have digits. `core/written_text.h` now spells out numbers, prices and "&", and
+turns typographic punctuation and line breaks into plain ones, in English and German. SpeechT5 uses it too.
+FastPitch also glued two words together at a line break and dropped accented letters.
+
+Spoken and read back, English and German: Kokoro, KittenTTS, Piper and Pokka had no such gap, except that
+Piper says "dollar twenty", which is espeak's reading and also the original's. The usual sentences read back as
+before: FastPitch 1, BananaMind 2, MeloTTS 2, SpeechT5 2 errors in 110 words.
+
+`--backend bananamind-tts-de` downloaded its model and then said "unknown backend", as did about 100 other
+model names of the registry (`parakeet-v2`, `opus-mt-de-en`). The backend is now taken from the file, in the
+server too. German BananaMind: 1 error in 102 words.
+
 ## 2026-12-26 — CI: a two-hour Windows job that never finished
 
 - Seven runs of `win-cuda13-verify` in a row, from the evening of 25 December on, were cancelled by the next push,
