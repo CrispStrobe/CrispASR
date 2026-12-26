@@ -1,3 +1,30 @@
+### #783 omitted-speech word timing review (2026-12-26, Codex)
+
+- [x] Review the gap-recovery scoring and deferred overlap corrections on
+  current main. A candidate must beat blank over the whole word; negative
+  scores and ties now preserve its original anchors. Four directional score
+  controls, deferred-state reuse and a correction outside splice-shortened
+  bounds cover the additional cases without changing transcript selection.
+- [x] The original helper fails the new negative-score control; the amended
+  helper passes the exact timestamp, overlap and batch-order test functions
+  in a source-extracted native probe, also under ASan/UBSan. The probe links
+  the real CTC aligner with scaffolded model storage, not neural inference.
+  LSan is unavailable under ptrace. Full runtime compilation was killed by
+  the local memory limit; no full-runtime pass is claimed for the amendment.
+- [x] Existing checks pass: CTC alignment 4 cases / 25 assertions, boundary
+  casing 14 cases / 531 assertions, text integrity 18 cases, retry failures
+  8 cases; clang-format 18.1.8 and diff whitespace checks pass. The Python
+  probes use an unoptimized compiler wrapper to stay within local memory.
+- [x] Verified the contributor's exact original head `bc174b02`: all 14 jobs
+  in [CI 51929999044](https://github.com/aimansour/CrispASR/actions/runs/51929999044)
+  pass, as do Nano/2B Q8_0
+  [CPU output and memory replays](https://github.com/aimansour/CrispASR/actions/runs/51930002450).
+  These upstream runs do not qualify the amendment or independently reproduce
+  the reported Arabic/Portuguese corrections. Preserve that distinction.
+- [x] Deliver the combined review in one merge without extra workflow
+  dispatches. The base repository's original PR checks remain queued at
+  review completion; no hosted pass is claimed for the amended commit.
+
 ### #771 subtitle preservation and test discovery (2026-12-26, Codex)
 
 - [x] Follow-up on `b4426571`: retain decoder text and local timing anchors when
@@ -698,6 +725,13 @@ CrispASR in the procedural-engine session.
   - Prefill/decode throughput, VRAM/RSS, binary size, and Rust/CubeCL compile time.
   - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
 - **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
+
+### Cohere v2 word timestamps across omitted speech
+
+- `fix/cohere-v2-intra-word-gaps` (2026-12-26) realigns a word whose CTC
+  labels straddle a single long gap, using the existing encoder output.
+  Nano and 2B Q8_0 on CPU kept identical word times on 28 unmodified
+  FLEURS clips in both timestamp modes.
 
 ### Cohere v2 word timestamps on short chunks
 
