@@ -96,15 +96,11 @@ In this order. Other lanes stay with the sessions that hold them.
   call each other. The others use theirs in the diff harness and tests only.
 - [x] **TTS11 — Kokoro: texts of more than 510 phonemes (done 2026-12-26).** Divided
   and joined in the runtime, for every caller; HISTORY has the read-back.
-- [ ] **WEB04 — Memory: the schedulers of the other models (next, claimed 2026-12-26,
-  branch `claude/lucid-gates-0j00hn`).** MOSS-TTS-Local reserves 262,144 nodes and as
-  many in its codec; KugelAudio, MOSS-TTS, OmniASR, Parler, SpeechT5 and VibeVoice
-  65,536. Size them by their largest graph, as Kokoro's now is.
-  **DoD:** the bound derived and tested per model, the memory before and after.
-- [ ] **WEB05 — Kokoro: a paragraph in the browser takes 2.3 GiB (P2).** Parts of up to
-  510 phonemes make up to 28 s of audio at once. Shorter parts in the browser build
-  would bound it; listen at the joints first.
-  **DoD:** a paragraph under 1 GiB, read back.
+- [ ] **WEB04 — Memory: the schedulers of all models (branch `claude/lucid-gates-0j00hn`).**
+  Solved in ggml instead of model by model: a scheduler grows with its graphs, 7 MiB
+  instead of 5.3 GiB for 262,144 nodes (ggml #14). Open: move the pin to it.
+- [x] **WEB05 — Kokoro: a paragraph in the browser (done 2026-12-26).** 919 MiB
+  instead of 2.3 GiB; HISTORY has the read-back.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

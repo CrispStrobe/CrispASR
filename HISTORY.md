@@ -89,8 +89,9 @@ MOSS-TTS-Local on 14 to 16 s:
   divides by characters. `kokoro_synthesize_phonemes` now divides at sentences, then clauses, commas and words
   (`src/core/phoneme_split.h`), and joins the audio. A paragraph of eight sentences and a 96-word sentence without a
   comma, read back with Whisper base Q8_0: Kokoro 1 and 0 wrong words of 135 and 96, KittenTTS 0 and 2.
-  In the browser build (Node, one thread, no real browser) the paragraph, 42 seconds, takes 164 s and 2.3 GiB: the
-  generator's memory grows with the length of a part.
+  In the browser build (Node, one thread, no real browser) the paragraph took 2.3 GiB, because the generator's memory grows with the length of a part.
+  There a part is at most 150 phonemes long where punctuation allows it (`CRISPASR_KOKORO_PART_PHONEMES`), and the
+  longest one goes first, so that the others fit into its memory: 919 MiB, 44 seconds of speech in 170 s, read back without an error.
 - **Memory**: the scheduler starts at 16,384 nodes and grows with the text; before, there were two of 262,144.
 - Measured on CPUs only. On a GPU the stages are the same, so they run once there too.
 - **Room in the browser build**: its file was within 15 KB of the 15 MiB limit. The Chinese readings of F5-TTS are packed

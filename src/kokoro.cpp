@@ -59,7 +59,9 @@
 #include <list>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <numeric>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -3217,6 +3219,30 @@ extern "C" int32_t* kokoro_phonemes_to_ids(struct kokoro_context* ctx, const cha
     return out;
 }
 
+// Phonemes synthesized at once. A text with more is divided and the audio joined.
+struct kokoro_part_size {
+    size_t limit;  // BERT has positions for 512 tokens, two of them padding
+    size_t wanted; // where punctuation allows it
+};
+
+// The generator needs some 36 MiB per second of audio. In the browser, where 510 phonemes
+// took 2.3 GiB, shorter parts are wanted.
+static kokoro_part_size kokoro_get_part_size(const kokoro_context* ctx) {
+    kokoro_part_size r;
+    r.limit = ctx->hp.plbert_max_pos > 2 ? ctx->hp.plbert_max_pos - 2 : 1;
+#ifdef __EMSCRIPTEN__
+    r.wanted = 150;
+#else
+    r.wanted = r.limit;
+#endif
+    if (const char* e = crispasr_env::get("CRISPASR_KOKORO_PART_PHONEMES")) {
+        const long v = std::strtol(e, nullptr, 10);
+        if (v > 0)
+            r.wanted = (size_t)v;
+    }
+    return r;
+}
+
 extern "C" float* kokoro_synthesize_phonemes(struct kokoro_context* ctx, const char* phonemes, int* out_n_samples) {
     if (out_n_samples)
         *out_n_samples = 0;
@@ -3234,37 +3260,49 @@ extern "C" float* kokoro_synthesize_phonemes(struct kokoro_context* ctx, const c
         fprintf(stderr, "kokoro: empty phoneme tokenisation for '%s'\n", phonemes);
         return nullptr;
     }
-    // BERT has positions for 512 tokens, two of them padding: divide longer texts at
-    // sentences, clauses or words and join the audio.
-    const size_t limit = ctx->hp.plbert_max_pos > 2 ? ctx->hp.plbert_max_pos - 2 : 1;
+    const kokoro_part_size size = kokoro_get_part_size(ctx);
     std::vector<int> strength((size_t)n_ids);
     for (int i = 0; i < n_ids; i++)
         strength[(size_t)i] = core_phoneme_split::break_after(ctx->vocab.id_to_token[(size_t)ids[i]]);
-    const std::vector<size_t> ends = core_phoneme_split::piece_ends(strength, limit);
+    const std::vector<size_t> ends = core_phoneme_split::piece_ends(strength, size.limit, size.wanted);
     if (ends.size() > 1 && ctx->params.verbosity >= 1)
         fprintf(stderr, "kokoro: %d phonemes, synthesizing in %zu parts\n", n_ids, ends.size());
 
-    float* audio = nullptr;
+    // The longest part first: the others then fit into its memory. Longer ones each time
+    // would leave gaps, which the browser never gives back.
+    const auto part_start = [&](size_t i) { return i == 0 ? (size_t)0 : ends[i - 1]; };
+    std::vector<size_t> order(ends.size());
+    std::iota(order.begin(), order.end(), (size_t)0);
+    std::stable_sort(order.begin(), order.end(),
+                     [&](size_t a, size_t b) { return ends[a] - part_start(a) > ends[b] - part_start(b); });
+
+    std::vector<std::unique_ptr<float, decltype(&std::free)>> parts;
+    for (size_t i = 0; i < ends.size(); i++)
+        parts.emplace_back(nullptr, &std::free);
+    std::vector<int> n_part(ends.size(), 0);
+    bool ok = true;
     int n_audio = 0;
-    size_t start = 0;
-    for (const size_t end : ends) {
-        int n = 0;
-        float* part = kokoro_run_audio(ctx, ids + start, (int)(end - start), &n);
-        start = end;
+    for (const size_t i : order) {
+        parts[i].reset(kokoro_run_audio(ctx, ids + part_start(i), (int)(ends[i] - part_start(i)), &n_part[i]));
         // Text left out without a word would be worse than no audio.
-        float* joined = part && n > 0 ? (float*)std::realloc(audio, ((size_t)n_audio + n) * sizeof(float)) : nullptr;
-        if (!joined) {
-            std::free(part);
-            std::free(audio);
-            std::free(ids);
-            return nullptr;
+        ok = parts[i] && n_part[i] > 0;
+        if (!ok)
+            break;
+        n_audio += n_part[i];
+    }
+    float* audio = nullptr;
+    if (ok && parts.size() == 1) {
+        audio = parts[0].release();
+    } else if (ok && (audio = (float*)std::malloc((size_t)n_audio * sizeof(float)))) {
+        float* out = audio;
+        for (size_t i = 0; i < parts.size(); i++) {
+            std::memcpy(out, parts[i].get(), (size_t)n_part[i] * sizeof(float));
+            out += n_part[i];
         }
-        audio = joined;
-        std::memcpy(audio + n_audio, part, (size_t)n * sizeof(float));
-        n_audio += n;
-        std::free(part);
     }
     std::free(ids);
+    if (!audio)
+        return nullptr;
     if (out_n_samples)
         *out_n_samples = n_audio;
     return audio;
