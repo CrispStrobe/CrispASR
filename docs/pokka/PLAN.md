@@ -21,7 +21,23 @@ live test: blocks == offline vocoder (< 1e-4), first block 1920 samples. Against
 sentences: 30 blocks each with the same structure (block edges differ only where the trimmer's energy decisions
 differ: upstream Mini runs Q8 weights), 8.15 vs 8.16 s, both transcribed exactly by Canary-1B.
 
-Open: GPU (CUDA / Vulkan) timings and parity on real hardware (CPU and Kaggle CPU only so far).
+GPU (2026-12-26, Kaggle T4 sm_75, tools/ci-heavy/pokka_gpu_job.py, kernel pokka-gpu v1 on 9f9b00dd9; bench
+sentence of 110-116 frames, RTF = generate + vocoder time / audio time):
+
+| model | GPU generate ms/frame | CPU | GPU vocoder ms | CPU | RTF GPU | RTF CPU | VRAM |
+|---|---|---|---|---|---|---|---|
+| Mini F16 | 4.97 | 10.19 | 22 | 334 | 0.065 | 0.165 | ~460 MiB |
+| Mini Q8_0 | 3.56 | 8.74 | 16 | 571 | 0.046 | 0.174 | ~390 MiB |
+| 421M F16 | 8.77 | 49.34 | 22 | 349 | 0.112 | 0.654 | ~1.1 GiB |
+| 421M Q8_0 | 7.15 | 40.09 | 16 | 568 | 0.091 | 0.562 | ~760 MiB |
+
+Parity: crispasr-diff pokka 421M F16 68/68 on GPU (as on CPU; hidden max 5.2e-3 vs 1.8e-3), Q8_0 63/68 on GPU
+and CPU alike (the known Q8 vocoder tail). GPU and CPU audio are not bit-identical (sampled generation amplifies
+rounding; F16 correlation 0.55-0.9999, Q8_0 lower, frame counts +-3), but whisper gives the same transcript and
+CER on both devices in 28 of 28 pairs (en de fr es ru zh). First GPU call of a process ~7 s (CUDA start-up).
+
+Open: Mini stage diff on GPU (its reference dump stopped on the dumper's own streaming-vs-offline vocoder check,
+1.29e-4 over its threshold, before CrispASR ran); Vulkan / Metal timings.
 
 ### Integration (stage-1 scaffolding)
 
