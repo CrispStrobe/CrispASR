@@ -13,7 +13,10 @@ the registry now comes first, and a unit test compares the two.
 
 CustomVoice also said one sentence with each of its nine speakers, and one in zh, ja, ko, fr and es, with Qwen3-ASR as the listener: 17 of
 19 takes right, one syllable wrong in Japanese and one letter in Spanish. "Dr.", "Mrs.", prices and times are read right by Turbo and Nano;
-"Main St." becomes "Main Saint". Not read back: the Finnish and Arabic models, Kartoffelbox, CustomVoice and VoiceDesign 1.7B.
+"Main St." becomes "Main Saint".
+
+VoiceDesign 1.7B Q8_0 said five sentences in English, German and Chinese right, and the voice follows the description: a median pitch of
+84 and 116 Hz for the men, 216 to 304 Hz for the women. Not read back: the Finnish and Arabic models, Kartoffelbox, CustomVoice 1.7B.
 
 ## 2026-12-27 — The read-back check gives the recognizer some silence; Ark-TTS is fine in Q4_K
 

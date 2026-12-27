@@ -8,8 +8,8 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   MioTTS says "twenty dollars" right in 7 of 8 seeds, so losing it was chance. Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
-  CSM, Chatterbox Turbo and Qwen3-TTS CustomVoice (HISTORY). IndexTTS and Confucius4 only
-  clone, so somebody who may declare the rights to a voice has to run them; OmniVoice needs
+  CSM, Chatterbox Turbo, Qwen3-TTS CustomVoice and VoiceDesign (HISTORY). IndexTTS and
+  Confucius4 only clone, so somebody who may declare the rights to a voice has to run them; OmniVoice needs
   its licence accepted.
 - [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
   27 December).
