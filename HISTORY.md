@@ -1,3 +1,25 @@
+## 2026-12-27 — TitaNet on a CPU: speaker embeddings in less than half the time
+
+The speaker embeddings of `--diarize-embedder titanet`. 4 vCPUs with AVX-512, medians of three runs in turns, old and new:
+
+| audio per embedding | before | now |
+|---|---:|---:|
+| 0.5 s | 24 ms | 16 ms |
+| 1.5 s | 60 ms | 28 ms |
+| 3 s | 115 ms | 48 ms |
+| 10 s | 360 ms | 144 ms |
+| 60 s | 2,338 ms | 906 ms |
+| memory with 60 s | 975 MB | 406 MB |
+
+As a whole, 126 s of speech with `--diarize-method pyannote`: 10.0 → 6.4 s with SenseVoice, 1,097 → 839 MB.
+
+- The graph keeps (C, T) activations. Convolutions run on the tiles of `core/cpu_conv1d_op.h` and `core/cpu_depthwise_conv1d.h`, with
+  the batch norms folded into their weights. The pooling at the end is one operation, `core/cpu_time_pool.h`.
+- The original appends the mean and deviation of the whole clip to every frame. Their part of the next product is the same for all
+  frames, so it is computed once.
+- Embeddings are within 1e-5 of the old ones, which are within 5e-5 of the hand-written original. `CRISPASR_PACKED_CONV=0`, GPUs and
+  CPUs without SIMD tiles keep the old graph, bit for bit. Macs keep the Accelerate path.
+
 ## 2026-12-27 — Fun-ASR-Nano on a CPU: encoder in Q8_0
 
 The published Q4_K keeps its encoder in F16. As for Granite Speech and Mini-Omni2, its matrices are now converted to Q8_0 while
