@@ -1,6 +1,7 @@
 // crispasr_backend_moonshine.cpp — Moonshine ASR backend adapter.
 
 #include "crispasr_backend.h"
+#include "core/moonshine_language.h"
 #include "crispasr_backend_utils.h"
 #include "moonshine.h"
 #include "whisper_params.h"
@@ -22,10 +23,13 @@ public:
 
     const char* name() const override { return "moonshine"; }
 
-    // Moonshine (Useful Sensors) base/tiny are English-only — skip external LID
-    // on -l auto (no whisper-tiny download just to "detect" a language it can't
-    // change). #227. Variant fine-tunes override via the constructor.
-    const char* sole_language() const override { return sole_lang_; }
+    // Each Moonshine model speaks one language — skip external LID on -l auto
+    // (no whisper-tiny download just to "detect" a language it can't change).
+    // #227. Without a language from the factory, the model's name tells it.
+    const char* sole_language() const override { return sole_lang_ ? sole_lang_ : file_lang_; }
+    const char* sole_language_for_model(const std::string& model_path) const override {
+        return sole_lang_ ? sole_lang_ : core_moonshine::language(model_path);
+    }
 
     uint32_t capabilities() const override {
         // Best-of-N is implemented in transcribe() as a sequential loop over
@@ -42,9 +46,10 @@ public:
         mp.tokenizer_path = nullptr; // auto-detect
         mp.n_threads = params.n_threads;
         mp.use_gpu = params.use_gpu;
+        file_lang_ = core_moonshine::language(params.model);
         ctx_ = moonshine_init_with_params(mp);
         if (ctx_) {
-            const bool fine_tune = sole_lang_ && std::strcmp(sole_lang_, "en") != 0;
+            const bool fine_tune = sole_lang_ && std::strcmp(sole_lang_, "de") == 0;
             moonshine_set_pause_split_ms(ctx_, moonshine_default_pause_split_ms(params.model.c_str(), fine_tune));
         }
         return ctx_ != nullptr;
@@ -152,7 +157,8 @@ public:
 
 private:
     moonshine_context* ctx_ = nullptr;
-    const char* sole_lang_ = "en";
+    const char* sole_lang_ = nullptr; // from the factory
+    const char* file_lang_ = "en";    // from the model's name, once loaded
 };
 
 std::unique_ptr<CrispasrBackend> crispasr_make_moonshine_backend() {

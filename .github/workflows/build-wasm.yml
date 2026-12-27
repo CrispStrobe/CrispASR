@@ -26,6 +26,8 @@ on:
       - 'tests/fixtures/wasm-*'
       - 'tests/wasm-ci.sh'
       - '.github/actions/ccache/**'
+      - 'tools/ci-ccache.sh'
+      - 'tools/ci-emsdk-path.sh'
       - '.github/workflows/build-wasm.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
@@ -47,6 +49,8 @@ on:
       - 'tests/fixtures/wasm-*'
       - 'tests/wasm-ci.sh'
       - '.github/actions/ccache/**'
+      - 'tools/ci-ccache.sh'
+      - 'tools/ci-emsdk-path.sh'
       - '.github/workflows/build-wasm.yml'
   workflow_dispatch:
 
@@ -82,12 +86,9 @@ jobs:
       # (#368, #371, #372) while main was green, which reads as "your patch broke
       # wasm" and is nobody's patch at all.
       #
-      # Two mitigations, in order of effect:
-      #   * actions-cache-folder — the resolved toolchain is cached, so a warm run
-      #     needs no network at all. Fork PRs read the base branch's cache, so they
-      #     benefit too.
-      #   * one retry — only the FIRST attempt is continue-on-error; the retry has
-      #     no such escape, so a genuinely broken setup still fails the job.
+      # Hence one retry: only the FIRST attempt is continue-on-error; the retry has
+      # no such escape, so a genuinely broken setup still fails the job.
+      # No actions-cache-folder: v14 cannot save to GitHub's cache any more (12 s for nothing).
       - name: Setup emsdk
         id: emsdk
         uses: mymindstorm/setup-emsdk@v14
@@ -97,14 +98,15 @@ jobs:
           # crashes in isKnownNeverNaN during WebAssembly ISel of
           # voxtral_tts_synthesize (unchanged source). 6.0.2 is the last good one.
           version: 6.0.2
-          actions-cache-folder: emsdk-6.0.2
 
       - name: Setup emsdk (retry — the fetch above is a live GitHub download)
         if: steps.emsdk.outcome == 'failure'
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: 6.0.2
-          actions-cache-folder: emsdk-6.0.2
+
+      - name: Same path of the SDK in every run
+        run: bash tools/ci-emsdk-path.sh "$RUNNER_TEMP/emsdk-6.0.2"
 
       - name: Compiler cache
         uses: ./.github/actions/ccache
@@ -113,9 +115,6 @@ jobs:
 
       # Builds, checks and collects every variant of this group in wasm-out/.
       - name: Build and verify the variants
-        env:
-          # emcc always targets wasm, so the action's question about the CPU is moot.
-          CCACHE_COMPILERCHECK: '%compiler% --version'
         run: bash tests/wasm-ci.sh ${{ matrix.threads }}
 
       - name: Upload single-thread

@@ -1586,6 +1586,7 @@ int irodori_tts_set_codec_path(struct irodori_tts_context* ctx, const char* code
     {
         const char* e = std::getenv("CRISPASR_IRODORI_FASTCONV");
         ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->codec_backend) && !e;
+        ctx->dac_fc.cpu.n_threads = ctx->n_threads;
         const bool on = !(e && e[0] == '0');
         std::vector<ggml_tensor*> convs = {dac.in_conv_w, dac.out_conv_w, ctx->codec_out_proj_w};
         for (auto& blk : dac.blocks) {

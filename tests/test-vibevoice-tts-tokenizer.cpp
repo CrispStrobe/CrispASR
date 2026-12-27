@@ -744,3 +744,16 @@ TEST_CASE("VibeVoice base TTS speaker prompt matches processor whitespace", "[un
         }
     }
 }
+
+TEST_CASE("VibeVoice and KugelAudio text is split by the age of the tokens, not by the longest match",
+          "[unit][vibevoice][kugelaudio][tokenizer]") {
+    const std::unordered_map<std::string, int32_t> ids = {{"a", 0},  {"b", 1}, {"c", 2},  {"bc", 3},
+                                                          {"ab", 4}, {".", 5}, {".Ċ", 6}, {"Ċ", 7}};
+    using V = std::vector<int32_t>;
+    // KugelAudio took "ab" first, since it is the longest token at the start.
+    CHECK(core_vibevoice_tts::tokenize(ids, {}, "abc") == V{0, 3});
+    // The line break behind a sentence belongs to its full stop.
+    CHECK(core_vibevoice_tts::tokenize(ids, {}, core_bpe::single_spaced("  ab. \n") + "\n") == V{4, 6});
+    CHECK(core_bpe::single_spaced(" a \t b\n\nc ") == "a b c");
+    CHECK(core_bpe::single_spaced(" \n").empty());
+}

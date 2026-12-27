@@ -705,7 +705,8 @@ def convert(model_dir: Path, out_path: Path) -> None:
             tok_data = json.load(f)
         merges = tok_data.get("model", {}).get("merges", [])
         if merges:
-            metadata["tokenizer.ggml.merges"] = merges
+            # Newer tokenizer.json files have pairs instead of "left right"
+            metadata["tokenizer.ggml.merges"] = [m if isinstance(m, str) else " ".join(m) for m in merges]
             print(f"  Added {len(merges)} BPE merges")
 
     # --- Compute and add preprocessor mel filterbank + window ---

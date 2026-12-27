@@ -88,4 +88,12 @@ jobs:
             done
           fi
 
-      - run: rake test
+      # test_package installs the gem, which compiles the sources of the extension
+      # a second time in a temporary directory. With both below one base directory
+      # ccache compares relative paths and has all of it from the first time.
+      - name: rake test
+        run: |
+          export TMPDIR="$RUNNER_TEMP" CCACHE_BASEDIR="$(dirname "$RUNNER_TEMP")"
+          case "$GITHUB_WORKSPACE" in "$CCACHE_BASEDIR"/*) ;; *) echo "::warning::workspace is outside $CCACHE_BASEDIR" ;; esac
+          rake test
+          ccache -s

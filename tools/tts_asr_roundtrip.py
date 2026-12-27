@@ -118,6 +118,23 @@ def seconds(path):
         return f.getnframes() / f.getframerate()
 
 
+def with_silence(path):
+    """Copy of the clip for the recognizer, with silence around it; returns its path.
+
+    Parakeet v3 is trained on recordings with some air. On clips that end with the last word it
+    added an "and" or "said" that a second recognizer did not hear, in 6 of 24, and on one that
+    starts at once it heard nothing at all.
+    """
+    copy = path[:-4] + ".padded.wav"
+    with wave.open(path, "rb") as f, wave.open(copy, "wb") as g:
+        g.setparams(f.getparams())
+        frame = f.getsampwidth() * f.getnchannels()
+        zero = b"\x80" if f.getsampwidth() == 1 else b"\0"
+        g.writeframes(zero * (f.getframerate() // 2 * frame) + f.readframes(f.getnframes())
+                      + zero * (f.getframerate() * frame))
+    return copy
+
+
 def run(cmd, env, timeout):
     start = time.monotonic()
     try:
@@ -202,8 +219,10 @@ def main():
                             print(f"{backend} {name}: synthesis failed\n{log[-1500:]}", file=sys.stderr)
                         else:
                             length = seconds(wav)
-                            cmd = base + ["--backend", asr, "-m", args.asr_model, "-f", wav, "-np"] + args.asr_arg
+                            copy = with_silence(wav)
+                            cmd = base + ["--backend", asr, "-m", args.asr_model, "-f", copy, "-np"] + args.asr_arg
                             out, log, _ = run(cmd, dict(os.environ), args.timeout)
+                            os.remove(copy)
                             if out is None:
                                 failed += 1
                                 print(f"{asr}: recognition failed\n{log[-1500:]}", file=sys.stderr)

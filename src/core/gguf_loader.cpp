@@ -19,6 +19,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -30,7 +31,9 @@
 // follows — it did, and Windows built without it. MSVC caught that;
 // Clang and GCC did not, because they happened to reach the header
 // transitively.
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/parallel_for.h"
 
 #if defined(_WIN32)
 #include <io.h>
@@ -1328,6 +1331,36 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
     return bufts;
 }
 
+// ggml's logger before anybody set one.
+static const ggml_log_callback k_default_log = [] {
+    ggml_log_callback log = nullptr;
+    void* user = nullptr;
+    ggml_log_get(&log, &user);
+    return log;
+}();
+
+// ggml's AMX buffer logs a debug line for every matrix it packs, and ggml's default logger prints them. Drop debug
+// output as whisper's logger does, unless the application has set a logger of its own. CRISPASR_DEBUG_LOG=1 keeps it.
+static void drop_debug_log() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        ggml_log_callback log = nullptr;
+        void* user = nullptr;
+        ggml_log_get(&log, &user);
+        const char* keep = std::getenv("CRISPASR_DEBUG_LOG");
+        if (log != k_default_log || (keep && *keep && *keep != '0'))
+            return;
+        ggml_log_set(
+            [](ggml_log_level level, const char* text, void*) {
+                if (level == GGML_LOG_LEVEL_DEBUG)
+                    return;
+                fputs(text, stderr);
+                fflush(stderr);
+            },
+            nullptr);
+    });
+}
+
 // Pick the extra buffer type to use.
 //
 // ⚠ NOT v[0]. The CPU device can offer more than one extra buffer type, and
@@ -1355,6 +1388,8 @@ static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
     if (want && *want)
         return find(want);
     ggml_backend_buffer_type_t amx = prefer_amx ? find("AMX") : nullptr;
+    if (amx)
+        drop_debug_log();
     return amx ? amx : find("CPU_REPACK");
 }
 
@@ -1492,33 +1527,44 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
     }
     ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     ggml_quantize_init(GGML_TYPE_Q8_0);
-    std::atomic<size_t> next{0};
-    auto work = [&] {
-        std::vector<float> f32;
-        std::vector<uint8_t> q8;
-        for (size_t i = next++; i < jobs.size(); i = next++) {
-            const ggml_tensor* t = *jobs[i].slot;
-            ggml_tensor* copy = jobs[i].copy;
-            const float* src = (const float*)t->data;
+    const ggml_from_float_t simd = core_cpu_backend::from_float_for(GGML_TYPE_Q8_0);
+    core_parallel::for_each_task((int)jobs.size(), std::max(1, n_threads), [&](int i, int) {
+        // Row by row: only the Q8_0 matrix, which packing needs whole, is ever in memory twice.
+        const ggml_tensor* t = *jobs[(size_t)i].slot;
+        ggml_tensor* copy = jobs[(size_t)i].copy;
+        const int64_t n = copy->ne[0];
+        const size_t row_size = ggml_row_size(GGML_TYPE_Q8_0, n);
+        std::vector<float> f32((size_t)n);
+        std::vector<uint8_t> q8(ggml_nbytes(copy));
+        for (int64_t r = 0; r < copy->ne[1]; r++) {
+            const float* src = (const float*)t->data + r * n;
             if (t->type == GGML_TYPE_F16) {
-                f32.resize((size_t)ggml_nelements(t));
-                ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data, f32.data(), ggml_nelements(t));
+                ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data + r * n, f32.data(), n);
                 src = f32.data();
             }
-            q8.resize(ggml_nbytes(copy));
-            ggml_quantize_chunk(GGML_TYPE_Q8_0, src, q8.data(), 0, copy->ne[1], copy->ne[0], nullptr);
-            ggml_backend_tensor_set(copy, q8.data(), 0, q8.size());
+            uint8_t* dst = q8.data() + (size_t)r * row_size;
+            if (simd)
+                simd(src, dst, n);
+            else
+                ggml_quantize_chunk(GGML_TYPE_Q8_0, src, dst, 0, 1, n, nullptr);
         }
-    };
-    std::vector<std::thread> threads;
-    for (int i = 1; i < std::min<int>(n_threads, (int)jobs.size()); i++)
-        threads.emplace_back(work);
-    work();
-    for (std::thread& t : threads)
-        t.join();
+        ggml_backend_tensor_set(copy, q8.data(), 0, ggml_nbytes(copy));
+    });
     for (const Job& j : jobs)
         *j.slot = j.copy;
     return (int)jobs.size();
+}
+
+// Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.
+static int packing_threads(ggml_backend_buffer_type_t buft) {
+#if defined(__EMSCRIPTEN__)
+    (void)buft;
+    return 1;
+#else
+    if (std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0)
+        return 1;
+    return std::max(1, std::min(8, (int)std::thread::hardware_concurrency()));
+#endif
 }
 
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
@@ -1708,6 +1754,11 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         }
         fclose(fp);
     } else {
+        struct Job {
+            ggml_tensor* tensor;
+            size_t offset; // in the file
+        };
+        std::vector<Job> jobs;
         for (ggml_tensor* t : to_copy) {
             const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
             if (tid < 0)
@@ -1724,9 +1775,14 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                 gguf_free(gctx);
                 return false;
             }
-            ggml_backend_tensor_set(t, (const char*)mf.base + data_off + off, 0, nbytes);
-            mf.drop_pages(data_off + off, nbytes);
+            jobs.push_back({t, data_off + off});
         }
+        core_parallel::for_each_task((int)jobs.size(), packing_threads(rbuft), [&](int i, int) {
+            const Job& job = jobs[(size_t)i];
+            const size_t nbytes = ggml_nbytes(job.tensor);
+            ggml_backend_tensor_set(job.tensor, (const char*)mf.base + job.offset, 0, nbytes);
+            mf.drop_pages(job.offset, nbytes);
+        });
     }
 
     if (n_repacked)

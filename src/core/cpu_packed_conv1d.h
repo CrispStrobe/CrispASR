@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <cstring>
 #include <type_traits>
+#include <memory>
+#include <utility>
+#include <new>
 #include <vector>
 
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
@@ -148,6 +151,19 @@ inline Isa resolve_isa(Isa requested, int output_channels) {
     return Isa::scalar;
 }
 
+// Floats that a vector leaves unset, so that the threads which fill them also touch their memory first.
+template <class T> struct UnsetAllocator : std::allocator<T> {
+    template <class U> struct rebind {
+        using other = UnsetAllocator<U>;
+    };
+    UnsetAllocator() = default;
+    template <class U> UnsetAllocator(const UnsetAllocator<U>&) {}
+    template <class U> void construct(U* p) { ::new ((void*)p) U; }
+    template <class U, class... Args> void construct(U* p, Args&&... args) {
+        ::new ((void*)p) U(std::forward<Args>(args)...);
+    }
+};
+
 struct Identity {
     constexpr float operator()(float value) const noexcept { return value; }
 };
@@ -166,14 +182,14 @@ struct PackedConv1d {
     Isa isa = Isa::scalar;
     // Fused multiply-add: faster and rounded once less, but no longer the bits of the scalar loop. See use_fused().
     bool fused = false;
-    std::vector<float> weights; // [OC_block][K][IC][lane]
-    std::vector<float> bias;    // [OC]
+    std::vector<float, UnsetAllocator<float>> weights; // [OC_block][K][IC][lane]
+    std::vector<float> bias;                           // [OC]
 
-    // Pack [OC][IC][K] into [OC_block][K][IC][lane] once at model load.
-    bool reset(const float* weights_ocick, const float* bias_oc, int kernel_size, int n_input_channels,
-               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = conv_isa()) {
-        if (!weights_ocick || kernel_size <= 0 || n_input_channels <= 0 || n_output_channels <= 0 ||
-            dilation_value <= 0 || left_padding_value < 0)
+    // Everything but the weights, which have their size but no values yet.
+    bool shape(const float* bias_oc, int kernel_size, int n_input_channels, int n_output_channels, int dilation_value,
+               int left_padding_value, Isa requested = conv_isa()) {
+        if (kernel_size <= 0 || n_input_channels <= 0 || n_output_channels <= 0 || dilation_value <= 0 ||
+            left_padding_value < 0)
             return false;
 
         kernel = kernel_size;
@@ -189,18 +205,28 @@ struct PackedConv1d {
         bias.assign(static_cast<std::size_t>(output_channels), 0.0f);
         if (bias_oc)
             std::memcpy(bias.data(), bias_oc, static_cast<std::size_t>(output_channels) * sizeof(float));
+        return true;
+    }
 
-        for (int oc = 0; oc < output_channels; oc += width) {
-            float* const block = weights.data() + static_cast<std::size_t>(oc) * kernel * input_channels;
-            for (int ic = 0; ic < input_channels; ++ic) { // the K values of one kernel lie together
-                for (int lane = 0; lane < width; ++lane) {
-                    const float* from =
-                        weights_ocick + (static_cast<std::size_t>(oc + lane) * input_channels + ic) * kernel;
-                    for (int k = 0; k < kernel; ++k)
-                        block[(static_cast<std::size_t>(k) * input_channels + ic) * width + lane] = from[k];
-                }
+    // The weights [lane][IC][K] of the `width` output channels from `oc` on. Blocks can be packed on different threads.
+    void pack_block(int oc, const float* from) {
+        float* const block = weights.data() + static_cast<std::size_t>(oc) * kernel * input_channels;
+        for (int ic = 0; ic < input_channels; ++ic) // the K values of one kernel lie together
+            for (int lane = 0; lane < width; ++lane) {
+                const float* row = from + (static_cast<std::size_t>(lane) * input_channels + ic) * kernel;
+                for (int k = 0; k < kernel; ++k)
+                    block[(static_cast<std::size_t>(k) * input_channels + ic) * width + lane] = row[k];
             }
-        }
+    }
+
+    // Pack [OC][IC][K] into [OC_block][K][IC][lane] once at model load.
+    bool reset(const float* weights_ocick, const float* bias_oc, int kernel_size, int n_input_channels,
+               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = conv_isa()) {
+        if (!weights_ocick || !shape(bias_oc, kernel_size, n_input_channels, n_output_channels, dilation_value,
+                                     left_padding_value, requested))
+            return false;
+        for (int oc = 0; oc < output_channels; oc += width)
+            pack_block(oc, weights_ocick + static_cast<std::size_t>(oc) * input_channels * kernel);
         return true;
     }
 
@@ -218,6 +244,8 @@ struct PackedConv1d {
     void run_rows(const float* input, float* output, int frames, int begin, int end, InputTransform input_transform,
                   OutputTransform output_transform) const;
 
+    // Output frames [begin, end) of an input of `frames` frames. They may go on past its end, where the input counts as
+    // zero: a transposed convolution needs that.
     void run_rows(const float* input, float* output, int frames, int begin, int end) const {
         run_rows(input, output, frames, begin, end, Identity{}, Identity{});
     }
@@ -581,6 +609,12 @@ inline void run_blocks(const PackedConv1d& conv, const float* input, float* outp
                 const int stop = std::min(end, inner_end);
                 run_frames<Tile, NB, Tile::frames>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
                                                    output_transform);
+                // The rest in halves: in short inputs, one frame at a time would take longer than all tiles.
+                run_frames<Tile, NB, Tile::frames / 2>(conv, input, output, t, stop, block, 0, conv.kernel,
+                                                       input_transform, output_transform);
+                if (Tile::frames >= 8)
+                    run_frames<Tile, NB, 2>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
+                                            output_transform);
                 run_frames<Tile, NB, 1>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
                                         output_transform);
                 continue;
@@ -600,6 +634,9 @@ inline void run_tiled(const PackedConv1d& conv, const float* input, float* outpu
                       int block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
     run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, block_end, input_transform,
                                    output_transform);
+    if (Tile::blocks > 2)
+        run_blocks<Tile, 2>(conv, input, output, frames, begin, end, block, block_end, input_transform,
+                            output_transform);
     run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, block_end, input_transform, output_transform);
 }
 
@@ -623,7 +660,7 @@ inline void PackedConv1d::run_rows_of_blocks(const float* input, float* output, 
                                              int block_begin, int block_end, InputTransform input_transform,
                                              OutputTransform output_transform) const {
     assert(valid());
-    assert(input && output && frames >= 0 && begin >= 0 && begin <= end && end <= frames);
+    assert(input && output && frames >= 0 && begin >= 0 && begin <= end); // end may lie after frames, see run_rows
     assert(block_begin >= 0 && block_begin <= block_end && block_end <= output_channels / width);
     const auto tiles = [&](auto tile) {
         detail::run_tiled<decltype(tile)>(*this, input, output, frames, begin, end, block_begin, block_end,

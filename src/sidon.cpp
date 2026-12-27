@@ -1034,6 +1034,7 @@ sidon_context* sidon_init_from_file(const char* path, sidon_context_params param
         core_cpu_backend::set_n_threads(ctx->backend_cpu, nt);
     ctx->decoder_fc.cpu.on_cpu =
         core_cpu_backend::is_cpu(ctx->decoder_backend) && !std::getenv("CRISPASR_SIDON_FASTCONV");
+    ctx->decoder_fc.cpu.n_threads = nt;
     if (!load_model(ctx->model, path, ctx->backend, ctx->decoder_fc.cpu)) {
         sidon_free(ctx);
         return nullptr;

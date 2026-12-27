@@ -256,9 +256,9 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
                            << " packed " << packed_err);
                 CHECK(worst < 0.02f);
             }
-        core_gguf::free_weights(packed);
 
-        // The same through a second copy, which leaves its source alone.
+        // The same through a second copy, which leaves its source alone. Packed one at a time, it has the bytes of the
+        // loader's, which packs several tensors at once.
         for (const std::string& name : names) {
             INFO(name << " copy, amx " << amx);
             const ggml_tensor* src = plain.tensors.at(name);
@@ -269,6 +269,7 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
             CHECK((copy != nullptr) == (copy_ctx && copy_buf));
             if (!copy)
                 continue;
+            CHECK(std::memcmp(copy->data, packed.tensors.at(name)->data, ggml_nbytes(copy)) == 0);
             const auto a = core_cpu_exact_rows::mul_rows(backend, plain.tensors.at(name), x.data(), 5);
             const auto b = core_cpu_exact_rows::mul_rows(backend, copy, x.data(), 5);
             REQUIRE(a.size() == b.size());
@@ -279,6 +280,7 @@ TEST_CASE("Repacked weights multiply like plain ones, whatever their shape", "[u
             ggml_backend_buffer_free(copy_buf);
             ggml_free(copy_ctx);
         }
+        core_gguf::free_weights(packed);
     }
     core_gguf::free_weights(plain);
     ggml_backend_free(backend);

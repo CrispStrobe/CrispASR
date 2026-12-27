@@ -95,17 +95,28 @@ class TestRegressionGroups(unittest.TestCase):
                     rs.main()
             self.assertEqual(json.loads(output.getvalue()), expected)
 
-    def run_group(self, *names):
+    def test_extended_sweep_tests_every_backend_once(self):
+        extended = json.loads((rs.ROOT / "tests/regression/extended_matrix.json").read_text())["extended"]
+        groups = rs.extended_groups(extended)
+        self.assertEqual(sorted(" ".join(groups).split()), sorted(extended))
+        self.assertTrue(all(len(g.split()) <= rs.EXTENDED_GROUP_SIZE for g in groups), groups)
+        for name in rs.EXTENDED_ALONE:
+            self.assertIn(name, groups)
+        self.assertEqual(rs.extended_groups(["a"]), ["a"])
+        self.assertEqual(rs.extended_groups([]), [])
+
+    def run_group(self, *names, **variables):
         import os
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "one"
             fake.write_text("#!/usr/bin/env bash\n"
                             'echo "ran $1 $(basename "$WORK_DIR") keep=${KEEP_WORK:-0} trace=${CRISPASR_CSM_TRACE_PREFIX:+yes}"\n'
+                            '[ "$1" != slow ] || exec sleep 60\n'
                             '[ "$1" != bad ]\n')
             fake.chmod(0o755)
             return subprocess.run(["bash", str(rs.ROOT / "tests/regression/run_group.sh"), *names], text=True,
-                                  capture_output=True, env={**os.environ, "RUNNER_TEMP": tmp, "RUN_ONE": str(fake)})
+                                  capture_output=True, env={**os.environ, "RUNNER_TEMP": tmp, "RUN_ONE": str(fake), **variables})
 
     def test_a_failure_does_not_stop_the_group_and_is_reported(self):
         r = self.run_group("bad", "parakeet-x", "csm-1b")
@@ -115,6 +126,13 @@ class TestRegressionGroups(unittest.TestCase):
         self.assertIn("ran csm-1b regression-csm-1b keep=0 trace=yes\n", r.stdout)
         self.assertIn("passed 2 of 3", r.stdout)
         self.assertIn("::error::regression failed: bad", r.stdout)
+
+    def test_a_backend_over_the_limit_is_stopped_and_the_next_one_runs(self):
+        r = self.run_group("slow", "parakeet-x", REGRESSION_LIMIT="1", REGRESSION_KEEP_MODELS="0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("::error::regression failed: slow", r.stdout)
+        self.assertIn("ran parakeet-x regression-parakeet-x keep=0", r.stdout)
+        self.assertIn("passed 1 of 2", r.stdout)
 
     def test_a_good_group_passes_and_an_empty_one_does_not(self):
         self.assertEqual(self.run_group("a", "b").returncode, 0)

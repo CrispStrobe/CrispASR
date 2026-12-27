@@ -101,16 +101,22 @@ TEST_CASE("backend_allows_chunk_context: known offenders opt out, others do not"
     REQUIRE_FALSE(backend_allows_chunk_context("moss-transcribe")); // #218: no timestamps → seam dup + worse loops
     REQUIRE_FALSE(backend_allows_chunk_context("qwen3"));
     REQUIRE_FALSE(backend_allows_chunk_context("voxtral"));
-    // voxtral4b is a different model architecture and is NOT affected.
-    REQUIRE(backend_allows_chunk_context("voxtral4b"));
+    // No words and no timed tokens: the text of the context cannot be cut off again, so it came twice.
+    for (const char* untimed : {"dolphin", "firered-asr", "funasr", "hojo-asr", "jais-asr", "lfm3-audio", "mimo-asr",
+                                "mini-omni2", "moonshine", "moonshine-onnx", "moonshine-streaming", "moss-audio",
+                                "omniasr", "sensevoice", "voxtral4b", "xasr"}) {
+        CAPTURE(untimed);
+        CHECK_FALSE(backend_allows_chunk_context(untimed));
+    }
+    REQUIRE_FALSE(backend_allows_chunk_context("paraformer")); // times around a pause are ambiguous
 
     // Spot-check a few known-safe ASR backends from --list-backends-json.
     REQUIRE(backend_allows_chunk_context("whisper"));
     REQUIRE(backend_allows_chunk_context("parakeet"));
     REQUIRE(backend_allows_chunk_context("canary"));
-    REQUIRE(backend_allows_chunk_context("funasr"));
-    REQUIRE(backend_allows_chunk_context("sensevoice"));
-    REQUIRE(backend_allows_chunk_context("moonshine"));
+    REQUIRE(backend_allows_chunk_context("wav2vec2"));
+    REQUIRE(backend_allows_chunk_context("fastconformer-ctc"));
+    REQUIRE(backend_allows_chunk_context("gigaam"));
 
     // Unknown backend names default to allowed (the gate is opt-out, not allow-list).
     REQUIRE(backend_allows_chunk_context("some-future-backend"));

@@ -24,7 +24,10 @@ GGUF conversions and quantisations of [`fidoriel/moonshine-base-de`](https://hug
 | File | Quant | Size | Notes |
 |---|---|---|---|
 | `moonshine-base-de-fidoriel-f16.gguf` | F16 | 118 MB | Half precision |
-| `moonshine-base-de-fidoriel-q4_k.gguf` | Q4_K | 39 MB | Best size/quality tradeoff |
+| `moonshine-base-de-fidoriel-q8_0.gguf` | Q8_0 | 66 MB | **Recommended**, as accurate as full size |
+| `moonshine-base-de-fidoriel-q4_k.gguf` | Q4_K | 39 MB | Smallest; more errors, no faster |
+
+Word error rate on the first 150 clips of the FLEURS dev set (German): F16 18.1 %, Q8_0 18.1 %, Q4_K 19.1 %. The rows of this model fit no K-quant, so most of the Q4_K file is `Q4_0`.
 
 ## Model details
 
@@ -42,7 +45,7 @@ GGUF conversions and quantisations of [`fidoriel/moonshine-base-de`](https://hug
 
 ```bash
 # Explicit model path
-./build/bin/crispasr --backend moonshine -m moonshine-base-de-fidoriel-q4_k.gguf -f audio.wav
+./build/bin/crispasr --backend moonshine -m moonshine-base-de-fidoriel-q8_0.gguf -f audio.wav
 
 # Or via backend name (auto-download)
 ./build/bin/crispasr --backend moonshine-de -m auto -f audio.wav

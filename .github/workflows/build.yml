@@ -252,11 +252,11 @@ jobs:
       - name: Build
         run: |
           cmake . -DCRISPASR_SDL2=ON -DPython3_EXECUTABLE="$(command -v python3)" -DCMAKE_BUILD_TYPE=${{ matrix.build }}
-          make
+          make -j"$(nproc)"
           # -L "gh|unit": this job already BUILDS all 192 test targets, so running the
           # unit tier costs seconds. CI used to execute 1 of 162 unit tests (found
           # while checking whether the test added for #322 actually ran; it did not).
-          ctest -L "gh|unit" -E live --output-on-failure --timeout 300
+          ctest -L "gh|unit" -E live -j"$(nproc)" --output-on-failure --timeout 300
 
   ubuntu-22-gcc-arm64:
     if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
@@ -282,11 +282,11 @@ jobs:
       - name: Build
         run: |
           cmake . -DCRISPASR_SDL2=ON -DPython3_EXECUTABLE="$(command -v python3)" -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8-a
-          make
+          make -j"$(nproc)"
           # -L "gh|unit": this job already BUILDS all 192 test targets, so running the
           # unit tier costs seconds. CI used to execute 1 of 162 unit tests (found
           # while checking whether the test added for #322 actually ran; it did not).
-          ctest -L "gh|unit" -E live --output-on-failure --timeout 300
+          ctest -L "gh|unit" -E live -j"$(nproc)" --output-on-failure --timeout 300
 
   ubuntu-22-clang:
     if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
@@ -321,11 +321,11 @@ jobs:
       - name: Build
         run: |
           cmake . -DCRISPASR_SDL2=ON -DPython3_EXECUTABLE="$(command -v python3)" -DCMAKE_BUILD_TYPE=${{ matrix.build }} -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
-          make
+          make -j"$(nproc)"
           # -L "gh|unit": this job already BUILDS all 192 test targets, so running the
           # unit tier costs seconds. CI used to execute 1 of 162 unit tests (found
           # while checking whether the test added for #322 actually ran; it did not).
-          ctest -L "gh|unit" -E live --output-on-failure --timeout 300
+          ctest -L "gh|unit" -E live -j"$(nproc)" --output-on-failure --timeout 300
 
   ubuntu-22-gcc-sanitized:
     if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
@@ -365,11 +365,11 @@ jobs:
             cmake . -DCMAKE_BUILD_TYPE=Debug \
               -DCRISPASR_SANITIZE_${{ matrix.sanitizer }}=ON \
               -DGGML_OPENMP=OFF
-            make
+            make -j"$(nproc)"
             # -L "gh|unit": this job already BUILDS all 192 test targets, so running the
             # unit tier costs seconds. CI used to execute 1 of 162 unit tests (found
             # while checking whether the test added for #322 actually ran; it did not).
-            ctest -L "gh|unit" -E live --output-on-failure --timeout 300'
+            ctest -L "gh|unit" -E live -j"$(nproc)" --output-on-failure --timeout 300'
 
   windows-msys2:
     if: "${{ (github.event_name != 'workflow_dispatch' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
@@ -396,6 +396,7 @@ jobs:
             git
             mingw-w64-${{matrix.env}}-toolchain
             mingw-w64-${{matrix.env}}-cmake
+            mingw-w64-${{matrix.env}}-ccache
             mingw-w64-${{matrix.env}}-SDL2
             mingw-w64-${{matrix.env}}-openblas
 
@@ -410,11 +411,14 @@ jobs:
         run: |
             rm -rf build
 
+      # Only the BLAS backend and a define are different, so ccache has nearly all of
+      # it from the first build. The cache lives in this job only.
       - name: Build using CMake w/ OpenBLAS
         shell: msys2 {0}
         run: |
             cmake -B build -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS
             cmake --build build --config ${{ matrix.build }} -j $(nproc)
+            ccache -s
 
   windows:
     if: "${{ (github.event_name == 'schedule' || github.event.inputs.run_type == 'full-ci') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
@@ -851,7 +855,7 @@ jobs:
       - name: Build
         run: |
           emcmake cmake . -DCMAKE_BUILD_TYPE=${{ matrix.build }}
-          make
+          make -j"$(nproc)"
 
   ios-xcode-build:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -1099,7 +1103,7 @@ jobs:
         run: |
           ./models/download-ggml-model.sh tiny.en
           cmake -B build
-          cmake --build build --config Release
+          cmake --build build --config Release -j"$(nproc)"
           ./build/bin/crispasr-legacy-quantize models/ggml-tiny.en.bin models/ggml-tiny.en-q4_0.bin q4_0
 
   release:
@@ -1212,7 +1216,7 @@ jobs:
         shell: bash
         run: |
           cmake -B build
-          cmake --build build --config Release
+          cmake --build build --config Release -j"$(nproc)"
 
       - name: Test
         shell: bash

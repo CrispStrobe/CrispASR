@@ -169,6 +169,7 @@ bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
     model.tensors = std::move(wl.tensors);
     model.convs = std::make_shared<core_cpu_conv1d::PackedConvs>();
     model.convs->on_cpu = core_conformer::fc_cpu_ops(model.backend);
+    model.pos_tiles = std::make_shared<std::vector<core_cpu_conv1d::PackedGroupedConv1d>>();
 
     auto get = [&](const char* name) -> ggml_tensor* {
         auto it = model.tensors.find(name);
@@ -1152,6 +1153,57 @@ static void wav2vec2_debug_single_op(const wav2vec2_model & m,
 }
 #endif
 
+// The position convolutions with their residual on the tiles of the CPU: hidden += gelu(conv(hidden)), T frames of H
+// values. With several layers (data2vec) each is normalized. False, and nothing done, where there are no tiles.
+static bool add_positions_on_tiles(const wav2vec2_model& m, std::vector<float>& hidden, int H, int T, int n_threads) {
+    if (!m.convs || !m.convs->usable() || !m.pos_tiles)
+        return false;
+    const int groups = (int)m.hparams.num_conv_pos_embedding_groups, layers = m.n_pos_conv_layers;
+    std::vector<core_cpu_conv1d::PackedGroupedConv1d>& tiles = *m.pos_tiles;
+    if (tiles.empty()) {
+        std::vector<core_cpu_conv1d::PackedGroupedConv1d> packed((size_t)layers);
+        for (int i = 0; i < layers; i++) {
+            const ggml_tensor* w = i == 0 && m.pos_conv_w ? m.pos_conv_w : m.pos_conv_layers[i].w;
+            const ggml_tensor* b = i == 0 && m.pos_conv_b ? m.pos_conv_b : m.pos_conv_layers[i].b;
+            if (!w || w->ne[2] != H || w->ne[1] * groups != H)
+                return false;
+            const std::vector<float> weights = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
+            const int K = (int)w->ne[0];
+            if (!packed[(size_t)i].reset(weights.data(), b ? bias.data() : nullptr, K, H, groups, K / 2,
+                                         wav2vec2_cpu_threads(n_threads)))
+                return false;
+        }
+        tiles = std::move(packed);
+    }
+    std::vector<float> x = hidden, y(hidden.size());
+    for (const auto& conv : tiles) {
+        const uint64_t work = (uint64_t)H * conv.per_group * conv.kernel;
+        core_parallel::for_each_chunk_work(T, wav2vec2_cpu_threads(n_threads), work, 65536, [&](int begin, int end) {
+            conv.run_rows(x.data(), y.data(), T, begin, end);
+            for (int t = begin; t < end; t++) {
+                float* row = y.data() + (size_t)t * H;
+                if (layers > 1) {
+                    double sum = 0.0, squares = 0.0;
+                    for (int i = 0; i < H; i++) {
+                        sum += row[i];
+                        squares += (double)row[i] * row[i];
+                    }
+                    const float mean = (float)(sum / H);
+                    const float scale = 1.0f / sqrtf((float)(squares / H) - mean * mean + m.hparams.layer_norm_eps);
+                    for (int i = 0; i < H; i++)
+                        row[i] = (row[i] - mean) * scale;
+                }
+                for (int i = 0; i < H; i++)
+                    row[i] = gelu(row[i]);
+            }
+        });
+        x.swap(y);
+    }
+    for (size_t i = 0; i < hidden.size(); i++)
+        hidden[i] += x[i];
+    return true;
+}
+
 // ===========================================================================
 // Graph-based forward: CNN (manual) → transformer (ggml graph)
 // ===========================================================================
@@ -1431,7 +1483,7 @@ static std::vector<float> wav2vec2_compute_logits_graph(const wav2vec2_model& m,
     // This step is skipped when the full graph includes pos_conv (sched path below).
     // Kept as fallback for the per-layer path.
     t0 = ggml_time_us();
-    {
+    if (!add_positions_on_tiles(m, hidden, H, T, n_threads)) {
         int G_pos = (int)hp.num_conv_pos_embedding_groups;
         int n_layers = m.n_pos_conv_layers;
 

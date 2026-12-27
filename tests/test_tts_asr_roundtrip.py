@@ -30,7 +30,10 @@ if "--tts" in a:
 else:
     assert not mode, "the recognizer must not run with the variant's environment"
     with wave.open(a[a.index("-f") + 1], "rb") as f:
-        print("(Speaker 1)", f.readframes(f.getnframes()).decode("utf-16-le").upper() + "!")
+        text = f.readframes(f.getnframes()).decode("utf-16-le")
+    # The clip has silence around it, the recognizer needs that.
+    assert text.startswith("\0" * 12000) and text.endswith("\0" * 24000)
+    print("(Speaker 1)", text.strip("\0").upper() + "!")
 ''' % sys.executable
 
 

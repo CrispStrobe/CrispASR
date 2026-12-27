@@ -255,12 +255,9 @@ inline void run_fast(const float* x, int T, int C_in, const ggml_tensor* w, cons
     float* const taps = rows + n_rows;
     const std::vector<float> zeros((size_t)std::max(C_in, group), 0.0f);
     PackedConv1d product[N];
-    {
-        const std::vector<float> none((size_t)pieces * c_in * group, 0.0f);
-        for (PackedConv1d& p : product) {
-            p.reset(none.data(), nullptr, pieces, C_in, group, dilation, 0);
-            p.use_fused();
-        }
+    for (PackedConv1d& p : product) { // their weights are written below, before every use
+        p.shape(nullptr, pieces, C_in, group, dilation, 0);
+        p.use_fused();
     }
 
     for (int unit = first_unit; unit < last_unit; unit += chunk) {

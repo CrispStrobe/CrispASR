@@ -30,6 +30,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "core/sinusoidal_positions.h"
 #include "core/ggml_cpu_backend.h"
 
 // ===========================================================================
@@ -395,6 +396,7 @@ static fastpitch_tts_context* load_model(const char* path, fastpitch_tts_params 
         std::vector<ggml_tensor**> dsts(n);
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->convs.fast = true;
+        ctx->convs.n_threads = params.n_threads;
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {
             std::string wname = "voc.ups." + std::to_string(i) + ".weight";
@@ -710,8 +712,9 @@ static ggml_tensor* build_temporal_predictor(ggml_context* gctx, const fastpitch
 // Output: (D, T_frames)
 
 static ggml_tensor* build_decoder_graph(ggml_context* gctx, const fastpitch_tts_context* ctx,
-                                        ggml_tensor* x,          // (D, T_frames)
-                                        ggml_tensor* speaker_emb // optional
+                                        ggml_tensor* x,           // (D, T_frames)
+                                        ggml_tensor* speaker_emb, // optional
+                                        bool add_positions        // false: x has them already
 ) {
     const auto& hp = ctx->hp;
     const auto& ts = ctx->tensors;
@@ -719,7 +722,7 @@ static ggml_tensor* build_decoder_graph(ggml_context* gctx, const fastpitch_tts_
 
     // Add positional embedding
     ggml_tensor* pos_emb = T(ts, "dec.pos_emb");
-    if (pos_emb) {
+    if (pos_emb && add_positions) {
         int T_len = (int)x->ne[1];
         ggml_tensor* pos_slice = ggml_view_2d(gctx, pos_emb, D, T_len, pos_emb->nb[1], 0);
         x = ggml_add(gctx, x, pos_slice);
@@ -851,6 +854,12 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
     }
 
     dump_i32(dump_dir, "cpp_tokens", (const int32_t*)token_ids.data(), T_text);
+
+    if (const ggml_tensor* pos = T(ctx->tensors, "enc.pos_emb"); pos && T_text > pos->ne[1]) {
+        fprintf(stderr, "fastpitch: the text is too long for one call (%d tokens, at most %d)\n", T_text,
+                (int)pos->ne[1]);
+        return 0;
+    }
 
     // ── Step 2: Build and run encoder + predictors graph ──
     {
@@ -1039,6 +1048,24 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
             }
         }
 
+        // The file's table of positions ends after 24 s. The original calculates them for any length.
+        bool positions_in_graph = true;
+        if (ggml_tensor* pos = T(ctx->tensors, "dec.pos_emb"); pos && T_frames > pos->ne[1]) {
+            std::vector<float> table;
+            if (pos->type == GGML_TYPE_F32) {
+                table.resize((size_t)ggml_nelements(pos));
+                ggml_backend_tensor_get(pos, table.data(), 0, table.size() * sizeof(float));
+            }
+            if (table.empty() ||
+                !core_sinusoidal::add_positions(table.data(), (int)pos->ne[1], D, expanded, T_frames)) {
+                fprintf(stderr, "fastpitch: the text is too long for one call (%d frames, at most %d)\n", T_frames,
+                        (int)pos->ne[1]);
+                free(expanded);
+                return 0;
+            }
+            positions_in_graph = false;
+        }
+
         // ── Step 6: Decoder ──
 
         std::vector<float> dec_out_data;
@@ -1061,7 +1088,7 @@ static int synthesize_internal(fastpitch_tts_context* ctx, const char* text, flo
                 dec_spk = ggml_get_rows(gc3, T(ctx->tensors, "speaker_emb.weight"), dec_spk_input);
             }
 
-            ggml_tensor* dec_out = build_decoder_graph(gc3, ctx, dec_in, dec_spk);
+            ggml_tensor* dec_out = build_decoder_graph(gc3, ctx, dec_in, dec_spk, positions_in_graph);
 
             // Output projection: (n_mel, D) @ (D, T_frames) -> (n_mel, T_frames)
             ggml_tensor* proj_w = T(ctx->tensors, "proj.weight");

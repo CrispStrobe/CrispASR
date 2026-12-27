@@ -48,6 +48,7 @@ namespace {
 
 constexpr int kConvKernel = 3;
 constexpr int kPool = 2;
+constexpr int kFrames = 64; // per graph
 
 struct FrontEnd {
     int sample_rate = TABCNN_SAMPLE_RATE;
@@ -130,15 +131,17 @@ void to_feature(std::vector<float>& mag, float db_floor) {
     }
 }
 
-// [T][n_bins] (bin fastest, as core_cqt emits) -> [T][n_bins][frame_width]
+// The frames [first, first + count) of
+// [T][n_bins] (bin fastest, as core_cqt emits) -> [count][n_bins][frame_width]
 // with the context window fastest, which is ggml's [W, H, C, N]. Edges are
 // zero-padded, matching amt_tools framify_activations(pad=True).
-void build_windows(const std::vector<float>& feat, int T, int n_bins, int frame_width, std::vector<float>& out) {
+void build_windows(const std::vector<float>& feat, int T, int n_bins, int frame_width, int first, int count,
+                   std::vector<float>& out) {
     const int pad = frame_width / 2;
-    out.assign((size_t)T * n_bins * frame_width, 0.0f);
-    for (int t = 0; t < T; t++) {
+    out.assign((size_t)count * n_bins * frame_width, 0.0f);
+    for (int t = first; t < first + count; t++) {
         for (int b = 0; b < n_bins; b++) {
-            float* dst = out.data() + ((size_t)t * n_bins + b) * frame_width;
+            float* dst = out.data() + ((size_t)(t - first) * n_bins + b) * frame_width;
             for (int w = 0; w < frame_width; w++) {
                 const int src = t - pad + w;
                 dst[w] = (src >= 0 && src < T) ? feat[(size_t)src * n_bins + b] : 0.0f;
@@ -285,47 +288,15 @@ void tabcnn_free(struct tabcnn_context* ctx) {
 
 namespace {
 
-// Whole pipeline up to the softmax. `probs` receives [T][strings][classes].
-// Optionally captures one named intermediate for crispasr-diff.
-int run_model(tabcnn_context* ctx, const float* pcm, int n_samples, int sample_rate, std::vector<float>& probs,
-              const char* want_stage, std::vector<float>* stage_out) {
-    if (!ctx || !pcm || n_samples <= 0 || sample_rate <= 0)
-        return 0;
-
-    std::vector<float> audio;
-    if (sample_rate != ctx->fe.sample_rate)
-        audio = core_audio::resample_polyphase(pcm, n_samples, sample_rate, ctx->fe.sample_rate);
-    else
-        audio.assign(pcm, pcm + n_samples);
-    if (audio.empty())
-        return 0;
-
-    core_cqt::Params p;
-    p.sample_rate = ctx->fe.sample_rate;
-    p.fmin = ctx->fe.fmin_hz;
-    p.n_bins = ctx->fe.n_bins;
-    p.bins_per_octave = ctx->fe.bins_per_octave;
-    p.hop_length = ctx->fe.hop_length;
-
-    std::vector<float> mag;
-    const int T = core_cqt::magnitude(p, ctx->cqt_kernels, audio.data(), (int)audio.size(), mag, ctx->n_threads);
-    if (T <= 0)
-        return 0;
-    to_feature(mag, ctx->fe.db_floor);
-    if (want_stage && std::strcmp(want_stage, "cqt_db") == 0 && stage_out) {
-        *stage_out = mag;
-        return T;
-    }
-
-    std::vector<float> win;
-    build_windows(mag, T, ctx->fe.n_bins, ctx->fe.frame_width, win);
-
+// The network for the T frames in `win`. Appends to `probs` and to `stage_out`.
+bool run_graph(tabcnn_context* ctx, ggml_gallocr_t alloc, const std::vector<float>& win, int T,
+               std::vector<float>& probs, const char* want_stage, std::vector<float>* stage_out) {
     const size_t n_nodes = 64;
     std::vector<uint8_t> meta(ggml_tensor_overhead() * n_nodes + ggml_graph_overhead());
     ggml_init_params ip = {meta.size(), meta.data(), true};
     ggml_context* g = ggml_init(ip);
     if (!g)
-        return 0;
+        return false;
 
     ggml_tensor* in = ggml_new_tensor_4d(g, GGML_TYPE_F32, ctx->fe.frame_width, ctx->fe.n_bins, 1, T);
     ggml_set_name(in, "input");
@@ -374,32 +345,80 @@ int run_model(tabcnn_context* ctx, const float* pcm, int n_samples, int sample_r
     if (cap)
         ggml_build_forward_expand(gf, cap);
 
-    ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
-    if (!alloc || !ggml_gallocr_alloc_graph(alloc, gf)) {
+    if (!ggml_gallocr_alloc_graph(alloc, gf)) {
         fprintf(stderr, "tabcnn: graph allocation failed\n");
-        if (alloc)
-            ggml_gallocr_free(alloc);
         ggml_free(g);
-        return 0;
+        return false;
     }
     ggml_backend_tensor_set(in, win.data(), 0, win.size() * sizeof(float));
     if (ggml_backend_graph_compute(ctx->backend, gf) != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "tabcnn: graph compute failed\n");
-        ggml_gallocr_free(alloc);
         ggml_free(g);
-        return 0;
+        return false;
     }
 
-    if (cap && stage_out) {
-        stage_out->resize((size_t)ggml_nelements(cap));
-        ggml_backend_tensor_get(cap, stage_out->data(), 0, stage_out->size() * sizeof(float));
-    }
-    probs.resize((size_t)T * ctx->num_strings * ctx->num_classes);
-    ggml_backend_tensor_get(x, probs.data(), 0, probs.size() * sizeof(float));
+    // The frames are the last dimension of every stage
+    const auto append = [](ggml_tensor* t, std::vector<float>& to) {
+        const size_t before = to.size();
+        to.resize(before + (size_t)ggml_nelements(t));
+        ggml_backend_tensor_get(t, to.data() + before, 0, ggml_nbytes(t));
+    };
+    if (cap)
+        append(cap, *stage_out);
+    append(x, probs);
 
-    ggml_gallocr_free(alloc);
     ggml_free(g);
-    return T;
+    return true;
+}
+
+// Whole pipeline up to the softmax. `probs` receives [T][strings][classes].
+// Optionally captures one named intermediate for crispasr-diff.
+int run_model(tabcnn_context* ctx, const float* pcm, int n_samples, int sample_rate, std::vector<float>& probs,
+              const char* want_stage, std::vector<float>* stage_out) {
+    if (!ctx || !pcm || n_samples <= 0 || sample_rate <= 0)
+        return 0;
+
+    std::vector<float> audio;
+    if (sample_rate != ctx->fe.sample_rate)
+        audio = core_audio::resample_polyphase(pcm, n_samples, sample_rate, ctx->fe.sample_rate);
+    else
+        audio.assign(pcm, pcm + n_samples);
+    if (audio.empty())
+        return 0;
+
+    core_cqt::Params p;
+    p.sample_rate = ctx->fe.sample_rate;
+    p.fmin = ctx->fe.fmin_hz;
+    p.n_bins = ctx->fe.n_bins;
+    p.bins_per_octave = ctx->fe.bins_per_octave;
+    p.hop_length = ctx->fe.hop_length;
+
+    std::vector<float> mag;
+    const int T = core_cqt::magnitude(p, ctx->cqt_kernels, audio.data(), (int)audio.size(), mag, ctx->n_threads);
+    if (T <= 0)
+        return 0;
+    to_feature(mag, ctx->fe.db_floor);
+    if (want_stage && std::strcmp(want_stage, "cqt_db") == 0 && stage_out) {
+        *stage_out = mag;
+        return T;
+    }
+
+    // No frame sees another one here, and the activations take 1.7 MB each: some at a time.
+    ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
+    if (!alloc)
+        return 0;
+    probs.clear();
+    if (stage_out)
+        stage_out->clear();
+    std::vector<float> win;
+    bool ok = true;
+    for (int first = 0; ok && first < T; first += kFrames) {
+        const int count = std::min(kFrames, T - first);
+        build_windows(mag, T, ctx->fe.n_bins, ctx->fe.frame_width, first, count, win);
+        ok = run_graph(ctx, alloc, win, count, probs, want_stage, stage_out);
+    }
+    ggml_gallocr_free(alloc);
+    return ok ? T : 0;
 }
 
 } // namespace

@@ -14,6 +14,7 @@
 
 #include "lfm2_audio.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -95,22 +96,20 @@ TEST_CASE("lfm2-audio TTS", "[integration][lfm2]") {
     REQUIRE(ctx != nullptr);
 
     int n_samples = 0;
-    float* pcm = lfm2_audio_synthesize(ctx, "\xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf", // こんにちは
-                                        "ja", &n_samples);
+    float* pcm =
+        lfm2_audio_synthesize(ctx, "\xe3\x81\x93\xe3\x82\x93\xe3\x81\xab\xe3\x81\xa1\xe3\x81\xaf", // こんにちは
+                              "ja", &n_samples);
 
-    if (pcm && n_samples > 0) {
-        // Check that output is not silence
-        float peak = 0.0f;
-        for (int i = 0; i < n_samples; i++) {
-            float a = std::fabs(pcm[i]);
-            if (a > peak)
-                peak = a;
-        }
-        CHECK(peak > 0.01f); // not silence
-        CHECK(n_samples > 1000); // at least some audio
-        free(pcm);
-    }
-    // TTS may fail if detokenizer not found — that's OK for this test
+    // Needs the detokenizer beside the model.
+    REQUIRE(pcm != nullptr);
+    float peak = 0.0f;
+    for (int i = 0; i < n_samples; i++)
+        peak = std::max(peak, std::fabs(pcm[i]));
+    CHECK(peak > 0.01f);
+    // A second or so, not the minute that a missing end would give.
+    CHECK(n_samples > 24000 * 0.4);
+    CHECK(n_samples < 24000 * 6);
+    free(pcm);
 
     lfm2_audio_free(ctx);
 }

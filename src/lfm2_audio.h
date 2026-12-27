@@ -41,11 +41,21 @@ char* lfm2_audio_transcribe(struct lfm2_audio_context* ctx, const float* samples
                             int max_tokens);
 
 // Synthesize speech from text. Returns malloc'd PCM at 24 kHz mono.
-// text: input text to speak. language: "ja" or "en". NULL = default.
+// text: input text to speak. language: "ja" for the Japanese model; a text with Japanese characters selects it too.
+// Needs the detokenizer GGUF, next to the model or set with lfm2_audio_set_detokenizer_path().
 // out_n_samples: receives the sample count.
 // Returns NULL on failure. Caller frees with free().
 float* lfm2_audio_synthesize(struct lfm2_audio_context* ctx, const char* text, const char* language,
                              int* out_n_samples);
+
+// Voice of the English model: "us_female" (default), "us_male", "uk_female", "uk_male"; "female" and "male" are the US
+// ones. Returns 0, or -1 for an unknown name.
+int lfm2_audio_set_voice(struct lfm2_audio_context* ctx, const char* voice);
+
+// Seed of the speech codes' sampling. 0 = random.
+void lfm2_audio_set_seed(struct lfm2_audio_context* ctx, uint64_t seed);
+
+void lfm2_audio_set_detokenizer_path(struct lfm2_audio_context* ctx, const char* path);
 
 // Speech-to-speech: audio in → interleaved text+audio out → PCM at 24 kHz.
 // Combines ASR (conformer encoder on input) with TTS (depthformer + detokenizer).

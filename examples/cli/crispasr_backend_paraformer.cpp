@@ -51,10 +51,9 @@ public:
         seg.t1 = t_offset_cs + (int64_t)((double)n_samples / 16000.0 * 100.0);
         seg.text = r->text;
 
-        // Build per-character word timing from CIF fire positions.
-        // Each fire corresponds to one emitted character/token.
+        // Words with the times of their characters: a word ends at a space, and every character of three or more
+        // bytes (Chinese) is a word of its own. The trimming at the seams of long recordings needs them that short.
         if (r->char_times_cs && r->n_chars > 0) {
-            // Group consecutive characters into words (split on spaces).
             std::string full_text = r->text;
             int ci = 0; // index into char_times_cs
             size_t pos = 0;
@@ -71,6 +70,8 @@ public:
                 while (pos < full_text.size() && full_text[pos] != ' ' && ci < r->n_chars) {
                     // Count UTF-8 characters consumed
                     unsigned char c = (unsigned char)full_text[pos];
+                    if (c >= 0xE0 && pos > word_start)
+                        break;
                     if (c < 0x80)
                         pos++;
                     else if (c < 0xE0)
@@ -80,12 +81,19 @@ public:
                     else
                         pos += 4;
                     ci++;
+                    if (c >= 0xE0)
+                        break;
                 }
                 if (ci > ci_start) {
                     crispasr_word w;
                     w.text = full_text.substr(word_start, pos - word_start);
-                    w.t0 = t_offset_cs + (ci_start > 0 ? r->char_times_cs[ci_start - 1] : 0);
-                    w.t1 = t_offset_cs + r->char_times_cs[ci - 1];
+                    // As in FunASR: a token lasts until the next one starts, but at most this long, the rest is a pause.
+                    constexpr int kLongestCs = 24;
+                    const int last = r->char_times_cs[ci - 1];
+                    w.t0 = t_offset_cs + r->char_times_cs[ci_start];
+                    w.t1 =
+                        t_offset_cs + std::min(last + kLongestCs, ci < r->n_chars ? r->char_times_cs[ci] : INT32_MAX);
+                    w.t1 = std::min(w.t1, seg.t1);
                     seg.words.push_back(std::move(w));
                 }
             }

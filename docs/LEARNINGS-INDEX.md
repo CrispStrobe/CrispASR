@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (355 lessons)
+## Index by topic (357 lessons)
 
 **Security & untrusted input** (2)
 
@@ -28,12 +28,12 @@ cross-reference when you already know which model you are touching.
 
 - L961 — A watermarked TTS output cannot be A/B'd with `cmp` — and whisper LID is not an accent metric
 - L1521 — Moving a release tag is CLEAN when the fix touches only release TOOLING — the test is provenance, not "never move a tag"
-- L11697 — Always rebuild the box-under-test before benchmarking
-- L16785 — EU AI Act audit — provenance not suffix
-- L16843 — EU AI Act — a PRESET voice can be a real person
-- L17293 — consent record — BIND to the audio, don't chain the log
-- L18588 — watermark detector — swap the STATISTIC, not the threshold
-- L19855 — 2026-10-22 — A voice-clone gate must select references before observing clone outcomes
+- L11701 — Always rebuild the box-under-test before benchmarking
+- L16789 — EU AI Act audit — provenance not suffix
+- L16847 — EU AI Act — a PRESET voice can be a real person
+- L17297 — consent record — BIND to the audio, don't chain the log
+- L18592 — watermark detector — swap the STATISTIC, not the threshold
+- L19859 — 2026-10-22 — A voice-clone gate must select references before observing clone outcomes
 
 **Build, CI, release & packaging** (24)
 
@@ -51,16 +51,16 @@ cross-reference when you already know which model you are touching.
 - L3435 — Kaggle regression kernels: write output incrementally, crash-guard everything
 - L3562 — Regenerate Go cgo LDFLAGS from a *linux-equivalent* config, never macOS
 - L3577 — cmake-js defaults its build dir to `build/` — point it elsewhere (§166)
-- L3731 — HF Space is a separate, FLAT repo that silently drifts from `hf-space/`
-- L5076 — Windows / MSVC portability
-- L6314 — GitHub Actions workflow triggers — `master` → `main` rename gotcha
-- L6460 — libcrispasr.a + libcommon.a both define stb_vorbis / miniaudio impl (Linux ld dies)
-- L11761 — Kaggle as a batch-rebake target: seven fragilities the script has to work around
-- L15204 — CI has no NVIDIA GPU — a CUDA-only graph path (mimo RVQ) is guarded by an on-Kaggle exact-parity smoke, not CI (#309)
-- L16031 — #313 Rust crates on crates.io via git dep
-- L19202 — An upstream-sync PR must target the branch consumers pin, and cache export belongs after the build
-- L19327 — A convert-and-upload pipeline has no readout at its last step, and the dependency that broke the run was not a path in the source
-- L19683 — 2026-10-02 — Pin Piper noise before trusting Windows live readback gates
+- L3735 — HF Space is a separate, FLAT repo that silently drifts from `hf-space/`
+- L5080 — Windows / MSVC portability
+- L6318 — GitHub Actions workflow triggers — `master` → `main` rename gotcha
+- L6464 — libcrispasr.a + libcommon.a both define stb_vorbis / miniaudio impl (Linux ld dies)
+- L11765 — Kaggle as a batch-rebake target: seven fragilities the script has to work around
+- L15208 — CI has no NVIDIA GPU — a CUDA-only graph path (mimo RVQ) is guarded by an on-Kaggle exact-parity smoke, not CI (#309)
+- L16035 — #313 Rust crates on crates.io via git dep
+- L19206 — An upstream-sync PR must target the branch consumers pin, and cache export belongs after the build
+- L19331 — A convert-and-upload pipeline has no readout at its last step, and the dependency that broke the run was not a path in the source
+- L19687 — 2026-10-02 — Pin Piper noise before trusting Windows live readback gates
 
 **Multi-surface wiring — CLI / C ABI / bindings / server** (31)
 
@@ -80,21 +80,21 @@ cross-reference when you already know which model you are touching.
 - L3589 — A WebSocket server that "works in the browser" can still be RFC-broken (§166)
 - L3603 — Server warmup is the launch-time differentiator vs the CLI (#165)
 - L3616 — Don't throw on the per-request server path; surface the real error (#165)
-- L6985 — Chatterbox CAMPPlus phase 1 — Kaldi fbank front-end
-- L9589 — voxcpm2 VAE — Python wrapper that captures kwargs without forwarding
-- L14124 — 2026-07-02 — `--gpu-backend` was silently ignored (#214)
-- L14812 — Before starting a "top-priority, profiled" perf target: check whether it's already been tried-and-rejected, and whether a parallel session owns it
-- L15293 — A public API with no caller is a harness-blind zone announcing itself — and an ONNX export may FOLD a BatchNorm your C++ still expects as tensors
-- L15965 — #311 --strict-pipeline SHIPPED
-- L16108 — #315 vibevoice long-form ASR budget: PR fixed only session; CLI+server needed the adapter…
-- L16144 — #324 server diarize DROPPED 59% of the transcript
-- L18294 — Parakeet #208 long-audio + enc-cache collapse
-- L18401 — session-state fixes + moonshine CPU-only SOLVED
-- L18625 — Wyoming TTS marked nothing — FIXED 8f4197ec
-- L18856 — A streaming callback over a growing buffer is buffered inference unless the public session owns every cache
-- L18881 — A managed assembly and its native library cannot share a name, and a live test that skips itself is not a test
-- L19392 — Fused ggml_flash_attn_ext accumulates KQ in F16 and set_prec is silently ignored on P100/sm_60 — a repo-wide latent class, but fix by SENSITIVITY not by count
-- L19429 — The session ABI re-implements every backend — a rate the CLI resamples is a constant there, and a runtime probe turns a 2-hour check into 4 seconds
+- L6989 — Chatterbox CAMPPlus phase 1 — Kaldi fbank front-end
+- L9593 — voxcpm2 VAE — Python wrapper that captures kwargs without forwarding
+- L14128 — 2026-07-02 — `--gpu-backend` was silently ignored (#214)
+- L14816 — Before starting a "top-priority, profiled" perf target: check whether it's already been tried-and-rejected, and whether a parallel session owns it
+- L15297 — A public API with no caller is a harness-blind zone announcing itself — and an ONNX export may FOLD a BatchNorm your C++ still expects as tensors
+- L15969 — #311 --strict-pipeline SHIPPED
+- L16112 — #315 vibevoice long-form ASR budget: PR fixed only session; CLI+server needed the adapter…
+- L16148 — #324 server diarize DROPPED 59% of the transcript
+- L18298 — Parakeet #208 long-audio + enc-cache collapse
+- L18405 — session-state fixes + moonshine CPU-only SOLVED
+- L18629 — Wyoming TTS marked nothing — FIXED 8f4197ec
+- L18860 — A streaming callback over a growing buffer is buffered inference unless the public session owns every cache
+- L18885 — A managed assembly and its native library cannot share a name, and a live test that skips itself is not a test
+- L19396 — Fused ggml_flash_attn_ext accumulates KQ in F16 and set_prec is silently ignored on P100/sm_60 — a repo-wide latent class, but fix by SENSITIVITY not by count
+- L19433 — The session ABI re-implements every backend — a rate the CLI resamples is a constant there, and a runtime probe turns a 2-hour check into 4 seconds
 
 **Parity, the diff harness & ground truth** (46)
 
@@ -123,27 +123,27 @@ cross-reference when you already know which model you are touching.
 - L2949 — Always A/B against the *upstream reference*, not just your own option matrix (§216)
 - L3000 — TTS WAV md5 is only a valid parity gate with a pinned seed
 - L3421 — Regression transcripts need WER tolerance, not byte-exact match (#92)
-- L4447 — Methodical debugging of ported models against ground truth
-- L6580 — Chatterbox base T3 sampler parity — Gumbel-max → torch.multinomial
-- L6619 — Chatterbox HiFT vocoder parity nits
-- L9712 — Diff-harness "drift" is mostly the GGUF quant, not a code bug
-- L12987 — Pocket TTS — 12 bugs from stub to cos=0.999997
-- L14401 — ASR roundtrip does not validate audio ONSETS; reproduce with the original pipeline before debugging your runtime
-- L14445 — Porting the missing sub-model is necessary but not sufficient — hunt the hardcoded "unconditional" defaults that ignore it
-- L14518 — Python reference dumpers must apply identical audio conditioning as the C++ runtime
-- L14535 — A `frames/token` (or chars/sec) length heuristic silently truncates diffusion TTS — run the duration predictor the model already ships
-- L14640 — A faithful port can still loop: get the bf16 blueprint's behaviour on the SAME audio before hunting a runtime bug
-- L14700 — Generation-config defaults are part of the blueprint contract — a masked-iterative TTS with the wrong sampler knobs degenerates to SILENCE, not to bad audio
-- L14844 — CosyVoice3 CFM Euler steps: 6 is the sweet spot, and validate it with log-mel corr vs full-steps — NOT ASR roundtrip
-- L15036 — Exact greedy code-parity is unachievable for a QUANTIZED AR audio LM — confirm the port with a step-0 logit-rank probe, not byte-exact codes
-- L15086 — A GPU-vs-reference RTF gap that survives kernel parity is per-step HOST detours — fuse them into the step graph; unified-memory Metal hides exactly this class of cost
-- L15179 — A normalization stage amplifies upstream float error — input-align it before trusting its cos (§248 MBR)
-- L16317 — #333 madlad400 quants + T5 parity
-- L17189 — chatterbox hift_pcm(ref_mel) cos≈0.879 was a diff-harness layout bug (source_stft fed transposed), not a…
-- L18819 — Chatterbox Multilingual V3: checkpoint names, quant hashes, and a non-silent clone are not parity
-- L19168 — Device-side argmax can cost more than the readback it removes, and an unused graph output still runs
-- L19609 — 314. Index-Echo 9B: preload functional child weights before trusting offloaded cache references
-- L19937 — 2026-10-25 — CSM CPU differences exposed dropped RoPE metadata; compare the original reference before changing sampling
+- L4451 — Methodical debugging of ported models against ground truth
+- L6584 — Chatterbox base T3 sampler parity — Gumbel-max → torch.multinomial
+- L6623 — Chatterbox HiFT vocoder parity nits
+- L9716 — Diff-harness "drift" is mostly the GGUF quant, not a code bug
+- L12991 — Pocket TTS — 12 bugs from stub to cos=0.999997
+- L14405 — ASR roundtrip does not validate audio ONSETS; reproduce with the original pipeline before debugging your runtime
+- L14449 — Porting the missing sub-model is necessary but not sufficient — hunt the hardcoded "unconditional" defaults that ignore it
+- L14522 — Python reference dumpers must apply identical audio conditioning as the C++ runtime
+- L14539 — A `frames/token` (or chars/sec) length heuristic silently truncates diffusion TTS — run the duration predictor the model already ships
+- L14644 — A faithful port can still loop: get the bf16 blueprint's behaviour on the SAME audio before hunting a runtime bug
+- L14704 — Generation-config defaults are part of the blueprint contract — a masked-iterative TTS with the wrong sampler knobs degenerates to SILENCE, not to bad audio
+- L14848 — CosyVoice3 CFM Euler steps: 6 is the sweet spot, and validate it with log-mel corr vs full-steps — NOT ASR roundtrip
+- L15040 — Exact greedy code-parity is unachievable for a QUANTIZED AR audio LM — confirm the port with a step-0 logit-rank probe, not byte-exact codes
+- L15090 — A GPU-vs-reference RTF gap that survives kernel parity is per-step HOST detours — fuse them into the step graph; unified-memory Metal hides exactly this class of cost
+- L15183 — A normalization stage amplifies upstream float error — input-align it before trusting its cos (§248 MBR)
+- L16321 — #333 madlad400 quants + T5 parity
+- L17193 — chatterbox hift_pcm(ref_mel) cos≈0.879 was a diff-harness layout bug (source_stft fed transposed), not a…
+- L18823 — Chatterbox Multilingual V3: checkpoint names, quant hashes, and a non-silent clone are not parity
+- L19172 — Device-side argmax can cost more than the readback it removes, and an unused graph output still runs
+- L19613 — 314. Index-Echo 9B: preload functional child weights before trusting offloaded cache references
+- L19941 — 2026-10-25 — CSM CPU differences exposed dropped RoPE metadata; compare the original reference before changing sampling
 
 **ggml graphs, allocation & caching** (54)
 
@@ -167,40 +167,40 @@ cross-reference when you already know which model you are touching.
 - L3471 — Asymmetric rel-pos shift uses the same formula as symmetric (#81)
 - L3516 — Graph input tensors that nothing consumes are invisible to `ggml_graph_get_tensor` (#164)
 - L3549 — `ggml_backend_cpu_set_n_threads` asserts CPU — guard it after `init_best()`
-- L3662 — Decompose ConvTranspose1d → mul_mat + col2im_1d; port col2im per-backend (#155)
-- L3702 — Beam-search KV snapshots must stay on-device (#161)
-- L4001 — ggml / inference engine
-- L4573 — ggml graph allocation: gallocr vs compute_with_ctx
-- L5947 — 2026-04-22 - No-gpu mode must gate `ggml_backend_load_all()`
-- L8052 — 2026-05-05 — ggml fork patches we carry (must re-apply on every ggml bump)
-- L9385 — voxcpm2 perf — per-step ggml graphs, Metal, SIMD layouts
-- L9669 — ggml broadcast hides size-mismatch bugs
-- L11889 — ggml scheduler tightened cross-backend tensor resolution between §56 and 2026-05-26 (PLAN #115)
-- L13143 — Pocket TTS — manual CPU → ggml compute graph rewrite
-- L13381 — AudioSeal ggml port — ggml_pad_ext convention trap
-- L13458 — GPU weight mirrors for mixed legacy / graph codebases
-- L13582 — ggml_graph_get_tensor hash invalidated by ggml_gallocr
-- L13775 — read_tensor_f32 weight pre-cache for VITS-family TTS
-- L13788 — Single-token embed graph elimination for LLM-ASR
-- L14302 — A once-allocated-then-reused bucket step graph is a CUDA-graph-capture hazard: reset+alloc the sched EVERY step
-- L14361 — A cached cgraph is invalidated by ANY other graph on its scheduler — reset+alloc per step is NOT enough
-- L14461 — TTS code predictor: the dispatch overhead is real, but "fuse into one graph" and "skip the reset" are BOTH wrong — the fix is a sched-free persistent graph
-- L14530 — Any T-sized `ggml_view` into a fixed-length weight table must be bounded by the tensor's real length — long inputs overflow it and abort
-- L14672 — gallocr does NOT protect input-flagged tensors across computes — re-set EVERY input before EVERY compute of a persistent graph
-- L14733 — Vocoder/codec conv graphs hide three graph-construction wastes that dwarf the actual conv FLOPs — profile per-node before assuming it's inherent
-- L14780 — Before optimizing a graph's *dispatch*, split host-encode vs GPU-execute — and never trust a GPU benchmark taken under load
-- L14875 — A "GPU" model can be silently running on CPU — audit for hot graphs pinned to backend_cpu and CLI adapters that never forward use_gpu
-- L18363 — PR #244 dequant-cache fix MERGED
-- L18928 — A binary-broadcast op with a non-F32 weight is a latent abort on EVERY ggml backend — and a graph port extended layer-by-layer silently outgrows its old verification
-- L19505 — 2026-10-01 — Phonon-2 FFN: verify scheduler placement, magnitude and whole-model cost
-- L19566 — 2026-10-02 — Scheduler disposal must distinguish restored graphs from live rewires (PR #480)
-- L19642 — 315. Index-Echo 9B: VAD scheduler placement and whole-case F32 acceptance
-- L19712 — 2026-10-06 — A cached ggml graph whose nodes write persistent state must not be resubmitted (nemotron stream cache)
-- L19789 — 2026-10-06 — A graph allocated twice keeps its first addresses (nemotron GPU graph reuse)
-- L19816 — 2026-10-09 — Output flags do not invalidate a cached graph allocation plan (Nemotron layer diagnostics)
-- L20054 — 2026-12-08 — a synchronous graph_compute hides idle GPU time; pipeline K-step blocks with a device-side carry
-- L20111 — 2026-12-24 — Gemma 4: three graph errors behind a correct JFK transcript
-- L20207 — A quantized file named "Q4_K" says what was asked for: count its tensor types
+- L3666 — Decompose ConvTranspose1d → mul_mat + col2im_1d; port col2im per-backend (#155)
+- L3706 — Beam-search KV snapshots must stay on-device (#161)
+- L4005 — ggml / inference engine
+- L4577 — ggml graph allocation: gallocr vs compute_with_ctx
+- L5951 — 2026-04-22 - No-gpu mode must gate `ggml_backend_load_all()`
+- L8056 — 2026-05-05 — ggml fork patches we carry (must re-apply on every ggml bump)
+- L9389 — voxcpm2 perf — per-step ggml graphs, Metal, SIMD layouts
+- L9673 — ggml broadcast hides size-mismatch bugs
+- L11893 — ggml scheduler tightened cross-backend tensor resolution between §56 and 2026-05-26 (PLAN #115)
+- L13147 — Pocket TTS — manual CPU → ggml compute graph rewrite
+- L13385 — AudioSeal ggml port — ggml_pad_ext convention trap
+- L13462 — GPU weight mirrors for mixed legacy / graph codebases
+- L13586 — ggml_graph_get_tensor hash invalidated by ggml_gallocr
+- L13779 — read_tensor_f32 weight pre-cache for VITS-family TTS
+- L13792 — Single-token embed graph elimination for LLM-ASR
+- L14306 — A once-allocated-then-reused bucket step graph is a CUDA-graph-capture hazard: reset+alloc the sched EVERY step
+- L14365 — A cached cgraph is invalidated by ANY other graph on its scheduler — reset+alloc per step is NOT enough
+- L14465 — TTS code predictor: the dispatch overhead is real, but "fuse into one graph" and "skip the reset" are BOTH wrong — the fix is a sched-free persistent graph
+- L14534 — Any T-sized `ggml_view` into a fixed-length weight table must be bounded by the tensor's real length — long inputs overflow it and abort
+- L14676 — gallocr does NOT protect input-flagged tensors across computes — re-set EVERY input before EVERY compute of a persistent graph
+- L14737 — Vocoder/codec conv graphs hide three graph-construction wastes that dwarf the actual conv FLOPs — profile per-node before assuming it's inherent
+- L14784 — Before optimizing a graph's *dispatch*, split host-encode vs GPU-execute — and never trust a GPU benchmark taken under load
+- L14879 — A "GPU" model can be silently running on CPU — audit for hot graphs pinned to backend_cpu and CLI adapters that never forward use_gpu
+- L18367 — PR #244 dequant-cache fix MERGED
+- L18932 — A binary-broadcast op with a non-F32 weight is a latent abort on EVERY ggml backend — and a graph port extended layer-by-layer silently outgrows its old verification
+- L19509 — 2026-10-01 — Phonon-2 FFN: verify scheduler placement, magnitude and whole-model cost
+- L19570 — 2026-10-02 — Scheduler disposal must distinguish restored graphs from live rewires (PR #480)
+- L19646 — 315. Index-Echo 9B: VAD scheduler placement and whole-case F32 acceptance
+- L19716 — 2026-10-06 — A cached ggml graph whose nodes write persistent state must not be resubmitted (nemotron stream cache)
+- L19793 — 2026-10-06 — A graph allocated twice keeps its first addresses (nemotron GPU graph reuse)
+- L19820 — 2026-10-09 — Output flags do not invalidate a cached graph allocation plan (Nemotron layer diagnostics)
+- L20058 — 2026-12-08 — a synchronous graph_compute hides idle GPU time; pipeline K-step blocks with a device-side carry
+- L20115 — 2026-12-24 — Gemma 4: three graph errors behind a correct JFK transcript
+- L20211 — A quantized file named "Q4_K" says what was asked for: count its tensor types
 
 **GPU portability — Metal / CUDA / Vulkan** (30)
 
@@ -216,24 +216,24 @@ cross-reference when you already know which model you are touching.
 - L2927 — On macOS, GGML_METAL is default-ON and silently wins over Vulkan (§192)
 - L2977 — §214 Metal batched (B=2) quantized mat-vec ≠ the single-token PREC_F32 path
 - L3188 — Metal's q8_0 mat-vec kernel requantizes activations to q8 and ignores the F32 prec hint (§205)
-- L3686 — Measuring GPU perf on a thermally-throttling laptop GPU
-- L10035 — WDDM idle-clock-state hysteresis on consumer/laptop NVIDIA SKUs
-- L10172 — Chatterbox #83 Round 9 — S3Gen UNet GPU drift on Metal
-- L11425 — FA per-head additive mask CUDA kernel — what the upstream signature already gave us
-- L12043 — funasr CUDA !-loop — all-NaN prefill logits (issue #125, §136)
-- L13352 — Cohere flash-attn crossover
-- L13412 — conv_transpose_1d GPU TDR — naive loop is O(IL), not O(K/s0)
-- L13614 — flash_attn_ext vs scalar attention — numerical divergence
-- L13725 — VibeVoice TTS garbles only on AMD RDNA4: coopmat2 flash-attention
-- L14910 — Micro-optimizing an already-BLAS'd path with a GPU-ggml port is usually a dud — check for existing Accelerate/cblas and measure encode-vs-execute BEFORE porting
-- L15233 — "Backend miscomputes my pipeline" ≠ "op X is broken": arbitrate with test-backend-ops, and beware aggregate precision (#304 native-Vulkan post-mortem)
-- L17151 — Chatterbox GPU UNet performance fix
-- L17390 — cosyvoice3 \"CUDA test FAIL\" was a registry-alias + flow-quant discovery bug, NOT a CUDA bug
-- L18681 — "GPU picks a different token than CPU" is usually NOT a miscompute in an AR audio model — dump the LOGITS, and don't reach for the repetition detector
-- L19585 — 2026-10-02 — CUDA package coherence includes the CPU floor and architecture coverage (#483)
-- L19697 — 2026-10-06 — A carried patch in two files loses one half when upstream splits a file (ggml Metal `_hp` kernel)
-- L19745 — 2026-10-06 — Before blaming a dependency bump for a red GPU suite, check what the suite does not do, then run the baseline
-- L19894 — Granite5 quantization and actual CUDA work evidence
+- L3690 — Measuring GPU perf on a thermally-throttling laptop GPU
+- L10039 — WDDM idle-clock-state hysteresis on consumer/laptop NVIDIA SKUs
+- L10176 — Chatterbox #83 Round 9 — S3Gen UNet GPU drift on Metal
+- L11429 — FA per-head additive mask CUDA kernel — what the upstream signature already gave us
+- L12047 — funasr CUDA !-loop — all-NaN prefill logits (issue #125, §136)
+- L13356 — Cohere flash-attn crossover
+- L13416 — conv_transpose_1d GPU TDR — naive loop is O(IL), not O(K/s0)
+- L13618 — flash_attn_ext vs scalar attention — numerical divergence
+- L13729 — VibeVoice TTS garbles only on AMD RDNA4: coopmat2 flash-attention
+- L14914 — Micro-optimizing an already-BLAS'd path with a GPU-ggml port is usually a dud — check for existing Accelerate/cblas and measure encode-vs-execute BEFORE porting
+- L15237 — "Backend miscomputes my pipeline" ≠ "op X is broken": arbitrate with test-backend-ops, and beware aggregate precision (#304 native-Vulkan post-mortem)
+- L17155 — Chatterbox GPU UNet performance fix
+- L17394 — cosyvoice3 \"CUDA test FAIL\" was a registry-alias + flow-quant discovery bug, NOT a CUDA bug
+- L18685 — "GPU picks a different token than CPU" is usually NOT a miscompute in an AR audio model — dump the LOGITS, and don't reach for the repetition detector
+- L19589 — 2026-10-02 — CUDA package coherence includes the CPU floor and architecture coverage (#483)
+- L19701 — 2026-10-06 — A carried patch in two files loses one half when upstream splits a file (ggml Metal `_hp` kernel)
+- L19749 — 2026-10-06 — Before blaming a dependency bump for a red GPU suite, check what the suite does not do, then run the baseline
+- L19898 — Granite5 quantization and actual CUDA work evidence
 
 **Quantization** (12)
 
@@ -241,14 +241,14 @@ cross-reference when you already know which model you are touching.
 - L2404 — Auditing CrispASR against CrispEmbed's bug classes: a weight reader with no quantized branch fails silently (2026-07)
 - L2484 — Quantizing a forced-aligner: q8 everywhere (incl. lm_head) is bit-identical; q4 on the encoder is not (#192 TADA aligner)
 - L3534 — Orpheus/SNAC TTS: `token_embd` must stay F16 for sub-Q8 quants
-- L4152 — Quantisation and memory
-- L4427 — Quantization
-- L13343 — F16 precision loss in deep WaveNet stacks
-- L13360 — MeloTTS + BERT quantization — what works and what doesn't
-- L14454 — Re-quantized GGUFs on HF must be re-baked when the quantizer adds carve-outs
-- L14542 — Sub-8-bit quantization of an audio tower fails as BEHAVIORAL collapse (loops, empty output) — and there is no per-block cliff to bisect
-- L18178 — imatrix quant SHIPPED
-- L20125 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
+- L4156 — Quantisation and memory
+- L4431 — Quantization
+- L13347 — F16 precision loss in deep WaveNet stacks
+- L13364 — MeloTTS + BERT quantization — what works and what doesn't
+- L14458 — Re-quantized GGUFs on HF must be re-baked when the quantizer adds carve-outs
+- L14546 — Sub-8-bit quantization of an audio tower fails as BEHAVIORAL collapse (loops, empty output) — and there is no per-block cliff to bisect
+- L18182 — imatrix quant SHIPPED
+- L20129 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
 
 **Perf measurement & A/B discipline** (12)
 
@@ -256,26 +256,26 @@ cross-reference when you already know which model you are touching.
 - L138 — An A/B on a shared box needs a load check and a min-of-N — one benchmark number is worth nothing
 - L2078 — Per-step matvec dispatch overhead is LOAD-DEPENDENT — a "win" measured on a busy box is mostly a contention artifact
 - L2548 — Best-of-N only helps if the scorer measures what you care about — TADA's reconstruction scorer is blind to duration outliers (#192)
-- L4188 — CPU vs ONNX vs PyTorch baselines
-- L4631 — Performance: what faster-whisper / insanely-fast-whisper do
-- L5954 — 2026-04-23 - FireRed decoder optimization triage
-- L11724 — Distinguishing "slow run" from "hung run" — CPU time ≪ wall time is the signal
-- L11859 — Cross-backend bug-sweep methodology — pair the cap survey with an empirical A/B
-- L13796 — §176 runtime optimization audit methodology
-- L19462 — 2026-09-26 — a faster weight dtype can still lose when converted at every model load
-- L20192 — A matrix times one or two vectors is a memory benchmark: halve the bytes, keep the activations
+- L4192 — CPU vs ONNX vs PyTorch baselines
+- L4635 — Performance: what faster-whisper / insanely-fast-whisper do
+- L5958 — 2026-04-23 - FireRed decoder optimization triage
+- L11728 — Distinguishing "slow run" from "hung run" — CPU time ≪ wall time is the signal
+- L11863 — Cross-backend bug-sweep methodology — pair the cap survey with an empirical A/B
+- L13800 — §176 runtime optimization audit methodology
+- L19466 — 2026-09-26 — a faster weight dtype can still lose when converted at every model load
+- L20196 — A matrix times one or two vectors is a memory benchmark: halve the bytes, keep the activations
 
 **Long-form audio, VAD & chunking** (9)
 
 - L2309 — LLM-ASR (SALM) instruction-echo on short windows is genuine model behaviour, not a port bug — gate the input, don't chase the prompt
 - L2362 — The Mimi codec transformer must be causal — non-causal silently truncates long audio; the >250-frame WER A/B settled it (2026-07)
-- L3755 — VAD + chunking
-- L4704 — VAD integration and long audio
-- L11548 — TDT single-pass over a full long utterance is numerically fragile to codec-level audio noise
-- L15655 — #227 "--vad-import wants ggml-tiny" = LID not VAD
-- L15877 — #300 streaming diarization SHIPPED
-- L16473 — #89 parakeet-ja long-form FIXED
-- L20152 — A TTS that loses the end of its sentences: check the windows before blaming the model
+- L3759 — VAD + chunking
+- L4708 — VAD integration and long audio
+- L11552 — TDT single-pass over a full long utterance is numerically fragile to codec-level audio noise
+- L15659 — #227 "--vad-import wants ggml-tiny" = LID not VAD
+- L15881 — #300 streaming diarization SHIPPED
+- L16477 — #89 parakeet-ja long-form FIXED
+- L20156 — A TTS that loses the end of its sentences: check the windows before blaming the model
 
 **Tokenizers, prompts, language & text** (22)
 
@@ -284,23 +284,23 @@ cross-reference when you already know which model you are touching.
 - L1221 — MOSS-TTS-Local 4B stop runaway was a PROMPT-TOKENIZATION bug — non-compositional BPE, not the forward (#249, 2026-07)
 - L1271 — Cross-lingual TTS needs the target language plumbed through /v1/audio/speech (#249/#304, 2026-07)
 - L2560 — A converter that embeds a tokenizer MUST embed the merges — a silent `try/except: pass` byte-fallback breaks everything downstream (#192)
-- L4274 — Language handling
-- L6121 — FireRedPunc / fullstop-punc — BERT punctuation restoration
-- L7126 — Chatterbox 24 kHz prompt mel — module 4 phase 3
-- L8347 — Text LID via fastText — GlotLID-V3 + LID-176
-- L8558 — Text LID via CLD3 — Google compact language detector
-- L13647 — VibeVoice TTS: missing BPE merges still need BPE behavior
-- L14177 — 2026-07 — SentencePiece tokenizer taxonomy: greedy longest-match is wrong for BOTH Unigram and BPE
-- L14434 — SentencePiece `byte_fallback` is not optional decoration — OOV emoji/symbols must become `<0xHH>` byte tokens, and a `utf8_aligned` Viterbi dead-ends at a multi-byte lead without it
-- L14583 — The prompt contract is part of the port: a specials-only tokenizer silently sent EVERY glm-asr prompt instruction-less
-- L14618 — Unigram run-length loop metrics pass 2-gram cycles — and a "raw" baseline is only raw if the disable gate actually exists
-- L15791 — #249 MOSS-Local 4B stop-runaway = PROMPT tokenization bug
-- L16170 — #329 TTS target language
-- L17244 — cohere language whitelist + probe LID
-- L17362 — CV3 phase 6 speech_tokenizer_v3 ggml port
-- L19065 — Wrong-language conditioning makes canary TRANSLITERATE — a silent failure that reads like a tokenizer bug
-- L20092 — 2026-12-24 — count tokenizer mismatches on real text, per tokenizer family
-- L20138 — 2026-12-25 — port the text processing before the tokenizer, and score speech prompts on real recordings
+- L4278 — Language handling
+- L6125 — FireRedPunc / fullstop-punc — BERT punctuation restoration
+- L7130 — Chatterbox 24 kHz prompt mel — module 4 phase 3
+- L8351 — Text LID via fastText — GlotLID-V3 + LID-176
+- L8562 — Text LID via CLD3 — Google compact language detector
+- L13651 — VibeVoice TTS: missing BPE merges still need BPE behavior
+- L14181 — 2026-07 — SentencePiece tokenizer taxonomy: greedy longest-match is wrong for BOTH Unigram and BPE
+- L14438 — SentencePiece `byte_fallback` is not optional decoration — OOV emoji/symbols must become `<0xHH>` byte tokens, and a `utf8_aligned` Viterbi dead-ends at a multi-byte lead without it
+- L14587 — The prompt contract is part of the port: a specials-only tokenizer silently sent EVERY glm-asr prompt instruction-less
+- L14622 — Unigram run-length loop metrics pass 2-gram cycles — and a "raw" baseline is only raw if the disable gate actually exists
+- L15795 — #249 MOSS-Local 4B stop-runaway = PROMPT tokenization bug
+- L16174 — #329 TTS target language
+- L17248 — cohere language whitelist + probe LID
+- L17366 — CV3 phase 6 speech_tokenizer_v3 ggml port
+- L19069 — Wrong-language conditioning makes canary TRANSLITERATE — a silent failure that reads like a tokenizer bug
+- L20096 — 2026-12-24 — count tokenizer mismatches on real text, per tokenizer family
+- L20142 — 2026-12-25 — port the text processing before the tokenizer, and score speech prompts on real recordings
 
 **Mel, codecs & the audio front-end** (17)
 
@@ -309,18 +309,18 @@ cross-reference when you already know which model you are touching.
 - L3162 — A glibc-only crash reproduces on macOS under AddressSanitizer — and the bug is often a non-power-of-two FFT (§205)
 - L3453 — Streaming conv modules need cached left context, not zero-padding (#81)
 - L3631 — FFT size must match upstream exactly (Mini-Omni2 / Whisper mel)
-- L3940 — mel / preprocessor
-- L4104 — Mel spectrograms
-- L4242 — Audio format lessons
-- L5239 — Kyutai STT: causal padding, interleaved RoPE, and codec-based ASR
-- L5373 — FireRedVAD: FSMN Conv1d replication
-- L7174 — Chatterbox atomic native voice clone — the resampler + 5-cond install
-- L12213 — moshi / Mimi RVQ codebooks: decode uses embed_sum / cluster_usage
-- L13235 — MeloTTS (VITS2) — from zero to BERT conditioning
-- L15752 — #245/§232 qwen3-tts CP_DIRECT + codec FASTCONV DONE
-- L18077 — glint MP3+AAC TTS output §225 SHIPPED
-- L18560 — voxcpm2 CausalTransposeConv1d kwargs gotcha
-- L19026 — The #52 fallback died silently when name and description split — and the encoder half of a symmetric codec never inherited it
+- L3944 — mel / preprocessor
+- L4108 — Mel spectrograms
+- L4246 — Audio format lessons
+- L5243 — Kyutai STT: causal padding, interleaved RoPE, and codec-based ASR
+- L5377 — FireRedVAD: FSMN Conv1d replication
+- L7178 — Chatterbox atomic native voice clone — the resampler + 5-cond install
+- L12217 — moshi / Mimi RVQ codebooks: decode uses embed_sum / cluster_usage
+- L13239 — MeloTTS (VITS2) — from zero to BERT conditioning
+- L15756 — #245/§232 qwen3-tts CP_DIRECT + codec FASTCONV DONE
+- L18081 — glint MP3+AAC TTS output §225 SHIPPED
+- L18564 — voxcpm2 CausalTransposeConv1d kwargs gotcha
+- L19030 — The #52 fallback died silently when name and description split — and the encoder half of a symmetric codec never inherited it
 
 **Process, triage & documentation discipline** (20)
 
@@ -332,72 +332,73 @@ cross-reference when you already know which model you are touching.
 - L1986 — Audit a whole roadmap CLUSTER in one measure-first pass before implementing any of it
 - L2292 — Handover docs can be dangerously stale — read the actual Python source, not the handover
 - L3041 — DRY shared headers can exist for months before callers migrate (§175)
-- L4350 — Regression testing discipline
-- L4377 — Specific bugs that cost us a day each
-- L4866 — CLI ↔ library DRY refactor
-- L6430 — Audit script ≠ behavior test
-- L11633 — Long-form ASR has three distinct failure classes, not one (2026-05-25, generalising issue #89)
-- L13558 — beam_size default — greedy vs beam-5
-- L13682 — VibeVoice TTS start clicks: distinguish decoder PCM from CLI post-processing
-- L14230 — Issue #89 close-out: four transferable lessons
-- L14525 — Issue triage discipline: check the codebase before leaving issues open
-- L15152 — `git apply --3way` STAGES its result — a later `git add X && git commit` sweeps it up
-- L17430 — CrispEmbed #31 WASM OCR e2e
-- L19537 — 313. Index-Echo: audit effective nested dtypes and Silero waveform history
+- L4354 — Regression testing discipline
+- L4381 — Specific bugs that cost us a day each
+- L4870 — CLI ↔ library DRY refactor
+- L6434 — Audit script ≠ behavior test
+- L11637 — Long-form ASR has three distinct failure classes, not one (2026-05-25, generalising issue #89)
+- L13562 — beam_size default — greedy vs beam-5
+- L13686 — VibeVoice TTS start clicks: distinguish decoder PCM from CLI post-processing
+- L14234 — Issue #89 close-out: four transferable lessons
+- L14529 — Issue triage discipline: check the codebase before leaving issues open
+- L15156 — `git apply --3way` STAGES its result — a later `git add X && git commit` sweeps it up
+- L17434 — CrispEmbed #31 WASM OCR e2e
+- L19541 — 313. Index-Echo: audit effective nested dtypes and Silero waveform history
 
-**Per-model port notes** (49)
+**Per-model port notes** (50)
 
 - L1041 — A model's capability list cannot be inferred from its vocabulary — and forcing a fake list does not simulate having the capability
 - L3646 — Multi-stream token architecture (Mini-Omni2)
-- L4312 — Model architecture comparisons
-- L5282 — FireRedASR: Conformer encoder debugging
-- L6235 — TTS / Vocoder (Chatterbox HiFTGenerator)
-- L6497 — Chatterbox-Turbo conformer encoder — ggml layout traps
-- L6548 — Chatterbox repaired GGUF split — stage-specific regen
-- L6723 — Chatterbox voice cloning — bake to GGUF, load via `--voice`
-- L6776 — Chatterbox VoiceEncoder native port — module 2 of voice cloning
-- L6882 — Chatterbox S3Tokenizer V2 native port — module 3 of voice cloning
-- L7051 — Chatterbox CAMPPlus phase 2 — TDNN forward
-- L7947 — T5-family translation runtime traps (May 2026, MADLAD-400 debugging)
-- L8715 — IndexTTS-1.5 TTS backend
-- L9182 — Speaker verification — TitaNet
-- L9230 — Parakeet-TDT greedy decode — blank + duration=0
-- L9296 — VibeVoice 1.5B TTS voice cloning: acoustic + semantic dual encoder
-- L9779 — SANM-encoder family (FunASR / SenseVoice / CosyVoice)
-- L12172 — Round 10 — SpeechT5 + Dia TTS backend ports (2026-05-31/06-01)
-- L12247 — Dia 1.6B TTS — what ACTUALLY fixed it
-- L12301 — FastPitch TTS — non-autoregressive parallel TTS port (§133, 2026-06-02/03)
-- L12467 — SpeechT5 TTS decoder — what ACTUALLY fixed it
-- L12541 — Parler TTS — T5 + MusicGen decoder + DAC 44 kHz
-- L12673 — MAES beam search for TDT transducers
-- L12775 — Bark TTS — what ACTUALLY fixed it
-- L13321 — OpenVoice2 voice cloning — ggml data layout
-- L14059 — TADA encoder port: staged model loading on constrained RAM (§221)
-- L15373 — #195 parakeet-ctc-1.1b-ja CTC routing
-- L15416 — #205 --max-len text-split + granite-plus
-- L15533 — #221 irodori voice cloning SHIPPED
-- L15696 — #231 cohere-arabic loop = corrupt GGUF
-- L15809 — #249 MOSS voice cloning SHIPPED
-- L15857 — vibevoice #299 runtime-reproduced
-- L15922 — #308 whisper subtitles double-caps
-- L16403 — #334 cosyvoice3 clone bugs
-- L16541 — #93 voxtral-tts SHIPPED
-- L17021 — ARK-ASR-3B port SHIPPED
-- L17525 — CSM-1B TTS §135 FIXED
-- L17569 — Dia 1.6B TTS port
-- L17745 — dots.tts #200 SHIPPED
-- L18118 — higgs-audio-v3-stt SHIPPED
-- L18249 — indextts long-ref crash FIXED
-- L18488 — TADA TTS time embedding bugs
-- L18536 — Four bugs that together caused empty/garbage transcripts; all patched in src/vibevoice.cpp +…
-- L18761 — "Verified byte-identical at 225 s" verified a clip, not a length — and a decoder that drops spans needs a repair pass, not a better cap
-- L19476 — 2026-10-01 — Parakeet / Phonon-2 CPU decoding: probe the production projection and SOS
-- L19775 — 2026-10-06 — A GGUF's `block_count` can include blocks that are not part of the trunk (Qwen3.5 MTP)
-- L19838 — Dolphin noncausal CSGU needs padding after LayerNorm (2026-10-12, #540)
-- L19875 — M1 OmniVoice attention copies and warm shader-cache controls
-- L19972 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
+- L4316 — Model architecture comparisons
+- L5286 — FireRedASR: Conformer encoder debugging
+- L6239 — TTS / Vocoder (Chatterbox HiFTGenerator)
+- L6501 — Chatterbox-Turbo conformer encoder — ggml layout traps
+- L6552 — Chatterbox repaired GGUF split — stage-specific regen
+- L6727 — Chatterbox voice cloning — bake to GGUF, load via `--voice`
+- L6780 — Chatterbox VoiceEncoder native port — module 2 of voice cloning
+- L6886 — Chatterbox S3Tokenizer V2 native port — module 3 of voice cloning
+- L7055 — Chatterbox CAMPPlus phase 2 — TDNN forward
+- L7951 — T5-family translation runtime traps (May 2026, MADLAD-400 debugging)
+- L8719 — IndexTTS-1.5 TTS backend
+- L9186 — Speaker verification — TitaNet
+- L9234 — Parakeet-TDT greedy decode — blank + duration=0
+- L9300 — VibeVoice 1.5B TTS voice cloning: acoustic + semantic dual encoder
+- L9783 — SANM-encoder family (FunASR / SenseVoice / CosyVoice)
+- L12176 — Round 10 — SpeechT5 + Dia TTS backend ports (2026-05-31/06-01)
+- L12251 — Dia 1.6B TTS — what ACTUALLY fixed it
+- L12305 — FastPitch TTS — non-autoregressive parallel TTS port (§133, 2026-06-02/03)
+- L12471 — SpeechT5 TTS decoder — what ACTUALLY fixed it
+- L12545 — Parler TTS — T5 + MusicGen decoder + DAC 44 kHz
+- L12677 — MAES beam search for TDT transducers
+- L12779 — Bark TTS — what ACTUALLY fixed it
+- L13325 — OpenVoice2 voice cloning — ggml data layout
+- L14063 — TADA encoder port: staged model loading on constrained RAM (§221)
+- L15377 — #195 parakeet-ctc-1.1b-ja CTC routing
+- L15420 — #205 --max-len text-split + granite-plus
+- L15537 — #221 irodori voice cloning SHIPPED
+- L15700 — #231 cohere-arabic loop = corrupt GGUF
+- L15813 — #249 MOSS voice cloning SHIPPED
+- L15861 — vibevoice #299 runtime-reproduced
+- L15926 — #308 whisper subtitles double-caps
+- L16407 — #334 cosyvoice3 clone bugs
+- L16545 — #93 voxtral-tts SHIPPED
+- L17025 — ARK-ASR-3B port SHIPPED
+- L17529 — CSM-1B TTS §135 FIXED
+- L17573 — Dia 1.6B TTS port
+- L17749 — dots.tts #200 SHIPPED
+- L18122 — higgs-audio-v3-stt SHIPPED
+- L18253 — indextts long-ref crash FIXED
+- L18492 — TADA TTS time embedding bugs
+- L18540 — Four bugs that together caused empty/garbage transcripts; all patched in src/vibevoice.cpp +…
+- L18765 — "Verified byte-identical at 225 s" verified a clip, not a length — and a decoder that drops spans needs a repair pass, not a better cap
+- L19480 — 2026-10-01 — Parakeet / Phonon-2 CPU decoding: probe the production projection and SOS
+- L19779 — 2026-10-06 — A GGUF's `block_count` can include blocks that are not part of the trunk (Qwen3.5 MTP)
+- L19842 — Dolphin noncausal CSGU needs padding after LayerNorm (2026-10-12, #540)
+- L19879 — M1 OmniVoice attention copies and warm shader-cache controls
+- L19976 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
+- L20246 — An empty transcript of clear speech can be the model's own: run the original before looking for the bug
 
-**Uncategorised** (19)
+**Uncategorised** (20)
 
 - L20 — A correct port can make an old input bug audible: read back every way a backend is conditioned, not only the default
 - L213 — A stage timer can hide per-process setup — two very different GPUs showing the same time is the tell (2026-09-29, #461)
@@ -406,18 +407,19 @@ cross-reference when you already know which model you are touching.
 - L442 — An arm that fails under every condition cannot discriminate a fix
 - L463 — Hardcoded token ids need a guard that DECODES them
 - L514 — Model-emitted sentinels are not transcript text
-- L18988 — An ISA gate that "safely refuses" the only CPU module ships a process that cannot run — and every safety layer downstream assumed the layer above had fired
-- L19101 — An amplifying decoder needs a bound against INPUT SIZE, not duration — and the regression corpus that would have caught it had never been committed
-- L19224 — A phoneme dialect mismatch is invisible to every guard built to catch a bad G2P
-- L19726 — 2026-10-06 — Lining up a new hypothesis with committed text needs an alignment, and word lists need the same attribution as the text
-- L19761 — 2026-10-06 — A diagnosis is a prediction: test the prediction before shipping the fix (moonshine-de, and a loaded box)
-- L19805 — 2026-10-06 — A revision pin can be 12 real characters and 28 invented ones
-- L19994 — 2026-11-22 — ggml sync: a fusion that is safe for weights is not safe for activations; read upstream's sync tooling before trusting it
-- L20024 — 2026-11-22 — CTC prefix beam search had the two repeat rules swapped
-- L20036 — 2026-11-22 — test infrastructure that only worked on the VPS
-- L20075 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
-- L20167 — A slow model may do the work twice: count the calls before tuning the kernels
-- L20179 — A registry entry is a claim: load the file behind it once
+- L18992 — An ISA gate that "safely refuses" the only CPU module ships a process that cannot run — and every safety layer downstream assumed the layer above had fired
+- L19105 — An amplifying decoder needs a bound against INPUT SIZE, not duration — and the regression corpus that would have caught it had never been committed
+- L19228 — A phoneme dialect mismatch is invisible to every guard built to catch a bad G2P
+- L19730 — 2026-10-06 — Lining up a new hypothesis with committed text needs an alignment, and word lists need the same attribution as the text
+- L19765 — 2026-10-06 — A diagnosis is a prediction: test the prediction before shipping the fix (moonshine-de, and a loaded box)
+- L19809 — 2026-10-06 — A revision pin can be 12 real characters and 28 invented ones
+- L19998 — 2026-11-22 — ggml sync: a fusion that is safe for weights is not safe for activations; read upstream's sync tooling before trusting it
+- L20028 — 2026-11-22 — CTC prefix beam search had the two repeat rules swapped
+- L20040 — 2026-11-22 — test infrastructure that only worked on the VPS
+- L20079 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
+- L20171 — A slow model may do the work twice: count the calls before tuning the kernels
+- L20183 — A registry entry is a claim: load the file behind it once
+- L20231 — "It works" on one clip and one mode: LFM2-Audio had seven errors behind a correct jfk.wav
 
 ## Cross-reference by model / family
 
@@ -425,43 +427,43 @@ A section is listed when its heading names the family, or its body mentions it
 at least 3 times. Sections appear under several families; this is a
 lookup, not a partition.
 
-- **dolphin** (1) — L19838
-- **chatterbox** (26) — L2977, L3162, L6235, L6497, L6548, L6580, L6619, L6723, L6776, L6882, L6985, L7051, L7126, L7174, L9385, L10172, L13796, L14844, L15233, L15293, L15752, L16541, L17151, L17189, L17745, L18819
-- **cosyvoice3** (9) — L1361, L9779, L13796, L14844, L15293, L16170, L16403, L17362, L17390
-- **vibevoice** (15) — L463, L1286, L2437, L3344, L5954, L6723, L9296, L13647, L13682, L13725, L14401, L15857, L15877, L16108, L18536
-- **tada** (9) — L1767, L2140, L2484, L2534, L2548, L13796, L14059, L16785, L18488
-- **whisper** (23) — L961, L2653, L3631, L4447, L4631, L4704, L4866, L5373, L6314, L8347, L8715, L13558, L15416, L15922, L15965, L16031, L16473, L17021, L17362, L18118, L18178, L18294, L18988
-- **parakeet / TDT** (21) — L62, L248, L732, L1494, L2653, L2686, L3755, L4704, L5076, L7174, L9230, L11548, L11633, L12673, L14230, L15373, L15416, L16473, L18294, L18761, L19476
-- **moss** (13) — L1221, L1417, L1909, L2111, L2286, L2292, L2583, L2608, L2633, L3755, L15036, L15791, L15809
-- **firered** (9) — L2078, L5282, L5373, L5954, L6121, L6985, L14177, L15922, L15965
-- **funasr / sensevoice / SANM** (2) — L9779, L12043
-- **kyutai / moshi / mimi** (8) — L2298, L2362, L5239, L12213, L12987, L13143, L17525, L19937
-- **dia** (6) — L154, L2040, L12172, L12247, L12467, L17569
-- **parler** (1) — L12541
-- **speecht5** (2) — L12172, L12467
-- **bark** (1) — L12775
-- **pocket-tts** (3) — L12987, L13143, L18363
-- **melotts / VITS** (5) — L2204, L13235, L13360, L13775, L16843
-- **fastpitch** (1) — L12301
-- **indextts** (1) — L8715
+- **dolphin** (1) — L19842
+- **chatterbox** (26) — L2977, L3162, L6239, L6501, L6552, L6584, L6623, L6727, L6780, L6886, L6989, L7055, L7130, L7178, L9389, L10176, L13800, L14848, L15237, L15297, L15756, L16545, L17155, L17193, L17749, L18823
+- **cosyvoice3** (9) — L1361, L9783, L13800, L14848, L15297, L16174, L16407, L17366, L17394
+- **vibevoice** (15) — L463, L1286, L2437, L3344, L5958, L6727, L9300, L13651, L13686, L13729, L14405, L15861, L15881, L16112, L18540
+- **tada** (9) — L1767, L2140, L2484, L2534, L2548, L13800, L14063, L16789, L18492
+- **whisper** (23) — L961, L2653, L3631, L4451, L4635, L4708, L4870, L5377, L6318, L8351, L8719, L13562, L15420, L15926, L15969, L16035, L16477, L17025, L17366, L18122, L18182, L18298, L18992
+- **parakeet / TDT** (22) — L62, L248, L732, L1494, L2653, L2686, L3759, L4708, L5080, L7178, L9234, L11552, L11637, L12677, L14234, L15377, L15420, L16477, L18298, L18765, L19480, L20246
+- **moss** (13) — L1221, L1417, L1909, L2111, L2286, L2292, L2583, L2608, L2633, L3759, L15040, L15795, L15813
+- **firered** (9) — L2078, L5286, L5377, L5958, L6125, L6989, L14181, L15926, L15969
+- **funasr / sensevoice / SANM** (2) — L9783, L12047
+- **kyutai / moshi / mimi** (8) — L2298, L2362, L5243, L12217, L12991, L13147, L17529, L19941
+- **dia** (6) — L154, L2040, L12176, L12251, L12471, L17573
+- **parler** (1) — L12545
+- **speecht5** (2) — L12176, L12471
+- **bark** (1) — L12779
+- **pocket-tts** (3) — L12991, L13147, L18367
+- **melotts / VITS** (5) — L2204, L13239, L13364, L13779, L16847
+- **fastpitch** (1) — L12305
+- **indextts** (1) — L8719
 - **orpheus / SNAC** (1) — L3534
-- **voxcpm2** (4) — L9385, L9589, L9712, L18560
-- **openvoice2** (2) — L13321, L19972
-- **glm-asr** (1) — L14583
-- **qwen3** (18) — L2111, L4001, L4704, L5373, L8052, L8715, L9385, L9779, L11761, L14542, L14640, L14733, L15416, L15752, L16170, L18178, L18681, L19775
-- **madlad / T5** (1) — L7947
+- **voxcpm2** (4) — L9389, L9593, L9716, L18564
+- **openvoice2** (2) — L13325, L19976
+- **glm-asr** (1) — L14587
+- **qwen3** (18) — L2111, L4005, L4708, L5377, L8056, L8719, L9389, L9783, L11765, L14546, L14644, L14737, L15420, L15756, L16174, L18182, L18685, L19779
+- **madlad / T5** (1) — L7951
 - **mini-omni2** (2) — L3631, L3646
-- **titanet / speaker-id** (1) — L9182
-- **audioseal** (1) — L13381
-- **cohere** (8) — L1041, L3940, L4104, L11697, L13352, L15416, L15696, L17244
-- **voxtral** (12) — L4001, L4104, L4152, L4312, L4704, L11633, L11697, L11724, L11859, L16541, L17745, L19327
-- **granite** (4) — L2728, L4001, L15416, L19894
-- **ark-asr** (3) — L580, L17021, L17745
-- **higgs-stt** (2) — L1417, L18118
-- **dots-tts** (2) — L2292, L17745
-- **irodori** (2) — L2169, L15533
-- **f5-tts** (3) — L14875, L19392, L19429
-- **kokoro** (4) — L1134, L8052, L16170, L16843
-- **zonos** (2) — L12541, L19224
-- **omniasr / omnivoice** (9) — L94, L111, L961, L1864, L5373, L14672, L14700, L15086, L19875
-- **glm / mimo / mega** (3) — L11889, L14583, L14640
+- **titanet / speaker-id** (1) — L9186
+- **audioseal** (1) — L13385
+- **cohere** (8) — L1041, L3944, L4108, L11701, L13356, L15420, L15700, L17248
+- **voxtral** (12) — L4005, L4108, L4156, L4316, L4708, L11637, L11701, L11728, L11863, L16545, L17749, L19331
+- **granite** (4) — L2728, L4005, L15420, L19898
+- **ark-asr** (3) — L580, L17025, L17749
+- **higgs-stt** (2) — L1417, L18122
+- **dots-tts** (2) — L2292, L17749
+- **irodori** (2) — L2169, L15537
+- **f5-tts** (3) — L14879, L19396, L19433
+- **kokoro** (4) — L1134, L8056, L16174, L16847
+- **zonos** (2) — L12545, L19228
+- **omniasr / omnivoice** (9) — L94, L111, L961, L1864, L5377, L14676, L14704, L15090, L19879
+- **glm / mimo / mega** (3) — L11893, L14587, L14644

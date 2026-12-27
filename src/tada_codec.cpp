@@ -790,6 +790,7 @@ static tada_codec_context* tada_codec_init_from_file_impl(const char* path, int 
 
     c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
     c->convs.on_cpu = c->convs.usable();
+    c->convs.n_threads = c->n_threads;
 
     // Weights
     core_gguf::WeightLoad wl;
