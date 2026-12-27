@@ -1,3 +1,32 @@
+## 2026-12-27 — OmniASR, wav2vec2, HuBERT, data2vec, SenseVoice and Paraformer on a CPU
+
+Three pieces, each on a CPU only; English speech, whole command, best of three, 4 threads (2 cores, AVX-512 and AMX), other work
+off:
+
+| | 11 s before | now | 60 s before | now |
+|---|---:|---:|---:|---:|
+| OmniASR CTC 300M v2 Q4_K | 1.23 s | 1.16 s | 8.10 s | 6.41 s |
+| HuBERT large Q4_K | 1.28 s | 1.07 s | 9.07 s | 8.13 s |
+| data2vec base Q4_K | 0.71 s | 0.58 s | 5.41 s | 3.99 s |
+| SenseVoice small Q8_0 | 0.35 s | 0.33 s | 1.92 s | 1.64 s |
+| Paraformer zh Q8_0 | 0.48 s | 0.49 s | 1.70 s | 1.53 s |
+
+"Before" is `CRISPASR_PACKED_CONV=0 CRISPASR_GGUF_REPACK=0`, so for wav2vec2 and its relatives it also leaves out the front end on
+tiles that they have had for a while. Runs of the same program differ by up to 20 % on this shared machine; for
+the last two rows eight runs each in turns: medians 2.15 and 1.74 s, 1.90 and 1.73 s.
+
+- OmniASR's seven convolutions in front run on the tiles of `core/cpu_conv1d_op.h` (the activations stay (C, T), so the four
+  transposes per layer are gone).
+- The position convolution (128 frames, 16 groups of 64 channels) of OmniASR, wav2vec2, HuBERT and data2vec runs on
+  `core/cpu_grouped_conv1d.h`, which F5-TTS brought; new: `PackedConvs::conv1d_grouped`. Its output agrees with the old one to
+  2e-6 of its size.
+- The encoders of OmniASR, SenseVoice and Paraformer pack their weights where the CPU has AMX, with 30 to 45 MB more memory for the
+  last two. SenseVoice and Paraformer share the loader, `core_sanm::load_weights`.
+
+SenseVoice, Paraformer and HuBERT return the same texts. In a minute of speech OmniASR's text differs in punctuation and two words
+("contry" is now "country", the cut-off last word "amr" is "ar"), data2vec's in four words: both sit on borderline letters in
+these Q4_K files.
+
 ## 2026-12-27 — Packed weights for speech recognition on a CPU: GigaAM, not wav2vec2
 
 Fastest of three runs, 4 vCPUs with AMX, all block matrices packed:

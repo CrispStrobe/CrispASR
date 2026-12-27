@@ -1071,7 +1071,7 @@ paraformer_context* paraformer_init_from_file(const char* path, paraformer_conte
     }
 
     ctx->model_path = path;
-    if (!core_gguf::load_weights(path, ctx->backend, "paraformer", ctx->wl)) {
+    if (!core_sanm::load_weights(path, ctx->backend, "paraformer", ctx->wl)) {
         fprintf(stderr, "paraformer: failed to load '%s'\n", path);
         paraformer_free(ctx);
         return nullptr;

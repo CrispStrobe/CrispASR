@@ -1,7 +1,7 @@
 // core/cpu_grouped_conv1d.h: a grouped convolution in time on (T, C) data.
 //
-// The convolution with kernel 31 and 16 groups of 64 channels in front of the diffusion transformers of F5-TTS and its
-// relatives. Every group runs on the tiles of core/cpu_packed_conv1d.h (AVX-512, AVX2, NEON).
+// The convolution with 16 groups of 64 channels that tells a transformer the positions: kernel 31 in F5-TTS and its
+// relatives, 128 in wav2vec 2.0 and its relatives. Every group runs on the tiles of core/cpu_packed_conv1d.h (AVX-512, AVX2, NEON).
 
 #pragma once
 
@@ -21,7 +21,7 @@ struct PackedGroupedConv1d {
 
     // Weights [C][C / groups][K] and the bias [C] or null; `left_zeros` in front, as many frames out as in. False if this
     // CPU or the width of a group has no tiles; the caller keeps its own loops then.
-    bool reset(const float* weights, const float* bias, int K, int C, int n_groups, int left_zeros) {
+    bool reset(const float* weights, const float* bias, int K, int C, int n_groups, int left_zeros, int n_threads = 1) {
         groups.clear();
         if (n_groups <= 0 || C % n_groups || resolve_isa(best_isa(), C / n_groups) == Isa::scalar)
             return false;
@@ -30,11 +30,13 @@ struct PackedGroupedConv1d {
         kernel = K;
         left = left_zeros;
         groups.resize((std::size_t)n_groups);
-        for (int g = 0; g < n_groups; g++) {
-            groups[(std::size_t)g].reset(weights + (std::size_t)g * per_group * per_group * K,
-                                         bias ? bias + g * per_group : nullptr, K, per_group, per_group, 1, left);
-            groups[(std::size_t)g].use_fused();
-        }
+        core_parallel::for_each_chunk(n_groups, n_threads, [&](int begin, int end) {
+            for (int g = begin; g < end; g++) {
+                groups[(std::size_t)g].reset(weights + (std::size_t)g * per_group * per_group * K,
+                                             bias ? bias + g * per_group : nullptr, K, per_group, per_group, 1, left);
+                groups[(std::size_t)g].use_fused();
+            }
+        });
         return true;
     }
 

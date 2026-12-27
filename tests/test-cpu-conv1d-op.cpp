@@ -245,9 +245,12 @@ TEST_CASE("packed grouped convolution: values of the loops, any split of the fra
         return;
     std::mt19937 rng(4);
     std::normal_distribution<float> d;
-    // as in F5-TTS; causal; fewer frames than the kernel; more than one step of 240 frames
-    for (const auto& [K, C, groups, left, T] :
-         {std::array<int, 5>{31, 256, 4, 15, 100}, {5, 32, 2, 4, 40}, {31, 64, 4, 15, 7}, {7, 32, 1, 3, 611}}) {
+    // as in F5-TTS; causal; fewer frames than the kernel; more than one step of 240 frames; as in wav2vec 2.0
+    for (const auto& [K, C, groups, left, T] : {std::array<int, 5>{31, 256, 4, 15, 100},
+                                                {5, 32, 2, 4, 40},
+                                                {31, 64, 4, 15, 7},
+                                                {7, 32, 1, 3, 611},
+                                                {128, 64, 4, 64, 90}}) {
         CAPTURE(K, C, groups, left, T);
         const int G = C / groups;
         std::vector<float> w((size_t)C * G * K), b((size_t)C), x((size_t)T * C), got((size_t)T * C);
@@ -255,7 +258,7 @@ TEST_CASE("packed grouped convolution: values of the loops, any split of the fra
             for (float& f : *v)
                 f = d(rng);
         core_cpu_conv1d::PackedGroupedConv1d conv;
-        REQUIRE(conv.reset(w.data(), b.data(), K, C, groups, left));
+        REQUIRE(conv.reset(w.data(), b.data(), K, C, groups, left, 3));
         for (const int part : {T, 3, 250})
             for (int t = 0; t < T; t += part)
                 conv.run_rows(x.data(), got.data(), T, t, std::min(T, t + part));
@@ -270,5 +273,36 @@ TEST_CASE("packed grouped convolution: values of the loops, any split of the fra
                 worst = std::max(worst, std::fabs(got[(size_t)t * C + c] - (float)want));
             }
         CHECK(worst < 1e-3f); // of sums of up to 1984 products
+
+        // the same as an operation of a graph
+        ggml_backend_t cpu = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(cpu, 4);
+        ggml_context* g = ggml_init({ggml_tensor_overhead() * 16 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* tx = ggml_new_tensor_2d(g, GGML_TYPE_F32, C, T);
+        ggml_tensor* tw = ggml_new_tensor_3d(g, GGML_TYPE_F32, K, G, C);
+        ggml_tensor* tb = ggml_new_tensor_1d(g, GGML_TYPE_F32, C);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(g, cpu);
+        ggml_backend_tensor_set(tx, x.data(), 0, ggml_nbytes(tx));
+        ggml_backend_tensor_set(tw, w.data(), 0, ggml_nbytes(tw));
+        ggml_backend_tensor_set(tb, b.data(), 0, ggml_nbytes(tb));
+        core_cpu_conv1d::PackedConvs convs;
+        CHECK(convs.conv1d_grouped(g, tx, tw, tb, left) == nullptr); // not on a CPU as far as it knows
+        convs.on_cpu = true;
+        ggml_tensor* y = convs.conv1d_grouped(g, tx, tw, tb, left);
+        if (core_cpu_conv1d::PackedConvs::enabled()) {
+            REQUIRE(y);
+            ggml_cgraph* gf = ggml_new_graph(g);
+            ggml_build_forward_expand(gf, y);
+            ggml_backend_buffer_t rest = ggml_backend_alloc_ctx_tensors(g, cpu);
+            REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+            float apart = 0;
+            for (size_t i = 0; i < got.size(); i++)
+                apart = std::max(apart, std::fabs(((const float*)y->data)[i] - got[i]));
+            CHECK(apart < 1e-3f);
+            ggml_backend_buffer_free(rest);
+        }
+        ggml_backend_buffer_free(buffer);
+        ggml_free(g);
+        ggml_backend_free(cpu);
     }
 }

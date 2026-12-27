@@ -7,6 +7,7 @@
 // Only for graphs that run on the CPU. CRISPASR_PACKED_CONV=0 restores ggml's path.
 #pragma once
 
+#include "core/cpu_grouped_conv1d.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32
 #include "core/cpu_packed_conv1d.h"
 #include "core/parallel_for.h"
@@ -34,6 +35,7 @@ public:
     void clear() {
         convs_.clear();
         mono_.clear();
+        grouped_.clear();
     }
 
     // Conv1d of x (C_in, T) by w (K, C_in, C_out) with stride 1, `pad` zeros on both sides and the optional bias
@@ -88,6 +90,26 @@ public:
             x = ggml_pad_ext(g, x, pad, 0, 0, 0, 0, 0, 0, 0);
         y = ggml_cont(g, ggml_transpose(g, ggml_conv_1d(g, w, x, stride, 0, dilation)));
         return b ? ggml_add(g, y, b) : y;
+    }
+
+    // Grouped, for the position convolution of wav2vec 2.0 and its relatives: x (C, T) by w (K, C / groups, C) with `left`
+    // zeros in front, (C, T), or null without tiles for this width of a group.
+    ggml_tensor* conv1d_grouped(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int left) {
+        const int C = (int)w->ne[2], per_group = (int)w->ne[1];
+        if (!usable() || x->type != GGML_TYPE_F32 || x->ne[0] != C || x->ne[2] != 1 || x->ne[3] != 1 ||
+            C % per_group != 0 || resolve_isa(best_isa(), per_group) == Isa::scalar)
+            return nullptr;
+        if (!ggml_is_contiguous(x))
+            x = ggml_cont(g, x);
+        std::unique_ptr<PackedGroupedConv1d>& c = grouped_[std::make_tuple(w, b, left)];
+        if (!c) {
+            c.reset(new PackedGroupedConv1d);
+            const std::vector<float> bias = core_cpu::to_f32(b);
+            c->reset(core_cpu::to_f32(w).data(), b ? bias.data() : nullptr, (int)w->ne[0], C, C / per_group, left,
+                     n_threads);
+        }
+        ggml_tensor* args[] = {x};
+        return ggml_custom_4d(g, GGML_TYPE_F32, C, x->ne[1], 1, 1, args, 1, compute_grouped, GGML_N_TASKS_MAX, c.get());
     }
 
     // Whether conv_transpose_1d() can do it.
@@ -264,6 +286,13 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
+    static void compute_grouped(ggml_tensor* dst, int ith, int nth, void* userdata) {
+        const ggml_tensor* x = dst->src[0];
+        const int64_t T = x->ne[1];
+        static_cast<const PackedGroupedConv1d*>(userdata)->run_rows((const float*)x->data, (float*)dst->data, (int)T,
+                                                                    (int)(T * ith / nth), (int)(T * (ith + 1) / nth));
+    }
+
     // More output channels than dst has: compute some frames and copy their first channels.
     static void compute_narrow(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);
@@ -354,6 +383,7 @@ private:
 
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int, int>, std::unique_ptr<PackedConv1d>> convs_;
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int>, std::unique_ptr<Mono>> mono_;
+    std::map<std::tuple<ggml_tensor*, ggml_tensor*, int>, std::unique_ptr<PackedGroupedConv1d>> grouped_;
 };
 
 } // namespace core_cpu_conv1d

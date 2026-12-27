@@ -2562,8 +2562,8 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
         read_tensor_f32(w.conv_pos_1_bias, ec.conv_pos_1_b);
         if (!core_env::explicitly_off("CRISPASR_PACKED_CONV") && !crispasr_env::get("CRISPASR_F5_FORCE_SCALAR")) {
             const int K = 31, groups = 16, dim = ctx->hp.dim;
-            ec.conv_pos_0.reset(ec.conv_pos_0_w.data(), ec.conv_pos_0_b.data(), K, dim, groups, (K - 1) / 2);
-            ec.conv_pos_1.reset(ec.conv_pos_1_w.data(), ec.conv_pos_1_b.data(), K, dim, groups, (K - 1) / 2);
+            ec.conv_pos_0.reset(ec.conv_pos_0_w.data(), ec.conv_pos_0_b.data(), K, dim, groups, (K - 1) / 2, 4);
+            ec.conv_pos_1.reset(ec.conv_pos_1_w.data(), ec.conv_pos_1_b.data(), K, dim, groups, (K - 1) / 2, 4);
         }
 
         // §185: text ConvNeXtV2 weights (1× per synthesis, ~21 MB F32)
