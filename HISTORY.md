@@ -92,6 +92,13 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
   command that speaks one sentence that was 0.45 s here. It now goes straight from the file's F16 to the tiles, on the threads of
   `-t`, for all models that use the tiles. SNAC's first call: 141 to 36 ms.
 
+## 2026-12-27 — ACE-Step's audio decoder on a CPU
+
+4 vCPUs with AVX-512 and AMX, F16 file, random latents: 1 s of stereo music at 48 kHz 1.2 → 0.34 s, 10 s 11.2 → 3.2 s, memory
+2,637 → 1,317 MB. The whole decoder runs on (C, T) with the tiles of `core/cpu_conv1d_op.h` and `core_cpu_snake::snake_beta`; the
+samples lie interleaved at the end. Within 2e-5 of the old ones (110 dB). Its convolutions now do 180 billion multiply-adds per
+second, the limit of the machine.
+
 ## 2026-12-27 — SNAC decoder on a CPU (Orpheus, Mini-Omni2)
 
 4 vCPUs with AVX-512 and AMX, F16 file, random codes:

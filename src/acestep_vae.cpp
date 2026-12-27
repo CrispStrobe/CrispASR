@@ -17,6 +17,9 @@
 #include "core/gpu_backend_pref.h"
 
 #include "ggml-backend.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_snake.h"
+#include "core/sched_prof.h"
 #include "ggml-cpu.h"
 #include "ggml.h"
 #include "gguf.h"
@@ -92,6 +95,9 @@ struct acestep_vae_ctx {
     snake1d_layer final_snake;
     conv1d_layer conv2;
 
+    // On a CPU: the whole decoder on (C, T) with convolutions and Snake as single operations.
+    core_cpu_conv1d::PackedConvs convs;
+
     ~acestep_vae_ctx() {
         if (sched)
             ggml_backend_sched_free(sched);
@@ -163,6 +169,33 @@ ggml_tensor* build_res_unit(ggml_context* ctx, ggml_tensor* x, const res_unit_la
     h = build_snake1d(ctx, h, ru.snake2);
     h = build_conv1d(ctx, h, ru.conv2, /*pad=*/0, /*dilation=*/1);
     return ggml_add(ctx, x, h);
+}
+
+// x (C, T) of latents -> (channels, T * hop), without the transpositions of the graph for GPUs.
+ggml_tensor* build_decoder_cpu(ggml_context* g, acestep_vae_ctx* c, ggml_tensor* x) {
+    auto conv = [&](ggml_tensor* h, const conv1d_layer& l, int dilation) {
+        return c->convs.conv1d(g, h, l.w, l.b, ((int)l.w->ne[0] - 1) * dilation / 2, dilation);
+    };
+    auto snake = [&](ggml_tensor* h, const snake1d_layer& s) {
+        return core_cpu_snake::snake_beta(g, h, s.alpha, s.beta);
+    };
+    ggml_tensor* h = conv(x, c->conv1, 1);
+    for (const auto& blk : c->blocks) {
+        const int pad = (blk.stride + 1) / 2;
+        h = c->convs.conv_transpose_1d(g, snake(h, blk.snake1), blk.conv_t1.w, blk.conv_t1.b, blk.stride, pad, pad);
+        for (const auto& ru : blk.res_units) {
+            ggml_tensor* y = conv(snake(h, ru.snake1), ru.conv1, ru.dilation);
+            h = ggml_add(g, conv(snake(y, ru.snake2), ru.conv2, 1), h);
+        }
+    }
+    return conv(snake(h, c->final_snake), c->conv2, 1);
+}
+
+bool cpu_graph_possible(const acestep_vae_ctx* c) {
+    bool possible = c->convs.usable();
+    for (const auto& blk : c->blocks)
+        possible = possible && c->convs.can_transpose(blk.conv_t1.w, blk.stride);
+    return possible;
 }
 
 bool read_metadata_and_check_license(acestep_vae_ctx* c, gguf_context* g, const char* path) {
@@ -321,6 +354,8 @@ acestep_vae_ctx* acestep_vae_init_from_file(const char* gguf_path, const acestep
         delete c;
         return nullptr;
     }
+    c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
+    c->convs.n_threads = params.n_threads;
     return c;
 }
 
@@ -364,15 +399,21 @@ bool acestep_vae_decode(acestep_vae_ctx* ctx, const float* latents_ct, int n_fra
     ggml_set_name(x, "latents");
     ggml_set_input(x);
 
-    ggml_tensor* h = build_conv1d(gctx, x, ctx->conv1, ((int)ctx->conv1.w->ne[0] - 1) / 2, 1);
-    for (const auto& blk : ctx->blocks) {
-        h = build_snake1d(gctx, h, blk.snake1);
-        h = build_conv_transpose1d(gctx, h, blk.conv_t1, blk.stride);
-        for (int u = 0; u < 3; ++u)
-            h = build_res_unit(gctx, h, blk.res_units[u]);
+    const bool channels_first = cpu_graph_possible(ctx);
+    ggml_tensor *h = nullptr, *out = nullptr;
+    if (channels_first) {
+        out = build_decoder_cpu(gctx, ctx, ggml_cont(gctx, ggml_transpose(gctx, x)));
+    } else {
+        h = build_conv1d(gctx, x, ctx->conv1, ((int)ctx->conv1.w->ne[0] - 1) / 2, 1);
+        for (const auto& blk : ctx->blocks) {
+            h = build_snake1d(gctx, h, blk.snake1);
+            h = build_conv_transpose1d(gctx, h, blk.conv_t1, blk.stride);
+            for (int u = 0; u < 3; ++u)
+                h = build_res_unit(gctx, h, blk.res_units[u]);
+        }
+        h = build_snake1d(gctx, h, ctx->final_snake);
+        out = build_conv1d(gctx, h, ctx->conv2, ((int)ctx->conv2.w->ne[0] - 1) / 2, 1);
     }
-    h = build_snake1d(gctx, h, ctx->final_snake);
-    ggml_tensor* out = build_conv1d(gctx, h, ctx->conv2, ((int)ctx->conv2.w->ne[0] - 1) / 2, 1);
     ggml_set_name(out, "audio_out");
     ggml_set_output(out);
 
@@ -400,10 +441,17 @@ bool acestep_vae_decode(acestep_vae_ctx* ctx, const float* latents_ct, int n_fra
     // latents_ct is already [C_lat, n_frames] row-major == [n_frames, C_lat] in ggml!
     ggml_backend_tensor_set(x, latents_ct, 0, ggml_nbytes(x));
 
-    const ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
+    const ggml_status st = core_sched_prof::compute(ctx->sched, gf, "acestep vae");
     if (st != GGML_STATUS_SUCCESS) {
         ggml_free(gctx);
         return false;
+    }
+
+    if (channels_first) { // interleaved already
+        pcm_interleaved.resize((size_t)ggml_nelements(out));
+        ggml_backend_tensor_get(out, pcm_interleaved.data(), 0, ggml_nbytes(out));
+        ggml_free(gctx);
+        return true;
     }
 
     const int64_t t_out = out->ne[0];
