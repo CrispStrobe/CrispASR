@@ -625,6 +625,8 @@ suffixes.
 
 - `CRISPASR_CREPE_BATCH`
 - `CRISPASR_CREPE_DEBUG`
+- `CRISPASR_CREPE_FFT` — `0` computes the convolutions on CPUs as direct sums in a graph again, about 20 times as slow
+  (`core/cpu_fft_conv1d.h`; activations within 1e-6)
 - `CRISPASR_CREPE_NO_BAKE_F32`
 - `CRISPASR_CREPE_NO_GPU`
 

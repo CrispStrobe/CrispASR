@@ -29,6 +29,11 @@ target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
 add_test(NAME cpu-rope COMMAND test-cpu-rope)
 set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-fft-conv1d test-cpu-fft-conv1d.cpp)
+target_link_libraries(test-cpu-fft-conv1d PRIVATE crispasr-core)
+add_test(NAME cpu-fft-conv1d COMMAND test-cpu-fft-conv1d)
+set_tests_properties(cpu-fft-conv1d PROPERTIES LABELS "unit")
+
 add_executable(test-cpu-conv2d-op test-cpu-conv2d-op.cpp)
 target_link_libraries(test-cpu-conv2d-op PRIVATE crispasr-core)
 add_test(NAME cpu-conv2d-op COMMAND test-cpu-conv2d-op)

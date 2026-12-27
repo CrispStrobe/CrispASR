@@ -33,7 +33,11 @@
 
 #include "crepe.h"
 
+#include "core/cpu_fft_conv1d.h"
+#include "core/cpu_ops.h"
+#include "core/env_gate.h"
 #include "core/gguf_loader.h"
+#include "core/packed_linear.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 #include "ggml-alloc.h"
@@ -46,6 +50,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -108,6 +113,17 @@ struct crepe_layer {
     ggml_tensor* bn_offset = nullptr; // (OC)
 };
 
+// The whole model on a CPU, without a graph. Nearly all of its work are kernels of 64 taps over at most 128 frames, for
+// which core/cpu_fft_conv1d.h needs a 25th of the multiplications.
+struct crepe_cpu {
+    static constexpr int kSequences = 64; // windows at once
+    core_cpu_fft_conv1d::FftConv1d conv[kNumLayers];
+    std::vector<float> bias[kNumLayers], scale[kNumLayers], offset[kNumLayers];
+    core_packed_linear::PackedLinear classifier;
+    core_cpu_fft_conv1d::FftConv1d::Work work;
+    std::vector<float> x, y;
+};
+
 } // namespace
 
 struct crepe_context {
@@ -139,6 +155,8 @@ struct crepe_context {
     // F32-baked conv kernels (see crepe_init).
     ggml_context* bake_ctx = nullptr;
     ggml_backend_buffer_t bake_buf = nullptr;
+
+    std::unique_ptr<crepe_cpu> cpu; // null: the graph
 
     bool debug = false;
 };
@@ -275,6 +293,93 @@ void crepe_decode_local_average(const float* act, int bins, float cents_per_bin,
     *voiced = act[best];
 }
 
+std::unique_ptr<crepe_cpu> crepe_cpu_pack(const crepe_context* ctx) {
+    std::unique_ptr<crepe_cpu> cpu(new crepe_cpu);
+    int T = ctx->window_size;
+    for (int i = 0; i < kNumLayers; i++) {
+        const layer_geom& g = kLayers[i];
+        const crepe_layer& L = ctx->layers[i];
+        const int T_out = (T + g.pad_l + g.pad_r - g.kernel) / g.stride + 1;
+        const std::vector<float> w = core_cpu::to_f32(L.w);
+        if (L.w->ne[0] != g.kernel || !cpu->conv[i].pack(w.data(), g.kernel, (int)L.w->ne[1], (int)L.w->ne[2], g.stride,
+                                                         g.pad_l, T, T_out, ctx->n_threads))
+            return nullptr;
+        cpu->bias[i] = core_cpu::to_f32(L.b);
+        cpu->scale[i] = core_cpu::to_f32(L.bn_scale);
+        cpu->offset[i] = core_cpu::to_f32(L.bn_offset);
+        T = T_out / 2;
+    }
+    if (2 * cpu->conv[0].C_out % core_cpu_fft_conv1d::FftConv1d::kColumns) // crepe_cpu_run needs whole blocks
+        return nullptr;
+    const std::vector<float> w = core_cpu::to_f32(ctx->cls_w), b = core_cpu::to_f32(ctx->cls_b);
+    if (ctx->cls_w->ne[0] != (int64_t)T * cpu->conv[kNumLayers - 1].C_out ||
+        !cpu->classifier.reset(w.data(), b.data(), (int)ctx->cls_w->ne[1], (int)ctx->cls_w->ne[0]))
+        return nullptr;
+    return cpu;
+}
+
+// Frames [n][window] to activations [n][bins].
+void crepe_cpu_run(crepe_cpu& cpu, const float* frames, int n, float* activations, int threads) {
+    using core_cpu_fft_conv1d::FftConv1d;
+    constexpr int columns = FftConv1d::kColumns;
+    const int window = cpu.conv[0].T_in;
+    std::vector<float>&x = cpu.x, &y = cpu.y; // in the blocks of FftConv1d::run
+    int T = 0, C = 0;
+    for (int layer = 0; layer < kNumLayers; layer++) {
+        const FftConv1d& conv = cpu.conv[layer];
+        T = conv.T_out / 2, C = conv.C_out;
+        const int blocks = FftConv1d::blocks(n, C);
+        y.resize((size_t)blocks * conv.T_out * columns);
+        if (layer == 0) {
+            // Two windows at a time: this one has few weights, but its spectra would not fit into the cache.
+            const int blocks_per_group = FftConv1d::blocks(2, C);
+            core_parallel::for_each_chunk((n + 1) / 2, threads, [&](int begin, int end) {
+                FftConv1d::Work work;
+                std::vector<float> in((size_t)window * columns, 0.0f);
+                for (int group = begin; group < end; group++) {
+                    const int count = std::min(2, n - 2 * group);
+                    for (int i = 0; i < count; i++)
+                        for (int t = 0; t < window; t++)
+                            in[(size_t)t * columns + i] = frames[((size_t)group * 2 + i) * window + t];
+                    conv.run(in.data(), count, y.data() + (size_t)group * blocks_per_group * conv.T_out * columns, work,
+                             1);
+                }
+            });
+        } else {
+            conv.run(x.data(), n, y.data(), cpu.work, threads);
+        }
+        x.resize((size_t)blocks * T * columns);
+        core_parallel::for_each_chunk(blocks, threads, [&](int begin, int end) {
+            for (int block = begin; block < end; block++) {
+                float bias[columns], scale[columns], offset[columns];
+                for (int i = 0; i < columns; i++) {
+                    const size_t c = ((size_t)block * columns + i) % C;
+                    bias[i] = cpu.bias[layer][c], scale[i] = cpu.scale[layer][c], offset[i] = cpu.offset[layer][c];
+                }
+                const float* one = y.data() + (size_t)block * conv.T_out * columns;
+                float* to = x.data() + (size_t)block * T * columns;
+                for (int t = 0; t < T; t++, one += 2 * columns, to += columns)
+                    for (int i = 0; i < columns; i++) { // bias, relu, batch norm, then the larger one of two frames
+                        const float p = std::max(one[i] + bias[i], 0.0f) * scale[i] + offset[i];
+                        const float q = std::max(one[columns + i] + bias[i], 0.0f) * scale[i] + offset[i];
+                        to[i] = std::max(p, q);
+                    }
+            }
+        });
+    }
+    y.resize((size_t)n * T * C); // [n][T][C]
+    for (int i = 0; i < n; i++)
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < C; c++) {
+                const size_t column = (size_t)i * C + c;
+                y[((size_t)i * T + t) * C + c] = x[(column / columns * T + t) * columns + column % columns];
+            }
+    const int bins = cpu.classifier.n_out;
+    core_packed_linear::run(cpu.classifier, y.data(), (size_t)T * C, n, activations, (size_t)bins, threads);
+    for (size_t i = 0; i < (size_t)n * bins; i++)
+        activations[i] = 1.0f / (1.0f + std::exp(-activations[i]));
+}
+
 // Run the model over all frames, writing activations. Shared by the F0 and
 // raw-activation entry points.
 int crepe_run(crepe_context* ctx, const float* pcm, int n_samples, float hop_ms, int max_frames,
@@ -289,10 +394,20 @@ int crepe_run(crepe_context* ctx, const float* pcm, int n_samples, float hop_ms,
     if (n_frames <= 0)
         return 0;
 
+    activations.assign((size_t)n_frames * ctx->pitch_bins, 0.0f);
+    if (ctx->cpu) {
+        std::vector<float> frames((size_t)crepe_cpu::kSequences * ctx->window_size);
+        for (int f0 = 0; f0 < n_frames; f0 += crepe_cpu::kSequences) {
+            const int n = std::min(crepe_cpu::kSequences, n_frames - f0);
+            crepe_fill_frames(pcm, n_samples, ctx->window_size, hop, f0, n, frames.data());
+            crepe_cpu_run(*ctx->cpu, frames.data(), n, activations.data() + (size_t)f0 * ctx->pitch_bins,
+                          ctx->n_threads);
+        }
+        return n_frames;
+    }
     if (!ctx->gf || !ctx->galloc || !ctx->g_in || !ctx->g_out)
         return 0;
 
-    activations.assign((size_t)n_frames * ctx->pitch_bins, 0.0f);
     const int kBatch = ctx->batch;
     std::vector<float> frames((size_t)kBatch * ctx->window_size);
     std::vector<float> out_buf((size_t)kBatch * ctx->pitch_bins);
@@ -377,6 +492,12 @@ extern "C" struct crepe_context* crepe_init(const char* model_path, int n_thread
     if (!ctx->cls_w || !ctx->cls_b) {
         crepe_free(ctx);
         return nullptr;
+    }
+
+    if (core_cpu_backend::is_cpu(ctx->backend) && !core_env::explicitly_off("CRISPASR_CREPE_FFT")) {
+        ctx->cpu = crepe_cpu_pack(ctx);
+        if (ctx->cpu)
+            return ctx;
     }
 
     ctx->batch = crepe_batch(ctx->in_features);

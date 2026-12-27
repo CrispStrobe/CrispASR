@@ -1,3 +1,19 @@
+## 2026-12-27 — CREPE pitch detection on a CPU: 20 times as fast
+
+CREPE convolves windows of 1024 samples with kernels of 512 and 64 taps. As direct sums that is 1.4 billion multiplications for each
+10 ms of audio. `core/cpu_fft_conv1d.h` multiplies spectra instead: 60 million. 30 s of audio, 4 vCPUs (2 cores) with AVX-512:
+
+| | before | now |
+|---|---:|---:|
+| `crepe-full` | 80.3 s, 682 MB | 4.1 s, 336 MB |
+| `crepe-tiny` | 3.5 s, 294 MB | 0.6 s, 51 MB |
+
+- The 360 activations are within 1e-6 of the graph's and the printed pitch is the same within its last digit. The Q4_K file differs
+  by up to 0.008, because its last matrix is no longer multiplied with rounded inputs.
+- Two real columns share one complex transform, and the products of one frequency are a matrix product on the usual tiles. Values
+  that belong together lie in blocks of 32 columns; in plain rows the powers of two between them cost half of the time.
+- GPUs keep the graph, and so does `CRISPASR_CREPE_FFT=0`. Not measured on a Mac, where CREPE uses the GPU.
+
 ## 2026-12-27 — Piano transcription on a CPU: 27 times as fast
 
 `--piano` with `piano-transcription` computed its convolutions, dense layers and GRUs in plain loops that the compiler could not
