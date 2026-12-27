@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (352 lessons)
+## Index by topic (355 lessons)
 
 **Security & untrusted input** (2)
 
@@ -145,7 +145,7 @@ cross-reference when you already know which model you are touching.
 - L19609 — 314. Index-Echo 9B: preload functional child weights before trusting offloaded cache references
 - L19937 — 2026-10-25 — CSM CPU differences exposed dropped RoPE metadata; compare the original reference before changing sampling
 
-**ggml graphs, allocation & caching** (53)
+**ggml graphs, allocation & caching** (54)
 
 - L223 — A float `--tensor-type` override must not reach 1-D tensors (2026-09-29, #461)
 - L1400 — Reusing a cached scheduler graph across `sched_reset`/`alloc` cycles is CPU-safe but SIGSEGVs on GPU — the reused input tensor is bound to the prior cycle's freed buffer
@@ -200,6 +200,7 @@ cross-reference when you already know which model you are touching.
 - L19816 — 2026-10-09 — Output flags do not invalidate a cached graph allocation plan (Nemotron layer diagnostics)
 - L20054 — 2026-12-08 — a synchronous graph_compute hides idle GPU time; pipeline K-step blocks with a device-side carry
 - L20111 — 2026-12-24 — Gemma 4: three graph errors behind a correct JFK transcript
+- L20207 — A quantized file named "Q4_K" says what was asked for: count its tensor types
 
 **GPU portability — Metal / CUDA / Vulkan** (30)
 
@@ -249,7 +250,7 @@ cross-reference when you already know which model you are touching.
 - L18178 — imatrix quant SHIPPED
 - L20125 — 2026-12-24 — a rounding-sized change to a quantized encoder needs a bias test, not one comparison
 
-**Perf measurement & A/B discipline** (11)
+**Perf measurement & A/B discipline** (12)
 
 - L94 — A benchmark adapter must satisfy the loader's dtype contract, not just preserve weight bytes
 - L138 — An A/B on a shared box needs a load check and a min-of-N — one benchmark number is worth nothing
@@ -262,6 +263,7 @@ cross-reference when you already know which model you are touching.
 - L11859 — Cross-backend bug-sweep methodology — pair the cap survey with an empirical A/B
 - L13796 — §176 runtime optimization audit methodology
 - L19462 — 2026-09-26 — a faster weight dtype can still lose when converted at every model load
+- L20192 — A matrix times one or two vectors is a memory benchmark: halve the bytes, keep the activations
 
 **Long-form audio, VAD & chunking** (9)
 
@@ -395,7 +397,7 @@ cross-reference when you already know which model you are touching.
 - L19875 — M1 OmniVoice attention copies and warm shader-cache controls
 - L19972 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
 
-**Uncategorised** (18)
+**Uncategorised** (19)
 
 - L20 — A correct port can make an old input bug audible: read back every way a backend is conditioned, not only the default
 - L213 — A stage timer can hide per-process setup — two very different GPUs showing the same time is the tell (2026-09-29, #461)
@@ -415,6 +417,7 @@ cross-reference when you already know which model you are touching.
 - L20036 — 2026-11-22 — test infrastructure that only worked on the VPS
 - L20075 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
 - L20167 — A slow model may do the work twice: count the calls before tuning the kernels
+- L20179 — A registry entry is a claim: load the file behind it once
 
 ## Cross-reference by model / family
 

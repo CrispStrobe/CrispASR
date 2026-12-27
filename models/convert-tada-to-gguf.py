@@ -271,6 +271,16 @@ def main():
     u32("tada.talker.vocab_size", vocab_size)
     u32("tada.talker.max_pos", max_pos)
     f32("tada.talker.rope_theta", rope_theta)
+    scaling = cfg.get("rope_scaling") or {}
+    rope_type = scaling.get("rope_type", scaling.get("type", "none"))
+    if rope_type not in ("llama3", "none"):
+        sys.exit(f"unsupported rope_scaling: {scaling}")
+    w.add_string("tada.talker.rope_scaling_type", rope_type)
+    if rope_type == "llama3":
+        f32("tada.talker.rope_scaling_factor", scaling["factor"])
+        f32("tada.talker.rope_low_freq_factor", scaling["low_freq_factor"])
+        f32("tada.talker.rope_high_freq_factor", scaling["high_freq_factor"])
+        u32("tada.talker.rope_orig_max_pos", scaling["original_max_position_embeddings"])
     f32("tada.talker.rms_norm_eps", rms_norm_eps)
 
     # TADA-specific metadata

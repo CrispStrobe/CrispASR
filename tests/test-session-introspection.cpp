@@ -17,9 +17,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "crispasr_session.h"
+#include "gguf.h"
 
 // ─── detected_language: bad-arg guards return -1 ────────────────────────────
 
@@ -74,4 +77,19 @@ TEST_CASE("session introspection: token_text negative id → empty string", "[un
     const char* t = crispasr_session_token_text(nullptr, -1);
     REQUIRE(t != nullptr);
     REQUIRE(std::strcmp(t, "") == 0);
+}
+
+// ─── open_explicit: names of the model registry ─────────────────────────────
+
+TEST_CASE("session open: a registry name falls back to the GGUF's runtime once", "[unit][introspection]") {
+    // The file names a runtime but holds no model: every way in has to end in null, without going round in circles.
+    const std::string path = "session-open-registry-name.gguf";
+    gguf_context* g = gguf_init_empty();
+    gguf_set_val_str(g, "general.architecture", "bananamind-tts");
+    REQUIRE(gguf_write_to_file(g, path.c_str(), true));
+    gguf_free(g);
+    REQUIRE(crispasr_session_open_explicit(path.c_str(), "bananamind-tts-de", 1) == nullptr);
+    REQUIRE(crispasr_session_open_explicit(path.c_str(), "bananamind-tts", 1) == nullptr);
+    REQUIRE(crispasr_session_open_explicit(path.c_str(), "no-such-backend", 1) == nullptr);
+    std::remove(path.c_str());
 }

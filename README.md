@@ -1028,7 +1028,7 @@ crispasr --mic -m model.gguf
 # Microphone, transcribed and translated live (German -> English)
 crispasr --live-translate -l de --tr-tl en -m auto --backend parakeet --translate-model hy-mt2
 
-# TTS via auto-downloaded VibeVoice (~636 MB on first run)
+# TTS via auto-downloaded VibeVoice (~894 MB on first run)
 crispasr --backend vibevoice-tts -m auto --tts "Hello world" --tts-output hello.wav
 
 # CosyVoice3 on GPU; companions auto-download beside the LLM
