@@ -260,7 +260,9 @@ else
     # reproduce what that run slices. (Not a backend-less --vad-export: a
     # backend that chunks internally, like whisper, takes the whole speech
     # segment on an explicit --chunk-seconds (#257), and export cannot know.)
-    FRESH5_OUT="$($CRISPASR --vad -f "$JFK_WAV" --chunk-seconds 5 -m "$MODEL" 2>&1)"
+    # --backend: without it a whisper model runs whisper.cpp's own VAD, which
+    # neither the import takes nor reports slices.
+    FRESH5_OUT="$($CRISPASR --backend whisper --vad -f "$JFK_WAV" --chunk-seconds 5 -m "$MODEL" 2>&1)"
     set -e
 
     check "raw import @5 succeeds" test "$RC5" -eq 0
