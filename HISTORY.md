@@ -1,3 +1,23 @@
+## 2026-12-27 — Long sentences are spoken to the end
+
+The command cuts texts at sentences and hands sentences of up to 600 characters to a model. One of 600 characters
+(113 words) through eleven models, read back with Parakeet:
+
+| | before | now |
+|---|---|---|
+| BananaMind | stopped after 14 s, from about 200 characters on | all of it, also 950 characters |
+| CosyVoice 3 | stopped after 20 s, 68 words | all 113 words |
+| FastPitch | the process aborted (over 24 s of speech) | all of it |
+| SpeechT5 | about 56 of 113 words wrong | about 11, in pieces of at most 130 characters |
+| Pocket TTS | lost or repeated the end | 2 to 3 words wrong, in pieces of at most 300 characters |
+
+- MeloTTS, Piper, Kokoro, Supertonic, Chatterbox and OuteTTS had no problem.
+- IndexTTS and ArkTTS (at most 300 characters now), Zonos and Irodori (400) end every piece at 24 to 30 s. That is from
+  their code; they were not run.
+- CosyVoice 3 was given the limit of 512 tokens that is meant for transcripts. FastPitch's table of positions ends at 2,048
+  frames; `core/sinusoidal_positions.h` calculates the rest, as the original does. BananaMind's encoder would have aborted
+  from 800 characters on in one library call; its LSTM is one operation now on a CPU, and on a GPU this is an error.
+
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 
 A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight

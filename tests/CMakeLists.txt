@@ -8397,3 +8397,12 @@ catch_discover_tests(test-issue-617-speaker-labels
     TEST_SPEC "[issue-617]"
     PROPERTIES LABELS "unit;output;issue-617"
 )
+
+# ─── test-sinusoidal-positions — positions past the end of a model's table. No model. ─
+add_executable(test-sinusoidal-positions test-sinusoidal-positions.cpp)
+target_include_directories(test-sinusoidal-positions PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-sinusoidal-positions PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-sinusoidal-positions
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;fastpitch"
+)

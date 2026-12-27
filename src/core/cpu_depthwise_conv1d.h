@@ -108,7 +108,7 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* userdata) {
     }
 
     std::vector<float> in((std::size_t)(step + before) * kLanes);
-    float out[kLanes];
+    float out[kLanes] = {};
     for (int64_t t0 = begin; t0 < end; t0 += step) {
         const int frames = (int)std::min<int64_t>(step, end - t0);
         for (int part = 0; part < parts; part++) {
