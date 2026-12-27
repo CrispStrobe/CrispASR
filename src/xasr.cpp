@@ -13,6 +13,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/kaldi_fbank.h"
+#include "core/sched_prof.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -659,7 +660,7 @@ bool run_chunks(xasr_context* c, std::vector<uint8_t>& meta, enc_state& st, cons
                     mask[(size_t)j] = -INFINITY;
             set_input(gf, "mask_" + std::to_string(s), mask);
         }
-        if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+        if (core_sched_prof::compute(c->sched, gf, "xasr.chunk") != GGML_STATUS_SUCCESS) {
             fprintf(stderr, "xasr: chunk compute failed\n");
             return false;
         }

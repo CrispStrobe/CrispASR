@@ -5,10 +5,14 @@
 #include "dolphin.h"
 #include "dolphin_depthwise.h"
 
+#include "core/cpu_conv2d_op.h"
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/kaldi_fbank.h"
+#include "core/prefix_tree.h"
+#include "core/sched_prof.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -65,6 +69,7 @@ struct dolphin_model {
     std::vector<dec_block> dec;
     std::vector<std::string> vocab;
     std::map<std::string, int> tok2id;
+    core_cpu_conv2d::PackedConv2d sub_conv[2]; // the subsampling, for core/cpu_conv2d_op.h; only on a CPU
 };
 
 } // namespace
@@ -275,10 +280,18 @@ ggml_cgraph* build_encoder(dolphin_context* c, int T, bool dump, int* out_T_enc)
     ggml_set_input(feats);
 
     // Conv2dSubsampling4: (b, 1, t, f) convs; ggml (W=f, H=t, C, N).
-    ggml_tensor* x = ggml_conv_2d(g, m.sub_conv0_w, feats, 2, 2, 0, 0, 1, 1);
-    x = ggml_relu(g, ggml_add(g, x, ggml_reshape_3d(g, m.sub_conv0_b, 1, 1, m.sub_conv0_b->ne[0])));
-    x = ggml_conv_2d(g, m.sub_conv1_w, x, 2, 2, 0, 0, 1, 1);
-    x = ggml_relu(g, ggml_add(g, x, ggml_reshape_3d(g, m.sub_conv1_b, 1, 1, m.sub_conv1_b->ne[0])));
+    ggml_tensor* x;
+    if (m.sub_conv[1].valid()) { // (C, F, T)
+        x = ggml_reshape_3d(g, feats, 1, hp.n_mels, T);
+        x = ggml_relu_inplace(g, core_cpu_conv2d::conv2d(g, x, m.sub_conv[0]));
+        x = ggml_relu_inplace(g, core_cpu_conv2d::conv2d(g, x, m.sub_conv[1]));
+        x = ggml_permute(g, x, 2, 0, 1, 3);
+    } else {
+        x = ggml_conv_2d(g, m.sub_conv0_w, feats, 2, 2, 0, 0, 1, 1);
+        x = ggml_relu(g, ggml_add(g, x, ggml_reshape_3d(g, m.sub_conv0_b, 1, 1, m.sub_conv0_b->ne[0])));
+        x = ggml_conv_2d(g, m.sub_conv1_w, x, 2, 2, 0, 0, 1, 1);
+        x = ggml_relu(g, ggml_add(g, x, ggml_reshape_3d(g, m.sub_conv1_b, 1, 1, m.sub_conv1_b->ne[0])));
+    }
     const int F2 = (int)x->ne[0], T2 = (int)x->ne[1], C2 = (int)x->ne[2];
     // (b, c, t, f) -> transpose(1,2) -> (b, t, c*f): feature index c*F2 + f.
     x = ggml_cont(g, ggml_permute(g, x, 0, 2, 1, 3)); // (F2, C2, T2)
@@ -389,7 +402,7 @@ bool run_encoder(dolphin_context* c, const float* fbank, int T, std::vector<floa
     }
     const auto feats = cmvn(c->model, fbank, T);
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "feats"), feats.data(), 0, feats.size() * sizeof(float));
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "dolphin.encoder") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "dolphin: encoder compute failed\n");
         return false;
     }
@@ -455,7 +468,7 @@ std::vector<float> ctc_logprobs(dolphin_context* c, const float* enc, int T_enc)
     if (!ggml_backend_sched_alloc_graph(c->sched, r.gf))
         return out;
     ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "enc"), enc, 0, (size_t)m.hp.d_model * T_enc * sizeof(float));
-    if (ggml_backend_sched_graph_compute(c->sched, r.gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(c->sched, r.gf, "dolphin.decoder") != GGML_STATUS_SUCCESS)
         return out;
     out.resize((size_t)m.hp.vocab * T_enc);
     ggml_backend_tensor_get(ggml_graph_get_tensor(r.gf, "ctc"), out.data(), 0, out.size() * sizeof(float));
@@ -463,27 +476,76 @@ std::vector<float> ctc_logprobs(dolphin_context* c, const float* enc, int T_enc)
     return out;
 }
 
-// Decoder teacher-forcing pass: tokens (L) over encoder memory (d, T_enc).
-// Returns log-softmax (V, L) — decoder_out[i][pos] in upstream terms.
-std::vector<float> decoder_logprobs(dolphin_context* c, const std::vector<int32_t>& toks, const float* enc, int T_enc) {
+// Keys and values of the encoder output for all decoder layers, (d, T_enc) for each of the 2 * dec_layers
+struct cross_memory {
+    std::vector<float> kv;
+    int T_enc = 0;
+};
+
+bool run_cross_memory(dolphin_context* c, const float* enc, int T_enc, cross_memory& mem) {
+    auto& m = c->model;
+    const int d = (int)m.hp.d_model;
+    graph_run r = new_graph(c);
+    ggml_context* g = r.g;
+    ggml_tensor* e = ggml_new_tensor_2d(g, GGML_TYPE_F32, d, T_enc);
+    ggml_set_name(e, "enc");
+    ggml_set_input(e);
+    std::vector<ggml_tensor*> parts;
+    for (const auto& b : m.dec) {
+        parts.push_back(lin(g, e, b.ck_w, b.ck_b));
+        parts.push_back(lin(g, e, b.cv_w, b.cv_b));
+    }
+    for (ggml_tensor* t : parts) {
+        ggml_set_output(t);
+        ggml_build_forward_expand(r.gf, t);
+    }
+    if (!ensure_sched(c)) {
+        ggml_free(g);
+        return false;
+    }
+    ggml_backend_sched_reset(c->sched);
+    bool ok = ggml_backend_sched_alloc_graph(c->sched, r.gf);
+    if (ok) {
+        ggml_backend_tensor_set(e, enc, 0, ggml_nbytes(e));
+        ok = core_sched_prof::compute(c->sched, r.gf, "dolphin.cross") == GGML_STATUS_SUCCESS;
+    }
+    if (ok) {
+        const size_t n = (size_t)d * T_enc;
+        mem.T_enc = T_enc;
+        mem.kv.resize(n * parts.size());
+        for (size_t i = 0; i < parts.size(); i++)
+            ggml_backend_tensor_get(parts[i], mem.kv.data() + n * i, 0, n * sizeof(float));
+    }
+    ggml_free(g);
+    return ok;
+}
+
+using core_beam_tree::prefix_tree;
+
+// Decoder teacher-forcing pass over all prefixes of the tree at once: a token attends to itself and those before it.
+// Returns log-softmax (V, nodes) of the token after each prefix — decoder_out[i][pos] in upstream terms.
+std::vector<float> decoder_logprobs(dolphin_context* c, const prefix_tree& tree, const cross_memory& memory) {
     auto& m = c->model;
     const auto& hp = m.hp;
-    const int L = (int)toks.size(), d = (int)hp.d_model, H = (int)hp.dec_heads, hd = d / H;
+    const int L = (int)tree.token.size(), d = (int)hp.d_model, H = (int)hp.dec_heads, hd = d / H, T_enc = memory.T_enc;
     graph_run r = new_graph(c);
     ggml_context* g = r.g;
     ggml_tensor* ids = ggml_new_tensor_1d(g, GGML_TYPE_I32, L);
     ggml_set_name(ids, "ids");
     ggml_set_input(ids);
-    ggml_tensor* mem = ggml_new_tensor_2d(g, GGML_TYPE_F32, d, T_enc);
+    ggml_tensor* pos = ggml_new_tensor_1d(g, GGML_TYPE_I32, L);
+    ggml_set_name(pos, "pos");
+    ggml_set_input(pos);
+    ggml_tensor* mem = ggml_new_tensor_4d(g, GGML_TYPE_F32, hd, H, T_enc, 2 * hp.dec_layers);
     ggml_set_name(mem, "mem");
     ggml_set_input(mem);
-    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, L, L); // causal (Tk, Tq)
+    ggml_tensor* mask = ggml_new_tensor_2d(g, GGML_TYPE_F32, L, L); // (Tk, Tq)
     ggml_set_name(mask, "mask");
     ggml_set_input(mask);
 
     // Embedding * sqrt(d) + absolute interleaved sinusoids (PositionalEncoding).
     ggml_tensor* x = ggml_get_rows(g, m.dec_embed, ids);
-    x = ggml_add(g, ggml_scale(g, x, std::sqrt((float)d)), ggml_view_2d(g, m.dec_pe, d, L, m.dec_pe->nb[1], 0));
+    x = ggml_add(g, ggml_scale(g, x, std::sqrt((float)d)), ggml_get_rows(g, m.dec_pe, pos));
     const float sc = 1.0f / std::sqrt((float)hd);
     for (uint32_t il = 0; il < hp.dec_layers; il++) {
         const auto& b = m.dec[il];
@@ -495,8 +557,8 @@ std::vector<float> decoder_logprobs(dolphin_context* c, const std::vector<int32_
 
         h = ln(g, x, b.n2_w, b.n2_b);
         q = ggml_reshape_3d(g, lin(g, h, b.cq_w, b.cq_b), hd, H, L);
-        k = ggml_reshape_3d(g, lin(g, mem, b.ck_w, b.ck_b), hd, H, T_enc);
-        v = ggml_reshape_3d(g, lin(g, mem, b.cv_w, b.cv_b), hd, H, T_enc);
+        k = ggml_view_3d(g, mem, hd, H, T_enc, mem->nb[1], mem->nb[2], 2 * il * mem->nb[3]);
+        v = ggml_view_3d(g, mem, hd, H, T_enc, mem->nb[1], mem->nb[2], (2 * il + 1) * mem->nb[3]);
         x = ggml_add(g, x, lin(g, sdpa(g, q, k, v, nullptr, sc), b.co_w, b.co_b));
 
         h = ln(g, x, b.n3_w, b.n3_b);
@@ -515,14 +577,12 @@ std::vector<float> decoder_logprobs(dolphin_context* c, const std::vector<int32_
     ggml_backend_sched_reset(c->sched);
     if (!ggml_backend_sched_alloc_graph(c->sched, r.gf))
         return out;
-    ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "ids"), toks.data(), 0, toks.size() * sizeof(int32_t));
-    ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "mem"), enc, 0, (size_t)d * T_enc * sizeof(float));
-    std::vector<float> mk((size_t)L * L, 0.0f);
-    for (int iq = 0; iq < L; iq++)
-        for (int ik = iq + 1; ik < L; ik++)
-            mk[(size_t)iq * L + ik] = -INFINITY;
+    ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "ids"), tree.token.data(), 0, (size_t)L * sizeof(int32_t));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "pos"), tree.position.data(), 0, (size_t)L * sizeof(int32_t));
+    ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "mem"), memory.kv.data(), 0, memory.kv.size() * sizeof(float));
+    const std::vector<float> mk = tree.attention_mask();
     ggml_backend_tensor_set(ggml_graph_get_tensor(r.gf, "mask"), mk.data(), 0, mk.size() * sizeof(float));
-    if (ggml_backend_sched_graph_compute(c->sched, r.gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(c->sched, r.gf, "dolphin.decoder") != GGML_STATUS_SUCCESS)
         return out;
     out.resize((size_t)hp.vocab * L);
     ggml_backend_tensor_get(ggml_graph_get_tensor(r.gf, "logits"), out.data(), 0, out.size() * sizeof(float));
@@ -652,6 +712,12 @@ extern "C" struct dolphin_context* dolphin_init_from_file(const char* path, stru
         dolphin_free(c);
         return nullptr;
     }
+    if (c->backend == c->backend_cpu && !core_env::explicitly_off("CRISPASR_PACKED_CONV")) {
+        auto& m = c->model;
+        if (!m.sub_conv[0].pack(m.sub_conv0_w, m.sub_conv0_b, 2, 0) ||
+            !m.sub_conv[1].pack(m.sub_conv1_w, m.sub_conv1_b, 2, 0))
+            m.sub_conv[1] = {};
+    }
     if (params.verbosity > 0)
         fprintf(stderr, "dolphin: %u enc / %u dec layers, d=%u, vocab %u, backend %s\n", c->model.hp.enc_layers,
                 c->model.hp.dec_layers, c->model.hp.d_model, c->model.hp.vocab, ggml_backend_name(c->backend));
@@ -755,12 +821,19 @@ extern "C" struct dolphin_result* dolphin_transcribe_ex(struct dolphin_context* 
     int lang_id = tok_id(lang), region_id = tok_id(region);
     if (lang_id < 0)
         region_id = -1; // upstream only honours a region together with a language
+    cross_memory memory;
+    if (!run_cross_memory(c, enc.data(), T_enc, memory))
+        return nullptr;
     if (region_id < 0) {
         std::vector<int32_t> pre = {(int32_t)hp.sos_id};
         if (lang_id >= 0)
             pre.push_back(lang_id);
         while (pre.size() < 3) {
-            auto lp = decoder_logprobs(c, pre, enc.data(), T_enc);
+            prefix_tree tree;
+            int32_t node = -1;
+            for (int32_t t : pre)
+                node = tree.add(node, t);
+            auto lp = decoder_logprobs(c, tree, memory);
             if (lp.empty())
                 return nullptr;
             pre.push_back(argmax_row(lp.data() + (size_t)(pre.size() - 1) * V, V));
@@ -773,20 +846,29 @@ extern "C" struct dolphin_result* dolphin_transcribe_ex(struct dolphin_context* 
     // score = sum of decoder log-p over hyp tokens + eos (ctc_weight 0).
     const std::vector<int32_t> prefix = {(int32_t)hp.sos_id, (int32_t)lang_id, (int32_t)region_id, (int32_t)hp.asr_id,
                                          (int32_t)hp.notimestamp_id};
-    const int off = (int)prefix.size() - 1;
+    // The hypotheses differ in a few words, so they are scored as one tree.
+    prefix_tree tree;
+    int32_t root = -1;
+    for (int32_t t : prefix)
+        root = tree.add(root, t);
+    std::vector<std::vector<int32_t>> nodes(
+        hyps.size()); // of hypothesis i: the prefixes before each token and before eos
+    for (size_t i = 0; i < hyps.size(); i++) {
+        nodes[i].push_back(root);
+        for (int32_t t : hyps[i].prefix)
+            nodes[i].push_back(tree.add(nodes[i].back(), t));
+    }
+    const auto lp = decoder_logprobs(c, tree, memory);
+    if (lp.empty())
+        return nullptr;
     double best = -INFINITY;
     size_t best_i = 0;
     for (size_t i = 0; i < hyps.size(); i++) {
-        std::vector<int32_t> in = prefix;
-        in.insert(in.end(), hyps[i].prefix.begin(), hyps[i].prefix.end());
-        auto lp = decoder_logprobs(c, in, enc.data(), T_enc);
-        if (lp.empty())
-            return nullptr;
         double s = 0.0;
         const auto& h = hyps[i].prefix;
         for (size_t j = 0; j < h.size(); j++)
-            s += lp[(size_t)(j + off) * V + h[j]];
-        s += lp[(size_t)(h.size() + off) * V + hp.eos_id];
+            s += lp[(size_t)nodes[i][j] * V + h[j]];
+        s += lp[(size_t)nodes[i].back() * V + hp.eos_id];
         if (s > best) {
             best = s;
             best_i = i;
