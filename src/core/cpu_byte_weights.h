@@ -320,6 +320,7 @@ public:
     }
 
     std::size_t size() const { return matrices_.size(); }
+    bool has(const ggml_tensor* w) const { return matrices_.count(w) != 0; }
 
     // Products with more vectors than this keep ggml's kernels: there the arithmetic takes the time, not the memory.
     static constexpr int64_t kMostVectors = 8;

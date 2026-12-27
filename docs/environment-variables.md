@@ -1037,6 +1037,12 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MINI_OMNI2_BENCH`
 - `CRISPASR_MINI_OMNI2_ENC_Q8` — Mini-Omni2 on CPUs converts the F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 
+### MioTTS
+
+- `CRISPASR_MIOTTS_BENCH` — `1` prints milliseconds per stage for each synthesis.
+- `CRISPASR_MIOTTS_FULL_VOCAB` — `1` computes the logits of all 164,480 tokens at every step, not only of the
+  speech and control tokens.
+
 ### Moonshine
 
 - `CRISPASR_MOONSHINE_ALL_GPU`
@@ -1075,6 +1081,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TTS_BENCH`
 - `CRISPASR_MOSS_CODEC_CHUNK` — queries per attention block in the audio codecs of MOSS-TTS, MOSS-VoiceGenerator
   and MOSS-TTS-Local. Default 128 on a CPU, 2048 elsewhere. Smaller blocks need less memory.
+- `CRISPASR_MOSS_TTS_FULL_VOCAB` — `1` computes the logits of all text tokens at every step. Otherwise, between the
+  start and the end of the audio, only those of the tokens that may follow there.
 - `CRISPASR_MOSS_TTS_LOCAL_BENCH` — `1` prints seconds per stage for each synthesis.
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
 - `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its

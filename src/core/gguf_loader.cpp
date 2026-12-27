@@ -1484,6 +1484,20 @@ ggml_tensor* packed_copy(const ggml_tensor* src, ggml_backend_t cpu_backend, boo
     return t;
 }
 
+void release_mapped_pages(const ggml_tensor* t) {
+#if defined(__linux__)
+    if (!t->buffer || t->buffer->iface.free_buffer != mmap_buffer_free)
+        return;
+    const uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    const uintptr_t first = ((uintptr_t)t->data + page - 1) / page * page;
+    const uintptr_t last = ((uintptr_t)t->data + ggml_nbytes(t)) / page * page;
+    if (first < last)
+        (void)::madvise((void*)first, last - first, MADV_DONTNEED);
+#else
+    (void)t;
+#endif
+}
+
 int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t cpu_backend, bool prefer_amx,
                          int n_threads, ggml_context*& ctx, ggml_backend_buffer_t& buf) {
     ctx = nullptr;
@@ -1549,6 +1563,7 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
                 ggml_quantize_chunk(GGML_TYPE_Q8_0, src, dst, 0, 1, n, nullptr);
         }
         ggml_backend_tensor_set(copy, q8.data(), 0, ggml_nbytes(copy));
+        release_mapped_pages(t);
     });
     for (const Job& j : jobs)
         *j.slot = j.copy;

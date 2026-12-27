@@ -1,3 +1,25 @@
+## 2026-12-27 — Orpheus samples like the original; MioTTS and MOSS-TTS read only the speech rows
+
+- The original package of Orpheus samples with temperature 0.6, top-p 0.8 and a repetition penalty of 1.3, and its
+  authors call at least 1.1 required. Ours had neither the penalty nor top-p, but a top-k of 50. All of that is now as in
+  the original. `--tts-top-p` works, and `--tts-repetition-penalty` is new on the command line (the server had it), for
+  Orpheus, TADA, Chatterbox, MOSS-TTS and BT2-TTS.
+- Eight sentences (3B Q4_K, voice tara, one seed each) read back by Qwen3-ASR 1.7B: no error in 109 words, one with
+  the old sampler, which in another run repeated seven codes without end.
+- The German Kartoffel model (synthetic voices, Q4_K, voice Martin): no error in 100 words of eight sentences, with
+  these settings and with those of its model card (top-p 0.95, penalty 1.1). All 16 clips ended at the end token.
+- Orpheus no longer computes logits for text tokens (entry of 26 December). MioTTS and MOSS-TTS had the same waste: while
+  they speak, only the speech tokens matter, 8 % of MioTTS's output matrix. MOSS-TTS chose between two tokens there, after
+  computing the logits of all 155,648. `CRISPASR_MIOTTS_FULL_VOCAB=1` and `CRISPASR_MOSS_TTS_FULL_VOCAB=1` read them all.
+
+| 4 vCPUs, about 26 GB/s of memory bandwidth | before | after |
+|---|---|---|
+| MioTTS 0.6B Q8_0, 7.3 s of speech, language model | 6.8 s | 4.6 s |
+| MOSS-VoiceGenerator 1.7B Q4_K, 3.4 s of speech, codes (same samples) | 3.8 s | 2.9 s |
+
+- MioTTS's logits are the same bits; the probability of a text token was at most 1e-4, enough that a draw can fall on the
+  neighbouring code. Ten sentences read back: no error in 133 words with all rows and without.
+
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
 Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table
@@ -825,6 +847,8 @@ from 326 to 170 ms, the codec from 10.3 to 5.5 s.
 - **No unused output layer.** Every step multiplied with the 525 MB of the token embedding for logits that only text
   beyond the end of the input needs. This holds on GPUs too. Equal samples.
 - **Codec**: the tiled convolutions and the Snake of `core/`. The samples differ by one step of 16 bits at most.
+- **Memory** (27 December): the F16 originals of the flow head leave memory once their copies exist, and the codec copies
+  its stages only for `CRISPASR_TADA_CODEC_DUMP`: 3.84 to 3.02 GB for 6 s of speech, in the same time, samples within one step.
 
 Read back: 4 errors in 330 words (6 before), the long text 1 in 303 (1 before). Loading takes 0.5 s longer and the
 copies 0.7 GB. Not run: TADA 3B, AVX2 beyond the unit test, any GPU.
