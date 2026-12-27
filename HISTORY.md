@@ -15,6 +15,27 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
   both. Whole models ran in Node only.
 
+## 2026-12-27 — Pocket TTS on a CPU: a new voice and the decoder
+
+English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice cache off:
+
+| | before | after |
+|---|---|---|
+| 5.4 s of speech, a new voice of 11 s | 2.3 s, 520 MB | 1.1 s, 390 MB |
+| 19 s of speech, the same voice | 4.2 s, 975 MB | 2.0 s, 692 MB |
+| of it encoding the voice | 1.67 s | 0.28 s |
+| of it decoding the speech | 1.08 s | 0.50 s |
+
+- The voice encoder was one small graph per convolution, with the transformer's attention in plain loops on one thread. It is one
+  graph now. A voice is encoded once and then read from the cache, so this counts for its first use.
+- Encoder and decoder run on the tiles of `core/cpu_conv1d_op.h`. `core/cpu_elu.h`: ggml calls `expm1f()` for every element, on
+  one thread.
+- The transformers see the last 250 frames only. On CPUs their attention goes in blocks of about that many frames, not with a mask
+  of all frames times all frames.
+- Against the plain loops (`CRISPASR_POCKET_MIMI_SCALAR=1`), with the F16 file: the voice's latents within 6e-4 (largest value 7.6).
+  Decoded from the same latents, samples within 9 of 32,768. The latents feed a sampler, so the same seed gives other speech.
+- No gain, nothing changed: Chatterbox Q8_0, its flow on the tiles and the two guidance arms of its language model in one product.
+
 ## 2026-12-27 — RVC, IndexTTS's vocoder and dots.tts on a CPU
 
 4 vCPUs with AVX-512 and AMX:

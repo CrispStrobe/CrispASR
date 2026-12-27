@@ -5942,6 +5942,15 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-cpu-elu — core/cpu_elu.h against its definition ─────────────────────
+add_executable(test-cpu-elu test-cpu-elu.cpp)
+target_include_directories(test-cpu-elu PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-elu PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-elu
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-mish — core/cpu_mish.h against its definition ─────────────────────
 add_executable(test-cpu-mish test-cpu-mish.cpp)
 target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)
