@@ -28,44 +28,46 @@ class PackedConvs {
 public:
     bool on_cpu = false; // set it once the backend of the graphs is known
 
+    void clear() { convs_.clear(); }
+
     // Conv1d of x (C_in, T) by w (K, C_in, C_out) with stride 1, `pad` zeros on both sides and the optional bias
     // b (C_out); returns (C_out, T'). On another backend, or without SIMD for this width, ggml's operations.
     ggml_tensor* conv1d(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad = 0,
                         int dilation = 1) {
-        const int K = (int)w->ne[0], C_out = (int)w->ne[2];
-        const bool same = 2 * pad == (K - 1) * dilation; // T' = T
-        if (on_cpu && same && enabled() && x->type == GGML_TYPE_F32 && x->ne[2] == 1 && x->ne[3] == 1 &&
-            x->ne[0] == w->ne[1] && resolve_isa(best_isa(), C_out) != Isa::scalar) {
-            if (!ggml_is_contiguous(x))
-                x = ggml_cont(g, x);
-            ggml_tensor* args[] = {x};
-            return ggml_custom_4d(g, GGML_TYPE_F32, C_out, x->ne[1], 1, 1, args, 1, compute, GGML_N_TASKS_MAX,
-                                  packed(w, b, pad, dilation));
-        }
+        if (2 * pad == (w->ne[0] - 1) * dilation) // T' = T
+            if (ggml_tensor* y = padded(g, x, w, b, pad, dilation))
+                return y;
         ggml_tensor* y = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, dilation);
         y = ggml_cont(g, ggml_transpose(g, y));
         return b ? ggml_add(g, y, b) : y;
     }
 
-    // Causal: the zeros all come before x, so (C_out, T) depends on the past only. Null without tiles for this
+    // The operation only: `left` zeros before x and as many after it as T outputs need. Null without tiles for this
     // width; a single output channel needs none.
-    ggml_tensor* conv1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
+    ggml_tensor* padded(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int left, int dilation) {
         const bool one = w->ne[2] == 1 && fits(x, w->ne[1], isa_width(best_isa()));
         if (!one && !fits(x, w->ne[1], w->ne[2]))
             return nullptr;
-        return whole(g, x, w->ne[2], packed(w, b, (int)(w->ne[0] - 1) * dilation, dilation),
-                     one ? compute_one : compute);
+        return whole(g, x, w->ne[2], packed(w, b, left, dilation), one ? compute_one : compute);
     }
 
-    // Causal ConvTranspose1d of x (C_in, T) by w (K, C_out, C_in): the first stride * T frames, (C_out, stride * T).
-    // Null unless K is a multiple of the stride and there are tiles for this width.
+    // Causal: the zeros all come before x, so (C_out, T) depends on the past only. Null as above.
+    ggml_tensor* conv1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
+        return padded(g, x, w, b, (int)(w->ne[0] - 1) * dilation, dilation);
+    }
+
+    // ConvTranspose1d of x (C_in, T) by w (K, C_out, C_in): (C_out, (T - 1) * stride + K - crop_left - crop_right).
+    // Causal: crop_right = K - stride. Null unless K is a multiple of the stride and there are tiles for this width.
     //
-    // Output frame stride * t + p sums w[p + stride * j] x[t - j]. Side by side, the `stride` frames of one t are the
-    // channels of an ordinary causal convolution with K / stride taps.
-    ggml_tensor* conv_transpose1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride) {
+    // Before cropping, frame stride * t + p is the sum of w[p + stride * j] x[t - j]. Side by side, the `stride` frames
+    // of one t are the channels of an ordinary causal convolution with K / stride taps, which runs on past the end of x.
+    ggml_tensor* conv_transpose1d(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
+                                  int crop_left, int crop_right) {
         const int64_t K = w->ne[0], C_out = w->ne[1], C_in = w->ne[2];
         if (stride < 1 || K % stride != 0 || !fits(x, C_in, stride * C_out))
             return nullptr;
+        const int64_t frames = (x->ne[1] - 1) * stride + K - crop_left - crop_right;
+        GGML_ASSERT(crop_left >= 0 && crop_right >= 0 && frames > 0);
         std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, -1, 1, stride)];
         if (!c) {
             const std::unique_ptr<float[]> from = floats(w), to(new float[(size_t)ggml_nelements(w)]);
@@ -90,7 +92,9 @@ public:
                      (int)taps - 1, best_isa(), threads());
             c->use_fused();
         }
-        return ggml_reshape_2d(g, whole(g, x, stride * C_out, c.get()), C_out, stride * x->ne[1]);
+        const int64_t strides = (crop_left + frames + stride - 1) / stride; // rounded up
+        ggml_tensor* y = whole(g, x, stride * C_out, c.get(), compute, strides);
+        return ggml_view_2d(g, y, C_out, frames, C_out * sizeof(float), crop_left * C_out * sizeof(float));
     }
 
     // The same without padding and with a stride: (C_out, (T - K) / stride + 1), or null without tiles for this width.
@@ -156,9 +160,9 @@ private:
     }
 
     static ggml_tensor* whole(ggml_context* g, ggml_tensor* x, int64_t C_out, PackedConv1d* conv,
-                              ggml_custom_op_t op = compute) {
+                              ggml_custom_op_t op = compute, int64_t T = 0) {
         ggml_tensor* args[] = {ggml_is_contiguous(x) ? x : ggml_cont(g, x)};
-        return ggml_custom_4d(g, GGML_TYPE_F32, C_out, x->ne[1], 1, 1, args, 1, op, GGML_N_TASKS_MAX, conv);
+        return ggml_custom_4d(g, GGML_TYPE_F32, C_out, T ? T : x->ne[1], 1, 1, args, 1, op, GGML_N_TASKS_MAX, conv);
     }
 
     PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation, int stride = 0) {
@@ -177,8 +181,8 @@ private:
     static void compute(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);
         const ggml_tensor* x = dst->src[0];
-        const int64_t T = x->ne[1];
-        conv->run_rows((const float*)x->data, (float*)dst->data, (int)T, (int)(T * ith / nth),
+        const int64_t T = dst->ne[1]; // a transposed convolution has more rows than x
+        conv->run_rows((const float*)x->data, (float*)dst->data, (int)x->ne[1], (int)(T * ith / nth),
                        (int)(T * (ith + 1) / nth));
     }
 

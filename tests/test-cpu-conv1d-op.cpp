@@ -1,6 +1,7 @@
 // core_cpu_conv1d::PackedConvs (the tiled convolution as a graph operation) against ggml's own path on (C, T) tensors.
 
 #include "core/cpu_conv1d_op.h"
+#include "core/dac_decoder.h"
 #include "core/ggml_cpu_backend.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -58,10 +59,10 @@ TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both 
                 ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, s.C_in, s.T);
                 ggml_set_input(x);
                 ggml_tensor* y = convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
-                const bool simd = core_cpu_conv1d::best_isa() != core_cpu_conv1d::Isa::scalar && s.C_out % 4 == 0;
-                if (!packed || s.C_out % 4 != 0)
+                const bool usable = convs.usable();
+                if (!packed || (s.C_out % 4 != 0 && s.C_out != 1))
                     CHECK(y->op != GGML_OP_CUSTOM);
-                else if (simd && s.C_out % 8 == 0)
+                else if (usable && (s.C_out % 8 == 0 || s.C_out == 1))
                     CHECK(y->op == GGML_OP_CUSTOM);
                 REQUIRE(y->ne[0] == s.C_out);
                 REQUIRE(y->ne[1] == s.T);
@@ -166,6 +167,7 @@ TEST_CASE("packed causal conv ops: values of ggml's convolutions, past frames on
             CAPTURE(K, C_in, C_out, T, step, threads);
             const bool up = step > 0;
             const int out = up ? T * step : T;
+            const int crop = up ? (K - step) / 2 * (threads == 4) : 0; // on the left: causal or in the middle
             ggml_backend_t cpu = core_cpu_backend::init(threads);
             ggml_context* g = ggml_init({ggml_tensor_overhead() * 64 + ggml_graph_overhead(), nullptr, true});
             ggml_tensor* w = up ? ggml_new_tensor_3d(g, GGML_TYPE_F16, K, C_out, C_in)
@@ -177,12 +179,12 @@ TEST_CASE("packed causal conv ops: values of ggml's convolutions, past frames on
             core_cpu_conv1d::PackedConvs convs;
             CHECK(convs.conv1d_causal(g, x, w, b) == nullptr); // not told that the graph runs on a CPU
             convs.on_cpu = true;
-            ggml_tensor* y =
-                up ? convs.conv_transpose1d_causal(g, x, w, b, step) : convs.conv1d_causal(g, x, w, b, -step);
+            ggml_tensor* y = up ? convs.conv_transpose1d(g, x, w, b, step, crop, K - step - crop)
+                                : convs.conv1d_causal(g, x, w, b, -step);
             REQUIRE(y);
             ggml_tensor* z = ggml_cont(g, ggml_transpose(g, x));
             z = up ? ggml_conv_transpose_1d(g, w, z, step, 0, 1) : ggml_conv_1d(g, w, z, 1, (K - 1) * -step, -step);
-            z = ggml_view_2d(g, z, out, C_out, z->nb[1], 0);
+            z = ggml_view_2d(g, z, out, C_out, z->nb[1], crop * sizeof(float));
             z = ggml_add(g, ggml_cont(g, ggml_transpose(g, z)), b);
             REQUIRE(ggml_are_same_shape(y, z));
             ggml_cgraph* gf = ggml_new_graph(g);
@@ -194,10 +196,91 @@ TEST_CASE("packed causal conv ops: values of ggml's convolutions, past frames on
             for (int64_t i = 0; i < ggml_nelements(y); i++)
                 worst = std::max(worst, std::fabs(((float*)y->data)[i] - ((float*)z->data)[i]));
             CHECK(worst < 1e-4f);
-            CHECK(convs.conv_transpose1d_causal(g, x, w, b, K + 1) == nullptr); // K is no multiple of the stride
+            CHECK(convs.conv_transpose1d(g, x, w, b, K + 1, 0, 0) == nullptr); // K is no multiple of the stride
             ggml_backend_buffer_free(results);
             ggml_backend_buffer_free(inputs);
             ggml_free(g);
             ggml_backend_free(cpu);
         }
+}
+
+TEST_CASE("DAC decoder: the operations of a CPU give the waveform of the ggml graph", "[unit][core][cpu_conv1d_op]") {
+    ggml_backend_t cpu = core_cpu_backend::init(3);
+    core_dac::fastconv_cache fc;
+    if (!fc.use_cpu_ops(cpu)) {
+        ggml_backend_free(cpu);
+        SKIP("no SIMD tiles for this CPU");
+    }
+    core_dac::DacWeights w;
+    w.config.n_decoder_blocks = 2;
+    const int strides[] = {5, 4}, widths[] = {64, 32, 16}, T = 12; // the odd stride loses a sample, as in PyTorch
+    std::copy(strides, strides + 2, w.config.upsampling_ratios);
+    ggml_context* g = ggml_init({ggml_tensor_overhead() * 512 + ggml_graph_overhead(), nullptr, true});
+    std::vector<ggml_tensor*> weights;
+    const auto make = [&](ggml_type type, int a, int b, int c) {
+        weights.push_back(ggml_new_tensor_3d(g, type, a, b, c));
+        return weights.back();
+    };
+    const auto conv = [&](ggml_tensor*& kernel, ggml_tensor*& bias, int K, int C_in, int C_out) {
+        kernel = make(GGML_TYPE_F16, K, C_in, C_out);
+        bias = make(GGML_TYPE_F32, C_out, 1, 1);
+    };
+    conv(w.in_conv_w, w.in_conv_b, 7, 24, widths[0]);
+    std::vector<ggml_tensor*> alphas;
+    const auto alpha = [&](int C) {
+        alphas.push_back(make(GGML_TYPE_F16, 1, C, 1));
+        return alphas.back();
+    };
+    for (int b = 0; b < 2; b++) {
+        auto& block = w.blocks[b];
+        const int C = widths[b + 1];
+        block.snake_alpha = alpha(widths[b]);
+        block.up_w = make(GGML_TYPE_F16, 2 * strides[b], C, widths[b]);
+        block.up_b = make(GGML_TYPE_F32, C, 1, 1);
+        for (auto& unit : block.res) {
+            unit.alpha0 = alpha(C), unit.alpha1 = alpha(C);
+            conv(unit.conv0_w, unit.conv0_b, 7, C, C);
+            conv(unit.conv1_w, unit.conv1_b, 1, C, C);
+        }
+    }
+    w.out_snake_alpha = alpha(widths[2]);
+    conv(w.out_conv_w, w.out_conv_b, 7, widths[2], 1);
+    ggml_tensor* x = make(GGML_TYPE_F32, 24, T, 1);
+    ggml_backend_buffer_t inputs = ggml_backend_alloc_ctx_tensors(g, cpu);
+    std::mt19937 rng(8);
+    std::normal_distribution<float> d;
+    for (ggml_tensor* t : weights) {
+        const bool is_alpha = std::find(alphas.begin(), alphas.end(), t) != alphas.end();
+        const float quiet = t == w.out_conv_w || t == w.out_conv_b ? 0.05f : 1.0f; // tanh() would hide differences
+        const float scale = t == x ? 1.0f : quiet / std::sqrt((float)(t->ne[0] * t->ne[1]));
+        for (int64_t i = 0; i < ggml_nelements(t); i++) {
+            const float v = is_alpha ? 0.5f + std::fabs(d(rng)) : scale * d(rng);
+            if (t->type == GGML_TYPE_F16)
+                ((ggml_fp16_t*)t->data)[i] = ggml_fp32_to_fp16(v);
+            else
+                ((float*)t->data)[i] = v;
+        }
+    }
+    ggml_cgraph* gf = ggml_new_graph(g);
+    ggml_tensor* want = core_dac::build_decode_features_graph(g, w, x, gf);
+    const int nodes = ggml_graph_n_nodes(gf);
+    ggml_tensor* got = core_dac::build_decode_features_graph(g, w, x, gf, &fc);
+    CHECK(ggml_graph_n_nodes(gf) - nodes < nodes / 2);
+    ggml_backend_buffer_t results = ggml_backend_alloc_ctx_tensors(g, cpu);
+    REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+    REQUIRE(ggml_nelements(want) == (T * 5 - 1) * 4);
+    REQUIRE(ggml_are_same_shape(want, got));
+    float worst = 0, loudest = 0;
+    for (int64_t i = 0; i < ggml_nelements(want); i++) {
+        worst = std::max(worst, std::fabs(((float*)want->data)[i] - ((float*)got->data)[i]));
+        loudest = std::max(loudest, std::fabs(((float*)want->data)[i]));
+    }
+    CAPTURE(worst, loudest);
+    CHECK(loudest > 0.1f);
+    CHECK(loudest < 0.9f);
+    CHECK(worst < 1.0f / 32768); // one step of 16 bits
+    ggml_backend_buffer_free(results);
+    ggml_backend_buffer_free(inputs);
+    ggml_free(g);
+    ggml_backend_free(cpu);
 }

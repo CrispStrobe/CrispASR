@@ -392,27 +392,6 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend)
 
     if (!m.valid)
         return false;
-    // Decomposed ConvTranspose1d path: permute the transposed-conv kernels to
-    // [IC, K*OC] so convt1d_decomp runs a GEMM + col2im_1d instead of the naive
-    // per-output scalar conv_transpose_1d CUDA kernel.
-    {
-        std::vector<ggml_tensor*> srcs;
-        std::vector<ggml_tensor**> dsts;
-        for (int i = 0; i < decoder_blocks; ++i) {
-            if (!d.blocks[i].up_w)
-                continue;
-            srcs.push_back(d.blocks[i].up_w);
-            dsts.push_back(&d.blocks[i].up_w_perm);
-        }
-        if (!srcs.empty()) {
-            if (!core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), (int)srcs.size(), backend,
-                                                           &m.dac_perm_ctx, &m.dac_perm_buf)) {
-                std::fprintf(stderr, "sidon: DAC ConvTranspose1d weight permutation failed — using direct path\n");
-                m.dac_perm_ctx = nullptr;
-                m.dac_perm_buf = nullptr;
-            }
-        }
-    }
     m.window = core_cpu::to_f32(m.frontend_window);
     m.mel_filters = core_cpu::to_f32(m.frontend_mels);
     return !m.window.empty() && !m.mel_filters.empty();
@@ -707,6 +686,30 @@ static ggml_cgraph* build_decoder_graph(sidon_context* ctx, ggml_context* c, int
     return gf;
 }
 
+// Decomposed ConvTranspose1d path: permute the transposed-conv kernels to
+// [IC, K*OC] so convt1d_decomp runs a GEMM + col2im_1d instead of the naive
+// per-output scalar conv_transpose_1d CUDA kernel.
+static void permute_upsamplers(sidon_model& m, ggml_backend_t backend) {
+    auto& d = m.dac;
+    const int decoder_blocks = d.config.n_decoder_blocks;
+    std::vector<ggml_tensor*> srcs;
+    std::vector<ggml_tensor**> dsts;
+    for (int i = 0; i < decoder_blocks; ++i) {
+        if (!d.blocks[i].up_w)
+            continue;
+        srcs.push_back(d.blocks[i].up_w);
+        dsts.push_back(&d.blocks[i].up_w_perm);
+    }
+    if (!srcs.empty()) {
+        if (!core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), (int)srcs.size(), backend,
+                                                       &m.dac_perm_ctx, &m.dac_perm_buf)) {
+            std::fprintf(stderr, "sidon: DAC ConvTranspose1d weight permutation failed — using direct path\n");
+            m.dac_perm_ctx = nullptr;
+            m.dac_perm_buf = nullptr;
+        }
+    }
+}
+
 static void prepare_fastconv(sidon_context* ctx) {
     const char* env = std::getenv("CRISPASR_SIDON_FASTCONV");
     enum class mode { off, k1_f16, k1_f32, full } selected = mode::off;
@@ -728,6 +731,13 @@ static void prepare_fastconv(sidon_context* ctx) {
     } else {
         std::fprintf(stderr, "sidon: unknown CRISPASR_SIDON_FASTCONV='%s'; using off\n", env);
     }
+    // On a CPU, its own operations, unless the variable is set.
+    if (!(env && env[0]) && ctx->decoder_fc.use_cpu_ops(ctx->decoder_backend)) {
+        if (ctx->params.verbosity)
+            std::fprintf(stderr, "sidon: DAC with packed CPU operations\n");
+        return;
+    }
+    permute_upsamplers(ctx->model, ctx->backend);
     if (selected == mode::off) {
         if (ctx->params.verbosity)
             std::fprintf(stderr, "sidon: FASTCONV off\n");

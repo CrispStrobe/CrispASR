@@ -322,6 +322,9 @@ target_include_directories(test-omnivoice-codec PRIVATE ${PROJECT_SOURCE_DIR}/sr
 target_compile_definitions(test-omnivoice-codec PRIVATE TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(test-omnivoice-codec PRIVATE crispasr-core ggml ggml-base crispasr_link_ggml_cpu Threads::Threads)
 add_test(NAME omnivoice-codec-lifecycle COMMAND test-omnivoice-codec)
+set_tests_properties(omnivoice-codec-lifecycle PROPERTIES ENVIRONMENT "CRISPASR_PACKED_CONV=0")
+add_test(NAME omnivoice-codec-packed-lifecycle COMMAND test-omnivoice-codec)
+set_tests_properties(omnivoice-codec-packed-lifecycle PROPERTIES LABELS "unit;tts;omnivoice")
 set_tests_properties(omnivoice-codec-lifecycle PROPERTIES LABELS "unit;tts;omnivoice")
 
 # Actual VibeVoice causal codec builders: streaming/prefix parity, no model.

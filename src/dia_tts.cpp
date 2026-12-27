@@ -171,6 +171,7 @@ struct dia_model {
     dia_encoder encoder;
     dia_decoder decoder;
     core_dac::DacWeights dac;
+    core_dac::fastconv_cache dac_ops; // only its operations for a CPU
 
     bool has_dac = false;
 
@@ -889,7 +890,7 @@ int dia_tts_set_codec_path(struct dia_tts_context* ctx, const char* path) {
     m.has_dac = true;
 
     // Permute ConvTranspose1d weights for decomposed path
-    {
+    if (!m.dac_ops.use_cpu_ops(backend)) {
         const int n = 4; // DAC has 4 decoder blocks
         ggml_tensor* srcs[4] = {m.dac.blocks[0].up_w, m.dac.blocks[1].up_w, m.dac.blocks[2].up_w, m.dac.blocks[3].up_w};
         ggml_tensor** dsts[4] = {&m.dac.blocks[0].up_w_perm, &m.dac.blocks[1].up_w_perm, &m.dac.blocks[2].up_w_perm,
@@ -909,7 +910,10 @@ int dia_tts_set_codec_path(struct dia_tts_context* ctx, const char* path) {
 
 // Standard Conv1d k=K, groups=1, dilation=d.
 // Weight ne=[K, Cin, Cout]. Input (Cin, T) -> output (Cout, T).
-static ggml_tensor* dac_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad, int dil) {
+static ggml_tensor* dac_conv1d(ggml_context* ctx, const core_dac::fastconv_cache& fc, ggml_tensor* x, ggml_tensor* w,
+                               ggml_tensor* b, int pad, int dil) {
+    if (ggml_tensor* y = fc.packed.padded(ctx, x, w, b, pad, dil))
+        return y;
     const int Cout = (int)w->ne[2];
     ggml_tensor* xT = ggml_cont(ctx, ggml_transpose(ctx, x));          // (T, Cin)
     ggml_tensor* y = ggml_conv_1d(ctx, w, xT, /*stride*/ 1, pad, dil); // (T_out, Cout, 1)
@@ -923,19 +927,27 @@ static ggml_tensor* dac_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w
 }
 
 // DAC ResidualUnit: Snake1d -> Conv1d(k=7, dil=d) -> Snake1d -> Conv1d(k=1) + residual
-static ggml_tensor* dac_residual_unit(ggml_context* ctx, ggml_tensor* x, const core_dac::DacResUnit& ru, int dil) {
-    ggml_tensor* y = core_act::snake_alpha(ctx, x, ru.alpha0);
-    y = dac_conv1d(ctx, y, ru.conv0_w, ru.conv0_b, /*pad*/ 3 * dil, /*dil*/ dil);
-    y = core_act::snake_alpha(ctx, y, ru.alpha1);
-    y = dac_conv1d(ctx, y, ru.conv1_w, ru.conv1_b, /*pad*/ 0, /*dil*/ 1);
+static ggml_tensor* dac_snake(ggml_context* ctx, const core_dac::fastconv_cache& fc, ggml_tensor* x,
+                              ggml_tensor* alpha) {
+    return fc.packed.usable() ? core_cpu_snake::snake_alpha(ctx, x, alpha) : core_act::snake_alpha(ctx, x, alpha);
+}
+
+static ggml_tensor* dac_residual_unit(ggml_context* ctx, const core_dac::fastconv_cache& fc, ggml_tensor* x,
+                                      const core_dac::DacResUnit& ru, int dil) {
+    ggml_tensor* y = dac_snake(ctx, fc, x, ru.alpha0);
+    y = dac_conv1d(ctx, fc, y, ru.conv0_w, ru.conv0_b, /*pad*/ 3 * dil, /*dil*/ dil);
+    y = dac_snake(ctx, fc, y, ru.alpha1);
+    y = dac_conv1d(ctx, fc, y, ru.conv1_w, ru.conv1_b, /*pad*/ 0, /*dil*/ 1);
     return ggml_add(ctx, x, y);
 }
 
 // DAC DecoderBlock: Snake1d -> ConvTranspose1d(stride=s, k=2s, p=s/2) -> 3 ResidualUnits
-static ggml_tensor* dac_decoder_block(ggml_context* ctx, ggml_tensor* x, const core_dac::DacDecoderBlock& blk,
-                                      int stride) {
-    x = core_act::snake_alpha(ctx, x, blk.snake_alpha);
-    if (blk.up_w_perm) {
+static ggml_tensor* dac_decoder_block(ggml_context* ctx, const core_dac::fastconv_cache& fc, ggml_tensor* x,
+                                      const core_dac::DacDecoderBlock& blk, int stride) {
+    x = dac_snake(ctx, fc, x, blk.snake_alpha);
+    if (ggml_tensor* y = fc.packed.conv_transpose1d(ctx, x, blk.up_w, blk.up_b, stride, stride / 2, stride / 2)) {
+        x = y;
+    } else if (blk.up_w_perm) {
         const int K = (int)blk.up_w->ne[0];
         x = core_convt::convt1d_decomp(ctx, x, blk.up_w_perm, blk.up_b, stride, K, stride / 2, stride / 2);
     } else {
@@ -944,7 +956,7 @@ static ggml_tensor* dac_decoder_block(ggml_context* ctx, ggml_tensor* x, const c
     }
     static const int dilations[3] = {1, 3, 9};
     for (int r = 0; r < 3; r++) {
-        x = dac_residual_unit(ctx, x, blk.res[r], dilations[r]);
+        x = dac_residual_unit(ctx, fc, x, blk.res[r], dilations[r]);
     }
     return x;
 }
@@ -960,7 +972,8 @@ static void dac_trace_output(ggml_tensor* tensor, const char* name) {
     }
 }
 
-static ggml_cgraph* dac_build_decode_graph(const core_dac::DacWeights& dac, ggml_context* ctx0, int n_frames) {
+static ggml_cgraph* dac_build_decode_graph(const core_dac::DacWeights& dac, const core_dac::fastconv_cache& fc,
+                                           ggml_context* ctx0, int n_frames) {
     const auto& cfg = dac.config;
     const int n_cb = cfg.n_codebooks;
 
@@ -1002,21 +1015,21 @@ static ggml_cgraph* dac_build_decode_graph(const core_dac::DacWeights& dac, ggml
     dac_trace_output(z_q, "dac_latent");
 
     // Decoder input conv: Conv1d(1024, 1536, k=7, p=3)
-    ggml_tensor* h = dac_conv1d(ctx0, z_q, dac.in_conv_w, dac.in_conv_b, /*pad*/ 3, /*dil*/ 1);
+    ggml_tensor* h = dac_conv1d(ctx0, fc, z_q, dac.in_conv_w, dac.in_conv_b, /*pad*/ 3, /*dil*/ 1);
     dac_trace_output(h, "dac_input_conv");
 
     // 4 decoder blocks with strides [8, 8, 4, 2]
     for (int b = 0; b < cfg.n_decoder_blocks; b++) {
-        h = dac_decoder_block(ctx0, h, dac.blocks[b], cfg.upsampling_ratios[b]);
+        h = dac_decoder_block(ctx0, fc, h, dac.blocks[b], cfg.upsampling_ratios[b]);
         h = ggml_cont(ctx0, h);
         const std::string name = "dac_block_" + std::to_string(b);
         dac_trace_output(h, name.c_str());
     }
 
     // Output: Snake1d -> Conv1d(96, 1, k=7, p=3) -> tanh
-    h = core_act::snake_alpha(ctx0, h, dac.out_snake_alpha);
+    h = dac_snake(ctx0, fc, h, dac.out_snake_alpha);
     dac_trace_output(h, "dac_output_snake");
-    h = dac_conv1d(ctx0, h, dac.out_conv_w, dac.out_conv_b, /*pad*/ 3, /*dil*/ 1);
+    h = dac_conv1d(ctx0, fc, h, dac.out_conv_w, dac.out_conv_b, /*pad*/ 3, /*dil*/ 1);
     dac_trace_output(h, "dac_output_conv");
     h = ggml_tanh(ctx0, h);
 
@@ -1064,7 +1077,7 @@ static float* dac_decode(dia_tts_context* ctx, const std::vector<uint32_t>& filt
         return nullptr;
     }
 
-    ggml_cgraph* gf = dac_build_decode_graph(m.dac, ctx0, (int)n_frames);
+    ggml_cgraph* gf = dac_build_decode_graph(m.dac, m.dac_ops, ctx0, (int)n_frames);
 
     // Allocate graph buffers
     if (!dia_ensure_sched(ctx)) {

@@ -1,3 +1,23 @@
+## 2026-12-27 — Sidon on a CPU: 11 seconds of audio restored in 3.0 instead of 7.0 s
+
+- The decoder of the DAC family (`core/dac_decoder.h`) uses the same operations as Qwen3-TTS's codec, now also with
+  transposed convolutions cropped on both sides. The permuted and converted copies of its weights are gone on CPUs.
+
+| 4 vCPUs with AVX-512 | decoder before | after | peak memory of the command |
+|---|---|---|---|
+| Sidon Q8_0, 11 s of audio | 6.27 s | 2.22 s | 1.09 to 0.81 GB |
+| Parler mini Q8_0, 3.0 s of speech | 2.07 s | 0.94 s | 1.81 to 1.60 GB |
+| Dia Q4_K, 4.2 s | 3.64 s | 1.83 s | 1.82 to 1.46 GB |
+| Zonos Q4_K, 2.3 s | 1.66 s | 0.95 s | 2.22 to 1.84 GB |
+| Irodori 500M Q4_K, 4.0 s | not timed | not timed | 1.52 to 0.91 GB |
+| OmniVoice Q4_K, 2.2 s | 0.25 s | 0.20 s | 1.22 to 1.15 GB |
+
+- Sidon as a whole: 6.97 to 2.97 s (AVX2 build 8.88 to 3.61). In the TTS models most of the time goes into the language
+  model, so a sentence gains 0.7 to 2.4 s with Parler, Dia and Zonos and nothing measurable with OmniVoice. One or two
+  runs each on a noisy machine.
+- Every waveform is the old one within 2 steps of 16 bits (6 with AVX2). `CRISPASR_PACKED_CONV=0` keeps the old graph.
+- Dia Q4_K made an almost silent clip of one seven-word line, before as after; a dialogue of four lines reads back right.
+
 ## 2026-12-27 — Qwen3-TTS on a CPU: the codec in 1.1 instead of 1.9 s for 6 seconds of speech
 
 - The codec's convolutions and Snake activations are now the operations of `core/cpu_conv1d_op.h` and `core/cpu_snake.h`.
