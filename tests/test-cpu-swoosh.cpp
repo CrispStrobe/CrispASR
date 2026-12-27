@@ -13,7 +13,7 @@ int main() {
         for (const int n : {1, 15, 16, 17, 2403}) {
             ggml_backend_t backend = ggml_backend_cpu_init();
             ggml_backend_cpu_set_n_threads(backend, 3);
-            ggml_context* g = ggml_init({(size_t)1 << 16, nullptr, true});
+            ggml_context* g = ggml_init({ggml_graph_overhead() + 16 * ggml_tensor_overhead(), nullptr, true});
             ggml_tensor* x = ggml_new_tensor_1d(g, GGML_TYPE_F32, n);
             ggml_tensor* y = core_cpu_swoosh::swoosh(g, x, *s);
             ggml_cgraph* gf = ggml_new_graph(g);
