@@ -12,8 +12,8 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   rights to a voice has to run them; OmniVoice needs its licence accepted.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3 and
   Moonshine (HISTORY, 26 and 27 December). Left: Mini-Omni2 and Ark-TTS (a third of the
-  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default). The streaming and German
-  Moonshine defaults need new files on Hugging Face.
+  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default),
+  dattazigzag's German Moonshine.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.

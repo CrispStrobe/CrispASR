@@ -14,8 +14,8 @@ weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. In
 
 - The loss is spread over many clips (tiny: 70 worse, 19 better). Only for German base could it be chance. Both types
   take the same time on a CPU. Q5_0 comes close to Q8_0, but English base looped in three clips.
-- `-m auto` for `moonshine` now fetches the published Q8_0 (33 instead of 20 MB). The streaming and German entries still
-  point to the Q4_K, as there is no other small file on Hugging Face yet.
+- `-m auto` now fetches Q8_0 for `moonshine` (33 instead of 20 MB), `moonshine-streaming` (53 for 31), `moonshine-tiny-de`
+  (30 for 17) and `moonshine-de` (69 for 39). The last three files were made and uploaded for this.
 - `crispasr-quantize ... q4_k` stores such rows in Q8_0 for both Moonshine architectures; `q4_0` still means Q4_0.
 - Not measured: dattazigzag's German tiny (same shape), CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
 

@@ -750,21 +750,22 @@ constexpr Entry k_registry[] = {
      "MIT"},
     {"glm-asr", "glm-asr-nano-q4_k.gguf",
      "https://huggingface.co/cstr/glm-asr-nano-GGUF/resolve/main/glm-asr-nano-q4_k.gguf", "~1.2 GB", nullptr, nullptr},
-    // Not the q4_k: its rows of 288 became Q4_0, WER on FLEURS en 18.2 instead of 13.0 %, no faster.
+    // Moonshine as q8_0, not q4_k: rows of 288, 320 or 416 became Q4_0 there. WER of tiny on FLEURS en 18.2 instead of
+    // 13.0 %, no faster.
     {"moonshine", "moonshine-tiny-q8_0.gguf",
      "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/moonshine-tiny-q8_0.gguf", "~33 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/tokenizer.bin",
      "~2 MB"},
     // moonshine-de: fidoriel/moonshine-base-de fine-tune (61.5M, 6.9% WER
     // on CV22-de). Best quality German moonshine. CC-BY-NC-SA-4.0.
-    {"moonshine-de", "moonshine-base-de-fidoriel-q4_k.gguf",
-     "https://huggingface.co/cstr/moonshine-base-de-fidoriel-GGUF/resolve/main/moonshine-base-de-fidoriel-q4_k.gguf", "~39 MB",
+    {"moonshine-de", "moonshine-base-de-fidoriel-q8_0.gguf",
+     "https://huggingface.co/cstr/moonshine-base-de-fidoriel-GGUF/resolve/main/moonshine-base-de-fidoriel-q8_0.gguf", "~69 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-base-de-fidoriel-GGUF/resolve/main/tokenizer.bin",
      "~2 MB", "CC-BY-NC-SA-4.0"},
     // moonshine-tiny-de: fidoriel/moonshine-tiny-de fine-tune (27M, 11.4%
     // WER on CV22-de). Smaller/faster alternative. CC-BY-NC-SA-4.0.
-    {"moonshine-tiny-de", "moonshine-tiny-de-fidoriel-q4_k.gguf",
-     "https://huggingface.co/cstr/moonshine-tiny-de-fidoriel-GGUF/resolve/main/moonshine-tiny-de-fidoriel-q4_k.gguf", "~17 MB",
+    {"moonshine-tiny-de", "moonshine-tiny-de-fidoriel-q8_0.gguf",
+     "https://huggingface.co/cstr/moonshine-tiny-de-fidoriel-GGUF/resolve/main/moonshine-tiny-de-fidoriel-q8_0.gguf", "~30 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-tiny-de-fidoriel-GGUF/resolve/main/tokenizer.bin",
      "~2 MB", "CC-BY-NC-SA-4.0"},
     {"wav2vec2-de", "wav2vec2-large-xlsr-53-german-q4_k.gguf",
@@ -780,8 +781,8 @@ constexpr Entry k_registry[] = {
     {"moonshine-tiny-de-phreak87-onnx", "moonshine-tiny-de-phreak87-onnx/onnx/encoder_model.onnx", "https://huggingface.co/Phreak87/moonshine-tiny-de-onnx/resolve/ed7433af42952f66cc03a966c3571166c3e50013/onnx/encoder_model.onnx", "~30 MB", nullptr, nullptr, nullptr, "MIT"},
     {"moonshine-streaming-tiny-de-onnx-f32", "moonshine-streaming-tiny-de-onnx-f32/encoder.onnx", "https://huggingface.co/Masterx/moonshine-streaming-tiny-de-ONNX/resolve/67a2c78a3a7d3494dd7952863a18db515e6fb64a/encoder.onnx", "~29 MB", nullptr, nullptr, nullptr, "MIT"},
     {"moonshine-streaming-small-de-onnx-f32", "moonshine-streaming-small-de-onnx-f32/encoder.onnx", "https://huggingface.co/Masterx/moonshine-streaming-small-de-ONNX/resolve/5d6dadcd2d3b9a53fcde00a8793950d2b222cac3/encoder.onnx", "~167 MB", nullptr, nullptr, nullptr, "MIT"},
-    {"moonshine-streaming", "moonshine-streaming-tiny-q4_k.gguf",
-     "https://huggingface.co/cstr/moonshine-streaming-tiny-GGUF/resolve/main/moonshine-streaming-tiny-q4_k.gguf", "~31 MB",
+    {"moonshine-streaming", "moonshine-streaming-tiny-q8_0.gguf",
+     "https://huggingface.co/cstr/moonshine-streaming-tiny-GGUF/resolve/main/moonshine-streaming-tiny-q8_0.gguf", "~53 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-streaming-tiny-GGUF/resolve/main/tokenizer.bin",
      "~2 MB"},
     {"fastconformer-ctc", "stt-en-fastconformer-ctc-large-q4_k.gguf",
