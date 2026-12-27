@@ -18,7 +18,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <climits>
+#include <cstddef>
 #include <cstdio>
 #include <cctype>
 #include <cstdint>
@@ -185,6 +187,45 @@ inline void bpe_one(const std::unordered_map<std::string, int32_t>& token_to_id,
             }
         }
     }
+}
+
+// The merges of a vocabulary whose ids are in the order in which BPE training made the tokens, for files that lack
+// tokenizer.ggml.merges: a token's merge is the pair that is left when its symbols are merged by all older tokens. Same
+// text form as the merges table, in the order of their rank. Tokens listed in another order (LFM2 has its runs of line
+// breaks and spaces the other way round) and special tokens end in no pair and are left out.
+inline std::vector<std::string> merges_from_vocab(const std::vector<std::string>& vocab,
+                                                  const std::unordered_map<std::string, int32_t>& token_to_id) {
+    std::vector<std::string> merges;
+    std::vector<std::string> symbols;
+    for (int32_t id = 0; id < (int32_t)vocab.size(); id++) {
+        const std::string& token = vocab[(size_t)id];
+        symbols.clear();
+        for (size_t i = 0; i < token.size();) {
+            const unsigned char c = (unsigned char)token[i];
+            size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+            len = std::min(len, token.size() - i);
+            symbols.emplace_back(token, i, len);
+            i += len;
+        }
+        while (symbols.size() > 2) {
+            int32_t best = id;
+            size_t best_i = 0;
+            for (size_t k = 0; k + 1 < symbols.size(); k++) {
+                auto it = token_to_id.find(symbols[k] + symbols[k + 1]);
+                if (it != token_to_id.end() && it->second < best) {
+                    best = it->second;
+                    best_i = k;
+                }
+            }
+            if (best == id)
+                break;
+            symbols[best_i] += symbols[best_i + 1];
+            symbols.erase(symbols.begin() + (std::ptrdiff_t)best_i + 1);
+        }
+        if (symbols.size() == 2)
+            merges.push_back(symbols[0] + " " + symbols[1]);
+    }
+    return merges;
 }
 
 // Inverse of byte_encoder(): codepoint → original byte. Built lazily on

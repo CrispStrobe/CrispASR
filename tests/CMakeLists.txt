@@ -4047,6 +4047,22 @@ catch_discover_tests(test-parakeet-strategy
     PROPERTIES LABELS "unit;parakeet-strategy;improvements"
 )
 
+# ─── test-moonshine-language — the language of a Moonshine model from its name.
+add_executable(test-moonshine-language test-moonshine-language.cpp)
+target_include_directories(test-moonshine-language PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-moonshine-language PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-moonshine-language
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-mini-omni2-codes — the audio streams of Mini-Omni2 to the codebooks of SNAC.
+add_executable(test-mini-omni2-codes test-mini-omni2-codes.cpp)
+target_include_directories(test-mini-omni2-codes PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-mini-omni2-codes PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-mini-omni2-codes
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-session-autochunk — pure applicability decision for session long-audio
 # auto-chunking (fix/session-long-audio). Header-only.
 add_executable(test-session-autochunk

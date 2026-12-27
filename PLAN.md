@@ -10,10 +10,15 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
   rights to a voice has to run them; OmniVoice needs its licence accepted.
-- [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3 and
-  Moonshine (HISTORY, 26 and 27 December). Left: Mini-Omni2 and Ark-TTS (a third of the
-  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default). The streaming and German
-  Moonshine defaults need new files on Hugging Face.
+- [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
+  27 December).
+- [ ] **TRB06 — Text split without merges (P1).** VibeVoice 1.5B, ASR and Realtime and
+  KugelAudio have no merges in their files and approximate them. Take
+  `core_bpe::merges_from_vocab`, compare with the original tokenizer, read back.
+- [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
+  Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Left: Ark-TTS (a third of the
+  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
+  Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.

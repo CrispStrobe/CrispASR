@@ -15,8 +15,6 @@ The whole command for a sentence of 2.8 s with the short reference: 3.2 and 2.2 
   first three codebooks: where two entries are nearly equally far away. With the loops before, 16 and 98 differed.
 - The configuration names an attention window of 250 frames (10 s). The version of transformers that qwen-tts requires does not
   apply it, so neither does this encoder. With the window, 2,060 codes differed.
-- ggml wrote a debug line for each packed weight, 249 for this model. They are dropped unless the application has its own
-  logger or `CRISPASR_GGML_DEBUG=1` is set.
 - OpenVoice 2, measured: 6 s of speech in 1.3 s, most of it in the vocoder, which has the tiles. Nothing to do.
 - dots.tts: the LSTMs of its vocoder are one operation on a CPU (`core/cpu_lstm.h`): 60 ms of 18 s, same samples but for
   the last bit, and 40 graph nodes fewer per frame. Packing its language model saved 0.25 s and was left out.
@@ -206,6 +204,70 @@ second, the limit of the machine.
 - No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
+## 2026-12-27 — LFM2-Audio: speech that says the text, and recognition that does not loop
+
+**Recognition.** The prompt ended after the user's turn. The original opens the assistant's turn behind it. Without it
+many texts began in the middle of the speech, stayed empty or repeated a phrase up to the limit. FLEURS dev clips, Q5_K,
+CPU:
+
+| | before | now |
+|---|---:|---:|
+| English model, 24 clips, words | 3,110 errors in 473 | 16 (3.4 %) |
+| Japanese model, 7 clips, characters | 79 errors in 377 | 18 (4.8 %) |
+
+The error count of the English model is above the number of words because of the repetitions. The clip of 11 seconds that
+everybody tests with was right all along. Without a language each model now takes the prompt it was trained with; before,
+the English one was asked for Japanese.
+
+**Speech (`--tts`, `--s2s`).** Before: 110 of 110 English words wrong, mostly no audio at all. Now 0 of 110 with the
+built-in sentences, 3 of 150 characters in Japanese (two seeds), and 0 of 28 words with each of the three other voices, read back with Parakeet and Qwen3-ASR.
+Two spoken questions got the text of a sensible answer, and its audio says it with two words heard differently. The errors:
+
+- The published files have no merges, so the text was split into single letters. They are recovered from the order of the vocabulary: 3.0 million tokens of
+  text, no difference to the original. The converter now also writes merges that `tokenizer.json` has as pairs; it
+  stopped with an error there.
+- The depthformer's cache stayed empty: the graph never computed the copies into it.
+- The backbone wrote its input into its output tensor.
+- Speech was generated in the conversation's interleaved mode, and always with the most likely code. It is sequential
+  and sampled in the original, with the prompt of a voice.
+- The block length was not read from the file: 9 audio frames instead of 12 in the English model, which made it lose the
+  thread after each block.
+- The detokenizer had 512 MB for its graph. Longer replies ended the process; now the memory follows the length. Its
+  output matches the original's (correlation 1.000000).
+
+New: `--voice`, `--seed`, `--codec-model` for this backend, and `-m auto` fetches the detokenizer.
+Not run: a GPU, the F16 files.
+
+## 2026-12-27 — Mini-Omni2: speech that ends and can be understood, and recognition in less than half the time
+
+**Speech (`--tts`, `--s2s`) did not work.** Two errors, both since the backend was added:
+
+- The end of the audio is id 4096, one behind the codec's 4096 codes, but the id was chosen among the codes only. Every
+  reply ran to the limit of 2048 steps. Decoding that took 12 GB, and on a machine with 15 GB the process was killed.
+- Stream i lags i steps behind the first, and every stream starts with a step without a code. The streams were decoded
+  as if they were aligned. `core/mini_omni2_codes.h` now drops the first i + 1 steps of stream i, as the original does.
+
+Read back with Parakeet v3 (Q4_K file, CPU): five replies to a text and one to speech, 31 to 93 steps long. Four of the
+six were heard word for word as in the model's own text. In one "France is Paris" was heard as "France's Paris", and one
+("a dog named Max") goes a word further than its text. Not compared with the original's audio.
+Mini-Omni2 answers a text, it does not read it aloud; docs/tts.md now says so.
+
+**Recognition on a CPU**, Q4_K, 11 s of speech, 4 threads with AMX, four alternating pairs: 2.8 to 3.0 s before, 1.2 to
+1.3 s now.
+
+| | before | now | |
+|---|---:|---:|---|
+| mel spectrogram | 755-938 ms | 51-84 ms | FFT for 400 points instead of the plain sum |
+| encoder | 910-938 ms | 394-426 ms | its F16 matrices become Q8_0 while loading (`CRISPASR_MINI_OMNI2_ENC_Q8=0`: off) |
+| prompt and text | 1088-1130 ms | 679-741 ms | packed matrices; 8 bits per weight for the output matrix, and only the ids of the text |
+
+- Word errors on 150 English FLEURS clips: 409 of 3,230 before, 415 to 419 now, depending on the number of threads.
+  Without the encoder conversion it is 414, so that is not what makes the difference; probably the packed kernels are,
+  which round differently. The F16 file keeps its matrices and, for the 11 s clip, its transcript.
+- The published Q4_K has 10.1 % word errors on 80 of these clips, F16 9.4 % and Q8_0 9.5 %; that may be chance, so Q4_K
+  stays the default.
+- **Models packed for AMX no longer print a line per matrix** ("amx repack tensor", 240 for Mini-Omni2, 168 for
+  VibeVoice). They were ggml's debug output. `CRISPASR_DEBUG_LOG=1` keeps it; a logger set by the application stays.
 
 ## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
 
@@ -220,13 +282,20 @@ weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. In
 | streaming tiny, English | 13.4 % | 16.8 % | 13.0 % |
 | tiny, German (fidoriel) | 25.7 % | 28.3 % | 25.8 % |
 | base, German (fidoriel) | 18.1 % | 19.1 % | 18.1 % |
+| tiny, German (dattazigzag) | 46.5 % | 64.2 % | 47.0 % |
 
 - The loss is spread over many clips (tiny: 70 worse, 19 better). Only for German base could it be chance. Both types
   take the same time on a CPU. Q5_0 comes close to Q8_0, but English base looped in three clips.
-- `-m auto` for `moonshine` now fetches the published Q8_0 (33 instead of 20 MB). The streaming and German entries still
-  point to the Q4_K, as there is no other small file on Hugging Face yet.
+- `-m auto` now fetches Q8_0 for `moonshine` (33 instead of 20 MB), `moonshine-streaming` (53 for 31), `moonshine-tiny-de`
+  (30 for 17) and `moonshine-de` (69 for 39). The files of the last three were made and uploaded for this.
 - `crispasr-quantize ... q4_k` stores such rows in Q8_0 for both Moonshine architectures; `q4_0` still means Q4_0.
-- Not measured: dattazigzag's German tiny (same shape), CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
+- **A Moonshine model for another language could not be asked for it.** `-m moonshine-base-ja-q4_k.gguf -l ja` ended in
+  "moonshine is en-only", in the CLI and in the bindings, which knew German and Arabic only; `-l auto` labelled the text
+  as English. The language is now read from the model's name in one place (`core/moonshine_language.h`: ar, de, es, ja,
+  ko, uk, vi, zh), by whole parts, so a folder called `my-demo` no longer makes an English model German.
+- dattazigzag's model followed: `moonshine-tiny-de-dattazigzag` fetches the new Q8_0 (29 for 17 MB), checked from an empty
+  cache. The models for ja, ko, uk, vi, zh and ar have the same shapes and a Q4_K as their only small file. They were not measured.
+- Not measured: CREPE, TabCNN, Ark-TTS, Breeze-TTS 2.
 
 ## 2026-12-26 — Sidon on a CPU: attention and depthwise convolutions without copies
 

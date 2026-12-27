@@ -167,7 +167,7 @@ for variant, expected_kind in variants:
         if native:
             model = Path(model_arg)
         elif variant.endswith('dattazigzag'):
-            model = cache / 'moonshine-tiny-de-dattazigzag-q4_k/moonshine-tiny-de-dattazigzag-q4_k.gguf'
+            model = cache / 'moonshine-tiny-de-dattazigzag-q8_0/moonshine-tiny-de-dattazigzag-q8_0.gguf'
         elif variant.endswith('phreak87-onnx'):
             model = cache / variant / 'onnx/encoder_model.onnx'
         else:

@@ -1329,26 +1329,34 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
     return bufts;
 }
 
-// ggml's own logger prints every level, and packing writes a debug line per tensor, hundreds for one model. While the
-// application has set no logger, those lines are dropped. CRISPASR_GGML_DEBUG=1 keeps them.
-static ggml_log_callback current_ggml_logger() {
-    ggml_log_callback logger = nullptr;
+// ggml's logger before anybody set one.
+static const ggml_log_callback k_default_log = [] {
+    ggml_log_callback log = nullptr;
     void* user = nullptr;
-    ggml_log_get(&logger, &user);
-    return logger;
-}
-static const ggml_log_callback g_ggml_default_logger = current_ggml_logger();
+    ggml_log_get(&log, &user);
+    return log;
+}();
 
-static bool drop_ggml_debug_lines() {
-    if (core_env::on("CRISPASR_GGML_DEBUG") || current_ggml_logger() != g_ggml_default_logger)
-        return false;
-    ggml_log_set(
-        [](ggml_log_level level, const char* text, void*) {
-            if (level != GGML_LOG_LEVEL_DEBUG)
-                std::fputs(text, stderr);
-        },
-        nullptr);
-    return true;
+// ggml's AMX buffer logs a debug line for every matrix it packs, and ggml's default logger prints them. Drop debug
+// output as whisper's logger does, unless the application has set a logger of its own. CRISPASR_DEBUG_LOG=1 keeps it.
+static void drop_debug_log() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        ggml_log_callback log = nullptr;
+        void* user = nullptr;
+        ggml_log_get(&log, &user);
+        const char* keep = std::getenv("CRISPASR_DEBUG_LOG");
+        if (log != k_default_log || (keep && *keep && *keep != '0'))
+            return;
+        ggml_log_set(
+            [](ggml_log_level level, const char* text, void*) {
+                if (level == GGML_LOG_LEVEL_DEBUG)
+                    return;
+                fputs(text, stderr);
+                fflush(stderr);
+            },
+            nullptr);
+    });
 }
 
 // Pick the extra buffer type to use.
@@ -1366,8 +1374,6 @@ static bool drop_ggml_debug_lines() {
 //
 // So select by name, and let the name be overridden for A/B work.
 static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
-    static const bool quiet = drop_ggml_debug_lines();
-    (void)quiet;
     const auto find = [](const char* name) -> ggml_backend_buffer_type_t {
         for (auto* b : cpu_extra_bufts()) {
             const char* n = ggml_backend_buft_name(b);
@@ -1380,6 +1386,8 @@ static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
     if (want && *want)
         return find(want);
     ggml_backend_buffer_type_t amx = prefer_amx ? find("AMX") : nullptr;
+    if (amx)
+        drop_debug_log();
     return amx ? amx : find("CPU_REPACK");
 }
 

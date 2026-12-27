@@ -17,9 +17,14 @@
 
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/cpu_byte_weights.h"
+#include "core/env_gate.h"
+#include "core/fft.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/mel.h"
+#include "core/mini_omni2_codes.h"
+#include "core/sched_prof.h"
 #include "core/snac.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -175,6 +180,9 @@ struct mo2_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     ggml_backend_buffer_t buf_cpu = nullptr;
+    ggml_context* q8_ctx = nullptr; // encoder matrices in Q8_0, see quantize_encoder()
+    ggml_backend_buffer_t q8_buf = nullptr;
+    core_cpu_byte_weights::Matrix head_text, head_audio; // the output matrix with 8 bits per weight, see pack_head()
 };
 
 struct mini_omni2_context {
@@ -207,6 +215,38 @@ struct mini_omni2_context {
 
 extern "C" struct mini_omni2_context_params mini_omni2_context_default_params(void) {
     return {/*n_threads=*/4, /*verbosity=*/1, /*use_gpu=*/true, /*temperature=*/0.0f};
+}
+
+// The published Q4_K keeps the encoder in F16. On a CPU its matrices are converted to Q8_0 while loading, only for files
+// whose language model is quantized, so that the F16 file stays the reference. CRISPASR_MINI_OMNI2_ENC_Q8=0 turns it off.
+static void quantize_encoder(mo2_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
+    if (core_env::explicitly_off("CRISPASR_MINI_OMNI2_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
+        m.llm.blocks.empty() || !m.llm.blocks[0].ffn_up_w || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
+        return;
+    std::vector<ggml_tensor**> slots;
+    for (auto& b : m.audio.blocks)
+        slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_out_w, &b.ffn_up_w, &b.ffn_down_w});
+    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
+    if (n > 0 && verbosity >= 1)
+        fprintf(stderr, "mini_omni2: %d encoder matrices converted to Q8_0\n", n);
+}
+
+// On a CPU most of the time of the F16 output matrix goes into reading it, 0.3 GB per token. Copies with 8 bits per
+// weight, one for the ids of the text and one for those of the audio. Not for F16 files, as above.
+static void pack_head(mo2_model& m, ggml_backend_t backend, int n_threads) {
+    ggml_tensor* head = m.llm.lm_head_w;
+    if (!core_cpu_byte_weights::Weights::enabled() || !core_cpu_backend::is_cpu(backend) || !head ||
+        head->type != GGML_TYPE_F16 || !core_cpu_byte_weights::Matrix::supported(head) || m.llm.blocks.empty() ||
+        !m.llm.blocks[0].ffn_up_w || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
+        return;
+    const int64_t n_text = m.hp.text_vocab_size, n = head->ne[1];
+    if (n_text <= 0 || n_text >= n)
+        return;
+    ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 2, nullptr, true});
+    m.head_text.pack(ggml_view_2d(ctx, head, head->ne[0], n_text, head->nb[1], 0), n_threads);
+    m.head_audio.pack(ggml_view_2d(ctx, head, head->ne[0], n - n_text, head->nb[1], (size_t)n_text * head->nb[1]),
+                      n_threads);
+    ggml_free(ctx);
 }
 
 extern "C" struct mini_omni2_context* mini_omni2_init_from_file(const char* path_model,
@@ -287,7 +327,11 @@ extern "C" struct mini_omni2_context* mini_omni2_init_from_file(const char* path
 
     // ---- pass 2: load tensor data ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "mini_omni2", wl)) {
+    // On a CPU the language model is in ggml's packed layout.
+    std::vector<std::string> packed;
+    if (core_cpu_backend::is_cpu(ctx->backend))
+        packed = {"llm.blk."};
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, packed, "mini_omni2", wl, /*prefer_amx=*/true)) {
         fprintf(stderr, "mini_omni2: failed to load weights from '%s'\n", path_model);
         delete ctx;
         return nullptr;
@@ -395,6 +439,9 @@ extern "C" struct mini_omni2_context* mini_omni2_init_from_file(const char* path
         b.ffn_down_w = get(buf);
     }
 
+    quantize_encoder(m, ctx->backend, ctx->n_threads, params.verbosity);
+    pack_head(m, ctx->backend, ctx->n_threads);
+
     // Scheduler
     int n_be = 1;
     ggml_backend_t backends[2] = {ctx->backend, nullptr};
@@ -427,6 +474,10 @@ extern "C" void mini_omni2_free(struct mini_omni2_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
+    if (ctx->model.q8_buf)
+        ggml_backend_buffer_free(ctx->model.q8_buf);
+    if (ctx->model.q8_ctx)
+        ggml_free(ctx->model.q8_ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
         ggml_backend_free(ctx->backend_cpu);
     if (ctx->backend)
@@ -519,29 +570,9 @@ extern "C" float* mini_omni2_compute_mel(struct mini_omni2_context* ctx, const f
     p.fb_layout = core_mel::FbLayout::MelsFreqs;
     p.matmul = core_mel::MatmulPrecision::Double;
 
-    // DFT for n_fft=400 (not a power of 2). Whisper's torch.stft uses
-    // n_fft=400 directly, so the frequency bins are at k*sr/400 spacing.
-    // Zero-padding to 512 would put bins at k*sr/512 — wrong spacing for
-    // the mel filterbank. O(N*N_freqs) is acceptable for N=400.
-    auto mo2_fft = [](const float* in, int N, float* out) {
-        const int n_freqs = N / 2 + 1;
-        for (int k = 0; k < n_freqs; k++) {
-            double re = 0.0, im = 0.0;
-            const double ang = -2.0 * M_PI * k / N;
-            for (int n = 0; n < N; n++) {
-                const double theta = ang * n;
-                re += (double)in[n] * cos(theta);
-                im += (double)in[n] * sin(theta);
-            }
-            out[2 * k] = (float)re;
-            out[2 * k + 1] = (float)im;
-        }
-        // Fill remaining bins (core_mel expects 2*N output floats)
-        for (int k = n_freqs; k < N; k++) {
-            out[2 * k] = 0.0f;
-            out[2 * k + 1] = 0.0f;
-        }
-    };
+    // Whisper's torch.stft uses n_fft=400 directly, so the bins are at k*sr/400. Zero-padding to 512 would put them at
+    // k*sr/512, wrong for the mel filterbank. This is a true 400-point transform.
+    auto mo2_fft = [](const float* in, int N, float* out) { core_fft::fft_nonpow2_r2c(in, N, out); };
 
     int T_mel = 0;
     auto mel =
@@ -718,7 +749,7 @@ extern "C" float* mini_omni2_run_encoder(struct mini_omni2_context* ctx, const f
     ggml_tensor* mel_t = ggml_graph_get_tensor(gf, "mel");
     ggml_backend_tensor_set(mel_t, mel_data, 0, (size_t)n_mels * T_mel * sizeof(float));
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "mini-omni2.encoder") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     ggml_tensor* enc_out = ggml_graph_get_tensor(gf, "encoder_output");
@@ -775,7 +806,7 @@ extern "C" float* mini_omni2_run_adapter(struct mini_omni2_context* ctx, const f
     ggml_tensor* inp_t = ggml_graph_get_tensor(gf, "enc_input");
     ggml_backend_tensor_set(inp_t, enc, 0, (size_t)T_enc * enc_dim * sizeof(float));
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "mini-omni2.adapter") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     ggml_tensor* out_t = ggml_graph_get_tensor(gf, "adapter_output");
@@ -868,7 +899,7 @@ static float* mo2_embed_tokens(mini_omni2_context* ctx, const int32_t* ids, int 
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
         return nullptr;
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "token_ids"), ids, 0, n_ids * sizeof(int32_t));
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "mini-omni2.embed") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     ggml_tensor* out = ggml_graph_get_tensor(gf, "embeddings");
@@ -883,7 +914,9 @@ static float* mo2_embed_tokens(mini_omni2_context* ctx, const int32_t* ids, int 
 // LLM forward (Qwen2-0.5B)
 // ===========================================================================
 
-static ggml_cgraph* mo2_build_llm_kv(mini_omni2_context* ctx, int n_past, int T, bool last_token_only) {
+// The logits of the last frame: `n_ids` ids from `first_id` on. The output matrix has 181,120 rows, text and then seven
+// layers of audio, and reading it takes a good part of a step.
+static ggml_cgraph* mo2_build_llm_kv(mini_omni2_context* ctx, int n_past, int T, int first_id, int n_ids) {
     const auto& m = ctx->model;
     const auto& hp = m.hp;
     const int H = hp.llm_hidden;        // 896
@@ -892,7 +925,6 @@ static ggml_cgraph* mo2_build_llm_kv(mini_omni2_context* ctx, int n_past, int T,
     const int hd = hp.llm_head_dim;     // 64
     const int grp = n_heads / n_kv;     // 7
     const int L = hp.llm_n_layers;      // 24
-    const int V = hp.llm_vocab;         // 181120
     const float eps = hp.rms_eps;       // 1e-6
     const float scale = 1.0f / std::sqrt((float)hd);
 
@@ -962,13 +994,22 @@ static ggml_cgraph* mo2_build_llm_kv(mini_omni2_context* ctx, int n_past, int T,
     cur = ggml_rms_norm(ctx0, cur, eps);
     cur = ggml_mul(ctx0, cur, m.llm.output_norm_w);
 
-    // Last-token-only lm_head (for decode steps)
-    if (last_token_only && T > 1) {
+    if (T > 1) {
         cur = ggml_view_2d(ctx0, cur, H, 1, cur->nb[1], (size_t)(T - 1) * cur->nb[1]);
     }
 
-    // LM head — text logits only (first text_vocab_size entries)
-    cur = ggml_mul_mat(ctx0, m.llm.lm_head_w, cur);
+    const int V = (int)m.llm.lm_head_w->ne[1];
+    const int n_text = (int)m.head_text.outputs, end_id = first_id + n_ids;
+    if (n_text > 0 && (first_id == 0 || first_id == n_text) && (end_id == n_text || end_id == V)) {
+        ggml_tensor* text = first_id == 0 ? core_cpu_byte_weights::mul_mat(ctx0, m.head_text, cur) : nullptr;
+        ggml_tensor* audio = end_id == V ? core_cpu_byte_weights::mul_mat(ctx0, m.head_audio, cur) : nullptr;
+        cur = !audio ? text : !text ? audio : ggml_concat(ctx0, text, audio, 0);
+    } else {
+        ggml_tensor* head = m.llm.lm_head_w;
+        if (n_ids < V)
+            head = ggml_view_2d(ctx0, head, H, n_ids, head->nb[1], (size_t)first_id * head->nb[1]);
+        cur = ggml_mul_mat(ctx0, head, cur);
+    }
 
     ggml_set_name(cur, "logits");
     ggml_set_output(cur);
@@ -977,16 +1018,15 @@ static ggml_cgraph* mo2_build_llm_kv(mini_omni2_context* ctx, int n_past, int T,
     return gf;
 }
 
-extern "C" float* mini_omni2_run_llm_kv(struct mini_omni2_context* ctx, const float* inputs_embeds, int n_tokens,
-                                        int n_past, int* out_n_tokens, int* out_vocab_size) {
+static float* mo2_run_llm(mini_omni2_context* ctx, const float* inputs_embeds, int n_tokens, int n_past, int first_id,
+                          int n_ids) {
     if (!ctx || !inputs_embeds || n_tokens <= 0)
         return nullptr;
 
     const auto& hp = ctx->model.hp;
     const int H = hp.llm_hidden;
-    const int V = hp.llm_vocab;
 
-    ggml_cgraph* gf = mo2_build_llm_kv(ctx, n_past, n_tokens, true);
+    ggml_cgraph* gf = mo2_build_llm_kv(ctx, n_past, n_tokens, first_id, n_ids);
     if (!gf)
         return nullptr;
 
@@ -1024,21 +1064,28 @@ extern "C" float* mini_omni2_run_llm_kv(struct mini_omni2_context* ctx, const fl
         }
     }
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "mini-omni2.llm") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     ggml_tensor* out = ggml_graph_get_tensor(gf, "logits");
-    int n_out = (int)out->ne[1]; // 1 for last-token-only
-    float* result = (float*)malloc((size_t)V * n_out * sizeof(float));
+    float* result = (float*)malloc((size_t)n_ids * sizeof(float));
     if (!result)
         return nullptr;
-    ggml_backend_tensor_get(out, result, 0, (size_t)V * n_out * sizeof(float));
-
-    if (out_n_tokens)
-        *out_n_tokens = n_out;
-    if (out_vocab_size)
-        *out_vocab_size = V;
+    ggml_backend_tensor_get(out, result, 0, (size_t)n_ids * sizeof(float));
     return result;
+}
+
+extern "C" float* mini_omni2_run_llm_kv(struct mini_omni2_context* ctx, const float* inputs_embeds, int n_tokens,
+                                        int n_past, int* out_n_tokens, int* out_vocab_size) {
+    if (!ctx)
+        return nullptr;
+    const int V = ctx->model.hp.llm_vocab;
+    float* logits = mo2_run_llm(ctx, inputs_embeds, n_tokens, n_past, 0, V);
+    if (logits && out_n_tokens)
+        *out_n_tokens = 1;
+    if (logits && out_vocab_size)
+        *out_vocab_size = V;
+    return logits;
 }
 
 // ===========================================================================
@@ -1087,14 +1134,13 @@ static constexpr int MO2_INPUT_T = 151938;
 static constexpr int MO2_ANSWER_T = 151939;
 static constexpr int MO2_ASR = 151940; // ASR task token
 
-static constexpr int MO2_AUDIO_VOCAB = 4096;
-static constexpr int MO2_EOA = 4096;
+static constexpr int MO2_EOA = core_mini_omni2::kAudioEnd;
 static constexpr int MO2_PAD_A = 4097;
 static constexpr int MO2_INPUT_A = 4098;
 static constexpr int MO2_ANSWER_A = 4099;
 
 static constexpr int MO2_PADDED_TEXT = 152000;
-static constexpr int MO2_PADDED_AUDIO = 4160;
+static constexpr int MO2_PADDED_AUDIO = core_mini_omni2::kAudioLogits;
 
 static inline int mo2_layershift(int id, int layer) {
     return id + MO2_PADDED_TEXT + layer * MO2_PADDED_AUDIO;
@@ -1214,8 +1260,7 @@ extern "C" char* mini_omni2_transcribe(struct mini_omni2_context* ctx, const flo
     }
     mini_omni2_kv_reset(ctx);
 
-    int n_t = 0, vocab = 0;
-    float* logits = mini_omni2_run_llm_kv(ctx, avg_emb.data(), T_total, 0, &n_t, &vocab);
+    float* logits = mo2_run_llm(ctx, avg_emb.data(), T_total, 0, 0, hp.text_vocab_size);
     if (!logits)
         return nullptr;
 
@@ -1251,7 +1296,7 @@ extern "C" char* mini_omni2_transcribe(struct mini_omni2_context* ctx, const flo
         for (int i = 0; i < d; i++)
             step_emb[i] /= 8.0f;
 
-        float* lg = mini_omni2_run_llm_kv(ctx, step_emb.data(), 1, n_past, nullptr, nullptr);
+        float* lg = mo2_run_llm(ctx, step_emb.data(), 1, n_past, 0, hp.text_vocab_size);
         if (!lg)
             break;
         n_past++;
@@ -1285,26 +1330,16 @@ static float* mo2_decode_snac(mini_omni2_context* ctx, const std::vector<std::ve
         return nullptr;
     }
 
-    int n_steps = (int)audio_streams[0].size();
-    if (n_steps == 0)
+    std::vector<int32_t> codes[3]; // 1, 2 and 4 codes per step (matches SNAC vq_strides [4,2,1])
+    if (core_mini_omni2::align_streams(audio_streams, codes) == 0) {
+        fprintf(stderr, "mini_omni2: the reply has no audio\n");
         return nullptr;
-
-    // Deinterleave: 7 streams → 3 codebooks per reconstruct_tensors pattern
-    std::vector<int32_t> c0, c1, c2;
-    for (int i = 0; i < n_steps; i++) {
-        c0.push_back(audio_streams[0][i]); // stream 0 → codebook 0
-        c1.push_back(audio_streams[1][i]); // stream 1 → codebook 1
-        c2.push_back(audio_streams[2][i]); // stream 2 → codebook 2
-        c2.push_back(audio_streams[3][i]); // stream 3 → codebook 2
-        c1.push_back(audio_streams[4][i]); // stream 4 → codebook 1
-        c2.push_back(audio_streams[5][i]); // stream 5 → codebook 2
-        c2.push_back(audio_streams[6][i]); // stream 6 → codebook 2
     }
 
-    // c0: n_steps, c1: 2*n_steps, c2: 4*n_steps (matches SNAC vq_strides [4,2,1])
     int n_pcm = 0;
-    float* pcm = snac_decoder_decode((snac_decoder_ctx*)ctx->snac_ctx, c0.data(), (int)c0.size(), c1.data(),
-                                     (int)c1.size(), c2.data(), (int)c2.size(), &n_pcm);
+    float* pcm =
+        snac_decoder_decode((snac_decoder_ctx*)ctx->snac_ctx, codes[0].data(), (int)codes[0].size(), codes[1].data(),
+                            (int)codes[1].size(), codes[2].data(), (int)codes[2].size(), &n_pcm);
     if (out_n_samples)
         *out_n_samples = n_pcm;
     return pcm;
@@ -1341,11 +1376,11 @@ static void mo2_generate_dual(mini_omni2_context* ctx, const float* input_embeds
     int text_tok = mo2_sample_token(logits, hp.text_vocab_size, ctx->params.temperature);
     out_text.push_back(text_tok);
 
-    // Sample 7 audio tokens
+    // Sample 7 audio tokens. The special ids behind the 4096 codes take part, or the end of the audio (4096) never comes.
     std::vector<int32_t> audio_toks(7);
     for (int s = 0; s < 7; s++) {
         const float* a_logits = logits + MO2_PADDED_TEXT + s * MO2_PADDED_AUDIO;
-        audio_toks[s] = mo2_sample_token(a_logits, MO2_AUDIO_VOCAB, ctx->params.temperature);
+        audio_toks[s] = mo2_sample_token(a_logits, MO2_PADDED_AUDIO, ctx->params.temperature);
         out_audio[s].push_back(audio_toks[s]);
     }
     free(logits);
@@ -1354,8 +1389,6 @@ static void mo2_generate_dual(mini_omni2_context* ctx, const float* input_embeds
     int n_past = T_total;
     bool text_end = false;
     for (int step = 0; step < max_tokens - 1; step++) {
-        if (audio_toks[6] == MO2_EOA)
-            break;
         if (text_tok == MO2_EOT)
             text_end = true;
 
@@ -1377,21 +1410,26 @@ static void mo2_generate_dual(mini_omni2_context* ctx, const float* input_embeds
         for (int i = 0; i < d; i++)
             step_emb[i] /= 8.0f;
 
-        float* lg = mini_omni2_run_llm_kv(ctx, step_emb.data(), 1, n_past, nullptr, nullptr);
+        const int first_id = text_end ? MO2_PADDED_TEXT : 0; // the text has ended: only audio is read
+        float* lg = mo2_run_llm(ctx, step_emb.data(), 1, n_past, first_id, V - first_id);
         if (!lg)
             break;
         n_past++;
 
-        text_tok = mo2_sample_token(lg, hp.text_vocab_size, ctx->params.temperature);
-        if (!text_end)
+        if (!text_end) {
+            text_tok = mo2_sample_token(lg, hp.text_vocab_size, ctx->params.temperature);
             out_text.push_back(text_tok);
+        }
 
         for (int s = 0; s < 7; s++) {
-            const float* a_logits = lg + MO2_PADDED_TEXT + s * MO2_PADDED_AUDIO;
-            audio_toks[s] = mo2_sample_token(a_logits, MO2_AUDIO_VOCAB, ctx->params.temperature);
-            out_audio[s].push_back(audio_toks[s]);
+            const float* a_logits = lg + (MO2_PADDED_TEXT - first_id) + s * MO2_PADDED_AUDIO;
+            audio_toks[s] = mo2_sample_token(a_logits, MO2_PADDED_AUDIO, ctx->params.temperature);
         }
         free(lg);
+        if (audio_toks[6] == MO2_EOA) // the last stream ends last
+            break;
+        for (int s = 0; s < 7; s++)
+            out_audio[s].push_back(audio_toks[s]);
     }
 }
 
@@ -1463,8 +1501,8 @@ extern "C" float* mini_omni2_synthesize(struct mini_omni2_context* ctx, const ch
     mo2_generate_dual(ctx, avg_emb.data(), T_total, gen_text, gen_audio, 2048);
 
     if (ctx->params.verbosity >= 1) {
-        fprintf(stderr, "mini_omni2: TTS generated %d audio steps, %d text tokens\n", (int)gen_audio[0].size(),
-                (int)gen_text.size());
+        fprintf(stderr, "mini_omni2: %d audio steps, reply: %s\n", (int)gen_audio[0].size(),
+                mo2_detokenize(ctx, gen_text).c_str());
     }
 
     // Decode SNAC audio

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "core/crispasr_env.h"
+#include "core/moonshine_language.h"
 
 class MoonshineStreamingBackend : public CrispasrBackend {
 public:
@@ -33,8 +34,7 @@ public:
     }
 
     bool init(const whisper_params& params) override {
-        sole_ = params.model.find("-de") != std::string::npos || params.model.find("_de") != std::string::npos ? "de"
-                                                                                                               : "en";
+        sole_ = core_moonshine::language(params.model);
         moonshine_streaming_context_params cp = moonshine_streaming_context_default_params();
         cp.n_threads = params.n_threads;
         cp.verbosity = params.no_prints ? 0 : 1;
