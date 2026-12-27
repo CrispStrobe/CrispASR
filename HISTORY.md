@@ -1,3 +1,22 @@
+## 2026-12-26 — The browser build: F32 and F16 matrix products in blocks
+
+ggml had no block kernel for WebAssembly. Every value of an F32 or F16 matrix product, and so of every convolution, was
+one dot product, and F16 weights went through a table again for each of them. The kernel that other CPUs use now runs
+there in blocks of 4x2, and F16 weights are widened 16 rows at a time (ggml #16, pin `850c0049`).
+
+| Node, one thread | before | after |
+|---|---:|---:|
+| Kokoro Q8_0, a sentence of 4.5 s | 18.7 to 22.2 s | 12.4 to 14.8 s |
+| KittenTTS F16, a sentence of 5.3 s | 7.9 s | 4.3 s |
+| KittenTTS F16, a paragraph of 54 s | 106 s | 51 s |
+| Moonshine tiny F16, three clips | 2.4 to 3.3 s | 2.0 to 2.8 s |
+
+- Blocks of 4x3, as on x86, need 17 of 16 registers without a fused multiply-add and are 10% slower.
+- Read back with Whisper base: Kokoro 0 errors in 135 words, KittenTTS 3 in 135 and 2 in 96 (2 and 2 before; the third is
+  at a place that was misheard before, and Parakeet hears it right).
+- `ggml/tests/test-mul-mat-f32.cpp` compares every leftover size with a plain loop. The browser build's CI runs it on one
+  thread and on three. It passed in Chromium 159 too; whole models ran in Node only.
+
 ## 2026-12-26 — VibeVoice TTS on a CPU in half the time, and a Q4_K that ends its sentences
 
 Four vCPUs with AVX-512. Realtime 0.5B Q4_K, a text of 101 words (33 s of speech), mean of three seeds: 29.8 → 16.1 s.
@@ -15,8 +34,8 @@ Four vCPUs with AVX-512. Realtime 0.5B Q4_K, a text of 101 words (33 s of speech
 models are 896 wide, which no K-quant tiles, so `crispasr-quantize` fell back to `Q4_0`; the end-of-speech score then
 stays just below its threshold. Errors in 660 words (six seeds): F16 7, the published Q4_K 20 and 21, language models in
 Q8_0 5. `crispasr-quantize` now makes that file: 894 instead of 699 MB, 18.0 s for the text above. Stages 1 to 6 of the
-decoder are in Q8_0 too, 17 MB that bring the audio from 21 to 26 dB of F16's. **The file on Hugging Face is still the
-old one**; the published `q8_0` was not tested.
+decoder are in Q8_0 too, 17 MB that bring the audio from 21 to 26 dB of F16's. The file on Hugging
+Face was replaced on 2026-12-27 (revision `e4a61f3b`); the published `q8_0` was not tested.
 
 Read back: 1.5B 6 errors in 220 words, 6 before. Not run: 1.5B with a reference voice, 7B, the voices other than Emma,
 any GPU.

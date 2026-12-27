@@ -621,7 +621,7 @@ constexpr Entry k_registry[] = {
      nullptr},
     {"vibevoice-tts", "vibevoice-realtime-0.5b-q4_k.gguf",
      "https://huggingface.co/cstr/vibevoice-realtime-0.5b-GGUF/resolve/main/vibevoice-realtime-0.5b-q4_k.gguf",
-     "~636 MB",
+     "~894 MB",
      "vibevoice-voice-emma.gguf",
      "https://huggingface.co/cstr/vibevoice-realtime-0.5b-GGUF/resolve/main/vibevoice-voice-emma.gguf",
      "~3 MB"},
