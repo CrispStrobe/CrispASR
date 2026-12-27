@@ -1,8 +1,19 @@
+## 2026-12-27 — Models with packed weights start faster on a CPU
+
+- `load_weights_repack()` rewrote the weights into ggml's packed layout on one thread. Now several matrices are packed at
+  once, up to eight. MOSS-TTS-Local Q4_K (3.9 GB) on 4 vCPUs: 0.70 instead of 1.77 s until the first computation, a short
+  sentence 5.1 instead of 6.6 s (five runs in turns on a noisy machine). Same audio, same peak memory.
+- It helps every model that packs for `CPU_REPACK`. The AMX layout already packed on all threads: no change for OuteTTS.
+- MOSS-TTS-Local measured again after ggml began to read weights ahead: a frame took 156 ms with plain weights and takes
+  103 to 108 now, 98 to 103 packed, 100 to 107 with AMX. It keeps `CPU_REPACK`.
+- `tests/test-weight-usage.cpp` compares the bytes with those of matrices packed one at a time; no findings with
+  ThreadSanitizer.
+
 ## 2026-12-27 — Qwen3-ASR's encoder on a CPU: 0.76 instead of 1.36 GB for 44 seconds of audio
 
 - `crisp_audio/src/cpu_conv_stem.h`: the three convolutions in front of the encoder, with bias and GELU, as one operation.
   `ggml_conv_2d` wrote their input out nine times first. Every thread now keeps only the few frames that the next
-  convolution needs. For all users of `crisp_audio`: Qwen3-ASR, Higgs STT, Index Echo. Only the first was run.
+  convolution needs. It is in `crisp_audio`, so Qwen3-ASR and Index Echo have it.
 - The convolutions of 44 s take about 360 instead of 590 ms.
 
 | Qwen3-ASR 0.6B Q4_K, 4 vCPUs with AVX-512 | before | after |
@@ -15,6 +26,9 @@
   more than time.
 - The values differ from ggml's by rounding (at most 2e-6, `tests/test-cpu-conv-stem.cpp`). The texts of 24 LibriSpeech
   clips are the same but for one comma. `CRISP_AUDIO_CPU_STEM=0` keeps ggml's convolutions; GPUs always use them.
+- Index Echo 2B Q8_0: 44 s of audio with 5.2 instead of 6.3 GB, 11 s with 5.1 instead of 5.4 GB, no clear difference in
+  time. Same text at 11 s, one word spelled differently at 44 s. The output of either encoder differs by 2% between the two
+  paths, and by as much between an AVX2 and an AVX-512 build of the old one: 8-bit weights amplify the rounding.
 - CrispEmbed builds `crisp_audio` against its own `src/core`, which has no `core/thread_object.h`: since 26 December that
   build failed. The header is now optional, and `tests/test_shared_lib_headers.py` checks the four shared libraries.
 

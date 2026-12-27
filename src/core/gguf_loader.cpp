@@ -31,6 +31,7 @@
 // Clang and GCC did not, because they happened to reach the header
 // transitively.
 #include "core/ggml_cpu_backend.h"
+#include "core/parallel_for.h"
 
 #if defined(_WIN32)
 #include <io.h>
@@ -1521,6 +1522,18 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
     return (int)jobs.size();
 }
 
+// Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.
+static int packing_threads(ggml_backend_buffer_type_t buft) {
+#if defined(__EMSCRIPTEN__)
+    (void)buft;
+    return 1;
+#else
+    if (std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0)
+        return 1;
+    return std::max(1, std::min(8, (int)std::thread::hardware_concurrency()));
+#endif
+}
+
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx) {
     const char* tag = model_tag ? model_tag : "core_gguf";
@@ -1708,6 +1721,11 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         }
         fclose(fp);
     } else {
+        struct Job {
+            ggml_tensor* tensor;
+            size_t offset; // in the file
+        };
+        std::vector<Job> jobs;
         for (ggml_tensor* t : to_copy) {
             const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
             if (tid < 0)
@@ -1724,9 +1742,14 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                 gguf_free(gctx);
                 return false;
             }
-            ggml_backend_tensor_set(t, (const char*)mf.base + data_off + off, 0, nbytes);
-            mf.drop_pages(data_off + off, nbytes);
+            jobs.push_back({t, data_off + off});
         }
+        core_parallel::for_each_task((int)jobs.size(), packing_threads(rbuft), [&](int i, int) {
+            const Job& job = jobs[(size_t)i];
+            const size_t nbytes = ggml_nbytes(job.tensor);
+            ggml_backend_tensor_set(job.tensor, (const char*)mf.base + job.offset, 0, nbytes);
+            mf.drop_pages(job.offset, nbytes);
+        });
     }
 
     if (n_repacked)
