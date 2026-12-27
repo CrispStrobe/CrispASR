@@ -191,3 +191,50 @@ TEST_CASE("packed transposed conv op: values of ggml_conv_transpose_1d", "[unit]
             ggml_backend_free(cpu);
         }
 }
+
+TEST_CASE("packed conv op, causal: the first frames of ggml_conv_1d with all zeros in front",
+          "[unit][core][cpu_conv1d_op]") {
+    core_cpu_conv1d::PackedConvs convs;
+    convs.on_cpu = true;
+    if (!convs.usable())
+        SKIP("no SIMD tiles for this CPU");
+    struct shape {
+        int K, C_in, C_out, T, dilation;
+    };
+    for (const shape s : {shape{3, 32, 48, 300, 5}, shape{11, 24, 24, 77, 3}, shape{7, 24, 1, 500, 1},
+                          shape{11, 16, 16, 9, 5}, shape{1, 8, 40, 6, 1}}) {
+        CAPTURE(s.K, s.C_in, s.C_out, s.T, s.dilation);
+        ggml_backend_t cpu = core_cpu_backend::init(3);
+        ggml_context* g = ggml_init({ggml_tensor_overhead() * 32 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* w = ggml_new_tensor_3d(g, GGML_TYPE_F16, s.K, s.C_in, s.C_out);
+        ggml_tensor* b = ggml_new_tensor_1d(g, GGML_TYPE_F32, s.C_out);
+        ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, s.C_in, s.T);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(g, cpu); // before the convolution reads w
+        std::mt19937 rng(9);
+        std::normal_distribution<float> d;
+        for (int64_t i = 0; i < ggml_nelements(w); i++)
+            ((ggml_fp16_t*)w->data)[i] = ggml_fp32_to_fp16(d(rng));
+        for (ggml_tensor* t : {b, x})
+            for (int64_t i = 0; i < ggml_nelements(t); i++)
+                ((float*)t->data)[i] = d(rng);
+        ggml_tensor* y = convs.conv1d_causal(g, x, w, b, s.dilation);
+        REQUIRE(y != nullptr);
+        ggml_tensor* want =
+            ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, (s.K - 1) * s.dilation, s.dilation); // (T', C)
+        want = ggml_add(g, ggml_cont(g, ggml_transpose(g, want)), b);
+        ggml_cgraph* gf = ggml_new_graph(g);
+        ggml_build_forward_expand(gf, y);
+        ggml_build_forward_expand(gf, want);
+        ggml_backend_buffer_t rest = ggml_backend_alloc_ctx_tensors(g, cpu);
+        REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+        float worst = 0;
+        for (int64_t i = 0; i < ggml_nelements(y); i++)
+            worst = std::max(worst, std::fabs(((float*)y->data)[i] - ((float*)want->data)[i]));
+        CHECK(worst < 1e-4f);
+        convs.clear();
+        ggml_backend_buffer_free(rest);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(g);
+        ggml_backend_free(cpu);
+    }
+}

@@ -265,7 +265,7 @@ public:
             const int64_t rows = std::min<int64_t>(kRows, outputs - p * kRows);
             for (int64_t c = 0; c < cols; c += step) {
                 const int n = (int)std::min(step, cols - c);
-                kernel_(blocks_.get() + p * n_blocks, n_blocks, x + c * inputs, inputs, n, out);
+                kernel_(&blocks_[(size_t)(p * n_blocks)], n_blocks, x + c * inputs, inputs, n, out);
                 for (int i = 0; i < n; i++)
                     std::memcpy(y + (c + i) * outputs + p * kRows, out + i * kRows, (size_t)rows * sizeof(float));
             }
@@ -328,7 +328,7 @@ public:
     void apply(ggml_cgraph* gf) const {
         if (matrices_.empty() || !gf)
             return;
-        alignas(16) char buffer[2048];
+        alignas(16) char buffer[2048] = {};
         for (int i = 0; i < ggml_graph_n_nodes(gf); i++) {
             ggml_tensor* node = ggml_graph_node(gf, i);
             if (node->op != GGML_OP_MUL_MAT)

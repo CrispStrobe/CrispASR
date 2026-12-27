@@ -38,22 +38,17 @@ public:
     // b (C_out); returns (C_out, T'). On another backend, or if T' is not T, ggml's operations.
     ggml_tensor* conv1d(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad = 0,
                         int dilation = 1) {
-        const int K = (int)w->ne[0], C_out = (int)w->ne[2];
-        const bool same = 2 * pad == (K - 1) * dilation; // T' = T
-        if (usable() && same && x->type == GGML_TYPE_F32 && x->ne[2] == 1 && x->ne[3] == 1 && x->ne[0] == w->ne[1]) {
-            if (!ggml_is_contiguous(x))
-                x = ggml_cont(g, x);
-            ggml_tensor* args[] = {x};
-            if (C_out == 1 && dilation == 1)
-                return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
-                                      mono(w, b, pad));
-            const bool fits = resolve_isa(best_isa(), C_out) != Isa::scalar;
-            return ggml_custom_4d(g, GGML_TYPE_F32, C_out, x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
-                                  GGML_N_TASKS_MAX, packed(w, b, pad, dilation));
-        }
+        if (2 * pad == (int)(w->ne[0] - 1) * dilation) // T' = T
+            if (ggml_tensor* y = tiled(g, x, w, b, pad, dilation))
+                return y;
         ggml_tensor* y = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, dilation);
         y = ggml_cont(g, ggml_transpose(g, y));
         return b ? ggml_add(g, y, b) : y;
+    }
+
+    // Only zeros in front, so that no output frame depends on later ones: (C_out, T), or null without tiles.
+    ggml_tensor* conv1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
+        return tiled(g, x, w, b, (int)(w->ne[0] - 1) * dilation, dilation);
     }
 
     // With a stride: (C_out, (T + 2 * pad - K) / stride + 1), or null without tiles for this width.
@@ -130,6 +125,27 @@ public:
     }
 
 private:
+    struct Mono {
+        std::vector<float> weights; // C_in values of the first frame, then of the next
+        float bias = 0.0f;
+        int64_t pad = 0; // zeros in front
+    };
+
+    // `left` zeros in front and as many frames out as in, or null
+    ggml_tensor* tiled(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int left, int dilation) {
+        if (!usable() || x->type != GGML_TYPE_F32 || x->ne[2] != 1 || x->ne[3] != 1 || x->ne[0] != w->ne[1])
+            return nullptr;
+        if (!ggml_is_contiguous(x))
+            x = ggml_cont(g, x);
+        ggml_tensor* args[] = {x};
+        if (w->ne[2] == 1 && dilation == 1)
+            return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
+                                  mono(w, b, left));
+        const bool fits = resolve_isa(best_isa(), (int)w->ne[2]) != Isa::scalar;
+        return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
+                              GGML_N_TASKS_MAX, packed(w, b, left, dilation));
+    }
+
     PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation, int stride = 0) {
         std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, pad, dilation, stride)];
         if (!c) {
@@ -149,6 +165,24 @@ private:
         return c.get();
     }
 
+    // One output channel, as at the end of a vocoder: the K frames under the kernel are one row of (C_in, T), so an
+    // output is one dot product.
+    Mono* mono(ggml_tensor* w, ggml_tensor* b, int left) {
+        std::unique_ptr<Mono>& c = mono_[std::make_tuple(w, b, left)];
+        if (!c) {
+            const int64_t K = w->ne[0], C = w->ne[1];
+            const std::vector<float> weights = core_cpu::to_f32(w);
+            c.reset(new Mono);
+            c->pad = left;
+            c->bias = b ? core_cpu::to_f32(b)[0] : 0.0f;
+            c->weights.resize((size_t)(K * C));
+            for (int64_t i = 0; i < C; i++)
+                for (int64_t k = 0; k < K; k++)
+                    c->weights[(size_t)(k * C + i)] = weights[(size_t)(i * K + k)];
+        }
+        return c.get();
+    }
+
     static void compute(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);
         const ggml_tensor* x = dst->src[0];
@@ -157,28 +191,23 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
-    // One output channel, as at the end of a vocoder: the K frames under the kernel are one row of (C_in, T), so an
-    // output is one dot product.
-    struct Mono {
-        std::vector<float> weights; // C_in values of the first frame, then of the next
-        float bias = 0.0f;
-        int64_t pad = 0;
-    };
-
-    Mono* mono(ggml_tensor* w, ggml_tensor* b, int pad) {
-        std::unique_ptr<Mono>& c = mono_[std::make_tuple(w, b, pad)];
-        if (!c) {
-            const int64_t K = w->ne[0], C = w->ne[1];
-            const std::vector<float> weights = core_cpu::to_f32(w);
-            c.reset(new Mono);
-            c->pad = pad;
-            c->bias = b ? core_cpu::to_f32(b)[0] : 0.0f;
-            c->weights.resize((size_t)(K * C));
-            for (int64_t i = 0; i < C; i++)
-                for (int64_t k = 0; k < K; k++)
-                    c->weights[(size_t)(k * C + i)] = weights[(size_t)(i * K + k)];
+    // More output channels than dst has: compute some frames and copy their first channels.
+    static void compute_narrow(ggml_tensor* dst, int ith, int nth, void* userdata) {
+        const auto* conv = static_cast<const PackedConv1d*>(userdata);
+        const ggml_tensor* x = dst->src[0];
+        const int64_t C_in = x->ne[0], T = x->ne[1], C_out = dst->ne[0], width = conv->output_channels;
+        const int64_t end = T * (ith + 1) / nth, pad = conv->left_padding;
+        constexpr int64_t step = 240; // a multiple of the frames of every tile
+        std::vector<float> rows((size_t)((step + pad) * width));
+        for (int64_t t = T * ith / nth; t < end; t += step) {
+            const int64_t n = std::min(step, end - t), first = std::max<int64_t>(0, t - pad);
+            const int64_t frames = std::min(T, t + n + pad) - first;
+            conv->run_rows((const float*)x->data + first * C_in, rows.data(), (int)frames, (int)(t - first),
+                           (int)(t - first + n));
+            for (int64_t i = 0; i < n; i++)
+                std::memcpy((float*)dst->data + (t + i) * C_out, rows.data() + (t - first + i) * width,
+                            (size_t)C_out * sizeof(float));
         }
-        return c.get();
     }
 
     static void compute_mono(ggml_tensor* dst, int ith, int nth, void* userdata) {
@@ -202,25 +231,6 @@ private:
             for (const float s : sums)
                 sum += s;
             ((float*)dst->data)[t] = sum;
-        }
-    }
-
-    // More output channels than dst has: compute some frames and copy their first channels.
-    static void compute_narrow(ggml_tensor* dst, int ith, int nth, void* userdata) {
-        const auto* conv = static_cast<const PackedConv1d*>(userdata);
-        const ggml_tensor* x = dst->src[0];
-        const int64_t C_in = x->ne[0], T = x->ne[1], C_out = dst->ne[0], width = conv->output_channels;
-        const int64_t end = T * (ith + 1) / nth, pad = conv->left_padding;
-        constexpr int64_t step = 240; // a multiple of the frames of every tile
-        std::vector<float> rows((size_t)((step + pad) * width));
-        for (int64_t t = T * ith / nth; t < end; t += step) {
-            const int64_t n = std::min(step, end - t), first = std::max<int64_t>(0, t - pad);
-            const int64_t frames = std::min(T, t + n + pad) - first;
-            conv->run_rows((const float*)x->data + first * C_in, rows.data(), (int)frames, (int)(t - first),
-                           (int)(t - first + n));
-            for (int64_t i = 0; i < n; i++)
-                std::memcpy((float*)dst->data + (t + i) * C_out, rows.data() + (t - first + i) * width,
-                            (size_t)C_out * sizeof(float));
         }
     }
 
