@@ -13,8 +13,7 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
   Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Left: Ark-TTS (a third of the
   weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
-  Q8_0 files are missing on Hugging Face for dattazigzag's German Moonshine (64 % word errors as
-  Q4_K, 47 as Q8_0) and for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
+  Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.
