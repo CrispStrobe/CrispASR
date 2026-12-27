@@ -8317,6 +8317,15 @@ catch_discover_tests(test-cpu-conv1d-op
     PROPERTIES LABELS "unit;core"
 )
 
+# ─── test-cpu-fast-conv1d — Winograd's scheme for long Conv1d against the plain sum. No model. ─
+add_executable(test-cpu-fast-conv1d test-cpu-fast-conv1d.cpp)
+target_include_directories(test-cpu-fast-conv1d PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-fast-conv1d PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-fast-conv1d
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
 # ─── test-cpu-lstm — an LSTM's steps in one node against the unrolled graph. No model. ─
 add_executable(test-cpu-lstm test-cpu-lstm.cpp)
 target_include_directories(test-cpu-lstm PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)

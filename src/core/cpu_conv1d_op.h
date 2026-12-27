@@ -7,6 +7,7 @@
 // Only for graphs that run on the CPU. CRISPASR_PACKED_CONV=0 restores ggml's path.
 #pragma once
 
+#include "core/cpu_fast_conv1d.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32
 #include "core/cpu_packed_conv1d.h"
 #include "ggml.h"
@@ -27,6 +28,9 @@ namespace core_cpu_conv1d {
 class PackedConvs {
 public:
     bool on_cpu = false; // set it once the backend of the graphs is known
+    // Long convolutions with fewer multiplications, core/cpu_fast_conv1d.h. The last bits differ from the plain ones:
+    // read the speech of a model back before turning it on. CRISPASR_FAST_CONV=0 or 1: off or on for all.
+    bool fast = false;
 
     // Forget the weights, for a model that is loaded again.
     void clear() {
@@ -113,6 +117,15 @@ public:
         return ggml_view_2d(g, y, C_out, frames, y->nb[1], crop_left * y->nb[1]);
     }
 
+    // `fast`, unless the environment has another opinion
+    bool fast_wanted() const {
+        static const int forced = [] {
+            const char* e = std::getenv("CRISPASR_FAST_CONV");
+            return e && *e ? (*e == '0' ? 0 : 1) : -1;
+        }();
+        return forced < 0 ? fast : forced == 1;
+    }
+
     // Whether conv1d() uses tiles for most widths. If so, keep activations as (C, T) throughout.
     bool usable() const { return on_cpu && enabled() && conv_isa() != Isa::scalar; }
 
@@ -142,16 +155,23 @@ private:
             return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
                                   mono(w, b, left));
         const bool fits = resolve_isa(conv_isa(), (int)w->ne[2]) != Isa::scalar;
+        // Operations that read the weights where they are and keep no packed copy
+        const bool readable = (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) &&
+                              (!b || b->type == GGML_TYPE_F32);
+        ggml_custom_op_t in_place = nullptr;
+        if (readable && fast_wanted() &&
+            fast_conv1d_pays((int)w->ne[0], (int)w->ne[1], (int)w->ne[2], dilation, x->ne[1]))
+            in_place = compute_fast;
 #if defined(__wasm_simd128__)
-        // Memory is scarce in a browser: no packed copy of the weights stays.
-        if (fits && (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) &&
-            (!b || b->type == GGML_TYPE_F32)) {
+        else if (readable && fits) // memory is scarce in a browser
+            in_place = compute_unpacked;
+#endif
+        if (in_place) {
             ggml_tensor* sizes = ggml_new_tensor_2d(g, GGML_TYPE_I8, dilation, left + 1); // only its sizes matter
             ggml_tensor* from[] = {x, w, sizes, b};
-            return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, from, b ? 4 : 3, compute_unpacked,
+            return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, from, b ? 4 : 3, in_place,
                                   GGML_N_TASKS_MAX, nullptr);
         }
-#endif
         return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
                               GGML_N_TASKS_MAX, packed(w, b, left, dilation));
     }
@@ -199,6 +219,12 @@ private:
         const int64_t T = x->ne[1];
         conv->run_rows((const float*)x->data, (float*)dst->data, (int)T, (int)(T * ith / nth),
                        (int)(T * (ith + 1) / nth));
+    }
+
+    static void compute_fast(ggml_tensor* dst, int ith, int nth, void*) {
+        const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[3];
+        conv1d_fast((const float*)x->data, (int)x->ne[1], w, b ? (const float*)b->data : nullptr,
+                    (int)dst->src[2]->ne[1] - 1, (int)dst->src[2]->ne[0], (float*)dst->data, ith, nth);
     }
 
 #if defined(__wasm_simd128__)

@@ -2456,6 +2456,8 @@ static float* kokoro_make_har(const kokoro_context* c, const float* f0_curve, in
 // ---------------------------------------------------------------------------
 
 static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames, int T_har, int L_raw) {
+    // Only here: the generator adds the predictor's pitch up over the whole text, which turns its last bits into a phase.
+    c->convs.fast = true;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
     ggml_context* ctx0 = ggml_init(ip);
     // Each AdaINResBlock1 has 3 sub-blocks × ~14 ops (adain ×2 + snake ×2 + conv ×2 + add).
@@ -2579,6 +2581,7 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
     ggml_set_output(phase);
     ggml_build_forward_expand(gf, phase);
 
+    c->convs.fast = false;
     ggml_free(ctx0);
     return gf;
 }

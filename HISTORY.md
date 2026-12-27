@@ -1,3 +1,23 @@
+## 2026-12-27 — Vocoders in the browser: long convolutions with a third to a half of the multiplications
+
+78 % of Kokoro's time in the browser went to the convolutions of its generator, with kernels of 3, 7 and 11 frames.
+`core/cpu_fast_conv1d.h` computes them with Winograd's scheme: 6 output frames of 6 taps are 11 matrix products instead
+of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of the weights stays.
+
+- One sentence of 4.4 s in Node, one thread, the compiler of CI: **8.7 -> 5.0 s**, the generator 8.5 -> 4.8 s, the heap
+  as before (307 MiB).
+- The finished module in Chromium, one thread: 11.2 -> 7.4 s for a sentence of 6.3 s, read back word for word.
+- The scheme is on in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind.
+  `CRISPASR_FAST_CONV=0` turns it off.
+- Rounding: 4 to 11 times that of the plain sum for noise, 1 to 2 times for smooth signals. Not for Kokoro's pitch: the
+  generator adds it up over the whole text, and the waveform drifted from the plain one by up to 22 dB. With the scheme in the
+  generator alone they agree to 91 to 99 dB.
+- Read back with Whisper base, plain and fast, with the scheme forced on: the same number of errors in 110 words for each of the
+  seven (0, SpeechT5 and MeloTTS 5). The samples differ by 1 to 15 steps of 16 bits.
+- **Little gain outside the browser.** There the plain convolution keeps its weights packed and the scheme transforms them in
+  every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
+  Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
+
 ## 2026-12-27 — The finished browser module, run with models in Chromium for the first time
 
 With the compiler of CI (Emscripten 6.0.2) and Chromium 159, two faults of `libwhisper.js` showed that no test had seen:

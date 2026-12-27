@@ -2174,6 +2174,7 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->convs.fast = true;
 
     if (!load_weights(ctx, path_model)) {
         piper_tts_free(ctx);

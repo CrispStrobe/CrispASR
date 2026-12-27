@@ -2759,6 +2759,7 @@ struct melotts_context* melotts_init_from_file(const char* path_model, struct me
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->convs.fast = true;
 
     if (!load_weights(ctx, path_model)) {
         melotts_free(ctx);
