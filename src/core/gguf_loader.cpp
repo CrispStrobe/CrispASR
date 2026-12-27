@@ -1328,6 +1328,36 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
     return bufts;
 }
 
+// ggml's logger before anybody set one.
+static const ggml_log_callback k_default_log = [] {
+    ggml_log_callback log = nullptr;
+    void* user = nullptr;
+    ggml_log_get(&log, &user);
+    return log;
+}();
+
+// ggml's AMX buffer logs a debug line for every matrix it packs, and ggml's default logger prints them. Drop debug
+// output as whisper's logger does, unless the application has set a logger of its own. CRISPASR_DEBUG_LOG=1 keeps it.
+static void drop_debug_log() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        ggml_log_callback log = nullptr;
+        void* user = nullptr;
+        ggml_log_get(&log, &user);
+        const char* keep = std::getenv("CRISPASR_DEBUG_LOG");
+        if (log != k_default_log || (keep && *keep && *keep != '0'))
+            return;
+        ggml_log_set(
+            [](ggml_log_level level, const char* text, void*) {
+                if (level == GGML_LOG_LEVEL_DEBUG)
+                    return;
+                fputs(text, stderr);
+                fflush(stderr);
+            },
+            nullptr);
+    });
+}
+
 // Pick the extra buffer type to use.
 //
 // ⚠ NOT v[0]. The CPU device can offer more than one extra buffer type, and
@@ -1355,6 +1385,8 @@ static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
     if (want && *want)
         return find(want);
     ggml_backend_buffer_type_t amx = prefer_amx ? find("AMX") : nullptr;
+    if (amx)
+        drop_debug_log();
     return amx ? amx : find("CPU_REPACK");
 }
 

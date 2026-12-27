@@ -278,7 +278,7 @@ constexpr Entry k_registry[] = {
      "lfm1.0 (LFM Open License v1.0: commercial use only below US$10M annual revenue, attribution; see "
      "https://huggingface.co/LiquidAI/LFM3-Omni-2B)", ",q8_0,f16,"},
     // gpt-omni/mini-omni2: Whisper-small + Qwen2-0.5B multimodal (ASR+TTS+S2S).
-    // Q4_K is safe — identical ASR transcript to F16 on JFK 11s.
+    // Q4_K: 10.1 % word errors on 80 English FLEURS clips, F16 9.4 % and Q8_0 9.5 %. The difference may be chance.
     // SNAC 24kHz codec companion for TTS/S2S output.
     {"mini-omni2", "mini-omni2-q4_k.gguf",
      "https://huggingface.co/cstr/mini-omni2-GGUF/resolve/main/mini-omni2-q4_k.gguf",

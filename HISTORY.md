@@ -1,3 +1,34 @@
+## 2026-12-27 — Mini-Omni2: speech that ends and can be understood, and recognition in less than half the time
+
+**Speech (`--tts`, `--s2s`) did not work.** Two errors, both since the backend was added:
+
+- The end of the audio is id 4096, one behind the codec's 4096 codes, but the id was chosen among the codes only. Every
+  reply ran to the limit of 2048 steps. Decoding that took 12 GB, and on a machine with 15 GB the process was killed.
+- Stream i lags i steps behind the first, and every stream starts with a step without a code. The streams were decoded
+  as if they were aligned. `core/mini_omni2_codes.h` now drops the first i + 1 steps of stream i, as the original does.
+
+Read back with Parakeet v3 (Q4_K file, CPU): five replies to a text and one to speech, 31 to 93 steps long. Four of the
+six were heard word for word as in the model's own text. In one "France is Paris" was heard as "France's Paris", and one
+("a dog named Max") goes a word further than its text. Not compared with the original's audio.
+Mini-Omni2 answers a text, it does not read it aloud; docs/tts.md now says so.
+
+**Recognition on a CPU**, Q4_K, 11 s of speech, 4 threads with AMX, four alternating pairs: 2.8 to 3.0 s before, 1.2 to
+1.3 s now.
+
+| | before | now | |
+|---|---:|---:|---|
+| mel spectrogram | 755-938 ms | 51-84 ms | FFT for 400 points instead of the plain sum |
+| encoder | 910-938 ms | 394-426 ms | its F16 matrices become Q8_0 while loading (`CRISPASR_MINI_OMNI2_ENC_Q8=0`: off) |
+| prompt and text | 1088-1130 ms | 679-741 ms | packed matrices; 8 bits per weight for the output matrix, and only the ids of the text |
+
+- Word errors on 150 English FLEURS clips: 409 of 3,230 before, 415 to 419 now, depending on the number of threads.
+  Without the encoder conversion it is 414, so that is not what makes the difference; probably the packed kernels are,
+  which round differently. The F16 file keeps its matrices and, for the 11 s clip, its transcript.
+- The published Q4_K has 10.1 % word errors on 80 of these clips, F16 9.4 % and Q8_0 9.5 %; that may be chance, so Q4_K
+  stays the default.
+- **Models packed for AMX no longer print a line per matrix** ("amx repack tensor", 240 for Mini-Omni2, 168 for
+  VibeVoice). They were ggml's debug output. `CRISPASR_DEBUG_LOG=1` keeps it; a logger set by the application stays.
+
 ## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
 
 The headers of the 127 `q4_k` files in the registry were read for their tensor types. In 17 at least a tenth of the
@@ -24,7 +55,7 @@ weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. In
   ko, uk, vi, zh), by whole parts, so a folder called `my-demo` no longer makes an English model German.
 - dattazigzag's model is still downloaded as Q4_K; its Q8_0 is not on Hugging Face yet. The models for ja, ko, uk, vi, zh
   and ar have the same shapes and a Q4_K as their only small file. They were not measured.
-- Not measured: CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
+- Not measured: CREPE, TabCNN, Ark-TTS, Breeze-TTS 2.
 
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 

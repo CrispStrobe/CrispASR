@@ -2539,6 +2539,9 @@ supporting ASR, TTS, and speech-to-speech.
 - **8-stream architecture**: 7 audio streams (SNAC codebooks, layershifted)
   + 1 text stream, all embedded and averaged. Audio features replace pad
   positions in streams 0-6 only (not text stream 7).
+- **Audio streams**: stream i lags i steps behind the first; the first i + 1
+  steps of stream i carry no code (`core/mini_omni2_codes.h`). The last stream
+  ends the reply with id 4096, behind the codec's 4096 codes.
 - **Modes**: ASR uses `_asr` token (151940) for pure transcription. S2S
   uses `_answer_a/_answer_t` for conversational audio response. TTS uses
   text-only input with `_answer_a/_answer_t`.

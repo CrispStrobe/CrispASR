@@ -3658,6 +3658,10 @@ timestep. Key pitfalls:
    K1, V1]`, not `[Q_all, K_all, V_all]`. Must deinterleave in converter.
 5. Batch all 8 token embeddings in one `ggml_get_rows` call per decode step
    instead of 8 separate graph builds — ~4× speedup.
+6. The end of the audio is an id behind the codec's own (4096). Choose among
+   the padded vocabulary, or the reply never ends.
+7. The streams lag behind each other; align them before decoding. ASR of the
+   reply finds both errors at once, a run without a crash finds neither.
 
 ## Decompose ConvTranspose1d → mul_mat + col2im_1d; port col2im per-backend (#155)
 
