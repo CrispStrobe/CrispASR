@@ -17,6 +17,8 @@
 #include "core/fft.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend
 
+#include "core/cpu_relpos_attention.h"
+#include "core/env_gate.h"
 #include "core/cpu_gemm.h" // CrossTransformer is 86% of runtime
 
 #include <algorithm>
@@ -62,7 +64,8 @@ static bool htdemucs_profile() {
     return v != 0;
 }
 
-static int htd_threads = 0; // of the last model, like the gates; 0: as many as are useful
+static bool htd_cpu_ops = false; // operations of core/ in the graphs of the last model, on a CPU
+static int htd_threads = 0;      // of the last model, like the gates; 0: as many as are useful
 static double htd_now_ms();
 static bool htdemucs_use_ggml();
 static bool htdemucs_use_fused();
@@ -669,6 +672,8 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
     if (gpu_probe && ctx->backend != gpu_probe)
         ggml_backend_free(gpu_probe);
     ctx->is_gpu = !core_cpu_backend::is_cpu(ctx->backend);
+    htd_cpu_ops =
+        !ctx->is_gpu && core_cpu_relpos::available() && !core_env::explicitly_off("CRISPASR_HTDEMUCS_CPU_OPS");
     fprintf(stderr, "htdemucs: gates graph=%d fused=%d gpu=%d (real_gpu_present=%d)\n", (int)gates.use_graph,
             (int)gates.use_fused, (int)gates.gpu_backend, (int)(gpu_probe != nullptr));
     fprintf(stderr, "htdemucs: backend = %s\n", ggml_backend_name(ctx->backend));
@@ -4187,6 +4192,9 @@ static ggml_tensor* g_mha(ggml_context* g, ggml_tensor* Q, ggml_tensor* K, ggml_
     const int hd = dim / n_heads;
     const float scale = 1.0f / sqrtf((float)hd);
 
+    if (htd_cpu_ops) // scores, softmax and sum in one operation, 40 queries at a time
+        return core_cpu_relpos::batched_attention(g, Q, ggml_reshape_3d(g, K, hd, n_heads, k_seq),
+                                                  ggml_reshape_3d(g, V, hd, n_heads, k_seq));
     ggml_tensor* q = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, Q, hd, n_heads, q_seq), 0, 2, 1, 3));
     ggml_tensor* k = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, K, hd, n_heads, k_seq), 0, 2, 1, 3));
     ggml_tensor* scores = ggml_mul_mat(g, k, q); // (k_seq, q_seq, nh)
@@ -4220,7 +4228,13 @@ static ggml_tensor* g_self_attn_layer(ggml_context* g, ggml_tensor* x, const htd
     ggml_tensor* Q = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], 0);
     ggml_tensor* K = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], off);
     ggml_tensor* V = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], 2 * off);
-    ggml_tensor* att = g_mha(g, ggml_cont(g, Q), ggml_cont(g, K), ggml_cont(g, V), dim, n_heads, seq, seq);
+    const auto heads = [&](int part) {
+        const size_t column = qkv->nb[1];
+        return ggml_view_4d(g, qkv, dim / n_heads, n_heads, seq, 1, off / n_heads, column, column * seq, part * off);
+    };
+    ggml_tensor* att = htd_cpu_ops
+                           ? core_cpu_relpos::batched_attention(g, Q, heads(1), heads(2))
+                           : g_mha(g, ggml_cont(g, Q), ggml_cont(g, K), ggml_cont(g, V), dim, n_heads, seq, seq);
     att = g_linear(g, sa.out_proj_w, sa.out_proj_b, att);
     x = g_layerscale_add(g, x, att, sa.gamma1_scale, dim);
 

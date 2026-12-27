@@ -431,6 +431,7 @@ second, the limit of the machine.
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
 
+
 ## 2026-12-27 — Chatterbox did not find the second file next to the model; Turbo and Qwen3-TTS CustomVoice read back
 
 `-m folder/chatterbox-turbo-t3-q8_0.gguf` stopped with "failed to load S3Gen" although `chatterbox-turbo-s3gen-q8_0.gguf` lay in the
