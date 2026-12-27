@@ -39,6 +39,11 @@ target_link_libraries(test-prefix-tree PRIVATE crispasr-core)
 add_test(NAME prefix-tree COMMAND test-prefix-tree)
 set_tests_properties(prefix-tree PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-swoosh test-cpu-swoosh.cpp)
+target_link_libraries(test-cpu-swoosh PRIVATE crispasr-core)
+add_test(NAME cpu-swoosh COMMAND test-cpu-swoosh)
+set_tests_properties(cpu-swoosh PROPERTIES LABELS "unit")
+
 add_executable(test-cpu-demucs test-cpu-demucs.cpp)
 target_link_libraries(test-cpu-demucs PRIVATE crispasr-core)
 add_test(NAME cpu-demucs COMMAND test-cpu-demucs)

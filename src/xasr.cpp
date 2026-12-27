@@ -9,10 +9,13 @@
 
 #include "xasr.h"
 
+#include "core/cpu_swoosh.h"
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/kaldi_fbank.h"
+#include "core/packed_linear.h"
 #include "core/sched_prof.h"
 
 #include "ggml-alloc.h"
@@ -63,7 +66,7 @@ struct zstack {
 struct xasr_model {
     xasr_hparams hp;
     ggml_context* ctx = nullptr;
-    ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf = nullptr, buf_cpu = nullptr;
     core_gguf::tensor_map tensors;
     std::vector<std::string> vocab;
     // encoder_embed
@@ -74,7 +77,8 @@ struct xasr_model {
     std::vector<float> out_ds_w;
     ggml_tensor *enc_proj_w, *enc_proj_b;
     // host copies: decoder + joiner
-    std::vector<float> dec_emb, dec_conv, dec_proj_w, dec_proj_b, join_out_w, join_out_b;
+    std::vector<float> dec_emb, dec_conv, dec_proj_w, dec_proj_b;
+    core_packed_linear::PackedLinear join_out;
 };
 
 // Chunk geometry, fixed per context.
@@ -143,6 +147,14 @@ std::vector<float> softmax_host(const std::vector<float>& b) {
     return w;
 }
 
+// The matrices of the encoder layers, for ggml's packed kernels: "z.<stack>.<layer>.<part>.weight" without the convolutions
+bool only_multiplied(const char* tensor_name, void*) {
+    const std::string name = tensor_name;
+    const auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    return name.compare(0, 2, "z.") == 0 && name.size() > 7 && name.compare(name.size() - 7, 7, ".weight") == 0 &&
+           !has("causal") && !has("chunk");
+}
+
 bool load(xasr_model& m, const char* path, ggml_backend_t backend) {
     gguf_context* g = core_gguf::open_metadata(path);
     if (!g)
@@ -178,8 +190,13 @@ bool load(xasr_model& m, const char* path, ggml_backend_t backend) {
     }
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "xasr", wl))
+    // Chunks of a few frames: packed products are faster with AVX-512 and AMX, and as fast with AVX2.
+    const bool pack = core_cpu_backend::is_cpu(backend);
+    if (!(pack ? core_gguf::load_weights_repack(path, backend, only_multiplied, nullptr, "xasr", wl, nullptr,
+                                                /*prefer_amx=*/true)
+               : core_gguf::load_weights(path, backend, "xasr", wl)))
         return false;
+    m.buf_cpu = wl.buf_cpu;
     m.ctx = wl.ctx;
     m.buf = wl.buf;
     m.tensors = std::move(wl.tensors);
@@ -259,8 +276,9 @@ bool load(xasr_model& m, const char* path, ggml_backend_t backend) {
     m.dec_conv = to_f32(req(m, "dec.conv.weight"));
     m.dec_proj_w = to_f32(req(m, "join.decoder_proj.weight"));
     m.dec_proj_b = to_f32(req(m, "join.decoder_proj.bias"));
-    m.join_out_w = to_f32(req(m, "join.output_linear.weight"));
-    m.join_out_b = to_f32(req(m, "join.output_linear.bias"));
+    if (!m.join_out.reset(to_f32(req(m, "join.output_linear.weight")).data(),
+                          to_f32(req(m, "join.output_linear.bias")).data(), m.hp.vocab, m.hp.joiner_dim))
+        return false;
     return true;
 }
 
@@ -272,15 +290,21 @@ ggml_tensor* lin(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b
 }
 
 // Swoosh-L(x) = log(1 + e^(x-4)) - 0.08x - 0.035; Swoosh-R: offset 1, constant 0.313261687.
-ggml_tensor* swoosh(ggml_context* g, ggml_tensor* x, float off, float c) {
+// Whether the graph this thread builds runs on a CPU
+thread_local bool tl_cpu_graph = false;
+
+ggml_tensor* swoosh_any(ggml_context* g, ggml_tensor* x, const core_cpu_swoosh::Swoosh& s) {
+    if (tl_cpu_graph)
+        return core_cpu_swoosh::swoosh(g, x, s);
+    const float off = s.offset, c = s.shift;
     ggml_tensor* sp = ggml_softplus(g, ggml_scale_bias(g, x, 1.0f, -off));
     return ggml_sub(g, sp, ggml_scale_bias(g, x, 0.08f, c));
 }
 ggml_tensor* swoosh_l(ggml_context* g, ggml_tensor* x) {
-    return swoosh(g, x, 4.0f, 0.035f);
+    return swoosh_any(g, x, core_cpu_swoosh::kLeft);
 }
 ggml_tensor* swoosh_r(ggml_context* g, ggml_tensor* x) {
-    return swoosh(g, x, 1.0f, 0.313261687f);
+    return swoosh_any(g, x, core_cpu_swoosh::kRight);
 }
 
 // BiasNorm: x * mean((x - bias)^2)^-1/2 * exp(log_scale), over channels (ne0).
@@ -469,6 +493,7 @@ ggml_cgraph* build_chunk_graph(xasr_context* c, std::vector<uint8_t>& meta, bool
     auto& m = c->model;
     const auto& hp = m.hp;
     const geom& G = c->g;
+    tl_cpu_graph = c->backend == c->backend_cpu && !core_env::explicitly_off("CRISPASR_XASR_CPU_OPS");
     ggml_init_params ip = {meta.size(), meta.data(), true};
     ggml_context* g = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(g, kGraphNodes, false);
@@ -735,31 +760,33 @@ void greedy_init(const xasr_model& m, greedy_state& gs) {
     gs.first = true;
 }
 
-void greedy_run(const xasr_model& m, greedy_state& gs, const float* enc, int n_enc, float* first_logits) {
+void greedy_run(const xasr_model& m, greedy_state& gs, const float* enc, int n_enc, float* first_logits,
+                int n_threads) {
     const auto& hp = m.hp;
-    const int J = hp.joiner_dim, V = hp.vocab;
-    std::vector<float> t((size_t)J), logits((size_t)V);
-    for (int f = 0; f < n_enc; f++) {
-        const float* e = enc + (size_t)f * J;
-        for (int j = 0; j < J; j++)
-            t[(size_t)j] = std::tanh(e[j] + gs.d[(size_t)j]);
-        int best = 0;
-        for (int v = 0; v < V; v++) {
-            float acc = m.join_out_b[(size_t)v];
-            const float* w = m.join_out_w.data() + (size_t)v * J;
+    const int J = hp.joiner_dim, V = hp.vocab, kMost = 16;
+    std::vector<float> t((size_t)J * kMost), logits((size_t)V * kMost);
+    // The decoder state changes only with a word, so several frames are scored at once; what follows a word is wasted.
+    for (int f = 0, together = 2; f < n_enc;) {
+        const int n = std::min(together, n_enc - f);
+        for (int i = 0; i < n; i++)
             for (int j = 0; j < J; j++)
-                acc += w[j] * t[(size_t)j];
-            logits[(size_t)v] = acc;
-            if (acc > logits[(size_t)best])
-                best = v;
-        }
+                t[(size_t)i * J + j] = std::tanh(enc[(size_t)(f + i) * J + j] + gs.d[(size_t)j]);
+        core_packed_linear::run(m.join_out, t.data(), (size_t)J, n, logits.data(), (size_t)V, n_threads);
         if (gs.first && first_logits)
             std::memcpy(first_logits, logits.data(), (size_t)V * sizeof(float));
         gs.first = false;
-        if (best != hp.blank_id && best != hp.unk_id) {
-            gs.toks.push_back(best);
-            gs.hyp.push_back(best);
-            gs.d = decoder_out(m, gs.hyp);
+        together = std::min(2 * together, kMost);
+        for (int i = 0; i < n; i++) {
+            f++;
+            const float* row = logits.data() + (size_t)i * V;
+            const int best = (int)(std::max_element(row, row + V) - row);
+            if (best != hp.blank_id && best != hp.unk_id) {
+                gs.toks.push_back(best);
+                gs.hyp.push_back(best);
+                gs.d = decoder_out(m, gs.hyp);
+                together = 2;
+                break;
+            }
         }
     }
 }
@@ -901,8 +928,9 @@ extern "C" void xasr_free(struct xasr_context* c) {
         return;
     if (c->sched)
         ggml_backend_sched_free(c->sched);
-    if (c->model.buf)
-        core_gguf::release_weight_buffer(c->model.buf);
+    for (ggml_backend_buffer_t b : {c->model.buf, c->model.buf_cpu})
+        if (b)
+            core_gguf::release_weight_buffer(b);
     if (c->model.ctx)
         ggml_free(c->model.ctx);
     if (c->backend_cpu && c->backend_cpu != c->backend)
@@ -942,7 +970,7 @@ extern "C" float* xasr_run_encoder(struct xasr_context* c, const float* fbank, i
 extern "C" int32_t* xasr_greedy(struct xasr_context* c, const float* enc, int n_enc, int* out_n, float* first_logits) {
     greedy_state gs;
     greedy_init(c->model, gs);
-    greedy_run(c->model, gs, enc, n_enc, first_logits);
+    greedy_run(c->model, gs, enc, n_enc, first_logits, c->params.n_threads);
     *out_n = (int)gs.toks.size();
     int32_t* r = (int32_t*)malloc(std::max<size_t>(1, gs.toks.size()) * sizeof(int32_t));
     std::memcpy(r, gs.toks.data(), gs.toks.size() * sizeof(int32_t));
@@ -1027,7 +1055,8 @@ bool stream_accept(xasr_stream* s, const float* pcm, int n, bool flush) {
     std::vector<float> enc;
     if (!run_chunks(s->c, s->meta, s->st, s->feats.data(), s->n_frames, &s->pos, enc, nullptr))
         return false;
-    greedy_run(s->c->model, s->gs, enc.data(), (int)(enc.size() / (size_t)s->c->model.hp.joiner_dim), nullptr);
+    greedy_run(s->c->model, s->gs, enc.data(), (int)(enc.size() / (size_t)s->c->model.hp.joiner_dim), nullptr,
+               s->c->params.n_threads);
     s->finished = flush;
     return true;
 }

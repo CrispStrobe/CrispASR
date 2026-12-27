@@ -1,3 +1,24 @@
+## 2026-12-27 — Dolphin and X-ASR a third to twice as fast on a CPU
+
+11 and 13 s of speech, 4 vCPUs (2 cores) with AVX-512 and AMX, best of two or three:
+
+| | before | now |
+|---|---:|---:|
+| Dolphin Q4_K, 13 s of Chinese | 2.0 s | 1.3 s |
+| Dolphin F16, 13 s of Chinese | 2.6 s | 1.9 s |
+| X-ASR Q8_0, 13 s of Chinese | 1.7 s | 0.7 s |
+| X-ASR Q8_0, 11 s of English | 1.4 s | 0.6 s |
+
+- **Dolphin** scores the ten candidates of its CTC beam search with an attention decoder. It did so one after the other, and
+  computed the keys and values of the whole audio each time. Now the candidates are one tree of prefixes in a single pass
+  (`core/prefix_tree.h`), and the audio is prepared once. The two convolutions in front use `core/cpu_conv2d_op.h`. F16: 60
+  candidate scores within 0.0001 of the old ones. Q4_K: they move by up to 0.08, as they do when the input changes by a millionth.
+- **X-ASR**: its joiner multiplied 512 x 5000 numbers per frame in a plain loop, a third of the time. The packed product takes
+  several frames at once and gives the same bits: 410 ms became 39. The Swoosh activation is one operation (`core/cpu_swoosh.h`).
+- Both use ggml's packed layout for their quantized matrices, AMX where the CPU has it. On an AVX2 build X-ASR gained nothing from
+  that and lost nothing. GigaAM v3 was measured too: 11 s in 0.2 s, nothing to do.
+- `CRISPASR_XASR_CPU_OPS=0` and `CRISPASR_PACKED_CONV=0` restore the ggml operations.
+
 ## 2026-12-27 — HTDemucs three times as fast on a CPU, and closer to the original
 
 One segment (7.8 s, stereo, 44.1 kHz) on 4 vCPUs (2 cores) with AVX-512:

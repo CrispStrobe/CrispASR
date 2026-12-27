@@ -59,7 +59,7 @@ struct dec_block {
 struct dolphin_model {
     dolphin_hparams hp;
     ggml_context* ctx = nullptr;
-    ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf = nullptr, buf_cpu = nullptr;
     core_gguf::tensor_map tensors;
     std::vector<float> cmvn_mean, cmvn_istd;
     ggml_tensor *sub_conv0_w, *sub_conv0_b, *sub_conv1_w, *sub_conv1_b, *sub_out_w, *sub_out_b, *enc_pe;
@@ -100,6 +100,14 @@ std::vector<float> to_f32(ggml_tensor* t) {
     return out;
 }
 
+// The matrices of the encoder and decoder layers, for ggml's packed kernels
+bool only_multiplied(const char* tensor_name, void*) {
+    const std::string name = tensor_name;
+    const auto has = [&](const char* part) { return name.find(part) != std::string::npos; };
+    return name.compare(3, 5, ".blk.") == 0 && name.size() > 7 && name.compare(name.size() - 7, 7, ".weight") == 0 &&
+           !has("norm") && !has("_conv");
+}
+
 bool load(dolphin_model& m, const char* path, ggml_backend_t backend) {
     gguf_context* g = core_gguf::open_metadata(path);
     if (!g)
@@ -133,8 +141,12 @@ bool load(dolphin_model& m, const char* path, ggml_backend_t backend) {
         m.tok2id[m.vocab[i]] = (int)i;
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "dolphin", wl))
+    const bool pack = core_cpu_backend::is_cpu(backend);
+    if (!(pack ? core_gguf::load_weights_repack(path, backend, only_multiplied, nullptr, "dolphin", wl, nullptr,
+                                                /*prefer_amx=*/true)
+               : core_gguf::load_weights(path, backend, "dolphin", wl)))
         return false;
+    m.buf_cpu = wl.buf_cpu;
     m.ctx = wl.ctx;
     m.buf = wl.buf;
     m.tensors = std::move(wl.tensors);
@@ -729,8 +741,9 @@ extern "C" void dolphin_free(struct dolphin_context* c) {
         return;
     if (c->sched)
         ggml_backend_sched_free(c->sched);
-    if (c->model.buf)
-        core_gguf::release_weight_buffer(c->model.buf);
+    for (ggml_backend_buffer_t b : {c->model.buf, c->model.buf_cpu})
+        if (b)
+            core_gguf::release_weight_buffer(b);
     if (c->model.ctx)
         ggml_free(c->model.ctx);
     if (c->backend_cpu && c->backend_cpu != c->backend)

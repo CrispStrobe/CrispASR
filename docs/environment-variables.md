@@ -1762,6 +1762,7 @@ end-to-end cosine cannot do.
 
 - `CRISPASR_VOICE_ISOLATOR_CHUNK_SECONDS`, `CRISPASR_VOICE_ISOLATOR_OVERLAP_SECONDS`, `CRISPASR_VOICE_ISOLATOR_VERBOSE` — see
   [voice-isolator.md](voice-isolator.md)
+- `CRISPASR_XASR_CPU_OPS` — `0` computes the Swoosh activation of X-ASR on CPUs with ggml operations again.
 - `CRISPASR_VOICE_ISOLATOR_FAST` — `0` computes attention and Mamba layers on CPUs as ggml graphs again, about twice as slow
 
 ### VoxCPM2
