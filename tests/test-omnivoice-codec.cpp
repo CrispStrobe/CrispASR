@@ -262,6 +262,17 @@ int main(int argc, char** argv) {
     }
     assert(!load_tokenizer(&ctx, truncated.c_str()));
     assert(!ctx.tokenizer.loaded && !ctx.tokenizer.backend && !ctx.tokenizer.ctx_w && ctx.tokenizer.dec_blocks.empty());
+    // By default a CPU with SIMD uses the operations of core/cpu_conv1d_op.h, which need no permuted or converted kernels.
+    test_env("CRISPASR_OMNIVOICE_CODEC_DECOMP", nullptr);
+    for (int again = 0; again < 2; again++) {
+        assert(load_tokenizer(&ctx, path.c_str()));
+        const bool packed = ctx.tokenizer.fc.cpu.usable();
+        const char* off = std::getenv("CRISPASR_PACKED_CONV");
+        assert(packed == (core_cpu_conv1d::best_isa() != core_cpu_conv1d::Isa::scalar && !(off && off[0] == '0')));
+        upsampler = ctx.tokenizer.dec_blocks[0].conv_t1_w;
+        assert(!packed || (!ctx.tokenizer.ctx_perm && ctx.tokenizer.fc.get(upsampler) == upsampler));
+    }
+    test_env("CRISPASR_OMNIVOICE_CODEC_DECOMP", "1");
     assert(load_tokenizer(&ctx, path.c_str()));
     // Decoder-only loading must exclude encoder weights while preserving all
     // selected serialized bytes. Reuse succeeds even without the source file;

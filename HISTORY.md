@@ -233,6 +233,10 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
 - **Packing**: `core/cpu_conv1d_op.h` brought the weights to the order of the tiles on one thread, over two copies in between. In a
   command that speaks one sentence that was 0.45 s here. It now goes straight from the file's F16 to the tiles, on the threads of
   `-t`, for all models that use the tiles. SNAC's first call: 141 to 36 ms.
+- PR 796 did the same for this codec and for the DAC decoders at the same time. Compared operation by operation (nine sizes, 4
+  threads): the same sums, equally fast, and packing here takes 0.25 to 0.75 of the time, so this version stayed. From that work:
+  Dia Q4_K makes an almost silent clip of a single line of seven words, with the old and the new convolutions; a dialogue of four
+  lines reads back right.
 
 ## 2026-12-27 — ACE-Step's audio decoder on a CPU
 

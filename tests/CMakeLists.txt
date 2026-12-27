@@ -323,6 +323,10 @@ target_compile_definitions(test-omnivoice-codec PRIVATE TEST_SOURCE_DIR="${PROJE
 target_link_libraries(test-omnivoice-codec PRIVATE crispasr-core ggml ggml-base crispasr_link_ggml_cpu Threads::Threads)
 add_test(NAME omnivoice-codec-lifecycle COMMAND test-omnivoice-codec)
 set_tests_properties(omnivoice-codec-lifecycle PROPERTIES LABELS "unit;tts;omnivoice")
+# The same as on a CPU without SIMD tiles.
+add_test(NAME omnivoice-codec-lifecycle-plain COMMAND test-omnivoice-codec)
+set_tests_properties(omnivoice-codec-lifecycle-plain PROPERTIES LABELS "unit;tts;omnivoice"
+    ENVIRONMENT "CRISPASR_PACKED_CONV=0")
 
 # Actual VibeVoice causal codec builders: streaming/prefix parity, no model.
 add_executable(test-vibevoice-codec-stream test-vibevoice-codec-stream.cpp)
