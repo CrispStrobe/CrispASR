@@ -59,6 +59,11 @@ target_link_libraries(test-cpu-conv2d-op PRIVATE crispasr-core)
 add_test(NAME cpu-conv2d-op COMMAND test-cpu-conv2d-op)
 set_tests_properties(cpu-conv2d-op PROPERTIES LABELS "unit")
 
+add_executable(test-voice-encoders test-voice-encoders.cpp)
+target_link_libraries(test-voice-encoders PRIVATE chatterbox)
+add_test(NAME voice-encoders COMMAND test-voice-encoders)
+set_tests_properties(voice-encoders PROPERTIES LABELS "unit")
+
 add_executable(test-piano-simd test-piano-simd.cpp)
 target_link_libraries(test-piano-simd PRIVATE crispasr-core)
 add_test(NAME piano-simd COMMAND test-piano-simd)

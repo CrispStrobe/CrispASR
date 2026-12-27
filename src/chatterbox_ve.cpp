@@ -7,9 +7,12 @@
 #include "chatterbox_ve.h"
 #include "core/thread_object.h"
 
+#include "core/cpu_lstm.h"
 #include "core/fft.h"
 #include "core/mel.h"
 #include "core/crispasr_env.h"
+#include "core/packed_linear.h"
+#include "core/parallel_for.h"
 
 #include "ggml-backend.h"
 #include "ggml.h"
@@ -21,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #ifndef M_PI
@@ -141,73 +145,36 @@ static std::vector<float> read_tensor_f32(ggml_tensor* t) {
     return out;
 }
 
-// Pure-CPU sigmoid / tanh that match torch's default fp32 behaviour.
-static inline float sigmoidf(float x) {
-    return 1.0f / (1.0f + std::exp(-x));
-}
-static inline float tanhf_local(float x) {
-    return std::tanh(x);
-}
+// One layer of the LSTM (PyTorch's nn.LSTM, gates in the order i, f, g, o) with its matrices packed for
+// core/packed_linear.h, which adds in the order of the plain loop: the same bits on every CPU.
+struct LstmLayer {
+    core_packed_linear::PackedLinear ih, hh;
 
-// Single-direction LSTM forward (matches PyTorch nn.LSTM with batch_first=True
-// and num_layers=1). Storage convention mirrors the GGUF layout used by every
-// LSTM in this codebase:
-//
-//   W_ih: PyTorch (4H, in_dim) row-major  → ggml ne=(in_dim, 4H)
-//   W_hh: PyTorch (4H, H)      row-major  → ggml ne=(H, 4H)
-//   b_ih: (4H,) F32
-//   b_hh: (4H,) F32
-//
-// Reads are flat row-major as PyTorch saved them. Writes outputs as
-// (T, H) row-major. Gate order is PyTorch's (i, f, g, o).
-static void lstm_unidir_cpu(const float* X_in, int T, int in_dim, int H, const float* W_ih, const float* W_hh,
-                            const float* b_ih, const float* b_hh, float* out_th) {
-    const int H4 = 4 * H;
-    // Pre-compute proj_x = X @ W_ih^T + b_ih over all T at once → (T, 4H).
-    // PyTorch: pre_t = W_ih @ x_t + b_ih + W_hh @ h_{t-1} + b_hh.
-    // W_ih is (4H, in_dim); we apply via inner-loop dot-product.
-    std::vector<float> proj(T * H4);
-    for (int t = 0; t < T; t++) {
-        const float* x = X_in + (size_t)t * (size_t)in_dim;
-        float* p = proj.data() + (size_t)t * (size_t)H4;
-        for (int j = 0; j < H4; j++) {
-            const float* w = W_ih + (size_t)j * (size_t)in_dim; // row j
-            float s = b_ih[j];
-            for (int k = 0; k < in_dim; k++)
-                s += w[k] * x[k];
-            p[j] = s;
-        }
+    LstmLayer(const std::vector<float>& W_ih, const std::vector<float>& W_hh, const std::vector<float>& b_ih,
+              const std::vector<float>& b_hh, int in_dim, int H) {
+        ih.reset(W_ih.data(), b_ih.data(), 4 * H, in_dim);
+        hh.reset(W_hh.data(), b_hh.data(), 4 * H, H);
     }
 
-    std::vector<float> h(H, 0.0f);
-    std::vector<float> c(H, 0.0f);
-    std::vector<float> pre(H4);
-    for (int t = 0; t < T; t++) {
-        const float* p = proj.data() + (size_t)t * (size_t)H4;
-        // pre = proj_x[t] + (W_hh @ h + b_hh)
-        for (int j = 0; j < H4; j++) {
-            const float* w = W_hh + (size_t)j * (size_t)H; // row j
-            float s = b_hh[j];
-            for (int k = 0; k < H; k++)
-                s += w[k] * h[k];
-            pre[j] = p[j] + s;
+    // `n` independent sequences of T steps on the calling thread: x and out (T, n, features). The windows of one step
+    // share the reading of the weights.
+    void run(const float* x, float* out, int T, int n) const {
+        const int H = hh.n_in, H4 = 4 * H;
+        std::vector<float> from_x((size_t)n * (size_t)H4), from_h(from_x.size()), c((size_t)n * (size_t)H, 0.0f);
+        const std::vector<float> zero(c.size(), 0.0f);
+        const float* h = zero.data();
+        for (int t = 0; t < T; t++) {
+            const float* xt = x + (size_t)t * (size_t)n * (size_t)ih.n_in;
+            core_packed_linear::run_blocks(ih, xt, ih.n_in, n, from_x.data(), H4, 0, ih.n_blocks);
+            core_packed_linear::run_blocks(hh, h, H, n, from_h.data(), H4, 0, hh.n_blocks);
+            float* ht = out + (size_t)t * (size_t)n * (size_t)H;
+            for (int i = 0; i < n; i++)
+                core_cpu_lstm::detail::step(from_x.data() + (size_t)i * H4, from_h.data() + (size_t)i * H4,
+                                            c.data() + (size_t)i * H, ht + (size_t)i * H, H, 0, H);
+            h = ht;
         }
-        const float* gi = pre.data() + 0 * H;
-        const float* gf = pre.data() + 1 * H;
-        const float* gg = pre.data() + 2 * H;
-        const float* go = pre.data() + 3 * H;
-        for (int k = 0; k < H; k++) {
-            const float i_t = sigmoidf(gi[k]);
-            const float f_t = sigmoidf(gf[k]);
-            const float g_t = tanhf_local(gg[k]);
-            const float o_t = sigmoidf(go[k]);
-            c[k] = f_t * c[k] + i_t * g_t;
-            h[k] = o_t * tanhf_local(c[k]);
-        }
-        float* outr = out_th + (size_t)t * (size_t)H;
-        std::memcpy(outr, h.data(), (size_t)H * sizeof(float));
     }
-}
+};
 
 } // namespace
 
@@ -262,7 +229,7 @@ std::vector<float> compute_mel(const float* pcm_16k, int n_samples, int& T_out) 
 
 std::vector<float> compute_partial_embeds(const cb_ve_model& ve, ggml_backend_sched_t sched,
                                           std::vector<uint8_t>& compute_meta, const float* mel_tm, int T,
-                                          int& n_partials_out) {
+                                          int& n_partials_out, int n_threads) {
     (void)sched;
     (void)compute_meta; // VE LSTM runs purely on CPU — see file header.
     n_partials_out = 0;
@@ -308,28 +275,31 @@ std::vector<float> compute_partial_embeds(const cb_ve_model& ve, ggml_backend_sc
 
     std::vector<float> out_embeds((size_t)n_partials * (size_t)kEmbed, 0.0f);
 
-    // Buffers shared across partials (sized to layer 0 / layer 1+ output).
-    std::vector<float> layer_in((size_t)kPartialFrames * (size_t)kHidden);
-    std::vector<float> layer_out((size_t)kPartialFrames * (size_t)kHidden);
+    std::vector<LstmLayer> layers;
+    for (int l = 0; l < 3; l++)
+        layers.emplace_back(W_ih[l], W_hh[l], b_ih[l], b_hh[l], l == 0 ? kNMels : kHidden, kHidden);
+
+    // The partials do not depend on each other: every thread takes some of them and runs them side by side.
+    std::vector<float> last((size_t)n_partials * (size_t)kHidden); // h of the last step
+    core_parallel::for_each_chunk(n_partials, n_threads, [&](int begin, int end) {
+        const int n = end - begin;
+        std::vector<float> in((size_t)kPartialFrames * (size_t)n * (size_t)kNMels), out;
+        for (int t = 0; t < kPartialFrames; t++)
+            for (int p = begin; p < end; p++)
+                std::memcpy(in.data() + ((size_t)t * (size_t)n + (size_t)(p - begin)) * (size_t)kNMels,
+                            mel_use + (size_t)(p * step + t) * (size_t)kNMels, (size_t)kNMels * sizeof(float));
+        for (const LstmLayer& layer : layers) {
+            out.resize((size_t)kPartialFrames * (size_t)n * (size_t)kHidden);
+            layer.run(in.data(), out.data(), kPartialFrames, n);
+            std::swap(in, out);
+        }
+        std::memcpy(last.data() + (size_t)begin * (size_t)kHidden,
+                    in.data() + (size_t)(kPartialFrames - 1) * (size_t)n * (size_t)kHidden,
+                    (size_t)n * (size_t)kHidden * sizeof(float));
+    });
 
     for (int p = 0; p < n_partials; p++) {
-        const int t_start = p * step;
-        // mel slice: (kPartialFrames, kNMels) row-major.
-        const float* part_src = mel_use + (size_t)t_start * (size_t)kNMels;
-
-        // Layer 0: in_dim=kNMels=40, out=kHidden=256.
-        lstm_unidir_cpu(part_src, kPartialFrames, kNMels, kHidden, W_ih[0].data(), W_hh[0].data(), b_ih[0].data(),
-                        b_hh[0].data(), layer_out.data());
-        // Layers 1, 2: in_dim=out=kHidden=256, fed by previous layer's full
-        // (T, H) output.
-        for (int l = 1; l < 3; l++) {
-            std::swap(layer_in, layer_out);
-            lstm_unidir_cpu(layer_in.data(), kPartialFrames, kHidden, kHidden, W_ih[l].data(), W_hh[l].data(),
-                            b_ih[l].data(), b_hh[l].data(), layer_out.data());
-        }
-
-        // Take last timestep h[T-1, :] of the final layer.
-        const float* h_final = layer_out.data() + (size_t)(kPartialFrames - 1) * (size_t)kHidden;
+        const float* h_final = last.data() + (size_t)p * (size_t)kHidden;
 
         // Project: y = proj_w @ h_final + proj_b. proj_w is (out=256, in=256)
         // PyTorch row-major.
@@ -365,7 +335,7 @@ std::vector<float> compute_partial_embeds(const cb_ve_model& ve, ggml_backend_sc
 // ---------------------------------------------------------------------------
 
 bool compute_speaker_emb(const cb_ve_model& ve, ggml_backend_sched_t sched, std::vector<uint8_t>& compute_meta,
-                         const float* pcm_16k, int n_samples, float out_emb[256]) {
+                         const float* pcm_16k, int n_samples, float out_emb[256], int n_threads) {
     if (!out_emb || !pcm_16k || n_samples <= 0)
         return false;
     cb_ve_bench_stage _bs_total("speaker_emb_total");
@@ -377,7 +347,7 @@ bool compute_speaker_emb(const cb_ve_model& ve, ggml_backend_sched_t sched, std:
     }
 
     int n_partials = 0;
-    auto partials = compute_partial_embeds(ve, sched, compute_meta, mel.data(), T, n_partials);
+    auto partials = compute_partial_embeds(ve, sched, compute_meta, mel.data(), T, n_partials, n_threads);
     if (partials.empty() || n_partials <= 0) {
         return false;
     }

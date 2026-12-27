@@ -5699,6 +5699,7 @@ bool cv3_extract_native_runtime_voice(cosyvoice3_tts_context* ctx, const char* w
     if (native_tokens.empty())
         return false;
 
+    ctx->campplus.cache.n_threads = ctx->n_threads;
     std::vector<float> native_spk =
         chatterbox_campplus::embed_speaker(ctx->campplus.model, ctx->campplus.cache, pcm16.data(), (int)pcm16.size(),
                                            /*stats_var_floor=*/0.0f, cosyvoice3_campp_tail());
@@ -5707,7 +5708,7 @@ bool cv3_extract_native_runtime_voice(cosyvoice3_tts_context* ctx, const char* w
 
     int native_t_ref_mel = 0;
     std::vector<float> native_ref_mel = chatterbox_campplus::compute_prompt_feat_24k(
-        pcm24.data(), (int)pcm24.size(), /*max_samples*/ 10 * 24000, native_t_ref_mel);
+        pcm24.data(), (int)pcm24.size(), /*max_samples*/ 10 * 24000, native_t_ref_mel, ctx->n_threads);
     if (native_ref_mel.empty() || native_t_ref_mel <= 0)
         return false;
 
@@ -6433,6 +6434,7 @@ extern "C" int cosyvoice3_tts_extract_spk_emb(struct cosyvoice3_tts_context* ctx
             return -1;
         if (sr != 16000)
             pcm = core_audio::resample_polyphase(pcm.data(), (int)pcm.size(), sr, 16000);
+        ctx->campplus.cache.n_threads = ctx->n_threads;
         auto emb =
             chatterbox_campplus::embed_speaker(ctx->campplus.model, ctx->campplus.cache, pcm.data(), (int)pcm.size(),
                                                /*stats_var_floor=*/0.0f, cosyvoice3_campp_tail());
@@ -6463,8 +6465,8 @@ extern "C" float* cosyvoice3_tts_extract_ref_mel(struct cosyvoice3_tts_context* 
         pcm = core_audio::resample_polyphase(pcm.data(), (int)pcm.size(), sr, 24000);
     }
     int T_mel = 0;
-    auto mel =
-        chatterbox_campplus::compute_prompt_feat_24k(pcm.data(), (int)pcm.size(), /*max_samples*/ 10 * 24000, T_mel);
+    auto mel = chatterbox_campplus::compute_prompt_feat_24k(pcm.data(), (int)pcm.size(), /*max_samples*/ 10 * 24000,
+                                                            T_mel, ctx->n_threads);
     if (mel.empty() || T_mel <= 0)
         return nullptr;
     float* out = (float*)malloc(mel.size() * sizeof(float));

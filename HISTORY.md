@@ -1,3 +1,34 @@
+## 2026-12-27 — Pokka-TTS, LFM3-Audio and Zonos: three slow loops less
+
+- Pokka-TTS and LFM3-Audio turned every frame of their spectrum into samples with a double loop over 960 and 1280 points. With the
+  fast transform of `core/istft.h`, a frame takes 0.036 instead of 1.0 ms and 0.044 instead of 1.8 ms on one thread. A second of
+  speech has 100 and 75 frames. The samples differ by 3e-9 of 0.15 before they are rounded to 32 bits.
+- Zonos multiplied each row of its prompt by a matrix of 2048 x 2048 in a plain loop on one thread: 144 ms for 60 rows, twice per
+  text. Now 17 ms, with the same bits.
+- Measured one by one with random input; these three models were not run as a whole.
+
+## 2026-12-27 — A new voice for five models: the encoders 30 times as fast on a CPU
+
+What Chatterbox computes from 10 s of a reference recording, 4 vCPUs with AVX-512:
+
+| Step | before | now |
+|---|---:|---:|
+| Speaker vector (CAM++) | 2927 ms | 34 ms |
+| Voice encoder (LSTM) | 1121 ms | 68 ms |
+| Mel spectrogram of the prompt | 119 ms | 26 ms |
+| Prompt of the text model (every text) | 288 ms | 21 ms |
+| Speech tokens | 0.1 s | unchanged |
+
+- CosyVoice 3, Confucius4-TTS, FireRedTTS 3 and dots.tts use the same CAM++. These steps always run on the CPU, so they are faster
+  with a GPU too.
+- CAM++: the tiles of `core/cpu_packed_conv1d.h` and `core/cpu_conv2d_op.h` (which now takes another stride from row to row) with the
+  channels of a frame next to each other, on all threads. The batch norms are part of the weights. The mask of a CAM layer is the
+  same for 100 frames and is computed once for them. The first call packs the weights and takes 60 ms.
+- Voice encoder: its windows of 1.6 s do not depend on each other and are computed side by side.
+- The speaker vector differs by up to 1e-5 of values up to 2.7, the voice encoder by 4e-7 of 0.24. The mel spectrogram and the prompt
+  of the text model have the same bits. `tests/test-voice-encoders.cpp` compares both encoders with plain loops, without a model file.
+- Without tiles (`CRISPASR_PACKED_CONV=0`, the browser build), CAM++ runs the plain loops as before.
+
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
 Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table

@@ -1618,6 +1618,7 @@ extern "C" int fireredtts3_tts_set_voice_pcm(struct fireredtts3_tts_context* ctx
         return 1;
     }
     std::vector<float> pcm16 = core_audio::resample_polyphase(pcm24.data(), (int)pcm24.size(), ctx->ae_sr, 16000);
+    ctx->campp_rt.n_threads = ctx->params.n_threads;
     ctx->voice_spk = chatterbox_campplus::embed_speaker(ctx->campp, ctx->campp_rt, pcm16.data(), (int)pcm16.size(),
                                                         /*stats_var_floor=*/0.0f);
     if (ctx->voice_spk.size() != (size_t)ctx->spk_dim) {
