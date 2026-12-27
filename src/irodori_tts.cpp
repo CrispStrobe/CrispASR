@@ -1584,7 +1584,8 @@ int irodori_tts_set_codec_path(struct irodori_tts_context* ctx, const char* code
                 convs.push_back(blk.res[r].conv1_w);
             }
         }
-        ctx->dac_fc.bake(ctx->codec_backend, convs, on);
+        if (!ctx->dac_fc.use_cpu_ops(ctx->codec_backend, on))
+            ctx->dac_fc.bake(ctx->codec_backend, convs, on);
     }
 
     if (ctx->verbosity >= 1) {
@@ -2537,7 +2538,7 @@ static std::vector<float> decode_dac_window(irodori_tts_context* ctx, const floa
         h = ggml_cast(g, h, GGML_TYPE_F32);
     }
     if (dac.out_snake_alpha)
-        h = core_dac::snake(g, h, dac.out_snake_alpha);
+        h = core_dac::snake(g, h, dac.out_snake_alpha, fc);
     if (dac.out_conv_w) {
         h = core_dac::conv1d(g, h, dac.out_conv_w, dac.out_conv_b, 7, 1, fc);
         h = ggml_cast(g, h, GGML_TYPE_F32);

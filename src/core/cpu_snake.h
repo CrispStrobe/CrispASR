@@ -54,6 +54,19 @@ inline void snake_op(ggml_tensor* dst, const ggml_tensor* x, const ggml_tensor* 
         snake((const float*)x->data + t * n, a.data(), inv.data(), (float*)dst->data + t * n, n);
 }
 
+// y = x + sin^2(e^alpha x) / e^beta
+inline void snake_beta_op(ggml_tensor* dst, const ggml_tensor* x, const ggml_tensor* alpha, const ggml_tensor* beta,
+                          int ith, int nth, void*) {
+    const int64_t n = x->ne[0], rows = ggml_nrows(x);
+    std::vector<float> a = to_floats(alpha, n), inv = to_floats(beta, n);
+    for (int64_t c = 0; c < n; c++) {
+        a[c] = std::exp(a[c]);
+        inv[c] = std::exp(-inv[c]);
+    }
+    for (int64_t t = rows * ith / nth; t < rows * (ith + 1) / nth; t++)
+        snake((const float*)x->data + t * n, a.data(), inv.data(), (float*)dst->data + t * n, n);
+}
+
 constexpr int kTaps = 12;
 
 // y = the weighted sum of six rows
@@ -131,6 +144,16 @@ inline ggml_tensor* snake_alpha(ggml_context* ctx, ggml_tensor* x, ggml_tensor* 
     GGML_ASSERT((alpha->type == GGML_TYPE_F16 || alpha->type == GGML_TYPE_F32) && ggml_is_contiguous(alpha));
     GGML_ASSERT(ggml_nelements(alpha) == x->ne[0]);
     return ggml_map_custom2(ctx, x, alpha, detail::snake_op, GGML_N_TASKS_MAX, nullptr);
+}
+
+// x (C, T) F32; alpha, beta: C values, F16 or F32. As core_act::snake_beta.
+inline ggml_tensor* snake_beta(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta) {
+    GGML_ASSERT(x->type == GGML_TYPE_F32 && ggml_is_contiguous(x));
+    for (const ggml_tensor* t : {alpha, beta}) {
+        GGML_ASSERT((t->type == GGML_TYPE_F16 || t->type == GGML_TYPE_F32) && ggml_is_contiguous(t));
+        GGML_ASSERT(ggml_nelements(t) == x->ne[0]);
+    }
+    return ggml_map_custom3(ctx, x, alpha, beta, detail::snake_beta_op, GGML_N_TASKS_MAX, nullptr);
 }
 
 // Alias-free SnakeBeta of BigVGAN v2 (Activation1d) on x (C, T) F32: up 2x with 12 taps, x + sin^2(e^alpha x) / e^beta,

@@ -64,6 +64,33 @@ TEST_CASE("Snake op matches the graph of ggml nodes", "[unit][snake]") {
     ggml_free(g);
 }
 
+TEST_CASE("SnakeBeta op matches the graph of ggml nodes", "[unit][snake]") {
+    const int C = 13, T = 57;
+    ggml_context* g = ggml_init({(size_t)4 << 20, nullptr, false});
+    ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, C, T);
+    ggml_tensor* alpha = ggml_new_tensor_1d(g, GGML_TYPE_F32, C);
+    ggml_tensor* beta = ggml_new_tensor_1d(g, GGML_TYPE_F32, C);
+    std::mt19937 rng(9);
+    std::normal_distribution<float> nd;
+    for (ggml_tensor* t : {x, alpha, beta})
+        for (int64_t i = 0; i < ggml_nelements(t); i++)
+            ((float*)t->data)[i] = (t == x ? 5.0f : 1.0f) * nd(rng);
+    ggml_tensor* want = core_act::snake_beta(g, x, alpha, beta);
+    ggml_tensor* one = core_cpu_snake::snake_beta(g, x, alpha, beta);
+    ggml_cgraph* gf = ggml_new_graph(g);
+    ggml_build_forward_expand(gf, want);
+    ggml_build_forward_expand(gf, one);
+    core_cpu_backend::compute(g, gf, 3);
+    REQUIRE(ggml_are_same_shape(want, one));
+    for (int i = 0; i < C * T; i++) {
+        const float amplitude = std::exp(-((float*)beta->data)[i % C]);
+        CAPTURE(i, amplitude);
+        const float w = ((float*)want->data)[i];
+        REQUIRE(std::fabs(((float*)one->data)[i] - w) <= 1e-5f * amplitude + 1e-6f * std::fabs(w));
+    }
+    ggml_free(g);
+}
+
 TEST_CASE("Alias-free snake op: up 2x, SnakeBeta, down 2x", "[unit][snake]") {
     const bool centered = GENERATE(false, true);
     std::mt19937 rng(5);

@@ -999,7 +999,8 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     // ggml_conv_transpose_1d (which materialises a pure-copy im2col at audio
     // rate). Separate ctx+buffer; conv_t1_w_perm stays null when the gate is
     // off, and higgs_decode then keeps the crop path.
-    if (codec_decomp_enabled()) {
+    const bool cpu_ops = tok.fc.use_cpu_ops(tok.backend, codec_fastconv_enabled());
+    if (!cpu_ops && codec_decomp_enabled()) {
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;
         for (auto& blk : tok.dec_blocks) {
@@ -1018,7 +1019,7 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
 
     // FASTCONV (#254): pre-bake F32 decode conv kernels (shared core_dac helper) so
     // the per-graph F16→F32 cast disappears. env OMNIVOICE_CODEC_FASTCONV=0 skips it.
-    {
+    if (!cpu_ops) {
         std::vector<ggml_tensor*> convs = {tok.dec_conv1_w, tok.dec_conv2_w};
         for (auto& blk : tok.dec_blocks) {
             // Decomposition already owns an F32 permutation. Bake the crop
@@ -1292,9 +1293,11 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
         int stride = tok.upsampling_ratios[b];
 
         // Snake → ConvTranspose1d (baked-F32 kernel selects the direct _f32 CPU path)
-        h = core_dac::snake(ctx0, h, blk.snake_alpha);
+        h = core_dac::snake(ctx0, h, blk.snake_alpha, fc);
         int pad = (int)std::ceil((double)stride / 2.0);
-        if (blk.conv_t1_w_perm) {
+        if (ggml_tensor* up = fc->packed.conv_transpose1d(ctx0, h, blk.conv_t1_w, blk.conv_t1_b, stride, pad, pad)) {
+            h = up;
+        } else if (blk.conv_t1_w_perm) {
             // Decomposed upsampler: mul_mat + col2im_1d, no audio-rate im2col copy.
             h = core_convt::convt1d_decomp(ctx0, h, blk.conv_t1_w_perm, blk.conv_t1_b, stride,
                                            (int)blk.conv_t1_w->ne[0], pad, pad);
@@ -1305,9 +1308,9 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
         // 3 ResidualUnits (d=1, 3, 9)
         for (int r = 0; r < 3; r++) {
             auto& ru = blk.res[r];
-            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha);
+            ggml_tensor* y = core_dac::snake(ctx0, h, ru.snake1_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv1_w, ru.conv1_b, 7, dilations[r], fc);
-            y = core_dac::snake(ctx0, y, ru.snake2_alpha);
+            y = core_dac::snake(ctx0, y, ru.snake2_alpha, fc);
             y = core_dac::conv1d(ctx0, y, ru.conv2_w, ru.conv2_b, 1, 1, fc); // k=1 → matmul
             h = ggml_add(ctx0, h, y);
         }
@@ -1315,7 +1318,7 @@ static std::vector<float> higgs_decode(omnivoice_context* ctx, const int32_t* co
     }
 
     // Final: Snake → Conv1d(32, 1, k=7) — no Tanh (HiggsAudio removes it)
-    h = core_dac::snake(ctx0, h, tok.dec_snake_alpha);
+    h = core_dac::snake(ctx0, h, tok.dec_snake_alpha, fc);
     h = core_dac::conv1d(ctx0, h, tok.dec_conv2_w, tok.dec_conv2_b, 7, 1, fc);
 
     // Output: (1, T_pcm) → flatten
