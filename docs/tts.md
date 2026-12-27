@@ -1502,6 +1502,10 @@ preset; the realtime `0.5B` flow is typically driven by a voice GGUF.
     --tts-output hello.wav
 ```
 
+The published Q4_K of the realtime model sometimes adds a short sound after the last
+word, because its language models are in `Q4_0`. `crispasr-quantize` avoids this now:
+make a new Q4_K from `vibevoice-realtime-0.5b-tts-f16.gguf` (894 MB, reads back like F16).
+
 The realtime backend preserves the beginning of the sigma-VAE decoder output.
 Older builds trimmed a fixed 100 ms warmup window, which could skip the clean
 first decoded chunk and create a click by starting on a later waveform peak.
@@ -1562,8 +1566,9 @@ fine-tune trained on natural speech recordings,
 `--backend kartoffel-orpheus-de-synthetic` for a 4-speaker variant
 with explicit emotion + outburst control (`Martin - Sad: Oh, ich
 bin so traurig.`), or `--backend lex-au-orpheus-de` for lex-au's
-German Q8_0 mirror. All three reuse the same orpheus runtime + SNAC
-codec.
+German Q8_0 mirror (`--voice jana`, `thomas` or `max`). All three reuse
+the same orpheus runtime + SNAC codec. GGUFs that llama.cpp made from an
+Orpheus fine-tune load too, as that mirror is one.
 
 ## Chatterbox — flow-matching TTS, voice cloning + multilingual
 

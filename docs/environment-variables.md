@@ -96,8 +96,9 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori) as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC and IndexTTS's vocoder as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
+| `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA and VibeVoice TTS read the F16 matrices of their flow and prediction heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B) and halve the time of the head. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |
 | `CRISPASR_IGNORE_CPU_ISA` | `=1` exactly (no other value works) continues past the startup build-vs-host CPU instruction-set check (#380) instead of exiting; the process will SIGILL at the first compute op the CPU can't run. |
@@ -1304,6 +1305,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Orpheus
 
+- `CRISPASR_LLAMA3_ROPE` — `0` leaves out the RoPE scaling of Llama 3.2 in Orpheus and TADA,
+  as they ran until December 2026. For comparisons.
 - `CRISPASR_ORPHEUS_BENCH`
 - `CRISPASR_ORPHEUS_BUCKET`
 - `CRISPASR_ORPHEUS_DEBUG`
@@ -1619,6 +1622,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_TADA_QUANT_ALL`
 - `CRISPASR_TADA_REPETITION_PENALTY`
 - `CRISPASR_TADA_SCORER`
+- `CRISPASR_TADA_TALKER_PAIR` — `0` runs the two passes of classifier-free guidance one after the other on a CPU,
+  instead of reading every matrix once for both
 - `CRISPASR_TADA_TALKER_TIMING`
 - `CRISPASR_TADA_TEMPERATURE`
 - `CRISPASR_TADA_TOP_K`

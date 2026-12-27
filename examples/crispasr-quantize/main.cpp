@@ -514,14 +514,16 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // pred.*, at_conn.*, se_conn.*, tts_eos.*, tts_types.* — at source precision
     // (all small: q8_0 grows ~40 MB, q4_k ~75 MB). The VAE decoder (at_dec.*,
     // st_dec.*) is deliberately NOT protected: it is a large deterministic
-    // renderer, it commonly runs on CPU (VIBEVOICE_VAE_BACKEND), and the
-    // published q4_k that quantizes it round-trips ASR perfectly — protecting it
-    // would nearly double the q4_k size (its whole point is to be small) for no
-    // quality gain and without touching the music-onset cause. Force full quant
-    // with CRISPASR_VIBEVOICE_QUANT_ALL=1.
+    // renderer, it commonly runs on CPU (VIBEVOICE_VAE_BACKEND), and protecting
+    // it would nearly double the q4_k size without touching the music-onset
+    // cause. Only its small later stages have a floor of Q8_0 (see
+    // vibevoice_q8_floor). Force full quant with CRISPASR_VIBEVOICE_QUANT_ALL=1.
     const bool is_vibevoice = (arch.find("vibevoice") != std::string::npos);
     const char* env_vv_all = std::getenv("CRISPASR_VIBEVOICE_QUANT_ALL");
     const bool vibevoice_quant_all = is_vibevoice && env_vv_all && *env_vv_all && *env_vv_all != '0';
+    const ggml_tensor* vibevoice_lm_ffn =
+        is_vibevoice ? ggml_get_tensor(ctx_in_ggml, "lm.layers.0.ffn.up.weight") : nullptr;
+    const bool vibevoice_narrow_lm = vibevoice_lm_ffn && vibevoice_lm_ffn->ne[0] % ggml_blck_size(GGML_TYPE_Q4_K) != 0;
     bool vibevoice_asr_streaming = false;
     if (const int key = gguf_find_key(ctx_in, "vibevoice.asr_streaming"); key >= 0)
         vibevoice_asr_streaming = gguf_get_val_u32(ctx_in, key) != 0;
@@ -1463,6 +1465,20 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         if (chatterbox_q8_floor && should_quantize && ggml_is_quantized(target_types[i]) &&
             target_types[i] != GGML_TYPE_Q8_0) {
             target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+        }
+
+        // VibeVoice TTS: two floors of Q8_0, each read back with ASR or compared by samples (Realtime 0.5B, as q4_k).
+        // The language models of Realtime 0.5B are 896 wide, which no K-quant tiles. In Q4_0, with only ffn.down in
+        // Q4_K, the end-of-speech score stays just below its threshold: 21 errors in 660 words, 12 with those Q4_0
+        // matrices in Q8_0, 5 with all of them, 7 in F16.
+        // Stages 1 to 6 of the acoustic decoder are 17 MB more in Q8_0; its audio is then 26 instead of 21 dB from F16.
+        const bool vibevoice_q8_floor =
+            is_vibevoice && !vibevoice_quant_all &&
+            ((vibevoice_narrow_lm && (sname.find("lm.layers.") == 0 || sname.find("tts_lm.layers.") == 0)) ||
+             (sname.find("at_dec.s.") == 0 && sname.find("at_dec.s.0.") != 0));
+        if (vibevoice_q8_floor && should_quantize && ggml_is_quantized(target_types[i]) &&
+            ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) {
+            target_types[i] = GGML_TYPE_Q8_0;
         }
 
         // FastConformer conv pointwise Q8_0 floor: sub-8-bit quants are both

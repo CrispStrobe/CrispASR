@@ -24,11 +24,11 @@ struct shape {
 } // namespace
 
 TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both ends", "[unit][core][cpu_conv1d_op]") {
-    // C_out 48 fills whole tiles, 40 and 20 use narrower vectors, 1 and 29 fall back; T shorter than the kernel's reach
-    for (const shape s : {shape{7, 80, 48, 50, 1, true}, shape{11, 16, 40, 200, 5, true}, shape{3, 32, 20, 33, 3, false},
-                          shape{1, 24, 16, 17, 1, true}, shape{11, 8, 16, 9, 5, true}, shape{7, 16, 1, 64, 1, false},
-                          shape{3, 12, 29, 21, 1, true}, shape{7, 48, 1, 1500, 1, true},
-                          shape{5, 8, 3, 3, 9, true}})
+    // C_out 48 fills whole tiles, 40 and 20 use narrower vectors, 1 and 29 fill them with zeros; T shorter than the kernel's reach
+    for (const shape s : {shape{7, 80, 48, 50, 1, true}, shape{11, 16, 40, 200, 5, true},
+                          shape{3, 32, 20, 33, 3, false}, shape{1, 24, 16, 17, 1, true}, shape{11, 8, 16, 9, 5, true},
+                          shape{7, 16, 1, 64, 1, false}, shape{3, 12, 29, 21, 1, true}, shape{7, 48, 1, 1500, 1, true},
+                          shape{7, 13, 1, 5, 1, true}, shape{5, 8, 3, 3, 9, true}})
         for (const int threads : {1, 3}) {
             INFO("K " << s.K << " C " << s.C_in << "->" << s.C_out << " T " << s.T << " d " << s.dilation << " threads "
                       << threads);
@@ -58,8 +58,10 @@ TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both 
                 ggml_context* g = ggml_init({ggml_tensor_overhead() * 64 + ggml_graph_overhead(), nullptr, true});
                 ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, s.C_in, s.T);
                 ggml_set_input(x);
-                ggml_tensor* y = convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
-                CHECK((y->op == GGML_OP_CUSTOM) == convs.usable()); // any number of output channels
+                const bool mono = s.C_out == 1 && s.dilation == 1;
+                ggml_tensor* y = mono ? convs.conv1d_mono(g, x, w, b, (s.K - 1) / 2)
+                                      : convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
+                CHECK((y->op == GGML_OP_CUSTOM) == (mono ? packed : convs.usable())); // any number of output channels
                 REQUIRE(y->ne[0] == s.C_out);
                 REQUIRE(y->ne[1] == s.T);
                 ggml_cgraph* gf = ggml_new_graph(g);
@@ -142,9 +144,12 @@ TEST_CASE("packed transposed conv op: values of ggml_conv_transpose_1d", "[unit]
     std::mt19937 rng(6);
     std::normal_distribution<float> d;
     // K a multiple of the stride or not, below it, one frame; crops as in DAC, causal and none
-    for (const auto [K, C_in, C_out, T, stride, left, right] :
-         {std::array{16, 24, 16, 37, 8, 4, 4}, {4, 48, 24, 200, 2, 1, 1}, {10, 8, 16, 21, 5, 3, 3}, {7, 8, 16, 5, 3, 0, 4},
-          {16, 12, 8, 1, 8, 0, 0}, {3, 8, 8, 19, 4, 1, 0}})
+    for (const auto [K, C_in, C_out, T, stride, left, right] : {std::array{16, 24, 16, 37, 8, 4, 4},
+                                                                {4, 48, 24, 200, 2, 1, 1},
+                                                                {10, 8, 16, 21, 5, 3, 3},
+                                                                {7, 8, 16, 5, 3, 0, 4},
+                                                                {16, 12, 8, 1, 8, 0, 0},
+                                                                {3, 8, 8, 19, 4, 1, 0}})
         for (const int threads : {1, 4}) {
             CAPTURE(K, C_in, C_out, T, stride, left, right, threads);
             ggml_backend_t cpu = core_cpu_backend::init(threads);
