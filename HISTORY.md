@@ -1,3 +1,18 @@
+## 2026-12-27 — The read-back check gives the recognizer some silence; Ark-TTS is fine in Q4_K
+
+All 6 errors of Ark-TTS in 440 English words were an extra word at the end of a clip. Qwen3-ASR hears none of them: Parakeet
+v3 makes them up when the audio ends with the last word. `tools/tts_asr_roundtrip.py` now puts half a second of silence
+before the clip and a second behind it, in a copy for the recognizer only.
+
+| Ark-TTS, errors | Q4_K | Q8_0 |
+|---|---:|---:|
+| English, 2 seeds, 220 words, clip as it is | 3 | 3 |
+| the same clips with silence | 0 | 0 |
+| German, 1 seed, 102 words, with the check as it was | 1 | 2 |
+
+"Q4_K" is a misnomer here, too: 166 of the 235 MB of quantized weights are Q4_0, because the rows of 896 fit no K-quant. Unlike
+with VibeVoice and Moonshine it cannot be heard, so the default stays.
+
 ## 2026-12-27 — The runner queue: less compiling, the same tests
 
 From noon of 26 December to the afternoon of the 27th the finished jobs of this repository took 4,509 runner minutes. A

@@ -20254,4 +20254,6 @@ compare the pattern with the original's. The same pattern on eight versions says
 input. (3) Apply it to the defect only. Silence around every clip changes good transcripts and wins nothing on
 average. (4) A second attempt also hears "Uh" in noise. Measure it on recordings without speech and let the
 decoder's confidence decide. (5) A read-back with a recognizer that can fall silent needs a second recognizer before
-the speech is blamed.
+the speech is blamed. (6) The same model adds a word when a clip ends right after the last one: "and", "said" or "but"
+at a confidence of 0.4 to 0.8, in 6 of 24 clips of Ark-TTS and 1 of 180 decodes of real recordings. A second of silence behind the
+clip removes all six. If all errors of a voice are at the same place, suspect the measurement.
