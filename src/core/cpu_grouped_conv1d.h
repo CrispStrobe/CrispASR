@@ -23,7 +23,7 @@ struct PackedGroupedConv1d {
     // CPU or the width of a group has no tiles; the caller keeps its own loops then.
     bool reset(const float* weights, const float* bias, int K, int C, int n_groups, int left_zeros, int n_threads = 1) {
         groups.clear();
-        if (n_groups <= 0 || C % n_groups || resolve_isa(best_isa(), C / n_groups) == Isa::scalar)
+        if (n_groups <= 0 || C % n_groups || resolve_isa(conv_isa(), C / n_groups) == Isa::scalar)
             return false;
         channels = C;
         per_group = C / n_groups;

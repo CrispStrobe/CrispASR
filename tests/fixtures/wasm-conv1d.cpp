@@ -1,8 +1,10 @@
 // The convolution tiles of core/cpu_packed_conv1d.h in the browser build against its plain loop: the same bits, for
 // every leftover number of frames and channel blocks, at the edges, and in parts. Run by tests/wasm-ci.sh.
 
+#include "core/cpu_grouped_conv1d.h"
 #include "core/cpu_packed_conv1d.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -50,6 +52,37 @@ int main() {
                                 printf("K %d d %d C %d->%d T %d differs\n", kernel, dilation, c_in, c_out, frames);
                         }
                     }
+    // In groups, as in wav2vec 2.0, and asking for more threads than this build has
+    for (int groups : {1, 4, 16}) {
+        const int C = 64, G = C / groups, K = 5, T = 20, left = 2;
+        std::vector<float> weights((size_t)C * G * K), x((size_t)T * C), y(x.size());
+        for (size_t i = 0; i < weights.size(); i++)
+            weights[i] = std::sin(1.7f * i + 0.3f);
+        for (size_t i = 0; i < x.size(); i++)
+            x[i] = std::cos(0.9f * i);
+        PackedGroupedConv1d conv;
+        cases++;
+        if (!conv.reset(weights.data(), nullptr, K, C, groups, left, 3)) {
+            printf("%d groups: no tiles\n", groups);
+            failed++;
+            continue;
+        }
+        conv.run_rows(x.data(), y.data(), T, 0, T);
+        float worst = 0;
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < C; c++) {
+                double want = 0;
+                for (int i = 0; i < G; i++)
+                    for (int k = 0; k < K; k++)
+                        if (const int from = t + k - left; from >= 0 && from < T)
+                            want += (double)x[(size_t)from * C + c / G * G + i] * weights[((size_t)c * G + i) * K + k];
+                worst = std::max(worst, std::fabs(y[(size_t)t * C + c] - (float)want));
+            }
+        if (!(worst < 1e-3f)) {
+            printf("%d groups differ by %g\n", groups, worst);
+            failed++;
+        }
+    }
     printf("%d convolutions, %d failed\n", cases, failed);
     return failed != 0;
 }

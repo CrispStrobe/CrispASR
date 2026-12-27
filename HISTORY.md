@@ -272,6 +272,9 @@ channels by 3 frames. The weights are unpacked for 12 channels at a time, so no 
 - `tests/fixtures/wasm-conv1d.cpp` compares the tiles with the plain loop bit by bit, in the browser build's CI.
 - Not run: the other models with these convolutions (Piper, FastPitch, MeloTTS, BananaMind, SpeechT5, OpenVoice, F5,
   wav2vec2 and HuBERT), threads, a real browser.
+- Together with the grouped, transposed and strided convolutions of `PackedConvs`, which now use these tiles in the browser too, all
+  429 checks of `test-cpu-conv1d-op` pass in WebAssembly. They found that grouped ones were accepted but not packed, and that
+  `core/parallel_for.h` started threads in the build that has none. Both are fixed; `tests/wasm-ci.sh` checks groups now.
 
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 

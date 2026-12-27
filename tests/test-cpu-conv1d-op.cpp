@@ -139,7 +139,7 @@ TEST_CASE("packed conv op with a stride: values of ggml_conv_1d", "[unit][core][
 }
 
 TEST_CASE("packed transposed conv op: values of ggml_conv_transpose_1d", "[unit][core][cpu_conv1d_op]") {
-    if (core_cpu_conv1d::best_isa() == core_cpu_conv1d::Isa::scalar)
+    if (core_cpu_conv1d::conv_isa() == core_cpu_conv1d::Isa::scalar)
         SKIP("no SIMD tiles for this CPU");
     std::mt19937 rng(6);
     std::normal_distribution<float> d;
@@ -241,7 +241,7 @@ TEST_CASE("packed conv op, causal: the first frames of ggml_conv_1d with all zer
 }
 
 TEST_CASE("packed grouped convolution: values of the loops, any split of the frames", "[unit][core][cpu_conv1d_op]") {
-    if (core_cpu_conv1d::best_isa() == core_cpu_conv1d::Isa::scalar)
+    if (core_cpu_conv1d::conv_isa() == core_cpu_conv1d::Isa::scalar)
         return;
     std::mt19937 rng(4);
     std::normal_distribution<float> d;
