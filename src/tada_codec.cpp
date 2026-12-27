@@ -400,8 +400,7 @@ static ggml_tensor* wn_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& c
     const int T = (int)x->ne[1];
     const int p = dilation * (K - 1) / 2;
     if (convs.on_cpu)
-        return Cout == 1 && dilation == 1 ? convs.conv1d_mono(ctx, x, w, wn.b, p)
-                                          : convs.conv1d(ctx, x, w, wn.b, p, dilation);
+        return convs.conv1d(ctx, x, w, wn.b, p, dilation);
 
     // ggml_conv_1d expects input (T, C_in) and weight (K, C_in, C_out)
     ggml_tensor* xt = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C_in)

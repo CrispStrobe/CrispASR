@@ -24,11 +24,12 @@ struct shape {
 } // namespace
 
 TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both ends", "[unit][core][cpu_conv1d_op]") {
-    // C_out 48 fills whole tiles, 40 and 20 use narrower vectors, 1 and 29 fill them with zeros; T shorter than the kernel's reach
+    // C_out 48 fills whole tiles, 40 and 20 use narrower vectors, 29 uses part of one, 1 is a
+    // dot product unless dilated; T shorter than the kernel's reach
     for (const shape s : {shape{7, 80, 48, 50, 1, true}, shape{11, 16, 40, 200, 5, true},
                           shape{3, 32, 20, 33, 3, false}, shape{1, 24, 16, 17, 1, true}, shape{11, 8, 16, 9, 5, true},
                           shape{7, 16, 1, 64, 1, false}, shape{3, 12, 29, 21, 1, true}, shape{7, 48, 1, 1500, 1, true},
-                          shape{7, 13, 1, 5, 1, true}, shape{5, 8, 3, 3, 9, true}})
+                          shape{5, 8, 3, 3, 9, true}, shape{7, 13, 1, 5, 1, true}, shape{7, 13, 1, 50, 3, true}})
         for (const int threads : {1, 3}) {
             INFO("K " << s.K << " C " << s.C_in << "->" << s.C_out << " T " << s.T << " d " << s.dilation << " threads "
                       << threads);
@@ -58,10 +59,8 @@ TEST_CASE("packed conv op: values of ggml_conv_1d, any threads, padding at both 
                 ggml_context* g = ggml_init({ggml_tensor_overhead() * 64 + ggml_graph_overhead(), nullptr, true});
                 ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, s.C_in, s.T);
                 ggml_set_input(x);
-                const bool mono = s.C_out == 1 && s.dilation == 1;
-                ggml_tensor* y = mono ? convs.conv1d_mono(g, x, w, b, (s.K - 1) / 2)
-                                      : convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
-                CHECK((y->op == GGML_OP_CUSTOM) == (mono ? packed : convs.usable())); // any number of output channels
+                ggml_tensor* y = convs.conv1d(g, x, w, b, (s.K - 1) * s.dilation / 2, s.dilation);
+                CHECK((y->op == GGML_OP_CUSTOM) == convs.usable()); // any number of output channels
                 REQUIRE(y->ne[0] == s.C_out);
                 REQUIRE(y->ne[1] == s.T);
                 ggml_cgraph* gf = ggml_new_graph(g);

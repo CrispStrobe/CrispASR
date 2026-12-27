@@ -15,6 +15,29 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
   both. Whole models ran in Node only.
 
+## 2026-12-27 — RVC, IndexTTS's vocoder and dots.tts on a CPU
+
+4 vCPUs with AVX-512 and AMX:
+
+| | before | after |
+|---|---|---|
+| RVC (F32), 10 s of audio | 8.0 s, 1940 MB | 3.9 s, 510 MB |
+| IndexTTS, the vocoder, 4.3 s of audio | 2.1 s, 545 MB | 0.8 s, 806 MB |
+| IndexTTS, the vocoder, 21.3 s | 10.0 s, 1112 MB | 4.3 s, 1021 MB |
+| dots.tts Q4_K, 4.0 s of speech, the whole command | 31.9 s, 2884 MB | 26.5 s, 3255 MB |
+
+- All three vocoders run on the tiles of `core/cpu_conv1d_op.h`. New there: `conv1d_causal`, with zeros in front only.
+- RVC's text encoder: `core_cpu_relpos::clipped_attention` takes a table of learned vectors for the values as well. Its graphs
+  reserved 1 GB and 512 MB for tensor headers that need less than one. All 48 stages of `crispasr-diff rvc` pass.
+- dots.tts: three quarters of the time is the flow, F16 matrices times ten rows for each of the two guidance arms. ggml multiplies
+  the arms one after the other; as twenty rows of one product they take a fifth less time, with the same samples.
+- Samples: RVC within 3.4e-6, IndexTTS's vocoder within 6.5e-6, dots.tts within 3 of 32,768. The memory that IndexTTS (short
+  texts) and dots.tts need in addition is the packed weights. `CRISPASR_PACKED_CONV=0` keeps ggml's operations.
+- IndexTTS was measured on its vocoder alone with random input, not on speech.
+- No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
+  clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
+  dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
+
 ## 2026-12-26 — Sidon on a CPU: attention and depthwise convolutions without copies
 
 60 s of audio, Q8_0, 4 vCPUs with AVX-512 and AMX: 27.6 -> 19.8 s, 2087 -> ~910 MB. MT-Sidon, one pass for two speakers over
@@ -91,8 +114,8 @@ Four vCPUs with AVX-512. Realtime 0.5B Q4_K, a text of 101 words (33 s of speech
 models are 896 wide, which no K-quant tiles, so `crispasr-quantize` fell back to `Q4_0`; the end-of-speech score then
 stays just below its threshold. Errors in 660 words (six seeds): F16 7, the published Q4_K 20 and 21, language models in
 Q8_0 5. `crispasr-quantize` now makes that file: 894 instead of 699 MB, 18.0 s for the text above. Stages 1 to 6 of the
-decoder are in Q8_0 too, 17 MB that bring the audio from 21 to 26 dB of F16's. **The file on Hugging Face is still the
-old one**; the published `q8_0` was not tested.
+decoder are in Q8_0 too, 17 MB that bring the audio from 21 to 26 dB of F16's. The file on Hugging
+Face was replaced on 2026-12-27 (revision `e4a61f3b`); the published `q8_0` was not tested.
 
 Read back: 1.5B 6 errors in 220 words, 6 before. Not run: 1.5B with a reference voice, 7B, the voices other than Emma,
 any GPU.

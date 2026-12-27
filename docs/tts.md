@@ -62,7 +62,7 @@ can reduce speech quality.
 | **`moss-voicegenerator`** | [MOSS-VoiceGenerator](https://huggingface.co/OpenMOSS-Team/MOSS-VoiceGenerator) (1.7B, Apache-2.0, Chinese and English): makes up a voice from a description, `--instruct "Hearty tavern owner, deep and slightly gruff"`. Runs in the `moss-tts` backend with the same codec. Each run picks another voice for the same description; `--seed` repeats one. To keep a voice, save a clip and clone it with another backend. | No (described) | ~4.2 GB F16 + ~3.5 GB codec via `-m auto` |
 | **`moss-tts-local`** | MOSS-TTS-Local-Transformer-v1.5 (MossTTSLocal, 4B): Qwen3-4B backbone + a 1-layer local/depth transformer that autoregressively emits 12 RVQ codebooks per frame (RQ-Transformer; no delay pattern), decoded to 48 kHz stereo by MOSS-Audio-Tokenizer-v2 (downmixed to mono). Needs the codec companion (`--codec-model`, or auto-downloaded/sibling). | `--voice ref.wav --i-have-rights` (needs the encoder-carrying codec, `--codec-model moss-tts-local-v1.5-codec-enc.gguf`; the plain `-codec.gguf` is decode-only and falls back to the default voice) | ~9.1 GB F16 backbone + ~2.1 GB codec via `-m auto` (F16 is the reliable target; 2 of 32 test takes did not stop by themselves, which is how the model itself behaves, so cap long runs with `--tts-max-speech-tokens`. Since a fix of 2026-12-24 the Q8_0 (5.7 GB) and Q4_K (3.9 GB) files read long texts to the end with nearly as few word errors, pass one with `-m`) |
 | **`omnivoice`** | 600+ languages, selected with `-l` / `-tl` (or `"language"` on `/v1/audio/speech`) — see the language note below. Qwen3-0.6B backbone with masked iterative 8-codebook TTS (SoundStorm-style). Zero-shot voice cloning from reference audio. Supports finetunes (omnivoice-singing). | Yes (`--voice <wav> --ref-text "..."`) | ~1.2 GB F16 + ~400 MB tokenizer |
-| [`vibevoice-tts`](#vibevoice--realtime-streaming-tts) | Lowest-latency streaming TTS, designed for realtime. | Preset voice packs | ~636 MB via `-m auto` |
+| [`vibevoice-tts`](#vibevoice--realtime-streaming-tts) | Lowest-latency streaming TTS, designed for realtime. | Preset voice packs | ~894 MB via `-m auto` |
 | [`vibevoice-1.5b`](#vibevoice-15b--base-tts-with-wav-cloning) | Base VibeVoice TTS model with WAV cloning. | Yes (`CRISPASR_VIBEVOICE_VOICE_AUDIO=<wav>` or `--voice <wav>`) | ~1.6 GB via `-m auto` |
 | [`orpheus`](#orpheus--llama-32-3b--snac-codec) | Llama-3.2-3B talker + SNAC 24 kHz codec. 8 baked English speakers; expressive output. Greedy loops — pass `--temperature 0.6`. | Preset names via `--voice tara/leah/...` | ~3.5 GB via `-m auto` (talker Q8 + 26 MB SNAC) |
 | [`chatterbox`](#chatterbox--flow-matching-tts-voice-cloning--multilingual) | T3 AR + S3Gen flow-matching + HiFTGenerator. Built-in voice baked into the T3 GGUF; clones via a baked voice GGUF (see workflow below). EN/AR/DE variants share runtime. | Yes (`--voice <voice.gguf>`, baked from a WAV with `models/bake-chatterbox-voice-from-wav.py`) | ~880 MB via `-m auto` (T3 Q8 + S3Gen Q8) |
@@ -1494,7 +1494,7 @@ Lowest-latency TTS engine. Uses `--voice` for its voice prompt or
 preset; the realtime `0.5B` flow is typically driven by a voice GGUF.
 
 ```bash
-# First run downloads ~636 MB to ~/.cache/crispasr/ (Q4_K talker + emma
+# First run downloads ~894 MB to ~/.cache/crispasr/ (Q4_K talker + emma
 # voice from cstr/vibevoice-realtime-0.5b-GGUF), then runs from cache.
 ./build/bin/crispasr \
     --backend vibevoice-tts -m auto \
@@ -1502,9 +1502,9 @@ preset; the realtime `0.5B` flow is typically driven by a voice GGUF.
     --tts-output hello.wav
 ```
 
-The published Q4_K of the realtime model sometimes adds a short sound after the last
-word, because its language models are in `Q4_0`. `crispasr-quantize` avoids this now:
-make a new Q4_K from `vibevoice-realtime-0.5b-tts-f16.gguf` (894 MB, reads back like F16).
+The Q4_K of the realtime model was replaced on 2026-12-27 (894 MB). Files of 699 MB from
+before often add a short sound after the last word: delete such a file from the cache to
+fetch the new one.
 
 The realtime backend preserves the beginning of the sigma-VAE decoder output.
 Older builds trimmed a fixed 100 ms warmup window, which could skip the clean

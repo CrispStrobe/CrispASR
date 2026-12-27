@@ -46,30 +46,6 @@ public:
         return b ? ggml_add(g, y, b) : y;
     }
 
-    // conv1d() to one output channel, as at the end of a vocoder: (1, T). The K frames under the kernel are one row of
-    // (C_in, T), so an output is one dot product. ggml writes the input out K times for it.
-    ggml_tensor* conv1d_mono(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad) {
-        if (!on_cpu || !enabled() || x->type != GGML_TYPE_F32 || !ggml_is_matrix(x) || x->ne[0] != w->ne[1] ||
-            w->ne[2] != 1 || 2 * pad != w->ne[0] - 1)
-            return conv1d(g, x, w, b, pad);
-        if (!ggml_is_contiguous(x))
-            x = ggml_cont(g, x);
-        std::unique_ptr<Mono>& c = mono_[std::make_pair(w, b)];
-        if (!c) {
-            const int64_t K = w->ne[0], C = w->ne[1];
-            const std::vector<float> weights = core_cpu::to_f32(w);
-            c.reset(new Mono);
-            c->pad = pad;
-            c->bias = b ? core_cpu::to_f32(b)[0] : 0.0f;
-            c->weights.resize((size_t)(K * C));
-            for (int64_t i = 0; i < C; i++)
-                for (int64_t k = 0; k < K; k++)
-                    c->weights[(size_t)(k * C + i)] = weights[(size_t)(i * K + k)];
-        }
-        ggml_tensor* args[] = {x};
-        return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX, c.get());
-    }
-
     // Only zeros in front, so that no output frame depends on later ones: (C_out, T), or null without tiles.
     ggml_tensor* conv1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
         return tiled(g, x, w, b, (int)(w->ne[0] - 1) * dilation, dilation);
@@ -149,6 +125,12 @@ public:
     }
 
 private:
+    struct Mono {
+        std::vector<float> weights; // C_in values of the first frame, then of the next
+        float bias = 0.0f;
+        int64_t pad = 0; // zeros in front
+    };
+
     // `left` zeros in front and as many frames out as in, or null
     ggml_tensor* tiled(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int left, int dilation) {
         if (!usable() || x->type != GGML_TYPE_F32 || x->ne[2] != 1 || x->ne[3] != 1 || x->ne[0] != w->ne[1])
@@ -156,6 +138,9 @@ private:
         if (!ggml_is_contiguous(x))
             x = ggml_cont(g, x);
         ggml_tensor* args[] = {x};
+        if (w->ne[2] == 1 && dilation == 1)
+            return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
+                                  mono(w, b, left));
         const bool fits = resolve_isa(best_isa(), (int)w->ne[2]) != Isa::scalar;
         return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
                               GGML_N_TASKS_MAX, packed(w, b, left, dilation));
@@ -176,6 +161,24 @@ private:
             c.reset(new PackedConv1d);
             c->reset(weights.data(), b ? bias.data() : nullptr, (int)w->ne[0], (int)w->ne[1], C_out, dilation, pad);
             c->use_fused();
+        }
+        return c.get();
+    }
+
+    // One output channel, as at the end of a vocoder: the K frames under the kernel are one row of (C_in, T), so an
+    // output is one dot product.
+    Mono* mono(ggml_tensor* w, ggml_tensor* b, int left) {
+        std::unique_ptr<Mono>& c = mono_[std::make_tuple(w, b, left)];
+        if (!c) {
+            const int64_t K = w->ne[0], C = w->ne[1];
+            const std::vector<float> weights = core_cpu::to_f32(w);
+            c.reset(new Mono);
+            c->pad = left;
+            c->bias = b ? core_cpu::to_f32(b)[0] : 0.0f;
+            c->weights.resize((size_t)(K * C));
+            for (int64_t i = 0; i < C; i++)
+                for (int64_t k = 0; k < K; k++)
+                    c->weights[(size_t)(k * C + i)] = weights[(size_t)(i * K + k)];
         }
         return c.get();
     }
@@ -206,12 +209,6 @@ private:
                             (size_t)C_out * sizeof(float));
         }
     }
-
-    struct Mono {
-        std::vector<float> weights; // C_in values of the first frame, then of the next
-        float bias = 0.0f;
-        int64_t pad = 0;
-    };
 
     static void compute_mono(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const Mono*>(userdata);
@@ -283,7 +280,7 @@ private:
     }
 
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int, int>, std::unique_ptr<PackedConv1d>> convs_;
-    std::map<std::pair<ggml_tensor*, ggml_tensor*>, std::unique_ptr<Mono>> mono_;
+    std::map<std::tuple<ggml_tensor*, ggml_tensor*, int>, std::unique_ptr<Mono>> mono_;
 };
 
 } // namespace core_cpu_conv1d
