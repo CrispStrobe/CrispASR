@@ -42,20 +42,9 @@ public:
     // b (C_out); returns (C_out, T'). On another backend, or if T' is not T, ggml's operations.
     ggml_tensor* conv1d(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad = 0,
                         int dilation = 1) {
-        if (2 * pad == (int)(w->ne[0] - 1) * dilation) { // T' = T
-#if defined(__wasm_simd128__)
-            // Memory is scarce in a browser: no packed copy of the weights stays.
-            if (usable() && x->type == GGML_TYPE_F32 && x->ne[2] == 1 && x->ne[3] == 1 && x->ne[0] == w->ne[1] &&
-                resolve_isa(conv_isa(), (int)w->ne[2]) != Isa::scalar && ggml_is_contiguous(w) &&
-                (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && (!b || b->type == GGML_TYPE_F32)) {
-                ggml_tensor* from[] = {ggml_is_contiguous(x) ? x : ggml_cont(g, x), w, b};
-                return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, from, b ? 3 : 2, compute_unpacked,
-                                      GGML_N_TASKS_MAX, (void*)(intptr_t)dilation);
-            }
-#endif
+        if (2 * pad == (int)(w->ne[0] - 1) * dilation) // T' = T
             if (ggml_tensor* y = tiled(g, x, w, b, pad, dilation))
                 return y;
-        }
         ggml_tensor* y = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, dilation);
         y = ggml_cont(g, ggml_transpose(g, y));
         return b ? ggml_add(g, y, b) : y;
@@ -190,6 +179,16 @@ private:
             return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
                                   mono(w, b, left));
         const bool fits = resolve_isa(conv_isa(), (int)w->ne[2]) != Isa::scalar;
+#if defined(__wasm_simd128__)
+        // Memory is scarce in a browser: no packed copy of the weights stays.
+        if (fits && (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) &&
+            (!b || b->type == GGML_TYPE_F32)) {
+            ggml_tensor* sizes = ggml_new_tensor_2d(g, GGML_TYPE_I8, dilation, left + 1); // only its sizes matter
+            ggml_tensor* from[] = {x, w, sizes, b};
+            return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, from, b ? 4 : 3, compute_unpacked,
+                                  GGML_N_TASKS_MAX, nullptr);
+        }
+#endif
         return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
                               GGML_N_TASKS_MAX, packed(w, b, left, dilation));
     }
@@ -304,6 +303,36 @@ private:
                                                                     (int)(T * ith / nth), (int)(T * (ith + 1) / nth));
     }
 
+#if defined(__wasm_simd128__)
+    // Packs the weights of one tile's channels at a time, right before it uses them.
+    static void compute_unpacked(ggml_tensor* dst, int ith, int nth, void*) {
+        const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[3];
+        const int dilation = (int)dst->src[2]->ne[0], left = (int)dst->src[2]->ne[1] - 1;
+        const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], T = (int)x->ne[1];
+        constexpr int step = 4 * detail::WasmTile::blocks;
+        const int groups = (C_out + step - 1) / step;
+        // by channels, where each thread packs only its own, or by frames when these are too few
+        const bool by_channels = groups >= 2 * nth;
+        const int first = by_channels ? groups * ith / nth : 0, last = by_channels ? groups * (ith + 1) / nth : groups;
+        const int begin = by_channels ? 0 : (int)((int64_t)T * ith / nth);
+        const int end = by_channels ? T : (int)((int64_t)T * (ith + 1) / nth);
+        const size_t kernel_size = (size_t)K * C_in;
+        std::vector<float> rows(w->type == GGML_TYPE_F16 ? kernel_size * step : 0);
+        PackedConv1d conv;
+        for (int c = first * step; c < std::min(last * step, C_out); c += step) {
+            const int n = std::min(step, C_out - c);
+            const float* from = rows.data();
+            if (w->type == GGML_TYPE_F16)
+                ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data + c * kernel_size, rows.data(), n * kernel_size);
+            else
+                from = (const float*)w->data + c * kernel_size;
+            conv.reset(from, b ? (const float*)b->data + c : nullptr, K, C_in, n, dilation, left);
+            conv.output_stride = C_out;
+            conv.run_rows((const float*)x->data, (float*)dst->data + c, T, begin, end);
+        }
+    }
+#endif
+
     // More output channels than dst has: compute some frames and copy their first channels.
     static void compute_narrow(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);
@@ -359,35 +388,6 @@ private:
                     (size_t)((end - begin) * C) * sizeof(float));
         std::fill_n(to + (end - first) * C, (first + n - end) * C, 0.0f);
     }
-
-#if defined(__wasm_simd128__)
-    // Packs the weights of one tile's channels at a time, right before it uses them.
-    static void compute_unpacked(ggml_tensor* dst, int ith, int nth, void* dilation) {
-        const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[2];
-        const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], T = (int)x->ne[1];
-        constexpr int step = 4 * detail::WasmTile::blocks;
-        const int groups = (C_out + step - 1) / step;
-        // by channels, where each thread packs only its own, or by frames when these are too few
-        const bool by_channels = groups >= 2 * nth;
-        const int first = by_channels ? groups * ith / nth : 0, last = by_channels ? groups * (ith + 1) / nth : groups;
-        const int begin = by_channels ? 0 : (int)((int64_t)T * ith / nth);
-        const int end = by_channels ? T : (int)((int64_t)T * (ith + 1) / nth);
-        const size_t kernel_size = (size_t)K * C_in;
-        std::vector<float> rows(w->type == GGML_TYPE_F16 ? kernel_size * step : 0);
-        PackedConv1d conv;
-        for (int c = first * step; c < std::min(last * step, C_out); c += step) {
-            const int n = std::min(step, C_out - c), d = (int)(intptr_t)dilation;
-            const float* from = rows.data();
-            if (w->type == GGML_TYPE_F16)
-                ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data + c * kernel_size, rows.data(), n * kernel_size);
-            else
-                from = (const float*)w->data + c * kernel_size;
-            conv.reset(from, b ? (const float*)b->data + c : nullptr, K, C_in, n, d, (K - 1) * d / 2);
-            conv.output_stride = C_out;
-            conv.run_rows((const float*)x->data, (float*)dst->data + c, T, begin, end);
-        }
-    }
-#endif
 
     static void compute_strided(ggml_tensor* dst, int ith, int nth, void* userdata) {
         const auto* conv = static_cast<const PackedConv1d*>(userdata);

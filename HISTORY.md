@@ -266,9 +266,12 @@ channels by 3 frames. The weights are unpacked for 12 channels at a time, so no 
 - One convolution takes 1.2 to 3 times less time. Kokoro's sentence of 4.4 s in Node on one thread, three pairs in turn:
   14.7, 10.4 and 12.8 s before, 11.4, 8.4 and 9.9 s after. Two long texts at the same time, before the last change (pairs
   of leftover channel blocks): 190 s before, 180 after.
-- Memory is mixed: after a sentence the heap is 531 instead of 404 MiB, after the first long text 724 instead of 672,
-  after the second 1044 instead of 1216.
+- Memory, together with the convolutions of any width from PR 795: 307 instead of 404 MiB after a sentence, 451 instead
+  of 672 after the first long text, 692 instead of 1216 after the second. Without PR 795 it was 531, 724 and 1044 MiB.
+- The audio differs from before by the rounding of F16 products (at most 0.008 of full scale 1).
 - Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before.
+- `tests/test-cpu-conv1d-op.cpp` built for WebAssembly passes with 1 and 3 threads, with the causal, strided and
+  transposed convolutions of the DAC decoders too; those models themselves were not run in the browser build.
 - `tests/fixtures/wasm-conv1d.cpp` compares the tiles with the plain loop bit by bit, in the browser build's CI.
 - Not run: the other models with these convolutions (Piper, FastPitch, MeloTTS, BananaMind, SpeechT5, OpenVoice, F5,
   wav2vec2 and HuBERT), threads, a real browser.
