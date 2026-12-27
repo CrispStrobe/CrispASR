@@ -1,3 +1,24 @@
+## 2026-12-27 — Voice isolator 3.5 times as fast on a CPU
+
+11 s of speech at 48 kHz (`--separate`), 4 vCPUs (2 cores) with AVX-512 and AMX:
+
+| | before | now |
+|---|---:|---:|
+| `voice-isolator` Q8_0 | 61.7 s, 593 MB | 17 s, 436 MB |
+| `voice-isolator` Q8_0 without AMX | 61.7 s, 593 MB | 25.8 s, 438 MB |
+| `voice-isolator` F16 | 77.9 s, 590 MB | 38 s, 459 MB |
+| `voice-isolator-realtime` F16 | 55.7 s, 431 MB | 36.7 s, 447 MB |
+
+- Half of the time was ggml's `SSM_SCAN`, which calls `expf()` for each of 16 states of every channel and step. `core/cpu_mamba.h`
+  computes 64 channels next to each other, 5 times as fast, and includes the short convolution, the SiLUs, D and the gate.
+  `core/cpu_lanes.h` is new too: vectors of 4, 8 or 16 floats with exp, SiLU and softplus, written once for all CPUs.
+- The attention is one operation (`core_cpu_relpos::batched_attention`). A graph now holds 1024 tokens instead of 8192 on CPUs, so
+  that its tensors stay in the caches: that alone took 24.6 s down to 17.
+- With the F16 files (also the realtime one) every sample is within 1 of 32768 of the old output. With Q8_0 the 8-bit rounding
+  moves: its difference to F16 is 38.6 dB below the signal in the weaker of the two outputs, before 37.1 dB.
+- On x86 without AMX ggml's packed Q8_0 kernels were slower here than its ordinary ones (40 and 36 s), so only AMX and Arm use
+  packed weights. `CRISPASR_VOICE_ISOLATOR_FAST=0` restores the graph. Not measured on Arm.
+
 ## 2026-12-27 — hFT-Transformer a third faster on a CPU, TabCNN with a 15th of the memory
 
 30 s of audio, 4 vCPUs (2 cores) with AVX-512, best of two:

@@ -1756,6 +1756,12 @@ end-to-end cosine cannot do.
   `CRISPASR_VIEW_KV`.
 - `CRISPASR_VIBEVOICE_VOICE_AUDIO`
 
+### Voice isolator
+
+- `CRISPASR_VOICE_ISOLATOR_CHUNK_SECONDS`, `CRISPASR_VOICE_ISOLATOR_OVERLAP_SECONDS`, `CRISPASR_VOICE_ISOLATOR_VERBOSE` — see
+  [voice-isolator.md](voice-isolator.md)
+- `CRISPASR_VOICE_ISOLATOR_FAST` — `0` computes attention and Mamba layers on CPUs as ggml graphs again, about twice as slow
+
 ### VoxCPM2
 
 - `CRISPASR_VOXCPM2_BENCH`
