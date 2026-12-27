@@ -1063,6 +1063,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
 - `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its
   cache: the whole frame so far is computed again for each of the 12 codebooks.
+- `CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8` — On CPUs the depth transformer's F16 matrices are converted to Q8_0 while
+  loading when the backbone is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_FA_PATH`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_HIDDEN`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_LAYERS`

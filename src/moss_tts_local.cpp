@@ -131,6 +131,8 @@ struct mtl_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed
+    ggml_context* q8_ctx = nullptr;            // matrices converted at load, see mtl_quantize_depth()
+    ggml_backend_buffer_t q8_buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -319,6 +321,19 @@ static bool mtl_load_model(mtl_model& model, mtl_vocab& vocab, const char* path,
     }
     model.local_text_head_w = mtl_req(model, "moss.local_text_head.weight");
     return true;
+}
+
+// The files with a quantized backbone keep the depth transformer in F16: 150 MB that a CPU has to read for each of the
+// 12 codes of a frame. There its matrices are converted to Q8_0 while loading; F16 files stay the reference.
+// CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8=0 leaves them as they are.
+static void mtl_quantize_depth(mtl_model& m, ggml_backend_t backend, int n_threads) {
+    if (core_env::explicitly_off("CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8") || !core_cpu_backend::is_cpu(backend) ||
+        m.blocks.empty() || !ggml_is_quantized(m.blocks[0].ffn_up_w->type))
+        return;
+    std::vector<ggml_tensor**> slots;
+    for (auto& b : m.local_blocks)
+        slots.insert(slots.end(), {&b.qkv_w, &b.o_w, &b.fc_in_w, &b.fc_out_w});
+    core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/false, n_threads, m.q8_ctx, m.q8_buf);
 }
 
 // ===========================================================================
@@ -1474,6 +1489,7 @@ extern "C" moss_tts_local_context* moss_tts_local_init_from_file(const char* pat
         moss_tts_local_free(ctx); // frees the backends this ctx already owns
         return nullptr;
     }
+    mtl_quantize_depth(ctx->model, ctx->backend, ctx->n_threads);
     int n_be = 0;
     ggml_backend_t backends[2];
     backends[n_be++] = ctx->backend;
@@ -1510,6 +1526,10 @@ extern "C" void moss_tts_local_free(moss_tts_local_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_plain)
         core_gguf::release_weight_buffer(ctx->model.buf_plain);
+    if (ctx->model.q8_buf)
+        ggml_backend_buffer_free(ctx->model.q8_buf);
+    if (ctx->model.q8_ctx)
+        ggml_free(ctx->model.q8_ctx);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

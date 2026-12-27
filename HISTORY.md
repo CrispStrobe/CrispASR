@@ -1,3 +1,13 @@
+## 2026-12-27 — MOSS-TTS-Local on a CPU: a frame of speech in 91 instead of 110 ms
+
+- The files with a quantized backbone keep the small depth transformer in F16, and it runs 12 times per frame. On CPUs its
+  four matrices are now converted to Q8_0 while loading: 39 to 22 ms per frame (AVX2 build 39 to 20), with the backbone's
+  70 ms unchanged. 0.12 GB more memory at the peak. F16 files and GPUs are untouched.
+- 18 sentences, nine English and nine German, read back with Qwen3-ASR 1.7B: no wrong word in 208 with either, 80.1 and
+  79.0 s of speech. The same seed gives another take than before. `CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8=0` keeps F16.
+- `quantize_matrices_q8()` uses the CPU backend's vector code and converts row by row: 68 instead of 184 ms for 134 million
+  values, so the start of MOSS-TTS-Local takes no longer. Granite Speech's encoder uses the same function (not measured).
+
 ## 2026-12-27 — Models with packed weights start faster on a CPU
 
 - `load_weights_repack()` rewrote the weights into ggml's packed layout on one thread. Now several matrices are packed at
