@@ -1,3 +1,20 @@
+## 2026-12-27 — Chatterbox did not find the second file next to the model; Turbo and Qwen3-TTS CustomVoice read back
+
+`-m folder/chatterbox-turbo-t3-q8_0.gguf` stopped with "failed to load S3Gen" although `chatterbox-turbo-s3gen-q8_0.gguf` lay in the
+same folder: the backend only looked for the F16 file there, while the shared code had seen the Q8_0 one and downloaded
+nothing. The same for Nano and the base model, whose `v3` file was unknown and lost to an older one in the cache. The name in
+the registry now comes first, and a unit test compares the two.
+
+| Read back with Parakeet v3 | errors |
+|---|---:|
+| Chatterbox Turbo Q8_0, English, 2 seeds | 0 of 220 words |
+| Qwen3-TTS CustomVoice 0.6B Q8_0, English | 2 of 110 |
+| the same, German | 0 of 102 |
+
+CustomVoice also said one sentence with each of its nine speakers, and one in zh, ja, ko, fr and es, with Qwen3-ASR as the listener: 17 of
+19 takes right, one syllable wrong in Japanese and one letter in Spanish. "Dr.", "Mrs.", prices and times are read right by Turbo and Nano;
+"Main St." becomes "Main Saint". Not read back: the Finnish and Arabic models, Kartoffelbox, CustomVoice and VoiceDesign 1.7B.
+
 ## 2026-12-27 — The read-back check gives the recognizer some silence; Ark-TTS is fine in Q4_K
 
 All 6 errors of Ark-TTS in 440 English words were an extra word at the end of a clip. Qwen3-ASR hears none of them: Parakeet
