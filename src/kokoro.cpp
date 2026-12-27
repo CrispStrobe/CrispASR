@@ -39,6 +39,7 @@
 #include "core/cpu_snake.h"
 #include "core/dac_decoder.h" // core_dac::fastconv_cache (FASTCONV kernel bake)
 #include "core/gguf_loader.h"
+#include "core/cpu_lstm.h"
 #include "core/lstm.h"
 #include "core/phoneme_split.h"
 #include "core/parallel_for.h"
@@ -354,8 +355,18 @@ static const float kBertLayerNormEps = 1e-12f;
 
 // Nodes of a graph with `n_lstm` bidirectional LSTMs over `steps` steps. The rest of any
 // such graph stays below 2048.
-static int kokoro_lstm_graph_size(int n_lstm, int steps) {
-    return 2048 + n_lstm * core_lstm::bidir_max_nodes(steps);
+static int kokoro_lstm_graph_size(const kokoro_context* c, int n_lstm, int steps) {
+    return 2048 + (c->convs.on_cpu ? 0 : n_lstm * core_lstm::bidir_max_nodes(steps));
+}
+
+// A bidirectional LSTM of H values per direction: one node for its steps on a CPU, else unrolled.
+static ggml_tensor* kokoro_lstm(kokoro_context* c, ggml_context* g, ggml_cgraph* gf, ggml_tensor* x,
+                                ggml_tensor* W_ih_f, ggml_tensor* W_hh_f, ggml_tensor* b_ih_f, ggml_tensor* b_hh_f,
+                                ggml_tensor* W_ih_r, ggml_tensor* W_hh_r, ggml_tensor* b_ih_r, ggml_tensor* b_hh_r,
+                                int H) {
+    if (c->convs.on_cpu)
+        return core_cpu_lstm::lstm_bidir(g, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r);
+    return core_lstm::lstm_bidir(g, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r, H);
 }
 
 // Make `sched` and `compute_meta` large enough for a graph of `size` nodes and as many
@@ -364,7 +375,7 @@ static int kokoro_lstm_graph_size(int n_lstm, int steps) {
 static bool kokoro_make_room(kokoro_context* c, int size) {
     if (size <= c->graph_room)
         return true;
-    int room = 16384;
+    int room = 4096;
     while (room < size)
         room *= 2;
     if (c->sched)
@@ -381,6 +392,24 @@ static bool kokoro_make_room(kokoro_context* c, int size) {
     c->compute_meta.resize(ggml_tensor_overhead() * 2 * (size_t)room + ggml_graph_overhead_custom(room, false));
     c->graph_room = room;
     return true;
+}
+
+// Generator scheduler — multi-backend (CPU + Metal/GPU when present), because the generator
+// weights live on `c->backend` and the sched needs cross-backend access. The Metal-hang
+// workaround is enforced at graph build time: every conv_transpose_1d output is pinned to CPU
+// via ggml_backend_sched_set_tensor_backend. Two env vars skip the pin and let the sched pick
+// freely:
+//   KOKORO_GEN_FORCE_METAL=1 — debug-only, used to reproduce the stride-10 ConvTranspose1d
+//                              M1 hang.
+//   KOKORO_GEN_GPU=1         — clean GPU path on CUDA / Vulkan, where the M1 hang does not
+//                              apply.
+static bool kokoro_new_gen_sched(kokoro_context* c) {
+    if (c->gen_sched)
+        ggml_backend_sched_free(c->gen_sched);
+    ggml_backend_t backends[2] = {c->backend, c->backend_cpu};
+    const int n_be = c->backend_cpu && c->backend_cpu != c->backend ? 2 : 1;
+    c->gen_sched = ggml_backend_sched_new(backends, nullptr, n_be, /*graph_size=*/2 * 8192, false, false);
+    return c->gen_sched != nullptr;
 }
 
 // Build the BERT graph for L tokens. The graph has two int32 inputs
@@ -584,7 +613,7 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     const int H_lstm = D / 2;         // 256 (bidir → 2*H = D)
     const int K = (int)hp.text_enc_k; // 5
 
-    const int graph_size = kokoro_lstm_graph_size(1, L);
+    const int graph_size = kokoro_lstm_graph_size(c, 1, L);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -649,9 +678,8 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     ggml_tensor* b_ih_r = require(c, "text_enc.lstm.bias_ih_l0_reverse");
     ggml_tensor* b_hh_r = require(c, "text_enc.lstm.bias_hh_l0_reverse");
 
-    ggml_tensor* lstm_out =
-        core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
-                              H_lstm); // (2H = D, L)
+    ggml_tensor* lstm_out = kokoro_lstm(c, ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
+                                        H_lstm); // (2H = D, L)
 
     ggml_set_name(lstm_out, "text_enc_out");
     ggml_set_output(lstm_out);
@@ -1097,7 +1125,7 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     const int Hsty = (int)hp.style_dim; // 128
     const int H_lstm = D / 2;           // 256
 
-    const int graph_size = kokoro_lstm_graph_size((int)hp.n_layer + 1, L);
+    const int graph_size = kokoro_lstm_graph_size(c, (int)hp.n_layer + 1, L);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -1144,8 +1172,8 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
         std::snprintf(buf, sizeof(buf), "pred.dur_enc.%d.lstm.bias_hh_l0_reverse", il);
         ggml_tensor* b_hh_r = require(c, buf);
 
-        x = core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
-                                  H_lstm); // (512, L)
+        x = kokoro_lstm(c, ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
+                        H_lstm); // (512, L)
 
         std::snprintf(buf, sizeof(buf), "pred.dur_enc.%d.adaln.weight", il);
         ggml_tensor* fc_w = require(c, buf);
@@ -1172,8 +1200,8 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     ggml_tensor* pl_b_ih_r = require(c, "pred.lstm.bias_ih_l0_reverse");
     ggml_tensor* pl_b_hh_r = require(c, "pred.lstm.bias_hh_l0_reverse");
 
-    ggml_tensor* pl_out = core_lstm::lstm_bidir(ctx0, gf, dur_enc_out, pl_W_ih_f, pl_W_hh_f, pl_b_ih_f, pl_b_hh_f,
-                                                pl_W_ih_r, pl_W_hh_r, pl_b_ih_r, pl_b_hh_r, H_lstm); // (512, L)
+    ggml_tensor* pl_out = kokoro_lstm(c, ctx0, gf, dur_enc_out, pl_W_ih_f, pl_W_hh_f, pl_b_ih_f, pl_b_hh_f, pl_W_ih_r,
+                                      pl_W_hh_r, pl_b_ih_r, pl_b_hh_r, H_lstm); // (512, L)
     ggml_set_name(pl_out, "pred_lstm_out");
     ggml_set_output(pl_out);
 
@@ -1371,7 +1399,7 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     const int D = (int)hp.hidden_dim; // 512
     const int H_lstm = D / 2;         // 256
 
-    const int graph_size = kokoro_lstm_graph_size(1, T_frames);
+    const int graph_size = kokoro_lstm_graph_size(c, 1, T_frames);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -1397,9 +1425,9 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     ggml_tensor* sh_b_ih_r = require(c, "pred.shared.bias_ih_l0_reverse");
     ggml_tensor* sh_b_hh_r = require(c, "pred.shared.bias_hh_l0_reverse");
 
-    ggml_tensor* shared_out = core_lstm::lstm_bidir(ctx0, gf, en, sh_W_ih_f, sh_W_hh_f, sh_b_ih_f, sh_b_hh_f, sh_W_ih_r,
-                                                    sh_W_hh_r, sh_b_ih_r, sh_b_hh_r,
-                                                    H_lstm); // (512, T_frames)
+    ggml_tensor* shared_out = kokoro_lstm(c, ctx0, gf, en, sh_W_ih_f, sh_W_hh_f, sh_b_ih_f, sh_b_hh_f, sh_W_ih_r,
+                                          sh_W_hh_r, sh_b_ih_r, sh_b_hh_r,
+                                          H_lstm); // (512, T_frames)
     // Tag the shared LSTM output so kokoro_extract_stage can surface it
     // via "pred_shared_out". Used to bisect Metal-specific kokoro
     // regressions inside F0Ntrain (the LSTM is between pred_lstm_out and
@@ -2670,6 +2698,14 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
     ggml_backend_tensor_get(out, r, 0, n_floats * sizeof(float));
     if (out_n)
         *out_n = (int)n_floats;
+#ifdef __EMSCRIPTEN__
+    // Give the largest buffer back. The heap of a browser never shrinks, and what the next part of a text allocates
+    // before its generator would land behind this buffer and leave a gap.
+    if (!kokoro_new_gen_sched(c)) {
+        std::free(r);
+        return nullptr;
+    }
+#endif
     return r;
 }
 
@@ -3040,23 +3076,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
             return nullptr;
         }
 
-        // Generator scheduler — multi-backend (CPU + Metal/GPU when present),
-        // because the generator weights live on `c->backend` and the sched
-        // needs cross-backend access. The Metal-hang workaround is enforced
-        // at graph build time: every conv_transpose_1d output is pinned to
-        // CPU via ggml_backend_sched_set_tensor_backend. Two env vars skip
-        // the pin and let the sched pick freely:
-        //   KOKORO_GEN_FORCE_METAL=1 — debug-only, used to reproduce the
-        //                              stride-10 ConvTranspose1d M1 hang.
-        //   KOKORO_GEN_GPU=1         — clean GPU path on CUDA / Vulkan,
-        //                              where the M1 hang does not apply.
-        ggml_backend_t gen_backends[2];
-        int n_gb = 0;
-        gen_backends[n_gb++] = c->backend;
-        if (c->backend_cpu && c->backend_cpu != c->backend)
-            gen_backends[n_gb++] = c->backend_cpu;
-        c->gen_sched = ggml_backend_sched_new(gen_backends, nullptr, n_gb, /*graph_size=*/2 * 8192, false, false);
-        if (!c->gen_sched) {
+        if (!kokoro_new_gen_sched(c)) {
             fprintf(stderr, "kokoro: failed to allocate generator scheduler\n");
             kokoro_free(c);
             return nullptr;

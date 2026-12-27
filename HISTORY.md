@@ -1,3 +1,17 @@
+## 2026-12-27 — Kokoro: less memory, and an LSTM in one node
+
+- **The generator's buffer is a sixth smaller** (228 → 192 MiB for a part of about 16 s). The memory of the last upsample
+  was one frame too small for the tensors after it, so a sixth large one was needed. Now the longer noise branch comes
+  first, sums take the place of their old value, and the frame in front is a concat instead of two transposes.
+- **`core/cpu_lstm.h`: all steps of a bidirectional LSTM in one node on a CPU.** Unrolled, a long text needs tens of
+  thousands of nodes; their description took up to 44 MiB and now takes 3. With 4 threads the predictor takes 75 instead
+  of 124 ms for 10 s of speech, on one thread 158 instead of 194. With 8-bit weights ggml also rounded the state to 8
+  bits; this no longer happens, so the audio changes: the pitch is the same, the waveform drifts in phase.
+- **In the browser the generator gives its buffer back after each part**, so that nothing lands behind it.
+- Heap in Node after two long texts: 474 MiB; it was 692 with the convolutions below and 1216 on main.
+- Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before; `tests/test-cpu-lstm.cpp` compares the LSTM
+  with the unrolled graph. GPUs were not tested: there only the order of the generator's graph and the concat are new.
+
 ## 2026-12-27 — The browser build: convolutions without rearranging their input
 
 ggml copies the inputs of every output frame next to each other (`im2col`) before it multiplies. The tiles of
