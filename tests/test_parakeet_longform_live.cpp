@@ -302,3 +302,58 @@ TEST_CASE("parakeet long-form: explicit chunk_seconds reports progress (issue #3
     CHECK(log.polled_max > 0);
     CHECK(crispasr_get_progress() == -1);
 }
+
+// Parakeet v3 can return nothing for clear speech, mostly when it starts with the first sample; NVIDIA's original does
+// so for the same recordings. The clip is then decoded once more between two half seconds of silence.
+TEST_CASE("parakeet: a clip that comes back empty is heard again", "[integration][parakeet-longform]") {
+    const char* model_path = parakeet_model();
+    if (!model_path)
+        SKIP("CRISPASR_MODEL_PARAKEET not set or not readable");
+    const auto pcm = repeated_fixture(1);
+    if (pcm.empty())
+        SKIP("samples/jfk.wav not found — run from the repo root");
+
+    crispasr_session* s = crispasr_session_open(model_path, 4);
+    REQUIRE(s != nullptr);
+    int recovered = 0;
+    for (int start_ds = 2; start_ds <= 86; start_ds += 7) {
+        const float* clip = pcm.data() + start_ds * 1600;
+        const int n = 25600; // 1.6 s
+        std::string before;
+        {
+            const scoped_env off("CRISPASR_GAP_FILL", "0");
+            crispasr_session_result* r = crispasr_session_transcribe(s, clip, n);
+            REQUIRE(r != nullptr);
+            before = transcript_of(r);
+            crispasr_session_result_free(r);
+        }
+        crispasr_session_result* r = crispasr_session_transcribe(s, clip, n);
+        REQUIRE(r != nullptr);
+        const std::string after = transcript_of(r);
+        INFO("from " << start_ds / 10.0 << " s: '" << before << "' -> '" << after << "'");
+        if (!before.empty()) {
+            CHECK(after == before); // a clip with text is left alone
+        } else if (!after.empty()) {
+            recovered++;
+            // The times are those of the clip, not of the padded copy.
+            for (int i = 0; i < crispasr_session_result_n_segments(r); i++) {
+                CHECK(crispasr_session_result_segment_t0(r, i) >= 0);
+                CHECK(crispasr_session_result_segment_t1(r, i) <= 160);
+                for (int w = 0; w < crispasr_session_result_n_words(r, i); w++) {
+                    CHECK(crispasr_session_result_word_t0(r, i, w) >= 0);
+                    CHECK(crispasr_session_result_word_t1(r, i, w) <= 160);
+                }
+            }
+        }
+        crispasr_session_result_free(r);
+    }
+    // Which clips are empty depends on the file: with the Q4_K of v3 it is "Americans" at 1.6 s, with v2 none.
+    WARN("clips recovered: " << recovered);
+
+    const std::vector<float> silence(32000, 0.0f);
+    crispasr_session_result* r = crispasr_session_transcribe(s, silence.data(), (int)silence.size());
+    REQUIRE(r != nullptr);
+    CHECK(transcript_of(r).empty());
+    crispasr_session_result_free(r);
+    crispasr_session_close(s);
+}

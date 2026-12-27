@@ -13,9 +13,10 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
   27 December).
 - [x] **TRB06 — Text split without merges (P1).** VibeVoice and KugelAudio (HISTORY, 27 December).
-- [ ] **TRB07 — Parakeet v3 returns nothing for a clear recording (P1).** Q4_K, 5.6 s of
-  speech that starts at once; half a second of silence in front cures it, and so does
-  another level. Compare with F16 and with NeMo before adding a second attempt.
+- [x] **TRB07 — Parakeet v3 returns nothing for a clear recording (P1).** The original does
+  the same; an empty clip is now heard twice (HISTORY, 27 December). Left: the live
+  stream of the C ABI (`crispasr_stream_open`) still decodes once, and the first word can
+  be lost when the rest is there.
 - [ ] **TRB08 — KugelAudio Q4_K on a GPU (P2).** Good on a CPU. If it is on a GPU as well, it
   should replace the F16 default of 17.3 GB. Needs a GPU.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,

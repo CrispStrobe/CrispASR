@@ -535,6 +535,14 @@ multilingual / v3 / EN models behave very differently:
   the transcript was already complete this changes nothing and adds no time.
   `CRISPASR_GAP_FILL=0` turns it off; `CRISPASR_GAP_FILL_MIN_CS` tunes it
   (see below).
+
+  Parakeet v3 sometimes returns nothing at all for a clear recording, mostly
+  when the speech starts with the first sample (NVIDIA's original does so too).
+  A clip of up to 30 s without any text is therefore transcribed a second time
+  with half a second of silence on both sides, and the text is kept if the
+  model is sure enough of it (`CRISPASR_GAP_FILL_MIN_CONF`, here 0.70).
+  Clips with text are left alone. If you cut audio yourself, leave some
+  silence in front of the speech.
 - **JA-only (vocab ≤ 4096):** the bidirectional encoder is numerically unstable
   when attention spans the whole utterance — codec-level perturbations as small
   as 0.3 % RMS flipped the encoder output std by ~14 % on the #89 clip, driving
@@ -565,7 +573,7 @@ multilingual / v3 / EN models behave very differently:
 | `CRISPASR_PARAKEET_ATT_CONTEXT` | unset | `"L,R"` switches the encoder to rel_pos_local_attn with that window (encoder frames, 1 = 80 ms) — NeMo's `change_attention_model` equivalent. `"-1,-1"` forces full attention. |
 | `CRISPASR_GAP_FILL` | parakeet-ja and non-JA 1, Haas-ja 0 | Automatically re-transcribe any stretch of audio the transcript left empty and merge the recovered words back. `0` (or `false`/`off`/`no`) disables; `1` forces it on, also for Haas-ja, which does not drop speech the way parakeet-ja does and defaults off (#605). |
 | `CRISPASR_GAP_FILL_MIN_CS` | non-JA 300, JA 100 | Smallest empty stretch that triggers gap-fill, in centiseconds (300 = 3.0 s). Lower values catch shorter drops but may re-transcribe normal pauses, occasionally adding filler words. |
-| `CRISPASR_GAP_FILL_MIN_CONF` | 0.85 | JA gap-fill: keep a recovered stretch only if its mean token confidence reaches this value. Re-transcribed pauses, music and sound effects decode at low confidence; speech the first pass really dropped decodes at near 1.0. `0` keeps every recovery (pre-#605 behaviour). |
+| `CRISPASR_GAP_FILL_MIN_CONF` | JA 0.85, empty non-JA clip 0.70 | JA gap-fill, and the second pass over a non-JA clip that came back empty: keep a recovered stretch only if its mean token confidence reaches this value. Re-transcribed pauses, music and sound effects decode at low confidence; speech the first pass really dropped decodes at near 1.0. `0` keeps every recovery (pre-#605 behaviour). |
 | `CRISPASR_HAAS_LONGFORM` | 1 | Haas-ja: 30 s quiet-point chunks, one pass each, no forced VAD (the upstream `transcribe_longform` recipe, #605). `0` uses the parakeet-ja path (VAD, 12 s slices). |
 | `CRISPASR_PARAKEET_LONGFORM` | non-JA 1, JA 0 | `1` = silence-split single-pass above the cap; `0` = streamed fallback above the cap. |
 | `CRISPASR_PARAKEET_INTERNAL_CHUNKING` | non-JA on, JA off | `0` = revert to the dispatcher's chunk-30 + overlap-save + LCS-merge path (A/B). |

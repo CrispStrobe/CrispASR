@@ -46,6 +46,12 @@ namespace core_gap_fill {
 // lost), so the default sits at the safe end.
 inline constexpr float kDefaultMinRunConfidence = 0.85f;
 
+// The same for a clip of which nothing at all was transcribed, decoded a second time with silence around it
+// (parakeet_orchestrate.cpp). Parakeet v3 on 276 snippets of FLEURS, English and German, 1 to 3 s from the first word
+// on: 38 come back empty. At 0.70 the second pass fills 21 of them, 88 of its 102 words are right, and it adds nothing
+// to 65 recordings of noise, tones and pauses. Without a gate it adds an "Uh" or "Oh" to 3 of those.
+inline constexpr float kDefaultMinEmptyConfidence = 0.70f;
+
 // A recovered word this close (centiseconds) to a kept word with the same text
 // is the same word heard twice across the seam.
 inline constexpr int64_t kSeamCs = 50;
@@ -61,8 +67,8 @@ inline bool enabled(bool backend_default) {
 
 // CRISPASR_GAP_FILL_MIN_CONF overrides the gate (clamped to [0, 1]); 0 turns
 // it off, restoring the pre-#605 behaviour.
-inline float min_run_confidence() {
-    float v = kDefaultMinRunConfidence;
+inline float min_run_confidence(float default_conf = kDefaultMinRunConfidence) {
+    float v = default_conf;
     if (const char* e = std::getenv("CRISPASR_GAP_FILL_MIN_CONF")) {
         if (*e) {
             char* end = nullptr;

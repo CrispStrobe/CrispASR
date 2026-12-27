@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (356 lessons)
+## Index by topic (357 lessons)
 
 **Security & untrusted input** (2)
 
@@ -345,7 +345,7 @@ cross-reference when you already know which model you are touching.
 - L17434 — CrispEmbed #31 WASM OCR e2e
 - L19541 — 313. Index-Echo: audit effective nested dtypes and Silero waveform history
 
-**Per-model port notes** (49)
+**Per-model port notes** (50)
 
 - L1041 — A model's capability list cannot be inferred from its vocabulary — and forcing a fake list does not simulate having the capability
 - L3646 — Multi-stream token architecture (Mini-Omni2)
@@ -396,6 +396,7 @@ cross-reference when you already know which model you are touching.
 - L19842 — Dolphin noncausal CSGU needs padding after LayerNorm (2026-10-12, #540)
 - L19879 — M1 OmniVoice attention copies and warm shader-cache controls
 - L19976 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
+- L20246 — An empty transcript of clear speech can be the model's own: run the original before looking for the bug
 
 **Uncategorised** (20)
 
@@ -432,7 +433,7 @@ lookup, not a partition.
 - **vibevoice** (15) — L463, L1286, L2437, L3344, L5958, L6727, L9300, L13651, L13686, L13729, L14405, L15861, L15881, L16112, L18540
 - **tada** (9) — L1767, L2140, L2484, L2534, L2548, L13800, L14063, L16789, L18492
 - **whisper** (23) — L961, L2653, L3631, L4451, L4635, L4708, L4870, L5377, L6318, L8351, L8719, L13562, L15420, L15926, L15969, L16035, L16477, L17025, L17366, L18122, L18182, L18298, L18992
-- **parakeet / TDT** (21) — L62, L248, L732, L1494, L2653, L2686, L3759, L4708, L5080, L7178, L9234, L11552, L11637, L12677, L14234, L15377, L15420, L16477, L18298, L18765, L19480
+- **parakeet / TDT** (22) — L62, L248, L732, L1494, L2653, L2686, L3759, L4708, L5080, L7178, L9234, L11552, L11637, L12677, L14234, L15377, L15420, L16477, L18298, L18765, L19480, L20246
 - **moss** (13) — L1221, L1417, L1909, L2111, L2286, L2292, L2583, L2608, L2633, L3759, L15040, L15795, L15813
 - **firered** (9) — L2078, L5286, L5377, L5958, L6125, L6989, L14181, L15926, L15969
 - **funasr / sensevoice / SANM** (2) — L9783, L12047

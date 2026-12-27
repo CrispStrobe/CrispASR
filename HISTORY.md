@@ -1,3 +1,29 @@
+## 2026-12-27 — Parakeet: a clip that comes back empty is heard again
+
+Parakeet v3 returned nothing for a clear recording of 5.6 s ("The morning train finally pulled into the old station
+..."). It is not the port and not the quantization: Q4_K, Q8_0, F16 and NVIDIA's original (transformers) are empty for the
+same four versions of it and complete as soon as 100 ms are cut off or half a second of silence is put in front.
+
+A clip of up to 30 s without any text is now decoded once more with half a second of silence on both sides. The text is
+kept from a mean confidence of 0.70 on. Session API, command line and server share the code.
+
+| Parakeet v3, Q4_K, 276 snippets of FLEURS, 1 to 3 s, English and German | before | now |
+|---|---:|---:|
+| snippets without any text | 38 | 17 |
+| words won back, right / all | | 88 / 102 |
+| text added to 65 empty recordings of noise, tones and pauses | | 0 |
+
+- Clips with text do not change: 100 whole FLEURS clips have the same 104 errors in 2,075 words as before. Silence around
+  every clip would not help them (102 errors), so it is only used when nothing was heard.
+- A third set of 192 snippets, measured with the finished code: 40 empty, 15 of them won back with 46 of 65 words right
+  (71 %). Of the snippets that had text at once 459 of 682 words are right (67 %): cut in the middle of a sentence, both
+  are guessed at the end.
+- 0.70 was chosen on 260 of the 367 recordings and confirmed on the other 107. The gap repair for Japanese needs 0.85;
+  that would win back only 11 snippets here.
+- Parakeet v2 hardly has the problem: 1 of 108 snippets, not won back. In 60 recordings without speech it gets one
+  "Mm-hmm" added; the first pass writes something for 14 of 72 noises by itself.
+- Not covered: the live stream of the C ABI, and a lost first word when the rest of the sentence is there.
+
 ## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
 
 A look at the headers of the 300 GGUFs in the registry found eight files with a BPE vocabulary but no merges. The merges
