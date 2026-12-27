@@ -1,3 +1,33 @@
+## 2026-12-27 — Recordings over 30 s: text no longer twice or missing at the seams
+
+The command line cuts a long recording into pieces of about 30 s and gave each three seconds of context on both sides. What was
+said in the context has to be cut off again, and that failed for many backends. Word error rate for speech with a known text
+(63 and 126 s; the seven words of our own spoken AI notice count as errors in every row), default settings:
+
+| | 63 s before | now | 126 s before | now |
+|---|---:|---:|---:|---:|
+| OmniASR CTC 300M v2 Q4_K | 32 % | 14 % | | |
+| SenseVoice small Q8_0 | 29 % | 11 % | | |
+| Fun-ASR-Nano Q4_K | 15 % | 6 % | | |
+| HuBERT large Q4_K | 20 % | 5 % | | 4 % |
+| Paraformer zh Q8_0 | 74 % | 16 % | | 9 % |
+| Moonshine tiny Q4_K | 11 % | 11 % | 8 % | 2 % |
+
+From a Chinese recording of 43 s Paraformer returned only the first 30 s.
+
+- **No times, no context.** Without words or timed tokens nothing says which part of a text belongs to the context, so it came twice.
+  `moss-transcribe` and `canary-qwen` were already exempt; now every backend without times is (`crispasr_chunk_context_gate.h`,
+  among them those that could not be measured here: Dolphin, FireRed, Hojo, Jais, LFM3-Audio, MiMo-ASR, Mini-Omni2, MOSS-Audio,
+  Moonshine ONNX and Streaming, Voxtral 4B, X-ASR).
+- **Timed tokens are used** where a backend returns no words: wav2vec2, HuBERT, data2vec, FastConformer CTC. The trimming is now a
+  header of its own, `crispasr_context_trim.h`, and trims the tokens with the words; a word that both pieces have is dropped by its
+  time. Before, common runs of tokens decided, which with one token per letter also match by coincidence.
+- **Paraformer's times were wrong**: one time per token was read as one per character, so English words ran out after a quarter of
+  the text; a step was counted as 70 instead of 60 ms, so everything was 17 % late; the start of a token was taken for its end; and
+  a Chinese text was one single word. Against HuBERT's times words now start 0.11 s early and end 0.05 s early (medians). It gets no
+  context either: a token before and one after a pause can both be marked at its start.
+- **Subtitles no longer begin at `00:00:00,-10`** where tokens without times were dropped at a seam.
+
 ## 2026-12-27 — OmniASR, wav2vec2, HuBERT, data2vec, SenseVoice and Paraformer on a CPU
 
 Three pieces, each on a CPU only; English speech, whole command, best of three, 4 threads (2 cores, AVX-512 and AMX), other work

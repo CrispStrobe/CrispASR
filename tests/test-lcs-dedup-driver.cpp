@@ -120,6 +120,30 @@ TEST_CASE("apply_lcs_chunk_dedup: min_lcs_length gates short matches", "[unit][l
     REQUIRE(per_slice[1][0].text == "okpq");
 }
 
+TEST_CASE("apply_lcs_chunk_dedup: tokens without times", "[unit][lcs-dedup]") {
+    // The start of what is left must not become the -1 of the tokens; subtitles began at "00:00:00,-10".
+    const auto untimed = [](std::vector<crispasr_segment> segs, int64_t t0, int64_t t1) {
+        for (auto& t : segs[0].tokens)
+            t.t0 = t.t1 = -1;
+        segs[0].words.clear();
+        segs[0].t0 = t0;
+        segs[0].t1 = t1;
+        return segs;
+    };
+    std::vector<std::vector<crispasr_segment>> per_slice;
+    per_slice.push_back(untimed({make_seg({{1, "a"}, {5, "x"}, {6, "y"}})}, 0, 300));
+    per_slice.push_back(untimed({make_seg({{5, "x"}, {6, "y"}, {8, "p"}, {9, "q"}})}, 240, 600));
+    auto skipped = per_slice;
+    apply_lcs_chunk_dedup(per_slice, /*delay_tokens=*/8, /*min_lcs_length=*/1);
+    REQUIRE(per_slice[1].size() == 1);
+    CHECK(per_slice[1][0].text == "pq");
+    CHECK(per_slice[1][0].t0 == 420);
+    CHECK(per_slice[1][0].t1 == 600);
+
+    apply_lcs_chunk_dedup(skipped, /*delay_tokens=*/8, /*min_lcs_length=*/1, {false, true});
+    CHECK(skipped[1][0].text == "xypq");
+}
+
 TEST_CASE("apply_lcs_chunk_dedup is a no-op for a single chunk", "[unit][lcs-dedup]") {
     std::vector<std::vector<crispasr_segment>> per_slice;
     per_slice.push_back({make_seg({{1, "a"}, {2, "b"}})});

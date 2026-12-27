@@ -246,8 +246,8 @@ document (issue #228).
 | `--turns-set NAME=N` | Change a threshold of the turn-taking rules; repeatable |
 | `--vad-export-raw FILE` | Like `--vad-export`, but writes raw VAD **speech segments** (chunk-length-independent). Imports at any `--chunk-seconds`, re-chunked per run. Implies `--vad` |
 | `-ck N`, `--chunk-seconds N` | Fallback chunk size when VAD is off (default 30 s). Backends declaring `CAP_UNBOUNDED_INPUT` / `CAP_INTERNAL_CHUNKING` handle long audio themselves and ignore it unless you pass it explicitly (`cohere_v2`: at most 35). Cuts land at the quietest 100 ms in the last 5 s of each window; a resulting slice with no speech above the recording's noise floor is skipped rather than transcribed (#471; `CRISPASR_ENERGY_SILENCE_GATE=0` keeps it) |
-| `--chunk-overlap F` | Overlap context (seconds) at chunk boundaries (default 3.0) |
-| `--lcs-dedup auto\|on\|off` | NeMo-style sub-word LCS dedup across chunk boundaries (default `auto` — fires when chunking with overlap) |
+| `--chunk-overlap F` | Overlap context (seconds) at chunk boundaries (default 3.0). Only for backends that return times for words or tokens; without them the text of the context could not be cut off again |
+| `--lcs-dedup auto\|on\|off` | NeMo-style sub-word LCS dedup across chunk boundaries (default `auto` — when chunking with overlap, for chunks whose tokens have no times; where they have, those decide) |
 | `--lcs-min-length N` | Minimum LCS length to act on (default 1; raise to 3-4 on long-silence audio where blank tokens dominate boundaries) |
 | `--parakeet-decoder ctc\|tdt\|maes` | Select decode strategy: `ctc` (CTC head), `tdt` (TDT greedy/beam, default), `maes` (MAES beam search — requires `-bs N` with N>1) |
 | `-bs N`, `--beam-size N` | Phonon-2 (shared Parakeet runtime), Parakeet TDT/RNNT beam search width (default: unset = greedy). `2`–`4` recommended with hotwords or MAES. CTC decode is frame-synchronous and always greedy. `dolphin`: CTC prefix-beam + attention-rescoring width (default 10, upstream's) |

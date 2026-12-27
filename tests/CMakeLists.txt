@@ -4161,6 +4161,23 @@ catch_discover_tests(test-lcs-dedup-driver
     PROPERTIES LABELS "unit;lcs;lcs-dedup"
 )
 
+# ─── test-context-trim — the pieces of a long recording cut back to size
+# (crispasr_context_trim.h).
+add_executable(test-context-trim
+    test-context-trim.cpp
+)
+target_include_directories(test-context-trim PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-context-trim PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-context-trim
+    TEST_SPEC "[context-trim]"
+    PROPERTIES LABELS "unit;context-trim"
+)
+
 # ─── test-loop-guard — Catch2 unit tests for core_loop_guard::Guard, which
 # stops a decoder's repetition loop while it is decoded.
 add_executable(test-loop-guard

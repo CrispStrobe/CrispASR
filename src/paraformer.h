@@ -43,7 +43,7 @@ char* paraformer_transcribe(paraformer_context* ctx, const float* samples, int n
 // Each emitted character maps to the encoder frame where CIF fired.
 struct paraformer_result {
     char* text;
-    int32_t* char_times_cs; // per-character end time in centiseconds
+    int32_t* char_times_cs; // start in centiseconds of every character of `text` that is not a space
     int n_chars;            // number of entries in char_times_cs
 };
 struct paraformer_result* paraformer_transcribe_with_timestamps(paraformer_context* ctx, const float* samples,
