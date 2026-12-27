@@ -1,3 +1,17 @@
+## 2026-12-27 — Packed weights for speech recognition on a CPU: GigaAM, not wav2vec2
+
+Fastest of three runs, 4 vCPUs with AMX, all block matrices packed:
+
+| | 11 s, plain | AMX | 60 s, plain | AMX |
+|---|---:|---:|---:|---:|
+| GigaAM v3 Q8_0 | 0.24 s | 0.22 s | 1.32 s | 0.92 s |
+| HuBERT large Q4_K | 1.31 s | 1.24 s | 6.32 s | 5.97 s |
+| wav2vec2 XLSR Q4_K | 1.26 s | 1.23 s | 6.30 s | 5.83 s |
+| data2vec base Q4_K | 0.84 s | 0.84 s | 3.70 s | 3.52 s |
+
+GigaAM packs its weights now where the CPU has AMX, with the same texts and 40 MB more memory. The others stay as they are: 5 to
+7 % for 60 to 100 MB. In ggml's other packed layout (`CPU_REPACK`) all four were slower than plain.
+
 ## 2026-12-27 — Qwen3-TTS: a reference voice is read in 0.27 instead of 0.70 s
 
 Reading the reference before cloning, 4 vCPUs with AVX-512 and AMX, 0.6B Q4_K:

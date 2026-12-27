@@ -316,6 +316,7 @@ struct gigaam_model {
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // what is not packed, if buf holds packed weights
     core_conformer::PwRepackBuf pw_q8;
 
     std::map<std::string, ggml_tensor*> tensors;
@@ -684,10 +685,14 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
     }
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "gigaam", wl))
+    // Q8_0, 60 s of audio: 0.92 instead of 1.32 s with AMX, but slower in ggml's other packed layout.
+    const bool pack = core_cpu_backend::is_cpu(backend) && core_gguf::amx_available();
+    if (!(pack ? core_gguf::load_weights_repack(path, backend, {"encoder.layers."}, "gigaam", wl, /*prefer_amx=*/true)
+               : core_gguf::load_weights(path, backend, "gigaam", wl)))
         return false;
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_plain = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
 
     model.mel_fb = require(model, "preprocessor.fb");
@@ -2128,6 +2133,8 @@ extern "C" void gigaam_free(struct gigaam_context* ctx) {
     ctx->model.pw_q8.free();
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
