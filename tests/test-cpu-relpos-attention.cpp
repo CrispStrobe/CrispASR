@@ -104,6 +104,58 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
     }
 }
 
+TEST_CASE("attention of a batch, with other keys than queries", "[unit][core][cpu_relpos_attention]") {
+    if (!core_cpu_relpos::available())
+        SKIP("no SIMD tiles for this CPU");
+    std::mt19937 rng(4);
+    std::normal_distribution<float> normal;
+    for (const auto [n, T, heads, D, B, threads] :
+         {std::array{1, 1, 1, 8, 1, 1}, {88, 50, 4, 16, 3, 4}, {5, 97, 2, 20, 6, 3}, {41, 41, 3, 24, 2, 5}}) {
+        CAPTURE(n, T, heads, D, B, threads);
+        const int d = heads * D;
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, threads);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* q = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d, n, B);
+        ggml_tensor* k = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, heads, T, B);
+        ggml_tensor* v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, heads, T, B);
+        ggml_tensor* out = core_cpu_relpos::batched_attention(ctx, q, k, v);
+        REQUIRE(ggml_are_same_shape(out, q));
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, out);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        for (ggml_tensor* t : {q, k, v})
+            for (int64_t i = 0; i < ggml_nelements(t); i++)
+                ((float*)t->data)[i] = normal(rng);
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        const auto at = [](ggml_tensor* t, int64_t i) { return (double)((float*)t->data)[i]; };
+        double worst = 0;
+        std::vector<double> score((size_t)T);
+        for (int b = 0; b < B; b++)
+            for (int h = 0; h < heads; h++)
+                for (int i = 0; i < n; i++) {
+                    double sum = 0;
+                    for (int j = 0; j < T; j++) {
+                        double s = 0;
+                        for (int e = 0; e < D; e++)
+                            s += at(q, (b * n + i) * d + h * D + e) * at(k, (b * T + j) * d + h * D + e);
+                        sum += score[(size_t)j] = std::exp(s / std::sqrt((double)D));
+                    }
+                    for (int e = 0; e < D; e++) {
+                        double want = 0;
+                        for (int j = 0; j < T; j++)
+                            want += score[(size_t)j] / sum * at(v, (b * T + j) * d + h * D + e);
+                        worst = std::max(worst, std::fabs(want - at(out, (b * n + i) * d + h * D + e)));
+                    }
+                }
+        CHECK(worst < 1e-5);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+}
+
 TEST_CASE("the convolutions in front of a FastConformer", "[unit][core][cpu_relpos_attention]") {
     if (!core_cpu_subsampling::available())
         SKIP("no SIMD tiles for this CPU");

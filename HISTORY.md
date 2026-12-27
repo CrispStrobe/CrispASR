@@ -1,3 +1,21 @@
+## 2026-12-27 — hFT-Transformer a third faster on a CPU, TabCNN with a 15th of the memory
+
+30 s of audio, 4 vCPUs (2 cores) with AVX-512, best of two:
+
+| | before | now |
+|---|---:|---:|
+| `--piano`, hFT Q8_0 | 17.6 s, 242 MB | 12.7 s, 202 MB |
+| `--piano`, hFT F32 | 22.9 s, 243 MB | 18.6 s, 203 MB |
+| `--tab`, TabCNN | 2.4 s, 2220 MB | 2.1 s, 144 MB |
+
+- hFT: scores, softmax and sum of its attention are one operation (`core_cpu_relpos::batched_attention`, new: a batch, and other
+  keys than queries). `CRISPASR_HFT_FUSED_ATTN=0` restores the graph. With the F32 file the notes are identical. With Q8_0 small
+  differences move the 8-bit rounding: some notes shift by one frame or 1 ms, and one short extra note that the F32 file does not
+  have is gone. All 81 notes of the F32 file are found before and after.
+- TabCNN computed the whole recording in one graph, so four minutes would have needed about 17 GB. It now takes 64 frames at a
+  time, on every backend, with the same output.
+- Measured, nothing to do: Onsets and Frames 3.2 s, Basic Pitch 1.1 s, MT3 2.3 s, Beat This 1.9 s, BTC 0.2 s for the same 30 s.
+
 ## 2026-12-27 — CREPE pitch detection on a CPU: 20 times as fast
 
 CREPE convolves windows of 1024 samples with kernels of 512 and 64 taps. As direct sums that is 1.4 billion multiplications for each

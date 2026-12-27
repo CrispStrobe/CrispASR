@@ -854,6 +854,11 @@ suffixes.
 All three optimisation gates are output-equivalent: the per-stage diff reports
 45/45 stages passing with them ON or OFF.
 
+### hFT-Transformer (piano)
+
+- `CRISPASR_HFT_FUSED_ATTN` — `0` builds the attention from single graph operations on CPUs, too, instead of one operation
+  (`core/cpu_relpos_attention.h`)
+
 ### Higgs STT
 
 - `CRISPASR_HIGGS_DEBUG`

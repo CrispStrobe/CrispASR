@@ -6,7 +6,9 @@
 
 #include "hft_transformer.h"
 
+#include "core/cpu_relpos_attention.h"
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 #include "core/fft.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
@@ -552,10 +554,15 @@ static ggml_tensor* hft_layer_norm(ggml_context* c, const hft_layer& l, ggml_ten
     return ggml_add(c, h, l.ln_b);
 }
 
+static bool hft_fused_attention(const hft_transformer_ctx* ctx) {
+    static const bool on = !core_env::explicitly_off("CRISPASR_HFT_FUSED_ATTN");
+    return on && core_cpu_backend::is_cpu(ctx->backend) && core_cpu_relpos::available();
+}
+
 // Multi-head attention. q_in is [H, Nq, B], kv_in is [H, Nk, B]; both the
 // batch dimensions must match. Returns [H, Nq, B].
 static ggml_tensor* hft_attention(ggml_context* c, const hft_attn& a, ggml_tensor* q_in, ggml_tensor* kv_in, int n_head,
-                                  float scale) {
+                                  float scale, bool fused) {
     // Self-attention passes q_in for both, so neither is ever null. The
     // assert is here because the alternative — a layer that claims
     // cross-attention with no memory to attend to — is a null dereference two
@@ -570,6 +577,12 @@ static ggml_tensor* hft_attention(ggml_context* c, const hft_attn& a, ggml_tenso
     ggml_tensor* q = hft_linear_apply(c, a.q, q_in);
     ggml_tensor* k = hft_linear_apply(c, a.k, kv_in);
     ggml_tensor* v = hft_linear_apply(c, a.v, kv_in);
+
+    if (fused) { // scores, softmax and sum in one operation, 40 queries at a time
+        ggml_tensor* out = core_cpu_relpos::batched_attention(c, q, ggml_reshape_4d(c, k, hd, n_head, Nk, B),
+                                                              ggml_reshape_4d(c, v, hd, n_head, Nk, B));
+        return hft_linear_apply(c, a.o, out);
+    }
 
     // [hd, n_head, N, B] -> [hd, N, n_head, B]
     q = ggml_cont(c, ggml_permute(c, ggml_reshape_4d(c, q, hd, n_head, Nq, B), 0, 2, 1, 3));
@@ -597,12 +610,12 @@ static ggml_tensor* hft_attention(ggml_context* c, const hft_attn& a, ggml_tenso
 // no diagnostic. Resolving here makes that failure a wrong ANSWER rather than
 // a crash, and the GGML_ASSERT in hft_attention covers the rest.
 static ggml_tensor* hft_apply_layer(ggml_context* c, const hft_layer& l, ggml_tensor* x, ggml_tensor* enc, int n_head,
-                                    float scale, float ln_eps) {
+                                    float scale, float ln_eps, bool fused) {
     if (l.has_self)
-        x = hft_layer_norm(c, l, ggml_add(c, x, hft_attention(c, l.self, x, x, n_head, scale)), ln_eps);
+        x = hft_layer_norm(c, l, ggml_add(c, x, hft_attention(c, l.self, x, x, n_head, scale, fused)), ln_eps);
     if (l.has_cross) {
         ggml_tensor* mem = enc ? enc : x;
-        x = hft_layer_norm(c, l, ggml_add(c, x, hft_attention(c, l.cross, x, mem, n_head, scale)), ln_eps);
+        x = hft_layer_norm(c, l, ggml_add(c, x, hft_attention(c, l.cross, x, mem, n_head, scale, fused)), ln_eps);
     }
     ggml_tensor* ff = hft_linear_apply(c, l.ff1, x);
     ff = ggml_relu(c, ff);
@@ -647,14 +660,14 @@ static bool hft_encode_chunk(hft_transformer_ctx* ctx, const float* taps, int n_
     h = ggml_scale(c, h, emb_scale);
     h = ggml_add(c, h, w.pos_enc_freq);
     for (const auto& l : w.enc)
-        h = hft_apply_layer(c, l, h, nullptr, n_head, scale, hp.ln_eps);
+        h = hft_apply_layer(c, l, h, nullptr, n_head, scale, hp.ln_eps, hft_fused_attention(ctx));
 
     // Frequency decoder: 88 pitch queries, identical for every frame, cross-
     // attending to this frame's 256 encoder tokens. No √256 on the query —
     // the graph adds the cross-attention output straight onto the embedding.
     ggml_tensor* q = ggml_repeat_4d(c, w.pos_dec_freq, H, K, n_chunk, 1);
     for (const auto& l : w.dec_freq)
-        q = hft_apply_layer(c, l, q, h, n_head, scale, hp.ln_eps);
+        q = hft_apply_layer(c, l, q, h, n_head, scale, hp.ln_eps, hft_fused_attention(ctx));
 
     ggml_set_name(q, "out");
     ggml_set_output(q);
@@ -713,7 +726,7 @@ static bool hft_decode_time(hft_transformer_ctx* ctx, const float* pitch_major, 
 
     ggml_tensor* h = ggml_add(c, ggml_scale(c, x, emb_scale), w.pos_dec_time);
     for (const auto& l : w.dec_time)
-        h = hft_apply_layer(c, l, h, nullptr, n_head, scale, hp.ln_eps);
+        h = hft_apply_layer(c, l, h, nullptr, n_head, scale, hp.ln_eps, hft_fused_attention(ctx));
 
     struct {
         const char* name;

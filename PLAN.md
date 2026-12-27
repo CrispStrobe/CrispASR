@@ -233,8 +233,8 @@ In this order. Other lanes stay with the sessions that hold them.
   of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
   packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. KugelAudio: done in PR 794 (HISTORY).
   TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
-  `claude/zealous-davinci-fciib8`: other models with 2D convolutions on `core/cpu_conv2d_op.h` (Onsets and
-  Frames, TabCNN, Beat This; HTDemucs has its own), measured first. Piano transcription: done (27 times as fast).
+  `claude/zealous-davinci-fciib8`: HTDemucs, ScNet and the other separators, measured
+  first. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
