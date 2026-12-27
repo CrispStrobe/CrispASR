@@ -40,6 +40,7 @@ class SharedLibraryHeaders(unittest.TestCase):
         bad = [
             f"{path.relative_to(ROOT)}: core/{header}"
             for path in sorted(sources)
+            if path.name != "cpu_conv_stem.h"  # included by audio_tower.cpp behind a guard
             for header in unguarded(path.read_text(encoding="utf-8", errors="replace"))
             if header not in SHARED
         ]

@@ -1,3 +1,23 @@
+## 2026-12-27 — Qwen3-ASR's encoder on a CPU: 0.76 instead of 1.36 GB for 44 seconds of audio
+
+- `crisp_audio/src/cpu_conv_stem.h`: the three convolutions in front of the encoder, with bias and GELU, as one operation.
+  `ggml_conv_2d` wrote their input out nine times first. Every thread now keeps only the few frames that the next
+  convolution needs. For all users of `crisp_audio`: Qwen3-ASR, Higgs STT, Index Echo. Only the first was run.
+- The convolutions of 44 s take about 360 instead of 590 ms.
+
+| Qwen3-ASR 0.6B Q4_K, 4 vCPUs with AVX-512 | before | after |
+|---|---|---|
+| 4 s of audio | 0.79 s, 0.77 GB | 0.77 s, 0.69 GB |
+| 11 s | 1.47 s, 0.96 GB | 1.47 s, 0.71 GB |
+| 44 s | 5.26 s, 1.36 GB | 5.12 s, 0.76 GB |
+
+- Pair by pair the whole command is 1.03, 1.05 and 1.08 times as fast; the machine is shared and noisy. The gain is memory
+  more than time.
+- The values differ from ggml's by rounding (at most 2e-6, `tests/test-cpu-conv-stem.cpp`). The texts of 24 LibriSpeech
+  clips are the same but for one comma. `CRISP_AUDIO_CPU_STEM=0` keeps ggml's convolutions; GPUs always use them.
+- CrispEmbed builds `crisp_audio` against its own `src/core`, which has no `core/thread_object.h`: since 26 December that
+  build failed. The header is now optional, and `tests/test_shared_lib_headers.py` checks the four shared libraries.
+
 ## 2026-12-27 — Decoding on x86 CPUs with a quarter to a third less time per token
 
 - A decoding step multiplies each weight matrix with one column, so the weights pass by once, from main memory. The test

@@ -48,7 +48,7 @@
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
-// CrispEmbed compiles this file with its own core/, which does not have this header
+// CrispEmbed compiles this file with its own core/, which does not have these headers
 #if __has_include("core/thread_object.h")
 #include "core/thread_object.h"
 #else
@@ -58,6 +58,13 @@ template <typename T> struct object {
     T& operator*() { return value; }
 };
 } // namespace core_tls
+#endif
+#if __has_include("core/cpu_packed_conv1d.h")
+#include "cpu_conv_stem.h"
+#include "core/env_gate.h"
+#define CRISP_AUDIO_HAS_CPU_STEM 1
+#else
+#define CRISP_AUDIO_HAS_CPU_STEM 0
 #endif
 
 #ifndef M_PI
@@ -158,6 +165,10 @@ struct crisp_audio_context {
     ggml_backend_sched_t sched = nullptr;
 
     std::vector<uint8_t> compute_meta;
+
+#if CRISP_AUDIO_HAS_CPU_STEM
+    crisp_audio_stem::ConvStem cpu_stem; // the convolutions as one operation; no channels if not in use
+#endif
 
     int n_threads = 4;
     int verbosity = 1;
@@ -378,6 +389,12 @@ bool load_model(crisp_audio_context& ctx, const char* path, const crisp_audio_pa
             return false;
     }
 
+#if CRISP_AUDIO_HAS_CPU_STEM
+    // CRISP_AUDIO_CPU_STEM=0: the convolutions of ggml
+    if (core_cpu_backend::is_cpu(ctx.backend) && !core_env::explicitly_off("CRISP_AUDIO_CPU_STEM"))
+        ctx.cpu_stem.reset({w.conv1_w, w.conv2_w, w.conv3_w}, {w.conv1_b, w.conv2_b, w.conv3_b}, ctx.n_threads);
+#endif
+
     // Precompute sinusoidal positional embedding (Whisper-style).
     {
         const int C = (int)ctx.hp.d_model;
@@ -506,36 +523,45 @@ ggml_cgraph* build_graph_qwen_omni(crisp_audio_context& ctx, int T_chunk, int nu
         return ggml_cast(g, ggml_reshape_4d(g, b, 1, 1, b->ne[0], 1), GGML_TYPE_F32);
     };
 
-    ggml_tensor* cur = ggml_conv_2d(g, w.conv1_w, mel, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(g, cur, bias_4d(w.conv1_b));
-    cur = ggml_gelu_erf(g, cur);
-    if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
-        ggml_set_name(cur, "conv1_out");
-        ggml_set_output(cur);
+    ggml_tensor* cur = nullptr;
+#if CRISP_AUDIO_HAS_CPU_STEM
+    if (ctx.cpu_stem.channels > 0 && !getenv("CRISP_AUDIO_DUMP_STAGES")) {
+        cur = crisp_audio_stem::apply(g, mel, ctx.cpu_stem);
+        GGML_ASSERT(cur->ne[0] == w.conv_out_w->ne[0] && cur->ne[1] == T_chunk_out_expected);
     }
-    cur = ggml_conv_2d(g, w.conv2_w, cur, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(g, cur, bias_4d(w.conv2_b));
-    cur = ggml_gelu_erf(g, cur);
-    if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
-        ggml_set_name(cur, "conv2_out");
-        ggml_set_output(cur);
-    }
-    cur = ggml_conv_2d(g, w.conv3_w, cur, 2, 2, 1, 1, 1, 1);
-    cur = ggml_add(g, cur, bias_4d(w.conv3_b));
-    cur = ggml_gelu_erf(g, cur);
-    if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
-        ggml_set_name(cur, "conv3_out");
-        ggml_set_output(cur);
-    }
+#endif
+    if (!cur) {
+        cur = ggml_conv_2d(g, w.conv1_w, mel, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(g, cur, bias_4d(w.conv1_b));
+        cur = ggml_gelu_erf(g, cur);
+        if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
+            ggml_set_name(cur, "conv1_out");
+            ggml_set_output(cur);
+        }
+        cur = ggml_conv_2d(g, w.conv2_w, cur, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(g, cur, bias_4d(w.conv2_b));
+        cur = ggml_gelu_erf(g, cur);
+        if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
+            ggml_set_name(cur, "conv2_out");
+            ggml_set_output(cur);
+        }
+        cur = ggml_conv_2d(g, w.conv3_w, cur, 2, 2, 1, 1, 1, 1);
+        cur = ggml_add(g, cur, bias_4d(w.conv3_b));
+        cur = ggml_gelu_erf(g, cur);
+        if (getenv("CRISP_AUDIO_DUMP_STAGES")) {
+            ggml_set_name(cur, "conv3_out");
+            ggml_set_output(cur);
+        }
 
-    const int T_out = (int)cur->ne[0];
-    const int F_out = (int)cur->ne[1];
-    const int C_out = (int)cur->ne[2];
-    GGML_ASSERT(T_out == T_chunk_out_expected);
-    GGML_ASSERT(C_out == (int)hp.conv_ch);
+        const int T_out = (int)cur->ne[0];
+        const int F_out = (int)cur->ne[1];
+        const int C_out = (int)cur->ne[2];
+        GGML_ASSERT(T_out == T_chunk_out_expected);
+        GGML_ASSERT(C_out == (int)hp.conv_ch);
 
-    cur = ggml_cont(g, ggml_permute(g, cur, 2, 0, 1, 3));
-    cur = ggml_reshape_3d(g, cur, F_out * C_out, T_out, num_chunks);
+        cur = ggml_cont(g, ggml_permute(g, cur, 2, 0, 1, 3));
+        cur = ggml_reshape_3d(g, cur, F_out * C_out, T_out, num_chunks);
+    }
     cur = ggml_mul_mat(g, w.conv_out_w, cur);
     if (w.conv_out_b)
         cur = ggml_add(g, cur, w.conv_out_b);

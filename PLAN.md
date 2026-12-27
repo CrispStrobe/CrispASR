@@ -495,6 +495,8 @@ No external draft weights are included or fetched.
      which is what decoding uses, and twice the memory. Error 0.2% of the result. Not built in.
 - [x] ggml on x86 reads weights ahead in products with one column: Qwen3-ASR 1.4x per token,
   same bits (HISTORY, 2026-12-27).
+- [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Open: Higgs STT
+  and Index Echo use the same code but were not run, and nothing was measured on ARM.
 - [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
