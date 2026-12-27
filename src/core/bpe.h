@@ -611,14 +611,8 @@ inline std::vector<int32_t> tokenize_gpt2(const std::unordered_map<std::string, 
     return result;
 }
 
-// Text to be spoken, for the Qwen (1) and Llama-3 (3) tokenizers: trims it and
-// makes every run of spaces, tabs and newlines one space, as tokenize_simple()
-// does, then splits it exactly. tokenize_simple() splits on whitespace only, so
-// punctuation and digits merge into the word next to them: other ids than the
-// published Llama-3 tokenizer for 1-11 % of news sentences.
-inline std::vector<int32_t> tokenize_qwen_text(const std::unordered_map<std::string, int32_t>& token_to_id,
-                                               const std::unordered_map<std::string, int32_t>& merge_rank,
-                                               const std::string& text, int max_digit_run = 1) {
+// Trims the text and makes every run of spaces, tabs and newlines one space, as tokenize_simple() does.
+inline std::string single_spaced(const std::string& text) {
     std::string clean;
     clean.reserve(text.size());
     bool gap = false;
@@ -632,7 +626,16 @@ inline std::vector<int32_t> tokenize_qwen_text(const std::unordered_map<std::str
         gap = false;
         clean.push_back(ch);
     }
-    return tokenize_qwen(token_to_id, merge_rank, clean, max_digit_run);
+    return clean;
+}
+
+// Text to be spoken, for the Qwen (1) and Llama-3 (3) tokenizers: single_spaced(), then split exactly.
+// tokenize_simple() splits on whitespace only, so punctuation and digits merge into the word next to them: other ids
+// than the published Llama-3 tokenizer for 1-11 % of news sentences.
+inline std::vector<int32_t> tokenize_qwen_text(const std::unordered_map<std::string, int32_t>& token_to_id,
+                                               const std::unordered_map<std::string, int32_t>& merge_rank,
+                                               const std::string& text, int max_digit_run = 1) {
+    return tokenize_qwen(token_to_id, merge_rank, single_spaced(text), max_digit_run);
 }
 
 } // namespace core_bpe

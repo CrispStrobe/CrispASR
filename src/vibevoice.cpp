@@ -127,14 +127,6 @@ struct vibevoice_model {
     std::vector<std::string> vocab;
     std::unordered_map<std::string, int32_t> token_to_id;
     std::unordered_map<std::string, int32_t> merge_rank;
-
-    // Lazily built greedy-tokenizer lookup over `vocab` (see
-    // tokenize_text_greedy). Scoped to the model so a second model with a
-    // different vocab is not tokenized with the first's (same single-model
-    // assumption as the dequant caches fixed in PR #244).
-    // mutable: tokenize_text_greedy takes `const vibevoice_model&`.
-    mutable std::map<std::string, int> greedy_vocab_map;
-    mutable int greedy_max_token_len = 0;
 };
 
 struct vibevoice_context {
@@ -1627,7 +1619,6 @@ extern "C" float* vibevoice_encode_speech(struct vibevoice_context* ctx, const f
 
 // Defined later in this file (Qwen2 tokenizer encode section); forward
 // declared so vibevoice_transcribe_impl can use it for --context injection.
-static std::vector<int32_t> tokenize_text_bpe_vocab_rank(const vibevoice_model& m, const std::string& text);
 
 // Shared Qwen2 decoder used by batch ASR and the native streaming session.
 // The active KV tensors belong either to the context (batch) or are swapped in
@@ -2040,8 +2031,7 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
         // `... extra info: {context}` does.
         suffix_tokens = vvp::suffix_context_head(dur_str);
         const std::string spaced = " " + context_trimmed;
-        auto ctx_ids = !m.merge_rank.empty() ? core_bpe::tokenize_qwen(m.token_to_id, m.merge_rank, spaced)
-                                             : tokenize_text_bpe_vocab_rank(m, spaced);
+        auto ctx_ids = core_vibevoice_tts::tokenize(m.token_to_id, m.merge_rank, spaced);
         suffix_tokens.insert(suffix_tokens.end(), ctx_ids.begin(), ctx_ids.end());
         const auto tail = plain_prompt ? vvp::suffix_context_tail_plain() : vvp::suffix_context_tail();
         suffix_tokens.insert(suffix_tokens.end(), tail.begin(), tail.end());
@@ -2331,130 +2321,6 @@ static char* vibevoice_transcribe_impl(struct vibevoice_context* ctx, const floa
 // ====================================================================
 
 // ── Byte-level Qwen2 tokenizer (encode direction) ──────────────────────────
-
-// GPT-2 byte encoder: maps raw byte (0-255) → unicode codepoint used in vocab.
-static const std::vector<int>& qwen_byte_encoder() {
-    static std::vector<int> enc(256, -1);
-    static bool initialized = false;
-    if (initialized)
-        return enc;
-
-    std::vector<int> bs, cs;
-    for (int b = 0x21; b <= 0x7e; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    for (int b = 0xa1; b <= 0xac; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    for (int b = 0xae; b <= 0xff; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    int n = 0;
-    for (int b = 0; b < 256; ++b) {
-        bool found = false;
-        for (int x : bs)
-            if (x == b) {
-                found = true;
-                break;
-            }
-        if (!found) {
-            bs.push_back(b);
-            cs.push_back(256 + n);
-            ++n;
-        }
-    }
-    for (size_t i = 0; i < bs.size(); ++i)
-        enc[bs[i]] = cs[i];
-    initialized = true;
-    return enc;
-}
-
-// Greedy longest-match tokenizer: convert text to byte-encoded string,
-// then greedily match the longest vocab entry at each position.
-// This approximates BPE well for common words (exact match) and falls
-// back to single-byte tokens for unknown substrings.
-static std::vector<int32_t> tokenize_text_greedy(const vibevoice_model& m, const char* text) {
-    // Build vocab lookup (once per model)
-    auto& vocab_map = m.greedy_vocab_map;
-    auto& max_token_len = m.greedy_max_token_len;
-    if (vocab_map.empty() && !m.vocab.empty()) {
-        for (int i = 0; i < (int)m.vocab.size(); i++) {
-            if (!m.vocab[i].empty())
-                vocab_map[m.vocab[i]] = i;
-            if ((int)m.vocab[i].size() > max_token_len)
-                max_token_len = (int)m.vocab[i].size();
-        }
-    }
-
-    // Convert text bytes to GPT-2 byte-encoded string
-    const auto& enc = qwen_byte_encoder();
-    std::string encoded;
-    for (const uint8_t* p = (const uint8_t*)text; *p; p++) {
-        int cp = enc[*p];
-        if (cp < 0)
-            continue;
-        if (cp < 0x80) {
-            encoded += (char)cp;
-        } else if (cp < 0x800) {
-            encoded += (char)(0xC0 | (cp >> 6));
-            encoded += (char)(0x80 | (cp & 0x3F));
-        } else {
-            encoded += (char)(0xE0 | (cp >> 12));
-            encoded += (char)(0x80 | ((cp >> 6) & 0x3F));
-            encoded += (char)(0x80 | (cp & 0x3F));
-        }
-    }
-
-    // Greedy longest match
-    std::vector<int32_t> ids;
-    size_t pos = 0;
-    while (pos < encoded.size()) {
-        int best_len = 0;
-        int best_id = -1;
-        int try_len = std::min(max_token_len, (int)(encoded.size() - pos));
-        for (int len = try_len; len >= 1; len--) {
-            auto it = vocab_map.find(encoded.substr(pos, len));
-            if (it != vocab_map.end()) {
-                best_len = len;
-                best_id = it->second;
-                break;
-            }
-        }
-        if (best_id >= 0) {
-            ids.push_back(best_id);
-            pos += best_len;
-        } else {
-            pos++; // skip unknown byte
-        }
-    }
-    return ids;
-}
-
-static std::vector<int32_t> tokenize_text_bpe_vocab_rank(const vibevoice_model& m, const std::string& text) {
-    std::vector<int32_t> result;
-    size_t i = 0;
-    bool first = true;
-    while (i < text.size()) {
-        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n'))
-            i++;
-        if (i >= text.size())
-            break;
-        size_t j = i;
-        while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n')
-            j++;
-        std::string word = text.substr(i, j - i);
-        if (!first)
-            word = std::string(" ") + word;
-        first = false;
-        word = core_bpe::bytes_to_unicode(word.data(), word.size());
-        core_vibevoice_tts::bpe_one_vocab_rank(m.token_to_id, word, result);
-        i = j;
-    }
-    return result;
-}
 
 // ── Gaussian noise ──────────────────────────────────────────────────────────
 
@@ -3918,20 +3784,8 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
                                                                crispasr_env::get("CRISPASR_VIBEVOICE_TTS_CFG_SCALE"));
 
     // 1. Tokenize text (append newline — VibeVoice TTS tokenizer does this)
-    std::string text_with_nl = std::string(text) + "\n";
-    std::vector<int32_t> text_ids;
-    if (!m.token_to_id.empty()) {
-        if (!m.merge_rank.empty())
-            text_ids = core_bpe::tokenize_qwen_text(m.token_to_id, m.merge_rank, std::string(text));
-        else
-            text_ids = tokenize_text_bpe_vocab_rank(m, std::string(text));
-        std::string nl = core_bpe::bytes_to_unicode("\n", 1);
-        auto nl_it = m.token_to_id.find(nl);
-        if (nl_it != m.token_to_id.end())
-            text_ids.push_back(nl_it->second);
-    } else {
-        text_ids = tokenize_text_greedy(m, text_with_nl.c_str());
-    }
+    std::vector<int32_t> text_ids =
+        core_vibevoice_tts::tokenize(m.token_to_id, m.merge_rank, core_bpe::single_spaced(text) + "\n");
     if (text_ids.empty()) {
         fprintf(stderr, "vibevoice TTS: tokenization produced no tokens\n");
         return nullptr;
@@ -4586,7 +4440,8 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
     std::vector<int32_t> prompt;
     // <|im_start|>system\nYou are a helpful assistant that generates speech.<|im_end|>\n
     std::vector<int32_t> sys_toks = {IM_START, 8948, 198}; // system\n
-    auto sys_text = tokenize_text_greedy(m, "You are a helpful assistant that generates speech from text.");
+    auto sys_text = core_vibevoice_tts::tokenize(m.token_to_id, m.merge_rank,
+                                                 "You are a helpful assistant that generates speech from text.");
     prompt.insert(prompt.end(), sys_toks.begin(), sys_toks.end());
     prompt.insert(prompt.end(), sys_text.begin(), sys_text.end());
     prompt.push_back(IM_END);
@@ -4597,7 +4452,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
     prompt.push_back(872); // user
     prompt.push_back(198); // \n
     std::string user_msg = std::string("Please read the following text aloud: ") + text;
-    auto user_tokens = tokenize_text_greedy(m, user_msg.c_str());
+    auto user_tokens = core_vibevoice_tts::tokenize(m.token_to_id, m.merge_rank, user_msg);
     prompt.insert(prompt.end(), user_tokens.begin(), user_tokens.end());
     prompt.push_back(IM_END);
     prompt.push_back(198); // \n
