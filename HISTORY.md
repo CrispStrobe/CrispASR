@@ -550,11 +550,33 @@ copies 0.7 GB. Not run: TADA 3B, AVX2 beyond the unit test, any GPU.
 Read back: Orpheus 1 error in 110 words and 1 in 202 on two texts of 101 words (the old build 0, without scaling 1), numbers,
 prices, quotes and times right in 6 of 6; TADA 1B 3 in 220 and 1 in 303 (4 and 1 before). Not run: TADA 3B, the
 Kartoffel models, any GPU.
+
+## 2026-12-27 — MOSS-TTS-Local on a CPU: a frame of speech in 91 instead of 110 ms
+
+- The files with a quantized backbone keep the small depth transformer in F16, and it runs 12 times per frame. On CPUs its
+  four matrices are now converted to Q8_0 while loading: 39 to 22 ms per frame (AVX2 build 39 to 20), with the backbone's
+  70 ms unchanged. 0.12 GB more memory at the peak. F16 files and GPUs are untouched.
+- 18 sentences, nine English and nine German, read back with Qwen3-ASR 1.7B: no wrong word in 208 with either, 80.1 and
+  79.0 s of speech. The same seed gives another take than before. `CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8=0` keeps F16.
+- `quantize_matrices_q8()` uses the CPU backend's vector code and converts row by row: 68 instead of 184 ms for 134 million
+  values, so the start of MOSS-TTS-Local takes no longer. Granite Speech's encoder uses the same function (not measured).
+
+## 2026-12-27 — Models with packed weights start faster on a CPU
+
+- `load_weights_repack()` rewrote the weights into ggml's packed layout on one thread. Now several matrices are packed at
+  once, up to eight. MOSS-TTS-Local Q4_K (3.9 GB) on 4 vCPUs: 0.70 instead of 1.77 s until the first computation, a short
+  sentence 5.1 instead of 6.6 s (five runs in turns on a noisy machine). Same audio, same peak memory.
+- It helps every model that packs for `CPU_REPACK`. The AMX layout already packed on all threads: no change for OuteTTS.
+- MOSS-TTS-Local measured again after ggml began to read weights ahead: a frame took 156 ms with plain weights and takes
+  103 to 108 now, 98 to 103 packed, 100 to 107 with AMX. It keeps `CPU_REPACK`.
+- `tests/test-weight-usage.cpp` compares the bytes with those of matrices packed one at a time; no findings with
+  ThreadSanitizer.
+
 ## 2026-12-27 — Qwen3-ASR's encoder on a CPU: 0.76 instead of 1.36 GB for 44 seconds of audio
 
 - `crisp_audio/src/cpu_conv_stem.h`: the three convolutions in front of the encoder, with bias and GELU, as one operation.
   `ggml_conv_2d` wrote their input out nine times first. Every thread now keeps only the few frames that the next
-  convolution needs. For all users of `crisp_audio`: Qwen3-ASR, Higgs STT, Index Echo. Only the first was run.
+  convolution needs. It is in `crisp_audio`, so Qwen3-ASR and Index Echo have it.
 - The convolutions of 44 s take about 360 instead of 590 ms.
 
 | Qwen3-ASR 0.6B Q4_K, 4 vCPUs with AVX-512 | before | after |
@@ -567,6 +589,9 @@ Kartoffel models, any GPU.
   more than time.
 - The values differ from ggml's by rounding (at most 2e-6, `tests/test-cpu-conv-stem.cpp`). The texts of 24 LibriSpeech
   clips are the same but for one comma. `CRISP_AUDIO_CPU_STEM=0` keeps ggml's convolutions; GPUs always use them.
+- Index Echo 2B Q8_0: 44 s of audio with 5.2 instead of 6.3 GB, 11 s with 5.1 instead of 5.4 GB, no clear difference in
+  time. Same text at 11 s, one word spelled differently at 44 s. The output of either encoder differs by 2% between the two
+  paths, and by as much between an AVX2 and an AVX-512 build of the old one: 8-bit weights amplify the rounding.
 - CrispEmbed builds `crisp_audio` against its own `src/core`, which has no `core/thread_object.h`: since 26 December that
   build failed. The header is now optional, and `tests/test_shared_lib_headers.py` checks the four shared libraries.
 
