@@ -29,6 +29,11 @@ target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
 add_test(NAME cpu-rope COMMAND test-cpu-rope)
 set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-one-column test-cpu-one-column.cpp)
+target_link_libraries(test-cpu-one-column PRIVATE crispasr-core)
+add_test(NAME cpu-one-column COMMAND test-cpu-one-column)
+set_tests_properties(cpu-one-column PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)

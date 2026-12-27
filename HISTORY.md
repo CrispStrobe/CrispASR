@@ -1,3 +1,26 @@
+## 2026-12-27 — Decoding on x86 CPUs with a quarter to a third less time per token
+
+- A decoding step multiplies each weight matrix with one column, so the weights pass by once, from main memory. The test
+  machine (Xeon with AVX-512 and AMX, 4 vCPUs) waited for memory half of the time, although the memory can deliver twice as
+  much. ggml now asks for the weights 2 KB ahead, in the plain and in the packed layout (`CPU_REPACK`).
+- 300 MB of weights, 4 threads: 1.3 to 1.7 times as fast for Q4_0, Q4_K, Q5_K, Q6_K and Q8_0, 1.04 to 1.15 for F16, no
+  difference for F32. Matrices below 128 KB are left alone.
+- Time per token, off and on in turns: Qwen3-ASR 0.6B 22.6 → 15.9 ms, 1.7B 55.8 → 41.3 ms, 0.6B packed 19.0 → 16.7 ms, 0.6B
+  in an AVX2 build 22.2 → 15.9 ms.
+
+| whole command | off | on |
+|---|---|---|
+| Qwen3-ASR 0.6B Q4_K, 4 s of audio | 1.02 s | 0.91 s |
+| Qwen3-ASR 0.6B Q4_K, 44 s | 6.9 s | 5.4 s |
+| Kyutai STT 1B Q4_K, 11 s | 6.4 s | 5.3 s |
+| Whisper base, 11 and 44 s | 1.13 and 2.1 s | no clear difference |
+
+- The bits are the same (`tests/test-cpu-one-column.cpp`), and so are all texts. Cohere Transcribe 2: no difference beyond
+  the noise. `GGML_CPU_PREFETCH=0` switches it off. Measured on one CPU only; not on AMD, desktop CPUs or ARM, where it is not
+  compiled in. Speech synthesis was not timed.
+- Qwen3-ASR stays with plain weights. Packed ones, before this change: AMX 0.93, 0.93 and 1.02 of the speed of plain weights at
+  4, 11 and 44 s, `CPU_REPACK` 0.82, 0.87 and 1.08, both with 0.2 GB more memory. 1.7B at 11 s: 0.92 and 0.86.
+
 ## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
 
 - A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
