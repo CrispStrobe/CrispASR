@@ -1,6 +1,7 @@
 // core_cpu_conv1d::PackedConvs (the tiled convolution as a graph operation) against ggml's own path on (C, T) tensors.
 
 #include "core/cpu_conv1d_op.h"
+#include "core/cpu_grouped_conv1d.h"
 #include "core/ggml_cpu_backend.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -236,5 +237,38 @@ TEST_CASE("packed conv op, causal: the first frames of ggml_conv_1d with all zer
         ggml_backend_buffer_free(buffer);
         ggml_free(g);
         ggml_backend_free(cpu);
+    }
+}
+
+TEST_CASE("packed grouped convolution: values of the loops, any split of the frames", "[unit][core][cpu_conv1d_op]") {
+    if (core_cpu_conv1d::best_isa() == core_cpu_conv1d::Isa::scalar)
+        return;
+    std::mt19937 rng(4);
+    std::normal_distribution<float> d;
+    // as in F5-TTS; causal; fewer frames than the kernel; more than one step of 240 frames
+    for (const auto& [K, C, groups, left, T] :
+         {std::array<int, 5>{31, 256, 4, 15, 100}, {5, 32, 2, 4, 40}, {31, 64, 4, 15, 7}, {7, 32, 1, 3, 611}}) {
+        CAPTURE(K, C, groups, left, T);
+        const int G = C / groups;
+        std::vector<float> w((size_t)C * G * K), b((size_t)C), x((size_t)T * C), got((size_t)T * C);
+        for (auto* v : {&w, &b, &x})
+            for (float& f : *v)
+                f = d(rng);
+        core_cpu_conv1d::PackedGroupedConv1d conv;
+        REQUIRE(conv.reset(w.data(), b.data(), K, C, groups, left));
+        for (const int part : {T, 3, 250})
+            for (int t = 0; t < T; t += part)
+                conv.run_rows(x.data(), got.data(), T, t, std::min(T, t + part));
+        float worst = 0;
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < C; c++) {
+                double want = b[(size_t)c];
+                for (int i = 0; i < G; i++)
+                    for (int k = 0; k < K; k++)
+                        if (const int from = t + k - left; from >= 0 && from < T)
+                            want += (double)x[(size_t)from * C + c / G * G + i] * w[((size_t)c * G + i) * K + k];
+                worst = std::max(worst, std::fabs(got[(size_t)t * C + c] - (float)want));
+            }
+        CHECK(worst < 1e-3f); // of sums of up to 1984 products
     }
 }

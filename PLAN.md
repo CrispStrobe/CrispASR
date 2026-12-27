@@ -212,10 +212,15 @@ In this order. Other lanes stay with the sessions that hold them.
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
   `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS,
   Kyutai STT, AudioSeal, SNAC, Qwen3-TTS's codec and ACE-Step's decoder (HISTORY, 2026-12-26 and 27). CSM and Bark: measured,
-  nothing to gain. Next (claimed on `claude/zealous-davinci-fciib8`): measurements of F5-TTS and OpenVoice 2, then
-  Qwen3-TTS's codec encoder (voice cloning). Open: KugelAudio (its smallest file has several GB), and `core/cpu_lstm.h` for
+  nothing to gain. F5-TTS: done. Next (claimed on
+  `claude/zealous-davinci-fciib8`): a measurement of OpenVoice 2, then Qwen3-TTS's codec encoder (voice cloning). Open: KugelAudio (its smallest file has several GB), and `core/cpu_lstm.h` for
   BananaMind and dots.tts (in Kokoro the LSTMs were 10 % of the run, a third of that saved).
   **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU06 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
+  below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
+  slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of
+  3.5 s, with the same samples. A small change to `ggml_graph_compute_thread()` in the ggml fork; tested locally, not pushed.
+  **DoD:** in the fork with a test, pin moved, times of three models.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,

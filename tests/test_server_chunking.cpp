@@ -566,7 +566,7 @@ TEST_CASE("TTS chunking policy keeps Parler and Bark within the length they can 
     for (const auto& piece : crispasr_tts_plan_chunks_for_backend(text + " " + text + " " + text, "pocket-tts"))
         REQUIRE(piece.size() <= 300);
     const std::string six_hundred = text.substr(0, text.size() - 1) + ", and " + text + " " + text;
-    for (const char* name : {"indextts", "arktts", "zonos", "irodori-tts"})
+    for (const char* name : {"indextts", "arktts", "zonos", "irodori-tts", "f5-tts", "raon"})
         for (const auto& piece : crispasr_tts_plan_chunks_for_backend(six_hundred, name))
             REQUIRE(piece.size() <= 400);
     REQUIRE(crispasr_tts_plan_chunks_for_backend(text, "kokoro") == std::vector<std::string>{text});

@@ -39,6 +39,9 @@
 #include "core/pinyin_g2p.h" // #294: Chinese g2p (jieba-min + pypinyin TONE3)
 
 #include "core/cpu_gemm.h"
+#include "core/cpu_grouped_conv1d.h"
+#include "core/cpu_mish.h"
+#include "core/env_gate.h"
 
 #include <algorithm>
 #include <cassert>
@@ -111,7 +114,8 @@ static bool f5_f16_act_enabled() {
 // back-compat. TODO: replace the env gate with an init-time probe that runs both
 // paths once and auto-selects manual where they diverge (self-calibrating, no
 // hardware allowlist).
-static bool f5_use_flash_attn() {
+// On a CPU the fused operation accumulates in F32 and is the default: three times as fast, the same to rounding.
+static bool f5_use_flash_attn(bool on_cpu) {
     // READ PER CALL, NOT CACHED IN A STATIC. A `static int v` initialised once
     // per process makes this switch untestable in-process: flipping
     // CRISPASR_F5_FLASH on a live context would change nothing, so an A/B of
@@ -126,7 +130,7 @@ static bool f5_use_flash_attn() {
     const char* yes = crispasr_env::get("CRISPASR_F5_FLASH");
     const bool force_manual = (no && *no && *no != '0');
     const bool opt_in_flash = (yes && *yes && *yes != '0');
-    return opt_in_flash && !force_manual;
+    return (opt_in_flash || on_cpu) && !force_manual;
 }
 
 // Opt-in (#294): compute the InputEmbedding (input_proj + 2× grouped conv-pos +
@@ -417,6 +421,7 @@ struct f5_tts_context {
     ggml_backend_sched_t sched = nullptr;
     ggml_context* w_ctx = nullptr;
     ggml_backend_buffer_t w_buf = nullptr;
+    ggml_backend_buffer_t w_buf_plain = nullptr; // the weights that are not packed
 
     // Runtime params
     int seed;
@@ -469,6 +474,7 @@ struct f5_tts_context {
         std::vector<float> conv_pos_0_b; // (dim,)
         std::vector<float> conv_pos_1_w;
         std::vector<float> conv_pos_1_b;
+        core_cpu_conv1d::PackedGroupedConv1d conv_pos_0, conv_pos_1; // the same on tiles, where the CPU has them
     } emb_cache;
 
     // Pre-dequantized text ConvNeXtV2 weights (4 blocks, ~21 MB F32).
@@ -1220,7 +1226,7 @@ static bool f5_dit_cache_build(f5_tts_context* ctx, int T, int B) {
         // Attention (bidirectional, no mask). q/k/v are (head_dim, T, n_heads, B) here.
         float attn_scale = 1.0f / sqrtf((float)head_dim);
         ggml_tensor* attn_out;
-        if (f5_use_flash_attn()) {
+        if (f5_use_flash_attn(core_cpu_backend::is_cpu(ctx->backend))) {
             // Fused flash-attention (opt-in). Request F32 KQ accumulation — honored
             // by most backends, but silently ignored by some flash kernels (P100/
             // sm_60), which is why manual SDPA is the default. Sibling backends
@@ -1528,8 +1534,17 @@ static std::vector<float> f5_compute_hidden(f5_tts_context* ctx, const float* x_
     {
         int K = 31, pad_k = 15, groups = 16;
 
-        auto grouped_conv_mish = [&](const std::vector<float>& input, const float* wt, const float* bias) {
+        auto grouped_conv_mish = [&](const std::vector<float>& input, const float* wt, const float* bias,
+                                     const core_cpu_conv1d::PackedGroupedConv1d& tiles) {
             std::vector<float> output(T * dim, 0.0f);
+            if (!tiles.empty()) {
+                core_parallel::for_each_chunk(T, ctx->n_threads, [&](int begin, int end) {
+                    tiles.run_rows(input.data(), output.data(), T, begin, end);
+                    float* first = output.data() + (size_t)begin * dim;
+                    core_cpu_mish::mish(first, first, (int64_t)(end - begin) * dim);
+                });
+                return output;
+            }
             f5_grouped_conv1d(input.data(), wt, bias, output.data(), T, dim, K, pad_k, groups, ctx->n_threads);
             for (auto& v : output) {
                 float sp = logf(1.0f + expf(v));
@@ -1539,8 +1554,10 @@ static std::vector<float> f5_compute_hidden(f5_tts_context* ctx, const float* x_
         };
 
         std::vector<float> proj_out = hidden;
-        hidden = grouped_conv_mish(hidden, ctx->emb_cache.conv_pos_0_w.data(), ctx->emb_cache.conv_pos_0_b.data());
-        hidden = grouped_conv_mish(hidden, ctx->emb_cache.conv_pos_1_w.data(), ctx->emb_cache.conv_pos_1_b.data());
+        hidden = grouped_conv_mish(hidden, ctx->emb_cache.conv_pos_0_w.data(), ctx->emb_cache.conv_pos_0_b.data(),
+                                   ctx->emb_cache.conv_pos_0);
+        hidden = grouped_conv_mish(hidden, ctx->emb_cache.conv_pos_1_w.data(), ctx->emb_cache.conv_pos_1_b.data(),
+                                   ctx->emb_cache.conv_pos_1);
 
         for (size_t i = 0; i < hidden.size(); i++) {
             hidden[i] += proj_out[i];
@@ -2374,10 +2391,12 @@ static bool load_weights(f5_tts_context* ctx, const char* path) {
 
     // Pass 2: weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, ctx->backend, "f5_tts", wl))
+    // On a CPU, packs the DiT's matrices if they are quantized; only matrix products read those.
+    if (!core_gguf::load_weights_repack(path, ctx->backend, {"f5.blk."}, "f5_tts", wl, /*prefer_amx=*/true))
         return false;
     ctx->w_ctx = wl.ctx;
     ctx->w_buf = wl.buf;
+    ctx->w_buf_plain = wl.buf_cpu;
     auto& ts = wl.tensors;
 
     auto get = [&](const char* name) -> ggml_tensor* { return core_gguf::require(ts, name, "f5_tts"); };
@@ -2541,6 +2560,11 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
         read_tensor_f32(w.conv_pos_0_bias, ec.conv_pos_0_b);
         read_tensor_f32(w.conv_pos_1_weight, ec.conv_pos_1_w);
         read_tensor_f32(w.conv_pos_1_bias, ec.conv_pos_1_b);
+        if (!core_env::explicitly_off("CRISPASR_PACKED_CONV") && !crispasr_env::get("CRISPASR_F5_FORCE_SCALAR")) {
+            const int K = 31, groups = 16, dim = ctx->hp.dim;
+            ec.conv_pos_0.reset(ec.conv_pos_0_w.data(), ec.conv_pos_0_b.data(), K, dim, groups, (K - 1) / 2);
+            ec.conv_pos_1.reset(ec.conv_pos_1_w.data(), ec.conv_pos_1_b.data(), K, dim, groups, (K - 1) / 2);
+        }
 
         // §185: text ConvNeXtV2 weights (1× per synthesis, ~21 MB F32)
         {
@@ -2661,6 +2685,8 @@ void f5_tts_free(struct f5_tts_context* ctx) {
         ggml_free(ctx->ctx_perm);
     if (ctx->w_buf)
         core_gguf::release_weight_buffer(ctx->w_buf);
+    if (ctx->w_buf_plain)
+        core_gguf::release_weight_buffer(ctx->w_buf_plain);
     if (ctx->w_ctx)
         ggml_free(ctx->w_ctx);
     if (ctx->backend && ctx->backend != ctx->backend_cpu)

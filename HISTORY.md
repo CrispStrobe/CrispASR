@@ -1,3 +1,24 @@
+## 2026-12-27 — F5-TTS on a CPU: four times as fast with a Q8_0 file
+
+One sentence of 2.5 s and the spoken AI notice of 3 s with a reference voice of 5 s, 4 vCPUs with AVX-512 and AMX:
+
+| | whole command | transformer, per pass | position convolution, per pass |
+|---|---:|---:|---:|
+| before, F16 | 198 s | 1450 ms | 305 ms |
+| F16 | 117 s | 840 ms | 30 ms |
+| Q8_0 | 49 s | 330 ms | 28 ms |
+
+- The convolution in front of the transformer always runs on the CPU, also next to a GPU. It uses the tiles of the vocoders
+  now (`core/cpu_grouped_conv1d.h`) and the shared Mish.
+- The attention on a CPU is ggml's fused operation. The reason against it, a GPU kernel that adds up in F16, does not hold
+  there. `CRISPASR_F5_NO_FLASH=1` goes back.
+- `crispasr-quantize` copied F5-TTS files unchanged, whatever type it was asked for, although its comment names the matrices
+  that may be quantized. It converts those now, and the CPU packs them. The Q8_0 file has 826 MB, F16 999 MB. It is not
+  published yet.
+- F16: the samples are the same to 50 dB, 0.02 dB on average in the mel spectrum. Q8_0: 0.45 dB; another seed differs by 13.9.
+  All read back word for word.
+- Not possible: more speed with F16. Its matrix products run at the limit of the two cores.
+
 ## 2026-12-27 — Long sentences are spoken to the end
 
 The command cuts texts at sentences and hands sentences of up to 600 characters to a model. One of 600 characters
