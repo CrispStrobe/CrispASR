@@ -17,6 +17,11 @@
 #include "core/fft.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend
 
+#include "core/cpu_convnext.h" // gelu_erf
+#include "core/cpu_demucs.h"
+#include "core/cpu_relpos_attention.h"
+#include "core/env_gate.h"
+#include "core/parallel_for.h"
 #include "core/cpu_gemm.h" // CrossTransformer is 86% of runtime
 
 #include <algorithm>
@@ -62,7 +67,8 @@ static bool htdemucs_profile() {
     return v != 0;
 }
 
-static int htd_threads = 0; // of the last model, like the gates; 0: as many as are useful
+static bool htd_cpu_ops = false; // operations of core/ in the graphs of the last model, on a CPU
+static int htd_threads = 0;      // of the last model, like the gates; 0: as many as are useful
 static double htd_now_ms();
 static bool htdemucs_use_ggml();
 static bool htdemucs_use_fused();
@@ -321,8 +327,15 @@ struct htdemucs_model {
 // ---------------------------------------------------------------------------
 // Context
 // ---------------------------------------------------------------------------
+// The U-Net packed for core/cpu_demucs.h: both encoders and decoders, by layer
+struct htd_cpu_unet {
+    std::vector<core_cpu_demucs::Encoder> encoder, tencoder;
+    std::vector<core_cpu_demucs::Decoder> decoder, tdecoder;
+};
+
 struct htdemucs_context {
     htdemucs_model model;
+    std::unique_ptr<htd_cpu_unet> cpu; // null: the graphs and loops that need no packed weights
     htdemucs_params params;
 
     // ggml state
@@ -341,6 +354,117 @@ struct htdemucs_context {
     bool capture_stages = false;
     std::map<std::string, std::vector<float>> captures;
 };
+
+// ---------------------------------------------------------------------------
+// The U-Net on a CPU (core/cpu_demucs.h)
+// ---------------------------------------------------------------------------
+
+static bool htd_pack_residual(std::vector<core_cpu_demucs::ResidualLayer>& to, const htdemucs_dconv& dc, int C) {
+    using core_cpu::to_f32;
+    for (size_t d = 0; d < dc.layers.size(); d++) {
+        const auto& sl = dc.layers[d];
+        if (!sl.conv1_w || !sl.conv2_w || !sl.scale)
+            return false;
+        const int K = (int)sl.conv1_w->ne[0], hidden = (int)sl.conv1_w->ne[2], dilation = 1 << (int)d;
+        if (K % 2 == 0 || sl.conv1_w->ne[1] != C || sl.conv2_w->ne[0] != 1 || sl.conv2_w->ne[1] != hidden ||
+            sl.conv2_w->ne[2] != 2 * C || ggml_nelements(sl.scale) != C ||
+            (sl.norm1_w && ggml_nelements(sl.norm1_w) != hidden) || (sl.norm2_w && ggml_nelements(sl.norm2_w) != 2 * C))
+            return false;
+        core_cpu_demucs::ResidualLayer layer;
+        layer.hidden = hidden;
+        layer.scale = to_f32(sl.scale);
+        layer.norm1 = sl.norm1_w != nullptr, layer.norm2 = sl.norm2_w != nullptr;
+        layer.norm1_w = to_f32(sl.norm1_w), layer.norm1_b = to_f32(sl.norm1_b);
+        layer.norm2_w = to_f32(sl.norm2_w), layer.norm2_b = to_f32(sl.norm2_b);
+        if (!core_cpu_demucs::pack_padded(layer.dilated, to_f32(sl.conv1_w), to_f32(sl.conv1_b), K, C, hidden, dilation,
+                                          dilation * (K / 2)) ||
+            !core_cpu_demucs::pack_padded(layer.up, to_f32(sl.conv2_w), to_f32(sl.conv2_b), 1, hidden, 2 * C, 1, 0))
+            return false;
+        to.push_back(std::move(layer));
+    }
+    return true;
+}
+
+// Null for models with other layers than the published ones: normalized or merged layers, an LSTM or attention inside.
+static std::unique_ptr<htd_cpu_unet> htd_pack_unet(const htdemucs_model& m) {
+    using core_cpu::to_f32;
+    const auto& hp = m.hparams;
+    const size_t depth = (size_t)hp.depth;
+    if (!m.channel_up_w || !m.channel_down_w || !m.channel_up_t_w || !m.channel_down_t_w || hp.context != 1 ||
+        m.encoder.size() != depth || m.tencoder.size() != depth || m.decoder.size() != depth ||
+        m.tdecoder.size() != depth || (hp.nfft / 2) >> (2 * (hp.depth - 1)) <= hp.kernel_size || hp.stride != 4)
+        return nullptr;
+    std::unique_ptr<htd_cpu_unet> to(new htd_cpu_unet);
+    for (const bool freq : {true, false}) {
+        int C = freq ? hp.audio_channels * 2 : hp.audio_channels;
+        for (const auto& layer : freq ? m.encoder : m.tencoder) {
+            const ggml_tensor *w = layer.conv_w, *rw = layer.rewrite_w;
+            if (layer.empty || layer.norm1_w || layer.norm2_w || !w || !rw)
+                return nullptr;
+            const int in = (int)w->ne[freq ? 2 : 1], out = (int)w->ne[freq ? 3 : 2];
+            core_cpu_demucs::Encoder e;
+            if (in != C || (freq && w->ne[0] != 1) || ggml_nelements(rw) != (int64_t)2 * out * out ||
+                !e.pack(to_f32(w), to_f32(layer.conv_b), hp.kernel_size, in, out, hp.stride, hp.kernel_size / 4) ||
+                !core_cpu_demucs::pack_padded(e.rewrite, to_f32(rw), to_f32(layer.rewrite_b), 1, out, 2 * out, 1, 0) ||
+                !htd_pack_residual(e.layers, layer.dconv, out))
+                return nullptr;
+            C = out;
+            (freq ? to->encoder : to->tencoder).push_back(std::move(e));
+        }
+        for (size_t i = 0; i < depth; i++) {
+            const auto& layer = (freq ? m.decoder : m.tdecoder)[i];
+            const ggml_tensor *w = layer.conv_tr_w, *rw = layer.rewrite_w;
+            if (layer.empty || layer.norm1_w || layer.norm2_w || !w || !rw)
+                return nullptr;
+            const int in = (int)w->ne[freq ? 3 : 2], out = (int)w->ne[freq ? 2 : 1];
+            core_cpu_demucs::Decoder d;
+            if (in != C || (freq && w->ne[0] != 1) || ggml_nelements(rw) != (int64_t)2 * in * in * (freq ? 9 : 3) ||
+                rw->ne[0] != 3 ||
+                !d.pack(to_f32(w), to_f32(layer.conv_tr_b), hp.kernel_size, in, out, hp.stride, hp.kernel_size / 4,
+                        i + 1 < depth) ||
+                !htd_pack_residual(d.layers, layer.dconv, in) ||
+                !(freq ? d.rewrite_2d.pack(rw, layer.rewrite_b, 1, 1)
+                       : core_cpu_demucs::pack_padded(d.rewrite_1d, to_f32(rw), to_f32(layer.rewrite_b), 3, in, 2 * in,
+                                                      1, 1)))
+                return nullptr;
+            C = out;
+            (freq ? to->decoder : to->tdecoder).push_back(std::move(d));
+        }
+    }
+    return to;
+}
+
+// The time encoder. x: [n][audio_channels], returned: [frames][C]; what the decoder adds goes to `skips`, the input
+// lengths to `lengths`.
+static std::vector<float> htd_cpu_time_encoder(const htd_cpu_unet& cpu, std::vector<float> x, int64_t n, int threads,
+                                               std::vector<std::vector<float>>& skips, std::vector<int64_t>& lengths) {
+    core_cpu_demucs::Work work;
+    for (const auto& layer : cpu.tencoder) {
+        lengths.push_back(n);
+        const int64_t frames = layer.size((n + layer.stride - 1) / layer.stride * layer.stride);
+        std::vector<float> y((size_t)(frames * layer.C_out));
+        layer.run_time(x.data(), n, frames, y.data(), work, threads);
+        x = std::move(y), n = frames;
+        skips.push_back(x);
+    }
+    return x;
+}
+
+// The time decoder, [T][C] -> [n][sources * audio_channels]
+static std::vector<float> htd_cpu_time_decoder(const htd_cpu_unet& cpu, std::vector<float> x, int threads,
+                                               std::vector<std::vector<float>>& skips, std::vector<int64_t>& lengths) {
+    core_cpu_demucs::Work work;
+    for (const auto& layer : cpu.tdecoder) {
+        const std::vector<float>& skip = skips.back();
+        for (size_t i = 0; i < x.size(); i++)
+            x[i] += skip[i];
+        std::vector<float> y((size_t)(lengths.back() * layer.C_out));
+        layer.run_time(x.data(), (int64_t)x.size() / layer.C_in, y.data(), lengths.back(), work, threads);
+        x = std::move(y);
+        skips.pop_back(), lengths.pop_back();
+    }
+    return x;
+}
 
 // Record a stage intermediate under `name`. All captures are stored in the
 // PyTorch reference layout so the diff is a straight elementwise compare —
@@ -669,6 +793,8 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
     if (gpu_probe && ctx->backend != gpu_probe)
         ggml_backend_free(gpu_probe);
     ctx->is_gpu = !core_cpu_backend::is_cpu(ctx->backend);
+    htd_cpu_ops =
+        !ctx->is_gpu && core_cpu_relpos::available() && !core_env::explicitly_off("CRISPASR_HTDEMUCS_CPU_OPS");
     fprintf(stderr, "htdemucs: gates graph=%d fused=%d gpu=%d (real_gpu_present=%d)\n", (int)gates.use_graph,
             (int)gates.use_fused, (int)gates.gpu_backend, (int)(gpu_probe != nullptr));
     fprintf(stderr, "htdemucs: backend = %s\n", ggml_backend_name(ctx->backend));
@@ -688,6 +814,9 @@ static htdemucs_context* htdemucs_init_impl(const char* model_path, htdemucs_par
         delete ctx;
         return nullptr;
     }
+
+    if (htd_cpu_ops && gates.use_graph && gates.use_fused && !getenv("CRISPASR_HTDEMUCS_SKIP_TIME"))
+        ctx->cpu = htd_pack_unet(ctx->model);
 
     // Source names
     ctx->model.source_names = {"drums", "bass", "other", "vocals"};
@@ -1191,12 +1320,9 @@ static std::vector<float> cpu_conv2d_1x1(const std::vector<float>& x, int spatia
     return out;
 }
 
-// CPU GELU (tanh approximation)
+// GELU as F.gelu computes it, not its tanh approximation
 static void cpu_gelu_inplace(std::vector<float>& x) {
-    for (size_t i = 0; i < x.size(); i++) {
-        float v = x[i];
-        x[i] = v * 0.5f * (1.0f + tanhf(0.7978845608f * (v + 0.044715f * v * v * v)));
-    }
+    core_cpu_convnext::gelu_erf(x.data(), x.data(), (int64_t)x.size());
 }
 
 // CPU Conv1d over a channel-major (C, T) buffer with symmetric zero padding.
@@ -1599,7 +1725,7 @@ static ggml_tensor* apply_dconv(ggml_context* g, ggml_tensor* x, const htdemucs_
             h = ggml_add(g, h, sl.conv1_b);
         if (sl.norm1_w)
             h = ggml_group_norm_affine(g, h, sl.norm1_w, sl.norm1_b, 1, 1e-5f);
-        h = ggml_gelu(g, h);
+        h = ggml_gelu_erf(g, h);
         // 1x1 conv → 2*channels
         h = ggml_conv_1d(g, sl.conv2_w, h, 1, 0, 1);
         if (sl.conv2_b)
@@ -1807,6 +1933,7 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
     // encoder, so keep the untouched spec_input and pre-build the freq_emb
     // broadcast (1, Fq, C) with the 10 * freq_emb_scale factor applied.
     const bool fused = htdemucs_use_ggml() && htdemucs_use_fused();
+    const bool cpu_unet = fused && ctx->cpu;
     std::vector<float> fused_spec_in;
     std::vector<float> fused_freq_emb;
     if (fused) {
@@ -1823,7 +1950,29 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
         }
     }
 
-    for (int idx = 0; idx < hp.depth && encoder_ok; idx++) {
+    std::vector<std::vector<float>> cpu_time_skips;
+    std::vector<int64_t> cpu_time_lengths;
+    if (cpu_unet) { // xt_buf is [T][C] from here to the end of the time decoder
+        HTD_PROF(prof, "tenc");
+        std::vector<float> frames((size_t)xt_T * xt_C);
+        for (int c = 0; c < xt_C; c++)
+            for (int t = 0; t < xt_T; t++)
+                frames[(size_t)t * xt_C + c] = xt_buf[(size_t)c * xt_T + t];
+        xt_buf = htd_cpu_time_encoder(*ctx->cpu, std::move(frames), xt_T, ctx->params.n_threads, cpu_time_skips,
+                                      cpu_time_lengths);
+        xt_C = ctx->cpu->tencoder.back().C_out;
+        xt_T = (int)(xt_buf.size() / xt_C);
+        for (size_t i = 0; ctx->capture_stages && i < cpu_time_skips.size(); i++) { // as [C][T], like the reference
+            const size_t C = (size_t)ctx->cpu->tencoder[i].C_out, frames_i = cpu_time_skips[i].size() / C;
+            std::vector<float> stage(C * frames_i);
+            for (size_t t = 0; t < frames_i; t++)
+                for (size_t c = 0; c < C; c++)
+                    stage[c * frames_i + t] = cpu_time_skips[i][t * C + c];
+            htd_capture(ctx, ("enc_time_" + std::to_string(i)).c_str(), stage.data(), stage.size());
+        }
+    }
+
+    for (int idx = 0; idx < hp.depth && encoder_ok && !cpu_unet; idx++) {
         auto& enc = m.encoder[idx];
         bool freq = (freqs_cur > 1);
         int stri = freq ? hp.stride : 2;
@@ -1897,7 +2046,7 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                 if (!tenc.empty) {
                     if (tenc.norm1_w)
                         ty = ggml_group_norm_affine_2d(tg, ty, tenc.norm1_w, tenc.norm1_b, 1e-5f);
-                    ty = ggml_gelu(tg, ty);
+                    ty = ggml_gelu_erf(tg, ty);
                 }
 
                 ggml_set_name(ty, "tenc_pre_dconv");
@@ -3023,7 +3172,19 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
     // Decoder index 0 is the innermost (smallest spatial dims), matching
     // encoder index depth-1. The freq dims grow back: 8→32→128→512→2048.
     int dec_strides[] = {4, 4, 4, 4}; // same stride pattern as encoder (all freq layers)
-    for (int idx = 0; idx < hp.depth && encoder_ok; idx++) {
+    if (cpu_unet && fused_done) {
+        HTD_PROF(prof, "tdec");
+        const std::vector<float> frames =
+            htd_cpu_time_decoder(*ctx->cpu, std::move(xt_buf), ctx->params.n_threads, cpu_time_skips, cpu_time_lengths);
+        xt_C = ctx->cpu->tdecoder.back().C_out;
+        xt_T = (int)(frames.size() / xt_C);
+        xt_buf.resize(frames.size());
+        for (int c = 0; c < xt_C; c++)
+            for (int t = 0; t < xt_T; t++)
+                xt_buf[(size_t)c * xt_T + t] = frames[(size_t)t * xt_C + c];
+    }
+
+    for (int idx = 0; idx < hp.depth && encoder_ok && !cpu_unet; idx++) {
         auto& dec = m.decoder[idx];
         if (!dec.conv_tr_w)
             break;
@@ -3494,12 +3655,8 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
 
                 // GroupNorm (skip — norm_starts=4) + GELU (not on last layer)
                 bool tdec_last = (idx == hp.depth - 1);
-                if (!tdec_last) {
-                    for (size_t i = 0; i < xt_buf.size(); i++) {
-                        float v = xt_buf[i];
-                        xt_buf[i] = v * 0.5f * (1.0f + tanhf(0.7978845608f * (v + 0.044715f * v * v * v)));
-                    }
-                }
+                if (!tdec_last)
+                    cpu_gelu_inplace(xt_buf);
 
                 if (htdemucs_debug()) {
                     fprintf(stderr, "htdemucs: tdec[%d] output (%d, %d)\n", idx - tdec_offset, xt_C, xt_T);
@@ -3560,10 +3717,9 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
     r->sources = new float*[S];
     r->source_names = new const char*[S];
 
-    for (int s = 0; s < S; s++) {
+    const auto output_source = [&](int s) {
         r->source_names[s] = m.source_names[s].c_str();
 
-        HTD_PROF(prof, "cac_unmask");
         // Extract per-source complex spectrogram (ac channels × Fq × T)
         // Need to add back the dropped freq bin (Fq → Fq+1) with zeros
         int n_freqs_full = Fq + 1; // restore to nfft/2+1
@@ -3598,11 +3754,8 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
         // reflect pre-padding (hop/2*3), which is _ispec's x[pad : pad+length].
         const int istft_start = nfft / 2 + pre_pad_left;
         std::vector<float> src_pcm((size_t)ac * work_length, 0.0f);
-        {
-            HTD_PROF(prof, "istft");
-            compute_istft(src_real.data(), src_imag.data(), ac, n_freqs_full, n_frames_pad, nfft, hop,
-                          ctx->hann_window.data(), work_length, istft_start, src_pcm.data());
-        }
+        compute_istft(src_real.data(), src_imag.data(), ac, n_freqs_full, n_frames_pad, nfft, hop,
+                      ctx->hann_window.data(), work_length, istft_start, src_pcm.data());
 
         // Capture the spectrogram branch alone, before the time branch is added.
         if (ctx->capture_stages) {
@@ -3657,6 +3810,14 @@ static htdemucs_result* htdemucs_separate_full(htdemucs_context* ctx, const floa
                 r->sources[s][i * ac + c] = src_pcm[(size_t)c * work_length + i];
             }
         }
+    };
+    {
+        HTD_PROF(prof, "istft");
+        // the sources share nothing but the map of captures
+        core_parallel::for_each_chunk(S, ctx->capture_stages ? 1 : ctx->params.n_threads, [&](int begin, int end) {
+            for (int s = begin; s < end; s++)
+                output_source(s);
+        });
     }
 
     fprintf(stderr, "htdemucs: separated %d samples → %d sources (%d ch @ %d Hz)\n", n_samples, S, ac, hp.samplerate);
@@ -3884,7 +4045,7 @@ static ggml_tensor* g_dconv(ggml_context* g, ggml_tensor* x, const htdemucs_dcon
             h = ggml_add(g, h, ggml_reshape_3d(g, htd_bcast_f32(g, sl.conv1_b), 1, 1, hidden));
         if (sl.norm1_w)
             h = g_dconv_groupnorm(g, h, sl.norm1_w, sl.norm1_b, n_bands, 1e-5f);
-        h = ggml_gelu(g, h);
+        h = ggml_gelu_erf(g, h);
 
         const int out2C = (int)sl.conv2_w->ne[2];
         ggml_tensor* w2 = ggml_reshape_4d(g, sl.conv2_w, 1, 1, hidden, out2C);
@@ -3944,7 +4105,7 @@ static bool htdemucs_enc_freq_ggml(htdemucs_context* ctx, const htdemucs_enc_lay
         subs.emplace_back("enc0_conv", x);
     }
     if (!enc.empty) {
-        x = ggml_gelu(g, x);
+        x = ggml_gelu_erf(g, x);
         if (cap0) {
             ggml_set_output(x);
             subs.emplace_back("enc0_gelu", x);
@@ -4085,7 +4246,7 @@ static bool htdemucs_dec_freq_ggml(htdemucs_context* ctx, const htdemucs_dec_lay
     ggml_tensor* out = ggml_cont(
         g, ggml_view_3d(g, acc, x_T, fq_out, ct_OC, acc->nb[1], acc->nb[2], (size_t)pad * x_T * sizeof(float)));
     if (!is_last)
-        out = ggml_gelu(g, out);
+        out = ggml_gelu_erf(g, out);
     ggml_set_output(out);
 
     ggml_cgraph* gf = ggml_new_graph_custom(g, n_nodes, false);
@@ -4187,6 +4348,9 @@ static ggml_tensor* g_mha(ggml_context* g, ggml_tensor* Q, ggml_tensor* K, ggml_
     const int hd = dim / n_heads;
     const float scale = 1.0f / sqrtf((float)hd);
 
+    if (htd_cpu_ops) // scores, softmax and sum in one operation, 40 queries at a time
+        return core_cpu_relpos::batched_attention(g, Q, ggml_reshape_3d(g, K, hd, n_heads, k_seq),
+                                                  ggml_reshape_3d(g, V, hd, n_heads, k_seq));
     ggml_tensor* q = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, Q, hd, n_heads, q_seq), 0, 2, 1, 3));
     ggml_tensor* k = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, K, hd, n_heads, k_seq), 0, 2, 1, 3));
     ggml_tensor* scores = ggml_mul_mat(g, k, q); // (k_seq, q_seq, nh)
@@ -4220,12 +4384,18 @@ static ggml_tensor* g_self_attn_layer(ggml_context* g, ggml_tensor* x, const htd
     ggml_tensor* Q = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], 0);
     ggml_tensor* K = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], off);
     ggml_tensor* V = ggml_view_2d(g, qkv, dim, seq, qkv->nb[1], 2 * off);
-    ggml_tensor* att = g_mha(g, ggml_cont(g, Q), ggml_cont(g, K), ggml_cont(g, V), dim, n_heads, seq, seq);
+    const auto heads = [&](int part) {
+        const size_t column = qkv->nb[1];
+        return ggml_view_4d(g, qkv, dim / n_heads, n_heads, seq, 1, off / n_heads, column, column * seq, part * off);
+    };
+    ggml_tensor* att = htd_cpu_ops
+                           ? core_cpu_relpos::batched_attention(g, Q, heads(1), heads(2))
+                           : g_mha(g, ggml_cont(g, Q), ggml_cont(g, K), ggml_cont(g, V), dim, n_heads, seq, seq);
     att = g_linear(g, sa.out_proj_w, sa.out_proj_b, att);
     x = g_layerscale_add(g, x, att, sa.gamma1_scale, dim);
 
     cur = g_layernorm(g, x, sa.norm2_w, sa.norm2_b, 1e-5f);
-    cur = ggml_gelu(g, g_linear(g, sa.linear1_w, sa.linear1_b, cur));
+    cur = ggml_gelu_erf(g, g_linear(g, sa.linear1_w, sa.linear1_b, cur));
     cur = g_linear(g, sa.linear2_w, sa.linear2_b, cur);
     x = g_layerscale_add(g, x, cur, sa.gamma2_scale, dim);
 
@@ -4268,7 +4438,7 @@ static ggml_tensor* g_cross_attn_layer(ggml_context* g, ggml_tensor* x, ggml_ten
     x = g_layerscale_add(g, x, att, ca.gamma1_scale, dim);
 
     ggml_tensor* cur = g_layernorm(g, x, ca.norm3_w, ca.norm3_b, 1e-5f);
-    cur = ggml_gelu(g, g_linear(g, ca.linear1_w, ca.linear1_b, cur));
+    cur = ggml_gelu_erf(g, g_linear(g, ca.linear1_w, ca.linear1_b, cur));
     cur = g_linear(g, ca.linear2_w, ca.linear2_b, cur);
     x = g_layerscale_add(g, x, cur, ca.gamma2_scale, dim);
 
@@ -4445,7 +4615,7 @@ static bool htdemucs_fused_run(htdemucs_context* ctx, ggml_context* g, ggml_cgra
     }
 
     // Per-layer ConvTranspose zero accumulators and 1x1 tap kernels.
-    for (int idx = 0; idx < ctx->model.hparams.depth; idx++) {
+    for (int idx = 0; idx < ctx->model.hparams.depth && !ctx->cpu; idx++) {
         if (ggml_tensor* z = ggml_get_tensor(g, ("fused_zero_" + std::to_string(idx)).c_str())) {
             std::vector<float> zeros(ggml_nelements(z), 0.0f);
             ggml_backend_tensor_set(z, zeros.data(), 0, zeros.size() * sizeof(float));
@@ -4474,7 +4644,9 @@ static bool htdemucs_fused_run(htdemucs_context* ctx, ggml_context* g, ggml_cgra
 
     xt_C = (int)xt_out->ne[0];
     xt_buf.assign(ggml_nelements(xt_out), 0.0f);
-    {
+    if (ctx->cpu) { // so does its time decoder
+        ggml_backend_tensor_get(xt_out, xt_buf.data(), 0, xt_buf.size() * sizeof(float));
+    } else {
         // graph holds (dim, seq); the CPU time decoder wants (C, T).
         std::vector<float> tmp(xt_buf.size());
         ggml_backend_tensor_get(xt_out, tmp.data(), 0, tmp.size() * sizeof(float));
@@ -4533,11 +4705,13 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
     ggml_tensor* X = ggml_new_tensor_3d(g, GGML_TYPE_F32, x_T, x_Fq, x_C);
     ggml_set_name(X, "fused_spec_in");
     ggml_set_input(X);
-    ggml_tensor* XT = ggml_new_tensor_2d(g, GGML_TYPE_F32, xt_T, xt_C);
+    const htd_cpu_unet* cpu = ctx->cpu.get(); // its tensors are (C, T, Fq) and (C, T)
+    ggml_tensor* XT =
+        cpu ? ggml_new_tensor_2d(g, GGML_TYPE_F32, xt_C, xt_T) : ggml_new_tensor_2d(g, GGML_TYPE_F32, xt_T, xt_C);
     ggml_set_name(XT, "fused_xt_in");
     ggml_set_input(XT);
 
-    ggml_tensor* x = X;
+    ggml_tensor* x = cpu ? ggml_cont(g, ggml_permute(g, X, 1, 2, 0, 3)) : X;
 
     // ---------------- encoder ----------------
     std::vector<ggml_tensor*> skips;
@@ -4557,12 +4731,16 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
             pad_val = 0;
         }
 
-        x = ggml_conv_2d(g, enc.conv_w, x, 1, stri, 0, pad_val, 1, 1);
-        if (enc.conv_b)
-            x = ggml_add(g, x, ggml_reshape_3d(g, htd_bcast_f32(g, enc.conv_b), 1, 1, (int)enc.conv_w->ne[3]));
+        if (cpu) {
+            x = core_cpu_demucs::encode(g, x, cpu->encoder[idx]);
+        } else {
+            x = ggml_conv_2d(g, enc.conv_w, x, 1, stri, 0, pad_val, 1, 1);
+            if (enc.conv_b)
+                x = ggml_add(g, x, ggml_reshape_3d(g, htd_bcast_f32(g, enc.conv_b), 1, 1, (int)enc.conv_w->ne[3]));
+        }
         const int nb = (int)x->ne[1];
-        if (!enc.empty) {
-            x = ggml_gelu(g, x);
+        if (!cpu && !enc.empty) {
+            x = ggml_gelu_erf(g, x);
             if (!enc.dconv.layers.empty())
                 x = g_dconv(g, x, enc.dconv, nb);
             if (enc.rewrite_w) {
@@ -4576,9 +4754,11 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
         if (idx == 0 && m.freq_emb_w && !freq_emb_bcast.empty()) {
             // (1, Fq, C) broadcast over the time axis; prepared host-side with
             // the 10 * freq_emb_scale factor already applied.
-            ggml_tensor* EMB = ggml_new_tensor_3d(g, GGML_TYPE_F32, 1, (int)x->ne[1], (int)x->ne[2]);
+            ggml_tensor* EMB = ggml_new_tensor_3d(g, GGML_TYPE_F32, 1, x->ne[cpu ? 2 : 1], x->ne[cpu ? 0 : 2]);
             ggml_set_name(EMB, "fused_freq_emb");
             ggml_set_input(EMB);
+            if (cpu)
+                EMB = ggml_cont(g, ggml_permute(g, EMB, 1, 2, 0, 3));
             x = ggml_add(g, x, EMB);
         }
         skips.push_back(x);
@@ -4586,18 +4766,19 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
             freqs_cur = (freqs_cur <= hp.kernel_size) ? 1 : freqs_cur / hp.stride;
     }
 
-    const int enc_C = (int)x->ne[2], enc_Fq = (int)x->ne[1];
+    const int enc_C = (int)x->ne[cpu ? 0 : 2], enc_Fq = (int)x->ne[cpu ? 2 : 1];
     const int x_seq = x_T * enc_Fq;
 
     // ---------------- channel up + transformer + channel down ----------------
     // (T, Fq, C) -> (T*Fq, C) is a pure reshape; the transformer wants
     // ne = (dim, seq), so transpose once here and once back.
-    ggml_tensor* xf = ggml_reshape_2d(g, x, x_seq, enc_C);
+    ggml_tensor* xf = cpu ? ggml_reshape_2d(g, x, enc_C, x_seq) : ggml_reshape_2d(g, x, x_seq, enc_C);
     // xt_buf is channel-major (C, T), i.e. ggml ne = (T, C); the transformer
     // and the channel samplers contract on ne[0], so it must be (C, T).
-    ggml_tensor* xtc = ggml_cont(g, ggml_transpose(g, XT));
+    ggml_tensor* xtc = cpu ? XT : ggml_cont(g, ggml_transpose(g, XT));
     if (m.channel_up_w && m.channel_down_w) {
-        xf = ggml_cont(g, ggml_transpose(g, xf)); // (C, seq)
+        if (!cpu)
+            xf = ggml_cont(g, ggml_transpose(g, xf)); // (C, seq)
         xf = g_linear(g, ggml_reshape_2d(g, m.channel_up_w, (int)m.channel_up_w->ne[1], (int)m.channel_up_w->ne[2]),
                       m.channel_up_b, xf);
         xtc = g_linear(g,
@@ -4635,11 +4816,13 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
         xtc = g_linear(
             g, ggml_reshape_2d(g, m.channel_down_t_w, (int)m.channel_down_t_w->ne[1], (int)m.channel_down_t_w->ne[2]),
             m.channel_down_t_b, xtc);
-        xf = ggml_cont(g, ggml_transpose(g, xf)); // back to (seq, C)
+        if (!cpu)
+            xf = ggml_cont(g, ggml_transpose(g, xf)); // back to (seq, C)
     }
     ggml_set_name(xtc, "fused_xt_out");
     ggml_set_output(xtc);
-    x = ggml_reshape_3d(g, xf, x_T, enc_Fq, (int)(ggml_nelements(xf) / ((size_t)x_T * enc_Fq)));
+    const int dec_C = (int)(ggml_nelements(xf) / ((size_t)x_T * enc_Fq));
+    x = cpu ? ggml_reshape_3d(g, xf, dec_C, x_T, enc_Fq) : ggml_reshape_3d(g, xf, x_T, enc_Fq, dec_C);
 
     // ---------------- decoder ----------------
     for (int idx = 0; idx < hp.depth; idx++) {
@@ -4649,6 +4832,10 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
             return false;
         }
         ggml_tensor* skip = skips[hp.depth - 1 - idx];
+        if (cpu) {
+            x = core_cpu_demucs::decode(g, ggml_add(g, x, skip), cpu->decoder[idx]);
+            continue;
+        }
         const int in_Fq = (int)x->ne[1];
         const int stride = hp.stride;
         const int pad = (int)dec.conv_tr_w->ne[1] / 4;
@@ -4689,9 +4876,11 @@ static bool htdemucs_fused_ggml(htdemucs_context* ctx, std::vector<float>& x_buf
         x = ggml_cont(g, ggml_view_3d(g, acc, x_T, fq_raw - 2 * pad, ct_OC, acc->nb[1], acc->nb[2],
                                       (size_t)pad * x_T * sizeof(float)));
         if (idx != hp.depth - 1)
-            x = ggml_gelu(g, x);
+            x = ggml_gelu_erf(g, x);
     }
 
+    if (cpu)
+        x = ggml_cont(g, ggml_permute(g, x, 2, 0, 1, 3)); // (T, Fq, C)
     ggml_set_name(x, "fused_out");
     ggml_set_output(x);
 

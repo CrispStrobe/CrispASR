@@ -56,11 +56,12 @@ template <class Value> inline void pack(core_cpu_conv1d::PackedConv1d& conv, int
     }
 }
 
-inline const float* row(const ggml_tensor* t, int64_t i1, int64_t i2 = 0) {
-    return (const float*)((const char*)t->data + i1 * t->nb[1] + i2 * t->nb[2]);
+inline const float* row(const ggml_tensor* t, int64_t i1, int64_t i2 = 0, int64_t i3 = 0) {
+    return (const float*)((const char*)t->data + i1 * t->nb[1] + i2 * t->nb[2] + i3 * t->nb[3]);
 }
 
 // src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1], bias_u and bias_v [d] or none of these, mask [T, T] or none.
+// Without positions and mask there can be another number of queries, q [d, n], and all can have a dimension more, a batch.
 // If left_plus_1 is not 0, r is the table [head_dim, left + 1 + right] of clipped_attention() and bias_u its value_table.
 inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
     const ggml_tensor *q = dst->src[0], *k = dst->src[1], *v = dst->src[2], *mask = dst->src[6];
@@ -71,11 +72,12 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
     const float* bias_u = r ? (const float*)dst->src[4]->data : nullptr;
     const float* bias_v = r ? (const float*)dst->src[5]->data : nullptr;
     const int D = (int)k->ne[0], heads = (int)k->ne[1], T = (int)k->ne[2];
+    const int n = (int)q->ne[1], batches = (int)q->ne[2];
     const float scale = 1.0f / std::sqrt((float)D);
     constexpr int step = 40; // a multiple of the rows of every tile
 
     // The queries of all heads one after the other: with 1, 2, 4 .. threads each head is packed once.
-    const int64_t first = (int64_t)heads * T * ith / nth, last = (int64_t)heads * T * (ith + 1) / nth;
+    const int64_t queries = (int64_t)batches * heads * n, first = queries * ith / nth, last = queries * (ith + 1) / nth;
     core_cpu_conv1d::PackedConv1d keys, positions, values, distance_values;
     std::vector<float> distance_weights, distance_out;
     if (value_table) {
@@ -85,17 +87,18 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
     }
     std::vector<float> query((std::size_t)step * D), scores, position_scores, out;
     for (int64_t at = first; at < last;) {
-        const int h = (int)(at / T), begin = (int)(at % T), end = (int)std::min<int64_t>(T, begin + last - at);
+        const int batch = (int)(at / n / heads), h = (int)(at / n % heads), begin = (int)(at % n);
+        const int end = (int)std::min<int64_t>(n, begin + last - at);
         at += end - begin;
 
-        pack(keys, D, T, [&](int c, int t) { return row(k, h, t)[c]; });
+        pack(keys, D, T, [&](int c, int t) { return row(k, h, t, batch)[c]; });
         const int low = T - end; // the positions these queries use: [T-1-(end-1), 2T-2-begin]
         if (r)
             pack(positions, D, 2 * T - 1 - begin - low, [&](int c, int p) { return row(r, low + p)[h * D + c]; });
         if (table)
             pack(positions, D, distances, [&](int c, int p) { return row(table, p)[c]; });
         const int stride = keys.output_channels; // T filled up
-        pack(values, stride, D, [&](int t, int c) { return t < T ? row(v, h, t)[c] : 0.0f; });
+        pack(values, stride, D, [&](int t, int c) { return t < T ? row(v, h, t, batch)[c] : 0.0f; });
         scores.resize((std::size_t)step * stride);
         position_scores.resize((std::size_t)step * positions.output_channels);
         out.resize((std::size_t)step * values.output_channels);
@@ -104,7 +107,7 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
             const int rows = std::min(step, end - q0);
             const auto with_bias = [&](const float* bias) {
                 for (int i = 0; i < rows; i++) {
-                    const float* from = row(q, q0 + i) + h * D;
+                    const float* from = row(q, q0 + i, batch) + h * D;
                     for (int c = 0; c < D; c++)
                         query[(std::size_t)i * D + c] = from[c] + (bias ? bias[h * D + c] : 0.0f);
                 }
@@ -165,7 +168,7 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
             }
             for (int i = 0; i < rows; i++)
                 std::copy_n(out.data() + (std::size_t)i * values.output_channels, D,
-                            (float*)((char*)dst->data + (q0 + i) * dst->nb[1]) + h * D);
+                            (float*)((char*)dst->data + (q0 + i) * dst->nb[1] + batch * dst->nb[2]) + h * D);
         }
     }
 }
@@ -206,6 +209,16 @@ inline ggml_tensor* clipped_attention(ggml_context* ctx, ggml_tensor* q, ggml_te
 inline ggml_tensor* plain_attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v,
                                     ggml_tensor* mask = nullptr) {
     return attention(ctx, q, k, v, nullptr, nullptr, nullptr, mask);
+}
+
+// The same for a batch, and with any number of queries: q [d, n, B], k and v [head_dim, heads, T, B] -> [d, n, B]
+inline ggml_tensor* batched_attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v) {
+    ggml_tensor* args[] = {q, k, v};
+    GGML_ASSERT(k->ne[0] * k->ne[1] == q->ne[0] && k->ne[3] == q->ne[2] && q->ne[3] == 1 && ggml_are_same_shape(k, v));
+    for (const ggml_tensor* t : args)
+        GGML_ASSERT(t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float));
+    return ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[0], q->ne[1], q->ne[2], 1, args, 3, detail::op, GGML_N_TASKS_MAX,
+                          nullptr);
 }
 
 } // namespace core_cpu_relpos

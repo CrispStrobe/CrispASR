@@ -86,7 +86,8 @@ struct w2v_enc_layer {
 
 namespace core_cpu_conv1d {
 class PackedConvs;
-}
+struct PackedGroupedConv1d;
+} // namespace core_cpu_conv1d
 
 struct wav2vec2_model {
     wav2vec2_hparams hparams;
@@ -119,6 +120,7 @@ struct wav2vec2_model {
 
     // The convolutions in front, packed at their first use on a CPU (core/cpu_conv1d_op.h).
     std::shared_ptr<core_cpu_conv1d::PackedConvs> convs;
+    std::shared_ptr<std::vector<core_cpu_conv1d::PackedGroupedConv1d>> pos_tiles; // the position convolutions, likewise
 
     wav2vec2_model() = default;
     wav2vec2_model(const wav2vec2_model&) = delete;

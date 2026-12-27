@@ -28,6 +28,10 @@ if (CRISPASR_WASM_SINGLE_FILE)
         )
 endif()
 
+if (EMSCRIPTEN_VERSION VERSION_GREATER_EQUAL 6.0.2)
+    target_link_options(${TARGET} PRIVATE -sGROWABLE_ARRAYBUFFERS=0) # see bindings/javascript/CMakeLists.txt
+endif()
+
 set_target_properties(${TARGET} PROPERTIES LINK_FLAGS " \
     --bind \
     -s USE_PTHREADS=1 \

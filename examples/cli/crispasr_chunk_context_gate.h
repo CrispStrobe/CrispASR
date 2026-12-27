@@ -33,8 +33,7 @@ namespace crispasr_chunk_context {
 // timestamp trimming (voxtral collapses a 5 min clip down to ~60 s of
 // output; qwen3 truncates a 90 s clip mid-sentence in chunk 1);
 // gemma4-e2b, glm-asr, and kyutai-stt blow past a 15 min wallclock on a
-// 5 min clip (LLM-decode retry loop on the over-long buffer). voxtral4b
-// is not affected — different model architecture despite the shared name.
+// 5 min clip (LLM-decode retry loop on the over-long buffer).
 // granite-speech-4.1-2b-plus emits native [T:N] word timestamps that do not
 // align with the overlap-save slice boundaries, so the word-level trim drops
 // most of each slice — a 2.5 min clip collapsed to ~36 s of output, missing
@@ -53,12 +52,46 @@ namespace crispasr_chunk_context {
 // also declares CAP_INTERNAL_CHUNKING, meaning overlap-save context from the
 // external chunker is redundant as well as harmful. The blocked backends were
 // caught by the A/B sweep in tools/check-overlap-save-bug.sh.
+//
+// In general: without words or timed tokens nothing tells which part of a text belongs to the context
+// (crispasr_context_trim.h). Comparing the runs of tokens at a seam (crispasr_lcs_dedup.h) finds the repetition only if
+// both pieces word it alike. Word error rate for speech with a known text, 63 and 126 s, with context and without:
+// omniasr 32 and 14 %, sensevoice 29 and 11 %, funasr 15 and 6 %, moonshine-tiny 8 and 2 %. wav2vec2, whose tokens have
+// times: 3.6 and 4.1 %. So every backend without times is listed, also those that were not measured: dolphin,
+// firered-asr, hojo-asr, jais-asr, lfm3-audio, mimo-asr, mini-omni2, moonshine-onnx, moonshine-streaming, moss-audio,
+// voxtral4b, xasr.
+// paraformer has times, but the token before and the one after a pause can both be marked at its start, so a word at
+// the seam came back twice or not at all.
 inline bool backend_allows_chunk_context(const char* backend_name) {
     if (backend_name == nullptr) {
         return true;
     }
-    static const char* const kBlocked[] = {"canary-qwen", "cohere",          "gemma4-e2b", "glm-asr", "granite",
-                                           "kyutai-stt",  "moss-transcribe", "qwen3",      "voxtral"};
+    static const char* const kBlocked[] = {"canary-qwen",
+                                           "cohere",
+                                           "dolphin",
+                                           "firered-asr",
+                                           "funasr",
+                                           "gemma4-e2b",
+                                           "glm-asr",
+                                           "granite",
+                                           "hojo-asr",
+                                           "jais-asr",
+                                           "kyutai-stt",
+                                           "lfm3-audio",
+                                           "mimo-asr",
+                                           "mini-omni2",
+                                           "moonshine",
+                                           "moonshine-onnx",
+                                           "moonshine-streaming",
+                                           "moss-audio",
+                                           "moss-transcribe",
+                                           "omniasr",
+                                           "paraformer",
+                                           "qwen3",
+                                           "sensevoice",
+                                           "voxtral",
+                                           "voxtral4b",
+                                           "xasr"};
     for (const char* b : kBlocked) {
         if (std::strcmp(backend_name, b) == 0) {
             return false;

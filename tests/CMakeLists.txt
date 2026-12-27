@@ -29,6 +29,56 @@ target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
 add_test(NAME cpu-rope COMMAND test-cpu-rope)
 set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-mamba test-cpu-mamba.cpp)
+target_link_libraries(test-cpu-mamba PRIVATE crispasr-core)
+add_test(NAME cpu-mamba COMMAND test-cpu-mamba)
+set_tests_properties(cpu-mamba PROPERTIES LABELS "unit")
+
+add_executable(test-prefix-tree test-prefix-tree.cpp)
+target_link_libraries(test-prefix-tree PRIVATE crispasr-core)
+add_test(NAME prefix-tree COMMAND test-prefix-tree)
+set_tests_properties(prefix-tree PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-swoosh test-cpu-swoosh.cpp)
+target_link_libraries(test-cpu-swoosh PRIVATE crispasr-core)
+add_test(NAME cpu-swoosh COMMAND test-cpu-swoosh)
+set_tests_properties(cpu-swoosh PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-demucs test-cpu-demucs.cpp)
+target_link_libraries(test-cpu-demucs PRIVATE crispasr-core)
+add_test(NAME cpu-demucs COMMAND test-cpu-demucs)
+set_tests_properties(cpu-demucs PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-fft-conv1d test-cpu-fft-conv1d.cpp)
+target_link_libraries(test-cpu-fft-conv1d PRIVATE crispasr-core)
+add_test(NAME cpu-fft-conv1d COMMAND test-cpu-fft-conv1d)
+set_tests_properties(cpu-fft-conv1d PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-conv2d-op test-cpu-conv2d-op.cpp)
+target_link_libraries(test-cpu-conv2d-op PRIVATE crispasr-core)
+add_test(NAME cpu-conv2d-op COMMAND test-cpu-conv2d-op)
+set_tests_properties(cpu-conv2d-op PROPERTIES LABELS "unit")
+
+add_executable(test-piano-simd test-piano-simd.cpp)
+target_link_libraries(test-piano-simd PRIVATE crispasr-core)
+add_test(NAME piano-simd COMMAND test-piano-simd)
+set_tests_properties(piano-simd PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-time-pool test-cpu-time-pool.cpp)
+target_link_libraries(test-cpu-time-pool PRIVATE crispasr-core)
+add_test(NAME cpu-time-pool COMMAND test-cpu-time-pool)
+set_tests_properties(cpu-time-pool PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-one-column test-cpu-one-column.cpp)
+target_link_libraries(test-cpu-one-column PRIVATE crispasr-core)
+add_test(NAME cpu-one-column COMMAND test-cpu-one-column)
+set_tests_properties(cpu-one-column PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-conv-stem test-cpu-conv-stem.cpp)
+target_link_libraries(test-cpu-conv-stem PRIVATE crispasr-core)
+add_test(NAME cpu-conv-stem COMMAND test-cpu-conv-stem)
+set_tests_properties(cpu-conv-stem PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
@@ -313,6 +363,10 @@ target_compile_definitions(test-omnivoice-codec PRIVATE TEST_SOURCE_DIR="${PROJE
 target_link_libraries(test-omnivoice-codec PRIVATE crispasr-core ggml ggml-base crispasr_link_ggml_cpu Threads::Threads)
 add_test(NAME omnivoice-codec-lifecycle COMMAND test-omnivoice-codec)
 set_tests_properties(omnivoice-codec-lifecycle PROPERTIES LABELS "unit;tts;omnivoice")
+# The same as on a CPU without SIMD tiles.
+add_test(NAME omnivoice-codec-lifecycle-plain COMMAND test-omnivoice-codec)
+set_tests_properties(omnivoice-codec-lifecycle-plain PROPERTIES LABELS "unit;tts;omnivoice"
+    ENVIRONMENT "CRISPASR_PACKED_CONV=0")
 
 # Actual VibeVoice causal codec builders: streaming/prefix parity, no model.
 add_executable(test-vibevoice-codec-stream test-vibevoice-codec-stream.cpp)
@@ -4151,6 +4205,23 @@ catch_discover_tests(test-lcs-dedup-driver
     PROPERTIES LABELS "unit;lcs;lcs-dedup"
 )
 
+# ─── test-context-trim — the pieces of a long recording cut back to size
+# (crispasr_context_trim.h).
+add_executable(test-context-trim
+    test-context-trim.cpp
+)
+target_include_directories(test-context-trim PRIVATE
+    ${PROJECT_SOURCE_DIR}/examples/cli
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-context-trim PRIVATE
+    Catch2::Catch2WithMain
+)
+catch_discover_tests(test-context-trim
+    TEST_SPEC "[context-trim]"
+    PROPERTIES LABELS "unit;context-trim"
+)
+
 # ─── test-loop-guard — Catch2 unit tests for core_loop_guard::Guard, which
 # stops a decoder's repetition loop while it is decoded.
 add_executable(test-loop-guard
@@ -5958,6 +6029,33 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-cpu-elu — core/cpu_elu.h against its definition ─────────────────────
+add_executable(test-cpu-elu test-cpu-elu.cpp)
+target_include_directories(test-cpu-elu PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-elu PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-elu
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-cpu-lstm — core/cpu_lstm.h against PyTorch's definition of nn.LSTM ─────────────────────
+add_executable(test-cpu-lstm test-cpu-lstm.cpp)
+target_include_directories(test-cpu-lstm PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-lstm PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-lstm
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-windowed-attention — core/windowed_attention.h against a full mask ─────────────────────
+add_executable(test-windowed-attention test-windowed-attention.cpp)
+target_include_directories(test-windowed-attention PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-windowed-attention PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-windowed-attention
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-mish — core/cpu_mish.h against its definition ─────────────────────
 add_executable(test-cpu-mish test-cpu-mish.cpp)
 target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -7172,6 +7270,14 @@ set_tests_properties(test-thread-local PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 
+# CrispEmbed builds crisp_audio, crisp_punc, crisp_lid and crisp_truecase against its own src/core.
+add_test(NAME test-shared-lib-headers
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shared_lib_headers.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-shared-lib-headers PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
 # Configure-level guard for the #261/#302 portable CPU contract. The cache is
 # the only authoritative proof that every optional ggml x86 ISA stayed OFF;
 # source-text checks cannot catch a newly-defaulted ggml option. Bash is not a
@@ -8338,6 +8444,15 @@ catch_discover_tests(test-cpu-conv1d-op
     PROPERTIES LABELS "unit;core"
 )
 
+# ─── test-cpu-lstm-bidir — an LSTM's steps in one node against the unrolled graph. No model. ─
+add_executable(test-cpu-lstm-bidir test-cpu-lstm-bidir.cpp)
+target_include_directories(test-cpu-lstm-bidir PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-lstm-bidir PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-lstm-bidir
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
 # ─── test-cpu-softmax — softmax of a row of attention scores ─
 add_executable(test-cpu-softmax test-cpu-softmax.cpp)
 target_include_directories(test-cpu-softmax PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -8390,4 +8505,13 @@ target_link_libraries(test-issue-617-speaker-labels PRIVATE
 catch_discover_tests(test-issue-617-speaker-labels
     TEST_SPEC "[issue-617]"
     PROPERTIES LABELS "unit;output;issue-617"
+)
+
+# ─── test-sinusoidal-positions — positions past the end of a model's table. No model. ─
+add_executable(test-sinusoidal-positions test-sinusoidal-positions.cpp)
+target_include_directories(test-sinusoidal-positions PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-sinusoidal-positions PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-sinusoidal-positions
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;fastpitch"
 )

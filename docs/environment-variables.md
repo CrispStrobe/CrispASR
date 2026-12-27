@@ -96,7 +96,8 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts and IndexTTS's vocoder as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_LSTM=0` | CPU only: the LSTMs of AudioSeal, BananaMind and Kokoro as graph nodes for every step instead of the one operation of `core/cpu_lstm.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN, position convolution) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts, IndexTTS's vocoder, Pocket TTS's Mimi codec, Kyutai STT's Mimi encoder, AudioSeal, SNAC (Orpheus, Mini-Omni2), Qwen3-TTS's codec, ACE-Step's audio decoder, TitaNet and WeSpeaker as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
@@ -330,6 +331,7 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | HuggingFace auth (Hub convention). Sent only to `https://huggingface.co` URLs, never to a mirror or other host unless `CRISPASR_HF_ENDPOINT_SEND_TOKEN=1` (mirror only). |
 | `HF_ENDPOINT` | Hugging Face mirror for automatic downloads (Hub convention, e.g. `https://hf-mirror.com`). `https://huggingface.co/<path>` is fetched as `$HF_ENDPOINT/<path>`; other URLs are untouched. Must start with `http://` or `https://`, otherwise ignored. See `CRISPASR_HF_ENDPOINT_SEND_TOKEN` (#648). |
 | `CUDA_VISIBLE_DEVICES` | CUDA device selection. |
+| `GGML_CPU_PREFETCH` | `0`: ggml on x86 does not read weights ahead in matrix products with one column, as before. The results are the same, decoding is slower. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |
 | `LLAMA_*` | Vendored `llama.cpp` (talk-llama example). |
@@ -340,7 +342,7 @@ The in-tree modular libraries keep their own established prefixes and are synced
 from their sibling repos, so their variables are **not** part of the `CRISPASR_`
 scheme:
 
-- **`crisp_audio/`** — audio tower: `CRISP_AUDIO_DUMP_STAGES`, `CRISP_AUDIO_KEEP_PAD_FRAMES`, `CRISP_AUDIO_WINDOWED_ATTN`.
+- **`crisp_audio/`** — audio tower: `CRISP_AUDIO_CPU_STEM` (`0`: ggml's convolutions instead of one operation on CPUs), `CRISP_AUDIO_DUMP_STAGES`, `CRISP_AUDIO_KEEP_PAD_FRAMES`, `CRISP_AUDIO_WINDOWED_ATTN`.
 - **`glint/`** — clean-room MP3/AAC codec: `GLINT_*`, `AACDBG`.
 - **`crisp_lid/` · `crisp_punc/` · `crisp_truecase/`** — standalone LID / punctuation / truecasing libraries; they and their `src/` counterparts follow each library's own naming (`LID_*`, `FIREREDPUNC_*`, `PCS_*`, `TRUECASER_*`). `FIREREDPUNC_DEBUG=1` prints each restore pass as `[PUNCDBG] in=<…>` / `out=<…>`, which is the quickest way to see a backend's *true* model output — `--no-punctuation` is not, because it strips punctuation after the fact and so hides text the model punctuated itself.
   > ⚠ **These libraries are built by the main target, and each has a second copy under `src/`.** `src/CMakeLists.txt` prefers `crisp_punc/` (etc.) and falls back to the `src/` copy only when the sibling directory is missing from a checkout — so the `crisp_punc/` copy is what normally links, and **a change must be applied to both**. #308's capitalisation fix went into `src/fireredpunc.cpp` alone and was dead code for months while the shipping copy kept the bug. `tests/test-punc-copies-in-sync.cpp` now fails if they diverge.
@@ -623,6 +625,8 @@ suffixes.
 
 - `CRISPASR_CREPE_BATCH`
 - `CRISPASR_CREPE_DEBUG`
+- `CRISPASR_CREPE_FFT` — `0` computes the convolutions on CPUs as direct sums in a graph again, about 20 times as slow
+  (`core/cpu_fft_conv1d.h`; activations within 1e-6)
 - `CRISPASR_CREPE_NO_BAKE_F32`
 - `CRISPASR_CREPE_NO_GPU`
 
@@ -696,6 +700,8 @@ suffixes.
 - `CRISPASR_F5_DURATION_CLAMP` — clamp the per-char speech rate into a sane English band so a reference whose audio/transcript lengths are mismatched can't truncate (or balloon) the output (#294). Default on; set `0` to restore the exact upstream `ref_T / ref_text_len * gen_text_len / speed` estimate.
 - `CRISPASR_F5_EMBED_GPU`
 - `CRISPASR_F5_F16_ACT`
+- `CRISPASR_F5_FLASH=1` — ggml's fused attention on a GPU too. On a CPU it is the default.
+- `CRISPASR_F5_NO_FLASH=1` — the attention from single operations everywhere.
 - `CRISPASR_F5_HIFIGAN_CPU` — `1` restores the pre-`a72fb66d` CPU-loop
   HiFi-GAN decode (A/B fallback; the default ggml `core_hifigan` graph path
   is ~250x faster on GPU and cosine-1.000000 identical).
@@ -756,6 +762,7 @@ suffixes.
 - `CRISPASR_FUNASR_BENCH`
 - `CRISPASR_FUNASR_DUMP_STAGES`
 - `CRISPASR_FUNASR_EMBED_FAST`
+- `CRISPASR_FUNASR_ENC_Q8` — Fun-ASR on CPUs converts the F16 matrices of its encoder and adaptor to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_FUNASR_LLM_CPU`
 - `CRISPASR_FUNASR_LLM_LAYERS`
 - `CRISPASR_FUNASR_NAN_CHECK`
@@ -839,6 +846,8 @@ suffixes.
   otherwise. `=1` alone implies the graph path
   it needs; `=0` on GPU keeps the per-layer-graph bisection arm.
   The full decision table is unit-locked in tests/test-htdemucs-gates.cpp.
+- `CRISPASR_HTDEMUCS_CPU_OPS` — default on: on a CPU the fused graph uses `core/cpu_demucs.h` for the
+  layers of the U-Net and one operation for each attention. `=0` builds the graph of ggml operations.
 - `CRISPASR_HTDEMUCS_MEMSTATS` — log each weight-cache admission and the running
   cache total in MB.
 - `CRISPASR_HTDEMUCS_NO_SEGMENT` — process the whole track in one pass instead of
@@ -846,6 +855,11 @@ suffixes.
 
 All three optimisation gates are output-equivalent: the per-stage diff reports
 45/45 stages passing with them ON or OFF.
+
+### hFT-Transformer (piano)
+
+- `CRISPASR_HFT_FUSED_ATTN` — `0` builds the attention from single graph operations on CPUs, too, instead of one operation
+  (`core/cpu_relpos_attention.h`)
 
 ### Higgs STT
 
@@ -1065,6 +1079,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
 - `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its
   cache: the whole frame so far is computed again for each of the 12 codebooks.
+- `CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8` — On CPUs the depth transformer's F16 matrices are converted to Q8_0 while
+  loading when the backbone is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_FA_PATH`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_HIDDEN`
 - `CRISPASR_MOSS_TTS_LOCAL_DUMP_LAYERS`
@@ -1141,8 +1157,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_DIARIZE_SPAN_WINDOWS` — windows per span (default 32). Measured NOT
   to affect the accuracy cost — identical from N=2 to N=32 — so there is
   nothing to tune here; larger is simply faster
-- `CRISPASR_WESPEAKER_CONV` — conv lowering for the WeSpeaker embedder:
-  `im2col` (default) lowers each conv to explicit IM2COL + MUL_MAT nodes so
+- `CRISPASR_WESPEAKER_CONV` — conv lowering for the WeSpeaker embedder. Unset, CPUs
+  with SIMD tiles use one operation per convolution (`core/cpu_conv2d_op.h`; not on Macs).
+  `im2col` (the default on GPUs and Macs) lowers each conv to explicit IM2COL + MUL_MAT nodes so
   the GEMMs reach the Accelerate BLAS backend on CPU and the simdgroup
   mul_mm kernels on Metal; `direct` restores GGML_OP_CONV_2D. Measured on
   esrit.wav (215 s, `-t 8`): diarization delta 9.8 s -> 5.9 s (~1.6x),
@@ -1377,8 +1394,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Piano transcription
 
-- `CRISPASR_PIANO_SERIAL` — `1` restores the single-threaded conv/GRU/linear
-  compute (the default parallel path is bit-identical; #305, ~1.7x).
+- `CRISPASR_PIANO_SIMD` — `0` restores the plain loops for the convolutions, GRUs and dense layers (threaded, about 27 times
+  as slow; results within 3e-6). Read once per model load.
+- `CRISPASR_PIANO_SERIAL` — `1` runs the plain loops on a single thread.
 
 ### Piper
 
@@ -1438,7 +1456,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_QWEN3_TTS_CODEC_CHUNK`
 - `CRISPASR_QWEN3_TTS_CODEC_CPU`
 - `CRISPASR_QWEN3_TTS_CODEC_CTX`
-- `CRISPASR_QWEN3_TTS_CODEC_FASTCONV` — codec conv fast path. **Default ON**; `0` opts out.
+- `CRISPASR_QWEN3_TTS_CODEC_FASTCONV` — codec conv fast path. **Default ON**; `0` opts out, on a CPU also of the tiled convolutions
+  (`CRISPASR_PACKED_CONV`).
 - `CRISPASR_QWEN3_TTS_CODEC_FORCE_METAL`
 - `CRISPASR_QWEN3_TTS_CODEC_GGUF`
 - `CRISPASR_QWEN3_TTS_CODEC_GPU`
@@ -1464,6 +1483,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_QWEN3_TTS_NO_EMBD_CACHE`
 - `CRISPASR_QWEN3_TTS_O15` / `_O15_SKIP_REALLOC`
 - `CRISPASR_QWEN3_TTS_PROF`
+- `CRISPASR_QWEN3_TTS_RVQ_FAST=0` — search the codebooks for a reference voice with plain loops instead of `core/rvq.h`.
 - `CRISPASR_QWEN3_TTS_SEED`
 - `CRISPASR_QWEN3_TTS_TALKER_SCHED`
 - `CRISPASR_QWEN3_TTS_VULKAN_CPU=1` — run the talker on CPU when the GPU backend is
@@ -1737,6 +1757,13 @@ end-to-end cosine cannot do.
 - `CRISPASR_VIBEVOICE_VIEW_KV` — `0`/`1` for the ASR decoder; wins over
   `CRISPASR_VIEW_KV`.
 - `CRISPASR_VIBEVOICE_VOICE_AUDIO`
+
+### Voice isolator
+
+- `CRISPASR_VOICE_ISOLATOR_CHUNK_SECONDS`, `CRISPASR_VOICE_ISOLATOR_OVERLAP_SECONDS`, `CRISPASR_VOICE_ISOLATOR_VERBOSE` — see
+  [voice-isolator.md](voice-isolator.md)
+- `CRISPASR_XASR_CPU_OPS` — `0` computes the Swoosh activation of X-ASR on CPUs with ggml operations again.
+- `CRISPASR_VOICE_ISOLATOR_FAST` — `0` computes attention and Mamba layers on CPUs as ggml graphs again, about twice as slow
 
 ### VoxCPM2
 

@@ -387,6 +387,7 @@ extern "C" struct openvoice2_context* openvoice2_init_from_file(const char* path
     if (!ctx->backend)
         ctx->backend = ctx->backend_cpu;
     ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->convs.n_threads = params.n_threads;
     if (ctx->verbosity)
         fprintf(stderr, "openvoice2: vocoder backend %s (reference encoder and flows run on CPU)\n",
                 ggml_backend_name(ctx->backend));

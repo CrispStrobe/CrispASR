@@ -37,6 +37,7 @@
 #include "core/gguf_loader.h"
 #include "core/lstm.h"
 #include "core/npy.h"
+#include "core/sched_prof.h"
 #include "core/wordpiece.h"
 #include "core/attention.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -733,7 +734,7 @@ static float* run_gpt2_forward(bark_context* c, const bark_gpt_model& m, const b
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "causal_mask"), mask.data(), 0,
                                 mask.size() * sizeof(ggml_fp16_t));
     }
-    if (ggml_backend_sched_graph_compute(c->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(c->sched, gf, "bark") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "bark: GPT-2 compute failed\n");
         return nullptr;
     }

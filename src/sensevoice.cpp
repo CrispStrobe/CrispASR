@@ -253,7 +253,7 @@ static bool sensevoice_load_model(sensevoice_model& model, sensevoice_vocab& voc
     }
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "sensevoice", wl))
+    if (!core_sanm::load_weights(path, backend, "sensevoice", wl))
         return false;
     model.ctx = wl.ctx;
     model.buf = wl.buf;

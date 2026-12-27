@@ -54,8 +54,12 @@
 #include "core/snac.h"
 #include "core/activation.h"
 #include "core/conv.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_depthwise_conv1d.h"
+#include "core/cpu_snake.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
+#include "core/sched_prof.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -144,6 +148,9 @@ struct snac_decoder_ctx {
 
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
+
+    // On a CPU: convolutions and Snake as single operations on (C, T).
+    core_cpu_conv1d::PackedConvs convs;
 
     ~snac_decoder_ctx() {
         if (buf_perm) {
@@ -305,7 +312,10 @@ static bool bind_tensors(snac_decoder_ctx* c) {
 // Pointwise conv1d k=1: weight ne=[1, Cin, Cout] reshapes to (Cin, Cout)
 // matrix. y = W @ x  where  x.ne=[Cin, T] → y.ne=[Cout, T].
 // Bias is per-output-channel (ne=[Cout]) and broadcasts over T.
-static ggml_tensor* pw_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b) {
+static ggml_tensor* pw_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x, ggml_tensor* w,
+                              ggml_tensor* b) {
+    if (convs.usable())
+        return convs.conv1d(ctx, x, w, b);
     const int Cin = (int)w->ne[1];
     const int Cout = (int)w->ne[2];
     ggml_tensor* W = ggml_reshape_2d(ctx, w, Cin, Cout); // (Cin, Cout) F16/F32
@@ -319,10 +329,15 @@ static ggml_tensor* pw_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w,
 // Depthwise conv1d (groups = C). Weight ne=[K, 1, C]. Same-padding
 // (centered): pads `dil*(K-1)/2` on each side along time. Stride=1.
 // Input/output: (C, T).
-static ggml_tensor* dw_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K, int dil) {
+static ggml_tensor* dw_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x, ggml_tensor* w,
+                              ggml_tensor* b, int K, int dil) {
     const int C = (int)x->ne[0];
     const int T = (int)x->ne[1];
     const int p = dil * (K - 1) / 2;
+    if (convs.usable() && core_cpu_depthwise::supported(w)) {
+        ggml_tensor* y = core_cpu_depthwise::conv1d(ctx, x, w, p, p, dil);
+        return b ? ggml_add(ctx, y, b) : y;
+    }
 
     ggml_tensor* y = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C)
     y = ggml_conv_1d_dw(ctx, w, y, /*s*/ 1, p, dil);         // (T_out, 1, C)
@@ -338,7 +353,10 @@ static ggml_tensor* dw_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w,
 
 // Standard conv1d k=K, same-padding (p=K/2 for odd K). groups=1.
 // Weight ne=[K, Cin, Cout]. Input (Cin, T) → output (Cout, T).
-static ggml_tensor* conv1d_k(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K, int p) {
+static ggml_tensor* conv1d_k(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x, ggml_tensor* w,
+                             ggml_tensor* b, int K, int p) {
+    if (convs.usable())
+        return convs.conv1d(ctx, x, w, b, p);
     (void)K; // kernel size is implicit from w->ne[0]; explicit param kept for readability
     const int T = (int)x->ne[1];
     const int Cout = (int)w->ne[2];
@@ -355,8 +373,10 @@ static ggml_tensor* conv1d_k(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, 
 // PyTorch ConvTranspose1d wrapper (groups=1) with symmetric cropping —
 // thin wrapper around core_convt::convt1d_crop. For SNAC strides
 // [8,8,4,2]: k = 2s, p = s/2, op = 0 → T_out = T_in · s.
-static inline ggml_tensor* convt1d_pad(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm,
-                                       ggml_tensor* b, int stride, int pad) {
+static inline ggml_tensor* convt1d_pad(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                       ggml_tensor* w, ggml_tensor* w_perm, ggml_tensor* b, int stride, int pad) {
+    if (convs.can_transpose(w, stride))
+        return convs.conv_transpose_1d(ctx, x, w, b, stride, pad, pad);
     if (w_perm) {
         const int K = (int)w->ne[0];
         return core_convt::convt1d_decomp(ctx, x, w_perm, b, stride, K, pad, pad);
@@ -371,8 +391,9 @@ static inline ggml_tensor* convt1d_pad(ggml_context* ctx, ggml_tensor* x, ggml_t
 // snake() (snac/layers.py); core_act::snake_alpha uses 1/α directly.
 // For α≥1 (the SNAC checkpoint init) the 1e-9 difference is below F32
 // precision in the cosine, so we use the simpler form.
-static ggml_tensor* snake1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
-    return core_act::snake_alpha(ctx, x, alpha);
+static ggml_tensor* snake1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                            ggml_tensor* alpha) {
+    return convs.usable() ? core_cpu_snake::snake_alpha(ctx, x, alpha) : core_act::snake_alpha(ctx, x, alpha);
 }
 
 // Repeat each entry of x along the time axis `factor` times (analogue of
@@ -400,25 +421,26 @@ static ggml_tensor* repeat_interleave_time(ggml_context* ctx, ggml_tensor* x, in
 
 // One ResidualUnit: y = Snake1d → dw_conv(K=7, dil=d) → Snake1d → pw_conv(k=1).
 // Returns x + y.
-static ggml_tensor* residual_unit(ggml_context* ctx, ggml_tensor* x, const snac_res_unit& u, int dil) {
-    ggml_tensor* y = snake1d(ctx, x, u.alpha0);
-    y = dw_conv1d(ctx, y, u.conv0_w, u.conv0_b, /*K*/ 7, /*dil*/ dil);
-    y = snake1d(ctx, y, u.alpha1);
-    y = pw_conv1d(ctx, y, u.conv1_w, u.conv1_b);
+static ggml_tensor* residual_unit(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                  const snac_res_unit& u, int dil) {
+    ggml_tensor* y = snake1d(ctx, convs, x, u.alpha0);
+    y = dw_conv1d(ctx, convs, y, u.conv0_w, u.conv0_b, /*K*/ 7, /*dil*/ dil);
+    y = snake1d(ctx, convs, y, u.alpha1);
+    y = pw_conv1d(ctx, convs, y, u.conv1_w, u.conv1_b);
     return ggml_add(ctx, x, y);
 }
 
 // One DecoderBlock: Snake1d → ConvT1d(stride s, k=2s, p=s/2)
 //                  → NoiseBlock(identity at inference) → 3 × ResidualUnit.
-static ggml_tensor* decoder_block(ggml_context* ctx, ggml_tensor* x, const snac_block& blk, int stride,
-                                  const std::vector<uint32_t>& dilations) {
-    x = snake1d(ctx, x, blk.alpha);
-    x = convt1d_pad(ctx, x, blk.up_w, blk.up_w_perm, blk.up_b, stride, /*pad*/ stride / 2);
+static ggml_tensor* decoder_block(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                  const snac_block& blk, int stride, const std::vector<uint32_t>& dilations) {
+    x = snake1d(ctx, convs, x, blk.alpha);
+    x = convt1d_pad(ctx, convs, x, blk.up_w, blk.up_w_perm, blk.up_b, stride, /*pad*/ stride / 2);
     // NoiseBlock: training-only; at inference we treat it as identity.
     // (Python reference monkey-patches to match. blk.noise_w stays bound
     // for round-trip safety but is not on the graph.)
     for (int r = 0; r < 3 && r < (int)dilations.size(); r++) {
-        x = residual_unit(ctx, x, blk.res[r], (int)dilations[r]);
+        x = residual_unit(ctx, convs, x, blk.res[r], (int)dilations[r]);
     }
     return x;
 }
@@ -446,7 +468,8 @@ static ggml_tensor* stage_out(ggml_context* ctx, ggml_tensor* x, const char* nam
     return x;
 }
 
-static ggml_cgraph* build_decode_graph(snac_decoder_ctx* c, ggml_context* ctx0, int T_super) {
+// `stages`: also the intermediate results that snac_decoder_extract_stage() can return.
+static ggml_cgraph* build_decode_graph(snac_decoder_ctx* c, ggml_context* ctx0, int T_super, bool stages) {
     const auto& hp = c->hp;
     const int n_q = (int)hp.n_codebooks;
     const int latent_dim = (int)hp.latent_dim;
@@ -476,7 +499,7 @@ static ggml_cgraph* build_decode_graph(snac_decoder_ctx* c, ggml_context* ctx0, 
         ggml_tensor* z = ggml_get_rows(ctx0, q.codebook, codes_in[k]);
         z = ggml_cont(ctx0, ggml_cast(ctx0, z, GGML_TYPE_F32));
         // out_proj 1×1: (8, T_gk) → (latent_dim, T_gk).
-        z = pw_conv1d(ctx0, z, q.out_proj_w, q.out_proj_b);
+        z = pw_conv1d(ctx0, c->convs, z, q.out_proj_w, q.out_proj_b);
         // Upsample to T_q time steps (vq_strides[k] frames per code).
         const int factor = (int)(hp.vq_strides[k]);
         z = repeat_interleave_time(ctx0, z, factor);
@@ -487,28 +510,31 @@ static ggml_cgraph* build_decode_graph(snac_decoder_ctx* c, ggml_context* ctx0, 
         }
     }
     z_q = ggml_cont(ctx0, z_q);
-    stage_out(ctx0, z_q, "snac_quant_out", gf);
+    if (stages)
+        stage_out(ctx0, z_q, "snac_quant_out", gf);
     (void)T_q;
     (void)latent_dim;
 
     // ── decoder.model[0..1] : depthwise conv (k=7) + pointwise conv (k=1) ──
-    ggml_tensor* h = dw_conv1d(ctx0, z_q, c->dec_in0_w, c->dec_in0_b, /*K*/ 7, /*dil*/ 1);
-    h = pw_conv1d(ctx0, h, c->dec_in1_w, c->dec_in1_b); // (decoder_dim, T_q)
+    ggml_tensor* h = dw_conv1d(ctx0, c->convs, z_q, c->dec_in0_w, c->dec_in0_b, /*K*/ 7, /*dil*/ 1);
+    h = pw_conv1d(ctx0, c->convs, h, c->dec_in1_w, c->dec_in1_b); // (decoder_dim, T_q)
     h = ggml_cont(ctx0, h);
-    stage_out(ctx0, h, "snac_dec_pre", gf);
+    if (stages)
+        stage_out(ctx0, h, "snac_dec_pre", gf);
 
     // ── decoder.model[2..5] : 4 DecoderBlocks ──────────────────────────────
     for (int b = 0; b < 4 && b < (int)hp.decoder_strides.size(); b++) {
-        h = decoder_block(ctx0, h, c->blocks[b], (int)hp.decoder_strides[b], hp.residual_dilations);
+        h = decoder_block(ctx0, c->convs, h, c->blocks[b], (int)hp.decoder_strides[b], hp.residual_dilations);
         h = ggml_cont(ctx0, h);
         char name[32];
         std::snprintf(name, sizeof(name), "snac_dec_blk%d", b);
-        stage_out(ctx0, h, name, gf);
+        if (stages)
+            stage_out(ctx0, h, name, gf);
     }
 
     // ── decoder.model[6..8] : Snake1d → Conv1d(64,1,k=7) → Tanh ────────────
-    h = snake1d(ctx0, h, c->out_alpha);
-    h = conv1d_k(ctx0, h, c->out_w, c->out_b, /*K*/ 7, /*p*/ 3);
+    h = snake1d(ctx0, c->convs, h, c->out_alpha);
+    h = conv1d_k(ctx0, c->convs, h, c->out_w, c->out_b, /*K*/ 7, /*p*/ 3);
     h = ggml_tanh(ctx0, h);
     // Output shape: (1, T_q · 512). Reshape to a 1D (T_q · 512,) for clarity.
     // Single-channel — no transpose needed since it's effectively 1D.
@@ -553,7 +579,7 @@ static float* run_graph_and_extract(snac_decoder_ctx* c, const int32_t* c0, int 
         return nullptr;
     }
 
-    ggml_cgraph* gf = build_decode_graph(c, ctx0, T_super);
+    ggml_cgraph* gf = build_decode_graph(c, ctx0, T_super, std::strcmp(stage_name, "snac_pcm") != 0);
 
     // Allocate + compute via sched.
     if (!c->sched) {
@@ -572,7 +598,7 @@ static float* run_graph_and_extract(snac_decoder_ctx* c, const int32_t* c0, int 
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "snac_codes_1_in"), c1, 0, (size_t)n1 * sizeof(int32_t));
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "snac_codes_2_in"), c2, 0, (size_t)n2 * sizeof(int32_t));
 
-    ggml_status st = ggml_backend_sched_graph_compute(c->sched, gf);
+    ggml_status st = core_sched_prof::compute(c->sched, gf, "snac");
     if (st != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "snac: graph compute failed (status=%d)\n", (int)st);
         ggml_free(ctx0);
@@ -641,6 +667,8 @@ extern "C" struct snac_decoder_ctx* snac_decoder_init_from_file(const char* path
     if (!c->backend) {
         c->backend = c->backend_cpu;
     }
+    c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
+    c->convs.n_threads = c->n_threads;
 
     // Pass 2: weights.
     core_gguf::WeightLoad wl;
@@ -660,7 +688,7 @@ extern "C" struct snac_decoder_ctx* snac_decoder_init_from_file(const char* path
     }
 
     // Permute ConvTranspose1d weights for decomposed path
-    {
+    if (!c->convs.usable()) {
         const int n = (int)c->hp.decoder_strides.size();
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);

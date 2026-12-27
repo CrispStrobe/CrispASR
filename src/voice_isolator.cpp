@@ -9,12 +9,16 @@
 
 #include "voice_isolator.h"
 
+#include "core/cpu_mamba.h"
+#include "core/cpu_relpos_attention.h"
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 #include "core/fft.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/parallel_for.h"
+#include "core/sched_prof.h"
 #include "core/torchaudio_resample.h"
 #include "ggml.h"
 #include "ggml-backend.h"
@@ -28,6 +32,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -85,9 +90,24 @@ ggml_tensor* layer_norm(ggml_context* c, ggml_tensor* x, ggml_tensor* w, ggml_te
     return ggml_add(c, x, b);
 }
 
+// All sequences as one matrix: ggml computes a third dimension as one product after the other.
+ggml_tensor* multiply(ggml_context* c, ggml_tensor* w, ggml_tensor* x) {
+    if (x->ne[2] == 1 || x->ne[3] != 1 || !ggml_is_contiguous(x))
+        return ggml_mul_mat(c, w, x);
+    ggml_tensor* y = ggml_mul_mat(c, w, ggml_reshape_2d(c, x, x->ne[0], x->ne[1] * x->ne[2]));
+    return ggml_reshape_3d(c, y, y->ne[0], x->ne[1], x->ne[2]);
+}
+
 ggml_tensor* linear(ggml_context* c, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b) {
-    ggml_tensor* y = ggml_mul_mat(c, w, x);
+    ggml_tensor* y = multiply(c, w, x);
     return b ? ggml_add(c, y, b) : y;
+}
+
+// The matrices of the blocks, for ggml's packed kernels
+bool only_multiplied(const char* tensor_name, void*) {
+    const std::string name = tensor_name;
+    return name.compare(0, 7, "blocks.") == 0 && name.size() > 6 && name.compare(name.size() - 6, 6, "weight") == 0 &&
+           name.find("norm") == std::string::npos && name.find("conv1d") == std::string::npos;
 }
 
 } // namespace
@@ -103,6 +123,7 @@ struct voice_isolator_context {
     std::vector<float> dec_scale1p, dec_shift, lookahead_row; // host-precomputed constants
     int lookahead = 0;
     std::vector<float> window; // periodic Hann, n_fft
+    bool fast_cpu = false;     // core/cpu_mamba.h, core/cpu_relpos_attention.h
     bool f32_weights = true;
     std::string weight_type = "F32";
 };
@@ -343,7 +364,7 @@ struct Run {
         for (ggml_tensor* z : zeros)
             if (z->buffer)
                 ggml_backend_tensor_memset(z, 0, 0, ggml_nbytes(z));
-        if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS)
+        if (core_sched_prof::compute(sched, gf, "voice isolator") != GGML_STATUS_SUCCESS)
             throw std::runtime_error("graph compute failed");
     }
 };
@@ -351,6 +372,25 @@ struct Run {
 void get(ggml_tensor* t, std::vector<float>& out) {
     out.resize((size_t)ggml_nelements(t));
     ggml_backend_tensor_get(t, out.data(), 0, out.size() * sizeof(float));
+}
+
+// o - (o.v / max(v.v, 1e-6)) v per head and token: o [heads * hd, L, S], v [hd, heads, L, S]
+void remove_own_value(ggml_tensor* dst, const ggml_tensor* o, const ggml_tensor* v, int ith, int nth, void*) {
+    const int64_t hd = v->ne[0], heads = v->ne[1], L = v->ne[2], n = L * v->ne[3];
+    for (int64_t i = n * ith / nth; i < n * (ith + 1) / nth; i++)
+        for (int64_t h = 0; h < heads; h++) {
+            const float* from = (const float*)o->data + (i * heads + h) * hd;
+            const float* own = core_cpu_relpos::detail::row(v, h, i % L, i / L);
+            float* to = (float*)dst->data + (i * heads + h) * hd;
+            constexpr int lanes = 16;
+            float dot[lanes] = {}, square[lanes] = {};
+            for (int64_t c = 0; c < hd; c++)
+                dot[c % lanes] += from[c] * own[c], square[c % lanes] += own[c] * own[c];
+            const float scale = std::accumulate(dot, dot + lanes, 0.0f) /
+                                std::max(std::accumulate(square, square + lanes, 0.0f), 1e-6f);
+            for (int64_t c = 0; c < hd; c++)
+                to[c] = from[c] - scale * own[c];
+        }
 }
 
 // _TimeAttention / _BandTransformer attention core over x [W, L, S]:
@@ -362,15 +402,23 @@ ggml_tensor* attention(Run& r, ggml_tensor* x, const AttnW& w, ggml_tensor* posi
     const int W = h.width, H = h.heads, hd = W / H;
     const int64_t L = x->ne[1], S = x->ne[2];
     ggml_tensor* qkv = linear(c, x, w.qkv_w, w.qkv_b); // [3W, L, S]; 3W is (3, H, hd)
+    const bool fast = r.m.fast_cpu && !mask;
     auto part = [&](int k) {
-        return ggml_cont(c, ggml_view_4d(c, qkv, hd, H, L, S, (size_t)hd * 4, (size_t)3 * W * 4, (size_t)3 * W * L * 4,
-                                         (size_t)k * W * 4));
+        ggml_tensor* t = ggml_view_4d(c, qkv, hd, H, L, S, (size_t)hd * 4, (size_t)3 * W * 4, (size_t)3 * W * L * 4,
+                                      (size_t)k * W * 4);
+        return fast && (positions || k > 0) ? t : ggml_cont(c, t);
     };
     ggml_tensor *q = part(0), *k = part(1), *v = part(2); // [hd, H, L, S]
     if (positions) {
         // apply_rope: halves rotated (NEOX), inv = 10000^(-i/half)
         q = ggml_rope_ext(c, q, positions, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
         k = ggml_rope_ext(c, k, positions, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+    }
+    if (fast) {
+        ggml_tensor* o = core_cpu_relpos::batched_attention(c, ggml_reshape_3d(c, q, W, L, S), k, v);
+        if (exclusive)
+            o = ggml_map_custom2_inplace(c, o, v, remove_own_value, GGML_N_TASKS_MAX, nullptr);
+        return linear(c, o, w.proj_w, w.proj_b);
     }
     ggml_tensor* qp = ggml_permute(c, q, 0, 2, 1, 3); // [hd, L, H, S]
     ggml_tensor* kp = ggml_permute(c, k, 0, 2, 1, 3);
@@ -403,7 +451,14 @@ ggml_tensor* mamba(Run& r, ggml_tensor* x, const MambaW& w, ggml_tensor* seq_ids
     const Hparams& h = r.m.hp;
     const int64_t I = (int64_t)h.expand * h.width, L = x->ne[1], S = x->ne[2];
     const int R = h.dt_rank, N = h.d_state;
-    ggml_tensor* xz = ggml_mul_mat(c, w.in_proj, x); // [2I, L, S]
+    ggml_tensor* xz = multiply(c, w.in_proj, x); // [2I, L, S]
+    if (r.m.fast_cpu) {
+        ggml_tensor* u = core_cpu_mamba::conv_silu(c, xz, w.conv_w, w.conv_b);
+        ggml_tensor* bc = multiply(c, w.x_proj, u); // [R + 2N, L, S]: dt, B, C
+        ggml_tensor* dt = ggml_cont(c, ggml_view_3d(c, bc, R, L, S, bc->nb[1], bc->nb[2], 0));
+        dt = ggml_add(c, multiply(c, w.dt_w, dt), w.dt_b);
+        return multiply(c, w.out_proj, core_cpu_mamba::scan_gated(c, u, dt, xz, bc, w.a_log, w.d));
+    }
     ggml_tensor* u = ggml_view_3d(c, xz, I, L, S, xz->nb[1], xz->nb[2], 0);
     ggml_tensor* z = ggml_cont(c, ggml_view_3d(c, xz, I, L, S, xz->nb[1], xz->nb[2], (size_t)I * 4));
     // depthwise Conv1d, padding k-1, first L outputs = causal conv
@@ -411,9 +466,9 @@ ggml_tensor* mamba(Run& r, ggml_tensor* x, const MambaW& w, ggml_tensor* seq_ids
     ut = ggml_pad_ext(c, ut, h.d_conv - 1, 0, 0, 0, 0, 0, 0, 0);
     ggml_tensor* cv = ggml_ssm_conv(c, ut, w.conv_w); // [I, L, S]
     cv = ggml_silu(c, ggml_add(c, cv, w.conv_b));
-    ggml_tensor* xdb = ggml_mul_mat(c, w.x_proj, cv); // [R + 2N, L, S]
+    ggml_tensor* xdb = multiply(c, w.x_proj, cv); // [R + 2N, L, S]
     ggml_tensor* dt = ggml_cont(c, ggml_view_3d(c, xdb, R, L, S, xdb->nb[1], xdb->nb[2], 0));
-    dt = ggml_add(c, ggml_mul_mat(c, w.dt_w, dt), w.dt_b); // softplus is applied inside ssm_scan
+    dt = ggml_add(c, multiply(c, w.dt_w, dt), w.dt_b); // softplus is applied inside ssm_scan
     ggml_tensor* B = ggml_view_4d(c, xdb, N, 1, L, S, (size_t)N * 4, xdb->nb[1], xdb->nb[2], (size_t)R * 4);
     ggml_tensor* C = ggml_view_4d(c, xdb, N, 1, L, S, (size_t)N * 4, xdb->nb[1], xdb->nb[2], (size_t)(R + N) * 4);
     ggml_tensor* A = ggml_neg(c, ggml_exp(c, w.a_log)); // [N, I]
@@ -422,7 +477,7 @@ ggml_tensor* mamba(Run& r, ggml_tensor* x, const MambaW& w, ggml_tensor* seq_ids
     y = ggml_view_3d(c, y, I, L, S, (size_t)I * 4, (size_t)I * L * 4, 0);
     y = ggml_add(c, y, ggml_mul(c, cv, w.d)); // + u * D
     y = ggml_mul(c, y, ggml_silu(c, z));      // * silu(z)
-    return ggml_mul_mat(c, w.out_proj, y);
+    return multiply(c, w.out_proj, y);
 }
 
 // BidirectionalMamba over x [W, L, S]; rev reverses L within each sequence.
@@ -468,6 +523,7 @@ void swap_axes(const std::vector<float>& in, int W, int A, int B, std::vector<fl
 // several graphs over groups of sequences: identical arithmetic, bounded
 // activation memory (~kTokensPerGraph tokens per graph).
 constexpr int64_t kTokensPerGraph = 8192;
+constexpr int64_t kTokensPerCpuGraph = 1024; // the largest tensors then have 8 MB and mostly stay in the caches
 
 // One axis pass over x [W, L, S] (host), in place: the time path (L = frames,
 // S = bands) or the band path (L = bands, S = frames) of block `bi`.
@@ -475,7 +531,8 @@ void run_axis(voice_isolator_context& m, int bi, bool time_axis, int L, int S, s
     const Hparams& h = m.hp;
     const int W = h.width;
     const BlockW& b = m.blocks[bi];
-    const int group = (int)std::max<int64_t>(1, std::min<int64_t>(S, kTokensPerGraph / std::max(1, L)));
+    const int group = (int)std::max<int64_t>(
+        1, std::min<int64_t>(S, (m.backend == m.cpu ? kTokensPerCpuGraph : kTokensPerGraph) / std::max(1, L)));
     std::vector<int32_t> pos = iota(L);
     std::vector<ggml_fp16_t> mask;
     if (!b.mamba && time_axis && h.causal) {
@@ -839,12 +896,22 @@ voice_isolator_context* voice_isolator_init_from_file(const char* path, voice_is
         }
         if (!m->backend)
             m->backend = m->cpu;
-        const bool loaded = m->backend == m->cpu
-                                ? core_gguf::load_weights(path, m->cpu, "voice_isolator", m->weights)
-                                : core_gguf::load_weights_fit(path, m->backend, m->cpu, "voice_isolator", m->weights);
+            // On x86 only AMX is faster than ggml's ordinary products for Q8_0.
+#if defined(__aarch64__) || defined(_M_ARM64)
+        const bool pack = true;
+#else
+        const bool pack = core_gguf::amx_available();
+#endif
+        const bool loaded =
+            m->backend != m->cpu ? core_gguf::load_weights_fit(path, m->backend, m->cpu, "voice_isolator", m->weights)
+            : pack ? core_gguf::load_weights_repack(path, m->cpu, only_multiplied, nullptr, "voice_isolator",
+                                                    m->weights, nullptr, /*prefer_amx=*/true)
+                   : core_gguf::load_weights(path, m->cpu, "voice_isolator", m->weights);
         if (!loaded)
             throw std::runtime_error("weight load failed");
         bind_weights(*m);
+        m->fast_cpu = m->backend == m->cpu && core_cpu_mamba::available() &&
+                      !core_env::explicitly_off("CRISPASR_VOICE_ISOLATOR_FAST");
         for (auto& kv : m->weights.tensors) {
             if (kv.second->type != GGML_TYPE_F32) {
                 m->f32_weights = false;

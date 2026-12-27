@@ -104,6 +104,58 @@ TEST_CASE("attention with relative positions", "[unit][core][cpu_relpos_attentio
     }
 }
 
+TEST_CASE("attention of a batch, with other keys than queries", "[unit][core][cpu_relpos_attention]") {
+    if (!core_cpu_relpos::available())
+        SKIP("no SIMD tiles for this CPU");
+    std::mt19937 rng(4);
+    std::normal_distribution<float> normal;
+    for (const auto [n, T, heads, D, B, threads] :
+         {std::array{1, 1, 1, 8, 1, 1}, {88, 50, 4, 16, 3, 4}, {5, 97, 2, 20, 6, 3}, {41, 41, 3, 24, 2, 5}}) {
+        CAPTURE(n, T, heads, D, B, threads);
+        const int d = heads * D;
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, threads);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* q = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d, n, B);
+        ggml_tensor* k = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, heads, T, B);
+        ggml_tensor* v = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, D, heads, T, B);
+        ggml_tensor* out = core_cpu_relpos::batched_attention(ctx, q, k, v);
+        REQUIRE(ggml_are_same_shape(out, q));
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, out);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        for (ggml_tensor* t : {q, k, v})
+            for (int64_t i = 0; i < ggml_nelements(t); i++)
+                ((float*)t->data)[i] = normal(rng);
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        const auto at = [](ggml_tensor* t, int64_t i) { return (double)((float*)t->data)[i]; };
+        double worst = 0;
+        std::vector<double> score((size_t)T);
+        for (int b = 0; b < B; b++)
+            for (int h = 0; h < heads; h++)
+                for (int i = 0; i < n; i++) {
+                    double sum = 0;
+                    for (int j = 0; j < T; j++) {
+                        double s = 0;
+                        for (int e = 0; e < D; e++)
+                            s += at(q, (b * n + i) * d + h * D + e) * at(k, (b * T + j) * d + h * D + e);
+                        sum += score[(size_t)j] = std::exp(s / std::sqrt((double)D));
+                    }
+                    for (int e = 0; e < D; e++) {
+                        double want = 0;
+                        for (int j = 0; j < T; j++)
+                            want += score[(size_t)j] / sum * at(v, (b * T + j) * d + h * D + e);
+                        worst = std::max(worst, std::fabs(want - at(out, (b * n + i) * d + h * D + e)));
+                    }
+                }
+        CHECK(worst < 1e-5);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+}
+
 TEST_CASE("the convolutions in front of a FastConformer", "[unit][core][cpu_relpos_attention]") {
     if (!core_cpu_subsampling::available())
         SKIP("no SIMD tiles for this CPU");
@@ -236,20 +288,23 @@ TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention
 TEST_CASE("depthwise convolution over frames", "[unit][core][cpu_depthwise_conv1d]") {
     std::mt19937 rng(7);
     std::normal_distribution<float> normal;
-    for (const auto [C, T, K, left, right, threads, half] : {std::array{1, 1, 1, 0, 0, 1, 0},
-                                                             {64, 40, 9, 4, 4, 2, 1},
-                                                             {100, 131, 31, 30, 0, 3, 1},
-                                                             {256, 70, 9, 8, 8, 4, 0},
-                                                             {130, 12, 33, 16, 16, 5, 0}, // longer than the input
-                                                             {65, 200, 5, 0, 0, 4, 1}}) {
-        CAPTURE(C, T, K, left, right, threads, half);
+    for (const auto [C, T, K, left, right, threads, half, dilation] :
+         {std::array{1, 1, 1, 0, 0, 1, 0, 1},
+          {64, 40, 9, 4, 4, 2, 1, 1},
+          {100, 131, 31, 30, 0, 3, 1, 1},
+          {256, 70, 9, 8, 8, 4, 0, 1},
+          {130, 12, 33, 16, 16, 5, 0, 1}, // longer than the input
+          {65, 200, 5, 0, 0, 4, 1, 1},
+          {128, 300, 7, 27, 27, 4, 1, 9},
+          {70, 20, 7, 18, 0, 3, 0, 3}}) {
+        CAPTURE(C, T, K, left, right, threads, half, dilation);
         ggml_backend_t backend = ggml_backend_cpu_init();
         ggml_backend_cpu_set_n_threads(backend, threads);
         ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true});
         ggml_tensor* x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, C, T);
         ggml_tensor* w = ggml_new_tensor_3d(ctx, half ? GGML_TYPE_F16 : GGML_TYPE_F32, K, 1, C);
-        ggml_tensor* out = core_cpu_depthwise::conv1d(ctx, x, w, left, right);
-        REQUIRE(out->ne[1] == T + left + right - K + 1);
+        ggml_tensor* out = core_cpu_depthwise::conv1d(ctx, x, w, left, right, dilation);
+        REQUIRE(out->ne[1] == T + left + right - (K - 1) * dilation);
         ggml_cgraph* gf = ggml_new_graph(ctx);
         ggml_build_forward_expand(gf, out);
         ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
@@ -270,7 +325,7 @@ TEST_CASE("depthwise convolution over frames", "[unit][core][cpu_depthwise_conv1
             for (int c = 0; c < C; c++) {
                 double want = 0;
                 for (int k = 0; k < K; k++) {
-                    const int at = t - left + k;
+                    const int at = t - left + k * dilation;
                     if (at >= 0 && at < T)
                         want += (double)weights[(size_t)c * K + k] * ((float*)x->data)[at * C + c];
                 }

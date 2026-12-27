@@ -1938,7 +1938,10 @@ F5-TTS v1 Base is a DiT-based flow-matching TTS model with zero-shot
 voice cloning from 3-15s of reference audio. MIT license. Architecture:
 ConvNeXtV2 text encoder → 22-layer Diffusion Transformer with AdaLN-Zero
 → 32-step Euler ODE solver with CFG → Vocos iSTFT vocoder. Single GGUF
-(~1.3 GB) containing both DiT and Vocos weights.
+(1.0 GB) containing both DiT and Vocos weights.
+
+On a CPU, `crispasr-quantize f5-tts-v1-base-f16.gguf f5-tts-q8_0.gguf q8_0` makes a file that is more than twice as fast
+(49 instead of 117 s for 5.5 s of speech on 4 vCPUs) and sounds the same.
 
 ```bash
 # Basic synthesis with voice cloning

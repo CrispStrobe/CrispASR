@@ -109,4 +109,6 @@ country." (parakeet-ctc-0.6b is exact on all of them).
   unresolved.
 * `CRISPASR_VOICE_ISOLATOR_CHUNK_SECONDS` / `_OVERLAP_SECONDS` override the render
   window (debug); `CRISPASR_VOICE_ISOLATOR_VERBOSE=1` prints per-chunk timing.
+* `CRISPASR_VOICE_ISOLATOR_FAST=0` computes attention and Mamba layers on CPUs as ggml graphs again, about
+  twice as slow (`core/cpu_mamba.h`; samples within 1 of 32768 with F16 weights).
 * GPU backends are selected with `--gpu` but not yet qualified.

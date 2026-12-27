@@ -27,6 +27,7 @@
 
 #include <sys/stat.h>
 #include "crispasr_chunk_context_gate.h"
+#include "crispasr_context_trim.h"
 #include "crispasr_lcs_dedup.h"
 #include "crispasr_long_audio_fallback.h"
 #include "crispasr_mic_cli.h"
@@ -2480,61 +2481,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             // Right boundary: last slice keeps everything, others trim.
             const int64_t right_cs = is_last ? INT64_MAX : (sl.t1_cs + kBoundaryToleranceCs);
 
-            for (auto& seg : segs) {
-                if (seg.words.empty()) {
-                    // No word-level data — filter at segment level.
-                    // Keep the segment if its center is in range.
-                    const int64_t mid = (seg.t0 + seg.t1) / 2;
-                    if (mid < left_cs || mid >= right_cs)
-                        seg.text.clear();
-                    continue;
-                }
-                // Word-level filtering: keep words whose t0 is in range.
-                std::vector<crispasr_word> kept;
-                for (auto& w : seg.words) {
-                    if (w.t0 >= left_cs && w.t0 < right_cs)
-                        kept.push_back(std::move(w));
-                }
-                // Rebuild segment text from the surviving words. Two word
-                // conventions coexist: whisper/parakeet carry a leading space
-                // in word.text (" on"), while granite's [T:N]-parsed words do
-                // not ("on"). Insert a separating space only when the current
-                // word does not already start with one AND the boundary is not
-                // CJK (#205: granite long-audio text was concatenated to
-                // "previouslyonmccloud's" because the words lack leading
-                // spaces; the original no-space concat fixed JA kana-spacing,
-                // 617cd02, which the CJK guard preserves).
-                std::string rebuilt;
-                for (const auto& w : kept) {
-                    if (w.text.empty())
-                        continue;
-                    if (!rebuilt.empty()) {
-                        const unsigned char prev_last = (unsigned char)rebuilt.back();
-                        const unsigned char cur_first = (unsigned char)w.text[0];
-                        const bool already_spaced = (cur_first == ' ');
-                        // 3-byte+ UTF-8 lead bytes (>= 0xE0) cover CJK / kana /
-                        // hangul, which are written without inter-word spaces.
-                        const bool cjk_boundary = (prev_last >= 0xE0) || (cur_first >= 0xE0);
-                        if (!already_spaced && !cjk_boundary)
-                            rebuilt += ' ';
-                    }
-                    rebuilt += w.text;
-                }
-                // Strip leading space if present (first word of segment
-                // may have a leading space from BPE convention).
-                if (!rebuilt.empty() && rebuilt[0] == ' ')
-                    rebuilt = rebuilt.substr(1);
-                seg.text = std::move(rebuilt);
-                seg.words = std::move(kept);
-                if (!seg.words.empty()) {
-                    seg.t0 = seg.words.front().t0;
-                    seg.t1 = seg.words.back().t1;
-                }
-            }
-            // Remove empty segments.
-            segs.erase(
-                std::remove_if(segs.begin(), segs.end(), [](const crispasr_segment& s) { return s.text.empty(); }),
-                segs.end());
+            crispasr_context_trim::trim(segs, left_cs, right_cs);
         }
 
         // Issue #89 gap-fill second pass (bounded-window backends only).
@@ -3003,7 +2950,13 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
         (params.lcs_dedup == "on") ? (per_slice.size() > 1) : (params.lcs_dedup == "off" ? false : lcs_default);
     if (lcs_active) {
         const int delay_tokens = (int)(params.chunk_overlap_seconds * 1000.0f / 80.0f + 0.5f);
-        crispasr_lcs::apply_lcs_chunk_dedup(per_slice, delay_tokens > 0 ? delay_tokens : 1, params.lcs_min_length);
+        // Where the pieces have times, those decide what is said twice; common runs of tokens can also be a coincidence,
+        // above all if a token is a letter.
+        std::vector<bool> settled(per_slice.size());
+        for (size_t i = 1; i < per_slice.size() && params.lcs_dedup != "on"; i++)
+            settled[i] = crispasr_context_trim::drop_repeats(per_slice[i - 1], per_slice[i], 2 * kBoundaryToleranceCs);
+        crispasr_lcs::apply_lcs_chunk_dedup(per_slice, delay_tokens > 0 ? delay_tokens : 1, params.lcs_min_length,
+                                            settled);
     }
 
     auto all_segs = merge_segments(std::move(per_slice), slices);

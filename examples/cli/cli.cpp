@@ -1367,8 +1367,8 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
     // crispasr backend dispatch
     fprintf(out, "\ncrispasr backend options (select a non-whisper model):\n");
     fprintf(out,
-            "  --backend NAME                    [%-7s] backend: "
-            "whisper|parakeet|canary|cohere|qwen3|qwen3-1.7b|mega-asr|voxtral|voxtral4b|granite\n",
+            "  --backend NAME                    [%-7s] force a backend, e.g. cohere (Transcribe 03-2026) "
+            "or cohere_v2 (Transcribe 2 / Nano). See --list-backends\n",
             params.backend.c_str());
     fprintf(out, "  --list-backends                   list backends compiled into this binary and exit\n");
     fprintf(out, "  --list-backends-json              same as --list-backends but JSON-formatted, for tooling\n");

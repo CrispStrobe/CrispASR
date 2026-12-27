@@ -1,3 +1,524 @@
+## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
+
+Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table
+of all pairs of frames, 3.2 GB for 290 s, which the attention for CPUs does not have any more. Measured with
+`parakeet-tdt-0.6b-v3-q4_k`, whole process, one pass:
+
+| Audio | graph with the table | attention for CPUs |
+|---|---:|---:|
+| 60 s | 1390 MB | 648 MB |
+| 120 s | 2220 MB | 742 MB |
+| 290 s | 4574 MB | 1002 MB |
+
+On CPUs it now counts 0.15 MB per frame, so a machine with 4 GB free reads 290 s in one pass instead of in windows of 30 s. GPUs and
+`CRISPASR_PARAKEET_MEM_COEFF` are unchanged; so is the limit that refuses a pass larger than the memory.
+
+## 2026-12-27 — Dolphin and X-ASR a third to twice as fast on a CPU
+
+11 and 13 s of speech, 4 vCPUs (2 cores) with AVX-512 and AMX, best of two or three:
+
+| | before | now |
+|---|---:|---:|
+| Dolphin Q4_K, 13 s of Chinese | 2.0 s | 1.3 s |
+| Dolphin F16, 13 s of Chinese | 2.6 s | 1.9 s |
+| X-ASR Q8_0, 13 s of Chinese | 1.7 s | 0.7 s |
+| X-ASR Q8_0, 11 s of English | 1.4 s | 0.6 s |
+
+- **Dolphin** scores the ten candidates of its CTC beam search with an attention decoder. It did so one after the other, and
+  computed the keys and values of the whole audio each time. Now the candidates are one tree of prefixes in a single pass
+  (`core/prefix_tree.h`), and the audio is prepared once. The two convolutions in front use `core/cpu_conv2d_op.h`. F16: 60
+  candidate scores within 0.0001 of the old ones. Q4_K: they move by up to 0.08, as they do when the input changes by a millionth.
+- **X-ASR**: its joiner multiplied 512 x 5000 numbers per frame in a plain loop, a third of the time. The packed product takes
+  several frames at once and gives the same bits: 410 ms became 39. The Swoosh activation is one operation (`core/cpu_swoosh.h`).
+- Both use ggml's packed layout for their quantized matrices, AMX where the CPU has it. On an AVX2 build X-ASR gained nothing from
+  that and lost nothing. GigaAM v3 was measured too: 11 s in 0.2 s, nothing to do.
+- `CRISPASR_XASR_CPU_OPS=0` and `CRISPASR_PACKED_CONV=0` restore the ggml operations.
+
+## 2026-12-27 — HTDemucs three times as fast on a CPU, and closer to the original
+
+One segment (7.8 s, stereo, 44.1 kHz) on 4 vCPUs (2 cores) with AVX-512:
+
+| | before | now |
+|---|---:|---:|
+| `htdemucs` F16 | 6.5 s, 728 MB | 2.0 s, 516 MB |
+| `htdemucs` Q4_K | 6.1 s | 1.8 s |
+| the original in PyTorch 2.16, 4 threads | 3.2 s | |
+| F16 against the original, drums / bass / other / vocals | 55 / 74 / 55 / 69 dB | 92 / 93 / 87 / 90 dB |
+
+- **The GELU was the wrong one.** `F.gelu` is the form with erf; this port used the approximation with tanh everywhere, on GPUs
+  too. That was nearly all of the difference to the original. Now all paths use erf.
+- `core/cpu_demucs.h`: a layer of the U-Net (convolution, GELU, the dilated residual layers with their GroupNorms, 1x1
+  convolution, GLU) runs frequency band by frequency band in the cache, with the channels next to each other. As ggml operations
+  every step went through all bands and every convolution copied its input first. The time branch uses the same code.
+- The attention is `core_cpu_relpos::batched_attention`, and the four sources are transformed back in parallel.
+- The result does not depend on the number of threads. `CRISPASR_HTDEMUCS_CPU_OPS=0` restores the graph of ggml operations. Not
+  measured: Arm, and Macs without the GPU, which keep their Accelerate path.
+
+## 2026-12-27 — Voice isolator 3.5 times as fast on a CPU
+
+11 s of speech at 48 kHz (`--separate`), 4 vCPUs (2 cores) with AVX-512 and AMX:
+
+| | before | now |
+|---|---:|---:|
+| `voice-isolator` Q8_0 | 61.7 s, 593 MB | 17 s, 436 MB |
+| `voice-isolator` Q8_0 without AMX | 61.7 s, 593 MB | 25.8 s, 438 MB |
+| `voice-isolator` F16 | 77.9 s, 590 MB | 38 s, 459 MB |
+| `voice-isolator-realtime` F16 | 55.7 s, 431 MB | 36.7 s, 447 MB |
+
+- Half of the time was ggml's `SSM_SCAN`, which calls `expf()` for each of 16 states of every channel and step. `core/cpu_mamba.h`
+  computes 64 channels next to each other, 5 times as fast, and includes the short convolution, the SiLUs, D and the gate.
+  `core/cpu_lanes.h` is new too: vectors of 4, 8 or 16 floats with exp, SiLU and softplus, written once for all CPUs.
+- The attention is one operation (`core_cpu_relpos::batched_attention`). A graph now holds 1024 tokens instead of 8192 on CPUs, so
+  that its tensors stay in the caches: that alone took 24.6 s down to 17.
+- With the F16 files (also the realtime one) every sample is within 1 of 32768 of the old output. With Q8_0 the 8-bit rounding
+  moves: its difference to F16 is 38.6 dB below the signal in the weaker of the two outputs, before 37.1 dB.
+- On x86 without AMX ggml's packed Q8_0 kernels were slower here than its ordinary ones (40 and 36 s), so only AMX and Arm use
+  packed weights. `CRISPASR_VOICE_ISOLATOR_FAST=0` restores the graph. Not measured on Arm.
+
+## 2026-12-27 — hFT-Transformer a third faster on a CPU, TabCNN with a 15th of the memory
+
+30 s of audio, 4 vCPUs (2 cores) with AVX-512, best of two:
+
+| | before | now |
+|---|---:|---:|
+| `--piano`, hFT Q8_0 | 17.6 s, 242 MB | 12.7 s, 202 MB |
+| `--piano`, hFT F32 | 22.9 s, 243 MB | 18.6 s, 203 MB |
+| `--tab`, TabCNN | 2.4 s, 2220 MB | 2.1 s, 144 MB |
+
+- hFT: scores, softmax and sum of its attention are one operation (`core_cpu_relpos::batched_attention`, new: a batch, and other
+  keys than queries). `CRISPASR_HFT_FUSED_ATTN=0` restores the graph. With the F32 file the notes are identical. With Q8_0 small
+  differences move the 8-bit rounding: some notes shift by one frame or 1 ms, and one short extra note that the F32 file does not
+  have is gone. All 81 notes of the F32 file are found before and after.
+- TabCNN computed the whole recording in one graph, so four minutes would have needed about 17 GB. It now takes 64 frames at a
+  time, on every backend, with the same output.
+- Measured, nothing to do: Onsets and Frames 3.2 s, Basic Pitch 1.1 s, MT3 2.3 s, Beat This 1.9 s, BTC 0.2 s for the same 30 s.
+
+## 2026-12-27 — CREPE pitch detection on a CPU: 20 times as fast
+
+CREPE convolves windows of 1024 samples with kernels of 512 and 64 taps. As direct sums that is 1.4 billion multiplications for each
+10 ms of audio. `core/cpu_fft_conv1d.h` multiplies spectra instead: 60 million. 30 s of audio, 4 vCPUs (2 cores) with AVX-512:
+
+| | before | now |
+|---|---:|---:|
+| `crepe-full` | 80.3 s, 682 MB | 4.1 s, 336 MB |
+| `crepe-tiny` | 3.5 s, 294 MB | 0.6 s, 51 MB |
+
+- The 360 activations are within 1e-6 of the graph's and the printed pitch is the same within its last digit. The Q4_K file differs
+  by up to 0.008, because its last matrix is no longer multiplied with rounded inputs.
+- Two real columns share one complex transform, and the products of one frequency are a matrix product on the usual tiles. Values
+  that belong together lie in blocks of 32 columns; in plain rows the powers of two between them cost half of the time.
+- GPUs keep the graph, and so does `CRISPASR_CREPE_FFT=0`. Not measured on a Mac, where CREPE uses the GPU.
+
+## 2026-12-27 — Piano transcription on a CPU: 27 times as fast
+
+`--piano` with `piano-transcription` computed its convolutions, dense layers and GRUs in plain loops that the compiler could not
+turn into SIMD. They now use the tiles of `core/cpu_conv2d_op.h` and `core/packed_linear.h`, channels last. 4 vCPUs (2 cores) with
+AVX-512, a synthetic piano recording:
+
+| | before | now |
+|---|---:|---:|
+| 10 s, 4 threads | 40.2 s | 1.5 s |
+| the same with AVX2 only | not measured | 2.1 s |
+| 30 s, 4 threads / 1 thread | not measured | 8.0 s / 19.3 s |
+| loading | 6 ms | 110 ms |
+| largest memory | 160 MB | 215 MB |
+
+- All 77 notes are the same, with times and velocities. Every stage is within 3e-6 of the old one, relative to its largest value.
+- The batch norms are part of the weights in front of them, and `-t` now sets the number of threads.
+- `CRISPASR_PIANO_SIMD=0` or `CRISPASR_PIANO_SERIAL=1` restores the plain loops, which `tests/test-piano-simd.cpp` compares with.
+  Not measured on a Mac; the code there is the same with NEON.
+
+## 2026-12-27 — The recommended speaker separation takes half the time on a CPU
+
+`--diarize-method foxnose` spends nearly all of its time in WeSpeaker's ResNet34. Its 2D convolutions are now single operations,
+`core/cpu_conv2d_op.h`. 4 vCPUs (2 cores) with AVX-512, best of three, old and new in turns:
+
+| | before | now |
+|---|---:|---:|
+| `multispeaker.wav`, 31 s, with SenseVoice | 3.88 s | 2.39 s |
+| 126 s of speech, with SenseVoice (3.0 s of it recognition) | 12.8 s | 7.2 s |
+| one window of 1.2 s, one thread | about 120 ms | 51 ms |
+| the same with AVX2 only | not measured | 59 ms |
+| 30 s in one piece | 412 MB | 164 MB |
+
+- An output row of a 3x3 convolution depends on three input rows. Side by side they are the input channels of a Conv1d along the
+  row, for which there are tiles already. ggml writes the nine inputs of every place next to each other first.
+- `core/cpu_packed_conv1d.h`: what remains after the last whole tile is computed in tiles of half the size and less instead of one
+  frame at a time, with the same bits. That saves a third of the time with 0.5 s of audio (rows of 6 to 48 places) and a quarter with
+  1.2 s. All users of the header have it.
+- Every stage is within 2e-6 of the old one (relative to its largest value) and the speakers are the same. The workers share the
+  packed weights. GPUs, Macs (Accelerate) and `CRISPASR_PACKED_CONV=0` keep the old graph, and so does `CRISPASR_WESPEAKER_CONV`.
+
+## 2026-12-27 — TitaNet on a CPU: speaker embeddings in less than half the time
+
+The speaker embeddings of `--diarize-embedder titanet`. 4 vCPUs with AVX-512, medians of three runs in turns, old and new:
+
+| audio per embedding | before | now |
+|---|---:|---:|
+| 0.5 s | 24 ms | 16 ms |
+| 1.5 s | 60 ms | 28 ms |
+| 3 s | 115 ms | 48 ms |
+| 10 s | 360 ms | 144 ms |
+| 60 s | 2,338 ms | 906 ms |
+| memory with 60 s | 975 MB | 406 MB |
+
+As a whole, 126 s of speech with `--diarize-method pyannote`: 10.0 → 6.4 s with SenseVoice, 1,097 → 839 MB.
+
+- The graph keeps (C, T) activations. Convolutions run on the tiles of `core/cpu_conv1d_op.h` and `core/cpu_depthwise_conv1d.h`, with
+  the batch norms folded into their weights. The pooling at the end is one operation, `core/cpu_time_pool.h`.
+- The original appends the mean and deviation of the whole clip to every frame. Their part of the next product is the same for all
+  frames, so it is computed once.
+- Embeddings are within 1e-5 of the old ones, which are within 5e-5 of the hand-written original. `CRISPASR_PACKED_CONV=0`, GPUs and
+  CPUs without SIMD tiles keep the old graph, bit for bit. Macs keep the Accelerate path.
+
+## 2026-12-27 — Fun-ASR-Nano on a CPU: encoder in Q8_0
+
+The published Q4_K keeps its encoder in F16. As for Granite Speech and Mini-Omni2, its matrices are now converted to Q8_0 while
+loading, on a CPU and only if the language model is quantized. 63 s of speech: encoder 2.4 → 1.1 s, whole command 7.3 → 5.8 s; 11 s of
+speech: 1.3 s as before, because the conversion takes as long as it saves. Word error rates are unchanged (6.1 and 1.9 % on two texts),
+the texts differ only in punctuation. 0.28 GB more memory. `CRISPASR_FUNASR_ENC_Q8=0` turns it off.
+
+## 2026-12-27 — Recordings over 30 s: text no longer twice or missing at the seams
+
+The command line cuts a long recording into pieces of about 30 s and gave each three seconds of context on both sides. What was
+said in the context has to be cut off again, and that failed for many backends. Word error rate for speech with a known text
+(63 and 126 s; the seven words of our own spoken AI notice count as errors in every row), default settings:
+
+| | 63 s before | now | 126 s before | now |
+|---|---:|---:|---:|---:|
+| OmniASR CTC 300M v2 Q4_K | 32 % | 14 % | | |
+| SenseVoice small Q8_0 | 29 % | 11 % | | |
+| Fun-ASR-Nano Q4_K | 15 % | 6 % | | |
+| HuBERT large Q4_K | 20 % | 5 % | | 4 % |
+| Paraformer zh Q8_0 | 74 % | 16 % | | 9 % |
+| Moonshine tiny Q4_K | 11 % | 11 % | 8 % | 2 % |
+
+From a Chinese recording of 43 s Paraformer returned only the first 30 s.
+
+- **No times, no context.** Without words or timed tokens nothing says which part of a text belongs to the context, so it came twice.
+  `moss-transcribe` and `canary-qwen` were already exempt; now every backend without times is (`crispasr_chunk_context_gate.h`,
+  among them those that could not be measured here: Dolphin, FireRed, Hojo, Jais, LFM3-Audio, MiMo-ASR, Mini-Omni2, MOSS-Audio,
+  Moonshine ONNX and Streaming, Voxtral 4B, X-ASR).
+- **Timed tokens are used** where a backend returns no words: wav2vec2, HuBERT, data2vec, FastConformer CTC. The trimming is now a
+  header of its own, `crispasr_context_trim.h`, and trims the tokens with the words; a word that both pieces have is dropped by its
+  time. Before, common runs of tokens decided, which with one token per letter also match by coincidence.
+- **Paraformer's times were wrong**: one time per token was read as one per character, so English words ran out after a quarter of
+  the text; a step was counted as 70 instead of 60 ms, so everything was 17 % late; the start of a token was taken for its end; and
+  a Chinese text was one single word. Against HuBERT's times words now start 0.11 s early and end 0.05 s early (medians). It gets no
+  context either: a token before and one after a pause can both be marked at its start.
+- **Subtitles no longer begin at `00:00:00,-10`** where tokens without times were dropped at a seam.
+
+## 2026-12-27 — OmniASR, wav2vec2, HuBERT, data2vec, SenseVoice and Paraformer on a CPU
+
+Three pieces, each on a CPU only; English speech, whole command, best of three, 4 threads (2 cores, AVX-512 and AMX), other work
+off:
+
+| | 11 s before | now | 60 s before | now |
+|---|---:|---:|---:|---:|
+| OmniASR CTC 300M v2 Q4_K | 1.23 s | 1.16 s | 8.10 s | 6.41 s |
+| HuBERT large Q4_K | 1.28 s | 1.07 s | 9.07 s | 8.13 s |
+| data2vec base Q4_K | 0.71 s | 0.58 s | 5.41 s | 3.99 s |
+| SenseVoice small Q8_0 | 0.35 s | 0.33 s | 1.92 s | 1.64 s |
+| Paraformer zh Q8_0 | 0.48 s | 0.49 s | 1.70 s | 1.53 s |
+
+"Before" is `CRISPASR_PACKED_CONV=0 CRISPASR_GGUF_REPACK=0`, so for wav2vec2 and its relatives it also leaves out the front end on
+tiles that they have had for a while. Runs of the same program differ by up to 20 % on this shared machine; for
+the last two rows eight runs each in turns: medians 2.15 and 1.74 s, 1.90 and 1.73 s.
+
+- OmniASR's seven convolutions in front run on the tiles of `core/cpu_conv1d_op.h` (the activations stay (C, T), so the four
+  transposes per layer are gone).
+- The position convolution (128 frames, 16 groups of 64 channels) of OmniASR, wav2vec2, HuBERT and data2vec runs on
+  `core/cpu_grouped_conv1d.h`, which F5-TTS brought; new: `PackedConvs::conv1d_grouped`. Its output agrees with the old one to
+  2e-6 of its size.
+- The encoders of OmniASR, SenseVoice and Paraformer pack their weights where the CPU has AMX, with 30 to 45 MB more memory for the
+  last two. SenseVoice and Paraformer share the loader, `core_sanm::load_weights`.
+
+SenseVoice, Paraformer and HuBERT return the same texts. In a minute of speech OmniASR's text differs in punctuation and two words
+("contry" is now "country", the cut-off last word "amr" is "ar"), data2vec's in four words: both sit on borderline letters in
+these Q4_K files.
+
+## 2026-12-27 — Packed weights for speech recognition on a CPU: GigaAM, not wav2vec2
+
+Fastest of three runs, 4 vCPUs with AMX, all block matrices packed:
+
+| | 11 s, plain | AMX | 60 s, plain | AMX |
+|---|---:|---:|---:|---:|
+| GigaAM v3 Q8_0 | 0.24 s | 0.22 s | 1.32 s | 0.92 s |
+| HuBERT large Q4_K | 1.31 s | 1.24 s | 6.32 s | 5.97 s |
+| wav2vec2 XLSR Q4_K | 1.26 s | 1.23 s | 6.30 s | 5.83 s |
+| data2vec base Q4_K | 0.84 s | 0.84 s | 3.70 s | 3.52 s |
+
+GigaAM packs its weights now where the CPU has AMX, with the same texts and 40 MB more memory. The others stay as they are: 5 to
+7 % for 60 to 100 MB. In ggml's other packed layout (`CPU_REPACK`) all four were slower than plain.
+
+## 2026-12-27 — Qwen3-TTS: a reference voice is read in 0.27 instead of 0.70 s
+
+Reading the reference before cloning, 4 vCPUs with AVX-512 and AMX, 0.6B Q4_K:
+
+| reference | before | now |
+|---|---:|---:|
+| 5.6 s | 0.70 s | 0.27 s |
+| 28 s | 2.7 s | 1.0 s |
+
+The whole command for a sentence of 2.8 s with the short reference: 3.2 and 2.2 s.
+
+- The convolutions of the codec's encoder run on the shared tiles, and the search in the 16 codebooks is `core/rvq.h`, on all
+  threads. `CRISPASR_PACKED_CONV=0` and `CRISPASR_QWEN3_TTS_RVQ_FAST=0` go back.
+- Compared with the original encoder (transformers 4.57.3): 10 of 1,120 and 81 of 5,600 codes differ, none in the
+  first three codebooks: where two entries are nearly equally far away. With the loops before, 16 and 98 differed.
+- The configuration names an attention window of 250 frames (10 s). The version of transformers that qwen-tts requires does not
+  apply it, so neither does this encoder. With the window, 2,060 codes differed.
+- OpenVoice 2, measured: 6 s of speech in 1.3 s, most of it in the vocoder, which has the tiles. Nothing to do.
+- dots.tts: the LSTMs of its vocoder are one operation on a CPU (`core/cpu_lstm.h`): 60 ms of 18 s, same samples but for
+  the last bit, and 40 graph nodes fewer per frame. Packing its language model saved 0.25 s and was left out.
+
+## 2026-12-27 — F5-TTS on a CPU: four times as fast with a Q8_0 file
+
+One sentence of 2.5 s and the spoken AI notice of 3 s with a reference voice of 5 s, 4 vCPUs with AVX-512 and AMX:
+
+| | whole command | transformer, per pass | position convolution, per pass |
+|---|---:|---:|---:|
+| before, F16 | 198 s | 1450 ms | 305 ms |
+| F16 | 117 s | 840 ms | 30 ms |
+| Q8_0 | 49 s | 330 ms | 28 ms |
+
+- The convolution in front of the transformer always runs on the CPU, also next to a GPU. It uses the tiles of the vocoders
+  now (`core/cpu_grouped_conv1d.h`) and the shared Mish.
+- The attention on a CPU is ggml's fused operation. The reason against it, a GPU kernel that adds up in F16, does not hold
+  there. `CRISPASR_F5_NO_FLASH=1` goes back.
+- `crispasr-quantize` copied F5-TTS files unchanged, whatever type it was asked for, although its comment names the matrices
+  that may be quantized. It converts those now, and the CPU packs them. The Q8_0 file has 826 MB, F16 999 MB. It is not
+  published yet.
+- F16: the samples are the same to 50 dB, 0.02 dB on average in the mel spectrum. Q8_0: 0.45 dB; another seed differs by 13.9.
+  All read back word for word.
+- Not possible: more speed with F16. Its matrix products run at the limit of the two cores.
+
+## 2026-12-27 — Long sentences are spoken to the end
+
+The command cuts texts at sentences and hands sentences of up to 600 characters to a model. One of 600 characters
+(113 words) through eleven models, read back with Parakeet:
+
+| | before | now |
+|---|---|---|
+| BananaMind | stopped after 14 s, from about 200 characters on | all of it, also 950 characters |
+| CosyVoice 3 | stopped after 20 s, 68 words | all 113 words |
+| FastPitch | the process aborted (over 24 s of speech) | all of it |
+| SpeechT5 | about 56 of 113 words wrong | about 11, in pieces of at most 130 characters |
+| Pocket TTS | lost or repeated the end | 2 to 3 words wrong, in pieces of at most 300 characters |
+
+- MeloTTS, Piper, Kokoro, Supertonic, Chatterbox and OuteTTS had no problem.
+- IndexTTS and ArkTTS (at most 300 characters now), Zonos and Irodori (400) end every piece at 24 to 30 s. That is from
+  their code; they were not run.
+- CosyVoice 3 was given the limit of 512 tokens that is meant for transcripts. FastPitch's table of positions ends at 2,048
+  frames; `core/sinusoidal_positions.h` calculates the rest, as the original does. BananaMind's encoder would have aborted
+  from 800 characters on in one library call; its LSTM is one operation now on a CPU, and on a GPU this is an error.
+
+## 2026-12-27 — The finished browser module, run with models in Chromium for the first time
+
+With the compiler of CI (Emscripten 6.0.2) and Chromium 159, two faults of `libwhisper.js` showed that no test had seen:
+
+- **Any string of more than 16 characters ended the program** on one thread, a path for example. Emscripten 6.0.2 makes
+  the heap a resizable `ArrayBuffer` where the browser has them, and Chromium's `TextDecoder` refuses views of one. Now
+  linked with `-sGROWABLE_ARRAYBUFFERS=0`. Node has no such buffers, so its tests passed.
+- **Every function that takes samples failed**: `asrTranscribe`, `asrTranscribeChunked`, `full_default`,
+  `sessionTranscribe` and four others went through `Module.HEAPU8`, which Emscripten no longer provides.
+
+`tests/test-wasm-transcribe.cjs` runs the weightless Whisper model of the repository in Node and in a headless Chrome.
+CI does so for the two variants to host, on one thread and with `--proxy-to-pthread`.
+
+After that Kokoro speaks 6.3 s in 11 s on one thread in Chromium, and Whisper base reads it back word for word.
+
+The convolution tiles are 8 channels by 4 frames now instead of 12 by 3: 19.1 instead of 16.5 GMAC/s with this compiler.
+
+## 2026-12-27 — Kokoro: less memory, and an LSTM in one node
+
+- **The generator's buffer is a sixth smaller** (228 → 192 MiB for a part of about 16 s). The memory of the last upsample
+  was one frame too small for the tensors after it, so a sixth large one was needed. Now the longer noise branch comes
+  first, sums take the place of their old value, and the frame in front is a concat instead of two transposes.
+- **`core/cpu_lstm_bidir.h`: all steps of a bidirectional LSTM in one node on a CPU.** Unrolled, a long text needs tens of
+  thousands of nodes; their description took up to 44 MiB and now takes 3. With 4 threads the predictor takes 75 instead
+  of 124 ms for 10 s of speech, on one thread 158 instead of 194. With 8-bit weights ggml also rounded the state to 8
+  bits; this no longer happens, so the audio changes: the pitch is the same, the waveform drifts in phase.
+- **In the browser the generator gives its buffer back after each part**, so that nothing lands behind it.
+- Heap in Node after two long texts: 474 MiB; it was 692 with the convolutions below and 1216 on main.
+- Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before; `tests/test-cpu-lstm-bidir.cpp` compares the LSTM
+  with the unrolled graph. GPUs were not tested: there only the order of the generator's graph and the concat are new.
+
+## 2026-12-27 — The browser build: convolutions without rearranging their input
+
+ggml copies the inputs of every output frame next to each other (`im2col`) before it multiplies. The tiles of
+`core/cpu_packed_conv1d.h`, which other CPUs use, read them where they are; they have a WebAssembly version now, 12
+channels by 3 frames. The weights are unpacked for 12 channels at a time, so no second copy of them stays.
+
+- One convolution takes 1.2 to 3 times less time. Kokoro's sentence of 4.4 s in Node on one thread, three pairs in turn:
+  14.7, 10.4 and 12.8 s before, 11.4, 8.4 and 9.9 s after. Two long texts at the same time, before the last change (pairs
+  of leftover channel blocks): 190 s before, 180 after.
+- Memory, together with the convolutions of any width from PR 795: 307 instead of 404 MiB after a sentence, 451 instead
+  of 672 after the first long text, 692 instead of 1216 after the second. Without PR 795 it was 531, 724 and 1044 MiB.
+- The audio differs from before by the rounding of F16 products (at most 0.008 of full scale 1).
+- Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before.
+- `tests/test-cpu-conv1d-op.cpp` built for WebAssembly passes with 1 and 3 threads, with the causal, strided and
+  transposed convolutions of the DAC decoders too; those models themselves were not run in the browser build.
+- `tests/fixtures/wasm-conv1d.cpp` compares the tiles with the plain loop bit by bit, in the browser build's CI.
+- Not run: the other models with these convolutions (Piper, FastPitch, MeloTTS, BananaMind, SpeechT5, OpenVoice, F5,
+  wav2vec2 and HuBERT), threads, a real browser.
+- Together with the grouped, transposed and strided convolutions of `PackedConvs`, which now use these tiles in the browser too, all
+  429 checks of `test-cpu-conv1d-op` pass in WebAssembly. They found that grouped ones were accepted but not packed, and that
+  `core/parallel_for.h` started threads in the build that has none. Both are fixed; `tests/wasm-ci.sh` checks groups now.
+
+## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
+
+A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight
+rows are now widened once and used for all columns, 2.1 times as fast from a few columns on. softmax and SiLU called
+`expf()` for every value and use a vector routine now (ggml #17, pin `63da352b`).
+
+| Node, one thread | before | with this and the blocks below |
+|---|---:|---:|
+| Whisper base Q8_0, a clip of 5.9 s | 8.5 s | 5.8 s |
+| Whisper tiny Q5_1, 25 clips (206 s) | 139 s | 90 s |
+| Moonshine tiny Q8_0, the same clips | 29 s | 22 s |
+
+- 46 of 50 transcripts are the same. One word differs in each of the other four; three are right now, one is wrong both
+  ways. Kokoro and KittenTTS read back as with the entry below.
+- `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
+  both.
+- Whole models in Chromium 159 give the same text before and after, on one thread and on three. With three threads, one
+  run each: Whisper base Q8_0 3.3 to 3.6 and 2.0 to 3.1 s per clip, tiny Q5_1 1.6 to 2.2 and 1.2 to 1.3 s, Kokoro's
+  sentence 8.0 and 5.8 s with the same audio as on one thread. Not run: Firefox, Safari.
+
+## 2026-12-27 — AudioSeal on a CPU: time and memory grow with the length, not with its square
+
+The neural watermark, 4 vCPUs with AVX-512 and AMX, looking for it in
+
+| | before | after |
+|---|---|---|
+| 11 s of audio | 0.42 s, 218 MB | 0.19 s, 195 MB |
+| 44 s | 1.6 s, 642 MB | 0.85 s, 443 MB |
+| 176 s | 11.5 s, 2343 MB | 2.8 s, 1446 MB |
+
+- The LSTM was built step by step from graph nodes, and every step copied all results before it. `core/cpu_lstm.h` is one CPU
+  operation for a layer: the threads share out the cells and meet once per step. `CRISPASR_PACKED_LSTM=0` keeps the nodes.
+- The convolutions run on the tiles of `core/cpu_conv1d_op.h`, the activations on `core/cpu_elu.h`.
+- Kokoro uses the operation too: its LSTMs take 165 instead of 235 ms for two sentences, 3 % of the whole. The F16 file gives the
+  same speech (50 dB). With Q8_0 the waveform is another one of the same length: ggml rounded the state to 8 bits at every step, the
+  operation doesn't. It was read back word for word.
+- Marking 5.4 s of speech: 0.32 s before, 0.23 s after, samples within 1 of 32,768. The confidences have the same four digits.
+
+## 2026-12-27 — Kyutai STT on a CPU: the Mimi encoder takes a third of the time
+
+Q4_K of the 1B model, 4 vCPUs with AVX-512 and AMX:
+
+| | before | after |
+|---|---|---|
+| Mimi encoder, 11 s of speech | 1.53 s | 0.58 s |
+| Mimi encoder, 44 s | 6.2 s | 1.9 s |
+| the whole command, 11 s | 5.6 s, 1115 MB | 4.8 s, 992 MB |
+| the whole command, 44 s | 21.4 s, 1660 MB | 18.5 s, 1250 MB |
+
+- A third of the gain is the convolutions on tiles (`CRISPASR_PACKED_CONV=0` keeps ggml's). After them the values agree within 3e-6.
+- The rest is the search for the nearest codebook entries. `CRISPASR_KYUTAI_RVQ_FAST=1` was an option that crashed: it dropped the
+  codes of the first codebook. Repaired, all 4,576 codes of the clip are those of the old loops, so it is the default now;
+  `=0` takes the loops.
+- `core/rvq.h` scores 32 codes at a time, with every sum in the old order and so the same bits: 6 times faster on one thread.
+  MiMo's tokenizer and OmniVoice use it too.
+- `core/windowed_attention.h`, shared with Pocket TTS: attention to the last 250 frames in blocks, not with a mask of all frames.
+- Transcripts of three clips: two are the same, in one the punctuation moved. The Q4_K transformer behind the convolutions turns
+  any tiny difference into 2.5 %: one step of 32,768 in every thousandth sample of the input does the same to the old code.
+
+## 2026-12-27 — Pocket TTS on a CPU: a new voice and the decoder
+
+English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice cache off:
+
+| | before | after |
+|---|---|---|
+| 5.4 s of speech, a new voice of 11 s | 2.3 s, 520 MB | 1.1 s, 390 MB |
+| 19 s of speech, the same voice | 4.2 s, 975 MB | 2.0 s, 692 MB |
+| of it encoding the voice | 1.67 s | 0.28 s |
+| of it decoding the speech | 1.08 s | 0.50 s |
+
+- The voice encoder was one small graph per convolution, with the transformer's attention in plain loops on one thread. It is one
+  graph now. A voice is encoded once and then read from the cache, so this counts for its first use.
+- Encoder and decoder run on the tiles of `core/cpu_conv1d_op.h`. `core/cpu_elu.h`: ggml calls `expm1f()` for every element, on
+  one thread.
+- The transformers see the last 250 frames only. On CPUs their attention goes in blocks (`core/windowed_attention.h`), not with a
+  mask of all frames times all frames.
+- Against the plain loops (`CRISPASR_POCKET_MIMI_SCALAR=1`), with the F16 file: the voice's latents within 6e-4 (largest value 7.6).
+  Decoded from the same latents, samples within 9 of 32,768. The latents feed a sampler, so the same seed gives other speech.
+- No gain, nothing changed: Chatterbox Q8_0, its flow on the tiles and the two guidance arms of its language model in one product.
+
+## 2026-12-27 — Qwen3-TTS's codec on a CPU; packing convolution weights on all threads
+
+4 vCPUs with AVX-512 and AMX, Qwen3-TTS 0.6B CustomVoice Q8_0, 6.2 s of speech, seed 1:
+
+| | before | now |
+|---|---|---|
+| codec decoder | 1.9 to 2.6 s | 0.93 s |
+| whole command | 5.9 to 7.0 s | 4.2 to 4.7 s |
+| memory | 2,300 MB | 1,964 MB |
+
+- The decoder's convolutions run on the tiles of `core/cpu_conv1d_op.h`, SnakeBeta as `core_cpu_snake::snake_beta`, the depthwise
+  ones with `core/cpu_depthwise_conv1d.h`. The F32 copies of the kernels (`CRISPASR_QWEN3_TTS_CODEC_FASTCONV`) are for GPUs only now.
+- Samples within 2 of 32,768 of the old ones (87 dB).
+- **Packing**: `core/cpu_conv1d_op.h` brought the weights to the order of the tiles on one thread, over two copies in between. In a
+  command that speaks one sentence that was 0.45 s here. It now goes straight from the file's F16 to the tiles, on the threads of
+  `-t`, for all models that use the tiles. SNAC's first call: 141 to 36 ms.
+- PR 796 did the same for this codec and for the DAC decoders at the same time. Compared operation by operation (nine sizes, 4
+  threads): the same sums, equally fast, and packing here takes 0.25 to 0.75 of the time, so this version stayed. From that work:
+  Dia Q4_K makes an almost silent clip of a single line of seven words, with the old and the new convolutions; a dialogue of four
+  lines reads back right.
+
+## 2026-12-27 — ACE-Step's audio decoder on a CPU
+
+4 vCPUs with AVX-512 and AMX, F16 file, random latents: 1 s of stereo music at 48 kHz 1.2 → 0.34 s, 10 s 11.2 → 3.2 s, memory
+2,637 → 1,317 MB. The whole decoder runs on (C, T) with the tiles of `core/cpu_conv1d_op.h` and `core_cpu_snake::snake_beta`; the
+samples lie interleaved at the end. Within 2e-5 of the old ones (110 dB). Its convolutions now do 180 billion multiply-adds per
+second, the limit of the machine.
+
+## 2026-12-27 — SNAC decoder on a CPU (Orpheus, Mini-Omni2)
+
+4 vCPUs with AVX-512 and AMX, F16 file, random codes:
+
+| speech decoded at once | before | now |
+|---|---|---|
+| 0.34 s, the window of Orpheus's streaming | 77 ms | 10.5 ms |
+| 5.1 s | 1,100 ms | 155 ms |
+| 20.5 s | 5.2 s | 0.91 s |
+
+- Memory for the last row: 1,573 → 472 MB. Packing costs 25 ms once, at the first call.
+- Convolutions on the tiles of `core/cpu_conv1d_op.h`, Snake with `core/cpu_snake.h`, depthwise ones with
+  `core/cpu_depthwise_conv1d.h`, which now knows dilation. ggml's versions wanted (T, C), so every convolution came with two
+  transpositions.
+- The copies of the intermediate stages for `crispasr-diff` are in the graph only when one of them is asked for, on GPUs too.
+- Samples within 0.15 of 32,768 of the old ones, each stage within 1e-5 of its largest value.
+- Measured, nothing to gain: Bark small Q8_0. Its EnCodec decoder with the LSTM takes 1 of 19 s; the steps of its language models
+  (3 to 5 ms) wait for memory.
+- Measured, nothing to gain: CSM Q4_K. Its Mimi decoder takes 0.18 of 5.5 s; the products of its two language models are packed
+  already and wait for memory.
+
+## 2026-12-27 — RVC, IndexTTS's vocoder and dots.tts on a CPU
+
+4 vCPUs with AVX-512 and AMX:
+
+| | before | after |
+|---|---|---|
+| RVC (F32), 10 s of audio | 8.0 s, 1940 MB | 3.9 s, 510 MB |
+| IndexTTS, the vocoder, 4.3 s of audio | 2.1 s, 545 MB | 0.8 s, 806 MB |
+| IndexTTS, the vocoder, 21.3 s | 10.0 s, 1112 MB | 4.3 s, 1021 MB |
+| dots.tts Q4_K, 4.0 s of speech, the whole command | 31.9 s, 2884 MB | 26.5 s, 3255 MB |
+
+- All three vocoders run on the tiles of `core/cpu_conv1d_op.h`. New there: `conv1d_causal`, with zeros in front only.
+- RVC's text encoder: `core_cpu_relpos::clipped_attention` takes a table of learned vectors for the values as well. Its graphs
+  reserved 1 GB and 512 MB for tensor headers that need less than one. All 48 stages of `crispasr-diff rvc` pass.
+- dots.tts: three quarters of the time is the flow, F16 matrices times ten rows for each of the two guidance arms. ggml multiplies
+  the arms one after the other; as twenty rows of one product they take a fifth less time, with the same samples.
+- Samples: RVC within 3.4e-6, IndexTTS's vocoder within 6.5e-6, dots.tts within 3 of 32,768. The memory that IndexTTS (short
+  texts) and dots.tts need in addition is the packed weights. `CRISPASR_PACKED_CONV=0` keeps ggml's operations.
+- IndexTTS was measured on its vocoder alone with random input, not on speech.
+- No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
+  clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
+  dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
+
+
 ## 2026-12-27 — Chatterbox did not find the second file next to the model; Turbo and Qwen3-TTS CustomVoice read back
 
 `-m folder/chatterbox-turbo-t3-q8_0.gguf` stopped with "failed to load S3Gen" although `chatterbox-turbo-s3gen-q8_0.gguf` lay in the
@@ -197,29 +718,6 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
   both. Whole models ran in Node only.
 
-## 2026-12-27 — RVC, IndexTTS's vocoder and dots.tts on a CPU
-
-4 vCPUs with AVX-512 and AMX:
-
-| | before | after |
-|---|---|---|
-| RVC (F32), 10 s of audio | 8.0 s, 1940 MB | 3.9 s, 510 MB |
-| IndexTTS, the vocoder, 4.3 s of audio | 2.1 s, 545 MB | 0.8 s, 806 MB |
-| IndexTTS, the vocoder, 21.3 s | 10.0 s, 1112 MB | 4.3 s, 1021 MB |
-| dots.tts Q4_K, 4.0 s of speech, the whole command | 31.9 s, 2884 MB | 26.5 s, 3255 MB |
-
-- All three vocoders run on the tiles of `core/cpu_conv1d_op.h`. New there: `conv1d_causal`, with zeros in front only.
-- RVC's text encoder: `core_cpu_relpos::clipped_attention` takes a table of learned vectors for the values as well. Its graphs
-  reserved 1 GB and 512 MB for tensor headers that need less than one. All 48 stages of `crispasr-diff rvc` pass.
-- dots.tts: three quarters of the time is the flow, F16 matrices times ten rows for each of the two guidance arms. ggml multiplies
-  the arms one after the other; as twenty rows of one product they take a fifth less time, with the same samples.
-- Samples: RVC within 3.4e-6, IndexTTS's vocoder within 6.5e-6, dots.tts within 3 of 32,768. The memory that IndexTTS (short
-  texts) and dots.tts need in addition is the packed weights. `CRISPASR_PACKED_CONV=0` keeps ggml's operations.
-- IndexTTS was measured on its vocoder alone with random input, not on speech.
-- No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
-  clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
-  dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
-
 ## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
 
 The headers of the 127 `q4_k` files in the registry were read for their tensor types. In 17 at least a tenth of the
@@ -305,7 +803,7 @@ there in blocks of 4x2, and F16 weights are widened 16 rows at a time (ggml #16,
 - Read back with Whisper base: Kokoro 0 errors in 135 words, KittenTTS 3 in 135 and 2 in 96 (2 and 2 before; the third is
   at a place that was misheard before, and Parakeet hears it right).
 - `ggml/tests/test-mul-mat-f32.cpp` compares every leftover size with a plain loop. The browser build's CI runs it on one
-  thread and on three. It passed in Chromium 159 too; whole models ran in Node only.
+  thread and on three. It passed in Chromium 159 too.
 
 ## 2026-12-26 — VibeVoice TTS on a CPU in half the time, and a Q4_K that ends its sentences
 
@@ -369,6 +867,77 @@ copies 0.7 GB. Not run: TADA 3B, AVX2 beyond the unit test, any GPU.
 Read back: Orpheus 1 error in 110 words and 1 in 202 on two texts of 101 words (the old build 0, without scaling 1), numbers,
 prices, quotes and times right in 6 of 6; TADA 1B 3 in 220 and 1 in 303 (4 and 1 before). Not run: TADA 3B, the
 Kartoffel models, any GPU.
+
+## 2026-12-27 — MOSS-TTS-Local on a CPU: a frame of speech in 91 instead of 110 ms
+
+- The files with a quantized backbone keep the small depth transformer in F16, and it runs 12 times per frame. On CPUs its
+  four matrices are now converted to Q8_0 while loading: 39 to 22 ms per frame (AVX2 build 39 to 20), with the backbone's
+  70 ms unchanged. 0.12 GB more memory at the peak. F16 files and GPUs are untouched.
+- 18 sentences, nine English and nine German, read back with Qwen3-ASR 1.7B: no wrong word in 208 with either, 80.1 and
+  79.0 s of speech. The same seed gives another take than before. `CRISPASR_MOSS_TTS_LOCAL_DEPTH_Q8=0` keeps F16.
+- `quantize_matrices_q8()` uses the CPU backend's vector code and converts row by row: 68 instead of 184 ms for 134 million
+  values, so the start of MOSS-TTS-Local takes no longer. Granite Speech's encoder uses the same function (not measured).
+
+## 2026-12-27 — Models with packed weights start faster on a CPU
+
+- `load_weights_repack()` rewrote the weights into ggml's packed layout on one thread. Now several matrices are packed at
+  once, up to eight. MOSS-TTS-Local Q4_K (3.9 GB) on 4 vCPUs: 0.70 instead of 1.77 s until the first computation, a short
+  sentence 5.1 instead of 6.6 s (five runs in turns on a noisy machine). Same audio, same peak memory.
+- It helps every model that packs for `CPU_REPACK`. The AMX layout already packed on all threads: no change for OuteTTS.
+- MOSS-TTS-Local measured again after ggml began to read weights ahead: a frame took 156 ms with plain weights and takes
+  103 to 108 now, 98 to 103 packed, 100 to 107 with AMX. It keeps `CPU_REPACK`.
+- `tests/test-weight-usage.cpp` compares the bytes with those of matrices packed one at a time; no findings with
+  ThreadSanitizer.
+
+## 2026-12-27 — Qwen3-ASR's encoder on a CPU: 0.76 instead of 1.36 GB for 44 seconds of audio
+
+- `crisp_audio/src/cpu_conv_stem.h`: the three convolutions in front of the encoder, with bias and GELU, as one operation.
+  `ggml_conv_2d` wrote their input out nine times first. Every thread now keeps only the few frames that the next
+  convolution needs. It is in `crisp_audio`, so Qwen3-ASR and Index Echo have it.
+- The convolutions of 44 s take about 360 instead of 590 ms.
+
+| Qwen3-ASR 0.6B Q4_K, 4 vCPUs with AVX-512 | before | after |
+|---|---|---|
+| 4 s of audio | 0.79 s, 0.77 GB | 0.77 s, 0.69 GB |
+| 11 s | 1.47 s, 0.96 GB | 1.47 s, 0.71 GB |
+| 44 s | 5.26 s, 1.36 GB | 5.12 s, 0.76 GB |
+
+- Pair by pair the whole command is 1.03, 1.05 and 1.08 times as fast; the machine is shared and noisy. The gain is memory
+  more than time.
+- The values differ from ggml's by rounding (at most 2e-6, `tests/test-cpu-conv-stem.cpp`). The texts of 24 LibriSpeech
+  clips are the same but for one comma. `CRISP_AUDIO_CPU_STEM=0` keeps ggml's convolutions; GPUs always use them.
+- Index Echo 2B Q8_0: 44 s of audio with 5.2 instead of 6.3 GB, 11 s with 5.1 instead of 5.4 GB, no clear difference in
+  time. Same text at 11 s, one word spelled differently at 44 s. The output of either encoder differs by 2% between the two
+  paths, and by as much between an AVX2 and an AVX-512 build of the old one: 8-bit weights amplify the rounding.
+- CrispEmbed builds `crisp_audio` against its own `src/core`, which has no `core/thread_object.h`: since 26 December that
+  build failed. The header is now optional, and `tests/test_shared_lib_headers.py` checks the four shared libraries.
+
+## 2026-12-27 — Decoding on x86 CPUs with a quarter to a third less time per token
+
+- A decoding step multiplies each weight matrix with one column, so the weights pass by once, from main memory. The test
+  machine (Xeon with AVX-512 and AMX, 4 vCPUs) waited for memory half of the time, although the memory can deliver twice as
+  much. ggml now asks for the weights 2 KB ahead, in the plain and in the packed layout (`CPU_REPACK`). Up to six columns
+  do the same: 1.06 to 1.3 times as fast with 2 to 5 columns (beams, guidance).
+- 300 MB of weights, 4 threads: 1.3 to 1.7 times as fast for Q4_0, Q4_K, Q5_K, Q6_K and Q8_0, 1.04 to 1.15 for F16, no
+  difference for F32. Matrices below 128 KB are left alone.
+- Time per token, off and on in turns: Qwen3-ASR 0.6B 22.6 → 15.9 ms, 1.7B 55.8 → 41.3 ms, 0.6B packed 19.0 → 16.7 ms, 0.6B
+  in an AVX2 build 22.2 → 15.9 ms.
+
+| whole command | off | on |
+|---|---|---|
+| Qwen3-ASR 0.6B Q4_K, 4 s of audio | 1.02 s | 0.91 s |
+| Qwen3-ASR 0.6B Q4_K, 44 s | 6.9 s | 5.4 s |
+| Qwen3-ASR 0.6B Q4_K, 11 s, 4 beams | 4.5 s | 3.7 s |
+| Kyutai STT 1B Q4_K, 11 s | 6.4 s | 5.3 s |
+| Whisper base, 11 and 44 s | 1.13 and 2.1 s | no clear difference |
+
+- The bits are the same (`tests/test-cpu-one-column.cpp`), and so are all texts. Cohere Transcribe 2: no difference beyond
+  the noise. `GGML_CPU_PREFETCH=0` switches it off. Measured on one CPU only; not on AMD, desktop CPUs or ARM, where it is not
+  compiled in.
+- OuteTTS 0.3 1B Q8_0, 1.8 s of speech, same audio: no clear gain with its packed weights (9.8 and 9.7 s; AVX2 build 10.3 and
+  9.3 s, two runs), 11.8 → 9.4 s with plain ones. Plain and packed are now equally fast there.
+- Qwen3-ASR stays with plain weights. Packed ones, before this change: AMX 0.93, 0.93 and 1.02 of the speed of plain weights at
+  4, 11 and 44 s, `CPU_REPACK` 0.82, 0.87 and 1.08, both with 0.2 GB more memory. 1.7B at 11 s: 0.92 and 0.86.
 
 ## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
 

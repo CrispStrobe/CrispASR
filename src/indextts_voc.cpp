@@ -1349,6 +1349,7 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
                         !aa_use_native() && !aa_use_opvariant() &&
                         !core_env::explicitly_off("CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST");
     c->convs.on_cpu = c->channels_first;
+    c->convs.n_threads = c->n_threads;
 
     // Permute ConvTranspose1d weights for decomposed mul_mat + col2im_1d.
     {

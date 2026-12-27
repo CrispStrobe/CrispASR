@@ -101,7 +101,9 @@ public:
         // user override (including --temperature 0 for diff testing).
         cp.temperature = p.temperature > 0.0f ? p.temperature : 0.8f;
         cp.seed = (uint64_t)p.seed;
-        cp.max_tokens = p.max_new_tokens;
+        // Without -n the limit follows from the length of the text. The general default of 512 tokens is for transcripts:
+        // here it is 20 s of speech, and cut off long sentences.
+        cp.max_tokens = p.max_new_tokens_explicit ? p.max_new_tokens : 0;
 
         ctx_ = cosyvoice3_tts_init_from_file(p.model.c_str(), cp);
         if (!ctx_) {

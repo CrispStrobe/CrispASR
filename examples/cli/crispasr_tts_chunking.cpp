@@ -397,6 +397,19 @@ std::vector<std::string> crispasr_tts_plan_chunks_for_backend(const std::string&
         max_chars = std::min<std::size_t>(max_chars, 120);
     if (backend_name.rfind("bark", 0) == 0)
         max_chars = std::min<std::size_t>(max_chars, 200);
+    // SpeechT5 leaves out words of long sentences and repeats others; Pocket TTS misses their end and babbles on.
+    if (backend_name.rfind("speecht5", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 130);
+    if (backend_name.rfind("pocket", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 300);
+    // These end every piece at a fixed length: 24 to 26 s (512 and 600 tokens) and 30 s. 600 characters take 40.
+    if (backend_name.rfind("indextts", 0) == 0 || backend_name.rfind("arktts", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 300);
+    // F5-TTS was trained on up to 30 s including the reference; the original cuts texts so that both stay below 22 s.
+    if (backend_name.rfind("f5", 0) == 0 || backend_name.rfind("raon", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 300);
+    if (backend_name.rfind("zonos", 0) == 0 || backend_name.rfind("irodori", 0) == 0)
+        max_chars = std::min<std::size_t>(max_chars, 400);
 
     std::vector<std::string> result = crispasr_tts_split_sentences(text, max_chars);
     if (result.empty())
