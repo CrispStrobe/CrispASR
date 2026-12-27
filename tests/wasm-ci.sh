@@ -68,6 +68,11 @@ check() {
             node build-wasm/$name.cjs
         done
     fi
+    if [ "$variant" = single-thread ]; then
+        em++ -std=c++17 -O2 -fexceptions -msimd128 -Isrc tests/fixtures/wasm-conv1d.cpp -sEXIT_RUNTIME=1 \
+            -o build-wasm/wasm-conv1d.cjs
+        node build-wasm/wasm-conv1d.cjs
+    fi
     mkdir -p "wasm-out/$variant"
     cp $js $wasm "wasm-out/$variant/"
 }

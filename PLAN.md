@@ -190,6 +190,13 @@ In this order. Other lanes stay with the sessions that hold them.
   1.5 times and KittenTTS 1.8 times as fast; numbers in HISTORY.
 - [x] **WEB07 — Speed in the browser: 4, 5 and 8-bit weights, softmax, SiLU (done
   2026-12-27).** Whisper base Q8_0 and tiny Q5_1 1.5 times as fast; numbers in HISTORY.
+- [x] **WEB08 — Speed in the browser: convolutions without `im2col` (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro's sentence 1.25 times as fast; numbers in HISTORY.
+  Not merged. Sine in ggml (same bits, 15 to 9.5 ns a value) is on the ggml branch of
+  the same name.
+- [ ] **WEB09 — Memory in the browser: gaps in the heap (P2).** Buffers that grow with
+  each part of a text leave gaps that the browser never gives back: Kokoro holds 531 MiB
+  after a sentence and 1 GiB after two long texts. Reserve the largest graph first.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

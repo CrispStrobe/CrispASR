@@ -257,6 +257,22 @@ The command cuts texts at sentences and hands sentences of up to 600 characters 
   frames; `core/sinusoidal_positions.h` calculates the rest, as the original does. BananaMind's encoder would have aborted
   from 800 characters on in one library call; its LSTM is one operation now on a CPU, and on a GPU this is an error.
 
+## 2026-12-27 — The browser build: convolutions without rearranging their input
+
+ggml copies the inputs of every output frame next to each other (`im2col`) before it multiplies. The tiles of
+`core/cpu_packed_conv1d.h`, which other CPUs use, read them where they are; they have a WebAssembly version now, 12
+channels by 3 frames. The weights are unpacked for 12 channels at a time, so no second copy of them stays.
+
+- One convolution takes 1.2 to 3 times less time. Kokoro's sentence of 4.4 s in Node on one thread, three pairs in turn:
+  14.7, 10.4 and 12.8 s before, 11.4, 8.4 and 9.9 s after. Two long texts at the same time, before the last change (pairs
+  of leftover channel blocks): 190 s before, 180 after.
+- Memory is mixed: after a sentence the heap is 531 instead of 404 MiB, after the first long text 724 instead of 672,
+  after the second 1044 instead of 1216.
+- Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before.
+- `tests/fixtures/wasm-conv1d.cpp` compares the tiles with the plain loop bit by bit, in the browser build's CI.
+- Not run: the other models with these convolutions (Piper, FastPitch, MeloTTS, BananaMind, SpeechT5, OpenVoice, F5,
+  wav2vec2 and HuBERT), threads, a real browser.
+
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 
 A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight
@@ -272,7 +288,10 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - 46 of 50 transcripts are the same. One word differs in each of the other four; three are right now, one is wrong both
   ways. Kokoro and KittenTTS read back as with the entry below.
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
-  both. Whole models ran in Node only.
+  both.
+- Whole models in Chromium 159 give the same text before and after, on one thread and on three. With three threads, one
+  run each: Whisper base Q8_0 3.3 to 3.6 and 2.0 to 3.1 s per clip, tiny Q5_1 1.6 to 2.2 and 1.2 to 1.3 s, Kokoro's
+  sentence 8.0 and 5.8 s with the same audio as on one thread. Not run: Firefox, Safari.
 
 ## 2026-12-27 — AudioSeal on a CPU: time and memory grow with the length, not with its square
 
@@ -673,7 +692,7 @@ there in blocks of 4x2, and F16 weights are widened 16 rows at a time (ggml #16,
 - Read back with Whisper base: Kokoro 0 errors in 135 words, KittenTTS 3 in 135 and 2 in 96 (2 and 2 before; the third is
   at a place that was misheard before, and Parakeet hears it right).
 - `ggml/tests/test-mul-mat-f32.cpp` compares every leftover size with a plain loop. The browser build's CI runs it on one
-  thread and on three. It passed in Chromium 159 too; whole models ran in Node only.
+  thread and on three. It passed in Chromium 159 too.
 
 ## 2026-12-26 — VibeVoice TTS on a CPU in half the time, and a Q4_K that ends its sentences
 
