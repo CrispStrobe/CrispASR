@@ -250,6 +250,9 @@ In this order. Other lanes stay with the sessions that hold them.
   TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
+  Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
+  fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. Other loops that
+  run many small graphs (one per token or frame) can use `core/thread_team.h` the same way; find them by timing with one core busy.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times

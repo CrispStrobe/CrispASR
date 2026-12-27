@@ -1,6 +1,29 @@
+## 2026-12-27 — Nemotron and Parakeet on a CPU that other programs use too: 2 to 3 times as fast
+
+11 s of speech, Q4_K files, 4 vCPUs with AVX-512, decoder and whole transcription without loading:
+
+| | Nemotron decoder | whole | Parakeet decoder | whole |
+|---|---:|---:|---:|---:|
+| Quiet machine, before | 73 ms | 0.57 s | 24 ms | 0.42 s |
+| Quiet machine, now | 52 ms | 0.40 s | 25 ms | 0.42 s |
+| One core busy with another program, before | 1390 ms | 2.4 s | 460 ms | 1.1 s |
+| One core busy with another program, now | 84 ms | 0.71 s | 33 ms | 0.56 s |
+
+- The decoder ran a small ggml graph for every frame and every token, and in each step of a graph all threads wait for the slowest.
+  `core/rnnt_cpu.h` computes the same formulas without graphs: matrices packed in half precision (`core/packed_linear_f16.h`), up to
+  16 frames scored at once until the next token, and threads that take small pieces of work until none is left
+  (`core/thread_team.h`). All searches use it: greedy, beam, MAES, streaming. `CRISPASR_RNNT_CPU=0` brings the graphs back.
+- Same tokens and times in all of them; probabilities differ by up to 6e-6. The projection of the encoder's output for beam search,
+  MAES and streaming was a plain loop per frame and has the same bits now, computed for all frames at once.
+- The front end of Nemotron's encoder uses `core/cpu_conv_subsampling.h`, which now also takes two zeros in front instead of one: the
+  encoder takes 295 instead of 440 ms. Its output differs by 4e-7 of 1.3. The Q4_K encoder behind it makes more of that: single
+  probabilities move by a few hundredths, and one token by a frame, as they do when the audio gets a millionth louder. Same words.
+- Peak memory: Nemotron 871 to 621 MB, Parakeet 587 to 534 MB. The copies of the decoder's weights in 32 bits are gone.
+- Tests: `tests/test-rnnt-ggml.cpp` runs both decoders against the formulas, and the thread team, also under ThreadSanitizer.
+
 ## 2026-12-27 — BananaMind's decoder six times as fast; Pokka-TTS, LFM3-Audio and Zonos: three slow loops less
 
-- BananaMind, 6 s of speech, Q8_0: the decoder takes 140 instead of 850 ms (with the spoken notice in front 65 instead of 200 to 420
+- BananaMind, 6 s of speech, Q8_0: the decoder takes 140 instead of 850 ms (for the spoken notice in front of it 65 instead of 200 to 420
   ms), with the same samples. Its matrices are packed for `core/packed_linear.h`, on one thread, and the attention computes only
   the places inside its window; those outside have a weight of zero.
 - Pokka-TTS and LFM3-Audio turned every frame of their spectrum into samples with a double loop over 960 and 1280 points. With the

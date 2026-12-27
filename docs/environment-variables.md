@@ -186,6 +186,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_BEAM_SEMANTICS` | `hf` / `legacy`: search semantics of the shared LLM beam decoder (`-bs N` on the autoregressive backends; m2m100/wmt21's default beam 5). **Default `hf`** — transformers `generate(num_beams)`: length-normalised finished hypotheses, a top-2B candidate pool, its early-stopping rule. `legacy` is the original raw-cumulative-log-prob loop, still the default for canary / cohere (NeMo), omniasr (fairseq2) and funasr, whose upstreams run their own beam search. A/B vs each upstream's `generate()`: m2m100 6/6 vs 5/6, madlad 4/4 vs 3/4, moonshine 8/8 vs 7/8. |
 | `CRISPASR_MAES_BETA` / `_MAES_GAMMA` / `_MAES_NUM_STEPS` | MAES beam-search parameters. |
 | `CRISPASR_TDT_BATCH` / `CRISPASR_RNNT_BATCH` | Batch the TDT / RNNT joint decode. |
+| `CRISPASR_RNNT_CPU=0` | CPU only: decode Parakeet and Nemotron with ggml graphs instead of packed weights (`core/rnnt_cpu.h`). For comparisons. |
 | `CRISPASR_RNNT_GGML_PERSTEP` | Per-step (vs. persistent-graph) ggml RNNT decode. |
 | `CRISPASR_RNNT_GPU_ENC_PROJ` | Parakeet's backend encoder-to-joint projection is default on CUDA. `0` restores the scalar CPU projection; `1` opts other GPU backends in. |
 | `CRISPASR_NGRAM_LOOPFIX_OFF` | Disable the n-gram decode-loop breaker. |
@@ -1206,7 +1207,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_NEMOTRON_FORCE_SCALAR`
 - `CRISPASR_NEMOTRON_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
   CPUs with AVX2 and F16C or NEON in builds without Accelerate. `0` runs the
-  plain loops, `1` forces the graphs.
+  plain loops. On a CPU, packed weights replace the graphs unless `CRISPASR_RNNT_CPU=0`.
 - `CRISPASR_NEMOTRON_GPU_DIRECT_CONV` — `1` enables direct-convolution kernels in
   the GPU pre-encode (part of the #424 fast path; off by default).
 - `CRISPASR_NEMOTRON_GPU_FASTPATH` — `1` enables all four #424 GPU
@@ -1364,7 +1365,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_PARAKEET_FORCE_SCALAR`
 - `CRISPASR_PARAKEET_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
   CPUs with AVX2 and F16C or NEON in builds without Accelerate, and on GPUs where it
-  is faster. `0` runs the plain loops, `1` forces the graphs.
+  is faster. `0` runs the plain loops, `1` forces the graphs on a GPU. On a CPU, packed weights replace the
+  graphs unless `CRISPASR_RNNT_CPU=0`.
 - `CRISPASR_PARAKEET_INTERNAL_CHUNKING`
 - `CRISPASR_PARAKEET_LONGFORM`
 - `CRISPASR_PARAKEET_LONGFORM_WINDOW`

@@ -1,5 +1,5 @@
 // The transducer decoder's ggml graphs (core/rnnt_ggml.h) against the formulas they stand for: two LSTM layers and
-// the joint network, with F16 weights as in the model files.
+// the joint network, with F16 weights as in the model files. And the same on packed weights (core/rnnt_cpu.h).
 
 #include "core/ggml_cpu_backend.h"
 #include "core/rnnt_ggml.h"
@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -94,6 +95,23 @@ struct Net {
                                             two_layers ? hh[1].t : nullptr, two_layers ? b_hh[1].t : nullptr, pred.t,
                                             b_pred.t, out.t, b_out.t, H, Jh);
     }
+    // The decoder with packed weights instead of the graphs; false if this CPU has no kernels for it.
+    bool pack(core_rnnt_ggml::Decoder& d, bool two_layers, int threads) const {
+        core_rnnt_ggml::decoder_use_cpu(d,
+                                        core_rnnt_cpu::pack({embed.t,
+                                                             {ih[0].t, two_layers ? ih[1].t : nullptr},
+                                                             {b_ih[0].t, two_layers ? b_ih[1].t : nullptr},
+                                                             {hh[0].t, two_layers ? hh[1].t : nullptr},
+                                                             {b_hh[0].t, two_layers ? b_hh[1].t : nullptr},
+                                                             pred.t,
+                                                             b_pred.t,
+                                                             out.t,
+                                                             b_out.t,
+                                                             enc.t,
+                                                             b_enc.t}),
+                                        threads);
+        return d.cpu != nullptr;
+    }
     void lstm(int l, const vec& x, vec& h, vec& c) const {
         const vec a = ih[l].times(x), b = hh[l].times(h);
         auto gate = [&](int g, int j) {
@@ -119,11 +137,14 @@ float largest_difference(const vec& a, const vec& b) {
 } // namespace
 
 TEST_CASE("transducer graphs: prediction network over several tokens", "[unit][rnnt]") {
-    for (const bool two_layers : {true, false}) {
-        INFO("two layers: " << two_layers);
+    for (const int variant : {0, 1, 2, 3}) {
+        const bool two_layers = variant & 1, packed = variant & 2;
+        INFO("two layers: " << two_layers << ", packed: " << packed);
         Net n;
         core_rnnt_ggml::Decoder d;
         REQUIRE(n.init(d, two_layers));
+        if (packed && !n.pack(d, two_layers, 3))
+            continue;
         vec h[2] = {vec(Net::H), vec(Net::H)}, c[2] = {vec(Net::H), vec(Net::H)}, got;
         vec wh[2] = {vec(Net::H), vec(Net::H)}, wc[2] = {vec(Net::H), vec(Net::H)};
         for (const int token : {8, 3, 3, 0, 5}) {
@@ -149,6 +170,11 @@ TEST_CASE("transducer graphs: joint network and the projection of all frames", "
     REQUIRE(core_rnnt_ggml::decoder_project_encoder(d, n.enc.t, n.b_enc.t, frames.data(), T, Net::D, projected));
     REQUIRE(projected.size() == (size_t)T * Net::Jh);
     const vec pu = n.pred.times(u);
+    core_rnnt_ggml::Decoder packed;
+    REQUIRE(n.init(packed, true));
+    vec exact;
+    if (n.pack(packed, true, 2))
+        exact = core_rnnt_cpu::project(*packed.cpu, *packed.team, frames.data(), T, Net::D);
     for (int t = 0; t < T; t++) {
         vec want = n.enc.times(vec(frames.begin() + t * Net::D, frames.begin() + (t + 1) * Net::D));
         for (int j = 0; j < Net::Jh; j++)
@@ -162,6 +188,107 @@ TEST_CASE("transducer graphs: joint network and the projection of all frames", "
             want[(size_t)v] += n.b_out.v[(size_t)v];
         core_rnnt_ggml::decoder_joint(d, p.data(), u.data(), logits);
         CHECK(largest_difference(logits, want) < 2e-5f);
+        if (packed.cpu) {
+            CHECK(largest_difference(vec(exact.begin() + t * Net::Jh, exact.begin() + (t + 1) * Net::Jh), p) < 1e-5f);
+            core_rnnt_ggml::decoder_joint(packed, p.data(), u.data(), logits);
+            CHECK(largest_difference(logits, want) < 2e-5f);
+        }
+    }
+}
+
+// Several frames are scored with the state of the last token; a new token has to end that.
+TEST_CASE("transducer on packed weights: greedy search looks ahead with the right state", "[unit][rnnt]") {
+    Net n;
+    core_rnnt_ggml::Decoder d;
+    REQUIRE(n.init(d, true));
+    if (!n.pack(d, true, 4))
+        SKIP("no kernels for this CPU");
+    const int T = 70;
+    const vec frames = n.noise((size_t)T * Net::Jh, 1.0f);
+    vec h[2] = {vec(Net::H), vec(Net::H)}, c[2] = {vec(Net::H), vec(Net::H)}, u, got, want;
+    core_rnnt_ggml::decoder_predictor(d, 0, h[0], c[0], h[1], c[1], u);
+    for (int t = 0; t < T; t += t % 9 == 8 ? 3 : 1) {
+        for (int again = 0; again < (t % 11 == 5 ? 3 : 1); again++) {
+            if (t % 7 == 3)
+                core_rnnt_ggml::decoder_predictor(d, (t + again) % Net::vocab, h[0], c[0], h[1], c[1], u);
+            core_rnnt_ggml::decoder_joint_greedy(d, frames.data(), T, t, u.data(), got);
+            core_rnnt_ggml::decoder_joint(d, frames.data() + t * Net::Jh, u.data(), want);
+            CAPTURE(t, again);
+            CHECK(largest_difference(got, want) < 1e-6f);
+        }
+    }
+}
+
+TEST_CASE("transducer on packed weights: other types and shapes stay with the graphs", "[unit][rnnt]") {
+    Net n;
+    core_rnnt_ggml::Decoder d;
+    REQUIRE(n.init(d, true));
+    std::swap(n.pred, n.out);
+    CHECK_FALSE(n.pack(d, true, 1));
+    std::swap(n.pred, n.out);
+    std::swap(n.embed, n.b_out); // F32
+    CHECK_FALSE(n.pack(d, true, 1));
+}
+
+// The weights are packed for each width of this CPU, not only the best; ends of blocks are partly filled.
+TEST_CASE("matrix with half-precision weights", "[unit][rnnt]") {
+    std::mt19937 rng(11);
+    std::normal_distribution<float> normal;
+    const int best = core_linear_f16::best_width();
+    for (const int width : {4, 8, 16}) {
+        if (width != best && !(width == 8 && best == 16))
+            continue;
+        for (const auto [n_out, n_in] : {std::pair{1, 1}, {7, 5}, {64, 33}, {131, 40}, {203, 17}}) {
+            CAPTURE(width, n_out, n_in);
+            std::vector<ggml_fp16_t> w((size_t)n_out * n_in);
+            for (ggml_fp16_t& x : w)
+                x = ggml_fp32_to_fp16(normal(rng));
+            vec b((size_t)n_out);
+            for (float& x : b)
+                x = normal(rng);
+            core_linear_f16::Matrix m;
+            REQUIRE(m.reset(w.data(), b.data(), n_out, n_in, width));
+            for (const int inputs : {1, 3, 4, 9}) {
+                const int ldx = n_in + 2, ldy = n_out + 3;
+                vec x((size_t)inputs * ldx), y((size_t)inputs * ldy, 77.0f);
+                for (float& f : x)
+                    f = normal(rng);
+                const int middle = m.n_blocks / 2;
+                core_linear_f16::run(m, x.data(), ldx, inputs, y.data(), ldy, 0, middle);
+                core_linear_f16::run(m, x.data(), ldx, inputs, y.data(), ldy, middle, m.n_blocks);
+                float worst = 0;
+                bool outside = true;
+                for (int i = 0; i < inputs; i++) {
+                    for (int o = 0; o < n_out; o++) {
+                        double want = b[(size_t)o];
+                        for (int k = 0; k < n_in; k++)
+                            want += (double)ggml_fp16_to_fp32(w[(size_t)o * n_in + k]) * x[(size_t)i * ldx + k];
+                        worst = std::max(worst, std::abs(y[(size_t)i * ldy + o] - (float)want));
+                    }
+                    for (int o = n_out; o < ldy; o++)
+                        outside = outside && y[(size_t)i * ldy + o] == 77.0f;
+                }
+                CHECK(worst < 2e-5f);
+                CHECK(outside);
+            }
+        }
+    }
+}
+
+TEST_CASE("a team of threads does every piece of every job once", "[unit][rnnt]") {
+    for (const int threads : {1, 2, 4, 9}) {
+        core_parallel::ThreadTeam team(threads);
+        long wrong = 0;
+        for (int job = 0; job < 3000; job++) {
+            const int n = job % 23;           // none and one included
+            std::vector<int> done((size_t)n); // not atomic: a second visit or a late one is a data race
+            team.run(n, [&](int i) { done[(size_t)i] += job + i; });
+            for (int i = 0; i < n; i++)
+                wrong += done[(size_t)i] != job + i;
+            if (job % 1000 == 999) // long enough for the threads to fall asleep
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        CHECK(wrong == 0);
     }
 }
 

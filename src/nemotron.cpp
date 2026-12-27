@@ -250,6 +250,7 @@ struct nemotron_context {
 
     nemotron_predictor_weights pred_w;
     nemotron_joint_weights joint_w;
+    std::shared_ptr<const core_rnnt_cpu::Weights> packed_rnnt; // made by the first decode on a CPU
 
     int n_threads = 4;
 
@@ -909,7 +910,15 @@ static bool nemotron_opt_enabled(const char* var) {
 
 static ggml_tensor* nemotron_build_pre_encode(ggml_context* ctx0, ggml_tensor* mel,
                                               const core_conformer::PreEncodeWeights& w, int subsampling_channels,
-                                              int* out_T_enc, bool use_direct_conv) {
+                                              int* out_T_enc, bool use_direct_conv, bool cpu_ops) {
+    ggml_tensor* const convs[10] = {w.conv0_w, w.conv0_b, w.conv2_w, w.conv2_b, w.conv3_w,
+                                    w.conv3_b, w.conv5_w, w.conv5_b, w.conv6_w, w.conv6_b};
+    if (cpu_ops && core_cpu_subsampling::supported(convs)) {
+        ggml_tensor* x = core_cpu_subsampling::subsample(ctx0, mel, convs, /*causal=*/true);
+        if (out_T_enc)
+            *out_T_enc = (int)x->ne[1];
+        return ggml_add(ctx0, ggml_mul_mat(ctx0, w.out_w, x), w.out_b);
+    }
     auto bias_4d = [&](ggml_tensor* b) {
         return ggml_cast(ctx0, ggml_reshape_4d(ctx0, b, 1, 1, b->ne[0], 1), GGML_TYPE_F32);
     };
@@ -1391,7 +1400,8 @@ static ggml_cgraph* nemotron_build_graph_encoder(nemotron_context* ctx, int T_me
     int T = 0;
     ggml_tensor* cur = nemotron_build_pre_encode(ctx0, mel, m.pre_encode, (int)hp.subsampling_channels, &T,
                                                  ctx->backend != ctx->backend_cpu &&
-                                                     nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"));
+                                                     nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"),
+                                                 core_conformer::fc_cpu_ops(ctx->backend));
 
     // nemotron has xscaling=false, so no scaling step
 
@@ -2264,13 +2274,57 @@ static void joint_step(const nemotron_joint_weights& J, const float* proj_enc, c
 // Lazy weight cache init
 // ===========================================================================
 
-static void nemotron_init_pred_weights(nemotron_context* ctx) {
-    if (ctx->pred_w.initialised)
+static bool nemotron_ggml_decode_active(const nemotron_context* ctx) {
+    bool ggml_dec = !core_cpu_backend::is_cpu(ctx->backend) ||
+                    (!nemotron_force_scalar() && core_rnnt_ggml::faster_on_cpu(ctx->backend));
+    // ggml decode wins on CUDA/Vulkan (slow CPU BLAS: P100 5-12x) but LOSES on
+    // Metal, where Apple Accelerate cblas beats the small-matmul GPU decode (M1
+    // parakeet total ~16x cblas vs ~11x ggml). Default OFF on Metal (LEARNINGS 34).
+#if defined(GGML_USE_METAL)
+    if (ggml_dec && core_cpu_backend::is_metal(ctx->backend))
+        ggml_dec = false;
+#endif
+    if (const char* e = crispasr_env::get("CRISPASR_NEMOTRON_GGML_DECODE"))
+        ggml_dec = (e[0] == '1');
+    return ggml_dec;
+}
+
+// Whether the decoder computes with packed weights (core/rnnt_cpu.h) instead of ggml graphs. Packs them if so.
+static bool nemotron_use_packed(nemotron_context* ctx) {
+    if (!core_cpu_backend::is_cpu(ctx->backend) || !nemotron_ggml_decode_active(ctx) ||
+        crispasr_env::get("CRISPASR_RNNT_GGML_PERSTEP") != nullptr)
+        return false;
+    if (!ctx->packed_rnnt) {
+        const auto& p = ctx->model.predictor;
+        const auto& j = ctx->model.joint;
+        ctx->packed_rnnt = core_rnnt_cpu::pack({p.embed_w,
+                                                {p.lstm0_w_ih, p.lstm1_w_ih},
+                                                {p.lstm0_b_ih, p.lstm1_b_ih},
+                                                {p.lstm0_w_hh, p.lstm1_w_hh},
+                                                {p.lstm0_b_hh, p.lstm1_b_hh},
+                                                j.pred_w,
+                                                j.pred_b,
+                                                j.out_w,
+                                                j.out_b,
+                                                j.enc_w,
+                                                j.enc_b});
+    }
+    return ctx->packed_rnnt != nullptr;
+}
+
+// The loops over F32 copies of the weights need `copies`; the packed decoder does without.
+static void nemotron_init_pred_weights(nemotron_context* ctx, bool copies = false) {
+    copies = copies || !nemotron_use_packed(ctx);
+    if (ctx->pred_w.initialised && (!copies || !ctx->pred_w.embed.empty()))
         return;
     auto& p = ctx->model.predictor;
     auto& W = ctx->pred_w;
     const int H = (int)ctx->model.hparams.pred_hidden;
 
+    W.H = H;
+    W.initialised = true;
+    if (!copies)
+        return;
     W.embed = tensor_to_f32(p.embed_w);
     W.w_ih_0 = tensor_to_f32(p.lstm0_w_ih);
     W.w_hh_0 = tensor_to_f32(p.lstm0_w_hh);
@@ -2284,8 +2338,9 @@ static void nemotron_init_pred_weights(nemotron_context* ctx) {
     W.initialised = true;
 }
 
-static void nemotron_init_joint_weights(nemotron_context* ctx) {
-    if (ctx->joint_w.initialised)
+static void nemotron_init_joint_weights(nemotron_context* ctx, bool copies = false) {
+    copies = copies || !nemotron_use_packed(ctx);
+    if (ctx->joint_w.initialised && (!copies || !ctx->joint_w.out_w.empty()))
         return;
     auto& j = ctx->model.joint;
     auto& J = ctx->joint_w;
@@ -2293,10 +2348,12 @@ static void nemotron_init_joint_weights(nemotron_context* ctx) {
 
     J.enc_w = tensor_to_f32(j.enc_w);
     J.enc_b = tensor_to_f32(j.enc_b);
-    J.pred_w = tensor_to_f32(j.pred_w);
-    J.pred_b = tensor_to_f32(j.pred_b);
-    J.out_w = tensor_to_f32(j.out_w);
-    J.out_b = tensor_to_f32(j.out_b);
+    if (copies) {
+        J.pred_w = tensor_to_f32(j.pred_w);
+        J.pred_b = tensor_to_f32(j.pred_b);
+        J.out_w = tensor_to_f32(j.out_w);
+        J.out_b = tensor_to_f32(j.out_b);
+    }
     J.joint_hidden = (int)hp.joint_hidden;
     J.d_model = (int)hp.d_model;
     J.pred_hidden = (int)hp.pred_hidden;
@@ -2321,17 +2378,7 @@ struct nemotron_emitted_token {
 // = per-step path. Returns whether to use ggml, and builds `gdec` when so.
 // Shared by every nemotron decode variant (greedy, beam, maes).
 static bool nemotron_init_ggml_decoder(nemotron_context* ctx, core_rnnt_ggml::Decoder& gdec) {
-    bool ggml_dec = !core_cpu_backend::is_cpu(ctx->backend) ||
-                    (!nemotron_force_scalar() && core_rnnt_ggml::faster_on_cpu(ctx->backend));
-    // ggml decode wins on CUDA/Vulkan (slow CPU BLAS: P100 5-12x) but LOSES on
-    // Metal, where Apple Accelerate cblas beats the small-matmul GPU decode (M1
-    // parakeet total ~16x cblas vs ~11x ggml). Default OFF on Metal (LEARNINGS 34).
-#if defined(GGML_USE_METAL)
-    if (ggml_dec && core_cpu_backend::is_metal(ctx->backend))
-        ggml_dec = false;
-#endif
-    if (const char* e = crispasr_env::get("CRISPASR_NEMOTRON_GGML_DECODE"))
-        ggml_dec = (e[0] == '1');
+    const bool ggml_dec = nemotron_ggml_decode_active(ctx);
     if (ggml_dec && crispasr_env::get("CRISPASR_RNNT_GGML_PERSTEP") == nullptr) {
         const auto& p = ctx->model.predictor;
         const auto& j = ctx->model.joint;
@@ -2339,8 +2386,16 @@ static bool nemotron_init_ggml_decoder(nemotron_context* ctx, core_rnnt_ggml::De
                                      p.lstm0_b_hh, p.lstm1_w_ih, p.lstm1_b_ih, p.lstm1_w_hh, p.lstm1_b_hh, j.pred_w,
                                      j.pred_b, j.out_w, j.out_b, (int)ctx->model.hparams.pred_hidden,
                                      (int)ctx->model.hparams.joint_hidden);
+        if (nemotron_use_packed(ctx))
+            core_rnnt_ggml::decoder_use_cpu(gdec, ctx->packed_rnnt, ctx->params.n_threads);
     }
     return ggml_dec;
+}
+
+// The encoder side of the joint network for all frames [T, joint_hidden]; empty if the packed decoder is not used.
+static std::vector<float> nemotron_project_all(core_rnnt_ggml::Decoder& gdec, const float* enc, int T, int d_model) {
+    gdec.ahead.reset(); // other frames than before
+    return gdec.cpu ? core_rnnt_cpu::project(*gdec.cpu, *gdec.team, enc, T, d_model) : std::vector<float>();
 }
 
 static void nemotron_predictor_step_ggml(nemotron_context* ctx, core_rnnt_ggml::Decoder& dec, int token_id,
@@ -2424,7 +2479,9 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_decode(nemotron_context
         int sym_count = 0;
         while (sym_count < max_symbols_per_frame) {
             std::vector<float> logits;
-            if (ggml_dec)
+            if (gdec.cpu && !all_proj_e_gpu.empty())
+                core_rnnt_ggml::decoder_joint_greedy(gdec, all_proj_e_gpu.data(), T_enc, t, pred_out.data(), logits);
+            else if (ggml_dec)
                 nemotron_joint_step_ggml(ctx, gdec, proj_e.data(), pred_out.data(), logits);
             else
                 joint_step(J, proj_e.data(), pred_out.data(), logits);
@@ -2488,8 +2545,8 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_decode_batched(nemotron
                                                                         int T_enc, int d_model,
                                                                         nemotron_token_cb on_tok = nullptr,
                                                                         void* on_tok_ud = nullptr) {
-    nemotron_init_pred_weights(ctx);
-    nemotron_init_joint_weights(ctx);
+    nemotron_init_pred_weights(ctx, true);
+    nemotron_init_joint_weights(ctx, true);
 
     const auto& W = ctx->pred_w;
     const auto& J = ctx->joint_w;
@@ -2655,6 +2712,7 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_beam_decode(nemotron_co
     const int B = std::max(1, beam_size);
     core_rnnt_ggml::Decoder gdec;
     const bool ggml_dec = nemotron_init_ggml_decoder(ctx, gdec);
+    const std::vector<float> all_proj = nemotron_project_all(gdec, enc, T_enc, d_model);
 
     struct Hyp {
         nemotron_lstm_state lstm;
@@ -2707,7 +2765,11 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_beam_decode(nemotron_co
                 continue;
             }
 
-            joint_proj_enc(J, enc + (size_t)h.t * d_model, proj_e);
+            if (all_proj.empty())
+                joint_proj_enc(J, enc + (size_t)h.t * d_model, proj_e);
+            else
+                proj_e.assign(all_proj.data() + (size_t)h.t * J.joint_hidden,
+                              all_proj.data() + (size_t)(h.t + 1) * J.joint_hidden);
             if (ggml_dec)
                 nemotron_joint_step_ggml(ctx, gdec, proj_e.data(), h.pred_out.data(), logits);
             else
@@ -2832,6 +2894,7 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_maes_decode(nemotron_co
     const int topk = B + maes_beta;
     core_rnnt_ggml::Decoder gdec;
     const bool ggml_dec = nemotron_init_ggml_decoder(ctx, gdec);
+    const std::vector<float> all_proj = nemotron_project_all(gdec, enc, T_enc, d_model);
 
     struct Hyp {
         nemotron_lstm_state lstm;
@@ -2855,7 +2918,11 @@ static std::vector<nemotron_emitted_token> nemotron_rnnt_maes_decode(nemotron_co
     std::vector<float> logits(n_vocab);
 
     for (int t = 0; t < T_enc; t++) {
-        joint_proj_enc(J, enc + (size_t)t * d_model, proj_e);
+        if (all_proj.empty())
+            joint_proj_enc(J, enc + (size_t)t * d_model, proj_e);
+        else
+            proj_e.assign(all_proj.data() + (size_t)t * J.joint_hidden,
+                          all_proj.data() + (size_t)(t + 1) * J.joint_hidden);
 
         std::vector<Hyp> hyps = kept;
         std::vector<Hyp> list_b;
@@ -3153,7 +3220,8 @@ static bool nemotron_run_preencode(nemotron_context* ctx, const float* mel, int 
     int T_pre = 0;
     ggml_tensor* pre = nemotron_build_pre_encode(
         ctx0, mel_t, ctx->model.pre_encode, (int)hp.subsampling_channels, &T_pre,
-        ctx->backend != ctx->backend_cpu && nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"));
+        ctx->backend != ctx->backend_cpu && nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"),
+        core_conformer::fc_cpu_ops(ctx->backend));
     ggml_set_name(pre, "pre_enc");
     ggml_set_output(pre);
     ggml_build_forward_expand(gf, pre);
@@ -3391,12 +3459,20 @@ static bool nemotron_stream_decode(nemotron_stream* stream, const float* enc, in
             predictor_step(W, blank_id, stream->decoder_state, stream->pred_out);
         stream->decoder_initialized = true;
     }
+    core_rnnt_ggml::Decoder& gdec = *stream->ggml_decoder;
+    const std::vector<float> all_proj = nemotron_project_all(gdec, enc, T_enc, d_model);
     for (int t = 0; t < T_enc; t++) {
         std::vector<float> proj_e;
-        joint_proj_enc(J, enc + (size_t)t * d_model, proj_e);
+        if (all_proj.empty())
+            joint_proj_enc(J, enc + (size_t)t * d_model, proj_e);
+        else
+            proj_e.assign(all_proj.data() + (size_t)t * J.joint_hidden,
+                          all_proj.data() + (size_t)(t + 1) * J.joint_hidden);
         for (int symbols = 0; symbols < 10; symbols++) {
             std::vector<float> logits;
-            if (stream->use_ggml_decoder)
+            if (!all_proj.empty())
+                core_rnnt_ggml::decoder_joint_greedy(gdec, all_proj.data(), T_enc, t, stream->pred_out.data(), logits);
+            else if (stream->use_ggml_decoder)
                 nemotron_joint_step_ggml(ctx, *stream->ggml_decoder, proj_e.data(), stream->pred_out.data(), logits);
             else
                 joint_step(J, proj_e.data(), stream->pred_out.data(), logits);
@@ -3509,7 +3585,8 @@ static nemotron_result* nemotron_transcribe_impl(nemotron_context* ctx, const fl
                 int T_pre = 0;
                 ggml_tensor* pre = nemotron_build_pre_encode(
                     ctx0, mel_t, ctx->model.pre_encode, (int)hp2.subsampling_channels, &T_pre,
-                    ctx->backend != ctx->backend_cpu && nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"));
+                    ctx->backend != ctx->backend_cpu && nemotron_opt_enabled("CRISPASR_NEMOTRON_GPU_DIRECT_CONV"),
+                    core_conformer::fc_cpu_ops(ctx->backend));
                 ggml_set_name(pre, "pre_enc");
                 ggml_set_output(pre);
                 ggml_build_forward_expand(gf, pre);
