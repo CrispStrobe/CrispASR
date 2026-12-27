@@ -3301,9 +3301,10 @@ extern "C" float* kokoro_synthesize_phonemes(struct kokoro_context* ctx, const c
     std::stable_sort(order.begin(), order.end(),
                      [&](size_t a, size_t b) { return ends[a] - part_start(a) > ends[b] - part_start(b); });
 
-    std::vector<std::unique_ptr<float, decltype(&std::free)>> parts;
-    for (size_t i = 0; i < ends.size(); i++)
-        parts.emplace_back(nullptr, &std::free);
+    struct free_samples {
+        void operator()(float* samples) const { std::free(samples); }
+    };
+    std::vector<std::unique_ptr<float, free_samples>> parts(ends.size());
     std::vector<int> n_part(ends.size(), 0);
     bool ok = true;
     int n_audio = 0;
