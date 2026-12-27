@@ -16,6 +16,9 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_depthwise_conv1d.h"
+#include "core/cpu_time_pool.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -179,14 +182,15 @@ struct BlockCache {
 };
 
 struct ASPCache {
-    std::vector<float> tdnn_w; // (128, 9216)
-    std::vector<float> tdnn_b; // (128,)
-    BNFolded tdnn_bn;          // (128,)
-    std::vector<float> conv_w; // (3072, 128)
-    std::vector<float> conv_b; // (3072,)
-    BNFolded pool_bn;          // (6144,)
-    std::vector<float> fc_w;   // (192, 6144)
-    std::vector<float> fc_b;   // (192,)
+    std::vector<float> tdnn_w;       // (128, 9216)
+    std::vector<float> tdnn_b;       // (128,)
+    std::vector<float> tdnn_stats_w; // (128, 6144), see TitanetGgml::tdnn_stats
+    BNFolded tdnn_bn;                // (128,)
+    std::vector<float> conv_w;       // (3072, 128)
+    std::vector<float> conv_b;       // (3072,)
+    BNFolded pool_bn;                // (6144,)
+    std::vector<float> fc_w;         // (192, 6144)
+    std::vector<float> fc_b;         // (192,)
 };
 
 struct titanet_model_cache {
@@ -240,6 +244,11 @@ struct TitanetGgml {
     ggml_tensor* pool_bn_b = nullptr;
     ggml_tensor* fc = nullptr; // (6144, 192)
     ggml_tensor* fc_b = nullptr;
+
+    // On a CPU with SIMD tiles the graph has (C, T) activations and the batch norms are part of the convolutions in front
+    // of them: `pw`, `res_pw` and `tdnn` are scaled, `bn_b`, `res_bn_b` and `tdnn_b` are the biases, the gammas are null.
+    core_cpu_conv1d::PackedConvs convs;
+    ggml_tensor* tdnn_stats = nullptr; // (6144, 128): the part of tdnn for the means and deviations
 };
 
 struct titanet_context {
@@ -418,6 +427,17 @@ static void titanet_dump_emb(const float* emb, int dim) {
     }
 }
 
+// The batch norm of a convolution's output becomes part of its weights (C_out, C_in); beta is the bias then.
+static void fold_into(std::vector<float>& w, BNFolded& bn) {
+    if (bn.gamma.empty())
+        return;
+    const size_t C_in = w.size() / bn.gamma.size();
+    for (size_t o = 0; o < bn.gamma.size(); o++)
+        for (size_t i = 0; i < C_in; i++)
+            w[o * C_in + i] *= bn.gamma[o];
+    bn.gamma.clear();
+}
+
 // Upload the pre-folded host cache into ggml tensors on the CPU backend.
 // Layout notes (host flat data → ggml ne, no reordering needed):
 //   dw   (C,K) row-major        → ne (K, 1, C)      for ggml_conv_1d_dw
@@ -434,6 +454,33 @@ static bool titanet_upload_ggml_weights(titanet_context* ctx) {
     g.ctx = ggml_init(ip);
     if (!g.ctx)
         return false;
+
+    g.convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend_cpu);
+    g.convs.n_threads = ctx->n_threads;
+    if (g.convs.usable()) {
+        for (auto& blk : c.blocks) {
+            for (auto& sub : blk.subs)
+                fold_into(sub.pw_w, sub.dw_bn);
+            if (blk.has_residual)
+                fold_into(blk.res.conv_w, blk.res.bn);
+        }
+        auto& a = c.asp;
+        for (size_t i = 0; i < a.tdnn_b.size(); i++)
+            a.tdnn_bn.beta[i] += a.tdnn_b[i] * a.tdnn_bn.gamma[i];
+        a.tdnn_b = a.tdnn_bn.beta;
+        fold_into(a.tdnn_w, a.tdnn_bn);
+        a.tdnn_bn.beta.clear();
+        // (128, 3 * 3072) = the frame, the means, the deviations
+        const size_t C = (size_t)c.epilog_channels, rows = a.tdnn_w.size() / (3 * C);
+        std::vector<float> frame, stats;
+        for (size_t i = 0; i < rows; i++) {
+            const auto row = a.tdnn_w.begin() + (ptrdiff_t)(i * 3 * C);
+            frame.insert(frame.end(), row, row + (ptrdiff_t)C);
+            stats.insert(stats.end(), row + (ptrdiff_t)C, row + (ptrdiff_t)(3 * C));
+        }
+        a.tdnn_w = std::move(frame);
+        a.tdnn_stats_w = std::move(stats);
+    }
 
     std::vector<std::pair<ggml_tensor*, const float*>> uploads;
     auto mk1 = [&](const std::vector<float>& v) {
@@ -475,8 +522,9 @@ static bool titanet_upload_ggml_weights(titanet_context* ctx) {
         }
     }
     auto& a = c.asp;
-    const int asp_in = c.epilog_channels * 3;
+    const int asp_in = c.epilog_channels * (a.tdnn_stats_w.empty() ? 3 : 1);
     g.tdnn = mk(a.tdnn_w, 1, asp_in, 128);
+    g.tdnn_stats = mk(a.tdnn_stats_w, (int64_t)c.epilog_channels * 2, 128, 1);
     g.tdnn_b = mk1(a.tdnn_b);
     g.tdnn_bn_g = mk1(a.tdnn_bn.gamma);
     g.tdnn_bn_b = mk1(a.tdnn_bn.beta);
@@ -492,26 +540,44 @@ static bool titanet_upload_ggml_weights(titanet_context* ctx) {
         return false;
     for (auto& [t, data] : uploads)
         ggml_backend_tensor_set(t, data, 0, ggml_nbytes(t));
+    c.blocks.clear(); // only the hand-written path reads them
+    c.asp = {};
     return true;
 }
 
-// Encoder + ASP as one graph. `mel` is row-major (T, n_mels); writes the
-// un-normalized embedding (emb_dim floats) to `emb`.
-static bool titanet_embed_ggml(titanet_context* ctx, const float* mel, int T, float* emb) {
-    titanet_bench_stage _bs("encoder_ggml");
-    auto& c = ctx->cache;
-    auto& g = ctx->g;
+// Encoder and pooling with (C, T) activations and the operations of core/cpu_*.h: mel (n_mels, T) -> (emb_dim).
+static ggml_tensor* titanet_build_cpu(ggml_context* g0, TitanetGgml& g, ggml_tensor* x) {
+    const auto conv = [&](ggml_tensor* in, ggml_tensor* w, ggml_tensor* b) { return g.convs.conv1d(g0, in, w, b); };
+    for (auto& blk : g.blocks) {
+        ggml_tensor* in = x;
+        for (size_t i = 0; i < blk.subs.size(); i++) {
+            const SubBlockGgml& sub = blk.subs[i];
+            const int pad = (int)(sub.dw->ne[0] - 1) / 2;
+            x = conv(core_cpu_depthwise::conv1d(g0, x, sub.dw, pad, pad), sub.pw, sub.bn_b);
+            if (i + 1 < blk.subs.size())
+                x = ggml_relu_inplace(g0, x);
+        }
+        if (blk.se_fc1) {
+            ggml_tensor* s = ggml_relu(g0, ggml_mul_mat(g0, blk.se_fc1, core_cpu_time_pool::mean(g0, x)));
+            x = ggml_mul(g0, x, ggml_sigmoid(g0, ggml_mul_mat(g0, blk.se_fc2, s)));
+        }
+        if (blk.res_pw)
+            x = ggml_add(g0, x, conv(in, blk.res_pw, blk.res_bn_b));
+        x = ggml_relu_inplace(g0, x);
+    }
+    // The original appends mean and deviation to every frame before the first convolution. Their part of the product is
+    // the same for all frames.
+    ggml_tensor* stats = ggml_mul_mat(g0, g.tdnn_stats, core_cpu_time_pool::mean_std(g0, x));
+    ggml_tensor* h = ggml_tanh(g0, ggml_add(g0, conv(x, g.tdnn, g.tdnn_b), stats));
+    ggml_tensor* pool = core_cpu_time_pool::attentive_mean_std(g0, x, conv(h, g.aconv, g.aconv_b));
+    pool = ggml_add(g0, ggml_mul(g0, pool, g.pool_bn_g), g.pool_bn_b);
+    return ggml_add(g0, ggml_mul_mat(g0, g.fc, pool), g.fc_b);
+}
 
-    const size_t GRAPH_NODES = 1024;
-    ggml_init_params ip = {GRAPH_NODES * ggml_tensor_overhead() + ggml_graph_overhead_custom(GRAPH_NODES, false),
-                           nullptr, true};
-    ggml_context* c0 = ggml_init(ip);
-    if (!c0)
-        return false;
-    ggml_cgraph* gf = ggml_new_graph_custom(c0, GRAPH_NODES, false);
 
-    ggml_tensor* mel_in = ggml_new_tensor_2d(c0, GGML_TYPE_F32, c.n_mels, T); // row-major (T, n_mels)
-    ggml_set_input(mel_in);
+// The same with ggml's operations and (T, C) activations, for GPUs and CPUs without SIMD.
+static ggml_tensor* titanet_build_ggml(ggml_context* c0, const titanet_model_cache& c, TitanetGgml& g,
+                                       ggml_tensor* mel_in) {
     ggml_tensor* x = ggml_cont(c0, ggml_transpose(c0, mel_in)); // (T, C) time-fastest
 
     auto bn = [&](ggml_tensor* t, ggml_tensor* gam, ggml_tensor* bet) {
@@ -574,7 +640,27 @@ static bool titanet_embed_ggml(titanet_context* ctx, const float* mel, int T, fl
                     ggml_reshape_2d(c0, g.pool_bn_b, 1, P));
 
     ggml_tensor* out = ggml_mul_mat(c0, ggml_reshape_2d(c0, g.fc, P, c.emb_dim), ggml_reshape_2d(c0, pool, P, 1));
-    out = ggml_add(c0, out, ggml_reshape_2d(c0, g.fc_b, (int64_t)c.emb_dim, 1)); // (emb_dim, 1)
+    return ggml_add(c0, out, ggml_reshape_2d(c0, g.fc_b, (int64_t)c.emb_dim, 1)); // (emb_dim, 1)
+}
+
+// Encoder + ASP as one graph. `mel` is row-major (T, n_mels); writes the
+// un-normalized embedding (emb_dim floats) to `emb`.
+static bool titanet_embed_ggml(titanet_context* ctx, const float* mel, int T, float* emb) {
+    titanet_bench_stage _bs("encoder_ggml");
+    auto& c = ctx->cache;
+    auto& g = ctx->g;
+
+    const size_t GRAPH_NODES = 1024;
+    ggml_init_params ip = {GRAPH_NODES * ggml_tensor_overhead() + ggml_graph_overhead_custom(GRAPH_NODES, false),
+                           nullptr, true};
+    ggml_context* c0 = ggml_init(ip);
+    if (!c0)
+        return false;
+    ggml_cgraph* gf = ggml_new_graph_custom(c0, GRAPH_NODES, false);
+
+    ggml_tensor* mel_in = ggml_new_tensor_2d(c0, GGML_TYPE_F32, c.n_mels, T); // row-major (T, n_mels)
+    ggml_set_input(mel_in);
+    ggml_tensor* out = g.convs.usable() ? titanet_build_cpu(c0, g, mel_in) : titanet_build_ggml(c0, c, g, mel_in);
     ggml_set_output(out);
     ggml_build_forward_expand(gf, out);
 

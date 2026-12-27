@@ -8,12 +8,21 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   MioTTS says "twenty dollars" right in 7 of 8 seeds, so losing it was chance. Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
-  CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
-  rights to a voice has to run them; OmniVoice needs its licence accepted.
-- [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3 and
-  Moonshine (HISTORY, 26 and 27 December). Left: Mini-Omni2 and Ark-TTS (a third of the
-  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default). The streaming and German
-  Moonshine defaults need new files on Hugging Face.
+  CSM, Chatterbox Turbo, Qwen3-TTS CustomVoice and VoiceDesign (HISTORY). IndexTTS and
+  Confucius4 only clone, so somebody who may declare the rights to a voice has to run them; OmniVoice needs
+  its licence accepted.
+- [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
+  27 December).
+- [x] **TRB06 — Text split without merges (P1).** VibeVoice and KugelAudio (HISTORY, 27 December).
+- [x] **TRB07 — Parakeet v3 returns nothing for a clear recording (P1).** The original does
+  the same; an empty clip is now heard twice (HISTORY, 27 December). Left: the first
+  word can be lost when the rest is there (none in 50 English FLEURS clips, 1 to 3 in 50 German).
+- [ ] **TRB08 — KugelAudio Q4_K on a GPU (P2).** Good on a CPU. If it is on a GPU as well, it
+  should replace the F16 default of 17.3 GB. Needs a GPU.
+- [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
+  Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Ark-TTS reads back as well
+  with Q4_K as with Q8_0. Left: Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
+  Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.
@@ -23,6 +32,11 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   11.9 to 4.3 for 5.0 s. Checked with a mel spectrogram of synthetic speech, not from text.
 - [x] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** One job instead of
   three, every test step kept, green on `af13e38c9`.
+
+- [x] **CI05 — Compiling the same thing twice (P1, 27 December).** The extended sweep,
+  `build.yml`, the Ruby bindings, the cache keys of all Linux jobs and WebAssembly
+  (HISTORY). Read the first times and hit rates once `main` has saved its caches; the
+  first extended sweep after the merge has to report all 142 backends.
 
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
 
@@ -176,6 +190,20 @@ In this order. Other lanes stay with the sessions that hold them.
   1.5 times and KittenTTS 1.8 times as fast; numbers in HISTORY.
 - [x] **WEB07 — Speed in the browser: 4, 5 and 8-bit weights, softmax, SiLU (done
   2026-12-27).** Whisper base Q8_0 and tiny Q5_1 1.5 times as fast; numbers in HISTORY.
+- [x] **WEB08 — Speed in the browser: convolutions without `im2col` (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro's sentence 1.25 times as fast; numbers in HISTORY.
+  With the sine of ggml in WebAssembly SIMD (same bits, 15 to 9.5 ns a value; ggml PR 19).
+- [x] **WEB09 — Memory in the browser: gaps in the heap (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Kokoro after two long texts: 474 instead of 692 MiB;
+  see HISTORY. BananaMind and Kokoro use `core/cpu_lstm_bidir.h`.
+- [ ] **WEB10 — Kokoro's generator in the browser: 80% of its time (P2, claimed
+  2026-12-27, branch `claude/lucid-gates-0j00hn`).** Tiles of 8 channels by 4 frames
+  reach 19.1 GMAC/s, 12 by 3 reached 16.5. The fused multiply-add of relaxed SIMD
+  brings another fifth on this machine (25.8 to 21.4 in a bare kernel), but a module
+  that contains it does not load in a browser without it, so it needs a second build.
+- [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
+  failed in Chromium for every transcription, and only Node tested it. Now
+  `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
@@ -184,10 +212,14 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
-  (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
+  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR. Fun-ASR-Nano: encoder
+  converted to Q8_0. Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
-  5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
-  MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
+  5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). ggml
+  now reads weights ahead (HISTORY, 2026-12-27), which helps plain weights more than packed ones, so the choices
+  made before may have changed. MOSS-TTS-Local: measured again, stays with `CPU_REPACK`, and packing takes a third
+  of the time. OuteTTS: plain and
+  packed are equally fast now. For each model: only weights that are the first operand of
   a matrix product, `CPU_REPACK` against AMX on a short and a long input in turns, peak
   memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
   rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
@@ -204,16 +236,25 @@ In this order. Other lanes stay with the sessions that hold them.
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
   is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
-  Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Then the
-  memory estimate that
-  decides when Parakeet (and Sidon: `sidon_resolve_max_frames`) splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
-  back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
+  Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Parakeet's
+  memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Open: the same for Sidon
+  (`sidon_resolve_max_frames`; a change moves the output, so listen to long audio first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
-  `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS and dots.tts (HISTORY,
-  2026-12-26 and 27). Next (claimed on `claude/zealous-davinci-fciib8`): the decoders that still use ggml's convolutions,
-  each measured first: SNAC (Orpheus, Mini-Omni2), Mimi (CSM), ACE-Step, KugelAudio, AudioSeal. Then measurements of F5-TTS
-  and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
+  `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS,
+  Kyutai STT, AudioSeal, SNAC, Qwen3-TTS's codec and ACE-Step's decoder (HISTORY, 2026-12-26 and 27). CSM and Bark: measured,
+  nothing to gain. F5-TTS: done. OpenVoice 2: measured, 6 s
+  of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
+  packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. KugelAudio: done in PR 794 (HISTORY).
+  TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
+  `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
+  HTDemucs, Dolphin and X-ASR are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
+  **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
+  below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
+  slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of
+  3.5 s, with the same samples. A small change to `ggml_graph_compute_thread()` in the ggml fork; tested locally, not pushed.
+  **DoD:** in the fork with a test, pin moved, times of three models.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
@@ -438,8 +479,7 @@ No external draft weights are included or fetched.
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
 - [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
-- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  RoPE and MinGW fixes.
+- [x] ggml PR 15 (RoPE and MinGW fixes, the commit the pin names) is in `crispstrobe-ops`.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -478,6 +518,14 @@ No external draft weights are included or fetched.
      Packing the activations into whole tiles saved 11 to 17% in a test of the kernel alone,
      but nothing in the encoder (12 clips, 8 pairs: 1.025x by medians, 0.987x by minima),
      so it was dropped. Faster would need another weight format, with other bits.
+     Tried that as a prototype of the largest product (768x2304, 4 threads): weights as BF16
+     on AMX take about 0.8 of the time for 50 to 289 frames, but 1.4 times as long for 7 rows,
+     which is what decoding uses, and twice the memory. Error 0.2% of the result. Not built in.
+- [x] ggml on x86 reads weights ahead in products with one column: Qwen3-ASR 1.4x per token,
+  same bits (HISTORY, 2026-12-27).
+- [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Index Echo
+  uses it too. Open: nothing was measured on ARM.
+- [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
@@ -877,6 +925,12 @@ CrispASR in the procedural-engine session.
   - Prefill/decode throughput, VRAM/RSS, binary size, and Rust/CubeCL compile time.
   - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
 - **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
+
+### Cohere backend selection in CLI help
+
+- [x] `fix/cli-cohere-backend-help` (2026-12-27) — both `-h` and `--help`
+  distinguish `cohere` from `cohere_v2` on the `--backend` line and point to
+  `--list-backends`. The text and JSON backend lists stayed byte-identical.
 
 ### Cohere v2 word timestamps across omitted speech
 

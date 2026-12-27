@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "../examples/cli/chatterbox_s3gen_names.h"
 #include "crispasr_cache.h"
 #include "crispasr_model_registry.h"
 
@@ -237,4 +238,22 @@ TEST_CASE("quant: a substituted quant reports no size instead of the wrong one (
     INFO("default " << default_name << " (" << base.approx_size << ") vs f16 " << f16.filename);
     CHECK(f16.url.find(f16.filename) != std::string::npos); // filename/URL did get rewritten
     CHECK(f16.approx_size.empty());                         // and the stale size is not reported
+}
+
+TEST_CASE("chatterbox: the S3Gen the registry names is looked for, and first", "[unit][companion]") {
+    for (const char* backend : {"chatterbox", "chatterbox-turbo", "chatterbox-nano", "chatterbox-finnish-nano",
+                                "kartoffelbox-turbo", "lahgtna-chatterbox"}) {
+        INFO(backend);
+        CrispasrRegistryEntry entry;
+        REQUIRE(crispasr_registry_lookup(backend, entry));
+        REQUIRE_FALSE(entry.companion_filename.empty());
+        const bool turbo = entry.companion_filename.find("turbo") != std::string::npos;
+        CHECK(chatterbox_s3gen_names(turbo, entry.filename, entry.companion_filename).front() ==
+              entry.companion_filename);
+    }
+    // A Turbo model opened as plain "chatterbox" must not get the S3Gen of the base model.
+    for (const std::string& name : chatterbox_s3gen_names(true, "x-turbo.gguf", "chatterbox-v3-s3gen-q8_0.gguf"))
+        CHECK(name.find("turbo") != std::string::npos);
+    // The older file in the cache must not win over the one that belongs to V3.
+    CHECK(chatterbox_s3gen_names(false, "chatterbox-v3-t3-f16.gguf", "").front() == "chatterbox-v3-s3gen-q8_0.gguf");
 }

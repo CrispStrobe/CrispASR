@@ -83,6 +83,14 @@ TEST_CASE("gap-fill policy: confidence threshold default and override", "[unit][
         REQUIRE(core_gap_fill::min_run_confidence() == core_gap_fill::kDefaultMinRunConfidence);
     }
     {
+        // The second pass over a clip that came back empty has a lower default, and the same override.
+        scoped_env e("CRISPASR_GAP_FILL_MIN_CONF", nullptr);
+        const float empty = core_gap_fill::kDefaultMinEmptyConfidence;
+        REQUIRE(core_gap_fill::min_run_confidence(empty) == empty);
+        scoped_env set("CRISPASR_GAP_FILL_MIN_CONF", "0.5");
+        REQUIRE(core_gap_fill::min_run_confidence(empty) == 0.5f);
+    }
+    {
         scoped_env e("CRISPASR_GAP_FILL_MIN_CONF", "0");
         REQUIRE(core_gap_fill::min_run_confidence() == 0.0f);
     }

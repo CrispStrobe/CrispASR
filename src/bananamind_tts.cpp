@@ -341,6 +341,9 @@ struct bananamind_tokenizer {
 // Model context
 // ---------------------------------------------------------------------------
 
+// Room of the scheduler, for the largest of the three graphs: the vocoder's has 16384, the encoder's grows with the text.
+static constexpr int kSchedNodes = 32768;
+
 struct bananamind_tts_context {
     bananamind_hparams hp;
     bananamind_tokenizer tokenizer;
@@ -364,6 +367,7 @@ struct bananamind_tts_context {
     ggml_backend_buffer_t buf_perm = nullptr;
     core_dac::fastconv_cache voc_fc;
     core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the vocoder on a CPU
+    core_cpu_lstm::PackedLstms lstms;   // the encoder's LSTM as one operation on a CPU
 
     // Helper
     ggml_tensor* W(const std::string& name) const {
@@ -500,11 +504,14 @@ static std::vector<float> run_encoder(bananamind_tts_context* ctx, const std::ve
     const int T = (int)token_ids.size();
     const int H = hp.hidden_size;
 
-    // Estimate tensor count for graph
-    // BiLSTM creates ~20 tensors per timestep (gates, states, cpy ops)
-    // Plus conv layers, embedding, etc.
-    const int max_tensors = 512 + T * 40;
-    const size_t mem_size = (size_t)max_tensors * ggml_tensor_overhead() + ggml_graph_overhead_custom(32768, false);
+    // Node by node, the BiLSTM takes about 40 graph nodes per character. A graph with too little room aborts the process.
+    const int graph_size = 512 + (ctx->lstms.usable_bidir() ? 0 : core_lstm::bidir_max_nodes(T));
+    if (graph_size > kSchedNodes) {
+        fprintf(stderr, "bananamind_tts: the text is too long for one call (%d characters)\n", T);
+        return {};
+    }
+    const size_t mem_size =
+        (size_t)graph_size * ggml_tensor_overhead() + ggml_graph_overhead_custom((size_t)graph_size, false);
 
     ggml_init_params ip = {mem_size, nullptr, true};
     ggml_context* gc = ggml_init(ip);
@@ -570,13 +577,13 @@ static std::vector<float> run_encoder(bananamind_tts_context* ctx, const std::ve
     x = ggml_cont(gc, ggml_transpose(gc, x)); // (H, T)
 
     // BiLSTM
-    ggml_cgraph* gf = ggml_new_graph_custom(gc, 32768, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(gc, (size_t)graph_size, false);
 
     ggml_tensor* lstm_out = core_lstm::lstm_bidir(
         gc, gf, x, ctx->W("enc.lstm.weight_ih_l0"), ctx->W("enc.lstm.weight_hh_l0"), ctx->W("enc.lstm.bias_ih_l0"),
         ctx->W("enc.lstm.bias_hh_l0"), ctx->W("enc.lstm.weight_ih_l0_reverse"), ctx->W("enc.lstm.weight_hh_l0_reverse"),
-        ctx->W("enc.lstm.bias_ih_l0_reverse"), ctx->W("enc.lstm.bias_hh_l0_reverse"),
-        H / 2); // hidden_size/2 per direction, concat -> H
+        ctx->W("enc.lstm.bias_ih_l0_reverse"), ctx->W("enc.lstm.bias_hh_l0_reverse"), H / 2,
+        &ctx->lstms); // hidden_size/2 per direction, concat -> H
 
     ggml_set_name(lstm_out, "encoder_out");
     ggml_set_output(lstm_out);
@@ -976,7 +983,9 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
 
     std::vector<float> decoder_input(M, 0.0f); // last mel frame (zeros initially)
 
-    int max_steps = std::max(1, hp.max_decoder_steps / R);
+    // The file's limit (1,200 frames, 14 s) stops a decoder that never ends, but it also cut off texts of more than 200
+    // characters. Speech takes less than 6 frames per character.
+    int max_steps = std::max({1, hp.max_decoder_steps / R, T_enc * 10 / R});
     int min_steps = std::max(1, (int)(T_enc * 3) / R);
 
     std::vector<float> all_mel;
@@ -1379,10 +1388,8 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         if (ctx->backend_cpu != ctx->backend)
             backends[n_be++] = ctx->backend_cpu;
 
-        // 32768: headroom over the largest of the three graphs (the vocoder,
-        // whose own cgraph is sized 16384).
         ctx->sched = ggml_backend_sched_new(backends, nullptr, n_be,
-                                            /*graph_size=*/32768,
+                                            /*graph_size=*/kSchedNodes,
                                             /*parallel=*/false, /*op_offload=*/false);
         if (!ctx->sched) {
             fprintf(stderr, "bananamind_tts: failed to create backend scheduler\n");
@@ -1412,6 +1419,8 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         // bakes 0 kernels there and only pays off for a future F16 build.
         const char* e = crispasr_env::get("CRISPASR_BANANAMIND_FASTCONV");
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->lstms.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->convs.n_threads = params.n_threads;
         const bool on = e ? e[0] != '0' : !ctx->convs.usable();
         auto convs = core_hifigan::collect_fastconv_kernels(ctx->tensors, "voc", ctx->hp.voc_hp);
         ctx->voc_fc.bake(ctx->backend, convs, on);

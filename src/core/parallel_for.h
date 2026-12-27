@@ -60,6 +60,9 @@ namespace core_parallel {
 // Number of threads to use for `n_items`, given a caller budget.
 // `n_threads <= 0` means "ask the machine".
 inline int resolve_threads(int n_items, int n_threads) {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    return 1; // the browser build without threads: starting one throws
+#endif
     if (n_items <= 1)
         return 1;
     if (n_threads <= 0) {

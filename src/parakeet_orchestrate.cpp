@@ -9,6 +9,7 @@
 
 #include "core/asr_segment_group.h"
 #include "core/env_gate.h"
+#include "core/gap_fill_policy.h"
 #include "core/sys_mem.h"
 
 #include <algorithm>
@@ -214,6 +215,51 @@ std::string norm_word(const std::string& s) {
     return o;
 }
 
+// Parakeet v3 can return nothing at all for a clear utterance, mostly when speech starts with the first sample. The
+// original does the same, on the same recordings. Decoding the same samples again gives the same nothing; half a second
+// of silence on both sides usually brings the text back. Not used for results that have text: padding every clip made no
+// difference to the errors on 100 FLEURS clips. Returns the number of words recovered.
+int retry_empty_between_silence(parakeet_context* ctx, const float* samples, int n_samples, int64_t t_offset_cs,
+                                std::vector<parakeet_seg>& segs, bool no_prints) {
+    constexpr int kPadCs = 50;
+    constexpr int kPadSamples = kPadCs * 160;
+    if (std::all_of(samples, samples + n_samples, [](float x) { return x == 0.0f; }))
+        return 0;
+    std::vector<float> padded((size_t)n_samples + 2 * kPadSamples, 0.0f);
+    std::copy(samples, samples + n_samples, padded.begin() + kPadSamples);
+    parakeet_result* r = parakeet_transcribe_ex(ctx, padded.data(), (int)padded.size(), t_offset_cs - kPadCs);
+    if (!r)
+        return 0;
+    parakeet_seg got = result_to_seg(r, t_offset_cs);
+    parakeet_result_free(r);
+
+    std::vector<float> confidence;
+    for (const auto& t : got.tokens)
+        if (!core_gap_fill::is_blank(t.text))
+            confidence.push_back(t.p);
+    if (got.words.empty() ||
+        !core_gap_fill::run_is_confident(confidence,
+                                         core_gap_fill::min_run_confidence(core_gap_fill::kDefaultMinEmptyConfidence)))
+        return 0;
+
+    const int64_t end = t_offset_cs + (int64_t)n_samples * 100 / 16000;
+    auto clamp = [&](int64_t& t0, int64_t& t1) {
+        t0 = std::clamp(t0, t_offset_cs, end);
+        t1 = std::clamp(t1, t0, end);
+    };
+    clamp(got.t0, got.t1);
+    for (auto& w : got.words)
+        clamp(w.t0, w.t1);
+    for (auto& t : got.tokens)
+        clamp(t.t0, t.t1);
+    const int n_words = (int)got.words.size();
+    segs.assign(1, std::move(got));
+    if (!no_prints)
+        fprintf(stderr, "crispasr[parakeet]: the first pass heard nothing; %d word(s) with silence around the audio\n",
+                n_words);
+    return n_words;
+}
+
 // Issue #350: re-transcribe the spans the first pass left empty and merge the
 // recovered words back. The TDT decoder silently drops whole sections of long
 // audio — a 230 s file came back with a contiguous 45 s hole that decodes
@@ -258,6 +304,10 @@ int gap_fill_segments(parakeet_context* ctx, const float* samples, int n_samples
     for (const auto& s : segs)
         if (s.words.empty() && !s.text.empty())
             return 0;
+    // Nothing at all, and short enough for one window: the window below would be the same samples once more.
+    const bool nothing = std::all_of(segs.begin(), segs.end(), [](const parakeet_seg& s) { return s.words.empty(); });
+    if (nothing && n_samples <= std::max(2, repair_window_s) * SR)
+        return retry_empty_between_silence(ctx, samples, n_samples, t_offset_cs, segs, no_prints);
     constexpr int64_t kCoverSlopCs = 30; // pauses this short stay part of one run
     constexpr int64_t kEdgePadCs = 20;   // decode a little around the hole for context
     constexpr int kMaxRounds = 2;
@@ -598,7 +648,7 @@ resolved_strategy resolve_strategy(parakeet_context* ctx, int n_samples, bool is
         if (mode_force_streamed) {
             rs.strat = parakeet_strategy::STREAMED;
         } else if (!mode_off) {
-            double budget = 0.0, coeff = 8.0;
+            double budget = 0.0;
             // #441: an UNSET budget used to mean "policy disabled", which left a
             // ~123 GB single-pass allocation to be attempted on a 15 GB machine.
             // Linux overcommit granted it about half the time (RSS stayed ~1 GB,
@@ -622,17 +672,15 @@ resolved_strategy resolve_strategy(parakeet_context* ctx, int n_samples, bool is
                 if (avail > 0.0)
                     budget = avail * 0.5;
             }
-            if (const char* e = getenv("CRISPASR_PARAKEET_MEM_COEFF"))
-                coeff = atof(e);
             const int T_enc = parakeet_est_enc_frames(ctx, n_samples);
-            const int H = parakeet_n_heads(ctx);
-            if (!parakeet_singlepass_fits_budget(T_enc, H, budget, coeff)) {
+            const double estimate = parakeet_est_encoder_mb(ctx, T_enc);
+            if (budget > 0.0 && estimate > budget) {
                 if (!opts.no_prints && !quiet)
                     fprintf(stderr,
-                            "crispasr[parakeet]: single-pass est %.0f MiB > budget %.0f MiB (T=%d, H=%d); "
+                            "crispasr[parakeet]: single-pass est %.0f MiB > budget %.0f MiB (T=%d); "
                             "using streamed encoding (MEM_POLICY=off disables proactive routing; the physical-memory "
                             "guard remains active)\n",
-                            parakeet_est_singlepass_peak_mb(T_enc, H, coeff), budget, T_enc, H);
+                            estimate, budget, T_enc);
                 rs.strat = parakeet_strategy::STREAMED;
             }
         }

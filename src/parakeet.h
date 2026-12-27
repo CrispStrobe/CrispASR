@@ -187,6 +187,9 @@ int parakeet_n_mels(struct parakeet_context* ctx);
 int parakeet_sample_rate(struct parakeet_context* ctx);
 int parakeet_n_heads(struct parakeet_context* ctx); // encoder attention heads (Phase 2 mem policy)
 int parakeet_est_enc_frames(struct parakeet_context* ctx, int n_samples); // approx T_enc for n_samples
+// Estimated memory of one encoder pass over T_enc frames, for the attention this context uses. CRISPASR_PARAKEET_MEM_COEFF
+// gives the coefficient of the quadratic estimate, also on CPUs.
+double parakeet_est_encoder_mb(struct parakeet_context* ctx, int T_enc);
 
 // ---- Stage-level entry points (for crispasr-diff testing) ----
 // These let the diff harness compare intermediate activations against

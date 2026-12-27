@@ -13,7 +13,9 @@
 #include "kugelaudio.h"
 
 #include "core/attention.h"
-#include "core/bpe.h"
+#include "core/cpu_byte_weights.h"
+#include "core/cpu_convnext.h"
+#include "core/vibevoice_tts_tokenizer.h"
 #include "core/conv.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -252,13 +254,7 @@ struct kugelaudio_model {
     std::map<std::string, ggml_tensor*> tensors;
     std::vector<std::string> vocab;
 
-    // Lazily built greedy-tokenizer lookup over `vocab` (see
-    // tokenize_text_greedy). Scoped to the model so a second model with a
-    // different vocab is not tokenized with the first's (same single-model
-    // assumption as the dequant caches fixed in PR #244).
-    // mutable: tokenize_text_greedy takes `const kugelaudio_model&`.
-    mutable std::map<std::string, int> greedy_vocab_map;
-    mutable int greedy_max_token_len = 0;
+    std::unordered_map<std::string, int32_t> token_to_id;
 };
 
 // ── Context ────────────────────────────────────────────────────────────────
@@ -304,6 +300,8 @@ struct kugelaudio_context {
     // Voice cache
     std::vector<float> voice_acoustic_mean; // [n_voice_frames * vae_dim]
     int n_voice_frames = 0;
+
+    core_cpu_byte_weights::Weights byte_weights;
 
     // RNG for diffusion noise
     crispasr::core::mt19937_state rng;
@@ -421,8 +419,10 @@ extern "C" struct kugelaudio_context* kugelaudio_init_from_file(const char* path
         m.vocab.resize(n);
         for (int i = 0; i < n; i++) {
             const char* s = gguf_get_arr_str(gctx, tok_key, i);
-            if (s)
+            if (s) {
                 m.vocab[i] = s;
+                m.token_to_id[m.vocab[i]] = (int32_t)i;
+            }
         }
     }
 
@@ -453,7 +453,12 @@ extern "C" struct kugelaudio_context* kugelaudio_init_from_file(const char* path
 
     // ── Pass 2: weight loading ──────────────────────────────────────────
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path_model, ctx->backend, "kugelaudio", wl)) {
+    // On a CPU: the matrices that every step multiplies with, in ggml's packed layout.
+    const bool on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    std::vector<std::string> packed;
+    if (on_cpu)
+        packed = {"model.language_model.layers.", "model.prediction_head."};
+    if (!core_gguf::load_weights_repack(path_model, ctx->backend, packed, "kugelaudio", wl, /*prefer_amx=*/true)) {
         ggml_backend_free(ctx->backend);
         if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
             ggml_backend_free(ctx->backend_cpu);
@@ -464,6 +469,10 @@ extern "C" struct kugelaudio_context* kugelaudio_init_from_file(const char* path
     ctx->buf = wl.buf;
     ctx->buf_cpu = wl.buf_cpu;
     m.tensors = std::move(wl.tensors);
+    if (on_cpu)
+        for (const auto& [name, w] : m.tensors)
+            if (name.compare(0, 29, "model.prediction_head.layers.") == 0)
+                ctx->byte_weights.add(w, params.n_threads); // F16 files
 
     // Create scheduler
     {
@@ -551,100 +560,6 @@ extern "C" void kugelaudio_free(struct kugelaudio_context* ctx) {
 }
 
 // ── Qwen2.5 byte encoder (GPT-2 style) ────────────────────────────────────
-
-static const std::vector<int>& qwen_byte_encoder() {
-    static std::vector<int> enc(256, -1);
-    static bool initialized = false;
-    if (initialized)
-        return enc;
-
-    std::vector<int> bs, cs;
-    for (int b = 0x21; b <= 0x7e; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    for (int b = 0xa1; b <= 0xac; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    for (int b = 0xae; b <= 0xff; ++b) {
-        bs.push_back(b);
-        cs.push_back(b);
-    }
-    int n = 0;
-    for (int b = 0; b < 256; ++b) {
-        bool found = false;
-        for (int x : bs)
-            if (x == b) {
-                found = true;
-                break;
-            }
-        if (!found) {
-            bs.push_back(b);
-            cs.push_back(256 + n);
-            ++n;
-        }
-    }
-    for (size_t i = 0; i < bs.size(); ++i)
-        enc[bs[i]] = cs[i];
-    initialized = true;
-    return enc;
-}
-
-// Greedy longest-match tokenizer for Qwen2.5 BPE vocabulary
-static std::vector<int32_t> tokenize_text_greedy(const kugelaudio_model& m, const char* text) {
-    auto& vocab_map = m.greedy_vocab_map;
-    auto& max_token_len = m.greedy_max_token_len;
-    if (vocab_map.empty() && !m.vocab.empty()) {
-        for (int i = 0; i < (int)m.vocab.size(); i++) {
-            if (!m.vocab[i].empty())
-                vocab_map[m.vocab[i]] = i;
-            if ((int)m.vocab[i].size() > max_token_len)
-                max_token_len = (int)m.vocab[i].size();
-        }
-    }
-
-    // Convert text to GPT-2 byte-encoded string
-    const auto& enc = qwen_byte_encoder();
-    std::string encoded;
-    for (const uint8_t* p = (const uint8_t*)text; *p; p++) {
-        int cp = enc[*p];
-        if (cp < 0)
-            continue;
-        if (cp < 0x80) {
-            encoded += (char)cp;
-        } else if (cp < 0x800) {
-            encoded += (char)(0xC0 | (cp >> 6));
-            encoded += (char)(0x80 | (cp & 0x3F));
-        } else {
-            encoded += (char)(0xE0 | (cp >> 12));
-            encoded += (char)(0x80 | ((cp >> 6) & 0x3F));
-            encoded += (char)(0x80 | (cp & 0x3F));
-        }
-    }
-
-    // Greedy longest match
-    std::vector<int32_t> ids;
-    size_t pos = 0;
-    while (pos < encoded.size()) {
-        int best_len = 0, best_id = -1;
-        int try_len = std::min(max_token_len, (int)(encoded.size() - pos));
-        for (int len = try_len; len >= 1; len--) {
-            auto it = vocab_map.find(encoded.substr(pos, len));
-            if (it != vocab_map.end()) {
-                best_len = len;
-                best_id = it->second;
-                break;
-            }
-        }
-        if (best_id >= 0) {
-            ids.push_back(best_id);
-            pos += best_len;
-        } else
-            pos++;
-    }
-    return ids;
-}
 
 // ── ConvRMSNorm: transpose → rms_norm → mul(weight) → transpose ───────────
 
@@ -743,11 +658,14 @@ static ggml_tensor* build_transposed_conv1d(ggml_context* ctx0, ggml_tensor* x, 
 static ggml_tensor* build_block1d(ggml_context* ctx0, ggml_tensor* x, ggml_tensor* norm_w, ggml_tensor* dw_conv_w,
                                   ggml_tensor* dw_conv_b, ggml_tensor* gamma, ggml_tensor* ffn_norm_w,
                                   ggml_tensor* ffn_up_w, ggml_tensor* ffn_up_b, ggml_tensor* ffn_down_w,
-                                  ggml_tensor* ffn_down_b, ggml_tensor* ffn_gamma, float norm_eps = 1e-5f) {
+                                  ggml_tensor* ffn_down_b, ggml_tensor* ffn_gamma, float norm_eps, bool cpu_ops) {
     // Mixer path
     ggml_tensor* residual = x;
     ggml_tensor* h = build_conv_rms_norm(ctx0, x, norm_w, norm_eps);
-    h = build_causal_dw_conv1d(ctx0, h, dw_conv_w, dw_conv_b);
+    if (cpu_ops && core_cpu_convnext::dw_conv_supported(dw_conv_w, dw_conv_b))
+        h = core_cpu_convnext::causal_dw_conv(ctx0, h, dw_conv_w, dw_conv_b);
+    else
+        h = build_causal_dw_conv1d(ctx0, h, dw_conv_w, dw_conv_b);
     if (gamma)
         h = ggml_mul(ctx0, h, gamma);
     x = ggml_add(ctx0, residual, h);
@@ -910,6 +828,7 @@ static ggml_cgraph* build_pred_head_graph(kugelaudio_context* ctx, int n_frames)
         ggml_build_forward_expand(gf, output);
     }
 
+    ctx->byte_weights.apply(gf);
     return gf;
 }
 
@@ -935,6 +854,7 @@ static ggml_cgraph* build_vae_decoder_graph(kugelaudio_context* ctx, int n_frame
 
     ggml_tensor* h = inp;
     float eps = hp.at_norm_eps;
+    const bool cpu_ops = core_cpu_backend::is_cpu(ctx->backend);
 
     // Decoder depths = reversed encoder depths (already stored in hp.decoder_depths)
     const auto& depths = hp.decoder_depths;
@@ -951,12 +871,12 @@ static ggml_cgraph* build_vae_decoder_graph(kugelaudio_context* ctx, int n_frame
         char base[256];
         snprintf(base, sizeof(base), "model.acoustic_tokenizer.decoder.stages.0.%d", bi);
         KUGELAUDIO_TRACE("dec: s0.b%d h=[%lld,%lld]\n", bi, (long long)h->ne[0], (long long)h->ne[1]);
-        h = build_block1d(ctx0, h, G(std::string(base) + ".norm.weight"),
-                          G(std::string(base) + ".mixer.conv.conv.conv.weight"),
-                          G(std::string(base) + ".mixer.conv.conv.conv.bias"), G(std::string(base) + ".gamma"),
-                          G(std::string(base) + ".ffn_norm.weight"), G(std::string(base) + ".ffn.linear1.weight"),
-                          G(std::string(base) + ".ffn.linear1.bias"), G(std::string(base) + ".ffn.linear2.weight"),
-                          G(std::string(base) + ".ffn.linear2.bias"), G(std::string(base) + ".ffn_gamma"), eps);
+        h = build_block1d(
+            ctx0, h, G(std::string(base) + ".norm.weight"), G(std::string(base) + ".mixer.conv.conv.conv.weight"),
+            G(std::string(base) + ".mixer.conv.conv.conv.bias"), G(std::string(base) + ".gamma"),
+            G(std::string(base) + ".ffn_norm.weight"), G(std::string(base) + ".ffn.linear1.weight"),
+            G(std::string(base) + ".ffn.linear1.bias"), G(std::string(base) + ".ffn.linear2.weight"),
+            G(std::string(base) + ".ffn.linear2.bias"), G(std::string(base) + ".ffn_gamma"), eps, cpu_ops);
     }
     KUGELAUDIO_TRACE("dec: stage 0 done h=[%lld,%lld]\n", (long long)h->ne[0], (long long)h->ne[1]);
 
@@ -977,12 +897,12 @@ static ggml_cgraph* build_vae_decoder_graph(kugelaudio_context* ctx, int n_frame
         for (int bi = 0; bi < n_blocks; bi++) {
             char base[256];
             snprintf(base, sizeof(base), "model.acoustic_tokenizer.decoder.stages.%d.%d", si, bi);
-            h = build_block1d(ctx0, h, G(std::string(base) + ".norm.weight"),
-                              G(std::string(base) + ".mixer.conv.conv.conv.weight"),
-                              G(std::string(base) + ".mixer.conv.conv.conv.bias"), G(std::string(base) + ".gamma"),
-                              G(std::string(base) + ".ffn_norm.weight"), G(std::string(base) + ".ffn.linear1.weight"),
-                              G(std::string(base) + ".ffn.linear1.bias"), G(std::string(base) + ".ffn.linear2.weight"),
-                              G(std::string(base) + ".ffn.linear2.bias"), G(std::string(base) + ".ffn_gamma"), eps);
+            h = build_block1d(
+                ctx0, h, G(std::string(base) + ".norm.weight"), G(std::string(base) + ".mixer.conv.conv.conv.weight"),
+                G(std::string(base) + ".mixer.conv.conv.conv.bias"), G(std::string(base) + ".gamma"),
+                G(std::string(base) + ".ffn_norm.weight"), G(std::string(base) + ".ffn.linear1.weight"),
+                G(std::string(base) + ".ffn.linear1.bias"), G(std::string(base) + ".ffn.linear2.weight"),
+                G(std::string(base) + ".ffn.linear2.bias"), G(std::string(base) + ".ffn_gamma"), eps, cpu_ops);
         }
     }
 
@@ -999,7 +919,9 @@ static ggml_cgraph* build_vae_decoder_graph(kugelaudio_context* ctx, int n_frame
 
 // ── Build LM decoder graph (with KV cache) ─────────────────────────────────
 
-static ggml_cgraph* build_lm_graph(kugelaudio_context* ctx, int n_tokens, int n_past, bool output_hidden = false) {
+// Outputs "hidden_last" and, if asked for, "logits" of the ids in "logit_ids" at the last position.
+static ggml_cgraph* build_lm_graph(kugelaudio_context* ctx, int n_tokens, int n_past, bool output_hidden,
+                                   int n_logit_ids) {
     auto& hp = ctx->model.hp;
     auto& ts = ctx->model.tensors;
     auto G = [&](const std::string& name) -> ggml_tensor* {
@@ -1200,23 +1122,17 @@ static ggml_cgraph* build_lm_graph(kugelaudio_context* ctx, int n_tokens, int n_
         ggml_build_forward_expand(gf, hidden_last);
     }
 
-    // LM head → logits (last token only)
-    ggml_tensor* last_tok;
-    if (n_tokens > 1) {
-        last_tok = ggml_view_1d(ctx0, cur, hp.d_lm, (size_t)(n_tokens - 1) * hp.d_lm * sizeof(float));
-        last_tok = ggml_reshape_2d(ctx0, last_tok, hp.d_lm, 1);
-    } else {
-        last_tok = cur;
+    // LM head, last token only. Four ids can be chosen; the other 152060 rows of the matrix are not read.
+    if (n_logit_ids > 0) {
+        ggml_tensor* ids = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, n_logit_ids);
+        ggml_set_name(ids, "logit_ids");
+        ggml_set_input(ids);
+        ggml_tensor* last_tok = ggml_view_2d(ctx0, cur, hp.d_lm, 1, cur->nb[1], (size_t)(n_tokens - 1) * cur->nb[1]);
+        ggml_tensor* logits = ggml_mul_mat(ctx0, ggml_get_rows(ctx0, G("lm_head.weight"), ids), last_tok);
+        ggml_set_name(logits, "logits");
+        ggml_set_output(logits);
+        ggml_build_forward_expand(gf, logits);
     }
-    ggml_tensor* lm_head_w = G("lm_head.weight");
-    KUGELAUDIO_TRACE("kugelaudio: lm_head w=[%lld,%lld] last_tok=[%lld,%lld]\n",
-                     lm_head_w ? (long long)lm_head_w->ne[0] : -1, lm_head_w ? (long long)lm_head_w->ne[1] : -1,
-                     (long long)last_tok->ne[0], (long long)last_tok->ne[1]);
-    ggml_tensor* logits = ggml_mul_mat(ctx0, lm_head_w, last_tok);
-    KUGELAUDIO_TRACE("kugelaudio: logits=[%lld,%lld] OK\n", (long long)logits->ne[0], (long long)logits->ne[1]);
-    ggml_set_name(logits, "logits");
-    ggml_set_output(logits);
-    ggml_build_forward_expand(gf, logits);
     KUGELAUDIO_TRACE("kugelaudio: build_lm_graph done\n");
 
     return gf;
@@ -1305,9 +1221,12 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
     std::string full_prompt = system_prompt + voice_section;
 
     // Tokenize the text parts
+    auto tokenize = [&](const std::string& part) {
+        return core_vibevoice_tts::tokenize(ctx->model.token_to_id, {}, part);
+    };
     std::vector<int32_t> token_ids;
     if (!ctx->model.vocab.empty()) {
-        token_ids = tokenize_text_greedy(ctx->model, full_prompt.c_str());
+        token_ids = tokenize(full_prompt);
     }
 
     // Insert voice placeholder tokens (speech_diffusion_id) for voice frames
@@ -1317,10 +1236,10 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
         for (int i = 0; i < ctx->n_voice_frames; i++)
             token_ids.push_back(hp.speech_diffusion_id); // placeholder
         // Tokenize newline + text section
-        auto rest_ids = tokenize_text_greedy(ctx->model, ("\n" + text_section).c_str());
+        auto rest_ids = tokenize("\n" + text_section);
         token_ids.insert(token_ids.end(), rest_ids.begin(), rest_ids.end());
     } else {
-        auto rest_ids = tokenize_text_greedy(ctx->model, text_section.c_str());
+        auto rest_ids = tokenize(text_section);
         token_ids.insert(token_ids.end(), rest_ids.begin(), rest_ids.end());
     }
 
@@ -1460,10 +1379,13 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
     }
 
     // ── 4. AR decode loop ──────────────────────────────────────────────
-    auto run_lm_step = [&](const float* embeds_data, int n_toks, int n_past, std::vector<float>& logits,
+    // The only tokens that may follow, in the order of preference when two score the same.
+    const std::vector<int32_t> valid_ids = {hp.speech_start_id, hp.speech_end_id, hp.speech_diffusion_id,
+                                            hp.eos_token_id};
+    auto run_lm_step = [&](const float* embeds_data, int n_toks, int n_past, std::vector<float>* logits,
                            std::vector<float>* hidden_out) -> bool {
         bool need_hidden = (hidden_out != nullptr);
-        ggml_cgraph* gf = build_lm_graph(ctx, n_toks, n_past, need_hidden);
+        ggml_cgraph* gf = build_lm_graph(ctx, n_toks, n_past, need_hidden, logits ? (int)valid_ids.size() : 0);
 
         std::vector<int32_t> pos(n_toks);
         for (int i = 0; i < n_toks; i++)
@@ -1504,13 +1426,20 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
             KUGELAUDIO_TRACE("kugelaudio: causal_mask set OK\n");
         }
 
+        if (logits)
+            ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "logit_ids"), valid_ids.data(), 0,
+                                    valid_ids.size() * sizeof(int32_t));
+
         KUGELAUDIO_TRACE("kugelaudio: graph_compute...\n");
         if (ggml_backend_graph_compute(ctx->backend, gf) != GGML_STATUS_SUCCESS)
             return false;
         KUGELAUDIO_TRACE("kugelaudio: graph_compute OK\n");
 
-        logits.resize(hp.vocab_size);
-        ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), logits.data(), 0, logits.size() * sizeof(float));
+        if (logits) {
+            logits->resize(valid_ids.size());
+            ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "logits"), logits->data(), 0,
+                                    logits->size() * sizeof(float));
+        }
 
         if (need_hidden) {
             hidden_out->resize(hp.d_lm);
@@ -1522,13 +1451,12 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
 
     // Constrained token selection
     auto constrained_argmax = [&](const std::vector<float>& logits) -> int {
-        int valid_ids[] = {hp.speech_start_id, hp.speech_end_id, hp.speech_diffusion_id, hp.eos_token_id};
         int best_id = hp.eos_token_id;
         float best_score = -1e30f;
-        for (int id : valid_ids) {
-            if (id < (int)logits.size() && logits[id] > best_score) {
-                best_score = logits[id];
-                best_id = id;
+        for (size_t i = 0; i < logits.size(); i++) {
+            if (logits[i] > best_score) {
+                best_score = logits[i];
+                best_id = valid_ids[i];
             }
         }
         return best_id;
@@ -1543,7 +1471,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
                      (long long)ctx->kv_k->ne[0], (long long)ctx->kv_k->ne[1], (long long)ctx->kv_k->ne[2],
                      (long long)ctx->kv_k->ne[3], (long long)ctx->kv_v->ne[0], (long long)ctx->kv_v->ne[1],
                      (long long)ctx->kv_v->ne[2], (long long)ctx->kv_v->ne[3]);
-    if (!run_lm_step(prompt_embeds.data(), n_prompt, 0, logits, &hidden_state)) {
+    if (!run_lm_step(prompt_embeds.data(), n_prompt, 0, &logits, &hidden_state)) {
         fprintf(stderr, "kugelaudio: LM prefill failed\n");
         return nullptr;
     }
@@ -1571,8 +1499,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
     auto run_neg_step = [&](std::vector<float>& neg_hidden) -> bool {
         std::swap(ctx->kv_k, ctx->kv_neg_k);
         std::swap(ctx->kv_v, ctx->kv_neg_v);
-        std::vector<float> neg_logits;
-        bool ok = run_lm_step(neg_next_embed.data(), 1, neg_n_used, neg_logits, &neg_hidden);
+        bool ok = run_lm_step(neg_next_embed.data(), 1, neg_n_used, nullptr, &neg_hidden);
         std::swap(ctx->kv_k, ctx->kv_neg_k);
         std::swap(ctx->kv_v, ctx->kv_neg_v);
         if (ok)
@@ -1740,7 +1667,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
                 // Run LM with the connector output as next token embedding
                 if (use_cfg)
                     neg_next_embed = next_embed; // fed to the negative stream at the next diffusion step
-                if (!run_lm_step(next_embed.data(), 1, ctx->kv_n_used, logits, &hidden_state)) {
+                if (!run_lm_step(next_embed.data(), 1, ctx->kv_n_used, &logits, &hidden_state)) {
                     fprintf(stderr, "kugelaudio: LM step failed after diffusion\n");
                     break;
                 }
@@ -1754,7 +1681,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
                 break;
             KUGELAUDIO_TRACE("kugelaudio: embed OK, running LM step n_past=%d\n", ctx->kv_n_used);
 
-            if (!run_lm_step(tok_embed.data(), 1, ctx->kv_n_used, logits, &hidden_state)) {
+            if (!run_lm_step(tok_embed.data(), 1, ctx->kv_n_used, &logits, &hidden_state)) {
                 fprintf(stderr, "kugelaudio: LM step failed\n");
                 break;
             }

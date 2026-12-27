@@ -104,7 +104,6 @@ if command -v ninja &>/dev/null; then
     GENERATOR="-G Ninja"
     echo "[INFO] Using Ninja generator"
 fi
-export CCACHE_DIR="${CCACHE_DIR:-${HOME}/.ccache}"
 
 emcmake cmake -S . -B "$BUILD_DIR" $GENERATOR \
     -DCMAKE_BUILD_TYPE=Release \

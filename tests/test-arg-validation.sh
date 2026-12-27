@@ -109,6 +109,14 @@ run_case "--backend moonshine -l en is accepted" no - "cannot transcribe" -- \
 run_case "--backend moonshine -l auto is accepted" no - "cannot transcribe" -- \
     --backend moonshine -m /nonexistent.gguf -l auto -f "$AUDIO"
 
+# The models for other languages share the backend's name; the model's name tells them apart.
+run_case "a Japanese moonshine accepts -l ja" no - "cannot transcribe" -- \
+    --backend moonshine -m /nonexistent/moonshine-base-ja-q4_k.gguf -l ja -f "$AUDIO"
+run_case "a Japanese moonshine rejects -l en" yes "ja-only and cannot transcribe" - -- \
+    --backend moonshine -m /nonexistent/moonshine-base-ja-q4_k.gguf -l en -f "$AUDIO"
+run_case "a folder does not make moonshine German" yes "en-only and cannot transcribe" - -- \
+    --backend moonshine -m /nonexistent/my-demo/moonshine-tiny.gguf -l de -f "$AUDIO"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

@@ -24,7 +24,10 @@ GGUF conversions and quantisations of [`dattazigzag/moonshine-tiny-de`](https://
 | File | Quant | Size | Notes |
 |---|---|---|---|
 | `moonshine-tiny-de-dattazigzag-f16.gguf` | F16 | 52 MB | Half precision |
-| `moonshine-tiny-de-dattazigzag-q4_k.gguf` | Q4_K | 17 MB | Best size/quality tradeoff |
+| `moonshine-tiny-de-dattazigzag-q8_0.gguf` | Q8_0 | 29 MB | **Recommended**, as accurate as full size |
+| `moonshine-tiny-de-dattazigzag-q4_k.gguf` | Q4_K | 17 MB | Smallest; many more errors, no faster |
+
+Word error rate on the first 150 clips of the FLEURS dev set (German): F16 46.5 %, Q8_0 47.0 %, Q4_K 64.2 %. The rows of this model fit no K-quant, so most of the Q4_K file is `Q4_0`.
 
 ## Model details
 
@@ -41,7 +44,7 @@ GGUF conversions and quantisations of [`dattazigzag/moonshine-tiny-de`](https://
 
 ```bash
 # Explicit model path
-./build/bin/crispasr --backend moonshine -m moonshine-tiny-de-dattazigzag-q4_k.gguf -f audio.wav
+./build/bin/crispasr --backend moonshine -m moonshine-tiny-de-dattazigzag-q8_0.gguf -f audio.wav
 ```
 
 ## Notes

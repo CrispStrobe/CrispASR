@@ -1,6 +1,7 @@
 #include "moonshine.h"
 #include "core/pause_split.h"
 #include "moonshine-impl.h"
+#include "core/moonshine_language.h"
 #include "moonshine-tokenizer.h"
 
 #include "core/attention.h"
@@ -1484,8 +1485,7 @@ extern "C" int moonshine_default_pause_split_ms(const char* model_path, int fine
     // pauses), so it keeps whole-input decoding. The GGUF has no language
     // field, so the variant is recognised by its name, as the language guard
     // in crispasr_c_api.cpp does.
-    const std::string p = model_path ? model_path : "";
-    const bool de = fine_tune || p.find("-de") != std::string::npos || p.find("_de") != std::string::npos;
+    const bool de = fine_tune || std::strcmp(core_moonshine::language(model_path ? model_path : ""), "de") == 0;
     return de ? 200 : 0;
 }
 

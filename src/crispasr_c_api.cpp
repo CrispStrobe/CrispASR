@@ -89,6 +89,7 @@
 #include "core/kv_slots.h"            // Beams take their words back from copies of the KV cache
 #include "core/greedy_decode.h"       // Shared autoregressive greedy decode helper
 #include "core/lang_names.h"          // Shared ISO-639-1 → English language-name map
+#include "core/moonshine_language.h"  // Which language a Moonshine model speaks
 #include "core/tts_lang.h"            // Chatterbox cross-lingual clone predicate
 #include "core/loop_guard.h"          // core_loop_guard::Guard: a decoder loop caught while it is decoded
 #include "core/ngram_loop_fix.h"      // core_ngram::fix_loops (issue #218, mirrors CLI adapters)
@@ -6375,17 +6376,14 @@ static void apply_session_hygiene(crispasr_session_result* r, bool include_merge
 // fallback — the same semantics as examples/cli/crispasr_run.cpp.
 static const char* session_sole_language(const std::string& backend, const std::string& model_path) {
     if (backend == "moonshine-onnx")
-        return model_path.find("-de") != std::string::npos ? "de" : nullptr;
+        return std::strcmp(core_moonshine::language(model_path), "de") == 0 ? "de" : nullptr;
     if (backend == "moonshine" || backend == "moonshine-streaming") {
         // Fine-tune variants (moonshine-base-de etc.) share the arch string, so
         // a session can legitimately hold a non-English moonshine under the
         // plain backend name. A filename hint of a language variant means the
         // en-only claim is not safe — no guard rather than a false reject
         // (mirrors the CLI's filename-detect fix for moonshine-de).
-        auto has = [&](const char* n) { return model_path.find(n) != std::string::npos; };
-        if (has("-de") || has("_de") || has("-ar") || has("_ar"))
-            return nullptr;
-        return "en";
+        return std::strcmp(core_moonshine::language(model_path), "en") == 0 ? "en" : nullptr;
     }
 #ifdef CA_HAVE_GIGAAM
     // v3 / v4 are Russian-first without a language input; Multilingual-v2
@@ -11717,7 +11715,11 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_LFM2_AUDIO
     if (s->lfm2_audio_ctx) {
-        return lfm2_audio_synthesize(s->lfm2_audio_ctx, text, nullptr, out_n_samples);
+        // Mirrors the CLI adapter. The language only matters for the Japanese model.
+        const bool lang_set = !s->source_language.empty() && s->source_language != "auto";
+        lfm2_audio_set_seed(s->lfm2_audio_ctx, s->seed);
+        return lfm2_audio_synthesize(s->lfm2_audio_ctx, text, lang_set ? s->source_language.c_str() : nullptr,
+                                     out_n_samples);
     }
 #endif
 #ifdef CA_HAVE_LFM3_AUDIO
@@ -12284,6 +12286,7 @@ static float* crispasr_session_speech_to_speech_impl(crispasr_session* s, const 
     if (s->lfm2_audio_ctx) {
         char* text = nullptr;
         int n = 0;
+        lfm2_audio_set_seed(s->lfm2_audio_ctx, s->seed);
         float* pcm =
             lfm2_audio_speech_to_speech(s->lfm2_audio_ctx, in_samples, n_in_samples,
                                         s->source_language.empty() ? nullptr : s->source_language.c_str(), &text, &n);
@@ -12902,7 +12905,12 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
         const int step_samples = (step_ms > 0 ? step_ms : 1000) * 16;
         const int length_samples = (length_ms > 0 ? length_ms : 8000) * 16;
         auto pending = std::make_shared<std::vector<float>>();
-        w->append = [w, pc, state, pending, step_samples, length_samples](const float* pcm, int n, bool flush) {
+        // The window can come back empty although somebody speaks (see parakeet_orchestrate.cpp). Decode it again at the
+        // end of the stream and once when text gives way to nothing, not for every window of a long silence.
+        const bool can_repair = !parakeet_vocab_is_japanese(pc) && !parakeet_uses_haas_longform(pc);
+        auto had_text = std::make_shared<bool>(false);
+        w->append = [w, pc, state, pending, step_samples, length_samples, can_repair, had_text](const float* pcm, int n,
+                                                                                                bool flush) {
             if (n > 0 && pcm) {
                 pending->insert(pending->end(), pcm, pcm + n);
             }
@@ -12922,6 +12930,14 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
                 return -2;
             std::string text = pr->text ? pr->text : "";
             parakeet_result_free(pr);
+            if (text.empty() && can_repair && (flush || *had_text)) {
+                parakeet_orchestrate_opts oo;
+                oo.no_prints = true;
+                for (const auto& seg :
+                     parakeet_transcribe_segments(pc, state->data(), (int)state->size(), 0, false, oo))
+                    text += (text.empty() ? "" : " ") + seg.text;
+            }
+            *had_text = !text.empty();
             return crispasr_stream_publish(w, text);
         };
         return w;

@@ -47,10 +47,15 @@ check() {
     done
     if [ "$variant" = single-thread ]; then # note binding without a session
         node tests/test-wasm-piano.cjs ./$js
+        node tests/test-wasm-transcribe.cjs build-wasm/bin models/for-tests-ggml-tiny.bin
         em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Isrc -Iggml/include tests/test-wasm-rounding.cpp \
             build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=1 \
             -o build-wasm/test-wasm-rounding.cjs
         node build-wasm/test-wasm-rounding.cjs
+    fi
+    # The two variants to host, in a real browser.
+    if [ "$variant" = single-thread ] || [ "$variant" = proxy-to-pthread ]; then
+        node tests/test-wasm-transcribe.cjs --browser build-wasm/bin models/for-tests-ggml-tiny.bin
     fi
     # ggml's WebAssembly kernels against plain loops, on one thread and on three.
     local threads=
@@ -60,13 +65,18 @@ check() {
     esac
     if [ -n "$threads" ]; then
         local name
-        for name in test-mul-mat-f32 test-softmax-silu; do
+        for name in test-mul-mat-f32 test-softmax-silu test-sin-cos; do
             # shellcheck disable=SC2086 # several options
             em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Iggml/include ggml/tests/$name.cpp \
                 build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 $threads \
                 -o build-wasm/$name.cjs
             node build-wasm/$name.cjs
         done
+    fi
+    if [ "$variant" = single-thread ]; then
+        em++ -std=c++17 -O2 -fexceptions -msimd128 -Isrc tests/fixtures/wasm-conv1d.cpp -sEXIT_RUNTIME=1 \
+            -o build-wasm/wasm-conv1d.cjs
+        node build-wasm/wasm-conv1d.cjs
     fi
     mkdir -p "wasm-out/$variant"
     cp $js $wasm "wasm-out/$variant/"

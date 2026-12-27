@@ -1236,3 +1236,11 @@ TEST_CASE("resolver: unsupported Japanese MOSS quant cannot substitute the cache
     std::filesystem::remove(base);
     std::filesystem::remove(cache);
 }
+
+TEST_CASE("registry: LFM2-Audio brings the detokenizer that its speech needs", "[unit][registry][lfm2]") {
+    CrispasrRegistryEntry entry;
+    REQUIRE(crispasr_registry_lookup("lfm2-audio", entry));
+    CHECK(entry.companion_filename == "lfm2-audio-1.5b-f16-detokenizer.gguf");
+    REQUIRE(crispasr_registry_lookup_by_filename("lfm2-audio-1.5b-jp-q5_k.gguf", entry));
+    CHECK(entry.companion_filename == "lfm2-audio-1.5b-jp-f16-detokenizer.gguf");
+}

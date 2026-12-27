@@ -416,3 +416,22 @@ TEST_CASE("a TADA transcript is split into as many tokens as its reference has r
     CHECK(core_tada::prompt_text_ids(vocab, merges, "ab, c", 5).empty());
     CHECK(core_tada::prompt_text_ids(vocab, merges, "", 5).empty());
 }
+
+TEST_CASE("merges_from_vocab recovers the merges from the order of the tokens", "[bpe][unit][lfm2]") {
+    // "abcd" was made of "ab" and "cd"; "xyz" of "xy" and "z", as "yz" is younger.
+    const std::vector<std::string> vocab = {"a",  "b",  "c",    "d",  "x",   "y",         "z",
+                                            "ab", "cd", "abcd", "xy", "xyz", "<|audio|>", "yz"};
+    std::unordered_map<std::string, int32_t> ids;
+    for (size_t i = 0; i < vocab.size(); i++)
+        ids[vocab[i]] = (int32_t)i;
+    const auto merges = core_bpe::merges_from_vocab(vocab, ids);
+    CHECK(merges == std::vector<std::string>{"a b", "c d", "ab cd", "x y", "xy z", "y z"});
+
+    std::unordered_map<std::string, int32_t> rank;
+    for (size_t i = 0; i < merges.size(); i++)
+        rank[merges[i]] = (int32_t)i;
+    std::vector<int32_t> out;
+    core_bpe::bpe_one(ids, rank, "abcdxyz", out);
+    CHECK(out == std::vector<int32_t>{9, 11});
+    CHECK(core_bpe::merges_from_vocab({}, {}).empty());
+}

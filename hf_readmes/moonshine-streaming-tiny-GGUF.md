@@ -24,7 +24,10 @@ GGUF conversions and quantisations of [`UsefulSensors/moonshine-streaming-tiny`]
 | File | Quant | Size | Notes |
 |---|---|---|---|
 | `moonshine-streaming-tiny.gguf` | F32 | 168 MB | Full precision |
-| `moonshine-streaming-tiny-q4_k.gguf` | Q4_K | 31 MB | Quantized |
+| `moonshine-streaming-tiny-q8_0.gguf` | Q8_0 | 51 MB | **Recommended**, as accurate as full size |
+| `moonshine-streaming-tiny-q4_k.gguf` | Q4_K | 31 MB | Smallest; more errors, no faster |
+
+Word error rate on the first 150 clips of the FLEURS dev set (English): F32 13.4 %, Q8_0 13.0 %, Q4_K 16.8 %. The rows of this model fit no K-quant, so most of the Q4_K file is `Q4_0`.
 
 ## Model details
 
@@ -38,7 +41,7 @@ GGUF conversions and quantisations of [`UsefulSensors/moonshine-streaming-tiny`]
 ## Usage with CrispASR
 
 ```bash
-./build/bin/crispasr --backend moonshine-streaming -m moonshine-streaming-tiny-q4_k.gguf -f audio.wav
+./build/bin/crispasr --backend moonshine-streaming -m moonshine-streaming-tiny-q8_0.gguf -f audio.wav
 ```
 
 ## Notes

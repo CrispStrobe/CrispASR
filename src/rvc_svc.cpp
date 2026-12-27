@@ -202,6 +202,7 @@ rvc_svc_context* rvc_svc_init_from_file(const char* model_path, rvc_svc_params p
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init(params.n_threads);
     ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->convs.n_threads = params.n_threads;
 
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(model_path, ctx->backend, "rvc", wl)) {

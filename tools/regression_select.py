@@ -53,6 +53,11 @@ SHARED_PREFIXES = ("src/core/", "src/CMakeLists.txt", "CMakeLists.txt", "ggml", 
 
 # Building takes about eight minutes, most backends under 30 seconds.
 GROUP_SIZE = 6
+# The extended sweep (regression-extended.yml). Its 142 backends took 26 runner hours in a job each, 1.8 of them for the
+# tests. At ten to a job the longest group tests for 23 minutes.
+EXTENDED_GROUP_SIZE = 10
+# Tested with a build and a runner image of its own.
+EXTENDED_ALONE = ("parler-tts-mini-v1.1",)
 
 GRANITE5_PREFIXES = (
     "src/core/", "src/granite_speech", "src/crispasr_model_registry", "src/crispasr_c_api",
@@ -151,6 +156,11 @@ def groups(names, size=GROUP_SIZE):
     """Spread the names over as few jobs as hold them, neighbours apart."""
     n = -(-len(names) // size)
     return [" ".join(names[i::n]) for i in range(n)]
+
+
+def extended_groups(names):
+    shared = [n for n in names if n not in EXTENDED_ALONE]
+    return groups(shared, EXTENDED_GROUP_SIZE) + [n for n in names if n in EXTENDED_ALONE]
 
 
 def main():

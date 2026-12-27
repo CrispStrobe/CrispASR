@@ -24,7 +24,10 @@ GGUF conversions and quantisations of [`fidoriel/moonshine-tiny-de`](https://hug
 | File | Quant | Size | Notes |
 |---|---|---|---|
 | `moonshine-tiny-de-fidoriel-f16.gguf` | F16 | 52 MB | Half precision |
-| `moonshine-tiny-de-fidoriel-q4_k.gguf` | Q4_K | 17 MB | Best size/quality tradeoff |
+| `moonshine-tiny-de-fidoriel-q8_0.gguf` | Q8_0 | 29 MB | **Recommended**, as accurate as full size |
+| `moonshine-tiny-de-fidoriel-q4_k.gguf` | Q4_K | 17 MB | Smallest; more errors, no faster |
+
+Word error rate on the first 150 clips of the FLEURS dev set (German): F16 25.7 %, Q8_0 25.8 %, Q4_K 28.3 %. The rows of this model fit no K-quant, so most of the Q4_K file is `Q4_0`.
 
 ## Model details
 
@@ -41,7 +44,7 @@ GGUF conversions and quantisations of [`fidoriel/moonshine-tiny-de`](https://hug
 
 ```bash
 # Explicit model path
-./build/bin/crispasr --backend moonshine -m moonshine-tiny-de-fidoriel-q4_k.gguf -f audio.wav
+./build/bin/crispasr --backend moonshine -m moonshine-tiny-de-fidoriel-q8_0.gguf -f audio.wav
 
 # Or via backend name (auto-download)
 ./build/bin/crispasr --backend moonshine-tiny-de -m auto -f audio.wav
@@ -51,4 +54,4 @@ GGUF conversions and quantisations of [`fidoriel/moonshine-tiny-de`](https://hug
 
 - Moonshine models run on CPU only (GPU not needed for these small models)
 - Tokenizer (`tokenizer.bin`) must be in the same directory as the model file
-- Smaller/faster alternative to moonshine-base-de (17 MB vs 39 MB)
+- Smaller/faster alternative to moonshine-base-de (29 MB vs 66 MB, both Q8_0)

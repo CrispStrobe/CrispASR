@@ -45,12 +45,34 @@
 
 #pragma once
 
+#include "core/ggml_cpu_backend.h"
+#include "core/gguf_loader.h"
 #include "ggml.h"
 
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 
 namespace core_sanm {
+
+// Loads a model whose encoder has the blocks below under "<arch>.enc.blk.<N>.", with the matrices of these blocks packed
+// where the CPU has AMX. Q8_0, 60 s of audio, medians: 1.74 instead of 2.15 s for SenseVoice small, 1.73 instead of
+// 1.90 s for Paraformer. ggml's other packed layout is not faster than the plain one.
+static inline bool load_weights(const char* path, ggml_backend_t backend, const char* arch, core_gguf::WeightLoad& wl) {
+    if (!core_cpu_backend::is_cpu(backend) || !core_gguf::amx_available())
+        return core_gguf::load_weights(path, backend, arch, wl);
+    const auto matrix = [](const char* name, void*) {
+        if (!std::strstr(name, ".enc.blk."))
+            return false;
+        for (const char* end : {".attn.qkv.w", ".attn.out.w", ".ffn.l1.w", ".ffn.l2.w"}) {
+            const char* at = std::strstr(name, end);
+            if (at && !at[std::strlen(end)])
+                return true;
+        }
+        return false;
+    };
+    return core_gguf::load_weights_repack(path, backend, matrix, nullptr, arch, wl, nullptr, /*prefer_amx=*/true);
+}
 
 struct BlockWeights {
     // LayerNorms (LN_in_size, LN_size). w/b each.

@@ -1138,7 +1138,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
               (sname == "cosyvoice3.speech_embd.weight" || sname == "cosyvoice3.speech_lm_head.weight" ||
                sname == "cosyvoice3.flow.input_embd.w" || sname == "cosyvoice3.flow.spk_affine.w" ||
                sname == "cosyvoice3.s3tok.fsq.proj.w")) &&
-            !is_f5tts &&
+            !(is_f5tts && !(sname.find("f5.blk.") == 0 &&
+                            (sname.find(".attn_") != std::string::npos || sname.find(".ffn_") != std::string::npos))) &&
             !(is_acestep_dit && !acestep_quant_all &&
               (sname.find("decoder.time_embed.") == 0 || sname.find("decoder.time_embed_r.") == 0 ||
                sname.find("decoder.condition_embedder.") == 0 || sname.find("decoder.proj_in.") == 0 ||

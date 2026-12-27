@@ -64,7 +64,10 @@ inline int drop_leading_tokens(std::vector<crispasr_segment>& segs, int n) {
         }
         // Partial — slice off the head tokens.
         const int peel = n - dropped;
-        const int64_t cutoff_cs = s.tokens[(size_t)peel - 1].t1;
+        // Without times: as if all tokens took the same time.
+        const bool timed = s.tokens.back().t0 >= 0;
+        const int64_t cutoff_cs =
+            timed ? s.tokens[(size_t)peel - 1].t1 : s.t0 + (s.t1 - s.t0) * peel / (int64_t)s.tokens.size();
         s.tokens.erase(s.tokens.begin(), s.tokens.begin() + peel);
         dropped += peel;
 
@@ -76,7 +79,7 @@ inline int drop_leading_tokens(std::vector<crispasr_segment>& segs, int n) {
         s.words.erase(s.words.begin(), first_keep);
 
         rebuild_text_from_tokens(s);
-        s.t0 = s.tokens.empty() ? cutoff_cs : s.tokens.front().t0;
+        s.t0 = !timed || s.tokens.empty() ? cutoff_cs : s.tokens.front().t0;
         if (s.text.empty()) {
             segs.erase(segs.begin());
         }
@@ -92,10 +95,12 @@ inline int drop_leading_tokens(std::vector<crispasr_segment>& segs, int n) {
 // look — set to roughly `chunk_overlap_seconds / encoder_frame_seconds *
 // max_tokens_per_frame`. The wrapper is no-op for chunks with empty
 // tokens (e.g. silence regions); the surface for false-positive dedup is
-// controlled entirely by `min_lcs_length`.
+// controlled entirely by `min_lcs_length`. Chunks marked in `skip` stay as they are.
 inline void apply_lcs_chunk_dedup(std::vector<std::vector<crispasr_segment>>& per_slice, int delay_tokens,
-                                  int min_lcs_length = kMinMergeSubsequenceLen) {
+                                  int min_lcs_length = kMinMergeSubsequenceLen, const std::vector<bool>& skip = {}) {
     for (size_t i = 1; i < per_slice.size(); i++) {
+        if (i < skip.size() && skip[i])
+            continue;
         const auto& prev = per_slice[i - 1];
         const auto prev_tail = collect_tail_token_ids(prev, delay_tokens);
         if (prev_tail.empty())
@@ -104,8 +109,15 @@ inline void apply_lcs_chunk_dedup(std::vector<std::vector<crispasr_segment>>& pe
         if (curr_ids.empty())
             continue;
         const int slice = lcs_dedup_prefix_count(prev_tail, curr_ids, min_lcs_length);
-        if (slice > 0)
-            drop_leading_tokens(per_slice[i], slice);
+        if (slice <= 0)
+            continue;
+        drop_leading_tokens(per_slice[i], slice);
+        // Tokens without times: what is left starts after the chunk before, whose end the dropped tokens repeated.
+        if (!per_slice[i].empty() && !prev.empty()) {
+            crispasr_segment& first = per_slice[i].front();
+            if (first.tokens.front().t0 < 0)
+                first.t0 = std::min(first.t1, std::max(first.t0, prev.back().t1));
+        }
     }
 }
 

@@ -1492,6 +1492,7 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
     {
         const char* e = std::getenv("CRISPASR_SPEECHT5_FASTCONV");
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->convs.n_threads = params.n_threads;
         const bool on = e ? e[0] != '0' : !ctx->convs.usable();
         auto convs = core_hifigan::collect_fastconv_kernels(ctx->tensors(), "voc", ctx->voc_hp);
         ctx->voc_fc.bake(ctx->backend, convs, on);

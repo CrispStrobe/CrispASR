@@ -170,8 +170,11 @@ jobs:
         run: |
           bash tools/ci-apt.sh update
           bash tools/ci-apt.sh install -y --no-install-recommends ccache
+          install -D -m 755 tools/ci-ccache.sh "$RUNNER_TEMP/ccache-front/ccache"
+          echo "$RUNNER_TEMP/ccache-front" >> "$GITHUB_PATH"
           {
-            echo 'CCACHE_COMPILERCHECK=%compiler% -march=native -### -E -x c /dev/null'
+            echo 'CCACHE_COMPILERCHECK=%compiler% --version'
+            echo "CRISPASR_CCACHE=$(command -v ccache)"
             echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
             echo 'CCACHE_MAXSIZE=400M'
           } >> "$GITHUB_ENV"

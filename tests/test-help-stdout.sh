@@ -60,6 +60,13 @@ for flag in --help -h; do
 
     "$CRISPASR" "$flag" >/dev/null 2>&1
     check "$flag: exit status" "$?" "0"
+
+    # --transcript-mode already mentions cohere_v2, so check the --backend line itself.
+    backend_help=$("$CRISPASR" "$flag" 2>/dev/null | awk '$1 == "--backend"')
+    for token in cohere cohere_v2 --list-backends; do
+        grep -Eq "(^|[^[:alnum:]_-])$token([^[:alnum:]_-]|$)" <<<"$backend_help"
+        check "$flag: --backend mentions $token" "$?" "0"
+    done
 done
 
 # A usage ERROR is the mirror image: stderr, non-zero, nothing on stdout.

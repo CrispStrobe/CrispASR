@@ -171,6 +171,24 @@ TEST_CASE("est_singlepass_peak_mb matches the reporter's ~1.9 GiB data point",
     REQUIRE(parakeet_est_singlepass_peak_mb(2800, 0, 8.0) == 0.0);
 }
 
+TEST_CASE("the estimate for the attention on CPUs grows with the length", "[unit][parakeet-strategy]") {
+    // Measured with parakeet-tdt-0.6b-v3 Q4_K: 354 MiB more for 290 s than for 60 s.
+    const double more =
+        parakeet_est_cpu_attention_peak_mb(3625, 1024, false) - parakeet_est_cpu_attention_peak_mb(750, 1024, false);
+    REQUIRE(more > 354.0);
+    REQUIRE(more < 500.0);
+    // 290 s stay in one pass on a machine with 4 GiB free, where the table of all pairs does not fit in half of it.
+    REQUIRE(
+        parakeet_estimate_fits_available_memory(parakeet_est_cpu_attention_peak_mb(3625, 1024, false), 4096.0, 0.5));
+    REQUIRE_FALSE(parakeet_singlepass_fits_budget(3625, 8, 2048.0, 8.0));
+    // Six hours do not on 16 GiB, nor does the mask of local attention over 87 minutes on 15.
+    REQUIRE_FALSE(
+        parakeet_estimate_fits_available_memory(parakeet_est_cpu_attention_peak_mb(270000, 1024, false), 16384.0));
+    REQUIRE_FALSE(
+        parakeet_estimate_fits_available_memory(parakeet_est_cpu_attention_peak_mb(65000, 1024, true), 15360.0));
+    REQUIRE(parakeet_est_cpu_attention_peak_mb(0, 1024, true) == 0.0);
+}
+
 TEST_CASE("singlepass_fits_budget gating", "[unit][parakeet-strategy][improvements]") {
     // Disabled: budget 0 or coeff 0 → always fits (historical behaviour).
     REQUIRE(parakeet_singlepass_fits_budget(9999, 8, 0.0, 8.0));

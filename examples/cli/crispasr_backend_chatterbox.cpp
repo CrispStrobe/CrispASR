@@ -10,6 +10,7 @@
 #include "whisper_params.h"
 
 #include "chatterbox.h"
+#include "chatterbox_s3gen_names.h"
 #include "core/tts_lang.h"
 
 #include <cctype>
@@ -59,21 +60,14 @@ static std::string discover_s3gen(const whisper_params& p) {
     const bool turbo_like = contains_ci(p.backend, "turbo") || contains_ci(p.backend, "kartoffel") ||
                             contains_ci(p.backend, "nano") || contains_ci(p.model, "turbo") ||
                             contains_ci(p.model, "kartoffel") || contains_ci(p.model, "nano");
-    const char* const* candidates = nullptr;
-    static const char* turbo_candidates[] = {
-        "chatterbox-turbo-s3gen-f16.gguf",
-        nullptr,
-    };
-    static const char* base_candidates[] = {
-        "chatterbox-s3gen-q8_0.gguf",
-        "chatterbox-s3gen-f16.gguf",
-        nullptr,
-    };
-    candidates = turbo_like ? turbo_candidates : base_candidates;
+    CrispasrRegistryEntry entry;
+    const bool known = crispasr_registry_lookup(p.backend, entry, p.tts_codec_quant);
+    const std::vector<std::string> candidates =
+        chatterbox_s3gen_names(turbo_like, p.model, known ? entry.companion_filename : "");
 
     auto try_dir = [&](const std::string& dir) -> std::string {
-        for (const char* const* it = candidates; *it; ++it) {
-            const std::string path = dir + "/" + *it;
+        for (const std::string& name : candidates) {
+            const std::string path = dir + "/" + name;
             if (file_exists(path))
                 return path;
         }
@@ -91,8 +85,7 @@ static std::string discover_s3gen(const whisper_params& p) {
     if (!path.empty())
         return path;
 
-    CrispasrRegistryEntry entry;
-    if (crispasr_registry_lookup(p.backend, entry, p.tts_codec_quant) && !entry.companion_filename.empty()) {
+    if (known && !entry.companion_filename.empty()) {
         return crispasr_resolve_model_cli(entry.companion_filename, p.backend, p.no_prints, p.cache_dir,
                                           p.auto_download, p.tts_codec_quant);
     }

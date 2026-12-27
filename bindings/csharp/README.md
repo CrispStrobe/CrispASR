@@ -70,7 +70,7 @@ path that was probed — read it before guessing.
 ```csharp
 using CrispASR;
 
-using var session = Session.Open("moonshine-base-de-fidoriel-q4_k.gguf");
+using var session = Session.Open("moonshine-base-de-fidoriel-q8_0.gguf");
 foreach (var seg in session.TranscribeFile("speech.wav"))
     Console.WriteLine($"[{seg.T0:F2}-{seg.T1:F2}] {seg.Text}");
 ```

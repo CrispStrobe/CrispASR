@@ -34,6 +34,12 @@ public:
     std::vector<float> synthesize(const std::string& text, const whisper_params& params) override {
         if (!ctx_ || text.empty())
             return {};
+        speech_options(params);
+        if (!params.tts_voice.empty() && lfm2_audio_set_voice(ctx_, params.tts_voice.c_str()) != 0)
+            fprintf(stderr,
+                    "crispasr[lfm2-audio]: --voice must be us_female, us_male, uk_female or uk_male (got '%s'); using "
+                    "us_female\n",
+                    params.tts_voice.c_str());
         int n = 0;
         const char* lang = params.language.empty() ? nullptr : params.language.c_str();
         float* pcm = lfm2_audio_synthesize(ctx_, text.c_str(), lang, &n);
@@ -48,6 +54,7 @@ public:
                                         const whisper_params& params) override {
         if (!ctx_)
             return {};
+        speech_options(params);
         char* text = nullptr;
         int out_n = 0;
         const char* lang = params.language.empty() ? nullptr : params.language.c_str();
@@ -109,6 +116,12 @@ public:
     }
 
 private:
+    void speech_options(const whisper_params& params) {
+        if (!params.tts_codec_model.empty())
+            lfm2_audio_set_detokenizer_path(ctx_, params.tts_codec_model.c_str());
+        lfm2_audio_set_seed(ctx_, params.seed);
+    }
+
     lfm2_audio_context* ctx_ = nullptr;
 };
 

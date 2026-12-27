@@ -626,7 +626,7 @@ static bool paraformer_ensure_sched(paraformer_context* ctx) {
 
 static std::string paraformer_transcribe_impl(paraformer_context* ctx, const float* pcm, int n_samples,
                                               std::vector<float>* staged_out = nullptr, const char* stage = nullptr,
-                                              std::vector<int>* out_fire_frames = nullptr) {
+                                              std::vector<int>* out_char_frames = nullptr) {
     const auto& hp = ctx->model.hp;
     const int D = (int)hp.d_model;
 
@@ -868,10 +868,8 @@ static std::string paraformer_transcribe_impl(paraformer_context* ctx, const flo
     {
         paraformer_bench_stage _b("cif_predict");
         cif_predict(ctx, enc_out.data(), T_lfr, D, acoustic_embeds, N_tokens,
-                    out_fire_frames ? &fire_frames_vec : nullptr);
+                    out_char_frames ? &fire_frames_vec : nullptr);
     }
-    if (out_fire_frames)
-        *out_fire_frames = std::move(fire_frames_vec);
 
     if (ctx->verbosity >= 1)
         fprintf(stderr, "paraformer: CIF predicted %d tokens from T_lfr=%d\n", N_tokens, T_lfr);
@@ -1002,11 +1000,15 @@ static std::string paraformer_transcribe_impl(paraformer_context* ctx, const flo
                     result += ' ';
                 }
             }
-            if (is_bpe_cont) {
-                result += tok.substr(0, tok.size() - 2);
-            } else {
-                result += tok;
-            }
+            if (is_bpe_cont)
+                tok.resize(tok.size() - 2);
+            result += tok;
+            // One token is a Chinese character or a whole piece of an English word; its time counts for every character, and it
+            // is where the token starts.
+            if (out_char_frames && (size_t)n < fire_frames_vec.size())
+                for (const char c : tok)
+                    if (c != ' ' && ((unsigned char)c & 0xC0) != 0x80)
+                        out_char_frames->push_back(fire_frames_vec[(size_t)n]);
             prev_was_bpe_cont = is_bpe_cont;
         }
     }
@@ -1071,7 +1073,7 @@ paraformer_context* paraformer_init_from_file(const char* path, paraformer_conte
     }
 
     ctx->model_path = path;
-    if (!core_gguf::load_weights(path, ctx->backend, "paraformer", ctx->wl)) {
+    if (!core_sanm::load_weights(path, ctx->backend, "paraformer", ctx->wl)) {
         fprintf(stderr, "paraformer: failed to load '%s'\n", path);
         paraformer_free(ctx);
         return nullptr;
@@ -1134,8 +1136,8 @@ char* paraformer_transcribe(paraformer_context* ctx, const float* samples, int n
 paraformer_result* paraformer_transcribe_with_timestamps(paraformer_context* ctx, const float* samples, int n_samples) {
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
-    std::vector<int> fire_frames;
-    std::string s = paraformer_transcribe_impl(ctx, samples, n_samples, nullptr, nullptr, &fire_frames);
+    std::vector<int> char_frames;
+    std::string s = paraformer_transcribe_impl(ctx, samples, n_samples, nullptr, nullptr, &char_frames);
 
     auto* r = (paraformer_result*)std::malloc(sizeof(paraformer_result));
     if (!r)
@@ -1146,17 +1148,13 @@ paraformer_result* paraformer_transcribe_with_timestamps(paraformer_context* ctx
         r->text[s.size()] = '\0';
     }
 
-    // Convert fire frame indices to centiseconds.
-    // LFR (low frame rate) subsampling: each LFR frame covers `lfr_m` raw
-    // mel frames. Raw mel frames are 10ms apart (hop=160 at 16kHz).
-    // So frame t in the encoder corresponds to t * lfr_m * 10ms.
-    const int lfr_m = (int)ctx->model.hp.lfr_m;
-    const int ms_per_frame = lfr_m * 10;
-    r->n_chars = (int)fire_frames.size();
-    r->char_times_cs = (int32_t*)std::malloc(fire_frames.size() * sizeof(int32_t));
+    // A frame of the encoder stacks lfr_m mel frames of 10 ms, and the next one starts lfr_n mel frames later.
+    const int cs_per_frame = (int)ctx->model.hp.lfr_n;
+    r->n_chars = (int)char_frames.size();
+    r->char_times_cs = (int32_t*)std::malloc(std::max<size_t>(1, char_frames.size()) * sizeof(int32_t));
     if (r->char_times_cs) {
         for (int i = 0; i < r->n_chars; i++)
-            r->char_times_cs[i] = fire_frames[i] * ms_per_frame / 10; // ms → cs
+            r->char_times_cs[i] = char_frames[(size_t)i] * cs_per_frame;
     }
     return r;
 }

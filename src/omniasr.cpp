@@ -7,6 +7,7 @@
 #include "omniasr.h"
 #include "core/gpu_layers.h"
 #include "core/attention.h"
+#include "core/cpu_conv1d_op.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/beam_decode.h"
 #include "core/ffn.h"
@@ -31,6 +32,7 @@
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/sched_prof.h"
 
 // ===========================================================================
 // Bench instrumentation — `OMNIASR_BENCH=1` for per-stage timings.
@@ -139,6 +141,7 @@ struct omniasr_context {
     int kv_n_used = 0;
     // Compute buffer for ggml graph building
     std::vector<uint8_t> compute_meta;
+    core_cpu_conv1d::PackedConvs convs; // the encoder's convolutions on a CPU
 
     // Per-call capture buffers used by omniasr_transcribe_with_probs.
     // Non-null pointers are filled by the LLM transcribe path. Reset to
@@ -317,7 +320,10 @@ static std::string ctc_greedy_text(const omniasr_context* ctx, const float* logi
     return result;
 }
 
-static ggml_tensor* build_grouped_pos_conv(ggml_context* ctx, ggml_tensor* h, ggml_tensor* w, ggml_tensor* b) {
+static ggml_tensor* build_grouped_pos_conv(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* h,
+                                           ggml_tensor* w, ggml_tensor* b) {
+    if (ggml_tensor* pos = convs.conv1d_grouped(ctx, h, w, b, (int)(w->ne[0] / 2)))
+        return ggml_add(ctx, h, ggml_gelu(ctx, pos));
     const int64_t K = w->ne[0];
     const int64_t C_per_group = w->ne[1];
     const int64_t C = w->ne[2];
@@ -540,7 +546,10 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
                     n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
         }
     } else {
-        ok = core_gguf::load_weights(path_model, ctx->backend, arch, wl);
+        // Q4_K, 60 s of audio: a tenth faster with AMX, not faster in ggml's other packed layout.
+        const bool pack = core_cpu_backend::is_cpu(ctx->backend) && core_gguf::amx_available();
+        ok = pack ? core_gguf::load_weights_repack(path_model, ctx->backend, {"enc."}, arch, wl, /*prefer_amx=*/true)
+                  : core_gguf::load_weights(path_model, ctx->backend, arch, wl);
     }
     if (!ok) {
         if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
@@ -552,6 +561,8 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
     ctx->weight_ctx = wl.ctx;
     ctx->buf = wl.buf;
     ctx->buf_cpu = wl.buf_cpu;
+    ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->convs.n_threads = params.n_threads > 0 ? params.n_threads : 4;
     m.tensors = wl.tensors;
 
     // Backend scheduler: ggml requires the last backend to be CPU when a GPU
@@ -748,7 +759,13 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
     ggml_set_input(inp);
 
     // CNN Feature Extractor: 7 layers of Conv1d + LayerNorm + GELU
+    // On a CPU with tiles the activations stay (C, T).
     ggml_tensor* h = inp;
+    bool tiles = ctx->convs.usable();
+    for (int i = 0; i < hp.n_cnn; i++)
+        tiles = tiles && G("cnn." + std::to_string(i) + ".conv.weight")->ne[2] % 16 == 0;
+    if (tiles)
+        h = ggml_reshape_2d(ctx0, inp, 1, n_samples);
     for (int i = 0; i < hp.n_cnn; i++) {
         std::string prefix = "cnn." + std::to_string(i);
         ggml_tensor* conv_w = G(prefix + ".conv.weight");
@@ -757,6 +774,13 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
         ggml_tensor* ln_b = G(prefix + ".ln.bias");
 
         int stride = (i < (int)m.cnn_strides.size()) ? m.cnn_strides[i] : 2;
+
+        if (tiles) {
+            h = ctx->convs.conv1d_strided(ctx0, h, conv_w, conv_b, stride);
+            GGML_ASSERT(h);
+            h = ggml_gelu(ctx0, build_ln(ctx0, h, ln_w, ln_b));
+            continue;
+        }
 
         // Conv1d: no padding (wav2vec2 convention)
         h = ggml_conv_1d(ctx0, conv_w, h, stride, 0, 1);
@@ -790,7 +814,14 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
     }
 
     // h is [T_cnn, 512] after CNN. Transpose to [512, T] for LN + projection.
-    h = ggml_cont(ctx0, ggml_transpose(ctx0, h)); // [512, T]
+    if (!tiles)
+        h = ggml_cont(ctx0, ggml_transpose(ctx0, h)); // [512, T]
+    else if (dump_dir) {
+        ggml_tensor* cnn_out = ggml_cont(ctx0, ggml_transpose(ctx0, h));
+        ggml_set_name(cnn_out, "cnn_out");
+        ggml_set_output(cnn_out);
+        ggml_build_forward_expand(gf, cnn_out);
+    }
 
     // Post-extract LayerNorm (on 512-dim CNN output)
     // Try both shortened and long names (LLM converter shortens, CTC keeps long)
@@ -824,7 +855,7 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
         ggml_tensor* wv_t = G("pos_conv.weight");
         ggml_tensor* pb_t = G("pos_conv.bias");
         if (wv_t && pb_t)
-            h = build_grouped_pos_conv(ctx0, h, wv_t, pb_t);
+            h = build_grouped_pos_conv(ctx0, ctx->convs, h, wv_t, pb_t);
     }
 
     // h is now [d_model, T] — correct format for transformer layers
@@ -885,7 +916,7 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
         fprintf(stderr, "omniasr: %d samples, computing graph...\n", n_samples);
 
     t0 = ggml_time_us();
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "omniasr") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "omniasr: graph compute failed\n");
         ggml_free(ctx0);
         return nullptr;
@@ -1189,7 +1220,7 @@ static bool omniasr_run_dec_token(omniasr_context* ctx, int token_id, int n_past
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "positions"), &position, 0, sizeof(position));
 
     t0 = ggml_time_us();
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "omniasr") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "omniasr-llm: token decoder graph compute failed\n");
         return false;
     }
@@ -1339,7 +1370,7 @@ static bool omniasr_run_prefill(omniasr_context* ctx, const std::vector<float>& 
                             mask.size() * sizeof(ggml_fp16_t));
 
     t0 = ggml_time_us();
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "omniasr") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "omniasr-llm: prefill graph compute failed\n");
         return false;
     }
