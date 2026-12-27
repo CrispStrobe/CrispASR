@@ -199,6 +199,8 @@ struct PackedConv1d {
     void run_rows(const float* input, float* output, int frames, int begin, int end, InputTransform input_transform,
                   OutputTransform output_transform) const;
 
+    // Output frames [begin, end) of an input of `frames` frames. They may go on past its end, where the input counts as
+    // zero: a transposed convolution needs that.
     void run_rows(const float* input, float* output, int frames, int begin, int end) const {
         run_rows(input, output, frames, begin, end, Identity{}, Identity{});
     }
@@ -553,7 +555,7 @@ inline void PackedConv1d::run_rows_of_blocks(const float* input, float* output, 
                                              int block_begin, int block_end, InputTransform input_transform,
                                              OutputTransform output_transform) const {
     assert(valid());
-    assert(input && output && frames >= 0 && begin >= 0 && begin <= end && end <= frames);
+    assert(input && output && frames >= 0 && begin >= 0 && begin <= end); // end may lie after frames, see run_rows
     assert(block_begin >= 0 && block_begin <= block_end && block_end <= output_channels / width);
     const auto tiles = [&](auto tile) {
         detail::run_tiled<decltype(tile)>(*this, input, output, frames, begin, end, block_begin, block_end,
