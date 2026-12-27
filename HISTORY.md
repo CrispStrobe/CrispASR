@@ -115,6 +115,8 @@ second, the limit of the machine.
   transpositions.
 - The copies of the intermediate stages for `crispasr-diff` are in the graph only when one of them is asked for, on GPUs too.
 - Samples within 0.15 of 32,768 of the old ones, each stage within 1e-5 of its largest value.
+- Measured, nothing to gain: Bark small Q8_0. Its EnCodec decoder with the LSTM takes 1 of 19 s; the steps of its language models
+  (3 to 5 ms) wait for memory.
 - Measured, nothing to gain: CSM Q4_K. Its Mimi decoder takes 0.18 of 5.5 s; the products of its two language models are packed
   already and wait for memory.
 
