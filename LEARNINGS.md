@@ -20219,4 +20219,7 @@ the threshold is a precision problem. (4) A mix is not the sum of its parts: wit
 `ffn.down` left in Q4_K there were 12 errors in 660 words, with all of them in Q8_0 5. Read back the very file that ships.
 (5) The type alone convicts nobody: CosyVoice 3's language model has the same width and the same `Q4_0`, and reads back
 as well as its F16 (1 error in 440 English words; 6 in 306 German ones, 5 with F16). It samples its end token from a
-distribution, where VibeVoice compares one number with a threshold. (6) On a CPU with packed weights Q8_0 costs little time here (18 against 16 s), Q5_0 has no packed kernels.
+distribution, where VibeVoice compares one number with a threshold. (6) On a CPU with packed weights Q8_0 costs little time here (18 against 16 s), Q5_0 has no packed kernels. (7) The registry has 17 such
+files. Small models suffer most: Moonshine tiny had 18.2 % word errors on FLEURS instead of 13.0 %, a difference that the
+usual clip of 11 seconds does not show. 150 public clips take ten seconds; compare errors per clip, since a decoder that
+loops in three of them can make the whole difference.

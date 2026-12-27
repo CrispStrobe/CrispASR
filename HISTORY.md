@@ -17,6 +17,27 @@ there in blocks of 4x2, and F16 weights are widened 16 rows at a time (ggml #16,
 - `ggml/tests/test-mul-mat-f32.cpp` compares every leftover size with a plain loop. The browser build's CI runs it on one
   thread and on three. It passed in Chromium 159 too; whole models ran in Node only.
 
+## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
+
+The headers of the 127 `q4_k` files in the registry were read for their tensor types. In 17 at least a tenth of the
+weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. Moonshine has the most, 84 to 94%: its rows
+are 288, 320 or 416 long. Word error rate on the first 150 clips of FLEURS' dev sets:
+
+| | full (F32 or F16) | published Q4_K | Q8_0 |
+|---|---:|---:|---:|
+| tiny, English | 13.0 % | 18.2 % | 13.0 % |
+| base, English | 10.5 % | 11.9 % | 10.3 % |
+| streaming tiny, English | 13.4 % | 16.8 % | 13.0 % |
+| tiny, German (fidoriel) | 25.7 % | 28.3 % | 25.8 % |
+| base, German (fidoriel) | 18.1 % | 19.1 % | 18.1 % |
+
+- The loss is spread over many clips (tiny: 70 worse, 19 better). Only for German base could it be chance. Both types
+  take the same time on a CPU. Q5_0 comes close to Q8_0, but English base looped in three clips.
+- `-m auto` for `moonshine` now fetches the published Q8_0 (33 instead of 20 MB). The streaming and German entries still
+  point to the Q4_K, as there is no other small file on Hugging Face yet.
+- `crispasr-quantize ... q4_k` stores such rows in Q8_0 for both Moonshine architectures; `q4_0` still means Q4_0.
+- Not measured: dattazigzag's German tiny (same shape), CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
+
 ## 2026-12-26 — VibeVoice TTS on a CPU in half the time, and a Q4_K that ends its sentences
 
 Four vCPUs with AVX-512. Realtime 0.5B Q4_K, a text of 101 words (33 s of speech), mean of three seeds: 29.8 → 16.1 s.
