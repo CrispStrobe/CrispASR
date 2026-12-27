@@ -648,7 +648,7 @@ resolved_strategy resolve_strategy(parakeet_context* ctx, int n_samples, bool is
         if (mode_force_streamed) {
             rs.strat = parakeet_strategy::STREAMED;
         } else if (!mode_off) {
-            double budget = 0.0, coeff = 8.0;
+            double budget = 0.0;
             // #441: an UNSET budget used to mean "policy disabled", which left a
             // ~123 GB single-pass allocation to be attempted on a 15 GB machine.
             // Linux overcommit granted it about half the time (RSS stayed ~1 GB,
@@ -672,17 +672,15 @@ resolved_strategy resolve_strategy(parakeet_context* ctx, int n_samples, bool is
                 if (avail > 0.0)
                     budget = avail * 0.5;
             }
-            if (const char* e = getenv("CRISPASR_PARAKEET_MEM_COEFF"))
-                coeff = atof(e);
             const int T_enc = parakeet_est_enc_frames(ctx, n_samples);
-            const int H = parakeet_n_heads(ctx);
-            if (!parakeet_singlepass_fits_budget(T_enc, H, budget, coeff)) {
+            const double estimate = parakeet_est_encoder_mb(ctx, T_enc);
+            if (budget > 0.0 && estimate > budget) {
                 if (!opts.no_prints && !quiet)
                     fprintf(stderr,
-                            "crispasr[parakeet]: single-pass est %.0f MiB > budget %.0f MiB (T=%d, H=%d); "
+                            "crispasr[parakeet]: single-pass est %.0f MiB > budget %.0f MiB (T=%d); "
                             "using streamed encoding (MEM_POLICY=off disables proactive routing; the physical-memory "
                             "guard remains active)\n",
-                            parakeet_est_singlepass_peak_mb(T_enc, H, coeff), budget, T_enc, H);
+                            estimate, budget, T_enc);
                 rs.strat = parakeet_strategy::STREAMED;
             }
         }

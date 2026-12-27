@@ -1535,20 +1535,20 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
         const int64_t n = copy->ne[0];
         const size_t row_size = ggml_row_size(GGML_TYPE_Q8_0, n);
         std::vector<float> f32((size_t)n);
-        const std::unique_ptr<uint8_t[]> q8(new uint8_t[ggml_nbytes(copy)]);
+        std::vector<uint8_t> q8(ggml_nbytes(copy));
         for (int64_t r = 0; r < copy->ne[1]; r++) {
             const float* src = (const float*)t->data + r * n;
             if (t->type == GGML_TYPE_F16) {
                 ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data + r * n, f32.data(), n);
                 src = f32.data();
             }
-            uint8_t* dst = q8.get() + (size_t)r * row_size;
+            uint8_t* dst = q8.data() + (size_t)r * row_size;
             if (simd)
                 simd(src, dst, n);
             else
                 ggml_quantize_chunk(GGML_TYPE_Q8_0, src, dst, 0, 1, n, nullptr);
         }
-        ggml_backend_tensor_set(copy, q8.get(), 0, ggml_nbytes(copy));
+        ggml_backend_tensor_set(copy, q8.data(), 0, ggml_nbytes(copy));
     });
     for (const Job& j : jobs)
         *j.slot = j.copy;

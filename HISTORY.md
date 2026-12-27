@@ -1,3 +1,18 @@
+## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
+
+Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table
+of all pairs of frames, 3.2 GB for 290 s, which the attention for CPUs does not have any more. Measured with
+`parakeet-tdt-0.6b-v3-q4_k`, whole process, one pass:
+
+| Audio | graph with the table | attention for CPUs |
+|---|---:|---:|
+| 60 s | 1390 MB | 648 MB |
+| 120 s | 2220 MB | 742 MB |
+| 290 s | 4574 MB | 1002 MB |
+
+On CPUs it now counts 0.15 MB per frame, so a machine with 4 GB free reads 290 s in one pass instead of in windows of 30 s. GPUs and
+`CRISPASR_PARAKEET_MEM_COEFF` are unchanged; so is the limit that refuses a pass larger than the memory.
+
 ## 2026-12-27 — Dolphin and X-ASR a third to twice as fast on a CPU
 
 11 and 13 s of speech, 4 vCPUs (2 cores) with AVX-512 and AMX, best of two or three:

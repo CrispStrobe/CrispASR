@@ -1205,18 +1205,15 @@ static std::vector<float> parakeet_encode_mel(parakeet_context* ctx, const float
     // streamed windows before reaching this last line of defence.
     const int sub = std::max(1, (int)ctx->model.hparams.subsampling_factor);
     const int T_est = std::max(1, T_mel / sub);
-    const int H = std::max(1, (int)ctx->model.hparams.n_heads);
-    double coeff = 8.0;
-    if (const char* e = getenv("CRISPASR_PARAKEET_MEM_COEFF"))
-        coeff = atof(e);
+    const double estimate = parakeet_est_encoder_mb(ctx, T_est);
     double available = core_sys_mem::available_mb();
     if (const char* e = getenv("CRISPASR_PARAKEET_AVAILABLE_MB"))
         available = atof(e); // deterministic CI/live-test override
-    if (!parakeet_encoder_fits_available_memory(T_est, H, available, coeff)) {
+    if (!parakeet_estimate_fits_available_memory(estimate, available)) {
         fprintf(stderr,
                 "crispasr[parakeet]: refusing encoder graph: est %.0f MiB exceeds safe share of %.0f MiB "
-                "available (T=%d, H=%d); use streamed/chunked orchestration\n",
-                parakeet_est_singlepass_peak_mb(T_est, H, coeff), available, T_est, H);
+                "available (T=%d); use streamed/chunked orchestration\n",
+                estimate, available, T_est);
         return {};
     }
 
@@ -4663,6 +4660,17 @@ extern "C" int parakeet_est_enc_frames(struct parakeet_context* ctx, int n_sampl
     const int hop = (int)hp.hop_length > 0 ? (int)hp.hop_length : 160;
     const int sub = (int)hp.subsampling_factor > 0 ? (int)hp.subsampling_factor : 8;
     return (n_samples / hop) / sub;
+}
+
+extern "C" double parakeet_est_encoder_mb(struct parakeet_context* ctx, int T_enc) {
+    if (!ctx)
+        return 0.0;
+    const auto& hp = ctx->model.hparams;
+    const char* coeff = getenv("CRISPASR_PARAKEET_MEM_COEFF");
+    if (!coeff && ctx->params.use_flash && !core_conformer::fc_no_flash() && core_conformer::fc_cpu_ops(ctx->backend))
+        return parakeet_est_cpu_attention_peak_mb(T_enc, (int)hp.d_model,
+                                                  hp.att_context_left >= 0 && hp.att_context_right >= 0);
+    return parakeet_est_singlepass_peak_mb(T_enc, std::max(1, (int)hp.n_heads), coeff ? atof(coeff) : 8.0);
 }
 
 extern "C" const char* parakeet_token_to_str(struct parakeet_context* ctx, int id) {
