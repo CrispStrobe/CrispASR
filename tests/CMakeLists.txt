@@ -29,6 +29,16 @@ target_link_libraries(test-cpu-rope PRIVATE crispasr-core)
 add_test(NAME cpu-rope COMMAND test-cpu-rope)
 set_tests_properties(cpu-rope PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-one-column test-cpu-one-column.cpp)
+target_link_libraries(test-cpu-one-column PRIVATE crispasr-core)
+add_test(NAME cpu-one-column COMMAND test-cpu-one-column)
+set_tests_properties(cpu-one-column PROPERTIES LABELS "unit")
+
+add_executable(test-cpu-conv-stem test-cpu-conv-stem.cpp)
+target_link_libraries(test-cpu-conv-stem PRIVATE crispasr-core)
+add_test(NAME cpu-conv-stem COMMAND test-cpu-conv-stem)
+set_tests_properties(cpu-conv-stem PROPERTIES LABELS "unit")
+
 add_executable(test-amx-mul-mat test-amx-mul-mat.cpp)
 target_link_libraries(test-amx-mul-mat PRIVATE crispasr-core)
 add_test(NAME amx-mul-mat COMMAND test-amx-mul-mat)
@@ -7196,6 +7206,14 @@ add_test(NAME test-thread-local
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_thread_local.py
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 set_tests_properties(test-thread-local PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
+# CrispEmbed builds crisp_audio, crisp_punc, crisp_lid and crisp_truecase against its own src/core.
+add_test(NAME test-shared-lib-headers
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shared_lib_headers.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-shared-lib-headers PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 

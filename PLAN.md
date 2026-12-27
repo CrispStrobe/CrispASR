@@ -191,8 +191,10 @@ In this order. Other lanes stay with the sessions that hold them.
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
   (HISTORY, 2026-12-26). Nemotron: no difference. Tried, stays off: MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
-  5.9–6.3 s, 0.2 GB more). AMX got faster on 26 December, so measure Qwen3-ASR and
-  MOSS-TTS-Local with it once more. For each model: only weights that are the first operand of
+  5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). Measure
+  MOSS-TTS-Local with AMX once more. ggml now reads weights ahead (HISTORY, 2026-12-27), which helps
+  plain weights more than packed ones, so the choices made before may have changed. OuteTTS: plain and
+  packed are equally fast now. For each model: only weights that are the first operand of
   a matrix product, `CPU_REPACK` against AMX on a short and a long input in turns, peak
   memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
   rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
@@ -450,8 +452,7 @@ No external draft weights are included or fetched.
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
 - [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
-- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  RoPE and MinGW fixes.
+- [x] ggml PR 15 (RoPE and MinGW fixes, the commit the pin names) is in `crispstrobe-ops`.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -490,6 +491,14 @@ No external draft weights are included or fetched.
      Packing the activations into whole tiles saved 11 to 17% in a test of the kernel alone,
      but nothing in the encoder (12 clips, 8 pairs: 1.025x by medians, 0.987x by minima),
      so it was dropped. Faster would need another weight format, with other bits.
+     Tried that as a prototype of the largest product (768x2304, 4 threads): weights as BF16
+     on AMX take about 0.8 of the time for 50 to 289 frames, but 1.4 times as long for 7 rows,
+     which is what decoding uses, and twice the memory. Error 0.2% of the result. Not built in.
+- [x] ggml on x86 reads weights ahead in products with one column: Qwen3-ASR 1.4x per token,
+  same bits (HISTORY, 2026-12-27).
+- [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Open: Higgs STT
+  and Index Echo use the same code but were not run, and nothing was measured on ARM.
+- [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
