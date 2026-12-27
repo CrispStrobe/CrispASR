@@ -30,6 +30,7 @@
 // follows — it did, and Windows built without it. MSVC caught that;
 // Clang and GCC did not, because they happened to reach the header
 // transitively.
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
 
 #if defined(_WIN32)
@@ -1328,6 +1329,28 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
     return bufts;
 }
 
+// ggml's own logger prints every level, and packing writes a debug line per tensor, hundreds for one model. While the
+// application has set no logger, those lines are dropped. CRISPASR_GGML_DEBUG=1 keeps them.
+static ggml_log_callback current_ggml_logger() {
+    ggml_log_callback logger = nullptr;
+    void* user = nullptr;
+    ggml_log_get(&logger, &user);
+    return logger;
+}
+static const ggml_log_callback g_ggml_default_logger = current_ggml_logger();
+
+static bool drop_ggml_debug_lines() {
+    if (core_env::on("CRISPASR_GGML_DEBUG") || current_ggml_logger() != g_ggml_default_logger)
+        return false;
+    ggml_log_set(
+        [](ggml_log_level level, const char* text, void*) {
+            if (level != GGML_LOG_LEVEL_DEBUG)
+                std::fputs(text, stderr);
+        },
+        nullptr);
+    return true;
+}
+
 // Pick the extra buffer type to use.
 //
 // ⚠ NOT v[0]. The CPU device can offer more than one extra buffer type, and
@@ -1343,6 +1366,8 @@ static const std::vector<ggml_backend_buffer_type_t>& cpu_extra_bufts() {
 //
 // So select by name, and let the name be overridden for A/B work.
 static ggml_backend_buffer_type_t repack_buft(bool prefer_amx) {
+    static const bool quiet = drop_ggml_debug_lines();
+    (void)quiet;
     const auto find = [](const char* name) -> ggml_backend_buffer_type_t {
         for (auto* b : cpu_extra_bufts()) {
             const char* n = ggml_backend_buft_name(b);

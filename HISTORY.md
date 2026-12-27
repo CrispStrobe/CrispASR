@@ -1,3 +1,24 @@
+## 2026-12-27 — Qwen3-TTS: a reference voice is read in 0.27 instead of 0.70 s
+
+Reading the reference before cloning, 4 vCPUs with AVX-512 and AMX, 0.6B Q4_K:
+
+| reference | before | now |
+|---|---:|---:|
+| 5.6 s | 0.70 s | 0.27 s |
+| 28 s | 2.7 s | 1.0 s |
+
+The whole command for a sentence of 2.8 s with the short reference: 3.2 and 2.2 s.
+
+- The convolutions of the codec's encoder run on the shared tiles, and the search in the 16 codebooks is `core/rvq.h`, on all
+  threads. `CRISPASR_PACKED_CONV=0` and `CRISPASR_QWEN3_TTS_RVQ_FAST=0` go back.
+- Compared with the original encoder (transformers 4.57.3): 10 of 1,120 and 81 of 5,600 codes differ, none in the
+  first three codebooks: where two entries are nearly equally far away. With the loops before, 16 and 98 differed.
+- The configuration names an attention window of 250 frames (10 s). The version of transformers that qwen-tts requires does not
+  apply it, so neither does this encoder. With the window, 2,060 codes differed.
+- ggml wrote a debug line for each packed weight, 249 for this model. They are dropped unless the application has its own
+  logger or `CRISPASR_GGML_DEBUG=1` is set.
+- OpenVoice 2, measured: 6 s of speech in 1.3 s, most of it in the vocoder, which has the tiles. Nothing to do.
+
 ## 2026-12-27 — F5-TTS on a CPU: four times as fast with a Q8_0 file
 
 One sentence of 2.5 s and the spoken AI notice of 3 s with a reference voice of 5 s, 4 vCPUs with AVX-512 and AMX:

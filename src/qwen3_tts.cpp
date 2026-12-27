@@ -74,11 +74,14 @@
 #include "core/conv.h"
 #include "core/cpu_conv1d_op.h"
 #include "core/cpu_depthwise_conv1d.h"
+#include "core/cpu_elu.h"
+#include "core/cpu_gemm.h"
 #include "core/cpu_snake.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/sched_prof.h"
 #include "core/mel.h"
+#include "core/rvq.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 #include "ggml-alloc.h"
@@ -5087,12 +5090,45 @@ static ggml_tensor* cenc_resblk(ggml_context* ctx, ggml_tensor* x, const g3t_cen
     return ggml_add(ctx, x, h); // skip connection uses original x
 }
 
+// The SEANet encoder on a CPU, with tiled convolutions on frames of channels: [T, 1] → [T/960, 512]. As in cenc_conv1d,
+// zeros in front, and behind up to a multiple of the stride.
+static ggml_tensor* build_cenc_seanet_cpu(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs,
+                                          const g3t_cenc_seanet& se, ggml_tensor* pcm, ggml_cgraph* checkpoints) {
+    static const int strides[] = {4, 5, 6, 8};
+    auto checkpoint = [&](ggml_tensor* x, const char* name) {
+        if (!checkpoints)
+            return;
+        ggml_tensor* dump = ggml_cont(ctx, x);
+        ggml_set_name(dump, name);
+        ggml_set_output(dump);
+        ggml_build_forward_expand(checkpoints, dump);
+    };
+    auto conv = [&](ggml_tensor* x, const g3t_cenc_conv& c, int stride) {
+        const int missing = (int)((stride - x->ne[1] % stride) % stride);
+        if (missing)
+            x = ggml_pad(ctx, x, 0, missing, 0, 0);
+        return convs.conv1d_streaming(ctx, x, c.w, c.b, stride);
+    };
+    ggml_tensor* x = conv(ggml_reshape_2d(ctx, pcm, 1, pcm->ne[0]), se.init, 1);
+    checkpoint(x, "cenc_se_init");
+    for (int i = 0; i < 4; i++) {
+        ggml_tensor* h = conv(core_cpu_elu::elu(ctx, x), se.resblk[i].shortcut, 1);
+        h = conv(core_cpu_elu::elu(ctx, h), se.resblk[i].expand, 1);
+        x = conv(core_cpu_elu::elu(ctx, ggml_add(ctx, x, h)), se.ds[i], strides[i]);
+        checkpoint(x, ("cenc_se_s" + std::to_string(i)).c_str());
+    }
+    x = conv(core_cpu_elu::elu(ctx, x), se.final, 1);
+    return ggml_cont(ctx, ggml_transpose(ctx, x));
+}
+
 // Full SEANet encoder: audio [1, T] → features [T/960, 512].
 // Input: pcm in [T_audio, 1] format (1-channel raw PCM).
 // graph parameter: if non-null, intra-SEANet checkpoints are added to the
 // graph as outputs (cenc_se_init, cenc_se_stride{0..3}, cenc_se_final).
-static ggml_tensor* build_cenc_seanet(ggml_context* ctx, const g3t_cenc_seanet& se, ggml_tensor* pcm,
-                                      ggml_cgraph* graph_for_checkpoints = nullptr) {
+static ggml_tensor* build_cenc_seanet(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, const g3t_cenc_seanet& se,
+                                      ggml_tensor* pcm, ggml_cgraph* graph_for_checkpoints = nullptr) {
+    if (convs.usable())
+        return build_cenc_seanet_cpu(ctx, convs, se, pcm, graph_for_checkpoints);
     static const int strides[] = {4, 5, 6, 8};
     ggml_tensor* x = pcm;                // [T, 1]
     x = cenc_conv1d(ctx, x, se.init, 1); // → [T, 64]
@@ -5123,7 +5159,7 @@ static ggml_tensor* build_cenc_seanet(ggml_context* ctx, const g3t_cenc_seanet& 
 // Encoder transformer (8L): [d,T] channels-first so ggml_norm normalizes over d.
 // Input: [T_enc, 512] from SEANet → converts to [512, T] internally.
 // Output: [T_enc, 512] (back-converted).
-// Mimi's encoder transformer uses CAUSAL attention with sliding window=250.
+// Mimi's encoder transformer uses CAUSAL attention.
 // pos_in: optional i32 [T] tensor of ABSOLUTE positions (for chunked encoding).
 //         When null, positions 0..T-1 are derived from ggml_arange (full-sequence path).
 static ggml_tensor* build_cenc_transformer(ggml_context* ctx, const std::vector<g3t_cenc_xfmr_layer>& layers,
@@ -5132,21 +5168,20 @@ static ggml_tensor* build_cenc_transformer(ggml_context* ctx, const std::vector<
     x = ggml_cont(ctx, ggml_transpose(ctx, x)); // [d=512, T]
 
     const int n_heads = 8, head_dim = 64;
-    const int sliding_window = 250;
     const float attn_scale = 1.0f / std::sqrt((float)head_dim);
     const int T = (int)x->ne[1];
     const int d = (int)x->ne[0]; // 512
 
     ggml_tensor* pos = pos_in ? pos_in : ggml_cast(ctx, ggml_arange(ctx, 0.0f, (float)T, 1.0f), GGML_TYPE_I32);
 
-    // Causal sliding-window mask [T, T] F16 — set as input, filled at compute.
+    // Causal mask [T, T] F16. No window of 250 frames, although the configuration has one: transformers 4.57.3, which
+    // qwen-tts requires, does not apply it (measured with 28 s: with a window 2060 of 5600 codes differ, without 81) — set as input, filled at compute.
     ggml_tensor* causal_mask = nullptr;
     if (T > 1) {
         causal_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, T, T);
         ggml_set_name(causal_mask, "cenc_mask");
         ggml_set_input(causal_mask);
     }
-    (void)sliding_window; // unused — encoder T is always < 250
 
     for (const auto& L : layers) {
         ggml_tensor* residual = x;
@@ -5230,8 +5265,8 @@ static ggml_cgraph* build_cenc_seanet_only_graph(qwen3_tts_context* c, int n_sam
     ggml_set_name(pcm, "pcm_input");
     ggml_set_input(pcm);
 
-    ggml_tensor* x = ggml_reshape_2d(ctx0, pcm, n_samples, 1); // [T, 1]
-    x = build_cenc_seanet(ctx0, c->cenc.seanet, x);            // → [T_enc, 512]
+    ggml_tensor* x = ggml_reshape_2d(ctx0, pcm, n_samples, 1);      // [T, 1]
+    x = build_cenc_seanet(ctx0, c->codec.convs, c->cenc.seanet, x); // → [T_enc, 512]
     x = ggml_cont(ctx0, x);
     ggml_set_name(x, "cenc_seanet_out");
     ggml_set_output(x);
@@ -5422,8 +5457,8 @@ static ggml_cgraph* build_cenc_graph(qwen3_tts_context* c, int n_samples) {
     ggml_set_input(pcm);
 
     // Reshape to [n_samples, 1] for conv1d (b=[T, IC])
-    ggml_tensor* x = ggml_reshape_2d(ctx0, pcm, n_samples, 1); // [T, IC=1]
-    x = build_cenc_seanet(ctx0, ce.seanet, x, gf);             // intra-SEANet checkpoints attached to gf
+    ggml_tensor* x = ggml_reshape_2d(ctx0, pcm, n_samples, 1);     // [T, IC=1]
+    x = build_cenc_seanet(ctx0, c->codec.convs, ce.seanet, x, gf); // intra-SEANet checkpoints attached to gf
     // For diff harness: transpose to [C, T_enc] = ne=[512, T_enc] so the flat
     // memory layout matches Python's (T_enc, 512) numpy stored to GGUF.
     {
@@ -5468,6 +5503,8 @@ static ggml_cgraph* build_cenc_graph(qwen3_tts_context* c, int n_samples) {
 // Apply k=1 conv weight as matrix multiply on [IC, T] → [OC, T].
 // FIXED: Expects x as [T, IC] row-major, outputs out as [T, OC] row-major.
 static void cpu_k1_proj(const float* x, int T, const float* w, int IC, int OC, float* out) {
+    if (core_cpu_gemm::available())
+        return core_cpu_gemm::run(false, true, T, OC, IC, 1.0f, x, IC, w, IC, out, OC, 0);
     for (int t = 0; t < T; t++) {
         for (int co = 0; co < OC; co++) {
             float s = 0.0f;
@@ -5503,6 +5540,22 @@ static void rvq_nearest_neighbor(const float* x, int T, const float* cb, int n_c
     }
 }
 
+// The same residual search for `n` codebooks on all threads: codes [T, 16], from column `first`. False if it cannot.
+static bool rvq_encode_shared(const float* x, int T, const g3t_cenc_rvq_cb* cbs, int n, int n_cb, int cdim, int first,
+                              int n_threads, std::vector<int32_t>& out_codes) {
+    std::vector<const float*> embeds;
+    for (int q = 0; q < n; q++)
+        embeds.push_back(cbs[q].data.data());
+    const std::vector<int> sizes((size_t)n, n_cb);
+    std::vector<std::vector<int32_t>> codes;
+    if (!core_rvq::encode_euclidean_per_stage(x, T, cdim, embeds.data(), sizes.data(), n, codes, n_threads))
+        return false;
+    for (int q = 0; q < n; q++)
+        for (int t = 0; t < T; t++)
+            out_codes[(size_t)t * 16 + first + q] = codes[q][t];
+    return true;
+}
+
 // Subtract quantized entries from residual: residual -= cb[codes[t]] for each t.
 // FIXED: Expects residual as [T, cdim] row-major.
 static void rvq_subtract(float* residual, int T, const float* cb, int cdim, const std::vector<int32_t>& codes) {
@@ -5534,15 +5587,21 @@ static bool cenc_rvq_encode(qwen3_tts_context* c, const float* emb, int T, std::
     // Step 1: Semantic branch (1 codebook).
     std::vector<float> z_sem((size_t)cdim * T);
     cpu_k1_proj(emb, T, sem_in.data(), dim, cdim, z_sem.data());
+    // CRISPASR_QWEN3_TTS_RVQ_FAST=0: the loops, which sum the squared differences
+    const bool shared = env_bool_default("CRISPASR_QWEN3_TTS_RVQ_FAST", true);
     std::vector<int32_t> sem_codes;
-    rvq_nearest_neighbor(z_sem.data(), T, ce.sem_cb.data.data(), n_cb, cdim, sem_codes);
-    for (int t = 0; t < T; t++) {
-        out_codes[(size_t)t * n_q + 0] = sem_codes[t];
+    if (!shared || !rvq_encode_shared(z_sem.data(), T, &ce.sem_cb, 1, n_cb, cdim, 0, c->n_threads, out_codes)) {
+        rvq_nearest_neighbor(z_sem.data(), T, ce.sem_cb.data.data(), n_cb, cdim, sem_codes);
+        for (int t = 0; t < T; t++) {
+            out_codes[(size_t)t * n_q + 0] = sem_codes[t];
+        }
     }
 
     // Step 2: Acoustic branch (15 residual codebooks in 256-dim space).
     std::vector<float> z_ac((size_t)cdim * T);
     cpu_k1_proj(emb, T, ac_in.data(), dim, cdim, z_ac.data());
+    if (shared && rvq_encode_shared(z_ac.data(), T, ce.ac_cb, 15, n_cb, cdim, 1, c->n_threads, out_codes))
+        return true;
     for (int q = 0; q < 15; q++) {
         std::vector<int32_t> ac_codes_q;
         rvq_nearest_neighbor(z_ac.data(), T, ce.ac_cb[q].data.data(), n_cb, cdim, ac_codes_q);
@@ -5601,7 +5660,7 @@ static bool run_cenc(qwen3_tts_context* c, const float* audio, int n_samples, st
             ggml_backend_tensor_set(mask_t, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
         }
     }
-    if (ggml_backend_sched_graph_compute(cenc_sched(c), gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(cenc_sched(c), gf, "qwen3-tts codec encoder") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "qwen3_tts: cenc: compute failed\n");
         return false;
     }
