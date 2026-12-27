@@ -1958,8 +1958,13 @@ static bool dots_fm_cached_step(dots_tts_context* ctx, dots_fm_cache& cache, int
         ggml_set_input(t);
         return t;
     };
+    // The rows of both arms in one product: ggml would take the arms one after the other, a fifth slower.
+    auto product = [&](ggml_tensor* w, ggml_tensor* x) {
+        ggml_tensor* y = ggml_mul_mat(ctx0, w, ggml_reshape_2d(ctx0, x, x->ne[0], ggml_nrows(x)));
+        return ggml_reshape_4d(ctx0, y, y->ne[0], x->ne[1], x->ne[2], x->ne[3]);
+    };
     auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
-        x = ggml_mul_mat(ctx0, w, x);
+        x = product(w, x);
         return b ? ggml_add(ctx0, x, b) : x;
     };
     ggml_tensor* known_in = input(GGML_TYPE_F32, D, known, arms);
@@ -1980,7 +1985,7 @@ static bool dots_fm_cached_step(dots_tts_context* ctx, dots_fm_cache& cache, int
         const auto& B = dit.blocks[il];
         const int m = 6 * il; // shift, scale and gate of the attention, then of the FFN
         ggml_tensor* x = core_adaln::apply_norm_modulation(ctx0, cur, chunk(m + 1), chunk(m));
-        auto heads = [&](ggml_tensor* w) { return ggml_reshape_4d(ctx0, ggml_mul_mat(ctx0, w, x), hd, nh, T, arms); };
+        auto heads = [&](ggml_tensor* w) { return ggml_reshape_4d(ctx0, product(w, x), hd, nh, T, arms); };
         auto rope = [&](ggml_tensor* t) {
             return ggml_rope_ext(ctx0, t, pos_in, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, dit.rope_theta, 1.0f, 0.0f, 1.0f,
                                  0.0f, 0.0f);
