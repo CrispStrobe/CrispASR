@@ -223,7 +223,7 @@ In this order. Other lanes stay with the sessions that hold them.
   of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
   packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. Open: KugelAudio (its smallest file has several GB).
   **DoD:** time before and after, samples compared, for each.
-- [ ] **CPU06 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
+- [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
   slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of
   3.5 s, with the same samples. A small change to `ggml_graph_compute_thread()` in the ggml fork; tested locally, not pushed.
