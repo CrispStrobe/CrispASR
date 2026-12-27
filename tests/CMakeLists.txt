@@ -5951,6 +5951,15 @@ catch_discover_tests(test-cpu-elu
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-windowed-attention — core/windowed_attention.h against a full mask ─────────────────────
+add_executable(test-windowed-attention test-windowed-attention.cpp)
+target_include_directories(test-windowed-attention PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-windowed-attention PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-windowed-attention
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-mish — core/cpu_mish.h against its definition ─────────────────────
 add_executable(test-cpu-mish test-cpu-mish.cpp)
 target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)

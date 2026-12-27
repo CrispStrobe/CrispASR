@@ -17,10 +17,14 @@
 
 #include "core/attention.h"
 #include "core/beam_decode.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_elu.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
-#include "core/rvq.h"              // §176l: shared Euclidean RVQ encode
+#include "core/windowed_attention.h"
+#include "core/rvq.h" // §176l: shared Euclidean RVQ encode
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -251,6 +255,7 @@ struct kyutai_stt_context {
     ggml_backend_t backend_cpu = nullptr;
     ggml_backend_sched_t sched = nullptr;
     std::vector<uint8_t> compute_meta;
+    core_cpu_conv1d::PackedConvs convs; // of the Mimi encoder, on CPUs
 
     // KV cache for LM (autoregressive decoding)
     ggml_context* kv_ctx = nullptr;
@@ -442,6 +447,7 @@ extern "C" struct kyutai_stt_context* kyutai_stt_init_from_file(const char* path
     }
     m.ctx = wl.ctx;
     m.buf = wl.buf;
+    sctx->convs.on_cpu = core_cpu_backend::is_cpu(sctx->backend);
     auto& ts = wl.tensors;
 
     auto get = [&](const char* name) -> ggml_tensor* {
@@ -678,9 +684,25 @@ static ggml_tensor* build_seanet_encoder(ggml_context* ctx, const seanet_encoder
     return x; // [mimi_dim=512, T_enc]
 }
 
+// The same on the CPU, with [channels, T] activations throughout.
+static ggml_tensor* build_seanet_encoder_cpu(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs,
+                                             const seanet_encoder& se, ggml_tensor* pcm) {
+    static const int strides[] = {4, 5, 6, 8};
+    auto conv = [&](ggml_tensor* x, const seanet_conv& c, int stride) {
+        return convs.conv1d_streaming(ctx, x, c.w, c.b, stride);
+    };
+    ggml_tensor* x = conv(ggml_reshape_2d(ctx, pcm, 1, ggml_nelements(pcm)), se.conv_init, 1);
+    for (int i = 0; i < 4; i++) {
+        ggml_tensor* h = conv(core_cpu_elu::elu(ctx, x), se.resblock[i].shortcut, 1);
+        h = conv(core_cpu_elu::elu(ctx, h), se.resblock[i].expand, 1);
+        x = conv(core_cpu_elu::elu(ctx, ggml_add(ctx, x, h)), se.conv_stride[i], strides[i]);
+    }
+    return conv(core_cpu_elu::elu(ctx, x), se.conv_final, 1);
+}
+
 // Run Mimi encoder transformer (8 layers): [mimi_dim, T] → [mimi_dim, T]
 static ggml_tensor* build_mimi_transformer(ggml_context* ctx, const std::vector<mimi_enc_layer>& layers, ggml_tensor* x,
-                                           int n_heads, int head_dim) {
+                                           int n_heads, int head_dim, int window, bool blocks) {
     int T = (int)x->ne[1];
     int dim = (int)x->ne[0]; // 512
 
@@ -694,9 +716,13 @@ static ggml_tensor* build_mimi_transformer(ggml_context* ctx, const std::vector<
     // Filled by the caller after alloc.
     ggml_tensor* attn_mask = nullptr;
     if (!std::getenv("CRISPASR_MIMI_NONCAUSAL")) {
-        attn_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, T, T); // [Lk, Lq]
+        if (blocks) {
+            attn_mask = core_windowed_attention::new_mask(ctx, T, window);
+        } else {
+            attn_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, T, T); // [Lk, Lq]
+            ggml_set_input(attn_mask);
+        }
         ggml_set_name(attn_mask, "mimi_causal_mask");
-        ggml_set_input(attn_mask);
     }
 
     // Build position indices for RoPE
@@ -743,9 +769,14 @@ static ggml_tensor* build_mimi_transformer(ggml_context* ctx, const std::vector<
 
         // Flash attention — non-causal by default; causal+windowed if the mask
         // was built (CRISPASR_MIMI_CAUSAL).
-        ggml_tensor* attn = ggml_flash_attn_ext(ctx, Q, K, V, attn_mask, 1.0f / sqrtf((float)head_dim), 0.0f, 0.0f);
-        // attn is [head_dim, T, n_heads] → reshape to [dim, T]
-        attn = ggml_reshape_2d(ctx, attn, dim, T);
+        const float scale = 1.0f / sqrtf((float)head_dim);
+        ggml_tensor* attn;
+        if (attn_mask && blocks) {
+            attn = core_windowed_attention::attention(ctx, Q, K, V, attn_mask, scale);
+        } else {
+            attn = ggml_flash_attn_ext(ctx, Q, K, V, attn_mask, scale, 0.0f, 0.0f);
+            attn = ggml_reshape_2d(ctx, attn, dim, T); // [head_dim, n_heads, T] → [dim, T]
+        }
 
         // Output projection
         attn = ggml_mul_mat(ctx, L.attn_out_w, attn);
@@ -814,15 +845,9 @@ static void rvq_encode_group(kyutai_stt_context* sctx, ggml_tensor* x_projected,
         }
     }
 
-    // §176l: route the RVQ argmin through the shared core_rvq helper (the
-    // 2·x·E−‖E‖² shootout, proven code-identical to the scalar loop below in
-    // test-core-rvq). Gated CRISPASR_KYUTAI_RVQ_FAST (default OFF until the
-    // emitted codes are confirmed byte-identical on a real Kyutai model). Needs
-    // all codebooks to share cdim; any mismatch falls through to the scalar path.
-    static const bool kyutai_rvq_fast = [] {
-        const char* e = std::getenv("CRISPASR_KYUTAI_RVQ_FAST");
-        return e && e[0] == '1';
-    }();
+    // The shared search (core/rvq.h, 2·x·E−‖E‖² on all threads). CRISPASR_KYUTAI_RVQ_FAST=0 takes the loops below,
+    // which sum the squared differences. Needs all codebooks to share cdim.
+    static const bool kyutai_rvq_fast = !core_env::explicitly_off("CRISPASR_KYUTAI_RVQ_FAST");
     if (kyutai_rvq_fast) {
         std::vector<std::vector<float>> cbdata((size_t)n_codebooks);
         std::vector<const float*> embeds((size_t)n_codebooks);
@@ -841,11 +866,12 @@ static void rvq_encode_group(kyutai_stt_context* sctx, ggml_tensor* x_projected,
             embeds[q] = cbdata[q].data();
             sizes[q] = num_codes;
         }
+        std::vector<std::vector<int32_t>> codes; // of this group: out_codes may hold the one before
         if (uniform && core_rvq::encode_euclidean_per_stage(residual.data(), T, cdim, embeds.data(), sizes.data(),
-                                                            n_codebooks, out_codes, sctx->n_threads)) {
+                                                            n_codebooks, codes, sctx->n_threads)) {
+            out_codes.insert(out_codes.end(), codes.begin(), codes.end());
             return;
         }
-        out_codes.clear(); // partial fill on fallthrough — scalar path repopulates
     }
 
     for (int q = 0; q < n_codebooks; q++) {
@@ -920,9 +946,13 @@ static bool mimi_encode(kyutai_stt_context* sctx, const float* pcm_24k, int n_sa
         ggml_set_name(pcm, "pcm_input");
         ggml_set_input(pcm);
 
-        ggml_tensor* enc = build_seanet_encoder(ctx0, m.seanet, pcm);
+        const bool on_cpu = core_cpu_backend::is_cpu(sctx->backend);
+        auto& convs = sctx->convs;
+        ggml_tensor* enc = convs.usable() ? build_seanet_encoder_cpu(ctx0, convs, m.seanet, pcm)
+                                          : build_seanet_encoder(ctx0, m.seanet, pcm);
         ggml_set_name(enc, "seanet_out");
-        enc = build_mimi_transformer(ctx0, m.mimi_layers, enc, hp.mimi_num_heads, hp.mimi_head_dim);
+        enc = build_mimi_transformer(ctx0, m.mimi_layers, enc, hp.mimi_num_heads, hp.mimi_head_dim, hp.mimi_context,
+                                     on_cpu && hp.mimi_context > 0);
         ggml_set_name(enc, "enc_transformer_out");
         enc = ggml_cont(ctx0, ggml_transpose(ctx0, enc));
         enc = conv1d_fwd(ctx0, m.downsample, enc, 2);
@@ -953,7 +983,10 @@ static bool mimi_encode(kyutai_stt_context* sctx, const float* pcm_24k, int n_sa
 
     // Fill the optional Mimi causal+sliding-window mask (CRISPASR_MIMI_CAUSAL).
     // attend iff key k <= query q AND (q - k) < mimi_context. F16, [Lk, Lq].
-    if (ggml_tensor* mimi_mask = ggml_graph_get_tensor(gf, "mimi_causal_mask")) {
+    ggml_tensor* mimi_mask = ggml_graph_get_tensor(gf, "mimi_causal_mask");
+    if (mimi_mask && core_cpu_backend::is_cpu(sctx->backend) && hp.mimi_context > 0) {
+        core_windowed_attention::set_mask(mimi_mask, hp.mimi_context);
+    } else if (mimi_mask) {
         const int Tm = (int)mimi_mask->ne[1];
         const int window = hp.mimi_context > 0 ? hp.mimi_context : Tm;
         std::vector<ggml_fp16_t> md((size_t)Tm * Tm, ggml_fp32_to_fp16(0.0f));

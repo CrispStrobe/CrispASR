@@ -33,6 +33,7 @@
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
 #include "core/sentencepiece.h"
+#include "core/windowed_attention.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 #include "../examples/json.hpp"
@@ -1913,69 +1914,9 @@ static ggml_tensor* pocket_convtr1d_causal(ggml_context* ctx, ggml_tensor* x, gg
     return out;
 }
 
-// The same for (C, T) activations on the CPU: core/cpu_conv1d_op.h, or ggml's operations between two transpositions.
-static ggml_tensor* pocket_conv1d_cf(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
-                                     ggml_tensor* w, ggml_tensor* b, int stride, int dilation = 1) {
-    const int pad_left = ((int)w->ne[0] - 1) * dilation + 1 - stride;
-    ggml_tensor* y = nullptr;
-    if (stride == 1)
-        y = convs.conv1d_causal(ctx, x, w, b, dilation);
-    else if (dilation == 1)
-        y = convs.conv1d_strided(ctx, pad_left > 0 ? ggml_pad_ext(ctx, x, 0, 0, pad_left, 0, 0, 0, 0, 0) : x, w, b,
-                                 stride);
-    if (y)
-        return y;
-    y = pocket_conv1d_causal(ctx, ggml_cont(ctx, ggml_transpose(ctx, x)), w, b, stride, dilation);
-    return ggml_cont(ctx, ggml_transpose(ctx, y));
-}
-
-// Queries per block of the attention below. More than the context, so that a block's keys start in the block before.
-static int pocket_mimi_block(const pocket_tts_mimi_hp& mi) {
-    return (int)mi.xfmr_context + 6;
-}
-
-// Mask of one block: `block` queries, and as keys the context - 1 frames before them and the block itself.
-static ggml_tensor* pocket_mimi_block_mask(ggml_context* ctx, const pocket_tts_mimi_hp& mi) {
-    const int block = pocket_mimi_block(mi);
-    ggml_tensor* mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, (int)mi.xfmr_context - 1 + block, block);
-    ggml_set_name(mask, "block_mask");
-    ggml_set_input(mask);
-    return mask;
-}
-
-static void pocket_mimi_set_block_mask(ggml_tensor* mask, const pocket_tts_mimi_hp& mi) {
-    std::vector<ggml_fp16_t> data((size_t)ggml_nelements(mask), ggml_fp32_to_fp16(-INFINITY));
-    for (int64_t query = 0; query < mask->ne[1]; query++)
-        std::fill_n(data.begin() + query * mask->ne[0] + query, mi.xfmr_context, ggml_fp32_to_fp16(0.0f));
-    ggml_backend_tensor_set(mask, data.data(), 0, ggml_nbytes(mask));
-}
-
-// Attention of T frames to the last `context` ones, in blocks: with one T x T mask nearly all scores are thrown away.
-// q, k, v: (head_dim, T, heads); returns (head_dim * heads, T).
-static ggml_tensor* pocket_mimi_block_attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v,
-                                                ggml_tensor* mask, float scale) {
-    const int64_t T = q->ne[1], block = mask->ne[1], before = mask->ne[0] - block;
-    ggml_tensor* out = nullptr;
-    for (int64_t start = 0; start < T; start += block) {
-        const int64_t n = std::min(block, T - start), first = std::max<int64_t>(0, start - before);
-        const int64_t keys = start + n - first, skip = before - (start - first);
-        auto frames = [&](ggml_tensor* t, int64_t from, int64_t count) {
-            return ggml_view_3d(ctx, t, t->ne[0], count, t->ne[2], t->nb[1], t->nb[2], from * t->nb[1]);
-        };
-        ggml_tensor* m = mask;
-        if (n != block || skip != 0)
-            m = ggml_cont(ctx, ggml_view_2d(ctx, mask, keys, n, mask->nb[1], skip * mask->nb[0]));
-        ggml_tensor* a = ggml_flash_attn_ext(ctx, frames(q, start, n), frames(k, first, keys), frames(v, first, keys),
-                                             m, scale, 0.0f, 0.0f);
-        a = ggml_reshape_2d(ctx, a, q->ne[0] * q->ne[2], n);
-        out = out ? ggml_concat(ctx, out, a, 1) : a;
-    }
-    return out;
-}
-
 // Transformer of the Mimi encoder or decoder: 2 layers, pre-norm LN, causal attention with limited context window,
 // LayerScale, GELU FFN, RoPE. x and the result are (D, T).
-// The mask is that of all frames (T, T), or of one block if `blocks`.
+// The mask is that of all frames (T, T), or if `blocks` that of core/windowed_attention.h.
 static ggml_tensor* build_pocket_mimi_xfmr(ggml_context* ctx, const pocket_tts_mimi_hp& mi,
                                            const std::vector<pocket_tts_transformer_layer>& layers,
                                            ggml_tensor* input_proj, ggml_tensor* output_proj, ggml_tensor* x,
@@ -2028,7 +1969,7 @@ static ggml_tensor* build_pocket_mimi_xfmr(ggml_context* ctx, const pocket_tts_m
         float scale = 1.0f / sqrtf((float)HD);
         ggml_tensor* attn;
         if (blocks) {
-            attn = pocket_mimi_block_attention(ctx, Q, K_t, V, mask, scale);
+            attn = core_windowed_attention::attention(ctx, Q, K_t, V, mask, scale);
         } else {
             attn = ggml_flash_attn_ext(ctx, Q, K_t, V, mask, scale, 0.0f, 0.0f);
             attn = ggml_reshape_2d(ctx, attn, D, T); // (HD, NH, T) -> (D, T)
@@ -2079,7 +2020,7 @@ static ggml_tensor* build_pocket_seanet_dec(ggml_context* ctx, const pocket_tts_
                                             core_cpu_conv1d::PackedConvs& convs) {
     const bool channels_first = convs.usable();
     auto conv = [&](ggml_tensor* t, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
-        return channels_first ? pocket_conv1d_cf(ctx, convs, t, w, b, 1, dilation)
+        return channels_first ? convs.conv1d_streaming(ctx, t, w, b, 1, dilation)
                               : pocket_conv1d_causal(ctx, t, w, b, 1, dilation);
     };
     auto elu = [&](ggml_tensor* t) { return channels_first ? core_cpu_elu::elu(ctx, t) : ggml_elu(ctx, t); };
@@ -2303,7 +2244,7 @@ static void mimi_decode_ggml(pocket_tts_context* pctx, const float* latent_seq, 
     const bool blocks = core_cpu_backend::is_cpu(pctx->backend);
     ggml_tensor* causal_mask;
     if (blocks) {
-        causal_mask = pocket_mimi_block_mask(ctx0, mi);
+        causal_mask = core_windowed_attention::new_mask(ctx0, T_xfmr, context_size);
     } else {
         causal_mask = ggml_new_tensor_2d(ctx0, GGML_TYPE_F16, T_xfmr, T_xfmr);
         ggml_set_name(causal_mask, "causal_mask");
@@ -2363,7 +2304,7 @@ static void mimi_decode_ggml(pocket_tts_context* pctx, const float* latent_seq, 
 
     // Set causal mask (context-limited causal: 0 = attend, -inf = block)
     if (blocks) {
-        pocket_mimi_set_block_mask(causal_mask, mi);
+        core_windowed_attention::set_mask(causal_mask, context_size);
     } else {
         ggml_tensor* mask_t = ggml_graph_get_tensor(gf, "causal_mask");
         std::vector<ggml_fp16_t> mask_data((size_t)T_xfmr * T_xfmr);
@@ -3062,7 +3003,7 @@ static void mimi_encode_ggml(pocket_tts_context* pctx, const float* pcm, int n_s
     const int n_padded = (n_samples + latent_hop - 1) / latent_hop * latent_hop;
     const int T = n_padded / (int)mi.hop_length();
 
-    const size_t graph_nodes = 1024 + 64 * (size_t)(T / pocket_mimi_block(mi) + 1);
+    const size_t graph_nodes = 1024;
     ggml_init_params gp = {ggml_tensor_overhead() * graph_nodes + ggml_graph_overhead_custom(graph_nodes, false),
                            nullptr, true};
     ggml_context* ctx0 = ggml_init(gp);
@@ -3072,29 +3013,29 @@ static void mimi_encode_ggml(pocket_tts_context* pctx, const float* pcm, int n_s
     ggml_set_input(inp);
     ggml_tensor* positions = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T);
     ggml_set_input(positions);
-    ggml_tensor* mask = pocket_mimi_block_mask(ctx0, mi);
+    ggml_tensor* mask = core_windowed_attention::new_mask(ctx0, T, mi.xfmr_context);
 
-    ggml_tensor* x = pocket_conv1d_cf(ctx0, convs, inp, se.initial_conv_w, se.initial_conv_b, 1);
+    ggml_tensor* x = convs.conv1d_streaming(ctx0, inp, se.initial_conv_w, se.initial_conv_b);
     for (size_t s = 0; s < se.stages.size(); s++) {
         const auto& stage = se.stages[s];
         int dilation = 1;
         for (const auto& rb : stage.resblocks) {
             if (rb.conv0_w && rb.conv1_w) {
                 ggml_tensor* h =
-                    pocket_conv1d_cf(ctx0, convs, core_cpu_elu::elu(ctx0, x), rb.conv0_w, rb.conv0_b, 1, dilation);
-                h = pocket_conv1d_cf(ctx0, convs, core_cpu_elu::elu(ctx0, h), rb.conv1_w, rb.conv1_b, 1);
+                    convs.conv1d_streaming(ctx0, core_cpu_elu::elu(ctx0, x), rb.conv0_w, rb.conv0_b, 1, dilation);
+                h = convs.conv1d_streaming(ctx0, core_cpu_elu::elu(ctx0, h), rb.conv1_w, rb.conv1_b);
                 x = ggml_add(ctx0, x, h);
             }
             dilation *= (int)mi.seanet_dilation_base;
         }
         x = core_cpu_elu::elu(ctx0, x);
         if (stage.conv_w) // the ratios of the decoder in reverse
-            x = pocket_conv1d_cf(ctx0, convs, x, stage.conv_w, stage.conv_b,
-                                 (int)mi.seanet_ratios[mi.seanet_ratios.size() - 1 - s]);
+            x = convs.conv1d_streaming(ctx0, x, stage.conv_w, stage.conv_b,
+                                       (int)mi.seanet_ratios[mi.seanet_ratios.size() - 1 - s]);
     }
     x = core_cpu_elu::elu(ctx0, x);
     if (se.final_conv_w)
-        x = pocket_conv1d_cf(ctx0, convs, x, se.final_conv_w, se.final_conv_b, 1);
+        x = convs.conv1d_streaming(ctx0, x, se.final_conv_w, se.final_conv_b);
 
     x = build_pocket_mimi_xfmr(ctx0, mi, m.enc_transformer_layers, m.enc_xfmr_input_proj, m.enc_xfmr_output_proj, x,
                                positions, mask, /*blocks=*/true);
@@ -3127,7 +3068,7 @@ static void mimi_encode_ggml(pocket_tts_context* pctx, const float* pcm, int n_s
             std::vector<int32_t> pos((size_t)T);
             std::iota(pos.begin(), pos.end(), 0);
             ggml_backend_tensor_set(positions, pos.data(), 0, ggml_nbytes(positions));
-            pocket_mimi_set_block_mask(mask, mi);
+            core_windowed_attention::set_mask(mask, mi.xfmr_context);
             ok = ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS;
         }
         if (ok && (*latent_out = (float*)malloc(ggml_nbytes(x)))) {

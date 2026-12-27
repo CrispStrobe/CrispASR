@@ -15,6 +15,27 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
   both. Whole models ran in Node only.
 
+## 2026-12-27 — Kyutai STT on a CPU: the Mimi encoder takes a third of the time
+
+Q4_K of the 1B model, 4 vCPUs with AVX-512 and AMX:
+
+| | before | after |
+|---|---|---|
+| Mimi encoder, 11 s of speech | 1.53 s | 0.58 s |
+| Mimi encoder, 44 s | 6.2 s | 1.9 s |
+| the whole command, 11 s | 5.6 s, 1115 MB | 4.8 s, 992 MB |
+| the whole command, 44 s | 21.4 s, 1660 MB | 18.5 s, 1250 MB |
+
+- A third of the gain is the convolutions on tiles (`CRISPASR_PACKED_CONV=0` keeps ggml's). After them the values agree within 3e-6.
+- The rest is the search for the nearest codebook entries. `CRISPASR_KYUTAI_RVQ_FAST=1` was an option that crashed: it dropped the
+  codes of the first codebook. Repaired, all 4,576 codes of the clip are those of the old loops, so it is the default now;
+  `=0` takes the loops.
+- `core/rvq.h` scores 32 codes at a time, with every sum in the old order and so the same bits: 6 times faster on one thread.
+  MiMo's tokenizer and OmniVoice use it too.
+- `core/windowed_attention.h`, shared with Pocket TTS: attention to the last 250 frames in blocks, not with a mask of all frames.
+- Transcripts of three clips: two are the same, in one the punctuation moved. The Q4_K transformer behind the convolutions turns
+  any tiny difference into 2.5 %: one step of 32,768 in every thousandth sample of the input does the same to the old code.
+
 ## 2026-12-27 — Pocket TTS on a CPU: a new voice and the decoder
 
 English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice cache off:
@@ -30,8 +51,8 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
   graph now. A voice is encoded once and then read from the cache, so this counts for its first use.
 - Encoder and decoder run on the tiles of `core/cpu_conv1d_op.h`. `core/cpu_elu.h`: ggml calls `expm1f()` for every element, on
   one thread.
-- The transformers see the last 250 frames only. On CPUs their attention goes in blocks of about that many frames, not with a mask
-  of all frames times all frames.
+- The transformers see the last 250 frames only. On CPUs their attention goes in blocks (`core/windowed_attention.h`), not with a
+  mask of all frames times all frames.
 - Against the plain loops (`CRISPASR_POCKET_MIMI_SCALAR=1`), with the F16 file: the voice's latents within 6e-4 (largest value 7.6).
   Decoded from the same latents, samples within 9 of 32,768. The latents feed a sampler, so the same seed gives other speech.
 - No gain, nothing changed: Chatterbox Q8_0, its flow on the tiles and the two guidance arms of its language model in one product.

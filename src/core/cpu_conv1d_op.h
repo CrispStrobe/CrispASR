@@ -69,6 +69,25 @@ public:
                               compute_strided, GGML_N_TASKS_MAX, conv);
     }
 
+    // Padded in front only, as in SEANet (Mimi, EnCodec) without look-ahead: (C_out, T / stride) if the stride divides
+    // T. Without tiles, ggml's operations.
+    ggml_tensor* conv1d_streaming(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride = 1,
+                                  int dilation = 1) {
+        const int pad = (int)(w->ne[0] - 1) * dilation + 1 - stride;
+        ggml_tensor* y = nullptr;
+        if (stride == 1)
+            y = conv1d_causal(g, x, w, b, dilation);
+        else if (dilation == 1)
+            y = conv1d_strided(g, pad > 0 ? ggml_pad_ext(g, x, 0, 0, pad, 0, 0, 0, 0, 0) : x, w, b, stride);
+        if (y)
+            return y;
+        x = ggml_cont(g, ggml_transpose(g, x));
+        if (pad > 0)
+            x = ggml_pad_ext(g, x, pad, 0, 0, 0, 0, 0, 0, 0);
+        y = ggml_cont(g, ggml_transpose(g, ggml_conv_1d(g, w, x, stride, 0, dilation)));
+        return b ? ggml_add(g, y, b) : y;
+    }
+
     // Whether conv_transpose_1d() can do it.
     bool can_transpose(const ggml_tensor* w, int stride) const {
         return on_cpu && enabled() && stride >= 1 && (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) &&
