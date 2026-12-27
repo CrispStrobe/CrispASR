@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <type_traits>
 #include <vector>
@@ -141,7 +142,8 @@ struct PackedConv1d {
 
     // Pack [OC][IC][K] into [OC_block][K][IC][lane] once at model load.
     bool reset(const float* weights_ocick, const float* bias_oc, int kernel_size, int n_input_channels,
-               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = best_isa()) {
+               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = best_isa(),
+               int n_threads = 1) {
         if (!weights_ocick || kernel_size <= 0 || n_input_channels <= 0 || n_output_channels <= 0 ||
             dilation_value <= 0 || left_padding_value < 0)
             return false;
@@ -160,20 +162,26 @@ struct PackedConv1d {
         if (bias_oc)
             std::memcpy(bias.data(), bias_oc, static_cast<std::size_t>(output_channels) * sizeof(float));
 
-        for (int oc = 0; oc < output_channels; oc += width) {
-            const int block = oc / width;
-            for (int k = 0; k < kernel; ++k) {
-                for (int ic = 0; ic < input_channels; ++ic) {
-                    float* dst =
-                        weights.data() + ((static_cast<std::size_t>(block) * kernel + k) * input_channels + ic) * width;
+        const std::size_t block_size = static_cast<std::size_t>(kernel) * input_channels * width;
+        const auto pack_blocks = [&](int begin, int end) {
+            // Short runs of one output channel at a time: the channels can lie a multiple of 4096 bytes apart, and
+            // reading all lanes of a vector side by side would evict each other's cache lines.
+            constexpr int run = 16;
+            for (int block = begin; block < end; ++block) {
+                float* packed = weights.data() + block * block_size;
+                for (int ic0 = 0; ic0 < input_channels; ic0 += run) {
                     for (int lane = 0; lane < width; ++lane) {
-                        const int out = oc + lane;
-                        dst[lane] = weights_ocick[static_cast<std::size_t>(out) * input_channels * kernel +
-                                                  static_cast<std::size_t>(ic) * kernel + k];
+                        const float* src =
+                            weights_ocick + (static_cast<std::size_t>(block) * width + lane) * input_channels * kernel;
+                        for (int ic = ic0; ic < std::min(ic0 + run, input_channels); ++ic)
+                            for (int k = 0; k < kernel; ++k)
+                                packed[(static_cast<std::size_t>(k) * input_channels + ic) * width + lane] =
+                                    src[static_cast<std::size_t>(ic) * kernel + k];
                     }
                 }
             }
-        }
+        };
+        core_parallel::for_each_chunk_work(output_channels / width, n_threads, block_size, 1 << 17, pack_blocks);
         return true;
     }
 

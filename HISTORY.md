@@ -1,3 +1,22 @@
+## 2026-12-27 — Qwen3-TTS on a CPU: the codec in 1.1 instead of 1.9 s for 6 seconds of speech
+
+- The codec's convolutions and Snake activations are now the operations of `core/cpu_conv1d_op.h` and `core/cpu_snake.h`.
+  New there: causal convolutions, causal transposed convolutions (one ordinary convolution that makes all frames of a
+  stride at once), a single output channel, and SnakeBeta. ggml gathered the seven inputs of every output frame first; at
+  the last convolution that was a buffer of 390 MB.
+
+| 0.6B CustomVoice Q8_0, 4 vCPUs with AVX-512 | before | after |
+|---|---|---|
+| 6.1 s of speech: codec / whole command / peak memory | 1.93 s / 5.7 s / 2.34 GB | 1.11 s / 4.5 s / 2.02 GB |
+| 2.3 s of speech | 0.71 s / 2.8 s / 1.99 GB | 0.54 s / 2.5 s / 1.88 GB |
+| AVX2 build, 5.5 s of speech | 1.69 s / 5.1 s / 2.22 GB | 0.97 s / 4.6 s / 1.93 GB |
+
+- Medians of three or four runs in turns on a shared, noisy machine; the time of the first decode includes packing the
+  weights. The waveform is the old one within 2 steps of 16 bits, and reads back as the same text.
+- Packing for these operations uses up to eight threads and no longer reads 16 rows that evict each other from the cache,
+  which also serves Piper, Kokoro and the other models with them.
+- GPUs keep the old graph. So does `CRISPASR_PACKED_CONV=0`.
+
 ## 2026-12-27 — MOSS-TTS-Local on a CPU: a frame of speech in 91 instead of 110 ms
 
 - The files with a quantized backbone keep the small depth transformer in F16, and it runs 12 times per frame. On CPUs its

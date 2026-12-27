@@ -226,8 +226,10 @@ In this order. Other lanes stay with the sessions that hold them.
   back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
-  `core/hifigan.h`, MeanVC 2 and Mel-Band RoFormer (HISTORY, 2026-12-26). Open: RVC (the convolution as an
-  operation; no published model to test with), and measurements of F5-TTS and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
+  `core/hifigan.h`, MeanVC 2 and Mel-Band RoFormer (HISTORY, 2026-12-26), and Qwen3-TTS's codec (2026-12-27).
+  Open: codecs that still gather their convolutions' inputs (`core/dac_decoder.h`, MioCodec, TADA, OmniVoice; measure
+  first), RVC (the convolution as an operation; no published model to test with), and measurements of F5-TTS and
+  OpenVoice 2. **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
