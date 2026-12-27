@@ -2396,14 +2396,20 @@ The LFM2 backbone interleaves two layer types:
 
 Layer types follow the pattern `ccaccaccacacacac` (c=conv, a=attn).
 
-**TTS path:** text tokenized via GPT-2 BPE → interleaved generation
-(6 text tokens + 9 audio frames alternating) → depthformer (6L transformer,
+**ASR prompt:** "Perform ASR." (English model) or "Perform ASR in japanese.",
+then the audio as the user's turn and an opened assistant's turn.
+
+**TTS path:** text tokenized via BPE (the published GGUFs have no merges; they
+are recovered from the order of the vocabulary, `core_bpe::merges_from_vocab`)
+→ sequential generation (text until `<|audio_start|>`, then audio until code
+2048 in the first codebook; temperature 0.8, top-k 64) → depthformer (6L transformer,
 1024-dim, fused QKV, 8-codebook Mimi code generation) → ISTFT detokenizer
 (separate 8L LFM2 512-dim + Linear(512→1282) + ISTFT → 24 kHz PCM).
 The detokenizer loads from a companion `*-detokenizer.gguf`.
 
 **Speech-to-speech:** combines the ASR conformer encoder (audio input) with
-interleaved generation (text + audio output). System prompt:
+interleaved generation (6 text tokens, then 12 audio frames; 9 in the Japanese
+model; temperature 1.0, top-k 4 for the audio). System prompt:
 "Respond with interleaved text and audio."
 
 GGUF: single file for the main model (encoder + backbone + depthformer + Mimi

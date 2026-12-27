@@ -17,7 +17,7 @@ per-backend porting detail (Per-model port notes + the family cross-reference).
 Reach for the topic groups when you are stuck on a *technique*, and the
 cross-reference when you already know which model you are touching.
 
-## Index by topic (355 lessons)
+## Index by topic (356 lessons)
 
 **Security & untrusted input** (2)
 
@@ -397,7 +397,7 @@ cross-reference when you already know which model you are touching.
 - L19879 — M1 OmniVoice attention copies and warm shader-cache controls
 - L19976 — OpenVoice2 — zero input is not absent conditioning; ordered flow and final activation defaults
 
-**Uncategorised** (19)
+**Uncategorised** (20)
 
 - L20 — A correct port can make an old input bug audible: read back every way a backend is conditioned, not only the default
 - L213 — A stage timer can hide per-process setup — two very different GPUs showing the same time is the tell (2026-09-29, #461)
@@ -418,6 +418,7 @@ cross-reference when you already know which model you are touching.
 - L20079 — 2026-12-24 — intelligible speech and good stop behaviour do not show that a TTS port is right
 - L20171 — A slow model may do the work twice: count the calls before tuning the kernels
 - L20183 — A registry entry is a claim: load the file behind it once
+- L20231 — "It works" on one clip and one mode: LFM2-Audio had seven errors behind a correct jfk.wav
 
 ## Cross-reference by model / family
 

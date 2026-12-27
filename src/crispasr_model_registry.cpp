@@ -221,13 +221,15 @@ constexpr Entry k_registry[] = {
     // English base model — Q5_K recommended (Q4_K too aggressive for EN).
     {"lfm2-audio", "lfm2-audio-1.5b-q5_k.gguf",
      "https://huggingface.co/cstr/lfm2-audio-1.5b-GGUF/resolve/main/lfm2-audio-1.5b-q5_k.gguf",
-     "~1.6 GB", nullptr, nullptr, nullptr,
+     "~1.6 GB", "lfm2-audio-1.5b-f16-detokenizer.gguf",
+     "https://huggingface.co/cstr/lfm2-audio-1.5b-GGUF/resolve/main/lfm2-audio-1.5b-f16-detokenizer.gguf", "~157 MB",
      "lfm1.0 (commercial use threshold and attribution; see "
      "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B)"},
     // Japanese variant — Q5_K minimum (Q4_K produces 0 tokens on hybrid backbone).
     {"lfm2-audio", "lfm2-audio-1.5b-jp-q5_k.gguf",
      "https://huggingface.co/cstr/lfm2-audio-1.5b-jp-GGUF/resolve/main/lfm2-audio-1.5b-jp-q5_k.gguf",
-     "~1.5 GB", nullptr, nullptr, nullptr,
+     "~1.5 GB", "lfm2-audio-1.5b-jp-f16-detokenizer.gguf",
+     "https://huggingface.co/cstr/lfm2-audio-1.5b-jp-GGUF/resolve/main/lfm2-audio-1.5b-jp-f16-detokenizer.gguf", "~157 MB",
      "lfm1.0 (commercial use threshold and attribution; see "
      "https://huggingface.co/LiquidAI/LFM2.5-Audio-1.5B-JP)"},
     // LiquidAI LFM3-Audio-2B (#743): Conv2d downsampler + 17L LFM2 encoder +

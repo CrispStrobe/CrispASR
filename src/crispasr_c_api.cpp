@@ -11715,7 +11715,11 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
 #endif
 #ifdef CA_HAVE_LFM2_AUDIO
     if (s->lfm2_audio_ctx) {
-        return lfm2_audio_synthesize(s->lfm2_audio_ctx, text, nullptr, out_n_samples);
+        // Mirrors the CLI adapter. The language only matters for the Japanese model.
+        const bool lang_set = !s->source_language.empty() && s->source_language != "auto";
+        lfm2_audio_set_seed(s->lfm2_audio_ctx, s->seed);
+        return lfm2_audio_synthesize(s->lfm2_audio_ctx, text, lang_set ? s->source_language.c_str() : nullptr,
+                                     out_n_samples);
     }
 #endif
 #ifdef CA_HAVE_LFM3_AUDIO
@@ -12282,6 +12286,7 @@ static float* crispasr_session_speech_to_speech_impl(crispasr_session* s, const 
     if (s->lfm2_audio_ctx) {
         char* text = nullptr;
         int n = 0;
+        lfm2_audio_set_seed(s->lfm2_audio_ctx, s->seed);
         float* pcm =
             lfm2_audio_speech_to_speech(s->lfm2_audio_ctx, in_samples, n_in_samples,
                                         s->source_language.empty() ? nullptr : s->source_language.c_str(), &text, &n);

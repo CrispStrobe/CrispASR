@@ -10,6 +10,11 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
   rights to a voice has to run them; OmniVoice needs its licence accepted.
+- [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
+  27 December).
+- [ ] **TRB06 — Text split without merges (P1).** VibeVoice 1.5B, ASR and Realtime and
+  KugelAudio have no merges in their files and approximate them. Take
+  `core_bpe::merges_from_vocab`, compare with the original tokenizer, read back.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
   Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Left: Ark-TTS (a third of the
   weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).

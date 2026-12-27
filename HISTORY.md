@@ -1,3 +1,37 @@
+## 2026-12-27 — LFM2-Audio: speech that says the text, and recognition that does not loop
+
+**Recognition.** The prompt ended after the user's turn. The original opens the assistant's turn behind it. Without it
+many texts began in the middle of the speech, stayed empty or repeated a phrase up to the limit. FLEURS dev clips, Q5_K,
+CPU:
+
+| | before | now |
+|---|---:|---:|
+| English model, 24 clips, words | 3,110 errors in 473 | 16 (3.4 %) |
+| Japanese model, 7 clips, characters | 79 errors in 377 | 18 (4.8 %) |
+
+The error count of the English model is above the number of words because of the repetitions. The clip of 11 seconds that
+everybody tests with was right all along. Without a language each model now takes the prompt it was trained with; before,
+the English one was asked for Japanese.
+
+**Speech (`--tts`, `--s2s`).** Before: 110 of 110 English words wrong, mostly no audio at all. Now 0 of 110 with the
+built-in sentences, 3 of 150 characters in Japanese (two seeds), and 0 of 28 words with each of the three other voices, read back with Parakeet and Qwen3-ASR.
+Two spoken questions got the text of a sensible answer, and its audio says it with two words heard differently. The errors:
+
+- The published files have no merges, so the text was split into single letters. They are recovered from the order of the vocabulary: 3.0 million tokens of
+  text, no difference to the original. The converter now also writes merges that `tokenizer.json` has as pairs; it
+  stopped with an error there.
+- The depthformer's cache stayed empty: the graph never computed the copies into it.
+- The backbone wrote its input into its output tensor.
+- Speech was generated in the conversation's interleaved mode, and always with the most likely code. It is sequential
+  and sampled in the original, with the prompt of a voice.
+- The block length was not read from the file: 9 audio frames instead of 12 in the English model, which made it lose the
+  thread after each block.
+- The detokenizer had 512 MB for its graph. Longer replies ended the process; now the memory follows the length. Its
+  output matches the original's (correlation 1.000000).
+
+New: `--voice`, `--seed`, `--codec-model` for this backend, and `-m auto` fetches the detokenizer.
+Not run: a GPU, the F16 files.
+
 ## 2026-12-27 — Mini-Omni2: speech that ends and can be understood, and recognition in less than half the time
 
 **Speech (`--tts`, `--s2s`) did not work.** Two errors, both since the backend was added:

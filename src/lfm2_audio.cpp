@@ -27,9 +27,11 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/fft.h"
+#include "core/logit_sampler.h"
 
 #include <algorithm>
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -37,7 +39,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // ===========================================================================
@@ -109,7 +113,7 @@ struct lfm2_audio_hparams {
     uint32_t depth_tie = 1;
     uint32_t text_vocab_size = 65536;
     uint32_t interleaved_n_text = 6;
-    uint32_t interleaved_n_audio = 9;
+    uint32_t interleaved_n_audio = 12;
 };
 
 // ===========================================================================
@@ -286,7 +290,12 @@ struct lfm2_audio_context {
         float rope_theta = 1000000.0f;
         std::string layer_types; // "ccacacacc" etc
     } detok;
-    std::string model_path; // to derive detokenizer path
+    std::string model_path;       // to derive detokenizer path
+    std::string detokenizer_path; // set by the caller, else looked for next to the model
+
+    // ---- Speech output ----
+    std::string voice = "us_female"; // of the four that the English model knows
+    std::mt19937_64 rng{std::random_device{}()};
 };
 
 // ===========================================================================
@@ -348,6 +357,8 @@ static bool lfm2_audio_load(lfm2_audio_model& model, const char* path, ggml_back
         hp.depth_n_layers = core_gguf::kv_u32(gctx, "lfm2audio.depth_n_layers", hp.depth_n_layers);
         hp.depth_dim = core_gguf::kv_u32(gctx, "lfm2audio.depth_dim", hp.depth_dim);
         hp.text_vocab_size = core_gguf::kv_u32(gctx, "lfm2audio.text_vocab_size", hp.text_vocab_size);
+        hp.interleaved_n_text = core_gguf::kv_u32(gctx, "lfm2audio.interleaved_n_text", hp.interleaved_n_text);
+        hp.interleaved_n_audio = core_gguf::kv_u32(gctx, "lfm2audio.interleaved_n_audio", hp.interleaved_n_audio);
 
         model.vocab = core_gguf::kv_str_array(gctx, "tokenizer.ggml.tokens");
         // Build token_to_id map
@@ -849,15 +860,16 @@ static const int32_t kTokenImEnd = 7;
 static const int32_t kTokenNewline = 708;
 static const int32_t kTokenAudioStart = 128;
 static const int32_t kTokenTextEnd = 130;
+static const int32_t kAudioEnd = 2048; // in the first codebook, behind the codec's 2048 codes
 
 // <|startoftext|><|im_start|>system\nPerform ASR in japanese.<|im_end|>\n<|im_start|>user\n
 static const std::vector<int32_t> kPrefixJa = {1,     6,    24131, 708, 8173, 1199, 11866, 559, 797,
                                                41035, 3391, 523,   7,   708,  6,    6423,  708};
-// <|startoftext|><|im_start|>system\nPerform ASR in english.<|im_end|>\n<|im_start|>user\n
-static const std::vector<int32_t> kPrefixEn = {1,   6,     24131, 708, 8173, 1199, 11866, 559,
-                                               797, 48103, 523,   7,   708,  6,    6423,  708};
-// <|im_end|>\n
-static const std::vector<int32_t> kSuffix = {7, 708};
+// <|startoftext|><|im_start|>system\nPerform ASR.<|im_end|>\n<|im_start|>user\n
+static const std::vector<int32_t> kPrefixEn = {1, 6, 24131, 708, 8173, 1199, 11866, 559, 523, 7, 708, 6, 6423, 708};
+// <|im_end|>\n<|im_start|>assistant\n. Without the assistant's turn the text often starts in the middle of the
+// speech, repeats without end or stays empty.
+static const std::vector<int32_t> kSuffix = {7, 708, 6, 64015, 708};
 
 // Decode a BPE token to raw UTF-8 bytes using core_bpe (§175 DRY).
 static std::string decode_token(const lfm2_audio_model& model, int32_t id) {
@@ -947,9 +959,10 @@ static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* e
     if (!ctx0)
         return {};
 
-    ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hidden, T_in);
-    ggml_set_name(x, "inp_emb");
-    ggml_set_input(x);
+    ggml_tensor* inp_emb = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hidden, T_in);
+    ggml_set_name(inp_emb, "inp_emb");
+    ggml_set_input(inp_emb);
+    ggml_tensor* x = inp_emb;
 
     // Positions
     ggml_tensor* positions = ggml_new_tensor_1d(ctx0, GGML_TYPE_I32, T_in);
@@ -1128,7 +1141,7 @@ static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* e
     }
 
     // Set inputs via backend API (since no_alloc=true, ->data is on the backend)
-    ggml_backend_tensor_set(x, embeddings, 0, sizeof(float) * T_in * hidden);
+    ggml_backend_tensor_set(inp_emb, embeddings, 0, sizeof(float) * T_in * hidden);
     {
         std::vector<int32_t> pos_data(T_in);
         for (int i = 0; i < T_in; i++)
@@ -1257,15 +1270,13 @@ char* lfm2_audio_transcribe(lfm2_audio_context* ctx, const float* samples, int n
         return nullptr;
 
     // Step 2: Embed prefix and suffix text tokens
-    // Select prompt based on user hint or auto-detect from GGUF metadata.
-    // The prompt parameter can be "ja", "japanese", "en", "english", or a
-    // full system prompt string (not yet supported for arbitrary prompts).
-    const auto* prefix_ids_ptr = &kPrefixJa; // default: Japanese
-    if (prompt) {
-        std::string p(prompt);
-        if (p == "en" || p == "english" || p.find("english") != std::string::npos)
-            prefix_ids_ptr = &kPrefixEn;
-    }
+    // Each model was trained with one prompt. The prompt parameter is a language ("ja", "japanese", "en", "english");
+    // without one the model's own prompt is taken. Only its block length tells the Japanese model from the English one.
+    const std::string hint = prompt ? prompt : "";
+    bool japanese = hint == "ja" || hint.find("japanese") != std::string::npos;
+    if (!japanese && hint != "en" && hint.find("english") == std::string::npos)
+        japanese = ctx->model.hparams.interleaved_n_audio == 9;
+    const auto* prefix_ids_ptr = japanese ? &kPrefixJa : &kPrefixEn;
     const auto& prefix_ids = *prefix_ids_ptr;
 
     auto prefix_emb = lfm2_embed_tokens(ctx, prefix_ids.data(), (int)prefix_ids.size());
@@ -1824,7 +1835,8 @@ int lfm2_audio_run_lfm_staged(lfm2_audio_context* ctx, const float* samples, int
 //   3. Return 8 codes. If code[0] == 2048 (EOAudio), stop generating.
 // ===========================================================================
 
-static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ctx, const float* backbone_hidden) {
+static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ctx, const float* backbone_hidden,
+                                                          float temperature, int top_k) {
     auto& model = ctx->model;
     auto& hp = model.hparams;
     const int codebooks = (int)hp.codebooks;
@@ -1836,7 +1848,7 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
 
     // depth_linear: (hidden) → (codebooks * depth_dim)
     // Do this on CPU for simplicity (it's one matmul)
-    const size_t mem_sz = 128 * 1024 * 1024; // 128 MB
+    const size_t mem_sz = 8 * 1024 * 1024; // also holds the work buffer of the threads
     std::vector<uint8_t> buf(mem_sz);
     ggml_init_params ip = {mem_sz, buf.data(), false};
     ggml_context* ctx0 = ggml_init(ip);
@@ -1899,6 +1911,7 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
         ggml_tensor* positions = ggml_new_tensor_1d(sc, GGML_TYPE_I32, 1);
         *(int32_t*)positions->data = c;
 
+        std::vector<ggml_tensor*> snaps; // per layer the new key and value
         // For each layer: manually load cached K/V, run attention on single token
         for (int il = 0; il < depth_n_layers; il++) {
             auto& dl = model.depth_layers[il];
@@ -1927,55 +1940,7 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
             K_new = ggml_rope_ext(sc, K_new, positions, nullptr, d_hd, GGML_ROPE_TYPE_NEOX, 0, 1000000.0f, 1.0f, 0.0f,
                                   1.0f, 0.0f, 0.0f);
 
-            // Build full K/V: load cached [0..c-1] + new [c]
-            // K_full: (head_dim, c+1, n_kv)
-            ggml_tensor* K_full = ggml_new_tensor_3d(sc, GGML_TYPE_F32, d_hd, c + 1, d_n_kv);
-            ggml_tensor* V_full = ggml_new_tensor_3d(sc, GGML_TYPE_F32, d_hd, c + 1, d_n_kv);
-
-            // Fill cached positions from CPU arrays
-            // k_cache[il] layout: [pos * kv_dim + kv_head * hd + dim]
-            // K_full layout: (d_hd, c+1, d_n_kv) ggml → data[hd + pos*d_hd + kv*d_hd*(c+1)]
-            {
-                float* kf = (float*)K_full->data;
-                float* vf = (float*)V_full->data;
-                for (int kv = 0; kv < d_n_kv; kv++) {
-                    for (int p = 0; p < c; p++) {
-                        memcpy(kf + kv * d_hd * (c + 1) + p * d_hd, k_cache[il].data() + p * d_kv_dim + kv * d_hd,
-                               d_hd * sizeof(float));
-                        memcpy(vf + kv * d_hd * (c + 1) + p * d_hd, v_cache[il].data() + p * d_kv_dim + kv * d_hd,
-                               d_hd * sizeof(float));
-                    }
-                }
-                // Position c will be filled after the graph runs (from K_new/V_new)
-                // For now, zero it (the attention mask makes it attend to 0..c only)
-                for (int kv = 0; kv < d_n_kv; kv++) {
-                    memset(kf + kv * d_hd * (c + 1) + c * d_hd, 0, d_hd * sizeof(float));
-                    memset(vf + kv * d_hd * (c + 1) + c * d_hd, 0, d_hd * sizeof(float));
-                }
-            }
-
-            // We can't easily write K_new/V_new into K_full BEFORE graph eval
-            // (they're graph nodes, not yet computed). Instead, let's use the
-            // SIMPLER approach: for T=1 with c cached positions, build the
-            // full (c+1) K/V where positions 0..c-1 come from cache and
-            // position c comes from the new K/V.
-            //
-            // Actually, since we're using no_alloc=false (bump allocator),
-            // we CAN write to K_full->data. But K_new is a graph node and
-            // hasn't been computed yet. We need the graph to run first.
-            //
-            // SIMPLEST: just run the full (c+1) token approach for the FIRST
-            // 3 codebooks (where c+1 ≤ 3), and only use the cache for later
-            // ones. But that doesn't save much.
-            //
-            // REAL FIX: build the attention manually using ggml ops.
-            // Q_new is (hd, n_heads, 1). K_full needs to include K_new.
-            // Use ggml_set to write K_new into K_full at position c.
-
-            // Actually, the SIMPLEST correct approach that works with ggml:
-            // concatenate the cached K/V (as input tensors) with K_new/V_new
-            // using ggml_concat.
-
+            // Keys and values of the earlier codebooks, followed by the new ones.
             ggml_tensor* K_cached = ggml_new_tensor_3d(sc, GGML_TYPE_F32, d_hd, (c > 0 ? c : 1), d_n_kv);
             ggml_tensor* V_cached = ggml_new_tensor_3d(sc, GGML_TYPE_F32, d_hd, (c > 0 ? c : 1), d_n_kv);
             if (c > 0) {
@@ -2023,17 +1988,11 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
             h = lfm2_swiglu_ffn(sc, h, dl.ff_w1, dl.ff_w2, dl.ff_w3);
             cur = ggml_add(sc, residual, h);
 
-            // After this layer, we need K_new and V_new values to update cache.
-            // But they're ggml graph nodes — we need to mark them for extraction.
-            char kn[32], vn[32];
-            snprintf(kn, sizeof(kn), "dk_%d", il);
-            snprintf(vn, sizeof(vn), "dv_%d", il);
+            // Not on the way to the logits: expanded into the graph below, read into the cache after it has run.
             ggml_tensor* k_snap = ggml_dup(sc, K_new);
             ggml_tensor* v_snap = ggml_dup(sc, V_new);
-            ggml_set_name(k_snap, kn);
-            ggml_set_name(v_snap, vn);
-            // These need to be in the graph
-            // (We'll build a single combined graph at the end of all layers)
+            snaps.push_back(k_snap);
+            snaps.push_back(v_snap);
         }
 
         // Logits
@@ -2046,45 +2005,28 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
         // Build graph for all layers + logits + K/V snaps
         ggml_cgraph* gf = ggml_new_graph_custom(sc, 4096, false);
         ggml_build_forward_expand(gf, logits_out);
-        // Add K/V snapshots
-        for (int il = 0; il < depth_n_layers; il++) {
-            char kn[32], vn[32];
-            snprintf(kn, sizeof(kn), "dk_%d", il);
-            snprintf(vn, sizeof(vn), "dv_%d", il);
-            ggml_tensor* ks = ggml_graph_get_tensor(gf, kn);
-            ggml_tensor* vs = ggml_graph_get_tensor(gf, vn);
-            if (ks)
-                ggml_build_forward_expand(gf, ks);
-            if (vs)
-                ggml_build_forward_expand(gf, vs);
-        }
+        for (ggml_tensor* t : snaps)
+            ggml_build_forward_expand(gf, t);
         core_cpu_backend::compute(sc, gf, ctx->n_threads);
 
         // Update KV cache from snapshots
         for (int il = 0; il < depth_n_layers; il++) {
-            char kn[32], vn[32];
-            snprintf(kn, sizeof(kn), "dk_%d", il);
-            snprintf(vn, sizeof(vn), "dv_%d", il);
-            ggml_tensor* ks = ggml_graph_get_tensor(gf, kn);
-            ggml_tensor* vs = ggml_graph_get_tensor(gf, vn);
-            if (ks && vs) {
-                // K_new: (hd, n_kv, 1) in ggml → data[hd + kv*hd]
-                // k_cache[il] layout: [pos * kv_dim + kv * hd + dim]
-                const float* kd = (const float*)ks->data;
-                const float* vd = (const float*)vs->data;
-                for (int kv = 0; kv < d_n_kv; kv++) {
-                    memcpy(k_cache[il].data() + c * d_kv_dim + kv * d_hd, kd + kv * d_hd, d_hd * sizeof(float));
-                    memcpy(v_cache[il].data() + c * d_kv_dim + kv * d_hd, vd + kv * d_hd, d_hd * sizeof(float));
-                }
-            }
+            const ggml_tensor *ks = snaps[(size_t)il * 2], *vs = snaps[(size_t)il * 2 + 1];
+            // K_new: (hd, n_kv, 1); k_cache[il]: [pos * kv_dim + kv * hd + dim], so one position is one block.
+            memcpy(k_cache[il].data() + c * d_kv_dim, ks->data, d_kv_dim * sizeof(float));
+            memcpy(v_cache[il].data() + c * d_kv_dim, vs->data, d_kv_dim * sizeof(float));
         }
 
-        // Greedy argmax
         const float* ldata = (const float*)logits_out->data;
         int best = 0;
-        for (int i = 1; i < audio_vocab; i++)
-            if (ldata[i] > ldata[best])
-                best = i;
+        if (temperature > 0.0f && top_k != 1) {
+            core_logit_sampler::Params sp;
+            sp.temperature = temperature;
+            sp.top_k = top_k;
+            best = std::max(0, core_logit_sampler::sample(ldata, audio_vocab, sp, ctx->rng));
+        } else {
+            best = (int)(std::max_element(ldata, ldata + audio_vocab) - ldata);
+        }
         codes[c] = best;
 
         // Embed the token for next codebook
@@ -2193,12 +2135,14 @@ static bool lfm2_load_detokenizer(lfm2_audio_context* ctx) {
     // then fall back to f16 variant (e.g. model-f16-detokenizer.gguf),
     // then base name (e.g. model-detokenizer.gguf).
     std::string base = path.substr(0, pos);
-    std::string dp;
+    std::string dp = ctx->detokenizer_path;
     for (const auto& suffix : {base + "-detokenizer.gguf",
                                // Strip quant suffix and try f16
                                base.substr(0, base.rfind("-q")) + "-f16-detokenizer.gguf",
                                base.substr(0, base.rfind("-q")) + "-detokenizer.gguf",
                                base.substr(0, base.rfind("-f16")) + "-f16-detokenizer.gguf"}) {
+        if (!dp.empty())
+            break;
         FILE* f = fopen(suffix.c_str(), "rb");
         if (f) {
             fclose(f);
@@ -2207,8 +2151,10 @@ static bool lfm2_load_detokenizer(lfm2_audio_context* ctx) {
         }
     }
     if (dp.empty()) {
-        if (ctx->verbosity >= 1)
-            fprintf(stderr, "lfm2-audio: detokenizer not found near %s\n", path.c_str());
+        fprintf(
+            stderr,
+            "lfm2-audio: speech needs the detokenizer (lfm2-audio-*-f16-detokenizer.gguf), which is not next to %s\n",
+            path.c_str());
         return false;
     }
     if (ctx->verbosity >= 1)
@@ -2279,65 +2225,28 @@ static float* lfm2_detokenize(lfm2_audio_context* ctx, const std::vector<std::ve
     auto& d = ctx->detok;
     const int nf = (int)codes.size(), cb = (int)codes[0].size(), h = d.hidden, Tu = nf * 6, nq = d.output_size / 2;
 
-    // 1. FusedEmbedding: codes → mean embedding on CPU
-    std::vector<float> emb(nf * h, 0.0f);
-    for (int t = 0; t < nf; t++) {
-        const size_t em = 16 * 1024 * 1024;
-        std::vector<uint8_t> eb(em);
-        ggml_context* ec = ggml_init({em, eb.data(), false});
-        if (!ec)
-            break;
-        ggml_tensor* ids = ggml_new_tensor_1d(ec, GGML_TYPE_I32, cb);
-        for (int c = 0; c < cb; c++)
-            ((int32_t*)ids->data)[c] = codes[t][c] + c * 2048;
-        ggml_tensor* rows = ggml_get_rows(ec, d.emb_w, ids);
-        ggml_tensor* o = ggml_dup(ec, rows);
-        ggml_cgraph* g = ggml_new_graph(ec);
-        ggml_build_forward_expand(g, o);
-        core_cpu_backend::compute(ec, g, 1);
-        const float* od = (const float*)o->data;
-        for (int j = 0; j < h; j++) {
-            float s = 0;
-            for (int c = 0; c < cb; c++)
-                s += od[c * h + j];
-            emb[t * h + j] = s / cb;
-        }
-        ggml_free(ec);
-    }
+    // The graph's memory depends on the length: gallocr finds it. Same backend as the weights.
+    ggml_init_params ip = {ggml_tensor_overhead() * 2048 + ggml_graph_overhead_custom(4096, false), nullptr, true};
+    ggml_context* c0 = ggml_init(ip);
+    if (!c0)
+        return nullptr;
+    auto input = [&](ggml_type type, int64_t ne0, int64_t ne1) {
+        ggml_tensor* t = ggml_new_tensor_2d(c0, type, ne0, ne1);
+        ggml_set_input(t);
+        return t;
+    };
+    ggml_tensor* ids = input(GGML_TYPE_I32, (int64_t)cb * nf, 1);
+    ggml_tensor* upsample = input(GGML_TYPE_I32, Tu, 1);
+    ggml_tensor* mask = input(GGML_TYPE_F16, Tu, Tu);
+    ggml_tensor* pos = input(GGML_TYPE_I32, Tu, 1);
 
-    // 2. Upsample 6× nearest-exact
-    std::vector<float> up(Tu * h);
-    for (int t = 0; t < nf; t++)
-        for (int r = 0; r < 6; r++)
-            memcpy(up.data() + (t * 6 + r) * h, emb.data() + t * h, sizeof(float) * h);
+    // 1. FusedEmbedding: mean of the codebooks' embeddings. 2. Every frame six times (nearest).
+    ggml_tensor* x = ggml_reshape_3d(c0, ggml_get_rows(c0, d.emb_w, ids), h, cb, nf);
+    x = ggml_mean(c0, ggml_cont(c0, ggml_permute(c0, x, 1, 0, 2, 3)));
+    x = ggml_get_rows(c0, ggml_reshape_2d(c0, x, h, nf), upsample);
 
     // 3. Run 8L LFM2 backbone with sliding window mask
-    const size_t mem = 512ULL * 1024 * 1024;
-    std::vector<uint8_t> buf(mem);
-    ggml_context* c0 = ggml_init({mem, buf.data(), false});
-    if (!c0) {
-        if (out_n_samples)
-            *out_n_samples = 0;
-        return nullptr;
-    }
-    ggml_tensor* x = ggml_new_tensor_2d(c0, GGML_TYPE_F32, h, Tu);
-    memcpy(x->data, up.data(), sizeof(float) * Tu * h);
-    ggml_tensor* mask = ggml_new_tensor_2d(c0, GGML_TYPE_F16, Tu, Tu);
-    {
-        ggml_fp16_t* m = (ggml_fp16_t*)mask->data;
-        const ggml_fp16_t z = ggml_fp32_to_fp16(0.0f), ni = ggml_fp32_to_fp16(-INFINITY);
-        std::fill_n(m, (size_t)Tu * Tu, ni);
-        for (int q = 0; q < Tu; q++) {
-            int k_start = std::max(0, q - (int)d.sliding_window + 1);
-            int count = q - k_start + 1;
-            if (count > 0)
-                std::fill_n(m + (size_t)q * Tu + k_start, count, z);
-        }
-    }
-    ggml_tensor* pos = ggml_new_tensor_1d(c0, GGML_TYPE_I32, Tu);
-    for (int i = 0; i < Tu; i++)
-        ((int32_t*)pos->data)[i] = i;
-    ggml_cgraph* gf = ggml_new_graph_custom(c0, 16384, false);
+    ggml_cgraph* gf = ggml_new_graph_custom(c0, 4096, false);
     for (int il = 0; il < d.n_layers; il++) {
         auto& l = d.layers[il];
         ggml_tensor* res = x;
@@ -2390,17 +2299,50 @@ static float* lfm2_detokenize(lfm2_audio_context* ctx, const std::vector<std::ve
     ggml_tensor* out = ggml_dup(c0, lin);
     ggml_set_name(out, "do");
     ggml_build_forward_expand(gf, out);
-    core_cpu_backend::compute(c0, gf, ctx->n_threads);
+    ggml_gallocr_t galloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(ctx->backend));
+    if (!galloc || !ggml_gallocr_alloc_graph(galloc, gf)) {
+        fprintf(stderr, "lfm2-audio: no memory for %d audio frames\n", nf);
+        ggml_gallocr_free(galloc);
+        ggml_free(c0);
+        return nullptr;
+    }
+    {
+        std::vector<int32_t> v((size_t)cb * nf);
+        for (int t = 0; t < nf; t++)
+            for (int c = 0; c < cb; c++)
+                v[(size_t)t * cb + c] = codes[t][c] + c * 2048;
+        ggml_backend_tensor_set(ids, v.data(), 0, ggml_nbytes(ids));
+        v.resize((size_t)Tu);
+        for (int t = 0; t < Tu; t++)
+            v[(size_t)t] = t / 6;
+        ggml_backend_tensor_set(upsample, v.data(), 0, ggml_nbytes(upsample));
+        for (int t = 0; t < Tu; t++)
+            v[(size_t)t] = t;
+        ggml_backend_tensor_set(pos, v.data(), 0, ggml_nbytes(pos));
+        std::vector<ggml_fp16_t> m((size_t)Tu * Tu, ggml_fp32_to_fp16(-INFINITY));
+        for (int q = 0; q < Tu; q++) {
+            const int first = std::max(0, q - d.sliding_window + 1);
+            std::fill_n(m.data() + (size_t)q * Tu + first, q - first + 1, ggml_fp32_to_fp16(0.0f));
+        }
+        ggml_backend_tensor_set(mask, m.data(), 0, ggml_nbytes(mask));
+    }
+    std::vector<float> spec((size_t)Tu * d.output_size);
+    const bool ok = ggml_backend_graph_compute(ctx->backend, gf) == GGML_STATUS_SUCCESS;
+    if (ok)
+        ggml_backend_tensor_get(out, spec.data(), 0, spec.size() * sizeof(float));
+    ggml_gallocr_free(galloc);
+    ggml_free(c0);
+    if (!ok)
+        return nullptr;
 
     // 4. Split log_mag + angle → ISTFT → PCM
-    const float* od = (const float*)out->data;
+    const float* od = spec.data();
     std::vector<float> mag(Tu * nq), phase(Tu * nq);
     for (int t = 0; t < Tu; t++)
         for (int f = 0; f < nq; f++) {
             mag[t * nq + f] = expf(od[t * d.output_size + f]);
             phase[t * nq + f] = od[t * d.output_size + nq + f];
         }
-    ggml_free(c0);
     auto pcm_v = core_istft::istft(mag.data(), phase.data(), 1280, 320, Tu, nullptr, core_istft::TRIM_SAME, 0.0f, 1e-8f,
                                    false, ctx->n_threads);
     for (float& s : pcm_v)
@@ -2415,209 +2357,167 @@ static float* lfm2_detokenize(lfm2_audio_context* ctx, const std::vector<std::ve
     return pcm;
 }
 
+// Merges are needed to split text into tokens. The files published in 2026 have none, see merges_from_vocab().
+static std::vector<int32_t> lfm2_tokenize(lfm2_audio_context* ctx, const std::string& text) {
+    auto& m = ctx->model;
+    if (m.merge_rank.empty()) {
+        const auto merges = core_bpe::merges_from_vocab(m.vocab, m.token_to_id);
+        m.merge_rank.reserve(merges.size());
+        for (size_t i = 0; i < merges.size(); i++)
+            m.merge_rank.emplace(merges[i], (int32_t)i);
+    }
+    return core_bpe::tokenize_qwen(m.token_to_id, m.merge_rank, text, /*max_digit_run=*/3);
+}
+
+enum lfm2_speech_mode {
+    LFM2_SEQUENTIAL,  // text until <|audio_start|>, then audio until its end: reading a text aloud
+    LFM2_INTERLEAVED, // a few tokens of text and a few frames of audio in turns: conversation
+};
+
+// generate_sequential() and generate_interleaved() of liquid_audio. The prompt is embedded; returns the frames of codes
+// and, if asked, the text.
+static std::vector<std::vector<int32_t>> lfm2_generate_speech(lfm2_audio_context* ctx, const std::vector<float>& prompt,
+                                                              lfm2_speech_mode mode, float temperature, int top_k,
+                                                              std::string* out_text) {
+    const auto& hp = ctx->model.hparams;
+    std::vector<std::vector<int32_t>> frames;
+    const int max_steps = 1500; // two minutes of audio
+    const bool interleaved = mode == LFM2_INTERLEAVED;
+    bool audio = false, text_done = false;
+    int left = (int)hp.interleaved_n_text;
+
+    ctx->reset_kv();
+    auto state = lfm2_backbone_step(ctx, prompt.data(), (int)(prompt.size() / hp.lfm_hidden_size));
+    for (int step = 0; step < max_steps && !state.logits.empty(); step++) {
+        left--;
+        std::vector<float> emb;
+        if (!audio) {
+            const int32_t id =
+                (int32_t)(std::max_element(state.logits.begin(), state.logits.end()) - state.logits.begin());
+            if (id == kTokenImEnd)
+                break;
+            if (out_text)
+                *out_text += decode_token(ctx->model, id);
+            if (id == kTokenTextEnd)
+                text_done = true;
+            if (interleaved ? (left <= 0 || text_done) : id == kTokenAudioStart) {
+                audio = true;
+                left = (int)hp.interleaved_n_audio;
+            }
+            emb = lfm2_embed_tokens(ctx, &id, 1);
+        } else {
+            auto codes = lfm2_depthformer_sample_frame(ctx, state.hidden.data(), temperature, top_k);
+            if (codes.empty())
+                break;
+            if (interleaved && left <= 0 && !text_done) {
+                audio = false;
+                left = (int)hp.interleaved_n_text;
+            }
+            if (codes[0] == kAudioEnd) {
+                std::fill(codes.begin(), codes.end(), kAudioEnd);
+                audio = false;
+            } else {
+                // An end in another codebook only is not in the codec's vocabulary.
+                frames.push_back(codes);
+                for (int32_t& c : frames.back())
+                    c = std::min(c, kAudioEnd - 1);
+            }
+            emb = lfm2_embed_audio_codes(ctx, codes);
+        }
+        if (emb.empty())
+            break;
+        state = lfm2_backbone_step(ctx, emb.data(), 1);
+    }
+    return frames;
+}
+
+// The Japanese model was trained with one prompt, the English one with four.
+static std::string lfm2_tts_system_prompt(const lfm2_audio_context* ctx, const char* text, const char* language) {
+    bool japanese = language && (strcmp(language, "ja") == 0 || strcmp(language, "japanese") == 0);
+    for (size_t i = 0, n = strlen(text); i < n && !japanese;) {
+        const uint32_t cp = core_unicode::utf8_next(text, n, i);
+        japanese = (cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x4E00 && cp <= 0x9FFF);
+    }
+    if (japanese)
+        return "Perform TTS in japanese.";
+    const bool uk = ctx->voice.rfind("uk_", 0) == 0, male = ctx->voice.find("_male") != std::string::npos;
+    return std::string("Perform TTS. Use the ") + (uk ? "UK " : "US ") + (male ? "male" : "female") + " voice.";
+}
+
+extern "C" int lfm2_audio_set_voice(struct lfm2_audio_context* ctx, const char* voice) {
+    if (!ctx || !voice)
+        return -1;
+    std::string v = voice;
+    for (char& c : v)
+        c = c == '-' || c == ' ' ? '_' : (char)std::tolower((unsigned char)c);
+    if (v == "female" || v == "male")
+        v = "us_" + v;
+    if (v != "us_female" && v != "us_male" && v != "uk_female" && v != "uk_male")
+        return -1;
+    ctx->voice = v;
+    return 0;
+}
+
+extern "C" void lfm2_audio_set_seed(struct lfm2_audio_context* ctx, uint64_t seed) {
+    if (ctx)
+        ctx->rng.seed(seed ? seed : std::random_device{}());
+}
+
+extern "C" void lfm2_audio_set_detokenizer_path(struct lfm2_audio_context* ctx, const char* path) {
+    if (!ctx || !path)
+        return;
+    ctx->detokenizer_path = path;
+    ctx->detok.tried = ctx->detok.loaded;
+}
+
 float* lfm2_audio_synthesize(lfm2_audio_context* ctx, const char* text, const char* language, int* out_n_samples) {
-    if (!ctx || !text)
+    if (out_n_samples)
+        *out_n_samples = 0;
+    if (!ctx || !text || !*text)
         return nullptr;
     auto& model = ctx->model;
-    auto& hp = model.hparams;
-    const int hidden = (int)hp.lfm_hidden_size;
-    const int codebooks = (int)hp.codebooks;
-    const int n_text = (int)hp.interleaved_n_text;   // 6
-    const int n_audio = (int)hp.interleaved_n_audio; // 9
-
     if (!model.depth_linear_w || model.depth_codebooks.empty()) {
         fprintf(stderr, "lfm2-audio: depthformer weights not loaded\n");
         return nullptr;
     }
+    if (!lfm2_load_detokenizer(ctx)) // before the long part, not after it
+        return nullptr;
 
-    // Step 1: Build prompt — TTS uses "Perform TTS in {language}."
-    // Pre-tokenized for Japanese and English
-    // <|startoftext|><|im_start|>system\nPerform TTS in japanese.<|im_end|>\n<|im_start|>user\n
-    // "Perform" = [8173, 1199], " T" = 837, "TS" = 10255, " in" = 797,
-    // " japan" = 41035, "ese" = 3391, "." = 523
-    static const std::vector<int32_t> kTTSPrefixJa = {1,     6,    24131, 708, 8173, 1199, 837,  10255, 797,
-                                                      41035, 3391, 523,   7,   708,  6,    6423, 708};
-    // <|startoftext|><|im_start|>system\nPerform TTS in english.<|im_end|>\n<|im_start|>user\n
-    static const std::vector<int32_t> kTTSPrefixEn = {1,   6,     24131, 708, 8173, 1199, 837,  10255,
-                                                      797, 48103, 523,   7,   708,  6,    6423, 708};
-
-    const auto* prefix_ptr = &kTTSPrefixJa;
-    if (language && (std::string(language) == "en" || std::string(language) == "english"))
-        prefix_ptr = &kTTSPrefixEn;
-
-    // Tokenize the input text using BPE
-    // For now, just use the core_bpe encoder
-    // TODO: proper BPE encoding. For now, encode character-by-character as a fallback.
-    // Actually, for TTS the text needs to be tokenized. Let me use the vocab lookup.
-
-    // Simple approach: for Japanese text, each character maps to a token.
-    // For a proper implementation we need BPE merges. For now, use a hack:
-    // search the vocab for the input text as a whole, then fall back to
-    // per-character lookup.
-    std::vector<int32_t> text_tokens;
-    {
-        // GPT-2 BPE tokenization using core_bpe.
-        // Pre-tokenize: split on whitespace boundaries, keeping spaces attached
-        // to the following word (matching GPT-2's Ġ convention).
-        std::string input(text);
-        std::vector<std::string> pre_tokens;
-        size_t i = 0;
-        while (i < input.size()) {
-            // Consume leading spaces — attach to next word
-            std::string tok;
-            while (i < input.size() && input[i] == ' ') {
-                tok += input[i++];
-            }
-            // Consume non-space characters
-            while (i < input.size() && input[i] != ' ') {
-                unsigned char c = (unsigned char)input[i];
-                size_t len = 1;
-                if (c >= 0xC0 && c < 0xE0)
-                    len = 2;
-                else if (c >= 0xE0 && c < 0xF0)
-                    len = 3;
-                else if (c >= 0xF0)
-                    len = 4;
-                for (size_t j = 0; j < len && i < input.size(); j++)
-                    tok += input[i++];
-            }
-            if (!tok.empty())
-                pre_tokens.push_back(tok);
-        }
-        // Encode each pre-token via BPE
-        for (const auto& pt : pre_tokens) {
-            std::string encoded = core_bpe::bytes_to_unicode(pt.data(), pt.size());
-            core_bpe::bpe_one(model.token_to_id, model.merge_rank, encoded, text_tokens);
-        }
-    }
-
-    if (text_tokens.empty()) {
+    std::vector<int32_t> ids = {kTokenStartOfText};
+    auto turn = [&](const char* role, const std::string& content) {
+        ids.push_back(kTokenImStart);
+        const auto head = lfm2_tokenize(ctx, std::string(role) + "\n");
+        const auto body = lfm2_tokenize(ctx, content);
+        ids.insert(ids.end(), head.begin(), head.end());
+        ids.insert(ids.end(), body.begin(), body.end());
+        ids.push_back(kTokenImEnd);
+        ids.push_back(kTokenNewline);
+        return body.size();
+    };
+    const std::string system = lfm2_tts_system_prompt(ctx, text, language);
+    turn("system", system);
+    const size_t n_text = turn("user", text);
+    if (n_text == 0) {
         fprintf(stderr, "lfm2-audio: could not tokenize input text\n");
         return nullptr;
     }
+    ids.push_back(kTokenImStart);
+    const auto assistant = lfm2_tokenize(ctx, "assistant\n");
+    ids.insert(ids.end(), assistant.begin(), assistant.end());
 
-    if (ctx->verbosity >= 1)
-        fprintf(stderr, "lfm2-audio: TTS text tokenized to %zu tokens\n", text_tokens.size());
-
-    // Build full input: prefix + text + <|im_end|>\n
-    std::vector<int32_t> all_tokens;
-    all_tokens.insert(all_tokens.end(), prefix_ptr->begin(), prefix_ptr->end());
-    all_tokens.insert(all_tokens.end(), text_tokens.begin(), text_tokens.end());
-    all_tokens.push_back(kTokenImEnd);
-    all_tokens.push_back(kTokenNewline);
-
-    // Embed all tokens (GPU-safe via gallocr)
-    auto text_emb = lfm2_embed_tokens(ctx, all_tokens.data(), (int)all_tokens.size());
-    if (text_emb.empty())
+    const auto prompt = lfm2_embed_tokens(ctx, ids.data(), (int)ids.size());
+    if (prompt.empty())
         return nullptr;
-
-    // Step 2: Interleaved generation using cached backbone.
-    //
-    // The model alternates between text (n_text=6 tokens) and audio
-    // (n_audio=9 frames). We reuse the KV+conv cached backbone from
-    // the ASR transcribe path. Audio frames go through the depthformer
-    // to produce 8-codebook Mimi codes.
-    // Reuse the SAME cached backbone from the ASR transcribe path.
-    ctx->reset_kv();
-
-    // Prefill: run all text tokens through cached backbone (gallocr, GPU-compatible)
-    ctx->reset_kv();
-    auto tts_step = lfm2_backbone_step(ctx, text_emb.data(), (int)all_tokens.size());
-    auto logits = tts_step.logits;
-    auto last_hidden = tts_step.hidden;
-    if (logits.empty())
-        return nullptr;
-
-    auto argmax = [](const std::vector<float>& v) {
-        int b = 0;
-        for (int i = 1; i < (int)v.size(); i++)
-            if (v[i] > v[b])
-                b = i;
-        return b;
-    };
-    int cur_token = argmax(logits);
-    std::vector<float> cur_hidden = last_hidden;
-
+    const auto frames = lfm2_generate_speech(ctx, prompt, LFM2_SEQUENTIAL, 0.8f, 64, nullptr);
     if (ctx->verbosity >= 1)
-        fprintf(stderr, "lfm2-audio: TTS prefill top=%d\n", cur_token);
-
-    // Interleaved generation: alternate text (n_text=6) and audio (n_audio=9)
-    enum { MOD_TEXT, MOD_AUDIO };
-    int cur_mod = MOD_TEXT, mod_left = n_text;
-    bool text_done = false;
-    std::vector<std::vector<int32_t>> all_codes;
-
-    // Decode loop uses the GPU-safe lfm2_backbone_step + lfm2_embed_tokens
-    // instead of the old CPU-only step1/embed_text lambdas.
-
-    for (int step = 0; step < 1000; step++) {
-        mod_left--;
-        if (cur_mod == MOD_TEXT) {
-            if (cur_token == kTokenImEnd || cur_token == 2)
-                break;
-            if (cur_token == kTokenTextEnd)
-                text_done = true;
-            if (mod_left <= 0 || text_done) {
-                cur_mod = MOD_AUDIO;
-                mod_left = n_audio;
-            }
-            int32_t tid = cur_token;
-            auto tok_emb = lfm2_embed_tokens(ctx, &tid, 1);
-            if (tok_emb.empty())
-                break;
-            auto sr = lfm2_backbone_step(ctx, tok_emb.data(), 1);
-            if (sr.logits.empty())
-                break;
-            cur_token = argmax(sr.logits);
-            cur_hidden = sr.hidden;
-        } else {
-            auto codes = lfm2_depthformer_sample_frame(ctx, cur_hidden.data());
-            if (codes.empty())
-                break;
-            if (codes[0] == 2048)
-                break; // EOAudio
-            all_codes.push_back(codes);
-            if (ctx->verbosity >= 2)
-                fprintf(stderr, "  audio[%zu]: [%d,%d,%d,%d,...]\n", all_codes.size(), codes[0], codes[1], codes[2],
-                        codes[3]);
-            if (mod_left <= 0 && !text_done) {
-                cur_mod = MOD_TEXT;
-                mod_left = n_text;
-            }
-            auto ae = lfm2_embed_audio_codes(ctx, codes);
-            if (ae.empty())
-                break;
-            auto sr = lfm2_backbone_step(ctx, ae.data(), 1);
-            if (sr.logits.empty())
-                break;
-            cur_token = argmax(sr.logits);
-            cur_hidden = sr.hidden;
-        }
-    }
-
-    if (ctx->verbosity >= 1)
-        fprintf(stderr, "lfm2-audio: TTS generated %zu audio frames\n", all_codes.size());
-
-    if (all_codes.empty()) {
-        if (out_n_samples)
-            *out_n_samples = 0;
+        fprintf(stderr, "lfm2-audio: \"%s\", %zu text tokens, %zu audio frames\n", system.c_str(), n_text,
+                frames.size());
+    if (frames.empty()) {
+        fprintf(stderr, "lfm2-audio: the model produced no speech\n");
         return nullptr;
     }
-
-    // Decode codes → PCM via detokenizer
-    float* pcm = lfm2_detokenize(ctx, all_codes, out_n_samples);
-    if (!pcm) {
-        if (ctx->verbosity >= 1)
-            fprintf(stderr, "lfm2-audio: detokenizer not loaded, returning silence (%zu frames = %.1fs)\n",
-                    all_codes.size(), all_codes.size() / 12.5f);
-        const int total = (int)all_codes.size() * 1920;
-        pcm = (float*)calloc(total, sizeof(float));
-        if (out_n_samples)
-            *out_n_samples = total;
-    }
-    return pcm;
+    return lfm2_detokenize(ctx, frames, out_n_samples);
 }
-
 
 // ===========================================================================
 // Streaming TTS: same as batch synthesize but calls back with audio chunks
@@ -2667,15 +2567,16 @@ int lfm2_audio_synthesize_stream(lfm2_audio_context* ctx, const char* text, cons
 // ===========================================================================
 
 float* lfm2_audio_speech_to_speech(lfm2_audio_context* ctx, const float* in_samples, int n_in_samples,
-                                   const char* language, char** out_text, int* out_n_samples) {
+                                   const char* /*language*/, char** out_text, int* out_n_samples) {
+    if (out_n_samples)
+        *out_n_samples = 0;
     if (!ctx || !in_samples)
+        return nullptr;
+    if (!lfm2_load_detokenizer(ctx))
         return nullptr;
     auto& model = ctx->model;
     auto& hp = model.hparams;
     const int hidden = (int)hp.lfm_hidden_size;
-    const int codebooks = (int)hp.codebooks;
-    const int n_text_budget = (int)hp.interleaved_n_text;
-    const int n_audio_budget = (int)hp.interleaved_n_audio;
 
     // Step 1: Encode input audio → adapter embeddings
     int T_mel = 0;
@@ -2727,75 +2628,9 @@ float* lfm2_audio_speech_to_speech(lfm2_audio_context* ctx, const float* in_samp
         fprintf(stderr, "lfm2-audio: S2S prefill T=%d (prefix=%d audio=%d suffix=%d)\n", T_total, T_prefix, T_audio,
                 T_suffix);
 
-    // Step 3: Prefill cached backbone (same as TTS)
-    ctx->reset_kv();
-    auto s2s_prefill = lfm2_backbone_step(ctx, context_emb.data(), T_total);
-    if (s2s_prefill.logits.empty())
-        return nullptr;
-
-    // Step 4: Interleaved decode (same loop as TTS synthesize)
-    auto argmax = [](const std::vector<float>& v) {
-        int b = 0;
-        for (int i = 1; i < (int)v.size(); i++)
-            if (v[i] > v[b])
-                b = i;
-        return b;
-    };
-    int cur_token = argmax(s2s_prefill.logits);
-    std::vector<float> cur_hidden = s2s_prefill.hidden;
-    enum { MOD_TEXT, MOD_AUDIO };
-    int cur_mod = MOD_TEXT, mod_left = n_text_budget;
-    bool text_done = false;
-    std::vector<std::vector<int32_t>> all_codes;
+    // Step 3: Answer. Sampling as in the model card.
     std::string transcript;
-
-    // S2S decode uses the GPU-safe lfm2_backbone_step + lfm2_embed_tokens.
-
-    for (int step = 0; step < 1000; step++) {
-        mod_left--;
-        if (cur_mod == MOD_TEXT) {
-            if (cur_token == kTokenImEnd || cur_token == 2)
-                break;
-            if (cur_token == kTokenTextEnd)
-                text_done = true;
-            if (mod_left <= 0 || text_done) {
-                cur_mod = MOD_AUDIO;
-                mod_left = n_audio_budget;
-            }
-            // Collect text for transcript
-            std::string piece = decode_token(model, cur_token);
-            transcript += piece;
-            int32_t tid = cur_token;
-            auto te = lfm2_embed_tokens(ctx, &tid, 1);
-            if (te.empty())
-                break;
-            auto sr = lfm2_backbone_step(ctx, te.data(), 1);
-            if (sr.logits.empty())
-                break;
-            cur_token = argmax(sr.logits);
-            cur_hidden = sr.hidden;
-        } else {
-            auto codes = lfm2_depthformer_sample_frame(ctx, cur_hidden.data());
-            if (codes.empty())
-                break;
-            if (codes[0] == 2048)
-                break;
-            all_codes.push_back(codes);
-            if (mod_left <= 0 && !text_done) {
-                cur_mod = MOD_TEXT;
-                mod_left = n_text_budget;
-            }
-            auto ae = lfm2_embed_audio_codes(ctx, codes);
-            if (ae.empty())
-                break;
-            auto sr = lfm2_backbone_step(ctx, ae.data(), 1);
-            if (sr.logits.empty())
-                break;
-            cur_token = argmax(sr.logits);
-            cur_hidden = sr.hidden;
-        }
-    }
-
+    const auto all_codes = lfm2_generate_speech(ctx, context_emb, LFM2_INTERLEAVED, 1.0f, 4, &transcript);
     if (ctx->verbosity >= 1)
         fprintf(stderr, "lfm2-audio: S2S generated %zu audio frames, transcript: %s\n", all_codes.size(),
                 transcript.c_str());
@@ -2807,18 +2642,7 @@ float* lfm2_audio_speech_to_speech(lfm2_audio_context* ctx, const float* in_samp
         (*out_text)[transcript.size()] = '\0';
     }
 
-    // Decode audio codes → PCM
-    if (all_codes.empty()) {
-        if (out_n_samples)
-            *out_n_samples = 0;
+    if (all_codes.empty())
         return nullptr;
-    }
-    float* pcm = lfm2_detokenize(ctx, all_codes, out_n_samples);
-    if (!pcm) {
-        const int total = (int)all_codes.size() * 1920;
-        pcm = (float*)calloc(total, sizeof(float));
-        if (out_n_samples)
-            *out_n_samples = total;
-    }
-    return pcm;
+    return lfm2_detokenize(ctx, all_codes, out_n_samples);
 }
