@@ -1,3 +1,19 @@
+## 2026-12-27 — The browser build: convolutions without rearranging their input
+
+ggml copies the inputs of every output frame next to each other (`im2col`) before it multiplies. The tiles of
+`core/cpu_packed_conv1d.h`, which other CPUs use, read them where they are; they have a WebAssembly version now, 12
+channels by 3 frames. The weights are unpacked for 12 channels at a time, so no second copy of them stays.
+
+- One convolution takes 1.2 to 3 times less time. Kokoro's sentence of 4.4 s in Node on one thread, three pairs in turn:
+  14.7, 10.4 and 12.8 s before, 11.4, 8.4 and 9.9 s after. Two long texts at the same time, before the last change (pairs
+  of leftover channel blocks): 190 s before, 180 after.
+- Memory is mixed: after a sentence the heap is 531 instead of 404 MiB, after the first long text 724 instead of 672,
+  after the second 1044 instead of 1216.
+- Read back with Whisper base: 0 errors in 135 words and 1 in 96, as before.
+- `tests/fixtures/wasm-conv1d.cpp` compares the tiles with the plain loop bit by bit, in the browser build's CI.
+- Not run: the other models with these convolutions (Piper, FastPitch, MeloTTS, BananaMind, SpeechT5, OpenVoice, F5,
+  wav2vec2 and HuBERT), threads, a real browser.
+
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 
 A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight

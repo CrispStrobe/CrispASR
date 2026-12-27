@@ -23,6 +23,13 @@
 #define CRISPASR_CPU_PACKED_CONV1D_NEON 0
 #endif
 
+#if defined(__wasm_simd128__)
+#include <wasm_simd128.h>
+#define CRISPASR_CPU_PACKED_CONV1D_WASM 1
+#else
+#define CRISPASR_CPU_PACKED_CONV1D_WASM 0
+#endif
+
 namespace core_cpu_conv1d {
 
 enum class Isa {
@@ -30,6 +37,7 @@ enum class Isa {
     neon,
     avx2,
     avx512f,
+    wasm, // convolutions only, see conv_isa()
 };
 
 inline const char* isa_name(Isa isa) {
@@ -40,6 +48,8 @@ inline const char* isa_name(Isa isa) {
         return "avx2";
     case Isa::avx512f:
         return "avx512f";
+    case Isa::wasm:
+        return "wasm";
     default:
         return "scalar";
     }
@@ -48,6 +58,7 @@ inline const char* isa_name(Isa isa) {
 inline int isa_width(Isa isa) {
     switch (isa) {
     case Isa::neon:
+    case Isa::wasm:
         return 4;
     case Isa::avx2:
         return 8;
@@ -63,6 +74,10 @@ inline bool isa_available(Isa isa) {
         return true;
 #if CRISPASR_CPU_PACKED_CONV1D_NEON
     if (isa == Isa::neon)
+        return true;
+#endif
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+    if (isa == Isa::wasm)
         return true;
 #endif
 #if CRISPASR_CPU_PACKED_CONV1D_X86
@@ -103,6 +118,16 @@ inline Isa best_isa() {
     return isa;
 }
 
+// The ISA for convolutions. The browser build has tiles for them, but none for the matrix products and the attention
+// that go by best_isa().
+inline Isa conv_isa() {
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+    return Isa::wasm;
+#else
+    return best_isa();
+#endif
+}
+
 // requested is a ceiling: fall back to a narrower SIMD ISA when C_out
 // is not divisible by the requested vector width.
 inline Isa resolve_isa(Isa requested, int output_channels) {
@@ -115,6 +140,10 @@ inline Isa resolve_isa(Isa requested, int output_channels) {
 #if CRISPASR_CPU_PACKED_CONV1D_NEON
     if (requested == Isa::neon && isa_available(Isa::neon) && output_channels % 4 == 0)
         return Isa::neon;
+#endif
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+    if (requested == Isa::wasm && output_channels % 4 == 0)
+        return Isa::wasm;
 #endif
     return Isa::scalar;
 }
@@ -133,6 +162,7 @@ struct PackedConv1d {
     int dilation = 1;
     int left_padding = 0;
     int width = 1;
+    int output_stride = 0; // floats from one output frame to the next, 0: output_channels. Only for Isa::wasm.
     Isa isa = Isa::scalar;
     // Fused multiply-add: faster and rounded once less, but no longer the bits of the scalar loop. See use_fused().
     bool fused = false;
@@ -141,7 +171,7 @@ struct PackedConv1d {
 
     // Pack [OC][IC][K] into [OC_block][K][IC][lane] once at model load.
     bool reset(const float* weights_ocick, const float* bias_oc, int kernel_size, int n_input_channels,
-               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = best_isa()) {
+               int n_output_channels, int dilation_value, int left_padding_value, Isa requested = conv_isa()) {
         if (!weights_ocick || kernel_size <= 0 || n_input_channels <= 0 || n_output_channels <= 0 ||
             dilation_value <= 0 || left_padding_value < 0)
             return false;
@@ -357,6 +387,53 @@ template <bool Fused> struct NeonTile {
 };
 #endif
 
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+template <int NB, int NT, class InputTransform, class OutputTransform>
+inline void tile_wasm(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
+                      InputTransform input_transform, OutputTransform output_transform) {
+    constexpr int W = 4;
+    const std::size_t ic_n = static_cast<std::size_t>(conv.input_channels);
+    const std::size_t block_size = ic_n * conv.kernel * W;
+    const std::size_t stride = conv.output_stride ? conv.output_stride : conv.output_channels;
+    v128_t acc[NT][NB];
+    for (int r = 0; r < NT; ++r)
+        for (int j = 0; j < NB; ++j)
+            acc[r][j] = wasm_v128_load(conv.bias.data() + (block + j) * W);
+    for (int k = k0; k < k1; ++k) {
+        const float* in =
+            input + static_cast<std::ptrdiff_t>(t + k * conv.dilation - conv.left_padding) * conv.input_channels;
+        const float* wk = conv.weights.data() + block * block_size + k * ic_n * W;
+        for (std::size_t ic = 0; ic < ic_n; ++ic) {
+            v128_t w[NB];
+            for (int j = 0; j < NB; ++j)
+                w[j] = wasm_v128_load(wk + j * block_size + ic * W);
+            for (int r = 0; r < NT; ++r) {
+                const v128_t x = wasm_f32x4_splat(input_transform(in[r * ic_n + ic]));
+                for (int j = 0; j < NB; ++j)
+                    acc[r][j] = wasm_f32x4_add(acc[r][j], wasm_f32x4_mul(w[j], x));
+            }
+        }
+    }
+    for (int r = 0; r < NT; ++r) {
+        for (int j = 0; j < NB; ++j) {
+            float* out = output + static_cast<std::size_t>(t + r) * stride + (block + j) * W;
+            wasm_v128_store(out, acc[r][j]);
+            for (int lane = 0; lane < W; ++lane)
+                out[lane] = output_transform(out[lane]);
+        }
+    }
+}
+
+struct WasmTile {
+    static constexpr int blocks = 3, frames = 3; // 16 registers on x86, and no fused multiply-add
+    template <int NB, int NT, class InputTransform, class OutputTransform>
+    static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
+                    InputTransform input_transform, OutputTransform output_transform) {
+        tile_wasm<NB, NT>(conv, input, output, t, block, k0, k1, input_transform, output_transform);
+    }
+};
+#endif
+
 #if CRISPASR_CPU_PACKED_CONV1D_X86
 #if defined(__clang__)
 #define CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 __attribute__((target("avx2,fma")))
@@ -522,6 +599,11 @@ inline void run_tiled(const PackedConv1d& conv, const float* input, float* outpu
                       int block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
     run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, block_end, input_transform,
                                    output_transform);
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+    if constexpr (std::is_same_v<Tile, WasmTile>) // single blocks leave most of the additions waiting
+        run_blocks<Tile, 2>(conv, input, output, frames, begin, end, block, block_end, input_transform,
+                            output_transform);
+#endif
     run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, block_end, input_transform, output_transform);
 }
 
@@ -565,6 +647,11 @@ inline void PackedConv1d::run_rows_of_blocks(const float* input, float* output, 
         fused ? tiles(detail::NeonTile<true>{}) : tiles(detail::NeonTile<false>{});
         return;
 #endif
+#if CRISPASR_CPU_PACKED_CONV1D_WASM
+    case Isa::wasm:
+        tiles(detail::WasmTile{});
+        return;
+#endif
     default:
         detail::run_scalar_rows(*this, input, output, frames, begin, end, block_begin, block_end, input_transform,
                                 output_transform);
@@ -590,3 +677,4 @@ inline bool conv1d_same(const float* input, float* output, int frames, const flo
 
 #undef CRISPASR_CPU_PACKED_CONV1D_X86
 #undef CRISPASR_CPU_PACKED_CONV1D_NEON
+#undef CRISPASR_CPU_PACKED_CONV1D_WASM
