@@ -621,7 +621,7 @@ constexpr Entry k_registry[] = {
      nullptr},
     {"vibevoice-tts", "vibevoice-realtime-0.5b-q4_k.gguf",
      "https://huggingface.co/cstr/vibevoice-realtime-0.5b-GGUF/resolve/main/vibevoice-realtime-0.5b-q4_k.gguf",
-     "~636 MB",
+     "~894 MB",
      "vibevoice-voice-emma.gguf",
      "https://huggingface.co/cstr/vibevoice-realtime-0.5b-GGUF/resolve/main/vibevoice-voice-emma.gguf",
      "~3 MB"},
@@ -750,8 +750,9 @@ constexpr Entry k_registry[] = {
      "MIT"},
     {"glm-asr", "glm-asr-nano-q4_k.gguf",
      "https://huggingface.co/cstr/glm-asr-nano-GGUF/resolve/main/glm-asr-nano-q4_k.gguf", "~1.2 GB", nullptr, nullptr},
-    {"moonshine", "moonshine-tiny-q4_k.gguf",
-     "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/moonshine-tiny-q4_k.gguf", "~20 MB",
+    // Not the q4_k: its rows of 288 became Q4_0, WER on FLEURS en 18.2 instead of 13.0 %, no faster.
+    {"moonshine", "moonshine-tiny-q8_0.gguf",
+     "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/moonshine-tiny-q8_0.gguf", "~33 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/tokenizer.bin",
      "~2 MB"},
     // moonshine-de: fidoriel/moonshine-base-de fine-tune (61.5M, 6.9% WER

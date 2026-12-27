@@ -18,6 +18,7 @@
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/bpe.h"
+#include "core/cpu_byte_weights.h"
 #include "core/cpu_convnext.h"
 #include "core/vibevoice_draft.h"
 #include "core/vibevoice_tts_tokenizer.h"
@@ -25,6 +26,7 @@
 #include "core/vibevoice_asr_prompt.h"
 #include "core/conv.h"
 #include "core/ffn.h"
+#include "core/sched_prof.h"
 #include "core/gguf_loader.h"
 #include "core/vibevoice_semantic_weights.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
@@ -178,6 +180,8 @@ struct vibevoice_context {
     ggml_context* ctx_perm = nullptr;
     ggml_backend_buffer_t buf_perm = nullptr;
     vibevoice_semantic_weights::Copies semantic_ffn_weights;
+    // CPU: copies with 8 bits per weight of the F16 prediction head, which runs at every diffusion step.
+    core_cpu_byte_weights::Weights byte_weights;
     // Cached prediction head graph (reused across DPM steps)
     ggml_context* pred_graph_ctx = nullptr;
     ggml_cgraph* pred_graph = nullptr;
@@ -434,7 +438,12 @@ extern "C" struct vibevoice_context* vibevoice_init_from_file(const char* path_m
         fprintf(stderr, "vibevoice: layer offload (%s): gpu=[0,%d), cpu=[%d,%d) (CRISPASR_N_GPU_LAYERS=%d)\n",
                 split_prefix, n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
     } else {
-        if (!core_gguf::load_weights(path_model, ctx->backend, "vibevoice", wl)) {
+        // TTS on a CPU: the language models in ggml's packed layout. ASR files are several times as large and stay mapped.
+        std::vector<std::string> packed;
+        if (hp.has_decoder && core_cpu_backend::is_cpu(ctx->backend))
+            packed = {"lm.layers.", "tts_lm.layers."};
+        if (!core_gguf::load_weights_repack(path_model, ctx->backend, packed, "vibevoice", wl,
+                                            /*prefer_amx=*/true)) {
             ggml_backend_free(ctx->backend);
             delete ctx;
             return nullptr;
@@ -444,6 +453,11 @@ extern "C" struct vibevoice_context* vibevoice_init_from_file(const char* path_m
     ctx->buf = wl.buf;
     ctx->buf_cpu = wl.buf_cpu;
     m.tensors = wl.tensors;
+
+    if (hp.has_decoder && core_cpu_backend::is_cpu(ctx->backend))
+        for (const auto& [name, w] : m.tensors)
+            if (name.compare(0, 12, "pred.layers.") == 0)
+                ctx->byte_weights.add(w, params.n_threads);
 
     // Same-weight/PCM replay isolates semantic drift to activation rounding in
     // quantized FFN matmul. F16 recovery is opt-in for base TTS until full-model
@@ -3036,6 +3050,7 @@ static ggml_cgraph* build_pred_head_graph_impl(vibevoice_context* ctx, int n_fra
         ggml_build_forward_expand(gf, output);
     }
 
+    ctx->byte_weights.apply(gf);
     return gf;
 }
 
@@ -3141,6 +3156,7 @@ static ggml_cgraph* build_pred_head_graph(vibevoice_context* ctx, int n_frames) 
         ggml_build_forward_expand(gf, output);
     }
 
+    ctx->byte_weights.apply(gf);
     return gf;
 }
 
@@ -3208,6 +3224,7 @@ static ggml_cgraph* build_vae_decoder_graph(vibevoice_context* ctx, int n_frames
     auto& hp = ctx->model.hp;
     auto& ts = ctx->model.tensors;
     const bool dump_decoder = crispasr_env::get("CRISPASR_VIBEVOICE_TTS_DUMP_DECODER") != nullptr;
+    const bool cpu_ops = !stream && core_cpu_backend::is_cpu(ctx->backend);
     auto G = [&](const std::string& name) -> ggml_tensor* {
         auto it = ts.find(name);
         return it != ts.end() ? it->second : nullptr;
@@ -3247,7 +3264,8 @@ static ggml_cgraph* build_vae_decoder_graph(vibevoice_context* ctx, int n_frames
                           G(std::string(base) + ".dw_conv.bias"), G(std::string(base) + ".gamma"),
                           G(std::string(base) + ".ffn_ln.weight"), G(std::string(base) + ".ffn.up.weight"),
                           G(std::string(base) + ".ffn.up.bias"), G(std::string(base) + ".ffn.down.weight"),
-                          G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream);
+                          G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream,
+                          cpu_ops);
     }
     if (dump_decoder) {
         ggml_set_name(h, "dec_stage0");
@@ -3278,7 +3296,8 @@ static ggml_cgraph* build_vae_decoder_graph(vibevoice_context* ctx, int n_frames
                               G(std::string(base) + ".dw_conv.bias"), G(std::string(base) + ".gamma"),
                               G(std::string(base) + ".ffn_ln.weight"), G(std::string(base) + ".ffn.up.weight"),
                               G(std::string(base) + ".ffn.up.bias"), G(std::string(base) + ".ffn.down.weight"),
-                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream);
+                              G(std::string(base) + ".ffn.down.bias"), G(std::string(base) + ".ffn_gamma"), stream,
+                              cpu_ops);
         }
         if (dump_decoder) {
             char nm[32];
@@ -5673,6 +5692,9 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
 
         for (int si = 0; si < frames_this_window; si++) {
             int fi = total_frames + si;
+            // The rest of the window after the end of speech is not part of the audio.
+            if (finished && !crispasr_env::get("CRISPASR_VIBEVOICE_TTS_DUMP_PERFRAME"))
+                break;
             const bool append_audio_frame = !finished;
             auto t_frame_start = std::chrono::high_resolution_clock::now();
             if (verbosity >= 1 && (fi == 0 || (fi + 1) % 5 == 0 || fi == n_frames - 1))
@@ -6000,7 +6022,7 @@ extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char
                             total_latent * sizeof(float));
     auto t_vae_compute0 = std::chrono::high_resolution_clock::now();
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, dec_gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, dec_gf, "vibevoice-vae") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "vibevoice TTS: decoder compute failed\n");
         return nullptr;
     }

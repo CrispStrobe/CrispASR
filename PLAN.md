@@ -2,14 +2,18 @@
 
 Rounds one and two are in HISTORY (25 and 26 December). In this order:
 
-- [ ] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
+- [x] **TRB01 — Ordinary written text (P1).** Done for SpeechT5, FastPitch, BananaMind,
   MeloTTS, Parler, CSM (all fixed), Kokoro, KittenTTS, Pokka, Piper, Qwen3-TTS,
-  Chatterbox, Bark, OuteTTS, Zonos, CosyVoice3 and VoxCPM2 (HISTORY, 26 December). Left:
-  Orpheus; MioTTS lost "twenty dollars" once; Piper says
+  Chatterbox, Bark, OuteTTS, Zonos, CosyVoice3, VoxCPM2 and Orpheus (HISTORY, 26 December).
+  MioTTS says "twenty dollars" right in 7 of 8 seeds, so losing it was chance. Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
   CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
   rights to a voice has to run them; OmniVoice needs its licence accepted.
+- [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3 and
+  Moonshine (HISTORY, 26 and 27 December). Left: Mini-Omni2 and Ark-TTS (a third of the
+  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default). The streaming and German
+  Moonshine defaults need new files on Hugging Face.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
   with a German reference, which needs someone's consent to clone it.
@@ -17,9 +21,9 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   memory, 0 errors in 110 words. A voice on the new path is only checked by numbers.
 - [x] **CPU03 — The vocoder of IndexTTS and Confucius4 (P3).** 9.8 s to 2.5 for 5.1 s of audio,
   11.9 to 4.3 for 5.0 s. Checked with a mel spectrogram of synthetic speech, not from text.
-- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
-  the same shared library in a job of its own: 6 to 7 minutes of work after a
-  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
+- [x] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** One job instead of
+  three, every test step kept, green on `af13e38c9`.
+
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
 
 - [x] Integrate main `ab9e7f41` into the recovery feature branch while preserving
@@ -97,28 +101,6 @@ report.
   cases. Seven pure output targets pass 53/53 CTests; the old formatter fails
   four new cases (10 assertions). clang-format 18.1.8 passes. Delivery uses one
   combined patch and existing CI, with no extra workflow dispatches.
-
-### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
-
-Rounds one and two are in HISTORY (25 and 26 December). In this order:
-
-- [ ] **TRB01 — Ordinary written text (P1, in progress).** SpeechT5 dropped digits,
-  umlauts, curly quotes and line breaks without a word. Say the same text with
-  numbers, a price, quotes, a dash and a line break through every backend that can
-  run here, in English and German. Where something is missing or the neighbouring
-  words suffer, compare with the original's own text processing before changing
-  ours. **DoD:** a table of backends in HISTORY; every loss fixed or named.
-- [ ] **TRB02 — Backends nobody has read back yet (P1).** VoxCPM2, CosyVoice3, CSM,
-  Confucius4, OmniVoice and IndexTTS: fixed sentences and one text of about 45
-  words, several seeds. Compare sampling defaults with the original's generation
-  config, which was the fault in Parler, MioTTS and ArkTTS. MOSS stays with
-  `claude/zealous-davinci-fciib8`. **DoD:** word errors per backend; faults fixed.
-- [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
-  model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
-  with a German reference, which needs someone's consent to clone it.
-- [ ] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** Each built
-  the same shared library in a job of its own: 6 to 7 minutes of work after a
-  median wait of 54 to 71. **DoD:** one job, every test step kept, green once.
 
 ### MOSS diarization #767 (2026-12-25, Codex)
 
@@ -220,15 +202,18 @@ In this order. Other lanes stay with the sessions that hold them.
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
-  and in Cohere Transcribe, Nemotron and FireRedASR; without positions in wav2vec2. Next: Sidon, RVC's
-  HuBERT, Moonshine and Hojo ASR, which still build plain attention from products and a softmax (`plain_attention`; measure
-  first); then the memory estimate that
-  decides when Parakeet splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
+  and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
+  is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
+  Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Then the
+  memory estimate that
+  decides when Parakeet (and Sidon: `sidon_resolve_max_frames`) splits long audio, which still counts the old tables (a change moves transcripts, so read long audio
   back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
-  `core/hifigan.h`, MeanVC 2 and Mel-Band RoFormer (HISTORY, 2026-12-26). Open: RVC (the convolution as an
-  operation; no published model to test with), and measurements of F5-TTS and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
+  `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS and dots.tts (HISTORY,
+  2026-12-26 and 27). Next (claimed on `claude/zealous-davinci-fciib8`): the decoders that still use ggml's convolutions,
+  each measured first: SNAC (Orpheus, Mini-Omni2), Mimi (CSM), ACE-Step, KugelAudio, AudioSeal. Then measurements of F5-TTS
+  and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,
