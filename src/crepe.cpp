@@ -351,7 +351,7 @@ void crepe_cpu_run(crepe_cpu& cpu, const float* frames, int n, float* activation
         x.resize((size_t)blocks * T * columns);
         core_parallel::for_each_chunk(blocks, threads, [&](int begin, int end) {
             for (int block = begin; block < end; block++) {
-                float bias[columns], scale[columns], offset[columns];
+                float bias[FftConv1d::kColumns], scale[FftConv1d::kColumns], offset[FftConv1d::kColumns];
                 for (int i = 0; i < columns; i++) {
                     const size_t c = ((size_t)block * columns + i) % C;
                     bias[i] = cpu.bias[layer][c], scale[i] = cpu.scale[layer][c], offset[i] = cpu.offset[layer][c];
