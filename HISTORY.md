@@ -75,6 +75,25 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
   Decoded from the same latents, samples within 9 of 32,768. The latents feed a sampler, so the same seed gives other speech.
 - No gain, nothing changed: Chatterbox Q8_0, its flow on the tiles and the two guidance arms of its language model in one product.
 
+## 2026-12-27 — SNAC decoder on a CPU (Orpheus, Mini-Omni2)
+
+4 vCPUs with AVX-512 and AMX, F16 file, random codes:
+
+| speech decoded at once | before | now |
+|---|---|---|
+| 0.34 s, the window of Orpheus's streaming | 77 ms | 10.5 ms |
+| 5.1 s | 1,100 ms | 155 ms |
+| 20.5 s | 5.2 s | 0.91 s |
+
+- Memory for the last row: 1,573 → 472 MB. Packing costs 65 ms once, at the first call.
+- Convolutions on the tiles of `core/cpu_conv1d_op.h`, Snake with `core/cpu_snake.h`, depthwise ones with
+  `core/cpu_depthwise_conv1d.h`, which now knows dilation. ggml's versions wanted (T, C), so every convolution came with two
+  transpositions.
+- The copies of the intermediate stages for `crispasr-diff` are in the graph only when one of them is asked for, on GPUs too.
+- Samples within 0.15 of 32,768 of the old ones, each stage within 1e-5 of its largest value.
+- Measured, nothing to gain: CSM Q4_K. Its Mimi decoder takes 0.18 of 5.5 s; the products of its two language models are packed
+  already and wait for memory.
+
 ## 2026-12-27 — RVC, IndexTTS's vocoder and dots.tts on a CPU
 
 4 vCPUs with AVX-512 and AMX:
