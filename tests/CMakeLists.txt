@@ -7146,6 +7146,14 @@ set_tests_properties(test-thread-local PROPERTIES
     LABELS "unit;ci"
     TIMEOUT 30)
 
+# CrispEmbed builds crisp_audio, crisp_punc, crisp_lid and crisp_truecase against its own src/core.
+add_test(NAME test-shared-lib-headers
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shared_lib_headers.py
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+set_tests_properties(test-shared-lib-headers PROPERTIES
+    LABELS "unit;ci"
+    TIMEOUT 30)
+
 # Configure-level guard for the #261/#302 portable CPU contract. The cache is
 # the only authoritative proof that every optional ggml x86 ISA stayed OFF;
 # source-text checks cannot catch a newly-defaulted ggml option. Bash is not a

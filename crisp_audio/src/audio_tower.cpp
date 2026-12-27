@@ -18,7 +18,6 @@
 // tests/test_qwen3_audio_tower.cpp.
 
 #include "crisp_audio.h"
-#include "core/thread_object.h"
 
 #include "core/gguf_loader.h"
 #include "core/mel.h"
@@ -49,6 +48,17 @@
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+// CrispEmbed compiles this file with its own core/, which does not have this header
+#if __has_include("core/thread_object.h")
+#include "core/thread_object.h"
+#else
+namespace core_tls {
+template <typename T> struct object {
+    T value;
+    T& operator*() { return value; }
+};
+} // namespace core_tls
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
