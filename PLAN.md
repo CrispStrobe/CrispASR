@@ -190,6 +190,10 @@ In this order. Other lanes stay with the sessions that hold them.
   nodes (ggml #14, pin `1cca5ab9`).
 - [x] **WEB05 — Kokoro: a paragraph in the browser (done 2026-12-26).** 919 MiB
   instead of 2.3 GiB; HISTORY has the read-back.
+- [x] **WEB06 — Speed in the browser: F32 and F16 products (done 2026-12-26).** Kokoro
+  1.5 times and KittenTTS 1.8 times as fast; numbers in HISTORY.
+- [x] **WEB07 — Speed in the browser: 4, 5 and 8-bit weights, softmax, SiLU (done
+  2026-12-27).** Whisper base Q8_0 and tiny Q5_1 1.5 times as fast; numbers in HISTORY.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

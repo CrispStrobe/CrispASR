@@ -52,6 +52,22 @@ check() {
             -o build-wasm/test-wasm-rounding.cjs
         node build-wasm/test-wasm-rounding.cjs
     fi
+    # ggml's WebAssembly kernels against plain loops, on one thread and on three.
+    local threads=
+    case $variant in
+        single-thread) threads="-sEXIT_RUNTIME=1" ;;
+        default) threads="-sEXIT_RUNTIME=1 -pthread -sPTHREAD_POOL_SIZE=4 -sPROXY_TO_PTHREAD=1" ;;
+    esac
+    if [ -n "$threads" ]; then
+        local name
+        for name in test-mul-mat-f32 test-softmax-silu; do
+            # shellcheck disable=SC2086 # several options
+            em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Iggml/include ggml/tests/$name.cpp \
+                build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 $threads \
+                -o build-wasm/$name.cjs
+            node build-wasm/$name.cjs
+        done
+    fi
     mkdir -p "wasm-out/$variant"
     cp $js $wasm "wasm-out/$variant/"
 }
