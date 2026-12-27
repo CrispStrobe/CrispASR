@@ -1,3 +1,23 @@
+## 2026-12-27 — HTDemucs three times as fast on a CPU, and closer to the original
+
+One segment (7.8 s, stereo, 44.1 kHz) on 4 vCPUs (2 cores) with AVX-512:
+
+| | before | now |
+|---|---:|---:|
+| `htdemucs` F16 | 6.5 s, 728 MB | 2.0 s, 516 MB |
+| `htdemucs` Q4_K | 6.1 s | 1.8 s |
+| the original in PyTorch 2.16, 4 threads | 3.2 s | |
+| F16 against the original, drums / bass / other / vocals | 55 / 74 / 55 / 69 dB | 92 / 93 / 87 / 90 dB |
+
+- **The GELU was the wrong one.** `F.gelu` is the form with erf; this port used the approximation with tanh everywhere, on GPUs
+  too. That was nearly all of the difference to the original. Now all paths use erf.
+- `core/cpu_demucs.h`: a layer of the U-Net (convolution, GELU, the dilated residual layers with their GroupNorms, 1x1
+  convolution, GLU) runs frequency band by frequency band in the cache, with the channels next to each other. As ggml operations
+  every step went through all bands and every convolution copied its input first. The time branch uses the same code.
+- The attention is `core_cpu_relpos::batched_attention`, and the four sources are transformed back in parallel.
+- The result does not depend on the number of threads. `CRISPASR_HTDEMUCS_CPU_OPS=0` restores the graph of ggml operations. Not
+  measured: Arm, and Macs without the GPU, which keep their Accelerate path.
+
 ## 2026-12-27 — Voice isolator 3.5 times as fast on a CPU
 
 11 s of speech at 48 kHz (`--separate`), 4 vCPUs (2 cores) with AVX-512 and AMX:

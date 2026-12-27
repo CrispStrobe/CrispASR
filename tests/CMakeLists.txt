@@ -34,6 +34,11 @@ target_link_libraries(test-cpu-mamba PRIVATE crispasr-core)
 add_test(NAME cpu-mamba COMMAND test-cpu-mamba)
 set_tests_properties(cpu-mamba PROPERTIES LABELS "unit")
 
+add_executable(test-cpu-demucs test-cpu-demucs.cpp)
+target_link_libraries(test-cpu-demucs PRIVATE crispasr-core)
+add_test(NAME cpu-demucs COMMAND test-cpu-demucs)
+set_tests_properties(cpu-demucs PROPERTIES LABELS "unit")
+
 add_executable(test-cpu-fft-conv1d test-cpu-fft-conv1d.cpp)
 target_link_libraries(test-cpu-fft-conv1d PRIVATE crispasr-core)
 add_test(NAME cpu-fft-conv1d COMMAND test-cpu-fft-conv1d)

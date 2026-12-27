@@ -846,6 +846,8 @@ suffixes.
   otherwise. `=1` alone implies the graph path
   it needs; `=0` on GPU keeps the per-layer-graph bisection arm.
   The full decision table is unit-locked in tests/test-htdemucs-gates.cpp.
+- `CRISPASR_HTDEMUCS_CPU_OPS` — default on: on a CPU the fused graph uses `core/cpu_demucs.h` for the
+  layers of the U-Net and one operation for each attention. `=0` builds the graph of ggml operations.
 - `CRISPASR_HTDEMUCS_MEMSTATS` — log each weight-cache admission and the running
   cache total in MB.
 - `CRISPASR_HTDEMUCS_NO_SEGMENT` — process the whole track in one pass instead of
