@@ -349,7 +349,7 @@ jobs:
           python3 tests/test_breeze_guided_validation.py -v
 
       - name: Run the unit tier
-        run: ctest --test-dir build -L unit -E live --output-on-failure --timeout 300
+        run: ctest --test-dir build -L unit -E live -j"$(nproc)" --output-on-failure --timeout 300
 
       - name: Dia diagnostic parser, environment, archive and source contracts
         run: |

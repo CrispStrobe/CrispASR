@@ -33,6 +33,10 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
 - [x] **CI04 — One Linux job for the Dart, Rust and C# bindings (P1).** One job instead of
   three, every test step kept, green on `af13e38c9`.
 
+- [x] **CI05 — Compiling the same thing twice (P1, 27 December).** The extended sweep,
+  `build.yml` and the Ruby bindings (HISTORY). Read the first times of all three; the
+  first extended sweep after the merge has to report all 142 backends.
+
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
 
 - [x] Integrate main `ab9e7f41` into the recovery feature branch while preserving

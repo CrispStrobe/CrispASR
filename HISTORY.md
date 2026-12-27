@@ -285,6 +285,27 @@ second, the limit of the machine.
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
 
+## 2026-12-27 — The runner queue: less compiling, the same tests
+
+From noon of 26 December to the afternoon of the 27th the finished jobs of this repository took 4,509 runner minutes. A
+job waited 49 minutes for a Linux runner (median).
+
+| | before | now |
+|---|---|---|
+| Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
+| `build.yml`, Linux: `make` and `ctest` on one of four cores | 27 to 34 minutes a job on average | all cores; to be measured |
+| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
+| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
+| `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
+
+`build.yml` alone was 36 % of the runner time, although it only runs for a new ggml.
+
+- No test was removed. In the extended sweep ten backends share a build. One that fails or takes longer than 40 minutes
+  does not stop the others, and the log names it. Parler keeps a job of its own, because it needs another build.
+- The unit tests ran twice with four at a time here, 2,751 without a failure.
+- The Ruby cache missed because of absolute paths: the gem is installed in a temporary directory. `CCACHE_BASEDIR` makes
+  them relative.
+
 ## 2026-12-27 — Parakeet: a clip that comes back empty is heard again
 
 Parakeet v3 returned nothing for a clear recording of 5.6 s ("The morning train finally pulled into the old station
