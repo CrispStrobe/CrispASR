@@ -1,3 +1,24 @@
+## 2026-12-27 — The recommended speaker separation takes half the time on a CPU
+
+`--diarize-method foxnose` spends nearly all of its time in WeSpeaker's ResNet34. Its 2D convolutions are now single operations,
+`core/cpu_conv2d_op.h`. 4 vCPUs (2 cores) with AVX-512, best of three, old and new in turns:
+
+| | before | now |
+|---|---:|---:|
+| `multispeaker.wav`, 31 s, with SenseVoice | 3.88 s | 2.39 s |
+| 126 s of speech, with SenseVoice (3.0 s of it recognition) | 12.8 s | 7.2 s |
+| one window of 1.2 s, one thread | about 120 ms | 51 ms |
+| the same with AVX2 only | not measured | 59 ms |
+| 30 s in one piece | 412 MB | 164 MB |
+
+- An output row of a 3x3 convolution depends on three input rows. Side by side they are the input channels of a Conv1d along the
+  row, for which there are tiles already. ggml writes the nine inputs of every place next to each other first.
+- `core/cpu_packed_conv1d.h`: what remains after the last whole tile is computed in tiles of half the size and less instead of one
+  frame at a time, with the same bits. That saves a third of the time with 0.5 s of audio (rows of 6 to 48 places) and a quarter with
+  1.2 s. All users of the header have it.
+- Every stage is within 2e-6 of the old one (relative to its largest value) and the speakers are the same. The workers share the
+  packed weights. GPUs, Macs (Accelerate) and `CRISPASR_PACKED_CONV=0` keep the old graph, and so does `CRISPASR_WESPEAKER_CONV`.
+
 ## 2026-12-27 — TitaNet on a CPU: speaker embeddings in less than half the time
 
 The speaker embeddings of `--diarize-embedder titanet`. 4 vCPUs with AVX-512, medians of three runs in turns, old and new:

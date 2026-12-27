@@ -526,6 +526,12 @@ inline void run_blocks(const PackedConv1d& conv, const float* input, float* outp
                 const int stop = std::min(end, inner_end);
                 run_frames<Tile, NB, Tile::frames>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
                                                    output_transform);
+                // The rest in halves: in short inputs, one frame at a time would take longer than all tiles.
+                run_frames<Tile, NB, Tile::frames / 2>(conv, input, output, t, stop, block, 0, conv.kernel,
+                                                       input_transform, output_transform);
+                if (Tile::frames >= 8)
+                    run_frames<Tile, NB, 2>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
+                                            output_transform);
                 run_frames<Tile, NB, 1>(conv, input, output, t, stop, block, 0, conv.kernel, input_transform,
                                         output_transform);
                 continue;
@@ -545,6 +551,9 @@ inline void run_tiled(const PackedConv1d& conv, const float* input, float* outpu
                       int block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
     run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, block_end, input_transform,
                                    output_transform);
+    if (Tile::blocks > 2)
+        run_blocks<Tile, 2>(conv, input, output, frames, begin, end, block, block_end, input_transform,
+                            output_transform);
     run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, block_end, input_transform, output_transform);
 }
 

@@ -65,9 +65,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_conv2d_op.h"
 #include "core/ggml_cpu_backend.h"
 
 // ===========================================================================
@@ -141,6 +144,9 @@ struct wespeaker_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
+
+    // The convolutions for a CPU with SIMD tiles, by their weights. Never changed after loading: workers share them.
+    std::shared_ptr<const std::map<const ggml_tensor*, core_cpu_conv2d::PackedConv2d>> tiles;
 };
 
 struct wespeaker_context {
@@ -323,6 +329,37 @@ static ggml_tensor* add_conv_bias(ggml_context* ctx0, ggml_tensor* x, ggml_tenso
     return ggml_add(ctx0, x, ggml_reshape_4d(ctx0, b, 1, 1, b->ne[0], 1));
 }
 
+// Null without them: on a GPU, on a Mac (Accelerate multiplies the im2col matrices), with CRISPASR_PACKED_CONV=0.
+static std::shared_ptr<const std::map<const ggml_tensor*, core_cpu_conv2d::PackedConv2d>> pack_tiles(
+    const wespeaker_model& m) {
+#if !defined(__APPLE__)
+    if (core_cpu_conv1d::PackedConvs::enabled()) {
+        auto tiles = std::make_shared<std::map<const ggml_tensor*, core_cpu_conv2d::PackedConv2d>>();
+        bool ok = (*tiles)[m.stem_w].pack(m.stem_w, m.stem_b, 1, 1);
+        for (const auto& layer : m.layers)
+            for (const auto& blk : layer) {
+                ok = ok && (*tiles)[blk.conv1_w].pack(blk.conv1_w, blk.conv1_b, blk.stride, 1);
+                ok = ok && (*tiles)[blk.conv2_w].pack(blk.conv2_w, blk.conv2_b, 1, 1);
+                if (blk.shortcut_w)
+                    ok = ok && (*tiles)[blk.shortcut_w].pack(blk.shortcut_w, blk.shortcut_b, blk.stride, 0);
+            }
+        if (ok)
+            return tiles;
+    }
+#endif
+    (void)m;
+    return nullptr;
+}
+
+// The same as build_block() on (channels, time, frequency, batch).
+static ggml_tensor* build_block_tiled(ggml_context* ctx0, ggml_tensor* x, const wespeaker_block& blk,
+                                      const std::map<const ggml_tensor*, core_cpu_conv2d::PackedConv2d>& tiles) {
+    ggml_tensor* h = ggml_relu_inplace(ctx0, core_cpu_conv2d::conv2d(ctx0, x, tiles.at(blk.conv1_w)));
+    h = core_cpu_conv2d::conv2d(ctx0, h, tiles.at(blk.conv2_w));
+    ggml_tensor* sc = blk.shortcut_w ? core_cpu_conv2d::conv2d(ctx0, x, tiles.at(blk.shortcut_w)) : x;
+    return ggml_relu_inplace(ctx0, ggml_add_inplace(ctx0, h, sc));
+}
+
 static ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* x, const wespeaker_block& blk) {
     const int s = blk.stride;
     // conv1: 3x3, stride s, pad 1 -> relu
@@ -399,6 +436,11 @@ static wespeaker_graph build_graph(wespeaker_context* ctx, int T, bool with_stag
     ggml_set_name(g.input, "fbank");
     ggml_set_input(g.input);
 
+    // CRISPASR_WESPEAKER_CONV asks for one of the two ggml versions. Read per call, as wespeaker_conv_im2col() does.
+    const bool tiled = m.tiles && !crispasr_env::get("CRISPASR_WESPEAKER_CONV");
+    // (channels, time, frequency, batch) to the (time, frequency, channels, batch) of everything after the trunk
+    const auto ggml_order = [&](ggml_tensor* t) { return ggml_cont(g.ctx0, ggml_permute(g.ctx0, t, 2, 0, 1, 3)); };
+
     auto snap = [&](ggml_tensor* t, const char* name) {
         if (!with_stages)
             return;
@@ -408,17 +450,25 @@ static wespeaker_graph build_graph(wespeaker_context* ctx, int T, bool with_stag
         ggml_build_forward_expand(g.gf, d);
     };
 
-    ggml_tensor* h = ws_conv_2d(g.ctx0, m.stem_w, g.input, 1, 1, 1, 1, 1, 1);
-    h = ggml_relu(g.ctx0, add_conv_bias(g.ctx0, h, m.stem_b));
-    snap(h, "stem_out");
+    ggml_tensor* h = nullptr;
+    if (tiled) {
+        h = ggml_reshape_4d(g.ctx0, g.input, 1, g.input->ne[0], g.input->ne[1], g.input->ne[3]);
+        h = ggml_relu_inplace(g.ctx0, core_cpu_conv2d::conv2d(g.ctx0, h, m.tiles->at(m.stem_w)));
+    } else {
+        h = ws_conv_2d(g.ctx0, m.stem_w, g.input, 1, 1, 1, 1, 1, 1);
+        h = ggml_relu(g.ctx0, add_conv_bias(g.ctx0, h, m.stem_b));
+    }
+    snap(tiled && with_stages ? ggml_order(h) : h, "stem_out");
 
     for (size_t s = 0; s < m.layers.size(); s++) {
         for (const auto& blk : m.layers[s])
-            h = build_block(g.ctx0, h, blk);
+            h = tiled ? build_block_tiled(g.ctx0, h, blk, *m.tiles) : build_block(g.ctx0, h, blk);
         char nm[32];
         snprintf(nm, sizeof(nm), "layer%zu_out", s + 1);
-        snap(h, nm);
+        snap(tiled && with_stages ? ggml_order(h) : h, nm);
     }
+    if (tiled)
+        h = ggml_order(h);
 
     auto project = [&](ggml_tensor* x, int n_time) {
         ggml_tensor* st = build_tstp(g.ctx0, x, hp.tstp_eps, hp.tstp_unbiased_var, n_time);
@@ -575,6 +625,8 @@ extern "C" struct wespeaker_context* wespeaker_init_from_file(const char* path_m
         wespeaker_free(ctx);
         return nullptr;
     }
+    if (ctx->backend == ctx->backend_cpu)
+        ctx->model.tiles = pack_tiles(ctx->model);
     return ctx;
 }
 
