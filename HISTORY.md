@@ -38,6 +38,23 @@
   (`CRISPASR_{SIDON,ZONOS,IRODORI}_FASTCONV`, `CRISPASR_OMNIVOICE_CODEC_{FASTCONV,DECOMP}`), if set to anything, still selects
   the path it names.
 
+## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
+
+A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight
+rows are now widened once and used for all columns, 2.1 times as fast from a few columns on. softmax and SiLU called
+`expf()` for every value and use a vector routine now (ggml #17, pin `63da352b`).
+
+| Node, one thread | before | with this and the blocks below |
+|---|---:|---:|
+| Whisper base Q8_0, a clip of 5.9 s | 8.5 s | 5.8 s |
+| Whisper tiny Q5_1, 25 clips (206 s) | 139 s | 90 s |
+| Moonshine tiny Q8_0, the same clips | 29 s | 22 s |
+
+- 46 of 50 transcripts are the same. One word differs in each of the other four; three are right now, one is wrong both
+  ways. Kokoro and KittenTTS read back as with the entry below.
+- `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
+  both. Whole models ran in Node only.
+
 ## 2026-12-26 — The browser build: F32 and F16 matrix products in blocks
 
 ggml had no block kernel for WebAssembly. Every value of an F32 or F16 matrix product, and so of every convolution, was
@@ -844,6 +861,7 @@ required for changes to TTS (AGENTS.md). Its first runs found:
   22.04 scrambles one load instruction, which ggml now avoids.
 - Speculative decoding on ARM CPUs with i8mm: plain Q8_0 and Q4_0 weights round even row counts
   differently, which the check for exact blocks missed.
+
 ## 2026-12-25 — Cohere Transcribe 2: about 1.8× (Nano) and 2× (2B) faster on x86 CPUs
 
 - Against this morning's build, Q8_0 weights, 4 threads, on a Xeon with AMX. A CPU with
@@ -1077,6 +1095,7 @@ as before. `CRISPASR_VK_LLVMPIPE_COOPMAT=1` leaves the matrices on.
 - Both now take models with a sliding attention window. Checked with PLaMo
   prompts of 2,850 tokens against its window of 2,048: 8 of 9 replies equal to
   one by one, the ninth differs in one word.
+
 ## 2026-12-25 — Decoder K/V views on CPU for six more backends
 
 - orpheus, tada, outetts, voxtral-tts, lfm2-audio and gemma4-e2b also read their
@@ -2523,6 +2542,7 @@ The acceptance harness now vets reference audio against its transcript before
 synthesizing and clones cross-sentence on a vetted reference; seven arms pass
 the unchanged0.2 gate, maximum0.111. Receipt:
 docs/omnivoice-clone-reference-integrity-2026-10-22.json.
+
 ## 2026-10-19 — OpenVoice checkpoint-free encoder arithmetic proof
 
 The original pinned ReferenceEncoder class and unchanged native CPU encoder
@@ -7770,6 +7790,7 @@ legacy path returned all four sentences. After the fix, neither path used the
 generic slicer and their whitespace-normalized transcripts matched. The four
 arms built and ran from commits `d1b0684a` and `639329a7`; the terminal v3 log
 and summary are retained under `kaggle-out/whisper-463-parity-v3`.
+
 ## DONE 2026-09-28 — #461 VoxCPM2 CFM performance
 
 VoxCPM2 now builds the complete CFM Euler solve as one cached graph per audio
@@ -11011,6 +11032,7 @@ OmniVoice's reference-relative duration estimator (Apache-2.0 `RuleDurationEstim
 dropout was tried and **reverted** — single-shot dropped words too — before the
 zeroed-embedding root cause was found. See `LEARNINGS.md` for the generalizable
 lesson.
+
 ## 2026-07-14 — #249 second deliverable: `moss-tts-local` (4B MossTTSLocal) shipped end-to-end
 
 Ported `OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5` (4B) as the second half of
@@ -11422,6 +11444,7 @@ patched: canary_qwen, funasr, glm_asr, granite_speech, moss_transcribe,
 moss_audio, qwen3_asr, voxtral, voxtral4b. parakeet already opt-in.
 chatterbox_s3gen + granite_speech decoder safe (dedicated gallocr). 19 sites
 audited, 0 remaining.
+
 ## 2026-07-11 — untrusted-input parser hardening (multi-agent security audit)
 
 Audited the whole untrusted-input file-parsing surface (audio demuxers + GGUF
@@ -11528,6 +11551,7 @@ was clean. **Fixed on `main`; root-caused by reference diff, not patched over.**
 - **Ops:** the §224 voice-latent disk cache keys on the PCM hash, not the algorithm — clear
   `pocket-voice-*.latents` (or `CRISPASR_POCKET_VOICE_CACHE=0`) after any encoder change.
   See `LEARNINGS.md` + memory `project_pocket_tts_gong_encoder_frame`.
+
 ## 2026-07-11 — glint codec integration: AAC + Opus in both directions
 
 Wired the sibling **glint** codec suite (refreshed from encoder-only to the full
@@ -13094,6 +13118,7 @@ the result class (graph-cache helps only overhead-bound graphs) is the finding.
 Worktree: `${CRISPASR_WORKTREES}/chatterbox-gallocr-stash`.
 
 ---
+
 ## 2026-06-21 §209 KugelAudio — GPU empty-output fixed (same §206 sched root cause)
 
 The §201 CUDA sweep produced 0 bytes after ~322 s. Same root cause as
@@ -14697,6 +14722,7 @@ yet in the registry and stay excluded; TTS/diarization/LID/aligner
 backends stay excluded (the benchmark measures transcription WER).
 Now 27 backends; triggered on a Kaggle T4
 (`${KAGGLE_ACCOUNT}/crispasr-all-backends-benchmark-t4`).
+
 ## 2026-05-29 omniasr-ctc-300m: blank_id fix + CTC auto-chunking + omniasr-300m backend
 
 Three fixes for the OmniASR CTC backend, resolving the empty-output bug
@@ -27889,6 +27915,7 @@ converter computes its own filterbank and was unaffected. Kernel v1 shipped the
 asserted the moment the snapshot lands, and is idempotent (it skips a model
 whose published F16 already passes the same read-back), so the re-run cost one
 range request for the 4B instead of 8.9 GB.
+
 ## DONE 2026-09-07 — #81 Q4 CUDA optimization round 2
 
 Worktree `.claude/worktrees/perf-81-round2`, branch `perf/81-round2`. Audit the
@@ -28183,6 +28210,7 @@ numbers recorded in environment-variables.md.
 Follow-ups: refresh the $KAGGLE_ACCOUNT ccache dataset (stream404's CUDA build ran
 cold, ~28 min — tools/kaggle/ccache-refresh); an ARM/NEON datapoint would
 complete the SIMDCONV picture; PR #406's author gets the numbers on the PR.
+
 ## DONE 2026-08-29 — #400 Windows CUDA 13 package (proofs green)
 
 Worktree: `.claude/worktrees/feat-win-cuda13`, branch `feat/win-cuda13`.
@@ -29873,54 +29901,6 @@ positive/16 negative audit controls pass. Complete public proof is anonymously
 SHA verified. Compiler metadata gap is closed; no retained SDK ELF, physical
 NPU model, ACL replay, quant or performance acceptance. Details:
 docs/historical/cann-model-validator-preparation-2026-10-14.md and .json.
-
-## Dia F32 sampling boundary diagnosed — 2026-10-14
-
-Late block-zero self K/V replay passes10 metric rows and14 controls; native
-last cache slots match hosted values exactly. The complete unforced F32
-trajectory matches original inputs through979 steps, then the step978/head2
-nucleus support swaps tokens46/904, causing original877/native904. Actual
-original filtering with both retained noise streams reproduces that difference.
-All963 aligned prefix code frames agree; both PCM prefixes are nearly silent
-and agree at cosine0.999963626/norm ratio0.996749141. The original only reaches
-speech later; the native ASR failure is not cleared. Complete independently
-audited public proofs and scopes are in docs/dia-self-kv-owned-input-results-
-2026-10-14.md and docs/dia-f32-first-divergence-2026-10-14.md. No runtime, filter,
-seed, default or quality-gate change; no performance or release acceptance.
-
-## Dia complete layer17 diagnosis — 2026-10-14
-
-Whole original/native layer17 replay passes39 metric rows and32 scale controls;
-eight inherited-input/cache interventions and two real wrong-cache controls
-are independently audited. Native output and one/four-thread results reproduce
-hosted bytes exactly. Matching-input output relative L2 is6.590e-7; inherited
-hidden-input drift has the largest measured individual effect in this block.
-Complete coefficients, sources, arrays, methods and binary proof are public:
-docs/historical/dia-layer17-owned-input-results-2026-10-14.md and .json. Native speech
-remains rejected; no Q4/GPU/performance/default or release acceptance.
-
-## Integrated Dia top-k correctness repair (2026-10-15)
-
-The shared sampler now selects exactly k temperature-scaled logit indices
-instead of a rounded-probability threshold. The actual old header loses a
-unique top-k1 maximum in34/64 trials; the corrected sampler loses0/64 and matches four
-pinned original Python corner fixtures. All18,288 captured probability/sample
-rows remain byte-exact to baseline. All13 candidate CI jobs,10 lint checks and the secret scan pass; Linux unit
-testing passes2,026 tests. Header/test bytes are unchanged after rebase. No speech repair,
-Q4/GPU/performance or release acceptance is inferred. Details and public proof:
-[Dia top-k selection](docs/historical/dia-topk-selection-2026-10-14.md).
-
-## Dia layer16 and earlier hidden-state drift (2026-10-15)
-
-Bounded original/native layer16 replay reproduces the hosted native output
-byte-exact, with same-input final relative L2 3.636e-7. Independent audit covers
-39 rows,32 scale negatives,8 current context interventions and2 real cache
-negatives. The report retains an unresolved original cross-process exactness
-failure and the initial-array retention limitation. Both complete component
-and all18-layer scan archives are public and anonymously SHA-verified.
-Cumulative drift peaks earlier at layer3 (3.806e-6); no layer16 repair,
-full-speech/Q4/GPU/performance or release acceptance is inferred. Details:
-[Dia layer16 and scan](docs/historical/dia-layer16-owned-input-results-2026-10-15.md).
 
 ## Plan reconciliation archive — 2026-10-15
 
