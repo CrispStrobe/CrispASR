@@ -3415,6 +3415,7 @@ struct pocket_tts_context* pocket_tts_init_from_file(const char* path_model, str
     ctx->buf_w = wl.buf;
     ctx->enc_convs.on_cpu = true;
     ctx->dec_convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->enc_convs.n_threads = ctx->dec_convs.n_threads = params.n_threads;
 
     // Bind tensors into model structs
     if (!load_flow_lm_tensors(wl.tensors, ctx->model)) {

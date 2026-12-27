@@ -2957,6 +2957,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
         c->backend = c->backend_cpu;
     c->gen_backend = params.gen_force_metal ? c->backend : c->backend_cpu;
     c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend) && core_cpu_conv1d::PackedConvs::enabled();
+    c->convs.n_threads = c->n_threads;
     c->lstms.on_cpu = core_cpu_backend::is_cpu(c->backend);
 
     // ---- Pass 2: weights ----

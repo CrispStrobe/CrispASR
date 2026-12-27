@@ -75,6 +75,23 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
   Decoded from the same latents, samples within 9 of 32,768. The latents feed a sampler, so the same seed gives other speech.
 - No gain, nothing changed: Chatterbox Q8_0, its flow on the tiles and the two guidance arms of its language model in one product.
 
+## 2026-12-27 — Qwen3-TTS's codec on a CPU; packing convolution weights on all threads
+
+4 vCPUs with AVX-512 and AMX, Qwen3-TTS 0.6B CustomVoice Q8_0, 6.2 s of speech, seed 1:
+
+| | before | now |
+|---|---|---|
+| codec decoder | 1.9 to 2.6 s | 0.93 s |
+| whole command | 5.9 to 7.0 s | 4.2 to 4.7 s |
+| memory | 2,300 MB | 1,964 MB |
+
+- The decoder's convolutions run on the tiles of `core/cpu_conv1d_op.h`, SnakeBeta as `core_cpu_snake::snake_beta`, the depthwise
+  ones with `core/cpu_depthwise_conv1d.h`. The F32 copies of the kernels (`CRISPASR_QWEN3_TTS_CODEC_FASTCONV`) are for GPUs only now.
+- Samples within 2 of 32,768 of the old ones (87 dB).
+- **Packing**: `core/cpu_conv1d_op.h` brought the weights to the order of the tiles on one thread, over two copies in between. In a
+  command that speaks one sentence that was 0.45 s here. It now goes straight from the file's F16 to the tiles, on the threads of
+  `-t`, for all models that use the tiles. SNAC's first call: 141 to 36 ms.
+
 ## 2026-12-27 — SNAC decoder on a CPU (Orpheus, Mini-Omni2)
 
 4 vCPUs with AVX-512 and AMX, F16 file, random codes:
@@ -85,7 +102,7 @@ English Q8_0, 4 vCPUs with AVX-512 and AMX, the whole command, with the voice ca
 | 5.1 s | 1,100 ms | 155 ms |
 | 20.5 s | 5.2 s | 0.91 s |
 
-- Memory for the last row: 1,573 → 472 MB. Packing costs 65 ms once, at the first call.
+- Memory for the last row: 1,573 → 472 MB. Packing costs 25 ms once, at the first call.
 - Convolutions on the tiles of `core/cpu_conv1d_op.h`, Snake with `core/cpu_snake.h`, depthwise ones with
   `core/cpu_depthwise_conv1d.h`, which now knows dilation. ggml's versions wanted (T, C), so every convolution came with two
   transpositions.

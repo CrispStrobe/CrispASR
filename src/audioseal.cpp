@@ -759,6 +759,7 @@ struct audioseal_ctx* audioseal_init_from_file(const char* path, struct audiosea
     c->buf_w = wl.buf;
     c->tensors = std::move(wl.tensors);
     c->convs.on_cpu = c->lstms.on_cpu = core_cpu_backend::is_cpu(c->backend);
+    c->convs.n_threads = params.n_threads;
 
     if (!bind_tensors(c)) {
         delete c;

@@ -448,6 +448,7 @@ extern "C" struct kyutai_stt_context* kyutai_stt_init_from_file(const char* path
     m.ctx = wl.ctx;
     m.buf = wl.buf;
     sctx->convs.on_cpu = core_cpu_backend::is_cpu(sctx->backend);
+    sctx->convs.n_threads = sctx->n_threads;
     auto& ts = wl.tensors;
 
     auto get = [&](const char* name) -> ggml_tensor* {

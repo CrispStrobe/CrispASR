@@ -668,6 +668,7 @@ extern "C" struct snac_decoder_ctx* snac_decoder_init_from_file(const char* path
         c->backend = c->backend_cpu;
     }
     c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
+    c->convs.n_threads = c->n_threads;
 
     // Pass 2: weights.
     core_gguf::WeightLoad wl;

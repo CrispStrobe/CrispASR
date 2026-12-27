@@ -2626,6 +2626,7 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->convs.n_threads = params.n_threads;
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {
             auto it2 = ctx->hifigan_ts.find("voc.ups." + std::to_string(i) + ".weight");

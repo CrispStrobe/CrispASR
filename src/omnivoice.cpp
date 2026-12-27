@@ -986,6 +986,7 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     // On a CPU both are replaced by the operations of core_dac::fastconv_cache::cpu, unless one is asked for or off.
     tok.fc.cpu.on_cpu = core_cpu_backend::is_cpu(tok.backend) && !env_str("CRISPASR_OMNIVOICE_CODEC_DECOMP") &&
                         !env_str("CRISPASR_OMNIVOICE_CODEC_FASTCONV");
+    tok.fc.cpu.n_threads = ctx->n_threads;
     if (codec_decomp_enabled() && !tok.fc.cpu.usable()) {
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;
@@ -2867,6 +2868,7 @@ static bool prepare_encoder_fastconv(ov_higgs_tokenizer& tok) {
 static const core_dac::fastconv_cache* encoder_fastconv(ov_higgs_tokenizer& tok) {
     if (tok.backend && core_cpu_backend::is_cpu(tok.backend) && !env_str("CRISPASR_OMNIVOICE_ENCODER_FASTCONV")) {
         tok.enc_fc.cpu.on_cpu = true;
+        tok.enc_fc.cpu.n_threads = tok.fc.cpu.n_threads;
         if (tok.enc_fc.cpu.usable())
             return &tok.enc_fc;
     }

@@ -2635,6 +2635,7 @@ int dots_tts_set_vocoder_path(struct dots_tts_context* ctx, const char* path) {
     ctx->has_vocoder = true;
     ctx->voc_convs.clear();
     ctx->voc_convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+    ctx->voc_convs.n_threads = ctx->params.n_threads;
 
     if (ctx->params.verbosity >= 1) {
         size_t buf_size = ggml_backend_buffer_get_size(voc.buf_w);

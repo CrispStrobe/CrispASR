@@ -9,6 +9,7 @@
 
 #include "core/cpu_ops.h" // core_cpu::to_f32
 #include "core/cpu_packed_conv1d.h"
+#include "core/parallel_for.h"
 #include "ggml.h"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ namespace core_cpu_conv1d {
 class PackedConvs {
 public:
     bool on_cpu = false; // set it once the backend of the graphs is known
+    int n_threads = 1;   // for packing the weights
 
     // Forget the weights, for a model that is loaded again.
     void clear() {
@@ -108,21 +110,15 @@ public:
         const int taps = (int)((K + stride - 1) / stride);
         std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, -1, 1, stride)];
         if (!c) {
-            const std::vector<float> from = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
-            std::vector<float> rows((size_t)(stride * C_out * taps * C_in), 0.0f), biases((size_t)(stride * C_out));
-            constexpr int64_t block = 8; // of output channels, to read whole cache lines
-            for (int64_t first = 0; first < C_out; first += block)
-                for (int64_t i = 0; i < C_in; i++)
-                    for (int64_t o = first; o < std::min(first + block, C_out); o++)
-                        for (int64_t k = 0; k < K; k++) { // the oldest input frame first
-                            const int64_t phase = k % stride, tap = taps - 1 - k / stride;
-                            rows[(size_t)(((phase * C_out + o) * taps + tap) * C_in + i)] =
-                                from[(size_t)(k + K * (o + C_out * i))];
-                        }
+            const std::vector<float> bias = core_cpu::to_f32(b);
+            std::vector<float> biases((size_t)(stride * C_out), 0.0f);
             for (int64_t o = 0; o < stride * C_out && b; o++)
                 biases[(size_t)o] = bias[(size_t)(o % C_out)];
             c.reset(new PackedConv1d);
-            c->reset(rows.data(), biases.data(), 1, (int)(taps * C_in), (int)(stride * C_out), 1, 0);
+            c->shape(biases.data(), 1, (int)(taps * C_in), (int)(stride * C_out), 1, 0);
+            if (K % stride) // the oldest input frame does not reach every phase
+                std::fill(c->weights.begin(), c->weights.end(), 0.0f);
+            pack_transposed(*c, w, stride, taps);
             c->use_fused();
         }
         const int64_t steps = (crop_left + frames + stride - 1) / stride;
@@ -165,20 +161,78 @@ private:
                               GGML_N_TASKS_MAX, packed(w, b, left, dilation));
     }
 
+    static constexpr uint64_t kMinWork = 1 << 16; // weights per thread
+
+    // Any part of a tensor in main memory as F32.
+    struct Floats {
+        const ggml_tensor* t;
+        std::vector<float> all; // of a type other than F16 and F32
+        explicit Floats(const ggml_tensor* tensor) : t(tensor) {
+            if (t->type != GGML_TYPE_F16 && t->type != GGML_TYPE_F32)
+                all = core_cpu::to_f32(t);
+        }
+        void get(int64_t first, int64_t n, float* to) const {
+            if (n <= 0)
+                return;
+            if (t->type == GGML_TYPE_F16)
+                ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data + first, to, n);
+            else
+                std::memcpy(to, (all.empty() ? (const float*)t->data : all.data()) + first, (size_t)n * sizeof(float));
+        }
+    };
+
+    // w (K, C_out, C_in) to the weights of a convolution from `taps` input frames to `stride` output frames.
+    void pack_transposed(PackedConv1d& c, const ggml_tensor* w, int stride, int taps) const {
+        const int64_t K = w->ne[0], C_out = w->ne[1], C_in = w->ne[2];
+        const Floats from(w);
+        constexpr int64_t block = 16; // output channels at a time
+        core_parallel::for_each_chunk_work(
+            (int)((C_out + block - 1) / block), n_threads, (uint64_t)(K * C_in * block), kMinWork,
+            [&](int begin, int end) {
+                std::vector<float> rows((size_t)(K * block));
+                for (int64_t i = 0; i < C_in; i++)
+                    for (int64_t first = begin * block; first < std::min(end * block, C_out); first += block) {
+                        const int64_t n = std::min(block, C_out - first);
+                        from.get(K * (first + C_out * i), K * n, rows.data());
+                        for (int64_t k = 0; k < K; k++) { // the oldest input frame first
+                            const int64_t phase = k % stride, tap = taps - 1 - k / stride;
+                            for (int64_t o = 0; o < n; o++) {
+                                const int64_t channel = phase * C_out + first + o, lane = channel % c.width;
+                                c.weights[(size_t)((channel - lane) * taps * C_in + (tap * C_in + i) * c.width +
+                                                   lane)] = rows[(size_t)(o * K + k)];
+                            }
+                        }
+                    }
+            });
+    }
+
     PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation, int stride = 0) {
         std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, pad, dilation, stride)];
         if (!c) {
-            std::vector<float> weights = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
-            int C_out = (int)w->ne[2];
+            std::vector<float> bias = core_cpu::to_f32(b);
+            const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_have = (int)w->ne[2];
+            int C_out = C_have;
             if (resolve_isa(best_isa(), C_out) == Isa::scalar) { // channels of zeros up to the width of a tile
                 const int width = isa_width(best_isa());
                 C_out = (C_out + width - 1) / width * width;
-                weights.resize((size_t)(w->ne[0] * w->ne[1] * C_out), 0.0f);
                 if (b)
                     bias.resize((size_t)C_out, 0.0f);
             }
             c.reset(new PackedConv1d);
-            c->reset(weights.data(), b ? bias.data() : nullptr, (int)w->ne[0], (int)w->ne[1], C_out, dilation, pad);
+            c->shape(b ? bias.data() : nullptr, K, C_in, C_out, dilation, pad);
+            const Floats from(w);
+            const int width = c->width;
+            const int64_t channel = (int64_t)K * C_in;
+            core_parallel::for_each_chunk_work(
+                C_out / width, n_threads, (uint64_t)(channel * width), kMinWork, [&](int begin, int end) {
+                    std::vector<float> rows((size_t)(channel * width));
+                    for (int block = begin; block < end; block++) {
+                        const int first = block * width, have = std::min(width, std::max(0, C_have - first));
+                        from.get(first * channel, have * channel, rows.data());
+                        std::fill(rows.begin() + have * channel, rows.end(), 0.0f);
+                        c->pack_block(first, rows.data());
+                    }
+                });
             c->use_fused();
         }
         return c.get();

@@ -210,7 +210,7 @@ In this order. Other lanes stay with the sessions that hold them.
   back first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
-  `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS, Kyutai STT, AudioSeal and SNAC (HISTORY,
+  `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS, Kyutai STT, AudioSeal, SNAC and Qwen3-TTS's codec (HISTORY,
   2026-12-26 and 27). Next (claimed on `claude/zealous-davinci-fciib8`): the decoders that still use ggml's convolutions,
   each measured first: ACE-Step, KugelAudio, Bark's EnCodec; and `core/cpu_lstm.h` for the
   other models on `core/lstm.h` (Bark, BananaMind, dots.tts). Then measurements of F5-TTS

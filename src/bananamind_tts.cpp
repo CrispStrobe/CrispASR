@@ -1412,6 +1412,7 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         // bakes 0 kernels there and only pays off for a future F16 build.
         const char* e = crispasr_env::get("CRISPASR_BANANAMIND_FASTCONV");
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->convs.n_threads = params.n_threads;
         const bool on = e ? e[0] != '0' : !ctx->convs.usable();
         auto convs = core_hifigan::collect_fastconv_kernels(ctx->tensors, "voc", ctx->hp.voc_hp);
         ctx->voc_fc.bake(ctx->backend, convs, on);

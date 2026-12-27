@@ -72,8 +72,12 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/conv.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_depthwise_conv1d.h"
+#include "core/cpu_snake.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
+#include "core/sched_prof.h"
 #include "core/mel.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -653,6 +657,8 @@ struct g3t_codec {
     // in_conv cast alone was ~70 ms per decode on M1 Metal).
     ggml_context* ctx_conv32 = nullptr;
     ggml_backend_buffer_t buf_conv32 = nullptr;
+    // On a CPU: the decoder's convolutions and activations as single operations on (C, T).
+    core_cpu_conv1d::PackedConvs convs;
     std::map<std::string, ggml_tensor*> tensors;
 
     bool loaded = false;
@@ -4015,8 +4021,10 @@ static bool codec_fastconv_enabled() {
     return env_bool_default("CRISPASR_QWEN3_TTS_CODEC_FASTCONV", true);
 }
 
-static ggml_tensor* codec_causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
-                                        int dilation) {
+static ggml_tensor* codec_causal_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                        ggml_tensor* w, ggml_tensor* b, int stride, int dilation) {
+    if (convs.usable() && stride == 1)
+        return convs.conv1d_causal(ctx, x, w, b, dilation);
     const int K = (int)w->ne[0];
     const bool fastconv = codec_fastconv_enabled() && stride == 1;
     if (fastconv && K == 1) {
@@ -4070,9 +4078,14 @@ static ggml_tensor* codec_causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_
 // Causal depthwise conv1d for ConvNeXt.
 // Input/output: [C, T] channels-first. w shape: [K, 1, C] (ggml ne).
 // ---------------------------------------------------------------------------
-static ggml_tensor* codec_dw_causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b) {
+static ggml_tensor* codec_dw_causal_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                           ggml_tensor* w, ggml_tensor* b) {
     const int K = (int)w->ne[0];
     const int pad_left = K - 1;
+    if (convs.usable() && core_cpu_depthwise::supported(w)) {
+        x = core_cpu_depthwise::conv1d(ctx, x, w, pad_left, 0);
+        return b ? ggml_add(ctx, x, b) : x;
+    }
     if (codec_fastconv_enabled()) {
         // Same causal trick as codec_causal_conv1d: pad inside im2col (no
         // CPU-placed PAD node), keep the first T_in output columns.
@@ -4111,8 +4124,11 @@ static ggml_tensor* codec_dw_causal_conv1d(ggml_context* ctx, ggml_tensor* x, gg
 // If w_perm (pre-permuted weight [IC, K*OC]) is available, uses the new
 // mul_mat + col2im GPU path; otherwise falls back to the old
 // ggml_conv_transpose_1d path (stable on CPU, also used by the legacy DLL).
-static inline ggml_tensor* codec_transposed_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w,
-                                                   ggml_tensor* w_perm, ggml_tensor* b, int stride) {
+static inline ggml_tensor* codec_transposed_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs,
+                                                   ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm, ggml_tensor* b,
+                                                   int stride) {
+    if (convs.can_transpose(w, stride))
+        return convs.conv_transpose_1d(ctx, x, w, b, stride, 0, std::max(0, (int)w->ne[0] - stride));
     if (w_perm) {
         const int K = (int)w->ne[0];
         return core_convt::convt1d_causal_decomp(ctx, x, w_perm, b, stride, K);
@@ -4124,20 +4140,22 @@ static inline ggml_tensor* codec_transposed_conv1d(ggml_context* ctx, ggml_tenso
 }
 
 // SnakeBeta activation — see core_act::snake_beta in core/activation.h.
-static inline ggml_tensor* codec_snake_beta(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta) {
-    return core_act::snake_beta(ctx, x, alpha, beta);
+static inline ggml_tensor* codec_snake_beta(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                            ggml_tensor* alpha, ggml_tensor* beta) {
+    return convs.usable() ? core_cpu_snake::snake_beta(ctx, x, alpha, beta) : core_act::snake_beta(ctx, x, alpha, beta);
 }
 
 // ---------------------------------------------------------------------------
 // ConvNeXt block.
 // Input/output: [C, T]. dw kernel: [K, 1, C]. pw weights: [4C, C] / [C, 4C].
 // ---------------------------------------------------------------------------
-static ggml_tensor* codec_convnext_block(ggml_context* ctx, ggml_tensor* x, const g3t_codec_up_stage& up) {
+static ggml_tensor* codec_convnext_block(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                         const g3t_codec_up_stage& up) {
     const float ln_eps = 1e-5f;
     ggml_tensor* residual = x;
 
     // Depthwise causal conv
-    x = codec_dw_causal_conv1d(ctx, x, up.dw_w, up.dw_b); // [C, T]
+    x = codec_dw_causal_conv1d(ctx, convs, x, up.dw_w, up.dw_b); // [C, T]
 
     // LayerNorm over channels (ggml_norm normalises over ne[0] = C for [C,T])
     x = ggml_norm(ctx, x, ln_eps);
@@ -4159,24 +4177,26 @@ static ggml_tensor* codec_convnext_block(ggml_context* ctx, ggml_tensor* x, cons
 // ---------------------------------------------------------------------------
 // One residual unit: snake1 → dilated_conv(k=7) → snake2 → conv(k=1) → add.
 // ---------------------------------------------------------------------------
-static ggml_tensor* codec_res_unit(ggml_context* ctx, ggml_tensor* x, const g3t_codec_res_unit& ru, int dilation) {
+static ggml_tensor* codec_res_unit(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                   const g3t_codec_res_unit& ru, int dilation) {
     ggml_tensor* residual = x;
-    x = codec_snake_beta(ctx, x, ru.act1_a, ru.act1_b);
-    x = codec_causal_conv1d(ctx, x, ru.conv1_w, ru.conv1_b, 1, dilation);
-    x = codec_snake_beta(ctx, x, ru.act2_a, ru.act2_b);
-    x = codec_causal_conv1d(ctx, x, ru.conv2_w, ru.conv2_b, 1, 1);
+    x = codec_snake_beta(ctx, convs, x, ru.act1_a, ru.act1_b);
+    x = codec_causal_conv1d(ctx, convs, x, ru.conv1_w, ru.conv1_b, 1, dilation);
+    x = codec_snake_beta(ctx, convs, x, ru.act2_a, ru.act2_b);
+    x = codec_causal_conv1d(ctx, convs, x, ru.conv2_w, ru.conv2_b, 1, 1);
     return ggml_add(ctx, residual, x);
 }
 
 // ---------------------------------------------------------------------------
 // One decoder block: snake → tconv(stride) → 3× residual_unit(dilations 1,3,9).
 // ---------------------------------------------------------------------------
-static ggml_tensor* codec_dec_block(ggml_context* ctx, ggml_tensor* x, const g3t_codec_dec_block& blk, int stride) {
-    x = codec_snake_beta(ctx, x, blk.snake_a, blk.snake_b);
-    x = codec_transposed_conv1d(ctx, x, blk.tconv_w, blk.tconv_w_perm, blk.tconv_b, stride);
+static ggml_tensor* codec_dec_block(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                    const g3t_codec_dec_block& blk, int stride) {
+    x = codec_snake_beta(ctx, convs, x, blk.snake_a, blk.snake_b);
+    x = codec_transposed_conv1d(ctx, convs, x, blk.tconv_w, blk.tconv_w_perm, blk.tconv_b, stride);
     static const int dilations[3] = {1, 3, 9};
     for (int u = 0; u < 3; u++) {
-        x = codec_res_unit(ctx, x, blk.res[u], dilations[u]);
+        x = codec_res_unit(ctx, convs, x, blk.res[u], dilations[u]);
     }
     return x;
 }
@@ -4189,7 +4209,7 @@ static ggml_tensor* codec_dec_block(ggml_context* ctx, ggml_tensor* x, const g3t
 // Returns the graph output tensor name "pcm" of shape [T_out] F32.
 // ---------------------------------------------------------------------------
 static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool keep_stage_outputs = false) {
-    const auto& codec = c->codec;
+    auto& codec = c->codec;
     const auto& hp = codec.hp;
     const int n_q = (int)hp.n_q;
     const int n_heads = (int)hp.n_heads;
@@ -4213,8 +4233,8 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
     // ── Step 1: RVQ decode ──────────────────────────────────────────────────
     // rvq_first: lookup codebook 0 → [256, T], apply output_proj → [512, T]
     ggml_tensor* cb0_ids = ggml_view_1d(ctx0, codes_inp, T, 0);
-    ggml_tensor* emb_first = ggml_get_rows(ctx0, codec.rvq_first_cb, cb0_ids);              // [256, T]
-    emb_first = codec_causal_conv1d(ctx0, emb_first, codec.rvq_first_out_w, nullptr, 1, 1); // [512, T]
+    ggml_tensor* emb_first = ggml_get_rows(ctx0, codec.rvq_first_cb, cb0_ids);                           // [256, T]
+    emb_first = codec_causal_conv1d(ctx0, codec.convs, emb_first, codec.rvq_first_out_w, nullptr, 1, 1); // [512, T]
 
     // rvq_rest: sum 15 codebook lookups → [256, T], apply output_proj → [512, T]
     ggml_tensor* emb_rest =
@@ -4223,7 +4243,7 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
         ggml_tensor* ids_q = ggml_view_1d(ctx0, codes_inp, T, (size_t)(q + 1) * T * sizeof(int32_t));
         emb_rest = ggml_add(ctx0, emb_rest, ggml_get_rows(ctx0, codec.rvq_rest_cb[q], ids_q));
     }
-    emb_rest = codec_causal_conv1d(ctx0, emb_rest, codec.rvq_rest_out_w, nullptr, 1, 1); // [512, T]
+    emb_rest = codec_causal_conv1d(ctx0, codec.convs, emb_rest, codec.rvq_rest_out_w, nullptr, 1, 1); // [512, T]
 
     ggml_tensor* h = ggml_add(ctx0, emb_first, emb_rest); // [512, T]
     ggml_set_name(h, "codec_rvq_out");
@@ -4232,7 +4252,7 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
     }
 
     // ── Step 2: pre_conv ────────────────────────────────────────────────────
-    h = codec_causal_conv1d(ctx0, h, codec.pre_conv_w, codec.pre_conv_b, 1, 1); // [1024, T]
+    h = codec_causal_conv1d(ctx0, codec.convs, h, codec.pre_conv_w, codec.pre_conv_b, 1, 1); // [1024, T]
     ggml_set_name(h, "codec_pre_conv_out");
     if (keep_stage_outputs) {
         ggml_set_output(h);
@@ -4297,8 +4317,9 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
 
     // ── Step 4: ConvNeXt upsample (2 stages, each 2×) ──────────────────────
     for (int s = 0; s < 2; s++) {
-        h = codec_transposed_conv1d(ctx0, h, codec.up[s].tconv_w, codec.up[s].tconv_w_perm, codec.up[s].tconv_b, 2);
-        h = codec_convnext_block(ctx0, h, codec.up[s]);
+        h = codec_transposed_conv1d(ctx0, codec.convs, h, codec.up[s].tconv_w, codec.up[s].tconv_w_perm,
+                                    codec.up[s].tconv_b, 2);
+        h = codec_convnext_block(ctx0, codec.convs, h, codec.up[s]);
         char uname[32];
         snprintf(uname, sizeof(uname), "codec_up%d_out", s);
         ggml_set_name(h, uname);
@@ -4308,13 +4329,13 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
     }
 
     // ── Step 5: Decoder blocks ──────────────────────────────────────────────
-    h = codec_causal_conv1d(ctx0, h, codec.in_conv_w, codec.in_conv_b, 1, 1); // [1536, 4T]
+    h = codec_causal_conv1d(ctx0, codec.convs, h, codec.in_conv_w, codec.in_conv_b, 1, 1); // [1536, 4T]
     ggml_set_name(h, "codec_in_conv_out");
     if (keep_stage_outputs) {
         ggml_set_output(h);
     }
     for (int b = 0; b < 4; b++) {
-        h = codec_dec_block(ctx0, h, codec.blocks[b], hp.upsample_rates[b]);
+        h = codec_dec_block(ctx0, codec.convs, h, codec.blocks[b], hp.upsample_rates[b]);
         if (b == 0) {
             ggml_set_name(h, "codec_blk0_out");
             if (keep_stage_outputs) {
@@ -4324,8 +4345,8 @@ static ggml_cgraph* build_graph_codec_decode(qwen3_tts_context* c, int T, bool k
     }
 
     // ── Step 6: Final conv and clamp ────────────────────────────────────────
-    h = codec_snake_beta(ctx0, h, codec.out_snake_a, codec.out_snake_b);
-    h = codec_causal_conv1d(ctx0, h, codec.out_conv_w, codec.out_conv_b, 1, 1); // [1, 1920T]
+    h = codec_snake_beta(ctx0, codec.convs, h, codec.out_snake_a, codec.out_snake_b);
+    h = codec_causal_conv1d(ctx0, codec.convs, h, codec.out_conv_w, codec.out_conv_b, 1, 1); // [1, 1920T]
     h = ggml_clamp(ctx0, h, -1.0f, 1.0f);
 
     // Reshape to 1D [1920T]
@@ -4494,8 +4515,11 @@ static bool load_codec(qwen3_tts_context* c, const char* path) {
     codec.out_conv_w = req("codec.dec.out_conv_w");
     codec.out_conv_b = req("codec.dec.out_conv_b");
 
+    codec.convs.on_cpu = !codec_gpu && core_cpu_backend::is_cpu(weight_backend) && codec_fastconv_enabled();
+    codec.convs.n_threads = c->n_threads;
+
     // ---------- permute tconv weights for causal-trans-conv (mul_mat + col2im) ----------
-    {
+    if (!codec.convs.usable()) {
         const int n_perm = 6;
         const size_t meta_bytes = ggml_tensor_overhead() * (size_t)n_perm + ggml_graph_overhead() + 4096;
         struct ggml_init_params pparams = {meta_bytes, nullptr, true};
@@ -4544,7 +4568,7 @@ static bool load_codec(qwen3_tts_context* c, const char* path) {
     // decode on M1 Metal. Baking F32 copies once at load makes that cast a
     // no-op. K==1 kernels are excluded: the fastconv matmul path consumes
     // F16 directly (and better). ~+55 MB resident for the F16→F32 copies.
-    if (codec_fastconv_enabled()) {
+    if (codec_fastconv_enabled() && !codec.convs.usable()) {
         std::vector<ggml_tensor**> conv_ws = {&codec.pre_conv_w, &codec.in_conv_w, &codec.out_conv_w,
                                               &codec.rvq_first_out_w, &codec.rvq_rest_out_w};
         for (int s = 0; s < 2; s++) {
@@ -4752,7 +4776,7 @@ static float* codec_decode_window(qwen3_tts_context* c, const int32_t* codes_t, 
         fprintf(stderr, "qwen3_tts: codec: tracing %d nodes\n", ts.total);
         ggml_backend_sched_set_eval_callback(sched, codec_trace_eval_cb, &ts);
     }
-    ggml_status st = ggml_backend_sched_graph_compute(sched, gf);
+    ggml_status st = core_sched_prof::compute(sched, gf, "qwen3-tts codec");
     if (crispasr_env::get("CRISPASR_QWEN3_TTS_CODEC_TRACE")) {
         ggml_backend_sched_set_eval_callback(sched, nullptr, nullptr);
     }
