@@ -44,10 +44,10 @@ TEST_CASE("bidirectional LSTM in one node: values of the unrolled graph", "[unit
                        << threads);
             std::mt19937 rng(7);
             std::uniform_real_distribution<float> values(-1.0f, 1.0f);
-            const auto fill = [&](ggml_tensor* t) {
+            const auto fill = [&](ggml_tensor* t, float scale) {
                 std::vector<float> v((size_t)ggml_nelements(t));
                 for (float& x : v)
-                    x = values(rng);
+                    x = scale * values(rng);
                 if (t->type == GGML_TYPE_F32) {
                     ggml_backend_tensor_set(t, v.data(), 0, ggml_nbytes(t));
                     return;
@@ -81,10 +81,10 @@ TEST_CASE("bidirectional LSTM in one node: values of the unrolled graph", "[unit
             ggml_build_forward_expand(gf, one);
             ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(g, cpu); // no memory is used twice
             REQUIRE(buffer);
-            fill(x);
+            fill(x, 1.0f);
             for (auto& direction : w)
-                for (ggml_tensor* t : direction)
-                    fill(t);
+                for (ggml_tensor* t : direction) // a larger recurrence amplifies the rounding from step to step
+                    fill(t, t == direction[1] ? 1.5f / std::sqrt((float)s.H) : 1.0f);
             for (int d = 0; d < 2; d++)
                 ggml_backend_tensor_set(hidden[d], core_cpu::to_f32(w[d][1]).data(), 0, ggml_nbytes(hidden[d]));
             REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
@@ -95,6 +95,7 @@ TEST_CASE("bidirectional LSTM in one node: values of the unrolled graph", "[unit
                 largest = std::max(largest, std::fabs(a[i]));
             }
             CHECK(largest > 0.1f);
+            CAPTURE(worst);
             CHECK(worst < 2e-6f);
             ggml_backend_buffer_free(buffer);
             ggml_free(g);
