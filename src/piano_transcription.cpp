@@ -576,12 +576,12 @@ static bool piano_fast_enabled() {
 static void gru_fast(const float* x, int T, const piano_fast_gru::direction& d, bool reverse, float* out, int stride,
                      int threads) {
     const int H = d.hidden.n_in, G = 3 * H;
-    const std::unique_ptr<float[]> gates(new float[(size_t)T * G]);
-    core_packed_linear::run(d.in, x, (size_t)d.in.n_in, T, gates.get(), (size_t)G, threads);
+    std::vector<float> gates((size_t)T * G);
+    core_packed_linear::run(d.in, x, (size_t)d.in.n_in, T, gates.data(), (size_t)G, threads);
     std::vector<float> h((size_t)H, 0.0f), from_h((size_t)G);
     for (int step = 0; step < T; step++) {
         const int t = reverse ? T - 1 - step : step;
-        const float *a = gates.get() + (size_t)t * G, *b = from_h.data();
+        const float *a = gates.data() + (size_t)t * G, *b = from_h.data();
         core_packed_linear::run_blocks(d.hidden, h.data(), (size_t)H, 1, from_h.data(), (size_t)G, 0,
                                        d.hidden.n_blocks);
         float* state = h.data();
