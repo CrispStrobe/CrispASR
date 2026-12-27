@@ -34,19 +34,17 @@ public:
     // b (C_out); returns (C_out, T'). On another backend, or if T' is not T, ggml's operations.
     ggml_tensor* conv1d(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int pad = 0,
                         int dilation = 1) {
-        const int K = (int)w->ne[0], C_out = (int)w->ne[2];
-        const bool same = 2 * pad == (K - 1) * dilation; // T' = T
-        if (usable() && same && x->type == GGML_TYPE_F32 && x->ne[2] == 1 && x->ne[3] == 1 && x->ne[0] == w->ne[1]) {
-            if (!ggml_is_contiguous(x))
-                x = ggml_cont(g, x);
-            ggml_tensor* args[] = {x};
-            const bool fits = resolve_isa(best_isa(), C_out) != Isa::scalar;
-            return ggml_custom_4d(g, GGML_TYPE_F32, C_out, x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
-                                  GGML_N_TASKS_MAX, packed(w, b, pad, dilation));
-        }
+        if (2 * pad == (int)(w->ne[0] - 1) * dilation) // T' = T
+            if (ggml_tensor* y = tiled(g, x, w, b, pad, dilation))
+                return y;
         ggml_tensor* y = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, dilation);
         y = ggml_cont(g, ggml_transpose(g, y));
         return b ? ggml_add(g, y, b) : y;
+    }
+
+    // Only zeros in front, so that no output frame depends on later ones: (C_out, T), or null without tiles.
+    ggml_tensor* conv1d_causal(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation = 1) {
+        return tiled(g, x, w, b, (int)(w->ne[0] - 1) * dilation, dilation);
     }
 
     // With a stride: (C_out, (T + 2 * pad - K) / stride + 1), or null without tiles for this width.
@@ -123,6 +121,18 @@ public:
     }
 
 private:
+    // `left` zeros in front and as many frames out as in, or null
+    ggml_tensor* tiled(ggml_context* g, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int left, int dilation) {
+        if (!usable() || x->type != GGML_TYPE_F32 || x->ne[2] != 1 || x->ne[3] != 1 || x->ne[0] != w->ne[1])
+            return nullptr;
+        if (!ggml_is_contiguous(x))
+            x = ggml_cont(g, x);
+        ggml_tensor* args[] = {x};
+        const bool fits = resolve_isa(best_isa(), (int)w->ne[2]) != Isa::scalar;
+        return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
+                              GGML_N_TASKS_MAX, packed(w, b, left, dilation));
+    }
+
     PackedConv1d* packed(ggml_tensor* w, ggml_tensor* b, int pad, int dilation, int stride = 0) {
         std::unique_ptr<PackedConv1d>& c = convs_[std::make_tuple(w, b, pad, dilation, stride)];
         if (!c) {

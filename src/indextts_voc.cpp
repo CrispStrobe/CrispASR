@@ -31,6 +31,7 @@
 #include "indextts_voc.h"
 #include "core/conv.h"
 #include "core/conv_channels_first.h"
+#include "core/cpu_conv1d_op.h"
 #include "core/cpu_snake.h"
 #include "core/env_gate.h"
 #include "core/fft.h"
@@ -171,6 +172,7 @@ struct indextts_voc_context {
     // (e.g. for A/B benchmarking against the broken-but-faster GPU path).
     bool use_aa = true;
     bool channels_first = false; // the graph works on (C, T); CPU only
+    core_cpu_conv1d::PackedConvs convs;
 
     // Anti-aliased SnakeBeta params (only used when use_aa=true)
     std::vector<aa_snake_params*> aa_params;
@@ -986,6 +988,8 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
     };
     auto conv = [&](ggml_tensor* y, ggml_tensor* w, ggml_tensor* b, int dilation) { // as many frames out as in
         const int pad = (int)(w->ne[0] - 1) * dilation / 2;
+        if (channels_first && c->convs.usable())
+            return c->convs.conv1d(ctx0, y, w, b, pad, dilation);
         return add_channels(channels_first ? core_conv_cf::conv_1d(ctx0, w, y, dilation, pad)
                                            : ggml_conv_1d(ctx0, w, y, 1, pad, dilation),
                             b);
@@ -1096,7 +1100,9 @@ static ggml_cgraph* build_bigvgan_graph(indextts_voc_context* c, int T_in) {
             if (up_w) {
                 int p = (k - s) / 2;
                 ggml_tensor* wp = (i < indextts_voc_context::kMaxUps) ? c->ups_w_perm[i] : nullptr;
-                if (wp && channels_first) {
+                if (channels_first && c->convs.can_transpose(up_w, s)) {
+                    x = c->convs.conv_transpose_1d(ctx0, x, up_w, up_b, s, p, p);
+                } else if (wp && channels_first) {
                     x = core_convt::convt1d_decomp(ctx0, x, wp, up_b, s, k, p, p);
                 } else if (channels_first) {
                     x = core_convt::convt1d_crop(ctx0, x, up_w, up_b, s, p, p);
@@ -1342,6 +1348,7 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
     c->channels_first = c->use_aa && c->backend == c->backend_cpu && filter && filter->ne[0] == 12 &&
                         !aa_use_native() && !aa_use_opvariant() &&
                         !core_env::explicitly_off("CRISPASR_INDEXTTS_VOC_CHANNELS_FIRST");
+    c->convs.on_cpu = c->channels_first;
 
     // Permute ConvTranspose1d weights for decomposed mul_mat + col2im_1d.
     {
@@ -1357,11 +1364,14 @@ extern "C" struct indextts_voc_context* indextts_voc_init(const char* path, int 
             if (it == c->tensors.end())
                 continue;
             ggml_tensor* src = it->second;
+            if (c->convs.can_transpose(src, c->hp.upsample_rates[i]))
+                continue; // the graph has no use for it
             perm_bufs[i] = core_convt::permute_convt1d_weight(src);
             c->ups_w_perm[i] =
                 ggml_new_tensor_2d(c->ctx_perm, GGML_TYPE_F32, (int)src->ne[2], (int)src->ne[0] * (int)src->ne[1]);
         }
-        c->buf_perm = ggml_backend_alloc_ctx_tensors(c->ctx_perm, c->backend);
+        if (ggml_get_first_tensor(c->ctx_perm))
+            c->buf_perm = ggml_backend_alloc_ctx_tensors(c->ctx_perm, c->backend);
         for (int i = 0; i < n_ups && i < indextts_voc_context::kMaxUps; i++) {
             if (c->ups_w_perm[i] && perm_bufs[i])
                 ggml_backend_tensor_set(c->ups_w_perm[i], perm_bufs[i].get(), 0, ggml_nbytes(c->ups_w_perm[i]));
