@@ -505,7 +505,7 @@ static std::vector<float> run_encoder(bananamind_tts_context* ctx, const std::ve
     const int H = hp.hidden_size;
 
     // Node by node, the BiLSTM takes about 40 graph nodes per character. A graph with too little room aborts the process.
-    const int graph_size = 512 + (ctx->lstms.usable() ? 0 : core_lstm::bidir_max_nodes(T));
+    const int graph_size = 512 + (ctx->lstms.usable_bidir() ? 0 : core_lstm::bidir_max_nodes(T));
     if (graph_size > kSchedNodes) {
         fprintf(stderr, "bananamind_tts: the text is too long for one call (%d characters)\n", T);
         return {};

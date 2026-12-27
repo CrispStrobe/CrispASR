@@ -8444,6 +8444,15 @@ catch_discover_tests(test-cpu-conv1d-op
     PROPERTIES LABELS "unit;core"
 )
 
+# ─── test-cpu-lstm-bidir — an LSTM's steps in one node against the unrolled graph. No model. ─
+add_executable(test-cpu-lstm-bidir test-cpu-lstm-bidir.cpp)
+target_include_directories(test-cpu-lstm-bidir PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/ggml/include)
+target_link_libraries(test-cpu-lstm-bidir PRIVATE Catch2::Catch2WithMain ggml Threads::Threads)
+catch_discover_tests(test-cpu-lstm-bidir
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;core"
+)
+
 # ─── test-cpu-softmax — softmax of a row of attention scores ─
 add_executable(test-cpu-softmax test-cpu-softmax.cpp)
 target_include_directories(test-cpu-softmax PRIVATE ${PROJECT_SOURCE_DIR}/src)

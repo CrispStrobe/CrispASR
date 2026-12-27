@@ -147,6 +147,9 @@ public:
         return on_cpu && enabled() && core_packed_linear::best_isa() != core_packed_linear::Isa::scalar;
     }
 
+    // Whether core_lstm::lstm_bidir() takes core/cpu_lstm_bidir.h, which needs no packed layers.
+    bool usable_bidir() const { return on_cpu && enabled(); }
+
     static bool enabled() {
         static const bool on = !core_env::explicitly_off("CRISPASR_PACKED_LSTM");
         return on;

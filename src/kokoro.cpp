@@ -356,7 +356,7 @@ static const float kBertLayerNormEps = 1e-12f;
 // Nodes of a graph with `n_lstm` bidirectional LSTMs over `steps` steps. The rest of any
 // such graph stays below 2048.
 static int kokoro_lstm_graph_size(const kokoro_context* c, int n_lstm, int steps) {
-    return 2048 + (c->lstms.usable() ? 0 : n_lstm * core_lstm::bidir_max_nodes(steps));
+    return 2048 + (c->lstms.usable_bidir() ? 0 : n_lstm * core_lstm::bidir_max_nodes(steps));
 }
 
 // Make `sched` and `compute_meta` large enough for a graph of `size` nodes and as many
@@ -365,7 +365,7 @@ static int kokoro_lstm_graph_size(const kokoro_context* c, int n_lstm, int steps
 static bool kokoro_make_room(kokoro_context* c, int size) {
     if (size <= c->graph_room)
         return true;
-    int room = c->lstms.usable() ? 8192 : 16384; // the decoder body asks for 8192
+    int room = 4096;
     while (room < size)
         room *= 2;
     if (c->sched)
@@ -382,6 +382,24 @@ static bool kokoro_make_room(kokoro_context* c, int size) {
     c->compute_meta.resize(ggml_tensor_overhead() * 2 * (size_t)room + ggml_graph_overhead_custom(room, false));
     c->graph_room = room;
     return true;
+}
+
+// Generator scheduler — multi-backend (CPU + Metal/GPU when present), because the generator
+// weights live on `c->backend` and the sched needs cross-backend access. The Metal-hang
+// workaround is enforced at graph build time: every conv_transpose_1d output is pinned to CPU
+// via ggml_backend_sched_set_tensor_backend. Two env vars skip the pin and let the sched pick
+// freely:
+//   KOKORO_GEN_FORCE_METAL=1 — debug-only, used to reproduce the stride-10 ConvTranspose1d
+//                              M1 hang.
+//   KOKORO_GEN_GPU=1         — clean GPU path on CUDA / Vulkan, where the M1 hang does not
+//                              apply.
+static bool kokoro_new_gen_sched(kokoro_context* c) {
+    if (c->gen_sched)
+        ggml_backend_sched_free(c->gen_sched);
+    ggml_backend_t backends[2] = {c->backend, c->backend_cpu};
+    const int n_be = c->backend_cpu && c->backend_cpu != c->backend ? 2 : 1;
+    c->gen_sched = ggml_backend_sched_new(backends, nullptr, n_be, /*graph_size=*/2 * 8192, false, false);
+    return c->gen_sched != nullptr;
 }
 
 // Build the BERT graph for L tokens. The graph has two int32 inputs
@@ -2044,20 +2062,23 @@ static inline ggml_tensor* kokoro_resblock1_forward(ggml_context* ctx, core_cpu_
         xt = kokoro_adain1d(ctx, convs, xt, style, w.a2w[j], w.a2b[j]);
         xt = kokoro_snake1d(ctx, convs, xt, w.alpha2[j]);
         xt = kokoro_conv1d_kd(ctx, convs, xt, w.c2w[j], w.c2b[j], w.K, /*d=*/1);
-        x = ggml_add(ctx, xt, x);
+        x = ggml_add(ctx, x, xt); // in the place of x
     }
     return x;
 }
 
-// PyTorch ConvTranspose1d wrapper: uses decomposed mul_mat + col2im_1d when
-// w_perm is available, otherwise falls back to ggml_conv_transpose_1d with
+// PyTorch ConvTranspose1d wrapper: tiles on a CPU that has them, which need no memory
+// besides the result; decomposed mul_mat + col2im_1d when w_perm is available, otherwise falls back to ggml_conv_transpose_1d with
 // manual symmetric crop.
 //
 // in: (Cin, T) F32. w: ne=(K, Cout, Cin) F16. b: ne=(Cout,) F32.
 // w_perm: ne=(Cin, K*Cout) F32 or nullptr.
 // Returns (Cout, T_out) F32.
-static inline ggml_tensor* kokoro_convt1d_pad(ggml_context* ctx, ggml_tensor* in, ggml_tensor* w, ggml_tensor* w_perm,
-                                              ggml_tensor* b, int stride, int pad) {
+static inline ggml_tensor* kokoro_convt1d_pad(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* in,
+                                              ggml_tensor* w, ggml_tensor* w_perm, ggml_tensor* b, int stride,
+                                              int pad) {
+    if (convs.can_transpose(w, stride))
+        return convs.conv_transpose_1d(ctx, in, w, b, stride, pad, pad);
     if (w_perm) {
         const int K = (int)w->ne[0];
         return core_convt::convt1d_decomp(ctx, in, w_perm, b, stride, K, pad, pad);
@@ -2481,42 +2502,37 @@ static ggml_cgraph* kokoro_build_graph_generator(kokoro_context* c, int T_frames
         }
     }
 
+    // x_source[i] = noise_res[i](noise_convs[i](har), s_dec). The longer one comes before everything else: the sums below
+    // take its place in memory, and with that at the bottom no gaps are left between the large tensors of the last stage.
+    ggml_tensor* x_source[2];
+    // k=1, s=1, p=0
+    x_source[1] = kokoro_conv1d_ks(ctx0, c->convs, har, nc1_w, nc1_b, /*s*/ 1, /*p*/ 0);
+    x_source[1] = kokoro_resblock1_forward(ctx0, c->convs, x_source[1], style, noise_res1);
+    ggml_build_forward_expand(gf, x_source[1]);
+    // k=12, s=6, p=(s+1)/2=3
+    x_source[0] = kokoro_conv1d_ks(ctx0, c->convs, har, nc0_w, nc0_b, /*s*/ 6, /*p*/ 3);
+    x_source[0] = kokoro_resblock1_forward(ctx0, c->convs, x_source[0], style, noise_res0);
+    ggml_build_forward_expand(gf, x_source[0]);
+
     // ---- Upsample loop ----
     for (int i = 0; i < 2; i++) {
         // x = LeakyReLU(0.1)(x)
         x = ggml_leaky_relu(ctx0, x, /*slope=*/0.1f, /*inplace=*/false);
 
-        // x_source = noise_convs[i](har); noise_res[i](x_source, s_dec)
-        ggml_tensor* x_source;
-        if (i == 0) {
-            // k=12, s=6, p=(s+1)/2=3
-            x_source = kokoro_conv1d_ks(ctx0, c->convs, har, nc0_w, nc0_b, /*s*/ 6, /*p*/ 3);
-            x_source = kokoro_resblock1_forward(ctx0, c->convs, x_source, style, noise_res0);
-        } else {
-            // k=1, s=1, p=0
-            x_source = kokoro_conv1d_ks(ctx0, c->convs, har, nc1_w, nc1_b, /*s*/ 1, /*p*/ 0);
-            x_source = kokoro_resblock1_forward(ctx0, c->convs, x_source, style, noise_res1);
-        }
-
         // x = ups[i](x)  with PyTorch padding handled via post-crop
         if (i == 0) {
             // k=20, s=10, p=(k-s)/2 = 5
-            x = kokoro_convt1d_pad(ctx0, x, ups0_w, c->ups_w_perm[0], ups0_b, /*s*/ 10, /*p*/ 5);
+            x = kokoro_convt1d_pad(ctx0, c->convs, x, ups0_w, c->ups_w_perm[0], ups0_b, /*s*/ 10, /*p*/ 5);
         } else {
             // k=12, s=6, p=(k-s)/2 = 3
-            x = kokoro_convt1d_pad(ctx0, x, ups1_w, c->ups_w_perm[1], ups1_b, /*s*/ 6, /*p*/ 3);
+            x = kokoro_convt1d_pad(ctx0, c->convs, x, ups1_w, c->ups_w_perm[1], ups1_b, /*s*/ 6, /*p*/ 3);
         }
 
-        // Last upsample: reflection_pad((1, 0)) — 1 sample on the left, 0 on the right.
-        // ggml_pad_reflect_1d works on the LAST dim (innermost), so transpose
-        // (C, T) → (T, C), pad along T, transpose back.
-        if (i == 1) {
-            ggml_tensor* xT = ggml_cont(ctx0, ggml_transpose(ctx0, x));  // (T, C)
-            xT = ggml_pad_reflect_1d(ctx0, xT, /*left=*/1, /*right=*/0); // (T+1, C)
-            x = ggml_cont(ctx0, ggml_transpose(ctx0, xT));               // (C, T+1)
-        }
+        // Last upsample: reflection_pad((1, 0)), which puts frame 1 in front of frame 0: (C, T+1).
+        if (i == 1)
+            x = ggml_concat(ctx0, ggml_view_2d(ctx0, x, x->ne[0], 1, x->nb[1], x->nb[1]), x, 1);
 
-        x = ggml_add(ctx0, x, x_source);
+        x = ggml_add(ctx0, x_source[i], x);
 
         // Average of n_rb resblocks at indices i*n_rb + 0..n_rb-1.
         ggml_tensor* xs = nullptr;
@@ -2673,6 +2689,14 @@ static float* kokoro_run_generator(kokoro_context* c, const int32_t* raw_ids, in
     ggml_backend_tensor_get(out, r, 0, n_floats * sizeof(float));
     if (out_n)
         *out_n = (int)n_floats;
+#ifdef __EMSCRIPTEN__
+    // Give the largest buffer back. The heap of a browser never shrinks, and what the next part of a text allocates
+    // before its generator would land behind this buffer and leave a gap.
+    if (!kokoro_new_gen_sched(c)) {
+        std::free(r);
+        return nullptr;
+    }
+#endif
     return r;
 }
 
@@ -2989,11 +3013,15 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
             if (it == c->tensors.end())
                 continue;
             ggml_tensor* src = it->second;
+            const int strides[2] = {10, 6};
+            if (c->convs.can_transpose(src, strides[i])) // has its own copy
+                continue;
             perm_bufs[i] = core_convt::permute_convt1d_weight(src);
             c->ups_w_perm[i] =
                 ggml_new_tensor_2d(c->ctx_perm, GGML_TYPE_F32, (int)src->ne[2], (int)src->ne[0] * (int)src->ne[1]);
         }
-        c->buf_perm = ggml_backend_alloc_ctx_tensors(c->ctx_perm, c->backend);
+        if (perm_bufs[0] || perm_bufs[1])
+            c->buf_perm = ggml_backend_alloc_ctx_tensors(c->ctx_perm, c->backend);
         for (int i = 0; i < 2; i++) {
             if (c->ups_w_perm[i] && perm_bufs[i])
                 ggml_backend_tensor_set(c->ups_w_perm[i], perm_bufs[i].get(), 0, ggml_nbytes(c->ups_w_perm[i]));
@@ -3041,23 +3069,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
             return nullptr;
         }
 
-        // Generator scheduler — multi-backend (CPU + Metal/GPU when present),
-        // because the generator weights live on `c->backend` and the sched
-        // needs cross-backend access. The Metal-hang workaround is enforced
-        // at graph build time: every conv_transpose_1d output is pinned to
-        // CPU via ggml_backend_sched_set_tensor_backend. Two env vars skip
-        // the pin and let the sched pick freely:
-        //   KOKORO_GEN_FORCE_METAL=1 — debug-only, used to reproduce the
-        //                              stride-10 ConvTranspose1d M1 hang.
-        //   KOKORO_GEN_GPU=1         — clean GPU path on CUDA / Vulkan,
-        //                              where the M1 hang does not apply.
-        ggml_backend_t gen_backends[2];
-        int n_gb = 0;
-        gen_backends[n_gb++] = c->backend;
-        if (c->backend_cpu && c->backend_cpu != c->backend)
-            gen_backends[n_gb++] = c->backend_cpu;
-        c->gen_sched = ggml_backend_sched_new(gen_backends, nullptr, n_gb, /*graph_size=*/2 * 8192, false, false);
-        if (!c->gen_sched) {
+        if (!kokoro_new_gen_sched(c)) {
             fprintf(stderr, "kokoro: failed to allocate generator scheduler\n");
             kokoro_free(c);
             return nullptr;

@@ -37,6 +37,7 @@
 #pragma once
 
 #include "core/cpu_lstm.h"
+#include "core/cpu_lstm_bidir.h"
 #include "ggml.h"
 
 #include <cstddef>
@@ -143,6 +144,9 @@ static inline ggml_tensor* lstm_bidir(ggml_context* ctx, ggml_cgraph* gf, ggml_t
                                       ggml_tensor* W_hh_f, ggml_tensor* b_ih_f, ggml_tensor* b_hh_f,
                                       ggml_tensor* W_ih_r, ggml_tensor* W_hh_r, ggml_tensor* b_ih_r,
                                       ggml_tensor* b_hh_r, int H, core_cpu_lstm::PackedLstms* packed = nullptr) {
+    // Each direction on a thread of its own is faster than the steps shared by all (H 64 and 256, 2 cores).
+    if (packed && packed->usable_bidir() && b_ih_f && b_hh_f && b_ih_r && b_hh_r)
+        return core_cpu_lstm_bidir::lstm_bidir(ctx, X, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r);
     ggml_tensor* fwd = lstm_unidir(ctx, gf, X, W_ih_f, W_hh_f, b_ih_f, b_hh_f, H, /*reverse=*/false, packed);
     ggml_tensor* bwd = lstm_unidir(ctx, gf, X, W_ih_r, W_hh_r, b_ih_r, b_hh_r, H, /*reverse=*/true, packed);
     // Concat along feature axis (ne[0] == H), result (2H, T).
