@@ -284,6 +284,58 @@ second, the limit of the machine.
 - No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
+
+## 2026-12-27 — Parakeet: a clip that comes back empty is heard again
+
+Parakeet v3 returned nothing for a clear recording of 5.6 s ("The morning train finally pulled into the old station
+..."). It is not the port and not the quantization: Q4_K, Q8_0, F16 and NVIDIA's original (transformers) are empty for the
+same four versions of it and complete as soon as 100 ms are cut off or half a second of silence is put in front.
+
+A clip of up to 30 s without any text is now decoded once more with half a second of silence on both sides. The text is
+kept from a mean confidence of 0.70 on. Session API, command line and server share the code.
+
+| Parakeet v3, Q4_K, 276 snippets of FLEURS, 1 to 3 s, English and German | before | now |
+|---|---:|---:|
+| snippets without any text | 38 | 17 |
+| words won back, right / all | | 88 / 102 |
+| text added to 65 empty recordings of noise, tones and pauses | | 0 |
+
+- Clips with text do not change: 100 whole FLEURS clips have the same 104 errors in 2,075 words as before. Silence around
+  every clip would not help them (102 errors), so it is only used when nothing was heard.
+- A third set of 192 snippets, measured with the finished code: 40 empty, 15 of them won back with 46 of 65 words right
+  (71 %). Of the snippets that had text at once 459 of 682 words are right (67 %): cut in the middle of a sentence, both
+  are guessed at the end.
+- 0.70 was chosen on 260 of the 367 recordings and confirmed on the other 107. The gap repair for Japanese needs 0.85;
+  that would win back only 11 snippets here.
+- Parakeet v2 hardly has the problem: 1 of 108 snippets, not won back. In 60 recordings without speech it gets one
+  "Mm-hmm" added; the first pass writes something for 14 of 72 noises by itself.
+- Not covered: the live stream of the C ABI, and a lost first word when the rest of the sentence is there.
+
+## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
+
+A look at the headers of the 300 GGUFs in the registry found eight files with a BPE vocabulary but no merges. The merges
+of Qwen2.5 can be recovered from the order of its vocabulary (151,387 of 151,387, in order), so the pair with the oldest
+result is the pair with the lowest rank. That is now used everywhere; compared with the original tokenizer:
+
+| lines split differently | 300 FLEURS sentences, English and German | 35,491 lines, mostly our docs |
+|---|---:|---:|
+| KugelAudio before: longest match | 208 | 20,495 |
+| VibeVoice Realtime before: at spaces, then by age | 0 | 2,076 |
+| both now | 0 | 0 |
+
+- **VibeVoice Realtime** also got the full stop and the line break after a sentence as two tokens instead of one. Read
+  back, Q4_K file, four seeds, Parakeet v3: the old build added "Amen", "I", "Um" and "House" to 440 words, the new one
+  nothing. One recording was heard as nothing with both builds; Qwen3-ASR understands it, so that is Parakeet's error.
+- **KugelAudio** read "seashore" as "sea horror": longest match gave "seas", "hor", "e" instead of "se", "ash", "ore".
+  That is the only audible difference found: the built-in German sentences have 0 errors in 102 words before and after,
+  the English ones 0 in 110 now, and five of the six were right before (the sixth was not run).
+- The Q4_K file of KugelAudio reads back without an error on a CPU, with the old build too. That contradicts the verdict
+  in our docs that it stutters and loops. That was measured on a GPU with an older build and has not been repeated
+  there, so the default stays F16.
+- **KugelAudio on a CPU**, Q4_K, 4 threads with AMX, 4 s of speech: 29.8 s before, 22.7 s now. The language model and
+  the diffusion head are packed, and the output matrix (1.1 GB in F16) is read for the 4 ids that may follow instead of
+  all 152,064. Two thirds of the rest is the diffusion head, 20 steps per frame, limited by the memory.
+
 ## 2026-12-27 — LFM2-Audio: speech that says the text, and recognition that does not loop
 
 **Recognition.** The prompt ended after the user's turn. The original opens the assistant's turn behind it. Without it

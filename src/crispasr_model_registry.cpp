@@ -638,6 +638,8 @@ constexpr Entry k_registry[] = {
     // (Q6_K/Q8_0, likely keeping the DiT head + VAE decoder in F16 — the usual
     // shape for this family), not the Q4_K we have. Until then the loader at
     // least says what happened and that --no-gpu exists.
+    // December 2026: on a CPU the same Q4_K reads back word for word. Repeat the
+    // GPU run before changing the default (PLAN TRB08).
     {"kugelaudio", "kugelaudio-0-open-f16.gguf",
      "https://huggingface.co/cstr/kugelaudio-0-open-GGUF/resolve/main/kugelaudio-0-open-f16.gguf", "~17.3 GB", nullptr,
      nullptr},

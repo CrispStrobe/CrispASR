@@ -75,8 +75,16 @@ static void add(parakeet_result* r, const char* text, int t0, int t1, float p) {
 extern "C" void parakeet_result_free(parakeet_result* r) {
     if (!r) return; free(r->tokens); free(r->words); free(r->text); delete r;
 }
-extern "C" parakeet_result* parakeet_transcribe_ex(parakeet_context*, const float*, int, int64_t offset) {
+extern "C" parakeet_result* parakeet_transcribe_ex(parakeet_context*, const float* pcm, int n, int64_t offset) {
     ++decodes;
+    if (scenario>=6) {
+        // Second pass over an empty 5 s clip: half a second of silence on both sides, times moved back by it.
+        if (n!=6*16000 || offset!=-50 || pcm[7999]!=0.f || pcm[8000]!=.1f || pcm[87999]!=.1f || pcm[88000]!=0.f) return nullptr;
+        const float p = scenario==6 ? .8f : .6f;
+        auto* r = new parakeet_result{}; r->tokens = (parakeet_token_data*)calloc(16,sizeof(parakeet_token_data));
+        add(r," The",-8,24,p); add(r," end",480,512,p);
+        parakeet_group_words(r,8); r->text=strdup(" The end"); return r;
+    }
     if ((scenario==2 || scenario==4) && decodes>1) return nullptr;
     if (scenario==1 && offset%400!=0 && offset%400!=68) return nullptr;
     auto* r = new parakeet_result{}; r->tokens = (parakeet_token_data*)calloc(16,sizeof(parakeet_token_data));
@@ -124,6 +132,7 @@ std::vector<crispasr_audio_slice> crispasr_energy_chunk_slices(const float*,int 
         code += definition(api, 'static void parakeet_session_chunked_merge(') + '\n'
         code += definition(shared, 'parakeet_seg result_to_seg(') + '\n'
         code += definition(shared, 'std::string norm_word(') + '\n'
+        code += definition(shared, 'int retry_empty_between_silence(') + '\n'
         code += definition(shared, 'int gap_fill_segments(') + '\n'
         code += '''
 extern "C" int range_ends(const char* const* tokens, int count, int* ends) {
@@ -161,6 +170,18 @@ extern "C" crispasr_session_result* inject(int kind) {
     if(kind==0 || kind==3 || kind==4) { parakeet_session_chunked_merge(nullptr,audio.data(),5*16000,4*16000,2*16000,r->segments,s); return r; }
     if(kind==5) {
         parakeet_session_chunked_merge(nullptr,audio.data(),16000,16000,0,r->segments,s);
+        return r;
+    }
+    if(kind>=6) {
+        // 6: sure of the words, 7: not sure, 8: digital silence, 9: longer than one window.
+        if(kind!=8) std::fill(audio.begin(),audio.end(),.1f);
+        std::vector<parakeet_seg> segs(1);
+        const int found=gap_fill_segments(nullptr,audio.data(),5*16000,0,segs,kind==9?4:30,300,true);
+        crispasr_session_seg out; out.text=segs[0].text; out.t0=segs[0].t0; out.t1=segs[0].t1;
+        for(auto& w:segs[0].words) out.words.push_back({w.text,w.t0,w.t1,w.p,{}});
+        for(auto& t:segs[0].tokens) out.tokens.push_back({t.text,t.t0,t.t1,t.p,{}});
+        r->segments.push_back(std::move(out));
+        if(found!=(int)segs[0].words.size() || (kind==8 && decodes)) r->segments.clear();
         return r;
     }
     if(kind==2) {
@@ -264,8 +285,9 @@ extern "C" int compare_grouping() {
         # The fixtures pin token bookkeeping, not the #605 confidence gate: their
         # recovered tokens carry arbitrary probabilities (0.6/0.7), so the gate
         # is switched off here. test-issue-605-gap-fill-junk covers the gate.
+        # Scenarios from 6 on test the gate for empty clips at its default.
         with patch.dict(os.environ, {'CRISPASR_GAP_FILL': '1', 'CRISPASR_GAP_FILL_MIN_CS': '100',
-                                     'CRISPASR_GAP_FILL_MIN_CONF': '0'}):
+                                     'CRISPASR_GAP_FILL_MIN_CONF': '0' if scenario < 6 else ''}):
             handle = self.lib.inject(scenario)
         try:
             return self.session._read_result(handle)[0]
@@ -345,6 +367,18 @@ extern "C" int compare_grouping() {
         self.assertEqual([w.text for w in seg.words], ['old', 'Alpha', 'Beta', 'end'])
         self.assertEqual([t.raw_text for t in seg.tokens], [b' old', b' Alpha', b' Beta', b' end'])
         self.assertEqual([t.confidence for t in seg.tokens], np.array([.2, .3, .4, .5], dtype=np.float32).tolist())
+
+    def test_empty_clip_is_decoded_again_between_silence(self):
+        seg = self.read(6)
+        self.assertEqual([w.text for w in seg.words], ['The', 'end'])
+        # Times stay inside the 5 s clip.
+        self.assertEqual([(w.start, w.end) for w in seg.words], [(0., .24), (4.8, 5.)])
+        self.assertEqual([(t.start, t.end) for t in seg.tokens], [(0., .24), (4.8, 5.)])
+        self.assertEqual((seg.start, seg.end), (0., 5.))
+        # Unsure words, digital silence and a clip longer than one window stay empty.
+        for kind in (7, 8, 9):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.read(kind).words, [])
 
 
 if __name__ == '__main__':

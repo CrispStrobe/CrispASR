@@ -12,9 +12,13 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   rights to a voice has to run them; OmniVoice needs its licence accepted.
 - [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
   27 December).
-- [ ] **TRB06 — Text split without merges (P1).** VibeVoice 1.5B, ASR and Realtime and
-  KugelAudio have no merges in their files and approximate them. Take
-  `core_bpe::merges_from_vocab`, compare with the original tokenizer, read back.
+- [x] **TRB06 — Text split without merges (P1).** VibeVoice and KugelAudio (HISTORY, 27 December).
+- [x] **TRB07 — Parakeet v3 returns nothing for a clear recording (P1).** The original does
+  the same; an empty clip is now heard twice (HISTORY, 27 December). Left: the live
+  stream of the C ABI (`crispasr_stream_open`) still decodes once, and the first word can
+  be lost when the rest is there.
+- [ ] **TRB08 — KugelAudio Q4_K on a GPU (P2).** Good on a CPU. If it is on a GPU as well, it
+  should replace the F16 default of 17.3 GB. Needs a GPU.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
   Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Left: Ark-TTS (a third of the
   weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
