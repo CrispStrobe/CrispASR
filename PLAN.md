@@ -250,10 +250,10 @@ In this order. Other lanes stay with the sessions that hold them.
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin and X-ASR are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   **DoD:** time before and after, samples compared, for each.
-- [ ] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS and
-  MOSS-TTS (HISTORY, 2026-12-27). Open: OuteTTS, which writes words between the codes and so needs the text rows in
-  part of the steps (there they are a tenth of the model, so little to gain).
-  **DoD:** the same tokens as with all rows where nothing is sampled differently, time before and after.
+- [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
+  MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
+  so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
+  may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
 - [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
   slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of

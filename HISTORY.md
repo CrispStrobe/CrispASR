@@ -19,6 +19,10 @@
 
 - MioTTS's logits are the same bits; the probability of a text token was at most 1e-4, enough that a draw can fall on the
   neighbouring code. Ten sentences read back: no error in 133 words with all rows and without.
+- LFM2-Audio computed 65,536 text logits for each frame of audio and never read them. Without them, 4.2 s of speech take
+  3.5 instead of 3.8 s with loading (Q5_K; 13 of 14 pairs faster, median 0.44 s), and the samples are the same, also in
+  speech-to-speech. VibeVoice 1.5B has the same waste in the second branch of
+  `CRISPASR_VIBEVOICE_TTS_REFRESH_NEGATIVE=1`; leaving it out saved nothing measurable, so it stays.
 
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
