@@ -893,6 +893,12 @@ CrispASR in the procedural-engine session.
   - Feasibility of GGUF-native LoRA adapter training (`gguf-train`, CUDA) for a small domain/voice adapter.
 - **Decision gate**: Only revisit broader Burn/Rust graph porting if the spike shows a clear win not already covered by `ggml` (including upstream `ggml-webgpu` for browser GPU).
 
+### Cohere backend selection in CLI help
+
+- [x] `fix/cli-cohere-backend-help` (2026-12-27) — both `-h` and `--help`
+  distinguish `cohere` from `cohere_v2` on the `--backend` line and point to
+  `--list-backends`. The text and JSON backend lists stayed byte-identical.
+
 ### Cohere v2 word timestamps across omitted speech
 
 - `fix/cohere-v2-intra-word-gaps` (2026-12-26) realigns a word whose CTC
