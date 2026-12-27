@@ -1,3 +1,20 @@
+## 2026-12-27 — The finished browser module, run with models in Chromium for the first time
+
+With the compiler of CI (Emscripten 6.0.2) and Chromium 159, two faults of `libwhisper.js` showed that no test had seen:
+
+- **Any string of more than 16 characters ended the program** on one thread, a path for example. Emscripten 6.0.2 makes
+  the heap a resizable `ArrayBuffer` where the browser has them, and Chromium's `TextDecoder` refuses views of one. Now
+  linked with `-sGROWABLE_ARRAYBUFFERS=0`. Node has no such buffers, so its tests passed.
+- **Every function that takes samples failed**: `asrTranscribe`, `asrTranscribeChunked`, `full_default`,
+  `sessionTranscribe` and four others went through `Module.HEAPU8`, which Emscripten no longer provides.
+
+`tests/test-wasm-transcribe.cjs` runs the weightless Whisper model of the repository in Node and in a headless Chrome.
+CI does so for the two variants to host, on one thread and with `--proxy-to-pthread`.
+
+After that Kokoro speaks 6.3 s in 11 s on one thread in Chromium, and Whisper base reads it back word for word.
+
+The convolution tiles are 8 channels by 4 frames now instead of 12 by 3: 19.1 instead of 16.5 GMAC/s with this compiler.
+
 ## 2026-12-27 — Kokoro: less memory, and an LSTM in one node
 
 - **The generator's buffer is a sixth smaller** (228 → 192 MiB for a part of about 16 s). The memory of the last upsample

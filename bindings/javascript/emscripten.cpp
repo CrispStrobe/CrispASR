@@ -80,6 +80,12 @@ int main() {
 #include "session_async_audio.h"
 #include "session_streams.h"
 
+// The samples of a JavaScript array, none if it is empty. Not by way of Module.HEAPU8: Emscripten no longer puts the
+// views of the heap there unless asked to.
+static std::vector<float> binding_copy_audio(const emscripten::val& audio) {
+    return audio["length"].as<int>() > 0 ? binding_pcm(audio) : std::vector<float>();
+}
+
 EMSCRIPTEN_BINDINGS(whisper) {
     binding_register_session_tasks();
     binding_register_utilities();
@@ -190,17 +196,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             params.n_threads = std::min(8, (int)std::thread::hardware_concurrency());
             params.offset_ms = 0;
 
-            std::vector<float> pcmf32;
-            const int n = audio["length"].as<int>();
-
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-
-            pcmf32.resize(n);
-
-            emscripten::val memoryView =
-                audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-            memoryView.call<void>("set", audio);
+            const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
             // print system information
             {
@@ -312,11 +308,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             if (!g_asr_session)
                 return out;
             const int n = audio["length"].as<int>();
-            std::vector<float> pcmf32(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val view = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-            view.call<void>("set", audio);
+            const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
             binding_check_reentry();
             binding_require_no_stream(g_asr_session);
@@ -341,11 +333,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             if (!g_asr_session)
                 return out;
             const int n = audio["length"].as<int>();
-            std::vector<float> pcmf32(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val view = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-            view.call<void>("set", audio);
+            const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
             binding_check_reentry();
             binding_require_no_stream(g_asr_session);
@@ -560,11 +548,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             const int n = audio["length"].as<int>();
             if (n <= 0)
                 return result;
-            std::vector<float> in(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val view = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(in.data()), n);
-            view.call<void>("set", audio);
+            const std::vector<float> in = binding_copy_audio(audio);
 
             char* out_text = nullptr;
             int out_n = 0;
@@ -810,11 +794,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             if (!g_tts_session)
                 return emscripten::val::array();
             const int n = audio["length"].as<int>();
-            std::vector<float> pcm(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val mv = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcm.data()), n);
-            mv.call<void>("set", audio);
+            const std::vector<float> pcm = binding_copy_audio(audio);
 
             crispasr_session_result* res;
             if (!lang.empty()) {
@@ -902,11 +882,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             const int n = audio["length"].as<int>();
             if (n <= 0)
                 return out;
-            std::vector<float> pcmf32(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val view = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-            view.call<void>("set", audio);
+            const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
             if (crispasr_session_pitch(g_tts_session, pcmf32.data(), n, hopMs) <= 0)
                 return out;
@@ -956,11 +932,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
             const int n = audio["length"].as<int>();
             if (n <= 0)
                 return out;
-            std::vector<float> pcmf32(n);
-            emscripten::val heap = emscripten::val::module_property("HEAPU8");
-            emscripten::val memory = heap["buffer"];
-            emscripten::val view = audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-            view.call<void>("set", audio);
+            const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
             if (crispasr_session_piano(g_tts_session, pcmf32.data(), n) < 0)
                 return out;
@@ -1003,12 +975,7 @@ EMSCRIPTEN_BINDINGS(whisper) {
                              const int n = audio["length"].as<int>();
                              if (n <= 0 || sampleRate <= 0)
                                  return out;
-                             std::vector<float> pcmf32(n);
-                             emscripten::val heap = emscripten::val::module_property("HEAPU8");
-                             emscripten::val memory = heap["buffer"];
-                             emscripten::val view =
-                                 audio["constructor"].new_(memory, reinterpret_cast<uintptr_t>(pcmf32.data()), n);
-                             view.call<void>("set", audio);
+                             const std::vector<float> pcmf32 = binding_copy_audio(audio);
 
                              if (crispasr_session_chords(g_tts_session, pcmf32.data(), n, sampleRate) <= 0)
                                  return out;

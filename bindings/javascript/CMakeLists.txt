@@ -95,6 +95,12 @@ if (NOT CRISPASR_C2PA_ENABLED)
     target_link_options(${TARGET} PRIVATE -fexceptions -sDISABLE_EXCEPTION_CATCHING=0)
 endif()
 
+# Emscripten 6.0.2 makes the heap a resizable ArrayBuffer where the browser has them. Chromium's TextDecoder refuses
+# views of one, so any string of more than 16 characters that C++ gives to JavaScript, such as a path, ended the program.
+if (EMSCRIPTEN_VERSION VERSION_GREATER_EQUAL 6.0.2)
+    target_link_options(${TARGET} PRIVATE -sGROWABLE_ARRAYBUFFERS=0)
+endif()
+
 set_target_properties(${TARGET} PROPERTIES LINK_FLAGS " \
     --bind \
     ${WASM_C2PA_LINK_FLAGS} \

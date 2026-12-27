@@ -182,9 +182,14 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **WEB09 — Memory in the browser: gaps in the heap (done 2026-12-27, branch
   `claude/lucid-gates-0j00hn`).** Kokoro after two long texts: 474 instead of 692 MiB;
   see HISTORY. BananaMind can take `core/cpu_lstm.h` too (no model at hand to test it).
-- [ ] **WEB10 — Kokoro's generator: 80% of its time (P2).** Its convolutions run at about
-  18 GMAC/s on one thread in the browser. Relaxed SIMD has a fused multiply-add; measure
-  what it brings and whether browsers without it can fall back.
+- [ ] **WEB10 — Kokoro's generator in the browser: 80% of its time (P2, claimed
+  2026-12-27, branch `claude/lucid-gates-0j00hn`).** Tiles of 8 channels by 4 frames
+  reach 19.1 GMAC/s, 12 by 3 reached 16.5. The fused multiply-add of relaxed SIMD
+  brings another fifth on this machine (25.8 to 21.4 in a bare kernel), but a module
+  that contains it does not load in a browser without it, so it needs a second build.
+- [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
+  failed in Chromium for every transcription, and only Node tested it. Now
+  `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.
 - [x] **INT01 — Bring in the open PRs of 25 December (done 2026-12-25).** #762, #763,
   #765, #766, #768, #769 and #770 are on main (ab680fd2d, CI green: 55 passed, 23
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin

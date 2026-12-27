@@ -422,7 +422,7 @@ inline void tile_wasm(const PackedConv1d& conv, const float* input, float* outpu
 }
 
 struct WasmTile {
-    static constexpr int blocks = 3, frames = 3; // 16 registers on x86, and no fused multiply-add
+    static constexpr int blocks = 2, frames = 4; // 16 registers on x86, and no fused multiply-add
     template <int NB, int NT, class InputTransform, class OutputTransform>
     static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
                     InputTransform input_transform, OutputTransform output_transform) {
@@ -596,11 +596,6 @@ inline void run_tiled(const PackedConv1d& conv, const float* input, float* outpu
                       int block, int block_end, InputTransform input_transform, OutputTransform output_transform) {
     run_blocks<Tile, Tile::blocks>(conv, input, output, frames, begin, end, block, block_end, input_transform,
                                    output_transform);
-#if CRISPASR_CPU_PACKED_CONV1D_WASM
-    if constexpr (std::is_same_v<Tile, WasmTile>) // single blocks leave most of the additions waiting
-        run_blocks<Tile, 2>(conv, input, output, frames, begin, end, block, block_end, input_transform,
-                            output_transform);
-#endif
     run_blocks<Tile, 1>(conv, input, output, frames, begin, end, block, block_end, input_transform, output_transform);
 }
 
