@@ -28,36 +28,63 @@ struct PackedConv2d {
 
     bool valid() const { return Kw > 0; }
 
-    // w (K_w, K_h, C_in, C_out) as for ggml_conv_2d, any type; b (C_out) or null. The same stride and padding in both
-    // directions. False without tiles for this many output channels, or without a CPU that has them.
-    bool pack(const ggml_tensor* w, const ggml_tensor* b, int stride_value, int pad_value) {
+    // w [C_out][C_in][K_h][K_w] and b [C_out] or null. The same stride and padding in both directions. False without
+    // tiles for this many output channels, or without a CPU that has them.
+    bool pack(const float* w, const float* b, int kw, int kh, int in, int out, int stride_value, int pad_value) {
         using namespace core_cpu_conv1d;
-        const int channels = (int)w->ne[3];
-        if (resolve_isa(best_isa(), channels) == Isa::scalar || stride_value < 1 || pad_value < 0)
+        if (resolve_isa(best_isa(), out) == Isa::scalar || stride_value < 1 || pad_value < 0)
             return false;
-        const int64_t kw = w->ne[0], kh = w->ne[1], in = w->ne[2], taps = stride_value == 1 ? kw : 1;
-        const std::vector<float> from = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
-        if ((int64_t)from.size() != ggml_nelements(w) || (b && (int64_t)bias.size() != channels))
-            return false;
-        // [C_out][taps' channels][taps]: with a stride the channels are [kw][kh][C_in], else [kh][C_in]
-        std::vector<float> to(from.size());
-        const int64_t places = kw / taps, width = places * kh * in;
-        for (int64_t o = 0; o < channels; o++)
+        // [C_out][channels][taps]: with a stride the channels are [K_w][K_h][C_in], else [K_h][C_in]
+        const int64_t taps = stride_value == 1 ? kw : 1, places = kw / taps, width = places * kh * in;
+        std::vector<float> to((std::size_t)(out * width * taps));
+        for (int64_t o = 0; o < out; o++)
             for (int64_t i = 0; i < in; i++)
                 for (int64_t y = 0; y < kh; y++)
                     for (int64_t x = 0; x < kw; x++) {
                         const int64_t channel = ((places == 1 ? 0 : x) * kh + y) * in + i;
-                        to[(size_t)((o * width + channel) * taps + (places == 1 ? x : 0))] =
-                            from[(size_t)(((o * in + i) * kh + y) * kw + x)];
+                        to[(std::size_t)((o * width + channel) * taps + (places == 1 ? x : 0))] =
+                            w[((o * in + i) * kh + y) * kw + x];
                     }
-        if (!tiles.reset(to.data(), b ? bias.data() : nullptr, (int)taps, (int)width, channels, 1, 0))
+        if (!tiles.reset(to.data(), b, (int)taps, (int)width, out, 1, 0))
             return false;
         tiles.use_fused();
-        Kw = (int)kw, Kh = (int)kh, C_in = (int)in, C_out = channels, stride = stride_value, pad = pad_value;
+        Kw = kw, Kh = kh, C_in = in, C_out = out, stride = stride_value, pad = pad_value;
         return true;
     }
 
+    // w (K_w, K_h, C_in, C_out) as for ggml_conv_2d, any type; b (C_out) or null
+    bool pack(const ggml_tensor* w, const ggml_tensor* b, int stride_value, int pad_value) {
+        const std::vector<float> weights = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
+        if ((int64_t)weights.size() != ggml_nelements(w) || (b && (int64_t)bias.size() != w->ne[3]))
+            return false;
+        return pack(weights.data(), b ? bias.data() : nullptr, (int)w->ne[0], (int)w->ne[1], (int)w->ne[2],
+                    (int)w->ne[3], stride_value, pad_value);
+    }
+
     int64_t size(int64_t n, int K) const { return (n + 2 * pad - K) / stride + 1; }
+
+    // Row `row` of the result, W_out = size(W, Kw) places of C_out channels, from x [H][W][C_in]. `in` is work space.
+    void run_row(const float* x, int64_t W, int64_t H, int64_t row, float* out, std::vector<float>& in) const {
+        // The padding goes into the buffer: at the ends of its input the tiles would compute one place at a time.
+        const bool strided = stride > 1;
+        const int64_t C = C_in, W_out = size(W, Kw), places = strided ? Kw : 1, width = places * Kh * C;
+        const int64_t frames = strided ? W_out : W + 2 * pad;
+        in.resize((std::size_t)(frames * width));
+        for (int64_t kh = 0; kh < Kh; kh++) {
+            const int64_t h = row * stride - pad + kh;
+            const float* line = h >= 0 && h < H ? x + h * W * C : nullptr;
+            for (int64_t t = 0; t < frames; t++)
+                for (int64_t kw = 0; kw < places; kw++) {
+                    float* to = in.data() + t * width + (kw * Kh + kh) * C;
+                    const int64_t from = t * stride - pad + kw;
+                    if (line && from >= 0 && from < W)
+                        std::memcpy(to, line + from * C, (std::size_t)C * sizeof(float));
+                    else
+                        std::fill_n(to, C, 0.0f);
+                }
+        }
+        tiles.run_rows(in.data(), out, (int)frames, 0, (int)W_out);
+    }
 };
 
 namespace detail {
@@ -65,31 +92,11 @@ namespace detail {
 inline void op(ggml_tensor* dst, int ith, int nth, void* userdata) {
     const PackedConv2d& conv = *static_cast<const PackedConv2d*>(userdata);
     const ggml_tensor* x = dst->src[0];
-    const int64_t C = conv.C_in, W = x->ne[1], H = x->ne[2], W_out = dst->ne[1], H_out = dst->ne[2];
-    const int64_t rows = H_out * dst->ne[3], begin = rows * ith / nth, end = rows * (ith + 1) / nth;
-    // The padding goes into the buffer: at the ends of its input the tiles would compute one place at a time.
-    const bool strided = conv.stride > 1;
-    const int64_t places = strided ? conv.Kw : 1, width = places * conv.Kh * C;
-    const int64_t frames = strided ? W_out : W + 2 * conv.pad;
-    std::vector<float> in((std::size_t)(frames * width));
-    for (int64_t row = begin; row < end; row++) {
-        const int64_t top = row % H_out * conv.stride - conv.pad;
-        const float* image = (const float*)x->data + row / H_out * H * W * C;
-        for (int64_t kh = 0; kh < conv.Kh; kh++) {
-            const int64_t h = top + kh;
-            const float* line = h >= 0 && h < H ? image + h * W * C : nullptr;
-            for (int64_t t = 0; t < frames; t++)
-                for (int64_t kw = 0; kw < places; kw++) {
-                    float* to = in.data() + t * width + (kw * conv.Kh + kh) * C;
-                    const int64_t from = t * conv.stride - conv.pad + kw;
-                    if (line && from >= 0 && from < W)
-                        std::memcpy(to, line + from * C, (std::size_t)C * sizeof(float));
-                    else
-                        std::fill_n(to, C, 0.0f);
-                }
-        }
-        conv.tiles.run_rows(in.data(), (float*)dst->data + row * W_out * conv.C_out, (int)frames, 0, (int)W_out);
-    }
+    const int64_t W = x->ne[1], H = x->ne[2], H_out = dst->ne[2], rows = H_out * dst->ne[3];
+    std::vector<float> in;
+    for (int64_t row = rows * ith / nth; row < rows * (ith + 1) / nth; row++)
+        conv.run_row((const float*)x->data + row / H_out * H * W * conv.C_in, W, H, row % H_out,
+                     (float*)dst->data + row * dst->ne[1] * conv.C_out, in);
 }
 
 } // namespace detail

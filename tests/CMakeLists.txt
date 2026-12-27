@@ -34,6 +34,11 @@ target_link_libraries(test-cpu-conv2d-op PRIVATE crispasr-core)
 add_test(NAME cpu-conv2d-op COMMAND test-cpu-conv2d-op)
 set_tests_properties(cpu-conv2d-op PROPERTIES LABELS "unit")
 
+add_executable(test-piano-simd test-piano-simd.cpp)
+target_link_libraries(test-piano-simd PRIVATE crispasr-core)
+add_test(NAME piano-simd COMMAND test-piano-simd)
+set_tests_properties(piano-simd PROPERTIES LABELS "unit")
+
 add_executable(test-cpu-time-pool test-cpu-time-pool.cpp)
 target_link_libraries(test-cpu-time-pool PRIVATE crispasr-core)
 add_test(NAME cpu-time-pool COMMAND test-cpu-time-pool)

@@ -1,3 +1,22 @@
+## 2026-12-27 — Piano transcription on a CPU: 27 times as fast
+
+`--piano` with `piano-transcription` computed its convolutions, dense layers and GRUs in plain loops that the compiler could not
+turn into SIMD. They now use the tiles of `core/cpu_conv2d_op.h` and `core/packed_linear.h`, channels last. 4 vCPUs (2 cores) with
+AVX-512, a synthetic piano recording:
+
+| | before | now |
+|---|---:|---:|
+| 10 s, 4 threads | 40.2 s | 1.5 s |
+| the same with AVX2 only | not measured | 2.1 s |
+| 30 s, 4 threads / 1 thread | not measured | 8.0 s / 19.3 s |
+| loading | 6 ms | 110 ms |
+| largest memory | 160 MB | 215 MB |
+
+- All 77 notes are the same, with times and velocities. Every stage is within 3e-6 of the old one, relative to its largest value.
+- The batch norms are part of the weights in front of them, and `-t` now sets the number of threads.
+- `CRISPASR_PIANO_SIMD=0` or `CRISPASR_PIANO_SERIAL=1` restores the plain loops, which `tests/test-piano-simd.cpp` compares with.
+  Not measured on a Mac; the code there is the same with NEON.
+
 ## 2026-12-27 — The recommended speaker separation takes half the time on a CPU
 
 `--diarize-method foxnose` spends nearly all of its time in WeSpeaker's ResNet34. Its 2D convolutions are now single operations,

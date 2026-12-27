@@ -16,10 +16,14 @@
 
 #include "piano_transcription.h"
 
+#include "core/cpu_conv2d_op.h"
+#include "core/cpu_lstm.h"
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 #include "core/fft.h"
 #include "core/gguf_loader.h"
 #include "core/mel.h"
+#include "core/packed_linear.h"
 #include "core/parallel_for.h"
 
 #include "ggml-backend.h"
@@ -32,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -75,6 +80,9 @@ struct piano_conv_block {
     piano_bn_weights bn2;
 };
 
+struct piano_fast_gru;
+struct piano_fast_acoustic;
+
 struct piano_gru_layer {
     // weight_ih: [3*hidden, input_size], weight_hh: [3*hidden, hidden]
     // bias_ih, bias_hh: [3*hidden]
@@ -87,15 +95,17 @@ struct piano_gru_layer {
     ggml_tensor* weight_hh_r = nullptr;
     ggml_tensor* bias_ih_r = nullptr;
     ggml_tensor* bias_hh_r = nullptr;
+    std::shared_ptr<const piano_fast_gru> fast; // null: the plain loops
 };
 
 struct piano_acoustic_model {
     piano_conv_block conv_blocks[4];
     ggml_tensor* fc5_w = nullptr; // [768, 1792]
     piano_bn_weights bn5;
-    piano_gru_layer gru[2];      // 2-layer BiGRU
-    ggml_tensor* fc_w = nullptr; // [88, 512]
-    ggml_tensor* fc_b = nullptr; // [88]
+    piano_gru_layer gru[2];                          // 2-layer BiGRU
+    ggml_tensor* fc_w = nullptr;                     // [88, 512]
+    ggml_tensor* fc_b = nullptr;                     // [88]
+    std::shared_ptr<const piano_fast_acoustic> fast; // null: the plain loops
 };
 
 struct piano_weights {
@@ -397,8 +407,11 @@ static std::vector<float> gru_forward(const float* x, int input_size, int T, int
 // Bidirectional GRU — concatenates forward and reverse hidden states.
 // x: [T, input_size] row-major
 // Returns: [T, 2*hidden_size] row-major
+static std::vector<float> bigru_fast(const float* x, int T, const piano_fast_gru& gru);
 static std::vector<float> bigru_forward(const float* x, int T, int input_size, int hidden_size,
                                         const piano_gru_layer& layer) {
+    if (layer.fast)
+        return bigru_fast(x, T, *layer.fast);
     // Extract weight data as F32
     auto wih = tensor_to_f32(layer.weight_ih);
     auto whh = tensor_to_f32(layer.weight_hh);
@@ -484,10 +497,180 @@ struct piano_acoustic_taps {
     std::vector<float>* gru_output = nullptr;        // [T, 512] BiGRU output
 };
 
+// ─── The same with SIMD ─────────────────────────────────────────────────────
+//
+// Channels last: [T][freq][channel]. The batch norms are part of the weights in front of them. The loops below stay as the
+// reference, and for CPUs without the kernels of core/cpu_packed_conv1d.h and core/packed_linear.h.
+
+struct piano_fast_gru {
+    struct direction {
+        core_packed_linear::PackedLinear in, hidden; // the gates [r, z, n]
+    } dir[2];
+    int threads = 1;
+};
+
+struct piano_fast_acoustic {
+    core_cpu_conv2d::PackedConv2d conv[8];
+    core_packed_linear::PackedLinear fc5;
+    core_packed_linear::PackedLinear fc;
+    int threads = 1;
+};
+
+static core_packed_linear::PackedLinear pack_linear(ggml_tensor* w, ggml_tensor* b) {
+    core_packed_linear::PackedLinear packed;
+    const auto weights = tensor_to_f32(w), bias = b ? tensor_to_f32(b) : std::vector<float>();
+    packed.reset(weights.data(), b ? bias.data() : nullptr, (int)w->ne[1], (int)w->ne[0]);
+    return packed;
+}
+
+static void pack_gru(piano_gru_layer& layer, int threads) {
+    if (!layer.weight_ih || !layer.weight_ih_r)
+        return;
+    auto fast = std::make_shared<piano_fast_gru>();
+    fast->threads = threads;
+    fast->dir[0].in = pack_linear(layer.weight_ih, layer.bias_ih);
+    fast->dir[0].hidden = pack_linear(layer.weight_hh, layer.bias_hh);
+    fast->dir[1].in = pack_linear(layer.weight_ih_r, layer.bias_ih_r);
+    fast->dir[1].hidden = pack_linear(layer.weight_hh_r, layer.bias_hh_r);
+    layer.fast = std::move(fast);
+}
+
+static bool pack_acoustic(piano_acoustic_model& model, int threads) {
+    auto fast = std::make_shared<piano_fast_acoustic>();
+    fast->threads = threads;
+    for (int i = 0; i < 8; i++) {
+        const piano_conv_block& block = model.conv_blocks[i / 2];
+        ggml_tensor* w = i % 2 ? block.conv2_w : block.conv1_w;
+        const bn_fused bn = fuse_bn(i % 2 ? block.bn2 : block.bn1, PIANO_BN2D_EPS);
+        auto weights = tensor_to_f32(w);
+        const size_t per_channel = weights.size() / bn.scale.size();
+        for (size_t k = 0; k < weights.size(); k++)
+            weights[k] *= bn.scale[k / per_channel];
+        if (!fast->conv[i].pack(weights.data(), bn.shift.data(), 3, 3, (int)w->ne[2], (int)w->ne[3], 1, 1))
+            return false;
+    }
+    {
+        // [768, channel, freq] to [768, freq, channel]
+        const bn_fused bn = fuse_bn(model.bn5, PIANO_BN1D_EPS);
+        const auto from = tensor_to_f32(model.fc5_w);
+        std::vector<float> to(from.size());
+        const size_t out = bn.scale.size(), in = from.size() / out, C = (size_t)fast->conv[7].C_out, W = in / C;
+        for (size_t o = 0; o < out; o++)
+            for (size_t c = 0; c < C; c++)
+                for (size_t w = 0; w < W; w++)
+                    to[o * in + w * C + c] = from[o * in + c * W + w] * bn.scale[o];
+        fast->fc5.reset(to.data(), bn.shift.data(), (int)out, (int)in);
+    }
+    fast->fc = pack_linear(model.fc_w, model.fc_b);
+    for (piano_gru_layer& layer : model.gru)
+        pack_gru(layer, threads);
+    model.fast = std::move(fast);
+    return true;
+}
+
+static bool piano_fast_enabled() {
+    return !core_env::explicitly_off("CRISPASR_PIANO_SIMD") && !crispasr_env::get("CRISPASR_PIANO_SERIAL") &&
+           core_cpu_conv1d::best_isa() != core_cpu_conv1d::Isa::scalar;
+}
+
+static void gru_fast(const float* x, int T, const piano_fast_gru::direction& d, bool reverse, float* out, int stride,
+                     int threads) {
+    const int H = d.hidden.n_in, G = 3 * H;
+    const std::unique_ptr<float[]> gates(new float[(size_t)T * G]);
+    core_packed_linear::run(d.in, x, (size_t)d.in.n_in, T, gates.get(), (size_t)G, threads);
+    std::vector<float> h((size_t)H, 0.0f), from_h((size_t)G);
+    for (int step = 0; step < T; step++) {
+        const int t = reverse ? T - 1 - step : step;
+        const float *a = gates.get() + (size_t)t * G, *b = from_h.data();
+        core_packed_linear::run_blocks(d.hidden, h.data(), (size_t)H, 1, from_h.data(), (size_t)G, 0,
+                                       d.hidden.n_blocks);
+        float* state = h.data();
+        for (int i = 0; i < H; i++) {
+            const float r = core_cpu_lstm::detail::sigmoid(a[i] + b[i]);
+            const float z = core_cpu_lstm::detail::sigmoid(a[H + i] + b[H + i]);
+            const float n = core_cpu_lstm::detail::tanh(a[2 * H + i] + r * b[2 * H + i]);
+            state[i] = (1.0f - z) * n + z * state[i];
+        }
+        std::memcpy(out + (size_t)t * stride, h.data(), (size_t)H * sizeof(float));
+    }
+}
+
+static std::vector<float> bigru_fast(const float* x, int T, const piano_fast_gru& gru) {
+    const int H = gru.dir[0].hidden.n_in;
+    std::vector<float> out((size_t)T * 2 * H);
+    core_parallel::for_each_task(2, gru.threads, [&](int dir, int) {
+        gru_fast(x, T, gru.dir[dir], dir == 1, out.data() + dir * H, 2 * H, std::max(1, gru.threads / 2));
+    });
+    return out;
+}
+
+static std::vector<float> acoustic_fast(const float* mel_bn, int T, int n_mels, const piano_acoustic_model& model,
+                                        piano_acoustic_taps* taps) {
+    const piano_fast_acoustic& fast = *model.fast;
+    std::vector<float> x, h;
+    const float* from = mel_bn;
+    int W = n_mels, C = 1;
+    for (int block = 0; block < 4; block++) {
+        const core_cpu_conv2d::PackedConv2d &first = fast.conv[2 * block], &second = fast.conv[2 * block + 1];
+        C = second.C_out;
+        const size_t row = (size_t)W * C, half = (size_t)(W / 2) * C;
+        h.resize(T * row);
+        core_parallel::for_each_chunk(T, fast.threads, [&](int begin, int end) {
+            std::vector<float> scratch;
+            for (int t = begin; t < end; t++) {
+                float* y = h.data() + t * row;
+                first.run_row(from, W, T, t, y, scratch);
+                relu_inplace(y, (int)row);
+            }
+        });
+        std::vector<float> pooled(T * half); // the average of two neighbouring frequencies
+        core_parallel::for_each_chunk(T, fast.threads, [&](int begin, int end) {
+            std::vector<float> scratch, y(row);
+            for (int t = begin; t < end; t++) {
+                second.run_row(h.data(), W, T, t, y.data(), scratch);
+                relu_inplace(y.data(), (int)row);
+                for (int w = 0; w < W / 2; w++) {
+                    const float *a = y.data() + (size_t)2 * w * C, *b = a + C;
+                    float* to = pooled.data() + t * half + (size_t)w * C;
+                    for (int c = 0; c < C; c++)
+                        to[c] = 0.5f * (a[c] + b[c]);
+                }
+            }
+        });
+        x = std::move(pooled);
+        from = x.data();
+        W /= 2;
+    }
+    if (taps && taps->conv_block_output) { // [C, T, W], as the reference has it
+        taps->conv_block_output->resize(x.size());
+        for (int t = 0; t < T; t++)
+            for (int w = 0; w < W; w++)
+                for (int c = 0; c < C; c++)
+                    (*taps->conv_block_output)[((size_t)c * T + t) * W + w] = x[((size_t)t * W + w) * C + c];
+    }
+
+    std::vector<float> y((size_t)T * fast.fc5.n_out);
+    core_packed_linear::run(fast.fc5, x.data(), (size_t)W * C, T, y.data(), (size_t)fast.fc5.n_out, fast.threads);
+    relu_inplace(y.data(), (int)y.size());
+    if (taps && taps->fc5_output)
+        *taps->fc5_output = y;
+    for (const piano_gru_layer& layer : model.gru)
+        y = bigru_fast(y.data(), T, *layer.fast);
+    if (taps && taps->gru_output)
+        *taps->gru_output = y;
+    std::vector<float> out((size_t)T * fast.fc.n_out);
+    core_packed_linear::run(fast.fc, y.data(), (size_t)fast.fc.n_in, T, out.data(), (size_t)fast.fc.n_out,
+                            fast.threads);
+    sigmoid_inplace(out.data(), (int)out.size());
+    return out;
+}
+
 static std::vector<float> acoustic_model_forward(const float* mel_bn, int T, int n_mels,
                                                  const piano_acoustic_model& model, int hidden_size,
                                                  piano_acoustic_taps* taps = nullptr) {
     // mel_bn: [T, n_mels] row-major
+    if (model.fast)
+        return acoustic_fast(mel_bn, T, n_mels, model, taps);
 
     // Convert to [1, T, n_mels] → treat as [C=1, H=T, W=n_mels]
     // (channel-first: data[c*H*W + h*W + w])
@@ -833,6 +1016,17 @@ struct piano_transcription_ctx* piano_transcription_init_from_file(const char* p
     load_acoustic_model(tm, "piano.pedal.onset", w.pedal_onset);
     load_acoustic_model(tm, "piano.pedal.offset", w.pedal_offset);
     load_acoustic_model(tm, "piano.pedal.frame", w.pedal_frame);
+
+    if (piano_fast_enabled()) {
+        const int threads = params.n_threads > 0 ? params.n_threads : piano_nthreads();
+        bool ok = true;
+        for (piano_acoustic_model* model : {&w.frame, &w.onset, &w.offset, &w.velocity})
+            ok = ok && pack_acoustic(*model, threads);
+        if (ok) {
+            pack_gru(w.onset_refine_gru, threads);
+            pack_gru(w.frame_refine_gru, threads);
+        }
+    }
 
     // Build mel filterbank from the loaded melW tensor
     // The checkpoint's melW is [1025, 229] — this is the mel basis transposed

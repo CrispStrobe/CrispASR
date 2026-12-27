@@ -1385,8 +1385,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 ### Piano transcription
 
-- `CRISPASR_PIANO_SERIAL` — `1` restores the single-threaded conv/GRU/linear
-  compute (the default parallel path is bit-identical; #305, ~1.7x).
+- `CRISPASR_PIANO_SIMD` — `0` restores the plain loops for the convolutions, GRUs and dense layers (threaded, about 27 times
+  as slow; results within 3e-6). Read once per model load.
+- `CRISPASR_PIANO_SERIAL` — `1` runs the plain loops on a single thread.
 
 ### Piper
 
