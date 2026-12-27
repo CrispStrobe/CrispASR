@@ -95,7 +95,9 @@ TEST_CASE("bidirectional LSTM in one node: values of the unrolled graph", "[unit
                 largest = std::max(largest, std::fabs(a[i]));
             }
             CHECK(largest > 0.1f);
-            CHECK(worst < 2e-6f);
+            // Rounding adds up over the steps. Over 200 seeds the two differed by up to 7.4e-6 in the last shape, and from
+            // an LSTM in double precision by up to 3.9e-6 (unrolled) and 6.0e-6 (one node), with AVX2 and AVX-512.
+            CHECK(worst < 2e-5f);
             ggml_backend_buffer_free(buffer);
             ggml_free(g);
             ggml_backend_free(cpu);
