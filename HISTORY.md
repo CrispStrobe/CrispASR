@@ -25,12 +25,19 @@ job waited 49 minutes for a Linux runner (median).
 | `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
 | Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
+| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
+| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
 
 `build.yml` alone was 36 % of the runner time, although it only runs for a new ggml.
 
 - No test was removed. In the extended sweep ten backends share a build. One that fails or takes longer than 40 minutes
   does not stop the others, and the log names it. Parler keeps a job of its own, because it needs another build.
 - The unit tests ran twice with four at a time here, 2,751 without a failure.
+- Runners have different CPUs. What `-march=native` means was part of every key, so a cache from one CPU was worthless on
+  the next, although 17 of 1,266 files use the flag. `tools/ci-ccache.sh` asks the compiler for those files only.
+- `build-wasm.sh` set a cache directory of its own, so the restored one was never read. It would not have helped: the
+  Emscripten SDK lies in a random directory, and its headers are named with the full path. `tools/ci-emsdk-path.sh` moves it.
+- The keys are new, so every job compiles everything once more until `main` has saved its caches.
 - The Ruby cache missed because of absolute paths: the gem is installed in a temporary directory. `CCACHE_BASEDIR` makes
   them relative.
 

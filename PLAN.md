@@ -33,7 +33,8 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   three, every test step kept, green on `af13e38c9`.
 
 - [x] **CI05 — Compiling the same thing twice (P1, 27 December).** The extended sweep,
-  `build.yml` and the Ruby bindings (HISTORY). Read the first times of all three; the
+  `build.yml`, the Ruby bindings, the cache keys of all Linux jobs and WebAssembly
+  (HISTORY). Read the first times and hit rates once `main` has saved its caches; the
   first extended sweep after the merge has to report all 142 backends.
 
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
