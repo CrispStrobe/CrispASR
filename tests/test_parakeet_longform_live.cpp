@@ -315,7 +315,7 @@ TEST_CASE("parakeet: a clip that comes back empty is heard again", "[integration
 
     crispasr_session* s = crispasr_session_open(model_path, 4);
     REQUIRE(s != nullptr);
-    int recovered = 0;
+    int recovered = 0, streamed = 0;
     for (int start_ds = 2; start_ds <= 86; start_ds += 7) {
         const float* clip = pcm.data() + start_ds * 1600;
         const int n = 25600; // 1.6 s
@@ -335,6 +335,18 @@ TEST_CASE("parakeet: a clip that comes back empty is heard again", "[integration
             CHECK(after == before); // a clip with text is left alone
         } else if (!after.empty()) {
             recovered++;
+            // The live stream hears it again at the end, too.
+            crispasr_stream* st = crispasr_session_stream_open(s, 4, 1000, 8000, 200, "en", 0);
+            REQUIRE(st != nullptr);
+            REQUIRE(crispasr_stream_feed(st, clip, n) >= 0);
+            REQUIRE(crispasr_stream_flush(st) >= 0);
+            char buf[256] = {};
+            double t0 = 0, t1 = 0;
+            int64_t counter = 0;
+            crispasr_stream_get_text(st, buf, sizeof(buf), &t0, &t1, &counter);
+            CHECK(count_occurrences(buf, after) == 1);
+            crispasr_stream_close(st);
+            streamed++;
             // The times are those of the clip, not of the padded copy.
             for (int i = 0; i < crispasr_session_result_n_segments(r); i++) {
                 CHECK(crispasr_session_result_segment_t0(r, i) >= 0);
@@ -348,7 +360,7 @@ TEST_CASE("parakeet: a clip that comes back empty is heard again", "[integration
         crispasr_session_result_free(r);
     }
     // Which clips are empty depends on the file: with the Q4_K of v3 it is "Americans" at 1.6 s, with v2 none.
-    WARN("clips recovered: " << recovered);
+    WARN("clips recovered: " << recovered << ", through a stream: " << streamed);
 
     const std::vector<float> silence(32000, 0.0f);
     crispasr_session_result* r = crispasr_session_transcribe(s, silence.data(), (int)silence.size());

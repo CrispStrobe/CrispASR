@@ -43,7 +43,10 @@ kept from a mean confidence of 0.70 on. Session API, command line and server sha
   that would win back only 11 snippets here.
 - Parakeet v2 hardly has the problem: 1 of 108 snippets, not won back. In 60 recordings without speech it gets one
   "Mm-hmm" added; the first pass writes something for 14 of 72 noises by itself.
-- Not covered: the live stream of the C ABI, and a lost first word when the rest of the sentence is there.
+- The live stream of the C ABI hears its window again at the end, and once when text gives way to nothing. In running
+  speech 1 of 202 windows of 8 s came back empty; for a short command the last window is the only one. A silence costs
+  nothing extra.
+- Not covered: a lost first word when the rest of the sentence is there.
 
 ## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
 

@@ -12905,7 +12905,12 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
         const int step_samples = (step_ms > 0 ? step_ms : 1000) * 16;
         const int length_samples = (length_ms > 0 ? length_ms : 8000) * 16;
         auto pending = std::make_shared<std::vector<float>>();
-        w->append = [w, pc, state, pending, step_samples, length_samples](const float* pcm, int n, bool flush) {
+        // The window can come back empty although somebody speaks (see parakeet_orchestrate.cpp). Decode it again at the
+        // end of the stream and once when text gives way to nothing, not for every window of a long silence.
+        const bool can_repair = !parakeet_vocab_is_japanese(pc) && !parakeet_uses_haas_longform(pc);
+        auto had_text = std::make_shared<bool>(false);
+        w->append = [w, pc, state, pending, step_samples, length_samples, can_repair, had_text](const float* pcm, int n,
+                                                                                                bool flush) {
             if (n > 0 && pcm) {
                 pending->insert(pending->end(), pcm, pcm + n);
             }
@@ -12925,6 +12930,14 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
                 return -2;
             std::string text = pr->text ? pr->text : "";
             parakeet_result_free(pr);
+            if (text.empty() && can_repair && (flush || *had_text)) {
+                parakeet_orchestrate_opts oo;
+                oo.no_prints = true;
+                for (const auto& seg :
+                     parakeet_transcribe_segments(pc, state->data(), (int)state->size(), 0, false, oo))
+                    text += (text.empty() ? "" : " ") + seg.text;
+            }
+            *had_text = !text.empty();
             return crispasr_stream_publish(w, text);
         };
         return w;
