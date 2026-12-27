@@ -8,6 +8,9 @@
 # status is 1 if any of them failed. Honours the variables of run_one.py, except
 # WORK_DIR and REGRESSION_DIAGNOSTICS_DIR, which it sets for each backend below
 # RUNNER_TEMP. RUN_ONE replaces the command for a single backend (tests).
+# REGRESSION_KEEP_MODELS=0 removes the Parakeet models as well, which a later step
+# of the nightly needs. REGRESSION_LIMIT=40m stops a backend that takes longer, so
+# that the others still get their turn.
 set -uo pipefail
 
 if [ $# -eq 0 ]; then
@@ -34,13 +37,17 @@ for backend in "$@"; do
             vars+=(CRISPASR_CSM_TRACE_PREFIX="$diagnostics/sampled")
             ;;
         # The parity step after this one needs the model.
-        parakeet*) vars+=(KEEP_WORK=1) ;;
+        parakeet*) [ "${REGRESSION_KEEP_MODELS:-1}" = 0 ] || vars+=(KEEP_WORK=1) ;;
     esac
-    if env "${vars[@]}" "$run_one" "$backend"; then
+    limit=()
+    [ -z "${REGRESSION_LIMIT:-}" ] || limit=(timeout -k 30 "$REGRESSION_LIMIT")
+    if env "${vars[@]}" ${limit[@]+"${limit[@]}"} "$run_one" "$backend"; then
         passed+=("$backend ($((SECONDS - start)) s)")
         echo "::endgroup::"
     else
         failed+=("$backend")
+        # A backend that was stopped has not cleaned up after itself.
+        [ "${vars[*]: -1}" = KEEP_WORK=1 ] || rm -rf "$base/regression-$backend"
         echo "::endgroup::"
         echo "::error::regression failed: $backend"
     fi

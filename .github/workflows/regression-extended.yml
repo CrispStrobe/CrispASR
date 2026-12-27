@@ -9,6 +9,8 @@
 #   workflow_dispatch      - full list, or a comma-separated subset
 #
 # Same driver as the nightly (tests/regression/run_one.py); see regression.yml.
+# Ten backends share a job and its build (tools/regression_select.py): 16 jobs
+# instead of 142. A failed one does not stop the others and is named in the log.
 name: Regression (extended)
 
 on:
@@ -42,6 +44,7 @@ jobs:
       actions: read
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      groups: ${{ steps.pick.outputs.groups }}
       coverage: ${{ steps.pick.outputs.coverage }}
     steps:
       - uses: actions/checkout@v6
@@ -66,6 +69,7 @@ jobs:
             if [ "$queued" != 0 ] || [ "$nightly" != 0 ]; then
               echo 'Actions queue busy - skipping this daily extended sweep'
               echo 'matrix=[]' >> "$GITHUB_OUTPUT"
+              echo 'groups=[]' >> "$GITHUB_OUTPUT"
               echo 'coverage=deferred' >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -86,22 +90,25 @@ jobs:
           print(json.dumps(want or ext))
           PY
           )
+          g=$(M="$m" PYTHONPATH=tools python3 -c \
+              'import json, os, regression_select as r; print(json.dumps(r.extended_groups(json.loads(os.environ["M"]))))')
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "groups=$g" >> "$GITHUB_OUTPUT"
           echo "coverage=selected" >> "$GITHUB_OUTPUT"
           echo "selected: $m"
 
   regression:
     needs: select
-    if: needs.select.outputs.matrix != '[]' && needs.select.outputs.matrix != ''
+    if: needs.select.outputs.groups != '[]' && needs.select.outputs.groups != ''
     # Parler's short TTS fixture is sensitive to the compiler and CPU
     # instruction set. Exercise the same baseline as Release's build-linux.
-    runs-on: ${{ matrix.backend == 'parler-tts-mini-v1.1' && 'ubuntu-22.04' || 'ubuntu-latest' }}
-    timeout-minutes: 90
+    runs-on: ${{ matrix.backends == 'parler-tts-mini-v1.1' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        backend: ${{ fromJSON(needs.select.outputs.matrix) }}
+        backends: ${{ fromJSON(needs.select.outputs.groups) }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -117,12 +124,18 @@ jobs:
               libespeak-ng-dev espeak-ng pkg-config
           python -m pip install --upgrade pip
           pip install huggingface_hub numpy gguf
+      # The nightly builds the same program and saves its cache on main.
+      - uses: ./.github/actions/ccache
+        if: matrix.backends != 'parler-tts-mini-v1.1'
+        with:
+          key: regression
+          save: false
       - name: Configure + build crispasr-cli, crispasr-diff, crispasr-lid and crispasr-model-probe
         env:
-          BACKEND: ${{ matrix.backend }}
+          BACKENDS: ${{ matrix.backends }}
         run: |
           release_cpu=()
-          if [[ "$BACKEND" == parler-tts-mini-v1.1 ]]; then
+          if [[ "$BACKENDS" == parler-tts-mini-v1.1 ]]; then
             release_cpu=(
               -DBUILD_SHARED_LIBS=OFF -DGGML_OPENBLAS=ON -DGGML_NATIVE=OFF
               -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON
@@ -135,22 +148,20 @@ jobs:
               -DCRISPASR_BUILD_EXAMPLES=ON \
               -DCRISPASR_BUILD_SERVER=OFF "${release_cpu[@]}"
           cmake --build build-regression --target crispasr-cli crispasr-diff crispasr-lid crispasr-model-probe -j"$(nproc)"
-      - name: Run regression for ${{ matrix.backend }}
+      - name: Run regression for ${{ matrix.backends }}
         env:
           BUILD_DIR: build-regression
-          WORK_DIR: ${{ runner.temp }}/regression-${{ matrix.backend }}
+          REGRESSION_BACKENDS: ${{ matrix.backends }}
+          REGRESSION_KEEP_MODELS: "0"
+          REGRESSION_LIMIT: 40m
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_HUB_ENABLE_HF_TRANSFER: "0"
           HF_HUB_DOWNLOAD_TIMEOUT: "120"
         run: |
-          mkdir -p "$WORK_DIR"
           free -m
-          tests/regression/run_one.py "${{ matrix.backend }}"
-      - name: Free disk
-        if: always()
-        run: |
-          rm -rf "${{ runner.temp }}/regression-${{ matrix.backend }}" 2>/dev/null || true
+          # Every backend runs, also after one failed; the summary names each.
+          tests/regression/run_group.sh $REGRESSION_BACKENDS
           df -h /
 
   coverage:
