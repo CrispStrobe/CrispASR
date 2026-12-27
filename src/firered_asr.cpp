@@ -1316,7 +1316,7 @@ static void cpu_encoder(const float* subsampled, // [T, 608] row-major
 static ggml_tensor* swish_act(ggml_context* ctx, ggml_tensor* x);
 static ggml_tensor* build_macaron_ffn(ggml_context* ctx, ggml_tensor* x, const firered_enc_ffn& f);
 static ggml_tensor* build_conv_module(ggml_context* ctx, ggml_tensor* x, const firered_enc_conv& conv, int d_model,
-                                      int kernel_size);
+                                      int kernel_size, bool cpu_ops);
 
 // ===========================================================================
 // Hybrid encoder: ggml for matmuls, CPU for rel_shift attention
@@ -1652,7 +1652,7 @@ static void hybrid_encoder(const float* subsampled, int T, int flat_dim, firered
                 ggml_tensor* x = ggml_add(ctx0, x_in, fc_out);
 
                 // Conv module
-                x = build_conv_module(ctx0, x, b.conv, d, hp.kernel_size);
+                x = build_conv_module(ctx0, x, b.conv, d, hp.kernel_size, core_conformer::fc_cpu_ops(sctx->backend));
 
                 // FFN2
                 x = build_macaron_ffn(ctx0, x, b.ffn2);
@@ -1722,7 +1722,7 @@ static ggml_tensor* build_macaron_ffn(ggml_context* ctx, ggml_tensor* x, const f
 // ===========================================================================
 
 static ggml_tensor* build_conv_module(ggml_context* ctx, ggml_tensor* x, const firered_enc_conv& conv, int d_model,
-                                      int kernel_size) {
+                                      int kernel_size, bool cpu_ops) {
     ggml_tensor* residual = x;
     int T = (int)x->ne[1];
 
@@ -1746,14 +1746,18 @@ static ggml_tensor* build_conv_module(ggml_context* ctx, ggml_tensor* x, const f
     h = ggml_mul(ctx, h1, ggml_sigmoid(ctx, h2)); // [2560, T]
 
     // Depthwise conv1d: groups=2560, kernel=33, SYMMETRIC padding=16
-    ggml_tensor* ht = ggml_cont(ctx, ggml_transpose(ctx, h)); // [T, 2560]
-    int pad_sym = (kernel_size - 1) / 2;                      // 16 on each side
-    ht = ggml_pad_ext(ctx, ht, pad_sym, pad_sym, 0, 0, 0, 0, 0, 0);
-    ht = ggml_conv_1d_dw(ctx, conv.dw_w, ht, 1, 0, 1);
-    // Output from conv_1d_dw is [OL, channels, 1] — reshape to [OL, channels]
-    if (ggml_n_dims(ht) > 2)
-        ht = ggml_reshape_2d(ctx, ht, ht->ne[0], ht->ne[1]);
-    h = ggml_cont(ctx, ggml_transpose(ctx, ht)); // [channels, T]
+    if (cpu_ops && core_cpu_depthwise::supported(conv.dw_w)) {
+        h = core_cpu_depthwise::conv1d(ctx, h, conv.dw_w, (kernel_size - 1) / 2, (kernel_size - 1) / 2);
+    } else {
+        ggml_tensor* ht = ggml_cont(ctx, ggml_transpose(ctx, h)); // [T, 2560]
+        int pad_sym = (kernel_size - 1) / 2;                      // 16 on each side
+        ht = ggml_pad_ext(ctx, ht, pad_sym, pad_sym, 0, 0, 0, 0, 0, 0);
+        ht = ggml_conv_1d_dw(ctx, conv.dw_w, ht, 1, 0, 1);
+        // Output from conv_1d_dw is [OL, channels, 1] — reshape to [OL, channels]
+        if (ggml_n_dims(ht) > 2)
+            ht = ggml_reshape_2d(ctx, ht, ht->ne[0], ht->ne[1]);
+        h = ggml_cont(ctx, ggml_transpose(ctx, ht)); // [channels, T]
+    }
 
     // LayerNorm (named batch_norm in checkpoint)
     h = ggml_norm(ctx, h, 1e-5f);

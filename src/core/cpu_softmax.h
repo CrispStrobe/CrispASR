@@ -65,10 +65,11 @@ inline void softmax_portable(float* s, int64_t n) {
 
 // src/ is not compiled for the CPU of the machine: the wide forms are chosen at run time.
 #if CRISPASR_CPU_SOFTMAX_X86
-constexpr float kExpCoefficients[] = {1.3888889e-3f, 8.3333333e-3f, 4.1666667e-2f, 1.6666667e-1f, 0.5f, 1.0f, 1.0f};
+inline constexpr float kExpCoefficients[] = {1.3888889e-3f, 8.3333333e-3f, 4.1666667e-2f, 1.6666667e-1f,
+                                             0.5f,          1.0f,          1.0f};
 
 __attribute__((target("avx2,fma"))) inline __m256 exp_nonpositive_avx2(__m256 x) {
-    constexpr const float* c = kExpCoefficients;
+    const float* c = kExpCoefficients;
     const __m256 low = _mm256_set1_ps(-87.0f), in_range = _mm256_cmp_ps(x, low, _CMP_GT_OQ);
     const __m256 v = _mm256_max_ps(x, low);
     const __m256 k = _mm256_round_ps(_mm256_mul_ps(v, _mm256_set1_ps(1.44269504f)), 0x08); // to nearest, quiet
@@ -112,7 +113,7 @@ __attribute__((target("avx2,fma"))) inline void softmax_avx2(float* s, int64_t n
 }
 
 __attribute__((target("avx512f"))) inline __m512 exp_nonpositive_avx512(__m512 x) {
-    constexpr const float* c = kExpCoefficients;
+    const float* c = kExpCoefficients;
     const __m512 low = _mm512_set1_ps(-87.0f);
     const __mmask16 in_range = _mm512_cmp_ps_mask(x, low, _CMP_GT_OQ);
     const __m512 v = _mm512_max_ps(x, low);

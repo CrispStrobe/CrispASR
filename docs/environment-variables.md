@@ -96,7 +96,7 @@ These are not tied to a single backend.
 | `CRISPASR_DUMP_DIR` | Global tensor-dump directory (diagnostics). |
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs and of TADA's codec as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN) graphs, of TADA's codec and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori) as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA and VibeVoice TTS read the F16 matrices of their flow and prediction heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B) and halve the time of the head. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
@@ -721,7 +721,7 @@ suffixes.
 - `CRISPASR_FC_PW_Q8`
 - `CRISPASR_FC_TILED_ATTN`
 - `CRISPASR_FC_TILED_BLOCK`
-- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders, Cohere Transcribe, Nemotron, FireRedASR and wav2vec2 with the graph the GPU backends use
+- `CRISPASR_FC_CPU_OPS=0` — on a CPU, run FastConformer encoders, Cohere Transcribe, Nemotron, FireRedASR, GigaAM, Sidon and wav2vec2 with the graph the GPU backends use
 - `CRISPASR_FC_WINDOWED_ATTN`
 - `CRISPASR_FC_WINDOW_BLOCK`
 
@@ -1507,7 +1507,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_SIDON_SPLIT_CONTEXT_MS` — context given to each side of a split chunk
   (default 500 ms).
 - `CRISPASR_SIDON_FASTCONV` — DAC convolution mode (`off`, `k1-f16`, `k1-f32`, or `full`). Unset defaults to
-  `k1-f16` on CUDA and `off` on Vulkan/CPU.
+  `k1-f16` on CUDA and `off` on Vulkan; on a CPU, to the operations that `CRISPASR_PACKED_CONV=0` turns off.
 - `CRISPASR_SIDON_RPE` — relative-position-bias formulation: `bucket-direct`, `bucket`, or `expand` (legacy
   `[head_dim, T, T]` expansion; keeps the Vulkan `mul_mat` batching branch). All three are algebraically
   equivalent. Unset defaults to **AUTO**, resolved per graph build because the choice depends on the input
@@ -1515,8 +1515,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   `196·T²` bytes for the shipped model — 58 MiB at `T=557`, 1.64 GiB at the 3000-frame cap) fits
   `CRISPASR_SIDON_RPE_BUDGET_MB`, and `bucket-direct` otherwise. AUTO exists because `expand` measured **2.7×
   faster in the predictor** on the #416 reporter's GTX 1660 SUPER (213.80 ms vs 575.25 ms at `T=557`, same
-  file and binary). AUTO stays off on CPU: that speedup is one device's measurement and CPU behaviour is
-  left exactly as it was. An explicit value is honoured as given and never auto-overridden — it is the #416
+  file and binary). On a CPU, unset means none of the three but the whole attention as one operation
+  (`core/cpu_relpos_attention.h`; `CRISPASR_FC_CPU_OPS=0` turns it off). An explicit value is honoured as given and never auto-overridden — it is the #416
   bisection handle. The decision table is unit-locked in `tests/test-sidon-rpe-gates.cpp`.
 - `CRISPASR_SIDON_RPE_BUDGET_MB` — AUTO's budget in MiB for `expand`'s extra transient footprint (default
   `256`, which admits `expand` up to `T≈1170`, ~23 s of audio). `0` disables AUTO, pinning `bucket-direct`.

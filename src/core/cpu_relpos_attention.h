@@ -8,6 +8,9 @@
 //
 // plain_attention() is the same without the positions: attention between the frames of an encoder.
 //
+// clipped_attention() learned one vector per distance (w2v-BERT): softmax_k((q[i] . k[k] + q[i] . table[c]) * scale), where
+// c = clamp(k - i, -left, right) + left. Each query meets the few vectors once; the distances only pick the products.
+//
 // A ggml custom op, so only for graphs that run on the CPU backend. Needs a CPU with tiles in core/cpu_packed_conv1d.h.
 #pragma once
 
@@ -55,9 +58,13 @@ inline const float* row(const ggml_tensor* t, int64_t i1, int64_t i2 = 0) {
     return (const float*)((const char*)t->data + i1 * t->nb[1] + i2 * t->nb[2]);
 }
 
-// src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1], bias_u and bias_v [d] or none of these, mask [T, T] or none
-inline void op(ggml_tensor* dst, int ith, int nth, void*) {
-    const ggml_tensor *q = dst->src[0], *k = dst->src[1], *v = dst->src[2], *r = dst->src[3], *mask = dst->src[6];
+// src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1], bias_u and bias_v [d] or none of these, mask [T, T] or none.
+// If left_plus_1 is not 0, r is the table [head_dim, left + 1 + right] of clipped_attention().
+inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
+    const ggml_tensor *q = dst->src[0], *k = dst->src[1], *v = dst->src[2], *mask = dst->src[6];
+    const ggml_tensor* table = left_plus_1 ? dst->src[3] : nullptr;
+    const ggml_tensor* r = left_plus_1 ? nullptr : dst->src[3];
+    const int left = (int)(intptr_t)left_plus_1 - 1, distances = table ? (int)table->ne[1] : 0;
     const float* bias_u = r ? (const float*)dst->src[4]->data : nullptr;
     const float* bias_v = r ? (const float*)dst->src[5]->data : nullptr;
     const int D = (int)k->ne[0], heads = (int)k->ne[1], T = (int)k->ne[2];
@@ -76,6 +83,8 @@ inline void op(ggml_tensor* dst, int ith, int nth, void*) {
         const int low = T - end; // the positions these queries use: [T-1-(end-1), 2T-2-begin]
         if (r)
             pack(positions, D, 2 * T - 1 - begin - low, [&](int c, int p) { return row(r, low + p)[h * D + c]; });
+        if (table)
+            pack(positions, D, distances, [&](int c, int p) { return row(table, p)[c]; });
         const int stride = keys.output_channels; // T filled up
         pack(values, stride, D, [&](int t, int c) { return t < T ? row(v, h, t)[c] : 0.0f; });
         scores.resize((std::size_t)step * stride);
@@ -93,6 +102,8 @@ inline void op(ggml_tensor* dst, int ith, int nth, void*) {
             };
             with_bias(bias_u);
             keys.run_rows(query.data(), scores.data(), rows, 0, rows);
+            if (table)
+                positions.run_rows(query.data(), position_scores.data(), rows, 0, rows);
             if (r) {
                 with_bias(bias_v);
                 const int p0 = T - 1 - (q0 + rows - 1) - low, p1 = 2 * T - 1 - q0 - low, W = positions.width;
@@ -105,6 +116,17 @@ inline void op(ggml_tensor* dst, int ith, int nth, void*) {
                         position_scores.data() + (std::size_t)i * positions.output_channels + T - 1 - (q0 + i) - low;
                     for (int t = 0; t < T; t++)
                         s[t] = (s[t] + p[t]) * scale;
+                } else if (table) {
+                    const float* p = position_scores.data() + (std::size_t)i * positions.output_channels;
+                    // the first distance up to key a, one distance per key up to b, the last one for the rest
+                    const int zero = q0 + i - left, a = std::min(T, std::max(0, zero)),
+                              b = std::min(T, zero + distances);
+                    for (int t = 0; t < a; t++)
+                        s[t] = (s[t] + p[0]) * scale;
+                    for (int t = a; t < b; t++)
+                        s[t] = (s[t] + p[t - zero]) * scale;
+                    for (int t = std::max(a, b); t < T; t++)
+                        s[t] = (s[t] + p[distances - 1]) * scale;
                 } else {
                     for (int t = 0; t < T; t++)
                         s[t] *= scale;
@@ -141,6 +163,19 @@ inline ggml_tensor* attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k,
     for (const ggml_tensor* t : args)
         GGML_ASSERT(!t || (t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float)));
     return ggml_custom_4d(ctx, GGML_TYPE_F32, d, T, 1, 1, args, mask ? 7 : 6, detail::op, GGML_N_TASKS_MAX, nullptr);
+}
+
+// q, k and v as above, table [head_dim, left + 1 + right] F32 for all heads
+inline ggml_tensor* clipped_attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v,
+                                      ggml_tensor* table, int left) {
+    const int64_t d = q->ne[0], T = q->ne[1];
+    ggml_tensor* args[] = {q, k, v, table};
+    GGML_ASSERT(k->ne[0] * k->ne[1] == d && k->ne[2] == T && ggml_are_same_shape(k, v));
+    GGML_ASSERT(table->ne[0] == k->ne[0] && left >= 0 && left < table->ne[1]);
+    for (const ggml_tensor* t : args)
+        GGML_ASSERT(t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float));
+    return ggml_custom_4d(ctx, GGML_TYPE_F32, d, T, 1, 1, args, 4, detail::op, GGML_N_TASKS_MAX,
+                          (void*)(intptr_t)(left + 1));
 }
 
 // softmax(q . k / sqrt(head_dim) + mask) * v, the shapes as above

@@ -61,6 +61,46 @@ Read back: Orpheus 1 error in 110 words and 1 in 202 on two texts of 101 words (
 prices, quotes and times right in 6 of 6; TADA 1B 3 in 220 and 1 in 303 (4 and 1 before). Not run: TADA 3B, the
 Kartoffel models, any GPU.
 
+## 2026-12-26 — Sidon on a CPU: attention and depthwise convolutions without copies
+
+60 s of audio, Q8_0, 4 vCPUs with AVX-512 and AMX: 27.6 -> 19.8 s, 2087 -> ~910 MB. MT-Sidon, one pass for two speakers over
+11 s: 4.9 -> 2.2 s.
+
+- `core_cpu_relpos::clipped_attention`: w2v-BERT learned one vector for each of 73 distances. The graph built a table of
+  T x T x heads scores from them, 1.8 GB for 60 s; now every query meets the 73 vectors once.
+- `core/cpu_depthwise_conv1d.h`: the depthwise convolution of a Conformer block on (C, T) as it is, 20 instead of 280 ms in
+  Sidon. Also in everything built on `core/fastconformer.h`, in Nemotron, GigaAM, Cohere Transcribe and FireRedASR. 60 s of audio,
+  best of three: FireRedASR 18.8 -> 17.7 s and 1554 -> 1329 MB, Nemotron 4.0 -> 3.9 s, Parakeet 2.6 -> 2.5 s, Cohere the same.
+- Sidon's 8-bit weights load into ggml's packed layouts. Its two F16 1x1 convolutions stay: tiles gave 6 % for 117 MB.
+- Sidon's samples move, by as much as `CRISPASR_SIDON_RPE=expand` and `bucket` always differed from each other (0.9 % of the
+  predictor's output): 8-bit products round differently. With F32 weights the new operation agrees with `expand` to 4e-7. The
+  convolution agrees to the last bit or two in Nemotron, streaming included, GigaAM, Parakeet and FastConformer CTC.
+
+## 2026-12-26 — DAC decoders 2 to 3 times as fast on a CPU; OmniVoice and Irodori with packed weights
+
+4 vCPUs with AVX-512 and AMX, Q4_K files (Sidon and Parler Q8_0), the whole command:
+
+| | before | after |
+|---|---|---|
+| Sidon, 11 s of audio | 10.4 s, 1062 MB | 4.9 s, 796 MB |
+| OmniVoice, 4.1 s of speech | 20.3 s, 1177 MB | 14.4 s, 772 MB |
+| Irodori, 4.4 s | 14.4 s, 1567 MB | 9.3 s, 936 MB |
+| Parler, 6.5 s | 12.4 s, 1826 MB | 9.0 s, 1607 MB |
+| Dia, 9.0 s: the audio decoder | 9.2 s, 2589 MB | 4.6 s, 1724 MB |
+| Zonos, 3.1 s | 24.0 s, 2304 MB | 23.5 s, 1875 MB |
+
+- The six share `core/dac_decoder.h`, or its weights. Its convolutions run on the tiles of `core/cpu_conv1d_op.h` and its Snake
+  activations on `core/cpu_snake.h`. New there: transposed convolutions (`conv_transpose_1d`), any number of output channels,
+  padding for strided convolutions, Snake with AVX2 or AVX-512 chosen at run time. The samples differ by at most 2 of 32,768.
+  OmniVoice's audio encoder, for voice samples, takes 200 instead of 460 ms.
+- OmniVoice's language model and Irodori's transformer load into ggml's packed layouts. That moves the samples: the products are
+  the same to 1e-7, but the next layer rounds its input to 8 bits, and sampling or 40 steps of a flow amplify it. The
+  sentences read back the same.
+- Not for Dia: its decoder multiplies by two columns at a time, and packed for AMX it was 15 % slower.
+- `CRISPASR_PACKED_CONV=0` keeps ggml's operations, `CRISPASR_GGUF_REPACK=0` the plain weights. A model's own switch
+  (`CRISPASR_{SIDON,ZONOS,IRODORI}_FASTCONV`, `CRISPASR_OMNIVOICE_CODEC_{FASTCONV,DECOMP}`), if set to anything, still selects
+  the path it names.
+
 ## 2026-12-26 — ggml's scheduler takes memory for the graphs it runs, not for the largest possible one
 
 - A scheduler set aside 60 tensors for every node of its largest graph: 5.3 GiB of address space for 262,144 nodes.
@@ -72,6 +112,7 @@ Kartoffel models, any GPU.
 - The browser build no longer limits the scheduler to 2 tensors per node (`GGML_SCHED_MAX_SPLIT_INPUTS`). Kokoro's
   44-second paragraph peaks at 813 MiB there instead of 919, with the same audio (Node, one thread).
 - Not measured on Windows or with a GPU.
+
 ## 2026-12-26 — Parakeet and Canary on a CPU: five minutes of audio in 21 instead of 53 s, 1.0 instead of 4.7 GB
 
 parakeet-tdt-0.6b-v3 Q4_K on 4 vCPUs with AVX-512, the whole command:

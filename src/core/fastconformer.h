@@ -37,6 +37,7 @@
 #include "core/ggml_cpu_backend.h"
 #include "core/attention_mask.h"
 #include "core/cpu_conv_subsampling.h"
+#include "core/cpu_depthwise_conv1d.h"
 #include "core/cpu_relpos_attention.h"
 
 namespace core_conformer {
@@ -90,8 +91,8 @@ static inline bool fc_gpu_manual_attn(ggml_backend_t backend) {
     return name && (name[0] == 'C' || name[0] == 'c') && (name[1] == 'U' || name[1] == 'u');
 }
 
-// In graphs that run on the CPU: the attention as one operation (core/cpu_relpos_attention.h) and the input convolutions
-// without im2col (core/cpu_conv_subsampling.h).
+// In graphs that run on the CPU: the attention as one operation (core/cpu_relpos_attention.h), the input convolutions
+// without im2col (core/cpu_conv_subsampling.h) and the depthwise ones without transposing (core/cpu_depthwise_conv1d.h).
 // CRISPASR_FC_CPU_OPS=0 keeps the graph the GPU backends use.
 static inline bool fc_cpu_ops(ggml_backend_t backend) {
     static const bool on = [] {
@@ -602,7 +603,7 @@ struct BlockParams {
     // per-head rel-pos mask and would bounce every flash node to CPU).
     bool manual_attn = false;
 
-    // The attention as one operation on the CPU (set from fc_cpu_ops); wins over manual_attn.
+    // Attention and depthwise convolution as one CPU operation each (set from fc_cpu_ops); wins over manual_attn.
     bool cpu_attn = false;
 };
 
@@ -994,13 +995,18 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
 
     // dw conv (kernel K, padding K/2). BN was folded into conv_dw_w/b at load.
     // Use pre-cast F32 weights if available (avoids F16→F32 cast per forward).
-    ggml_tensor* dw_w_f32 = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
-    ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
-    cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv)); // (d, T) → (T, d)
-    cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
-    cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (K - 1) / 2, 0, 1, 1);
-    cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
-    cnv = ggml_reshape_2d(ctx0, cnv, d, T);
+    ggml_tensor* dw_any = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : e.conv_dw_w;
+    if (p.cpu_attn && core_cpu_depthwise::supported(dw_any)) {
+        cnv = core_cpu_depthwise::conv1d(ctx0, cnv, ggml_reshape_2d(ctx0, dw_any, K, d), (K - 1) / 2, (K - 1) / 2);
+    } else {
+        ggml_tensor* dw_w_f32 = e.conv_dw_w_f32 ? e.conv_dw_w_f32 : ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
+        ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
+        cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv)); // (d, T) → (T, d)
+        cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
+        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, (K - 1) / 2, 0, 1, 1);
+        cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        cnv = ggml_reshape_2d(ctx0, cnv, d, T);
+    }
 
     cnv = ggml_add(ctx0, cnv, ggml_reshape_2d(ctx0, e.conv_dw_b, d, 1));
     if (e.conv_ln_w) // conv_norm_type=layer_norm: LN over channels per frame
