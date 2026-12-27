@@ -4129,8 +4129,8 @@ static ggml_tensor* codec_dw_causal_conv1d(ggml_context* ctx, ggml_tensor* x, gg
 static inline ggml_tensor* codec_transposed_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& packed,
                                                    ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm, ggml_tensor* b,
                                                    int stride) {
-    if (ggml_tensor* y = packed.conv_transpose1d(ctx, x, w, b, stride, 0, (int)w->ne[0] - stride))
-        return y;
+    if (packed.can_transpose(w, stride) && w->ne[0] >= stride)
+        return packed.conv_transpose_1d(ctx, x, w, b, stride, 0, (int)w->ne[0] - stride);
     if (w_perm) {
         const int K = (int)w->ne[0];
         return core_convt::convt1d_causal_decomp(ctx, x, w_perm, b, stride, K);

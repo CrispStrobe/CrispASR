@@ -35,7 +35,7 @@ inline void kernel_op(ggml_tensor* dst, int ith, int nth, void*) {
     const ggml_tensor* w = dst->src[0];
     const int64_t K = w->ne[0], C = w->ne[1], n = w->ne[2];
     for (int64_t o = n * ith / nth; o < n * (ith + 1) / nth; o++) {
-        const char* from = (const char*)w->data + o * w->nb[2];
+        const void* from = (const char*)w->data + o * w->nb[2];
         float* to = (float*)((char*)dst->data + o * dst->nb[2]);
         for (int64_t c = 0; c < C; c++)
             for (int64_t k = 0; k < K; k++)

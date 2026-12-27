@@ -1173,28 +1173,36 @@ static ggml_tensor* nemotron_build_block_streaming(ggml_context* ctx0, ggml_tens
     }
 
     // DW conv: prepend conv cache (or zero-pad) for left context
-    ggml_tensor* dw_w_f32 = ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
-    ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
-
-    if (conv_cache_in) {
-        // Prepend cached frames: [conv_cache_in (d,K-1), cnv (d,T_new)] → (d, K-1+T_new)
-        ggml_tensor* cnv_padded = ggml_concat(ctx0, conv_cache_in, cnv, 1);
-        cnv_padded = ggml_cont(ctx0, ggml_transpose(ctx0, cnv_padded));
-        cnv_padded = ggml_reshape_4d(ctx0, cnv_padded, K - 1 + T_new, 1, d, 1);
-        // Conv with no padding — output is (T_new, 1, d, 1)
-        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv_padded, 1, 1, 0, 0, 1, 1);
+    if (p.cpu_attn && core_cpu_depthwise::supported(e.conv_dw_w)) {
+        if (conv_cache_in)
+            cnv = ggml_concat(ctx0, conv_cache_in, cnv, 1);
+        cnv = core_cpu_depthwise::conv1d(ctx0, cnv, ggml_reshape_2d(ctx0, e.conv_dw_w, K, d), conv_cache_in ? 0 : K - 1,
+                                         0);
     } else {
-        // First chunk: zero-pad left by K-1 (same as NeMo's first-call behavior)
-        cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));
-        cnv = ggml_reshape_4d(ctx0, cnv, T_new, 1, d, 1);
-        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, K - 1, 0, 1, 1);
+        ggml_tensor* dw_w_f32 = ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
+        ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
+
+        if (conv_cache_in) {
+            // Prepend cached frames: [conv_cache_in (d,K-1), cnv (d,T_new)] → (d, K-1+T_new)
+            ggml_tensor* cnv_padded = ggml_concat(ctx0, conv_cache_in, cnv, 1);
+            cnv_padded = ggml_cont(ctx0, ggml_transpose(ctx0, cnv_padded));
+            cnv_padded = ggml_reshape_4d(ctx0, cnv_padded, K - 1 + T_new, 1, d, 1);
+            // Conv with no padding — output is (T_new, 1, d, 1)
+            cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv_padded, 1, 1, 0, 0, 1, 1);
+        } else {
+            // First chunk: zero-pad left by K-1 (same as NeMo's first-call behavior)
+            cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));
+            cnv = ggml_reshape_4d(ctx0, cnv, T_new, 1, d, 1);
+            cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, K - 1, 0, 1, 1);
+        }
+        {
+            cnv = ggml_view_4d(ctx0, cnv, T_new, cnv->ne[1], cnv->ne[2], cnv->ne[3], cnv->nb[1], cnv->nb[2], cnv->nb[3],
+                               0);
+            cnv = ggml_cont(ctx0, cnv);
+        }
+        cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        cnv = ggml_reshape_2d(ctx0, cnv, d, T_new);
     }
-    {
-        cnv = ggml_view_4d(ctx0, cnv, T_new, cnv->ne[1], cnv->ne[2], cnv->ne[3], cnv->nb[1], cnv->nb[2], cnv->nb[3], 0);
-        cnv = ggml_cont(ctx0, cnv);
-    }
-    cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
-    cnv = ggml_reshape_2d(ctx0, cnv, d, T_new);
 
     if (e.conv_ln_w && e.conv_ln_b) {
         cnv = ggml_norm_affine(ctx0, cnv, e.conv_ln_w, e.conv_ln_b, eps);
@@ -1313,19 +1321,23 @@ static ggml_tensor* nemotron_build_block(ggml_context* ctx0, ggml_tensor* cur, g
     // DW conv (kernel K, CAUSAL padding: left=K-1, right=0)
     // ggml_conv_2d_dw_direct only supports symmetric padding, so we use
     // p0=K-1 (adds K-1 on both sides) then trim the last K-1 time frames.
-    ggml_tensor* dw_w_f32 = ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
-    ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
-    cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));
-    cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
-    cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, K - 1, 0, 1, 1);
-    // Output has T + (K-1) time frames due to excess right padding. Trim to T.
-    // Conv output shape: (T+K-1, 1, d, 1). Take view of first T frames.
-    {
-        cnv = ggml_view_4d(ctx0, cnv, T, cnv->ne[1], cnv->ne[2], cnv->ne[3], cnv->nb[1], cnv->nb[2], cnv->nb[3], 0);
-        cnv = ggml_cont(ctx0, cnv);
+    if (p.cpu_attn && core_cpu_depthwise::supported(e.conv_dw_w)) {
+        cnv = core_cpu_depthwise::conv1d(ctx0, cnv, ggml_reshape_2d(ctx0, e.conv_dw_w, K, d), K - 1, 0);
+    } else {
+        ggml_tensor* dw_w_f32 = ggml_cast(ctx0, e.conv_dw_w, GGML_TYPE_F32);
+        ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, d);
+        cnv = ggml_cont(ctx0, ggml_transpose(ctx0, cnv));
+        cnv = ggml_reshape_4d(ctx0, cnv, T, 1, d, 1);
+        cnv = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, cnv, 1, 1, K - 1, 0, 1, 1);
+        // Output has T + (K-1) time frames due to excess right padding. Trim to T.
+        // Conv output shape: (T+K-1, 1, d, 1). Take view of first T frames.
+        {
+            cnv = ggml_view_4d(ctx0, cnv, T, cnv->ne[1], cnv->ne[2], cnv->ne[3], cnv->nb[1], cnv->nb[2], cnv->nb[3], 0);
+            cnv = ggml_cont(ctx0, cnv);
+        }
+        cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
+        cnv = ggml_reshape_2d(ctx0, cnv, d, T);
     }
-    cnv = ggml_cont(ctx0, ggml_permute(ctx0, cnv, 1, 2, 0, 3));
-    cnv = ggml_reshape_2d(ctx0, cnv, d, T);
     // LayerNorm (replaces BN-folded bias add in parakeet)
     if (e.conv_ln_w && e.conv_ln_b) {
         cnv = ggml_norm_affine(ctx0, cnv, e.conv_ln_w, e.conv_ln_b, eps);

@@ -45,6 +45,7 @@
 #include "core/bpe.h"
 #include "core/conv.h"
 #include "core/conv_channels_first.h"
+#include "core/cpu_conv1d_op.h"
 #include "core/env_gate.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -414,6 +415,7 @@ struct dots_tts_context {
     dots_dit dit;
     dots_projections proj;
     dots_vocoder voc;
+    core_cpu_conv1d::PackedConvs voc_convs;
     dots_latent_stats latent_stats;
 
     // Tokenizer (BPE via core_bpe::tokenize_qwen_text)
@@ -1956,8 +1958,13 @@ static bool dots_fm_cached_step(dots_tts_context* ctx, dots_fm_cache& cache, int
         ggml_set_input(t);
         return t;
     };
+    // The rows of both arms in one product: ggml would take the arms one after the other, a fifth slower.
+    auto product = [&](ggml_tensor* w, ggml_tensor* x) {
+        ggml_tensor* y = ggml_mul_mat(ctx0, w, ggml_reshape_2d(ctx0, x, x->ne[0], ggml_nrows(x)));
+        return ggml_reshape_4d(ctx0, y, y->ne[0], x->ne[1], x->ne[2], x->ne[3]);
+    };
     auto linear = [&](ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
-        x = ggml_mul_mat(ctx0, w, x);
+        x = product(w, x);
         return b ? ggml_add(ctx0, x, b) : x;
     };
     ggml_tensor* known_in = input(GGML_TYPE_F32, D, known, arms);
@@ -1978,7 +1985,7 @@ static bool dots_fm_cached_step(dots_tts_context* ctx, dots_fm_cache& cache, int
         const auto& B = dit.blocks[il];
         const int m = 6 * il; // shift, scale and gate of the attention, then of the FFN
         ggml_tensor* x = core_adaln::apply_norm_modulation(ctx0, cur, chunk(m + 1), chunk(m));
-        auto heads = [&](ggml_tensor* w) { return ggml_reshape_4d(ctx0, ggml_mul_mat(ctx0, w, x), hd, nh, T, arms); };
+        auto heads = [&](ggml_tensor* w) { return ggml_reshape_4d(ctx0, product(w, x), hd, nh, T, arms); };
         auto rope = [&](ggml_tensor* t) {
             return ggml_rope_ext(ctx0, t, pos_in, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0, dit.rope_theta, 1.0f, 0.0f, 1.0f,
                                  0.0f, 0.0f);
@@ -2112,9 +2119,13 @@ static float dots_eos_prob(dots_tts_context* ctx, const float* llm_hidden) {
 // ── Conv1d helper (channel-first: (C, T) in, (C_out, T_out) out) ────────────
 // Weight layout: (K, C_in, C_out) in ggml. dots Conv1d: causal => full left-pad
 // dilation*(K-1); non-causal => symmetric pad dilation*(K-1)/2 (output T == in T).
+// `convs` is null unless the graph runs on a CPU.
 static ggml_tensor* dots_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int dilation,
-                                bool causal, bool cpu) {
-    if (cpu) {
+                                bool causal, core_cpu_conv1d::PackedConvs* convs) {
+    if (convs) {
+        if (convs->usable())
+            return causal ? convs->conv1d_causal(ctx, x, w, b, dilation)
+                          : convs->conv1d(ctx, x, w, b, (int)(w->ne[0] - 1) * dilation / 2, dilation);
         const int pad = (int)(w->ne[0] - 1) * dilation / (causal ? 1 : 2);
         ggml_tensor* y = core_conv_cf::conv_1d(ctx, w, x, dilation, pad);
         return b ? ggml_add(ctx, y, b) : y;
@@ -2152,7 +2163,10 @@ static ggml_tensor* dots_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* 
 // Weight: (K, C_out, C_in). Stride = upsample rate. dots causal ConvTranspose1d
 // (k == 2*stride, padding 0): raw output length stride*(T+1); the causal forward
 // drops the LAST `stride` samples → keep first stride*T.
-static ggml_tensor* dots_convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride) {
+static ggml_tensor* dots_convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
+                                 core_cpu_conv1d::PackedConvs* convs) {
+    if (convs && convs->can_transpose(w, stride))
+        return convs->conv_transpose_1d(ctx, x, w, b, stride, 0, (int)w->ne[0] - stride);
     int Cout = (int)w->ne[1];
     int T_in = (int)x->ne[1];
 
@@ -2189,8 +2203,9 @@ static bool dots_same_filter_for_all(const ggml_tensor* f) {
 //   up:   zero-insert along T -> dw-conv(filter, pad 11) -> keep first 2T, x2
 //   down: replicate-pad-left 11 -> dw-conv(filter, stride 2)
 static ggml_tensor* dots_alias_free_act(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, ggml_tensor* beta,
-                                        ggml_tensor* up_filter, ggml_tensor* down_filter, bool cpu) {
-    if (cpu && dots_same_filter_for_all(up_filter) && dots_same_filter_for_all(down_filter))
+                                        ggml_tensor* up_filter, ggml_tensor* down_filter,
+                                        core_cpu_conv1d::PackedConvs* convs) {
+    if (convs && dots_same_filter_for_all(up_filter) && dots_same_filter_for_all(down_filter))
         return core_cpu_snake::alias_free(ctx, x, alpha, beta, up_filter, down_filter, /*centered=*/false);
     const int C = (int)x->ne[0];
     const int T = (int)x->ne[1];
@@ -2232,15 +2247,15 @@ static ggml_tensor* dots_alias_free_act(ggml_context* ctx, ggml_tensor* x, ggml_
 // ── AMPBlock1 forward (one resblock) ────────────────────────────────────────
 // Structure: 3× (alias-free SnakeBeta → dilated_conv1 → alias-free SnakeBeta → conv2) + residual
 static ggml_tensor* dots_resblock_fwd(ggml_context* ctx, ggml_tensor* x, const dots_voc_resblock& rb,
-                                      const int dilations[3], bool cpu) {
+                                      const int dilations[3], core_cpu_conv1d::PackedConvs* convs) {
     for (int d = 0; d < 3; d++) {
         // AMPBlock1: residual added PER dilation iteration (x = conv_chain(x) + x).
         ggml_tensor* xt = dots_alias_free_act(ctx, x, rb.act_alpha[d * 2], rb.act_beta[d * 2], rb.act_up_filter[d * 2],
-                                              rb.act_down_filter[d * 2], cpu);
-        xt = dots_conv1d(ctx, xt, rb.convs1_w[d], rb.convs1_b[d], dilations[d], /*causal=*/true, cpu);
+                                              rb.act_down_filter[d * 2], convs);
+        xt = dots_conv1d(ctx, xt, rb.convs1_w[d], rb.convs1_b[d], dilations[d], /*causal=*/true, convs);
         xt = dots_alias_free_act(ctx, xt, rb.act_alpha[d * 2 + 1], rb.act_beta[d * 2 + 1], rb.act_up_filter[d * 2 + 1],
-                                 rb.act_down_filter[d * 2 + 1], cpu);
-        xt = dots_conv1d(ctx, xt, rb.convs2_w[d], rb.convs2_b[d], 1, /*causal=*/true, cpu);
+                                 rb.act_down_filter[d * 2 + 1], convs);
+        xt = dots_conv1d(ctx, xt, rb.convs2_w[d], rb.convs2_b[d], 1, /*causal=*/true, convs);
         x = ggml_add(ctx, xt, x);
     }
     return x;
@@ -2268,7 +2283,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
                      (float)n_samples / (float)voc.sample_rate, (int)voc.sample_rate);
     }
 
-    const bool cpu = core_cpu_backend::is_cpu(ctx->backend);
+    core_cpu_conv1d::PackedConvs* const convs = ctx->voc_convs.on_cpu ? &ctx->voc_convs : nullptr;
 
     // Build ggml graph
     // The graph is large: 6 upsample stages × (conv_transpose + 3 resblocks × 8 ops each)
@@ -2292,7 +2307,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
 
     // Step 0: post_proj (pointwise Conv1d 128→128) — applied before the MI layer.
     if (voc.post_proj_w)
-        x = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false, cpu);
+        x = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false, convs);
 
     // Step 1: dec_mi_layer — Linear(128→512) → SLSTM[4-layer LSTM(512)+skip] → Linear(512→128)
     if (voc.mi_in_w && voc.lstm_w_ih[0]) {
@@ -2314,7 +2329,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
     }
 
     // Step 2: conv_pre — Conv1d(128→1536, k=5), NON-causal (symmetric pad 2)
-    x = dots_conv1d(ctx0, x, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false, cpu);
+    x = dots_conv1d(ctx0, x, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false, convs);
 
     // Step 3: 6 upsample stages — causal ConvTranspose1d, then 3 AMPBlock1 averaged.
     const int dilations[3] = {1, 3, 5};
@@ -2322,20 +2337,20 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
 
     for (int si = 0; si < n_stages; si++) {
         int stride = (int)voc.upsample_rates[si];
-        x = dots_convt1d(ctx0, x, voc.ups_w[si], voc.ups_b[si], stride);
+        x = dots_convt1d(ctx0, x, voc.ups_w[si], voc.ups_b[si], stride, convs);
 
         int rb_base = si * 3;
         ggml_tensor* xs = nullptr;
         for (int j = 0; j < 3; j++) {
-            ggml_tensor* rj = dots_resblock_fwd(ctx0, x, voc.resblocks[rb_base + j], dilations, cpu);
+            ggml_tensor* rj = dots_resblock_fwd(ctx0, x, voc.resblocks[rb_base + j], dilations, convs);
             xs = xs ? ggml_add(ctx0, xs, rj) : rj;
         }
         x = ggml_scale(ctx0, xs, 1.0f / 3.0f);
     }
 
     // Step 4: alias-free SnakeBeta (post) + conv_post (causal, k=7, no bias)
-    x = dots_alias_free_act(ctx0, x, voc.post_alpha, voc.post_beta, voc.post_up_filter, voc.post_down_filter, cpu);
-    x = dots_conv1d(ctx0, x, voc.post_conv_w, nullptr, 1, /*causal=*/true, cpu);
+    x = dots_alias_free_act(ctx0, x, voc.post_alpha, voc.post_beta, voc.post_up_filter, voc.post_down_filter, convs);
+    x = dots_conv1d(ctx0, x, voc.post_conv_w, nullptr, 1, /*causal=*/true, convs);
     // dots config use_tanh_at_final=false → clamp to [-1, 1] (not tanh).
     x = ggml_clamp(ctx0, x, -1.0f, 1.0f);
 
@@ -2618,6 +2633,8 @@ int dots_tts_set_vocoder_path(struct dots_tts_context* ctx, const char* path) {
     voc.post_conv_w = VT("dots.voc.decoder.conv_post.weight");
 
     ctx->has_vocoder = true;
+    ctx->voc_convs.clear();
+    ctx->voc_convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
 
     if (ctx->params.verbosity >= 1) {
         size_t buf_size = ggml_backend_buffer_get_size(voc.buf_w);
@@ -3658,6 +3675,7 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
         cos = (na > 0 && nb > 0) ? dot / (std::sqrt(na) * std::sqrt(nb)) : 0.0;
     };
 
+    core_cpu_conv1d::PackedConvs* const convs = ctx->voc_convs.on_cpu ? &ctx->voc_convs : nullptr;
     // ── Front-end graph: post_proj → dec_mi (LSTM) → conv_pre ──
     size_t n_tensors = 4096;
     ggml_init_params ip = {n_tensors * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true};
@@ -3669,8 +3687,7 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
     ggml_set_input(x);
 
     // post_proj (Conv1d k=1, non-causal — k=1 so padding is moot)
-    ggml_tensor* h = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false,
-                                 core_cpu_backend::is_cpu(ctx->backend));
+    ggml_tensor* h = dots_conv1d(ctx0, x, voc.post_proj_w, voc.post_proj_b, 1, /*causal=*/false, convs);
     ggml_tensor* post_only = h;
     ggml_set_name(post_only, "post_only");
     ggml_set_output(post_only);
@@ -3693,19 +3710,17 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
     ggml_set_name(mi_out, "mi_out");
     ggml_set_output(mi_out);
     // conv_pre (non-causal, symmetric pad 2)
-    ggml_tensor* cp = dots_conv1d(ctx0, h, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false,
-                                  core_cpu_backend::is_cpu(ctx->backend));
+    ggml_tensor* cp = dots_conv1d(ctx0, h, voc.conv_pre_w, voc.conv_pre_b, 1, /*causal=*/false, convs);
     ggml_set_name(cp, "conv_pre");
     ggml_set_output(cp);
     // Bisection: stage-0 upsample + resblocks.
     const int dilations[3] = {1, 3, 5};
-    ggml_tensor* u0 = dots_convt1d(ctx0, cp, voc.ups_w[0], voc.ups_b[0], (int)voc.upsample_rates[0]);
+    ggml_tensor* u0 = dots_convt1d(ctx0, cp, voc.ups_w[0], voc.ups_b[0], (int)voc.upsample_rates[0], convs);
     ggml_set_name(u0, "ups0");
     ggml_set_output(u0);
     ggml_tensor* xs = nullptr;
     for (int j = 0; j < 3; j++) {
-        ggml_tensor* rj =
-            dots_resblock_fwd(ctx0, u0, voc.resblocks[j], dilations, core_cpu_backend::is_cpu(ctx->backend));
+        ggml_tensor* rj = dots_resblock_fwd(ctx0, u0, voc.resblocks[j], dilations, convs);
         xs = xs ? ggml_add(ctx0, xs, rj) : rj;
     }
     ggml_tensor* st0 = ggml_scale(ctx0, xs, 1.0f / 3.0f);
@@ -3911,7 +3926,8 @@ extern "C" int dots_tts_act_diff(const char* ref_gguf, int verbosity) {
     ggml_tensor* x = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, C, T);
     ggml_set_name(x, "act_x");
     ggml_set_input(x);
-    ggml_tensor* y = dots_alias_free_act(ctx0, x, alpha, beta, upf, dnf, core_cpu_backend::is_cpu(ctx->backend));
+    ggml_tensor* y =
+        dots_alias_free_act(ctx0, x, alpha, beta, upf, dnf, ctx->voc_convs.on_cpu ? &ctx->voc_convs : nullptr);
     ggml_set_name(y, "act_y");
     ggml_set_output(y);
     ggml_build_forward_expand(gf, y);

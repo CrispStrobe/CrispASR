@@ -1986,7 +1986,7 @@ default quantized model for the selected backend into
 
 | Backend | Default download | Approx size | Notes |
 |---|---|---|---|
-| vibevoice-tts | `cstr/vibevoice-realtime-0.5b-GGUF` (Q4_K) + `vibevoice-voice-emma.gguf` | ~636 MB + ~3 MB | `--model-quant q8_0` → ~1.1 GB higher-quality variant |
+| vibevoice-tts | `cstr/vibevoice-realtime-0.5b-GGUF` (Q4_K) + `vibevoice-voice-emma.gguf` | ~894 MB + ~3 MB | `--model-quant q8_0` → ~1.1 GB higher-quality variant |
 | vibevoice | `cstr/vibevoice-asr-GGUF` (Q4_K) | ~4.5 GB | ASR + TTS combo model |
 | vibevoice-1.5b | `cstr/vibevoice-1.5b-GGUF` (Q4_K) | ~1.6 GB | Base model, runs without a voice pack |
 | kokoro | `cstr/kokoro-82m-GGUF` (Q8_0) + `kokoro-voice-af_heart.gguf` | ~135 MB + ~4 MB | German routes automatically when the `kokoro-de-hui-base` backbone sits next to the model and you pass `-l de` |

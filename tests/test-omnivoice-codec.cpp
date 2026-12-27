@@ -235,22 +235,17 @@ int main(int argc, char** argv) {
     ctx.verbosity = 0;
     ctx.n_threads = 1;
     assert(load_tokenizer(&ctx, path.c_str()));
-    // CTest runs this twice: with the packed operations of a CPU, which need no permuted or converted kernels, and with
-    // CRISPASR_PACKED_CONV=0, as on a GPU.
-    const bool packed = ctx.tokenizer.fc.packed.usable();
-    const char* packed_env = std::getenv("CRISPASR_PACKED_CONV");
-    assert(!packed || !packed_env);
-    assert(ctx.tokenizer.loaded && packed == !ctx.tokenizer.ctx_perm);
+    assert(ctx.tokenizer.loaded && ctx.tokenizer.ctx_perm);
     auto* upsampler = ctx.tokenizer.dec_blocks[0].conv_t1_w;
     assert(ctx.tokenizer.fc.get(upsampler) == upsampler);
     test_env("CRISPASR_OMNIVOICE_CODEC_DECOMP", "0");
     assert(load_tokenizer(&ctx, path.c_str()));
     upsampler = ctx.tokenizer.dec_blocks[0].conv_t1_w;
     assert(!ctx.tokenizer.dec_blocks[0].conv_t1_w_perm);
-    assert(packed == (ctx.tokenizer.fc.get(upsampler) == upsampler));
+    assert(ctx.tokenizer.fc.get(upsampler) != upsampler);
     test_env("CRISPASR_OMNIVOICE_CODEC_DECOMP", "1");
     assert(load_tokenizer(&ctx, path.c_str()));
-    assert(ctx.tokenizer.loaded && packed == !ctx.tokenizer.dec_blocks[0].conv_t1_w_perm);
+    assert(ctx.tokenizer.loaded && ctx.tokenizer.dec_blocks[0].conv_t1_w_perm);
     tok_release_backend(ctx.tokenizer);
     assert(!ctx.tokenizer.loaded && !ctx.tokenizer.ctx_w && ctx.tokenizer.enc_blocks.empty());
     assert(!load_tokenizer(&ctx, (scratch / "missing.gguf").string().c_str()));

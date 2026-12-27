@@ -61,7 +61,6 @@
 #include "core/conv.h"
 #include "core/cpu_conv1d_op.h"
 #include "core/cpu_snake.h"
-#include "core/ggml_cpu_backend.h"
 #include "ggml-backend.h"
 #include "ggml.h"
 
@@ -91,23 +90,16 @@ struct fastconv_cache {
     ggml_backend_buffer_t buf = nullptr;
     std::unordered_map<const ggml_tensor*, ggml_tensor*> f32;
     bool enabled = false;
-    // On a CPU, the helpers below use its own operations instead (see use_cpu_ops).
-    mutable core_cpu_conv1d::PackedConvs packed;
-
-    // Call it at load. True: the graphs run on a CPU with vectors, so conv1d(), convt1d() and snake() with this cache
-    // need neither bake() nor pre-permuted kernels. False on other backends or with CRISPASR_PACKED_CONV=0.
-    bool use_cpu_ops(ggml_backend_t backend, bool on = true) {
-        packed.clear();
-        packed.on_cpu = on && core_cpu_backend::is_cpu(backend);
-        return packed.usable();
-    }
+    // Set cpu.on_cpu if the graphs run on a CPU: convolutions with SIMD tiles (core/cpu_conv1d_op.h) and Snake as one
+    // operation (core/cpu_snake.h), with or without baked kernels. Must outlive the graphs.
+    mutable core_cpu_conv1d::PackedConvs cpu;
 
     // Bake F32 copies of the F16 kernels in `weights` onto `backend`. Non-F16
     // tensors and nulls are skipped (get() returns them unchanged). Call ONCE
     // with all conv kernels. No-op when `on` is false.
     void bake(ggml_backend_t backend, const std::vector<ggml_tensor*>& weights, bool on = true) {
         enabled = on;
-        if (!on || ctx)
+        if (!on || ctx || cpu.usable()) // the tiles keep their own weights
             return;
         std::vector<ggml_tensor*> srcs;
         for (ggml_tensor* w : weights)
@@ -146,8 +138,7 @@ struct fastconv_cache {
         buf = nullptr;
         ctx = nullptr;
         f32.clear();
-        packed.clear();
-        packed.on_cpu = false;
+        cpu.clear();
         enabled = false;
     }
 
@@ -259,10 +250,7 @@ struct DacWeights {
 
 // Snake activation: y = x + (1/alpha) * sin^2(alpha * x)
 // x: (C, T) F32, alpha: (1, C, 1) F16 -> (C, T) F32
-static inline ggml_tensor* snake(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha,
-                                 const fastconv_cache* fc = nullptr) {
-    if (fc && fc->packed.usable())
-        return core_cpu_snake::snake_alpha(ctx, x, alpha);
+static inline ggml_tensor* snake(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha) {
     const int C = (int)x->ne[0];
     ggml_tensor* a = ggml_reshape_2d(ctx, alpha, C, 1);
     a = ggml_cast(ctx, a, GGML_TYPE_F32);
@@ -271,6 +259,12 @@ static inline ggml_tensor* snake(ggml_context* ctx, ggml_tensor* x, ggml_tensor*
     ggml_tensor* s2 = ggml_sqr(ctx, s);
     ggml_tensor* div = ggml_div(ctx, s2, a);
     return ggml_add(ctx, x, div);
+}
+
+static inline ggml_tensor* snake(ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha, const fastconv_cache* fc) {
+    if (!fc || !fc->cpu.usable())
+        return snake(ctx, x, alpha);
+    return core_cpu_snake::snake_alpha(ctx, ggml_is_contiguous(x) ? x : ggml_cont(ctx, x), alpha);
 }
 
 // Conv1d: x(C_in, T) * w(K, C_in, C_out) + b(C_out,) -> (C_out, T)
@@ -295,9 +289,8 @@ static inline ggml_tensor* conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
 // equivalent (reduction-order drift only, ~F16-codec level).
 static inline ggml_tensor* conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K, int dil,
                                   const fastconv_cache* fc) {
-    if (fc)
-        if (ggml_tensor* y = fc->packed.padded(ctx, x, w, b, dil * (K - 1) / 2, dil))
-            return y;
+    if (fc && fc->cpu.usable())
+        return fc->cpu.conv1d(ctx, x, w, b, dil * (K - 1) / 2, dil);
     if (!fc || !fc->enabled)
         return conv1d(ctx, x, w, b, K, dil);
     ggml_tensor* wf = fc->get(w);
@@ -320,16 +313,22 @@ static inline ggml_tensor* conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor
 // T*stride-1, matching torch.nn.ConvTranspose1d used by Sidon.
 // Uses decomposed mul_mat + col2im_1d when w_perm is available.
 static inline ggml_tensor* convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm,
-                                   ggml_tensor* b, int stride, const fastconv_cache* fc = nullptr) {
+                                   ggml_tensor* b, int stride) {
     const int pad = (stride + 1) / 2;
-    if (fc)
-        if (ggml_tensor* y = fc->packed.conv_transpose1d(ctx, x, w, b, stride, pad, pad))
-            return y;
     if (w_perm) {
         const int K = (int)w->ne[0];
         return core_convt::convt1d_decomp(ctx, x, w_perm, b, stride, K, pad, pad);
     }
     return core_convt::convt1d_crop(ctx, x, w, b, stride, /*crop_left=*/pad, /*crop_right=*/pad);
+}
+
+// The same on the tiles of a CPU if possible. Then w_perm is not needed: see fastconv_cache::cpu.can_transpose().
+static inline ggml_tensor* convt1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* w_perm,
+                                   ggml_tensor* b, int stride, const fastconv_cache* fc) {
+    const int pad = (stride + 1) / 2;
+    if (fc && fc->cpu.can_transpose(w, stride))
+        return fc->cpu.conv_transpose_1d(ctx, x, w, b, stride, pad, pad);
+    return convt1d(ctx, x, (fc && fc->enabled) ? fc->get(w) : w, w_perm, b, stride);
 }
 
 // ResidualUnit: Snake -> Conv1d(k=7,dil=d) -> Snake -> Conv1d(k=1) -> add.
@@ -349,8 +348,7 @@ static inline ggml_tensor* res_unit(ggml_context* ctx, ggml_tensor* x, const Dac
 static inline ggml_tensor* dec_block(ggml_context* ctx, ggml_tensor* x, const DacDecoderBlock& blk, int stride,
                                      const fastconv_cache* fc = nullptr) {
     x = snake(ctx, x, blk.snake_alpha, fc);
-    ggml_tensor* up_w = (fc && fc->enabled) ? fc->get(blk.up_w) : blk.up_w;
-    x = convt1d(ctx, x, up_w, blk.up_w_perm, blk.up_b, stride, fc);
+    x = convt1d(ctx, x, blk.up_w, blk.up_w_perm, blk.up_b, stride, fc);
     x = res_unit(ctx, x, blk.res[0], 1, fc);
     x = res_unit(ctx, x, blk.res[1], 3, fc);
     x = res_unit(ctx, x, blk.res[2], 9, fc);

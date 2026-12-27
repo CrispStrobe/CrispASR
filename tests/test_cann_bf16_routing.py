@@ -30,6 +30,10 @@ extern "C" enum ggml_unary_op ggml_get_unary_op(const ggml_tensor *) { std::abor
 extern "C" enum ggml_glu_op ggml_get_glu_op(const ggml_tensor *) { std::abort(); }
 extern "C" bool ggml_is_contiguous(const ggml_tensor *) { std::abort(); }
 extern "C" bool ggml_is_contiguous_rows(const ggml_tensor *) { std::abort(); }
+extern "C" bool ggml_rope_get_truncate(const ggml_tensor *) { std::abort(); }
+extern "C" enum ggml_prec ggml_prec_get_src(const ggml_tensor * a, int idx) { // of a MUL_MAT, as in ggml.c
+    return idx == 1 ? (enum ggml_prec) a->op_params[2 + idx] : GGML_PREC_UNDEFINED;
+}
 static int32_t ggml_get_op_params_i32(const ggml_tensor *, uint32_t) { std::abort(); }
 '''
         driver = r'''

@@ -2979,11 +2979,9 @@ static bool load_dac_codec(zonos_tts_context* ctx) {
         return false;
     }
 
-    const char* fastconv = std::getenv("CRISPASR_ZONOS_FASTCONV");
-    const bool cpu_ops = ctx->dac_fc.use_cpu_ops(ctx->backend, !(fastconv && fastconv[0] == '0'));
-
     // Permute DAC ConvTranspose1d weights for decomposed col2im path
-    if (!cpu_ops) {
+    ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->backend) && !std::getenv("CRISPASR_ZONOS_FASTCONV");
+    if (!ctx->dac_fc.cpu.usable()) {
         const int n = 4;
         ggml_tensor* srcs[4];
         ggml_tensor** dsts_arr[4];
@@ -3001,8 +2999,9 @@ static bool load_dac_codec(zonos_tts_context* ctx) {
     // kernels via the shared cache so the per-graph F16→F32 cast becomes a no-op
     // (k=1 → matmul). up_w already has an F32 w_perm (decomp path), so baking it is
     // a no-op there. Gated CRISPASR_ZONOS_FASTCONV (default on); =0 = legacy.
-    if (!cpu_ops) {
-        const bool on = !(fastconv && fastconv[0] == '0');
+    {
+        const char* e = std::getenv("CRISPASR_ZONOS_FASTCONV");
+        const bool on = !(e && e[0] == '0');
         std::vector<ggml_tensor*> convs = {dw.in_conv_w, dw.out_conv_w};
         for (int b = 0; b < 4; b++) {
             convs.push_back(dw.blocks[b].up_w);
