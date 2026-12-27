@@ -59,11 +59,14 @@ check() {
         default) threads="-sEXIT_RUNTIME=1 -pthread -sPTHREAD_POOL_SIZE=4 -sPROXY_TO_PTHREAD=1" ;;
     esac
     if [ -n "$threads" ]; then
-        # shellcheck disable=SC2086 # several options
-        em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Iggml/include ggml/tests/test-mul-mat-f32.cpp \
-            build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 $threads \
-            -o build-wasm/test-mul-mat-f32.cjs
-        node build-wasm/test-mul-mat-f32.cjs
+        local name
+        for name in test-mul-mat-f32 test-softmax-silu; do
+            # shellcheck disable=SC2086 # several options
+            em++ -std=c++17 -O2 -fexceptions -DGGML_MAX_NAME=128 -Iggml/include ggml/tests/$name.cpp \
+                build-wasm/ggml/src/libggml{,-cpu,-base}.a -sALLOW_MEMORY_GROWTH=1 $threads \
+                -o build-wasm/$name.cjs
+            node build-wasm/$name.cjs
+        done
     fi
     mkdir -p "wasm-out/$variant"
     cp $js $wasm "wasm-out/$variant/"

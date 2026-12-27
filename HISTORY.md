@@ -1,3 +1,20 @@
+## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
+
+A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight
+rows are now widened once and used for all columns, 2.1 times as fast from a few columns on. softmax and SiLU called
+`expf()` for every value and use a vector routine now (ggml #17, pin `63da352b`).
+
+| Node, one thread | before | with this and the blocks below |
+|---|---:|---:|
+| Whisper base Q8_0, a clip of 5.9 s | 8.5 s | 5.8 s |
+| Whisper tiny Q5_1, 25 clips (206 s) | 139 s | 90 s |
+| Moonshine tiny Q8_0, the same clips | 29 s | 22 s |
+
+- 46 of 50 transcripts are the same. One word differs in each of the other four; three are right now, one is wrong both
+  ways. Kokoro and KittenTTS read back as with the entry below.
+- `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
+  both. Whole models ran in Node only.
+
 ## 2026-12-26 — The browser build: F32 and F16 matrix products in blocks
 
 ggml had no block kernel for WebAssembly. Every value of an F32 or F16 matrix product, and so of every convolution, was
