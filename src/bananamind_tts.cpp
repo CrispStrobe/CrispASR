@@ -19,6 +19,7 @@
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/hifigan.h"
 #include "core/lstm.h"
+#include "core/packed_linear.h"
 #include "core/written_text.h"
 #include "core/crispasr_env.h"
 #include "ggml-backend.h"
@@ -672,27 +673,22 @@ static std::vector<float> run_encoder(bananamind_tts_context* ctx, const std::ve
 //   h' = (1 - z) * n + z * h
 // ---------------------------------------------------------------------------
 
-static void gru_cell_cpu(const float* W_ih, const float* b_ih, const float* W_hh, const float* b_hh, const float* x,
-                         int input_dim, float* h, int hidden_dim) {
-    // Compute W_ih @ x + b_ih -> (3*H,)
-    std::vector<float> ih(3 * hidden_dim, 0.0f);
-    for (int i = 0; i < 3 * hidden_dim; i++) {
-        float sum = b_ih[i];
-        for (int j = 0; j < input_dim; j++) {
-            sum += W_ih[i * input_dim + j] * x[j];
-        }
-        ih[i] = sum;
-    }
+// The matrices of the decoder: core/packed_linear.h adds in the order of a plain loop, so the bits are the same.
+using core_packed_linear::PackedLinear;
 
-    // Compute W_hh @ h + b_hh -> (3*H,)
-    std::vector<float> hh(3 * hidden_dim, 0.0f);
-    for (int i = 0; i < 3 * hidden_dim; i++) {
-        float sum = b_hh[i];
-        for (int j = 0; j < hidden_dim; j++) {
-            sum += W_hh[i * hidden_dim + j] * h[j];
-        }
-        hh[i] = sum;
-    }
+struct gru_cell {
+    PackedLinear ih, hh;
+    std::vector<float> from_x, from_h;
+};
+
+// On one thread: a step takes less than 0.1 ms, and waiting for threads costs more on a busy machine.
+static void gru_cell_cpu(gru_cell& cell, const float* x, float* h) {
+    const int hidden_dim = cell.hh.n_in;
+    std::vector<float>&ih = cell.from_x, &hh = cell.from_h;
+    ih.resize((size_t)3 * hidden_dim); // W_ih @ x + b_ih
+    hh.resize((size_t)3 * hidden_dim); // W_hh @ h + b_hh
+    core_packed_linear::run(cell.ih, x, 0, 1, ih.data(), 0);
+    core_packed_linear::run(cell.hh, h, 0, 1, hh.data(), 0);
 
     // Gate computation
     int H = hidden_dim;
@@ -712,31 +708,35 @@ static void gru_cell_cpu(const float* W_ih, const float* b_ih, const float* W_hh
 // context = weights @ memory
 // ---------------------------------------------------------------------------
 
-static void location_attention_cpu(
-    const float* query,             // (decoder_dim,)
-    const float* memory,            // (hidden, T_enc) row-major
-    const float* proc_memory,       // (attn_dim, T_enc) row-major — pre-computed W_memory @ memory
-    const float* attn_weights_prev, // (T_enc,)
-    const float* attn_cum,          // (T_enc,)
-    int T_enc, int hidden, int decoder_dim, int attn_dim, int loc_channels, int loc_kernel,
-    // Weight tensors (CPU-side float data)
-    const float* W_query,    // (attn_dim, decoder_dim)
-    const float* W_loc_conv, // (loc_channels, 2, loc_kernel)
-    const float* W_loc_fc,   // (attn_dim, loc_channels)
-    const float* W_v,        // (1, attn_dim)
-    const float* b_v,        // (1,)
-    // Attention window
-    int prev_attn_idx, int window_size,
-    // Outputs
-    float* context_out, // (hidden,)
-    float* weights_out, // (T_enc,)
-    int* new_attn_idx_out) {
-    int pad = loc_kernel / 2;
+static void location_attention_cpu(const float* query,             // (decoder_dim,)
+                                   const float* memory,            // (T_enc, hidden) row-major
+                                   const float* proc_memory,       // (T_enc, attn_dim): W_memory @ memory
+                                   const float* attn_weights_prev, // (T_enc,)
+                                   const float* attn_cum,          // (T_enc,)
+                                   int T_enc, int hidden, int attn_dim, int loc_channels, int loc_kernel,
+                                   const PackedLinear& W_query,  // (attn_dim, decoder_dim)
+                                   const float* W_loc_conv,      // (loc_channels, 2, loc_kernel)
+                                   const PackedLinear& W_loc_fc, // (attn_dim, loc_channels)
+                                   const float* W_v,             // (1, attn_dim)
+                                   const float* b_v,             // (1,)
+                                   // Attention window
+                                   int prev_attn_idx, int window_size,
+                                   // Outputs
+                                   float* context_out, // (hidden,)
+                                   float* weights_out, // (T_enc,)
+                                   int* new_attn_idx_out) {
+    const int pad = loc_kernel / 2;
+
+    // The model masks the energies outside of a window around the last position. Their weights are zero, so only the
+    // places [left, right] are computed.
+    const int left = window_size > 0 ? std::max(0, prev_attn_idx - 1) : 0;
+    const int right = window_size > 0 ? std::min(T_enc - 1, prev_attn_idx + window_size) : T_enc - 1;
+    const int n = right - left + 1;
 
     // 1. Location features: Conv1d(2, loc_channels, loc_kernel) on stacked [weights, cum]
-    std::vector<float> loc_feat(loc_channels * T_enc, 0.0f);
-    for (int c_out = 0; c_out < loc_channels; c_out++) {
-        for (int t = 0; t < T_enc; t++) {
+    std::vector<float> loc_feat((size_t)n * loc_channels, 0.0f);
+    for (int t = left; t <= right; t++) {
+        for (int c_out = 0; c_out < loc_channels; c_out++) {
             float sum = 0.0f;
             for (int k = 0; k < loc_kernel; k++) {
                 int t_in = t + k - pad;
@@ -746,76 +746,48 @@ static void location_attention_cpu(
                     sum += W_loc_conv[(c_out * 2 + 1) * loc_kernel + k] * attn_cum[t_in];
                 }
             }
-            loc_feat[c_out * T_enc + t] = sum;
+            loc_feat[(size_t)(t - left) * loc_channels + c_out] = sum;
         }
     }
 
-    // 2. W_loc_fc @ loc_feat: (attn_dim, loc_channels) @ (loc_channels, T_enc) -> (attn_dim, T_enc)
-    std::vector<float> loc_proj(attn_dim * T_enc, 0.0f);
-    for (int a = 0; a < attn_dim; a++) {
-        for (int t = 0; t < T_enc; t++) {
-            float sum = 0.0f;
-            for (int c = 0; c < loc_channels; c++) {
-                sum += W_loc_fc[a * loc_channels + c] * loc_feat[c * T_enc + t];
-            }
-            loc_proj[a * T_enc + t] = sum;
-        }
-    }
+    // 2. W_loc_fc @ loc_feat -> (n, attn_dim)
+    std::vector<float> loc_proj((size_t)n * attn_dim);
+    core_packed_linear::run(W_loc_fc, loc_feat.data(), loc_channels, n, loc_proj.data(), attn_dim);
 
-    // 3. W_query @ query: (attn_dim, decoder_dim) @ (decoder_dim,) -> (attn_dim,)
-    std::vector<float> q_proj(attn_dim, 0.0f);
-    for (int a = 0; a < attn_dim; a++) {
-        float sum = 0.0f;
-        for (int d = 0; d < decoder_dim; d++) {
-            sum += W_query[a * decoder_dim + d] * query[d];
-        }
-        q_proj[a] = sum;
-    }
+    // 3. W_query @ query -> (attn_dim,)
+    std::vector<float> q_proj(attn_dim);
+    core_packed_linear::run(W_query, query, 0, 1, q_proj.data(), 0);
 
     // 4. energies = V * tanh(q_proj + proc_memory + loc_proj)
-    std::vector<float> energies(T_enc);
+    std::vector<float> energies(n);
     float bias_v = b_v ? b_v[0] : 0.0f;
-    for (int t = 0; t < T_enc; t++) {
+    for (int t = 0; t < n; t++) {
+        const float *from_memory = proc_memory + (size_t)(left + t) * attn_dim,
+                    *from_loc = &loc_proj[(size_t)t * attn_dim];
         float sum = bias_v;
-        for (int a = 0; a < attn_dim; a++) {
-            float act = tanhf(q_proj[a] + proc_memory[a * T_enc + t] + loc_proj[a * T_enc + t]);
-            sum += W_v[a] * act;
-        }
+        for (int a = 0; a < attn_dim; a++)
+            sum += W_v[a] * tanhf(q_proj[a] + from_memory[a] + from_loc[a]);
         energies[t] = sum;
     }
 
-    // 5. Apply attention window mask
-    if (window_size > 0) {
-        int left = std::max(0, prev_attn_idx - 1);
-        int right = std::min(T_enc - 1, prev_attn_idx + window_size);
-        for (int t = 0; t < T_enc; t++) {
-            if (t < left || t > right) {
-                energies[t] = -1e4f;
-            }
-        }
-    }
-
-    // 6. Softmax
+    // 5. Softmax
     float max_e = *std::max_element(energies.begin(), energies.end());
     float sum_exp = 0.0f;
-    for (int t = 0; t < T_enc; t++) {
-        energies[t] = expf(energies[t] - max_e);
-        sum_exp += energies[t];
+    for (float& e : energies) {
+        e = expf(e - max_e);
+        sum_exp += e;
     }
-    for (int t = 0; t < T_enc; t++) {
-        weights_out[t] = energies[t] / sum_exp;
-    }
+    std::fill(weights_out, weights_out + T_enc, 0.0f);
+    for (int t = 0; t < n; t++)
+        weights_out[left + t] = energies[t] / sum_exp;
 
-    // 7. Context = weights @ memory^T: (1, T_enc) @ (T_enc, hidden) -> (hidden,)
-    for (int h = 0; h < hidden; h++) {
-        float sum = 0.0f;
-        for (int t = 0; t < T_enc; t++) {
-            sum += weights_out[t] * memory[h * T_enc + t]; // memory is (hidden, T_enc) col-major as read from ggml
-        }
-        context_out[h] = sum;
-    }
+    // 6. Context = weights @ memory: (1, T_enc) @ (T_enc, hidden) -> (hidden,)
+    std::fill(context_out, context_out + hidden, 0.0f);
+    for (int t = left; t <= right; t++)
+        for (int h = 0; h < hidden; h++)
+            context_out[h] += weights_out[t] * memory[(size_t)t * hidden + h];
 
-    // 8. Update attention index (argmax, clamped to be monotonic)
+    // 7. Update attention index (argmax, clamped to be monotonic)
     int max_idx = prev_attn_idx;
     float max_w = weights_out[prev_attn_idx < T_enc ? prev_attn_idx : 0];
     for (int t = prev_attn_idx; t < T_enc; t++) {
@@ -832,26 +804,14 @@ static void location_attention_cpu(
 // 2x (Linear + ReLU), dropout=0 at inference
 // ---------------------------------------------------------------------------
 
-static void prenet_cpu(const float* input, int in_dim, const float* w0, const float* b0, int out0, const float* w1,
-                       const float* b1, int out1, float* output) {
-    // Layer 0: Linear(in_dim -> out0) + ReLU
-    std::vector<float> h(out0);
-    for (int i = 0; i < out0; i++) {
-        float sum = b0[i];
-        for (int j = 0; j < in_dim; j++) {
-            sum += w0[i * in_dim + j] * input[j];
-        }
-        h[i] = sum > 0.0f ? sum : 0.0f; // ReLU
-    }
-
-    // Layer 1: Linear(out0 -> out1) + ReLU
-    for (int i = 0; i < out1; i++) {
-        float sum = b1[i];
-        for (int j = 0; j < out0; j++) {
-            sum += w1[i * out0 + j] * h[j];
-        }
-        output[i] = sum > 0.0f ? sum : 0.0f; // ReLU
-    }
+static void prenet_cpu(const float* input, const PackedLinear& w0, const PackedLinear& w1, float* output) {
+    std::vector<float> h(w0.n_out);
+    core_packed_linear::run(w0, input, 0, 1, h.data(), 0);
+    for (float& v : h)
+        v = v > 0.0f ? v : 0.0f; // ReLU
+    core_packed_linear::run(w1, h.data(), 0, 1, output, 0);
+    for (int i = 0; i < w1.n_out; i++)
+        output[i] = output[i] > 0.0f ? output[i] : 0.0f; // ReLU
 }
 
 // ---------------------------------------------------------------------------
@@ -922,54 +882,32 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
     const int R = hp.reduction_factor; // 4
 
     // Pre-read all weight tensors to CPU for the AR loop
-    auto prenet_w0 = read_tensor_f32(ctx->W("prenet.0.weight"));
-    auto prenet_b0 = read_tensor_f32(ctx->W("prenet.0.bias"));
-    auto prenet_w1 = read_tensor_f32(ctx->W("prenet.1.weight"));
-    auto prenet_b1 = read_tensor_f32(ctx->W("prenet.1.bias"));
-
-    auto attn_rnn_wih = read_tensor_f32(ctx->W("attn_rnn.weight_ih"));
-    auto attn_rnn_bih = read_tensor_f32(ctx->W("attn_rnn.bias_ih"));
-    auto attn_rnn_whh = read_tensor_f32(ctx->W("attn_rnn.weight_hh"));
-    auto attn_rnn_bhh = read_tensor_f32(ctx->W("attn_rnn.bias_hh"));
-
-    auto dec_rnn_wih = read_tensor_f32(ctx->W("dec_rnn.weight_ih"));
-    auto dec_rnn_bih = read_tensor_f32(ctx->W("dec_rnn.bias_ih"));
-    auto dec_rnn_whh = read_tensor_f32(ctx->W("dec_rnn.weight_hh"));
-    auto dec_rnn_bhh = read_tensor_f32(ctx->W("dec_rnn.bias_hh"));
-
-    auto mel_proj_w = read_tensor_f32(ctx->W("mel_proj.weight"));
-    auto mel_proj_b = read_tensor_f32(ctx->W("mel_proj.bias"));
-    auto stop_proj_w = read_tensor_f32(ctx->W("stop_proj.weight"));
-    auto stop_proj_b = read_tensor_f32(ctx->W("stop_proj.bias"));
-
-    auto attn_query_w = read_tensor_f32(ctx->W("attn.query.weight"));
-    auto attn_memory_w = read_tensor_f32(ctx->W("attn.memory.weight"));
+    auto linear = [&](const std::string& weight, const std::string& bias, int n_in) {
+        const std::vector<float> w = read_tensor_f32(ctx->W(weight)),
+                                 b = bias.empty() ? std::vector<float>() : read_tensor_f32(ctx->W(bias));
+        PackedLinear L;
+        L.reset(w.data(), b.empty() ? nullptr : b.data(), (int)(w.size() / (size_t)n_in), n_in);
+        return L;
+    };
+    const PackedLinear prenet_0 = linear("prenet.0.weight", "prenet.0.bias", M);
+    const PackedLinear prenet_1 = linear("prenet.1.weight", "prenet.1.bias", hp.prenet_size_0);
+    gru_cell attn_rnn, dec_rnn;
+    attn_rnn.ih = linear("attn_rnn.weight_ih", "attn_rnn.bias_ih", hp.prenet_size_1 + H);
+    attn_rnn.hh = linear("attn_rnn.weight_hh", "attn_rnn.bias_hh", D);
+    dec_rnn.ih = linear("dec_rnn.weight_ih", "dec_rnn.bias_ih", D + H);
+    dec_rnn.hh = linear("dec_rnn.weight_hh", "dec_rnn.bias_hh", D);
+    const PackedLinear mel_proj = linear("mel_proj.weight", "mel_proj.bias", D + H);
+    const PackedLinear stop_proj = linear("stop_proj.weight", "stop_proj.bias", D + H);
+    const PackedLinear attn_query = linear("attn.query.weight", "", D);
+    const PackedLinear attn_memory = linear("attn.memory.weight", "", H);
+    const PackedLinear attn_loc_fc = linear("attn.loc_fc.weight", "", hp.location_channels);
     auto attn_loc_conv_w = read_tensor_f32(ctx->W("attn.loc_conv.weight"));
-    auto attn_loc_fc_w = read_tensor_f32(ctx->W("attn.loc_fc.weight"));
     auto attn_v_w = read_tensor_f32(ctx->W("attn.v.weight"));
     auto attn_v_b = read_tensor_f32(ctx->W("attn.v.bias"));
 
-    // Encoder output is (H, T) in ggml, read as ne[0]-contiguous flat data.
-    // Flat layout: data[t * H + h] — i.e. (T, H) row-major.
-    // We need it as (H, T) for the matmuls. Transpose to (H, T) row-major.
-    std::vector<float> enc_ht(H * T_enc);
-    for (int t = 0; t < T_enc; t++) {
-        for (int h = 0; h < H; h++) {
-            enc_ht[h * T_enc + t] = encoder_out[t * H + h];
-        }
-    }
-
-    // Pre-compute processed_memory = W_memory @ memory: (A, H) @ (H, T_enc) -> (A, T_enc)
-    std::vector<float> proc_memory(A * T_enc, 0.0f);
-    for (int a = 0; a < A; a++) {
-        for (int t = 0; t < T_enc; t++) {
-            float sum = 0.0f;
-            for (int h = 0; h < H; h++) {
-                sum += attn_memory_w[a * H + h] * enc_ht[h * T_enc + t];
-            }
-            proc_memory[a * T_enc + t] = sum;
-        }
-    }
+    // W_memory @ memory for all places; encoder_out is (T, H) row-major
+    std::vector<float> proc_memory((size_t)T_enc * A);
+    core_packed_linear::run(attn_memory, encoder_out.data(), H, T_enc, proc_memory.data(), A, ctx->n_threads);
 
     // Initialize decoder states
     std::vector<float> attn_hidden(D, 0.0f);
@@ -1001,8 +939,7 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
     for (int step = 0; step < max_steps; step++) {
         // 1. Prenet
         std::vector<float> prenet_out(prenet_out_dim);
-        prenet_cpu(decoder_input.data(), M, prenet_w0.data(), prenet_b0.data(), hp.prenet_size_0, prenet_w1.data(),
-                   prenet_b1.data(), prenet_out_dim, prenet_out.data());
+        prenet_cpu(decoder_input.data(), prenet_0, prenet_1, prenet_out.data());
 
         // 2. Attention GRU: input = cat(prenet_out, context) = (128+256=384)
         int attn_rnn_input_dim = prenet_out_dim + H;
@@ -1010,16 +947,13 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
         std::copy(prenet_out.begin(), prenet_out.end(), attn_rnn_input.begin());
         std::copy(context.begin(), context.end(), attn_rnn_input.begin() + prenet_out_dim);
 
-        gru_cell_cpu(attn_rnn_wih.data(), attn_rnn_bih.data(), attn_rnn_whh.data(), attn_rnn_bhh.data(),
-                     attn_rnn_input.data(), attn_rnn_input_dim, attn_hidden.data(), D);
+        gru_cell_cpu(attn_rnn, attn_rnn_input.data(), attn_hidden.data());
 
         // 3. Location-sensitive attention
-        // enc_ht is (H, T_enc) row-major — matches location_attention_cpu's expectation
-        location_attention_cpu(attn_hidden.data(), enc_ht.data(), proc_memory.data(), attn_weights.data(),
-                               attn_cum.data(), T_enc, H, D, A, hp.location_channels, hp.location_kernel_size,
-                               attn_query_w.data(), attn_loc_conv_w.data(), attn_loc_fc_w.data(), attn_v_w.data(),
-                               attn_v_b.data(), prev_attn_idx, hp.attention_window, context.data(), attn_weights.data(),
-                               &prev_attn_idx);
+        location_attention_cpu(attn_hidden.data(), encoder_out.data(), proc_memory.data(), attn_weights.data(),
+                               attn_cum.data(), T_enc, H, A, hp.location_channels, hp.location_kernel_size, attn_query,
+                               attn_loc_conv_w.data(), attn_loc_fc, attn_v_w.data(), attn_v_b.data(), prev_attn_idx,
+                               hp.attention_window, context.data(), attn_weights.data(), &prev_attn_idx);
 
         // Update cumulative attention
         for (int t = 0; t < T_enc; t++) {
@@ -1032,8 +966,7 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
         std::copy(attn_hidden.begin(), attn_hidden.end(), dec_rnn_input.begin());
         std::copy(context.begin(), context.end(), dec_rnn_input.begin() + D);
 
-        gru_cell_cpu(dec_rnn_wih.data(), dec_rnn_bih.data(), dec_rnn_whh.data(), dec_rnn_bhh.data(),
-                     dec_rnn_input.data(), dec_rnn_input_dim, dec_hidden.data(), D);
+        gru_cell_cpu(dec_rnn, dec_rnn_input.data(), dec_hidden.data());
 
         // 5. Projection input = cat(dec_hidden, context) = (768,)
         std::vector<float> proj_input(proj_dim);
@@ -1042,23 +975,11 @@ static decoder_result run_decoder(bananamind_tts_context* ctx, const std::vector
 
         // Mel projection: (M*R, proj_dim) @ (proj_dim,) -> (M*R,)
         std::vector<float> mel_frame(M * R);
-        for (int i = 0; i < M * R; i++) {
-            float sum = mel_proj_b[i];
-            for (int j = 0; j < proj_dim; j++) {
-                sum += mel_proj_w[i * proj_dim + j] * proj_input[j];
-            }
-            mel_frame[i] = sum;
-        }
+        core_packed_linear::run(mel_proj, proj_input.data(), 0, 1, mel_frame.data(), 0);
 
         // Stop projection: (R, proj_dim) @ (proj_dim,) -> (R,)
         std::vector<float> stop_logits(R);
-        for (int i = 0; i < R; i++) {
-            float sum = stop_proj_b[i];
-            for (int j = 0; j < proj_dim; j++) {
-                sum += stop_proj_w[i * proj_dim + j] * proj_input[j];
-            }
-            stop_logits[i] = sum;
-        }
+        core_packed_linear::run(stop_proj, proj_input.data(), 0, 1, stop_logits.data(), 0);
 
         // Store mel frames (R frames of M mels each)
         // mel_frame is (M*R,) = R frames of M mels, reshape to (R, M) row-major

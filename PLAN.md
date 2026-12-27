@@ -237,8 +237,9 @@ In this order. Other lanes stay with the sessions that hold them.
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
   is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
   Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Parakeet's
-  memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Open: the same for Sidon
-  (`sidon_resolve_max_frames`; a change moves the output, so listen to long audio first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
+  memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Sidon
+  keeps its limit of 80 s per pass (`sidon_resolve_max_frames`), although it needs less memory now: its quality drops on
+  longer input. **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
   `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS,

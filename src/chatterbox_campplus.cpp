@@ -907,8 +907,14 @@ struct Tiles {
     Transit transit[3];
 };
 
-// A thread is worth starting for this many multiply-adds.
-constexpr uint64_t kMinWork = 100000;
+// fn(begin, end) on up to n_threads threads, for work given in multiply-adds per item. Not on OpenMP's threads: the network
+// shares out about 60 pieces of work one after the other, and with a core busy elsewhere OpenMP's threads, which spin, take
+// 15 times as long for them.
+template <class F> static void in_chunks(int n_items, int n_threads, uint64_t work_per_item, F&& fn) {
+    constexpr uint64_t kMinWork = 4000000;
+    core_parallel::for_each_chunk(
+        n_items, core_parallel::resolve_threads_for_work(n_items, n_threads, work_per_item, kMinWork), fn);
+}
 
 // `w` (C_out, ...) and `b` (C_out) with the BatchNorm that follows the convolution.
 static void fold_into(std::vector<float>& w, std::vector<float>& b, const BNFolded& bn, int C_out) {
@@ -1020,20 +1026,19 @@ static std::vector<float> run_conv2d(const Tiles::Conv2d& conv, const std::vecto
     const int H_in = H, rows = (int)conv.rows(H);
     const size_t row = (size_t)W * (size_t)conv.C_out;
     std::vector<float> out((size_t)rows * row);
-    core_parallel::for_each_chunk_work(rows, n_threads, (uint64_t)row * (uint64_t)(conv.C_in * conv.Kh * conv.Kw),
-                                       kMinWork, [&](int begin, int end) {
-                                           std::vector<float> scratch;
-                                           for (int h = begin; h < end; h++) {
-                                               float* y = out.data() + (size_t)h * row;
-                                               conv.run_row(x.data(), W, H_in, h, y, scratch);
-                                               if (add)
-                                                   for (size_t i = 0; i < row; i++)
-                                                       y[i] += (*add)[(size_t)h * row + i];
-                                               if (relu)
-                                                   for (size_t i = 0; i < row; i++)
-                                                       y[i] = y[i] < 0.0f ? 0.0f : y[i];
-                                           }
-                                       });
+    in_chunks(rows, n_threads, (uint64_t)row * (uint64_t)(conv.C_in * conv.Kh * conv.Kw), [&](int begin, int end) {
+        std::vector<float> scratch;
+        for (int h = begin; h < end; h++) {
+            float* y = out.data() + (size_t)h * row;
+            conv.run_row(x.data(), W, H_in, h, y, scratch);
+            if (add)
+                for (size_t i = 0; i < row; i++)
+                    y[i] += (*add)[(size_t)h * row + i];
+            if (relu)
+                for (size_t i = 0; i < row; i++)
+                    y[i] = y[i] < 0.0f ? 0.0f : y[i];
+        }
+    });
     H = rows;
     return out;
 }
@@ -1047,7 +1052,7 @@ static void relu_frames(float* x, size_t n) {
 static void bn_relu_conv(const BNFolded& bn, const Tiles::Conv1d& conv, const float* x, size_t stride, int T,
                          float* out, bool relu, int n_threads) {
     const int C = conv.input_channels, C_out = conv.output_channels;
-    core_parallel::for_each_chunk_work(T, n_threads, (uint64_t)C * (uint64_t)C_out, kMinWork, [&](int begin, int end) {
+    in_chunks(T, n_threads, (uint64_t)C * (uint64_t)C_out, [&](int begin, int end) {
         constexpr int kFrames = 16; // the normalized input stays in the cache
         std::vector<float> a((size_t)kFrames * (size_t)C);
         const float *g = bn.gamma.data(), *b = bn.beta.data();
@@ -1098,7 +1103,7 @@ static void run_dense_block(const std::vector<Tiles::Layer>& layers, float* run,
 
         y.resize((size_t)T * (size_t)C_out);
         const uint64_t work = (uint64_t)l.local.kernel * (uint64_t)bn * (uint64_t)C_out;
-        core_parallel::for_each_chunk_work(T, n_threads, work, kMinWork, [&](int begin, int end) {
+        in_chunks(T, n_threads, work, [&](int begin, int end) {
             l.local.run_rows(x.data(), y.data(), T, begin, end);
             for (int t = begin; t < end; t++) {
                 const float *from = y.data() + (size_t)t * (size_t)C_out,
@@ -1138,26 +1143,25 @@ static std::vector<float> xvector_tiles(const Tiles& m, const float* feat_t_80, 
     if (K * C_head * H != m.tdnn.input_channels)
         return {};
     std::vector<float> run((size_t)T * 1024);
-    core_parallel::for_each_chunk_work(
-        T, n_threads, (uint64_t)m.tdnn.input_channels * (uint64_t)m.tdnn.output_channels, kMinWork,
-        [&](int begin, int end) {
-            std::vector<float> in((size_t)m.tdnn.input_channels);
-            for (int t = begin; t < end; t++) {
-                for (int k = 0; k < K; k++) {
-                    const int from = 2 * t - K / 2 + k;
-                    float* to = in.data() + (size_t)(k * C_head * H);
-                    for (int c = 0; c < C_head; c++)
-                        for (int h = 0; h < H; h++)
-                            to[c * H + h] =
-                                from >= 0 && from < T_in
-                                    ? x[((size_t)h * (size_t)T_in + (size_t)from) * (size_t)C_head + (size_t)c]
-                                    : 0.0f;
-                }
-                float* y = run.data() + (size_t)t * 1024;
-                m.tdnn.run_rows(in.data(), y, 1, 0, 1);
-                relu_frames(y, (size_t)m.tdnn.output_channels);
-            }
-        });
+    in_chunks(T, n_threads, (uint64_t)m.tdnn.input_channels * (uint64_t)m.tdnn.output_channels,
+              [&](int begin, int end) {
+                  std::vector<float> in((size_t)m.tdnn.input_channels);
+                  for (int t = begin; t < end; t++) {
+                      for (int k = 0; k < K; k++) {
+                          const int from = 2 * t - K / 2 + k;
+                          float* to = in.data() + (size_t)(k * C_head * H);
+                          for (int c = 0; c < C_head; c++)
+                              for (int h = 0; h < H; h++)
+                                  to[c * H + h] =
+                                      from >= 0 && from < T_in
+                                          ? x[((size_t)h * (size_t)T_in + (size_t)from) * (size_t)C_head + (size_t)c]
+                                          : 0.0f;
+                      }
+                      float* y = run.data() + (size_t)t * 1024;
+                      m.tdnn.run_rows(in.data(), y, 1, 0, 1);
+                      relu_frames(y, (size_t)m.tdnn.output_channels);
+                  }
+              });
 
     for (int s = 0; s < 3; s++) {
         run_dense_block(m.layers[s], run.data(), 1024, T, tail, n_threads);

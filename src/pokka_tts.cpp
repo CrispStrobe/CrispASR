@@ -1452,7 +1452,7 @@ static void split_lang(const char* language, const char* variety, std::string& l
             for (size_t i = dash + 1; i < var.size(); i++)
                 var[i] = (char)std::toupper((unsigned char)var[i]);
         }
-        lang = lang.substr(0, dash);
+        lang.resize(dash);
     }
     for (auto& ch : lang)
         ch = (char)std::tolower((unsigned char)ch);
@@ -1478,7 +1478,7 @@ static const voice_preset* resolve_voice(pokka_tts_context* c, const std::string
     std::string lang = key;
     const size_t dash = lang.find_first_of("-_");
     if (dash != std::string::npos)
-        lang = lang.substr(0, dash);
+        lang.resize(dash);
     auto it = c->default_by_lang.find(lang);
     if (it != c->default_by_lang.end())
         return find_voice(c, it->second);
