@@ -28,6 +28,9 @@ The neural watermark, 4 vCPUs with AVX-512 and AMX, looking for it in
 - The LSTM was built step by step from graph nodes, and every step copied all results before it. `core/cpu_lstm.h` is one CPU
   operation for a layer: the threads share out the cells and meet once per step. `CRISPASR_PACKED_LSTM=0` keeps the nodes.
 - The convolutions run on the tiles of `core/cpu_conv1d_op.h`, the activations on `core/cpu_elu.h`.
+- Kokoro uses the operation too: its LSTMs take 165 instead of 235 ms for two sentences, 3 % of the whole. The F16 file gives the
+  same speech (50 dB). With Q8_0 the waveform is another one of the same length: ggml rounded the state to 8 bits at every step, the
+  operation doesn't. It was read back word for word.
 - Marking 5.4 s of speech: 0.32 s before, 0.23 s after, samples within 1 of 32,768. The confidences have the same four digits.
 
 ## 2026-12-27 — Kyutai STT on a CPU: the Mimi encoder takes a third of the time

@@ -120,7 +120,7 @@ public:
     // null. Returns h (H, T), or null if this can't do it better than core/lstm.h.
     ggml_tensor* forward(ggml_context* g, ggml_tensor* X, ggml_tensor* W_ih, ggml_tensor* W_hh, ggml_tensor* b_ih,
                          ggml_tensor* b_hh, bool reverse = false) {
-        if (!on_cpu || !enabled() || core_packed_linear::best_isa() == core_packed_linear::Isa::scalar)
+        if (!usable())
             return nullptr;
         const int H = (int)W_hh->ne[0];
         GGML_ASSERT(W_hh->ne[1] == 4 * H && W_ih->ne[1] == 4 * H);
@@ -140,6 +140,11 @@ public:
         ggml_tensor* args[] = {x};
         return ggml_custom_4d(g, GGML_TYPE_F32, H, X->ne[1], 1, 1, args, 1, detail::compute, GGML_N_TASKS_MAX,
                               layer.get());
+    }
+
+    // Whether forward() returns anything.
+    bool usable() const {
+        return on_cpu && enabled() && core_packed_linear::best_isa() != core_packed_linear::Isa::scalar;
     }
 
     static bool enabled() {

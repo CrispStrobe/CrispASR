@@ -253,6 +253,7 @@ struct kokoro_context {
 
     // On a CPU: tiled convolutions, and AdaIN and Snake as single operations.
     core_cpu_conv1d::PackedConvs convs;
+    core_cpu_lstm::PackedLstms lstms;
 
     // Voice pack (secondary GGUF).
     kokoro_voice_pack vp;
@@ -354,8 +355,8 @@ static const float kBertLayerNormEps = 1e-12f;
 
 // Nodes of a graph with `n_lstm` bidirectional LSTMs over `steps` steps. The rest of any
 // such graph stays below 2048.
-static int kokoro_lstm_graph_size(int n_lstm, int steps) {
-    return 2048 + n_lstm * core_lstm::bidir_max_nodes(steps);
+static int kokoro_lstm_graph_size(const kokoro_context* c, int n_lstm, int steps) {
+    return 2048 + (c->lstms.usable() ? 0 : n_lstm * core_lstm::bidir_max_nodes(steps));
 }
 
 // Make `sched` and `compute_meta` large enough for a graph of `size` nodes and as many
@@ -364,7 +365,7 @@ static int kokoro_lstm_graph_size(int n_lstm, int steps) {
 static bool kokoro_make_room(kokoro_context* c, int size) {
     if (size <= c->graph_room)
         return true;
-    int room = 16384;
+    int room = c->lstms.usable() ? 8192 : 16384; // the decoder body asks for 8192
     while (room < size)
         room *= 2;
     if (c->sched)
@@ -584,7 +585,7 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     const int H_lstm = D / 2;         // 256 (bidir → 2*H = D)
     const int K = (int)hp.text_enc_k; // 5
 
-    const int graph_size = kokoro_lstm_graph_size(1, L);
+    const int graph_size = kokoro_lstm_graph_size(c, 1, L);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -649,9 +650,8 @@ static ggml_cgraph* kokoro_build_graph_text_enc(kokoro_context* c, int L) {
     ggml_tensor* b_ih_r = require(c, "text_enc.lstm.bias_ih_l0_reverse");
     ggml_tensor* b_hh_r = require(c, "text_enc.lstm.bias_hh_l0_reverse");
 
-    ggml_tensor* lstm_out =
-        core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
-                              H_lstm); // (2H = D, L)
+    ggml_tensor* lstm_out = core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r,
+                                                  b_hh_r, H_lstm, &c->lstms); // (2H = D, L)
 
     ggml_set_name(lstm_out, "text_enc_out");
     ggml_set_output(lstm_out);
@@ -1097,7 +1097,7 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     const int Hsty = (int)hp.style_dim; // 128
     const int H_lstm = D / 2;           // 256
 
-    const int graph_size = kokoro_lstm_graph_size((int)hp.n_layer + 1, L);
+    const int graph_size = kokoro_lstm_graph_size(c, (int)hp.n_layer + 1, L);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -1144,8 +1144,8 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
         std::snprintf(buf, sizeof(buf), "pred.dur_enc.%d.lstm.bias_hh_l0_reverse", il);
         ggml_tensor* b_hh_r = require(c, buf);
 
-        x = core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r,
-                                  H_lstm); // (512, L)
+        x = core_lstm::lstm_bidir(ctx0, gf, x, W_ih_f, W_hh_f, b_ih_f, b_hh_f, W_ih_r, W_hh_r, b_ih_r, b_hh_r, H_lstm,
+                                  &c->lstms); // (512, L)
 
         std::snprintf(buf, sizeof(buf), "pred.dur_enc.%d.adaln.weight", il);
         ggml_tensor* fc_w = require(c, buf);
@@ -1172,8 +1172,9 @@ static ggml_cgraph* kokoro_build_graph_predictor(kokoro_context* c, int L, int L
     ggml_tensor* pl_b_ih_r = require(c, "pred.lstm.bias_ih_l0_reverse");
     ggml_tensor* pl_b_hh_r = require(c, "pred.lstm.bias_hh_l0_reverse");
 
-    ggml_tensor* pl_out = core_lstm::lstm_bidir(ctx0, gf, dur_enc_out, pl_W_ih_f, pl_W_hh_f, pl_b_ih_f, pl_b_hh_f,
-                                                pl_W_ih_r, pl_W_hh_r, pl_b_ih_r, pl_b_hh_r, H_lstm); // (512, L)
+    ggml_tensor* pl_out =
+        core_lstm::lstm_bidir(ctx0, gf, dur_enc_out, pl_W_ih_f, pl_W_hh_f, pl_b_ih_f, pl_b_hh_f, pl_W_ih_r, pl_W_hh_r,
+                              pl_b_ih_r, pl_b_hh_r, H_lstm, &c->lstms); // (512, L)
     ggml_set_name(pl_out, "pred_lstm_out");
     ggml_set_output(pl_out);
 
@@ -1371,7 +1372,7 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     const int D = (int)hp.hidden_dim; // 512
     const int H_lstm = D / 2;         // 256
 
-    const int graph_size = kokoro_lstm_graph_size(1, T_frames);
+    const int graph_size = kokoro_lstm_graph_size(c, 1, T_frames);
     if (!kokoro_make_room(c, graph_size))
         return nullptr;
     ggml_init_params ip = {c->compute_meta.size(), c->compute_meta.data(), /*no_alloc=*/true};
@@ -1397,9 +1398,9 @@ static ggml_cgraph* kokoro_build_graph_f0n(kokoro_context* c, int T_frames, int 
     ggml_tensor* sh_b_ih_r = require(c, "pred.shared.bias_ih_l0_reverse");
     ggml_tensor* sh_b_hh_r = require(c, "pred.shared.bias_hh_l0_reverse");
 
-    ggml_tensor* shared_out = core_lstm::lstm_bidir(ctx0, gf, en, sh_W_ih_f, sh_W_hh_f, sh_b_ih_f, sh_b_hh_f, sh_W_ih_r,
-                                                    sh_W_hh_r, sh_b_ih_r, sh_b_hh_r,
-                                                    H_lstm); // (512, T_frames)
+    ggml_tensor* shared_out =
+        core_lstm::lstm_bidir(ctx0, gf, en, sh_W_ih_f, sh_W_hh_f, sh_b_ih_f, sh_b_hh_f, sh_W_ih_r, sh_W_hh_r, sh_b_ih_r,
+                              sh_b_hh_r, H_lstm, &c->lstms); // (512, T_frames)
     // Tag the shared LSTM output so kokoro_extract_stage can surface it
     // via "pred_shared_out". Used to bisect Metal-specific kokoro
     // regressions inside F0Ntrain (the LSTM is between pred_lstm_out and
@@ -2956,6 +2957,7 @@ extern "C" struct kokoro_context* kokoro_init_from_file(const char* path_model, 
         c->backend = c->backend_cpu;
     c->gen_backend = params.gen_force_metal ? c->backend : c->backend_cpu;
     c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend) && core_cpu_conv1d::PackedConvs::enabled();
+    c->lstms.on_cpu = core_cpu_backend::is_cpu(c->backend);
 
     // ---- Pass 2: weights ----
     core_gguf::WeightLoad wl;

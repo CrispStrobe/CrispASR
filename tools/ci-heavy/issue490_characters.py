@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 import gguf
@@ -108,8 +110,15 @@ save()
 # Validate the Java string boundary before any model download or heavy build.
 # Pin the dependency already declared by bindings/java/build.gradle.
 jna = SCRATCH / 'jna-5.13.0.jar'
-with urllib.request.urlopen('https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar') as response:
-    jna.write_bytes(response.read())
+for attempt in range(4):  # Maven Central has answered 404 for this file once
+    try:
+        with urllib.request.urlopen('https://repo.maven.apache.org/maven2/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar') as response:
+            jna.write_bytes(response.read())
+        break
+    except urllib.error.URLError:
+        if attempt == 3:
+            raise
+        time.sleep(10 * 3 ** attempt)
 assert hashlib.sha256(jna.read_bytes()).hexdigest() == '66d4f819a062a51a1d5627bffc23fac55d1677f0e0a1feba144aabdd670a64bb'
 classes = SCRATCH / 'java-classes'
 classes.mkdir(exist_ok=True)

@@ -36,6 +36,7 @@
 
 #pragma once
 
+#include "core/cpu_lstm.h"
 #include "ggml.h"
 
 #include <cstddef>
@@ -60,10 +61,15 @@ static inline int bidir_max_nodes(int T) {
 //   b_ih, b_hh   ne = (4H,)                     F32
 //   H            hidden_size
 //   reverse      iterate t = T-1 .. 0 (use the *_reverse weights)
+//   packed       the model's layers for core/cpu_lstm.h, which on CPUs takes the place of all this
 //
 // Returns the LSTM output as a contiguous (H, T) F32 tensor.
 static inline ggml_tensor* lstm_unidir(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* X, ggml_tensor* W_ih,
-                                       ggml_tensor* W_hh, ggml_tensor* b_ih, ggml_tensor* b_hh, int H, bool reverse) {
+                                       ggml_tensor* W_hh, ggml_tensor* b_ih, ggml_tensor* b_hh, int H, bool reverse,
+                                       core_cpu_lstm::PackedLstms* packed = nullptr) {
+    if (packed)
+        if (ggml_tensor* y = packed->forward(ctx, X, W_ih, W_hh, b_ih, b_hh, reverse))
+            return y;
     const int T = (int)X->ne[1];
     const int H4 = 4 * H;
 
@@ -136,9 +142,9 @@ static inline ggml_tensor* lstm_unidir(ggml_context* ctx, ggml_cgraph* gf, ggml_
 static inline ggml_tensor* lstm_bidir(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* X, ggml_tensor* W_ih_f,
                                       ggml_tensor* W_hh_f, ggml_tensor* b_ih_f, ggml_tensor* b_hh_f,
                                       ggml_tensor* W_ih_r, ggml_tensor* W_hh_r, ggml_tensor* b_ih_r,
-                                      ggml_tensor* b_hh_r, int H) {
-    ggml_tensor* fwd = lstm_unidir(ctx, gf, X, W_ih_f, W_hh_f, b_ih_f, b_hh_f, H, /*reverse=*/false);
-    ggml_tensor* bwd = lstm_unidir(ctx, gf, X, W_ih_r, W_hh_r, b_ih_r, b_hh_r, H, /*reverse=*/true);
+                                      ggml_tensor* b_hh_r, int H, core_cpu_lstm::PackedLstms* packed = nullptr) {
+    ggml_tensor* fwd = lstm_unidir(ctx, gf, X, W_ih_f, W_hh_f, b_ih_f, b_hh_f, H, /*reverse=*/false, packed);
+    ggml_tensor* bwd = lstm_unidir(ctx, gf, X, W_ih_r, W_hh_r, b_ih_r, b_hh_r, H, /*reverse=*/true, packed);
     // Concat along feature axis (ne[0] == H), result (2H, T).
     return ggml_concat(ctx, fwd, bwd, /*dim=*/0);
 }

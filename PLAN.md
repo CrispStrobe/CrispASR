@@ -213,7 +213,7 @@ In this order. Other lanes stay with the sessions that hold them.
   `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS, Kyutai STT and AudioSeal (HISTORY,
   2026-12-26 and 27). Next (claimed on `claude/zealous-davinci-fciib8`): the decoders that still use ggml's convolutions,
   each measured first: SNAC (Orpheus, Mini-Omni2), Mimi (CSM), ACE-Step, KugelAudio; and `core/cpu_lstm.h` for the
-  models on `core/lstm.h` (Kokoro, Bark, BananaMind, dots.tts). Then measurements of F5-TTS
+  other models on `core/lstm.h` (Bark, BananaMind, dots.tts). Then measurements of F5-TTS
   and OpenVoice 2. **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
