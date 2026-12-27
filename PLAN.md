@@ -449,8 +449,7 @@ No external draft weights are included or fetched.
 - [x] Move the ggml pin to the packed Q8_0 kernels.
 - [x] Merge the ggml branch with the AMX tile fix into the fork's main branch.
 - [x] ggml PR 12 (faster AMX products, attention, exp and sigmoid) is in `crispstrobe-ops`.
-- [ ] Merge the ggml branch `claude/wizardly-goldberg-0vwdzn` again: the pin names its
-  RoPE and MinGW fixes.
+- [x] ggml PR 15 (RoPE and MinGW fixes, the commit the pin names) is in `crispstrobe-ops`.
 - [x] Faster CPU decoding without drafts: AMX weights, packed LM head and
   channels-first encoder convolutions.
 - [x] CPU attention: vector maximum and key packing, 1.4 to 2 times as fast.
@@ -489,6 +488,9 @@ No external draft weights are included or fetched.
      Packing the activations into whole tiles saved 11 to 17% in a test of the kernel alone,
      but nothing in the encoder (12 clips, 8 pairs: 1.025x by medians, 0.987x by minima),
      so it was dropped. Faster would need another weight format, with other bits.
+     Tried that as a prototype of the largest product (768x2304, 4 threads): weights as BF16
+     on AMX take about 0.8 of the time for 50 to 289 frames, but 1.4 times as long for 7 rows,
+     which is what decoding uses, and twice the memory. Error 0.2% of the result. Not built in.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
