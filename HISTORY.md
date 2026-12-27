@@ -15,6 +15,21 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
 - `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
   both. Whole models ran in Node only.
 
+## 2026-12-27 — AudioSeal on a CPU: time and memory grow with the length, not with its square
+
+The neural watermark, 4 vCPUs with AVX-512 and AMX, looking for it in
+
+| | before | after |
+|---|---|---|
+| 11 s of audio | 0.42 s, 218 MB | 0.19 s, 195 MB |
+| 44 s | 1.6 s, 642 MB | 0.85 s, 443 MB |
+| 176 s | 11.5 s, 2343 MB | 2.8 s, 1446 MB |
+
+- The LSTM was built step by step from graph nodes, and every step copied all results before it. `core/cpu_lstm.h` is one CPU
+  operation for a layer: the threads share out the cells and meet once per step. `CRISPASR_PACKED_LSTM=0` keeps the nodes.
+- The convolutions run on the tiles of `core/cpu_conv1d_op.h`, the activations on `core/cpu_elu.h`.
+- Marking 5.4 s of speech: 0.32 s before, 0.23 s after, samples within 1 of 32,768. The confidences have the same four digits.
+
 ## 2026-12-27 — Kyutai STT on a CPU: the Mimi encoder takes a third of the time
 
 Q4_K of the 1B model, 4 vCPUs with AVX-512 and AMX:

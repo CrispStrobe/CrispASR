@@ -17,7 +17,11 @@
 #include "core/conv.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_elu.h"
+#include "core/cpu_lstm.h"
 #include "core/crispasr_env.h"
+#include "core/sched_prof.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -308,6 +312,9 @@ struct audioseal_ctx {
     ggml_backend_buffer_t buf_perm = nullptr;
 
     std::vector<uint8_t> compute_meta;
+
+    core_cpu_conv1d::PackedConvs convs; // on CPUs
+    core_cpu_lstm::PackedLstms lstms;
 
     ~audioseal_ctx() {
         if (sched)
@@ -639,6 +646,75 @@ static ggml_tensor* forward_decoder(ggml_context* ctx, ggml_tensor* x, const aud
     return x;
 }
 
+// ---------------------------------------------------------------------------
+// The same encoder and decoder on the CPU: (C, T) activations throughout.
+// ---------------------------------------------------------------------------
+
+struct cpu_graph {
+    ggml_context* ctx;
+    core_cpu_conv1d::PackedConvs& convs;
+    core_cpu_lstm::PackedLstms& lstms;
+
+    ggml_tensor* conv(ggml_tensor* x, const audioseal_conv& c, int pad) const {
+        return c.w ? convs.conv1d(ctx, x, c.w, c.b, pad) : x;
+    }
+    ggml_tensor* elu(ggml_tensor* x) const { return core_cpu_elu::elu(ctx, x); }
+    ggml_tensor* resblock(ggml_tensor* x, const audioseal_resblock& rb) const {
+        return ggml_add(ctx, x, conv(elu(conv(elu(x), rb.dilated, 1)), rb.pointwise, 0));
+    }
+    ggml_tensor* lstm(ggml_tensor* x, const audioseal_lstm_layer layers[2]) const {
+        ggml_tensor* y = x;
+        for (int i = 0; i < 2; i++) {
+            if (!layers[i].weight_ih)
+                continue;
+            ggml_tensor* h =
+                lstms.forward(ctx, y, layers[i].weight_ih, layers[i].weight_hh, layers[i].bias_ih, layers[i].bias_hh);
+            y = h ? h : lstm_layer_forward(ctx, y, layers[i], (int)y->ne[0]);
+        }
+        return ggml_add(ctx, y, x);
+    }
+
+    ggml_tensor* encoder(ggml_tensor* x, const audioseal_conv& in, const audioseal_resblock res[4],
+                         const audioseal_conv down[4], const audioseal_lstm_layer layers[2], const audioseal_conv& out,
+                         const uint32_t ratios[4]) const {
+        x = conv(x, in, 3);
+        for (int i = 0; i < 4; i++) {
+            x = elu(resblock(x, res[i]));
+            if (!down[i].w)
+                continue;
+            const int pad = (int)down[i].w->ne[0] - (int)ratios[i];
+            x = ggml_pad_ext(ctx, x, 0, 0, pad - pad / 2, pad / 2, 0, 0, 0, 0);
+            ggml_tensor* y = convs.conv1d_strided(ctx, x, down[i].w, down[i].b, (int)ratios[i]);
+            if (!y) {
+                y = conv1d(ctx, ggml_cont(ctx, ggml_transpose(ctx, x)), down[i].w, down[i].b, (int)ratios[i], 0, 1);
+                y = ggml_cont(ctx, ggml_transpose(ctx, y));
+            }
+            x = y;
+        }
+        return conv(elu(lstm(x, layers)), out, 3);
+    }
+
+    ggml_tensor* upsample(ggml_tensor* x, const audioseal_conv& up, int ratio) const {
+        const int pad = (int)up.w->ne[0] - ratio, left = pad - pad / 2, right = pad / 2;
+        if (convs.can_transpose(up.w, ratio))
+            return convs.conv_transpose_1d(ctx, x, up.w, up.b, ratio, left, right);
+        return core_convt::convt1d_crop(ctx, x, up.w, up.b, ratio, left, right);
+    }
+
+    ggml_tensor* decoder(ggml_tensor* x, const audioseal_conv& in, const audioseal_lstm_layer layers[2],
+                         const audioseal_conv up[4], const audioseal_resblock res[4], const audioseal_conv& out,
+                         const uint32_t ratios[4]) const {
+        x = lstm(conv(x, in, 3), layers);
+        for (int i = 0; i < 4; i++) {
+            x = elu(x);
+            if (up[i].w)
+                x = upsample(x, up[i], (int)ratios[3 - i]);
+            x = resblock(x, res[i]);
+        }
+        return ggml_tanh(ctx, conv(elu(x), out, 3));
+    }
+};
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -682,6 +758,7 @@ struct audioseal_ctx* audioseal_init_from_file(const char* path, struct audiosea
     c->ctx_w = wl.ctx;
     c->buf_w = wl.buf;
     c->tensors = std::move(wl.tensors);
+    c->convs.on_cpu = c->lstms.on_cpu = core_cpu_backend::is_cpu(c->backend);
 
     if (!bind_tensors(c)) {
         delete c;
@@ -761,6 +838,11 @@ static bool prepare_scheduler(audioseal_ctx* ctx, ggml_cgraph* gf) {
     return ctx->sched && ggml_backend_sched_alloc_graph(ctx->sched, gf);
 }
 
+// The stage dumps are of the other graph.
+static bool use_cpu_graph(const audioseal_ctx* ctx) {
+    return ctx->convs.usable() && !crispasr_env::get("CRISPASR_AUDIOSEAL_DUMP_STAGES");
+}
+
 float* audioseal_embed(struct audioseal_ctx* ctx, const float* pcm, int n_samples, const uint8_t* message) {
     if (!ctx || !pcm || n_samples <= 0 || !ctx->has_generator)
         return nullptr;
@@ -780,9 +862,14 @@ float* audioseal_embed(struct audioseal_ctx* ctx, const float* pcm, int n_sample
     ggml_set_name(x_in, "audio_in");
     ggml_set_input(x_in);
 
-    // Encoder
-    ggml_tensor* latent = forward_encoder(ctx0, x_in, ctx->gen_enc_in, ctx->gen_enc_res, ctx->gen_enc_down,
-                                          ctx->gen_enc_lstm, ctx->gen_enc_out, ctx->hp.ratios.data());
+    // Encoder: (T, 128), on CPUs (128, T)
+    const cpu_graph cpu{ctx0, ctx->convs, ctx->lstms};
+    const bool on_cpu = use_cpu_graph(ctx);
+    ggml_tensor* latent =
+        on_cpu ? cpu.encoder(ggml_reshape_2d(ctx0, x_in, 1, n_samples), ctx->gen_enc_in, ctx->gen_enc_res,
+                             ctx->gen_enc_down, ctx->gen_enc_lstm, ctx->gen_enc_out, ctx->hp.ratios.data())
+               : forward_encoder(ctx0, x_in, ctx->gen_enc_in, ctx->gen_enc_res, ctx->gen_enc_down, ctx->gen_enc_lstm,
+                                 ctx->gen_enc_out, ctx->hp.ratios.data());
 
     // Mark encoder output for stage extraction
     ggml_set_name(latent, "enc_output");
@@ -805,13 +892,19 @@ float* audioseal_embed(struct audioseal_ctx* ctx, const float* pcm, int n_sample
         ggml_tensor* msg_proj = ggml_sum_rows(ctx0, embt);              // ne[0]=1, ne[1]=128
 
         // latent is (T, 128). msg_proj is (1, 128). Use ggml_repeat for broadcast.
+        if (on_cpu)
+            msg_proj = ggml_reshape_2d(ctx0, msg_proj, msg_proj->ne[1], 1);
         ggml_tensor* msg_expanded = ggml_repeat(ctx0, msg_proj, latent);
         latent = ggml_add(ctx0, latent, msg_expanded);
     }
 
     // Decoder
-    ggml_tensor* wm = forward_decoder(ctx0, latent, ctx->gen_dec_in, ctx->gen_dec_lstm, ctx->gen_dec_up,
-                                      ctx->gen_dec_res, ctx->gen_dec_out, ctx->hp.ratios.data());
+    ggml_tensor* wm = on_cpu ? cpu.decoder(latent, ctx->gen_dec_in, ctx->gen_dec_lstm, ctx->gen_dec_up,
+                                           ctx->gen_dec_res, ctx->gen_dec_out, ctx->hp.ratios.data())
+                             : forward_decoder(ctx0, latent, ctx->gen_dec_in, ctx->gen_dec_lstm, ctx->gen_dec_up,
+                                               ctx->gen_dec_res, ctx->gen_dec_out, ctx->hp.ratios.data());
+    if (on_cpu)
+        wm = ggml_reshape_2d(ctx0, wm, wm->ne[1], 1);
 
     // Output = input + watermark (additive).
     // Decoder may produce fewer samples due to encoder rounding; crop input to match.
@@ -847,7 +940,7 @@ float* audioseal_embed(struct audioseal_ctx* ctx, const float* pcm, int n_sample
         ggml_backend_tensor_set(msg_t, msg_indices.data(), 0, ctx->hp.nbits * sizeof(int32_t));
     }
 
-    ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
+    ggml_status st = core_sched_prof::compute(ctx->sched, gf, "audioseal");
     if (st != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "audioseal: graph compute failed (status %d)\n", (int)st);
         ggml_free(ctx0);
@@ -911,25 +1004,35 @@ float* audioseal_detect(struct audioseal_ctx* ctx, const float* pcm, int n_sampl
     ggml_set_name(x_in, "det_audio_in");
     ggml_set_input(x_in);
 
-    // Detector encoder (same structure as generator encoder)
-    ggml_tensor* latent = forward_encoder(ctx0, x_in, ctx->det_enc_in, ctx->det_enc_res, ctx->det_enc_down,
-                                          ctx->det_enc_lstm, ctx->det_enc_out, ctx->hp.ratios.data());
+    ggml_tensor* head_out;
+    if (use_cpu_graph(ctx)) { // the same as below
+        const cpu_graph cpu{ctx0, ctx->convs, ctx->lstms};
+        ggml_tensor* x = cpu.encoder(ggml_reshape_2d(ctx0, x_in, 1, n_samples), ctx->det_enc_in, ctx->det_enc_res,
+                                     ctx->det_enc_down, ctx->det_enc_lstm, ctx->det_enc_out, ctx->hp.ratios.data());
+        if (ctx->det_reverse.w)
+            x = cpu.upsample(x, ctx->det_reverse, 320);
+        head_out = ggml_cont(ctx0, ggml_transpose(ctx0, cpu.conv(x, ctx->det_head, 0)));
+    } else {
+        // Detector encoder (same structure as generator encoder)
+        ggml_tensor* latent = forward_encoder(ctx0, x_in, ctx->det_enc_in, ctx->det_enc_res, ctx->det_enc_down,
+                                              ctx->det_enc_lstm, ctx->det_enc_out, ctx->hp.ratios.data());
 
-    // Reverse convolution: ConvTranspose1d(128, 32, k=320, s=320) → back to input time
-    // K=s=320 so no padding crop needed.
-    if (ctx->det_reverse.w) {
-        ggml_tensor* y = ggml_conv_transpose_1d(ctx0, ctx->det_reverse.w, latent, 320, 0, 1);
-        y = ggml_reshape_2d(ctx0, y, y->ne[0], y->ne[1]);
-        if (ctx->det_reverse.b) {
-            y = ggml_add(ctx0, y, ggml_reshape_2d(ctx0, ctx->det_reverse.b, 1, (int)ctx->det_reverse.b->ne[0]));
+        // Reverse convolution: ConvTranspose1d(128, 32, k=320, s=320) → back to input time
+        // K=s=320 so no padding crop needed.
+        if (ctx->det_reverse.w) {
+            ggml_tensor* y = ggml_conv_transpose_1d(ctx0, ctx->det_reverse.w, latent, 320, 0, 1);
+            y = ggml_reshape_2d(ctx0, y, y->ne[0], y->ne[1]);
+            if (ctx->det_reverse.b) {
+                y = ggml_add(ctx0, y, ggml_reshape_2d(ctx0, ctx->det_reverse.b, 1, (int)ctx->det_reverse.b->ne[0]));
+            }
+            latent = y;
         }
-        latent = y;
-    }
 
-    // Detection head: Conv1d(32, 18, k=1) → channels 0-1 are detection logits, 2-17 are message bits
-    ggml_tensor* head_out = latent;
-    if (ctx->det_head.w) {
-        head_out = conv1d(ctx0, latent, ctx->det_head.w, ctx->det_head.b, 1, 0, 1);
+        // Detection head: Conv1d(32, 18, k=1) → channels 0-1 are detection logits, 2-17 are message bits
+        head_out = latent;
+        if (ctx->det_head.w) {
+            head_out = conv1d(ctx0, latent, ctx->det_head.w, ctx->det_head.b, 1, 0, 1);
+        }
     }
 
     // head_out layout is (T, C=18): ne[0]=time, ne[1]=channel — the ggml conv
@@ -976,7 +1079,7 @@ float* audioseal_detect(struct audioseal_ctx* ctx, const float* pcm, int n_sampl
 
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "det_audio_in"), pcm, 0, (size_t)n_samples * sizeof(float));
 
-    ggml_status st = ggml_backend_sched_graph_compute(ctx->sched, gf);
+    ggml_status st = core_sched_prof::compute(ctx->sched, gf, "audioseal");
     if (st != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "audioseal: detect graph compute failed (status %d)\n", (int)st);
         ggml_free(ctx0);

@@ -12,22 +12,24 @@
 
 namespace core_cpu_elu {
 
-// exp(x) - 1 = 2^k (exp(r) - 1) + (2^k - 1), so that small x keep their precision; relative error a few 1e-7.
-// Below -80 it is -1 in single precision anyway. No branches or calls: compilers vectorize it.
-inline void elu(const float* x, float* y, int64_t n) {
+// exp(x) - 1 for x <= 0, as 2^k (exp(r) - 1) + (2^k - 1), so that small x keep their precision; relative error a few
+// 1e-7. Below -80 it is -1 in single precision anyway. No branches or calls: compilers vectorize loops over it.
+inline float expm1_negative(float x) {
     constexpr float kLn2A = 0.693359375f, kLn2B = -2.12194440e-4f, kInvLn2 = 1.44269504f;
+    const float v = x > -80.0f ? x : -80.0f;
+    const int32_t k = (int32_t)(v * kInvLn2 - 0.5f);
+    const float r = (v - (float)k * kLn2A) - (float)k * kLn2B;
+    const float p =
+        r * (1.0f + r * (0.5f + r * (1.6666667e-1f + r * (4.1666667e-2f + r * (8.3333333e-3f + r * 1.3888889e-3f)))));
+    const int32_t bits = (k + 127) << 23; // 2^k
+    float scale;
+    std::memcpy(&scale, &bits, sizeof scale);
+    return p * scale + (scale - 1.0f);
+}
+
+inline void elu(const float* x, float* y, int64_t n) {
     for (int64_t i = 0; i < n; i++) {
-        float v = x[i] < 0.0f ? x[i] : 0.0f;
-        v = v > -80.0f ? v : -80.0f;
-        const int32_t k = (int32_t)(v * kInvLn2 - 0.5f);
-        const float r = (v - (float)k * kLn2A) - (float)k * kLn2B;
-        const float p =
-            r *
-            (1.0f + r * (0.5f + r * (1.6666667e-1f + r * (4.1666667e-2f + r * (8.3333333e-3f + r * 1.3888889e-3f)))));
-        const int32_t bits = (k + 127) << 23; // 2^k
-        float scale;
-        std::memcpy(&scale, &bits, sizeof scale);
-        const float below = p * scale + (scale - 1.0f);
+        const float below = expm1_negative(x[i] < 0.0f ? x[i] : 0.0f);
         y[i] = x[i] <= 0.0f ? below : x[i]; // a NaN stays one
     }
 }
