@@ -7,6 +7,8 @@
 
 #include "rvc_svc.h"
 
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_relpos_attention.h"
 #include "core/gguf_loader.h"
 #include "core/hifigan.h"
 #include "core/gpu_backend_pref.h"
@@ -74,6 +76,7 @@ struct rvc_svc_context {
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
     std::map<std::string, ggml_tensor*> t; // name -> weight
+    core_cpu_conv1d::PackedConvs convs;    // convolutions of (C, T) as it is, on a CPU
     // Per-stage capture for the diff harness (HARD RULE #2: intermediates, not
     // just endpoints — endpoints alone cannot localise anything).
     bool capture = false;
@@ -198,6 +201,7 @@ rvc_svc_context* rvc_svc_init_from_file(const char* model_path, rvc_svc_params p
     ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr;
     if (!ctx->backend)
         ctx->backend = core_cpu_backend::init(params.n_threads);
+    ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
 
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(model_path, ctx->backend, "rvc", wl)) {
@@ -277,6 +281,19 @@ ggml_tensor* rvc_conv1x1_as_linear(ggml_context* g, ggml_tensor* w) {
     if (w->ne[0] == 1 && w->ne[2] > 1)
         return ggml_reshape_2d(g, w, w->ne[1], w->ne[2]);
     return w;
+}
+
+// Conv1d of x [C, T] with its bias. ggml_conv_1d takes [T, C], so without the tiles x is transposed in and back out; the
+// bias comes after that, to broadcast over time and not over channels.
+ggml_tensor* rvc_conv1d(ggml_context* g, rvc_svc_context* c, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int stride,
+                        int pad, int dilation) {
+    if (stride == 1)
+        return c->convs.conv1d(g, x, w, b, pad, dilation);
+    ggml_tensor* y = dilation == 1 ? c->convs.conv1d_strided(g, x, w, b, stride, pad) : nullptr;
+    if (y)
+        return y;
+    y = ggml_cont(g, ggml_transpose(g, ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), stride, pad, dilation)));
+    return b ? ggml_add(g, y, b) : y;
 }
 
 ggml_tensor* rvc_layer_norm(ggml_context* g, ggml_tensor* x, ggml_tensor* gamma, ggml_tensor* beta, float eps) {
@@ -396,34 +413,49 @@ ggml_tensor* rvc_enc_p_graph(ggml_context* g, rvc_svc_context* c, ggml_tensor* c
         ggml_tensor* v =
             ggml_add(g, ggml_mul_mat(g, rvc_conv1x1_as_linear(g, W(p + "conv_v.weight")), x), W(p + "conv_v.bias"));
 
-        // [hidden, T] -> [hd, T, H] -> heads on ne2
-        q = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, q, hd, H, T), 0, 2, 1, 3));
-        k = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, k, hd, H, T), 0, 2, 1, 3));
-        v = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, v, hd, H, T), 0, 2, 1, 3));
+        // Without tables of T x (2T-1) per head. A capture wants what they lead to.
+        ggml_tensor* out = nullptr;
+        if (c->convs.usable() && core_cpu_relpos::available() && !(c->capture && l == 0)) {
+            const auto table = [&](const char* name) { // [hd, 2w+1] and a row of zeros at both ends
+                ggml_tensor* e = W(p + name);
+                e = ggml_reshape_2d(g, e, e->ne[0], e->ne[1]);
+                if (e->type != GGML_TYPE_F32)
+                    e = ggml_cast(g, e, GGML_TYPE_F32);
+                return ggml_pad_ext(g, e, 0, 0, 1, 1, 0, 0, 0, 0);
+            };
+            out = core_cpu_relpos::clipped_attention(g, q, ggml_reshape_3d(g, k, hd, H, T),
+                                                     ggml_reshape_3d(g, v, hd, H, T), table("emb_rel_k"),
+                                                     hp.rel_window + 1, table("emb_rel_v"));
+        } else {
+            // [hidden, T] -> [hd, T, H] -> heads on ne2
+            q = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, q, hd, H, T), 0, 2, 1, 3));
+            k = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, k, hd, H, T), 0, 2, 1, 3));
+            v = ggml_cont(g, ggml_permute(g, ggml_reshape_3d(g, v, hd, H, T), 0, 2, 1, 3));
 
-        ggml_tensor* qs = ggml_scale(g, q, scale);
-        ggml_tensor* scores = ggml_mul_mat(g, k, qs); // [T_k, T_q, H]
+            ggml_tensor* qs = ggml_scale(g, q, scale);
+            ggml_tensor* scores = ggml_mul_mat(g, k, qs); // [T_k, T_q, H]
 
-        ggml_tensor* rel_k = rvc_rel_embeddings(g, W(p + "emb_rel_k"), T, hp.rel_window); // [hd, 2T-1]
-        ggml_tensor* rl = ggml_mul_mat(g, rel_k, qs);                                     // [2T-1, T, H]
-        scores = ggml_add(g, scores, rvc_rel_to_abs(g, rl, T));
+            ggml_tensor* rel_k = rvc_rel_embeddings(g, W(p + "emb_rel_k"), T, hp.rel_window); // [hd, 2T-1]
+            ggml_tensor* rl = ggml_mul_mat(g, rel_k, qs);                                     // [2T-1, T, H]
+            scores = ggml_add(g, scores, rvc_rel_to_abs(g, rl, T));
 
-        ggml_tensor* attn = ggml_soft_max(g, scores); // [T_k, T_q, H]
-        if (l == 0)
-            TAP("encp_L0_attn_w", attn);
-        if (l == 0)
-            TAP("encp_L0_v", v);
-        ggml_tensor* out = ggml_mul_mat(g, ggml_cont(g, ggml_transpose(g, v)), attn); // [hd, T_q, H]
-        if (l == 0)
-            TAP("encp_L0_agg", out);
+            ggml_tensor* attn = ggml_soft_max(g, scores); // [T_k, T_q, H]
+            if (l == 0)
+                TAP("encp_L0_attn_w", attn);
+            if (l == 0)
+                TAP("encp_L0_v", v);
+            out = ggml_mul_mat(g, ggml_cont(g, ggml_transpose(g, v)), attn); // [hd, T_q, H]
+            if (l == 0)
+                TAP("encp_L0_agg", out);
 
-        // relative VALUES — omitting this still "works" and merely degrades.
-        ggml_tensor* rel_v = rvc_rel_embeddings(g, W(p + "emb_rel_v"), T, hp.rel_window); // [hd, 2T-1]
-        ggml_tensor* ar = rvc_abs_to_rel(g, attn, T);                                     // [2T-1, T, H]
-        out = ggml_add(g, out, ggml_mul_mat(g, ggml_cont(g, ggml_transpose(g, rel_v)), ar));
+            // relative VALUES — omitting this still "works" and merely degrades.
+            ggml_tensor* rel_v = rvc_rel_embeddings(g, W(p + "emb_rel_v"), T, hp.rel_window); // [hd, 2T-1]
+            ggml_tensor* ar = rvc_abs_to_rel(g, attn, T);                                     // [2T-1, T, H]
+            out = ggml_add(g, out, ggml_mul_mat(g, ggml_cont(g, ggml_transpose(g, rel_v)), ar));
 
-        out = ggml_cont(g, ggml_permute(g, out, 0, 2, 1, 3)); // [hd, H, T]
-        out = ggml_reshape_2d(g, out, hp.hidden, T);
+            out = ggml_cont(g, ggml_permute(g, out, 0, 2, 1, 3)); // [hd, H, T]
+            out = ggml_reshape_2d(g, out, hp.hidden, T);
+        }
         if (l == 0)
             TAP("encp_L0_ctx", out, /*chan_time=*/true);
         ggml_tensor* y =
@@ -435,18 +467,11 @@ ggml_tensor* rvc_enc_p_graph(ggml_context* g, rvc_svc_context* c, ggml_tensor* c
         TAP("encp_L" + std::to_string(l) + "_norm1", x, /*chan_time=*/true);
 
         const std::string f = "enc_p.encoder.ffn_layers." + std::to_string(l) + ".";
-        // ggml_conv_1d takes input as [length, channels]; our working layout
-        // is [channels, time], so transpose in and back out. The bias is added
-        // AFTER transposing back so it broadcasts over time, not over channels.
         ggml_tensor* w1 = W(f + "conv_1.weight");
-        const int k1 = (int)w1->ne[0];
-        ggml_tensor* h = ggml_conv_1d(g, w1, ggml_cont(g, ggml_transpose(g, x)), 1, (k1 - 1) / 2, 1);
-        h = ggml_add(g, ggml_cont(g, ggml_transpose(g, h)), W(f + "conv_1.bias"));
+        ggml_tensor* h = rvc_conv1d(g, c, x, w1, W(f + "conv_1.bias"), 1, ((int)w1->ne[0] - 1) / 2, 1);
         h = ggml_relu(g, h); // plain ReLU: activation != "gelu" here
         ggml_tensor* w2 = W(f + "conv_2.weight");
-        const int k2 = (int)w2->ne[0];
-        ggml_tensor* y2 = ggml_conv_1d(g, w2, ggml_cont(g, ggml_transpose(g, h)), 1, (k2 - 1) / 2, 1);
-        y2 = ggml_add(g, ggml_cont(g, ggml_transpose(g, y2)), W(f + "conv_2.bias"));
+        ggml_tensor* y2 = rvc_conv1d(g, c, h, w2, W(f + "conv_2.bias"), 1, ((int)w2->ne[0] - 1) / 2, 1);
 
         const std::string n2 = "enc_p.encoder.norm_layers_2." + std::to_string(l) + ".";
         TAP("encp_L" + std::to_string(l) + "_ffn", y2, /*chan_time=*/true);
@@ -563,10 +588,8 @@ ggml_tensor* rvc_wn(ggml_context* g, rvc_svc_context* c, const std::string& pre,
         const int d = (int)std::pow((double)dil_rate, (double)i);
         const int pad = (kernel * d - d) / 2;
         ggml_tensor* w = W(pre + "in_layers." + std::to_string(i) + ".weight");
-        // conv_1d wants [length, channels]; our layout is [channels, time].
-        ggml_tensor* xin = ggml_conv_1d(g, w, ggml_cont(g, ggml_transpose(g, x)), 1, pad, d);
-        xin = ggml_add(g, ggml_cont(g, ggml_transpose(g, xin)),
-                       W(pre + "in_layers." + std::to_string(i) + ".bias")); // [2*hidden, T]
+        ggml_tensor* xin = rvc_conv1d(g, c, x, w, W(pre + "in_layers." + std::to_string(i) + ".bias"), 1, pad,
+                                      d); // [2*hidden, T]
 
         // speaker conditioning: one projection, sliced per layer
         ggml_tensor* gl = ggml_cont(g, ggml_view_1d(g, gcond, 2 * hidden, (size_t)i * 2 * hidden * gcond->nb[0]));
@@ -694,8 +717,7 @@ ggml_tensor* rvc_dec_graph(ggml_context* g, rvc_svc_context* c, ggml_tensor* z, 
 
     // conv_pre + speaker cond (WITH its bias)
     ggml_tensor* cpw = W("dec.conv_pre.weight");
-    ggml_tensor* x = ggml_conv_1d(g, cpw, ggml_cont(g, ggml_transpose(g, z)), 1, ((int)cpw->ne[0] - 1) / 2, 1);
-    x = ggml_add(g, ggml_cont(g, ggml_transpose(g, x)), W("dec.conv_pre.bias"));
+    ggml_tensor* x = rvc_conv1d(g, c, z, cpw, W("dec.conv_pre.bias"), 1, ((int)cpw->ne[0] - 1) / 2, 1);
     TAPD("dec_conv_pre", x);
     ggml_tensor* cond =
         ggml_add(g, ggml_mul_mat(g, rvc_conv1x1_as_linear(g, W("dec.cond.weight")), gemb), W("dec.cond.bias"));
@@ -712,7 +734,9 @@ ggml_tensor* rvc_dec_graph(ggml_context* g, rvc_svc_context* c, ggml_tensor* z, 
         // core_convt::convt1d_crop does (and it takes/returns [C, T] directly).
         ggml_tensor* uw = W("dec.ups." + std::to_string(i) + ".weight");
         const int crop = (k - u) / 2;
-        x = core_convt::convt1d_crop(g, x, uw, W("dec.ups." + std::to_string(i) + ".bias"), u, crop, crop);
+        ggml_tensor* ub = W("dec.ups." + std::to_string(i) + ".bias");
+        x = c->convs.can_transpose(uw, u) ? c->convs.conv_transpose_1d(g, x, uw, ub, u, crop, crop)
+                                          : core_convt::convt1d_crop(g, x, uw, ub, u, crop, crop);
         TAPD("dec_ups" + std::to_string(i), x);
 
         // source injection: strided conv over har
@@ -720,33 +744,35 @@ ggml_tensor* rvc_dec_graph(ggml_context* g, rvc_svc_context* c, ggml_tensor* z, 
         for (int j = i + 1; j < (int)hp.upsample_rates.size(); j++)
             stride *= hp.upsample_rates[j];
         ggml_tensor* nw = W("dec.noise_convs." + std::to_string(i) + ".weight");
-        ggml_tensor* xs =
-            ggml_conv_1d(g, nw, ggml_cont(g, ggml_transpose(g, hs)), stride, stride > 1 ? stride / 2 : 0, 1);
-        xs = ggml_add(g, ggml_cont(g, ggml_transpose(g, xs)), W("dec.noise_convs." + std::to_string(i) + ".bias"));
+        ggml_tensor* xs = rvc_conv1d(g, c, hs, nw, W("dec.noise_convs." + std::to_string(i) + ".bias"), stride,
+                                     stride > 1 ? stride / 2 : 0, 1);
         TAPD("dec_nc" + std::to_string(i), xs);
         x = ggml_add(g, x, xs);
 
-        // core_hifigan::resblock_forward works TIME-MAJOR (T, C) while this
-        // graph is channel-major, so transpose around it rather than
+        // core_hifigan::resblock_forward works TIME-MAJOR (T, C) without the tiles
+        // while this graph is channel-major, so transpose around it rather than
         // reimplementing the MRF block.
-        ggml_tensor* xt = ggml_cont(g, ggml_transpose(g, x)); // (T, C)
+        const bool tiled = c->convs.usable();
+        ggml_tensor* xt = tiled ? x : ggml_cont(g, ggml_transpose(g, x));
         ggml_tensor* acc = nullptr;
         for (int j = 0; j < nk; j++) {
             const int idx = i * nk + j;
             std::vector<int> dils(hp.resblock_dilations.begin() + (size_t)j * hp.resblock_n_dilations,
                                   hp.resblock_dilations.begin() + (size_t)(j + 1) * hp.resblock_n_dilations);
-            ggml_tensor* rb = core_hifigan::resblock_forward(g, xt, c->t, "dec.resblocks." + std::to_string(idx),
-                                                             hp.resblock_kernel_sizes[j], dils, 0.1f);
+            ggml_tensor* rb =
+                core_hifigan::resblock_forward(g, xt, c->t, "dec.resblocks." + std::to_string(idx),
+                                               hp.resblock_kernel_sizes[j], dils, 0.1f, nullptr, &c->convs);
             acc = acc ? ggml_add(g, acc, rb) : rb;
         }
         // divide by num_kernels, then back to channel-major
-        x = ggml_cont(g, ggml_transpose(g, ggml_scale(g, acc, 1.0f / (float)nk)));
+        x = ggml_scale(g, acc, 1.0f / (float)nk);
+        if (!tiled)
+            x = ggml_cont(g, ggml_transpose(g, x));
     }
 
     x = ggml_leaky_relu(g, x, 0.01f, false); // BARE F.leaky_relu -> 0.01, NOT 0.1
     ggml_tensor* pw = W("dec.conv_post.weight");
-    x = ggml_conv_1d(g, pw, ggml_cont(g, ggml_transpose(g, x)), 1, ((int)pw->ne[0] - 1) / 2, 1);
-    x = ggml_cont(g, ggml_transpose(g, x)); // conv_post is bias=False
+    x = rvc_conv1d(g, c, x, pw, nullptr, 1, ((int)pw->ne[0] - 1) / 2, 1); // conv_post is bias=False
     return ggml_tanh(g, x);
 }
 
@@ -816,7 +842,7 @@ int rvc_svc_diff(const char* model_gguf, const char* ref_gguf, int verbosity) {
     const int T = (int)(in_phone.size() / (size_t)hp.content_dim);
 
     // Graph
-    const size_t mem = (size_t)512 * 1024 * 1024;
+    const size_t mem = 8192 * ggml_tensor_overhead() + ggml_graph_overhead_custom(8192, false); // no data in it
     std::vector<uint8_t> buf(mem);
     ggml_init_params ip{mem, buf.data(), true};
     ggml_context* g = ggml_init(ip);
@@ -1129,7 +1155,7 @@ rvc_svc_result* rvc_svc_convert(rvc_svc_context* c, const float* content, int n_
     std::vector<int> coarse((size_t)T);
     rvc_svc_coarse_pitch(f0_hz, T, coarse.data());
 
-    const size_t mem = (size_t)1024 * 1024 * 1024;
+    const size_t mem = 16384 * ggml_tensor_overhead() + ggml_graph_overhead_custom(16384, false); // no data in it
     std::vector<uint8_t> buf(mem);
     ggml_init_params ip{mem, buf.data(), true};
     ggml_context* g = ggml_init(ip);

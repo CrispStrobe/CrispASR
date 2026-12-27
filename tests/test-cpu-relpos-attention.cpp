@@ -172,12 +172,17 @@ TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention
         SKIP("no SIMD tiles for this CPU");
     std::mt19937 rng(5);
     std::normal_distribution<float> normal;
-    for (const auto [T, heads, D, left, right, threads] : {std::array{1, 2, 16, 3, 2, 1},
-                                                           {5, 2, 16, 64, 8, 2}, // all distances inside the table
-                                                           {97, 3, 20, 6, 2, 4},
-                                                           {130, 4, 24, 64, 8, 3},
-                                                           {50, 2, 8, 0, 0, 5}}) {
-        CAPTURE(T, heads, D, left, right, threads);
+    for (const auto [T, heads, D, left, right, threads, with_values] :
+         {std::array{1, 2, 16, 3, 2, 1, 0},
+          {5, 2, 16, 64, 8, 2, 0}, // all distances inside the table
+          {97, 3, 20, 6, 2, 4, 0},
+          {130, 4, 24, 64, 8, 3, 0},
+          {50, 2, 8, 0, 0, 5, 0},
+          {1, 2, 16, 11, 11, 1, 1},
+          {7, 2, 96, 11, 11, 3, 1},
+          {130, 2, 96, 11, 11, 4, 1},
+          {83, 3, 20, 5, 2, 2, 1}}) {
+        CAPTURE(T, heads, D, left, right, threads, with_values);
         const int d = heads * D;
         ggml_backend_t backend = ggml_backend_cpu_init();
         ggml_backend_cpu_set_n_threads(backend, threads);
@@ -186,12 +191,14 @@ TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention
         ggml_tensor* k = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, heads, T);
         ggml_tensor* v = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, D, heads, T);
         ggml_tensor* table = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, left + 1 + right);
-        ggml_tensor* out = core_cpu_relpos::clipped_attention(ctx, q, k, v, table, left);
+        ggml_tensor* value_table = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, D, left + 1 + right);
+        ggml_tensor* out =
+            core_cpu_relpos::clipped_attention(ctx, q, k, v, table, left, with_values ? value_table : nullptr);
         ggml_cgraph* gf = ggml_new_graph(ctx);
         ggml_build_forward_expand(gf, out);
         ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
         REQUIRE(buffer != nullptr);
-        for (ggml_tensor* t : {q, k, v, table})
+        for (ggml_tensor* t : {q, k, v, table, value_table})
             for (int64_t i = 0; i < ggml_nelements(t); i++)
                 ((float*)t->data)[i] = normal(rng);
         REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
@@ -210,8 +217,11 @@ TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention
                 }
                 for (int e = 0; e < D; e++) {
                     double want = 0;
-                    for (int j = 0; j < T; j++)
-                        want += score[(size_t)j] / sum * at(v, j * d + h * D + e);
+                    for (int j = 0; j < T; j++) {
+                        const int c = std::max(-left, std::min(right, j - i)) + left;
+                        want += score[(size_t)j] / sum *
+                                (at(v, j * d + h * D + e) + (with_values ? at(value_table, c * D + e) : 0.0));
+                    }
                     worst = std::max(worst, std::fabs(want - at(out, i * d + h * D + e)));
                 }
             }

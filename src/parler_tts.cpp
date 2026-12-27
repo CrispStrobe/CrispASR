@@ -2161,7 +2161,7 @@ int32_t* parler_tts_synthesize_codes(struct parler_tts_context* ctx, const char*
         // Read logits and sample for each codebook
         std::vector<int32_t> step_tokens(num_codebooks);
         bool all_eos = true;
-        if (eos_reached[first_unfinished] && first_unfinished < num_codebooks - 1)
+        if (first_unfinished < num_codebooks - 1 && eos_reached[first_unfinished])
             first_unfinished++;
 
         for (int k = 0; k < num_codebooks; k++) {
