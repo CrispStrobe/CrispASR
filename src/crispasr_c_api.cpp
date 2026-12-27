@@ -89,6 +89,7 @@
 #include "core/kv_slots.h"            // Beams take their words back from copies of the KV cache
 #include "core/greedy_decode.h"       // Shared autoregressive greedy decode helper
 #include "core/lang_names.h"          // Shared ISO-639-1 → English language-name map
+#include "core/moonshine_language.h"  // Which language a Moonshine model speaks
 #include "core/tts_lang.h"            // Chatterbox cross-lingual clone predicate
 #include "core/loop_guard.h"          // core_loop_guard::Guard: a decoder loop caught while it is decoded
 #include "core/ngram_loop_fix.h"      // core_ngram::fix_loops (issue #218, mirrors CLI adapters)
@@ -6375,17 +6376,14 @@ static void apply_session_hygiene(crispasr_session_result* r, bool include_merge
 // fallback — the same semantics as examples/cli/crispasr_run.cpp.
 static const char* session_sole_language(const std::string& backend, const std::string& model_path) {
     if (backend == "moonshine-onnx")
-        return model_path.find("-de") != std::string::npos ? "de" : nullptr;
+        return std::strcmp(core_moonshine::language(model_path), "de") == 0 ? "de" : nullptr;
     if (backend == "moonshine" || backend == "moonshine-streaming") {
         // Fine-tune variants (moonshine-base-de etc.) share the arch string, so
         // a session can legitimately hold a non-English moonshine under the
         // plain backend name. A filename hint of a language variant means the
         // en-only claim is not safe — no guard rather than a false reject
         // (mirrors the CLI's filename-detect fix for moonshine-de).
-        auto has = [&](const char* n) { return model_path.find(n) != std::string::npos; };
-        if (has("-de") || has("_de") || has("-ar") || has("_ar"))
-            return nullptr;
-        return "en";
+        return std::strcmp(core_moonshine::language(model_path), "en") == 0 ? "en" : nullptr;
     }
 #ifdef CA_HAVE_GIGAAM
     // v3 / v4 are Russian-first without a language input; Multilingual-v2

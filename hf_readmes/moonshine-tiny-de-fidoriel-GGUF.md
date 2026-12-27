@@ -54,4 +54,4 @@ Word error rate on the first 150 clips of the FLEURS dev set (German): F16 25.7 
 
 - Moonshine models run on CPU only (GPU not needed for these small models)
 - Tokenizer (`tokenizer.bin`) must be in the same directory as the model file
-- Smaller/faster alternative to moonshine-base-de (17 MB vs 39 MB)
+- Smaller/faster alternative to moonshine-base-de (29 MB vs 66 MB, both Q8_0)

@@ -11,13 +11,20 @@ weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. In
 | streaming tiny, English | 13.4 % | 16.8 % | 13.0 % |
 | tiny, German (fidoriel) | 25.7 % | 28.3 % | 25.8 % |
 | base, German (fidoriel) | 18.1 % | 19.1 % | 18.1 % |
+| tiny, German (dattazigzag) | 46.5 % | 64.2 % | 47.0 % |
 
 - The loss is spread over many clips (tiny: 70 worse, 19 better). Only for German base could it be chance. Both types
   take the same time on a CPU. Q5_0 comes close to Q8_0, but English base looped in three clips.
 - `-m auto` now fetches Q8_0 for `moonshine` (33 instead of 20 MB), `moonshine-streaming` (53 for 31), `moonshine-tiny-de`
   (30 for 17) and `moonshine-de` (69 for 39). The last three files were made and uploaded for this.
 - `crispasr-quantize ... q4_k` stores such rows in Q8_0 for both Moonshine architectures; `q4_0` still means Q4_0.
-- Not measured: dattazigzag's German tiny (same shape), CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
+- **A Moonshine model for another language could not be asked for it.** `-m moonshine-base-ja-q4_k.gguf -l ja` ended in
+  "moonshine is en-only", in the CLI and in the bindings, which knew German and Arabic only; `-l auto` labelled the text
+  as English. The language is now read from the model's name in one place (`core/moonshine_language.h`: ar, de, es, ja,
+  ko, uk, vi, zh), by whole parts, so a folder called `my-demo` no longer makes an English model German.
+- dattazigzag's model is still downloaded as Q4_K; its Q8_0 is not on Hugging Face yet. The models for ja, ko, uk, vi, zh
+  and ar have the same shapes and a Q4_K as their only small file. They were not measured.
+- Not measured: CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
 
 ## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
 
