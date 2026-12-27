@@ -450,7 +450,7 @@ inline void tile_wasm(const PackedConv1d& conv, const float* input, float* outpu
 }
 
 struct WasmTile {
-    static constexpr int blocks = 3, frames = 3; // 16 registers on x86, and no fused multiply-add
+    static constexpr int blocks = 2, frames = 4; // 16 registers on x86, and no fused multiply-add
     template <int NB, int NT, class InputTransform, class OutputTransform>
     static void run(const PackedConv1d& conv, const float* input, float* output, int t, int block, int k0, int k1,
                     InputTransform input_transform, OutputTransform output_transform) {
