@@ -416,6 +416,7 @@ struct dots_tts_context {
     dots_projections proj;
     dots_vocoder voc;
     core_cpu_conv1d::PackedConvs voc_convs;
+    core_cpu_lstm::PackedLstms voc_lstms;
     dots_latent_stats latent_stats;
 
     // Tokenizer (BPE via core_bpe::tokenize_qwen_text)
@@ -2320,7 +2321,7 @@ static float* dots_vocoder_decode(dots_tts_context* ctx, const float* latents, i
             if (!voc.lstm_w_ih[li])
                 break;
             x = core_lstm::lstm_unidir(ctx0, gf, x, voc.lstm_w_ih[li], voc.lstm_w_hh[li], voc.lstm_b_ih[li],
-                                       voc.lstm_b_hh[li], lstm_h, /*reverse=*/false);
+                                       voc.lstm_b_hh[li], lstm_h, /*reverse=*/false, &ctx->voc_lstms);
         }
         x = ggml_add(ctx0, x, lstm_in); // SLSTM skip: y = LSTM(x) + x
         x = ggml_mul_mat(ctx0, voc.mi_out_w, x);
@@ -2636,6 +2637,8 @@ int dots_tts_set_vocoder_path(struct dots_tts_context* ctx, const char* path) {
     ctx->voc_convs.clear();
     ctx->voc_convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
     ctx->voc_convs.n_threads = ctx->params.n_threads;
+    ctx->voc_lstms.clear();
+    ctx->voc_lstms.on_cpu = ctx->voc_convs.on_cpu;
 
     if (ctx->params.verbosity >= 1) {
         size_t buf_size = ggml_backend_buffer_get_size(voc.buf_w);
@@ -3701,7 +3704,7 @@ extern "C" int dots_tts_vocoder_diff(const char* voc_gguf, const char* ref_gguf,
         if (!voc.lstm_w_ih[li])
             break;
         h = core_lstm::lstm_unidir(ctx0, gf, h, voc.lstm_w_ih[li], voc.lstm_w_hh[li], voc.lstm_b_ih[li],
-                                   voc.lstm_b_hh[li], 512, /*reverse=*/false);
+                                   voc.lstm_b_hh[li], 512, /*reverse=*/false, &ctx->voc_lstms);
     }
     h = ggml_add(ctx0, h, lstm_in); // SLSTM skip: y = LSTM(x) + x
     h = ggml_mul_mat(ctx0, voc.mi_out_w, h);

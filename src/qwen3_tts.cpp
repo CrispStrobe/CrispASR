@@ -5175,7 +5175,8 @@ static ggml_tensor* build_cenc_transformer(ggml_context* ctx, const std::vector<
     ggml_tensor* pos = pos_in ? pos_in : ggml_cast(ctx, ggml_arange(ctx, 0.0f, (float)T, 1.0f), GGML_TYPE_I32);
 
     // Causal mask [T, T] F16. No window of 250 frames, although the configuration has one: transformers 4.57.3, which
-    // qwen-tts requires, does not apply it (measured with 28 s: with a window 2060 of 5600 codes differ, without 81) — set as input, filled at compute.
+    // qwen-tts requires, does not apply it (measured with 28 s:
+    // with a window 2060 of 5600 codes differ, without 81). Set as input, filled at compute.
     ggml_tensor* causal_mask = nullptr;
     if (T > 1) {
         causal_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, T, T);

@@ -213,8 +213,8 @@ In this order. Other lanes stay with the sessions that hold them.
   `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS,
   Kyutai STT, AudioSeal, SNAC, Qwen3-TTS's codec and ACE-Step's decoder (HISTORY, 2026-12-26 and 27). CSM and Bark: measured,
   nothing to gain. F5-TTS: done. OpenVoice 2: measured, 6 s
-  of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. Open: KugelAudio (its smallest file has several GB), and `core/cpu_lstm.h` for
-  BananaMind and dots.tts (in Kokoro the LSTMs were 10 % of the run, a third of that saved).
+  of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
+  packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. Open: KugelAudio (its smallest file has several GB).
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU06 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times

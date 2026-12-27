@@ -18,6 +18,8 @@ The whole command for a sentence of 2.8 s with the short reference: 3.2 and 2.2 
 - ggml wrote a debug line for each packed weight, 249 for this model. They are dropped unless the application has its own
   logger or `CRISPASR_GGML_DEBUG=1` is set.
 - OpenVoice 2, measured: 6 s of speech in 1.3 s, most of it in the vocoder, which has the tiles. Nothing to do.
+- dots.tts: the LSTMs of its vocoder are one operation on a CPU (`core/cpu_lstm.h`): 60 ms of 18 s, same samples but for
+  the last bit, and 40 graph nodes fewer per frame. Packing its language model saved 0.25 s and was left out.
 
 ## 2026-12-27 — F5-TTS on a CPU: four times as fast with a Q8_0 file
 
