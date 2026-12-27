@@ -1,3 +1,10 @@
+## 2026-12-27 — Fun-ASR-Nano on a CPU: encoder in Q8_0
+
+The published Q4_K keeps its encoder in F16. As for Granite Speech and Mini-Omni2, its matrices are now converted to Q8_0 while
+loading, on a CPU and only if the language model is quantized. 63 s of speech: encoder 2.4 → 1.1 s, whole command 7.3 → 5.8 s; 11 s of
+speech: 1.3 s as before, because the conversion takes as long as it saves. Word error rates are unchanged (6.1 and 1.9 % on two texts),
+the texts differ only in punctuation. 0.28 GB more memory. `CRISPASR_FUNASR_ENC_Q8=0` turns it off.
+
 ## 2026-12-27 — Recordings over 30 s: text no longer twice or missing at the seams
 
 The command line cuts a long recording into pieces of about 30 s and gave each three seconds of context on both sides. What was

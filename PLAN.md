@@ -189,8 +189,8 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
-  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR. Open: Fun-ASR-Nano,
-  whose published Q4_K keeps the encoder in F16. Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MADLAD (a second more
+  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR. Fun-ASR-Nano: encoder
+  converted to Q8_0. Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). Measure
   MOSS-TTS-Local with AMX once more. ggml now reads weights ahead (HISTORY, 2026-12-27), which helps

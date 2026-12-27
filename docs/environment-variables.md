@@ -760,6 +760,7 @@ suffixes.
 - `CRISPASR_FUNASR_BENCH`
 - `CRISPASR_FUNASR_DUMP_STAGES`
 - `CRISPASR_FUNASR_EMBED_FAST`
+- `CRISPASR_FUNASR_ENC_Q8` — Fun-ASR on CPUs converts the F16 matrices of its encoder and adaptor to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_FUNASR_LLM_CPU`
 - `CRISPASR_FUNASR_LLM_LAYERS`
 - `CRISPASR_FUNASR_NAN_CHECK`
