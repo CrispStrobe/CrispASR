@@ -38,6 +38,27 @@ rows are now widened once and used for all columns, 2.1 times as fast from a few
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
 
+## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
+
+The headers of the 127 `q4_k` files in the registry were read for their tensor types. In 17 at least a tenth of the
+weights is `Q4_0`, because their rows do not fit the 256 values of a K-quant. In Moonshine it is 84 to 94%: its rows are
+288, 320 or 416 long. Word error rate on the first 150 clips of FLEURS' dev sets:
+
+| | full (F32 or F16) | published Q4_K | Q8_0 |
+|---|---:|---:|---:|
+| tiny, English | 13.0 % | 18.2 % | 13.0 % |
+| base, English | 10.5 % | 11.9 % | 10.3 % |
+| streaming tiny, English | 13.4 % | 16.8 % | 13.0 % |
+| tiny, German (fidoriel) | 25.7 % | 28.3 % | 25.8 % |
+| base, German (fidoriel) | 18.1 % | 19.1 % | 18.1 % |
+
+- The loss is spread over many clips (tiny: 70 worse, 19 better). Only for German base could it be chance. Both types
+  take the same time on a CPU. Q5_0 comes close to Q8_0, but English base looped in three clips.
+- `-m auto` for `moonshine` now fetches the published Q8_0 (33 instead of 20 MB). The streaming and German entries still
+  point to the Q4_K, as there is no other small file on Hugging Face yet.
+- `crispasr-quantize ... q4_k` stores such rows in Q8_0 for both Moonshine architectures; `q4_0` still means Q4_0.
+- Not measured: dattazigzag's German tiny (same shape), CREPE, TabCNN, Mini-Omni2, Ark-TTS, Breeze-TTS 2.
+
 ## 2026-12-26 — Sidon on a CPU: attention and depthwise convolutions without copies
 
 60 s of audio, Q8_0, 4 vCPUs with AVX-512 and AMX: 27.6 -> 19.8 s, 2087 -> ~910 MB. MT-Sidon, one pass for two speakers over

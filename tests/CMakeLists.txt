@@ -8131,6 +8131,10 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-scnet-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(scnet-quant-policy PROPERTIES LABELS "unit;scnet" TIMEOUT 120)
+    add_test(NAME moonshine-quant-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-moonshine-quant-policy.py
+            $<TARGET_FILE:crispasr-quantize>)
+    set_tests_properties(moonshine-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface

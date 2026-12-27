@@ -23,10 +23,10 @@ GGUF conversions and quantisations of [`UsefulSensors/moonshine-tiny`](https://h
 | File | Quant | Size | Notes |
 |---|---|---|---|
 | `moonshine-tiny.gguf` | F32 | 104 MB | Full precision |
-| `moonshine-tiny-q8_0.gguf` | Q8_0 | 33 MB | High quality |
-| `moonshine-tiny-q4_k.gguf` | Q4_K | 21 MB | Best size/quality tradeoff |
+| `moonshine-tiny-q8_0.gguf` | Q8_0 | 33 MB | Recommended: as accurate as F32 |
+| `moonshine-tiny-q4_k.gguf` | Q4_K | 21 MB | Smallest; more errors, no faster |
 
-All variants produce correct transcription on test audio.
+Word error rate on 150 clips of FLEURS (English): F32 13.0 %, Q8_0 13.0 %, Q4_K 18.2 %.
 
 ## Model details
 
@@ -41,6 +41,6 @@ All variants produce correct transcription on test audio.
 ## Usage with CrispASR
 
 ```bash
-./build/bin/crispasr -m moonshine-tiny-q4_k.gguf -f audio.wav
-./build/bin/crispasr --backend moonshine -m moonshine-tiny-q4_k.gguf -f audio.wav -osrt
+./build/bin/crispasr -m moonshine-tiny-q8_0.gguf -f audio.wav
+./build/bin/crispasr --backend moonshine -m moonshine-tiny-q8_0.gguf -f audio.wav -osrt
 ```
