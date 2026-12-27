@@ -406,6 +406,41 @@ second, the limit of the machine.
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
 
+## 2026-12-27 — Chatterbox did not find the second file next to the model; Turbo and Qwen3-TTS CustomVoice read back
+
+`-m folder/chatterbox-turbo-t3-q8_0.gguf` stopped with "failed to load S3Gen" although `chatterbox-turbo-s3gen-q8_0.gguf` lay in the
+same folder: the backend only looked for the F16 file there, while the shared code had seen the Q8_0 one and downloaded
+nothing. The same for Nano and the base model, whose `v3` file was unknown and lost to an older one in the cache. The name in
+the registry now comes first, and a unit test compares the two.
+
+| Read back with Parakeet v3 | errors |
+|---|---:|
+| Chatterbox Turbo Q8_0, English, 2 seeds | 0 of 220 words |
+| Qwen3-TTS CustomVoice 0.6B Q8_0, English | 2 of 110 |
+| the same, German | 0 of 102 |
+
+CustomVoice also said one sentence with each of its nine speakers, and one in zh, ja, ko, fr and es, with Qwen3-ASR as the listener: 17 of
+19 takes right, one syllable wrong in Japanese and one letter in Spanish. "Dr.", "Mrs.", prices and times are read right by Turbo and Nano;
+"Main St." becomes "Main Saint".
+
+VoiceDesign 1.7B Q8_0 said five sentences in English, German and Chinese right, and the voice follows the description: a median pitch of
+84 and 116 Hz for the men, 216 to 304 Hz for the women. Not read back: the Finnish and Arabic models, Kartoffelbox, CustomVoice 1.7B.
+
+## 2026-12-27 — The read-back check gives the recognizer some silence; Ark-TTS is fine in Q4_K
+
+All 6 errors of Ark-TTS in 440 English words were an extra word at the end of a clip. Qwen3-ASR hears none of them: Parakeet
+v3 makes them up when the audio ends with the last word. `tools/tts_asr_roundtrip.py` now puts half a second of silence
+before the clip and a second behind it, in a copy for the recognizer only.
+
+| Ark-TTS, errors | Q4_K | Q8_0 |
+|---|---:|---:|
+| English, 2 seeds, 220 words, clip as it is | 3 | 3 |
+| the same clips with silence | 0 | 0 |
+| German, 1 seed, 102 words, with the check as it was | 1 | 2 |
+
+"Q4_K" is a misnomer here, too: 166 of the 235 MB of quantized weights are Q4_0, because the rows of 896 fit no K-quant. Unlike
+with VibeVoice and Moonshine it cannot be heard, so the default stays.
+
 ## 2026-12-27 — The runner queue: less compiling, the same tests
 
 From noon of 26 December to the afternoon of the 27th the finished jobs of this repository took 4,509 runner minutes. A
@@ -418,12 +453,19 @@ job waited 49 minutes for a Linux runner (median).
 | `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
 | Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
+| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
+| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
 
 `build.yml` alone was 36 % of the runner time, although it only runs for a new ggml.
 
 - No test was removed. In the extended sweep ten backends share a build. One that fails or takes longer than 40 minutes
   does not stop the others, and the log names it. Parler keeps a job of its own, because it needs another build.
 - The unit tests ran twice with four at a time here, 2,751 without a failure.
+- Runners have different CPUs. What `-march=native` means was part of every key, so a cache from one CPU was worthless on
+  the next, although 17 of 1,266 files use the flag. `tools/ci-ccache.sh` asks the compiler for those files only.
+- `build-wasm.sh` set a cache directory of its own, so the restored one was never read. It would not have helped: the
+  Emscripten SDK lies in a random directory, and its headers are named with the full path. `tools/ci-emsdk-path.sh` moves it.
+- The keys are new, so every job compiles everything once more until `main` has saved its caches.
 - The Ruby cache missed because of absolute paths: the gem is installed in a temporary directory. `CCACHE_BASEDIR` makes
   them relative.
 
@@ -451,7 +493,10 @@ kept from a mean confidence of 0.70 on. Session API, command line and server sha
   that would win back only 11 snippets here.
 - Parakeet v2 hardly has the problem: 1 of 108 snippets, not won back. In 60 recordings without speech it gets one
   "Mm-hmm" added; the first pass writes something for 14 of 72 noises by itself.
-- Not covered: the live stream of the C ABI, and a lost first word when the rest of the sentence is there.
+- The live stream of the C ABI hears its window again at the end, and once when text gives way to nothing. In running
+  speech 1 of 202 windows of 8 s came back empty; for a short command the last window is the only one. A silence costs
+  nothing extra.
+- Not covered: a lost first word when the rest of the sentence is there.
 
 ## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
 

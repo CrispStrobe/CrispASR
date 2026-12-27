@@ -8,20 +8,20 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   MioTTS says "twenty dollars" right in 7 of 8 seeds, so losing it was chance. Piper says
   "$20" as "dollar twenty", as the original does.
 - [ ] **TRB02 — Backends nobody has read back yet (P1).** Done for VoxCPM2, CosyVoice3 and
-  CSM (HISTORY). IndexTTS and Confucius4 only clone, so somebody who may declare the
-  rights to a voice has to run them; OmniVoice needs its licence accepted.
+  CSM, Chatterbox Turbo, Qwen3-TTS CustomVoice and VoiceDesign (HISTORY). IndexTTS and
+  Confucius4 only clone, so somebody who may declare the rights to a voice has to run them; OmniVoice needs
+  its licence accepted.
 - [x] **TRB05 — LFM2-Audio (P1).** Speech and recognition, English and Japanese (HISTORY,
   27 December).
 - [x] **TRB06 — Text split without merges (P1).** VibeVoice and KugelAudio (HISTORY, 27 December).
 - [x] **TRB07 — Parakeet v3 returns nothing for a clear recording (P1).** The original does
-  the same; an empty clip is now heard twice (HISTORY, 27 December). Left: the live
-  stream of the C ABI (`crispasr_stream_open`) still decodes once, and the first word can
-  be lost when the rest is there.
+  the same; an empty clip is now heard twice (HISTORY, 27 December). Left: the first
+  word can be lost when the rest is there (none in 50 English FLEURS clips, 1 to 3 in 50 German).
 - [ ] **TRB08 — KugelAudio Q4_K on a GPU (P2).** Good on a CPU. If it is on a GPU as well, it
   should replace the F16 default of 17.3 GB. Needs a GPU.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
-  Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Left: Ark-TTS (a third of the
-  weights), Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
+  Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Ark-TTS reads back as well
+  with Q4_K as with Q8_0. Left: Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
   Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
@@ -34,7 +34,8 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   three, every test step kept, green on `af13e38c9`.
 
 - [x] **CI05 — Compiling the same thing twice (P1, 27 December).** The extended sweep,
-  `build.yml` and the Ruby bindings (HISTORY). Read the first times of all three; the
+  `build.yml`, the Ruby bindings, the cache keys of all Linux jobs and WebAssembly
+  (HISTORY). Read the first times and hit rates once `main` has saved its caches; the
   first extended sweep after the merge has to report all 142 backends.
 
 ### Cohere overlap integration with #783 (2026-12-26, Codex)
