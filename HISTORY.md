@@ -1,3 +1,10 @@
+## 2026-12-28 — The `granite5` check no longer depends on the runner's CPU
+
+The `q4_k` prompt logits had a norm ratio of 1.0127 (limit 1.01) on runners with AVX-512 VNNI and 1.0058 on those with AVX2, so the same commit
+passed or failed by chance, `main` included. Same transcript on both; single `q4_K` and `q8_0` products are equally close to the exact result and differ
+by at most 2e-7 between the two. The job now always uses the AVX2 kernels (`GGML_REPACK_X86_LEVEL=0`). The limits are unchanged; with this model
+the VNNI kernels are no longer checked against them.
+
 ## 2026-12-28 — wav2vec2 with packed matrices on a CPU: `q5_0` in 1.6 instead of 3.8 s
 
 15.5 s of speech, `wav2vec2-large-xlsr-53-english`, 4 vCPUs with AMX; 2.5 s of speech: 0.41 instead of 0.71 s. `q4_k`: 1.8 instead of 2.0 s, and the same

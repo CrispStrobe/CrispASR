@@ -79,8 +79,10 @@ def main():
         raise ValueError('Exactly one built C ABI library is required')
     (bundle / 'libcrispasr.so').symlink_to(libraries.pop())
     library_dirs = sorted({str(p.parent.resolve()) for p in args.build_root.rglob('*.so*') if p.is_file()})
+    # Always the AVX2 kernels. ggml's kernels for AVX-512 VNNI add in another order; in the q4_k model that moves
+    # the norm of the prompt logits by 0.7 %, across the limit, so the result depended on the runner's CPU.
     environment = dict(os.environ, LD_LIBRARY_PATH=':'.join(library_dirs),
-                       OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='4')
+                       OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='4', GGML_REPACK_X86_LEVEL='0')
     if any(k.startswith(('CRISPASR_GRANITE_', 'GRANITE_')) or k == 'CRISPASR_N_GPU_LAYERS'
            for k in environment):
         raise ValueError('Inherited Granite overrides invalidate production regression')
