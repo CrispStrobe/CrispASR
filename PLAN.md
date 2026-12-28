@@ -6,7 +6,8 @@
   CPU request before the native and Dart checks. The
   [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
   has ready private inputs. Kaggle blocked submission at five concurrent
-  CPU batch sessions. Submit that worker when a slot opens. The reader’s
+  CPU batch sessions. One [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+  is queued to check the full CLI and Folio integration. The reader’s
   word-details panel still requires useful real suggestions.
 - Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
   provenance-gated training recipe. The
