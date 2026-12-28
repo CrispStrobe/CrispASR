@@ -107,8 +107,9 @@ struct wav2vec2_model {
     std::vector<std::string> vocab; // id → token string (e.g. "a", "|", "<pad>")
 
     ggml_context* ctx = nullptr;
-    ggml_backend_buffer_t buf = nullptr; // backend buffer (core_gguf)
-    ggml_backend_t backend = nullptr;    // backend that owns buf
+    ggml_backend_buffer_t buf = nullptr;       // backend buffer (core_gguf)
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed, if some are
+    ggml_backend_t backend = nullptr;          // backend that owns buf
     std::map<std::string, ggml_tensor*> tensors;
 
     // CPU dequantization cache for GPU-resident weights, keyed by tensor
@@ -134,6 +135,8 @@ struct wav2vec2_model {
     // frees the buffer and then unmaps that region.
     ~wav2vec2_model() noexcept {
         core_gguf::release_weight_buffer(buf);
+        if (buf_plain)
+            core_gguf::release_weight_buffer(buf_plain);
         if (ctx)
             ggml_free(ctx);
         if (backend)

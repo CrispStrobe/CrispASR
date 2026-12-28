@@ -1,3 +1,8 @@
+## 2026-12-28 — wav2vec2 with packed matrices on a CPU: `q5_0` in 1.6 instead of 3.8 s
+
+15.5 s of speech, `wav2vec2-large-xlsr-53-english`, 4 vCPUs with AMX; 2.5 s of speech: 0.41 instead of 0.71 s. `q4_k`: 1.8 instead of 2.0 s, and the same
+as before for 2.5 s. Same texts. The path of the next entry; HuBERT and data2vec load the same way.
+
 ## 2026-12-28 — Q5 files of Cohere Transcribe, Parakeet, Canary and the CTC aligner: half the time on a CPU
 
 As in Whisper (next entry), the `q5_0` and `q5_1` matrices become Q8_0 while loading, now in the shared loader. Canary and the aligner had no packed
