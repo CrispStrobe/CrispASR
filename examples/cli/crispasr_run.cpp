@@ -1832,7 +1832,12 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             // real language code (e.g. canary embeds "<|en|>" directly), causing
             // empty/garbage transcripts. Fall back to "en" — the safest default
             // when LID is unavailable. The user can override with `-l <code>`.
-            if (params.language == "auto") {
+            // Models that take no language as well keep "auto".
+            if (params.language == "auto" && backend.language_optional()) {
+                if (!params.no_prints)
+                    fprintf(stderr, "crispasr: LID failed and no -l was set — %s goes by the audio alone\n",
+                            backend.name());
+            } else if (params.language == "auto") {
                 if (!params.no_prints) {
                     fprintf(stderr, "crispasr: LID failed and no -l was set — "
                                     "defaulting to 'en'. Pass `-l <code>` to override.\n");

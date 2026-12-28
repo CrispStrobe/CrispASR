@@ -25,6 +25,8 @@ public:
 
     const char* name() const override { return "jais-asr"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override { return CAP_AUTO_DOWNLOAD | CAP_PUNCTUATION_NATIVE | CAP_BEAM_SEARCH; }
 
     bool init(const whisper_params& p) override {

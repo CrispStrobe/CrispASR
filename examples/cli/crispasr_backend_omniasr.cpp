@@ -21,6 +21,8 @@ public:
     ~OmniasrBackend() override { OmniasrBackend::shutdown(); }
 
     const char* name() const override { return "omniasr"; }
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         // Beam-search applies only to the LLM variant; the matrix lists it
         // there. CTC variant ignores beam_size at the decode layer.

@@ -23,6 +23,8 @@ public:
 
     const char* name() const override { return "dolphin"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override { return CAP_AUTO_DOWNLOAD | CAP_BEAM_SEARCH | CAP_PUNCTUATION_NATIVE; }
 
     bool init(const whisper_params& p) override {

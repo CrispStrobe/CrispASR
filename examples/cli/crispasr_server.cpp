@@ -842,6 +842,10 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
                         fprintf(stderr, "crispasr-server: LID input = %.2fs speech from %zu VAD slice(s)\n",
                                 (double)lid_n_samples / 16000.0, slices.size());
                 }
+            } else if (rp.language == "auto" && backend->language_optional()) {
+                if (!rp.no_prints)
+                    fprintf(stderr, "crispasr-server: LID failed and no -l was set — %s goes by the audio alone\n",
+                            backend->name());
             } else if (rp.language == "auto") {
                 if (!rp.no_prints) {
                     fprintf(stderr, "crispasr-server: LID failed and no -l was set — "

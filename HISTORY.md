@@ -1,3 +1,26 @@
+## 2026-12-28 — Languages that did not reach the model: Nemotron, Fun-ASR, SenseVoice, Dolphin, LFM2-Audio
+
+- **C API and bindings:** the language of a call wins over that of the session, and both reach every one of these models. Before, Nemotron
+  and LFM2-Audio got only that of a call, Fun-ASR, SenseVoice and Dolphin only that of the session. Nemotron without a language was
+  told English, and kept the language of the last call. It detects the language itself now, as in
+  streaming. SenseVoice, Dolphin and LFM2-Audio were changed the same way, but not measured.
+
+  Nemotron 3.5 Q4_K, language set for the session, wrong characters in FLEURS (6 recordings in German, 4 in the others):
+
+  | | before | no language, now | the language, now |
+  |---|---:|---:|---:|
+  | German | 20.9 % | 1.8 % | 1.7 % |
+  | Russian | 100.0 % | 12.7 % | 8.3 % |
+  | Hindi | 99.4 % | 8.8 % | 3.1 % |
+
+- **CLI and server without `-l`:** if the model that identifies the language is not there, they named English to all others. Ark-ASR,
+  Dolphin, Fun-ASR, Granite, Higgs-STT, Jais, MOSS-Audio, Nemotron and OmniASR go by the audio alone now (`language_optional()`).
+- **Fun-ASR MLT Nano Q4_K:** the published file lacks `funasr.use_low_frame_rate`, so the program took the value of the other model and
+  dropped most of the audio's frames. It goes by the name in the file now: Arabic 48.5 -> 9.8 %, Korean 22.3 -> 3.7 %, Japanese
+  5.0 -> 4.3 % (8 recordings each).
+- **Fun-ASR** gets the name of the language in Chinese, as the original asks for, instead of a code. Mostly the same text; with "hi" one
+  recording of eight had ended in numbers without end. Greek comes out in Latin letters most of the time, in the original as well.
+
 ## 2026-12-28 — OmniASR LLM is told the right language
 
 It was told "English" for every recording, whatever `-l` said: converted files have placeholders instead of the names of the languages, or

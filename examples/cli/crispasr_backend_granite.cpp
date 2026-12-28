@@ -65,6 +65,8 @@ public:
 
     const char* name() const override { return "granite"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         return CAP_TIMESTAMPS_CTC | CAP_WORD_TIMESTAMPS | CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE | CAP_PUNCTUATION_TOGGLE |
                CAP_FLASH_ATTN | CAP_TOKEN_CONFIDENCE | CAP_TRANSLATE | CAP_SRC_TGT_LANGUAGE | CAP_DIARIZE |

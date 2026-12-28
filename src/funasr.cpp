@@ -37,6 +37,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 #include <vector>
@@ -151,7 +152,7 @@ struct funasr_hparams {
     // training flag. Fun-ASR-Nano-2512 sets it to true (23/183 frames on
     // JFK); Fun-ASR-MLT-Nano-2512 omits it and the upstream default is
     // false (all 183 frames used). Read from the GGUF KV at load time;
-    // fall back to true for GGUFs that predate the KV.
+    // GGUFs that predate the KV are told apart by general.name.
     bool use_low_frame_rate = true;
 };
 
@@ -345,7 +346,7 @@ struct funasr_context {
     int bench_step_builds = 0;
 
     // Language hint from -l / set_language. Empty = default ("语音转写：").
-    // Non-empty = "语音转写成{language}：" matching upstream get_prompt().
+    // Non-empty = "语音转写成{language}：" matching upstream get_prompt(), the name in Chinese.
     std::string language;
 
     // Stage-capture state — set by funasr_extract_stage to request a
@@ -436,7 +437,8 @@ static bool funasr_load_model(funasr_model& model, funasr_vocab& vocab, const ch
         // keep the struct default of 8 until all published GGUFs are rebuilt.
         hp.ada_ffn_inner = core_gguf::kv_u32(gctx, "funasr.ada_ffn_inner", hp.ada_ffn_inner);
         hp.ada_head_dim = hp.ada_d_out / hp.ada_n_heads;
-        hp.use_low_frame_rate = core_gguf::kv_bool(gctx, "funasr.use_low_frame_rate", hp.use_low_frame_rate);
+        const bool mlt = core_gguf::kv_str(gctx, "general.name", "").find("MLT") != std::string::npos;
+        hp.use_low_frame_rate = core_gguf::kv_bool(gctx, "funasr.use_low_frame_rate", !mlt);
 
         hp.llm_n_layers = core_gguf::kv_u32(gctx, "funasr.llm.n_layers", hp.llm_n_layers);
         hp.llm_d_model = core_gguf::kv_u32(gctx, "funasr.llm.d_model", hp.llm_d_model);
@@ -2418,10 +2420,30 @@ extern "C" void funasr_set_max_new_tokens(funasr_context* ctx, int n) {
         ctx->max_new_tokens = n;
 }
 
+// The prompts name a language in Chinese, as in the model card. Not every language of the table is in every model.
+// Anything else goes into the prompt as it is, so a caller can give a name, too.
+static std::string funasr_language_name(const std::string& code) {
+    static const std::pair<const char*, const char*> names[] = {
+        {"zh", "中文"},         {"en", "英文"},     {"yue", "粤语"},    {"ja", "日文"},       {"ko", "韩文"},
+        {"vi", "越南语"},       {"id", "印尼语"},   {"th", "泰语"},     {"ms", "马来语"},     {"tl", "菲律宾语"},
+        {"fil", "菲律宾语"},    {"ar", "阿拉伯语"}, {"hi", "印地语"},   {"bg", "保加利亚语"}, {"hr", "克罗地亚语"},
+        {"cs", "捷克语"},       {"da", "丹麦语"},   {"nl", "荷兰语"},   {"et", "爱沙尼亚语"}, {"fi", "芬兰语"},
+        {"el", "希腊语"},       {"hu", "匈牙利语"}, {"ga", "爱尔兰语"}, {"lv", "拉脱维亚语"}, {"lt", "立陶宛语"},
+        {"mt", "马耳他语"},     {"pl", "波兰语"},   {"pt", "葡萄牙语"}, {"ro", "罗马尼亚语"}, {"sk", "斯洛伐克语"},
+        {"sl", "斯洛文尼亚语"}, {"sv", "瑞典语"},
+    };
+    if (code == "auto")
+        return "";
+    for (const auto& [iso, name] : names)
+        if (code == iso)
+            return name;
+    return code;
+}
+
 extern "C" void funasr_set_language(funasr_context* ctx, const char* lang) {
     if (!ctx)
         return;
-    ctx->language = (lang && *lang) ? lang : "";
+    ctx->language = funasr_language_name(lang ? lang : "");
 }
 
 extern "C" void funasr_free(funasr_context* ctx) {
