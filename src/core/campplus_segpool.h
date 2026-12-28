@@ -80,15 +80,23 @@ inline int n_segments(int T, int seg_len) {
     return (T + seg_len - 1) / seg_len;
 }
 
+// What a window of `n_in_seg` frames is divided by. n_in_seg == seg_len for every full segment, so only the tail differs.
+// The caller names its upstream; the environment variable forces kernel_size everywhere for A/B measurements.
+inline float divisor(int n_in_seg, int seg_len, tail_divisor tail) {
+    const char* lg = std::getenv("CRISPASR_CAMPP_LEGACY_SEGPOOL");
+    const bool legacy = lg && lg[0] && lg[0] != '0';
+    return (float)(legacy || tail == tail_divisor::kernel_size ? seg_len : n_in_seg);
+}
+
 // `in` is (C, T) row-major; `out` is (C, n_segments(T, seg_len)) row-major.
 inline void avg(const float* in, int C, int T, int seg_len, float* out,
                 tail_divisor tail = tail_divisor::window_width) {
     if (!in || !out || C <= 0 || T <= 0 || seg_len <= 0)
         return;
     const int n_seg = n_segments(T, seg_len);
-    // Read once per call, not per element.
-    const char* lg = std::getenv("CRISPASR_CAMPP_LEGACY_SEGPOOL");
-    const bool legacy = lg && lg[0] && lg[0] != '0';
+    // Asked once per call, not per element.
+    const float full = divisor(seg_len, seg_len, tail);
+    const float last = divisor(T - (n_seg - 1) * seg_len, seg_len, tail);
     for (int c = 0; c < C; c++) {
         const float* row = in + (size_t)c * (size_t)T;
         for (int s = 0; s < n_seg; s++) {
@@ -97,15 +105,26 @@ inline void avg(const float* in, int C, int T, int seg_len, float* out,
             float ss = 0.0f;
             for (int t = 0; t < n_in_seg; t++)
                 ss += row[t0 + t];
-            // Divide by the frames ACTUALLY in this window. n_in_seg ==
-            // seg_len for every full segment, so only the tail differs.
-            //
-            // The caller names its upstream; the env var forces kernel_size
-            // globally for A/B measurement.
-            const bool use_kernel = legacy || tail == tail_divisor::kernel_size;
-            const float divisor = use_kernel ? (float)seg_len : (float)n_in_seg;
-            out[(size_t)c * (size_t)n_seg + (size_t)s] = ss / divisor;
+            out[(size_t)c * (size_t)n_seg + (size_t)s] = ss / (s + 1 < n_seg ? full : last);
         }
+    }
+}
+
+// The same for `in` (T, C) and `out` (n_segments(T, seg_len), C), also row-major.
+inline void avg_frames(const float* in, int T, int C, int seg_len, float* out,
+                       tail_divisor tail = tail_divisor::window_width) {
+    if (!in || !out || C <= 0 || T <= 0 || seg_len <= 0)
+        return;
+    for (int s = 0, n_seg = n_segments(T, seg_len); s < n_seg; s++) {
+        const int t0 = s * seg_len, n = std::min(seg_len, T - t0);
+        float* sum = out + (size_t)s * (size_t)C;
+        std::fill(sum, sum + C, 0.0f);
+        for (int t = t0; t < t0 + n; t++)
+            for (int c = 0; c < C; c++)
+                sum[c] += in[(size_t)t * (size_t)C + (size_t)c];
+        const float d = divisor(n, seg_len, tail);
+        for (int c = 0; c < C; c++)
+            sum[c] /= d;
     }
 }
 

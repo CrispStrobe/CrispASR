@@ -359,3 +359,44 @@ TEST_CASE("Unquantized matrices become Q8_0 ones that multiply the same", "[unit
     ggml_free(ctx);
     ggml_backend_free(backend);
 }
+
+// The originals in a mapped file give their pages back. Whoever reads them again still gets the values.
+TEST_CASE("The originals of Q8_0 copies can still be read from the file", "[unit][weight-usage]") {
+    const char* path = "test-weight-usage-q8.gguf";
+    gguf_context* g = gguf_init_empty();
+    ggml_context* ctx = ggml_init({4 << 20, nullptr, false});
+    REQUIRE(ctx);
+    std::vector<ggml_tensor*> made;
+    for (const char* name : {"before", "converted", "after"}) {
+        ggml_tensor* t = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, 256, 300); // 150 KB: starts and ends inside a page
+        ggml_set_name(t, name);
+        std::vector<float> w((size_t)ggml_nelements(t));
+        for (size_t i = 0; i < w.size(); ++i)
+            w[i] = std::sin(0.37f * (float)i + (float)made.size());
+        ggml_fp32_to_fp16_row(w.data(), (ggml_fp16_t*)t->data, (int64_t)w.size());
+        gguf_add_tensor(g, t);
+        made.push_back(t);
+    }
+    REQUIRE(gguf_write_to_file(g, path, false));
+    gguf_free(g);
+
+    ggml_backend_t backend = ggml_backend_cpu_init();
+    REQUIRE(backend);
+    core_gguf::WeightLoad file;
+    REQUIRE(core_gguf::load_weights(path, backend, "q8", file));
+    ggml_tensor* slot = file.tensors.at("converted");
+    ggml_context* q8_ctx = nullptr;
+    ggml_backend_buffer_t q8_buf = nullptr;
+    CHECK(core_gguf::quantize_matrices_q8({&slot}, backend, false, 2, q8_ctx, q8_buf) == 1);
+    CHECK(slot != file.tensors.at("converted"));
+    for (const ggml_tensor* t : made) {
+        INFO(t->name);
+        CHECK(std::memcmp(file.tensors.at(t->name)->data, t->data, ggml_nbytes(t)) == 0);
+    }
+    ggml_backend_buffer_free(q8_buf);
+    ggml_free(q8_ctx);
+    core_gguf::free_weights(file);
+    ggml_backend_free(backend);
+    ggml_free(ctx);
+    std::remove(path);
+}

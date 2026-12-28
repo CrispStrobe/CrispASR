@@ -24,6 +24,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "core/packed_linear.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -2364,18 +2365,15 @@ static std::vector<float> build_prefill_embeds(chatterbox_context* c, const std:
             }
         };
 
-        // Matrix multiply: out[M,N] = W[M,K] × in[K,N] + bias[M]
-        auto matmul_bias = [](const float* W, const float* in, const float* bias, float* out, int M, int K, int N) {
-            for (int n = 0; n < N; n++) {
-                for (int m = 0; m < M; m++) {
-                    float sum = bias ? bias[m] : 0.0f;
-                    for (int k = 0; k < K; k++) {
-                        sum += W[m * K + k] * in[n * K + k];
-                    }
-                    out[n * M + m] = sum;
-                }
-            }
+        // out[n] = W[D,D] x in[n] + bias, with the bits of the plain loop. The output projection is used twice.
+        auto project = [&](const core_packed_linear::PackedLinear& W, const float* in, float* out, int n) {
+            core_packed_linear::run(W, in, (size_t)D, n, out, (size_t)D, c->n_threads);
         };
+        core_packed_linear::PackedLinear q_lin, k_lin, v_lin, o_lin;
+        q_lin.reset(qw.data(), qb.data(), D, D);
+        k_lin.reset(kw.data(), kb.data(), D, D);
+        v_lin.reset(vw.data(), vb.data(), D, D);
+        o_lin.reset(ow.data(), ob.data(), D, D);
 
         // Multi-head attention: Q(n_q, D) × K(n_kv, D)^T → softmax → × V(n_kv, D) → O
         auto mha = [&](const float* Q_in, int n_q_len, const float* KV_in, int n_kv_len, float* out_buf) {
@@ -2389,9 +2387,9 @@ static std::vector<float> build_prefill_embeds(chatterbox_context* c, const std:
             for (int i = 0; i < n_kv_len; i++)
                 layer_norm(&KV_in[i * D], &KV_norm[i * D], D);
 
-            matmul_bias(qw.data(), Q_norm.data(), qb.data(), Q_proj.data(), D, D, n_q_len);
-            matmul_bias(kw.data(), KV_norm.data(), kb.data(), K_proj.data(), D, D, n_kv_len);
-            matmul_bias(vw.data(), KV_norm.data(), vb.data(), V_proj.data(), D, D, n_kv_len);
+            project(q_lin, Q_norm.data(), Q_proj.data(), n_q_len);
+            project(k_lin, KV_norm.data(), K_proj.data(), n_kv_len);
+            project(v_lin, KV_norm.data(), V_proj.data(), n_kv_len);
 
             float scale = 1.0f / std::sqrt((float)hd);
 
@@ -2421,19 +2419,18 @@ static std::vector<float> build_prefill_embeds(chatterbox_context* c, const std:
                     for (int ki = 0; ki < n_kv_len; ki++)
                         scores[ki] /= sum_exp;
                     // Attention × V
-                    for (int d = 0; d < hd; d++) {
-                        float val = 0.0f;
-                        for (int ki = 0; ki < n_kv_len; ki++) {
-                            val += scores[ki] * V_proj[ki * D + h * hd + d];
-                        }
-                        attn_out[qi * D + h * hd + d] = val;
+                    float* val = &attn_out[qi * D + h * hd];
+                    for (int ki = 0; ki < n_kv_len; ki++) {
+                        const float* v = &V_proj[ki * D + h * hd];
+                        for (int d = 0; d < hd; d++)
+                            val[d] += scores[ki] * v[d];
                     }
                 }
             }
 
             // Output projection + residual
             std::vector<float> proj(n_q_len * D);
-            matmul_bias(ow.data(), attn_out.data(), ob.data(), proj.data(), D, D, n_q_len);
+            project(o_lin, attn_out.data(), proj.data(), n_q_len);
             for (int i = 0; i < n_q_len * D; i++) {
                 out_buf[i] = Q_in[i] + proj[i];
             }
@@ -4436,7 +4433,8 @@ extern "C" int chatterbox_set_voice_from_wav(struct chatterbox_context* ctx, con
 
     // VE — 256-d speaker embedding from the 16 kHz audio.
     float emb[256];
-    if (!chatterbox_ve::compute_speaker_emb(ctx->ve, ctx->sched, ctx->compute_meta, pcm_16k, n_16k, emb)) {
+    if (!chatterbox_ve::compute_speaker_emb(ctx->ve, ctx->sched, ctx->compute_meta, pcm_16k, n_16k, emb,
+                                            ctx->n_threads)) {
         fprintf(stderr, "chatterbox: VoiceEncoder forward failed for '%s'\n", wav_path);
         return -1;
     }
@@ -4711,8 +4709,8 @@ extern "C" float* chatterbox_dump_ve_partial_emb(struct chatterbox_context* ctx,
         return nullptr;
     }
     int n_partials = 0;
-    auto embs =
-        chatterbox_ve::compute_partial_embeds(ctx->ve, ctx->sched, ctx->compute_meta, mel.data(), T, n_partials);
+    auto embs = chatterbox_ve::compute_partial_embeds(ctx->ve, ctx->sched, ctx->compute_meta, mel.data(), T, n_partials,
+                                                      ctx->n_threads);
     if (embs.empty() || n_partials <= 0) {
         *out_n_partials = 0;
         return nullptr;
@@ -4731,7 +4729,8 @@ extern "C" float* chatterbox_dump_ve_speaker_emb(struct chatterbox_context* ctx,
     float* r = (float*)std::malloc(256 * sizeof(float));
     if (!r)
         return nullptr;
-    if (!chatterbox_ve::compute_speaker_emb(ctx->ve, ctx->sched, ctx->compute_meta, pcm_16k, n_samples, r)) {
+    if (!chatterbox_ve::compute_speaker_emb(ctx->ve, ctx->sched, ctx->compute_meta, pcm_16k, n_samples, r,
+                                            ctx->n_threads)) {
         std::free(r);
         return nullptr;
     }

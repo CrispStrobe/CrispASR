@@ -21,8 +21,10 @@ static bool emulated_support(ggml_backend_dev_t, const ggml_tensor* op) {
     return legacy_support ? op->src[0]->ne[1] % 128 == 0 : ggml_cuda_ssm_conv_supported(op);
 }
 
+// Any channel count since #800 (the kernels skip the channels past the last one); widths as dispatched.
 static bool expected_support(int k, int channels) {
-    return channels % 128 == 0 && (k == 2 || k == 3 || k == 4 || k == 5 || k == 7 || k == 9 || k == 15);
+    (void)channels;
+    return k == 2 || k == 3 || k == 4 || k == 5 || k == 7 || k == 9 || k == 15;
 }
 
 static bool run_case(ggml_backend_t preferred, ggml_backend_t cpu, int k, int channels, int tokens) {

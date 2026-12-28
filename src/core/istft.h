@@ -122,8 +122,8 @@ public:
         std::vector<double> in, out, leg;
     };
 
-    // Spectrum bins 0 .. N/2 to N real samples.
-    void run(const float* spec_re, const float* spec_im, float* out, scratch& s) const {
+    // Spectrum bins 0 .. N/2 to N real samples, both float or double.
+    template <class In, class Out> void run(const In* spec_re, const In* spec_im, Out* out, scratch& s) const {
         s.in.assign((size_t)2 * n_, 0.0);
         s.out.resize((size_t)2 * n_);
         s.leg.resize((size_t)2 * (factors_.empty() ? 1 : factors_.back()));
@@ -138,7 +138,7 @@ public:
         transform(s.in.data(), s.out.data(), n_, 1, 0, s.leg.data());
         const double inv_n = 1.0 / n_;
         for (int i = 0; i < n_; i++)
-            out[i] = (float)(s.out[2 * i] * inv_n);
+            out[i] = (Out)(s.out[2 * i] * inv_n);
     }
 
 private:

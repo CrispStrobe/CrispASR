@@ -3,9 +3,14 @@
 - The [reader controls](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
   pin three Qaṭr al-nadā passages, eight Nahw speech prompts, and four
   grammar fixtures. The pinned Prose export ran. Colab refused the refreshed
-  CPU request before the native and Dart checks. Use the same controls when
-  CPU capacity returns, and require useful real suggestions before extending
-  the reader’s word-details panel.
+  CPU request before the native and Dart checks. The
+  [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
+  has ready private inputs. Kaggle blocked submission at five concurrent
+  CPU batch sessions. The [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+  passed native validation and five Folio Dart tests. Its Folio CLI smoke
+  stopped at a missing shared-library build target. The nine suggestions
+  produced one measured correction and one regression. Hold the reader
+  panel for a demonstrated benefit on reviewed passages.
 - Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
   provenance-gated training recipe. The
   [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
@@ -276,8 +281,9 @@ In this order. Other lanes stay with the sessions that hold them.
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
   is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
   Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Parakeet's
-  memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Open: the same for Sidon
-  (`sidon_resolve_max_frames`; a change moves the output, so listen to long audio first). **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
+  memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Sidon
+  keeps its limit of 80 s per pass (`sidon_resolve_max_frames`), although it needs less memory now: its quality drops on
+  longer input. **DoD:** time and peak memory at 11, 60 and 300 s before and after, texts compared.
 - [ ] **CPU05 — Hand-written CPU code that is fast on Macs only: the rest.** `core/cpu_gemm.h` and
   `core/cpu_conv1d_op.h` are in HTDemucs, Piper, MeloTTS, OpenVoice 2, F5-TTS, Silero LID, Kokoro and
   `core/hifigan.h`, MeanVC 2, Mel-Band RoFormer, the DAC decoders, TADA's codec, RVC, IndexTTS, dots.tts, Pocket TTS,
@@ -287,13 +293,16 @@ In this order. Other lanes stay with the sessions that hold them.
   packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. KugelAudio: done in PR 794 (HISTORY).
   TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
-  HTDemucs, Dolphin and X-ASR are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
+  HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
+  Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
+  fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. Other loops that
+  run many small graphs (one per token or frame) can use `core/thread_team.h` the same way; find them by timing with one core busy.
   **DoD:** time before and after, samples compared, for each.
-- [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
-  below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
-  slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of
-  3.5 s, with the same samples. A small change to `ggml_graph_compute_thread()` in the ggml fork; tested locally, not pushed.
-  **DoD:** in the fork with a test, pin moved, times of three models.
+- [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
+  MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
+  so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
+  may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
+- [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams
   (Ark-ASR, FunASR, Gemma 4, GLM-ASR, Granite, Higgs, Jais, MOSS-Audio, MOSS-Transcribe,

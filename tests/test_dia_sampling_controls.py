@@ -61,7 +61,7 @@ struct whisper_params {
     int n_threads=4,max_new_tokens=512,tts_top_k=-1;
     bool no_prints=true,max_new_tokens_explicit=false,auto_download=false;
     uint64_t seed=42;
-    float temperature=0,tts_top_p=-1;
+    float temperature=0,tts_top_p=-1,tts_repetition_penalty=-1;
     std::string model="/nonexistent/dia.gguf",tts_codec_model="auto",backend="dia",cache_dir,tts_codec_quant;
 };
 struct crispasr_segment {};

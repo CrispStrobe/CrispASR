@@ -16,6 +16,7 @@ struct Case {
     int Kw, Kh, C_in, C_out, stride, pad, W, H, N;
     ggml_type type;
     bool bias;
+    int stride_h = 0; // 0: `stride`
 };
 
 static float worst = 0;
@@ -43,7 +44,7 @@ static void run(ggml_backend_t backend, const Case& c) {
     core_cpu_conv2d::PackedConv2d conv;
     const bool tiles =
         core_cpu_conv1d::resolve_isa(core_cpu_conv1d::best_isa(), c.C_out) != core_cpu_conv1d::Isa::scalar;
-    if (conv.pack(w, c.bias ? b : nullptr, c.stride, c.pad) != tiles || conv.valid() != tiles) {
+    if (conv.pack(w, c.bias ? b : nullptr, c.stride, c.pad, c.stride_h) != tiles || conv.valid() != tiles) {
         std::printf("FAIL pack() with %d channels\n", c.C_out);
         std::exit(1);
     }
@@ -51,7 +52,7 @@ static void run(ggml_backend_t backend, const Case& c) {
         ggml_context* g2 = ggml_init({1 << 20, nullptr, true});
         ggml_tensor* got = core_cpu_conv2d::conv2d(g2, x, conv);
         ggml_tensor* want = ggml_cont(g2, ggml_permute(g2, x, 2, 0, 1, 3)); // (W, H, C, N)
-        want = ggml_conv_2d(g2, w, want, c.stride, c.stride, c.pad, c.pad, 1, 1);
+        want = ggml_conv_2d(g2, w, want, c.stride, c.stride_h ? c.stride_h : c.stride, c.pad, c.pad, 1, 1);
         if (c.bias)
             want = ggml_add(g2, want, ggml_reshape_4d(g2, b, 1, 1, c.C_out, 1));
         want = ggml_cont(g2, ggml_permute(g2, want, 1, 2, 0, 3));
@@ -67,8 +68,8 @@ static void run(ggml_backend_t backend, const Case& c) {
         }
         worst = std::max(worst, error / largest);
         if (!(error / largest < 1e-5f)) {
-            std::printf("FAIL %dx%d %d->%d stride %d pad %d, %dx%dx%d: %g\n", c.Kw, c.Kh, c.C_in, c.C_out, c.stride,
-                        c.pad, c.W, c.H, c.N, error / largest);
+            std::printf("FAIL %dx%d %d->%d stride %d,%d pad %d, %dx%dx%d: %g\n", c.Kw, c.Kh, c.C_in, c.C_out, c.stride,
+                        c.stride_h, c.pad, c.W, c.H, c.N, error / largest);
             std::exit(1);
         }
         ggml_backend_buffer_free(buffer);
@@ -89,6 +90,8 @@ int main() {
                     run(backend, {3, 3, 16, 32, 2, 1, W, H, 3, type, true});
                     run(backend, {3, 3, 32, 64, 1, 1, W, H, 2, type, false});
                     run(backend, {1, 1, 32, 128, 2, 0, W, H, 2, type, true});
+                    run(backend, {3, 3, 32, 32, 1, 1, W, H, 2, type, true, 2});
+                    run(backend, {1, 1, 32, 16, 1, 0, W, H, 1, type, false, 2});
                     run(backend, {1, 1, 7, 8, 1, 0, W, H, 1, type, true});
                     run(backend, {5, 3, 8, 40, 1, 2, W, H, 1, type, true});
                     if (W >= 3 && H >= 3)

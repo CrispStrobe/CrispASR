@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/ggml_cpu_backend.h"
+#include "core/rnnt_cpu.h"
 #include "ggml-backend.h"
 #include "ggml.h"
 
@@ -183,6 +184,10 @@ struct Decoder {
     ggml_cgraph* jgf = nullptr;
     ggml_gallocr_t jalloc = nullptr;
     ggml_tensor *j_pe = nullptr, *j_pu = nullptr, *j_lg = nullptr;
+    // See decoder_use_cpu(). If set, decoder_predictor() and decoder_joint() compute with these packed weights instead of the graphs.
+    std::shared_ptr<const core_rnnt_cpu::Weights> cpu;
+    core_rnnt_cpu::Ahead ahead;
+    std::unique_ptr<core_parallel::ThreadTeam> team;
 
     Decoder() = default;
     Decoder(const Decoder&) = delete;
@@ -256,6 +261,13 @@ static inline bool decoder_init(Decoder& d, ggml_backend_t backend, ggml_tensor*
     return true;
 }
 
+// Compute with these weights from now on; null keeps the graphs.
+static inline void decoder_use_cpu(Decoder& d, std::shared_ptr<const core_rnnt_cpu::Weights> weights, int n_threads) {
+    d.cpu = std::move(weights);
+    d.team = d.cpu ? std::make_unique<core_parallel::ThreadTeam>(n_threads) : nullptr;
+    d.ahead.reset();
+}
+
 // Joint-network-only persistent graph, for predictors that are not LSTMs (the
 // Haas KDA predictor runs its own graph): decoder_joint() and
 // decoder_project_encoder() work, decoder_predictor() must not be called.
@@ -283,6 +295,12 @@ static inline bool decoder_init_joint(Decoder& d, ggml_backend_t backend, ggml_t
 // One predictor step on the persistent graph. Reads/writes CPU state; fills pred_out.
 static inline void decoder_predictor(Decoder& d, int token_id, std::vector<float>& h0, std::vector<float>& c0,
                                      std::vector<float>& h1, std::vector<float>& c1, std::vector<float>& pred_out) {
+    if (d.cpu) {
+        d.ahead.reset();
+        core_rnnt_cpu::predict(*d.cpu, *d.team, token_id, {&h0, &h1}, {&c0, &c1});
+        pred_out = d.has_l1 ? h1 : h0;
+        return;
+    }
     const size_t nb = (size_t)d.H * sizeof(float);
     int32_t tid = token_id;
     ggml_backend_tensor_set(d.p_tok, &tid, 0, sizeof(int32_t));
@@ -308,11 +326,25 @@ static inline void decoder_predictor(Decoder& d, int token_id, std::vector<float
 
 // One joint step on the persistent graph.
 static inline void decoder_joint(Decoder& d, const float* proj_e, const float* pred_u, std::vector<float>& logits) {
+    if (d.cpu) {
+        logits.resize(d.Vt);
+        core_rnnt_cpu::joint(*d.cpu, *d.team, proj_e, 1, pred_u, logits.data());
+        return;
+    }
     ggml_backend_tensor_set(d.j_pe, proj_e, 0, (size_t)d.Jh * sizeof(float));
     ggml_backend_tensor_set(d.j_pu, pred_u, 0, (size_t)d.H * sizeof(float));
     ggml_backend_graph_compute(d.backend, d.jgf);
     logits.resize(d.Vt);
     ggml_backend_tensor_get(d.j_lg, logits.data(), 0, (size_t)d.Vt * sizeof(float));
+}
+
+// Frame t of T projected frames, for greedy search: pred_u must be the output of the last decoder_predictor() call.
+static inline void decoder_joint_greedy(Decoder& d, const float* proj, int T, int t, const float* pred_u,
+                                        std::vector<float>& logits) {
+    if (!d.cpu)
+        return decoder_joint(d, proj + (size_t)t * d.Jh, pred_u, logits);
+    const float* from = d.ahead.at(*d.cpu, *d.team, proj, T, t, pred_u);
+    logits.assign(from, from + d.Vt);
 }
 
 // Project all encoder frames through the joint network's encoder branch in one

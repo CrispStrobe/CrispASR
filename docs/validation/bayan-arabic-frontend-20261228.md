@@ -227,3 +227,92 @@ The reader panel is gated on an actual useful suggestion, exact preservation
 of source and saved readings, and independent review of the compared
 passages. Use the existing vowel-provenance panel and explicit reading-choice
 action for that integration. No reader UI change was staged at this checkpoint.
+
+### Offline Kaggle CPU
+
+Colab listed two CPU sessions, down from two CPU sessions and one T4 in the
+earlier check. A single retry with the pinned reader payload still returned
+an allocation precondition failure before execution.
+
+The [Kaggle worker template](../../tools/validation/arabic_second_opinion_kaggle.py)
+uses the existing standalone diacritizer target and builds a thin dispatch
+around the exact candidate's CLI parser, inference, selector and JSON code.
+It runs the C++ contract executable, then scores both real models and the
+suggestion preview on the same reader controls. This covers the standalone
+native path. The full CrispEmbed entry point and CrispFolio Dart path still
+need separate runtime validation.
+
+A private task-specific input dataset was created and Kaggle reported it
+ready. It contains the six checked inputs and their attribution, with no
+cached compiler or shared tooling. The source archives embed these Git
+commits in their headers, and their SHA-256 digests are part of the worker.
+
+The thin dispatch and the candidate's exact `diacritize_cli.cpp` both
+passed a C++17 syntax-only check against the pinned archive. Compiling,
+linking, and running the selector remain part of the hosted job.
+
+| Archive | Commit | SHA-256 |
+|---|---|---|
+| CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
+| ggml build input | `1954f130d2ba20a40cd026b321edb61603b67906` | `c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169` |
+
+The kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
+with `Maximum batch CPU session count of 5 reached`. No version was
+queued by this submission. The standalone build and model tests remain
+unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
+configured account. The prepared single-file payload has SHA-256
+`e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
+Colab also refused one allocation for its high-memory CPU shape.
+
+When a CPU slot is available, submit the prepared script using the existing
+private dataset. To recreate the script, replace `READER_TEXT = None` and
+`CONTRACT_TEXT = None` in the worker template with the Python string
+representations of `arabic_reader_cases.py` and
+`arabic_second_opinion_remote.py` from this checkpoint. Run with internet,
+GPU and TPU disabled. Read `arabic-reader-native.json` only after a worker
+completes successfully. Independently validate the full CLI and Folio
+before adding the reader panel.
+
+### Single Ubuntu fallback
+
+The existing Heavy CPU workflow accepted one Ubuntu job on
+`codex/arabic-reader-cpu-20261228` at
+`1ca8d0d24464eaea0bf432919b29122054dcf58e`. It was queued at the
+09:06 UTC check on December 28. No runner step had started at that check.
+[GitHub Actions run 52262604042](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+
+The 25-minute script checks the exact CrispEmbed and CrispFolio candidate
+trees from the integration checkpoint. It builds the full CrispEmbed CLI
+and its contract test, checks the reader cases against the pinned weights,
+runs the focused Folio Dart tests, and checks Folio CLI baseline preservation
+if both prerequisites pass. The run writes `arabic-reader-validation.json`
+to its artifact. The existing training controls were outside this dispatch.
+
+The run completed on December 28 at 09:44 UTC. The pinned CrispEmbed full
+CLI built on Ubuntu. The C++ contract and both Python CLI tests passed.
+Folio's five Dart tests and all three targeted analyzer invocations passed.
+The [downloaded receipt](arabic-reader-ubuntu-52262604042.json) is byte-exact
+to the workflow artifact, with SHA-256
+`5fecd228963767231edb1fdc3eca0a169ebafc5ea259969237f3e7d77b4c0289`.
+
+| Method | Qaṭr premarked words preserved | Speech internal | Speech final | Grammar internal | Grammatical endings |
+|---|---:|---:|---:|---:|---:|
+| Ichkil Q8_0 | 50/50 | 74/78 | 20/22 | 10/12 | 4/4 |
+| CrispTashkeel Q8_0 | 50/50 | 56/78 | 16/22 | 10/12 | 1/4 |
+| Prose Unicode export | 4/50 | 76/78 | 18/22 | 8/12 | 1/4 |
+| Ichkil with all offered suggestions previewed | — | 75/78 | 19/22 | 10/12 | 4/4 |
+
+The selector offered one suggestion in Qaṭr, four in the grammar fixtures,
+and four in the speech prompts. The preview corrected one agreed internal
+position on Nahw row 6 and regressed one agreed final position on row 13.
+It made no measured change on the grammar fixtures. The four original CLI
+probes produced zero suggestions and kept their primary responses intact.
+This sample provides no net measured gain to justify adding the reader panel.
+
+The job concluded red because the Folio CLI smoke expected `libcrispembed.so`
+before the build had requested the `crispembed-shared` target. It stopped
+before invoking Folio. The [harness repair](https://github.com/CrispStrobe/CrispASR/commit/c289af8ddc899f0916d516f61ac5a5a08323be3c)
+builds the missing target and gives an explicit error if its file is absent.
+The local mock passed for target selection, missing-file handling, and
+passing the resolved library to Folio. A hosted run of the repaired smoke
+is pending. The completed model and Dart tests were reused for this receipt.

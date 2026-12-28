@@ -135,3 +135,21 @@ TEST_CASE("campplus seg_pool tolerates degenerate inputs", "[unit][tts][campplus
     for (float v : out)
         REQUIRE(close_to(v, -99.0f)); // untouched
 }
+
+TEST_CASE("campplus seg_pool gives the same for frames in rows", "[unit][tts][campplus][segpool]") {
+    const int C = 5, k = 100;
+    for (const int T : {1, 99, 100, 101, 251}) {
+        const int n_seg = n_segments(T, k);
+        std::vector<float> rows((size_t)T * C), columns(rows.size()), a((size_t)n_seg * C), b(a.size());
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < C; c++)
+                rows[(size_t)t * C + c] = columns[(size_t)c * T + t] = (float)((t * 37 + c * 11) % 101) / 7.0f;
+        for (const tail_divisor tail : {tail_divisor::window_width, tail_divisor::kernel_size}) {
+            avg(columns.data(), C, T, k, a.data(), tail);
+            avg_frames(rows.data(), T, C, k, b.data(), tail);
+            for (int s = 0; s < n_seg; s++)
+                for (int c = 0; c < C; c++)
+                    REQUIRE(a[(size_t)c * n_seg + s] == b[(size_t)s * C + c]);
+        }
+    }
+}
