@@ -42,6 +42,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace core_num2words_es {
@@ -199,6 +200,43 @@ inline std::string currency_word(core_currency::sym s, bool one) {
     }
 }
 
+// What the word at `i` is for a number before it: 'f' for a feminine noun ("personas"), 'm' for any other noun
+// ("libros"), '\0' for none ("de", "y").
+inline char noun_gender(const std::string& t, size_t i) {
+    static const char* none =
+        " para por con que más menos pero como los las del son está están hasta desde sin sobre entre"
+        " cada una uno mil millones coma punto veces se es en ";
+    static const char* men =
+        " día días problema problemas programa programas sistema sistemas mapa mapas tema temas clima"
+        " idioma idiomas planeta planetas poema poemas kilómetro ";
+    size_t e = i;
+    while (e < t.size() && (std::isalpha((unsigned char)t[e]) || (unsigned char)t[e] >= 0x80))
+        e++;
+    const std::string w = t.substr(i, e - i), key = " " + w + " ";
+    if (w == "veces" || w == "vez")
+        return 'f';
+    if (w.size() < 3 || std::isupper((unsigned char)w[0]) || std::strstr(none, key.c_str()))
+        return '\0';
+    if (std::strstr(men, key.c_str()))
+        return 'm';
+    for (const char* end : {"a", "as", "ción", "ciones", "sión", "siones", "dad", "dades", "tud", "noche", "noches"}) {
+        const size_t n = std::strlen(end);
+        if (w.size() >= n && w.compare(w.size() - n, n, end) == 0)
+            return 'f';
+    }
+    return 'm';
+}
+
+// "uno" as "una", "doscientos" as "doscientas".
+inline std::string feminine(std::string w) {
+    if (w.size() >= 3 && w.compare(w.size() - 3, 3, "uno") == 0)
+        w.back() = 'a';
+    for (const char* hundreds : {"cientos", "quinientos"})
+        for (size_t p; (p = w.find(hundreds)) != std::string::npos && w.find("mill") == std::string::npos;)
+            w[p + std::strlen(hundreds) - 2] = 'a';
+    return w;
+}
+
 // Rewrite every numeric token as words.
 //
 // Separators: ',' is the decimal mark. Thousands group with a space (the RAE
@@ -223,14 +261,17 @@ inline std::string expand(const std::string& text) {
 
         const size_t start = i;
         std::string int_part;
+        size_t group = 0; // digits since the last separator: "1987 200" are two numbers
         while (i < n) {
             if (is_digit(text[i])) {
                 int_part += text[i++];
+                group++;
                 continue;
             }
-            if ((text[i] == '.' || text[i] == ' ') && i + 3 < n && is_digit(text[i + 1]) && is_digit(text[i + 2]) &&
-                is_digit(text[i + 3]) && (i + 4 >= n || !is_digit(text[i + 4]))) {
+            if ((text[i] == '.' || text[i] == ' ') && group <= 3 && i + 3 < n && is_digit(text[i + 1]) &&
+                is_digit(text[i + 2]) && is_digit(text[i + 3]) && (i + 4 >= n || !is_digit(text[i + 4]))) {
                 i++;
+                group = 0;
                 continue;
             }
             break;
@@ -285,6 +326,14 @@ inline std::string expand(const std::string& text) {
             words = cardinal(value);
         if (feminine && value >= 1 && value <= 10)
             words.back() = 'a'; // "la segunda"
+        if (!is_ordinal && frac_part.empty() && i < n && text[i] == ' ') {
+            const char noun = noun_gender(text, i + 1);
+            words = noun == 'f' ? core_num2words_es::feminine(words) : noun == 'm' ? detail::apocopate(words) : words;
+        }
+        if (!is_ordinal && frac_part.empty() && i + 1 < n && text[i] == '.' && is_digit(text[i + 1])) { // "versión 2.0"
+            words += " punto";
+            i++;
+        }
         if (negative)
             words = "menos " + words;
 

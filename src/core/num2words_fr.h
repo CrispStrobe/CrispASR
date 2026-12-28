@@ -41,6 +41,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace core_num2words_fr {
@@ -191,6 +192,32 @@ inline std::string currency_word(core_currency::sym s, bool one) {
     }
 }
 
+// Is the noun at `i` feminine, by a list and by endings that hardly any other noun has: "1 personne", "21 minutes"?
+inline bool feminine_noun(const std::string& t, size_t i) {
+    static const char* women =
+        " personne heure minute seconde année semaine journée soirée page femme fille famille chose voiture maison"
+        " chambre place table pièce rue porte photo tonne victime tasse bouteille cuillère pomme langue équipe école "
+        "étoile"
+        " partie vie idée nuit main voix fois image lettre ligne ville île tranche boîte clé carte note"
+        " dose étape erreur couleur goutte dizaine douzaine centaine balle bière entreprise ";
+    size_t e = i;
+    while (e < t.size() && (std::isalpha((unsigned char)t[e]) || (unsigned char)t[e] >= 0x80))
+        e++;
+    std::string w = t.substr(i, e - i);
+    if (w.size() > 4 && w.back() == 's' && w != "fois")
+        w.pop_back();
+    if (w.size() < 3 || w == "silence")
+        return false;
+    if (std::strstr(women, (" " + w + " ").c_str()))
+        return true;
+    for (const char* end : {"tion", "sion", "ité", "ette", "ance", "ence", "esse", "ière", "trice"}) {
+        const size_t n = std::strlen(end);
+        if (w.size() > n && w.compare(w.size() - n, n, end) == 0)
+            return true;
+    }
+    return false;
+}
+
 // Rewrite every numeric token as words.
 //
 // Separators: ',' is the decimal mark; thousands are grouped with a SPACE
@@ -215,16 +242,19 @@ inline std::string expand(const std::string& text) {
 
         const size_t start = i;
         std::string int_part;
+        size_t group = 0; // digits since the last separator: "1987 200" are two numbers
         while (i < n) {
             if (is_digit(text[i])) {
                 int_part += text[i++];
+                group++;
                 continue;
             }
             // Space-grouped thousands: consume only before EXACTLY three more
             // digits, so "3 euros" keeps its space.
-            if (text[i] == ' ' && i + 3 < n && is_digit(text[i + 1]) && is_digit(text[i + 2]) &&
+            if (text[i] == ' ' && group <= 3 && i + 3 < n && is_digit(text[i + 1]) && is_digit(text[i + 2]) &&
                 is_digit(text[i + 3]) && (i + 4 >= n || !is_digit(text[i + 4]))) {
                 i++;
+                group = 0;
                 continue;
             }
             break;
@@ -280,6 +310,13 @@ inline std::string expand(const std::string& text) {
             words = cardinal(value) + " virgule " + detail::digits_each(frac_part);
         else
             words = cardinal(value);
+        if (!is_ordinal && frac_part.empty() && value % 10 == 1 && value % 100 != 11 && value % 100 < 70 && i < n &&
+            text[i] == ' ' && feminine_noun(text, i + 1))
+            words += 'e'; // "une", "vingt et une"
+        if (!is_ordinal && frac_part.empty() && i + 1 < n && text[i] == '.' && is_digit(text[i + 1])) { // "version 2.0"
+            words += " point";
+            i++;
+        }
         if (negative)
             words = "moins " + words;
 

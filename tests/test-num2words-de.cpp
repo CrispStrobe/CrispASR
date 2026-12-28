@@ -132,7 +132,8 @@ TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and curre
     REQUIRE(expand("08:05") == "acht Uhr fünf");
     REQUIRE(expand("01:15") == "ein Uhr fünfzehn");
     REQUIRE(expand("15:00-17:30 Uhr") == "fünfzehn Uhr bis siebzehn Uhr dreißig");
-    REQUIRE(expand("08:05\xe2\x80\x93" "09:00") == "acht Uhr fünf bis neun Uhr");
+    REQUIRE(expand("08:05\xe2\x80\x93"
+                   "09:00") == "acht Uhr fünf bis neun Uhr");
 
     // Numeric dates (DD.MM.YYYY and ISO YYYY-MM-DD, with dative inflection).
     REQUIRE(expand("22.12.2026") == "zweiundzwanzigste Dezember zweitausendsechsundzwanzig");
@@ -142,7 +143,8 @@ TEST_CASE("num2words-de: clock times, numeric dates, ranges, fractions and curre
 
     // Numeric and currency ranges (ASCII hyphen and UTF-8 en-dash).
     REQUIRE(expand("15-20 Minuten") == "fünfzehn bis zwanzig Minuten");
-    REQUIRE(expand("15\xe2\x80\x93" "20%") == "fünfzehn bis zwanzig Prozent");
+    REQUIRE(expand("15\xe2\x80\x93"
+                   "20%") == "fünfzehn bis zwanzig Prozent");
     REQUIRE(expand("10-20 \u20ac") == "zehn bis zwanzig Euro");
     REQUIRE(expand("\u20ac10-\u20ac20") == "zehn Euro bis zwanzig Euro");
     REQUIRE(expand("3-teilig") == "drei-teilig");
@@ -211,11 +213,9 @@ TEST_CASE("num2words-de: dates without a year", "[unit][num2words-de]") {
     CHECK(expand("Der 24.12. ist frei") == "Der vierundzwanzigste Dezember ist frei");
     // The period of a sentence-final date is also the full stop.
     CHECK(expand("Er kommt am 24.12.") == "Er kommt am vierundzwanzigsten Dezember.");
-    CHECK(expand("vom 24.12. bis 26.12. zu") ==
-          "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
+    CHECK(expand("vom 24.12. bis 26.12. zu") == "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
     CHECK(expand("vom 24.12.-26.12. zu") == "vom vierundzwanzigsten Dezember bis sechsundzwanzigsten Dezember zu");
-    CHECK(expand("am 24.12. und 31.12. zu") ==
-          "am vierundzwanzigsten Dezember und einunddreißigsten Dezember zu");
+    CHECK(expand("am 24.12. und 31.12. zu") == "am vierundzwanzigsten Dezember und einunddreißigsten Dezember zu");
     // No date cue, or not a calendar date: versions and section numbers.
     for (const char* s : {"Python 3.12.", "Kapitel 3.4. lesen", "am 24.13. da", "ab 1.2.3"})
         CHECK(expand(s).find("Dezember") == std::string::npos);
@@ -318,4 +318,16 @@ TEST_CASE("num2words-de: ordinal ranges, designations and spaced units", "[unit]
                  "Euro") == "zwölf Euro fünfzig");
     CHECK(expand("5 Meter") == "fünf Meter");
     CHECK(expand("Seite 5\xc2\xa0") == "Seite fünf\xc2\xa0");
+}
+
+TEST_CASE("num2words-de: one of something", "[unit][num2words-de]") {
+    CHECK(expand("1 Person, 1 Hund und 1 Katze") == "eine Person, ein Hund und eine Katze");
+    CHECK(expand("um 1 Uhr") == "um ein Uhr");
+    CHECK(expand("Das kostet 1 Millionen Euro") == "Das kostet eine Million Euro");
+    // a name, not a count
+    CHECK(expand("Kapitel 1 Der Anfang") == "Kapitel eins Der Anfang");
+    CHECK(expand("Formel 1 Rennen") == "Formel eins Rennen");
+    CHECK(expand("1 von 3") == "eins von drei");
+    CHECK(expand("Version 2.0 ist da") == "Version zwei Punkt null ist da");
+    CHECK(expand("am 24.12. um acht").find("Punkt") == std::string::npos);
 }

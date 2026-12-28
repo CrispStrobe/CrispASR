@@ -43,6 +43,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace core_num2words_de {
@@ -509,6 +510,46 @@ inline std::string currency_word(core_currency::sym s, bool one) {
     }
 }
 
+// Is the last word a noun that may have the number as its name: "Kapitel 1", "Formel 1"?
+inline bool after_noun(const std::string& out) {
+    size_t e = out.find_last_not_of(' ');
+    if (e == std::string::npos)
+        return false;
+    size_t b = e + 1;
+    while (b > 0 && (std::isalpha((unsigned char)out[b - 1]) || (unsigned char)out[b - 1] >= 0x80))
+        b--;
+    return b <= e && std::isupper((unsigned char)out[b]);
+}
+
+// "1 Hund" as "ein Hund", "1 Person" as "eine Person", "1 Uhr" as "ein Uhr", "1 Millionen" as "eine Million". `next`:
+// where the noun may start; it moves behind a noun that changes. "" for a number that counts nothing ("1 von 3").
+inline std::string one_before(const std::string& t, size_t& next) {
+    static const char* women =
+        " Person Frau Nacht Stadt Zahl Tür Wand Hand Bank Maus Kuh Nummer Schwester Tochter Mutter"
+        " Regel Insel Kugel Tafel Gabel Art Fahrt Antwort Frucht Kraft Bahn Mark Wahl Woche ";
+    static const char* others = " Name Junge Ende Auge Interesse Kunde Kollege Neffe Buchstabe Gedanke Käse Gebäude"
+                                " Gebirge Getreide Löwe Hase Affe Franzose Zeuge Experte Kilometer ";
+    size_t e = next;
+    while (e < t.size() && (std::isalpha((unsigned char)t[e]) || (unsigned char)t[e] >= 0x80))
+        e++;
+    const std::string w = t.substr(next, e - next);
+    if (w.size() < 3 || !(std::isupper((unsigned char)w[0]) || (unsigned char)w[0] >= 0x80) ||
+        std::isupper((unsigned char)w[1]))
+        return "";
+    if (w == "Millionen" || w == "Milliarden") {
+        next = e;
+        return w == "Millionen" ? "eine Million" : "eine Milliarde";
+    }
+    const auto ends = [&](const char* s) {
+        const size_t n = std::strlen(s);
+        return w.size() > n && w.compare(w.size() - n, n, s) == 0;
+    };
+    const std::string key = " " + w + " ";
+    const bool she = std::strstr(women, key.c_str()) || ends("ung") || ends("heit") || ends("keit") || ends("schaft") ||
+                     ends("ion") || ends("tät") || (ends("e") && !std::strstr(others, key.c_str()));
+    return she ? "eine" : "ein";
+}
+
 // Rewrite every numeric token in `text` as words, leaving the rest untouched.
 //
 // German separator convention (rule 3 above): '.' groups thousands, ',' is the
@@ -821,6 +862,16 @@ inline std::string expand(const std::string& text) {
                 out.pop_back();
             }
         }
+        if (value == 1 && int_part == "1" && frac_part.empty() && !is_ordinal && !is_percent && !designation &&
+            cs == core_currency::sym::none && i < n && text[i] == ' ' &&
+            !after_noun(out)) { // not "Formel 1 Rennen"
+            size_t next = i + 1;
+            const std::string one = one_before(text, next);
+            if (!one.empty())
+                words = one;
+            if (next > i + 1)
+                i = next;
+        }
         const std::string sign_prefix = negative ? "minus " : (positive ? "plus " : "");
 
         if (is_percent) {
@@ -844,6 +895,16 @@ inline std::string expand(const std::string& text) {
                 }
             } else {
                 words = sign_prefix + words;
+            }
+        }
+
+        if (!is_ordinal && frac_part.empty() && i + 1 < n && text[i] == '.' && is_digit(text[i + 1])) { // "Version 2.0"
+            size_t e = i + 1;
+            while (e < n && is_digit(text[e]))
+                e++;
+            if (e == n || text[e] != '.') { // not "24.12."
+                words += " Punkt";
+                i++;
             }
         }
 

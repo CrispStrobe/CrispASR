@@ -220,3 +220,22 @@ TEST_CASE("num2words-es: #316 regression — Spanish G2P must not DROP numbers",
 TEST_CASE("num2words-es: feminine ordinals", "[unit][num2words-es]") {
     REQUIRE(core_num2words_es::expand("la 2ª y el 2º") == "la segunda y el segundo");
 }
+
+TEST_CASE("num2words-fr: feminine nouns, and two numbers side by side", "[unit][num2words-fr]") {
+    using core_num2words_fr::expand;
+    REQUIRE(expand("1 personne, 21 minutes, 1 livre") == "une personne, vingt et une minutes, un livre");
+    REQUIRE(expand("11 pages, 71 pages") == "onze pages, soixante et onze pages");
+    REQUIRE(expand("en 1987 200 personnes") == "en mille neuf cent quatre-vingt-sept deux cents personnes");
+    REQUIRE(expand("12 500 habitants") == "douze mille cinq cents habitants");
+    REQUIRE(expand("version 2.0") == "version deux point zéro");
+}
+
+TEST_CASE("num2words-es: the noun after the number, and two numbers side by side", "[unit][num2words-es]") {
+    using core_num2words_es::expand;
+    REQUIRE(expand("1 persona, 21 personas, 200.000 personas") ==
+            "una persona, veintiuna personas, doscientas mil personas");
+    REQUIRE(expand("1 libro, 21 libros, 31 días") == "un libro, veintiún libros, treinta y un días");
+    REQUIRE(expand("21 de enero, 1 y 2") == "veintiuno de enero, uno y dos");
+    REQUIRE(expand("en 1987 200 casas") == "en mil novecientos ochenta y siete doscientas casas");
+    REQUIRE(expand("versión 2.0") == "versión dos punto cero");
+}
