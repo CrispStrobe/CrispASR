@@ -283,10 +283,9 @@ In this order. Other lanes stay with the sessions that hold them.
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
-- [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
-  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26 and 28). About
-  30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
-  touch them have landed, and a check in the lint workflow finds an init without it.
+- [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
+  something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
+  landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio

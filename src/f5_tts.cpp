@@ -2533,9 +2533,8 @@ struct f5_tts_context* f5_tts_init_from_file(const char* path_model, struct f5_t
     }
     core_cpu_backend::set_n_threads(ctx->backend_cpu, params.n_threads);
 
-    ctx->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : ctx->backend_cpu;
-    if (!ctx->backend)
-        ctx->backend = ctx->backend_cpu;
+    ctx->backend = core_cpu_backend::gpu_or_cpu(params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : nullptr,
+                                                ctx->backend_cpu);
 
     if (params.verbosity >= 1 && ctx->backend != ctx->backend_cpu) {
         fprintf(stderr, "f5_tts: using GPU backend: %s\n", ggml_backend_name(ctx->backend));

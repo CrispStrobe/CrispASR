@@ -1094,8 +1094,8 @@ extern "C" struct t5_translate_context* t5_translate_init_from_file(const char* 
     const bool force_cpu = gpu_env && std::atoi(gpu_env) == 0;
     c->backend = c->backend_cpu;
     if (!force_cpu && (force_gpu || params.use_gpu)) {
-        ggml_backend_t gpu = crispasr_init_gpu_backend(params.n_threads);
-        if (gpu) {
+        ggml_backend_t gpu = core_cpu_backend::gpu_or_cpu(crispasr_init_gpu_backend(params.n_threads), c->backend_cpu);
+        if (gpu != c->backend_cpu) {
             bool is_metal = false;
 #if defined(GGML_USE_METAL)
             is_metal = core_cpu_backend::is_metal(gpu);
