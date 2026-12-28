@@ -214,6 +214,15 @@ inline void strip_espeak_lang_markers(std::string& ipa) {
     ipa.resize(out);
 }
 
+// What espeak-ng returned, made fit for a voice. Version 1.51 (Debian, Ubuntu) writes the German vowel ʊɐ of "wurde" and
+// "durch" as "??", which voices know as two questions. The Danish "?" is a single one and right.
+inline void clean_espeak_ipa(std::string& ipa, const std::string& lang) {
+    strip_espeak_lang_markers(ipa);
+    if (espeak_base_language(lang) == "de")
+        for (size_t at = 0; (at = ipa.find("??", at)) != std::string::npos;)
+            ipa.replace(at, 2, "ʊɐ");
+}
+
 // Filter IPA output to only contain characters present in a model's
 // phoneme inventory. Silently drops unmapped chars (combining marks,
 // tie bars, etc.) that would cause garbled output.

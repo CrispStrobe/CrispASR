@@ -679,7 +679,7 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
             out += chunk;
         }
     }
-    strip_espeak_lang_markers(out);
+    clean_espeak_ipa(out, lang);
     return !out.empty();
 }
 
@@ -716,7 +716,7 @@ bool phonemize_espeak_popen(const std::string& lang, const std::string& text, st
     for (char& c : out)
         if (c == '\n' || c == '\r')
             c = ' ';
-    strip_espeak_lang_markers(out);
+    clean_espeak_ipa(out, lang);
     return !out.empty();
 }
 

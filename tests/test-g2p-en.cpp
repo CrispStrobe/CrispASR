@@ -436,6 +436,18 @@ TEST_CASE("strip espeak language markers", "[phonemizer][espeak]") {
     }
 }
 
+TEST_CASE("clean espeak IPA: the German vowel that version 1.51 cannot write", "[phonemizer][espeak]") {
+    std::string s = "(en)vˌ??də dˈ??ç, mˈɔɾɡən?";
+    crispasr::clean_espeak_ipa(s, "de");
+    CHECK(s == "vˌʊɐdə dˈʊɐç, mˈɔɾɡən?");
+    s = "k??ts";
+    crispasr::clean_espeak_ipa(s, "de-AT");
+    CHECK(s == "kʊɐts");
+    s = "mˈ?ɑma ??";
+    crispasr::clean_espeak_ipa(s, "da"); // a glottal stop
+    CHECK(s == "mˈ?ɑma ??");
+}
+
 // ── Technical token normalization (#216) ─────────────────────────────
 
 TEST_CASE("Technical token normalization", "[g2p][normalize]") {

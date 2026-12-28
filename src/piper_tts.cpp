@@ -485,7 +485,7 @@ static bool phonemize_espeak(const std::string& voice, const std::string& input,
     const std::string text = core_symbols::without_markup(input); // espeak says "asterisk"
     // Try in-process espeak first, then popen, then built-in G2P.
     if (phonemize_espeak_lib(voice, text, out)) {
-        crispasr::strip_espeak_lang_markers(out); // #169
+        crispasr::clean_espeak_ipa(out, voice); // #169
         return true;
     }
     if (crispasr::phonemize_espeak_popen(voice, text, out, with_punctuation()))

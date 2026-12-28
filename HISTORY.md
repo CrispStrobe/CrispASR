@@ -5,6 +5,8 @@ Piper's voices were trained with what espeak-ng says about whole sentences, plus
 - **No punctuation at all**, so no pauses and no questions. Now the marks are there, with the espeak library, its program and the built-in G2P
   (`core/espeak_clauses.h`). `CRISPASR_PIPER_PUNCT=0` is the old way.
 - **"ç" as one symbol** ("ich"). The voices know it as c and cedilla only. The pad after the start symbol was missing as well.
+- **"??" for the vowel of "wurde", "durch", "kurz"**: espeak-ng 1.51, the version of Debian and Ubuntu, returns two question marks there, in 1 % of the
+  German words. All voices that use espeak-ng got them; now they get ʊɐ, as from newer versions.
 - **German, French and Spanish without espeak-ng** used spelling rules only; the dictionaries that Kokoro has were never loaded.
 - **Small words** were stressed like single words. `core/g2p_sentence_forms.h` has their forms inside a sentence, made by
   `tools/gen-g2p-sentence-forms.py` from espeak-ng's reading of the training sentences of FLEURS. Kokoro (German, French, Spanish), KittenTTS and Zonos get

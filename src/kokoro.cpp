@@ -3621,12 +3621,12 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
             return false;
 #if defined(CRISPASR_HAVE_ESPEAK_NG) || defined(CRISPASR_ESPEAK_DLOPEN)
         if (phonemize_espeak_lib(espeak_lang, effective_text, out)) {
-            crispasr::strip_espeak_lang_markers(out); // #169
+            crispasr::clean_espeak_ipa(out, espeak_lang); // #169
             return true;
         }
 #endif
         if (phonemize_popen(espeak_lang, effective_text, out)) {
-            crispasr::strip_espeak_lang_markers(out); // #169
+            crispasr::clean_espeak_ipa(out, espeak_lang); // #169
             return true;
         }
         return false;
