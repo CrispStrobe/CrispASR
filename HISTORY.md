@@ -19,10 +19,23 @@ So `load_weights_repack_if_faster()` packs everything with AMX and with AVX2 alo
 | Cohere Transcribe 2 Nano `q8_0` | AVX-512 VNNI | 0.41 → 0.29 s | 1.03 → 0.88 s |
 | Cohere Transcribe 2 Nano `q8_0` | AVX-VNNI | 0.43 → 0.29 s | 1.22 → 0.93 s |
 
-- Cohere Transcribe 2 had always packed, the others never without AMX. Canary, the CTC aligner and the first Cohere Transcribe use the same function;
+The same comparison for five more models, plain and packed; each now takes the better one:
+
+| `q8_0` | AVX2, 2.5 s | AVX2, 15.5 s | AVX-512 VNNI, 2.5 s | AVX-512 VNNI, 15.5 s |
+|---|---:|---:|---:|---:|
+| Nemotron 3.5 streaming 0.6B | 0.91, 0.91 s | 1.93, 1.81 s | 0.58, 0.68 s | 0.91, 1.05 s |
+| Dolphin dialect small | 0.73, 0.79 s | 2.12, 1.93 s | 0.52, 0.61 s | 1.24, 1.42 s |
+| GigaAM v3 CTC | 0.27, 0.28 s | 1.38, 1.03 s | 0.12, 0.19 s | 0.38, 0.55 s |
+| OmniASR CTC 300M v2 | 1.17, 1.04 s | 3.89, 3.03 s | 0.58, 0.70 s | 1.89, 2.19 s |
+| Voice isolator | 7.6, 5.1 s | not measured | 2.8, 3.0 s | not measured |
+
+- Cohere Transcribe 2, Nemotron and Dolphin had always packed, the others never without AMX. Canary, the CTC aligner and the first Cohere Transcribe use the same function;
   not measured on AVX2 with these formats.
 - The 30 to 60 ms more for a short clip with AVX2 are spent once per start.
-- Errors in 1,083 words, clean and with noise, AVX2: Parakeet 145 before and 144 now, wav2vec2 264 and 264.
+- Errors in 1,083 words, clean and with noise, AVX2: Parakeet 145 before and 144 now, wav2vec2 264 and 264. GigaAM on 40 Russian
+  FLEURS clips (742 words): 42 with plain and 41 with packed weights.
+- `--separate --sep-output-dir` creates the folder, and says so before the separation if it cannot. Mel-Band RoFormer and HTDemucs now
+  return an error, like the other models, if no file could be written.
 - Not for speech synthesis: Qwen3-TTS computes one vector at a time and stays faster with packed weights, with VNNI too (54 to 64 instead of
   64 to 74 ms per frame). Qwen3-ASR 0.6B `q4_k`: no difference.
 - Q5_K and Q6_K need no conversion to Q8_0: ggml's tiled products are about as fast (3.2 ms with AVX2, 1.8 with VNNI).

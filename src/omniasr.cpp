@@ -564,10 +564,7 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
                     n_gpu_layers_env, n_gpu_layers_env, total_layers, n_gpu_layers_env);
         }
     } else {
-        // Q4_K, 60 s of audio: a tenth faster with AMX, not faster in ggml's other packed layout.
-        const bool pack = core_cpu_backend::is_cpu(ctx->backend) && core_gguf::amx_available();
-        ok = pack ? core_gguf::load_weights_repack(path_model, ctx->backend, {"enc."}, arch, wl, /*prefer_amx=*/true)
-                  : core_gguf::load_weights(path_model, ctx->backend, arch, wl);
+        ok = core_gguf::load_weights_repack_if_faster(path_model, ctx->backend, {"enc."}, arch, wl);
     }
     if (!ok) {
         if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

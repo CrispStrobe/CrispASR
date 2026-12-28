@@ -326,6 +326,8 @@ struct Q8Copies {
 // of `prefixes`, apart from norms.
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,
                          const char* model_tag, WeightLoad& out, bool prefer_amx);
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend,
+                                   const std::vector<std::string>& prefixes, const char* model_tag, WeightLoad& out);
 
 // A packed second copy of `src`, for a weight that mat-muls share with another op.
 // A tied LM head is the usual case: the token embedding is read by GET_ROWS, so

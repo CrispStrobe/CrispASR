@@ -1947,21 +1947,28 @@ ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, g
     return buft;
 }
 
+static bool is_weight_with_prefix(const char* name, void* user) {
+    const std::string n = name;
+    const std::string suffix = ".weight";
+    if (n.size() < suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0 ||
+        n.find("norm") != std::string::npos || n.find("_rms") != std::string::npos)
+        return false;
+    for (const std::string& p : *static_cast<const std::vector<std::string>*>(user))
+        if (n.compare(0, p.size(), p) == 0)
+            return true;
+    return false;
+}
+
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,
                          const char* model_tag, WeightLoad& out, bool prefer_amx) {
-    auto matches = [](const char* name, void* user) {
-        const std::string n = name;
-        const std::string suffix = ".weight";
-        if (n.size() < suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0 ||
-            n.find("norm") != std::string::npos || n.find("_rms") != std::string::npos)
-            return false;
-        for (const std::string& p : *static_cast<const std::vector<std::string>*>(user))
-            if (n.compare(0, p.size(), p) == 0)
-                return true;
-        return false;
-    };
-    return load_weights_repack(path, cpu_backend, matches, const_cast<std::vector<std::string>*>(&prefixes), model_tag,
-                               out, nullptr, prefer_amx);
+    return load_weights_repack(path, cpu_backend, is_weight_with_prefix,
+                               const_cast<std::vector<std::string>*>(&prefixes), model_tag, out, nullptr, prefer_amx);
+}
+
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend,
+                                   const std::vector<std::string>& prefixes, const char* model_tag, WeightLoad& out) {
+    return load_weights_repack_if_faster(path, cpu_backend, is_weight_with_prefix,
+                                         const_cast<std::vector<std::string>*>(&prefixes), model_tag, out);
 }
 
 // PLAN #60g: switch a previously-WILLNEED-hinted region to MADV_RANDOM.

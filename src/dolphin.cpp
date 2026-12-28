@@ -141,10 +141,8 @@ bool load(dolphin_model& m, const char* path, ggml_backend_t backend) {
         m.tok2id[m.vocab[i]] = (int)i;
 
     core_gguf::WeightLoad wl;
-    const bool pack = core_cpu_backend::is_cpu(backend);
-    if (!(pack ? core_gguf::load_weights_repack(path, backend, only_multiplied, nullptr, "dolphin", wl, nullptr,
-                                                /*prefer_amx=*/true)
-               : core_gguf::load_weights(path, backend, "dolphin", wl)))
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, only_multiplied, nullptr, "dolphin", wl, nullptr,
+                                                  /*on_others=*/true))
         return false;
     m.buf_cpu = wl.buf_cpu;
     m.ctx = wl.ctx;
