@@ -175,3 +175,100 @@ classical annotations before building an author- and work-disjoint manifest.
 No eligible modern corpus or trained candidate is available for this
 checkpoint. The next model result must include internal and grammatical
 scores, native F32 parity, and F16/Q8 checks before any default change.
+
+## Reader validation
+
+The [reader fixtures](../../tools/validation/arabic_reader_cases.py) pin
+three classes of evidence from the CrispFolio Arabic review. The compared
+reader source was `9f88cc8f03f486f9ce53018199d8f274e910dd7c`.
+
+| Class | Selection | Expected evidence |
+|---|---|---|
+| Classical edition | Qaṭr al-nadā refs 24.1, 94.1, and 230.1, from the exact published CSV | Preserve base text, punctuation, and the 15, 5, and 30 premarked words verbatim when whole-word protection is requested |
+| Speech transcripts | Nahw rows 5, 6, 7, 8, 9, 11, 13, and 18, each grouping at least three speakers | Separate recovery of 78 internal and 22 word-final positions carrying the same nonempty marks across the aligned readings |
+| Authored grammar fixtures | Four sentences covering two senses of العلم, a genitive plural, and a genitive with shadda | Separate 12 supplied internal positions and four explicit grammatical endings |
+
+Qaṭr is a CC BY-SA 4.0, partially pointed reading witness and is used here
+for source preservation. Nahw's CC BY 4.0 transcript evidence is a
+multi-reader agreement measure. Final-letter agreement alone cannot verify
+grammatical case. The four authored grammar fixtures are small diagnostic
+examples awaiting independent review. [Qaṭr acquisition and source
+attribution](https://github.com/CrispStrobe/CrispFolio/blob/9f88cc8f03f486f9ce53018199d8f274e910dd7c/docs/ARABIC_WIKISOURCE_QATR.md) ·
+[Nahw speech reference protocol and attribution](https://github.com/CrispStrobe/crisp-diacritics/blob/eca51fee066d65bfac9ac5b975b65e78211ffba4/experiments/arabic-context/speech.md)
+
+The exact published Prose Unicode exporter ran on all 15 inputs. It kept the
+base text and punctuation on all of them. It preserved 4 of 50 premarked
+Qaṭr words byte-for-byte, with counts of 0/15, 0/5, and 4/30. Speech agreement
+was 76/78 internal and 18/22 final positions. The grammar fixtures yielded
+8/12 internal marks and 1/4 endings. This exporter result concerns the
+Unicode rules used by the Prose font, with prior HarfBuzz evidence recorded
+above. The [per-case receipt](arabic-reader-prose-20261228.json) includes the
+exact compiled exporter and rule pack hashes.
+
+Python source checks and bounded controls passed for the two input hashes,
+mixed-pointing counts, speech grouping, grammar labels, protected-word
+mutation, UTF-8 previews, and suggestion gains and losses. The lightweight
+local export took 2.96 seconds, with a reported maximum RSS of 159,376 KiB.
+There was 3,354,042,368 bytes of user-slice usage before that probe.
+
+The Colab CPU request `crisp-arabic-reader-20261228` received an allocation
+precondition failure before the payload ran. It used the same three candidate
+trees from the integration checkpoint, with the new `--reader-cases` option.
+The exact submitted payload SHA-256 was
+`e52f424f41a1b60f820755aa56dbe7f1aac4165ec5112b8eee49411af8848573`.
+The Kaggle account inventory returned no verified offline source and dependency
+bundle for the two native and Dart builds. Ichkil, CrispTashkeel, and Folio
+runtime checks remain pending on these fixtures.
+
+After hosted CPU admission, run the pinned contract and reader cases. Keep
+the number of suggestions, corrected positions, and regressed positions
+visible separately, including when a passage has zero eligible suggestions.
+The reader panel is gated on an actual useful suggestion, exact preservation
+of source and saved readings, and independent review of the compared
+passages. Use the existing vowel-provenance panel and explicit reading-choice
+action for that integration. No reader UI change was staged at this checkpoint.
+
+### Offline Kaggle CPU
+
+Colab listed two CPU sessions, down from two CPU sessions and one T4 in the
+earlier check. A single retry with the pinned reader payload still returned
+an allocation precondition failure before execution.
+
+The [Kaggle worker template](../../tools/validation/arabic_second_opinion_kaggle.py)
+uses the existing standalone diacritizer target and builds a thin dispatch
+around the exact candidate's CLI parser, inference, selector and JSON code.
+It runs the C++ contract executable, then scores both real models and the
+suggestion preview on the same reader controls. This covers the standalone
+native path. The full CrispEmbed entry point and CrispFolio Dart path still
+need separate runtime validation.
+
+A private task-specific input dataset was created and Kaggle reported it
+ready. It contains the six checked inputs and their attribution, with no
+cached compiler or shared tooling. The source archives embed these Git
+commits in their headers, and their SHA-256 digests are part of the worker.
+
+The thin dispatch and the candidate's exact `diacritize_cli.cpp` both
+passed a C++17 syntax-only check against the pinned archive. Compiling,
+linking, and running the selector remain part of the hosted job.
+
+| Archive | Commit | SHA-256 |
+|---|---|---|
+| CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
+| ggml build input | `1954f130d2ba20a40cd026b321edb61603b67906` | `c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169` |
+
+The kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
+with `Maximum batch CPU session count of 5 reached`. No version was
+queued by this submission. The standalone build and model tests remain
+unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
+configured account. The prepared single-file payload has SHA-256
+`e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
+Colab also refused one allocation for its high-memory CPU shape.
+
+When a CPU slot is available, submit the prepared script using the existing
+private dataset. To recreate the script, replace `READER_TEXT = None` and
+`CONTRACT_TEXT = None` in the worker template with the Python string
+representations of `arabic_reader_cases.py` and
+`arabic_second_opinion_remote.py` from this checkpoint. Run with internet,
+GPU and TPU disabled. Read `arabic-reader-native.json` only after a worker
+completes successfully. Independently validate the full CLI and Folio
+before adding the reader panel.

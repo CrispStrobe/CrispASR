@@ -56,19 +56,18 @@ std::vector<float> compute_mel(const float* pcm_16k, int n_samples, int& T_out);
 // Run the LSTM + proj + ReLU + L2-norm chain over each partial of the
 // (T, 40) mel and return the (n_partials, 256) per-partial L2-normed
 // embeddings. Walks the mel with `ve_partial_frames=160` windows at
-// stride 77 (rate=1.3). If T < 160, zero-pads to one partial. Builds a
-// fresh ggml graph per partial onto `sched`; reuses the caller's
-// `compute_meta` scratch.
+// stride 77 (rate=1.3). If T < 160, zero-pads to one partial. Always on the
+// CPU, on up to `n_threads` threads.
 //
 // Returns flat (n_partials * 256). On error returns an empty vector and
 // leaves *n_partials_out at zero.
 std::vector<float> compute_partial_embeds(const cb_ve_model& ve, ggml_backend_sched_t sched,
                                           std::vector<uint8_t>& compute_meta, const float* mel_tm, int T,
-                                          int& n_partials_out);
+                                          int& n_partials_out, int n_threads);
 
 // Full VE chain: PCM → 256-d L2-normed speaker embedding. Writes to
 // `out_emb` (must hold 256 f32). Returns false on error.
 bool compute_speaker_emb(const cb_ve_model& ve, ggml_backend_sched_t sched, std::vector<uint8_t>& compute_meta,
-                         const float* pcm_16k, int n_samples, float out_emb[256]);
+                         const float* pcm_16k, int n_samples, float out_emb[256], int n_threads);
 
 } // namespace chatterbox_ve

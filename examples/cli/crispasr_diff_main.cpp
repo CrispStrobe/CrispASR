@@ -7212,7 +7212,8 @@ int main(int argc, char** argv) {
         auto cp = orpheus_context_default_params();
         cp.n_threads = 4;
         cp.verbosity = 0;
-        cp.temperature = 0.0f; // greedy for deterministic comparison
+        cp.temperature = 0.0f;        // greedy for deterministic comparison
+        cp.repetition_penalty = 1.0f; // orpheus_talker.py takes the plain best token
         cp.seed = 42;
         // Default CPU (parity baseline); ORPHEUS_DIFF_GPU=1 runs the talker AR
         // loop on the GPU — used to reproduce/localize the CUDA 0-byte failure

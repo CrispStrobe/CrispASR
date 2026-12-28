@@ -163,7 +163,9 @@ namespace chatterbox_campplus {
 // init on first compute_xvector call.
 struct cb_campplus_runtime {
     bool initialised = false;
-    void* impl = nullptr; // pimpl — see chatterbox_campplus.cpp
+    int n_threads = 4;
+    bool plain_loops = false; // before the first use: without the tiles of core/cpu_packed_conv1d.h, for tests
+    void* impl = nullptr;     // pimpl — see chatterbox_campplus.cpp
     cb_campplus_runtime();
     ~cb_campplus_runtime();
     cb_campplus_runtime(const cb_campplus_runtime&) = delete;
@@ -179,8 +181,8 @@ std::vector<float> compute_fbank(const float* pcm_16k, int n_samples, int& T_fra
 
 // Run the CAMPPlus forward on a (T, 80) feature buffer (already
 // mean-subtracted via `compute_fbank`) and return the 192-d speaker
-// x-vector. Pure CPU — no ggml graph. Reads all weights into host F32 once
-// per `cache` instance.
+// x-vector. Pure CPU — no ggml graph. Reads all weights once per `cache`
+// instance; then its n_threads can change, but not the model.
 //
 // Pipeline reproduces `CAMPPlus.forward`:
 //   (T,80) → permute → (80,T) → unsqueeze(1) → (1,80,T) [Conv2d input]
@@ -226,13 +228,15 @@ std::vector<float> embed_speaker(const cb_campplus_model& m, cb_campplus_runtime
 // Truncates the input audio to `max_samples` if non-zero
 // (`prepare_conditionals` truncates to DEC_COND_LEN = 10 * S3GEN_SR =
 // 240000 samples before computing the mel).
-std::vector<float> compute_prompt_feat_24k(const float* pcm_24k, int n_samples, int max_samples, int& T_mel_out);
+std::vector<float> compute_prompt_feat_24k(const float* pcm_24k, int n_samples, int max_samples, int& T_mel_out,
+                                           int n_threads = 4);
 
 // Generic form of the same HiFi-GAN-style magnitude mel (sqrt(power+1e-9),
 // librosa Slaney basis, log(clamp(mel, 1e-5)), center=False with manual
 // reflect pad of (n_fft-hop)/2). Confucius4-TTS uses it at
 // 22050/1024/256/1024, fmax = sr/2. Returns row-major (T_mel, n_mels).
 std::vector<float> compute_prompt_feat(const float* pcm, int n_samples, int sample_rate, int n_fft, int hop, int win,
-                                       int n_mels, float fmin, float fmax, int max_samples, int& T_mel_out);
+                                       int n_mels, float fmin, float fmax, int max_samples, int& T_mel_out,
+                                       int n_threads = 4);
 
 } // namespace chatterbox_campplus

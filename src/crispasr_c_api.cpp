@@ -15295,7 +15295,7 @@ CA_EXPORT int crispasr_session_set_g2p_dict(crispasr_session* s, const char* sou
     return 0;
 }
 
-// Set the top-p nucleus-sampling threshold. Honoured by chatterbox, tada, dia and moss-diarize.
+// Set the top-p nucleus-sampling threshold. Honoured by chatterbox, tada, dia, orpheus and moss-diarize.
 CA_EXPORT int crispasr_session_set_top_p(crispasr_session* s, float top_p) {
     if (!s)
         return -1;
@@ -15323,6 +15323,12 @@ CA_EXPORT int crispasr_session_set_top_p(crispasr_session* s, float top_p) {
         touched++;
     }
 #endif
+#ifdef CA_HAVE_ORPHEUS
+    if (s->orpheus_ctx) {
+        orpheus_set_top_p(s->orpheus_ctx, top_p);
+        touched++;
+    }
+#endif
     return touched > 0 ? 0 : -2;
 }
 
@@ -15341,7 +15347,7 @@ CA_EXPORT int crispasr_session_set_min_p(crispasr_session* s, float min_p) {
 }
 
 // Set the repetition penalty (1.0 = no penalty). Honoured by
-// chatterbox, tada and moss-diarize.
+// chatterbox, tada, orpheus and moss-diarize.
 CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float r) {
     if (!s)
         return -1;
@@ -15361,6 +15367,12 @@ CA_EXPORT int crispasr_session_set_repetition_penalty(crispasr_session* s, float
 #ifdef CA_HAVE_MOSS_DIARIZE
     if (s->moss_diarize_ctx) {
         moss_diarize_set_repetition_penalty(s->moss_diarize_ctx, r);
+        touched++;
+    }
+#endif
+#ifdef CA_HAVE_ORPHEUS
+    if (s->orpheus_ctx) {
+        orpheus_set_repetition_penalty(s->orpheus_ctx, r);
         touched++;
     }
 #endif

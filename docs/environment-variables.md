@@ -97,7 +97,7 @@ These are not tied to a single backend.
 | `CRISPASR_GGUF_MMAP` / `CRISPASR_GGUF_PRELOAD` | Control GGUF mmap vs. preload-into-RAM loading. |
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
 | `CRISPASR_PACKED_LSTM=0` | CPU only: the LSTMs of AudioSeal, BananaMind and Kokoro as graph nodes for every step instead of the one operation of `core/cpu_lstm.h`. |
-| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN, position convolution) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts, IndexTTS's vocoder, Pocket TTS's Mimi codec, Kyutai STT's Mimi encoder, AudioSeal, SNAC (Orpheus, Mini-Omni2), Qwen3-TTS's codec, ACE-Step's audio decoder, TitaNet and WeSpeaker as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN, position convolution) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts, IndexTTS's vocoder, Pocket TTS's Mimi codec, Kyutai STT's Mimi encoder, AudioSeal, SNAC (Orpheus, Mini-Omni2), Qwen3-TTS's codec, ACE-Step's audio decoder, TitaNet and WeSpeaker as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. CAM++, the speaker encoder of Chatterbox, CosyVoice 3, Confucius4-TTS, FireRedTTS 3 and dots.tts, as plain loops. |
 | `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind and in the audio decoders of Dia, Parler, OmniVoice, Irodori and Sidon; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
@@ -187,6 +187,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_BEAM_SEMANTICS` | `hf` / `legacy`: search semantics of the shared LLM beam decoder (`-bs N` on the autoregressive backends; m2m100/wmt21's default beam 5). **Default `hf`** — transformers `generate(num_beams)`: length-normalised finished hypotheses, a top-2B candidate pool, its early-stopping rule. `legacy` is the original raw-cumulative-log-prob loop, still the default for canary / cohere (NeMo), omniasr (fairseq2) and funasr, whose upstreams run their own beam search. A/B vs each upstream's `generate()`: m2m100 6/6 vs 5/6, madlad 4/4 vs 3/4, moonshine 8/8 vs 7/8. |
 | `CRISPASR_MAES_BETA` / `_MAES_GAMMA` / `_MAES_NUM_STEPS` | MAES beam-search parameters. |
 | `CRISPASR_TDT_BATCH` / `CRISPASR_RNNT_BATCH` | Batch the TDT / RNNT joint decode. |
+| `CRISPASR_RNNT_CPU=0` | CPU only: decode Parakeet and Nemotron with ggml graphs instead of packed weights (`core/rnnt_cpu.h`). For comparisons. |
 | `CRISPASR_RNNT_GGML_PERSTEP` | Per-step (vs. persistent-graph) ggml RNNT decode. |
 | `CRISPASR_RNNT_GPU_ENC_PROJ` | Parakeet's backend encoder-to-joint projection is default on CUDA. `0` restores the scalar CPU projection; `1` opts other GPU backends in. |
 | `CRISPASR_NGRAM_LOOPFIX_OFF` | Disable the n-gram decode-loop breaker. |
@@ -332,6 +333,7 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | HuggingFace auth (Hub convention). Sent only to `https://huggingface.co` URLs, never to a mirror or other host unless `CRISPASR_HF_ENDPOINT_SEND_TOKEN=1` (mirror only). |
 | `HF_ENDPOINT` | Hugging Face mirror for automatic downloads (Hub convention, e.g. `https://hf-mirror.com`). `https://huggingface.co/<path>` is fetched as `$HF_ENDPOINT/<path>`; other URLs are untouched. Must start with `http://` or `https://`, otherwise ignored. See `CRISPASR_HF_ENDPOINT_SEND_TOKEN` (#648). |
 | `CUDA_VISIBLE_DEVICES` | CUDA device selection. |
+| `GGML_CPU_DENORMALS` | `1`: ggml on x86 computes with numbers below 1.2e-38 instead of taking them for zero, as before. Slower where a model has a sharp softmax (CosyVoice 3: 5.1 instead of 3.7 s per sentence); the samples were the same. |
 | `GGML_CPU_PREFETCH` | `0`: ggml on x86 does not read weights ahead in matrix products with one column, as before. The results are the same, decoding is slower. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |
@@ -1038,6 +1040,12 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MINI_OMNI2_BENCH`
 - `CRISPASR_MINI_OMNI2_ENC_Q8` — Mini-Omni2 on CPUs converts the F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 
+### MioTTS
+
+- `CRISPASR_MIOTTS_BENCH` — `1` prints milliseconds per stage for each synthesis.
+- `CRISPASR_MIOTTS_FULL_VOCAB` — `1` computes the logits of all 164,480 tokens at every step, not only of the
+  speech and control tokens.
+
 ### Moonshine
 
 - `CRISPASR_MOONSHINE_ALL_GPU`
@@ -1076,6 +1084,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TTS_BENCH`
 - `CRISPASR_MOSS_CODEC_CHUNK` — queries per attention block in the audio codecs of MOSS-TTS, MOSS-VoiceGenerator
   and MOSS-TTS-Local. Default 128 on a CPU, 2048 elsewhere. Smaller blocks need less memory.
+- `CRISPASR_MOSS_TTS_FULL_VOCAB` — `1` computes the logits of all text tokens at every step. Otherwise, between the
+  start and the end of the audio, only those of the tokens that may follow there.
 - `CRISPASR_MOSS_TTS_LOCAL_BENCH` — `1` prints seconds per stage for each synthesis.
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
 - `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its
@@ -1207,7 +1217,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_NEMOTRON_FORCE_SCALAR`
 - `CRISPASR_NEMOTRON_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
   CPUs with AVX2 and F16C or NEON in builds without Accelerate. `0` runs the
-  plain loops, `1` forces the graphs.
+  plain loops. On a CPU, packed weights replace the graphs unless `CRISPASR_RNNT_CPU=0`.
 - `CRISPASR_NEMOTRON_GPU_DIRECT_CONV` — `1` enables direct-convolution kernels in
   the GPU pre-encode (part of the #424 fast path; off by default).
 - `CRISPASR_NEMOTRON_GPU_FASTPATH` — `1` enables all four #424 GPU
@@ -1365,7 +1375,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_PARAKEET_FORCE_SCALAR`
 - `CRISPASR_PARAKEET_GGML_DECODE` — the text decoder as ggml graphs. Default: on for
   CPUs with AVX2 and F16C or NEON in builds without Accelerate, and on GPUs where it
-  is faster. `0` runs the plain loops, `1` forces the graphs.
+  is faster. `0` runs the plain loops, `1` forces the graphs on a GPU. On a CPU, packed weights replace the
+  graphs unless `CRISPASR_RNNT_CPU=0`.
 - `CRISPASR_PARAKEET_INTERNAL_CHUNKING`
 - `CRISPASR_PARAKEET_LONGFORM`
 - `CRISPASR_PARAKEET_LONGFORM_WINDOW`

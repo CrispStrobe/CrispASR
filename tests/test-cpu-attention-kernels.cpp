@@ -101,8 +101,13 @@ void rows(ggml_backend_t cpu, int n) {
     }
 }
 
-// One rounding step each for exp, the sum, the quotient and the product. On x86 with glibc the bits are equal.
+// One rounding step each for exp, the sum, the quotient and the product. On x86 with glibc the bits are equal, except
+// that ggml's threads take denormal numbers for zero there.
 bool close(float a, float b) {
+#if defined(__x86_64__) || defined(_M_X64)
+    if (a == 0 && std::fabs(b) < FLT_MIN)
+        return true;
+#endif
     return a == b || (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) <= 4 * FLT_EPSILON * std::fabs(b);
 }
 
@@ -133,8 +138,10 @@ void exponentials(ggml_backend_t cpu, int n) {
         e_ok &= close(((const float*)e.data())[i], expf(x[i]));
         s_ok &= close(((const float*)s.data())[i], 1.0f / (1.0f + expf(-x[i])));
     }
-    for (int i = 0; i < n; i++)
-        u_ok &= close(((const float*)u.data())[i], 1.0f / (1.0f + expf(-x_glu[n + i])) * x_glu[i]);
+    for (int i = 0; i < n; i++) {
+        const float y = ((const float*)u.data())[i], gate = 1.0f / (1.0f + expf(-x_glu[n + i]));
+        u_ok &= close(y, gate * x_glu[i]) || (y == 0 && close(0, gate)); // a gate that counts as zero
+    }
     check(e_ok, "exp", n, 0, 0);
     check(s_ok, "sigmoid", n, 0, 0);
     check(u_ok, "glu", n, 0, 0);

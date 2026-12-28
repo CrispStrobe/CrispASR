@@ -1,0 +1,168 @@
+{
+  "comparison": {
+    "grammar_fixture": {
+      "aggregate": {
+        "grammatical": {
+          "hit": 1,
+          "total": 4
+        },
+        "internal": {
+          "hit": 8,
+          "total": 12
+        }
+      },
+      "cases": {
+        "books": {
+          "grammatical": {
+            "hit": 0,
+            "total": 1
+          },
+          "internal": {
+            "hit": 0,
+            "total": 2
+          }
+        },
+        "flag": {
+          "grammatical": {
+            "hit": 0,
+            "total": 1
+          },
+          "internal": {
+            "hit": 1,
+            "total": 3
+          }
+        },
+        "knowledge": {
+          "grammatical": {
+            "hit": 0,
+            "total": 1
+          },
+          "internal": {
+            "hit": 3,
+            "total": 3
+          }
+        },
+        "teacher": {
+          "grammatical": {
+            "hit": 1,
+            "total": 1
+          },
+          "internal": {
+            "hit": 4,
+            "total": 4
+          }
+        }
+      }
+    },
+    "speech_agreement": {
+      "aggregate": {
+        "final": {
+          "hit": 18,
+          "total": 22
+        },
+        "internal": {
+          "hit": 76,
+          "total": 78
+        }
+      },
+      "cases": {
+        "11": {
+          "final": {
+            "hit": 2,
+            "total": 2
+          },
+          "internal": {
+            "hit": 13,
+            "total": 13
+          }
+        },
+        "13": {
+          "final": {
+            "hit": 4,
+            "total": 5
+          },
+          "internal": {
+            "hit": 7,
+            "total": 9
+          }
+        },
+        "18": {
+          "final": {
+            "hit": 2,
+            "total": 2
+          },
+          "internal": {
+            "hit": 6,
+            "total": 6
+          }
+        },
+        "5": {
+          "final": {
+            "hit": 0,
+            "total": 1
+          },
+          "internal": {
+            "hit": 11,
+            "total": 11
+          }
+        },
+        "6": {
+          "final": {
+            "hit": 2,
+            "total": 3
+          },
+          "internal": {
+            "hit": 13,
+            "total": 13
+          }
+        },
+        "7": {
+          "final": {
+            "hit": 2,
+            "total": 2
+          },
+          "internal": {
+            "hit": 13,
+            "total": 13
+          }
+        },
+        "8": {
+          "final": {
+            "hit": 3,
+            "total": 3
+          },
+          "internal": {
+            "hit": 6,
+            "total": 6
+          }
+        },
+        "9": {
+          "final": {
+            "hit": 3,
+            "total": 4
+          },
+          "internal": {
+            "hit": 7,
+            "total": 7
+          }
+        }
+      }
+    }
+  },
+  "font_export_sha256": "1ab8c1ddf9857e615fef9ba14ab61b3cdf0c4993ca2fb11f7e0863cce8c1025b",
+  "font_rules_sha256": "18fca532df76153a49c7fd0827dcfca7f0d54444d425b76e7a0d3e572cfe4067",
+  "qatr_protected_total_and_unchanged": {
+    "230.1": [
+      30,
+      4
+    ],
+    "24.1": [
+      15,
+      0
+    ],
+    "94.1": [
+      5,
+      0
+    ]
+  }
+}

@@ -2802,6 +2802,7 @@ static bool dots_compute_g_cond(dots_tts_context* ctx, const float* pcm16k, int 
         std::fprintf(stderr, "dots_tts: no speaker encoder loaded (call set_speaker_path first)\n");
         return false;
     }
+    ctx->spk_runtime.n_threads = ctx->params.n_threads;
     auto xvec = chatterbox_campplus::embed_speaker(ctx->spk_model, ctx->spk_runtime, pcm16k, n_samples,
                                                    /*stats_var_floor=*/1e-2f);
     if ((int)xvec.size() != ctx->spk_dim) {

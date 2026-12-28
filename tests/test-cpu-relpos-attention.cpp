@@ -220,6 +220,69 @@ TEST_CASE("the convolutions in front of a FastConformer", "[unit][core][cpu_relp
     }
 }
 
+TEST_CASE("input convolutions of a streaming FastConformer (two zeros before, one after)", "[unit][core]") {
+    if (!core_cpu_subsampling::available())
+        SKIP("no SIMD tiles for this CPU");
+    constexpr int C = 32;
+    std::mt19937 rng(6);
+    std::normal_distribution<float> normal;
+    for (const auto [bins, frames, threads] :
+         {std::array{128, 1, 2}, {128, 2, 1}, {128, 16, 4}, {128, 17, 3}, {128, 333, 4}, {17, 112, 2}}) {
+        CAPTURE(bins, frames, threads);
+        ggml_backend_t backend = ggml_backend_cpu_init();
+        ggml_backend_cpu_set_n_threads(backend, threads);
+        ggml_context* ctx = ggml_init({ggml_tensor_overhead() * 128 + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* mel = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, bins, frames);
+        ggml_tensor* w[10];
+        for (int i = 0; i < 10; i += 2) {
+            const bool pointwise = i == 4 || i == 8;
+            w[i] = ggml_new_tensor_4d(ctx, GGML_TYPE_F16, pointwise ? 1 : 3, pointwise ? 1 : 3, pointwise ? C : 1, C);
+            w[i + 1] = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, C);
+        }
+        const auto bias = [&](int i) { return ggml_reshape_4d(ctx, w[i], 1, 1, C, 1); };
+        const auto pad = [&](ggml_tensor* x) { return ggml_pad_ext(ctx, x, 2, 1, 2, 1, 0, 0, 0, 0); };
+        ggml_tensor* x = ggml_conv_2d(ctx, w[0], pad(mel), 2, 2, 0, 0, 1, 1);
+        x = ggml_relu(ctx, ggml_add(ctx, x, bias(1)));
+        for (const int i : {2, 6}) {
+            x = ggml_add(ctx, ggml_conv_2d_dw(ctx, w[i], pad(x), 2, 2, 0, 0, 1, 1), bias(i + 1));
+            x = ggml_relu(ctx, ggml_add(ctx, ggml_conv_2d(ctx, w[i + 2], x, 1, 1, 0, 0, 1, 1), bias(i + 3)));
+        }
+        const int64_t out_bins = x->ne[0], T = x->ne[1];
+        ggml_tensor* graph = ggml_reshape_2d(ctx, ggml_cont(ctx, ggml_permute(ctx, x, 0, 2, 1, 3)), out_bins * C, T);
+        ggml_tensor* ops = core_cpu_subsampling::subsample(ctx, mel, w, /*causal=*/true);
+        REQUIRE(ggml_are_same_shape(graph, ops));
+        ggml_cgraph* gf = ggml_new_graph(ctx);
+        ggml_build_forward_expand(gf, graph);
+        ggml_build_forward_expand(gf, ops);
+        ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
+        REQUIRE(buffer != nullptr);
+        const auto fill = [&](ggml_tensor* t, float scale) {
+            std::vector<float> values((size_t)ggml_nelements(t));
+            for (float& f : values)
+                f = normal(rng) * scale;
+            if (t->type == GGML_TYPE_F16)
+                ggml_fp32_to_fp16_row(values.data(), (ggml_fp16_t*)t->data, (int64_t)values.size());
+            else
+                ggml_backend_tensor_set(t, values.data(), 0, ggml_nbytes(t));
+        };
+        fill(mel, 1.0f);
+        for (ggml_tensor* t : w)
+            fill(t, 0.2f);
+        REQUIRE(ggml_backend_graph_compute(backend, gf) == GGML_STATUS_SUCCESS);
+        double worst = 0.0, largest = 0.0;
+        for (int64_t i = 0; i < ggml_nelements(graph); i++) {
+            const float want = ((const float*)graph->data)[i];
+            worst = std::max(worst, (double)std::fabs(want - ((const float*)ops->data)[i]));
+            largest = std::max(largest, (double)std::fabs(want));
+        }
+        CHECK(largest > 0.1);
+        CHECK(worst < 1e-5 * largest);
+        ggml_backend_buffer_free(buffer);
+        ggml_free(ctx);
+        ggml_backend_free(backend);
+    }
+}
+
 TEST_CASE("attention with clipped distances", "[unit][core][cpu_relpos_attention]") {
     if (!core_cpu_relpos::available())
         SKIP("no SIMD tiles for this CPU");

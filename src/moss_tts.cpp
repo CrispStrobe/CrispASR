@@ -24,6 +24,7 @@
 #include "core/gpu_backend_pref.h"
 #include "core/wav_reader.h"
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -297,7 +298,9 @@ static bool moss_tts_load_model(moss_tts_model& model, moss_tts_vocab& vocab, co
 // Backbone graph (KV-cached) — text logits + hidden_last, last position only.
 // ===========================================================================
 
-static ggml_cgraph* moss_tts_build_graph_llm_kv(moss_tts_context* ctx, int n_past, int n_tokens) {
+// The logits are those of the tokens [row_lo, row_hi).
+static ggml_cgraph* moss_tts_build_graph_llm_kv(moss_tts_context* ctx, int n_past, int n_tokens, int row_lo,
+                                                int row_hi) {
     const auto& m = ctx->model;
     const auto& hp = m.hparams;
     const int d = (int)hp.llm_hidden;
@@ -381,7 +384,10 @@ static ggml_cgraph* moss_tts_build_graph_llm_kv(moss_tts_context* ctx, int n_pas
     ggml_set_output(hidden_last);
     ggml_build_forward_expand(gf, hidden_last);
 
-    ggml_tensor* logits = ggml_mul_mat(ctx0, m.output_w, hidden_last);
+    ggml_tensor* head = m.output_w;
+    if (row_hi - row_lo < head->ne[1])
+        head = ggml_view_2d(ctx0, head, d, row_hi - row_lo, head->nb[1], (size_t)row_lo * head->nb[1]);
+    ggml_tensor* logits = ggml_mul_mat(ctx0, head, hidden_last);
     ggml_set_name(logits, "logits");
     ggml_set_output(logits);
     ggml_build_forward_expand(gf, logits);
@@ -442,8 +448,9 @@ extern "C" void moss_tts_kv_reset(moss_tts_context* ctx) {
 // Public: backbone step
 // ===========================================================================
 
-extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
-                                      int* out_vocab_size, float** out_hidden) {
+// Computes the logits of the tokens [row_lo, row_hi) only, the others are -inf in the result.
+static float* run_llm_kv_rows(moss_tts_context* ctx, const float* inputs_embeds, int n_tokens, int n_past, int row_lo,
+                              int row_hi, int* out_vocab_size, float** out_hidden) {
     if (!ctx || !inputs_embeds || n_tokens <= 0)
         return nullptr;
     if (!ctx->kv_k) {
@@ -459,6 +466,10 @@ extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs
     const int d = (int)hp.llm_hidden;
     const int vocab = (int)(hp.llm_lm_head_dim ? hp.llm_lm_head_dim : hp.llm_vocab_size);
     const int Lk = n_past + n_tokens;
+    if (row_hi <= row_lo) {
+        row_lo = 0;
+        row_hi = vocab;
+    }
 
     std::vector<int32_t> positions(n_tokens);
     for (int i = 0; i < n_tokens; i++)
@@ -474,7 +485,7 @@ extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs
                 mask[(size_t)q * Lk + k] = neg_h;
     }
 
-    ggml_cgraph* gf = moss_tts_build_graph_llm_kv(ctx, n_past, n_tokens);
+    ggml_cgraph* gf = moss_tts_build_graph_llm_kv(ctx, n_past, n_tokens, row_lo, row_hi);
     ggml_backend_sched_reset(ctx->sched);
     if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
         fprintf(stderr, "moss_tts: failed to alloc llm_kv graph\n");
@@ -497,7 +508,8 @@ extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs
     if (!logits_t)
         return nullptr;
     float* logits = (float*)malloc((size_t)vocab * sizeof(float));
-    ggml_backend_tensor_get(logits_t, logits, 0, (size_t)vocab * sizeof(float));
+    std::fill(logits, logits + vocab, -std::numeric_limits<float>::infinity());
+    ggml_backend_tensor_get(logits_t, logits + row_lo, 0, (size_t)(row_hi - row_lo) * sizeof(float));
 
     if (out_hidden) {
         ggml_tensor* h_t = ggml_graph_get_tensor(gf, "hidden_last");
@@ -507,6 +519,11 @@ extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs
     if (out_vocab_size)
         *out_vocab_size = vocab;
     return logits;
+}
+
+extern "C" float* moss_tts_run_llm_kv(moss_tts_context* ctx, const float* inputs_embeds, int n_tokens, int n_past,
+                                      int* out_vocab_size, float** out_hidden) {
+    return run_llm_kv_rows(ctx, inputs_embeds, n_tokens, n_past, 0, 0, out_vocab_size, out_hidden);
 }
 
 // ===========================================================================
@@ -1037,6 +1054,7 @@ static bool mt_generate(moss_tts_context* ctx, const char* text, const moss_tts_
         return false;
     }
 
+    const bool full_vocab = core_env::on("CRISPASR_MOSS_TTS_FULL_VOCAB");
     int pos = prompt_len;
     for (int step = 0; step < max_new; step++) {
         float* audio_logits = moss_tts_compute_audio_logits(ctx, hidden_vec);
@@ -1059,7 +1077,12 @@ static bool mt_generate(moss_tts_context* ctx, const char* text, const moss_tts_
         float* next_emb = moss_tts_compute_input_embeddings(ctx, row.data(), 1);
         if (!next_emb)
             return false;
-        text_logits = moss_tts_run_llm_kv(ctx, next_emb, 1, pos, &vocab, &hidden_vec);
+        // Between audio_start and audio_end, step() chooses between two tokens. The rest of the output matrix, which has
+        // a row for every text token, need not be read.
+        const bool two = state->is_audio && !full_vocab;
+        text_logits = run_llm_kv_rows(
+            ctx, next_emb, 1, pos, two ? (int)std::min(hp.tok_audio_gen_slot, hp.tok_audio_delay_slot) : 0,
+            two ? (int)std::max(hp.tok_audio_gen_slot, hp.tok_audio_delay_slot) + 1 : 0, &vocab, &hidden_vec);
         free(next_emb);
         if (!text_logits || !hidden_vec) {
             free(text_logits);

@@ -34,12 +34,14 @@ struct orpheus_context_params {
     int n_threads;
     int verbosity; // 0=silent, 1=normal, 2=verbose
     bool use_gpu;
-    float temperature;    // 0 = greedy
-    uint64_t seed;        // RNG seed for sampling (0 = use default)
-    int max_audio_tokens; // upper bound on AR decode steps; 0 = use built-in default (8192)
-    bool flash_attn;      // PLAN #89 plumbing — Llama-3.2-3B AR loop.
-                          // Highest-impact target for the kernel-level
-                          // wiring in PLAN #86 (long AR decodes).
+    float temperature;        // 0 = greedy
+    float top_p;              // nucleus threshold, 0.8 by default as in the original; 0 or >= 1 = off
+    float repetition_penalty; // 1.3 by default as in the original, which needs at least 1.1; 1 = off
+    uint64_t seed;            // RNG seed for sampling (0 = use default)
+    int max_audio_tokens;     // upper bound on AR decode steps; 0 = use built-in default (8192)
+    bool flash_attn;          // PLAN #89 plumbing — Llama-3.2-3B AR loop.
+                              // Highest-impact target for the kernel-level
+                              // wiring in PLAN #86 (long AR decodes).
 };
 
 struct orpheus_context_params orpheus_context_default_params(void);
@@ -104,6 +106,8 @@ void orpheus_set_n_threads(struct orpheus_context* ctx, int n_threads);
 // orpheus_context_default_params). Read on every AR sample, so safe
 // to mutate between synthesize() calls.
 void orpheus_set_temperature(struct orpheus_context* ctx, float temperature);
+void orpheus_set_top_p(struct orpheus_context* ctx, float top_p);
+void orpheus_set_repetition_penalty(struct orpheus_context* ctx, float penalty);
 void orpheus_set_seed(struct orpheus_context* ctx, uint64_t seed);
 
 #ifdef __cplusplus

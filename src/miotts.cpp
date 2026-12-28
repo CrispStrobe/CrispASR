@@ -14,6 +14,7 @@
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
+#include "core/env_gate.h"
 #include "core/istft.h"
 
 #include "ggml.h"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -575,9 +577,23 @@ miotts_context* miotts_init_from_file(const char* path_model, miotts_context_par
     return c.release();
 }
 
+// Milliseconds per stage of a synthesis, printed with CRISPASR_MIOTTS_BENCH=1.
+struct miotts_stage_timer {
+    const bool on = core_env::on("CRISPASR_MIOTTS_BENCH");
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    void lap(const char* name) {
+        const auto t1 = std::chrono::steady_clock::now();
+        if (on)
+            fprintf(stderr, "miotts_bench: %-8s %.1f ms\n", name,
+                    std::chrono::duration<double, std::milli>(t1 - t0).count());
+        t0 = t1;
+    }
+};
+
 // ── LLM graph build ─────────────────────────────────────────────────
 
-static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens) {
+// The logits cover the vocabulary from `first_row` on.
+static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens, int first_row = 0) {
     const auto& hp = c->hp;
     const int d = (int)hp.d_model;
     const int n_q = (int)hp.n_heads;
@@ -664,7 +680,10 @@ static ggml_cgraph* build_graph_llm(miotts_context* c, int n_past, int n_tokens)
     }
 
     // Project to vocab logits
-    ggml_tensor* logits = ggml_mul_mat(ctx0, c->output_w, cur);
+    ggml_tensor* head = c->output_w;
+    if (first_row > 0)
+        head = ggml_view_2d(ctx0, head, d, head->ne[1] - first_row, head->nb[1], (size_t)first_row * head->nb[1]);
+    ggml_tensor* logits = ggml_mul_mat(ctx0, head, cur);
     ggml_set_name(logits, "logits");
     ggml_set_output(logits);
     ggml_build_forward_expand(gf, logits);
@@ -1857,6 +1876,15 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
     const uint64_t seed = ctx->params.seed > 0 ? ctx->params.seed : 42;
     std::mt19937 rng(seed);
 
+    // Speech and end tokens are the last rows of the vocabulary. The text before them is never wanted here and would be
+    // most of the output matrix to read for each token.
+    int first_row = 0;
+    if (!core_env::on("CRISPASR_MIOTTS_FULL_VOCAB") && !ggml_is_transposed(ctx->output_w) &&
+        ctx->output_w->ne[1] == (int64_t)hp.vocab_size)
+        first_row = (int)std::min({hp.speech_token_start, hp.eos_token_id, 151643u});
+    const int n_rows = (int)hp.vocab_size - first_row;
+
+    miotts_stage_timer timer;
     // Prefill
     ggml_backend_tensor_set(ctx->kv_k, std::vector<uint8_t>(ggml_nbytes(ctx->kv_k), 0).data(), 0,
                             ggml_nbytes(ctx->kv_k));
@@ -1864,7 +1892,7 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
                             ggml_nbytes(ctx->kv_v));
 
     {
-        ggml_cgraph* gf = build_graph_llm(ctx, 0, (int)input_ids.size());
+        ggml_cgraph* gf = build_graph_llm(ctx, 0, (int)input_ids.size(), first_row);
         ggml_backend_sched_reset(ctx->sched);
         if (!ggml_backend_sched_alloc_graph(ctx->sched, gf)) {
             fprintf(stderr, "miotts: prefill alloc failed\n");
@@ -1893,15 +1921,18 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
         ggml_backend_sched_graph_compute(ctx->sched, gf);
         // Sample first token
         ggml_tensor* logits_t = ggml_graph_get_tensor(gf, "logits");
-        std::vector<float> logits(hp.vocab_size);
-        ggml_backend_tensor_get(logits_t, logits.data(), 0, hp.vocab_size * sizeof(float));
-        int32_t next_id = sample_token(logits.data(), (int)hp.vocab_size, ctx->params.temperature, rng);
+        std::vector<float> logits((size_t)n_rows);
+        ggml_backend_tensor_get(logits_t, logits.data(), 0, logits.size() * sizeof(float));
+        int32_t next_id = first_row + sample_token(logits.data(), n_rows, ctx->params.temperature, rng);
         if (ctx->params.verbosity >= 1) {
-            int32_t argmax = (int32_t)(std::max_element(logits.data(), logits.data() + hp.vocab_size) - logits.data());
-            fprintf(stderr, "miotts: prefill argmax=%d (%.4f) sampled=%d\n", argmax, logits[argmax], next_id);
+            int32_t argmax = (int32_t)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+            fprintf(stderr, "miotts: prefill argmax=%d (%.4f) sampled=%d\n", first_row + argmax, logits[argmax],
+                    next_id);
         }
         input_ids.push_back(next_id);
     }
+
+    timer.lap("prefill");
 
     // Decode loop — KV-cached T=1 steps
     int n_past = (int)input_ids.size() - 1;
@@ -1909,7 +1940,7 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
         int32_t last_id = input_ids.back();
         if (last_id == (int32_t)hp.eos_token_id || last_id == 151643)
             break;
-        ggml_cgraph* gf = build_graph_llm(ctx, n_past, 1);
+        ggml_cgraph* gf = build_graph_llm(ctx, n_past, 1, first_row);
         ggml_backend_sched_reset(ctx->sched);
         if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
             break;
@@ -1920,16 +1951,18 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
         ggml_backend_tensor_set(pos_t, &pos_val, 0, sizeof(int32_t));
         ggml_backend_sched_graph_compute(ctx->sched, gf);
         ggml_tensor* logits_t = ggml_graph_get_tensor(gf, "logits");
-        std::vector<float> logits(hp.vocab_size);
-        ggml_backend_tensor_get(logits_t, logits.data(), 0, hp.vocab_size * sizeof(float));
-        int32_t next_id = sample_token(logits.data(), (int)hp.vocab_size, ctx->params.temperature, rng);
+        std::vector<float> logits((size_t)n_rows);
+        ggml_backend_tensor_get(logits_t, logits.data(), 0, logits.size() * sizeof(float));
+        int32_t next_id = first_row + sample_token(logits.data(), n_rows, ctx->params.temperature, rng);
         if (step <= 3 && ctx->params.verbosity >= 1) {
-            int32_t argmax = (int32_t)(std::max_element(logits.data(), logits.data() + hp.vocab_size) - logits.data());
-            fprintf(stderr, "miotts: decode step %d: argmax=%d sampled=%d\n", step, argmax, next_id);
+            int32_t argmax = (int32_t)(std::max_element(logits.begin(), logits.end()) - logits.begin());
+            fprintf(stderr, "miotts: decode step %d: argmax=%d sampled=%d\n", step, first_row + argmax, next_id);
         }
         input_ids.push_back(next_id);
         n_past++;
     }
+
+    timer.lap("decode");
 
     // 4. Extract speech token indices
     const int prompt_len = (int)(input_ids.size() - (input_ids.size() - n_past - 1));
@@ -1962,11 +1995,13 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
     free(fsq_emb);
     if (!prenet_out)
         return nullptr;
+    timer.lap("prenet");
 
     // 7. Codec decode (conv → ResNet → decoder → ResNet → iSTFT)
     int n_samples = 0;
     float* audio = miotts_codec_decode(ctx, prenet_out, (int)speech_indices.size(), &n_samples);
     free(prenet_out);
+    timer.lap("codec");
     if (!audio)
         return nullptr;
 

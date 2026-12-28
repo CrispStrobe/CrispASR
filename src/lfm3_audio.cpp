@@ -16,6 +16,7 @@
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
+#include "core/istft.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -1710,16 +1711,11 @@ static bool codec_decode(lfm3_audio_context* c, const std::vector<int32_t>& fram
     const int N = c->n_fft, hop = c->codec_hop, W = c->codec_win;
     const int out_len = (TT - 1) * hop + W;
     std::vector<double> acc(out_len, 0.0), env(out_len, 0.0);
-    std::vector<float> ct((size_t)nbins * N), st((size_t)nbins * N);
-    for (int k = 0; k < nbins; k++)
-        for (int n = 0; n < N; n++) {
-            const double a = 2.0 * M_PI * (double)((int64_t)k * n % N) / (double)N;
-            ct[(size_t)k * N + n] = (float)std::cos(a);
-            st[(size_t)k * N + n] = (float)std::sin(a);
-        }
+    const core_istft::irfft_plan plan(N);
     std::vector<std::vector<double>> frames_td(TT, std::vector<double>(W));
     auto work = [&](int f0, int f1) {
-        std::vector<double> re(nbins), im(nbins);
+        std::vector<double> re(nbins), im(nbins), x(N);
+        core_istft::irfft_plan::scratch scratch;
         for (int f = f0; f < f1; f++) {
             const float* col = &spec[(size_t)f * 2 * nbins];
             for (int k = 0; k < nbins; k++) {
@@ -1727,13 +1723,9 @@ static bool codec_decode(lfm3_audio_context* c, const std::vector<int32_t>& fram
                 re[k] = mag * std::cos(ang);
                 im[k] = mag * std::sin(ang);
             }
-            for (int n = 0; n < W; n++) {
-                // C2R: the DC and Nyquist bins contribute their real parts once, the rest twice
-                double v = re[0] + re[nbins - 1] * ((n & 1) ? -1.0 : 1.0);
-                for (int k = 1; k < nbins - 1; k++)
-                    v += 2.0 * (re[k] * ct[(size_t)k * N + n] - im[k] * st[(size_t)k * N + n]);
-                frames_td[f][n] = v / N * (double)c->istft_window[n];
-            }
+            plan.run(re.data(), im.data(), x.data(), scratch);
+            for (int n = 0; n < W; n++)
+                frames_td[f][n] = x[n] * (double)c->istft_window[n];
         }
     };
     const int nt = std::max(1, std::min(c->n_threads, TT));

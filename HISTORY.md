@@ -17,6 +17,105 @@ the plain tiles, with AVX2 and AVX-512. Whole program, one sentence of 10 s, AVX
   differ by 1 to 4 steps of 16 bits, those of SpeechT5 by up to 15.
 - The browser still transforms the weights in every call, because memory is scarce there. Not measured: Arm.
 
+## 2026-12-28 — ggml on x86 takes numbers below 1.2e-38 for zero: CosyVoice 3 a quarter faster
+
+The probabilities of a sharp softmax reach below the smallest normal number, and an x86 CPU needs over a hundred cycles for
+each operation with such a denormal number. ggml's threads now set the CPU to zero for them (FTZ and DAZ) while they compute a graph, and
+the caller's thread gets its own mode back. `GGML_CPU_DENORMALS=1` keeps the old behaviour. ARM is unchanged.
+
+Whole program, 4 vCPUs with AVX-512, medians of runs in turns:
+
+| Model | before | after | output |
+|---|---:|---:|---|
+| CosyVoice 3 (Q4_K, flow Q8_0), 6 pairs | 4.5–5.1 s | 3.7–3.8 s | same samples |
+| Qwen3-TTS 0.6B, OuteTTS 1B | 3.0 and 12.3 s | 3.0 and 11.9 s (noise) | same samples |
+| Qwen3-ASR 1.7B, Cohere Transcribe 2 Nano, 30 s of audio | 6.6 and 0.95 s | 6.4 and 0.89 s (noise) | same text |
+
+## 2026-12-27 — Orpheus samples like the original; MioTTS and MOSS-TTS read only the speech rows
+
+- The original package of Orpheus samples with temperature 0.6, top-p 0.8 and a repetition penalty of 1.3, and its
+  authors call at least 1.1 required. Ours had neither the penalty nor top-p, but a top-k of 50. All of that is now as in
+  the original. `--tts-top-p` works, and `--tts-repetition-penalty` is new on the command line (the server had it), for
+  Orpheus, TADA, Chatterbox, MOSS-TTS and BT2-TTS.
+- Eight sentences (3B Q4_K, voice tara, one seed each) read back by Qwen3-ASR 1.7B: no error in 109 words, one with
+  the old sampler, which in another run repeated seven codes without end.
+- The German Kartoffel model (synthetic voices, Q4_K, voice Martin): no error in 100 words of eight sentences, with
+  these settings and with those of its model card (top-p 0.95, penalty 1.1). All 16 clips ended at the end token.
+- Orpheus no longer computes logits for text tokens (entry of 26 December). MioTTS and MOSS-TTS had the same waste: while
+  they speak, only the speech tokens matter, 8 % of MioTTS's output matrix. MOSS-TTS chose between two tokens there, after
+  computing the logits of all 155,648. `CRISPASR_MIOTTS_FULL_VOCAB=1` and `CRISPASR_MOSS_TTS_FULL_VOCAB=1` read them all.
+
+| 4 vCPUs, about 26 GB/s of memory bandwidth | before | after |
+|---|---|---|
+| MioTTS 0.6B Q8_0, 7.3 s of speech, language model | 6.8 s | 4.6 s |
+| MOSS-VoiceGenerator 1.7B Q4_K, 3.4 s of speech, codes (same samples) | 3.8 s | 2.9 s |
+
+- MioTTS's logits are the same bits; the probability of a text token was at most 1e-4, enough that a draw can fall on the
+  neighbouring code. Ten sentences read back: no error in 133 words with all rows and without.
+- LFM2-Audio computed 65,536 text logits for each frame of audio and never read them. Without them, 4.2 s of speech take
+  3.5 instead of 3.8 s with loading (Q5_K; 13 of 14 pairs faster, median 0.44 s), and the samples are the same, also in
+  speech-to-speech. VibeVoice 1.5B has the same waste in the second branch of
+  `CRISPASR_VIBEVOICE_TTS_REFRESH_NEGATIVE=1`; leaving it out saved nothing measurable, so it stays.
+## 2026-12-27 — Nemotron and Parakeet on a CPU that other programs use too: 2 to 3 times as fast
+
+11 s of speech, Q4_K files, 4 vCPUs with AVX-512, decoder and whole transcription without loading:
+
+| | Nemotron decoder | whole | Parakeet decoder | whole |
+|---|---:|---:|---:|---:|
+| Quiet machine, before | 73 ms | 0.57 s | 24 ms | 0.42 s |
+| Quiet machine, now | 52 ms | 0.40 s | 25 ms | 0.42 s |
+| One core busy with another program, before | 1390 ms | 2.4 s | 460 ms | 1.1 s |
+| One core busy with another program, now | 84 ms | 0.71 s | 33 ms | 0.56 s |
+
+- The decoder ran a small ggml graph for every frame and every token, and in each step of a graph all threads wait for the slowest.
+  `core/rnnt_cpu.h` computes the same formulas without graphs: matrices packed in half precision (`core/packed_linear_f16.h`), up to
+  16 frames scored at once until the next token, and threads that take small pieces of work until none is left
+  (`core/thread_team.h`). All searches use it: greedy, beam, MAES, streaming. `CRISPASR_RNNT_CPU=0` brings the graphs back.
+- Same tokens and times in all of them; probabilities differ by up to 6e-6. The projection of the encoder's output for beam search,
+  MAES and streaming was a plain loop per frame and has the same bits now, computed for all frames at once.
+- The front end of Nemotron's encoder uses `core/cpu_conv_subsampling.h`, which now also takes two zeros in front instead of one: the
+  encoder takes 295 instead of 440 ms. Its output differs by 4e-7 of 1.3. The Q4_K encoder behind it makes more of that: single
+  probabilities move by a few hundredths, and one token by a frame, as they do when the audio gets a millionth louder. Same words.
+- Peak memory: Nemotron 871 to 621 MB, Parakeet 587 to 534 MB. The copies of the decoder's weights in 32 bits are gone.
+- Tests: `tests/test-rnnt-ggml.cpp` runs both decoders against the formulas, and the thread team, also under ThreadSanitizer.
+
+## 2026-12-27 — BananaMind's decoder six times as fast; Pokka-TTS, LFM3-Audio and Zonos: three slow loops less
+
+- BananaMind, 6 s of speech, Q8_0: the decoder takes 140 instead of 850 ms (for the spoken notice in front of it 65 instead of 200 to 420
+  ms), with the same samples. Its matrices are packed for `core/packed_linear.h`, on one thread, and the attention computes only
+  the places inside its window; those outside have a weight of zero.
+- Pokka-TTS and LFM3-Audio turned every frame of their spectrum into samples with a double loop over 960 and 1280 points. With the
+  fast transform of `core/istft.h`, a frame takes 0.036 instead of 1.0 ms and 0.044 instead of 1.8 ms on one thread. A second of
+  speech has 100 and 75 frames. The samples differ by 3e-9 of 0.15 before they are rounded to 32 bits.
+- Zonos multiplied each row of its prompt by a matrix of 2048 x 2048 in a plain loop on one thread: 144 ms for 60 rows, twice per
+  text. Now 17 ms, with the same bits.
+- These three were measured one by one with random input; the models were not run as a whole.
+
+## 2026-12-27 — A new voice for five models: the encoders 20 times as fast on a CPU
+
+What Chatterbox computes from 10 s of a reference recording, 4 vCPUs with AVX-512:
+
+| Step | before | now |
+|---|---:|---:|
+| Speaker vector (CAM++) | 2927 ms | 70 ms |
+| Voice encoder (LSTM) | 1121 ms | 85 ms |
+| Mel spectrogram of the prompt | 119 ms | 32 ms |
+| Prompt of the text model (every text) | 288 ms | 25 ms |
+| Speech tokens | 0.1 s | unchanged |
+
+- CosyVoice 3, Confucius4-TTS, FireRedTTS 3 and dots.tts use the same CAM++. These steps always run on the CPU, so they are faster
+  with a GPU too.
+- CAM++: the tiles of `core/cpu_packed_conv1d.h` and `core/cpu_conv2d_op.h` (which now takes another stride from row to row) with the
+  channels of a frame next to each other, on all threads. The batch norms are part of the weights. The mask of a CAM layer is the
+  same for 100 frames and is computed once for them.
+- CAM++ on OpenMP's threads took 33 ms, but 950 ms while another program kept one of the four cores busy: it shares out work about
+  a hundred times, and each time all threads wait for the slowest. Now only large pieces are shared out, among threads that do not
+  spin: 72 ms, and 84 ms on the busy machine. One thread alone takes 110 ms.
+- Voice encoder: its windows of 1.6 s do not depend on each other and are computed side by side.
+- The speaker vector differs by up to 1e-5 of values up to 2.7, the voice encoder by 4e-7 of 0.24. The mel spectrogram and the prompt
+  of the text model have the same bits. `tests/test-voice-encoders.cpp` compares both encoders with plain loops, without a model file.
+- Without tiles (`CRISPASR_PACKED_CONV=0`, the browser build), CAM++ runs the plain loops as before.
+
 ## 2026-12-27 — Vocoders in the browser: long convolutions with a third to a half of the multiplications
 
 78 % of Kokoro's time in the browser went to the convolutions of its generator, with kernels of 3, 7 and 11 frames.
@@ -601,9 +700,9 @@ job waited 49 minutes for a Linux runner (median).
 | | before | now |
 |---|---|---|
 | Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
-| `build.yml`, Linux: `make` and `ctest` on one of four cores | 27 to 34 minutes a job on average | all cores; to be measured |
-| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
-| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
+| `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
+| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
+| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
 | Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
 | `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
@@ -864,6 +963,8 @@ from 326 to 170 ms, the codec from 10.3 to 5.5 s.
 - **No unused output layer.** Every step multiplied with the 525 MB of the token embedding for logits that only text
   beyond the end of the input needs. This holds on GPUs too. Equal samples.
 - **Codec**: the tiled convolutions and the Snake of `core/`. The samples differ by one step of 16 bits at most.
+- **Memory** (27 December): the F16 originals of the flow head leave memory once their copies exist, and the codec copies
+  its stages only for `CRISPASR_TADA_CODEC_DUMP`: 3.84 to 3.02 GB for 6 s of speech, in the same time, samples within one step.
 
 Read back: 4 errors in 330 words (6 before), the long text 1 in 303 (1 before). Loading takes 0.5 s longer and the
 copies 0.7 GB. Not run: TADA 3B, AVX2 beyond the unit test, any GPU.

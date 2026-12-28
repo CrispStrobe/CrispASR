@@ -125,6 +125,9 @@ public:
         }
         if (params.temperature > 0.0f)
             orpheus_set_temperature(ctx_, params.temperature);
+        orpheus_set_top_p(ctx_, params.tts_top_p >= 0.0f ? params.tts_top_p : defaults_.top_p);
+        orpheus_set_repetition_penalty(ctx_, params.tts_repetition_penalty > 0.0f ? params.tts_repetition_penalty
+                                                                                  : defaults_.repetition_penalty);
         orpheus_set_seed(ctx_, params.seed);
 
         if (!voice_loaded_) {
@@ -175,6 +178,7 @@ public:
 
 private:
     orpheus_context* ctx_ = nullptr;
+    const orpheus_context_params defaults_ = orpheus_context_default_params();
     bool voice_loaded_ = false;
 };
 

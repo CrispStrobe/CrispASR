@@ -2334,8 +2334,11 @@ struct tada_context* tada_init_from_file(const char* path_model, struct tada_con
                  {b.attn_q_w, b.attn_k_w, b.attn_v_w, b.attn_output_w, b.ffn_gate_w, b.ffn_up_w, b.ffn_down_w})
                 c->byte_weights.add(w, params.n_threads);
         for (const auto& l : c->fm.layers)
-            for (const ggml_tensor* w : {l.adaln_w, l.ffn_gate_w, l.ffn_up_w, l.ffn_down_w})
+            for (const ggml_tensor* w : {l.adaln_w, l.ffn_gate_w, l.ffn_up_w, l.ffn_down_w}) {
                 c->byte_weights.add(w, params.n_threads);
+                if (c->byte_weights.has(w)) // the flow never has more than two vectors, so no product reads w itself
+                    core_gguf::release_mapped_pages(w);
+            }
         if (params.verbosity >= 1 && c->byte_weights.size() > 0)
             fprintf(stderr, "tada: %zu F16 matrices packed to 8 bits in %.0f ms\n", c->byte_weights.size(),
                     (ggml_time_us() - t0) / 1e3);

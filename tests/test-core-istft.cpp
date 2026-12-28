@@ -140,7 +140,7 @@ TEST_CASE("core_istft: matches independent full-DFT reference (fuzz)", "[unit][c
 TEST_CASE("core_istft: the fast inverse transform gives the samples of the direct sum", "[unit][core-istft]") {
     Rng rng(0x5EED);
     // the sizes in use, then odd, prime and prime times two
-    for (int n : {64, 400, 1280, 1920, 1, 2, 3, 81, 97, 194, 1001}) {
+    for (int n : {64, 400, 960, 1280, 1920, 1, 2, 3, 81, 97, 194, 1001}) {
         const int n_freq = n / 2 + 1;
         std::vector<float> re(n_freq), im(n_freq), direct(n), fast(n);
         for (int k = 0; k < n_freq; k++) {
@@ -154,6 +154,12 @@ TEST_CASE("core_istft: the fast inverse transform gives the samples of the direc
             INFO("n=" << n << " sample " << i);
             REQUIRE(std::fabs(direct[i] - fast[i]) <= 1e-6f * std::max(std::fabs(direct[i]), 1e-3f));
         }
+        // The same in double, as LFM3-Audio (1280) and Pokka-TTS (960) take it.
+        const std::vector<double> re64(re.begin(), re.end()), im64(im.begin(), im.end());
+        std::vector<double> precise(n);
+        core_istft::irfft_plan(n).run(re64.data(), im64.data(), precise.data(), scratch);
+        for (int i = 0; i < n; i++)
+            REQUIRE((float)precise[i] == fast[i]);
     }
 }
 

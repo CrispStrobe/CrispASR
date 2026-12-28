@@ -20,9 +20,9 @@
 #include "core/conv.h"
 #include "core/cpu_conv1d_op.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
+#include "core/cpu_snake.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
-#include "core/cpu_snake.h"
 #include "core/crispasr_env.h"
 #include "core/sched_prof.h"
 
@@ -158,7 +158,9 @@ struct tada_codec_context {
     ggml_backend_buffer_t buf_inv = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
     std::vector<uint8_t> compute_meta;
-    core_cpu_conv1d::PackedConvs convs; // tiled convolutions of the decoder on a CPU
+
+    // On a CPU, the convolutions and Snakes are its own operations (CRISPASR_PACKED_CONV=0: ggml's).
+    core_cpu_conv1d::PackedConvs convs;
 };
 
 // ──────────────────────── weight loading ────────────────────────────
@@ -364,11 +366,11 @@ static inline ggml_tensor* wn_weight(const wn_conv& wn) {
 // Snake1d: y = x + sin²(alpha * x) * inv_alpha
 // Uses pre-computed inv_alpha to avoid ggml_div (which triggers fused aa_snake).
 // Computes sin, then element-wise square (not ggml_sqr which also triggers it).
-static ggml_tensor* snake1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x, ggml_tensor* alpha,
+static ggml_tensor* snake1d(tada_codec_context* c, ggml_context* ctx, ggml_tensor* x, ggml_tensor* alpha,
                             ggml_tensor* inv_alpha) {
     if (!alpha || !inv_alpha)
         return x;
-    if (convs.on_cpu)
+    if (c->convs.usable())
         return core_cpu_snake::snake_alpha(ctx, x, alpha);
     const int C = (int)x->ne[0];
 
@@ -390,7 +392,7 @@ static ggml_tensor* snake1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& con
 
 // Conv1d with weight-normed weights. x: (C_in, T) → (C_out, T).
 // Symmetric padding: p = (K-1)*dil/2.
-static ggml_tensor* wn_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x, const wn_conv& wn,
+static ggml_tensor* wn_conv1d(tada_codec_context* c, ggml_context* ctx, ggml_tensor* x, const wn_conv& wn,
                               int dilation) {
     ggml_tensor* w = wn_weight(wn);
     if (!w)
@@ -399,8 +401,9 @@ static ggml_tensor* wn_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& c
     const int Cout = (int)w->ne[2];
     const int T = (int)x->ne[1];
     const int p = dilation * (K - 1) / 2;
-    if (convs.on_cpu)
-        return convs.conv1d(ctx, x, w, wn.b, p, dilation);
+
+    if (c->convs.usable())
+        return c->convs.conv1d(ctx, x, w, wn.b, p, dilation);
 
     // ggml_conv_1d expects input (T, C_in) and weight (K, C_in, C_out)
     ggml_tensor* xt = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C_in)
@@ -417,13 +420,17 @@ static ggml_tensor* wn_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& c
 // ConvTranspose1d with weight-normed weights.
 // PyTorch: ConvTranspose1d(Cin, Cout, kernel_size=2*s, stride=s, padding=ceil(s/2))
 // Output length: (T-1)*s - 2*ceil(s/2) + 2*s = (T-1)*s + 2*s - 2*ceil(s/2)
-static ggml_tensor* wn_convt1d(ggml_context* ctx, ggml_tensor* x, const wn_conv& wn, int stride) {
+static ggml_tensor* wn_convt1d(tada_codec_context* c, ggml_context* ctx, ggml_tensor* x, const wn_conv& wn,
+                               int stride) {
     ggml_tensor* w = wn_weight(wn);
     if (!w)
         return x;
 
     const int K = (int)w->ne[0];      // kernel_size = 2*stride
     const int pad = (stride + 1) / 2; // ceil(stride/2), matches Python
+
+    if (c->convs.can_transpose(w, stride))
+        return c->convs.conv_transpose_1d(ctx, x, w, wn.b, stride, pad, pad);
 
     if (wn.w_perm) {
         ggml_tensor* b = wn.b ? ggml_cast(ctx, wn.b, GGML_TYPE_F32) : nullptr;
@@ -454,30 +461,67 @@ static ggml_tensor* wn_convt1d(ggml_context* ctx, ggml_tensor* x, const wn_conv&
 }
 
 // ResidualUnit: Snake → Conv(k=7,dil) → Snake → Conv(k=1)
-static ggml_tensor* res_unit(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
-                             const tada_codec_res_unit& ru, int dilation) {
-    ggml_tensor* y = snake1d(ctx, convs, x, ru.alpha0, ru.inv_alpha0);
-    y = wn_conv1d(ctx, convs, y, ru.conv0, dilation);
-    y = snake1d(ctx, convs, y, ru.alpha1, ru.inv_alpha1);
-    y = wn_conv1d(ctx, convs, y, ru.conv1, /*dilation*/ 1);
+static ggml_tensor* res_unit(tada_codec_context* c, ggml_context* ctx, ggml_tensor* x, const tada_codec_res_unit& ru,
+                             int dilation) {
+    ggml_tensor* y = snake1d(c, ctx, x, ru.alpha0, ru.inv_alpha0);
+    y = wn_conv1d(c, ctx, y, ru.conv0, dilation);
+    y = snake1d(c, ctx, y, ru.alpha1, ru.inv_alpha1);
+    y = wn_conv1d(c, ctx, y, ru.conv1, /*dilation*/ 1);
     return ggml_add(ctx, x, y);
 }
 
+// Copies of the named stages for CRISPASR_TADA_CODEC_DUMP and tada_codec_extract_stage(). They stay in memory until the
+// whole graph has run, so an ordinary decode goes without them.
+static void keep_stage(ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* t, const char* name, bool stages) {
+    if (!stages)
+        return;
+    ggml_tensor* copy = ggml_cont(ctx, t);
+    ggml_set_name(copy, name);
+    ggml_build_forward_expand(gf, copy);
+}
+
+static bool dump_stats_enabled() {
+    const char* e = crispasr_env::get("CRISPASR_TADA_CODEC_DUMP");
+    return e && *e && *e != '0';
+}
+
 // DecoderBlock: Snake → ConvT(stride) → 3× ResUnit(d=1,3,9)
-static ggml_tensor* dec_block(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
-                              const tada_codec_dec_block& blk, int stride) {
-    x = snake1d(ctx, convs, x, blk.snake_alpha, blk.inv_snake_alpha);
-    x = wn_convt1d(ctx, x, blk.up_conv, stride);
+static ggml_tensor* dec_block(tada_codec_context* c, ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* x,
+                              const tada_codec_dec_block& blk, int stride, bool stages) {
+    x = snake1d(c, ctx, x, blk.snake_alpha, blk.inv_snake_alpha);
+    keep_stage(ctx, gf, x, "dump_b0_snake", stages);
+    x = wn_convt1d(c, ctx, x, blk.up_conv, stride);
+    keep_stage(ctx, gf, x, "dump_b0_convt", stages);
     static const int dilations[3] = {1, 3, 9};
     for (int r = 0; r < 3; r++) {
-        x = res_unit(ctx, convs, x, blk.res[r], dilations[r]);
+        x = res_unit(c, ctx, x, blk.res[r], dilations[r]);
     }
     return x;
 }
 
+// The DAC decoder: (1024, T) → 4 blocks with strides [4,4,5,6] → (1, T_audio).
+static ggml_tensor* build_dac(tada_codec_context* c, ggml_context* ctx, ggml_cgraph* gf, ggml_tensor* cur,
+                              bool stages) {
+    // Input conv: (1024, T) → (1536, T)
+    cur = wn_conv1d(c, ctx, cur, c->in_conv, /*dilation*/ 1);
+    keep_stage(ctx, gf, cur, "dump_dac_in", stages);
+    for (int b = 0; b < 4; b++) {
+        cur = dec_block(c, ctx, gf, cur, c->blocks[b], c->strides[b], stages && b == 0);
+        char name[32];
+        snprintf(name, sizeof(name), "dump_blk%d", b);
+        keep_stage(ctx, gf, cur, name, stages);
+    }
+    keep_stage(ctx, gf, cur, "dump_dac_out", stages);
+
+    // Output: Snake → Conv1d(96, 1, k=7) → Tanh
+    cur = snake1d(c, ctx, cur, c->out_snake_alpha, c->out_inv_snake_alpha);
+    cur = wn_conv1d(c, ctx, cur, c->out_conv, /*dilation*/ 1);
+    return ggml_tanh(ctx, cur);
+}
+
 // ──────────────────── full decode graph ─────────────────────────────
 
-static ggml_cgraph* build_decode_graph(tada_codec_context* c, int n_frames) {
+static ggml_cgraph* build_decode_graph(tada_codec_context* c, int n_frames, bool stages) {
     const int d = c->hidden_dim;    // 1024
     const int ed = c->embed_dim;    // 512
     const int nh = c->n_attn_heads; // 8
@@ -500,9 +544,7 @@ static ggml_cgraph* build_decode_graph(tada_codec_context* c, int n_frames) {
         cur = ggml_add(ctx0, cur, c->proj_b);
 
     // Dump: codec_proj
-    ggml_tensor* dump_proj = ggml_cont(ctx0, cur);
-    ggml_set_name(dump_proj, "dump_proj");
-    ggml_build_forward_expand(gf, dump_proj);
+    keep_stage(ctx0, gf, cur, "dump_proj", stages);
 
     // 2. Local attention encoder (6 layers) with v2 block attention mask
     // Mask input: (T, T) F16 — True=masked, False=attend. Built from token_masks on CPU.
@@ -583,11 +625,8 @@ static ggml_cgraph* build_decode_graph(tada_codec_context* c, int n_frames) {
         if (l.ffn_norm_b)
             cur = ggml_add(ctx0, cur, l.ffn_norm_b);
 
-        if (il == 0) {
-            ggml_tensor* d_l0 = ggml_cont(ctx0, cur);
-            ggml_set_name(d_l0, "dump_layer0");
-            ggml_build_forward_expand(gf, d_l0);
-        }
+        if (il == 0)
+            keep_stage(ctx0, gf, cur, "dump_layer0", stages);
     }
 
     // Final norm
@@ -597,50 +636,9 @@ static ggml_cgraph* build_decode_graph(tada_codec_context* c, int n_frames) {
         cur = ggml_add(ctx0, cur, c->final_norm_b);
 
     // Dump: codec_attn_out
-    ggml_tensor* dump_attn = ggml_cont(ctx0, cur);
-    ggml_set_name(dump_attn, "dump_attn");
-    ggml_build_forward_expand(gf, dump_attn);
+    keep_stage(ctx0, gf, cur, "dump_attn", stages);
 
-    // 3. DAC decoder
-    // Input conv: (1024, T) → (1536, T)
-    cur = wn_conv1d(ctx0, c->convs, cur, c->in_conv, /*dilation*/ 1);
-    ggml_tensor* dump_dac_in = ggml_cont(ctx0, cur);
-    ggml_set_name(dump_dac_in, "dump_dac_in");
-    ggml_build_forward_expand(gf, dump_dac_in);
-
-    // 4 decoder blocks with strides [4,4,5,6]
-    // Inline block 0 for debugging
-    {
-        auto& blk = c->blocks[0];
-        cur = snake1d(ctx0, c->convs, cur, blk.snake_alpha, blk.inv_snake_alpha);
-        ggml_tensor* d_s = ggml_cont(ctx0, cur);
-        ggml_set_name(d_s, "dump_b0_snake");
-        ggml_build_forward_expand(gf, d_s);
-        cur = wn_convt1d(ctx0, cur, blk.up_conv, c->strides[0]);
-        ggml_tensor* d_c = ggml_cont(ctx0, cur);
-        ggml_set_name(d_c, "dump_b0_convt");
-        ggml_build_forward_expand(gf, d_c);
-        static const int dils[3] = {1, 3, 9};
-        for (int r = 0; r < 3; r++) {
-            cur = res_unit(ctx0, c->convs, cur, blk.res[r], dils[r]);
-        }
-    }
-    for (int b = 1; b < 4; b++) {
-        cur = dec_block(ctx0, c->convs, cur, c->blocks[b], c->strides[b]);
-        char dname[32];
-        snprintf(dname, sizeof(dname), "dump_blk%d", b);
-        ggml_tensor* dblk = ggml_cont(ctx0, cur);
-        ggml_set_name(dblk, dname);
-        ggml_build_forward_expand(gf, dblk);
-    }
-    ggml_tensor* dump_dac_out = ggml_cont(ctx0, cur);
-    ggml_set_name(dump_dac_out, "dump_dac_out");
-    ggml_build_forward_expand(gf, dump_dac_out);
-
-    // Output: Snake → Conv1d(96, 1, k=7) → Tanh
-    cur = snake1d(ctx0, c->convs, cur, c->out_snake_alpha, c->out_inv_snake_alpha);
-    cur = wn_conv1d(ctx0, c->convs, cur, c->out_conv, /*dilation*/ 1);
-    cur = ggml_tanh(ctx0, cur);
+    cur = build_dac(c, ctx0, gf, cur, stages);
 
     // cur is (1, T_audio) — flatten to 1D
     int64_t T_audio = cur->ne[1];
@@ -666,38 +664,7 @@ static ggml_cgraph* build_dac_only_graph(tada_codec_context* c, int n_frames) {
     ggml_set_name(cur, "hidden_input");
     ggml_set_input(cur);
 
-    // DAC decoder (same as in build_decode_graph, starting from in_conv)
-    cur = wn_conv1d(ctx0, c->convs, cur, c->in_conv, 1);
-    ggml_tensor* dump_dac_in = ggml_cont(ctx0, cur);
-    ggml_set_name(dump_dac_in, "dump_dac_in");
-    ggml_build_forward_expand(gf, dump_dac_in);
-
-    {
-        auto& blk = c->blocks[0];
-        cur = snake1d(ctx0, c->convs, cur, blk.snake_alpha, blk.inv_snake_alpha);
-        ggml_tensor* d_s = ggml_cont(ctx0, cur);
-        ggml_set_name(d_s, "dump_b0_snake");
-        ggml_build_forward_expand(gf, d_s);
-        cur = wn_convt1d(ctx0, cur, blk.up_conv, c->strides[0]);
-        ggml_tensor* d_c = ggml_cont(ctx0, cur);
-        ggml_set_name(d_c, "dump_b0_convt");
-        ggml_build_forward_expand(gf, d_c);
-        static const int dils[3] = {1, 3, 9};
-        for (int r = 0; r < 3; r++)
-            cur = res_unit(ctx0, c->convs, cur, blk.res[r], dils[r]);
-    }
-    for (int b = 1; b < 4; b++) {
-        cur = dec_block(ctx0, c->convs, cur, c->blocks[b], c->strides[b]);
-        char dname[32];
-        snprintf(dname, sizeof(dname), "dump_blk%d", b);
-        ggml_tensor* dblk = ggml_cont(ctx0, cur);
-        ggml_set_name(dblk, dname);
-        ggml_build_forward_expand(gf, dblk);
-    }
-
-    cur = snake1d(ctx0, c->convs, cur, c->out_snake_alpha, c->out_inv_snake_alpha);
-    cur = wn_conv1d(ctx0, c->convs, cur, c->out_conv, 1);
-    cur = ggml_tanh(ctx0, cur);
+    cur = build_dac(c, ctx0, gf, cur, /*stages=*/false);
     int64_t T_audio = cur->ne[1];
     cur = ggml_reshape_1d(ctx0, cur, T_audio);
     ggml_set_name(cur, "pcm");
@@ -788,10 +755,6 @@ static tada_codec_context* tada_codec_init_from_file_impl(const char* path, int 
     fprintf(stderr, "tada-codec: backend=%s%s\n", ggml_backend_name(c->backend),
             (c->backend == c->backend_cpu) ? " (CPU)" : " + CPU fallback");
 
-    c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
-    c->convs.on_cpu = c->convs.usable();
-    c->convs.n_threads = c->n_threads;
-
     // Weights
     core_gguf::WeightLoad wl;
     if (!core_gguf::load_weights(path, c->backend, "tada-codec", wl)) {
@@ -813,7 +776,9 @@ static tada_codec_context* tada_codec_init_from_file_impl(const char* path, int 
     precompute_all_inv_alphas(c);
 
     // Permute ConvTranspose1d weights for decomposed col2im path
-    {
+    c->convs.on_cpu = core_cpu_backend::is_cpu(c->backend);
+    c->convs.n_threads = c->n_threads;
+    if (!c->convs.usable()) {
         const int n = 4;
         ggml_tensor* srcs[4];
         ggml_tensor** dsts[4];
@@ -851,7 +816,8 @@ float* tada_codec_decode(struct tada_codec_context* ctx, const float* features, 
 
     const int ed = ctx->embed_dim;
 
-    ggml_cgraph* gf = build_decode_graph(ctx, n_frames);
+    const bool dump_stats = dump_stats_enabled();
+    ggml_cgraph* gf = build_decode_graph(ctx, n_frames, dump_stats);
 
     ggml_backend_t backends[2] = {ctx->backend, ctx->backend_cpu};
     int n_be = (ctx->backend && ctx->backend != ctx->backend_cpu) ? 2 : 1;
@@ -908,10 +874,6 @@ float* tada_codec_decode(struct tada_codec_context* ctx, const float* features, 
         return nullptr;
     }
 
-    const bool dump_stats = [] {
-        const char* e = crispasr_env::get("CRISPASR_TADA_CODEC_DUMP");
-        return e && *e && *e != '0';
-    }();
     if (dump_stats) {
         auto dump = [&](const char* name) {
             ggml_tensor* t = ggml_graph_get_tensor(gf, name);
@@ -972,7 +934,7 @@ float* tada_codec_extract_stage(struct tada_codec_context* ctx, const float* fea
         return nullptr;
 
     const int ed = ctx->embed_dim;
-    ggml_cgraph* gf = build_decode_graph(ctx, n_frames);
+    ggml_cgraph* gf = build_decode_graph(ctx, n_frames, /*stages=*/true);
 
     ggml_backend_t backends[2] = {ctx->backend, ctx->backend_cpu};
     int n_be = (ctx->backend && ctx->backend != ctx->backend_cpu) ? 2 : 1;

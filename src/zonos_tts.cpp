@@ -36,6 +36,7 @@
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
 #include "core/env_gate.h"
+#include "core/packed_linear.h"
 #include "espeak_dlopen.h" // #435: in-process libespeak-ng, same loader kokoro/piper use
 #include "core/g2p_ru.h"   // g2p_ru::to_espeak_dialect — see phonemize_builtin_zonos
 #include "phonemizer.h"    // #435: built-in EN/DE/FR/ES/RU G2P, now in crispasr-core
@@ -1583,17 +1584,13 @@ static float* build_prefix_cpu(zonos_tts_context* ctx, const std::vector<int32_t
 
     // Python: self.norm(self.project(concat)) — project FIRST, then LayerNorm
     const float eps = hp.norm_eps;
+    // Step 1: Linear projection: projected = concat @ proj_w^T + proj_b
+    core_packed_linear::PackedLinear proj;
+    proj.reset(proj_w_data.data(), proj_b_data.data(), d, d);
+    std::vector<float> all((size_t)prefix_len * d);
+    core_packed_linear::run(proj, concat.data(), (size_t)d, prefix_len, all.data(), (size_t)d, ctx->n_threads);
     for (int t = 0; t < prefix_len; t++) {
-        float* row = &concat[(size_t)t * d];
-        // Step 1: Linear projection: projected = row @ proj_w^T + proj_b
-        float projected[2048]; // d_model = 2048
-        for (int i = 0; i < d; i++) {
-            float sum = proj_b_data[i];
-            for (int j = 0; j < d; j++) {
-                sum += proj_w_data[(size_t)i * d + j] * row[j];
-            }
-            projected[i] = sum;
-        }
+        const float* projected = &all[(size_t)t * d];
         // Step 2: LayerNorm on the projected output
         float mean = 0.0f;
         for (int i = 0; i < d; i++)
