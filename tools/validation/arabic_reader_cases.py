@@ -129,25 +129,41 @@ def position_results(original, rendered, gold):
     labels = mark_rows(rendered)
     for word, letter, expected, scope in gold:
         actual = labels[word][letter]
-        yield scope, actual == expected if scope == 'grammatical' else expected <= actual
+        hit = actual == expected if scope == 'grammatical' else expected <= actual
+        yield word, letter, scope, expected, actual, hit
 
 
 def scores(original, rendered, gold):
     counts = defaultdict(lambda: {'hit': 0, 'total': 0})
-    for scope, hit in position_results(original, rendered, gold):
+    for _, _, scope, _, _, hit in position_results(original, rendered, gold):
         counts[scope]['hit'] += hit
         counts[scope]['total'] += 1
     return dict(counts)
 
 
 def suggestion_effect(original, primary, preview, gold):
+    """Keep the original score totals and retain the evidence for changed positions."""
     before = position_results(original, primary, gold)
     after = position_results(original, preview, gold)
     counts = defaultdict(lambda: {'fixes': 0, 'regressions': 0})
-    for (scope, old), (_, new) in zip(before, after, strict=True):
+    changes = []
+    for previous, suggested in zip(before, after, strict=True):
+        word, letter, scope, expected, old_marks, old = previous
+        *_, new_marks, new = suggested
         counts[scope]['fixes'] += not old and new
         counts[scope]['regressions'] += old and not new
-    return dict(counts)
+        if old_marks != new_marks:
+            changes.append({
+                'word_index': word,
+                'letter_index': letter,
+                'scope': scope,
+                'reference_marks': sorted(expected),
+                'primary_marks': sorted(old_marks),
+                'suggested_marks': sorted(new_marks),
+                'primary_hit': old,
+                'suggested_hit': new,
+            })
+    return dict(counts), changes
 
 
 def font_outputs(work, inputs):
@@ -182,6 +198,31 @@ def suggestion_preview(primary, reviewed):
     return output.decode()
 
 
+def offered_readings(original, reviewed):
+    """Record exact input spans, even when a suggestion has no score reference."""
+    source = original.encode()
+    matches = list(WORD.finditer(original))
+    spans = {}
+    if [unicodedata.normalize('NFC', match[0]) for match in matches] == words(original):
+        spans = {
+            (len(original[:match.start()].encode()), len(match[0].encode())): index
+            for index, match in enumerate(matches)
+        }
+    offered = []
+    for word in reviewed['words']:
+        if 'second_opinion' not in word:
+            continue
+        offset, length = word['input']
+        offered.append({
+            'input': [offset, length],
+            'word_index': spans.get((offset, length)),
+            'original': source[offset:offset + length].decode(),
+            'primary': word['text'],
+            'suggestion': word['second_opinion'],
+        })
+    return offered
+
+
 def reader_checks(work, predict):
     passages = qatr_passages(verified_bytes(*QATR))
     domains = {'grammar_fixture': grammar_cases(), 'speech_agreement': speech_cases(verified_bytes(*NAHW))}
@@ -195,19 +236,22 @@ def reader_checks(work, predict):
         require(all(total > 0 and total == count for total, count in
                     (preserved['ichkil'], preserved['tashkeel'])),
                 f'Whole-word protection failed for Qaṭr {ref}')
-        controls.append({'ref': ref, 'protected_total_and_unchanged': preserved,
-                         'suggestions': sum('second_opinion' in word for word in reviewed['words'])})
+        offered = offered_readings(text, reviewed)
+        controls.append({'ref': ref, 'protected_total_and_unchanged': preserved, 'suggestions': len(offered),
+                         'offered': offered})
     comparison = {}
     for domain, cases in domains.items():
         results = []
         for ref, text, gold in cases:
             primary, secondary, reviewed = predict(text)
             preview = suggestion_preview(primary, reviewed)
+            offered = offered_readings(text, reviewed)
+            effect, changes = suggestion_effect(text, primary['text'], preview, gold)
             methods = {'ichkil': primary['text'], 'tashkeel': secondary['text'], 'prose_export': fonts[text],
                        'suggestions_preview': preview}
-            results.append({'ref': ref, 'suggestions': sum('second_opinion' in word for word in reviewed['words']),
+            results.append({'ref': ref, 'suggestions': len(offered), 'offered': offered,
                             'scores': {name: scores(text, value, gold) for name, value in methods.items()},
-                            'suggestion_effect': suggestion_effect(text, primary['text'], preview, gold)})
+                            'suggestion_effect': effect, 'scored_mark_changes': changes})
         comparison[domain] = results
     return {'qatr': controls, 'comparison': comparison, 'qatr_sha256': QATR[-1], 'nahw_sha256': NAHW[-1],
             'font_export_sha256': FONT_JS, 'font_rules_sha256': FONT_RULES}

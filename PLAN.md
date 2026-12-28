@@ -1,5 +1,9 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- The reader receipt now records exact suggestion spans and changed
+  reference positions. The next Folio smoke will use the grammar passage
+  with the most native offers and check that Folio only displays eligible
+  doubtful alternatives. Hosted validation of the new receipt is pending.
 - The [reader controls](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
   pin three Qaṭr al-nadā passages, eight Nahw speech prompts, and four
   grammar fixtures. The pinned Prose export ran. Colab refused the refreshed
