@@ -8099,7 +8099,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
+foreach(_runtime IN ITEMS arktts-cache chatterbox-language gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain
@@ -8108,6 +8108,7 @@ foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-
         PROPERTIES LABELS "unit")
 endforeach()
 target_link_libraries(test-meanvc2-conditioning PRIVATE crispasr-cpu-blas)
+target_link_libraries(test-chatterbox-language PRIVATE chatterbox)
 
 if(Python3_Interpreter_FOUND)
     add_test(NAME qwen3-ultra-audit-controls

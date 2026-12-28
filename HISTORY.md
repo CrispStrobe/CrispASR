@@ -1,3 +1,26 @@
+## 2026-12-28 — Kartoffelbox got its German in lower case; Pocket TTS without a voice made noise
+
+Found by reading back published speech models that are not the automatic default of their backend.
+
+- **Kartoffelbox, Chatterbox Turbo and Nano with `-l`.** A language switched on the text preparation of the multilingual model:
+  lower case, accents split off ("Können" became "ko" + dots + "nnen"). These models have no language tokens and were trained on text
+  as it is written. `-l de` is what docs/tts.md advises for Kartoffelbox, and some takes were English babble. The language is
+  ignored now where the tokenizer has no language tokens, and the punctuation follows `tts_turbo.py` (";", "..." and " - " stay).
+  Read back with Whisper small, 3 seeds:
+
+  | | before | now |
+  |---|---:|---:|
+  | Kartoffelbox Q8_0, 306 words | 102 wrong | 31 wrong |
+  | Chatterbox Turbo Q4_K, 330 words | 0 | 2 |
+  | Chatterbox Nano Q8_0, 330 words | 1 | 1 |
+
+  The Finnish Nano was spared on the command line, not in the bindings; it was not read back.
+- **Pocket TTS without a voice** wrote seconds of noise and reported success. The default voice `samples/jfk.wav` is found only in the
+  source folder. Synthesis now fails and says what is missing. The "novc" files have no voice encoder and take only prepared voices.
+- **MSVC** did not compile the kept weights of the fast convolutions (constants of a generic lambda in a lambda within it).
+- Read back without a finding (33 words each): Bark small, FastPitch, Chatterbox, Chatterbox V3, OuteTTS, Pocket TTS English and
+  MioTTS in Q4_K, OuteTTS in Q5_K, 0 to 2 errors.
+
 ## 2026-12-28 — Parler in 4 bits spoke no words; a length limit no longer cuts off the AI notice
 
 - **Parler Q4_K.** The published file makes 30 s of noise for every text, with packed and plain weights alike. The speech decoder

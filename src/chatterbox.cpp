@@ -933,6 +933,11 @@ struct chatterbox_context {
     }
 };
 
+// Turbo, Nano and Kartoffelbox: GPT-2 backbone and tokenizer
+static bool is_turbo(const chatterbox_context* ctx) {
+    return ctx->hp.arch == "chatterbox_turbo" || ctx->hp.arch == "kartoffelbox";
+}
+
 static void prepend_language_token(chatterbox_context* ctx, std::vector<int32_t>& text_tokens) {
     if (!ctx || ctx->language.empty() || text_tokens.empty()) {
         return;
@@ -3338,7 +3343,7 @@ extern "C" int32_t* chatterbox_dump_text_tokens(struct chatterbox_context* ctx, 
     // Mirror the tokenization block of chatterbox_synthesize_tokens exactly:
     // normalize (NFKD on the multilingual path, #170) → BPE tokenize →
     // prepend [lang]. Deterministic — no AR sampling.
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty(), is_turbo(ctx));
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)
@@ -3372,7 +3377,7 @@ extern "C" int32_t* chatterbox_synthesize_tokens(struct chatterbox_context* ctx,
 
     // 1. Normalize and tokenize text
     int64_t t_tok0 = ggml_time_us();
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty(), is_turbo(ctx));
 
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
@@ -4637,6 +4642,12 @@ extern "C" void chatterbox_set_language(struct chatterbox_context* ctx, const ch
         ctx->language.clear();
         return;
     }
+    // A tokenizer without language tokens belongs to a model of one language, which was trained on the text as it is
+    // written. With a language set it would get the text in lower case and with its accents split off.
+    if (!ctx->tokenizer.token_to_id.count("[en]")) {
+        ctx->language.clear();
+        return;
+    }
     // Validate: check the tokenizer vocab for [lang] token
     std::string tag = std::string("[") + lang + "]";
     if (ctx->tokenizer.token_to_id.find(tag) == ctx->tokenizer.token_to_id.end()) {
@@ -4808,7 +4819,7 @@ extern "C" float* chatterbox_dump_t3_prefill_emb(struct chatterbox_context* ctx,
     if (!ctx->conds.loaded)
         return nullptr;
 
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty(), is_turbo(ctx));
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)
@@ -4861,7 +4872,7 @@ extern "C" int chatterbox_dump_t3_next_logits(struct chatterbox_context* ctx, co
         return -3;
     }
 
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty(), is_turbo(ctx));
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)

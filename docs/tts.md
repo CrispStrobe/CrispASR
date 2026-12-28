@@ -1445,8 +1445,9 @@ languages are the distilled 6-layer releases.
   `voices/alice.safetensors` when present, then `voices/alice.wav`. This is what
   `--server` / `{"voice": "<name>"}` requests use, so a single server can serve
   multiple voices from one directory (issues #255 and #411).
-- **Unset** — auto-loads `samples/jfk.wav` as a default; without any voice the
-  output is near-silent.
+- **Unset** — loads `samples/jfk.wav` as a default if the program runs in the
+  source folder. Without any voice the model makes only noise, so synthesis
+  fails with a message instead.
 
 Prepared embeddings are preset identities, not a claim that the voice is safe
 to impersonate. CrispASR retains its disclosure/marking warning; follow the
@@ -1629,6 +1630,9 @@ select the language token for multilingual synthesis:
     --tts "bonjour tout le monde" \
     --tts-output out-fr.wav
 ```
+
+Turbo, Nano and Kartoffelbox speak one language each and have no language
+tokens: `-l` leaves their text as it is.
 
 The flag is wired into the T3 prompt, not concatenated into the spoken text.
 With the rebuilt 2026-06-18 GGUFs, `-l fr` inserts the `[fr]` token after

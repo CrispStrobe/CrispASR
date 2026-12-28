@@ -32,3 +32,13 @@ TEST_CASE("chatterbox multilingual prep applies NFKD normalization (#170)", "[un
     // NFKD must NOT fire on the non-multilingual (English) path.
     REQUIRE(chatterbox_text_prep::normalize("\xc3\x89ric", false) == "\xc3\x89ric.");
 }
+
+// ChatterboxTurboTTS has a punc_norm() of its own: three replacements fewer, and case and accents stay as written.
+TEST_CASE("chatterbox turbo prep keeps the text as written", "[unit][chatterbox][text-prep]") {
+    const std::string text = "Können Sie; ja... nein - wo: Ähre?";
+    REQUIRE(chatterbox_text_prep::normalize(text, false, true) == "Können Sie; ja... nein - wo, Ähre?");
+    REQUIRE(chatterbox_text_prep::normalize("können", false, true) == "Können.");
+    REQUIRE(chatterbox_text_prep::normalize("über Nacht", false, true) == "Über Nacht.");
+    REQUIRE(chatterbox_text_prep::normalize("über Nacht", false, false) == "Über Nacht.");
+    REQUIRE(chatterbox_text_prep::normalize("ß", false, true) == "ß.");
+}
