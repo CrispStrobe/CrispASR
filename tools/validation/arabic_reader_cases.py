@@ -77,14 +77,18 @@ def qatr_passages(csv_bytes):
     return result
 
 
-def speech_cases(jsonl_bytes):
+def speech_groups(jsonl_bytes):
     groups = defaultdict(list)
     for line in jsonl_bytes.splitlines():
         row = json.loads(line)
         if bare(row['transcription']) == row['sentence']:
             groups[row['sentence']].append(row)
+    return groups
+
+
+def speech_cases(jsonl_bytes):
     cases = []
-    for text, rows in groups.items():
+    for text, rows in speech_groups(jsonl_bytes).items():
         transcripts = {row['transcription'] for row in rows}
         if not (4 <= len(words(text)) <= 8 and len(transcripts) >= 2
                 and len({row['speaker_id'] for row in rows}) >= 3):

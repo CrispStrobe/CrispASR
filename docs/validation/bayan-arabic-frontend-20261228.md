@@ -20,7 +20,7 @@ Ran the published crisp-diacritics WebAssembly engine under Node 24.22.1 with ea
 | Bayan saved specialist vote | 92/97 | 3 / 2 | — | — |
 | Bayan saved final readings | 93/97 | 3 / 1 | — | — |
 
-Bayan's saved Market predictions were rescored with the same `score_line` function. Its paired practice predictions were outside the saved Market data. This is a published practice set with a provisional answer key. Treat the results as evidence for which integration to try first. In particular, Ichkil and Bayan both picked Oman where the key intended Amman in the first Market line. The font and the contextual exporter have their own results above. [Bayan scoring protocol](https://github.com/Amawawdeh/bayan-arabic-tts/blob/d97a3640e05f588f6c92aed44385b9d02e76864a/bench/fair/README.md)
+Bayan's saved Market predictions were rescored with the same `score_line` function. Its paired practice predictions were outside the saved Market data. This is a published practice set with a provisional answer key. Treat the results as evidence for which integration to try first. In particular, Ichkil and Bayan both picked Oman where the key intended Amman in the first Market line. See the [separate comparison](#font-and-unicode-export-comparison) for the font and Unicode exporter. [Bayan scoring protocol](https://github.com/Amawawdeh/bayan-arabic-tts/blob/d97a3640e05f588f6c92aed44385b9d02e76864a/bench/fair/README.md)
 
 ## Actual synthesis smoke check
 
@@ -298,16 +298,14 @@ linking, and running the selector remain part of the hosted job.
 | CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
 | ggml build input | `1954f130d2ba20a40cd026b321edb61603b67906` | `c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169` |
 
-The kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
+The initial kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
 with `Maximum batch CPU session count of 5 reached`. No version was
-queued by this submission. The standalone build and model tests remain
-unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
+queued by that submission. [Version 2](#kaggle-v2-and-whole-word-agreement) later completed. The data slug is `crisp-arabic-reader-input-20261228` under the
 configured account. The prepared single-file payload has SHA-256
 `e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
 Colab also refused one allocation for its high-memory CPU shape.
 
-When a CPU slot is available, submit the prepared script using the existing
-private dataset. To recreate the script, replace `READER_TEXT = None` and
+For the historical script, replace `READER_TEXT = None` and
 `CONTRACT_TEXT = None` in the worker template with the Python string
 representations of `arabic_reader_cases.py` and
 `arabic_second_opinion_remote.py` from this checkpoint. Run with internet,
@@ -399,6 +397,70 @@ attributed to one offer remain visible for review.
 The archived Ubuntu run still reports nine aggregate-only offers, one
 correction, and one regression. Its receipt remains byte-for-byte identical
 to the artifact. Seven lightweight tests cover the archived format, coverage,
-individual outcomes, and inconsistent receipt counts. The latest offline
-worker uses the existing dataset, with payload SHA-256
+individual outcomes, and inconsistent receipt counts. An earlier offline
+worker was staged with payload SHA-256
 `14c49aaca7284f44d60b70bff643f457e3fdbb1f5cee4fd89a6dc375de7aaa69`.
+
+### Kaggle v2 and whole-word agreement
+
+The private CPU kernel `crisp-arabic-reader-cpu-20261228`, version 2,
+completed with [this native receipt](arabic-reader-kaggle-v2-20261228.json)
+(SHA-256 `55fcae39253e483d8ff35ba87482fa9732ab70ca8e1dd756b47c81900a700f64`).
+It built the standalone native library and thin CLI, passed the C++
+contract, and ran both Q8 models. It reproduced the Ubuntu results for
+four CLI probes, protected words on all three Qaṭr passages, and every
+shared method and score transition on the 12 scored inputs. The models
+preserved all 50 premarked words. The Prose exporter was outside this job.
+
+Version 1 stopped before compilation. The dataset listing showed expanded
+source directories where the worker expected Git archives. Dataset v2
+stores those same archives as `embed-candidate.bin` and `ggml-cpu-source.bin`.
+All six original digests and both Git revision checks passed. To reproduce
+the submitted file, use the worker template with the two opaque filenames
+and embed both Python modules from `7ea57d7548a7e8955f413727d383387a43b3a386`
+as described under [offline Kaggle CPU](#offline-kaggle-cpu). The resulting
+script SHA-256 is `c7f2e5024212cce9ea092401ffbfa49858c1ae52cdb9d50c5285df9829964933`.
+
+Five of nine suggestions fell on words without reference positions, including
+both offers on the knowledge fixture. On Nahw rows 5 and 6, the proposals for
+الهدية and جميلة changed no scored position. Neither word had a unanimous
+transcript reading. The other two suggestions changed one scored mark each.
+
+| Nahw row | Ichkil | Offered | Unanimous transcript | Effect |
+|---|---|---|---|---|
+| 6 | وُجِدَ | وَجِدَ | وَجَدَ | First vowel improved, second vowel still incorrect |
+| 13 | النَّمْلَةُ | النَّمْلَةَ | النَّمْلَةُ | Correct final vowel lost |
+
+All eight aligned speakers agreed on each of the two words above.
+Accepting the suggestions would reduce exact agreement from 1/2 to 0/2 on
+that small subset. This measures agreement with the pinned Nahw transcripts.
+It cannot establish general accuracy or pronunciation quality. Preserve
+the primary reading and keep the optional reader panel on hold.
+
+For the whole-word breakdown, supply the original Nahw JSONL from the
+[reader fixtures](../../tools/validation/arabic_reader_cases.py). The offline
+review checks its digest against the receipt and pin, matches word indices
+and UTF-8 byte spans, and compares NFC readings. It requires a marked
+reference shared by all aligned transcripts and at least three speakers.
+See the [Nahw source and attribution](https://github.com/CrispStrobe/crisp-diacritics/blob/eca51fee066d65bfac9ac5b975b65e78211ffba4/experiments/arabic-context/speech.md).
+
+```sh
+python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-kaggle-v2-20261228.json --nahw CACHE_DIR/nahw.jsonl
+python3 -B -m unittest discover -s tools/validation -p 'test_arabic_reader_*.py'
+```
+
+### Folio integration gate
+
+The [networked worker](../../tools/validation/arabic_second_opinion_remote.py)
+accepts `--folio-cli` with `--embed-source` and `--folio-source`. Use the
+original selector and Folio trees from the integration checkpoint. The
+worker builds `crispembed-shared`, checks the marker and word-reader symbols
+in the Dart process and invokes the package CLI. A forwarding helper records
+the actual UTF-8 input and JSON response. A displayed opinion must match a
+native offer at that exact occurrence and be among the displayed doubtful
+alternatives. Baseline drift fails the check. The knowledge probe requires
+a native offer. Folio abstentions are recorded separately.
+
+Colab refused the CPU allocation before execution. Twenty lightweight tests
+passed, including mock forwarding and comparison with the Kaggle artifact.
+The full Folio command with real native inference still awaits hosted proof.

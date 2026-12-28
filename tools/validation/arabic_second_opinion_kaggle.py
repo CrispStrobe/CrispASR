@@ -10,10 +10,11 @@ import tarfile
 import types
 
 
+# Keep the Git tarballs opaque during upload. Kaggle expands .tar.gz files.
 EXPECTED = {
     'arabic-q8_0.gguf': '9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae',
-    'embed-candidate.tar.gz': '41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4',
-    'ggml-cpu-source.tar.gz': 'c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169',
+    'embed-candidate.bin': '41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4',
+    'ggml-cpu-source.bin': 'c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169',
     'ichkil-q8_0.gguf': '58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd',
     'nahw.jsonl': 'eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb',
     'qatr.csv': 'f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f',
@@ -86,7 +87,7 @@ def run():
     output = Path('/kaggle/working')
     require(root.is_dir() and output.is_dir() and os.environ.get('KAGGLE_KERNEL_RUN_TYPE'),
             'This job runs on Kaggle CPU')
-    markers = list(root.rglob('embed-candidate.tar.gz'))
+    markers = list(root.rglob('embed-candidate.bin'))
     require(len(markers) == 1, 'Expected one pinned Arabic validation dataset')
     mount = markers[0].parent
     for name, expected in EXPECTED.items():
@@ -99,8 +100,8 @@ def run():
     work = Path('/kaggle/temp/crisp-arabic-reader')
     source = work / 'source'
     source.mkdir(parents=True, exist_ok=False)
-    extract(mount / 'embed-candidate.tar.gz', source, SOURCE)
-    extract(mount / 'ggml-cpu-source.tar.gz', source / 'ggml', GGML)
+    extract(mount / 'embed-candidate.bin', source, SOURCE)
+    extract(mount / 'ggml-cpu-source.bin', source / 'ggml', GGML)
     standalone = source / 'tools/diacritics'
     (standalone / 'reader_dispatch.cpp').write_text(DISPATCH)
     with (standalone / 'CMakeLists.txt').open('a') as buildfile:
