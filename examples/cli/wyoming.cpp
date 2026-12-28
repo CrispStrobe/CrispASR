@@ -581,6 +581,7 @@ static void wyoming_handle_connection(socket_t fd) {
                 // resolves to (path + <name>.txt transcript) — the file the gate
                 // above hashed. A copy, so the records below keep the name.
                 whisper_params sp = rp;
+                sp.tts_text = synth_text;
                 crispasr_voice::apply_voice_dir_reference(*g_backend, sp);
                 pcmf32 = g_backend->synthesize(synth_text, sp);
 

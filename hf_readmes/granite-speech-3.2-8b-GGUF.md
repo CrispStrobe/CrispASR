@@ -21,7 +21,10 @@ GGUF quantisations of [ibm-granite/granite-speech-3.2-8b](https://huggingface.co
 | `granite-speech-3.2-8b-q4_k.gguf` | 6.7 GB | 4-bit K-quant (recommended); 6 bits in `ffn_down` and `attn_v`, 8 in the embedding and the output |
 
 Files from before 2026-12-29: the `q4_k` had 4 bits everywhere and put in words nobody said, in 3 of 7 recordings tried. The `q8_0` did not
-load. The `q5_0` is the same, but downloads with the Hugging Face library ended after 3.0 GB.
+load.
+
+The `q5_0` is whole, but its size is recorded wrongly here: the Hugging Face library stops after 3.0 GB. Download it in the browser or with
+`curl -LO`, and check the size.
 
 ## Usage
 

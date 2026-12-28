@@ -50,6 +50,7 @@
 #include "core/gpu_backend_pref.h"
 #include "core/istft.h"
 #include "core/sched_prof.h"
+#include "core/spell_out.h"
 #include "core/torch_rng.h"
 #include "core/wav_reader.h"
 
@@ -1968,7 +1969,7 @@ extern "C" float* fireredtts3_tts_synthesize(struct fireredtts3_tts_context* ctx
     }
 
     std::vector<int32_t> ids;
-    if (!frt_tokenize(ctx, lang, ref_text + std::string(text), ids))
+    if (!frt_tokenize(ctx, lang, ref_text + core_spell_out::apply(text, lang), ids))
         return nullptr;
     if (ctx->params.verbosity >= 1)
         std::fprintf(stderr, "fireredtts3: %zu text tokens (lang %s)\n", ids.size(), lang.c_str());

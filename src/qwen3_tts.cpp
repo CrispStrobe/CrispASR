@@ -104,6 +104,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 namespace {
 
@@ -7390,6 +7391,13 @@ static bool qwen3_tts_sum_frame_embed(qwen3_tts_context* ctx, const int32_t* cod
 template <typename OnFrame>
 static bool qwen3_tts_generate_codes_ar(qwen3_tts_context* ctx, const char* text, std::vector<int32_t>& all_codes,
                                         int* out_frames, OnFrame on_frame) {
+    std::string language; // the one asked for, by name
+    for (size_t i = 0; i < ctx->hp.codec_language_names.size() && i < ctx->hp.codec_language_ids.size(); i++) {
+        if (ctx->language_id > 0 && (int)ctx->hp.codec_language_ids[i] == ctx->language_id)
+            language = ctx->hp.codec_language_names[i];
+    }
+    const std::string spelled = core_spell_out::apply(text, language);
+    text = spelled.c_str();
     if (out_frames) {
         *out_frames = 0;
     }

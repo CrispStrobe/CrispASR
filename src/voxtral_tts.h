@@ -39,7 +39,8 @@ void voxtral_tts_free(struct voxtral_tts_context* ctx);
 // Seed the flow-matching noise RNG for reproducible acoustic sampling.
 void voxtral_tts_set_seed(struct voxtral_tts_context* ctx, uint64_t seed);
 
-// Language of the text ("de", "pt-BR"). It only chooses the default voice. NULL, "" and "auto" mean none.
+// Language of the text ("de", "pt-BR"). It chooses the default voice, and numbers in a text that does not show its
+// language are read in it. NULL, "" and "auto" mean none.
 void voxtral_tts_set_language(struct voxtral_tts_context* ctx, const char* language);
 
 // The voice for a text in `language` among the null-terminated `names`: "de_female" or, where there is no such,

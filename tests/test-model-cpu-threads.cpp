@@ -19,9 +19,8 @@
 #include <vector>
 
 namespace {
-// ggml's own threads compute with fewer while the machine is busy, as a CI runner is with parallel tests. Read at the
-// first backend.
-[[maybe_unused]] const int exact_threads = setenv("GGML_CPU_TEAM_ADAPT", "0", 1);
+// ggml computes with fewer threads while another program takes a core; here the number that was asked for counts.
+const int fixed_threads = setenv("GGML_CPU_TEAM_ADAPT", "0", 1);
 
 struct WorkerProbe {
     std::atomic<int> calls{0};

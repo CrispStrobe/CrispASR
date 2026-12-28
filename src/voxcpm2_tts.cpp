@@ -60,6 +60,7 @@ static int g_cpu_n_threads = 4;
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // ===========================================================================
 // Bench instrumentation — `VOXCPM2_BENCH=1` for per-stage timings.
@@ -7011,7 +7012,12 @@ static float* vox_synthesize_internal(voxcpm2_context* ctx, const char* text, co
     vox_prefill_inputs pi;
     {
         voxcpm2_bench_stage _bs("build_prefill");
-        pi = build_prefill_inputs(ctx, std::string(text), ref_samples, ref_n_samples, cpu_be);
+        // "(a calm old man) Good morning": the description of the voice stays as it is.
+        const std::string input(text);
+        const size_t end = input[0] == '(' ? input.find(')') : std::string::npos;
+        const size_t start = end == std::string::npos ? 0 : end + 1;
+        const std::string spoken = input.substr(0, start) + core_spell_out::apply(input.substr(start), "");
+        pi = build_prefill_inputs(ctx, spoken, ref_samples, ref_n_samples, cpu_be);
     }
     if (pi.N_pos == 0) {
         fprintf(stderr, "voxcpm2: empty token sequence\n");
