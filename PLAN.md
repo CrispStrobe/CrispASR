@@ -1,13 +1,20 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- The reader receipt now records exact suggestion spans and changed
+  reference positions. The next Folio smoke will use the grammar passage
+  with the most native offers and check that Folio only displays eligible
+  doubtful alternatives. Hosted validation of the new receipt is pending.
 - The [reader controls](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
   pin three Qaṭr al-nadā passages, eight Nahw speech prompts, and four
   grammar fixtures. The pinned Prose export ran. Colab refused the refreshed
   CPU request before the native and Dart checks. The
   [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
   has ready private inputs. Kaggle blocked submission at five concurrent
-  CPU batch sessions. Submit that worker when a slot opens. The reader’s
-  word-details panel still requires useful real suggestions.
+  CPU batch sessions. The [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+  passed native validation and five Folio Dart tests. Its Folio CLI smoke
+  stopped at a missing shared-library build target. The nine suggestions
+  produced one measured correction and one regression. Hold the reader
+  panel for a demonstrated benefit on reviewed passages.
 - Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
   provenance-gated training recipe. The
   [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)

@@ -124,24 +124,28 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
     probes = contract.operators(cli, baseline, secondary)
     controls = []
     for ref, text in reader.qatr_passages((mount / 'qatr.csv').read_bytes()).items():
-        one, two, _, suggestions = contract.compare_readings(cli, baseline, secondary, text)
+        one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
         preserves = {name: reader.unchanged_marked_words(text, values['text'])
                      for name, values in (('ichkil', one), ('tashkeel', two))}
         require(all(total > 0 and total == count for total, count in preserves.values()),
                 f'Whole-word protection failed for Qaṭr {ref}')
-        controls.append({'ref': ref, 'protected_total_and_unchanged': preserves, 'suggestions': len(suggestions)})
+        offered = reader.offered_readings(text, marked)
+        controls.append({'ref': ref, 'protected_total_and_unchanged': preserves, 'suggestions': len(offered),
+                         'offered': offered})
     domains = {'grammar_fixture': reader.grammar_cases(),
                'speech_agreement': reader.speech_cases((mount / 'nahw.jsonl').read_bytes())}
     comparison = {}
     for domain, cases in domains.items():
         results = []
         for ref, text, gold in cases:
-            one, two, marked, suggestions = contract.compare_readings(cli, baseline, secondary, text)
+            one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
             preview = reader.suggestion_preview(one, marked)
+            offered = reader.offered_readings(text, marked)
+            effect, changes = reader.suggestion_effect(text, one['text'], preview, gold)
             methods = {'ichkil': one['text'], 'tashkeel': two['text'], 'suggestions_preview': preview}
-            results.append({'ref': ref, 'suggestions': len(suggestions),
+            results.append({'ref': ref, 'suggestions': len(offered), 'offered': offered,
                             'scores': {name: reader.scores(text, value, gold) for name, value in methods.items()},
-                            'suggestion_effect': reader.suggestion_effect(text, one['text'], preview, gold)})
+                            'suggestion_effect': effect, 'scored_mark_changes': changes})
         comparison[domain] = results
     receipt = {'source': SOURCE, 'ggml': GGML, 'inputs': EXPECTED, 'probes': probes, 'qatr': controls,
                'comparison': comparison, 'scope': 'Standalone native dispatch and real models. Full CLI and Folio are separate.'}
