@@ -1,3 +1,11 @@
+## 2026-12-28 — Sidon's decoder on a CPU: profiled, nothing left to gain cheaply
+
+15.5 s of sound, `q8_0`, 4 vCPUs with AVX-512: 3.3 of 3.9 s are the DAC decoder, 0.55 the transformer. The time is spread over all five
+levels of the decoder, and the convolutions run at 140 to 350 billion multiplications per second, with the fast ones of
+`core/cpu_fast_conv1d.h` already on (without: 4.5 s). Windows (`CRISPASR_SIDON_DECODER_CHUNK_FRAMES`): one for the whole file
+3.1 s, 512 frames (default) 3.3 s, 256 3.7 s, 128 4.0 s, 64 4.5 s, all equal to 3 steps of 16 bits. The default stays; it bounds the memory.
+Open and small: two of the transformer's matrices per layer are F16 and take 0.16 s; as Q8_0 about 0.1 s less.
+
 ## 2026-12-28 — Speech recognition on CPUs without AMX: packed weights only where they are faster
 
 "Without AMX, packing Q4_K and Q8_0 is not faster" was measured on a CPU with VNNI, and holds only there. Products of 256 vectors with a

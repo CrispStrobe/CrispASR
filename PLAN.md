@@ -292,8 +292,6 @@ In this order. Other lanes stay with the sessions that hold them.
   memory, the time to load, and the read-back of `tools/tts_asr_roundtrip.py` or a word error
   rate. **DoD:** a table of model, time before and after, and the choice; no model slower on a
   short input.
-- [ ] **CPU11 — Sidon's decoder on a CPU.** 3.5 of 4.7 s for 15 s of sound are its DAC decoder, the transformer takes 0.9 (`q8_0`, 4 vCPUs,
-  AVX-512 VNNI). **DoD:** a profile by operation, and the largest part faster with the same sound.
 - [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
