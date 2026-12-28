@@ -1327,8 +1327,11 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         ctx->ups_w_perm.resize(n, nullptr);
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         for (int i = 0; i < n; i++) {
-            srcs[i] = ctx->W("voc.ups." + std::to_string(i) + ".weight");
+            ggml_tensor* w = ctx->W("voc.ups." + std::to_string(i) + ".weight");
+            // The packed convolution has its own copy.
+            srcs[i] = w && ctx->convs.can_transpose(w, ctx->hp.voc_hp.upsample_rates[i]) ? nullptr : w;
             dsts[i] = &ctx->ups_w_perm[i];
         }
         core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), n, ctx->backend, &ctx->ctx_perm,
@@ -1339,7 +1342,6 @@ struct bananamind_tts_context* bananamind_tts_init_from_file(const char* path_mo
         // bananamind build keeps voc.* in F32 (even the q8_0 one), so this
         // bakes 0 kernels there and only pays off for a future F16 build.
         const char* e = crispasr_env::get("CRISPASR_BANANAMIND_FASTCONV");
-        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->convs.fast = true;
         ctx->lstms.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->convs.n_threads = params.n_threads;

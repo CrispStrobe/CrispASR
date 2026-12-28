@@ -1,3 +1,20 @@
+## 2026-12-28 — Piper, MeloTTS, BananaMind, FastPitch, SpeechT5 and OpenVoice 2: activations and upsampling on all threads
+
+A profile of the vocoders showed `leaky_relu` with 12 to 13 % of the time, because ggml computes it on one thread, and the transposed convolutions as matrix product, `col2im` and
+bias with up to 30 %. `core/cpu_leaky_relu.h` uses all threads and gives the same bits; the transposed convolutions are now the packed ones of
+`core/cpu_conv1d_op.h` that the DAC decoders use, which also saves the rearranged copy of their weights. Whole command, 4 vCPUs with AVX-512, medians:
+
+| | speech | before | after | the two outputs |
+|---|---:|---:|---:|---|
+| Piper | 15.5 s | 1.23 s | 1.09 s | at most 1 of 32,768 apart |
+| MeloTTS | 14.5 s | 4.92 s | 4.43 s | 1 |
+| BananaMind | 17.2 s | 1.60 s | 1.36 s | 1 |
+| FastPitch | 16.5 s | 3.77 s | 3.56 s | 2 |
+| SpeechT5 | 9.3 s | 1.94 s | 1.88 s | 3 |
+
+- OpenVoice 2, conversion alone with a made-up speaker vector: 4.3 to 4.5 s before, 3.6 to 4.1 s after, in runs that differ by 30 %; at most 3 of 32,768 apart. The old path (`CRISPASR_PACKED_CONV=0`) gives the same samples as before in the other five.
+- RVC gets the activation through the shared blocks (`core/hifigan.h`); it was not run. Kokoro has only seven of them and stays as it is.
+
 ## 2026-12-28 — A quick check for names that windows.h defines
 
 A variable called `small` broke the Windows build of #804: `<windows.h>` has `#define small char`. The job that shows it got a runner two hours after the push.

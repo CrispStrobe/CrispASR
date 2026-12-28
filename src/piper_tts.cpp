@@ -55,6 +55,7 @@
 #include "core/sched_prof.h"
 
 #include "core/cpu_conv1d_op.h"
+#include "core/cpu_leaky_relu.h"
 #include "core/cpu_gemm.h"
 static bool piper_use_scalar() {
     static const bool force_scalar =
@@ -1801,14 +1802,16 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
     for (uint32_t us = 0; us < hp.n_upsample_stages; us++) {
         // LeakyReLU(0.1)
-        x = ggml_leaky_relu(gc, x, 0.1f, false);
+        x = core_cpu_leaky_relu::leaky_relu(gc, x, 0.1f, pctx->convs.on_cpu);
 
         // ConvTranspose1d upsample
         int stride = (int)hp.upsample_rates[us];
         int kernel = (int)hp.upsample_kernels[us];
         int crop_each = (kernel - stride) / 2;
 
-        if (w.dec_ups[us].w_perm) {
+        if (pctx->convs.can_transpose(w.dec_ups[us].w, stride)) {
+            x = pctx->convs.conv_transpose_1d(gc, x, w.dec_ups[us].w, w.dec_ups[us].b, stride, crop_each, crop_each);
+        } else if (w.dec_ups[us].w_perm) {
             x = core_convt::convt1d_decomp(gc, x, w.dec_ups[us].w_perm, w.dec_ups[us].b, stride, kernel, crop_each,
                                            crop_each);
         } else {
@@ -1829,11 +1832,11 @@ static bool hifigan_decode(piper_tts_context* pctx,
             int pad1 = (rk - 1) * d1 / 2;
 
             // ResBlock: two sub-blocks, each with LeakyReLU → dilated conv → residual
-            ggml_tensor* y1 = ggml_leaky_relu(gc, x, 0.1f, false);
+            ggml_tensor* y1 = core_cpu_leaky_relu::leaky_relu(gc, x, 0.1f, pctx->convs.on_cpu);
             y1 = pctx->convs.conv1d(gc, y1, rb.conv0_w, rb.conv0_b, pad0, d0);
             y1 = ggml_add(gc, y1, x); // residual after conv0
 
-            ggml_tensor* xr = ggml_leaky_relu(gc, y1, 0.1f, false);
+            ggml_tensor* xr = core_cpu_leaky_relu::leaky_relu(gc, y1, 0.1f, pctx->convs.on_cpu);
             xr = pctx->convs.conv1d(gc, xr, rb.conv1_w, rb.conv1_b, pad1, d1);
             xr = ggml_add(gc, xr, y1); // residual after conv1
 
@@ -1854,7 +1857,7 @@ static bool hifigan_decode(piper_tts_context* pctx,
     ggml_set_name(probe_mrf_last, "probe_mrf_last");
 
     // Final: LeakyReLU → conv_post → tanh. This slope is 0.01 in piper's ONNX files, not 0.1.
-    x = ggml_leaky_relu(gc, x, 0.01f, false);
+    x = core_cpu_leaky_relu::leaky_relu(gc, x, 0.01f, pctx->convs.on_cpu);
     x = pctx->convs.conv1d(gc, x, w.dec_conv_post_w, nullptr, 3, 1);
     x = ggml_tanh(gc, x);
 
@@ -2188,7 +2191,10 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         for (int i = 0; i < n; i++) {
-            srcs[i] = ctx->w.dec_ups[i].w;
+            // The packed convolution has its own copy.
+            srcs[i] = ctx->convs.can_transpose(ctx->w.dec_ups[i].w, (int)ctx->hp.upsample_rates[i])
+                          ? nullptr
+                          : ctx->w.dec_ups[i].w;
             dsts[i] = &ctx->w.dec_ups[i].w_perm;
         }
         core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), n, ctx->backend, &ctx->ctx_perm,

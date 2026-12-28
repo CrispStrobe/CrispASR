@@ -401,7 +401,10 @@ static fastpitch_tts_context* load_model(const char* path, fastpitch_tts_params 
         for (int i = 0; i < n; i++) {
             std::string wname = "voc.ups." + std::to_string(i) + ".weight";
             auto it2 = ctx->tensors.find(wname);
-            srcs[i] = (it2 != ctx->tensors.end()) ? it2->second : nullptr;
+            // The packed convolution has its own copy.
+            srcs[i] = it2 != ctx->tensors.end() && !ctx->convs.can_transpose(it2->second, hp.voc_hp.upsample_rates[i])
+                          ? it2->second
+                          : nullptr;
             dsts[i] = &ctx->ups_w_perm[i];
         }
         core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), n, ctx->backend, &ctx->ctx_perm,

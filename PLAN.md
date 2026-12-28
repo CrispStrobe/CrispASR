@@ -68,7 +68,7 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   should replace the F16 default of 17.3 GB. Needs a GPU.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
   Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Ark-TTS reads back as well
-  with Q4_K as with Q8_0. Left: Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
+  with Q4_K as with Q8_0. Breeze-TTS 2 was compared in September: Q4_K and Q8_0 one wrong word each in four sentences, F16 none (docs/breeze-tts-2-port-notes.md). Left: CREPE and TabCNN (not a default).
   Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
@@ -312,7 +312,7 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
   and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
   them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
-  in the models that gate with it. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
+  in the models that gate with it. `leaky_relu`: `core/cpu_leaky_relu.h`, in six vocoders. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
   vocoder with `leaky_relu`, of HTDemucs (`sigmoid`) and of a graph with many small tensors, before and after.
 - [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
