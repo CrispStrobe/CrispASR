@@ -586,6 +586,15 @@ TEST_CASE("phonemize_builtin_tts carries punctuation through", "[unit][g2p][phon
         CHECK(plain.find('?') == std::string::npos);
     }
 
+    SECTION("sentence = false reads every word alone, for this call only (Zonos)") {
+        std::string in_sentence, alone, again;
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", in_sentence));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", alone, /*sentence=*/false));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", again));
+        CHECK(in_sentence != alone);
+        CHECK(in_sentence == again);
+    }
+
     SECTION("an uncovered language is refused, not silently mis-phonemised") {
         // ru is no longer the example — it is covered. Japanese still is not,
         // and refusing is the point: a silent mis-phonemisation is what made

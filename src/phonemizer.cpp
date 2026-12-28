@@ -438,9 +438,10 @@ bool phonemize_misaki_en(const std::string& lang, const std::string& text, std::
 }
 
 // Frequent words as espeak-ng reads them inside a sentence. CRISPASR_G2P_SENTENCE=0 reads every word as if alone.
+static thread_local bool g_g2p_single_words = false; // phonemize_builtin_tts(sentence = false)
 static bool g2p_sentence_forms() {
     static const bool on = !core_env::explicitly_off("CRISPASR_G2P_SENTENCE");
-    return on;
+    return on && !g_g2p_single_words;
 }
 
 // Shared body for both public English entry points. `st` is already resolved to
@@ -507,7 +508,7 @@ bool phonemize_builtin_de(const std::string& lang, const std::string& text, std:
         const char* v = std::getenv("CRISPASR_G2P_DE_UNSTRESS");
         return !(v && *v && std::strcmp(v, "0") == 0);
     }();
-    g_g2p_de_ctx.unstress_function_words = de_unstress;
+    g_g2p_de_ctx.unstress_function_words = de_unstress && !g_g2p_single_words;
     g_g2p_de_ctx.sentence_forms = de_unstress && g2p_sentence_forms();
     out = g2p_de::text_to_ipa(g_g2p_de_ctx, core_quantities::read(text, "de"));
     return !out.empty();
@@ -648,10 +649,15 @@ const char* builtin_g2p_language(const std::string& lang) {
     return nullptr;
 }
 
-bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out) {
+bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out, bool sentence) {
     const char* fam = builtin_g2p_language(lang);
     if (!fam)
         return false;
+    struct single_words {
+        const bool before = g_g2p_single_words;
+        explicit single_words(bool on) { g_g2p_single_words = on; }
+        ~single_words() { g_g2p_single_words = before; }
+    } scope(!sentence);
     // Punctuation ON for every language here: a phoneme-conditioned TTS model
     // has `,.;:!?` in its symbol table and uses them for prosody. Contextual
     // function words and hyphen-joining stay OFF — those are misaki/Kokoro

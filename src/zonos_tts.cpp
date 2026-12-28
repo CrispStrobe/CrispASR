@@ -37,6 +37,8 @@
 #include "core/crispasr_env.h"
 #include "core/env_gate.h"
 #include "core/packed_linear.h"
+#include "core/single_words.h"
+#include "core/written_quantities.h"
 #include "espeak_dlopen.h" // #435: in-process libespeak-ng, same loader kokoro/piper use
 #include "core/g2p_ru.h"   // g2p_ru::to_espeak_dialect — see phonemize_builtin_zonos
 #include "phonemizer.h"    // #435: built-in EN/DE/FR/ES/RU G2P, now in crispasr-core
@@ -924,7 +926,8 @@ static std::string zonos_tail_punctuation(const std::string& text) {
     return tail_punct;
 }
 
-static bool phonemize_espeak_inproc(const std::string& lang, const std::string& text, std::string& out) {
+static bool phonemize_espeak_inproc(const std::string& lang, const std::string& text, std::string& out,
+                                    bool tail = true) {
     static std::mutex mu;
     static bool inited = false;
     static bool init_failed = false;
@@ -949,7 +952,8 @@ static bool phonemize_espeak_inproc(const std::string& lang, const std::string& 
     if (!dl.loaded)
         return false;
     if (cur_voice != lang) {
-        if (dl.SetVoiceByName(lang.c_str()) != 0)
+        if (dl.SetVoiceByName(lang.c_str()) != 0 &&
+            dl.SetVoiceByName(crispasr::espeak_base_language(lang).c_str()) != 0) // "fr-fr"
             return false;
         cur_voice = lang;
     }
@@ -969,7 +973,8 @@ static bool phonemize_espeak_inproc(const std::string& lang, const std::string& 
     // drops trailing punctuation, the Python phonemizer keeps it, and the token
     // count has to match. Guarded on espeak having produced something, so this
     // can never manufacture a non-empty result out of nothing (#435).
-    out += zonos_tail_punctuation(text);
+    if (tail)
+        out += zonos_tail_punctuation(text);
     return !out.empty();
 }
 
@@ -980,7 +985,7 @@ static bool phonemize_espeak_inproc(const std::string& lang, const std::string& 
 // popen() command line left lang unquoted and, on Windows, wrapped text in
 // double quotes cmd.exe does not escape. "--" ends option parsing so text that
 // starts with '-' is still read as text.
-static std::string phonemize_espeak(const std::string& lang, const std::string& text) {
+static std::string espeak_program(const std::string& lang, const std::string& text) {
     core_subprocess::ReadPipe p;
     if (!p.open({"espeak-ng", "-q", "--ipa=3", "-v", lang, "--", text})) {
         return "";
@@ -994,6 +999,11 @@ static std::string phonemize_espeak(const std::string& lang, const std::string& 
     // Trim trailing whitespace
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
         out.pop_back();
+    return out;
+}
+
+static std::string phonemize_espeak(const std::string& lang, const std::string& text) {
+    std::string out = espeak_program(lang, text);
 
     // #435: did ESPEAK produce anything, as distinct from "this string is not
     // empty"? Captured HERE, before the tail punctuation below is appended.
@@ -1141,9 +1151,10 @@ static bool zonos_ru_espeak_dialect() {
     return false;
 }
 
-static bool phonemize_builtin_zonos(const std::string& lang, const std::string& text, std::string& out) {
+static bool phonemize_builtin_zonos(const std::string& lang, const std::string& text, std::string& out,
+                                    bool sentence = true) {
     out.clear();
-    if (!crispasr::phonemize_builtin_tts(lang, text, out))
+    if (!crispasr::phonemize_builtin_tts(lang, text, out, sentence))
         return false;
     if (!out.empty()) {
         const char* fam = crispasr::builtin_g2p_language(lang);
@@ -1185,6 +1196,58 @@ static void g2p_debug_dump(g2p_mode mode, const std::string& lang, const char* p
     fprintf(stderr, "zonos_g2p: dropped=%s\n", drops.c_str());
 }
 
+// The original gives espeak-ng one word at a time and keeps all marks between them, see core/single_words.h.
+// `route` is the way that worked, nullptr if none did.
+static std::string phonemize_words(const std::string& lang, const std::string& written, bool builtin,
+                                   const char*& route) {
+    const char* fam = crispasr::builtin_g2p_language(lang);
+    const std::string text = fam && std::strcmp(fam, "ru") != 0 ? core_quantities::read(written, fam) : written;
+    std::string out;
+    route = nullptr;
+    if (builtin) {
+        // sentence = false needs no marks: they are between the words
+        if (core_single_words::each(text, out, [&](const std::string& word, std::string& ipa) {
+                phonemize_builtin_zonos(lang, word, ipa, /*sentence=*/false);
+                return fam != nullptr;
+            }))
+            route = "builtin";
+        return out;
+    }
+    std::string probe;
+    if (phonemize_espeak_inproc(lang, "a", probe, /*tail=*/false) &&
+        core_single_words::each(text, out, [&](const std::string& word, std::string& ipa) {
+            phonemize_espeak_inproc(lang, word, ipa, /*tail=*/false); // nothing for "–" and the like
+            return true;
+        })) {
+        route = "espeak_inproc";
+        return out;
+    }
+    // One start of the program for all words: a paragraph each, a line each.
+    std::string paragraphs;
+    size_t n_words = 0;
+    for (const auto& piece : core_single_words::split(text))
+        if (piece.word) {
+            paragraphs += (n_words++ ? "\n\n" : "") + piece.text;
+        }
+    std::vector<std::string> lines;
+    std::string line;
+    for (char c : espeak_program(lang, paragraphs) + "\n") {
+        if (c != '\n') {
+            if (c != '\r')
+                line += c;
+        } else if (line.find_first_not_of(' ') != std::string::npos || lines.size() < n_words)
+            lines.push_back(line), line.clear();
+    }
+    size_t at = 0;
+    if (core_single_words::each(text, out, [&](const std::string& word, std::string& ipa) {
+            ipa = lines.size() == n_words ? lines[at++] : espeak_program(lang, word);
+            std::replace(ipa.begin(), ipa.end(), '\n', ' ');
+            return true;
+        }))
+        route = "espeak_popen";
+    return out;
+}
+
 // Full tokenization: text -> IPA -> phoneme IDs (#435).
 //
 // Cascade, mirroring kokoro/piper: in-process libespeak-ng, then the external
@@ -1220,6 +1283,19 @@ static std::vector<int32_t> tokenize_text_full(const char* text, const char* lan
 
     const bool builtin_leads =
         mode == g2p_mode::builtin_first || (mode == g2p_mode::automatic && builtin_is_default_for(l));
+    // CRISPASR_ZONOS_WORDS=0: whole sentences to espeak, and no marks inside of them, as before.
+    const bool words = !core_env::explicitly_off("CRISPASR_ZONOS_WORDS");
+    if (words) {
+        const char* route = nullptr;
+        if (builtin_leads && (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
+            return finish(route, ipa);
+        ipa = phonemize_words(l, text, /*builtin=*/false, route);
+        if (route)
+            return finish(route, ipa);
+        if (mode != g2p_mode::espeak_only && (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
+            return finish(route, ipa);
+    }
+
     if (builtin_leads && phonemize_builtin_zonos(l, text, ipa))
         return finish("builtin", ipa);
 

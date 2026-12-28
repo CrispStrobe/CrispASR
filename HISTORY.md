@@ -1,3 +1,21 @@
+## 2026-12-28 — Zonos gets the phonemes of the original: every word alone, all marks between them
+
+The original's call of phonemizer lists the space among the punctuation marks, so espeak-ng sees one word at a time and reads its full form ("mˈɪt", "ˈaɪ hˈæv
+tuː ɡˈoʊ"). Commas, quotes and hyphens stay. We gave espeak-ng whole sentences and kept the last mark only. Now `core/single_words.h` divides the text as the
+original does, for the espeak library, its program and the built-in G2P. Figures stay with their marks and the next word ("1,5 Liter"); dates and amounts are
+written out first. Words equal to the original's (phonemizer 3.6, espeak-ng 1.51), 150 sentences of FLEURS each, before and after:
+
+| | espeak library | built-in |
+|---|---:|---:|
+| English | 70 → 99.9 % | 56 → 51 % |
+| German | 71 → 99.7 % | 69 → 66 % |
+| French | 52 → 99.3 % | 59 → 76 % |
+| Spanish | 51 → 99.7 % | 53 → 92 % |
+
+The dictionaries of the built-in G2P come from a newer espeak-ng, which stresses "das" and "is" when they stand alone; 1.51 does not. Its program does, too: without the
+library 74 % (English, German), 87 % (French) and 97 % (Spanish) are equal. "fr-fr" was unknown to the
+library, so French went through the program. `CRISPASR_ZONOS_WORDS=0` is the old way.
+
 ## 2026-12-28 — German without espeak-ng: "zu", "wird" and "zwei" from the dictionary, "ich" with its ch, compounds as one word
 
 Found while reading back Zonos, which gets the same phonemes as Piper and Kokoro:
@@ -65,6 +83,21 @@ language, words equal to the original's:
 "Before" already has the dictionaries. Read back by Qwen3-ASR, 12 sentences each, no espeak-ng, wrong words before and after: Piper German 9 and 4 (of 182),
 French 15 and 10 (229), Spanish 5 and 7 (180), English 4 and 3 (210); Kokoro French 17 and 6, Spanish 4 and 5. KittenTTS without
 espeak-ng 21 and 20 of 467. Zonos was not listened to.
+
+## 2026-12-28 — ggml's threads on ARM wait 10 µs, not 0.6
+
+A thread that has nothing to do looks 2000 times whether there is work, then it sleeps. On x86 a look takes 12 ns or more. On a Neoverse N2 it takes 0.3 ns, so
+threads slept after 0.6 µs and had to be woken all the time. ggml measures a look now and waits for a time (`GGML_CPU_SPIN_US`); ARM waits 10 µs, x86 as
+before. GitHub's ARM runner, 4 cores, 4 threads, 7 rounds in turns, median, old time / new time:
+
+| wait | Qwen3-ASR | with one core busy | Kokoro | with one core busy | Parakeet, both |
+|---|---:|---:|---:|---:|---:|
+| 10 µs | 1.06 | 0.99 | 1.00 | 1.04 | 1.00 |
+| 30 µs | 1.03 | 1.00 | 0.95 | 1.03 | 1.00 |
+| 100 µs | 1.05 | 0.97 | 0.99 | 1.03 | 1.00 |
+| 300 µs | 1.05 | 0.98 | 1.01 | 1.02 | 1.00 |
+
+That fits the 4 % that Qwen3-ASR lost with ggml's own threads on a quiet machine (next entry); with a core busy nothing changes. Same text, same samples. Not measured: phones, Raspberry Pi.
 
 ## 2026-12-28 — The CPU switches, measured on ARM
 

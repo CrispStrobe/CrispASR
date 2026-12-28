@@ -337,8 +337,8 @@ In this order. Other lanes stay with the sessions that hold them.
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
 - [ ] **CPU23 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
   core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure with 8 or
-  more cores: waking many threads one after the other. On ARM (4 cores) it is measured: with one core busy Kokoro takes 2.5 s instead of 2.9,
-  Parakeet the same, but Qwen3-ASR 12.5 instead of 11.7. Find out why. (2) macOS and Windows: measure first, they cannot tell how long a
+  more cores: waking many threads one after the other. On ARM (4 cores) it is measured, and
+  threads wait long enough there now. (2) macOS and Windows: measure first, they cannot tell how long a
   thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and

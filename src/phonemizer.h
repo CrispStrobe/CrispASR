@@ -104,7 +104,8 @@ const char* builtin_g2p_language(const std::string& lang);
 // This is the whole point of phonemizer.cpp living in crispasr-core: any backend
 // that links the core lib can now reach a non-GPL G2P for en/de/fr/es/ru
 // without depending on kokoro.
-bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out);
+// `sentence`: frequent words as inside a sentence (core/g2p_sentence_forms.h); false for models that heard single words.
+bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out, bool sentence = true);
 
 // #316: same, but Tier 0 is misaki's own lexicon (Kokoro's G2P, Apache-2.0)
 // instead of CMUdict — ~94% phoneme agreement with misaki on ordinary prose vs

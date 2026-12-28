@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "core/espeak_clauses.h"
+#include "core/single_words.h"
 
 #include <string>
 
@@ -57,4 +58,36 @@ TEST_CASE("espeak clauses: joined", "[unit][espeak-clauses]") {
     core_espeak::add_clause(out, "wˈɜːld", '.');
     core_espeak::add_clause(out, "jˈɛs", 0);
     REQUIRE(out == "həlˈoʊ, wˈɜːld. jˈɛs");
+}
+
+// Zonos: every word alone, the marks between them kept.
+static std::string single_words(const std::string& text) {
+    std::string out;
+    const bool any = core_single_words::each(text, out, [](const std::string& word, std::string& ipa) {
+        ipa = word == "–" ? "" : " <" + word + ">\n";
+        return true;
+    });
+    return any ? out : "none";
+}
+
+TEST_CASE("single words: marks stay between the words", "[unit][espeak]") {
+    CHECK(single_words("Das Team, gut.") == "<Das> <Team>, <gut>.");
+    CHECK(single_words("¿Qué hora es?  No «lo» sé…") == "¿<Qué> <hora> <es>? <No> «<lo>» <sé>…");
+    CHECK(single_words("a well-known \"man\"\n(now)") == "<a> <well>-<known> \"<man>\" (<now>)");
+    CHECK(single_words("Il n'y a pas d'eau !") == "<Il> <n'y> <a> <pas> <d'eau> !");
+    CHECK(single_words("a – b") == "<a> <b>"); // a word without phonemes
+    CHECK(single_words(" a ") == "<a>");
+    CHECK(single_words("...") == "none");
+    CHECK(single_words("") == "none");
+}
+
+TEST_CASE("single words: figures keep their marks and the next word", "[unit][espeak]") {
+    CHECK(single_words("1,5 Liter um 14:30 Uhr") == "<1,5 Liter> <um> <14:30 Uhr>");
+    CHECK(single_words("Es war 1995. Dann 3, 4 oder 5-6!") == "<Es> <war> <1995>. <Dann> <3>, <4 oder> <5>-<6>!");
+    CHECK(single_words("5") == "<5>");
+}
+
+TEST_CASE("single words: a failure is passed on", "[unit][espeak]") {
+    std::string out;
+    CHECK_FALSE(core_single_words::each("a b", out, [](const std::string&, std::string&) { return false; }));
 }

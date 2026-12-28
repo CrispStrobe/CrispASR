@@ -339,6 +339,7 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `GGML_CPU_TEAM` | Linux and Android. `0`: OpenMP's threads, or in builds without OpenMP new ones for every graph, compute instead of ggml's own. They are slower when other programs use the CPU too (Qwen3-TTS with one of four cores taken: 19 instead of 5 s); the results are the same. In builds with OpenMP also the choice, unless this variable says `1`, if one of `OMP_PROC_BIND`, `OMP_PLACES`, `OMP_WAIT_POLICY`, `OMP_THREAD_LIMIT`, `GOMP_CPU_AFFINITY`, `GOMP_SPINCOUNT` and `KMP_AFFINITY` is set. |
 | `GGML_CPU_TEAM_ADAPT` | `0`: ggml's own threads (see above) always compute with the number given with `-t`. Otherwise with fewer, but at least half, while one of them has to wait for a core. |
 | `CRISPASR_PARALLEL_TEAM` | Linux and Android. `0`: the loops of `core/parallel_for.h` (spectrograms, loading of weights and others) run on OpenMP's threads, or on new ones, instead of `core/thread_team.h`. |
+| `GGML_CPU_SPIN_US` | Linux and Android. Microseconds that a thread of ggml waits actively for the others before it sleeps. ARM: 10; before December 2026 0.6 on a Neoverse N2, 6 % slower for Qwen3-ASR. x86: 2000 rounds, 20 to 100 µs, also with `0`. The results are the same. |
 | `GGML_CPU_PREFETCH` | `0`: ggml on x86 does not read weights ahead in matrix products with one column, as before. The results are the same, decoding is slower. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |
@@ -2019,6 +2020,9 @@ end-to-end cosine cannot do.
   a lever because a different consumer (a piper or kokoro Russian voice trained
   on espeak) may want it, but it must not be enabled for zonos without a new
   measurement.
+- `CRISPASR_ZONOS_WORDS` — `0` gives espeak-ng whole sentences, as before December 2026:
+  "mɪt" instead of "mˈɪt", and no commas, quotes or hyphens. By default Zonos
+  gets what the original gives it: every word read alone, all marks kept.
 - `CRISPASR_ZONOS_G2P_DEBUG` — `1` prints the phonemisation readout to stderr:
   which path ran, the IPA, the full phoneme-ID sequence, and how many emitted
   codepoints zonos's inventory could not map (with a histogram of which). Off
