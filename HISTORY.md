@@ -19,6 +19,16 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
   included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
 
+## 2026-12-28 — Qwen3-TTS's codec with fast convolutions; vector versions of tanh, ELU and softplus were not worth it
+
+- **Qwen3-TTS** now computes the long convolutions of its codec with `core/cpu_fast_conv1d.h`, as Kokoro and Piper do. 10.5 s of speech on
+  4 shared cores (AVX-512), median of 8 runs in turns: 13.0 s before, 11.8 s after, with 62 MB more memory (2,106 to 2,168). Samples
+  differ by at most one step of 16 bits; Qwen3-ASR reads three sentences back without an error. `CRISPASR_FAST_CONV=0` turns it off.
+- **Tried and left out:** `tanh`, `elu` and `softplus` of ggml's CPU backend by vectors (14.5, 9.3 and 21 ns per value, then 1.8, 5.1
+  and 6.9, and closer to the exact values than the C library), `repeat` and `leaky_relu` on all threads. Chatterbox, Pokka, Piper,
+  Qwen3-TTS and Piper with AudioSeal took the same time with both libraries. Not worth more patches in the ggml fork.
+- PLAN CPU08 was built on a mistake: `ggml_get_n_tasks()` does not limit the threads of an operation, only the size of its memory.
+
 ## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
 
 To detect the language, Whisper encodes the first 30 s. The transcription then encoded the same window again, although the result
