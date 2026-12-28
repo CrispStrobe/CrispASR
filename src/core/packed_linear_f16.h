@@ -25,10 +25,10 @@
 namespace core_linear_f16 {
 
 #if defined(CORE_LINEAR_F16_X86)
-// __builtin_cpu_supports("f16c") does not compile with clang 14.
+// CPUID leaf 1, ECX bit 29. __builtin_cpu_supports("f16c") is unknown to clang before 16.
 inline bool has_f16c() {
     unsigned a = 0, b = 0, c = 0, d = 0;
-    return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_F16C);
+    return __get_cpuid(1, &a, &b, &c, &d) && (c & (1u << 29)) != 0;
 }
 #endif
 
