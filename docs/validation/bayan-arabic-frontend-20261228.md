@@ -227,3 +227,43 @@ The reader panel is gated on an actual useful suggestion, exact preservation
 of source and saved readings, and independent review of the compared
 passages. Use the existing vowel-provenance panel and explicit reading-choice
 action for that integration. No reader UI change was staged at this checkpoint.
+
+### Offline Kaggle CPU
+
+Colab listed two CPU sessions, down from two CPU sessions and one T4 in the
+earlier check. A single retry with the pinned reader payload still returned
+an allocation precondition failure before execution.
+
+The [Kaggle worker template](../../tools/validation/arabic_second_opinion_kaggle.py)
+uses the existing standalone diacritizer target and builds a thin dispatch
+around the exact candidate's CLI parser, inference, selector and JSON code.
+It runs the C++ contract executable, then scores both real models and the
+suggestion preview on the same reader controls. This covers the standalone
+native path. The full CrispEmbed entry point and CrispFolio Dart path still
+need separate runtime validation.
+
+A private task-specific input dataset was created and Kaggle reported it
+ready. It contains the six checked inputs and their attribution, with no
+cached compiler or shared tooling. The source archives embed these Git
+commits in their headers, and their SHA-256 digests are part of the worker.
+
+| Archive | Commit | SHA-256 |
+|---|---|---|
+| CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
+| ggml build input | `1954f130d2ba20a40cd026b321edb61603b67906` | `c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169` |
+
+The kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
+with `Maximum batch CPU session count of 5 reached`. No version was
+queued by this submission. The standalone build and model tests remain
+unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
+configured account. The prepared single-file payload has SHA-256
+`e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
+
+When a CPU slot is available, submit the prepared script using the existing
+private dataset. To recreate the script, replace `READER_TEXT = None` and
+`CONTRACT_TEXT = None` in the worker template with the Python string
+representations of `arabic_reader_cases.py` and
+`arabic_second_opinion_remote.py` from this checkpoint. Run with internet,
+GPU and TPU disabled. Read `arabic-reader-native.json` only after a worker
+completes successfully. Independently validate the full CLI and Folio
+before adding the reader panel.
