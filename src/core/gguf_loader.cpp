@@ -1570,6 +1570,22 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
     return (int)jobs.size();
 }
 
+Q8Copies::~Q8Copies() {
+    if (buf)
+        ggml_backend_buffer_free(buf);
+    if (ctx)
+        ggml_free(ctx);
+}
+
+void Q8Copies::convert(const std::vector<ggml_tensor**>& slots, const ggml_tensor* llm_matrix, ggml_backend_t backend,
+                       int n_threads, const char* env, const char* model_tag, bool verbose) {
+    if (ctx || !llm_matrix || !ggml_is_quantized(llm_matrix->type) || core_env::explicitly_off(env))
+        return;
+    const int n = quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, ctx, buf);
+    if (n > 0 && verbose)
+        fprintf(stderr, "%s: %d encoder matrices converted to Q8_0\n", model_tag, n);
+}
+
 // Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.
 static int packing_threads(ggml_backend_buffer_type_t buft) {
 #if defined(__EMSCRIPTEN__)

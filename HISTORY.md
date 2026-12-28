@@ -1,3 +1,26 @@
+## 2026-12-28 — Eight more speech models with their encoder in Q8_0 on CPUs
+
+Most of what a published Q4_K or Q8_0 file weighs can still be its encoder in F16, which a CPU has to read for every window. The headers of all 235
+quantized files in the registry were read for such matrices. 4 vCPUs with AVX-512, whole command with loading, best of two or more runs:
+
+| | F16 in the file | 11 s of speech | 28 s of speech |
+|---|---:|---:|---:|
+| Ark-ASR 3B | 1.3 GB | 5.9 to 4.7 s | 14.0 to 10.5 s |
+| MOSS-Transcribe-Diarize 0.9B | 0.6 GB | 5.0 to 3.5 s | 9.3 to 8.2 s |
+| MOSS-Transcribe 2B | 1.4 GB | 2.6 to 2.6 s | 6.1 to 5.3 s |
+| MOSS-Audio 4B | 1.6 GB | 5.4 to 5.3 s | 12.0 to 10.7 s |
+| Canary-Qwen 2.5B (Q8_0) | 1.6 GB | 3.1 to 3.1 s | 6.6 to 5.7 s |
+| Hojo ASR | 1.6 GB | 11.2 to 11.0 s | 30.8 to 29.2 s |
+| Cohere Transcribe, Japanese (Arabic: same layout) | 0.5 GB | 1.1 to 1.2 s | 2.3 to 2.2 s |
+
+- The encoders take about half the time. The conversion costs 0.05 to 0.5 s once per start, so a server gains more than the table says.
+  `core_gguf::Q8Copies` does it for all of them and for Granite Speech, Granite NAR, Fun-ASR and Mini-Omni2, which had their own copies of the code.
+  F16 files stay as they are. `CRISPASR_<model>_ENC_Q8=0` turns it off (docs/environment-variables.md).
+- Same texts on clear speech in English. Differences: one full stop became a question mark (Ark-ASR) and one full stop became three dots (Diarize). MOSS-Transcribe,
+  which knows English only, words its translation of a Chinese clip differently; the old code does so too when single samples change by one step.
+- Tried and left out: FireRed ASR (its pointwise convolutions: 5 to 12 % off the computation, as much more for loading), and packing the language models of
+  the two MOSS-Transcribe (no gain).
+
 ## 2026-12-28 — Granite Speech, Granite NAR and Gemma 4 on a CPU: a quarter to half the time less
 
 11 s of speech, Q4_K files, 4 vCPUs with AVX-512, best of several runs:

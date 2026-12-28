@@ -6,6 +6,7 @@
 //   3. 40-layer Granite 1B LLM (GQA 16/4, μP multipliers, RoPE)
 
 #include "granite_speech.h"
+#include "core/gguf_loader.h"
 #include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/crispasr_env.h"
@@ -14,7 +15,6 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#include "core/env_gate.h"
 #include "core/ffn.h"
 #include "core/attention.h"
 #include "core/bpe.h"
@@ -273,8 +273,7 @@ struct granite_speech_model {
     ggml_backend_buffer_t buf = nullptr;
     // PLAN #69a: optional second buffer for layers spilled to CPU.
     ggml_backend_buffer_t buf_cpu = nullptr;
-    ggml_context* q8_ctx = nullptr; // encoder matrices converted at load, see quantize_encoder()
-    ggml_backend_buffer_t q8_buf = nullptr;
+    core_gguf::Q8Copies q8; // encoder matrices, see quantize_encoder()
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -379,7 +378,6 @@ struct granite_speech_context {
 // Model loading
 // ===========================================================================
 
-#include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/ggml_cpu_backend.h"
 #include "core/sched_prof.h"
@@ -637,13 +635,11 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
 // large matrices are converted to Q8_0 while loading. Only for files whose LLM is quantized, so that F16 files stay the
 // reference. CRISPASR_GRANITE_ENC_Q8=0 leaves them as they are.
 static void quantize_encoder(granite_speech_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
-    if (core_env::explicitly_off("CRISPASR_GRANITE_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
-        m.llm.blocks.empty() || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
+    if (m.llm.blocks.empty())
         return;
     std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
-    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
-    if (n > 0 && verbosity >= 1)
-        fprintf(stderr, "granite_speech: %d encoder matrices converted to Q8_0\n", n);
+    m.q8.convert(slots, m.llm.blocks[0].ffn_up_w, backend, n_threads, "CRISPASR_GRANITE_ENC_Q8", "granite_speech",
+                 verbosity >= 1);
 }
 
 // ===========================================================================
@@ -941,10 +937,6 @@ extern "C" void granite_speech_free(struct granite_speech_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_cpu)
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
-    if (ctx->model.q8_buf)
-        ggml_backend_buffer_free(ctx->model.q8_buf);
-    if (ctx->model.q8_ctx)
-        ggml_free(ctx->model.q8_ctx);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

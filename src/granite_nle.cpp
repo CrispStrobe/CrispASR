@@ -44,7 +44,6 @@
 #include "core/mel.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
-#include "core/env_gate.h"
 
 #include <algorithm>
 #include <chrono>
@@ -248,8 +247,7 @@ struct granite_nle_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     ggml_backend_buffer_t buf_cpu = nullptr; // on CPUs: what is not packed
-    ggml_context* q8_ctx = nullptr;          // encoder matrices converted at load, see prepare_for_cpu()
-    ggml_backend_buffer_t q8_buf = nullptr;
+    core_gguf::Q8Copies q8;                  // encoder and projector matrices, see prepare_for_cpu()
     ggml_context* head_ctx = nullptr;
     ggml_backend_buffer_t head_buf = nullptr;
 };
@@ -558,15 +556,12 @@ static void prepare_for_cpu(granite_nle_model& m, ggml_backend_t backend, int n_
     if (ggml_tensor* head =
             core_gguf::packed_copy(m.llm.token_embd_w, backend, /*prefer_amx=*/true, m.head_ctx, m.head_buf))
         m.llm.lm_head_w = head;
-    if (core_env::explicitly_off("CRISPASR_GRANITE_ENC_Q8"))
-        return;
     std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
     slots.insert(slots.end(), {&m.encoder.bpe_out_w, &m.projector.layer_proj_w, &m.projector.out_linear_w});
     for (auto& b : m.projector.blocks)
         slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w, &b.mlp_fc1_w, &b.mlp_fc2_w});
-    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
-    if (n > 0 && verbosity >= 1)
-        fprintf(stderr, "granite_nle: %d encoder and projector matrices converted to Q8_0\n", n);
+    m.q8.convert(slots, m.llm.token_embd_w, backend, n_threads, "CRISPASR_GRANITE_ENC_Q8", "granite_nle",
+                 verbosity >= 1);
 }
 
 extern "C" struct granite_nle_context_params granite_nle_context_default_params(void) {
@@ -765,10 +760,6 @@ extern "C" void granite_nle_free(struct granite_nle_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_cpu)
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
-    if (ctx->model.q8_buf)
-        ggml_backend_buffer_free(ctx->model.q8_buf);
-    if (ctx->model.q8_ctx)
-        ggml_free(ctx->model.q8_ctx);
     if (ctx->model.head_buf)
         ggml_backend_buffer_free(ctx->model.head_buf);
     if (ctx->model.head_ctx)

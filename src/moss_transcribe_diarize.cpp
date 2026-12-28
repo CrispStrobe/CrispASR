@@ -192,6 +192,7 @@ struct moss_diarize_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
+    core_gguf::Q8Copies q8; // encoder matrices, on CPUs
 };
 
 struct moss_diarize_vocab {
@@ -1753,6 +1754,15 @@ extern "C" struct moss_diarize_context* moss_diarize_init_from_file(const char* 
         fprintf(stderr, "moss_diarize: failed to load model from '%s'\n", path_model);
         moss_diarize_free(ctx);
         return nullptr;
+    }
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->model.enc.blocks)
+            slots.insert(slots.end(),
+                         {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_out_w, &b.ffn_up_w, &b.ffn_down_w});
+        slots.insert(slots.end(), {&ctx->model.adaptor.fc1_w, &ctx->model.adaptor.fc2_w});
+        ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
+                              "CRISPASR_MOSS_DIARIZE_ENC_Q8", "moss_diarize", ctx->params.verbosity >= 1);
     }
 
     return ctx;

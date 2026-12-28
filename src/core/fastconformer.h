@@ -39,6 +39,7 @@
 #include "core/cpu_conv_subsampling.h"
 #include "core/cpu_depthwise_conv1d.h"
 #include "core/cpu_relpos_attention.h"
+#include "core/gguf_loader.h"
 
 namespace core_conformer {
 
@@ -987,7 +988,7 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
 
     // pw1: (d → 2d), then sigmoid GLU — fused into one op, avoids strided-view
     // CUDA fallback that plagued the manual sigmoid path (see issue #81 PR #05).
-    ggml_tensor* pw1_w = ggml_reshape_2d(ctx0, e.conv_pw1_w, d, 2 * d);
+    ggml_tensor* pw1_w = core_gguf::pointwise_matrix(ctx0, e.conv_pw1_w);
     ggml_tensor* cnv = mm_bias(pw1_w, x, e.conv_pw1_b);
     cnv = ggml_siglu_swapped(ctx0, cnv);
     if (time_mask) // zero pad columns so the dw conv sees them as its own zero border
@@ -1014,7 +1015,7 @@ static inline ggml_tensor* build_block(ggml_context* ctx0, ggml_tensor* cur, ggm
     cnv = ggml_silu(ctx0, cnv);
 
     // pw2: (d → d)
-    ggml_tensor* pw2_w = ggml_reshape_2d(ctx0, e.conv_pw2_w, d, d);
+    ggml_tensor* pw2_w = core_gguf::pointwise_matrix(ctx0, e.conv_pw2_w);
     cnv = mm_bias(pw2_w, cnv, e.conv_pw2_b);
     cur = ggml_add(ctx0, inpConv, cnv);
 

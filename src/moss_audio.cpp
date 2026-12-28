@@ -187,6 +187,7 @@ struct moss_audio_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
+    core_gguf::Q8Copies q8; // encoder matrices, on CPUs
 
     // Sinusoidal position embeddings (max_pos × d_model), precomputed
     std::vector<float> audio_pe;
@@ -2329,6 +2330,17 @@ extern "C" struct moss_audio_context* moss_audio_init_from_file(const char* path
         fprintf(stderr, "moss_audio: failed to load model from %s\n", path_model);
         moss_audio_free(ctx);
         return nullptr;
+    }
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->model.enc.blocks)
+            slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w, &b.ffn_fc1_w, &b.ffn_fc2_w});
+        slots.push_back(&ctx->model.enc.stem_proj_w);
+        for (auto* mlp :
+             {&ctx->model.adapter, &ctx->model.deepstack[0], &ctx->model.deepstack[1], &ctx->model.deepstack[2]})
+            slots.insert(slots.end(), {&mlp->gate_w, &mlp->up_w, &mlp->down_w});
+        ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
+                              "CRISPASR_MOSS_AUDIO_ENC_Q8", "moss_audio", ctx->params.verbosity >= 1);
     }
 
     // Scheduler

@@ -147,6 +147,7 @@ struct ark_asr_context {
     ggml_context* ctx_w = nullptr;
     ggml_backend_buffer_t buf_w = nullptr;
     ggml_backend_buffer_t buf_w_cpu = nullptr;
+    core_gguf::Q8Copies q8; // encoder matrices, on CPUs
     core_gguf::tensor_map tensors;
     std::vector<uint8_t> compute_meta;
 
@@ -421,6 +422,14 @@ extern "C" struct ark_asr_context* ark_asr_init_from_file(const char* path_model
         fprintf(stderr, "ark_asr: missing required tensors\n");
         ark_asr_free(ctx);
         return nullptr;
+    }
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->model.enc)
+            slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.o_w, &b.fc1_w, &b.fc2_w});
+        slots.insert(slots.end(), {&m.adapter_fc1_w, &m.adapter_fc2_w});
+        ctx->q8.convert(slots, ctx->model.dec[0].ffn_up_w, ctx->backend, ctx->n_threads, "CRISPASR_ARKASR_ENC_Q8",
+                        "ark_asr", ctx->params.verbosity >= 1);
     }
 
     // Scheduler

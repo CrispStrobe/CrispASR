@@ -199,6 +199,7 @@ struct moss_transcribe_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
+    core_gguf::Q8Copies q8; // encoder matrices, on CPUs
 
     // Sinusoidal position embeddings (max_pos × d_model), precomputed
     std::vector<float> audio_pe;
@@ -1595,6 +1596,16 @@ extern "C" struct moss_transcribe_context* moss_transcribe_init_from_file(
         fprintf(stderr, "moss_transcribe: failed to load model from %s\n", path_model);
         moss_transcribe_free(ctx);
         return nullptr;
+    }
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->model.enc.blocks)
+            slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w, &b.ffn_fc1_w, &b.ffn_fc2_w});
+        auto& m = ctx->model;
+        slots.insert(slots.end(), {&m.enc.conv_out_w, &m.enc.proj1_w, &m.enc.proj2_w, &m.adapter.gate_w,
+                                   &m.adapter.up_w, &m.adapter.down_w});
+        ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
+                              "CRISPASR_MOSS_TRANSCRIBE_ENC_Q8", "moss_transcribe", ctx->params.verbosity >= 1);
     }
 
     {
