@@ -316,3 +316,47 @@ builds the missing target and gives an explicit error if its file is absent.
 The local mock passed for target selection, missing-file handling, and
 passing the resolved library to Folio. A hosted run of the repaired smoke
 is pending. The completed model and Dart tests were reused for this receipt.
+
+The next reader receipt adds `offered` and `scored_mark_changes` alongside
+the existing totals. Each offer carries its original UTF-8 byte offset and
+length, the primary reading, and the suggestion. Each scored change carries
+the expected, primary, and suggested marks and the two correctness flags.
+Matching zero-based Arabic word indices join the entries. Offers with no
+exact scoring-word span retain the byte range and a null index. The earlier
+Ubuntu receipt lacks these details, so it cannot identify the exact readings
+behind the two observed changes.
+
+The three lightweight Python tests cover repeated words across mixed
+scripts, changed marks with equal reference scores, and offers without an
+exact scoring-word span. The refreshed offline payload uses the same mounted
+inputs. Its SHA-256 is
+`8b26c82f2195dccb8942b10730370363e494036fcb8deb2883bbf9e4c3240eba`.
+That payload has not been submitted.
+
+The Folio smoke now selects the grammar passage with the most native offers.
+It checks each returned opinion against Folio's displayed doubtful
+alternatives and verifies the rest of the response against baseline. That
+test can report that Folio abstained on a native offer. The two candidate
+product trees and the rollout decision stay tied to hosted evidence.
+
+### Offline suggestion review
+
+Read either the Ubuntu artifact or the standalone Kaggle receipt without
+starting a provider job.
+
+```sh
+python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-ubuntu-52262604042.json
+```
+
+The report groups scored mark changes by offer. It distinguishes a
+correction, a regression, and a suggestion that does both. Capturing the
+number of reference positions for each word also distinguishes unchanged
+scores from unscored offers. Unmatched spans and changes that cannot be
+attributed to one offer remain visible for review.
+
+The archived Ubuntu run still reports nine aggregate-only offers, one
+correction, and one regression. Its receipt remains byte-for-byte identical
+to the artifact. Seven lightweight tests cover the archived format, coverage,
+individual outcomes, and inconsistent receipt counts. The latest offline
+worker uses the existing dataset, with payload SHA-256
+`14c49aaca7284f44d60b70bff643f457e3fdbb1f5cee4fd89a6dc375de7aaa69`.
