@@ -3567,6 +3567,15 @@ float* pocket_tts_synthesize(struct pocket_tts_context* ctx, const char* text, i
 
     pocket_tts_bench_stage _bs_synth("synthesize");
 
+    // Without a voice the model makes seconds of noise for any text. The dumps for comparisons may ask for that.
+    if (!ctx->has_voice_state && !pocket_dump_dir && !pocket_force_lat) {
+        fprintf(stderr,
+                "pocket_tts: this model speaks only with a voice. Give it a recording%s or a prepared voice "
+                "(.safetensors, e.g. from Kyutai's embeddings_v3)\n",
+                ctx->model.has_voice_cloning ? "" : " (not with this file, it has no voice encoder)");
+        return nullptr;
+    }
+
     // 1. Tokenize text
     std::vector<int32_t> tokens = tokenize_text(ctx, text);
     if (tokens.empty()) {
