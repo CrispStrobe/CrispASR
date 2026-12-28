@@ -8,6 +8,8 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/conv.h"
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_convnext.h"
 #include "core/cpu_snake.h"
 #include "core/decoder_kv_views.h"
 #include "core/ffn.h"
@@ -91,6 +93,7 @@ struct arktts_context {
     ggml_context* up_perm_ctx = nullptr;
     ggml_backend_buffer_t up_perm_buf = nullptr;
     bool up_perm_tried = false;
+    core_cpu_conv1d::PackedConvs convs; // the vocoder's convolutions, which always run on the CPU
 };
 
 static constexpr int32_t ARKTTS_EOS_ID = 151645; // <|im_end|>
@@ -184,10 +187,8 @@ struct arktts_context* arktts_init_from_file(const char* path_model, struct arkt
     c->rng.seed(params.seed ? params.seed : 42);
 
     c->backend_cpu = core_cpu_backend::init();
-    c->backend = params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu;
-    if (!c->backend) {
-        c->backend = c->backend_cpu;
-    }
+    c->backend = core_cpu_backend::gpu_or_cpu(
+        params.use_gpu ? crispasr_init_gpu_backend(params.n_threads) : c->backend_cpu, c->backend_cpu);
 
     gguf_context* meta = core_gguf::open_metadata(path_model);
     if (!meta) {
@@ -227,11 +228,15 @@ struct arktts_context* arktts_init_from_file(const char* path_model, struct arkt
             return nullptr;
         }
     } else {
-        if (!core_gguf::load_weights(path_model, c->backend, "arktts", c->wl)) {
+        // Q4_K files: packed for the matrix products of the two language models
+        if (!core_gguf::load_weights_repack(path_model, c->backend, {"layers.", "fast_layers."}, "arktts", c->wl,
+                                            /*prefer_amx=*/true))
             return nullptr;
-        }
     }
     c->tensors = std::move(c->wl.tensors);
+    c->convs.on_cpu = true;
+    c->convs.n_threads = params.n_threads;
+    c->convs.fast = true;
 
     c->max_seq_len = 1024;
     const int kv_dim = c->hp.n_local_heads * c->hp.head_dim;
@@ -1039,8 +1044,10 @@ int arktts_run_fast_subnetwork(struct arktts_context* ctx, const float* slow_hid
                                                                     : arktts_run_fast_recompute(ctx, h0, out_codebooks);
 }
 
-static inline ggml_tensor* causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K,
-                                         int dil = 1) {
+static inline ggml_tensor* causal_conv1d(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                         ggml_tensor* w, ggml_tensor* b, int K, int dil = 1) {
+    if (ggml_tensor* y = convs.conv1d_causal(ctx, x, w, b, dil))
+        return y;
     if (K == 1) {
         // FASTCONV: k=1 conv is pure channel matmul on (Cin, T) -> (Cout, T)
         const int Cin = (int)w->ne[1];
@@ -1070,6 +1077,8 @@ static inline ggml_tensor* causal_conv1d(ggml_context* ctx, ggml_tensor* x, ggml
 
 static inline ggml_tensor* causal_conv1d_dw(ggml_context* ctx, ggml_tensor* x, ggml_tensor* w, ggml_tensor* b, int K,
                                             int dil = 1) {
+    if (core_cpu_convnext::dw_conv_supported(w, b))
+        return core_cpu_convnext::causal_dw_conv(ctx, x, w, b, dil);
     const int pad_left = (K - 1) * dil;
     ggml_tensor* xT = ggml_cont(ctx, ggml_transpose(ctx, x)); // (T, C)
     if (pad_left > 0) {
@@ -1087,11 +1096,13 @@ static inline ggml_tensor* causal_conv1d_dw(ggml_context* ctx, ggml_tensor* x, g
 }
 
 // `name` + "weight" / "bias". Uses the permuted weight of arktts_permute_upsamplers when there is one.
-static ggml_tensor* causal_convt1d(ggml_context* gctx, const arktts_context* ctx, ggml_tensor* x,
-                                   const std::string& name, int stride) {
+static ggml_tensor* causal_convt1d(ggml_context* gctx, arktts_context* ctx, ggml_tensor* x, const std::string& name,
+                                   int stride) {
     ggml_tensor* w = get_tensor(ctx, name + "weight");
     ggml_tensor* b = get_tensor(ctx, name + "bias");
     const int K = (int)w->ne[0];
+    if (ctx->convs.can_transpose(w, stride))
+        return ctx->convs.conv_transpose_1d(gctx, x, w, b, stride, /*crop_left=*/0, /*crop_right=*/K - stride);
     const auto perm = ctx->up_perm.find(name);
     if (perm != ctx->up_perm.end())
         return core_convt::convt1d_causal_decomp(gctx, x, perm->second, b, stride, K);
@@ -1101,7 +1112,7 @@ static ggml_tensor* causal_convt1d(ggml_context* gctx, const arktts_context* ctx
 // The vocoder's transposed convolutions as matrix products, which take a permuted copy of the weights. Made on the
 // first decode; without memory for it the plain convolution runs instead.
 static void arktts_permute_upsamplers(arktts_context* ctx) {
-    if (ctx->up_perm_tried)
+    if (ctx->up_perm_tried || ctx->convs.usable())
         return;
     ctx->up_perm_tried = true;
     std::vector<std::string> names;
@@ -1123,13 +1134,13 @@ static void arktts_permute_upsamplers(arktts_context* ctx) {
             ctx->up_perm[names[i]] = dst[i];
 }
 
-static inline ggml_tensor* arktts_res_unit(ggml_context* ctx, ggml_tensor* x, ggml_tensor* a0, ggml_tensor* c0_w,
-                                           ggml_tensor* c0_b, ggml_tensor* a1, ggml_tensor* c1_w, ggml_tensor* c1_b,
-                                           int dil) {
+static inline ggml_tensor* arktts_res_unit(ggml_context* ctx, core_cpu_conv1d::PackedConvs& convs, ggml_tensor* x,
+                                           ggml_tensor* a0, ggml_tensor* c0_w, ggml_tensor* c0_b, ggml_tensor* a1,
+                                           ggml_tensor* c1_w, ggml_tensor* c1_b, int dil) {
     ggml_tensor* y = core_cpu_snake::snake_alpha(ctx, x, a0);
-    y = causal_conv1d(ctx, y, c0_w, c0_b, 7, dil);
+    y = causal_conv1d(ctx, convs, y, c0_w, c0_b, 7, dil);
     y = core_cpu_snake::snake_alpha(ctx, y, a1);
-    y = causal_conv1d(ctx, y, c1_w, c1_b, 1, 1);
+    y = causal_conv1d(ctx, convs, y, c1_w, c1_b, 1, 1);
     return ggml_add(ctx, x, y);
 }
 
@@ -1351,7 +1362,7 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
     // 1. Initial causal Conv1d (1024 -> 1536, k=7)
     ggml_tensor* in_conv_w = get_tensor(ctx, "codec.decoder.model.0.conv.weight");
     ggml_tensor* in_conv_b = get_tensor(ctx, "codec.decoder.model.0.conv.bias");
-    cur = causal_conv1d(gctx, cur, in_conv_w, in_conv_b, 7, 1);
+    cur = causal_conv1d(gctx, ctx->convs, cur, in_conv_w, in_conv_b, 7, 1);
 
     // 2. 4 Decoder blocks (strides 8, 8, 4, 2)
     const int strides[4] = {8, 8, 4, 2};
@@ -1383,7 +1394,7 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
             snprintf(name, sizeof(name), "codec.decoder.model.%d.block.%d.block.3.conv.bias", b_idx, r_idx);
             ggml_tensor* rc1_b = get_tensor(ctx, name);
 
-            cur = arktts_res_unit(gctx, cur, ra0, rc0_w, rc0_b, ra1, rc1_w, rc1_b, dils[r]);
+            cur = arktts_res_unit(gctx, ctx->convs, cur, ra0, rc0_w, rc0_b, ra1, rc1_w, rc1_b, dils[r]);
         }
     }
 
@@ -1393,7 +1404,7 @@ static ggml_tensor* build_decoder(ggml_context* gctx, arktts_context* ctx, ggml_
     ggml_tensor* out_conv_b = get_tensor(ctx, "codec.decoder.model.6.conv.bias");
 
     cur = core_cpu_snake::snake_alpha(gctx, cur, out_alpha);
-    cur = causal_conv1d(gctx, cur, out_conv_w, out_conv_b, 7, 1);
+    cur = causal_conv1d(gctx, ctx->convs, cur, out_conv_w, out_conv_b, 7, 1);
     cur = ggml_tanh(gctx, cur);
 
     const int total_samples = (int)cur->ne[1];
@@ -1508,7 +1519,7 @@ static constexpr int arktts_conv_context() {
         n = (n + 6 + 1) / 2; // ConvNeXt, 7 taps, then a transposed convolution of stride 2 and 2 taps
     return n;
 }
-static constexpr arktts_span ARKTTS_CONV_SPAN = {32, arktts_conv_context()};
+static constexpr arktts_span ARKTTS_CONV_SPAN = {64, arktts_conv_context()};
 static_assert(ARKTTS_CONV_SPAN.context == 10, "measured: 10 frames give the bits of one pass, 8 do not");
 
 static float* arktts_decode_codes_spans(arktts_context* ctx, const int32_t* codes, int n_codebooks, int n_frames,
@@ -1759,7 +1770,7 @@ float* arktts_synthesize(struct arktts_context* ctx, const char* text, int* out_
                          : arktts_step_slow_transformer(ctx, step_embed.data(), cur_pos, &vocab_size);
         auto t1_slow = std::chrono::steady_clock::now();
 
-        if (ctx->params.verbosity >= 1 || true) {
+        if (ctx->params.verbosity >= 1) {
             double ms_fast = std::chrono::duration<double, std::milli>(t1_fast - t0_fast).count();
             double ms_slow = std::chrono::duration<double, std::milli>(t1_slow - t0_slow).count();
             fprintf(stderr, "arktts: frame %d: fast=%.1fms, slow=%.1fms (total=%.1fms)\n", step + 1, ms_fast, ms_slow,

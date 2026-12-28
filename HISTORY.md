@@ -1,3 +1,24 @@
+## 2026-12-28 — ArkTTS twice as fast on a CPU with half the memory; MiMo-ASR without a copy of its weights
+
+Whole command, 4 vCPUs with AVX-512, Q4_K files, best of two runs:
+
+| | before | after | peak memory |
+|---|---:|---:|---:|
+| ArkTTS, 1.2 to 1.5 s of speech | 2.2 s | 1.3 s | 2.5 to 1.2 GB |
+| ArkTTS, 5 s | 6.5 s | 3.3 s | 2.5 to 1.2 GB |
+| ArkTTS, 16 s | 18.1 s | 9.5 s | 2.5 to 1.2 GB |
+| MiMo-ASR, 11 s | 9.4 s | 7.6 s | 4.4 GB, now pages of the file |
+
+- **ArkTTS's vocoder** takes a third of the time (5 s of speech: 4.2 to 1.4 s). Its convolutions run on `core/cpu_conv1d_op.h` and
+  `core/cpu_convnext.h`, the wide ones with fewer multiplications, and it decodes 64 frames at a time instead of 32, each time repeating 10.
+  The samples differ by at most 2 of 32,768.
+- Its two language models are packed for the CPU, which takes a quarter to a third off each frame. The other rounding makes it choose other sounds
+  in a few frames: Qwen3-ASR reads 61 of 61 words back with plain and with packed weights.
+- **Both models took a CPU for a GPU** (PLAN CPU04): without a GPU they copied the whole file into memory instead of mapping it. MiMo-ASR also
+  decoded on the path made for GPUs.
+- ArkTTS printed a line per frame; now only with `-v`.
+- MiMo-ASR with packed weights: no gain (28 s of audio: 23.9 s plain, 25.4 s with AMX), left out.
+
 ## 2026-12-28 — Seven more speech models with their encoder in Q8_0 on CPUs
 
 Most of what a published Q4_K or Q8_0 file weighs can still be its encoder in F16, which a CPU has to read for every window. The headers of all 235

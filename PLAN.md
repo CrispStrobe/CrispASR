@@ -251,9 +251,9 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
-  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR. Fun-ASR-Nano, Ark-ASR, Canary-Qwen, Hojo ASR,
+  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR, ArkTTS. Fun-ASR-Nano, Ark-ASR, Canary-Qwen, Hojo ASR,
   MOSS-Audio, both MOSS-Transcribe, Cohere (convolutions), Mini-Omni2 and Granite NAR: encoder converted to Q8_0
-  (HISTORY, 2026-12-28; LFM2-Audio, 0.2 GB of F16 in its encoder, is open). Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MADLAD (a second more
+  (HISTORY, 2026-12-28; LFM2-Audio, 0.2 GB of F16 in its encoder, is open). Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). ggml
   now reads weights ahead (HISTORY, 2026-12-27), which helps plain weights more than packed ones, so the choices
@@ -269,7 +269,7 @@ In this order. Other lanes stay with the sessions that hold them.
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
 - [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
-  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
+  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26 and 28). About
   30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
