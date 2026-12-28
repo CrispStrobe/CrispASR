@@ -57,3 +57,70 @@ execution when the shared memory cgroup exceeded the admitted usage.
 ## Port boundary
 
 Start the native voice path with marked text and compare identical phoneme IDs, stress, duration rounding, frame expansion, pitch and source-filter output against the reference. For automatic marks, use the existing CrispEmbed C API or an explicitly configured local adapter first. The checked CrispASR and CrispEmbed heads carry different ggml pins. Treat a combined in-process build as a separate linkage and ABI task. Keep the Arabic front end shared by CLI, Session and server. Retain the Prose font/export for editing and comparison. Any context reranker should earn its place on separate, human-reviewed MSA and listening data, with connected forms, pausal forms and names scored separately.
+
+## Font and Unicode export comparison
+
+Shaped each public practice line through the exact Crisp Tashkeel Prose 0.200
+and upstream Tashkeel Kitab 2.000 TTFs with HarfBuzz 15.0.0, using the
+crisp-diacritics glyph-to-mark extractor. Also called the deployed browser's
+compiled Unicode exporter directly with its two rule packs. Both font/export
+pairs agree after NFC on all 78 lines. All four outputs preserve the base text
+and receive zero rejections from the same Bayan scorer.
+
+| Reader | Exact Market words | Internal / ending-only misses | Both sides right | Individual targets right |
+|---|---:|---:|---:|---:|
+| Crisp Tashkeel Prose, font and export | 71/97 | 9 / 17 | 5/33 | 35/66 |
+| Tashkeel Kitab, font and export | 71/97 | 9 / 17 | 5/33 | 35/66 |
+
+Prose and Kitab differed on one of the 78 lines without changing a score. On
+the separate classical control `عن أبان بن`, Prose proposes `أَبَانِ` and
+Kitab proposes `أَبَانَ` in both paths. The Unicode export preserved supplied
+marks in the partial-input probe and filled additional positions in those
+words. A first assertion expecting whole-word locks failed. An integration
+that protects reader choices must apply its own word-level policy before
+accepting those additional marks. Crisp Arud is a metrical scanner and was
+outside this pronunciation test.
+
+Prose supplied five exact Market readings and seven correct individual meaning
+targets that Ichkil missed. An answer-key oracle choosing between the two
+outputs would reach 95/97 words, 48/66 targets and 15/33 full pairs. This
+measures available candidates on practice data. An automatic selector still
+needs independent evaluation. With Crisp Tashkeel as the second candidate
+source instead of Prose, the corresponding ceilings were 93/97, 47/66 and
+15/33. Compiled font and browser exporter identities follow.
+
+| Asset | SHA-256 |
+|---|---|
+| Pinned Crisp Tashkeel Prose TTF | `b0235c5b60907f04afdc2a130c74d477d67f47c68f67e83a4ed8939ed16ca561` |
+| Pinned Tashkeel Kitab TTF | `2968c37f4a56bc026bb657ad56750a98936c0f1ba5459d771e76f4742aaf9a37` |
+| Deployed `export-dart.js` | `1ab8c1ddf9857e615fef9ba14ab61b3cdf0c4993ca2fb11f7e0863cce8c1025b` |
+| Deployed `prose.cdr` | `18fca532df76153a49c7fd0827dcfca7f0d54444d425b76e7a0d3e572cfe4067` |
+| Deployed `arabic.cdr` | `5efe15ba0099dde67ab90a406cdcee25c20b2dc4517202bcb65c2f7879c45a1a` |
+
+## Where to integrate and how to improve the model
+
+CrispEmbed is the right owner for an opt-in comparison and reranker. Start
+from Ichkil and evaluate whether taking the font's proposal, a native model's
+alternatives or Bayan's specialist output adds candidate coverage. Require
+unchanged letters and punctuation, lock supplied marks and abstain when the
+context is weak. Keep CATT/Rawi/Qwen as pinned reference arms during this
+experiment. Add a contextual model only if it earns its cost by improving
+both-readings-correct on independent pairs and catching errors without
+replacing already correct readings.
+
+CrispFolio already prefers readings from installed editions, retains a
+reader's chosen form and displays alternatives in its marks layer. A local
+CrispEmbed option fits there as a second opinion for unresolved words, with
+source and model attribution. Leave speech synthesis to CrispASR. This is a
+proposed product boundary. [CrispFolio marks workflow](https://github.com/CrispStrobe/CrispFolio#points-and-accents)
+
+Improve Crisp Tashkeel as a separate training experiment with aligned,
+licensed Modern Standard Arabic and distinct classical data. Mask missing
+labels in partially marked editions, preserve sentence punctuation for
+context, and evaluate internal vowels separately from grammatical endings.
+Existing training extensions improved supplied-ending recovery while reducing
+whole-word agreement. Hold out editions and authors as well as contexts, and
+use independently elicited, native-reviewed names and ambiguity pairs for
+speech. Keep published Bayan practice results as diagnostics. Validate a
+candidate against Ichkil and the fonts on the same hidden review set before
+promoting it. [Crisp Tashkeel training extensions and tradeoffs](https://github.com/CrispStrobe/CrispEmbed/blob/7ecf0e26f30a5676e80e1c01bc057865cb117a0e/docs/validation/nlp/vowels/README.md#additional-training)

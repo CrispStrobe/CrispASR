@@ -4,6 +4,10 @@
   Crisp Diacritics WASM engine on Bayan practice. Ichkil led 90/97 versus
   58/97 on narration and 10/33 versus 0/33 on meaning pairs. Both preserve
   base text and existing marks in the checked cases.
+- Actual HarfBuzz and Unicode export checks give Prose and Kitab 71/97
+  narration words and 5/33 meaning pairs each. Prose supplies five Market
+  readings Ichkil misses. Evaluate opt-in candidate selection in CrispEmbed
+  before a CrispFolio second-opinion integration or a default model change.
 - The Ichkil output produced a real 24 kHz WAV through Bayan and Tiny‑Voca
   ONNX on CPU. [Evidence, model pins and port boundary](docs/validation/bayan-arabic-frontend-20261228.md).
   A capture retained actual PM2 inputs and duration/audio outputs. Durations
