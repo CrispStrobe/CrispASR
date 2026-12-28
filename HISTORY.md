@@ -1,3 +1,11 @@
+## 2026-12-28 — Granite Speech 5.0: the F16 part of its Q4_K language model in Q8_0 on CPUs
+
+The Q4_K file has 1.17 GB of its LLM in F16 (`ffn_down`, `output`, `attn_v`), two thirds of the bytes a pass reads. On CPUs they are now Q8_0
+like the encoder. 132 s of speech on 4 vCPUs: 41 s for the whole command, now 35, with the same text and 2.35 GB of memory at the peak
+instead of 2.87. An 11 s clip takes as long as before (4.8 s): the conversion costs what it saves, since this model checks its text in one or
+two passes instead of writing it token by token. `CRISPASR_GRANITE_LLM_Q8=0` turns it off. Measured and left alone: Bark (8.4 s for 4.6 s of
+speech, its small matrices are Q8_0 already and the memory sets the speed; EnCodec is 5 % of the time) and HTDemucs (16 s of music in 4.3 s).
+
 ## 2026-12-28 — FireRedTTS 3 in half the time on a CPU: 8 bits for the flow model, one exponential for Mish
 
 4.5 s of speech with Q4_K on 4 vCPUs: 14.1 s for the whole command, now 7.7.

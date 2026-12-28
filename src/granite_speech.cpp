@@ -273,7 +273,7 @@ struct granite_speech_model {
     ggml_backend_buffer_t buf = nullptr;
     // PLAN #69a: optional second buffer for layers spilled to CPU.
     ggml_backend_buffer_t buf_cpu = nullptr;
-    core_gguf::Q8Copies q8; // encoder matrices, see quantize_encoder()
+    core_gguf::Q8Copies q8, llm_q8; // matrices of the encoder and of the LLM, see quantize_matrices()
     std::map<std::string, ggml_tensor*> tensors;
 };
 
@@ -631,15 +631,21 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
     return true;
 }
 
-// The published Q4_K files keep the encoder in F32, 1.6 GB that a CPU has to read for every 200 frames. There its
-// large matrices are converted to Q8_0 while loading. Only for files whose LLM is quantized, so that F16 files stay the
-// reference. CRISPASR_GRANITE_ENC_Q8=0 leaves them as they are.
-static void quantize_encoder(granite_speech_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
+// The published Q4_K files keep the encoder in F32, 1.6 GB that a CPU has to read for every 200 frames, and some keep
+// a part of the LLM in F16, two thirds of what it reads for a token. There these matrices are converted to Q8_0 while
+// loading. Only for files whose LLM is quantized, so that F16 files stay the reference. CRISPASR_GRANITE_ENC_Q8=0 and
+// CRISPASR_GRANITE_LLM_Q8=0 leave them as they are.
+static void quantize_matrices(granite_speech_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
     if (m.llm.blocks.empty())
         return;
-    std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
-    m.q8.convert(slots, m.llm.blocks[0].ffn_up_w, backend, n_threads, "CRISPASR_GRANITE_ENC_Q8", "granite_speech",
-                 verbosity >= 1);
+    const ggml_tensor* like = m.llm.blocks[0].ffn_up_w;
+    m.q8.convert(core_conformer_ibm::matrices(m.encoder.blocks), like, backend, n_threads, "CRISPASR_GRANITE_ENC_Q8",
+                 "granite_speech", verbosity >= 1);
+    std::vector<ggml_tensor**> slots{&m.llm.output_w};
+    for (auto& b : m.llm.blocks)
+        slots.insert(slots.end(),
+                     {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_out_w, &b.ffn_gate_w, &b.ffn_up_w, &b.ffn_down_w});
+    m.llm_q8.convert(slots, like, backend, n_threads, "CRISPASR_GRANITE_LLM_Q8", "granite_speech", verbosity >= 1);
 }
 
 // ===========================================================================
@@ -763,7 +769,7 @@ extern "C" struct granite_speech_context* granite_speech_init_from_file(const ch
         return nullptr;
     }
 
-    quantize_encoder(ctx->model, ctx->backend, ctx->n_threads, params.verbosity);
+    quantize_matrices(ctx->model, ctx->backend, ctx->n_threads, params.verbosity);
 
     // Load tokenizer vocab + (optional) BPE merges. The vocab is needed
     // for both decode (id->string) and encode (string->id); the merges
