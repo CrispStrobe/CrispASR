@@ -1,3 +1,12 @@
+## 2026-12-28 — The number of threads no longer changes a CPU product
+
+Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.
+The packed Q8_0 and Q4_0 kernel for VNNI was chosen by the number of threads, though, and rounds differently from the
+one it replaces. So the same product with 17 to 127 rows could give other last bits from one moment to the next, and
+Cohere's check whether drafted words may be verified in blocks could answer wrongly; `cpu-exact-rows` failed in 8 of 655 runs
+under load. The kernel is now taken from 64 rows on, whatever the threads: 400 of 400 runs pass, and 1,920 products of
+eight types are the same with 1 to 4 threads (100 differed before). The test covers it.
+
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
 
 ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
@@ -254,8 +263,13 @@ ones (30), one seed:
 | Bark small | 9 | 9 |
 | LFM2-Audio 1.5B, first three English | 9 | 0 |
 | OuteTTS 0.3 1B, German / French | 18 / 12 | 7 / 2 |
+| Qwen3-TTS 0.6B CustomVoice, English / German / French / Spanish | 8 / 17 / 4 / 6 | 0 / 0 / 0 / 1 |
+| Orpheus 3B, first three English | 8 | 0 |
 
 OuteTTS wrote numbers as English words in every language, as the original does; it now uses the language of the text.
+The language of short texts ("Open until 17:45") is told from words only one language has. The function words that English
+or German share with others ("as", "do", "um", "in") no longer count for the others alone: "As soon as you get" was Portuguese,
+also where CosyVoice 3 asks for the language of a reference voice.
 Bark's dates and units are right now, but it left out the start of one sentence. Chatterbox Turbo, VibeVoice
 1.5B and TADA 3B use the same step and were not read back.
 

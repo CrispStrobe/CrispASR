@@ -859,7 +859,7 @@ amounts, percentages, times, dates, ratios, "§ 5" and Roman numerals ("World Wa
 German, French and Spanish: "120 km/h", "$3.50", "14:30", "24/12/2025".
 
 Models that take plain text (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`,
-`lfm2-audio`) get amounts, units, percentages, dates and times as words too: English texts that have any of these, and every number in German,
+`lfm2-audio`, `orpheus`, `qwen3-tts`) get amounts, units, percentages, dates and times as words too: English texts that have any of these, and every number in German,
 French and Spanish texts. The language is found from the text, or taken from `-tl` / `-l` where the text does not tell. Tags in
 `[...]` and `<...>` are left alone. `CRISPASR_TTS_SPELL_OUT=0` hands the text over as written.
 

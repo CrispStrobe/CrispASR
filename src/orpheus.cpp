@@ -56,6 +56,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 namespace {
 
@@ -989,12 +990,13 @@ static std::vector<int32_t> build_prompt_ids(orpheus_context* c, const std::stri
         }
         return out;
     }
+    const std::string spoken = core_spell_out::apply(text, "");
     std::string adapted;
     if (hp.tts_model_type == "fixed_speaker" && c->active_speaker >= 0 &&
         c->active_speaker < (int)hp.spk_names.size()) {
-        adapted = hp.spk_names[c->active_speaker] + ": " + text;
+        adapted = hp.spk_names[c->active_speaker] + ": " + spoken;
     } else {
-        adapted = text;
+        adapted = spoken;
     }
     std::vector<int32_t> body = core_bpe::tokenize_qwen_text(c->vocab.token_to_id, c->vocab.merge_rank, adapted, 3);
     std::vector<int32_t> out;
