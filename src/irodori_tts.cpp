@@ -22,6 +22,7 @@
 #include "ggml-cpu.h"
 
 #include "core/audio_resample.h"
+#include "core/irodori_duration.h"
 #include "core/dac_decoder.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -2225,13 +2226,12 @@ static float run_duration_predictor(irodori_tts_context* ctx, const float* text_
     ggml_gallocr_free(galloc);
     ggml_free(g);
 
-    // softplus per token, summed (numerically stable).
-    double total = 0.0;
-    for (int i = 0; i < T_text; i++) {
-        float x = lg[i];
-        total += (double)std::max(x, 0.0f) + std::log1p(std::exp(-std::fabs(x)));
-    }
-    return (float)total;
+    float max_start = core_irodori::k_start_frames;
+    if (const char* e = std::getenv("CRISPASR_IRODORI_START_FRAMES"))
+        max_start = (float)std::atof(e);
+    for (int i = 0; i < T_text; i++)
+        IRODORI_DBG("[irodori] duration of token %d: %.1f frames\n", i, core_irodori::token_frames(lg[i]));
+    return (float)core_irodori::total_frames(lg.data(), T_text, ctx->bos_token_id >= 0, max_start);
 }
 
 // Run one DiT forward pass: x_t + timestep + text_state + spk_state → velocity prediction.

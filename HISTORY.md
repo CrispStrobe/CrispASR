@@ -131,6 +131,22 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — Irodori-TTS no longer says extra words around short sentences
+
+The weekly sweep failed on 「今日はとても良い天気です。」: after the sentence came a second of silence and then "スイート". The
+clip was 3.6 s long, the sentence takes 1.8 s.
+
+- The duration predictor gives each token its frames. The start token, time without words, gets about 12 (0.5 s) or 45 to
+  50 (2 s), and with 2 s the model says something of its own. F16, Q8_0 and Q4_K predict the same within 7 frames.
+- The start token gets 12 frames at most now (`core/irodori_duration.h`). `CRISPASR_IRODORI_START_FRAMES=0` is the
+  original's length.
+- Twelve short sentences with two seeds, 500M Q4_K: extra or repeated words in 1 of 24 takes, before in 9. With the
+  VoiceDesign model 28 wrong characters of 131, before 41, most of them kana for kanji.
+- Twelve FLEURS sentences: 24 wrong characters of 592 both ways, eleven of the clips as long as before.
+- Not tried: a cloned voice, whose predictor gets the same limit.
+- The other failure of the sweep, Kartoffelbox, was chance; packed and plain weights miss as many words (63 and 57 of
+  252). The check now takes five sentences together. One of 28 takes was English babble throughout, not looked into.
+
 ## 2026-12-28 — "EU", "BMW", "Dr.", "&" and "30 °C" in German, French and Spanish speech
 
 Kokoro, KittenTTS and Zonos use built-in pronunciation rules. They dropped "&", "@" and "°C" in every language ("coffee &
@@ -757,13 +773,13 @@ job waited 49 minutes for a Linux runner (median).
 
 | | before | now |
 |---|---|---|
-| Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
+| Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs; the first 15 took 3.7 hours for 133 backends |
 | `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
 | `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
 | Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
-| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
-| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
+| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | `linux-x86_64` and `linux-unit` find 95 to 99.7 %, in 1.4 and 4.6 minutes |
+| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 99.7 % found, 5.5 to 7 and 9.7 minutes |
 
 `build.yml` alone was 36 % of the runner time, although it only runs for a new ggml.
 

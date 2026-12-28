@@ -2158,6 +2158,8 @@
       "tts_phrase": "Der schnelle braune Fuchs springt über den faulen Hund",
       "roundtrip_asr_backend": "fastconformer-ctc-de-q4_k",
       "wer_max": 0.3,
+      "tts_extra_seeds": [1, 2, 3, 4],
+      "tts_extra_seeds_note": "Five sentences together against wer_max. Seed 1234 alone failed at 0.33: over seeds 7 to 34 a word was wrong in 15 of 28 sentences with packed weights and in 13 with plain ones, and 5 and 3 of them were over 0.3.",
       "tts_timeout_s": 900
     },
     {

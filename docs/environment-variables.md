@@ -920,6 +920,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_IRODORI_ODE_STEPS`
 - `CRISPASR_IRODORI_PERSIST_GRAPH`
 - `CRISPASR_IRODORI_REF_NOISE`
+- `CRISPASR_IRODORI_START_FRAMES` — most latent frames (of 40 ms) for the time without words, 12 by default. 0: no limit, as the original; short sentences then often get extra words.
 - `CRISPASR_IRODORI_TOKEN_IDS`
 - `CRISPASR_IRODORI_T_LATENT`
 
