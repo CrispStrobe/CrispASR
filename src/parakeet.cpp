@@ -1727,8 +1727,11 @@ static std::unique_ptr<parakeet_kda_ggml> parakeet_kda_ggml_build(const parakeet
     ggml_build_forward_expand(G->gf, G->out);
     for (int i = 0; i < ggml_graph_n_nodes(G->gf); i++) {
         if (!ggml_backend_supports_op(backend, ggml_graph_node(G->gf, i))) {
-            fprintf(stderr, "parakeet: KDA ggml decode: backend lacks op %s — keeping the CPU loops\n",
-                    ggml_op_desc(ggml_graph_node(G->gf, i)));
+            const ggml_tensor* n = ggml_graph_node(G->gf, i);
+            fprintf(stderr,
+                    "parakeet: KDA ggml decode: %s rejects %s (src0 %lld x %lld x %lld) — keeping the CPU loops\n",
+                    ggml_backend_name(backend), ggml_op_desc(n), n->src[0] ? (long long)n->src[0]->ne[0] : 0LL,
+                    n->src[0] ? (long long)n->src[0]->ne[1] : 0LL, n->src[0] ? (long long)n->src[0]->ne[2] : 0LL);
             return nullptr;
         }
     }
@@ -2200,11 +2203,12 @@ static void joint_proj_enc(const parakeet_joint_weights& J, const float* enc_t, 
     }
 }
 
-static void joint_project_encoder_cpu(const parakeet_joint_weights& J, const float* enc, int T_enc,
+// Returns true when the Haas joint graph did the projection, false for the CPU loops.
+static bool joint_project_encoder_cpu(const parakeet_joint_weights& J, const float* enc, int T_enc,
                                       std::vector<float>& all_proj_e) {
     if (J.ggml_joint &&
         core_rnnt_ggml::decoder_project_encoder(*J.ggml_joint, J.g_enc_w, J.g_enc_b, enc, T_enc, J.d_model, all_proj_e))
-        return;
+        return true;
     all_proj_e.resize((size_t)T_enc * J.joint_hidden);
     for (int t = 0; t < T_enc; t++) {
         float* dst = all_proj_e.data() + (size_t)t * J.joint_hidden;
@@ -2232,6 +2236,7 @@ static void joint_project_encoder_cpu(const parakeet_joint_weights& J, const flo
             }
         }
     }
+    return false;
 }
 
 static void joint_step(const parakeet_joint_weights& J,
@@ -2386,8 +2391,9 @@ static void parakeet_init_pred_weights(parakeet_context* ctx, bool copies = fals
             ctx->kda_graph = parakeet_kda_ggml_build(ctx->model, ctx->backend);
             W.kda_graph = ctx->kda_graph.get();
             if (ctx->params.verbosity >= 1 || !W.kda_graph)
-                fprintf(stderr, "parakeet: KDA predictor on %s\n",
-                        W.kda_graph ? "a persistent ggml graph" : "the CPU loops (ggml graph build failed)");
+                fprintf(stderr, "parakeet: KDA predictor on %s (%s)\n",
+                        W.kda_graph ? "a persistent ggml graph" : "the CPU loops: ggml graph build failed",
+                        ggml_backend_name(ctx->backend));
         }
         return;
     }
@@ -2486,6 +2492,9 @@ static void parakeet_init_joint_weights(parakeet_context* ctx, bool copies = fal
                 J.ggml_joint = ctx->joint_graph.get();
                 J.g_enc_w = j.enc_w;
                 J.g_enc_b = j.enc_b;
+                if (ctx->params.verbosity >= 1)
+                    fprintf(stderr, "parakeet: joint and encoder projection on a persistent ggml graph (%s)\n",
+                            ggml_backend_name(ctx->backend));
             } else {
                 ctx->joint_graph.reset();
                 fprintf(stderr, "parakeet: joint ggml graph build failed — keeping the CPU joint\n");
@@ -2680,9 +2689,8 @@ static std::vector<parakeet_emitted_token> parakeet_tdt_decode(parakeet_context*
         ggml_dec && parakeet_gpu_encoder_projection(ctx) &&
         core_rnnt_ggml::decoder_project_encoder(gdec, ctx->model.joint.enc_w, ctx->model.joint.enc_b, enc, T_enc,
                                                 d_model, all_proj_e);
-    if (!gpu_enc_proj) {
-        joint_project_encoder_cpu(J, enc, T_enc, all_proj_e);
-    }
+    // Haas: the joint graph projects inside joint_project_encoder_cpu (#800: label it)
+    const bool proj_on_backend = gpu_enc_proj || joint_project_encoder_cpu(J, enc, T_enc, all_proj_e);
     const auto _proj_t1 = std::chrono::steady_clock::now();
 
     // Sampling state — only touched when ctx->decode_temperature > 0.
@@ -2871,15 +2879,19 @@ static std::vector<parakeet_emitted_token> parakeet_tdt_decode(parakeet_context*
         auto _dt1 = std::chrono::steady_clock::now();
         fprintf(stderr, "parakeet: tdt_decode %.1f ms (%s, T_enc=%d, %zu tokens, enc_proj=%.1f ms %s)\n",
                 std::chrono::duration<double, std::milli>(_dt1 - _dt0).count(),
-                ggml_dec ? "ggml" :
+                ggml_dec ? "ggml"
+                : ctx->model.is_kda && (W.kda_graph || J.ggml_joint)
+                    // Haas runs the KDA step and the joint on separate graphs, each may fall back (#800)
+                    ? (W.kda_graph ? (J.ggml_joint ? "kda ggml, joint ggml" : "kda ggml, joint cpu")
+                                   : "kda cpu, joint ggml")
+                    :
 #if defined(HAVE_PARAKEET_BLAS)
-                parakeet_use_blas() ? "blas"
-                                    : "scalar",
+                    parakeet_use_blas() ? "blas" : "scalar",
 #else
-                         "scalar",
+                    "scalar",
 #endif
                 T_enc, emitted.size(), std::chrono::duration<double, std::milli>(_proj_t1 - _proj_t0).count(),
-                gpu_enc_proj ? "backend" : "cpu");
+                proj_on_backend ? "backend" : "cpu");
     }
     return emitted;
 }
