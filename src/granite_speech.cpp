@@ -23,6 +23,7 @@
 #include "core/fft.h"
 #include "core/granite_llm.h"
 #include "core/mel.h"
+#include "core/qformer.h"
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -334,13 +335,13 @@ struct granite_speech_context {
     int cached_enc_T = 0;
     bool cached_enc_rpe = false;
 
-    // Precomputed relative position embedding lookup, per encoder block.
-    // Layout: rpe_per_layer[il][c * C * hd + r * hd + d] = rel_pos_emb(attention_dists[c][r])[d]
+    // The rows of the relative position embeddings that a block of enc_context_size frames uses, per encoder block
+    // (core_conformer_ibm::shaw_positions).
     // granite-speech-4.1-2b stores DIFFERENT attn_rel_pos.weight per encoder
     // block — they are NOT tied across layers, despite older comments in the
     // tree. The graph encoder used to reuse layer 0's table for all 16 blocks
     // and silently dropped half the JFK transcript (PLAN #16).
-    std::vector<std::vector<float>> rpe_per_layer;
+    std::vector<std::vector<float>> shaw_positions;
 
     // For granite-speech-4.1-2b-plus: 0-indexed encoder layer indices whose
     // hidden states are concatenated (along the feature dim) with the final
@@ -484,8 +485,7 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
             if (t.size() <= 7 || t.compare(t.size() - 7, 7, ".weight") != 0 || t.find("norm") != std::string::npos)
                 return false;
             if (t.rfind("enc.blk.", 0) == 0)
-                return t.find(".ff") != std::string::npos || t.find(".attn_q.") != std::string::npos ||
-                       t.find(".attn_kv.") != std::string::npos || t.find(".attn_out.") != std::string::npos;
+                return core_conformer_ibm::is_matrix(t);
             return t == "output.weight" || t.rfind("blk.", 0) == 0;
         };
         if (!core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "granite_speech", wl, nullptr,
@@ -640,10 +640,7 @@ static void quantize_encoder(granite_speech_model& m, ggml_backend_t backend, in
     if (core_env::explicitly_off("CRISPASR_GRANITE_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
         m.llm.blocks.empty() || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
         return;
-    std::vector<ggml_tensor**> slots;
-    for (auto& b : m.encoder.blocks)
-        slots.insert(slots.end(), {&b.ff1_up_w, &b.ff1_down_w, &b.ff2_up_w, &b.ff2_down_w, &b.attn_q_w, &b.attn_kv_w,
-                                   &b.attn_out_w, &b.conv_up_w, &b.conv_down_w});
+    std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
     const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
     if (n > 0 && verbosity >= 1)
         fprintf(stderr, "granite_speech: %d encoder matrices converted to Q8_0\n", n);
@@ -877,8 +874,7 @@ extern "C" struct granite_speech_context* granite_speech_init_from_file(const ch
             fprintf(stderr, "granite_speech: BN folded for %d encoder layers\n", folded);
     }
 
-    // Precompute Shaw RPE lookup table per layer (built via
-    // core_conformer_ibm::build_shaw_rpe_lookup; shared with granite_nle).
+    // Shaw's position embeddings of each layer as F32.
     // granite-speech-4.1-2b stores DIFFERENT attn_rel_pos.weight per encoder
     // block — they are NOT tied across layers. The earlier "tied" assumption
     // silently used layer 0's RPE for all 16 layers in the graph encoder
@@ -888,23 +884,22 @@ extern "C" struct granite_speech_context* granite_speech_init_from_file(const ch
         const int max_pos = (int)ctx->model.hparams.enc_max_pos_emb;
         const int hd = (int)ctx->model.hparams.enc_head_dim;
         const int n_layers = (int)ctx->model.hparams.enc_n_layers;
-        ctx->rpe_per_layer.assign(n_layers, {});
+        ctx->shaw_positions.assign(n_layers, {});
         int built = 0;
         for (int il = 0; il < n_layers; il++) {
             ggml_tensor* rpe_w = ctx->model.encoder.blocks[il].attn_rel_pos_w;
             if (!rpe_w)
                 continue;
-            if (!core_conformer_ibm::build_shaw_rpe_lookup(rpe_w, C, hd, max_pos, ctx->rpe_per_layer[il])) {
+            if (!core_conformer_ibm::shaw_positions(rpe_w, C, hd, max_pos, ctx->shaw_positions[il])) {
                 fprintf(stderr, "granite_speech: unsupported RPE type %s at layer %d — skipping\n",
                         ggml_type_name(rpe_w->type), il);
-                ctx->rpe_per_layer[il].clear();
+                ctx->shaw_positions[il].clear();
             } else {
                 built++;
             }
         }
         if (params.verbosity >= 1)
-            fprintf(stderr, "granite_speech: RPE lookups precomputed (%d × %d × %d, %d/%d layers)\n", C, C, hd, built,
-                    n_layers);
+            fprintf(stderr, "granite_speech: RPE rows (%d × %d, %d/%d layers)\n", 2 * C - 1, hd, built, n_layers);
     }
 
     // Create scheduler
@@ -1242,11 +1237,19 @@ static ggml_cgraph* granite_build_encoder(granite_speech_context* ctx, int T, bo
     // direct memcpy at offset il * (ctx_size * hd * ctx_size).
     // Reshaping to ne=[hd, ctx_size, ctx_size, n_layers] gives axes
     // [d, r, c, layer]; per-layer slicing uses ggml_view_3d on the layer dim.
-    ggml_tensor* rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, ctx_size * hd, ctx_size, with_rpe ? n_layers : 1);
-    ggml_set_name(rpe_tensor, "rpe_lookup");
-    ggml_set_input(rpe_tensor);
-
-    ggml_tensor* rpe_4d = with_rpe ? ggml_reshape_4d(ctx0, rpe_tensor, hd, ctx_size, ctx_size, n_layers) : nullptr;
+    // With the CPU operations: the 2 * ctx_size - 1 distinct rows of each layer, [hd, 2 * ctx_size - 1, n_layers].
+    const bool ops = with_rpe && core_conformer_ibm::cpu_ops(ctx->backend);
+    ggml_tensor *rpe_tensor = nullptr, *rpe_4d = nullptr;
+    if (ops) {
+        rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, hd, 2 * ctx_size - 1, n_layers);
+        ggml_set_name(rpe_tensor, "rpe_positions");
+        ggml_set_input(rpe_tensor);
+    } else if (with_rpe) {
+        rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, ctx_size * hd, ctx_size, n_layers);
+        ggml_set_name(rpe_tensor, "rpe_lookup");
+        ggml_set_input(rpe_tensor);
+        rpe_4d = ggml_reshape_4d(ctx0, rpe_tensor, hd, ctx_size, ctx_size, n_layers);
+    }
 
     // 16 × Conformer blocks
     for (int il = 0; il < n_layers; il++) {
@@ -1281,89 +1284,95 @@ static ggml_cgraph* granite_build_encoder(granite_speech_context* ctx, int T, bo
             ggml_tensor* Q = ggml_mul_mat(ctx0, b.attn_q_w, x);   // (d, T)
             ggml_tensor* KV = ggml_mul_mat(ctx0, b.attn_kv_w, x); // (2*d, T)
 
-            // Split KV
-            int kv_dim = n_heads * hd;
-            ggml_tensor* K = ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], 0));
-            ggml_tensor* V =
-                ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], kv_dim * ggml_type_size(KV->type)));
-
-            // Reshape to (hd, nh, T) then permute to (hd, T, nh)
-            Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, T);
-            K = ggml_reshape_3d(ctx0, K, hd, n_heads, T);
-            V = ggml_reshape_3d(ctx0, V, hd, n_heads, T);
-            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-            K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
-            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));
-
             ggml_tensor* attn = nullptr;
-            if (with_rpe) {
-                // Per-block manual attention with Shaw RPE bias. Mirrors the
-                // CPU path in core_conformer_ibm::shaw_block_attention_cpu —
-                // bit-identical math, but emitted as ggml ops so the whole
-                // 16-layer encoder stays a single graph dispatch. For each
-                // block we compute scores = Q·K^T + Q·RPE, softmax, then ·V.
-                //
-                // This layer's RPE = a (hd, ctx_size, ctx_size) view into the
-                // stacked rpe_4d on the layer (4th) axis.
-                ggml_tensor* rpe_3d_il = ggml_view_3d(ctx0, rpe_4d, hd, ctx_size, ctx_size, rpe_4d->nb[1],
-                                                      rpe_4d->nb[2], (size_t)il * rpe_4d->nb[3]);
-
-                std::vector<ggml_tensor*> block_outs;
-                block_outs.reserve(n_blocks_attn);
-                for (int blk = 0; blk < n_blocks_attn; blk++) {
-                    const int blk_start = blk * ctx_size;
-                    const int blk_len = std::min(ctx_size, T - blk_start);
-
-                    // Slice Q/K/V over the time axis [blk_start, blk_start+blk_len).
-                    ggml_tensor* Q_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, Q, hd, blk_len, n_heads, Q->nb[1], Q->nb[2],
-                                                                      (size_t)blk_start * Q->nb[1]));
-                    ggml_tensor* K_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, K, hd, blk_len, n_heads, K->nb[1], K->nb[2],
-                                                                      (size_t)blk_start * K->nb[1]));
-                    ggml_tensor* V_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, V, hd, blk_len, n_heads, V->nb[1], V->nb[2],
-                                                                      (size_t)blk_start * V->nb[1]));
-
-                    // QK^T: (blk_len_r=K, blk_len_c=Q, nh)
-                    ggml_tensor* scores = ggml_mul_mat(ctx0, K_blk, Q_blk);
-
-                    // Q·RPE: vectorised across heads via 4D broadcast matmul.
-                    //   A = rpe_blk_4d : (hd, blk_len_r, blk_len_c, 1)
-                    //   B = Q_blk_4d   : (hd, 1,         blk_len_c, n_heads)
-                    //   out            : (blk_len_r, 1, blk_len_c, n_heads)
-                    // Broadcasting in batch dim 0 (1 → n_heads).
-                    ggml_tensor* rpe_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, rpe_3d_il, hd, blk_len, blk_len,
-                                                                        rpe_3d_il->nb[1], rpe_3d_il->nb[2], 0));
-                    ggml_tensor* rpe_blk_4d = ggml_reshape_4d(ctx0, rpe_blk, hd, blk_len, blk_len, 1);
-                    ggml_tensor* Q_blk_4d = ggml_reshape_4d(ctx0, Q_blk, hd, 1, blk_len, n_heads);
-                    ggml_tensor* pos_bias_4d = ggml_mul_mat(ctx0, rpe_blk_4d, Q_blk_4d);
-                    ggml_tensor* pos_bias = ggml_reshape_3d(ctx0, pos_bias_4d, blk_len, blk_len, n_heads);
-
-                    scores = ggml_add(ctx0, scores, pos_bias);
-                    scores = ggml_soft_max_ext(ctx0, scores, /*mask*/ nullptr, attn_scale, 0.0f);
-
-                    // attn_blk = V_blk^T @ scores → (hd, blk_len_c, n_heads).
-                    // ggml_mul_mat contracts ne[0]; we permute V_blk to put
-                    // blk_len_r on ne[0] so the contraction is over r.
-                    ggml_tensor* V_blk_T = ggml_cont(ctx0, ggml_permute(ctx0, V_blk, 1, 0, 2, 3));
-                    ggml_tensor* out_blk = ggml_mul_mat(ctx0, V_blk_T, scores);
-                    block_outs.push_back(out_blk);
-                }
-
-                // Concatenate block outputs along the time axis (ne[1]) →
-                // [hd, T, n_heads]. Then permute axes 1 and 2 to land at
-                // [hd, n_heads, T], which matches `ggml_flash_attn_ext`'s
-                // output convention so the downstream reshape + attn_out_w
-                // matmul is bit-identical to the no-RPE path.
-                attn = block_outs[0];
-                for (size_t i = 1; i < block_outs.size(); i++)
-                    attn = ggml_concat(ctx0, attn, block_outs[i], 1);
-                attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
-                attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+            if (ops) {
+                ggml_tensor* positions = ggml_view_2d(ctx0, rpe_tensor, hd, 2 * ctx_size - 1, rpe_tensor->nb[1],
+                                                      (size_t)il * rpe_tensor->nb[2]);
+                attn = core_conformer_ibm::shaw_attention(ctx0, Q, KV, positions, hd, ctx_size);
             } else {
-                // Approximate (no RPE) flash-attn path with block-diagonal mask.
-                // Kept available via GRANITE_ENCODER_GRAPH=1 (without
-                // GRANITE_ENCODER_GRAPH_RPE) for A/B comparison.
-                attn = ggml_flash_attn_ext(ctx0, Q, K, V, block_mask, attn_scale, 0.0f, 0.0f);
-                attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                // Split KV
+                int kv_dim = n_heads * hd;
+                ggml_tensor* K = ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], 0));
+                ggml_tensor* V =
+                    ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], kv_dim * ggml_type_size(KV->type)));
+
+                // Reshape to (hd, nh, T) then permute to (hd, T, nh)
+                Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, T);
+                K = ggml_reshape_3d(ctx0, K, hd, n_heads, T);
+                V = ggml_reshape_3d(ctx0, V, hd, n_heads, T);
+                Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+                K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
+                V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));
+
+                if (with_rpe) {
+                    // Per-block manual attention with Shaw RPE bias. Mirrors the
+                    // CPU path in core_conformer_ibm::shaw_block_attention_cpu —
+                    // bit-identical math, but emitted as ggml ops so the whole
+                    // 16-layer encoder stays a single graph dispatch. For each
+                    // block we compute scores = Q·K^T + Q·RPE, softmax, then ·V.
+                    //
+                    // This layer's RPE = a (hd, ctx_size, ctx_size) view into the
+                    // stacked rpe_4d on the layer (4th) axis.
+                    ggml_tensor* rpe_3d_il = ggml_view_3d(ctx0, rpe_4d, hd, ctx_size, ctx_size, rpe_4d->nb[1],
+                                                          rpe_4d->nb[2], (size_t)il * rpe_4d->nb[3]);
+
+                    std::vector<ggml_tensor*> block_outs;
+                    block_outs.reserve(n_blocks_attn);
+                    for (int blk = 0; blk < n_blocks_attn; blk++) {
+                        const int blk_start = blk * ctx_size;
+                        const int blk_len = std::min(ctx_size, T - blk_start);
+
+                        // Slice Q/K/V over the time axis [blk_start, blk_start+blk_len).
+                        ggml_tensor* Q_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, Q, hd, blk_len, n_heads, Q->nb[1],
+                                                                          Q->nb[2], (size_t)blk_start * Q->nb[1]));
+                        ggml_tensor* K_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, K, hd, blk_len, n_heads, K->nb[1],
+                                                                          K->nb[2], (size_t)blk_start * K->nb[1]));
+                        ggml_tensor* V_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, V, hd, blk_len, n_heads, V->nb[1],
+                                                                          V->nb[2], (size_t)blk_start * V->nb[1]));
+
+                        // QK^T: (blk_len_r=K, blk_len_c=Q, nh)
+                        ggml_tensor* scores = ggml_mul_mat(ctx0, K_blk, Q_blk);
+
+                        // Q·RPE: vectorised across heads via 4D broadcast matmul.
+                        //   A = rpe_blk_4d : (hd, blk_len_r, blk_len_c, 1)
+                        //   B = Q_blk_4d   : (hd, 1,         blk_len_c, n_heads)
+                        //   out            : (blk_len_r, 1, blk_len_c, n_heads)
+                        // Broadcasting in batch dim 0 (1 → n_heads).
+                        ggml_tensor* rpe_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, rpe_3d_il, hd, blk_len, blk_len,
+                                                                            rpe_3d_il->nb[1], rpe_3d_il->nb[2], 0));
+                        ggml_tensor* rpe_blk_4d = ggml_reshape_4d(ctx0, rpe_blk, hd, blk_len, blk_len, 1);
+                        ggml_tensor* Q_blk_4d = ggml_reshape_4d(ctx0, Q_blk, hd, 1, blk_len, n_heads);
+                        ggml_tensor* pos_bias_4d = ggml_mul_mat(ctx0, rpe_blk_4d, Q_blk_4d);
+                        ggml_tensor* pos_bias = ggml_reshape_3d(ctx0, pos_bias_4d, blk_len, blk_len, n_heads);
+
+                        scores = ggml_add(ctx0, scores, pos_bias);
+                        scores = ggml_soft_max_ext(ctx0, scores, /*mask*/ nullptr, attn_scale, 0.0f);
+
+                        // attn_blk = V_blk^T @ scores → (hd, blk_len_c, n_heads).
+                        // ggml_mul_mat contracts ne[0]; we permute V_blk to put
+                        // blk_len_r on ne[0] so the contraction is over r.
+                        ggml_tensor* V_blk_T = ggml_cont(ctx0, ggml_permute(ctx0, V_blk, 1, 0, 2, 3));
+                        ggml_tensor* out_blk = ggml_mul_mat(ctx0, V_blk_T, scores);
+                        block_outs.push_back(out_blk);
+                    }
+
+                    // Concatenate block outputs along the time axis (ne[1]) →
+                    // [hd, T, n_heads]. Then permute axes 1 and 2 to land at
+                    // [hd, n_heads, T], which matches `ggml_flash_attn_ext`'s
+                    // output convention so the downstream reshape + attn_out_w
+                    // matmul is bit-identical to the no-RPE path.
+                    attn = block_outs[0];
+                    for (size_t i = 1; i < block_outs.size(); i++)
+                        attn = ggml_concat(ctx0, attn, block_outs[i], 1);
+                    attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
+                    attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                } else {
+                    // Approximate (no RPE) flash-attn path with block-diagonal mask.
+                    // Kept available via GRANITE_ENCODER_GRAPH=1 (without
+                    // GRANITE_ENCODER_GRAPH_RPE) for A/B comparison.
+                    attn = ggml_flash_attn_ext(ctx0, Q, K, V, block_mask, attn_scale, 0.0f, 0.0f);
+                    attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                }
             }
 
             // Output projection
@@ -1422,18 +1431,8 @@ static ggml_cgraph* granite_build_encoder(granite_speech_context* ctx, int T, bo
             // Depthwise conv (kernel=15, groups=inner_dim, pad=7)
             // Uses ggml_conv_2d_dw_direct (same pattern as Parakeet encoder)
             // Re-enabled for testing — using same pattern as Parakeet
-            if (b.conv_dw_w) {
-                int K = (int)b.conv_dw_w->ne[0]; // 15
-                int inner = half_dim;            // 2048
-                int dw_pad = K / 2;              // 7
-                ggml_tensor* dw_w = ggml_cast(ctx0, b.conv_dw_w, GGML_TYPE_F32);
-                ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w, K, 1, 1, inner);
-                ggml_tensor* x_t = ggml_cont(ctx0, ggml_transpose(ctx0, x));
-                x_t = ggml_reshape_4d(ctx0, x_t, T, 1, inner, 1);
-                x_t = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, x_t, 1, 1, dw_pad, 0, 1, 1);
-                x = ggml_cont(ctx0, ggml_permute(ctx0, x_t, 1, 2, 0, 3));
-                x = ggml_reshape_2d(ctx0, x, inner, T);
-            }
+            if (b.conv_dw_w)
+                x = core_conformer_ibm::depthwise(ctx0, b.conv_dw_w, x, ops);
 
             // BN (precomputed at load time): bn_w = scale, bn_b = shift
             if (b.conv_bn_w && b.conv_bn_b) {
@@ -1537,17 +1536,17 @@ static float* granite_run_encoder_graph(granite_speech_context* ctx, const float
 
     // Default: per-block manual-attention path with Shaw RPE bias
     // (bit-identical to the CPU loop). Falls back to flash_attn_ext without
-    // RPE only when rpe_per_layer is missing entries — that path is
+    // RPE only when shaw_positions is missing entries — that path is
     // numerically approximate and is kept just so the encoder still runs on
     // models with an unsupported RPE weight type.
     const int n_layers = (int)ctx->model.hparams.enc_n_layers;
-    bool with_rpe = (int)ctx->rpe_per_layer.size() == n_layers;
+    bool with_rpe = (int)ctx->shaw_positions.size() == n_layers;
     for (int il = 0; il < n_layers && with_rpe; il++) {
-        if (ctx->rpe_per_layer[il].empty())
+        if (ctx->shaw_positions[il].empty())
             with_rpe = false;
     }
     if (!with_rpe)
-        fprintf(stderr, "granite_encoder_graph: rpe_per_layer missing entries — using approximate no-RPE path\n");
+        fprintf(stderr, "granite_encoder_graph: shaw_positions missing entries — using approximate no-RPE path\n");
 
     // #235: always rebuild — cached graph has stale GPU buffer handles after sched regrow
     ggml_cgraph* gf;
@@ -1589,30 +1588,8 @@ static float* granite_run_encoder_graph(granite_speech_context* ctx, const float
         ggml_backend_tensor_set(mask_t, mask_data.data(), 0, mask_data.size() * sizeof(ggml_fp16_t));
     }
 
-    // RPE lookup. With with_rpe=true, upload the per-layer precomputed CPU
-    // tables stacked along the third axis (one (ctx_size*hd, ctx_size) slab
-    // per layer). Each layer's flat layout matches the CPU vector
-    // cpu_rpe[c * ctx_size * hd + r * hd + d] so the per-layer copy is a
-    // direct memcpy at offset il * per_layer.
-    // Without with_rpe, the tensor still exists in the graph (declared as
-    // input) but is unused — fill with zeros to satisfy the scheduler.
-    ggml_tensor* rpe_t = ggml_graph_get_tensor(gf, "rpe_lookup");
-    if (rpe_t) {
-        const size_t per_layer = (size_t)ctx_size * hd * ctx_size;
-        if (with_rpe) {
-            std::vector<float> stacked(per_layer * n_layers, 0.0f);
-            for (int il = 0; il < n_layers; il++) {
-                if ((int)ctx->rpe_per_layer.size() > il && ctx->rpe_per_layer[il].size() == per_layer) {
-                    std::memcpy(stacked.data() + (size_t)il * per_layer, ctx->rpe_per_layer[il].data(),
-                                per_layer * sizeof(float));
-                }
-            }
-            ggml_backend_tensor_set(rpe_t, stacked.data(), 0, stacked.size() * sizeof(float));
-        } else {
-            std::vector<float> rpe_zeros(per_layer, 0.0f);
-            ggml_backend_tensor_set(rpe_t, rpe_zeros.data(), 0, rpe_zeros.size() * sizeof(float));
-        }
-    }
+    if (with_rpe)
+        core_conformer_ibm::set_shaw_inputs(gf, ctx->shaw_positions, ctx_size, hd);
 
     if (core_sched_prof::compute(ctx->sched, gf, "granite-speech") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "granite_encoder_graph: compute failed\n");
@@ -1777,9 +1754,7 @@ extern "C" float* granite_speech_run_encoder(struct granite_speech_context* ctx,
     std::vector<float> attn_out((size_t)d * T);
     std::vector<float> conv_out((size_t)d * T);
 
-    // Use the per-layer Shaw RPE lookups precomputed at load time
-    // (ctx->rpe_per_layer, built via core_conformer_ibm::build_shaw_rpe_lookup).
-    const auto& rpe_per_layer = ctx->rpe_per_layer;
+    std::vector<float> pairs; // the positions of a layer for every pair of frames
 
     for (int il = 0; il < n_layers; il++) {
         const auto& b = ctx->model.encoder.blocks[il];
@@ -1810,9 +1785,12 @@ extern "C" float* granite_speech_run_encoder(struct granite_speech_context* ctx,
         }
 
         // Shaw block attention on CPU
+        const bool with_positions = !ctx->shaw_positions[il].empty();
+        if (with_positions)
+            core_conformer_ibm::expand_shaw_positions(ctx->shaw_positions[il], ctx_size, hd, pairs);
         core_conformer_ibm::shaw_block_attention_cpu(attn_out.data(), Q.data(), K.data(), V.data(),
-                                                     rpe_per_layer[il].empty() ? nullptr : rpe_per_layer[il].data(), T,
-                                                     n_heads, hd, ctx_size, attn_scale, remainder, ctx->n_threads);
+                                                     with_positions ? pairs.data() : nullptr, T, n_heads, hd, ctx_size,
+                                                     attn_scale, remainder, ctx->n_threads);
 
         if (ctx->params.verbosity >= 2 && il == 0) {
             fprintf(stderr, "  L0 after attn[0][:4] = %.4f %.4f %.4f %.4f\n", attn_out[0], attn_out[1], attn_out[2],
@@ -1976,7 +1954,9 @@ extern "C" float* granite_speech_run_encoder(struct granite_speech_context* ctx,
 // Q-Former projector (2 layers: self-attn + cross-attn + FFN per layer)
 // ===========================================================================
 
-static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc_len) {
+// `windows` windows of enc_len frames, which do not see each other: the input is [enc_d, enc_len * windows], the output [llm_d,
+// n_query * windows].
+static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc_len, int windows) {
     const auto& m = ctx->model;
     const auto& hp = m.hparams;
     const int d = (int)hp.proj_d_model;                 // 1024 (queries / K-V output dim)
@@ -1994,7 +1974,7 @@ static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
     // Encoder output as input
-    ggml_tensor* enc = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, enc_d, enc_len);
+    ggml_tensor* enc = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, enc_d, (int64_t)enc_len * windows);
     ggml_set_name(enc, "proj_enc_input");
     ggml_set_input(enc);
 
@@ -2016,6 +1996,7 @@ static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc
 
         // --- Self-attention among query tokens ---
         {
+            const int same = (int)cur->ne[1] / n_query; // windows
             ggml_tensor* Q = ggml_mul_mat(ctx0, b.sa_q_w, cur);
             if (b.sa_q_b)
                 Q = ggml_add(ctx0, Q, b.sa_q_b);
@@ -2026,15 +2007,15 @@ static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc
             if (b.sa_v_b)
                 V = ggml_add(ctx0, V, b.sa_v_b);
 
-            Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, n_query);
-            K = ggml_reshape_3d(ctx0, K, hd, n_heads, n_query);
-            V = ggml_reshape_3d(ctx0, V, hd, n_heads, n_query);
+            Q = ggml_reshape_4d(ctx0, Q, hd, n_heads, n_query, same);
+            K = ggml_reshape_4d(ctx0, K, hd, n_heads, n_query, same);
+            V = ggml_reshape_4d(ctx0, V, hd, n_heads, n_query, same);
             Q = ggml_permute(ctx0, Q, 0, 2, 1, 3);
             K = ggml_permute(ctx0, K, 0, 2, 1, 3);
             V = ggml_permute(ctx0, V, 0, 2, 1, 3);
 
             ggml_tensor* sa = ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, attn_scale, 0.0f, 0.0f);
-            sa = ggml_reshape_2d(ctx0, sa, d, n_query);
+            sa = ggml_reshape_2d(ctx0, sa, d, n_query * same);
             sa = ggml_mul_mat(ctx0, b.sa_out_w, sa);
             if (b.sa_out_b)
                 sa = ggml_add(ctx0, sa, b.sa_out_b);
@@ -2050,6 +2031,10 @@ static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc
         }
 
         // --- Cross-attention: queries attend to encoder output ---
+        // Up to the first one the queries are the same for every window.
+        if (il == 0)
+            cur =
+                ggml_reshape_2d(ctx0, ggml_repeat_4d(ctx0, cur, d, n_query, windows, 1), d, (int64_t)n_query * windows);
         {
             ggml_tensor* Q = ggml_mul_mat(ctx0, b.ca_q_w, cur);
             if (b.ca_q_b)
@@ -2061,15 +2046,15 @@ static ggml_cgraph* granite_build_projector(granite_speech_context* ctx, int enc
             if (b.ca_v_b)
                 V = ggml_add(ctx0, V, b.ca_v_b);
 
-            Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, n_query);
-            K = ggml_reshape_3d(ctx0, K, hd, n_heads, enc_len);
-            V = ggml_reshape_3d(ctx0, V, hd, n_heads, enc_len);
+            Q = ggml_reshape_4d(ctx0, Q, hd, n_heads, n_query, windows);
+            K = ggml_reshape_4d(ctx0, K, hd, n_heads, enc_len, windows);
+            V = ggml_reshape_4d(ctx0, V, hd, n_heads, enc_len, windows);
             Q = ggml_permute(ctx0, Q, 0, 2, 1, 3);
             K = ggml_permute(ctx0, K, 0, 2, 1, 3);
             V = ggml_permute(ctx0, V, 0, 2, 1, 3);
 
             ggml_tensor* ca = ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, attn_scale, 0.0f, 0.0f);
-            ca = ggml_reshape_2d(ctx0, ca, d, n_query);
+            ca = ggml_reshape_2d(ctx0, ca, d, (int64_t)n_query * windows);
             ca = ggml_mul_mat(ctx0, b.ca_out_w, ca);
             if (b.ca_out_b)
                 ca = ggml_add(ctx0, ca, b.ca_out_b);
@@ -2143,27 +2128,26 @@ extern "C" float* granite_speech_run_projector(struct granite_speech_context* ct
     std::vector<float> padded((size_t)padded_len * d, 0.0f);
     std::memcpy(padded.data(), enc_out, (size_t)enc_len * d * sizeof(float));
 
-    // Run Q-Former per window
+    // Run the Q-Former, many windows per graph
     std::vector<float> all_proj((size_t)total_tokens * llm_d);
 
-    for (int blk = 0; blk < nblocks; blk++) {
-        const float* window_data = padded.data() + (size_t)blk * window_size * d;
-
-        // Build Q-Former graph for this window
-        ggml_cgraph* gf = granite_build_projector(ctx, window_size);
+    for (int blk = 0, windows; blk < nblocks; blk += windows) {
+        windows = std::min(core_qformer::windows_per_graph(), nblocks - blk);
+        ggml_cgraph* gf = granite_build_projector(ctx, window_size, windows);
         ggml_backend_sched_reset(ctx->sched);
         if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
             return nullptr;
 
-        ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "proj_enc_input"), window_data, 0,
-                                (size_t)window_size * d * sizeof(float));
+        ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "proj_enc_input"),
+                                padded.data() + (size_t)blk * window_size * d, 0,
+                                (size_t)windows * window_size * d * sizeof(float));
 
         if (core_sched_prof::compute(ctx->sched, gf, "granite-speech") != GGML_STATUS_SUCCESS)
             return nullptr;
 
         ggml_tensor* out = ggml_graph_get_tensor(gf, "proj_output");
         ggml_backend_tensor_get(out, all_proj.data() + (size_t)blk * n_query * llm_d, 0,
-                                (size_t)n_query * llm_d * sizeof(float));
+                                (size_t)windows * n_query * llm_d * sizeof(float));
     }
 
     if (ctx->params.verbosity >= 1)

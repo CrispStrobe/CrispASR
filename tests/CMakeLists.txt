@@ -5989,6 +5989,21 @@ catch_discover_tests(test-cpu-relpos-attention
     PROPERTIES LABELS "unit"
 )
 
+# core/conformer_ibm.h and core/qformer.h: the encoder and projector parts of Granite Speech. No model required.
+add_executable(test-granite-encoder test-granite-encoder.cpp)
+target_include_directories(test-granite-encoder PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-granite-encoder PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-granite-encoder
+    TEST_SPEC "[unit][granite_encoder]"
+    PROPERTIES LABELS "unit"
+)
+
 # core/cpu_packed_attention.h: attention of hand-written CPU loops. No model required.
 add_executable(test-cpu-packed-attention test-cpu-packed-attention.cpp)
 target_include_directories(test-cpu-packed-attention PRIVATE

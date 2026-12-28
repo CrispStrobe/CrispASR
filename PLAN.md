@@ -273,7 +273,7 @@ In this order. Other lanes stay with the sessions that hold them.
   touch them have landed, and a check in the lint workflow finds an init without it.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
-  and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
+  and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio
   is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
   Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Parakeet's
   memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Sidon

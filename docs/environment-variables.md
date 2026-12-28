@@ -799,13 +799,15 @@ suffixes.
 
 - `CRISPASR_GRANITE_BENCH`
 - `CRISPASR_GRANITE_DEC_GALLOCR`
+- `CRISPASR_GRANITE_CPU_OPS` — Granite Speech and Granite NAR on CPUs: attention and depthwise convolution of the encoder on tiles for this CPU. Default on, `0` uses the graph that GPUs run.
 - `CRISPASR_GRANITE_DEC_PROFILE`
 - `CRISPASR_GRANITE_DISABLE_ENCODER_GRAPH`
 - `CRISPASR_GRANITE_ENC_F16`
-- `CRISPASR_GRANITE_ENC_Q8` — Granite Speech on CPUs converts the F32 or F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
+- `CRISPASR_GRANITE_ENC_Q8` — Granite Speech and Granite NAR on CPUs convert the F32 or F16 matrices of their encoder (NAR: also of the projector) to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_GRANITE_FORCE_SCALAR`
 - `CRISPASR_GRANITE_NLE_BENCH`
 - `CRISPASR_GRANITE_NLE_EDIT_DUMP`
+- `CRISPASR_GRANITE_PROJ_WINDOWS` — how many windows of the projector (Granite Speech and NAR) go into one graph. Default 64; `1` runs one graph per window.
 - `CRISPASR_GRANITE_QUANT_ALL`
 
 ### HiFT vocoder

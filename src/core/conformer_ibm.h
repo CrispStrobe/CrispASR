@@ -25,8 +25,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
+#include "core/cpu_depthwise_conv1d.h"
+#include "core/cpu_relpos_attention.h"
+#include "core/ggml_cpu_backend.h"
 #include "parallel_for.h"
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -34,12 +38,38 @@
 
 namespace core_conformer_ibm {
 
+// Whether only matrix products read "enc.blk.N.<...>.weight", so that a CPU may keep it in one of ggml's packed layouts.
+static inline bool is_matrix(const std::string& name) {
+    return name.find(".ff") != std::string::npos || name.find(".attn_q.") != std::string::npos ||
+           name.find(".attn_kv.") != std::string::npos || name.find(".attn_out.") != std::string::npos;
+}
+
+// The large matrices of an encoder, for core_gguf::quantize_matrices_q8().
+template <typename Block> std::vector<ggml_tensor**> matrices(std::vector<Block>& blocks) {
+    std::vector<ggml_tensor**> all;
+    for (Block& b : blocks)
+        all.insert(all.end(), {&b.ff1_up_w, &b.ff1_down_w, &b.ff2_up_w, &b.ff2_down_w, &b.attn_q_w, &b.attn_kv_w,
+                               &b.attn_out_w, &b.conv_up_w, &b.conv_down_w});
+    return all;
+}
+
 // A 1x1 convolution as a matrix product. The kernel is (1, in, out), or the matrix (in, out) after
 // core_gguf::quantize_matrices_q8(), which a packed layout does not allow to reshape.
 static inline ggml_tensor* pointwise(ggml_context* ctx0, ggml_tensor* kernel, ggml_tensor* x) {
     if (ggml_n_dims(kernel) == 3)
         kernel = ggml_reshape_2d(ctx0, kernel, kernel->ne[1], kernel->ne[2]);
     return ggml_mul_mat(ctx0, kernel, x);
+}
+
+// The depthwise convolution of the conv module, x (C, T) -> (C, T); the weights are (K, 1, C), K odd.
+static inline ggml_tensor* depthwise(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* x, bool cpu) {
+    const int K = (int)w->ne[0], C = (int)x->ne[0], T = (int)x->ne[1];
+    if (cpu && core_cpu_depthwise::supported(w))
+        return core_cpu_depthwise::conv1d(ctx0, x, ggml_reshape_2d(ctx0, w, K, C), K / 2, K / 2);
+    ggml_tensor* w_4d = ggml_reshape_4d(ctx0, ggml_cast(ctx0, w, GGML_TYPE_F32), K, 1, 1, C);
+    ggml_tensor* x_t = ggml_reshape_4d(ctx0, ggml_cont(ctx0, ggml_transpose(ctx0, x)), T, 1, C, 1);
+    x_t = ggml_conv_2d_dw_direct(ctx0, w_4d, x_t, 1, 1, K / 2, 0, 1, 1);
+    return ggml_reshape_2d(ctx0, ggml_cont(ctx0, ggml_permute(ctx0, x_t, 1, 2, 0, 3)), C, T);
 }
 
 // FFN module (Macaron half-step): LayerNorm → up → SiLU → down. Both
@@ -152,7 +182,6 @@ static inline bool run_conv_module(std::vector<uint8_t>& compute_meta, ggml_back
                                    const float* x, int d, int T, ggml_tensor* norm_w, ggml_tensor* norm_b,
                                    ggml_tensor* up_w, ggml_tensor* up_b, ggml_tensor* dw_w, ggml_tensor* bn_w,
                                    ggml_tensor* bn_b, ggml_tensor* down_w, ggml_tensor* down_b) {
-    const int inner = d * 2;
     ggml_init_params ip = {compute_meta.size(), compute_meta.data(), true};
     ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 256, false);
@@ -178,16 +207,8 @@ static inline bool run_conv_module(std::vector<uint8_t>& compute_meta, ggml_back
     ggml_tensor* x2 = ggml_cont(ctx0, ggml_view_2d(ctx0, cur, half, T, cur->nb[1], half * sizeof(float)));
     cur = ggml_mul(ctx0, x1, ggml_sigmoid(ctx0, x2));
 
-    if (dw_w) {
-        int K = (int)dw_w->ne[0];
-        ggml_tensor* dw_w_f32 = ggml_cast(ctx0, dw_w, GGML_TYPE_F32);
-        ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w_f32, K, 1, 1, inner);
-        ggml_tensor* x_t = ggml_cont(ctx0, ggml_transpose(ctx0, cur));
-        x_t = ggml_reshape_4d(ctx0, x_t, T, 1, inner, 1);
-        x_t = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, x_t, 1, 1, K / 2, 0, 1, 1);
-        cur = ggml_cont(ctx0, ggml_permute(ctx0, x_t, 1, 2, 0, 3));
-        cur = ggml_reshape_2d(ctx0, cur, inner, T);
-    }
+    if (dw_w)
+        cur = depthwise(ctx0, dw_w, cur, false);
 
     if (bn_w && bn_b) {
         cur = ggml_mul(ctx0, cur, bn_w);
@@ -381,50 +402,80 @@ static inline void shaw_block_attention_cpu(float* out, const float* Q_data, con
     }
 }
 
-// Build a Shaw RPE lookup table from a (max_pos*2+1, hd) embedding
-// tensor.
+// The rows of Shaw's position embeddings (2 * max_pos + 1, hd) that blocks of ctx_size frames use, one per distance:
 //
-//   out[c * ctx_size * hd + r * hd + d] = emb_table[dist[c,r] * hd + d]
-//   dist[c, r] = clamp(c - r, -ctx_size, ctx_size) + max_pos
+//   out[p * hd + e] = emb[ctx_size - 1 - p + max_pos][e]     p = 0 .. 2 * ctx_size - 2
 //
-// `rpe_w` may be quantized; dequantization goes through the type's
-// `to_float` trait (no scheduler needed). Returns false if the type has
-// no CPU dequantizer (caller decides how to handle — usually skip the
-// layer and run with rpe = nullptr).
-//
-// `out` is sized to ctx_size * ctx_size * hd by the call.
-static inline bool build_shaw_rpe_lookup(ggml_tensor* rpe_w, int ctx_size, int hd, int max_pos,
-                                         std::vector<float>& out) {
-    if (!rpe_w)
+// so the row for query c and key r is ctx_size - 1 - (c - r). `rpe_w` may be quantized. Returns false if its type cannot
+// be converted; the caller then skips the layer or runs without positions.
+static inline bool shaw_positions(ggml_tensor* rpe_w, int ctx_size, int hd, int max_pos, std::vector<float>& out) {
+    if (!rpe_w || ctx_size < 1)
         return false;
     const int emb_size = 2 * max_pos + 1;
-
-    std::vector<float> emb_table((size_t)emb_size * hd);
+    std::vector<float> emb((size_t)emb_size * hd);
     if (rpe_w->type == GGML_TYPE_F32) {
-        ggml_backend_tensor_get(rpe_w, emb_table.data(), 0, emb_table.size() * sizeof(float));
+        ggml_backend_tensor_get(rpe_w, emb.data(), 0, emb.size() * sizeof(float));
     } else {
         std::vector<uint8_t> raw(ggml_nbytes(rpe_w));
         ggml_backend_tensor_get(rpe_w, raw.data(), 0, raw.size());
         const struct ggml_type_traits* tt = ggml_get_type_traits(rpe_w->type);
         if (!tt || !tt->to_float)
             return false;
-        tt->to_float(raw.data(), emb_table.data(), (int64_t)emb_table.size());
+        tt->to_float(raw.data(), emb.data(), (int64_t)emb.size());
     }
-
-    out.resize((size_t)ctx_size * ctx_size * hd);
-    for (int c = 0; c < ctx_size; c++) {
-        for (int r = 0; r < ctx_size; r++) {
-            int dd = c - r;
-            if (dd < -ctx_size)
-                dd = -ctx_size;
-            if (dd > ctx_size)
-                dd = ctx_size;
-            int idx = dd + max_pos;
-            for (int e = 0; e < hd; e++)
-                out[(size_t)(c * ctx_size + r) * hd + e] = emb_table[(size_t)idx * hd + e];
-        }
+    const int rows = 2 * ctx_size - 1;
+    out.resize((size_t)rows * hd);
+    for (int p = 0; p < rows; p++) {
+        const int row = std::min(std::max(ctx_size - 1 - p + max_pos, 0), emb_size - 1);
+        std::memcpy(out.data() + (size_t)p * hd, emb.data() + (size_t)row * hd, (size_t)hd * sizeof(float));
     }
     return true;
+}
+
+// The same rows for every pair of frames, as the graphs for GPUs and shaw_block_attention_cpu() want them:
+// out[(c * ctx_size + r) * hd + e] for query c and key r. 200 frames of 128 values are 20 MB.
+static inline void expand_shaw_positions(const std::vector<float>& positions, int ctx_size, int hd,
+                                         std::vector<float>& out) {
+    out.resize((size_t)ctx_size * ctx_size * hd);
+    // query c, keys 0 .. ctx_size - 1: consecutive rows
+    for (int c = 0; c < ctx_size; c++)
+        std::memcpy(out.data() + (size_t)c * ctx_size * hd, positions.data() + (size_t)(ctx_size - 1 - c) * hd,
+                    (size_t)ctx_size * hd * sizeof(float));
+}
+
+// Fills the inputs of an encoder graph with the positions of all layers, whichever it has: "rpe_positions" [hd, 2 *
+// ctx_size - 1, layers] or "rpe_lookup" [ctx_size * hd, ctx_size, layers].
+static inline void set_shaw_inputs(ggml_cgraph* gf, const std::vector<std::vector<float>>& positions, int ctx_size,
+                                   int hd) {
+    std::vector<float> pairs;
+    if (ggml_tensor* t = ggml_graph_get_tensor(gf, "rpe_positions"))
+        for (size_t il = 0; il < positions.size(); il++)
+            ggml_backend_tensor_set(t, positions[il].data(), il * t->nb[2], positions[il].size() * sizeof(float));
+    if (ggml_tensor* t = ggml_graph_get_tensor(gf, "rpe_lookup"))
+        for (size_t il = 0; il < positions.size(); il++) {
+            expand_shaw_positions(positions[il], ctx_size, hd, pairs);
+            ggml_backend_tensor_set(t, pairs.data(), il * t->nb[2], pairs.size() * sizeof(float));
+        }
+}
+
+// In graphs that run on the CPU: the attention and the depthwise convolution as one operation each.
+// CRISPASR_GRANITE_CPU_OPS=0 keeps the graph the GPU backends use.
+static inline bool cpu_ops(ggml_backend_t backend) {
+    static const bool on = [] {
+        const char* e = std::getenv("CRISPASR_GRANITE_CPU_OPS");
+        return !(e && *e == '0') && core_cpu_relpos::available();
+    }();
+    return on && backend && core_cpu_backend::is_cpu(backend);
+}
+
+// Block attention with Shaw's positions on the CPU. Q (d, T) and KV (2d, T), keys first, straight from the matrix
+// products; positions [hd, 2 * ctx_size - 1] of this layer -> (d, T)
+static inline ggml_tensor* shaw_attention(ggml_context* ctx0, ggml_tensor* Q, ggml_tensor* KV, ggml_tensor* positions,
+                                          int hd, int ctx_size) {
+    const int64_t d = Q->ne[0], T = Q->ne[1];
+    ggml_tensor* K = ggml_view_3d(ctx0, KV, hd, d / hd, T, hd * sizeof(float), KV->nb[1], 0);
+    ggml_tensor* V = ggml_view_3d(ctx0, KV, hd, d / hd, T, hd * sizeof(float), KV->nb[1], d * sizeof(float));
+    return core_cpu_relpos::block_attention(ctx0, Q, K, V, positions, ctx_size);
 }
 
 } // namespace core_conformer_ibm

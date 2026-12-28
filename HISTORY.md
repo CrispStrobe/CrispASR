@@ -1,3 +1,36 @@
+## 2026-12-28 — Granite Speech, Granite NAR and Gemma 4 on a CPU: a quarter to half the time less
+
+11 s of speech, Q4_K files, 4 vCPUs with AVX-512, best of several runs:
+
+| | before | now |
+|---|---:|---:|
+| Granite NAR 4.1 2B: encoder / projector / text model | 1720 / 275 / 650 ms | 660 / 54 / 485 ms |
+| Granite NAR 4.1 2B: whole transcription, 28 s of speech | 6.4 s | 3.2 s |
+| Granite Speech 3.3 2B: encoder / projector | 717 / 116 ms | 430 / 32 ms |
+| Granite Speech 3.3 2B: whole transcription, 28 s of speech | 5.2 s | 4.2 s |
+| Gemma 4 E2B: prompt / whole transcription | 1440 / 3120 ms | 515 / 2220 ms |
+| One core busy: encoder and projector of Granite NAR | 3.9 s | 1.1 s |
+| One core busy: encoder and projector of Granite Speech | 1.9 s | 0.7 s |
+
+- **Gemma 4, on every device:** the last 20 of its 35 text layers (E4B: 18 of 42) write no keys and values of their own, so nothing later
+  depends on what they compute for the prompt except its last token. They now compute that one only. Same tokens in transcription,
+  beam search and translation; probabilities within 2e-5, against 0.07 when the old code hears the audio a millionth louder.
+- **Granite's encoder:** Shaw's attention runs on `core/cpu_relpos_attention.h`, which now takes one table of positions for all heads and
+  several blocks at once, and the depthwise convolution on `core/cpu_depthwise_conv1d.h`. The table held a row for every pair of
+  positions, 200 x 200 per layer; it holds one per distance now, 399. Granite Speech needs 0.9 GB less at its peak.
+  `CRISPASR_GRANITE_CPU_OPS=0` brings the graph for GPUs back, with the bits of before.
+- **Projector:** up to 64 windows in one graph instead of one graph per window, also on GPUs; `CRISPASR_GRANITE_PROJ_WINDOWS=1` is
+  the old way. Same bits on the CPU.
+- **Granite NAR** loads its text model into ggml's packed layouts and converts the F32 matrices of encoder, projector and draft head to
+  Q8_0, as Granite Speech does for its encoder. That takes half a second at loading, which 11 s of speech already earn back (whole command 4.2 to
+  2.8 s), and 0.2 GB more memory. `CRISPASR_GRANITE_ENC_Q8=0` turns it off.
+- With the encoder in full precision (`CRISPASR_GRANITE_ENC_Q8=0`) its output differs from before by 5e-7 of its size. In Q8_0 it
+  differs by 1.7e-2, as much as from audio that is a millionth louder. The texts are the same on clear speech. They can differ
+  where the model is unsure: in 32 s of several speakers, Granite NAR changes a comma and a word. On a minute of repeated speech, Granite Speech 3.3
+  falls into a loop, which the old code does too with its encoder in full precision.
+- The changes for all devices, Gemma's last token and the projector, were measured on a CPU only.
+- `tests/test-granite-encoder.cpp` compares attention, positions, convolution and projector with the plain versions.
+
 ## 2026-12-28 — ggml on x86 takes numbers below 1.2e-38 for zero: CosyVoice 3 a quarter faster
 
 The probabilities of a sharp softmax reach below the smallest normal number, and an x86 CPU needs over a hundred cycles for
