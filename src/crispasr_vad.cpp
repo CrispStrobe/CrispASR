@@ -278,8 +278,7 @@ static std::vector<crispasr_audio_slice> slices_from_probs(const float* probs, i
 
 static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float* samples, int n_samples,
                                                                     int sample_rate, const char* vad_model_path,
-                                                                    const crispasr_vad_options& opts,
-                                                                    bool* out_failed) {
+                                                                    const crispasr_vad_options& opts, bool* failed) {
     // With Silero, that part's context is worth keeping, as it is for Silero alone.
     // Euphon by itself has no costly one, and then requests need not wait for each other.
     std::unique_ptr<whisper_vad_context, void (*)(whisper_vad_context*)> own{nullptr, whisper_vad_free};
@@ -299,9 +298,7 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
         slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
                                    sample_rate, opts);
     } else {
-        fprintf(stderr, "crispasr: warning: failed to run Euphon VAD-R model '%s'\n", vad_model_path);
-        if (out_failed)
-            *out_failed = true;
+        *failed = true;
     }
     return slices;
 }
@@ -309,13 +306,13 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
 // FireRedVAD path: uses the DFSMN-based VAD model
 static std::vector<crispasr_audio_slice> compute_firered_vad_slices(const float* samples, int n_samples,
                                                                     int sample_rate, const char* vad_model_path,
-                                                                    const crispasr_vad_options& opts) {
+                                                                    const crispasr_vad_options& opts, bool* failed) {
     std::vector<crispasr_audio_slice> slices;
 
     std::unique_lock<std::mutex> lock(g_firered_cache_mtx);
     firered_vad_context* vctx = firered_vad_get_cached_locked(vad_model_path);
     if (!vctx) {
-        fprintf(stderr, "crispasr: warning: failed to load FireRedVAD model '%s'\n", vad_model_path);
+        *failed = true;
         return slices;
     }
 
@@ -399,51 +396,37 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                                                               const char* vad_model_path,
                                                               const crispasr_vad_options& opts, bool* out_load_failed) {
     std::vector<crispasr_audio_slice> slices;
-    // Assume the model loads; a branch below sets this true if it can't.
     if (out_load_failed)
         *out_load_failed = false;
     if (!vad_model_path || !*vad_model_path || n_samples <= 0)
         return slices;
+
+    // A branch below sets this if its model cannot be used. No slices then mean nothing about the audio, so they must
+    // not go through finish_vad_slices(), which would take them for a VAD that found no speech.
+    bool failed = false;
 
     // Dispatch by filename pattern
     std::string vpath(vad_model_path);
     // First: this one goes by the file itself, the ones below also match
     // directories ("…/whisper/euphon-vad-r-q8_0.gguf").
     if (crispasr_vad_model_is_euphon(vpath)) {
-        bool failed = false;
         slices = compute_euphon_vadr_slices(samples, n_samples, sample_rate, vad_model_path, opts, &failed);
-        if (failed) {
-            if (out_load_failed)
-                *out_load_failed = true;
-            return slices;
-        }
     } else if (is_firered_vad_model(vad_model_path)) {
-        slices = compute_firered_vad_slices(samples, n_samples, sample_rate, vad_model_path, opts);
+        slices = compute_firered_vad_slices(samples, n_samples, sample_rate, vad_model_path, opts, &failed);
     }
 #ifdef CA_HAVE_MARBLENET_VAD
     else if (vpath.find("marblenet") != std::string::npos && vpath.find(".gguf") != std::string::npos) {
         std::lock_guard<std::mutex> vad_lock(g_marblenet_cache_mtx);
         marblenet_vad_context* vctx = marblenet_vad_get_cached_locked(vad_model_path);
         if (vctx) {
-            marblenet_vad_segment* segs = nullptr;
-            int n_segs = 0;
-            float min_speech_sec = opts.min_speech_duration_ms / 1000.0f;
-            float min_silence_sec = opts.min_silence_duration_ms / 1000.0f;
-            marblenet_vad_detect(vctx, samples, n_samples, &segs, &n_segs, opts.threshold, min_speech_sec,
-                                 min_silence_sec);
-            for (int i = 0; i < n_segs; i++) {
-                int64_t t0_cs = (int64_t)(segs[i].start_sec * 100.0f);
-                int64_t t1_cs = (int64_t)(segs[i].end_sec * 100.0f);
-                int s = std::max(0, (int)(segs[i].start_sec * sample_rate));
-                int e = std::min(n_samples, (int)(segs[i].end_sec * sample_rate));
-                if (e > s)
-                    slices.push_back({s, e, t0_cs, t1_cs});
-            }
-            if (segs)
-                free(segs);
+            const float* probs = nullptr;
+            const int n_probs = marblenet_vad_probs(vctx, samples, n_samples, &probs);
+            if (n_probs > 0)
+                slices = slices_from_probs(probs, n_probs, 320, 0, n_samples, sample_rate, opts);
+            failed = n_probs < 0;
             // Do NOT free vctx — it's cached.
-        } else if (out_load_failed) {
-            *out_load_failed = true; // marblenet model failed to load
+        } else {
+            failed = true;
         }
     }
 #endif
@@ -486,8 +469,8 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
             if (segs)
                 free(segs);
             // Do NOT free vctx — it's cached.
-        } else if (out_load_failed) {
-            *out_load_failed = true; // whisper-vad-encdec model failed to load
+        } else {
+            failed = true;
         }
     }
 #endif
@@ -526,12 +509,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         // model_mutex, so concurrent requests would otherwise race here).
         std::lock_guard<std::mutex> vad_lock(g_silero_cache_mtx);
         whisper_vad_context* vctx = silero_vad_get_cached_locked(vad_model_path, opts.n_threads);
-        if (!vctx) {
-            fprintf(stderr, "crispasr: warning: failed to load VAD model '%s'\n", vad_model_path);
-            if (out_load_failed)
-                *out_load_failed = true;
-            return slices;
-        }
+        failed = !vctx;
 
         whisper_vad_params vp = whisper_vad_default_params();
         vp.threshold = opts.threshold;
@@ -539,7 +517,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         vp.min_silence_duration_ms = opts.min_silence_duration_ms;
         vp.speech_pad_ms = (float)opts.speech_pad_ms;
 
-        whisper_vad_segments* vseg = whisper_vad_segments_from_samples(vctx, vp, samples, n_samples);
+        whisper_vad_segments* vseg = vctx ? whisper_vad_segments_from_samples(vctx, vp, samples, n_samples) : nullptr;
         const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
         for (int i = 0; i < nv; i++) {
             const float t0_cs = whisper_vad_segments_get_segment_t0(vseg, i);
@@ -556,6 +534,12 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         // Do NOT free vctx — it's owned by the cache.
     }
 
+    if (failed) {
+        fprintf(stderr, "crispasr: warning: failed to load VAD model '%s'\n", vad_model_path);
+        if (out_load_failed)
+            *out_load_failed = true;
+        return {};
+    }
     return finish_vad_slices(std::move(slices), samples, n_samples, sample_rate, opts);
 }
 

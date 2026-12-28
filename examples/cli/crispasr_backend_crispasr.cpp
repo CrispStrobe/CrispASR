@@ -77,6 +77,8 @@ public:
     bool honors_explicit_chunk_seconds() const override { return false; }
 
     bool init(const whisper_params& p) override {
+        if (p.no_prints)
+            whisper_log_set([](ggml_log_level, const char*, void*) {}, nullptr);
         whisper_context_params cp = whisper_context_default_params();
         cp.use_gpu = p.use_gpu;
         cp.gpu_device = p.gpu_device;

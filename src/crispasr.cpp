@@ -8206,6 +8206,14 @@ int whisper_full_with_state(struct whisper_context* ctx, struct whisper_state* s
         }
     }
 
+    // A model for English only has nothing to detect: its language tokens are untrained, and one of them would win.
+    if (!whisper_is_multilingual(ctx)) {
+        params.language = "en";
+        state->lang_id = whisper_lang_id("en");
+        if (params.detect_language)
+            return 0;
+    }
+
     // auto-detect language if not specified
     if (params.language == nullptr || strlen(params.language) == 0 || strcmp(params.language, "auto") == 0 ||
         params.detect_language) {

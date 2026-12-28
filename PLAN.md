@@ -261,6 +261,11 @@ In this order. Other lanes stay with the sessions that hold them.
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
 - [x] **ASR01 — Run the published recognition files that nobody gets by default (P2, done 2026-12-28).** 193 files up to 2.7 GB, see HISTORY
   for what was broken. Left: the files over 2.7 GB.
+- [x] **VAD01 — VADs other than Silero with Whisper models, MarbleNet, unusable files (done 2026-12-28, branch
+  `claude/lucid-gates-0j00hn`).** Open: publish `marblenet-vad-r2.gguf`; until then `-vm marblenet` warns and cuts fixed chunks.
+- [ ] **HF01 — Granite Speech 8B on Hugging Face (P2).** 3.2 `q8_0` is broken and `q4_k` puts in words: converted again from the original,
+  ready. 3.2 `q5_0`, 3.3 `q5_0` and `q8_0`: upload the same bytes again, the size on record is wrong and Hugging Face's library cuts them off
+  (HISTORY, 2026-12-28). **DoD:** `tools/verify-remote-gguf.py --repo` passes for both.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.

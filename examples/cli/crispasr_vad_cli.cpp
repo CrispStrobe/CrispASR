@@ -11,6 +11,8 @@
 #include "crispasr_cache.h"
 #include "whisper_params.h"
 
+#include <cstring>
+#include <fstream>
 #include <string>
 
 // Default VAD models. Auto-downloaded on first use to ~/.cache/crispasr.
@@ -33,26 +35,14 @@ constexpr const char* kVadWhisperUrl =
     "https://huggingface.co/cstr/whisper-vad-encdec-asmr-GGUF/resolve/main/whisper-vad-asmr-q4_k.gguf";
 constexpr const char* kVadWhisperFile = "whisper-vad-asmr-q4_k.gguf";
 constexpr const char* kVadMarblenetUrl =
-    "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad.gguf";
-constexpr const char* kVadMarblenetFile = "marblenet-vad.gguf";
+    "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad-r2.gguf";
+constexpr const char* kVadMarblenetFile = "marblenet-vad-r2.gguf";
 // The authors' own GGUF, pinned to the commit (sha256 0564bab3...8a59).
 constexpr const char* kVadEuphonUrl =
     "https://huggingface.co/tetiai/euphon-vad-r-GGUF/resolve/b5aae6f9348292cd5b737601e8eedbc9fb87d5cc/"
     "euphon-vad-r-q8_0.gguf";
 constexpr const char* kVadEuphonFile = "euphon-vad-r-q8_0.gguf";
 } // namespace
-
-// Check if a path refers to a FireRedVAD model (by filename pattern).
-static bool is_firered_vad_path(const std::string& path) {
-    auto pos = path.find_last_of("/\\");
-    std::string basename = (pos != std::string::npos) ? path.substr(pos + 1) : path;
-    // Case-insensitive check for "firered" + "vad"
-    std::string lo;
-    lo.reserve(basename.size());
-    for (char c : basename)
-        lo += (char)std::tolower((unsigned char)c);
-    return lo.find("firered") != std::string::npos && lo.find("vad") != std::string::npos;
-}
 
 std::string crispasr_resolve_vad_model(const whisper_params& p) {
     const std::string& v = p.vad_model;
@@ -101,17 +91,23 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
                                               p.cache_dir);
 }
 
-bool crispasr_vad_is_firered(const whisper_params& p) {
-    std::string path = crispasr_resolve_vad_model(p);
-    return !path.empty() && is_firered_vad_path(path);
+bool crispasr_vad_is_silero(const whisper_params& p) {
+    const std::string& v = p.vad_model;
+    if (v.empty() || v == "auto" || v == "default" || v == "silero" || v == "silero-v6.2" || v == "silero-v6.3")
+        return true;
+    // Every other keyword, and every model in a GGUF file, is another VAD: Silero comes in whisper.cpp's own format.
+    for (const char* other : {"firered", "marblenet", "webrtc", "whisper-vad"})
+        if (v == other)
+            return false;
+    if (crispasr_vad_is_euphon(p))
+        return false;
+    char magic[4] = {};
+    std::ifstream(v, std::ios::binary).read(magic, sizeof(magic));
+    return v.find(".gguf") == std::string::npos && std::memcmp(magic, "GGUF", sizeof(magic)) != 0;
 }
 
 bool crispasr_vad_is_euphon(const whisper_params& p) {
     return crispasr_vad_model_is_euphon(p.vad_model);
-}
-
-bool crispasr_vad_is_webrtc(const whisper_params& p) {
-    return p.vad_model == "webrtc";
 }
 
 std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* samples, int n_samples, int sample_rate,
@@ -155,28 +151,14 @@ std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* sam
             *out_vad_load_failed = load_failed;
         if (!slices.empty())
             return slices;
-        // Issue #213: when the VAD model loaded successfully but detected
-        // no speech, return empty (= no transcription). Previously we fell
-        // through to energy-based chunking, which fed silent chunks to the
-        // ASR model and caused hallucinated text.
-        //
-        // Only fall through to the energy-chunk fallback when the model
-        // itself failed to load (the library logs a warning to stderr in
-        // that case). We detect this by checking if the model file exists
-        // and is readable — if it does, the VAD ran and "no speech" is the
-        // correct answer.
-        // WebRTC VAD has no model file — the sentinel "webrtc" means it ran.
-        // Nor is a Silero and Euphon pair one file.
-        if (vad_path == "webrtc" || (!load_failed && crispasr_vad_model_is_euphon(vad_path)))
+        // Issue #213: a VAD that ran and found no speech means no
+        // transcription. Previously we fell through to energy-based
+        // chunking, which fed silent chunks to the ASR model and caused
+        // hallucinated text. Only a VAD that could not run falls through.
+        if (!load_failed)
             return slices;
-        FILE* f = fopen(vad_path.c_str(), "rb");
-        if (f) {
-            fclose(f);
-            // Model file exists → VAD ran, no speech detected.
-            return slices;
-        }
-        // Model file missing/unreadable → fall through to energy chunking.
-        fprintf(stderr, "crispasr: VAD model '%s' not accessible, falling back to fixed chunking\n", vad_path.c_str());
+        fprintf(stderr, "crispasr: warning: VAD model '%s' cannot be used, falling back to fixed chunking\n",
+                vad_path.c_str());
     }
 
     // VAD-free fallback: cut at lowest-RMS 100 ms within the last 5 s of

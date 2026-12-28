@@ -2754,7 +2754,7 @@ add_library(marblenet-vad STATIC marblenet_vad.h marblenet_vad.cpp)
 set_target_properties(marblenet-vad PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(marblenet-vad PUBLIC .)
 target_compile_features   (marblenet-vad PUBLIC cxx_std_17)
-target_link_libraries     (marblenet-vad PUBLIC ggml ggml-base crispasr_link_ggml_cpu)
+target_link_libraries     (marblenet-vad PUBLIC crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
 
 # euphon-vadr — Euphon VAD-R, voice activity and turn-taking (causal transformer, 6.5M params)
 add_library(euphon-vadr STATIC euphon_vadr.h euphon_vadr.cpp)

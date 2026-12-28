@@ -1,3 +1,35 @@
+## 2026-12-28 — VADs other than Silero: MarbleNet found no speech, and Whisper models could not use them
+
+- **MarbleNet** never worked: no speech in `samples/jfk.wav` at any threshold down to 0.1. The mel bands and frames were swapped on the way
+  into the network, the pre-emphasis was missing, the window was not in the middle of its frame, the logarithm's floor was 1e-5 for 2^-24, and
+  in blocks with a residual connection the ReLU came before the sum. The converter fused BatchNorm with 1e-5 where NeMo has 1e-3, which
+  alone moves the probabilities by 0.32 on average, so it takes a new file, `marblenet-vad-r2.gguf`; the old one is refused with a message.
+  The probabilities agree with the original in PyTorch to 0.01 now. Jfk.wav and 8 FLEURS recordings with noise around them: the same answer
+  as Silero for 97.6 % of the time, nothing in the noise. Its segments come from Silero's rules, so `-vp` counts.
+- **`crispasr -m <Whisper model> --vad -vm ...`** without `--backend` runs whisper.cpp's own code, which knows Silero alone. MarbleNet and
+  Whisper-VAD ended the run without text, FireRedVAD was left out with a warning and WebRTC without one. All go through the dispatch now,
+  as Euphon VAD-R did.
+- **A VAD file that cannot be used** (cut off, not a model): the audio is cut into fixed chunks, with a warning, and `--strict-pipeline` is
+  an error, for every VAD. Before, the CLI said "no speech detected" and ended well with no text; FireRedVAD, MarbleNet and Whisper-VAD did not count as
+  failed, and the last two went on with zeros for the missing part. Streaming tries the VAD once at the start and goes on without it.
+- **Whisper models for English only** do not detect a language any more. They named Hindi or Persian at p = 0.01, at the cost of one more pass
+  of the encoder. `-np` silences whisper.cpp's log in the dispatch as well.
+- `tests/test-marblenet-vad.cpp`; `tools/verify-remote-gguf.py --repo OWNER/NAME` checks all files of a repository.
+
+## 2026-12-28 — Headers of all published GGUF files compared
+
+Metadata and tensors of the files of each model against each other, and the size against what the header says, for 2,073 files.
+
+- Granite Speech 3.2 8B `q8_0` starts with zeros: it loads nowhere.
+- Its `q4_k`, the recommended file, put in words nobody said, in 3 of 7 recordings: "my (my fellow a0 americans", or a paragraph about
+  cabbage juice. It is the rounding: the same without repacked weights, in a new file, and with 8 bits in the embedding and the output. With 6
+  bits in `ffn_down` and `attn_v` as well, 13 recordings of 13 are clean (6.7 for 6.0 GB). Granite Speech 3.3 8B `q4_k` is clean as it is.
+- Granite Speech 3.2 8B `q5_0` and 3.3 8B `q5_0` and `q8_0` are whole on the server, and transcribe `samples/jfk.wav` without a mistake. But
+  Hugging Face has less than half of the size on record. Its library with Xet stores that part and reports success (checked with
+  3.2 `q5_0`: 2.99 of 7.01 GB), without Xet it stops with an error. Browsers, curl and `-m auto` get the whole file. They need another upload.
+- The rest of what differs in the speech models looks harmless: older names the program knows, values it ignores or has by default.
+- `tools/verify-remote-gguf.py` compares the size on record too now.
+
 ## 2026-12-28 — Languages that did not reach the model: Nemotron, Fun-ASR, SenseVoice, Dolphin, LFM2-Audio
 
 - **C API and bindings:** the language of a call wins over that of the session, and both reach every one of these models. Before, Nemotron
