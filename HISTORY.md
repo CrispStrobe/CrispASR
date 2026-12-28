@@ -18,6 +18,18 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — TADA: the last word of a sentence is no longer lost
+
+TADA draws the length of every word from noise. In 4 of 16 takes of one sentence ("… in a small garden behind the
+house.", 1B, Q4_K and F16) the last word got a single frame of 20 ms and was not heard.
+
+- Drawing the length again does not help: eight draws gave one frame each time. The talker already took the sentence for
+  finished, because of how the words before it came out.
+- The loop now goes back two words, then four, six and eight, and says them again. Takes without such a word are the
+  same to the sample. `CRISPASR_TADA_REDRAW=0` turns it off.
+- Read back with Qwen3-ASR, 1B Q4_K: that sentence is complete with all of eight seeds, before with five. Ten sentences
+  with three seeds have 4 errors in 330 words, before 6. The 3B model runs the same code and was not read back.
+
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
 Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table

@@ -1643,6 +1643,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_TADA_PROMPT_CACHE`
 - `CRISPASR_TADA_PROMPT_TEXT`
 - `CRISPASR_TADA_QUANT_ALL`
+- `CRISPASR_TADA_REDRAW` — `0` leaves a word that got no time as it is, instead of going back some words and saying
+  them again
 - `CRISPASR_TADA_REPETITION_PENALTY`
 - `CRISPASR_TADA_SCORER`
 - `CRISPASR_TADA_TALKER_PAIR` — `0` runs the two passes of classifier-free guidance one after the other on a CPU,

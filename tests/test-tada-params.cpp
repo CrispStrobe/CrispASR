@@ -3,6 +3,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "core/tada_word_length.h"
 #include "tada_tts.h"
 
 TEST_CASE("tada_params: default values are sensible", "[unit][tada]") {
@@ -75,4 +76,14 @@ TEST_CASE("tada_init_from_file: empty path returns nullptr", "[unit][tada]") {
 TEST_CASE("tada_free: NULL context is a no-op", "[unit][tada]") {
     tada_free(nullptr);
     SUCCEED("tada_free tolerated a NULL ctx.");
+}
+
+TEST_CASE("tada: a long word with a single frame has no time, others are left alone", "[unit][tada]") {
+    CHECK(tada_word_collapsed("\xc4\xa0house", 1)); // "Ġhouse", as in the vocabulary
+    CHECK(tada_word_collapsed("\xc4\xa0house", 0));
+    CHECK_FALSE(tada_word_collapsed("\xc4\xa0into", 3)); // the shortest that was heard
+    CHECK_FALSE(tada_word_collapsed("\xc4\xa0house", 2));
+    CHECK_FALSE(tada_word_collapsed("\xc4\xa0the", 1));
+    CHECK_FALSE(tada_word_collapsed(".", 1));
+    CHECK_FALSE(tada_word_collapsed("\xe4\xbb\x8a\xe6\x97\xa5", 1));
 }

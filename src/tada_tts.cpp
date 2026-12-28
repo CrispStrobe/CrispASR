@@ -12,6 +12,7 @@
 #include "core/ffn.h"
 #include "core/bpe.h"
 #include "core/tada_prompt.h"
+#include "core/tada_word_length.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/sched_prof.h"
 #include "core/crispasr_env.h"
@@ -3109,11 +3110,29 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     int64_t t_talker_pos_first_us = 0, t_talker_neg_first_us = 0;
     const int64_t t_loop_start_us = s_talker_timing ? ggml_time_us() : 0;
 
+    // Where each step with a drawn result started, to go back to when a word got no time.
+    struct tada_step_start {
+        std::vector<float> acoustic;
+        int32_t mask, t_before, t_after;
+        size_t n_features;
+        int n_past;
+    };
+    std::vector<tada_step_start> step_starts;
+    const bool redraw = !dump_fm_steps && []() {
+        const char* e = std::getenv("CRISPASR_TADA_REDRAW");
+        return !(e && *e == '0');
+    }();
+    int redraw_word = -1, n_redraw = 0;
+
     // Main AR + FM loop: runs for exactly total_steps steps.
     bool done = false;
     for (int step = loop_start; step < total_steps && !done; step++) {
         if ((int)acoustic_features.size() >= max_tokens)
             break;
+
+        if (redraw && step - shift >= prompt_used_len)
+            step_starts.push_back(
+                {cur_acoustic, cur_mask, cur_t_before, cur_t_after, acoustic_features.size(), n_past});
 
         int32_t cur_token = all_ids[step];
         // Compute logits starting at the last fixed-input token (num_prompt-1)
@@ -3295,6 +3314,45 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
 
         if (need_fm && !cand_already_solved)
             fm_euler_solve(ctx, speech.data(), tr.hidden, num_fm_steps, cfg_scale, neg_hidden, dump_trajectory);
+
+        // A step predicts the sound of the next word and the time after it, which is the word's length. When the
+        // word got no time, the talker takes the sentence for finished because of how the words before it came
+        // out, and no other noise at this step changes that. Go back some words and speak them again. The
+        // other takes keep their noise and stay the same.
+        const int word_idx = step - shift + 1;
+        if (redraw && need_fm && word_idx > prompt_used_len && word_idx < num_prompt && all_ids[word_idx] < bos) {
+            const std::string& word = ctx->vocab.id_to_token[all_ids[word_idx]];
+            if (word_idx > redraw_word) { // not while words are said again, so that this ends
+                redraw_word = word_idx;
+                n_redraw = 0;
+            }
+            if (n_redraw < 4 && !step_starts.empty() &&
+                tada_word_collapsed(word, decode_gray_code(speech.data() + ad + hp.num_time_bits, hp.num_time_bits))) {
+                n_redraw++;
+                const int first = step - (int)step_starts.size() + 1;
+                const int back = std::max(first, step - 2 * n_redraw);
+                if (back < step) {
+                    if (ctx->params.verbosity >= 1)
+                        fprintf(stderr, "tada: no time for token %d ('%s'), going back %d steps\n", word_idx,
+                                word.c_str(), step - back);
+                    step_starts.resize((size_t)(back - first) + 1);
+                    const tada_step_start& at = step_starts.back();
+                    cur_acoustic = at.acoustic;
+                    cur_mask = at.mask;
+                    cur_t_before = at.t_before;
+                    cur_t_after = at.t_after;
+                    acoustic_features.resize(at.n_features);
+                    time_before_list.resize(at.n_features);
+                    n_past = at.n_past;
+                    step_starts.pop_back();
+                    free(tr.hidden);
+                    free(tr.logits);
+                    free(neg_hidden);
+                    step = back - 1;
+                    continue;
+                }
+            }
+        }
 
         float speech_rms = 0;
         for (int j = 0; j < ad; j++)
