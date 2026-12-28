@@ -2,6 +2,7 @@
 
 #include "core/fastconformer.h"
 #include "core/gguf_loader.h"
+#include "core/ggml_cpu_backend.h"
 #include "core/parallel_for.h"
 #include "core/q5_to_q8.h"
 #include "ggml-backend.h"
