@@ -14,6 +14,7 @@
 #include <vector>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
 #include <immintrin.h>
 #define CORE_LINEAR_F16_X86 1
 #elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
@@ -23,12 +24,20 @@
 
 namespace core_linear_f16 {
 
+#if defined(CORE_LINEAR_F16_X86)
+// __builtin_cpu_supports("f16c") does not compile with clang 14.
+inline bool has_f16c() {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_F16C);
+}
+#endif
+
 // Outputs per block: 16 with AVX-512, 8 with AVX2, 4 on ARM, 0 if this CPU has none of them.
 inline int best_width() {
 #if defined(CORE_LINEAR_F16_X86)
     if (__builtin_cpu_supports("avx512f"))
         return 16;
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("f16c"))
+    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && has_f16c())
         return 8;
     return 0;
 #elif defined(CORE_LINEAR_F16_NEON)
