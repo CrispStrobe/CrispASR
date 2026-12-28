@@ -987,6 +987,7 @@ static bool tok_load_backend(omnivoice_context* ctx, const char* path, bool want
     tok.fc.cpu.on_cpu = core_cpu_backend::is_cpu(tok.backend) && !env_str("CRISPASR_OMNIVOICE_CODEC_DECOMP") &&
                         !env_str("CRISPASR_OMNIVOICE_CODEC_FASTCONV");
     tok.fc.cpu.n_threads = ctx->n_threads;
+    tok.fc.cpu.fast = true;
     if (codec_decomp_enabled() && !tok.fc.cpu.usable()) {
         std::vector<ggml_tensor*> srcs;
         std::vector<ggml_tensor**> dsts;

@@ -2541,6 +2541,7 @@ static std::vector<float> decode_dac_window(irodori_tts_context* ctx, const floa
     ggml_set_input(lat_in);
 
     const core_dac::fastconv_cache* fc = &ctx->dac_fc;
+    fc->cpu.fast = true; // not in the encoder of reference voices, whose codes nobody has compared
     ggml_tensor* h = lat_in;
     if (ctx->codec_out_proj_w) {
         h = core_dac::conv1d(g, h, ctx->codec_out_proj_w, ctx->codec_out_proj_b, 1, 1, fc);
@@ -2561,6 +2562,7 @@ static std::vector<float> decode_dac_window(irodori_tts_context* ctx, const floa
         h = core_dac::conv1d(g, h, dac.out_conv_w, dac.out_conv_b, 7, 1, fc);
         h = ggml_cast(g, h, GGML_TYPE_F32);
     }
+    fc->cpu.fast = false;
     h = ggml_tanh(g, h);
     const int T_pcm = (int)h->ne[1];
     h = ggml_reshape_1d(g, h, T_pcm);
