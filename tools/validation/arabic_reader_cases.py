@@ -1,6 +1,6 @@
 """Pinned evidence for Arabic reader mark preservation and suggestion review."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 import csv
 import hashlib
 import io
@@ -198,7 +198,7 @@ def suggestion_preview(primary, reviewed):
     return output.decode()
 
 
-def offered_readings(original, reviewed):
+def offered_readings(original, reviewed, gold=()):
     """Record exact input spans, even when a suggestion has no score reference."""
     source = original.encode()
     matches = list(WORD.finditer(original))
@@ -208,14 +208,19 @@ def offered_readings(original, reviewed):
             (len(original[:match.start()].encode()), len(match[0].encode())): index
             for index, match in enumerate(matches)
         }
+    reference_positions = defaultdict(Counter)
+    for word_index, _, _, scope in gold:
+        reference_positions[word_index][scope] += 1
     offered = []
     for word in reviewed['words']:
         if 'second_opinion' not in word:
             continue
         offset, length = word['input']
+        word_index = spans.get((offset, length))
         offered.append({
             'input': [offset, length],
-            'word_index': spans.get((offset, length)),
+            'word_index': word_index,
+            'reference_positions': None if word_index is None else dict(reference_positions[word_index]),
             'original': source[offset:offset + length].decode(),
             'primary': word['text'],
             'suggestion': word['second_opinion'],
@@ -245,7 +250,7 @@ def reader_checks(work, predict):
         for ref, text, gold in cases:
             primary, secondary, reviewed = predict(text)
             preview = suggestion_preview(primary, reviewed)
-            offered = offered_readings(text, reviewed)
+            offered = offered_readings(text, reviewed, gold)
             effect, changes = suggestion_effect(text, primary['text'], preview, gold)
             methods = {'ichkil': primary['text'], 'tashkeel': secondary['text'], 'prose_export': fonts[text],
                        'suggestions_preview': preview}

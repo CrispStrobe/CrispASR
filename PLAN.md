@@ -1,5 +1,9 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- The [offline report](docs/validation/bayan-arabic-frontend-20261228.md#offline-suggestion-review)
+  groups corrections and regressions by offer and distinguishes words with
+  no reference marks. It reproduces the older Ubuntu receipt's aggregate
+  results. Per-offer model evidence is pending a hosted run.
 - The reader receipt now records exact suggestion spans and changed
   reference positions. The next Folio smoke will use the grammar passage
   with the most native offers and check that Folio only displays eligible

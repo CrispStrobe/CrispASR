@@ -338,3 +338,25 @@ It checks each returned opinion against Folio's displayed doubtful
 alternatives and verifies the rest of the response against baseline. That
 test can report that Folio abstained on a native offer. The two candidate
 product trees and the rollout decision stay tied to hosted evidence.
+
+### Offline suggestion review
+
+Read either the Ubuntu artifact or the standalone Kaggle receipt without
+starting a provider job.
+
+```sh
+python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-ubuntu-52262604042.json
+```
+
+The report groups scored mark changes by offer. It distinguishes a
+correction, a regression, and a suggestion that does both. Capturing the
+number of reference positions for each word also distinguishes unchanged
+scores from unscored offers. Unmatched spans and changes that cannot be
+attributed to one offer remain visible for review.
+
+The archived Ubuntu run still reports nine aggregate-only offers, one
+correction, and one regression. Its receipt remains byte-for-byte identical
+to the artifact. Seven lightweight tests cover the archived format, coverage,
+individual outcomes, and inconsistent receipt counts. The latest offline
+worker uses the existing dataset, with payload SHA-256
+`14c49aaca7284f44d60b70bff643f457e3fdbb1f5cee4fd89a6dc375de7aaa69`.

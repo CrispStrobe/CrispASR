@@ -140,7 +140,7 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
         for ref, text, gold in cases:
             one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
             preview = reader.suggestion_preview(one, marked)
-            offered = reader.offered_readings(text, marked)
+            offered = reader.offered_readings(text, marked, gold)
             effect, changes = reader.suggestion_effect(text, one['text'], preview, gold)
             methods = {'ichkil': one['text'], 'tashkeel': two['text'], 'suggestions_preview': preview}
             results.append({'ref': ref, 'suggestions': len(offered), 'offered': offered,
