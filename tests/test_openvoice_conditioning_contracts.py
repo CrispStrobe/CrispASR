@@ -7,6 +7,8 @@ import re
 import tempfile
 import unittest
 
+from fixture_resources import missing_headroom
+
 ROOT=Path(__file__).resolve().parents[1]
 
 
@@ -223,9 +225,9 @@ int main(){
 """.replace('UPSAMPLE_CALL',calls[0]).replace('FINAL_CALL',calls[1])
         with tempfile.TemporaryDirectory(prefix='openvoice-final-activation-') as temp:
             if Path('/proc/meminfo').exists():
-                memory=dict(line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines())
-                if int(memory['MemAvailable'].split()[0])*1024 < 3*1024**3 or os.getloadavg()[0] > 2*(os.cpu_count() or 1):
-                    raise RuntimeError('Insufficient resources before activation fixture compile')
+                missing=missing_headroom()
+                if missing:
+                    raise RuntimeError('Insufficient resources before activation fixture compile: '+missing)
             path=Path(temp);(path/'test.cpp').write_text(program)
             subprocess.run(['c++','-std=c++17',str(path/'test.cpp'),'-o',str(path/'test')],check=True)
             result=subprocess.run([str(path/'test')],capture_output=True,text=True)

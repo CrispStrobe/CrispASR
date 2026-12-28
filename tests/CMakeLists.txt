@@ -7985,6 +7985,7 @@ foreach(_stub fastconformer-ctc wav2vec2 bananamind-tts)
     target_link_libraries(${_tgt} PRIVATE Catch2::Catch2WithMain ggml ggml-cpu)
     catch_discover_tests(${_tgt} TEST_SPEC "[unit]" PROPERTIES LABELS "unit")
 endforeach()
+target_link_libraries(test-wav2vec2-params PRIVATE wav2vec2-ggml crispasr-core)
 
 # ─── test-subprocess — core/subprocess.h must hand argv to the child verbatim,
 # never through a shell (server uploads and TTS request fields reach it).
@@ -8074,6 +8075,11 @@ catch_discover_tests(test-torchaudio-resample
     PROPERTIES LABELS "unit;resample"
 )
 
+add_executable(test-ctc-script test-ctc-script.cpp)
+target_include_directories(test-ctc-script PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-ctc-script PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-ctc-script TEST_SPEC "[unit]" PROPERTIES LABELS "unit")
+
 # ─── test-ctc-stitch — overlapping-window CTC grid stitching (omniASR CTC chunking; hermetic, unit)
 add_executable(test-ctc-stitch test-ctc-stitch.cpp)
 target_include_directories(test-ctc-stitch PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli ${PROJECT_SOURCE_DIR}/src)
@@ -8144,7 +8150,7 @@ endif()
 # Stateful production-runtime regressions for the post-v0.8.49 audit.
 # These sources include the runtime TU to access its internal graph builders;
 # they deliberately do not link a second copy of the corresponding backend.
-foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
+foreach(_runtime IN ITEMS arktts-cache chatterbox-language gemma4e2b-kv meanvc2-conditioning pocket-tts-kv)
     add_executable(test-${_runtime} test-${_runtime}.cpp)
     target_include_directories(test-${_runtime} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(test-${_runtime} PRIVATE Catch2::Catch2WithMain
@@ -8153,6 +8159,7 @@ foreach(_runtime IN ITEMS arktts-cache gemma4e2b-kv meanvc2-conditioning pocket-
         PROPERTIES LABELS "unit")
 endforeach()
 target_link_libraries(test-meanvc2-conditioning PRIVATE crispasr-cpu-blas)
+target_link_libraries(test-chatterbox-language PRIVATE chatterbox)
 
 if(Python3_Interpreter_FOUND)
     add_test(NAME qwen3-ultra-audit-controls
@@ -8307,6 +8314,14 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-moonshine-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(moonshine-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    add_test(NAME parler-quant-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-parler-quant-policy.py
+            $<TARGET_FILE:crispasr-quantize>)
+    set_tests_properties(parler-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    add_test(NAME ctc-tdt-head-quant-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-ctc-tdt-head-quant-policy.py
+            $<TARGET_FILE:crispasr-quantize>)
+    set_tests_properties(ctc-tdt-head-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface

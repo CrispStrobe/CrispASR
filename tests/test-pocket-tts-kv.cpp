@@ -107,6 +107,15 @@ TEST_CASE("Pocket-TTS in-place cache gives the bits of the host cache", "[unit][
     }
 }
 
+TEST_CASE("Pocket-TTS refuses to speak without a voice", "[unit][pocket_tts]") {
+    TinyPocket p(8);
+    p.ctx.model.token_to_id = {{"<unk>", 0}, {"\u2581yes", 1}}; // the text has to get past the tokenizer
+    p.ctx.model.spm_scores = {0.0f, -1.0f};
+    int n = 7;
+    REQUIRE(pocket_tts_synthesize(&p.ctx, "yes", &n) == nullptr);
+    REQUIRE(n == 0);
+}
+
 TEST_CASE("Pocket-TTS reads a batch of positions like one at a time", "[unit][pocket_tts]") {
     const int n_first = 3, n_batch = 9, n_after = 2, n = n_first + n_batch + n_after;
     std::mt19937 rng(21);

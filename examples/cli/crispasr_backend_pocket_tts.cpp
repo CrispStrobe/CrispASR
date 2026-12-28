@@ -123,7 +123,7 @@ public:
             return false;
         }
 
-        // Pocket TTS produces near-silence without voice conditioning.
+        // Pocket TTS does not speak without voice conditioning.
         // Auto-load samples/jfk.wav as default voice if --voice not specified.
         if (p.tts_voice.empty()) {
             const char* fallbacks[] = {"samples/jfk.wav", "../../samples/jfk.wav", nullptr};
@@ -149,7 +149,7 @@ public:
             }
             if (!loaded && !p.no_prints) {
                 fprintf(stderr, "crispasr[pocket-tts]: WARNING: no --voice specified; "
-                                "output will be near-silent without voice conditioning\n");
+                                "this model does not speak without a voice\n");
             }
         }
 

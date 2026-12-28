@@ -8907,6 +8907,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             omniasr_set_beam_size((omniasr_context*)s->omniasr_ctx, s->beam_size);
         }
+        omniasr_set_ctc_language((omniasr_context*)s->omniasr_ctx, s->source_language.c_str());
         // LLM variant produces per-token probs; CTC variant returns nullptr
         // here — fall through to the plain-text path below.
         omniasr_result* oar = omniasr_transcribe_with_probs((omniasr_context*)s->omniasr_ctx, pcm, n_samples);
@@ -15477,7 +15478,7 @@ CA_EXPORT int crispasr_session_set_exaggeration(crispasr_session* s, float exagg
 }
 
 // Set the upper bound on speech tokens generated per synthesize call
-// (chatterbox AR loop). Default 1000 ≈ 20 s of audio at 50 Hz codes.
+// (chatterbox AR loop). Default 1000 ≈ 40 s of audio at 25 Hz codes.
 // Raise for very long single-shot synth; lower to bound runaway
 // hallucinations.
 CA_EXPORT int crispasr_session_set_max_speech_tokens(crispasr_session* s, int n) {

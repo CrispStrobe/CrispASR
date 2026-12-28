@@ -14303,6 +14303,11 @@ uploads lacked it and `--parakeet-decoder ctc` silently fell back to TDT
 with only a stderr note). When a backend advertises alternative decode
 heads, verify the published GGUFs actually CONTAIN them.
 
+Update 2026-12-28: the loop was not the encoder. With only `joint.*` and
+`decoder.embed` at Q8_0 (+2.5 MB) the q4_k TDT decode is as good as q8_0
+(6.2 against 5.9 % wrong characters, 133.6 before). Try the output layers at
+8 bits before giving up on a quant.
+
 ## A once-allocated-then-reused bucket step graph is a CUDA-graph-capture hazard: reset+alloc the sched EVERY step (#220, 2026-07-04)
 
 Chatterbox T3 aborted out of the box on an RTX 3090 Ti (`crispasr:main-cuda`)

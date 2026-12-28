@@ -129,6 +129,14 @@ static std::vector<float> hift_pcm_from_conv_post_impl(const float* stft_cf, int
     for (int i = 0; i < istft_nfft; ++i) {
         win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * i / (float)istft_nfft));
     }
+    float dft_cos[16][16], dft_sin[16][16]; // [bin][sample]
+    for (int k = 0; k < istft_nfft; ++k) {
+        for (int n = 0; n < istft_nfft; ++n) {
+            const float angle = 2.0f * (float)M_PI * k * n / (float)istft_nfft;
+            dft_cos[k][n] = std::cos(angle);
+            dft_sin[k][n] = std::sin(angle);
+        }
+    }
 
     for (int frame = 0; frame < T_stft; ++frame) {
         float mag[9], ph[9];
@@ -158,8 +166,7 @@ static std::vector<float> hift_pcm_from_conv_post_impl(const float* stft_cf, int
             for (int n = 0; n < istft_nfft && (start + n) < n_samples; ++n) {
                 float sample = 0.0f;
                 for (int k = 0; k < istft_nfft; ++k) {
-                    const float angle = 2.0f * (float)M_PI * k * n / (float)istft_nfft;
-                    sample += re_full[k] * std::cos(angle) - im_full[k] * std::sin(angle);
+                    sample += re_full[k] * dft_cos[k][n] - im_full[k] * dft_sin[k][n];
                 }
                 sample /= (float)istft_nfft;
                 wav[start + n] += sample * win[n];
@@ -169,11 +176,9 @@ static std::vector<float> hift_pcm_from_conv_post_impl(const float* stft_cf, int
             for (int n = 0; n < istft_nfft && (start + n) < n_samples; ++n) {
                 float sample = re[0];
                 for (int f = 1; f < n_freq - 1; ++f) {
-                    const float angle = 2.0f * (float)M_PI * f * n / (float)istft_nfft;
-                    sample += 2.0f * (re[f] * std::cos(angle) - im[f] * std::sin(angle));
+                    sample += 2.0f * (re[f] * dft_cos[f][n] - im[f] * dft_sin[f][n]);
                 }
-                const float angle_ny = 2.0f * (float)M_PI * (n_freq - 1) * n / (float)istft_nfft;
-                sample += re[n_freq - 1] * std::cos(angle_ny) - im[n_freq - 1] * std::sin(angle_ny);
+                sample += re[n_freq - 1] * dft_cos[n_freq - 1][n] - im[n_freq - 1] * dft_sin[n_freq - 1][n];
                 sample /= (float)istft_nfft;
                 wav[start + n] += sample * win[n];
                 win_sum[start + n] += win[n] * win[n];
@@ -3216,7 +3221,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
                                            const std::vector<float>& mel, // (80, T_mel) channel-first
                                            int T_mel, const float* source_stft_cf = nullptr, int T_src_ext = 0,
                                            std::map<std::string, std::vector<float>>* stage_dump = nullptr) {
-    if (c->verbosity >= 1) {
+    if (c->verbosity >= 2) {
         float mel_rms = 0, mel_min = 1e30f, mel_max = -1e30f;
         for (size_t i = 0; i < mel.size(); i++) {
             mel_rms += mel[i] * mel[i];
@@ -3224,8 +3229,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
             mel_max = std::max(mel_max, mel[i]);
         }
         mel_rms = std::sqrt(mel_rms / mel.size());
-        fprintf(stderr, "s3gen: vocoder mel T=%d rms=%.3f min=%.3f max=%.3f  (ref: rms=5.115 min=-11.559 max=1.402)\n",
-                T_mel, mel_rms, mel_min, mel_max);
+        fprintf(stderr, "s3gen: vocoder mel T=%d rms=%.3f min=%.3f max=%.3f\n", T_mel, mel_rms, mel_min, mel_max);
     }
 
     // Build and run HiFTGenerator ggml graph:
@@ -3734,6 +3738,15 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
                 for (int i = 0; i < stft_nfft; i++)
                     stft_win[i] = 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * i / stft_nfft));
 
+                std::vector<float> dft_cos((size_t)n_freq * stft_nfft), dft_sin(dft_cos.size());
+                for (int f = 0; f < n_freq; f++) {
+                    for (int n = 0; n < stft_nfft; n++) {
+                        float angle = -2.0f * (float)M_PI * f * n / stft_nfft;
+                        dft_cos[f * stft_nfft + n] = std::cos(angle);
+                        dft_sin[f * stft_nfft + n] = std::sin(angle);
+                    }
+                }
+
                 int pad = stft_nfft / 2;
                 for (int frame = 0; frame < T_src; frame++) {
                     int center = frame * stft_hop;
@@ -3748,16 +3761,15 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
                             src_idx = std::max(0, std::min(src_idx, T_audio - 1));
                             float s = source[src_idx];
                             float w = stft_win[n] * s;
-                            float angle = -2.0f * (float)M_PI * f * n / stft_nfft;
-                            re += w * std::cos(angle);
-                            im += w * std::sin(angle);
+                            re += w * dft_cos[f * stft_nfft + n];
+                            im += w * dft_sin[f * stft_nfft + n];
                         }
                         src_stft[f * T_src + frame] = re;
                         src_stft[(n_freq + f) * T_src + frame] = im;
                     }
                 }
             }
-            if (c->verbosity >= 1) {
+            if (c->verbosity >= 2) {
                 float ss_rms = 0, ss_min = 1e30f, ss_max = -1e30f;
                 for (auto v : src_stft) {
                     ss_rms += v * v;
@@ -3765,10 +3777,8 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
                     ss_max = std::max(ss_max, v);
                 }
                 ss_rms = std::sqrt(ss_rms / src_stft.size());
-                fprintf(
-                    stderr,
-                    "s3gen: src_stft rms=%.4f min=%.4f max=%.4f  T_src=%d  (ref: rms=0.0125 min=-0.0245 max=0.0483)\n",
-                    ss_rms, ss_min, ss_max, T_src);
+                fprintf(stderr, "s3gen: src_stft rms=%.4f min=%.4f max=%.4f  T_src=%d\n", ss_rms, ss_min, ss_max,
+                        T_src);
             }
             ggml_backend_tensor_set(src_t, src_stft.data(), 0, src_stft.size() * sizeof(float));
         }
@@ -3862,7 +3872,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
 
     // Read conv_pre diagnostic
     ggml_tensor* cpre_out = ggml_graph_get_tensor(gf, "voc_conv_pre");
-    if (cpre_out && c->verbosity >= 1) {
+    if (cpre_out && c->verbosity >= 2) {
         size_t nb = ggml_nbytes(cpre_out);
         std::vector<float> cpre_data(nb / sizeof(float));
         ggml_backend_tensor_get(cpre_out, cpre_data.data(), 0, nb);
@@ -3872,10 +3882,8 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
         rms = std::sqrt(rms / cpre_data.size());
         int T_cpre = (int)cpre_out->ne[0];
         // Read (t=0, c=0..4): ggml stores as ne[0]=T, ne[1]=C → data[c * T + t]
-        fprintf(stderr,
-                "s3gen: conv_pre ne=(%d,%d) rms=%.3f (t=0,c=0..4)=[%.3f %.3f %.3f %.3f %.3f] (ref: rms=5.50, [0.204 "
-                "1.674 1.600 3.275 1.361])\n",
-                T_cpre, (int)cpre_out->ne[1], rms, cpre_data[0 * T_cpre + 0], cpre_data[1 * T_cpre + 0],
+        fprintf(stderr, "s3gen: conv_pre ne=(%d,%d) rms=%.3f (t=0,c=0..4)=[%.3f %.3f %.3f %.3f %.3f]\n", T_cpre,
+                (int)cpre_out->ne[1], rms, cpre_data[0 * T_cpre + 0], cpre_data[1 * T_cpre + 0],
                 cpre_data[2 * T_cpre + 0], cpre_data[3 * T_cpre + 0], cpre_data[4 * T_cpre + 0]);
     }
 
@@ -3891,7 +3899,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
     ggml_backend_tensor_get(stft_out, stft_data.data(), 0, ggml_nbytes(stft_out));
 
     // Diagnostic: check STFT output statistics
-    if (c->verbosity >= 1) {
+    if (c->verbosity >= 2) {
         float stft_rms = 0, stft_max = 0, stft_min = 1e30f;
         for (size_t i = 0; i < stft_data.size(); i++) {
             stft_rms += stft_data[i] * stft_data[i];
@@ -3901,8 +3909,7 @@ static std::vector<float> hift_vocoder_cpu(chatterbox_s3gen_context* c,
                 stft_min = stft_data[i];
         }
         stft_rms = std::sqrt(stft_rms / stft_data.size());
-        fprintf(stderr, "s3gen: STFT values range=[%.3f, %.3f] rms=%.4f (ref: [-1.1, 1.7])\n", stft_min, stft_max,
-                stft_rms);
+        fprintf(stderr, "s3gen: STFT values range=[%.3f, %.3f] rms=%.4f\n", stft_min, stft_max, stft_rms);
         // Show first frame's 18 channels: data[ch * T_stft + 0]
         fprintf(stderr, "s3gen: STFT frame[0]: ");
         for (int ch = 0; ch < C_stft && ch < 18; ch++)
@@ -4035,11 +4042,9 @@ static bool chatterbox_s3gen_compute_gen_mel(struct chatterbox_s3gen_context* ct
         for (auto v : h)
             enc_rms += v * v;
         enc_rms = std::sqrt(enc_rms / h.size());
-        fprintf(stderr, "s3gen: encoder_out rms=%.4f (ref: 0.4602)\n", enc_rms);
-        fprintf(stderr,
-                "s3gen: spk_proj first 5: [%.4f %.4f %.4f %.4f %.4f] (ref: [0.0964 0.0206 0.0434 -0.0960 "
-                "0.2453])\n",
-                spk_proj[0], spk_proj[1], spk_proj[2], spk_proj[3], spk_proj[4]);
+        fprintf(stderr, "s3gen: encoder_out rms=%.4f\n", enc_rms);
+        fprintf(stderr, "s3gen: spk_proj first 5: [%.4f %.4f %.4f %.4f %.4f]\n", spk_proj[0], spk_proj[1], spk_proj[2],
+                spk_proj[3], spk_proj[4]);
     }
 
     // 4. CFM Euler solver: noise → mel

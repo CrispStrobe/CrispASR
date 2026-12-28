@@ -98,7 +98,7 @@ These are not tied to a single backend.
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
 | `CRISPASR_PACKED_LSTM=0` | CPU only: the LSTMs of AudioSeal, BananaMind and Kokoro as graph nodes for every step instead of the one operation of `core/cpu_lstm.h`. |
 | `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN, position convolution) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts, IndexTTS's vocoder, Pocket TTS's Mimi codec, Kyutai STT's Mimi encoder, AudioSeal, SNAC (Orpheus, Mini-Omni2), Qwen3-TTS's codec, ACE-Step's audio decoder, TitaNet and WeSpeaker as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. CAM++, the speaker encoder of Chatterbox, CosyVoice 3, Confucius4-TTS, FireRedTTS 3 and dots.tts, as plain loops. |
-| `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
+| `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind and in the audio decoders of Dia, Parler, Zonos, OmniVoice, Irodori and Sidon; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
@@ -1289,6 +1289,10 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   many seconds into equal overlapping windows whose logit grids are stitched
   and decoded once (default `7`; `0` = never split). The official pipeline
   degrades on long unsplit input the same way, so keep it on.
+- `CRISPASR_OMNIASR_ONE_SCRIPT` — CTC models: `0` = take the best token of each
+  frame, whatever its script. By default a text has one script, besides Latin,
+  which the audio and `-l` decide; without that the models drop words or
+  change script.
 - `CRISPASR_OMNIASR_DUMP_DIR`
 - `CRISPASR_OMNIASR_KEEP_F16_HEAD`
 - `CRISPASR_OMNIASR_KEEP_F16_TAIL`
@@ -1402,7 +1406,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   `off` disables proactive routing but cannot disable the encoder's
   physical-memory allocation guard.
 - `CRISPASR_PARAKEET_PIPELINE`
-- `CRISPASR_PARAKEET_QUANT_ALL`
+- `CRISPASR_PARAKEET_QUANT_ALL` — `1` = quantize the joint and the embedding
+  too. By default RNN-T models keep them at source precision and TDT models at
+  8 bits.
 - `CRISPASR_PARAKEET_SIMULATE_ENCODE_OOM`
 - `CRISPASR_PARAKEET_STREAM_CHUNK`
 - `CRISPASR_PARAKEET_STREAM_OVERLAP`

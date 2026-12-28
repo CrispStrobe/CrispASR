@@ -806,6 +806,7 @@ struct parler_tts_context* parler_tts_init_from_file(const char* path_model, str
     // Permute DAC ConvTranspose1d weights for decomposed path
     ctx->dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
     ctx->dac_fc.cpu.n_threads = params.n_threads;
+    ctx->dac_fc.cpu.fast = true;
     if (!ctx->dac_fc.cpu.usable()) {
         const int n = 4; // DAC always has 4 decoder blocks
         std::vector<ggml_tensor*> srcs(n);
@@ -2290,6 +2291,11 @@ void parler_tts_set_n_threads(struct parler_tts_context* ctx, int n_threads) {
 void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperature) {
     if (ctx)
         ctx->params.temperature = temperature;
+}
+
+void parler_tts_set_max_audio_tokens(struct parler_tts_context* ctx, int n) {
+    if (ctx)
+        ctx->params.max_audio_tokens = n > 0 ? n : 0;
 }
 
 void parler_tts_set_language(struct parler_tts_context* ctx, const char* language) {

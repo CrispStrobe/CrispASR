@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
+from fixture_resources import missing_headroom
 from test_openvoice_cli_routing import function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,15 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def guard():
     if Path("/proc/meminfo").exists():
-        memory = dict(
-            line.split(":", 1)
-            for line in Path("/proc/meminfo").read_text().splitlines()
-        )
-        if int(
-            memory["MemAvailable"].split()[0]
-        ) * 1024 < 3 * 1024**3 or os.getloadavg()[0] > 2 * (os.cpu_count() or 1):
+        missing = missing_headroom()
+        if missing:
             raise RuntimeError(
-                "Insufficient resources before tiny duration fixture compile"
+                "Insufficient resources before tiny duration fixture compile: "
+                + missing
             )
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

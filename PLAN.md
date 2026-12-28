@@ -249,10 +249,23 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **WEB12 — Relaxed SIMD (P3).** Its fused multiply-add brings another fifth on this
   machine (25.8 to 21.4 GMAC/s in a bare kernel), but a module that contains it does not
   load in a browser without it, so it needs a second build.
-- [ ] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (P2).**
-  Transforming them in every call eats most of the gain there. Kept in memory they take 1.6 to
-  2.7 times the packed ones. Then try OpenVoice 2, F5-TTS, dots.tts, RVC, IndexTTS, TADA and the
-  DAC decoders, which read back with `CRISPASR_FAST_CONV=1` first.
+- [x] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (done
+  2026-12-28, branch `claude/lucid-gates-0j00hn`).** Kokoro, FastPitch and MeloTTS 1.1 to 1.3 times as fast with
+  46 to 78 MB more; numbers in HISTORY.
+- [x] **CPU21 — The same convolutions in the DAC decoders (done 2026-12-28, same branch).** Dia, Parler, Zonos, OmniVoice,
+  Irodori and Sidon: the decoder up to 1.5 times as fast, read back; numbers in HISTORY.
+- [x] **TTS12 — Parler's Q4_K file spoke no words (done 2026-12-28, same branch).** Its decoder needs 8 bits;
+  `crispasr-quantize` keeps them now, and the published file and its model card are replaced. Numbers in HISTORY.
+- [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
+  broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
+  HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
+- [ ] **ASR01 — Run the published recognition files that nobody gets by default (P2, claimed 2026-12-28, same branch).** Done: 61 files up to
+  1.3 GB that speak English and 82 for 20 other languages; see HISTORY for what was broken. Left: files over 1.3 GB; new Q4_K files on
+  Hugging Face for `stt-uz-fastconformer-hybrid-ctc-large`, `parakeet-tdt-0.6b-ja` and `parakeet-ctc-1.1b-ja`.
+- [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
+  dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
+  only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.
+  `CRISPASR_FAST_CONV=1` turns them on.
 - [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
   failed in Chromium for every transcription, and only Node tested it. Now
   `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.

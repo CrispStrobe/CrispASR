@@ -213,6 +213,140 @@ the two went to the CPU and back. Widths 8, 16 and 31 are now compiled as well. 
 for the new widths; X-ASR zh-en F16 puts all 76 of its `SSM_CONV` nodes on the GPU (none on the CPU) and its
 transcripts equal the CPU's on an 11 s and a 66 s clip.
 
+## 2026-12-28 — Czech, Ukrainian and Uzbek recognition; Japanese Parakeet in 4 bits
+
+Found by running 82 published Q4_K and Q8_0 files for 20 languages on four recordings of FLEURS each.
+
+- **wav2vec2 for Czech and Ukrainian** wrote "[PAD]k[PAD]ů[PAD]r[PAD]a" in every file. The converter gave 0 as the CTC blank, but these
+  two have it at 43 and 2. The program takes it from the vocabulary now (`wav2vec2_blank_id`), so the published files work as they are.
+  They are also the default aligners for the two languages: the first word of a Czech recording starts at 0.52 s now, not at 0.
+- **Q4_K kept too little of the output layers** in three models. The quantizer leaves CTC heads and TDT joints at 8 bits now, for 2.5 MB at
+  most in these. Wrong characters, 12 recordings:
+
+| Q4_K | before | now | Q8_0 |
+|---|---:|---:|---:|
+| `stt-uz-fastconformer-hybrid-ctc-large` (the default file) | 35.5 % | 9.8 % | 7.6 % |
+| `parakeet-tdt-0.6b-ja` (repeated without end) | 133.6 % | 6.2 % | 5.9 % |
+| `parakeet-ctc-1.1b-ja` | 30.5 % | 22.4 % | 20.2 % |
+
+  The other 15 languages of the FastConformer family and Parakeet TDT 0.6B v3 are as good either way, their files can stay.
+- The rest of the 82 files is as good in Q4_K as in Q8_0, or a few points behind (Moonshine Tiny German 9.4 against 5.8 %, FastConformer
+  Ukrainian 15.0 against 11.8 %, Audar Flash 6.3 against 4.2 %).
+
+## 2026-12-28 — OmniASR CTC 300M: sentences that went missing between two scripts
+
+Found by running the 61 published recognition files up to 1.3 GB that speak English and are not the default of their backend on
+`samples/jfk.wav` (22 words, the program picks the backend). 51 return every word, 7 have one or two errors, as other files of the same
+model do or as expected at that size; the two of OmniASR CTC 300M v2 lost 16 words, and so did the default file. Fun-ASR MLT Nano Q4_K
+repeats "your country can do for you" (4 words); its default is F16.
+
+- **Cause.** The original model does the same. Its 10,288 tokens are letters of all scripts, and it gets no language. In quieter parts
+  it wavers: a frame gives "m" and the Arabic letter for m a fifth each, and the blank wins with a third.
+- **Now** a frame has a letter if that is likelier than none, and gets the best one of the script of the text, or a Latin one. The letters
+  the model is sure of choose the script, and `-l` does unless hardly a letter is in its script (`core/ctc_script.h`).
+  `CRISPASR_OMNIASR_ONE_SCRIPT=0` brings the old way back.
+- **The bindings** gave such a model the whole recording, only the command line cut it into windows of 7 s: from Python the text of
+  jfk.wav was one Arabic letter. The windows are in the library now.
+
+Wrong characters, Q4_K, 12 recordings of FLEURS for each language:
+
+| | before | now | with `-l` |
+|---|---:|---:|---:|
+| Hindi | 15.1 % | 14.2 % | 8.6 % |
+| English, German, Russian, Arabic | 7.9, 6.7, 8.5, 6.5 % | 7.7, 6.6, 8.5, 6.5 % | the same |
+| Japanese, Greek, Korean | 26.8, 10.8, 13.5 % | 27.3, 10.9, 13.7 % | the same |
+
+OmniASR CTC 1B v2 changes by 0.1 points at most in English, Hindi, Arabic and Korean. In jfk.wav the 300M model now has all the words, but
+not their spelling ("yor country", "dofor yo"): the 1B model is the better choice where 500 MB more do not matter.
+
+## 2026-12-28 — Kartoffelbox got its German in lower case; Pocket TTS without a voice made noise
+
+Found by reading back published speech models that are not the automatic default of their backend.
+
+- **Kartoffelbox, Chatterbox Turbo and Nano with `-l`.** A language switched on the text preparation of the multilingual model:
+  lower case, accents split off ("Können" became "ko" + dots + "nnen"). These models have no language tokens and were trained on text
+  as it is written. `-l de` is what docs/tts.md advises for Kartoffelbox, and some takes were English babble. The language is
+  ignored now where the tokenizer has no language tokens, and the punctuation follows `tts_turbo.py` (";", "..." and " - " stay).
+  Read back with Whisper small, 3 seeds:
+
+  | | before | now |
+  |---|---:|---:|
+  | Kartoffelbox Q8_0, 306 words | 102 wrong | 31 wrong |
+  | Chatterbox Turbo Q4_K, 330 words | 0 | 2 |
+  | Chatterbox Nano Q8_0, 330 words | 1 | 1 |
+
+  The Finnish Nano was spared on the command line, not in the bindings.
+- **Pocket TTS without a voice** wrote seconds of noise and reported success. The default voice `samples/jfk.wav` is found only in the
+  source folder. Synthesis now fails and says what is missing. The "novc" files have no voice encoder and take only prepared voices.
+- **MSVC** did not compile the kept weights of the fast convolutions (constants of a generic lambda in a lambda within it).
+- Read back without a finding (three sentences each): Bark small, FastPitch, Chatterbox, Chatterbox V3, OuteTTS, Pocket TTS English,
+  MioTTS and LFM2-Audio JP in Q4_K, OuteTTS in Q5_K, Finnish Nano in Q8_0, 0 to 2 errors; MOSS VoiceGenerator Q4_K with one sentence.
+  Dia Q8_0 has 2 errors in 138 words with texts of more than 100 characters, Q4_K 1. Below that length, where the program
+  warns, Q8_0 lost 10 of 33 words, in one take each.
+- **Dia and Chatterbox** no longer print, for every text, figures to compare with one test sentence of the original model. They are
+  behind `DIA_DUMP_DIR` and verbosity 2. Chatterbox' vocoder takes the sines of its two short Fourier transforms from a table: the same
+  samples, some 50 ms less for 7 s of audio.
+
+## 2026-12-28 — Parler in 4 bits spoke no words; a length limit no longer cuts off the AI notice
+
+- **Parler Q4_K.** The published file makes 30 s of noise for every text, with packed and plain weights alike. The speech decoder
+  is what cannot take 4 bits. Read back with Whisper small, 18 clips, 330 words:
+
+  | decoder (voice description encoder in 4 bits, codec F16) | file | errors |
+  |---|---:|---:|
+  | Q8_0 throughout, for comparison | 1027 MB | 7 |
+  | 8 bits | 856 MB | 9 |
+  | tables and heads 8 bits, blocks Q6_K | 759 MB | 15, one take ended in mid-sentence |
+  | tables and heads 8 bits, blocks Q4_K | 655 MB | 1 of 4 takes empty |
+
+  `crispasr-quantize` keeps the decoder at 8 bits now, whatever smaller type is asked for; `--tensor-type` still wins.
+  The file on Hugging Face was replaced on the same day.
+- **`--tts-max-speech-tokens`.** docs/tts.md advised it, but only the server had it (`max_speech_tokens`). It is on the command line now,
+  for Chatterbox, MOSS-TTS, MOSS-TTS-Local and, new, Parler.
+- **The spoken AI notice** was made with the caller's length limits: a cap of a second cut it off, and `--tts-duration` squeezed
+  it into the length of the text. It ignores them now. Chatterbox in a server also kept the cap of one request for all later ones.
+- **`tools/tts_asr_roundtrip.py`** counted sentences as missing that were there: Whisper small at times wrote down the notice
+  and stopped. The notice is cut off before the clip is read back; Parler Q8_0 has 7 errors in 330 words that way, not 22.
+
+## 2026-12-28 — The audio decoders of Dia, Parler, Zonos, OmniVoice, Irodori and Sidon: long convolutions with fewer multiplications
+
+The scheme of `core/cpu_fast_conv1d.h` (next entry) is now on in six more decoders, on CPUs outside the browser with kept weights.
+AVX-512, 4 threads unless noted, one or two runs each:
+
+| | plain -> fast | largest difference of a sample (16 bits) |
+|---|---:|---:|
+| Dia Q4_K, audio decoder, 2 threads | 7.8 -> 5.3 s | 1 |
+| Parler, audio decoder, 60 s of audio, 2 threads | 43.6 -> 30.3 s | 4 |
+| Zonos, audio decoder, 5.6 s of audio | 2.3–2.5 -> 1.6–1.7 s | 1 |
+| Irodori Q4_K, whole program | 9.2 -> 7.3 s | 1 |
+| Sidon Q4_K, whole program | 3.2 -> 2.6 s | 1 |
+| OmniVoice Q4_K, whole program | 11.1 -> 11.5 s (noise) | 2 |
+
+- Sidon takes 764 instead of 709 MB, Zonos 2023 instead of 1968. The memory of the others was not measured.
+- Read back with Whisper small, plain and fast the same: Dia 0 errors in 110 words, OmniVoice 0 in 110, Parler Q8_0 2 in 110,
+  Zonos Q4_K 4 in 110, Irodori 1 in 75 Japanese characters. Sidon's restored recording reads back word for word.
+- Parler's layers have F16 biases, which kept them out of the scheme; they are converted now.
+- Tried and left off: TADA (no gain) and dots.tts (vocoder 3.2 -> 2.9 s for 140 MB more).
+
+## 2026-12-28 — Vocoders outside the browser: the long convolutions keep their transformed weights
+
+`core/cpu_fast_conv1d.h` transformed the weights in every call, which cost most of the gain outside the browser. Now they are
+transformed once, on all threads, and kept (`FastWeights`); the bits are the same. One layer alone is 1.1 to 2.4 times as fast as
+the plain tiles, with AVX2 and AVX-512. Whole program, one sentence of 10 s, AVX-512, best of two or three:
+
+| | 1 thread | 4 threads (2 cores) | memory, 4 threads |
+|---|---:|---:|---:|
+| Kokoro Q8_0 | 5.5 -> 4.6 s | 2.0 -> 1.5 s | 583 -> 661 MB |
+| FastPitch Q8_0 | 7.9 -> 6.8 s | 2.7 -> 2.3 s | 521 -> 595 MB |
+| MeloTTS F16 | 8.3 -> 7.2 s | 3.3 -> 3.0 s | 802 -> 875 MB |
+
+- KittenTTS and SpeechT5 gain 4 to 9 %, Piper and BananaMind nothing measurable; they take 12 to 39 MB more.
+- Only inputs of 2000 frames or more use it. The weights take memory for each weight but save time for each weight and frame: the
+  text layers of Piper and MeloTTS took 57 and 212 MB for next to nothing.
+- Read back with Whisper base, plain and fast: the same number of errors in 110 words for each of the seven models. The samples
+  differ by 1 to 4 steps of 16 bits, those of SpeechT5 by up to 15.
+- The browser still transforms the weights in every call, because memory is scarce there. Not measured: Arm.
+
 ## 2026-12-28 — Haas-ja: the whole decoder on CUDA; the timing line says where each part ran (#800)
 
 ggml's CUDA `SSM_CONV` launched blocks of 128 channels and required the channel count to be a multiple of 128.
@@ -226,6 +360,7 @@ The timing line (`CRISPASR_PARAKEET_DECODE_TIMING=1`) printed `scalar` and `enc_
 its graphs ran; it now says `kda ggml, joint ggml` and `backend`. A failed KDA build names the backend and the
 rejected shape. On the reporter's 834 s clip the loop and graph decoders differ only inside stretches of
 non-Japanese speech that both render as nonsense: near-ties, not a fault.
+
 
 ## 2026-12-28 — ggml on x86 takes numbers below 1.2e-38 for zero: CosyVoice 3 a quarter faster
 

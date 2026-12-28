@@ -77,3 +77,23 @@ TEST_CASE("wav2vec2: emission record structure", "[unit][wav2vec2]") {
     REQUIRE(em.frame_end == 9);
     REQUIRE(em.prob == Catch::Approx(0.985f));
 }
+
+TEST_CASE("wav2vec2: the CTC blank is the pad token of the vocabulary", "[unit][wav2vec2]") {
+    REQUIRE(wav2vec2_blank_id({"<pad>", "<s>", "</s>", "<unk>", "|", "a"}, 0) == 0);
+    REQUIRE(wav2vec2_blank_id({"|", "a", "b", "[UNK]", "[PAD]"}, 0) == 4);
+    REQUIRE(wav2vec2_blank_id({"a", "b"}, 1) == 1); // no pad token: as stored
+
+    wav2vec2_model m;
+    m.vocab = {"|", "a", "b", "[UNK]", "[PAD]"};
+    m.hparams.vocab_size = (uint32_t)m.vocab.size();
+    m.hparams.pad_token_id = (uint32_t)wav2vec2_blank_id(m.vocab, 0);
+    const std::vector<int> path = {4, 1, 4, 1, 1, 0, 3, 4, 2}; // blank a blank a a | [UNK] blank b
+    std::vector<float> logits(path.size() * m.vocab.size(), 0.0f);
+    for (size_t t = 0; t < path.size(); t++)
+        logits[t * m.vocab.size() + path[t]] = 9.0f;
+    REQUIRE(wav2vec2_greedy_decode(m, logits.data(), (int)path.size()) == "aa b");
+    std::string text;
+    for (const auto& token : wav2vec2_greedy_decode_with_probs(m, logits.data(), (int)path.size()))
+        text += token.text;
+    REQUIRE(text == "aa b");
+}

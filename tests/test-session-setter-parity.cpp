@@ -91,9 +91,10 @@ TEST_CASE("issue #360: the max sibling stays on every wrapper too", "[setter-par
     }
 }
 
-TEST_CASE("issue #360: the CLI and the server can both set the floor", "[setter-parity]") {
+TEST_CASE("issue #360: the CLI and the server can both set the floor and the cap", "[setter-parity]") {
     const std::string cli = slurp("examples/cli/cli.cpp");
     REQUIRE(cli.find("--tts-min-speech-tokens") != std::string::npos);
+    REQUIRE(cli.find("--tts-max-speech-tokens") != std::string::npos);
     const std::string srv = slurp("examples/cli/crispasr_server.cpp");
     REQUIRE(srv.find("min_speech_tokens") != std::string::npos);
 }

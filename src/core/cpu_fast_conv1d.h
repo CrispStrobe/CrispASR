@@ -15,10 +15,12 @@
 // The points tan(pi * i / N) keep the rounding small: measured 2 to 7 times that of the plain sum, a relative 1e-6.
 // Not the bits of the plain convolution, but the same with any number of threads.
 //
-// The weights are transformed in every call and no copy stays.
+// The transformed weights are kept (FastWeights), except in the browser, where memory is scarce: there every call
+// transforms them.
 #pragma once
 
 #include "core/cpu_packed_conv1d.h"
+#include "core/parallel_for.h"
 #include "core/thread_object.h"
 #include "ggml.h"
 
@@ -223,14 +225,59 @@ inline int fast_group(Isa isa) {
     }
 }
 
+constexpr int kFastStrip = 16; // input channels whose weights are transformed together, within the first cache
+
+// Floats of scratch that transform_group() needs
+inline size_t fast_weights_scratch(int K, int R, int C_in, int width) {
+    return (size_t)width * C_in * K + (size_t)((K + R - 1) / R) * R * kFastStrip * width;
+}
+
+// The weights of output channels [o, o + n) at every point, to product[point]. Those have the shape already.
 template <int M, int R>
-inline void run_fast(const float* x, int T, int C_in, const ggml_tensor* w, const float* bias, int left, int dilation,
-                     float* y, int ith, int nth) {
+inline void transform_group(Isa isa, const ggml_tensor* w, int o, int n, PackedConv1d* product, float* rows) {
+    constexpr int N = FastTransform<M, R>::N, strip = kFastStrip;
+    const auto& kernel_transform = FastTransform<M, R>::get().kernel;
+    const int K = (int)w->ne[0], C_in = (int)w->ne[1], pieces = (K + R - 1) / R, width = product[0].width;
+    const size_t c_in = (size_t)C_in, n_taps = (size_t)pieces * R * strip * width;
+    float* const taps = rows + width * c_in * K;
+    for (int b = 0; b * width < n; b++) {
+        const int first = o + b * width, lanes = std::min(width, n - b * width);
+        const float* weights = (const float*)w->data + first * c_in * K;
+        if (w->type == GGML_TYPE_F16) {
+            ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data + first * c_in * K, rows, lanes * c_in * K);
+            weights = rows;
+        }
+        std::fill(taps, taps + n_taps, 0.0f);
+        for (int i0 = 0; i0 < C_in; i0 += strip) {
+            const int count = std::min(strip, C_in - i0);
+            for (int i = 0; i < count; i++)
+                for (int lane = 0; lane < lanes; lane++) {
+                    const float* kernel = weights + (lane * c_in + i0 + i) * K;
+                    for (int k = 0; k < K; k++)
+                        taps[(k * strip + i) * width + lane] = kernel[k];
+                }
+            for (int piece = 0; piece < pieces; piece++) {
+                const float* from[R];
+                float* to[N];
+                for (int k = 0; k < R; k++)
+                    from[k] = taps + (piece * R + k) * strip * width;
+                for (int p = 0; p < N; p++)
+                    to[p] = product[p].weights.data() + (((size_t)b * pieces + piece) * c_in + i0) * width;
+                to_points<N, R>(isa, kernel_transform, from, to, count * width);
+            }
+        }
+    }
+}
+
+template <int M, int R>
+inline void run_fast(const float* x, int T, const ggml_tensor* w, const PackedConv1d* kept, const float* bias, int left,
+                     int dilation, float* y, int ith, int nth) {
     using Transform = FastTransform<M, R>;
     constexpr int N = Transform::N;
     const Transform& transform = Transform::get();
     const Isa isa = conv_isa();
-    const int K = (int)w->ne[0], C_out = (int)w->ne[2], pieces = (K + R - 1) / R, group = fast_group(isa);
+    const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], pieces = (K + R - 1) / R;
+    const int group = fast_group(isa);
     const size_t c_in = (size_t)C_in;
     // Rows of blocks: row b * dilation + phase begins at frame (b * M) * dilation + phase.
     const int step = M * dilation, units = (T + step - 1) / step;
@@ -241,23 +288,21 @@ inline void run_fast(const float* x, int T, int C_in, const ggml_tensor* w, cons
 
     const int most = std::min(chunk, last_unit - first_unit), most_rows = (most + pieces - 1) * dilation;
     const int width = isa_width(resolve_isa(isa, group));
-    constexpr int strip = 16;    // input channels whose weights are transformed together, within the first cache
     constexpr size_t apart = 80; // floats that keep the values of two points off the same cache sets
     const size_t most_in = most_rows * c_in + apart, most_out = (size_t)most * dilation * group + apart;
-    const size_t n_rows = width * c_in * K, n_taps = (size_t)pieces * R * strip * width;
+    const size_t n_weights = kept ? 0 : fast_weights_scratch(K, R, C_in, width);
     // Kept by the thread: new pages for every call would cost as much as the transforms.
     static thread_local core_tls::object<std::vector<float>> scratch_object;
     std::vector<float>& scratch = *scratch_object;
-    scratch.resize(std::max(scratch.size(), N * (most_in + most_out) + n_rows + n_taps));
+    scratch.resize(std::max(scratch.size(), N * (most_in + most_out) + n_weights));
     float* const in = scratch.data();
     float* const out = in + N * most_in;
     float* const rows = out + N * most_out;
-    float* const taps = rows + n_rows;
     const std::vector<float> zeros((size_t)std::max(C_in, group), 0.0f);
-    PackedConv1d product[N];
-    for (PackedConv1d& p : product) { // their weights are written below, before every use
-        p.shape(nullptr, pieces, C_in, group, dilation, 0);
-        p.use_fused();
+    PackedConv1d own[N];
+    for (int p = 0; p < N && !kept; p++) { // their weights are written below, before every use
+        own[p].shape(nullptr, pieces, C_in, group, dilation, 0);
+        own[p].use_fused();
     }
 
     for (int unit = first_unit; unit < last_unit; unit += chunk) {
@@ -277,33 +322,9 @@ inline void run_fast(const float* x, int T, int C_in, const ggml_tensor* w, cons
         for (int o = 0; o < C_out; o += group) {
             const int n = std::min(group, C_out - o);
             const int lanes_used = (n + width - 1) / width; // vectors of channels
-            for (int b = 0; b < lanes_used; b++) {
-                const int first = o + b * width, lanes = std::min(width, C_out - first);
-                const float* weights = (const float*)w->data + first * c_in * K;
-                if (w->type == GGML_TYPE_F16) {
-                    ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data + first * c_in * K, rows, lanes * c_in * K);
-                    weights = rows;
-                }
-                std::fill(taps, taps + n_taps, 0.0f);
-                for (int i0 = 0; i0 < C_in; i0 += strip) {
-                    const int count = std::min(strip, C_in - i0);
-                    for (int i = 0; i < count; i++)
-                        for (int lane = 0; lane < lanes; lane++) {
-                            const float* kernel = weights + (lane * c_in + i0 + i) * K;
-                            for (int k = 0; k < K; k++)
-                                taps[(k * strip + i) * width + lane] = kernel[k];
-                        }
-                    for (int piece = 0; piece < pieces; piece++) {
-                        const float* from[R];
-                        float* to[N];
-                        for (int k = 0; k < R; k++)
-                            from[k] = taps + (piece * R + k) * strip * width;
-                        for (int p = 0; p < N; p++)
-                            to[p] = product[p].weights.data() + (((size_t)b * pieces + piece) * c_in + i0) * width;
-                        to_points<N, R>(isa, transform.kernel, from, to, count * width);
-                    }
-                }
-            }
+            const PackedConv1d* const product = kept ? kept + o / group * N : own;
+            if (!kept)
+                transform_group<M, R>(isa, w, o, n, own, rows);
             for (int p = 0; p < N; p++)
                 product[p].run_blocks(in + p * most_in, out + p * most_out, rows_in, 0, rows_out, 0, lanes_used);
             for (int row = 0; row < rows_out; row++) {
@@ -324,10 +345,11 @@ inline void run_fast(const float* x, int T, int C_in, const ggml_tensor* w, cons
 
 } // namespace detail
 
-// Whether conv1d_fast() is worth it, measured with 32 to 512 channels, 300 to 5000 frames and one thread. In the browser
-// the plain convolution unpacks its weights in every call as well, and this one is 1.1 to 2.3 times as fast. Elsewhere
-// the plain one keeps them packed: up to 1.6 times with AVX2 and 1.3 times with AVX-512, whose products are fast against
-// the transforms. NEON follows AVX2, unmeasured.
+// Whether conv1d_fast() is worth it, measured with 32 to 512 channels, 300 to 5000 frames and one thread. With kept
+// weights it is 1.1 to 2.4 times as fast within these limits, with AVX2 and AVX-512 (NEON follows AVX2, unmeasured).
+// They take memory for each weight but save time for each weight and frame, so inputs of few frames, as in the text
+// parts of a model, stay with the plain convolution: below 2000 frames a megabyte would save less than 3 ms.
+// In the browser, where both ways prepare their weights in every call, it is 1.1 to 2.3 times as fast.
 inline bool fast_conv1d_pays(int kernel, int C_in, int C_out, int dilation, int64_t frames) {
     if (kernel < 3 || kernel > 12 || C_out < 16 || frames < 96 * (int64_t)dilation)
         return false;
@@ -335,23 +357,72 @@ inline bool fast_conv1d_pays(int kernel, int C_in, int C_out, int dilation, int6
     case Isa::wasm:
         return kernel * C_in >= 160;
     case Isa::avx512f:
-        return C_in >= 256 && C_in * frames >= 1000000;
+        return frames >= 2000 && (C_in >= 128 || kernel * C_in >= 640);
     default:
-        return kernel * C_in >= 768 && frames >= 300;
+        return frames >= 2000 && (C_in >= 128 || kernel * C_in >= 448);
     }
 }
 
-// Conv1d with stride 1 of x [T][C_in] by w, ne = (K, C_in, C_out) in F16 or F32, and `left` zeros in front: as many
-// frames out as in, y [T][C_out]. Part `ith` of `nth`. Any kernel up to 12 taps.
-inline void conv1d_fast(const float* x, int T, const ggml_tensor* w, const float* bias, int left, int dilation,
-                        float* y, int ith, int nth) {
-    const int K = (int)w->ne[0], C_in = (int)w->ne[1];
+namespace detail {
+// f(FastScheme<M, R>) with the scheme for a kernel of K taps
+template <int M_, int R_> struct FastScheme {
+    static constexpr int M = M_, R = R_;
+};
+template <class F> inline void with_fast_scheme(int K, F&& f) {
     if (K <= 3)
-        detail::run_fast<6, 3>(x, T, C_in, w, bias, left, dilation, y, ith, nth);
+        f(FastScheme<6, 3>{});
     else if (K == 7)
-        detail::run_fast<5, 7>(x, T, C_in, w, bias, left, dilation, y, ith, nth);
+        f(FastScheme<5, 7>{});
     else
-        detail::run_fast<6, 6>(x, T, C_in, w, bias, left, dilation, y, ith, nth);
+        f(FastScheme<6, 6>{});
+}
+
+// The products of FastWeights. A function template, since MSVC takes no constants of a generic lambda as template
+// arguments in a lambda within it.
+template <int M, int R>
+void transform_weights(const ggml_tensor* w, int dilation, int n_threads, std::vector<PackedConv1d>& products) {
+    constexpr int N = M + R - 1;
+    const Isa isa = conv_isa();
+    const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], group = fast_group(isa);
+    const int groups = (C_out + group - 1) / group, width = isa_width(resolve_isa(isa, group));
+    products.resize((size_t)groups * N);
+    core_parallel::for_each_chunk_work(groups, n_threads, (uint64_t)K * C_in * group, 1 << 14, [&](int begin, int end) {
+        std::vector<float> scratch(fast_weights_scratch(K, R, C_in, width));
+        for (int g = begin; g < end; g++) {
+            const int n = std::min(group, C_out - g * group);
+            for (int p = 0; p < N; p++) {
+                PackedConv1d& c = products[(size_t)g * N + p];
+                c.shape(nullptr, (K + R - 1) / R, C_in, (n + width - 1) / width * width, dilation, 0, isa);
+                c.output_stride = group;
+                c.use_fused();
+            }
+            transform_group<M, R>(isa, w, g * group, n, &products[(size_t)g * N], scratch.data());
+        }
+    });
+}
+} // namespace detail
+
+// Transformed weights to keep, 1.6 to 2.7 times as large as the plain ones in F32.
+struct FastWeights {
+    std::vector<PackedConv1d> products; // [group of output channels][point]
+
+    // w: ne = (K, C_in, C_out) in F16 or F32
+    FastWeights(const ggml_tensor* w, int dilation, int n_threads) {
+        detail::with_fast_scheme((int)w->ne[0], [&](auto scheme) {
+            detail::transform_weights<decltype(scheme)::M, decltype(scheme)::R>(w, dilation, n_threads, products);
+        });
+    }
+};
+
+// Conv1d with stride 1 of x [T][C_in] by w, ne = (K, C_in, C_out) in F16 or F32, and `left` zeros in front: as many
+// frames out as in, y [T][C_out]. Part `ith` of `nth`. Any kernel up to 12 taps. `kept`: of the same w and dilation;
+// without it the weights are transformed in every call. The bits are the same.
+inline void conv1d_fast(const float* x, int T, const ggml_tensor* w, const float* bias, int left, int dilation,
+                        float* y, int ith, int nth, const FastWeights* kept = nullptr) {
+    detail::with_fast_scheme((int)w->ne[0], [&](auto scheme) {
+        detail::run_fast<decltype(scheme)::M, decltype(scheme)::R>(x, T, w, kept ? kept->products.data() : nullptr,
+                                                                   bias, left, dilation, y, ith, nth);
+    });
 }
 
 } // namespace core_cpu_conv1d

@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from fixture_resources import missing_headroom
+
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = ROOT / "examples/cli/crispasr_run.cpp"
@@ -20,15 +22,9 @@ def assert_headroom():
         raise unittest.SkipTest(
             "Guarded compile fixture requires Linux memory telemetry"
         )
-    available_kib = next(
-        int(line.split()[1])
-        for line in Path("/proc/meminfo").read_text().splitlines()
-        if line.startswith("MemAvailable:")
-    )
-    if available_kib < 3 * 1024**2 or os.getloadavg()[0] > 2 * (os.cpu_count() or 1):
-        raise unittest.SkipTest(
-            "Tiny C++ fixture needs at least 3 GiB available and CPU headroom"
-        )
+    missing = missing_headroom()
+    if missing:
+        raise unittest.SkipTest("No headroom for a tiny C++ fixture: " + missing)
 
 
 def source(path):

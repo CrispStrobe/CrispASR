@@ -32,12 +32,18 @@ Released under **Apache 2.0**.
 
 | File | Quant | Size | Notes |
 |---|---|---:|---|
-| `dia-1.6b-f16.gguf` | F16 | 3.0 GB | Main model — reference quality |
+| `dia-1.6b-f16.gguf` | F16 | 3.0 GB | Main model — reference quality, used by `-m auto` |
+| `dia-1.6b-q8_0.gguf` | Q8_0 | 1.6 GB | Main model, 2 errors in 138 words (see below) |
+| `dia-1.6b-q4_k.gguf` | Q4_K | 0.9 GB | Main model, 1 error in 138 words (see below) |
 | `dac-44khz.gguf`    | —   | 104 MB | DAC codec — **required** companion (download both) |
 
-> Lower-bit quants (Q8_0 / Q4_K) are not published yet: Dia uses `scale=1.0`
-> attention (no `1/√d`), which is precision-sensitive, so quants need an
-> ASR-roundtrip check before release.
+You need one main model and the codec.
+
+> **How the smaller files were checked** (2026-12-28): two English texts of about 130 characters
+> with three seeds each, read back with Whisper small. The errors are two US spellings
+> ("neighbors") and one missing plural "s". Nobody has rated the sound by ear, and F16 was not part of
+> this test. Texts below about 100 characters are unreliable: with three shorter sentences
+> Q8_0 lost 10 of 33 words.
 
 ## Quick start
 
@@ -98,3 +104,11 @@ python models/convert-dia-to-gguf.py \
 
 - [nari-labs/dia](https://github.com/nari-labs/dia) — original model and inference code
 - [descript/descript-audio-codec](https://github.com/descriptinc/descript-audio-codec) — DAC codec
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [nari-labs/Dia-1.6B](https://huggingface.co/nari-labs/Dia-1.6B) — published by `nari-labs`.
+- **Upstream licence:** `apache-2.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF/GGML). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository. No training-content summary was found on the upstream model card at the time of writing; that documentation gap is upstream's and is not filled here.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.

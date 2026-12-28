@@ -118,8 +118,17 @@ def seconds(path):
         return f.getnframes() / f.getframerate()
 
 
-def with_silence(path):
-    """Copy of the clip for the recognizer, with silence around it; returns its path.
+def notice_seconds(log):
+    """Length of the spoken AI notice before the text, as the synthesis reports it, with most of the 0.3 s gap after it."""
+    m = re.search(r"disclaimer synthesized \((\d+) samples @ (\d+) Hz", log)
+    return int(m[1]) / int(m[2]) + 0.25 if m else 0.0
+
+
+def with_silence(path, skip=0.0):
+    """Copy of the clip for the recognizer, without its first `skip` seconds, with silence around it; returns its path.
+
+    Whisper small at times wrote down the AI notice of `notice_seconds()` and ended there: a whole
+    sentence counted as missing that it read without an error from a clip that began with it.
 
     Parakeet v3 is trained on recordings with some air. On clips that end with the last word it
     added an "and" or "said" that a second recognizer did not hear, in 6 of 24, and on one that
@@ -130,6 +139,7 @@ def with_silence(path):
         g.setparams(f.getparams())
         frame = f.getsampwidth() * f.getnchannels()
         zero = b"\x80" if f.getsampwidth() == 1 else b"\0"
+        f.setpos(min(int(skip * f.getframerate()), f.getnframes()))
         g.writeframes(zero * (f.getframerate() // 2 * frame) + f.readframes(f.getnframes())
                       + zero * (f.getframerate() * frame))
     return copy
@@ -219,7 +229,7 @@ def main():
                             print(f"{backend} {name}: synthesis failed\n{log[-1500:]}", file=sys.stderr)
                         else:
                             length = seconds(wav)
-                            copy = with_silence(wav)
+                            copy = with_silence(wav, notice_seconds(log))
                             cmd = base + ["--backend", asr, "-m", args.asr_model, "-f", copy, "-np"] + args.asr_arg
                             out, log, _ = run(cmd, dict(os.environ), args.timeout)
                             os.remove(copy)

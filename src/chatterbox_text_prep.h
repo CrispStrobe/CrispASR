@@ -51,7 +51,9 @@ inline void lowercase_ascii_inplace(std::string& s) {
     }
 }
 
-inline std::string normalize(std::string text, bool multilingual = false) {
+// multilingual: the text goes to the tokenizer with language tokens. turbo: punc_norm() of tts_turbo.py, which leaves
+// three replacements out.
+inline std::string normalize(std::string text, bool multilingual = false, bool turbo = false) {
     if (text.empty()) {
         return "You need to add some text for me to talk.";
     }
@@ -73,10 +75,12 @@ inline std::string normalize(std::string text, bool multilingual = false) {
     replace_all(text, "\xE3\x80\x80", " "); // ideographic space
 
     replace_all(text, "\xE2\x80\xA6", ", "); // ellipsis
-    replace_all(text, "...", ", ");
+    if (!turbo) {
+        replace_all(text, "...", ", ");
+        replace_all(text, " - ", ", ");
+        replace_all(text, ";", ", ");
+    }
     replace_all(text, ":", ",");
-    replace_all(text, " - ", ", ");
-    replace_all(text, ";", ", ");
     replace_all(text, " ,", ",");
     replace_all(text, "\xE2\x80\x94", "-");  // em dash
     replace_all(text, "\xE2\x80\x93", "-");  // en dash
@@ -92,6 +96,9 @@ inline std::string normalize(std::string text, bool multilingual = false) {
 
     if (!multilingual && text[0] >= 'a' && text[0] <= 'z') {
         text[0] = (char)(text[0] - 'a' + 'A');
+    } else if (!multilingual && text.size() > 1 && (unsigned char)text[0] == 0xC3 && (unsigned char)text[1] >= 0xA0 &&
+               (unsigned char)text[1] <= 0xBE && (unsigned char)text[1] != 0xB7) {
+        text[1] = (char)(text[1] - 0x20); // "über" -> "Über"
     }
     if (multilingual) {
         // Match upstream MTLTokenizer.preprocess_text: lowercase + NFKD

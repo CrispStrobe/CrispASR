@@ -2,7 +2,6 @@
 
 #include "crispasr_backend.h"
 #include "crispasr_backend_utils.h"
-#include "crispasr_ctc_stitch.h"
 #include "omniasr.h"
 #include "whisper_params.h"
 
@@ -13,14 +12,6 @@
 #include <string>
 #include <vector>
 #include "core/crispasr_env.h"
-
-// CTC split window (seconds). Measured 2026-09-27: the official fairseq2
-// pipeline and this port agree frame by frame (logits cos >= 0.99996 on
-// omniASR CTC 300M-v2 / 1B-v2 at 11 s and 33 s) and BOTH degrade on long
-// unsplit input - 300M-v2 already on 11 s jfk, 1B-v2 at 33 s. Across the window
-// A/B (0 / 7 / 15 / 30 s x jfk, jfk x2, jfk x3, 31 s speech) 7 s was the most
-// robust, so it stays the default.
-static constexpr float kCtcDefaultWindowSec = 7.0f;
 
 class OmniasrBackend : public CrispasrBackend {
 public:
@@ -70,72 +61,8 @@ public:
         if (!ctx_)
             return out;
 
-        // CTC variant: split long input into overlapping windows, stitch the
-        // per-window logit grids inside each overlap (at a frame both windows
-        // call blank, else the midpoint - crispasr_ctc_stitch.h), and CTC-decode the
-        // stitched grid ONCE. The old loop concatenated each window's TEXT —
-        // overlap words came out twice, and fixed 5 s steps left a tiny tail
-        // window (jfk 11 s -> 0-5, 4.5-9.5, 9-11 s) that decodes as garbage
-        // ("...Ask what you can do. كan do fo يu اoutي." on every device/quant;
-        // the regression's 0.25 WER gate was absorbing it). Windows are now
-        // equal-sized, so none is much shorter than the rest.
-        // CRISPASR_OMNIASR_CTC_CHUNK_SEC sets the window (0 = never split).
-        // The LLM variant handles its own segmentation internally.
-        const bool is_ctc = omniasr_is_ctc(ctx_);
         constexpr int SR = 16000;
-        float win_sec = kCtcDefaultWindowSec;
-        if (const char* e = crispasr_env::get("CRISPASR_OMNIASR_CTC_CHUNK_SEC"))
-            win_sec = (float)atof(e);
-        const int win = (int)(win_sec * SR);
-        if (is_ctc && win > 0 && n_samples > win) {
-            const int overlap = std::min(SR, win / 4);
-            const int n_chunks = (n_samples - overlap + (win - overlap) - 1) / (win - overlap);
-            const int step = (n_samples - overlap + n_chunks - 1) / n_chunks; // equal windows of step+overlap
-            std::vector<crispasr_ctc_stitch::Window> wins;
-            int V = 0;
-            for (int c = 0; c < n_chunks; c++) {
-                const int off = c * step;
-                const int end = (c == n_chunks - 1) ? n_samples : std::min(n_samples, off + step + overlap);
-                float* lg = nullptr;
-                int Vc = 0, T = 0;
-                char* t = omniasr_transcribe_with_logits(ctx_, samples + off, end - off, &lg, &Vc, &T);
-                free(t);
-                if (lg && Vc > 0 && T > 0 && (V == 0 || Vc == V)) {
-                    V = Vc;
-                    crispasr_ctc_stitch::Window w;
-                    w.off = off;
-                    w.end = end;
-                    w.T = T;
-                    w.lg.assign(lg, lg + (size_t)T * Vc);
-                    wins.push_back(std::move(w));
-                }
-                free(lg);
-            }
-            crispasr_ctc_logits stitched;
-            stitched.n_vocab = V;
-            stitched.data = crispasr_ctc_stitch::stitch(wins, V, /*blank_id=*/0, &stitched.n_frames);
-            if (stitched.n_frames == 0)
-                return out;
-            crispasr_segment seg;
-            seg.t0 = t_offset_cs;
-            seg.t1 = t_offset_cs + (int64_t)(n_samples * 100 / SR);
-            if (char* text =
-                    omniasr_ctc_decode_logits(ctx_, stitched.data.data(), stitched.n_vocab, stitched.n_frames)) {
-                seg.text = text;
-                free(text);
-            }
-            if (params.return_logits) {
-                stitched.normalization = "logits";
-                stitched.vocab.reserve((size_t)stitched.n_vocab);
-                for (int i = 0; i < stitched.n_vocab; i++)
-                    stitched.vocab.emplace_back(omniasr_token_text(ctx_, i));
-                last_logits_ = std::move(stitched);
-            }
-            if (!seg.text.empty())
-                out.push_back(std::move(seg));
-            return out;
-        }
-
+        omniasr_set_ctc_language(ctx_, params.language.c_str()); // "auto" is no code: the audio decides
         // LLM variant: capture per-token confidence. CTC variant returns
         // nullptr from the with_probs path — fall back to the plain entry.
         // Best-of-N: when temperature > 0 and best_of > 1, run N seeded
@@ -203,9 +130,9 @@ public:
             char* text = params.return_logits
                              ? omniasr_transcribe_with_logits(ctx_, samples, n_samples, &logits, &n_vocab, &n_frames)
                              : omniasr_transcribe(ctx_, samples, n_samples);
-            if (!text)
+            if (!text && !logits)
                 return out;
-            seg.text = text;
+            seg.text = text ? text : "";
             free(text);
             if (params.return_logits && logits && n_vocab > 0 && n_frames > 0) {
                 last_logits_.n_frames = n_frames;

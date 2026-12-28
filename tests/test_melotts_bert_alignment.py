@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
+from fixture_resources import missing_headroom
 from test_openvoice_cli_routing import function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,9 +35,9 @@ if (ROOT/'src/core/bert_words.h').exists():
 
 def execute(code):
     if Path('/proc/meminfo').exists():
-        memory = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
-        if int(memory['MemAvailable'].split()[0])*1024 < 3*1024**3 or os.getloadavg()[0] > 2*(os.cpu_count() or 1):
-            raise RuntimeError('Insufficient resources before conditioning fixture compile')
+        missing = missing_headroom()
+        if missing:
+            raise RuntimeError('Insufficient resources before conditioning fixture compile: ' + missing)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     with tempfile.TemporaryDirectory(prefix='melotts-conditioning-') as temp:
         root = Path(temp); (root/'probe.cpp').write_text(code)

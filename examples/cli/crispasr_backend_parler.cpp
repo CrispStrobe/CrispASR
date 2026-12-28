@@ -19,6 +19,7 @@
 
 #include "parler_tts.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -92,6 +93,7 @@ public:
         parler_tts_set_temperature(ctx_, (params.temperature > 0.0f) ? params.temperature : 1.0f);
         parler_tts_set_seed(ctx_, params.seed);
         parler_tts_set_language(ctx_, params.language.c_str());
+        parler_tts_set_max_audio_tokens(ctx_, std::max(params.tts_max_speech_tokens, 0)); // 0 = the model's limit
 
         // If --instruct changed since last call, re-encode description
         if (!params.tts_instruct.empty() && params.tts_instruct != last_description_) {

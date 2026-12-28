@@ -323,10 +323,9 @@ def main() -> None:
         int(config.num_conv_pos_embedding_groups),
     )
     writer.add_float32(f"{ARCH}.layer_norm_eps", float(config.layer_norm_eps))
-    # CTC blank token is always index 0 in HF wav2vec2 (the <pad> token).
-    # config.pad_token_id may differ (e.g. 1 for base models), but for CTC
-    # greedy decoding we need the actual blank index.
-    ctc_blank_id = 0
+    # The CTC blank is the pad token of the vocabulary. It is mostly, but not always, the first one, and
+    # config.pad_token_id may differ (e.g. 1 for base models).
+    ctc_blank_id = next((vocab_list.index(p) for p in ("<pad>", "[PAD]") if p in vocab_list), 0)
     writer.add_uint32(f"{ARCH}.pad_token_id", ctc_blank_id)
     # 0 = group norm, 1 = layer norm in CNN
     model_type = getattr(config, "model_type", "wav2vec2")

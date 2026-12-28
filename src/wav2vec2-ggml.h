@@ -145,6 +145,10 @@ struct wav2vec2_model {
 // Functions
 // ---------------------------------------------------------------------------
 
+// Index of the CTC blank: the token "<pad>" or "[PAD]", else `stored`. Files for models that have it elsewhere, such as the
+// Czech and Ukrainian ones, give 0 as wav2vec2.pad_token_id.
+int wav2vec2_blank_id(const std::vector<std::string>& vocab, int stored);
+
 /**
  * Load model from a GGUF file produced by convert-wav2vec2-to-gguf.py.
  * Returns true on success; prints errors to stderr.
