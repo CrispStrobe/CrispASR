@@ -7,7 +7,7 @@
 //      layers with rational quadratic spline transforms → log-durations
 //   3. ResidualCouplingFlow (inverse): 4 affine coupling blocks with
 //      WaveNet conditioning (4 dilated layers per block) → latent z
-//   4. HiFi-GAN decoder: conv_pre + 3 upsample stages + 9 resblocks
+//   4. HiFi-GAN decoder: conv_pre + 3 upsample stages + 9 resblocks (high quality: 4 + 12)
 //      + conv_post + tanh → 22.05 kHz mono PCM
 //
 // The implementation uses per-module ggml sub-graphs. Each module builds
@@ -482,7 +482,7 @@ struct piper_hparams {
 
     std::vector<uint32_t> upsample_rates;   // e.g. {8, 8, 4}
     std::vector<uint32_t> upsample_kernels; // e.g. {16, 16, 8}
-    std::vector<uint32_t> resblock_kernels; // e.g. {3, 5, 7}
+    std::vector<uint32_t> resblock_kernels; // e.g. {3, 5, 7}, read from the weights
 };
 
 // ── Weight struct ──────────────────────────────────────────────────
@@ -546,12 +546,15 @@ struct piper_flow_block {
     std::vector<wn_layer> wn;
 };
 
+// Steps with a residual each. Voices up to medium quality have two steps of one convolution (HiFi-GAN's ResBlock2),
+// those of high quality three of two (ResBlock1).
 struct piper_resblock {
-    // 2 conv layers per resblock
-    ggml_tensor* conv0_w;
-    ggml_tensor* conv0_b;
-    ggml_tensor* conv1_w;
-    ggml_tensor* conv1_b;
+    struct step {
+        ggml_tensor *conv1_w, *conv1_b;
+        ggml_tensor *conv2_w, *conv2_b; // null in ResBlock2
+        int dilation;                   // of conv1; conv2 has none
+    };
+    std::vector<step> steps;
 };
 
 struct piper_weights {
@@ -1827,20 +1830,16 @@ static bool hifigan_decode(piper_tts_context* pctx,
             const auto& rb = w.dec_resblocks[rb_idx + ri];
             int rk = (int)hp.resblock_kernels[ri];
 
-            // Piper resblock dilations: conv0 dilation = (k-1)/2, conv1 = d0*(d0+1)
-            int d0 = (rk - 1) / 2;
-            int d1 = d0 * (d0 + 1);
-            int pad0 = (rk - 1) * d0 / 2;
-            int pad1 = (rk - 1) * d1 / 2;
-
-            // ResBlock: two sub-blocks, each with LeakyReLU → dilated conv → residual
-            ggml_tensor* y1 = core_cpu_leaky_relu::leaky_relu(gc, x, 0.1f, pctx->convs.on_cpu);
-            y1 = pctx->convs.conv1d(gc, y1, rb.conv0_w, rb.conv0_b, pad0, d0);
-            y1 = ggml_add(gc, y1, x); // residual after conv0
-
-            ggml_tensor* xr = core_cpu_leaky_relu::leaky_relu(gc, y1, 0.1f, pctx->convs.on_cpu);
-            xr = pctx->convs.conv1d(gc, xr, rb.conv1_w, rb.conv1_b, pad1, d1);
-            xr = ggml_add(gc, xr, y1); // residual after conv1
+            ggml_tensor* xr = x;
+            for (const auto& st : rb.steps) {
+                ggml_tensor* y = core_cpu_leaky_relu::leaky_relu(gc, xr, 0.1f, pctx->convs.on_cpu);
+                y = pctx->convs.conv1d(gc, y, st.conv1_w, st.conv1_b, (rk - 1) * st.dilation / 2, st.dilation);
+                if (st.conv2_w) {
+                    y = core_cpu_leaky_relu::leaky_relu(gc, y, 0.1f, pctx->convs.on_cpu);
+                    y = pctx->convs.conv1d(gc, y, st.conv2_w, st.conv2_b, (rk - 1) / 2, 1);
+                }
+                xr = ggml_add(gc, y, xr);
+            }
 
             if (sum_rb == nullptr) {
                 sum_rb = xr;
@@ -1905,10 +1904,13 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
 // ── Weight loading ─────────────────────────────────────────────────
 
+static thread_local int tl_missing_tensors = 0; // in the file that this thread loads
+
 static ggml_tensor* require_tensor(const std::map<std::string, ggml_tensor*>& tensors, const std::string& name) {
     auto it = tensors.find(name);
     if (it == tensors.end()) {
-        fprintf(stderr, "piper_tts: missing tensor '%s'\n", name.c_str());
+        if (tl_missing_tensors++ < 5)
+            fprintf(stderr, "piper_tts: missing tensor '%s'\n", name.c_str());
         return nullptr;
     }
     return it->second;
@@ -1948,6 +1950,7 @@ static bool load_dds_conv(const std::map<std::string, ggml_tensor*>& tensors, co
 static bool load_weights(piper_tts_context* ctx, const char* path) {
     auto& hp = ctx->hp;
     auto& w = ctx->w;
+    tl_missing_tensors = 0;
 
     // Pass 1: metadata
     gguf_context* meta = core_gguf::open_metadata(path);
@@ -1988,20 +1991,6 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         hp.upsample_rates[i] = core_gguf::kv_u32(meta, key, 8);
         snprintf(key, sizeof(key), "piper.upsample_kernel.%u", i);
         hp.upsample_kernels[i] = core_gguf::kv_u32(meta, key, 16);
-    }
-
-    // Read resblock kernels
-    hp.resblock_kernels.clear();
-    for (int i = 0; i < 10; i++) {
-        char key[64];
-        snprintf(key, sizeof(key), "piper.resblock_kernel.%d", i);
-        uint32_t k = core_gguf::kv_u32(meta, key, 0);
-        if (k == 0)
-            break;
-        hp.resblock_kernels.push_back(k);
-    }
-    if (hp.resblock_kernels.empty()) {
-        hp.resblock_kernels = {3, 5, 7}; // default
     }
 
     core_gguf::free_metadata(meta);
@@ -2133,16 +2122,45 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         w.dec_ups[i].b = require_tensor(tensors, p + ".bias");
     }
 
-    int n_resblocks = (int)hp.n_upsample_stages * (int)hp.resblock_kernels.size();
+    // Kind, number and kernels of the residual blocks as the weights say: older files of high-quality voices have no
+    // `piper.resblock_kernel.*`.
+    const bool two_convs = tensors.count("dec.resblocks.0.convs1.0.weight") != 0;
+    const std::string first = two_convs ? ".convs1." : ".convs.";
+    int n_resblocks = 0;
+    while (tensors.count("dec.resblocks." + std::to_string(n_resblocks) + first + "0.weight"))
+        n_resblocks++;
+    if (n_resblocks == 0 || hp.n_upsample_stages == 0 || n_resblocks % (int)hp.n_upsample_stages != 0) {
+        fprintf(stderr, "piper_tts: %d residual blocks for %u upsampling stages\n", n_resblocks, hp.n_upsample_stages);
+        return false;
+    }
+    hp.resblock_kernels.clear();
     w.dec_resblocks.resize(n_resblocks);
     for (int i = 0; i < n_resblocks; i++) {
-        std::string p = "dec.resblocks." + std::to_string(i);
-        w.dec_resblocks[i].conv0_w = require_tensor(tensors, p + ".convs.0.weight");
-        w.dec_resblocks[i].conv0_b = require_tensor(tensors, p + ".convs.0.bias");
-        w.dec_resblocks[i].conv1_w = require_tensor(tensors, p + ".convs.1.weight");
-        w.dec_resblocks[i].conv1_b = require_tensor(tensors, p + ".convs.1.bias");
+        const std::string p = "dec.resblocks." + std::to_string(i);
+        for (int j = 0; j < (two_convs ? 3 : 2); j++) {
+            const std::string n = std::to_string(j);
+            piper_resblock::step st = {};
+            st.conv1_w = require_tensor(tensors, p + first + n + ".weight");
+            st.conv1_b = require_tensor(tensors, p + first + n + ".bias");
+            if (two_convs) {
+                st.conv2_w = require_tensor(tensors, p + ".convs2." + n + ".weight");
+                st.conv2_b = require_tensor(tensors, p + ".convs2." + n + ".bias");
+            }
+            w.dec_resblocks[i].steps.push_back(st);
+        }
+        const int k = (int)w.dec_resblocks[i].steps[0].conv1_w->ne[0];
+        if (i < n_resblocks / (int)hp.n_upsample_stages)
+            hp.resblock_kernels.push_back((uint32_t)k);
+        // Dilations of piper's configurations: 1, 3, 5 with two convolutions, else 1, 2 / 2, 6 / 3, 12 for kernels 3 / 5 / 7
+        const int d = (k - 1) / 2;
+        for (int j = 0; j < (int)w.dec_resblocks[i].steps.size(); j++)
+            w.dec_resblocks[i].steps[j].dilation = two_convs ? 2 * j + 1 : j == 0 ? d : d * (d + 1);
     }
 
+    if (tl_missing_tensors > 0) {
+        fprintf(stderr, "piper_tts: %d tensors are missing, this file cannot speak\n", tl_missing_tensors);
+        return false;
+    }
     return true;
 }
 

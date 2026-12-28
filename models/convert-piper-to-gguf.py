@@ -7,7 +7,7 @@ Piper uses VITS (Variational Inference TTS):
   - TextEncoder: 6-layer relative-position transformer (192-d, 2 heads)
   - StochasticDurationPredictor: flow-based duration model
   - ResidualCouplingFlow: 4 affine coupling blocks with WaveNet
-  - HiFi-GAN decoder: 3 upsample stages + 9 resblocks
+  - HiFi-GAN decoder: 3 upsample stages + 9 resblocks (high quality: 4 + 12)
 
 Produces ONE GGUF containing all weights + JSON config as KV metadata.
 
@@ -203,12 +203,13 @@ def main():
 
     # Resblock kernel sizes
     resblock_kernel_sizes = []
-    for i in range(9):
-        key = f"dec.resblocks.{i}.convs.0.weight"
-        if key in tensors:
-            k = int(tensors[key].shape[2])
-            if k not in resblock_kernel_sizes:
-                resblock_kernel_sizes.append(k)
+    for i in range(12):
+        # Voices of high quality have two convolutions per step (HiFi-GAN's ResBlock1)
+        for key in (f"dec.resblocks.{i}.convs.0.weight", f"dec.resblocks.{i}.convs1.0.weight"):
+            if key in tensors:
+                k = int(tensors[key].shape[2])
+                if k not in resblock_kernel_sizes:
+                    resblock_kernel_sizes.append(k)
 
     # Count SDP flow layers
     n_sdp_flows = 0
