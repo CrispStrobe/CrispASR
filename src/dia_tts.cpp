@@ -893,6 +893,7 @@ int dia_tts_set_codec_path(struct dia_tts_context* ctx, const char* path) {
     // Permute ConvTranspose1d weights for decomposed path
     m.dac_fc.cpu.on_cpu = core_cpu_backend::is_cpu(backend);
     m.dac_fc.cpu.n_threads = ctx->params.n_threads;
+    m.dac_fc.cpu.fast = true;
     if (!m.dac_fc.cpu.usable()) {
         const int n = 4; // DAC has 4 decoder blocks
         ggml_tensor* srcs[4] = {m.dac.blocks[0].up_w, m.dac.blocks[1].up_w, m.dac.blocks[2].up_w, m.dac.blocks[3].up_w};

@@ -1,3 +1,22 @@
+## 2026-12-28 — Fast convolutions in the DAC decoders of Sidon, Parler, Dia and Zonos
+
+`core/cpu_fast_conv1d.h` was on in the vocoders only. It also needed an F32 bias: files with F16 biases, such as Parler's, always took the plain convolution, even with
+`CRISPASR_FAST_CONV=1`. It converts them now. Medians on 4 vCPUs with AVX-512, in runs that differ by up to 30 %:
+
+| | before | after | the two outputs |
+|---|---:|---:|---|
+| MT-Sidon, whole command, 11 s of speech | 3.2 s | 2.7 s | 84 to 88 dB apart, at most 4 of 32,768 (three speakers in 49 s) |
+| MT-Sidon, whole command, 28 s | 6.5 s | 6.1 s | |
+| Zonos, DAC decoder, 4.8 s of speech | 1.9 s | 1.7 s | 93 dB |
+| Parler, DAC decoder, 6 s of speech | 2.4 s | 2.1 s | 97 dB |
+
+Dia reads the same decoder file as Zonos; it was not run itself. AVX2 gains more from these convolutions than AVX-512 (see the header), not measured here.
+
+- Tried, stays off: Qwen3-TTS (its codec takes as long as before), and MT-Sidon's pointwise convolutions in Q8_0 (4 % faster, but the waveforms are only 15 dB
+  apart and two of three transcripts change).
+- MT-Sidon returns near silence for a voice that repeats the same recording word for word, as `samples/multispeaker.wav` does. All four forms of its
+  attention agree on that, and upstream is nearly silent on a recording of that kind too (docs/mt-sidon.md). Test it with continuous speech.
+
 ## 2026-12-28 — Output matrices in Q8_0 on CPUs, and the conversion while loading in a fifth of the time
 
 Published Q4_K files keep the output matrix in F16: 0.3 to 0.8 GB that a language model reads for every token. Ark-ASR, Canary-Qwen, Higgs-STT, Hojo
