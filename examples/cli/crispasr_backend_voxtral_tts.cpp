@@ -1,5 +1,6 @@
 // crispasr_backend_voxtral_tts.cpp — Voxtral-4B-TTS backend adapter.
 
+#include "core/spell_out.h"
 #include "crispasr_backend.h"
 #include "crispasr_backend_utils.h"
 #include "voxtral_tts.h"
@@ -41,7 +42,10 @@ public:
             voxtral_tts_set_seed(ctx_, (uint64_t)params.seed);
 
         // The voices are native speakers of one language each. A server request may differ from the last one.
-        voxtral_tts_set_language(ctx_, params.language.c_str());
+        std::string language = params.language;
+        if (language.empty() || language == "auto") // from the whole text: a voice must not change between its parts
+            language = core_spell_out::language(params.tts_text.empty() ? text : params.tts_text, "");
+        voxtral_tts_set_language(ctx_, language.c_str());
         const char* voice = params.tts_voice.empty() ? nullptr : params.tts_voice.c_str();
         int n_samples = 0;
         float* pcm = voxtral_tts_synthesize(ctx_, text.c_str(), voice, &n_samples);

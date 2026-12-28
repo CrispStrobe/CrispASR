@@ -254,6 +254,7 @@ Word errors of Qwen3-ASR over four English sentences (65 words), three German (4
 ones (30), one seed:
 
 | Model | before | after |
+|---|---:|---:|
 | Chatterbox v3, English / German / French / Spanish | 28 / 15 / 3 / 4 | 2 / 0 / 0 / 0 |
 | CosyVoice 3, English / German / French / Spanish | 9 / 5 / 5 / 15 | 0 / 0 / 0 / 0 |
 | TADA 1B | 19 | 1 |
@@ -265,6 +266,13 @@ ones (30), one seed:
 | OuteTTS 0.3 1B, German / French | 18 / 12 | 7 / 2 |
 | Qwen3-TTS 0.6B CustomVoice, English / German / French / Spanish | 8 / 17 / 4 / 6 | 0 / 0 / 0 / 1 |
 | Orpheus 3B, first three English | 8 | 0 |
+| VoxCPM2, English / German / French / Spanish | 12 / 7 / 6 / 2 | 0 / 0 / 2 / 0 |
+| Voxtral-4B-TTS, English | 11 | 1 |
+
+Voxtral-4B-TTS has a native voice for each language, but took the English one unless `-l` was given. Without `-l` and
+`--voice` the command line and the server now choose by the language of the whole text, so that parts of a long one do not
+get different speakers. With both changes, 1 instead of 47 of 86 German, French and Spanish words is wrong. Bindings still
+name the language. Dia 1.6B (English only) no longer says "MMO" for "m²"; it was tested with one text.
 
 OuteTTS wrote numbers as English words in every language, as the original does; it now uses the language of the text.
 The language of short texts ("Open until 17:45") is told from words only one language has. The function words that English
