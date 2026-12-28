@@ -74,6 +74,8 @@ void parler_tts_free(struct parler_tts_context* ctx);
 void parler_tts_set_n_threads(struct parler_tts_context* ctx, int n_threads);
 void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperature);
 void parler_tts_set_seed(struct parler_tts_context* ctx, uint64_t seed);
+// Upper bound on decoder steps, about 86 per second; 0 = the model's own limit (30 s).
+void parler_tts_set_max_audio_tokens(struct parler_tts_context* ctx, int n);
 // Language of the text ("en", "de"), for reading out numbers. Default English; in others they stay digits.
 void parler_tts_set_language(struct parler_tts_context* ctx, const char* language);
 

@@ -726,6 +726,11 @@ static bool whisper_params_parse_arg_streaming_tts(int argc, char** argv, int& i
         params.tts_min_speech_tokens = std::stoi(ARGV_NEXT);
         if (params.tts_min_speech_tokens < 0)
             params.tts_min_speech_tokens = 0;
+    } else if (arg == "--tts-max-speech-tokens") {
+        // The ceiling to that floor, in the same units. docs/tts.md named it before it existed.
+        params.tts_max_speech_tokens = std::stoi(ARGV_NEXT);
+        if (params.tts_max_speech_tokens < 0)
+            params.tts_max_speech_tokens = -1;
     } else if (arg == "--tts-cfg-scale") {
         params.tts_cfg_scale = std::stof(ARGV_NEXT);
         if (params.tts_cfg_scale < 0.0f)
@@ -1872,6 +1877,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "moss-tts-local). Units are the backend's AR decode step, NOT samples or ms: one codec frame, "
             "12.5 Hz on the shipped models, so 80 ms each and N=25 floors at ~2 s. -1 = model default\n",
             params.tts_min_speech_tokens);
+    fprintf(out,
+            "             --tts-max-speech-tokens N [%-6d] cap on generated audio length in the same steps "
+            "(chatterbox, moss-tts, moss-tts-local, parler-tts). -1 = model default\n",
+            params.tts_max_speech_tokens);
     fprintf(out,
             "             --tts-top-k, --top-k N   [%-7s] top-k cutoff (dia/tada/chatterbox/moss-tts/moss-diarize); "
             "0 disables filtering\n",

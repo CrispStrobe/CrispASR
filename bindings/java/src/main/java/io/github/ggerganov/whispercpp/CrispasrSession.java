@@ -588,7 +588,7 @@ public final class CrispasrSession extends CrispasrSessionTasks implements AutoC
         if (rc != 0 && rc != -2) throw new IllegalStateException("set_exaggeration failed (rc=" + rc + ")");
     }
 
-    /** Upper bound on speech tokens per synthesize call (chatterbox). Default 1000 ≈ 20 s. */
+    /** Upper bound on speech tokens per synthesize call (chatterbox). Default 1000 ≈ 40 s. */
     public void setMaxSpeechTokens(int n) {
         int rc = Lib.INSTANCE.crispasr_session_set_max_speech_tokens(nativeHandle(), n);
         if (rc != 0 && rc != -2) throw new IllegalStateException("set_max_speech_tokens failed (rc=" + rc + ")");

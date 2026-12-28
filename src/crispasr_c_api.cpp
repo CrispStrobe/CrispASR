@@ -15480,7 +15480,7 @@ CA_EXPORT int crispasr_session_set_exaggeration(crispasr_session* s, float exagg
 }
 
 // Set the upper bound on speech tokens generated per synthesize call
-// (chatterbox AR loop). Default 1000 ≈ 20 s of audio at 50 Hz codes.
+// (chatterbox AR loop). Default 1000 ≈ 40 s of audio at 25 Hz codes.
 // Raise for very long single-shot synth; lower to bound runaway
 // hallucinations.
 CA_EXPORT int crispasr_session_set_max_speech_tokens(crispasr_session* s, int n) {

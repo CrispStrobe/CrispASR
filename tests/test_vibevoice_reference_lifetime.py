@@ -46,6 +46,8 @@ struct whisper_params {
     float tts_cfg_scale = 1.3;
     bool tts_force_neutral_voice = false;
     std::string tts_text;
+    int tts_max_speech_tokens = -1, tts_min_speech_tokens = -1;
+    float tts_duration = 0.0f;
     bool server = false;
 };
 struct vibevoice_context { bool asr = false; bool realtime = false; bool reference_wav_selected = false; std::string reference_wav; };
@@ -193,7 +195,24 @@ int main() {
     vibevoice_set_reference_wav(&first, nullptr);
     free(vibevoice_synthesize(&first, "fallback", &n));
     require(seen.back() == "fallback.wav", "null setter restores environment fallback");
-    puts("PASS: 26 VibeVoice task/reference/disclaimer lifetime controls");
+    // The caller's length limits must not cut the notice off.
+    struct Probe : CrispasrBackend {
+        whisper_params got;
+        bool init(const whisper_params&) override { return true; }
+        std::vector<float> synthesize(const std::string&, const whisper_params& q) override { got = q; return {0.5f}; }
+    } probe;
+    whisper_params limited;
+    limited.language = "de"; // a notice of its own, not the cached English one
+    limited.tts_max_speech_tokens = 5;
+    limited.tts_min_speech_tokens = 5;
+    limited.tts_duration = 0.5f;
+    probe.got = limited;
+    crispasr_tts_prepend_disclaimer(audio, &probe, limited);
+    require(probe.got.tts_force_neutral_voice, "the German notice is spoken by the probe");
+    require(probe.got.tts_max_speech_tokens == -1 && probe.got.tts_min_speech_tokens == -1 &&
+                probe.got.tts_duration == 0.0f,
+            "length limits do not reach the notice");
+    puts("PASS: 28 VibeVoice task/reference/disclaimer lifetime controls");
 }
 '''
 

@@ -2293,6 +2293,11 @@ void parler_tts_set_temperature(struct parler_tts_context* ctx, float temperatur
         ctx->params.temperature = temperature;
 }
 
+void parler_tts_set_max_audio_tokens(struct parler_tts_context* ctx, int n) {
+    if (ctx)
+        ctx->params.max_audio_tokens = n > 0 ? n : 0;
+}
+
 void parler_tts_set_language(struct parler_tts_context* ctx, const char* language) {
     if (ctx)
         ctx->language = language ? language : "";

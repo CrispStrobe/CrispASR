@@ -63,6 +63,10 @@ inline const std::vector<float>& crispasr_tts_get_disclaimer(CrispasrBackend* ba
     neutral.tts_force_neutral_voice = true;
     neutral.tts_instruct.clear();
     neutral.tts_speaker_id = 0;
+    // The caller's length limits are for the caller's text; a cap of a second would cut the notice off.
+    neutral.tts_max_speech_tokens = -1;
+    neutral.tts_min_speech_tokens = -1;
+    neutral.tts_duration = 0.0f;
 
     std::vector<float>& pcm = c.pcm[text]; // a map entry stays where it is
     pcm = backend->synthesize(text, neutral);

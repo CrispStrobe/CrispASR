@@ -203,8 +203,10 @@ public:
             chatterbox_set_cfm_steps(ctx_, params.tts_num_steps);
         if (params.tts_exaggeration >= 0.0f)
             chatterbox_set_exaggeration(ctx_, params.tts_exaggeration);
-        if (params.tts_max_speech_tokens >= 0)
-            chatterbox_set_max_speech_tokens(ctx_, params.tts_max_speech_tokens);
+        // A server keeps the adapter: without a cap, the default again, not the cap of the last request.
+        chatterbox_set_max_speech_tokens(ctx_, params.tts_max_speech_tokens >= 0
+                                                   ? params.tts_max_speech_tokens
+                                                   : chatterbox_context_default_params().max_speech_tokens);
         if (params.temperature > 0.0f)
             chatterbox_set_temperature(ctx_, params.temperature);
         int n = 0;

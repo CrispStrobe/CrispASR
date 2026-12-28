@@ -4610,8 +4610,8 @@ extern "C" void chatterbox_set_max_speech_tokens(struct chatterbox_context* ctx,
     if (!ctx) {
         return;
     }
-    // Default is 1000; allow up to 4000 (= ~80 s of speech tokens at
-    // 50 Hz). Anything below 32 is unusable.
+    // Default is 1000; allow up to 4000 (= 160 s of speech tokens at
+    // 25 Hz). Anything below 32 is unusable.
     if (n < 32) {
         n = 32;
     }
