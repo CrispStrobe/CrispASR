@@ -1208,7 +1208,8 @@ static std::vector<int32_t> tokenize_text_full(const char* text, const char* lan
 
     // One place that turns an IPA string into IDs, so every path is measured
     // the same way and none of them can quietly skip the readout.
-    auto finish = [&](const char* path, const std::string& ipa) {
+    auto finish = [&](const char* path, std::string ipa) {
+        crispasr::strip_espeak_lang_markers(ipa);
         phoneme_tok_stats st;
         std::vector<int32_t> ids = text_to_phoneme_ids(ipa.c_str(), &st);
         g2p_debug_dump(mode, l, path, ipa, ids, st);

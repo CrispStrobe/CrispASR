@@ -22,6 +22,7 @@ import collections
 import os
 import re
 import sys
+import unicodedata
 
 VOICES = {"en": ("en-us", "espeak_en_us.tsv"), "de": ("de", "espeak_de.tsv"),
           "fr": ("fr", "espeak_fr.tsv"), "es": ("es", "espeak_es.tsv")}
@@ -50,11 +51,12 @@ def count(phonemizer, voice: str, sentences: list[str]):
         if len(words) != len(tokens):
             continue  # espeak joined or divided words
         for i, (word, token) in enumerate(zip(words, tokens)):
-            form = token.rstrip(".,;:!?")
+            # Piper writes "ç" as "c" and a cedilla; the dictionaries and the other models as one letter
+            form = unicodedata.normalize("NFC", token.rstrip(".,;:!?"))
             if voice == "es" and form.lstrip("ˈˌ")[:1] in "βðɣ":
                 # A rule and not a property of the word, see g2p_es.h
                 form = re.sub("[βðɣ]", lambda m: {"β": "b", "ð": "d", "ɣ": "ɡ"}[m[0]], form, count=1)
-            if form != token or i + 1 == len(tokens):
+            if token[-1:] in ".,;:!?" or i + 1 == len(tokens):
                 where = LAST
             else:
                 where = BEFORE_VOWEL if tokens[i + 1].lstrip("ˈˌ")[:1] in VOWELS else BEFORE_CONSONANT

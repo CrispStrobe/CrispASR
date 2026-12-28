@@ -1,3 +1,18 @@
+## 2026-12-28 — German without espeak-ng: "zu", "wird" and "zwei" from the dictionary, "ich" with its ch, compounds as one word
+
+Found while reading back Zonos, which gets the same phonemes as Piper and Kokoro:
+
+- **The dictionary stops at "winternd".** `espeak_de.tsv` lacks everything after it, 11 % of the words of a text ("wird", "wurde", "zu", "zwei",
+  "Zeit"), and other words, 166,000 in all. Spelling rules read them, without stress. `tools/gen-g2p-dictionary.py` makes the missing entries
+  (99.8 % of 4,000 old ones come out the same), and a second file, `espeak_de_more.tsv`, is read after the first if it is there.
+- **"(en)tˈiːm(de)"**: 1,732 German and 1,550 French entries carry espeak's marks for foreign words, and "Team" was read "en Tiim de". They are gone;
+  also in what Zonos gets from espeak-ng itself.
+- **"Übung", "Ärzte", "Österreich"** were never found: only A to Z were made small when the file was read (1,527 words).
+- **Compounds** that the dictionary has in parts got a full stop between them, a pause for the voice, and lost the s of "Verkehrsflüsse".
+- The table of sentence forms had "ç" as c and a cedilla, which only Piper knows. Zonos would have said "nict" (never released).
+
+Words equal to the original Piper's, 300 sentences of FLEURS: 89.0 % before, 89.8 % with the old dictionary, 92.3 % with both.
+
 ## 2026-12-28 — The check of Granite Speech 5.0 measures its Q4_K file, not the CPU of the runner
 
 The job `granite5` failed on some runners: the size of the Q4_K logits after the prompt was 1.0127 of the original's, with 1.01 as the limit, and the

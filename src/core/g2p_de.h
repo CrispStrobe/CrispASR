@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "core/g2p_dictionary.h"
 #include "core/g2p_de_unstressed.h"
 #include "core/g2p_sentence_forms.h"
 #include "core/g2p_letters.h"
@@ -33,42 +34,7 @@ struct dictionary {
 
 // Load open-dict-data format: "word\t/IPA1/, /IPA2/\n"
 inline int load_ipa_dict_file(dictionary& dict, const std::string& path) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f)
-        return 0;
-    char line[1024];
-    int count = 0;
-    while (fgets(line, sizeof(line), f)) {
-        if (line[0] == '#' || line[0] == '\n')
-            continue;
-        size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-            line[--len] = 0;
-        char* tab = strchr(line, '\t');
-        if (!tab)
-            continue;
-        *tab = 0;
-        std::string word = line;
-        for (auto& c : word)
-            c = (char)tolower((unsigned char)c);
-        if (dict.entries.count(word))
-            continue;
-        char* ipa_start = tab + 1;
-        while (*ipa_start == '/' || *ipa_start == ' ')
-            ipa_start++;
-        std::string ipa;
-        for (char* p = ipa_start; *p && *p != '/' && *p != ','; p++)
-            ipa += *p;
-        while (!ipa.empty() && (ipa.back() == ' ' || ipa.back() == '/'))
-            ipa.pop_back();
-        if (!ipa.empty() && !word.empty()) {
-            dict.entries[word] = ipa;
-            count++;
-        }
-    }
-    fclose(f);
-    dict.loaded = count > 0;
-    return count;
+    return core_g2p_dictionary::load(dict, path);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -721,18 +687,22 @@ inline std::string word_to_ipa(const context& ctx, const std::string& word) {
     if (ctx.dict.loaded) {
         auto parts = split_compound(ctx.dict, lower);
         if (parts.size() > 1) {
+            // as espeak-ng says it: one word with one main stress, and with the "s" that joins the parts
             std::string ipa;
+            size_t letters = 0;
             for (const auto& part : parts) {
-                auto it = ctx.dict.entries.find(part);
-                if (it != ctx.dict.entries.end()) {
-                    if (!ipa.empty())
-                        ipa += "."; // syllable boundary
-                    ipa += it->second;
-                } else {
-                    if (!ipa.empty())
-                        ipa += ".";
-                    ipa += lts_word_to_ipa(part);
+                const auto it = ctx.dict.entries.find(part);
+                std::string sound = it != ctx.dict.entries.end() ? it->second : lts_word_to_ipa(part);
+                if (!ipa.empty()) {
+                    if (lower.compare(letters, part.size(), part) != 0) {
+                        ipa += "s";
+                        letters++;
+                    }
+                    for (size_t at; (at = sound.find("ˈ")) != std::string::npos;)
+                        sound.replace(at, std::string("ˈ").size(), "ˌ");
                 }
+                ipa += sound;
+                letters += part.size();
             }
             return ipa;
         }

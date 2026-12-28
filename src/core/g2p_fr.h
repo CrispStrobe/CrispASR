@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "core/g2p_dictionary.h"
 #include "core/g2p_sentence_forms.h"
 #include "core/g2p_letters.h"
 #include "core/num2words_fr.h" // #316: spell digits out before phonemizing
@@ -30,42 +31,7 @@ struct dictionary {
 
 // Load open-dict-data format: "word\t/IPA1/, /IPA2/\n"
 inline int load_ipa_dict_file(dictionary& dict, const std::string& path) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f)
-        return 0;
-    char line[1024];
-    int count = 0;
-    while (fgets(line, sizeof(line), f)) {
-        if (line[0] == '#' || line[0] == '\n')
-            continue;
-        size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-            line[--len] = 0;
-        char* tab = strchr(line, '\t');
-        if (!tab)
-            continue;
-        *tab = 0;
-        std::string word = line;
-        for (auto& c : word)
-            c = (char)tolower((unsigned char)c);
-        if (dict.entries.count(word))
-            continue;
-        char* ipa_start = tab + 1;
-        while (*ipa_start == '/' || *ipa_start == ' ')
-            ipa_start++;
-        std::string ipa;
-        for (char* p = ipa_start; *p && *p != '/' && *p != ','; p++)
-            ipa += *p;
-        while (!ipa.empty() && (ipa.back() == ' ' || ipa.back() == '/'))
-            ipa.pop_back();
-        if (!ipa.empty() && !word.empty()) {
-            dict.entries[word] = ipa;
-            count++;
-        }
-    }
-    fclose(f);
-    dict.loaded = count > 0;
-    return count;
+    return core_g2p_dictionary::load(dict, path);
 }
 
 // ── Rule-based French G2P ───────────────────────────────────────────
@@ -564,23 +530,10 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     return tokens;
 }
 
-inline std::string to_lower_latin(std::string word) {
-    for (size_t i = 0; i < word.size(); i++) {
-        char& c = word[i];
-        if (c >= 'A' && c <= 'Z')
-            c = (char)(c + 32);
-        else if ((unsigned char)c == 0xC3 && i + 1 < word.size()) { // "À" to "Þ"
-            const unsigned char d = (unsigned char)word[++i];
-            if (d >= 0x80 && d <= 0x9E && d != 0x97)
-                word[i] = (char)(d + 0x20);
-        } else if ((unsigned char)c == 0xC5 && i + 1 < word.size() && (unsigned char)word[i + 1] == 0x92) // "Œ"
-            word[++i] = (char)0x93;
-    }
-    return word;
-}
+using core_g2p_dictionary::lower_latin;
 
 inline std::string word_to_ipa(const context& ctx, const std::string& word) {
-    const std::string lower = to_lower_latin(word);
+    const std::string lower = lower_latin(word);
     if (ctx.dict.loaded) {
         auto it = ctx.dict.entries.find(lower);
         if (it != ctx.dict.entries.end())
@@ -623,7 +576,7 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
         std::string& ph = parts[n];
         // "C'est" is not the letter C.
         if (capitals && !(w.size() == 1 && n + 1 < words.size() && words[n + 1] == "'")) {
-            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_latin(w)) > 0;
+            const bool known = ctx.dict.loaded && ctx.dict.entries.count(lower_latin(w)) > 0;
             const size_t len = core_g2p_letters::spelled_length(w, "fr", known);
             if (len > 0)
                 ph = core_g2p_letters::spell(w.substr(0, len), "fr");
@@ -636,10 +589,10 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
         for (size_t n = 0; n + 2 < words.size(); n++) {
             if (words[n + 1] != "'" || is_mark[n] || is_mark[n + 2])
                 continue;
-            const std::string whole = to_lower_latin(words[n] + "'" + words[n + 2]);
+            const std::string whole = lower_latin(words[n] + "'" + words[n + 2]);
             const auto known = ctx.dict.entries.find(whole); // "aujourd'hui"
-            const char* const start = elided(to_lower_latin(words[n]));
-            const bool frequent = core_g2p_sentence::fr().count(to_lower_latin(words[n + 2])) > 0;
+            const char* const start = elided(lower_latin(words[n]));
+            const bool frequent = core_g2p_sentence::fr().count(lower_latin(words[n + 2])) > 0;
             if (known != ctx.dict.entries.end() && !(start && frequent)) {
                 parts[n + 2] = known->second;
                 words[n + 2] = whole;
@@ -654,7 +607,7 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     if (ctx.sentence_forms) {
         std::vector<std::string> lower;
         for (const auto& w : words)
-            lower.push_back(to_lower_latin(w));
+            lower.push_back(lower_latin(w));
         core_g2p_sentence::apply(core_g2p_sentence::fr(), lower, is_mark, parts, prefix);
     }
 

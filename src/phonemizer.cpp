@@ -28,6 +28,8 @@ struct g2p_dict_urls {
     const char* olaph_url;
     const char* opendict_file;
     const char* opendict_url;
+    const char* more_file = nullptr; // words that olaph_file lacks
+    const char* more_url = nullptr;
 };
 
 // Dict URLs: espeak-generated dicts (piper-compatible IPA, primary) +
@@ -39,6 +41,9 @@ static const g2p_dict_urls G2P_URLS_DE = {
     "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/espeak_de.tsv",
     "olaph_de.txt",
     "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/olaph_de.txt",
+    // The first file stops at "winternd".
+    "espeak_de_more.tsv",
+    "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/espeak_de_more.tsv",
 };
 static const g2p_dict_urls G2P_URLS_FR = {
     "espeak_fr.tsv",
@@ -102,8 +107,10 @@ static const g2p_dict_urls G2P_URLS_PT = {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 
 // Global dict source override (set by CLI --g2p-dict or env var)
 static std::string g_dict_source_override;
@@ -122,6 +129,30 @@ static bool prefer_opendict() {
 
 // Try loading a dict from cache, with auto-download fallback.
 // Returns number of entries loaded (0 = not found).
+// Words that a dictionary lacks, from a second file. Without a connection it is asked for again after a week, so that
+// not every start waits for it.
+template <typename Dict>
+static int load_more(Dict& dict, const std::string& base, const g2p_dict_urls& urls,
+                     int (*loader)(Dict&, const std::string&)) {
+    if (!urls.more_file)
+        return 0;
+    std::string path = base + urls.more_file;
+    if (const int n = loader(dict, path))
+        return n;
+#ifdef CRISPASR_HAS_CACHE
+    const std::string failed = path + ".failed";
+    struct stat st;
+    if (stat(failed.c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime < 7 * 24 * 3600)
+        return 0;
+    path = crispasr_cache::ensure_cached_file(urls.more_file, urls.more_url, /*quiet=*/true, "crispasr", "");
+    if (!path.empty())
+        return loader(dict, path);
+    if (FILE* f = fopen(failed.c_str(), "w"))
+        fclose(f);
+#endif
+    return 0;
+}
+
 template <typename Dict>
 static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& urls,
                          int (*loader)(Dict&, const std::string&)) {
@@ -141,7 +172,7 @@ static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& u
         if (urls.olaph_file) {
             int n = loader(dict, base + urls.olaph_file);
             if (n > 0)
-                return n;
+                return n + load_more(dict, base, urls, loader);
         }
         if (urls.opendict_file) {
             int n = loader(dict, base + urls.opendict_file);
@@ -166,8 +197,12 @@ static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& u
     }
     if (file && url) {
         std::string path = crispasr_cache::ensure_cached_file(file, url, /*quiet=*/true, "crispasr", "");
-        if (!path.empty())
-            return loader(dict, path);
+        if (!path.empty()) {
+            const int n = loader(dict, path);
+            return n > 0 && file == urls.olaph_file && home
+                       ? n + load_more(dict, std::string(home) + "/.cache/crispasr/", urls, loader)
+                       : n;
+        }
     }
 #endif
     return 0;

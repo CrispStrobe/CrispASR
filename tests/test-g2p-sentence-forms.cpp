@@ -39,6 +39,16 @@ TEST_CASE("sentence forms: German", "[unit][g2p-sentence]") {
     REQUIRE(has(g2p_de::text_to_ipa(ctx, "Das ist auch gut."), "das ɪst ˌaʊx "));
 }
 
+// "ç" as "c" and a cedilla is for Piper only, which does that itself; other models would hear a "c".
+TEST_CASE("sentence forms: one letter for one sound", "[unit][g2p-sentence]") {
+    for (const auto* table :
+         {&core_g2p_sentence::en(), &core_g2p_sentence::de(), &core_g2p_sentence::fr(), &core_g2p_sentence::es()}) {
+        for (const auto& entry : *table)
+            for (const char* form : {entry.second.before_consonant, entry.second.before_vowel, entry.second.last})
+                REQUIRE_FALSE(has(form, "c\u0327"));
+    }
+}
+
 TEST_CASE("sentence forms: French elision and liaison", "[unit][g2p-sentence]") {
     const auto ctx = sentence_context<g2p_fr::context>();
     REQUIRE(g2p_fr::text_to_ipa(ctx, "C'est bon").rfind("sɛ ", 0) == 0);

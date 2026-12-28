@@ -841,7 +841,8 @@ ships pre-generated IPA pronunciation dictionaries for 4 languages —
 
 Dictionaries are auto-downloaded from
 [cstr/g2p-dicts](https://huggingface.co/datasets/cstr/g2p-dicts)
-on first use and cached at `~/.cache/crispasr/`.
+on first use and cached at `~/.cache/crispasr/`. For German a second file, `espeak_de_more.tsv`, adds words
+that the first one lacks; if it cannot be downloaded, CrispASR asks for it again after a week.
 
 ### Numbers are spelled out first
 
