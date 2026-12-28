@@ -117,11 +117,43 @@ def grammar_cases():
     return cases
 
 
-def unchanged_marked_words(original, rendered):
+def mark_preservation(original, rendered):
+    """Audit the original marks by letter, independently of whole-word locking."""
     require(bare(rendered) == bare(original), 'Reader output changed base text or punctuation')
-    pairs = zip(WORD.findall(original), WORD.findall(rendered), strict=True)
-    protected = [after == before for before, after in pairs if MARKS.search(before)]
-    return len(protected), sum(protected)
+    stats = dict(words=0, verbatim=0, equivalent=0, additions_only=0, lost_or_replaced=0,
+                 supplied_marks=0, missing_marks=0, added_marks=0, conflicting_vowels=0)
+    for before, after in zip(WORD.findall(original), WORD.findall(rendered), strict=True):
+        require(bare(before) == bare(after), 'Reader word alignment changed')
+        if not MARKS.search(before):
+            continue
+        stats['words'] += 1
+        missing = added = 0
+        for (_, old), (_, new) in zip(LETTER.findall(before), LETTER.findall(after), strict=True):
+            stats['supplied_marks'] += len(old)
+            missing += (Counter(old) - Counter(new)).total()
+            added += (Counter(new) - Counter(old)).total()
+            if len(set(new) - {'ّ', 'ٰ'}) > 1:
+                stats['conflicting_vowels'] += 1
+        stats['missing_marks'] += missing
+        stats['added_marks'] += added
+        if before == after:
+            stats['verbatim'] += 1
+        elif missing:
+            stats['lost_or_replaced'] += 1
+        elif added:
+            stats['additions_only'] += 1
+        else:
+            stats['equivalent'] += 1
+    return stats
+
+
+def protection_control(ref, text, rendered):
+    details = {name: mark_preservation(text, value) for name, value in rendered.items()}
+    preserved = {name: (audit['words'], audit['verbatim']) for name, audit in details.items()}
+    for name in ('ichkil', 'tashkeel'):
+        total, count = preserved[name]
+        require(total > 0 and total == count, f'Whole-word protection failed for {name} on Qaṭr {ref}')
+    return {'protected_total_and_unchanged': preserved, 'mark_preservation': details}
 
 
 def position_results(original, rendered, gold):
@@ -167,12 +199,16 @@ def suggestion_effect(original, primary, preview, gold):
 
 
 def font_outputs(work, inputs):
-    node = shutil.which('node')
-    require(node, 'Node is required for the pinned Prose Unicode exporter')
     engine = work / 'export-dart.js'
     engine.write_bytes(verified_bytes(f'{FONT_EXPORT}/export-dart.js', 2 * 1024**2, FONT_JS))
     rules = work / 'prose.cdr'
     rules.write_bytes(verified_bytes(f'{FONT_EXPORT}/prose.cdr', 2 * 1024**2, FONT_RULES))
+    return export_prose(engine, rules, inputs)
+
+
+def export_prose(engine, rules, inputs):
+    node = shutil.which('node')
+    require(node, 'Node is required for the pinned Prose Unicode exporter')
     js = """
       const fs = require('fs');
       const vm = require('vm');
@@ -187,6 +223,22 @@ def font_outputs(work, inputs):
     require(len(outputs) == len(inputs) and all(isinstance(item, str) for item in outputs),
             'Unexpected result from the Prose Unicode exporter')
     return dict(zip(inputs, outputs, strict=True))
+
+
+def offline_prose_audit(folder):
+    """Inspect only the three pinned, partially marked passages using cached files."""
+    for name, sha in [('qatr.csv', QATR[-1]), ('export-dart.js', FONT_JS), ('prose.cdr', FONT_RULES)]:
+        path = folder / name
+        require(path.stat().st_size <= 2 * 1024**2 and hashlib.sha256(path.read_bytes()).hexdigest() == sha,
+                f'Unexpected bytes: {name}')
+    passages = qatr_passages((folder / 'qatr.csv').read_bytes())
+    outputs = export_prose(folder / 'export-dart.js', folder / 'prose.cdr', list(passages.values()))
+    cases = {ref: mark_preservation(text, outputs[text]) for ref, text in passages.items()}
+    totals = Counter()
+    for row in cases.values():
+        totals.update(row)
+    return {'qatr_sha256': QATR[-1], 'font_export_sha256': FONT_JS, 'font_rules_sha256': FONT_RULES,
+            'cases': cases, 'totals': dict(totals)}
 
 
 def suggestion_preview(primary, reviewed):
@@ -237,13 +289,9 @@ def reader_checks(work, predict):
     for ref, text in passages.items():
         primary, secondary, reviewed = predict(text)
         rendered = {'ichkil': primary['text'], 'tashkeel': secondary['text'], 'prose_export': fonts[text]}
-        preserved = {name: unchanged_marked_words(text, value) for name, value in rendered.items()}
-        require(all(total > 0 and total == count for total, count in
-                    (preserved['ichkil'], preserved['tashkeel'])),
-                f'Whole-word protection failed for Qaṭr {ref}')
+        protection = protection_control(ref, text, rendered)
         offered = offered_readings(text, reviewed)
-        controls.append({'ref': ref, 'protected_total_and_unchanged': preserved, 'suggestions': len(offered),
-                         'offered': offered})
+        controls.append({'ref': ref, **protection, 'suggestions': len(offered), 'offered': offered})
     comparison = {}
     for domain, cases in domains.items():
         results = []
@@ -260,3 +308,12 @@ def reader_checks(work, predict):
         comparison[domain] = results
     return {'qatr': controls, 'comparison': comparison, 'qatr_sha256': QATR[-1], 'nahw_sha256': NAHW[-1],
             'font_export_sha256': FONT_JS, 'font_rules_sha256': FONT_RULES}
+
+
+if __name__ == '__main__':
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=offline_prose_audit.__doc__)
+    parser.add_argument('folder', type=Path, help='Directory containing qatr.csv, export-dart.js and prose.cdr')
+    print(json.dumps(offline_prose_audit(parser.parse_args().folder), indent=2))

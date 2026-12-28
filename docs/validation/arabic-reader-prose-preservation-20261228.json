@@ -1,0 +1,51 @@
+{
+  "qatr_sha256": "f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f",
+  "font_export_sha256": "1ab8c1ddf9857e615fef9ba14ab61b3cdf0c4993ca2fb11f7e0863cce8c1025b",
+  "font_rules_sha256": "18fca532df76153a49c7fd0827dcfca7f0d54444d425b76e7a0d3e572cfe4067",
+  "cases": {
+    "24.1": {
+      "words": 15,
+      "verbatim": 0,
+      "equivalent": 0,
+      "additions_only": 15,
+      "lost_or_replaced": 0,
+      "supplied_marks": 25,
+      "missing_marks": 0,
+      "added_marks": 38,
+      "conflicting_vowels": 0
+    },
+    "94.1": {
+      "words": 5,
+      "verbatim": 0,
+      "equivalent": 0,
+      "additions_only": 5,
+      "lost_or_replaced": 0,
+      "supplied_marks": 5,
+      "missing_marks": 0,
+      "added_marks": 15,
+      "conflicting_vowels": 0
+    },
+    "230.1": {
+      "words": 30,
+      "verbatim": 4,
+      "equivalent": 0,
+      "additions_only": 26,
+      "lost_or_replaced": 0,
+      "supplied_marks": 62,
+      "missing_marks": 0,
+      "added_marks": 75,
+      "conflicting_vowels": 0
+    }
+  },
+  "totals": {
+    "words": 50,
+    "verbatim": 4,
+    "equivalent": 0,
+    "additions_only": 46,
+    "lost_or_replaced": 0,
+    "supplied_marks": 92,
+    "missing_marks": 0,
+    "added_marks": 128,
+    "conflicting_vowels": 0
+  }
+}

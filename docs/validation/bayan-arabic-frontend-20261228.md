@@ -97,6 +97,26 @@ source instead of Prose, the corresponding ceilings were 93/97, 47/66 and
 | Deployed `prose.cdr` | `18fca532df76153a49c7fd0827dcfca7f0d54444d425b76e7a0d3e572cfe4067` |
 | Deployed `arabic.cdr` | `5efe15ba0099dde67ab90a406cdcee25c20b2dc4517202bcb65c2f7879c45a1a` |
 
+## Larger paired comparison
+
+The [SadeedDiac-25 reader study](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/hierarchical.md#independent-external-benchmark-sadeeddiac-25)
+used the [same Q8 model and WASM digests](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/q8_local.mjs)
+as the practice check. These published counts cover exact words across
+1,200 paragraphs, including unmarked reference positions.
+
+| Reader | Classical / 23,530 | Modern standard / 21,850 | News / 6,321 | Total / 51,701 |
+|---|---:|---:|---:|---:|
+| Crisp Tashkeel Prose | 17,402 | 16,251 | 5,017 | 38,670 |
+| Tashkeel Kitab | 17,363 | 16,251 | 5,027 | 38,641 |
+| Crisp Tashkeel Q8_0 | 15,911 | 13,103 | 3,546 | 32,560 |
+
+Prose gained 39 classical words over Kitab, tied on modern standard prose
+and lost ten on news. The larger gap is between Prose and the neural pilot.
+The study has no matched Ichkil or Bayan row. Keep it separate from Market
+and the partially marked edition checks. Historical exposure is uncertain.
+This panel is evaluation-only. The [later correction trial](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/residual.md)
+failed its validation and control checks, so the existing defaults stand.
+
 ## Where to integrate and how to improve the model
 
 CrispEmbed is the right owner for an opt-in comparison and reranker. Start
@@ -127,7 +147,7 @@ promoting it. [Crisp Tashkeel training extensions and tradeoffs](https://github.
 
 ## Integration checkpoint
 
-The three source branches are local. The selector checks whether a second
+The table records the original local branches. The selector checks whether a second
 Arabic GGUF agrees with an existing doubtful alternative at the same UTF-8
 span. The Folio integration exposes the corroboration in opt-in
 `folio marks --second-opinion=yes` review, with edition readings and reader
@@ -142,12 +162,19 @@ reserved for evaluation.
 | CrispEmbed training recipe | `7ecf0e26f30a5676e80e1c01bc057865cb117a0e` | `4a07b267d8eba6330e716095265220ec45ce9554` | `fbabd99a48605b19ea08a7a1ece8803b9249b9a6` |
 | CrispFolio marks review | `a85e772b1b6cda5eccea87db362e63ec91ca62d0` | `41cc466e86a21ef90bbd1e697eb540508db4561a` | `3e29591e59a255f26e296964004b18bf867868dd` |
 
-All three scoped diff checks passed. The training recipe's three pure Python
+The [updated training recipe](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/arabic-candidate.md)
+builds on CrispEmbed `d281be26b`. Manifest v2 requires explicit editorial
+credits. Four of the six new [Folio translations](https://github.com/CrispStrobe/CrispFolio/blob/52c911739ea809db4effea0570f5133ade675854/docs/hq-arabic-etexts.md)
+are connected by translators and reviewers and must stay in the same split.
+A lone shadda in a partially marked edition is masked for the joint vowel
+label. Four Python tests and a metadata-only identity check passed. Human
+vowel review, new training and native comparison remain open.
+
+At the initial checkpoint, all three scoped diff checks passed. The training recipe's three pure Python
 tests passed, covering provenance and split guards, missing-label masking,
 punctuation, and grammatical-ending positions before alif. Those tests use
-synthetic fixtures. The selector's native and CLI tests, Folio Dart tests,
-Folio-to-CrispEmbed real model check, new training, and comparative Arabic
-evaluation are pending.
+synthetic fixtures. See the [later Ubuntu result](#single-ubuntu-fallback)
+for the native CLI, Dart and incomplete Folio integration checks.
 
 The Colab usage request succeeded. The CPU allocation request for
 `crisp-arabic-review-20261228` returned a failed precondition before running
@@ -205,6 +232,21 @@ Unicode rules used by the Prose font, with prior HarfBuzz evidence recorded
 above. The [per-case receipt](arabic-reader-prose-20261228.json) includes the
 exact compiled exporter and rule pack hashes.
 
+The [offline preservation audit](arabic-reader-prose-preservation-20261228.json)
+compared marks on each letter of those 50 premarked words. Prose kept
+**92/92 supplied signs**. It added 128 signs to 46 words, left four words
+verbatim, and produced no conflicting vowel pairs on those words. The
+additions have no independent correctness labels. Keep whole-word protection
+when reproducing an edition or a reader choice. Both hosted validation
+paths still require verbatim output from Ichkil and Crisp Tashkeel.
+
+Reproduce the check with the three cached files `qatr.csv`, `export-dart.js`
+and `prose.cdr`. The command checks all three hashes before executing Node.
+
+```sh
+python3 tools/validation/arabic_reader_cases.py CACHE_DIR
+```
+
 Python source checks and bounded controls passed for the two input hashes,
 mixed-pointing counts, speech grouping, grammar labels, protected-word
 mutation, UTF-8 previews, and suggestion gains and losses. The lightweight
@@ -217,8 +259,8 @@ trees from the integration checkpoint, with the new `--reader-cases` option.
 The exact submitted payload SHA-256 was
 `e52f424f41a1b60f820755aa56dbe7f1aac4165ec5112b8eee49411af8848573`.
 The Kaggle account inventory returned no verified offline source and dependency
-bundle for the two native and Dart builds. Ichkil, CrispTashkeel, and Folio
-runtime checks remain pending on these fixtures.
+bundle for the two native and Dart builds. The [later native run](#single-ubuntu-fallback)
+covered both models. The Folio end-to-end smoke still needs a hosted run.
 
 After hosted CPU admission, run the pinned contract and reader cases. Keep
 the number of suggestions, corrected positions, and regressed positions
