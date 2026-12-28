@@ -3,9 +3,11 @@
 - The [reader controls](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
   pin three Qaṭr al-nadā passages, eight Nahw speech prompts, and four
   grammar fixtures. The pinned Prose export ran. Colab refused the refreshed
-  CPU request before the native and Dart checks. Use the same controls when
-  CPU capacity returns, and require useful real suggestions before extending
-  the reader’s word-details panel.
+  CPU request before the native and Dart checks. The
+  [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
+  has ready private inputs. Kaggle blocked submission at five concurrent
+  CPU batch sessions. Submit that worker when a slot opens. The reader’s
+  word-details panel still requires useful real suggestions.
 - Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
   provenance-gated training recipe. The
   [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
