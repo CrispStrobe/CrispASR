@@ -83,6 +83,35 @@ void check_blocks(ggml_backend_t backend, ggml_type type, ggml_backend_buffer_ty
     ggml_free(g);
 }
 
+// ggml computes with fewer threads while another program needs a core, so their number must not change a result.
+void check_threads(ggml_backend_t backend, ggml_type type, int n, int m) {
+    ggml_init_params ip = {ggml_tensor_overhead(), nullptr, true};
+    ggml_context* g = ggml_init(ip);
+    ggml_tensor* w = ggml_new_tensor_2d(g, type, n, m);
+    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(g, backend);
+    const auto values = noise((size_t)n * m, 0.05f);
+    std::vector<char> data(ggml_nbytes(w));
+    ggml_quantize_chunk(type, values.data(), data.data(), 0, m, n, nullptr);
+    ggml_backend_tensor_set(w, data.data(), 0, data.size());
+    for (const int rows : {1, 2, 8, 9, 33}) {
+        const auto x = noise((size_t)n * rows, 1.0f);
+        std::vector<float> one;
+        for (int threads = 1; threads <= 4; threads++) {
+            core_cpu_backend::set_n_threads(backend, threads);
+            const auto y = core_cpu_exact_rows::mul_rows(backend, w, x.data(), rows);
+            if (threads == 1)
+                one = y;
+            if (y.size() != (size_t)m * rows || y != one) {
+                std::printf("%s %dx%d, %d rows: %d threads differ from one\n", ggml_type_name(type), n, m, rows,
+                            threads);
+                ++failures;
+            }
+        }
+    }
+    ggml_backend_buffer_free(buf);
+    ggml_free(g);
+}
+
 struct Attention {
     static constexpr int hd = 32, heads = 4, kv_heads = 2, d = hd * heads, ctx = 64;
     ggml_backend_t backend;
@@ -245,6 +274,10 @@ int main() {
         check_attention(backend);
         check_attend_rows(backend);
     }
+    for (const auto type :
+         {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_Q4_0, GGML_TYPE_Q4_K, GGML_TYPE_Q6_K})
+        for (const int m : {16, 31, 48, 63, 64, 72, 100, 128, 200})
+            check_threads(backend, type, 256, m);
     ggml_backend_free(backend);
     if (!failures)
         std::puts("cpu-exact-rows: ok");
