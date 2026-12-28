@@ -32,7 +32,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
-#include "core/spoken_symbols.h"
+#include "core/written_quantities.h"
 #include "phonemizer.h" // strip_espeak_lang_markers (#169)
 // G2P dictionaries are fetched through crispasr-core, which piper-tts links.
 // Keep this capability explicit: CRISPASR_BUILD describes the shared C ABI and
@@ -447,7 +447,7 @@ static bool phonemize_espeak(const std::string& voice, const std::string& input,
     }
     if (crispasr::phonemize_espeak_popen(voice, text, out))
         return true;
-    return phonemize_builtin(voice, core_symbols::read(text, voice), out);
+    return phonemize_builtin(voice, core_quantities::read(text, voice), out);
 }
 
 // ── Hparams ────────────────────────────────────────────────────────

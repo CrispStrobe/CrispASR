@@ -216,3 +216,7 @@ TEST_CASE("num2words-es: #316 regression — Spanish G2P must not DROP numbers",
         REQUIRE_FALSE(ipa.empty());
     }
 }
+
+TEST_CASE("num2words-es: feminine ordinals", "[unit][num2words-es]") {
+    REQUIRE(core_num2words_es::expand("la 2ª y el 2º") == "la segunda y el segundo");
+}

@@ -58,6 +58,8 @@ inline std::string expand_short_forms(const std::string& text, const std::string
         {"de", "Dr.", "Doktor", false},
         {"de", "Prof.", "Professor", false},
         {"de", "Nr.", "Nummer", false},
+        {"de", "Abs.", "Absatz", false},
+        {"de", "Tel.", "Telefon", false},
         {"de", "inkl.", "inklusive", false},
         {"de", "evtl.", "eventuell", false},
         {"de", "ggf.", "gegebenenfalls", false},

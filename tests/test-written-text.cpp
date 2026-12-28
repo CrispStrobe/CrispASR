@@ -41,8 +41,7 @@ TEST_CASE("written text: clock times", "[unit][written-text]") {
     REQUIRE(read_out("at 7:00, or 11:00 pm", "en") == "at seven o'clock, or eleven pm");
     REQUIRE(read_out("um 7:30 Uhr", "de") == "um sieben Uhr drei\xc3\x9fig");
     REQUIRE(read_out("um 12:00.", "de") == "um zw\xc3\xb6lf Uhr.");
-    REQUIRE(core_written_text::read_times("1:02:03 and 30:15 and 7:75 and 1.7:30", false) ==
-            "1:02:03 and 30:15 and 7:75 and 1.7:30");
+    REQUIRE(core_quantities::read("1:02:03 and 30:75 and 7:75", "en") == "1:02:03 and 30 to 75 and 7 to 75");
 }
 
 TEST_CASE("written text: markup, slashes, brackets", "[unit][written-text]") {
@@ -86,4 +85,41 @@ TEST_CASE("written text: short forms", "[unit][written-text]") {
     REQUIRE(read("Anr. 5, HDr. X", "de") == "Anr. 5, HDr. X");
     REQUIRE(read("Mme Curie et Dr Roux, etc.", "fr") == "Madame Curie et Docteur Roux, et cetera.");
     REQUIRE(read("En EE. UU. vive el Sr. Paz", "es") == "En Estados Unidos vive el se\xc3\xb1or Paz");
+}
+
+TEST_CASE("written text: units, amounts, dates, ratios", "[unit][written-text]") {
+    using core_quantities::read;
+    REQUIRE(read("120 km/h, 5 kg, 1 kg, 80 m² and 1.5 l.", "en") ==
+            "120 kilometers per hour, 5 kilograms, one kilogram, 80 square meters and 1.5 liters.");
+    REQUIRE(read("1 h und 2 h, 1 km, 250 g", "de") == "eine Stunde und 2 Stunden, ein Kilometer, 250 Gramm");
+    REQUIRE(read("1 h, 5 km/h, 3 m²", "fr") == "une heure, 5 kilomètres par heure, 3 mètres carrés");
+    REQUIRE(read("1 h, 5 km/h, 5 ha", "es") == "una hora, 5 kilómetros por hora, 5 ha");
+    REQUIRE(read("5 minutes, 3 mice, 5 l'eau, 2 m/x", "en") == "5 minutes, 3 mice, 5 l'eau, 2 m/x"); // no units
+
+    REQUIRE(read("$3.50, $1, £0.01, $3.5 million", "en") ==
+            "3 dollars and 50 cents, 1 dollar, 1 penny, 3.5 million dollars");
+    REQUIRE(read("3,50\u00a0€, 1 €, 50\u202f%", "fr") == "3 euros 50, un euro, 50 pour cent");
+    REQUIRE(read("3,50 € y $20", "es") == "3 euros con 50 y 20 dólares");
+    REQUIRE(read("3,5 Mio. € in $", "de") == "3,5 Millionen Euro in Dollar");
+
+    REQUIRE(read("24/12/2025, 2025-12-01", "fr") == "24 décembre 2025, premier décembre 2025");
+    REQUIRE(read("24/12/2025", "es") == "24 de diciembre de 2025");
+    REQUIRE(read("12/24/2025, 03/04/2025, 24/7", "en") == "December 24th, 2025, 03/04/2025, 24/7");
+    REQUIRE(read("log-2025-12-24, tiny-82m-q8", "en") == "log-2025-12-24, tiny-82m-q8");
+    REQUIRE(read("2025-13-01, 1990-1995", "de") == "2025-13-01, 1990-1995");
+
+    REQUIRE(read("14h30, 21 h, 1h05", "fr") == "14 heures 30, vingt et une heures, une heure 5");
+    REQUIRE(read("a la 1:15 y a las 9:00 h.", "es") == "a la una y 15 y a las 9.");
+    REQUIRE(read("16:9, 1/2, 3.5.2, 5G", "en") == "16 to 9, one half, 3 point 5 point 2, 5 G");
+    REQUIRE(read("1.250.000 und 24.12.2025", "de") == "1.250.000 und 24.12.2025"); // read by num2words
+    REQUIRE(read("§ 5, §§ 3", "de") == "Paragraf 5, Paragrafen 3");
+}
+
+TEST_CASE("written text: Roman numerals", "[unit][written-text]") {
+    using core_quantities::read;
+    REQUIRE(read("Henry VIII, World War II, World War I.", "en") == "Henry the 8th, World War 2, World War 1.");
+    REQUIRE(read("Did I? Mix VI, the War I fought", "en") == "Did I? Mix VI, the War I fought");
+    REQUIRE(read("Ludwig XIV. war", "de") == "Ludwig der 14. war");
+    REQUIRE(read("au XIXe siècle, François Ier", "fr") == "au 19e siècle, François premier");
+    REQUIRE(read("siglo XX, Felipe VI, Alfonso XII", "es") == "siglo 20, Felipe 6º, Alfonso 12");
 }

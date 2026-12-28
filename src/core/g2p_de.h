@@ -663,13 +663,13 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     std::string cur;
     for (size_t i = 0; i < text.size(); i++) {
         char c = text[i];
-        if (c == ' ' || c == ',' || c == '.' || c == '!' || c == '?' || c == ';' || c == ':' || c == '-' || c == '\n' ||
-            c == '"' || c == '(' || c == ')' || c == '[' || c == ']') {
+        if (c == ' ' || c == '/' || c == ',' || c == '.' || c == '!' || c == '?' || c == ';' || c == ':' || c == '-' ||
+            c == '\n' || c == '"' || c == '(' || c == ')' || c == '[' || c == ']') {
             if (!cur.empty()) {
                 tokens.push_back(cur);
                 cur.clear();
             }
-            if (c != ' ')
+            if (c != ' ' && c != '/')
                 tokens.push_back(std::string(1, c));
         } else {
             cur += c;

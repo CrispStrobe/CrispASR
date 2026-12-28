@@ -402,3 +402,8 @@ TEST_CASE("g2p-de: capitals are spelled when they are no word", "[g2p_de][lts]")
     REQUIRE(g2p_de::text_to_ipa(ctx, "DIE EU TAGT") == g2p_de::text_to_ipa(ctx, "die eu tagt")); // all capitals
     REQUIRE(g2p_de::text_to_ipa(ctx, "USA") == "ˌuːˌɛsˈɑː");
 }
+
+TEST_CASE("g2p-de: a slash separates words", "[g2p_de][lts]") {
+    g2p_de::context ctx;
+    REQUIRE(g2p_de::text_to_ipa(ctx, "und/oder") == g2p_de::text_to_ipa(ctx, "und oder"));
+}

@@ -131,6 +131,21 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — Units, amounts, times, dates and Roman numerals read as words
+
+The built-in pronunciation rules read "120 km/h" as "120 k m h", dropped "50 %" to "50" in French and Spanish and the
+sign of "3,5 Mio. €", and read "£1,250" as "twelve fifty pounds" and "24/12/2025" as three numbers.
+
+- `core/written_quantities.h` writes the words around the figures in English, German, French and Spanish: units, amounts
+  with cents, percent, clock times, dates, ratios, fractions, version numbers, "§", "n°", and Roman numerals after a word
+  that takes one ("World War II", "XIXe siècle", "Felipe VI"). "03/04/2025" stays in English: nobody can tell the month.
+- For Kokoro, KittenTTS, MeloTTS, FastPitch, BananaMind, CSM, Parler, OuteTTS, and Piper and Zonos without espeak-ng.
+- In German, French and Spanish a slash separates words ("und/oder" was one word), and no-break spaces are spaces.
+- Read back with Kokoro and Qwen3-ASR, three sentences for each language: the quantities are right in all twelve. In 300
+  German and English FLEURS sentences 7 change, for metres, square kilometres and "World War I". The usual check texts
+  read back as before with nine pairs of model and language; Parler gets the same words for them.
+- Not read back: OuteTTS, Zonos. Not done: Russian, phone numbers, "Ludwig XIV." in the other German cases.
+
 ## 2026-12-28 — Irodori-TTS no longer says extra words around short sentences
 
 The weekly sweep failed on 「今日はとても良い天気です。」: after the sentence came a second of silence and then "スイート". The

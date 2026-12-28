@@ -201,9 +201,12 @@ inline std::string expand(const std::string& text) {
 
         const size_t start = i;
         std::string int_part;
+        bool grouped = false; // "1,250" is no year
         while (i < n && (is_digit(text[i]) || (text[i] == ',' && i + 1 < n && is_digit(text[i + 1])))) {
             if (text[i] != ',')
                 int_part += text[i];
+            else
+                grouped = true;
             i++;
         }
         std::string frac_part;
@@ -250,13 +253,23 @@ inline std::string expand(const std::string& text) {
             words = ordinal(value);
         } else if (!frac_part.empty()) {
             words = cardinal(value) + " point " + detail::digits_each(frac_part);
-        } else if (int_part.size() == 4 && int_part[0] != '0') {
+        } else if (int_part.size() == 4 && int_part[0] != '0' && !grouped) {
             words = four_digit(value);
         } else {
             words = cardinal(value);
         }
         if (negative)
             words = "minus " + words;
+        // "the 1990s", "in her 30s"
+        if (!is_ordinal && frac_part.empty() && i < n && text[i] == 's' &&
+            (i + 1 >= n || !std::isalnum((unsigned char)text[i + 1]))) {
+            if (words.back() == 'y')
+                words.replace(words.size() - 1, 1, "ie");
+            else if (words.back() == 'x')
+                words += "e";
+            words += "s";
+            i++;
+        }
 
         // Trailing unit symbols.
         if (i < n && text[i] == '%') {
