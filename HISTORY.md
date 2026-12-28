@@ -13,11 +13,12 @@ is). 151,936 x 2,048 on 4 vCPUs: 12.6 ms for a token, now 6.
 |---|---:|---:|
 | MOSS-Transcribe-Diarize 0.9B | 4.8 → 4.3 s | 11.3 → 9.9 s |
 | MOSS-Transcribe 2B | 3.3 → 3.2 s | 7.3 → 6.1 s |
-| Ark-ASR 3B | 7.4 → 7.0 s | 16.7 → 16.2 s |
+| Ark-ASR 3B | 5.0 → 4.7 s | 13.1 → 13.0 s |
 | Canary-Qwen 2.5B | 3.6 → 3.7 s | 6.5 → 5.8 s |
-| Higgs-STT | 6.2 → 6.2 s | 13.0 → 12.8 s |
+| Higgs-STT | 4.0 → 4.2 s | 7.9 → 7.6 s |
 
-  The runs differ by up to 20 %, so differences of a few percent say little. The text is the same in all of them. Hojo ASR and MOSS-Audio were built but not timed.
+  The runs differ by up to 20 %: MOSS-Transcribe and MOSS-Transcribe-Diarize gain, Canary-Qwen only on the longer clip, and for Ark-ASR and Higgs-STT no
+  difference can be measured. The text is the same in all of them. Hojo ASR and MOSS-Audio were built but not timed.
 - Tried, stays off: MADLAD-400 (10 % faster for four sentences, but 5 % slower for one).
 
 ## 2026-12-28 — test-quantizer-streaming hung for 180 seconds on CI
