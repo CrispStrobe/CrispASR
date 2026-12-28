@@ -1,3 +1,41 @@
+## 2026-12-28 — Parler in 4 bits spoke no words; a length limit no longer cuts off the AI notice
+
+- **Parler Q4_K.** The published file makes 30 s of noise for every text, with packed and plain weights alike. The speech decoder
+  is what cannot take 4 bits. Read back with Whisper small, 18 clips, 330 words:
+
+  | decoder (voice description encoder in 4 bits, codec F16) | file | errors |
+  |---|---:|---:|
+  | Q8_0 throughout, for comparison | 1027 MB | 7 |
+  | 8 bits | 856 MB | 9 |
+  | tables and heads 8 bits, blocks Q6_K | 759 MB | 15, one take ended in mid-sentence |
+  | tables and heads 8 bits, blocks Q4_K | 655 MB | 1 of 4 takes empty |
+
+  `crispasr-quantize` keeps the decoder at 8 bits now, whatever smaller type is asked for; `--tensor-type` still wins.
+- **`--tts-max-speech-tokens`.** docs/tts.md advised it, but only the server had it (`max_speech_tokens`). It is on the command line now,
+  for Chatterbox, MOSS-TTS, MOSS-TTS-Local and, new, Parler.
+- **The spoken AI notice** was made with the caller's length limits: a cap of a second cut it off, and `--tts-duration` squeezed
+  it into the length of the text. It ignores them now. Chatterbox in a server also kept the cap of one request for all later ones.
+- **`tools/tts_asr_roundtrip.py`** counted sentences as missing that were there: Whisper small at times wrote down the notice
+  and stopped. The notice is cut off before the clip is read back; Parler Q8_0 has 7 errors in 330 words that way, not 22.
+
+## 2026-12-28 — The audio decoders of Dia, Parler, OmniVoice, Irodori and Sidon: long convolutions with fewer multiplications
+
+The scheme of `core/cpu_fast_conv1d.h` (next entry) is now on in five more decoders, on CPUs outside the browser with kept weights.
+AVX-512, 4 threads unless noted, one or two runs each:
+
+| | plain -> fast | largest difference of a sample (16 bits) |
+|---|---:|---:|
+| Dia Q4_K, audio decoder, 2 threads | 7.8 -> 5.3 s | 1 |
+| Parler, audio decoder, 60 s of audio, 2 threads | 43.6 -> 30.3 s | 4 |
+| Irodori Q4_K, whole program | 9.2 -> 7.3 s | 1 |
+| Sidon Q4_K, whole program | 3.2 -> 2.6 s | 1 |
+| OmniVoice Q4_K, whole program | 11.1 -> 11.5 s (noise) | 2 |
+
+- Sidon takes 764 instead of 709 MB. The memory of the others was not measured.
+- Read back with Whisper small, plain and fast the same: Dia 0 errors in 110 words, OmniVoice 0 in 110, Parler Q8_0 2 in 110,
+  Irodori 1 in 75 Japanese characters. Sidon's restored recording reads back word for word.
+- Parler's layers have F16 biases, which kept them out of the scheme; they are converted now.
+
 ## 2026-12-28 — Vocoders outside the browser: the long convolutions keep their transformed weights
 
 `core/cpu_fast_conv1d.h` transformed the weights in every call, which cost most of the gain outside the browser. Now they are

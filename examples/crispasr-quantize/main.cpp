@@ -488,8 +488,9 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // codecs reconstruct waveforms from codebook embeddings and small
     // conv stacks — quantization noise in the decoder produces audible
     // artefacts (same reasoning as chatterbox vocoder skip). Keep all
-    // dac.* tensors at original precision; the T5 encoder and MusicGen
-    // decoder weights are safe to quantize.
+    // dac.* tensors at original precision. The MusicGen decoder needs 8 bits:
+    // in Q4_K it spoke no word and never ended, with 5 or 6 bits in its blocks
+    // it slurred some. The T5 encoder of the description takes 4.
     const bool is_parler = (arch.find("parler") != std::string::npos);
 
     // Dia TTS: 1.6B Llama-style encoder + AR decoder with DAC codec.
@@ -1426,6 +1427,11 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                 target_types[i] = GGML_TYPE_Q6_K;
             if (sname == "audio.conv_out.weight" || sname == "audio.proj1.weight" || sname == "audio.proj2.weight")
                 target_types[i] = GGML_TYPE_F16;
+        }
+
+        // Parler decoder Q8_0 floor (see is_parler note above).
+        if (is_parler && sname.rfind("dec.", 0) == 0 && should_quantize && ggml_is_quantized(target_types[i])) {
+            target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
         }
 
         // Hikari causal encoder Q8_0 floor (see is_hikari note above).

@@ -1863,7 +1863,7 @@ Session-API knobs (runtime-settable via the session API, not CLI flags):
 | `set_repetition_penalty(r)` | 1.2 | Repetition penalty (1.0 = no penalty; > 1 discourages repeated tokens) |
 | `set_cfg_weight(w)` | 0.5 | Classifier-free-guidance weight. 0 = unconditional; 0.5 = upstream default |
 | `set_exaggeration(e)` | 0.5 | Emotion-exaggeration scalar. Raise for dramatic delivery, lower for monotone |
-| `set_max_speech_tokens(n)` | 1000 | Upper bound on AR speech tokens per call (≈ 20 s at 50 Hz codes) |
+| `set_max_speech_tokens(n)` | 1000 | Upper bound on AR speech tokens per call (≈ 40 s at 25 Hz codes) |
 | `set_tts_steps(n)` | (see CLI table) | Same as `--tts-steps`; settable without reloading the session |
 
 **Quantized variants** (Q8_0, Q4_K) are supported — the
@@ -1910,6 +1910,10 @@ The `--instruct` flag sets the voice description. If omitted, a default
 description ("A female speaker with a warm, clear voice in a quiet room.")
 is used. Output is 44.1 kHz mono PCM. Temperature (default 1.0) and seed
 are supported for reproducible / diverse generation.
+`--tts-max-speech-tokens N` caps the length (86 steps per second).
+
+Use the Q8_0 file. The speech decoder does not work in 4 bits; `crispasr-quantize` keeps it at 8 bits in smaller
+files since 2026-12-28, Q4_K files made before that speak no words.
 
 **Model file:**
 [`cstr/parler-tts-mini-v1.1-GGUF`](https://huggingface.co/cstr/parler-tts-mini-v1.1-GGUF)

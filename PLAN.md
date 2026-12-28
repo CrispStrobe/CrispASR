@@ -241,8 +241,11 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (done
   2026-12-28, branch `claude/lucid-gates-0j00hn`).** Kokoro, FastPitch and MeloTTS 1.1 to 1.3 times as fast with
   46 to 78 MB more; numbers in HISTORY.
-- [ ] **CPU21 — The same convolutions in the DAC decoders (P2, claimed 2026-12-28, same branch).** Dia, Parler, OmniVoice,
-  Irodori and Sidon: switched on, 1.2 to 1.5 times as fast; the read-back of the first four is still running.
+- [x] **CPU21 — The same convolutions in the DAC decoders (done 2026-12-28, same branch).** Dia, Parler, OmniVoice,
+  Irodori and Sidon: the decoder up to 1.5 times as fast, read back; numbers in HISTORY.
+- [ ] **TTS12 — Parler's Q4_K file speaks no words (P1, 2026-12-28, same branch).** Its decoder needs 8 bits;
+  `crispasr-quantize` keeps them now (HISTORY). Still to do: replace the published `parler-tts-mini-v1.1-q4_k.gguf`,
+  which makes 30 s of noise for every text, and correct its size on the model card (569 -> 817 MB).
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Not on yet, because they could not be read back: F5-TTS and
   IndexTTS speak only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have
   no command; dots.tts, TADA and Zonos were not tried (2 to 3 GB each). `CRISPASR_FAST_CONV=1` turns them on.
