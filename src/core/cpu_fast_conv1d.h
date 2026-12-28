@@ -376,6 +376,30 @@ template <class F> inline void with_fast_scheme(int K, F&& f) {
     else
         f(FastScheme<6, 6>{});
 }
+
+// The products of FastWeights. A function template, since MSVC takes no constants of a generic lambda as template
+// arguments in a lambda within it.
+template <int M, int R>
+void transform_weights(const ggml_tensor* w, int dilation, int n_threads, std::vector<PackedConv1d>& products) {
+    constexpr int N = M + R - 1;
+    const Isa isa = conv_isa();
+    const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], group = fast_group(isa);
+    const int groups = (C_out + group - 1) / group, width = isa_width(resolve_isa(isa, group));
+    products.resize((size_t)groups * N);
+    core_parallel::for_each_chunk_work(groups, n_threads, (uint64_t)K * C_in * group, 1 << 14, [&](int begin, int end) {
+        std::vector<float> scratch(fast_weights_scratch(K, R, C_in, width));
+        for (int g = begin; g < end; g++) {
+            const int n = std::min(group, C_out - g * group);
+            for (int p = 0; p < N; p++) {
+                PackedConv1d& c = products[(size_t)g * N + p];
+                c.shape(nullptr, (K + R - 1) / R, C_in, (n + width - 1) / width * width, dilation, 0, isa);
+                c.output_stride = group;
+                c.use_fused();
+            }
+            transform_group<M, R>(isa, w, g * group, n, &products[(size_t)g * N], scratch.data());
+        }
+    });
+}
 } // namespace detail
 
 // Transformed weights to keep, 1.6 to 2.7 times as large as the plain ones in F32.
@@ -385,25 +409,7 @@ struct FastWeights {
     // w: ne = (K, C_in, C_out) in F16 or F32
     FastWeights(const ggml_tensor* w, int dilation, int n_threads) {
         detail::with_fast_scheme((int)w->ne[0], [&](auto scheme) {
-            constexpr int M = decltype(scheme)::M, R = decltype(scheme)::R, N = M + R - 1;
-            const Isa isa = conv_isa();
-            const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], group = detail::fast_group(isa);
-            const int groups = (C_out + group - 1) / group, width = isa_width(resolve_isa(isa, group));
-            products.resize((size_t)groups * N);
-            core_parallel::for_each_chunk_work(
-                groups, n_threads, (uint64_t)K * C_in * group, 1 << 14, [&](int begin, int end) {
-                    std::vector<float> scratch(detail::fast_weights_scratch(K, R, C_in, width));
-                    for (int g = begin; g < end; g++) {
-                        const int n = std::min(group, C_out - g * group);
-                        for (int p = 0; p < N; p++) {
-                            PackedConv1d& c = products[(size_t)g * N + p];
-                            c.shape(nullptr, (K + R - 1) / R, C_in, (n + width - 1) / width * width, dilation, 0, isa);
-                            c.output_stride = group;
-                            c.use_fused();
-                        }
-                        detail::transform_group<M, R>(isa, w, g * group, n, &products[(size_t)g * N], scratch.data());
-                    }
-                });
+            detail::transform_weights<decltype(scheme)::M, decltype(scheme)::R>(w, dilation, n_threads, products);
         });
     }
 };
