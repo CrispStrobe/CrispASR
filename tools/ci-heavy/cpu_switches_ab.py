@@ -51,7 +51,7 @@ MODELS = {  # arguments; {name} is a file from above
     'chatterbox': ['--backend', 'chatterbox', '-m', '{chatterbox-t3.gguf}', '--codec-model', '{chatterbox-s3gen.gguf}',
                    '-l', 'en', '--tts', TEXT],
 }
-CASES = {  # switch, model, on a busy machine too
+CASES = {  # switch, model, on a busy machine too[, values, the first is what the others are compared with]
     'team-qwen3': ('GGML_CPU_TEAM', 'qwen3', True),
     'team-parakeet': ('GGML_CPU_TEAM', 'parakeet', True),
     'team-kokoro': ('GGML_CPU_TEAM', 'kokoro', True),
@@ -63,6 +63,41 @@ CASES = {  # switch, model, on a busy machine too
     'q5-small': ('CRISPASR_WHISPER_Q5_AS_Q8', 'whisper-small', False),
     'q5-turbo': ('CRISPASR_WHISPER_Q5_AS_Q8', 'whisper-turbo', False),
 }
+
+# needs a ggml that knows GGML_CPU_SPIN_US (--ggml); 0 is the number of rounds of before
+CASES.update({'spin-' + model: ('GGML_CPU_SPIN_US', model, True, ('0', '10', '30', '100', '300'))
+              for model in ('qwen3', 'parakeet', 'kokoro')})
+DEFAULT = [case for case in CASES if not case.startswith('spin-')]
+
+
+def round_ns(scratch):
+    """Nanoseconds of a round in which ggml's threads wait: a load and the CPU's hint for it."""
+    source, program = scratch / 'round.c', scratch / 'round'
+    source.write_text('''#include <stdatomic.h>
+#include <stdio.h>
+#include <time.h>
+int main(void) {
+    static atomic_int word;
+    double best = 1e9;
+    for (int k = 0; k < 50; k++) {
+        struct timespec a, b;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        for (int i = 0; i < 10000 && atomic_load_explicit(&word, memory_order_relaxed) == 0; i++) {
+#if defined(__aarch64__)
+            __asm__ volatile("yield" ::: "memory");
+#elif defined(__x86_64__)
+            __builtin_ia32_pause();
+#endif
+        }
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        double ns = ((b.tv_sec - a.tv_sec) * 1e9 + (b.tv_nsec - a.tv_nsec)) / 10000;
+        best = ns < best ? ns : best;
+    }
+    printf("%.2f", best);
+}
+''')
+    subprocess.run(['cc', '-O2', source, '-o', program], check=True)
+    return subprocess.run([program], check=True, capture_output=True, text=True).stdout
 
 
 def build(directory):
@@ -106,11 +141,12 @@ def difference(a, b):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--cases', default=','.join(CASES), help='comma-separated, default all')
+    parser.add_argument('--cases', default=','.join(DEFAULT), help='comma-separated, default all but spin-*')
     parser.add_argument('--rounds', type=int, default=7)
     parser.add_argument('--threads', type=int, default=min(4, os.cpu_count() or 4))
     parser.add_argument('--build', type=Path, help='an existing build directory')
     parser.add_argument('--models', type=Path, help='where the models are or go')
+    parser.add_argument('--ggml', help='branch or commit of CrispStrobe/ggml to build with')
     args = parser.parse_args()
     cases = args.cases.split(',')
     unknown = [c for c in cases if c not in CASES]
@@ -121,6 +157,10 @@ def main():
     models = args.models or scratch / 'models'
     models.mkdir(parents=True, exist_ok=True)
     directory = args.build or scratch / 'build'
+    if args.ggml:
+        for command in (['fetch', '--depth=1', 'https://github.com/CrispStrobe/ggml.git', args.ggml],
+                        ['checkout', '--detach', 'FETCH_HEAD']):
+            subprocess.run(['git', '-C', ROOT / 'ggml', *command], check=True)
     if not args.build:
         build(directory)
     program = directory / 'bin' / 'crispasr'
@@ -149,17 +189,20 @@ def main():
 
     rows = ['# CPU switches off and on', '', '%s, %d cores, %d threads, commit %s, %d rounds in turns, median (fastest) in s'
             % (cpu_name(), os.cpu_count(), args.threads, os.environ.get('GITHUB_SHA', 'local')[:9], args.rounds), '',
-            '| switch | model | machine | 0 | 1 | 0 / 1 | output |', '|---|---|---|---:|---:|---:|---|']
+            '| switch | model | machine | A | B | A / B | output |', '|---|---|---|---:|---:|---:|---|',
+            'A round of waiting takes %s ns. A is 0 and B 1, or as given.' % round_ns(scratch)]
+    rows.insert(2, rows.pop())
     print('\n'.join(rows), flush=True)
     for case in cases:
-        switch, model, busy_too = CASES[case]
-        run(model, switch, '1')  # into the page cache
+        switch, model, busy_too, *values = CASES[case]
+        values = values[0] if values else ('0', '1')
+        run(model, switch, values[1])  # into the page cache
         for busy in ([False, True] if busy_too else [False]):
             other = subprocess.Popen([sys.executable, '-c', 'while True: pass']) if busy else None
-            times, output = {'0': [], '1': []}, {}
+            times, output = {v: [] for v in values}, {}
             try:
                 for i in range(args.rounds):
-                    for value in ('01' if i % 2 else '10'):
+                    for value in values[::1 if i % 2 else -1]:
                         seconds, output[value] = run(model, switch, value)
                         times[value].append(seconds)
             finally:
@@ -167,10 +210,13 @@ def main():
                     other.kill()
                     other.wait()
             median = {v: statistics.median(t) for v, t in times.items()}
-            rows.append('| `%s` | %s | %s | %.2f (%.2f) | %.2f (%.2f) | %.2f | %s |' % (
-                switch, model, 'one core busy' if busy else 'quiet', median['0'], min(times['0']), median['1'],
-                min(times['1']), median['0'] / median['1'], difference(output['0'], output['1'])))
-            print(rows[-1], flush=True)
+            first = values[0]
+            for value in values[1:]:
+                name = switch if values == ('0', '1') else '%s=%s against %s' % (switch, value, first)
+                rows.append('| `%s` | %s | %s | %.2f (%.2f) | %.2f (%.2f) | %.2f | %s |' % (
+                    name, model, 'one core busy' if busy else 'quiet', median[first], min(times[first]), median[value],
+                    min(times[value]), median[first] / median[value], difference(output[first], output[value])))
+                print(rows[-1], flush=True)
             if os.environ.get('HEAVY_OUT'):
                 Path(os.environ['HEAVY_OUT'], 'summary.md').write_text('\n'.join(rows) + '\n')
 
