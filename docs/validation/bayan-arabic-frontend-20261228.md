@@ -247,6 +247,10 @@ ready. It contains the six checked inputs and their attribution, with no
 cached compiler or shared tooling. The source archives embed these Git
 commits in their headers, and their SHA-256 digests are part of the worker.
 
+The thin dispatch and the candidate's exact `diacritize_cli.cpp` both
+passed a C++17 syntax-only check against the pinned archive. Compiling,
+linking, and running the selector remain part of the hosted job.
+
 | Archive | Commit | SHA-256 |
 |---|---|---|
 | CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
@@ -258,6 +262,7 @@ queued by this submission. The standalone build and model tests remain
 unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
 configured account. The prepared single-file payload has SHA-256
 `e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
+Colab also refused one allocation for its high-memory CPU shape.
 
 When a CPU slot is available, submit the prepared script using the existing
 private dataset. To recreate the script, replace `READER_TEXT = None` and
