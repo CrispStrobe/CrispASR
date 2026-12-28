@@ -29,6 +29,11 @@
 # workflow_dispatch is deliberate: CrispASR CI runs get cancelled by
 # concurrency-group supersession when other sessions push, and a superseded
 # perf run is worse than no perf run because it looks like a failure.
+#
+# The path filters list only what the probe is built from. src/core/gguf_loader.cpp
+# used to be there, but the probe does not contain it: every PR that touched the
+# loader waited for a Mac runner to repeat a measurement it could not change.
+# The end-to-end job does use the loader; it runs by hand only.
 name: ggml repack buft A/B
 
 on:
@@ -43,13 +48,11 @@ on:
     paths:
       - .github/workflows/ggml-repack-buft-ab.yml
       - examples/cli/crispasr_repack_probe.cpp
-      - src/core/gguf_loader.cpp
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - .github/workflows/ggml-repack-buft-ab.yml
       - examples/cli/crispasr_repack_probe.cpp
-      - src/core/gguf_loader.cpp
 
 # PRs: a newer push to the same PR cancels the older run. main pushes and
 # manual runs get their own group (run_id), so they are never cancelled.
