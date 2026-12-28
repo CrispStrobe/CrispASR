@@ -1,3 +1,22 @@
+## 2026-12-28 — Vocoders outside the browser: the long convolutions keep their transformed weights
+
+`core/cpu_fast_conv1d.h` transformed the weights in every call, which cost most of the gain outside the browser. Now they are
+transformed once, on all threads, and kept (`FastWeights`); the bits are the same. One layer alone is 1.1 to 2.4 times as fast as
+the plain tiles, with AVX2 and AVX-512. Whole program, one sentence of 10 s, AVX-512, best of two or three:
+
+| | 1 thread | 4 threads (2 cores) | memory, 4 threads |
+|---|---:|---:|---:|
+| Kokoro Q8_0 | 5.5 -> 4.6 s | 2.0 -> 1.5 s | 583 -> 661 MB |
+| FastPitch Q8_0 | 7.9 -> 6.8 s | 2.7 -> 2.3 s | 521 -> 595 MB |
+| MeloTTS F16 | 8.3 -> 7.2 s | 3.3 -> 3.0 s | 802 -> 875 MB |
+
+- KittenTTS and SpeechT5 gain 4 to 9 %, Piper and BananaMind nothing measurable; they take 12 to 39 MB more.
+- Only inputs of 2000 frames or more use it. The weights take memory for each weight but save time for each weight and frame: the
+  text layers of Piper and MeloTTS took 57 and 212 MB for next to nothing.
+- Read back with Whisper base, plain and fast: the same number of errors in 110 words for each of the seven models. The samples
+  differ by 1 to 4 steps of 16 bits, those of SpeechT5 by up to 15.
+- The browser still transforms the weights in every call, because memory is scarce there. Not measured: Arm.
+
 ## 2026-12-27 — Vocoders in the browser: long convolutions with a third to a half of the multiplications
 
 78 % of Kokoro's time in the browser went to the convolutions of its generator, with kernels of 3, 7 and 11 frames.

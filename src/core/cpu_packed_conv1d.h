@@ -178,12 +178,14 @@ struct PackedConv1d {
     int dilation = 1;
     int left_padding = 0;
     int width = 1;
-    int output_stride = 0; // floats from one output frame to the next, 0: output_channels. Only for Isa::wasm.
+    int output_stride = 0; // floats from one output frame to the next, 0: output_channels
     Isa isa = Isa::scalar;
     // Fused multiply-add: faster and rounded once less, but no longer the bits of the scalar loop. See use_fused().
     bool fused = false;
     std::vector<float, UnsetAllocator<float>> weights; // [OC_block][K][IC][lane]
     std::vector<float> bias;                           // [OC]
+
+    std::size_t row_stride() const { return static_cast<std::size_t>(output_stride ? output_stride : output_channels); }
 
     // Everything but the weights, which have their size but no values yet.
     bool shape(const float* bias_oc, int kernel_size, int n_input_channels, int n_output_channels, int dilation_value,
@@ -314,7 +316,7 @@ CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void run_scalar_rows(const PackedC
     CRISPASR_CPU_PACKED_CONV1D_CLANG_NO_CONTRACT
     assert(conv.width == 1);
     for (int t = begin; t < end; ++t) {
-        float* out = output + static_cast<std::size_t>(t) * conv.output_channels;
+        float* out = output + static_cast<std::size_t>(t) * conv.row_stride();
         for (int oc = block_begin; oc < block_end; ++oc) {
             float sum = conv.bias[oc];
             const float* block_weights =
@@ -393,7 +395,7 @@ CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT inline void tile_neon(const PackedConv1d&
     for (int r = 0; r < NT; ++r) {
         CRISPASR_CPU_PACKED_CONV1D_UNROLL
         for (int j = 0; j < NB; ++j) {
-            float* out = output + static_cast<std::size_t>(t + r) * conv.output_channels + (block + j) * W;
+            float* out = output + static_cast<std::size_t>(t + r) * conv.row_stride() + (block + j) * W;
             vst1q_f32(out, acc[r][j]);
             for (int lane = 0; lane < W; ++lane)
                 out[lane] = output_transform(out[lane]);
@@ -423,7 +425,7 @@ inline void tile_wasm(const PackedConv1d& conv, const float* input, float* outpu
     constexpr int W = 4;
     const std::size_t ic_n = static_cast<std::size_t>(conv.input_channels);
     const std::size_t block_size = ic_n * conv.kernel * W;
-    const std::size_t stride = conv.output_stride ? conv.output_stride : conv.output_channels;
+    const std::size_t stride = conv.row_stride();
     v128_t acc[NT][NB];
     for (int r = 0; r < NT; ++r)
         for (int j = 0; j < NB; ++j)
@@ -512,7 +514,7 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX2 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT in
     for (int r = 0; r < NT; ++r) {
         CRISPASR_CPU_PACKED_CONV1D_UNROLL
         for (int j = 0; j < NB; ++j) {
-            float* out = output + static_cast<std::size_t>(t + r) * conv.output_channels + (block + j) * W;
+            float* out = output + static_cast<std::size_t>(t + r) * conv.row_stride() + (block + j) * W;
             _mm256_storeu_ps(out, acc[r][j]);
             for (int lane = 0; lane < W; ++lane)
                 out[lane] = output_transform(out[lane]);
@@ -570,7 +572,7 @@ CRISPASR_CPU_PACKED_CONV1D_TARGET_AVX512 CRISPASR_CPU_PACKED_CONV1D_NO_CONTRACT 
     for (int r = 0; r < NT; ++r) {
         CRISPASR_CPU_PACKED_CONV1D_UNROLL
         for (int j = 0; j < NB; ++j) {
-            float* out = output + static_cast<std::size_t>(t + r) * conv.output_channels + (block + j) * W;
+            float* out = output + static_cast<std::size_t>(t + r) * conv.row_stride() + (block + j) * W;
             _mm512_storeu_ps(out, acc[r][j]);
             for (int lane = 0; lane < W; ++lane)
                 out[lane] = output_transform(out[lane]);

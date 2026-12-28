@@ -39,6 +39,7 @@ public:
     void clear() {
         convs_.clear();
         mono_.clear();
+        fast_.clear();
         grouped_.clear();
     }
 
@@ -192,22 +193,31 @@ private:
             return ggml_custom_4d(g, GGML_TYPE_F32, 1, x->ne[1], 1, 1, args, 1, compute_mono, GGML_N_TASKS_MAX,
                                   mono(w, b, left));
         const bool fits = resolve_isa(conv_isa(), (int)w->ne[2]) != Isa::scalar;
-        // Operations that read the weights where they are and keep no packed copy
-        const bool readable = (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) &&
-                              (!b || b->type == GGML_TYPE_F32);
+        // Operations that read the weights or the bias where they are
+        const bool readable = (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w);
         ggml_custom_op_t in_place = nullptr;
+        void* kept = nullptr;
         if (readable && fast_wanted() &&
-            fast_conv1d_pays((int)w->ne[0], (int)w->ne[1], (int)w->ne[2], dilation, x->ne[1]))
+            fast_conv1d_pays((int)w->ne[0], (int)w->ne[1], (int)w->ne[2], dilation, x->ne[1])) {
             in_place = compute_fast;
+#if !defined(__wasm_simd128__)
+            std::unique_ptr<FastWeights>& weights = fast_[std::make_pair(w, dilation)];
+            if (!weights)
+                weights.reset(new FastWeights(w, dilation, n_threads));
+            kept = weights.get();
+#endif
+        }
 #if defined(__wasm_simd128__)
         else if (readable && fits) // memory is scarce in a browser
             in_place = compute_unpacked;
 #endif
         if (in_place) {
+            if (b && b->type != GGML_TYPE_F32)
+                b = ggml_cast(g, b, GGML_TYPE_F32);
             ggml_tensor* sizes = ggml_new_tensor_2d(g, GGML_TYPE_I8, dilation, left + 1); // only its sizes matter
             ggml_tensor* from[] = {x, w, sizes, b};
             return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, from, b ? 4 : 3, in_place,
-                                  GGML_N_TASKS_MAX, nullptr);
+                                  GGML_N_TASKS_MAX, kept);
         }
         return ggml_custom_4d(g, GGML_TYPE_F32, w->ne[2], x->ne[1], 1, 1, args, 1, fits ? compute : compute_narrow,
                               GGML_N_TASKS_MAX, packed(w, b, left, dilation));
@@ -316,10 +326,11 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
-    static void compute_fast(ggml_tensor* dst, int ith, int nth, void*) {
+    static void compute_fast(ggml_tensor* dst, int ith, int nth, void* kept) {
         const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[3];
         conv1d_fast((const float*)x->data, (int)x->ne[1], w, b ? (const float*)b->data : nullptr,
-                    (int)dst->src[2]->ne[1] - 1, (int)dst->src[2]->ne[0], (float*)dst->data, ith, nth);
+                    (int)dst->src[2]->ne[1] - 1, (int)dst->src[2]->ne[0], (float*)dst->data, ith, nth,
+                    static_cast<const FastWeights*>(kept));
     }
 
     static void compute_grouped(ggml_tensor* dst, int ith, int nth, void* userdata) {
@@ -449,6 +460,7 @@ private:
 
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int, int, int>, std::unique_ptr<PackedConv1d>> convs_;
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int>, std::unique_ptr<Mono>> mono_;
+    std::map<std::pair<ggml_tensor*, int>, std::unique_ptr<FastWeights>> fast_;
     std::map<std::tuple<ggml_tensor*, ggml_tensor*, int>, std::unique_ptr<PackedGroupedConv1d>> grouped_;
 };
 
