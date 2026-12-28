@@ -1,3 +1,13 @@
+## 2026-12-28 — Kokoro: Brazilian Portuguese, and pauses in the languages that espeak-ng reads
+
+- With `-l pt` espeak-ng read the Portuguese of Portugal, but Kokoro's voices are Brazilian, and the original uses `pt-br`. Read back by Qwen3-ASR
+  (24 sentences of FLEURS, voice `pf_dora`), 10 instead of 24 of 460 words are wrong. `-l pt-pt` still gives the European reading.
+- Punctuation was dropped for all languages without a built-in G2P (Italian, Portuguese, Hindi and others). It is there now, as in the original
+  (`core/espeak_clauses.h`). Wrong words with and without, 14 sentences each: Italian 4 and 5 of 284, Portuguese 15 and 18 of 295 (European
+  reading). `CRISPASR_KOKORO_PUNCT=0` is the old way.
+- Tried without a gain: one letter for joined sounds ("ʧ" for "tʃ", "A" for "eɪ"), as the original writes them. Wrong words with and without: Italian 6 and 4
+  of 319, Spanish 6 and 6 of 283, Portuguese 18 and 15 of 328 and, Brazilian, 11 and 10 of 460. German had given the same picture. Not built in.
+
 ## 2026-12-28 — Piper hears punctuation; words are read as in a sentence without espeak-ng, too
 
 Piper's voices were trained with what espeak-ng says about whole sentences, plus the marks between clauses. We gave them something else:

@@ -45,6 +45,7 @@
 #include "core/sched_prof.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "core/espeak_clauses.h"
 #include "core/phoneme_dialect.h" // #316: one G2P, several phoneme conventions
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -3447,6 +3448,15 @@ static bool kanji_to_kana(const std::string& text, std::string& kana) {
     return !kana.empty();
 }
 
+// Punctuation in the phonemes, for the non-English built-in G2Ps and for espeak. CRISPASR_KOKORO_PUNCT=0 leaves it out.
+bool kokoro_punctuation() {
+    static const bool on = [] {
+        const char* v = crispasr_env::get("CRISPASR_KOKORO_PUNCT");
+        return !(v && *v && strcmp(v, "0") == 0);
+    }();
+    return on;
+}
+
 // Returns true on success and fills `out`. Returns false to signal "fall
 // back to popen" (init failed, voice switch failed, or no output).
 bool phonemize_espeak_lib(const std::string& lang, const std::string& text, std::string& out) {
@@ -3490,16 +3500,16 @@ bool phonemize_espeak_lib(const std::string& lang, const std::string& text, std:
     out.clear();
     const void* tp = text.c_str();
     while (tp) {
+        const char* const clause = (const char*)tp;
 #if defined(CRISPASR_HAVE_ESPEAK_NG)
         const char* chunk = espeak_TextToPhonemes(&tp, espeakCHARS_UTF8, espeakPHONEMES_IPA);
 #elif defined(CRISPASR_ESPEAK_DLOPEN)
         const char* chunk = espeak_dl_get().TextToPhonemes(&tp, CRISPASR_ESPEAK_CHARS_UTF8, 0x02);
 #endif
-        if (chunk && *chunk) {
-            if (!out.empty())
-                out += ' ';
-            out += chunk;
-        }
+        const char* const end = tp ? (const char*)tp : text.c_str() + text.size();
+        if (chunk)
+            core_espeak::add_clause(out, chunk,
+                                    kokoro_punctuation() ? core_espeak::clause_mark(clause, end, !*end) : 0);
     }
     rstrip_inplace(out);
     return !out.empty();
@@ -3509,7 +3519,7 @@ bool phonemize_espeak_lib(const std::string& lang, const std::string& text, std:
 // popen("espeak-ng …") fallback. Always available; used when libespeak-ng
 // is not compiled in or its in-process init failed.
 bool phonemize_popen(const std::string& lang, const std::string& text, std::string& out) {
-    return crispasr::phonemize_espeak_popen(lang, text, out);
+    return crispasr::phonemize_espeak_popen(lang, text, out, kokoro_punctuation());
 }
 
 // Post-process Mandarin/Chinese phonemes from espeak-ng.  espeak emits
@@ -3577,18 +3587,6 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
     static const bool skip_builtin = g2p_strategy && strcmp(g2p_strategy, "espeak-only") == 0;
     static const bool skip_espeak = g2p_strategy && strcmp(g2p_strategy, "builtin-only") == 0;
 
-    // #316 round 2: keep punctuation in the phoneme string for the non-English
-    // built-in G2Ps. English is settled — misaki emits the marks and the ASR
-    // round-trip proves the difference. de/fr/es have no equivalent reference,
-    // so this is A/B'd by round-trip on kokoro-de-hui-base and gated:
-    // CRISPASR_KOKORO_PUNCT=0 restores the old drop-everything behaviour.
-    // Never remove the gate — it is the bisection mechanism.
-    static const bool kokoro_punct = [] {
-        const char* v = crispasr_env::get("CRISPASR_KOKORO_PUNCT");
-        return !(v && *v && strcmp(v, "0") == 0);
-    }();
-    auto kokoro_punctuation = [] { return kokoro_punct; };
-
     // Lambda: try builtin phonemizers for the given language.
     auto try_builtin = [&]() -> bool {
         if (skip_builtin)
@@ -3614,8 +3612,8 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
     };
 
     // Lambda: try espeak phonemizers (lib then popen).
-    // espeak's "en" is British; the models are American.
-    const std::string espeak_lang = lang == "en" ? "en-us" : lang;
+    // espeak's "en" is British and its "pt" that of Portugal; the voices are American and Brazilian.
+    const std::string espeak_lang = lang == "en" ? "en-us" : lang == "pt" ? "pt-br" : lang;
     auto try_espeak = [&]() -> bool {
         if (skip_espeak)
             return false;
