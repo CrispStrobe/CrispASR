@@ -1583,7 +1583,7 @@ void Q8Copies::convert(const std::vector<ggml_tensor**>& slots, const ggml_tenso
         return;
     const int n = quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, ctx, buf);
     if (n > 0 && verbose)
-        fprintf(stderr, "%s: %d encoder matrices converted to Q8_0\n", model_tag, n);
+        fprintf(stderr, "%s: %d matrices converted to Q8_0\n", model_tag, n);
 }
 
 // Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.

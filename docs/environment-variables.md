@@ -750,6 +750,7 @@ suffixes.
 
 ### FireRed ASR / VAD
 
+- `CRISPASR_FIREREDTTS3_Q8` — FireRedTTS 3 on CPUs converts the F16 matrices of its flow model, patch encoder and audio decoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_FIRERED_BEAM_F32`
 - `CRISPASR_FIRERED_BENCH`
 - `CRISPASR_FIRERED_ENC_CPU`

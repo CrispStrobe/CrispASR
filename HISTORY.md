@@ -1,3 +1,22 @@
+## 2026-12-28 — FireRedTTS 3 in half the time on a CPU: 8 bits for the flow model, one exponential for Mish
+
+4.5 s of speech with Q4_K on 4 vCPUs: 14.1 s for the whole command, now 7.7.
+
+| ms | before | after |
+|---|---:|---:|
+| flow model, 28 patches of 10 steps | 10,500 | 4,700 |
+| audio decoder | 1,540 | 750 |
+| patch encoder | 490 | 220 |
+
+- **Q8_0 while loading.** The Q4_K file keeps everything but the language model in F16. A step of the flow model has 24 columns and reads
+  370 MB for them, so the memory sets its speed. Its convolutions of three taps are matrices too. `CRISPASR_FIREREDTTS3_Q8=0` turns it off;
+  the F16 file of the language model stays the reference.
+- **Mish** was x * tanh(softplus(x)) from two ggml operations that work on one value and one thread at a time: 2.1 s, now 0.13 with
+  `core/cpu_mish.h`.
+- Quality: Qwen3-ASR reads all 61 words of four sentences back, before and after. The mel spectrum moves by 1.3 to 1.6 dB, as much as when the
+  language model rounds in another way (1.6 dB), because each patch depends on the last. The audio decoder alone: 0.13 dB.
+- Worth a look elsewhere: ggml computes `tanh`, `sigmoid`, `elu`, `relu`, `exp` and `softplus` on one thread.
+
 ## 2026-12-28 — ArkTTS twice as fast on a CPU with half the memory; MiMo-ASR without a copy of its weights
 
 Whole command, 4 vCPUs with AVX-512, Q4_K files, best of two runs:
