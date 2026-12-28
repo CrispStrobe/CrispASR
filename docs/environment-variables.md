@@ -334,6 +334,9 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `HF_ENDPOINT` | Hugging Face mirror for automatic downloads (Hub convention, e.g. `https://hf-mirror.com`). `https://huggingface.co/<path>` is fetched as `$HF_ENDPOINT/<path>`; other URLs are untouched. Must start with `http://` or `https://`, otherwise ignored. See `CRISPASR_HF_ENDPOINT_SEND_TOKEN` (#648). |
 | `CUDA_VISIBLE_DEVICES` | CUDA device selection. |
 | `GGML_CPU_DENORMALS` | `1`: ggml on x86 computes with numbers below 1.2e-38 instead of taking them for zero, as before. Slower where a model has a sharp softmax (CosyVoice 3: 5.1 instead of 3.7 s per sentence); the samples were the same. |
+| `GGML_CPU_TEAM` | Linux, builds with OpenMP. `0`: OpenMP's threads compute ggml's graphs instead of ggml's own. They are slower when other programs use the CPU too (Qwen3-TTS with one of four cores taken: 19 instead of 5 s); the results are the same. Also the choice, unless this variable says `1`, if one of `OMP_PROC_BIND`, `OMP_PLACES`, `OMP_WAIT_POLICY`, `OMP_THREAD_LIMIT`, `GOMP_CPU_AFFINITY`, `GOMP_SPINCOUNT` and `KMP_AFFINITY` is set. |
+| `GGML_CPU_TEAM_ADAPT` | `0`: ggml's own threads (see above) always compute with the number given with `-t`. Otherwise with fewer, but at least half, while one of them has to wait for a core. |
+| `CRISPASR_PARALLEL_TEAM` | Linux, builds with OpenMP. `0`: the loops of `core/parallel_for.h` (spectrograms, loading of weights and others) run on OpenMP's threads instead of `core/thread_team.h`. |
 | `GGML_CPU_PREFETCH` | `0`: ggml on x86 does not read weights ahead in matrix products with one column, as before. The results are the same, decoding is slower. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |

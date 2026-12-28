@@ -1,3 +1,31 @@
+## 2026-12-28 — CPU: up to four times as fast while other programs use the CPU too
+
+ggml left its graphs to OpenMP on Linux. OpenMP's threads spin for milliseconds between two graphs, which uses up their share of a
+core that another program wants, and then every node of the graph waits for the thread without a core. Now ggml keeps threads of
+its own there (`ggml_team_compute()` in the fork): they sleep after some microseconds, and while one of them has to wait for a
+core, which Linux counts for each thread, the graph runs with one thread less, but never with less than half. `core/parallel_for.h`,
+the spectrograms and the conversion of weights for AMX no longer leave spinning threads behind either.
+
+Whole program with `-t 4` on 4 vCPUs with AVX-512 and AMX, medians of 3 runs in turns (quiet: 9):
+
+| | Cohere Transcribe 2 Nano, 45 s of audio | Qwen3-ASR 0.6B, 45 s of audio | Qwen3-TTS 0.6B, one sentence |
+|---|---:|---:|---:|
+| One core busy with another program | 4.0 → 1.4 s | 7.1 → 4.3 s | 18.7 → 4.9 s |
+| Two cores busy | 5.3 → 1.4 s | 10.6 → 6.4 s | 21.8 → 7.7 s |
+| The program twice at the same time | 6.1 → 2.2 s | 10.5 → 6.8 s | not measured |
+| Quiet machine | 1.17 → 1.11 s (noise) | 3.0 → 3.0 s | 4.5 → 3.8 s (3.2 to 5.9 s, noisy) |
+
+- Same text and the same samples in all runs. For that, the number of threads must not change a result. All operations of
+  `test-backend-ops` were compared with 1 to 8 threads, bit for bit: only `FLASH_ATTN_EXT` differed, for one new token and a cache of 512
+  or more, because it made one chunk per thread. It has chunks of 64 cells now, up to the last one in use. OuteTTS, whose speech
+  depended on `-t`, gives the same samples with 1 to 4 threads; it and Qwen3-TTS read back without an error in 34 words each.
+- `GGML_CPU_TEAM=0`, `GGML_CPU_TEAM_ADAPT=0` and `CRISPASR_PARALLEL_TEAM=0` bring back the old ways. Whoever sets `OMP_PROC_BIND`,
+  `GOMP_SPINCOUNT` or the like gets OpenMP's threads as before.
+- Tried first and useless: a shorter time slice for the threads (Linux 6.12, `sched_setattr`).
+- Not measured: ARM, more than 4 cores. Not changed: macOS, Windows, Linux builds without OpenMP.
+- Tests: `tests/test-cpu-team.cpp` in the fork (no free core, changing numbers of threads, several callers, nested graphs, fork; also
+  under ThreadSanitizer and AddressSanitizer), `tests/test-parallel-for.cpp`.
+
 ## 2026-12-28 — Haas-ja: the whole decoder on CUDA; the timing line says where each part ran (#800)
 
 ggml's CUDA `SSM_CONV` launched blocks of 128 channels and required the channel count to be a multiple of 128.
