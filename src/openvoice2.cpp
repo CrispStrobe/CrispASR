@@ -28,6 +28,7 @@
 #include "core/crispasr_env.h"
 
 #include "core/cpu_conv1d_op.h"
+#include "core/cpu_leaky_relu.h"
 #include "core/cpu_gemm.h"
 
 #include <algorithm>
@@ -494,7 +495,8 @@ extern "C" struct openvoice2_context* openvoice2_init_from_file(const char* path
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         for (int i = 0; i < n; i++) {
-            srcs[i] = dec.ups[i].w;
+            // The packed convolution has its own copy.
+            srcs[i] = ctx->convs.can_transpose(dec.ups[i].w, hp.upsample_rates[i]) ? nullptr : dec.ups[i].w;
             dsts[i] = &dec.ups[i].w_perm;
         }
         core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), n, ctx->backend, &ctx->ctx_perm,
@@ -1146,13 +1148,15 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
     int rb_idx = 0;
 
     for (int us = 0; us < hp.n_upsample_stages; us++) {
-        x = ggml_leaky_relu(gc, x, 0.1f, false);
+        x = core_cpu_leaky_relu::leaky_relu(gc, x, 0.1f, ctx->convs.on_cpu);
 
         int stride = hp.upsample_rates[us];
         int kernel = hp.upsample_kernel_sizes[us];
         int crop_each = (kernel - stride) / 2;
 
-        if (dec.ups[us].w_perm) {
+        if (ctx->convs.can_transpose(dec.ups[us].w, stride)) {
+            x = ctx->convs.conv_transpose_1d(gc, x, dec.ups[us].w, dec.ups[us].b, stride, crop_each, crop_each);
+        } else if (dec.ups[us].w_perm) {
             x = core_convt::convt1d_decomp(gc, x, dec.ups[us].w_perm, dec.ups[us].b, stride, kernel, crop_each,
                                            crop_each);
         } else {
@@ -1172,9 +1176,9 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
                 int d = hp.resblock_dilation_sizes[ri * 3 + di];
                 int p = (rk * d - d) / 2;
 
-                ggml_tensor* yt = ggml_leaky_relu(gc, y, 0.1f, false);
+                ggml_tensor* yt = core_cpu_leaky_relu::leaky_relu(gc, y, 0.1f, ctx->convs.on_cpu);
                 yt = ctx->convs.conv1d(gc, yt, rb.convs1[di], rb.convs1_b[di], p, d);
-                yt = ggml_leaky_relu(gc, yt, 0.1f, false);
+                yt = core_cpu_leaky_relu::leaky_relu(gc, yt, 0.1f, ctx->convs.on_cpu);
                 yt = ctx->convs.conv1d(gc, yt, rb.convs2[di], rb.convs2_b[di], (rk - 1) / 2, 1);
                 y = ggml_add(gc, y, yt);
             }
@@ -1191,7 +1195,7 @@ static bool hifigan_decode_cpu(openvoice2_context* ctx, const std::vector<float>
     }
 
     // Final F.leaky_relu uses its default 0.01 slope; upsample blocks use 0.1.
-    x = ggml_leaky_relu(gc, x, 0.01f, false);
+    x = core_cpu_leaky_relu::leaky_relu(gc, x, 0.01f, ctx->convs.on_cpu);
     x = ctx->convs.conv1d(gc, x, dec.conv_post_w, dec.conv_post_b, 3, 1);
     x = ggml_tanh(gc, x);
 

@@ -68,7 +68,7 @@ Rounds one and two are in HISTORY (25 and 26 December). In this order:
   should replace the F16 default of 17.3 GB. Needs a GPU.
 - [ ] **TRB04 — `q4_k` files that are mostly Q4_0 (P2).** Measured for VibeVoice, CosyVoice3,
   Moonshine and Mini-Omni2 (HISTORY, 26 and 27 December). Ark-TTS reads back as well
-  with Q4_K as with Q8_0. Left: Breeze-TTS 2 (a sixth), CREPE and TabCNN (not a default).
+  with Q4_K as with Q8_0. Breeze-TTS 2 was compared in September: Q4_K and Q8_0 one wrong word each in four sentences, F16 none (docs/breeze-tts-2-port-notes.md). Left: CREPE and TabCNN (not a default).
   Q8_0 files are missing on Hugging Face for the twelve Moonshine models in ar, ja, ko, uk, vi and zh.
 - [x] **TRB03 — FireRedTTS3 in German (P2).** The built-in voice speaks English, and the
   model takes its pronunciation from the reference (HISTORY, 26 December). Left: read back
@@ -264,8 +264,11 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
-  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR. Fun-ASR-Nano: encoder
-  converted to Q8_0. Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MADLAD (a second more
+  (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR, ArkTTS. Fun-ASR-Nano, Ark-ASR, Canary-Qwen, Hojo ASR,
+  MOSS-Audio, both MOSS-Transcribe, Cohere (convolutions), Mini-Omni2 and Granite NAR: encoder converted to Q8_0
+  (HISTORY, 2026-12-28; LFM2-Audio, 0.2 GB of F16 in its encoder, is open). The headers of all 234 published quantized files
+  were read for other matrices in F16 or F32: what is left is VibeVoice's and TADA's heads, MOSS-TTS's output matrices, Hy-MT3 30B
+  (1 GB in BF16, needs 24 GB of memory to measure) and OmniASR-LLM's output matrix (80 MB, at most a few percent). Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). ggml
   now reads weights ahead (HISTORY, 2026-12-27), which helps plain weights more than packed ones, so the choices
@@ -280,13 +283,12 @@ In this order. Other lanes stay with the sessions that hold them.
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
-- [ ] **CPU04 — Models that take a CPU for a GPU: the rest.** `core_cpu_backend::gpu_or_cpu()` is in all
-  models whose `backend != backend_cpu` decides more than the number of backends (HISTORY, 2026-12-26). About
-  30 others only count or free backends with it. **DoD:** they call it too, once the open branches that
-  touch them have landed, and a check in the lint workflow finds an init without it.
+- [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
+  something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
+  landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
-  and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC. LFM3-Audio
+  and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio
   is measured: no gain. Not for models on `ggml_flash_attn_ext` (Moonshine, Hojo ASR,
   Whisper, Qwen3-ASR): on a CPU it takes as long as `plain_attention` (6 heads, 1,500 frames: 14.4 and 14.2 ms). Parakeet's
   memory estimate, which decides when long audio is split, counts it (HISTORY, 2026-12-27). Sidon
@@ -299,13 +301,22 @@ In this order. Other lanes stay with the sessions that hold them.
   nothing to gain. F5-TTS: done. OpenVoice 2: measured, 6 s
   of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
   packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. KugelAudio: done in PR 794 (HISTORY).
-  TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
+  TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Irodori-TTS (10.7 s of speech in 21 s): matrix products are 72 % of a step and
+  run at the CPU's peak, the fast convolutions change nothing; only fewer steps would help. Next, claimed on
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. Other loops that
   run many small graphs (one per token or frame) can use `core/thread_team.h` the same way; find them by timing with one core busy.
   **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
+  large-v3-turbo; make it the default there if none is slower.
+- [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
+  and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
+  them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
+  in the models that gate with it. `leaky_relu`: `core/cpu_leaky_relu.h`, in six vocoders. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
+  vocoder with `leaky_relu`, of HTDemucs (`sigmoid`) and of a graph with many small tensors, before and after.
 - [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B

@@ -385,6 +385,7 @@ suffixes.
 - `CRISPASR_ARKASR_BLOCK_FROM_ID`
 - `CRISPASR_ARKASR_CPU`
 - `CRISPASR_ARKASR_DEBUG_GEN`
+- `CRISPASR_ARKASR_ENC_Q8` — Ark-ASR on CPUs converts the F16 matrices of its encoder and adapter, and its output matrix, to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_ARKASR_GPU`
 - `CRISPASR_ARKASR_INSTRUCTION`
 - `CRISPASR_ARKASR_MAX_SINGLE_PASS_S`
@@ -451,6 +452,8 @@ suffixes.
 - `CRISPASR_CANARY_CTC_BENCH`
 - `CRISPASR_CANARY_QWEN_BENCH`
 - `CRISPASR_CANARY_QWEN_DEBUG`
+- `CRISPASR_CANARY_QWEN_ENC_Q8` — Canary-Qwen on CPUs converts the F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
+- `CRISPASR_CANARY_QWEN_HEAD_Q8` — the same for the output matrix of its LLM. Default on, `0` leaves it in F16.
 - `CRISPASR_CANARY_QWEN_MIN_ENC_FRAMES`
 - `CRISPASR_CANARY_QWEN_NO_ECHO_STRIP`
 - `CRISPASR_CANARY_LEGACY_STREAM`
@@ -543,6 +546,7 @@ suffixes.
 - `CRISPASR_COHERE_BENCH`
 - `CRISPASR_COHERE_DEBUG`
 - `CRISPASR_COHERE_DEVICE`
+- `CRISPASR_COHERE_ENC_Q8` — Cohere Transcribe on CPUs converts the F16 pointwise convolutions of its encoder to Q8_0 while loading when the decoder is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_COHERE_DUMP_ATTN`
 - `CRISPASR_COHERE_DUMP_ENCOUT`
 - `CRISPASR_COHERE_DUMP_MEL`
@@ -747,6 +751,7 @@ suffixes.
 
 ### FireRed ASR / VAD
 
+- `CRISPASR_FIREREDTTS3_Q8` — FireRedTTS 3 on CPUs converts the F16 matrices of its flow model, patch encoder and audio decoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_FIRERED_BEAM_F32`
 - `CRISPASR_FIRERED_BENCH`
 - `CRISPASR_FIRERED_ENC_CPU`
@@ -799,13 +804,16 @@ suffixes.
 
 - `CRISPASR_GRANITE_BENCH`
 - `CRISPASR_GRANITE_DEC_GALLOCR`
+- `CRISPASR_GRANITE_CPU_OPS` — Granite Speech and Granite NAR on CPUs: attention and depthwise convolution of the encoder on tiles for this CPU. Default on, `0` uses the graph that GPUs run.
 - `CRISPASR_GRANITE_DEC_PROFILE`
 - `CRISPASR_GRANITE_DISABLE_ENCODER_GRAPH`
 - `CRISPASR_GRANITE_ENC_F16`
-- `CRISPASR_GRANITE_ENC_Q8` — Granite Speech on CPUs converts the F32 or F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
+- `CRISPASR_GRANITE_ENC_Q8` — Granite Speech and Granite NAR on CPUs convert the F32 or F16 matrices of their encoder (NAR: also of the projector) to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
+- `CRISPASR_GRANITE_LLM_Q8` — Granite Speech on CPUs converts the matrices that a quantized LLM still has in F16 (`ffn_down`, `output` and `attn_v` in Granite Speech 5.0) to Q8_0 while loading. Default on, `0` leaves them as they are.
 - `CRISPASR_GRANITE_FORCE_SCALAR`
 - `CRISPASR_GRANITE_NLE_BENCH`
 - `CRISPASR_GRANITE_NLE_EDIT_DUMP`
+- `CRISPASR_GRANITE_PROJ_WINDOWS` — how many windows of the projector (Granite Speech and NAR) go into one graph. Default 64; `1` runs one graph per window.
 - `CRISPASR_GRANITE_QUANT_ALL`
 
 ### HiFT vocoder
@@ -870,6 +878,11 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_HIGGS_STT_BENCH`
 - `CRISPASR_HIGGS_STT_EMBED_FAST`
 - `CRISPASR_HIGGS_STT_FUSED_QKV`
+- `CRISPASR_HIGGS_STT_HEAD_Q8` — Higgs-STT on CPUs converts the F16 output matrix of its LLM to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves it as it is.
+
+### Hojo ASR
+
+- `CRISPASR_HOJO_ASR_ENC_Q8` — Hojo ASR on CPUs converts the F16 matrices of its encoder and adapter, and its output matrix, to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 
 ### IndexTTS
 
@@ -1064,6 +1077,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_AUDIO_EMBED_FAST`
 - `CRISPASR_MOSS_AUDIO_ENC_FLASH`
 - `CRISPASR_MOSS_AUDIO_ENC_MANUAL`
+- `CRISPASR_MOSS_AUDIO_ENC_Q8` — MOSS-Audio on CPUs converts the F16 matrices of its encoder and adapters, and its output matrix, to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_MOSS_AUDIO_FORCE_CPU`
 - `CRISPASR_MOSS_AUDIO_MEL_FILE`
 - `CRISPASR_MOSS_DIARIZE_BENCH`
@@ -1071,12 +1085,14 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_DIARIZE_DUMP_CONV`
 - `CRISPASR_MOSS_DIARIZE_ENC_FLASH`
 - `CRISPASR_MOSS_DIARIZE_ENC_MANUAL`
+- `CRISPASR_MOSS_DIARIZE_ENC_Q8` — MOSS-Transcribe-Diarize on CPUs converts the F16 matrices of its encoder and adaptor, and its output matrix, to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_MOSS_DIARIZE_FORCE_CPU`
 - `CRISPASR_MOSS_DIARIZE_NO_LOOPFIX`
 - `CRISPASR_MOSS_TRANSCRIBE_BENCH`
 - `CRISPASR_MOSS_TRANSCRIBE_ENC_DUMP`
 - `CRISPASR_MOSS_TRANSCRIBE_ENC_FLASH`
 - `CRISPASR_MOSS_TRANSCRIBE_ENC_MANUAL`
+- `CRISPASR_MOSS_TRANSCRIBE_ENC_Q8` — MOSS-Transcribe on CPUs converts the F16 matrices of its encoder and adapter, and its output matrix, to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_MOSS_TRANSCRIBE_FORCE_CPU`
 - `CRISPASR_MOSS_TRANSCRIBE_L0_DUMP`
 - `CRISPASR_MOSS_TRANSCRIBE_MEL_DUMP`
@@ -1922,6 +1938,10 @@ end-to-end cosine cannot do.
 
 ### Whisper (Tiron speaker attribution)
 
+- `CRISPASR_WHISPER_Q5_AS_Q8` — `0` keeps the matrices of `q5_0` and `q5_1` files as they are on a CPU. By default they become `q8_0` while
+  loading where ggml can pack that: two to three times as fast, for half as much memory again. On Macs only with `1`.
+- `CRISPASR_WHISPER_REUSE_ENCODING` — `0` encodes the first window again after automatic language detection, for A/B. By default the
+  transcription uses the encoding that the detection made, if its input is the same.
 - `CRISPASR_WHISPER_STREAM_AUDIO_CTX` — bounds Whisper encoder audio context during streaming (in 20 ms frames, e.g. `1024` for 33% speedup, `1` for adaptive window bounds; default: `0` = full 1500 padding / 30s).
 - `CRISPASR_WHISPER_TIRON` — `0` forces the stock whisper decode for A/B. The
   Tiron constrained-decoding grammar is auto-on whenever the model's vocab has

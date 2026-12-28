@@ -230,6 +230,7 @@ struct hojo_asr_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     std::map<std::string, ggml_tensor*> tensors;
+    core_gguf::Q8Copies q8; // encoder matrices, on CPUs
 
     // Encoder sinusoidal position table (enc_max_pos × enc_d_model), CONCAT
     // halves (sin block then cos block) — the audio tower's convention. The
@@ -2231,6 +2232,19 @@ extern "C" struct hojo_asr_context* hojo_asr_init_from_file(const char* path_mod
         fprintf(stderr, "hojo_asr: failed to load model from %s\n", path_model ? path_model : "(null)");
         hojo_asr_free(ctx);
         return nullptr;
+    }
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->model.enc.blocks)
+            slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w, &b.ffn_fc1_w, &b.ffn_fc2_w});
+        auto& m = ctx->model;
+        slots.insert(slots.end(), {&m.enc.conv_out_w, &m.enc.proj1_w, &m.enc.proj2_w, &m.adp.embed_proj_w});
+        for (auto& b : m.adp.blocks)
+            slots.insert(slots.end(), {&b.ffm_w1_w, &b.ffm_w2_w, &b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w,
+                                       &b.attn_pos_w, &b.ff_w1_w, &b.ff_w2_w});
+        slots.push_back(&m.llm.lm_head_w); // The output matrix, which every token reads as a whole
+        ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
+                              "CRISPASR_HOJO_ASR_ENC_Q8", "hojo_asr", ctx->params.verbosity >= 1);
     }
 
     {

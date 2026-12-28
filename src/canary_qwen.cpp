@@ -197,6 +197,8 @@ struct canary_qwen_model {
     core_conformer::PwRepackBuf pw_q8;
     // Fused Q/K/V weight concat for the encoder blocks (CRISPASR_FC_FUSED_QKV)
     core_conformer::PwRepackBuf qkv_fused;
+    core_gguf::Q8Copies q8;      // on CPUs: all encoder matrices instead of the two above
+    core_gguf::Q8Copies head_q8; // on CPUs: the output matrix
 
     std::map<std::string, ggml_tensor*> tensors;
 };
@@ -1315,9 +1317,23 @@ extern "C" struct canary_qwen_context* canary_qwen_init_from_file(const char* pa
         std::vector<core_conformer::BlockWeights*> layers;
         for (auto& e : m.enc)
             layers.push_back(&e);
-        const bool quantized = !m.enc.empty() && m.enc[0].attn_q_w && ggml_is_quantized(m.enc[0].attn_q_w->type);
-        core_conformer::repack_conv_pw_q8(layers, ctx->backend, quantized, m.pw_q8, "canary_qwen");
-        core_conformer::fuse_qkv(layers, ctx->backend, m.qkv_fused, "canary_qwen");
+        // The published Q8_0 keeps the whole encoder in F16
+        std::vector<ggml_tensor**> slots;
+        for (auto& e : m.enc)
+            slots.insert(slots.end(), {&e.ff1_l1_w, &e.ff1_l2_w, &e.ff2_l1_w, &e.ff2_l2_w, &e.attn_q_w, &e.attn_k_w,
+                                       &e.attn_v_w, &e.attn_out_w, &e.attn_pos_w, &e.conv_pw1_w, &e.conv_pw2_w});
+        if (!m.llm.blocks.empty()) {
+            // The output matrix, which every token reads as a whole
+            m.head_q8.convert({&m.llm.output_w}, m.llm.blocks[0].ffn_up_w, ctx->backend, params.n_threads,
+                              "CRISPASR_CANARY_QWEN_HEAD_Q8", "canary_qwen", params.verbosity >= 1);
+            m.q8.convert(slots, m.llm.blocks[0].ffn_up_w, ctx->backend, params.n_threads, "CRISPASR_CANARY_QWEN_ENC_Q8",
+                         "canary_qwen", params.verbosity >= 1);
+        }
+        if (!m.q8.ctx) {
+            const bool quantized = !m.enc.empty() && m.enc[0].attn_q_w && ggml_is_quantized(m.enc[0].attn_q_w->type);
+            core_conformer::repack_conv_pw_q8(layers, ctx->backend, quantized, m.pw_q8, "canary_qwen");
+            core_conformer::fuse_qkv(layers, ctx->backend, m.qkv_fused, "canary_qwen");
+        }
     }
 
     return ctx;

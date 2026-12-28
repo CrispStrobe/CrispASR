@@ -18,7 +18,6 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/cpu_byte_weights.h"
-#include "core/env_gate.h"
 #include "core/fft.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
@@ -180,8 +179,7 @@ struct mo2_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     ggml_backend_buffer_t buf_cpu = nullptr;
-    ggml_context* q8_ctx = nullptr; // encoder matrices in Q8_0, see quantize_encoder()
-    ggml_backend_buffer_t q8_buf = nullptr;
+    core_gguf::Q8Copies q8;                              // encoder matrices, see quantize_encoder()
     core_cpu_byte_weights::Matrix head_text, head_audio; // the output matrix with 8 bits per weight, see pack_head()
 };
 
@@ -220,15 +218,13 @@ extern "C" struct mini_omni2_context_params mini_omni2_context_default_params(vo
 // The published Q4_K keeps the encoder in F16. On a CPU its matrices are converted to Q8_0 while loading, only for files
 // whose language model is quantized, so that the F16 file stays the reference. CRISPASR_MINI_OMNI2_ENC_Q8=0 turns it off.
 static void quantize_encoder(mo2_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
-    if (core_env::explicitly_off("CRISPASR_MINI_OMNI2_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
-        m.llm.blocks.empty() || !m.llm.blocks[0].ffn_up_w || !ggml_is_quantized(m.llm.blocks[0].ffn_up_w->type))
+    if (m.llm.blocks.empty())
         return;
     std::vector<ggml_tensor**> slots;
     for (auto& b : m.audio.blocks)
         slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_out_w, &b.ffn_up_w, &b.ffn_down_w});
-    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
-    if (n > 0 && verbosity >= 1)
-        fprintf(stderr, "mini_omni2: %d encoder matrices converted to Q8_0\n", n);
+    m.q8.convert(slots, m.llm.blocks[0].ffn_up_w, backend, n_threads, "CRISPASR_MINI_OMNI2_ENC_Q8", "mini_omni2",
+                 verbosity >= 1);
 }
 
 // On a CPU most of the time of the F16 output matrix goes into reading it, 0.3 GB per token. Copies with 8 bits per
@@ -474,10 +470,6 @@ extern "C" void mini_omni2_free(struct mini_omni2_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
-    if (ctx->model.q8_buf)
-        ggml_backend_buffer_free(ctx->model.q8_buf);
-    if (ctx->model.q8_ctx)
-        ggml_free(ctx->model.q8_ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
         ggml_backend_free(ctx->backend_cpu);
     if (ctx->backend)

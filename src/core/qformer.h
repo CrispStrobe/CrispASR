@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include "ggml-alloc.h"
@@ -140,16 +141,23 @@ struct Hparams {
     float eps;      // LayerNorm epsilon
 };
 
-// Pass B — build one Q-Former graph for a single window.
+// How many windows of a Q-Former one graph computes. A graph per window makes every matrix product read its weights from
+// memory for a few rows. CRISPASR_GRANITE_PROJ_WINDOWS=1 brings that back.
+static inline int windows_per_graph() {
+    static const int n = [] {
+        const char* e = std::getenv("CRISPASR_GRANITE_PROJ_WINDOWS");
+        const int value = e ? std::atoi(e) : 0;
+        return value > 0 ? value : 64;
+    }();
+    return n;
+}
+
+// Pass B — build one Q-Former graph for `windows` windows, which do not see each other.
 //
-//   * input tensor name : "qformer_blk_in"  shape (hidden, block_size)
-//   * output tensor name: "qformer_blk_out" shape (llm_d, q_len)
-//
-// Caller dispatches the graph per-window with backend_sched_alloc_graph +
-// graph_compute, copying its (block_size × hidden) window into the input
-// tensor and reading (q_len × llm_d) tokens out.
+//   * input tensor name : "qformer_blk_in"  shape (hidden, block_size, windows)
+//   * output tensor name: "qformer_blk_out" shape (llm_d, q_len * windows)
 static inline ggml_cgraph* build_block(std::vector<uint8_t>& compute_meta, const std::vector<BlockWeights>& blocks,
-                                       const OuterWeights& outer, const Hparams& hp) {
+                                       const OuterWeights& outer, const Hparams& hp, int windows) {
     const int hidden = hp.hidden;
     const int n_heads = hp.n_heads;
     const int hd = hidden / n_heads;
@@ -161,23 +169,23 @@ static inline ggml_cgraph* build_block(std::vector<uint8_t>& compute_meta, const
     ggml_context* ctx0 = ggml_init(ip);
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 4096, false);
 
-    ggml_tensor* blk = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hidden, block_size);
+    ggml_tensor* blk = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, hidden, block_size, windows);
     ggml_set_name(blk, "qformer_blk_in");
     ggml_set_input(blk);
 
-    // mean_pool over downsample groups: (hidden, block_size) → (hidden, q_len)
-    ggml_tensor* pooled = ggml_reshape_3d(ctx0, blk, hidden, hp.downsample, q_len);
+    // mean_pool over downsample groups: (hidden, block_size) → (hidden, q_len), per window
+    ggml_tensor* pooled = ggml_reshape_3d(ctx0, blk, hidden, hp.downsample, q_len * windows);
     pooled = ggml_cont(ctx0, ggml_permute(ctx0, pooled, 1, 0, 2, 3));
     pooled = ggml_mean(ctx0, pooled);
-    pooled = ggml_reshape_2d(ctx0, pooled, hidden, q_len);
+    pooled = ggml_reshape_3d(ctx0, pooled, hidden, q_len, windows);
 
     // query_embeds = query (1, q_len, hidden) + pooled
     ggml_tensor* qbase = ggml_reshape_2d(ctx0, outer.query, hidden, q_len);
-    ggml_tensor* qcur = ggml_add(ctx0, qbase, pooled);
+    ggml_tensor* qcur = ggml_reshape_2d(ctx0, ggml_add(ctx0, pooled, qbase), hidden, q_len * windows);
 
     // enc_kv = block + window_positions
     ggml_tensor* wpos = ggml_reshape_2d(ctx0, outer.window_pos, hidden, block_size);
-    ggml_tensor* enc = ggml_add(ctx0, blk, wpos);
+    ggml_tensor* enc = ggml_reshape_2d(ctx0, ggml_add(ctx0, blk, wpos), hidden, block_size * windows);
 
     for (int il = 0; il < hp.n_layers; il++) {
         const auto& b = blocks[il];
@@ -200,15 +208,15 @@ static inline ggml_cgraph* build_block(std::vector<uint8_t>& compute_meta, const
             if (b.attn_v_b)
                 V = ggml_add(ctx0, V, b.attn_v_b);
 
-            Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, q_len);
-            K = ggml_reshape_3d(ctx0, K, hd, n_heads, block_size);
-            V = ggml_reshape_3d(ctx0, V, hd, n_heads, block_size);
+            Q = ggml_reshape_4d(ctx0, Q, hd, n_heads, q_len, windows);
+            K = ggml_reshape_4d(ctx0, K, hd, n_heads, block_size, windows);
+            V = ggml_reshape_4d(ctx0, V, hd, n_heads, block_size, windows);
             Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
             K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
             V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));
 
             ggml_tensor* a = ggml_flash_attn_ext(ctx0, Q, K, V, nullptr, attn_scale, 0.0f, 0.0f);
-            a = ggml_reshape_2d(ctx0, a, hidden, q_len);
+            a = ggml_reshape_2d(ctx0, a, hidden, q_len * windows);
             a = ggml_mul_mat(ctx0, b.attn_o_w, a);
             if (b.attn_o_b)
                 a = ggml_add(ctx0, a, b.attn_o_b);

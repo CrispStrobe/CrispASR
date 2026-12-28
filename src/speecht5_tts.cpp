@@ -1476,11 +1476,15 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         ctx->ups_w_perm.resize(n, nullptr);
+        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         auto& ts = ctx->tensors();
         for (int i = 0; i < n; i++) {
             std::string wname = "voc.ups." + std::to_string(i) + ".weight";
             auto it = ts.find(wname);
-            srcs[i] = (it != ts.end()) ? it->second : nullptr;
+            // The packed convolution has its own copy.
+            srcs[i] = it != ts.end() && !ctx->convs.can_transpose(it->second, ctx->voc_hp.upsample_rates[i])
+                          ? it->second
+                          : nullptr;
             dsts[i] = &ctx->ups_w_perm[i];
         }
         core_convt::permute_convt1d_weights_batch(srcs.data(), dsts.data(), n, ctx->backend, &ctx->ctx_perm,
@@ -1491,7 +1495,6 @@ struct speecht5_tts_context* speecht5_tts_init(const char* path, struct speecht5
     // set CRISPASR_SPEECHT5_FASTCONV=0 for the legacy A/B arm).
     {
         const char* e = std::getenv("CRISPASR_SPEECHT5_FASTCONV");
-        ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
         ctx->convs.fast = true;
         ctx->convs.n_threads = params.n_threads;
         const bool on = e ? e[0] != '0' : !ctx->convs.usable();

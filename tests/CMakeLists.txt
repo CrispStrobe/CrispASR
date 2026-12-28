@@ -3583,6 +3583,18 @@ catch_discover_tests(test-issue-114-chunk-context-gate
     PROPERTIES LABELS "unit;chunk-context;issue-114"
 )
 
+# ─── test-whisper-encoder-runs — language detection and transcription encode the first window once ───
+add_executable(test-whisper-encoder-runs test-whisper-encoder-runs.cpp)
+target_compile_definitions(test-whisper-encoder-runs PRIVATE
+    CRISPASR_TEST_MODEL="${PROJECT_SOURCE_DIR}/models/for-tests-ggml-tiny.bin"
+)
+target_include_directories(test-whisper-encoder-runs PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(test-whisper-encoder-runs PRIVATE Catch2::Catch2WithMain crispasr-lib)
+catch_discover_tests(test-whisper-encoder-runs
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;whisper"
+)
+
 # ─── test-issue-356-gap-fill-overlap — issue #356 regression guard
 #
 # Pins crispasr_gap_fill_resolve_overlaps: the #89 gap-fill second pass used to
@@ -5989,6 +6001,21 @@ catch_discover_tests(test-cpu-relpos-attention
     PROPERTIES LABELS "unit"
 )
 
+# core/conformer_ibm.h and core/qformer.h: the encoder and projector parts of Granite Speech. No model required.
+add_executable(test-granite-encoder test-granite-encoder.cpp)
+target_include_directories(test-granite-encoder PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/ggml/include
+)
+target_link_libraries(test-granite-encoder PRIVATE
+    Catch2::Catch2WithMain
+    ggml ggml-base crispasr_link_ggml_cpu
+)
+catch_discover_tests(test-granite-encoder
+    TEST_SPEC "[unit][granite_encoder]"
+    PROPERTIES LABELS "unit"
+)
+
 # core/cpu_packed_attention.h: attention of hand-written CPU loops. No model required.
 add_executable(test-cpu-packed-attention test-cpu-packed-attention.cpp)
 target_include_directories(test-cpu-packed-attention PRIVATE
@@ -6066,6 +6093,24 @@ add_executable(test-cpu-mish test-cpu-mish.cpp)
 target_include_directories(test-cpu-mish PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(test-cpu-mish PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
 catch_discover_tests(test-cpu-mish
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-q5-to-q8 — core/q5_to_q8.h against ggml's conversions ─────────────────
+add_executable(test-q5-to-q8 test-q5-to-q8.cpp)
+target_include_directories(test-q5-to-q8 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-q5-to-q8 PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-q5-to-q8
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-cpu-leaky-relu — core/cpu_leaky_relu.h against ggml ───────────────────
+add_executable(test-cpu-leaky-relu test-cpu-leaky-relu.cpp)
+target_include_directories(test-cpu-leaky-relu PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-cpu-leaky-relu PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-cpu-leaky-relu
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit"
 )

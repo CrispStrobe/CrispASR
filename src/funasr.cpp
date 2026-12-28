@@ -24,7 +24,6 @@
 #include "core/sanm.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
-#include "core/env_gate.h"
 #include "core/quant_bcast.h" // CRISPASR_AUDIT_QUANT_BCAST detector (#416)
 
 #include <algorithm>
@@ -224,8 +223,7 @@ struct funasr_model {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
     ggml_backend_buffer_t buf_cpu = nullptr;
-    ggml_context* q8_ctx = nullptr; // encoder matrices in Q8_0, see quantize_encoder()
-    ggml_backend_buffer_t q8_buf = nullptr;
+    core_gguf::Q8Copies q8; // encoder matrices, see quantize_encoder()
     std::map<std::string, ggml_tensor*> tensors;
 
     // Sinusoidal PE for the encoder, computed once at load. depth = input_size = 560,
@@ -397,18 +395,13 @@ static void compute_encoder_pe(funasr_model& m, int max_T) {
 // The published Q4_K keeps the encoder in F16. On a CPU its matrices are converted to Q8_0 while loading, only for files
 // whose language model is quantized, so that the F16 file stays the reference. CRISPASR_FUNASR_ENC_Q8=0 turns it off.
 static void quantize_encoder(funasr_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
-    if (core_env::explicitly_off("CRISPASR_FUNASR_ENC_Q8") || !core_cpu_backend::is_cpu(backend) ||
-        !m.llm.token_embd_w || !ggml_is_quantized(m.llm.token_embd_w->type))
-        return;
     std::vector<ggml_tensor**> slots;
     for (auto& b : m.enc.blocks)
         slots.insert(slots.end(), {&b.attn_qkv_w, &b.attn_out_w, &b.ffn_l1_w, &b.ffn_l2_w});
     slots.insert(slots.end(), {&m.ada.linear1_w, &m.ada.linear2_w});
     for (auto& b : m.ada.blocks)
         slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.out_w, &b.ffn_l1_w, &b.ffn_l2_w});
-    const int n = core_gguf::quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, m.q8_ctx, m.q8_buf);
-    if (n > 0 && verbosity >= 1)
-        fprintf(stderr, "funasr: %d encoder matrices converted to Q8_0\n", n);
+    m.q8.convert(slots, m.llm.token_embd_w, backend, n_threads, "CRISPASR_FUNASR_ENC_Q8", "funasr", verbosity >= 1);
 }
 
 static bool funasr_load_model(funasr_model& model, funasr_vocab& vocab, const char* path, ggml_backend_t backend,
@@ -2452,10 +2445,6 @@ extern "C" void funasr_free(funasr_context* ctx) {
         core_gguf::release_weight_buffer(ctx->model.buf);
     if (ctx->model.buf_cpu)
         core_gguf::release_weight_buffer(ctx->model.buf_cpu);
-    if (ctx->model.q8_buf)
-        ggml_backend_buffer_free(ctx->model.q8_buf);
-    if (ctx->model.q8_ctx)
-        ggml_free(ctx->model.q8_ctx);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend)

@@ -288,6 +288,27 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
 // reading it again would bring them back from there. Does nothing elsewhere.
 void release_mapped_pages(const ggml_tensor* t);
 
+// Such a kernel as the matrix it is: (1, in, out) reshaped, or the copy as it is, since packed layouts allow no reshape.
+static inline ggml_tensor* pointwise_matrix(ggml_context* ctx0, ggml_tensor* kernel) {
+    return ggml_n_dims(kernel) > 2 ? ggml_reshape_2d(ctx0, kernel, kernel->ne[0] * kernel->ne[1], kernel->ne[2])
+                                   : kernel;
+}
+
+// quantize_matrices_q8() for a model that owns the copies: a member of the model, filled once after loading. Many
+// published Q4_K files keep the encoder in F16, which a CPU has to read for every window. Only where `llm_matrix`, any
+// matrix of the language model, is quantized, so that F16 files stay the reference; `env`=0 turns it off.
+struct Q8Copies {
+    ggml_context* ctx = nullptr;
+    ggml_backend_buffer_t buf = nullptr;
+
+    Q8Copies() = default;
+    Q8Copies(const Q8Copies&) = delete;
+    Q8Copies& operator=(const Q8Copies&) = delete;
+    ~Q8Copies();
+    void convert(const std::vector<ggml_tensor**>& slots, const ggml_tensor* llm_matrix, ggml_backend_t backend,
+                 int n_threads, const char* env, const char* model_tag, bool verbose);
+};
+
 // The same for a transformer whose weights have regular names: packs every "*.weight" that starts with one
 // of `prefixes`, apart from norms.
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,

@@ -39,6 +39,8 @@ Every inference already runs multi-threaded inside ggml. One `crispasr`
 invocation transcribing one file uses several CPU cores for the matmuls/convs.
 
 - CLI: `--threads N` (default `min(4, hardware_concurrency())`).
+  If another program keeps a core busy, use one thread fewer than there are cores: every step waits for the slowest thread. An 11 s clip
+  with Qwen3-ASR on 4 cores next to one busy program: 2.7 s with 4 threads, 1.5 s with 3 (1.2 s when nothing else runs).
 - C-ABI / bindings: `crispasr_params_set_n_threads()` (default 4).
 - Server: process-wide, from the same `--threads N` startup flag. There is
   **no** per-request thread-count field — every request inherits the server's

@@ -15,6 +15,7 @@
 #include "cohere_lang.h"
 #include "core/lid_probe.h"
 #include "core/fastconformer.h"
+#include "core/gguf_loader.h"
 #include "ggml.h"
 #include "ggml-cpp.h"
 #include "ggml-cpu.h"
@@ -458,6 +459,7 @@ struct cohere_dec_layer {
 
 struct cohere_model {
     cohere_hparams hparams;
+    core_gguf::Q8Copies q8; // pointwise convolutions of the encoder, on CPUs
 
     // Feature extraction
     ggml_tensor* fe_mel_fb; // [1, n_mels, n_freqs]
@@ -764,7 +766,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
         cur = ggml_mul_inplace(ctx0, cur, layer.conv_norm_w);
         cur = ggml_add_inplace(ctx0, cur, layer.conv_norm_b);
 
-        struct ggml_tensor* pw1_w = ggml_reshape_2d(ctx0, layer.conv_pw1_w, d, 2 * d);
+        struct ggml_tensor* pw1_w = core_gguf::pointwise_matrix(ctx0, layer.conv_pw1_w);
         struct ggml_tensor* cnv = ggml_add(ctx0, ggml_mul_mat(ctx0, pw1_w, cur), layer.conv_pw1_b);
 
         struct ggml_tensor* cnv_gate = ggml_view_2d(ctx0, cnv, d, T, cnv->nb[1], d * sizeof(float));
@@ -791,7 +793,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder(struct cohere_context* ctx
 
         cnv = ggml_silu_inplace(ctx0, cnv); // swish
 
-        struct ggml_tensor* pw2_w = ggml_reshape_2d(ctx0, layer.conv_pw2_w, d, d);
+        struct ggml_tensor* pw2_w = core_gguf::pointwise_matrix(ctx0, layer.conv_pw2_w);
         cnv = ggml_add(ctx0, ggml_mul_mat(ctx0, pw2_w, cnv), layer.conv_pw2_b);
         cur = ggml_add(ctx0, inpCnv, cnv);
 
@@ -1052,7 +1054,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder_staged(struct cohere_conte
         cur = ggml_mul_inplace(ctx0, cur, layer.conv_norm_w);
         cur = ggml_add_inplace(ctx0, cur, layer.conv_norm_b);
 
-        struct ggml_tensor* pw1_w = ggml_reshape_2d(ctx0, layer.conv_pw1_w, d, 2 * d);
+        struct ggml_tensor* pw1_w = core_gguf::pointwise_matrix(ctx0, layer.conv_pw1_w);
         struct ggml_tensor* cnv = ggml_add(ctx0, ggml_mul_mat(ctx0, pw1_w, cur), layer.conv_pw1_b);
         struct ggml_tensor* cnv_gate = ggml_view_2d(ctx0, cnv, d, T, cnv->nb[1], d * sizeof(float));
         cnv = ggml_mul(ctx0, ggml_view_2d(ctx0, cnv, d, T, cnv->nb[1], 0), ggml_sigmoid(ctx0, cnv_gate));
@@ -1066,7 +1068,7 @@ static struct ggml_cgraph* cohere_build_graph_encoder_staged(struct cohere_conte
         cnv = ggml_add(ctx0, cnv, ggml_reshape_4d(ctx0, layer.conv_dw_b, d, 1, 1, 1));
         cnv = ggml_silu_inplace(ctx0, cnv);
 
-        struct ggml_tensor* pw2_w = ggml_reshape_2d(ctx0, layer.conv_pw2_w, d, d);
+        struct ggml_tensor* pw2_w = core_gguf::pointwise_matrix(ctx0, layer.conv_pw2_w);
         cnv = ggml_add(ctx0, ggml_mul_mat(ctx0, pw2_w, cnv), layer.conv_pw2_b);
         cur = ggml_add(ctx0, inpCnv, cnv);
 
@@ -1164,7 +1166,6 @@ static ggml_tensor* ct_get_tensor_fmt(cohere_model& model, const char* fmt, int 
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/beam_decode.h"
 #include "core/audio_chunking.h"
-#include "core/gguf_loader.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2062,6 +2063,15 @@ struct cohere_context* cohere_init_from_file(const char* path_model, struct cohe
     if (!cohere_load_model(ctx->model, ctx->vocab, path_model, ctx->ggml_backend)) {
         cohere_free(ctx);
         return nullptr;
+    }
+
+    // The published quantized files keep the pointwise convolutions in F16
+    {
+        std::vector<ggml_tensor**> slots;
+        for (auto& l : ctx->model.enc_layers)
+            slots.insert(slots.end(), {&l.conv_pw1_w, &l.conv_pw2_w});
+        ctx->model.q8.convert(slots, ctx->model.dec_layers[0].ffn_up_w, ctx->ggml_backend, params.n_threads,
+                              "CRISPASR_COHERE_ENC_Q8", "cohere", params.verbosity >= 1);
     }
 
     // Fold inference BN into depthwise conv weights — removes 6 graph nodes × 48 layers

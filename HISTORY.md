@@ -1,3 +1,209 @@
+## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
+
+ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
+CPU they now become Q8_0 while loading (`core/q5_to_q8.h`). For Q5_0 these are the same numbers: same scale, five bits fit
+into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s of speech, 4 vCPUs, encoder run only once in both columns:
+
+| | AMX, before | after | AVX2 only, before | after |
+|---|---:|---:|---:|---:|
+| `ggml-tiny-q5_1` | 0.60 s | 0.45 s | 0.49 s | 0.32 s |
+| `ggml-base-q5_1` | 1.31 s | 0.83 s | 0.97 s | 0.55 s |
+| `ggml-small-q5_1` | 4.1 s | 2.1 s | 3.7 s | 1.9 s |
+| `ggml-large-v3-turbo-q5_0` | 13.2 s | 4.5 s | 9.7 s | 6.0 s |
+
+- Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
+- Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
+  large-v3-turbo is the same.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
+- The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
+  included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
+
+## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
+
+To detect the language, Whisper encodes the first 30 s. The transcription then encoded the same window again, although the result
+was still in place. It now uses it, if the input is the same to the last bit. That is on every device, for Whisper with `-l auto` (the
+default) and in the bindings for a detection followed by a transcription. Whole command, 15.5 s of speech, 4 vCPUs:
+
+| | before | after |
+|---|---:|---:|
+| `ggml-tiny` | 0.63 s | 0.50 s |
+| `ggml-base` | 1.58 s | 1.12 s |
+| `ggml-large-v3-turbo-q5_0` | 27.5 s | 13.2 s |
+| Parakeet with `-l auto --lid-backend whisper` (`ggml-tiny`) | 1.33 s | 1.10 s |
+
+- The last row is another one: `crispasr_lid.cpp`, the detection for all models without one of their own, and
+  `crispasr_detect_language()` of the C interface called the encoder and then the detection, which runs the encoder itself.
+- The same text and JSON as before in eleven variants: 64 s of speech, offset, duration, beam search, translation, VAD, two
+  processors, DTW, several files, a shorter encoder context and a given language.
+  `CRISPASR_WHISPER_REUSE_ENCODING=0` encodes again. Transcribing the same audio twice still encodes twice.
+
+## 2026-12-28 — Piper, MeloTTS, BananaMind, FastPitch, SpeechT5 and OpenVoice 2: activations and upsampling on all threads
+
+A profile of the vocoders showed `leaky_relu` with 12 to 13 % of the time, because ggml computes it on one thread, and the transposed convolutions as matrix product, `col2im` and
+bias with up to 30 %. `core/cpu_leaky_relu.h` uses all threads and gives the same bits; the transposed convolutions are now the packed ones of
+`core/cpu_conv1d_op.h` that the DAC decoders use, which also saves the rearranged copy of their weights. Whole command, 4 vCPUs with AVX-512, medians:
+
+| | speech | before | after | the two outputs |
+|---|---:|---:|---:|---|
+| Piper | 15.5 s | 1.23 s | 1.09 s | at most 1 of 32,768 apart |
+| MeloTTS | 14.5 s | 4.92 s | 4.43 s | 1 |
+| BananaMind | 17.2 s | 1.60 s | 1.36 s | 1 |
+| FastPitch | 16.5 s | 3.77 s | 3.56 s | 2 |
+| SpeechT5 | 9.3 s | 1.94 s | 1.88 s | 3 |
+
+- OpenVoice 2, conversion alone with a made-up speaker vector: 4.3 to 4.5 s before, 3.6 to 4.1 s after, in runs that differ by 30 %; at most 3 of 32,768 apart. The old path (`CRISPASR_PACKED_CONV=0`) gives the same samples as before in the other five.
+- RVC gets the activation through the shared blocks (`core/hifigan.h`); it was not run. Kokoro has only seven of them and stays as it is.
+
+## 2026-12-28 — A quick check for names that windows.h defines
+
+A variable called `small` broke the Windows build of #804: `<windows.h>` has `#define small char`. The job that shows it got a runner two hours after the push.
+`tools/check-windows-macro-names.py` finds such names (`small`, `near`, `far`, `hyper`, `pascal`, `cdecl`) in a second, in the quick Lint job and in every file, because a header
+breaks only once someone includes it together with `<windows.h>`. Three more files used one and were renamed. The repack benchmark no longer runs for
+changes to `gguf_loader.cpp`, which it does not contain; #804 waited 90 minutes for a Mac there, until GitHub gave up.
+
+## 2026-12-28 — Measured and left as it is: MT-Sidon, Qwen3-TTS, AudioSeal
+
+- Qwen3-TTS's codec takes as long with the convolutions of `core/cpu_fast_conv1d.h` as without (`CRISPASR_FAST_CONV=1`). AudioSeal too: 28 s of speech take 0.9 s to mark and 0.5 s to check either way.
+- MT-Sidon's pointwise convolutions in Q8_0: 4 % faster, but the waveforms are only 15 dB apart and two of three transcripts change.
+- MT-Sidon returns near silence for a voice that repeats the same recording word for word, as `samples/multispeaker.wav` does. All four forms of its
+  attention agree on that, and upstream is nearly silent on a recording of that kind too (docs/mt-sidon.md). Test it with continuous speech.
+
+## 2026-12-28 — Output matrices in Q8_0 on CPUs, and the conversion while loading in a fifth of the time
+
+Published Q4_K files keep the output matrix in F16: 0.3 to 0.8 GB that a language model reads for every token. Ark-ASR, Canary-Qwen, Higgs-STT, Hojo
+ASR, MOSS-Audio, MOSS-Transcribe and MOSS-Transcribe-Diarize now convert it to Q8_0 like their encoders (where the embedding is the same table, it stays as it
+is). 151,936 x 2,048 on 4 vCPUs: 12.6 ms for a token, now 6.
+
+- **The conversion** used one thread for a single matrix and ggml's F16 step for one value at a time. Rows of a matrix that is most of the work are now
+  shared out, with the vector instructions of the CPU backend: 650 ms for that matrix, now 140. It would otherwise have cost short clips more
+  than it saves. The encoders that were converted before profit as well.
+- Whole command, median of five, before and after:
+
+| | 11 s of speech | 28 s |
+|---|---:|---:|
+| MOSS-Transcribe-Diarize 0.9B | 4.8 → 4.3 s | 11.3 → 9.9 s |
+| MOSS-Transcribe 2B | 3.3 → 3.2 s | 7.3 → 6.1 s |
+| Ark-ASR 3B | 5.0 → 4.7 s | 13.1 → 13.0 s |
+| Canary-Qwen 2.5B | 3.6 → 3.7 s | 6.5 → 5.8 s |
+| Higgs-STT | 4.0 → 4.2 s | 7.9 → 7.6 s |
+
+  The runs differ by up to 20 %: MOSS-Transcribe and MOSS-Transcribe-Diarize gain, Canary-Qwen only on the longer clip, and for Ark-ASR and Higgs-STT no
+  difference can be measured. The text is the same in all of them. Hojo ASR and MOSS-Audio were built but not timed.
+- Tried, stays off: MADLAD-400 (10 % faster for four sentences, but 5 % slower for one).
+
+## 2026-12-28 — test-quantizer-streaming hung for 180 seconds on CI
+
+It failed on pull requests 803 and 804 by its time limit. It measures the address space of the quantizer before the first input and allows 32 MiB more.
+OpenBLAS, which the CI build links, starts threads while it is loaded, and each reserves 128 MiB at some moment: under load the size was 108 to 492 MiB
+in 60 runs. After too small a measurement the quantizer ran out of memory, ggml started gdb for a backtrace, gdb inherited the limit, hung and kept
+the pipes open. The test now runs the quantizer with one BLAS thread (84 MiB in 60 of 60 runs), without the debugger and with a time limit per
+call. Under load: 6 of 12 runs failed before, 0 of 15 now.
+
+## 2026-12-28 — Granite Speech 5.0: the F16 part of its Q4_K language model in Q8_0 on CPUs
+
+The Q4_K file has 1.17 GB of its LLM in F16 (`ffn_down`, `output`, `attn_v`), two thirds of the bytes a pass reads. On CPUs they are now Q8_0
+like the encoder. 132 s of speech on 4 vCPUs: 41 s for the whole command, now 35, with the same text and 2.35 GB of memory at the peak
+instead of 2.87. An 11 s clip takes as long as before (4.8 s): the conversion costs what it saves, since this model checks its text in one or
+two passes instead of writing it token by token. `CRISPASR_GRANITE_LLM_Q8=0` turns it off. Measured and left alone: Bark (8.4 s for 4.6 s of
+speech, its small matrices are Q8_0 already and the memory sets the speed; EnCodec is 5 % of the time) and HTDemucs (16 s of music in 4.3 s).
+
+## 2026-12-28 — FireRedTTS 3 in half the time on a CPU: 8 bits for the flow model, one exponential for Mish
+
+4.5 s of speech with Q4_K on 4 vCPUs: 14.1 s for the whole command, now 7.7.
+
+| ms | before | after |
+|---|---:|---:|
+| flow model, 28 patches of 10 steps | 10,500 | 4,700 |
+| audio decoder | 1,540 | 750 |
+| patch encoder | 490 | 220 |
+
+- **Q8_0 while loading.** The Q4_K file keeps everything but the language model in F16. A step of the flow model has 24 columns and reads
+  370 MB for them, so the memory sets its speed. Its convolutions of three taps are matrices too. `CRISPASR_FIREREDTTS3_Q8=0` turns it off;
+  the F16 file of the language model stays the reference.
+- **Mish** was x * tanh(softplus(x)) from two ggml operations that work on one value and one thread at a time: 2.1 s, now 0.13 with
+  `core/cpu_mish.h`.
+- Quality: Qwen3-ASR reads all 61 words of four sentences back, before and after. The mel spectrum moves by 1.3 to 1.6 dB, as much as when the
+  language model rounds in another way (1.6 dB), because each patch depends on the last. The audio decoder alone: 0.13 dB.
+- Worth a look elsewhere: ggml computes `tanh`, `sigmoid`, `elu`, `relu`, `exp` and `softplus` on one thread.
+
+## 2026-12-28 — ArkTTS twice as fast on a CPU with half the memory; MiMo-ASR without a copy of its weights
+
+Whole command, 4 vCPUs with AVX-512, Q4_K files, best of two runs:
+
+| | before | after | peak memory |
+|---|---:|---:|---:|
+| ArkTTS, 1.2 to 1.5 s of speech | 2.2 s | 1.3 s | 2.5 to 1.2 GB |
+| ArkTTS, 5 s | 6.5 s | 3.3 s | 2.5 to 1.2 GB |
+| ArkTTS, 16 s | 18.1 s | 9.5 s | 2.5 to 1.2 GB |
+| MiMo-ASR, 11 s | 9.4 s | 7.6 s | 4.4 GB, now pages of the file |
+
+- **ArkTTS's vocoder** takes a third of the time (5 s of speech: 4.2 to 1.4 s). Its convolutions run on `core/cpu_conv1d_op.h` and
+  `core/cpu_convnext.h`, the wide ones with fewer multiplications, and it decodes 64 frames at a time instead of 32, each time repeating 10.
+  The samples differ by at most 2 of 32,768.
+- Its two language models are packed for the CPU, which takes a quarter to a third off each frame. The other rounding makes it choose other sounds
+  in a few frames: Qwen3-ASR reads 61 of 61 words back with plain and with packed weights.
+- **Both models took a CPU for a GPU** (PLAN CPU04): without a GPU they copied the whole file into memory instead of mapping it. MiMo-ASR also
+  decoded on the path made for GPUs.
+- ArkTTS printed a line per frame; now only with `-v`.
+- MiMo-ASR with packed weights: no gain (28 s of audio: 23.9 s plain, 25.4 s with AMX), left out.
+
+## 2026-12-28 — Seven more speech models with their encoder in Q8_0 on CPUs
+
+Most of what a published Q4_K or Q8_0 file weighs can still be its encoder in F16, which a CPU has to read for every window. The headers of all 235
+quantized files in the registry were read for such matrices. 4 vCPUs with AVX-512, whole command with loading, best of two or more runs:
+
+| | F16 in the file | 11 s of speech | 28 s of speech |
+|---|---:|---:|---:|
+| Ark-ASR 3B | 1.3 GB | 5.9 to 4.7 s | 14.0 to 10.5 s |
+| MOSS-Transcribe-Diarize 0.9B | 0.6 GB | 5.0 to 3.5 s | 9.3 to 8.2 s |
+| MOSS-Transcribe 2B | 1.4 GB | 2.6 to 2.6 s | 6.1 to 5.3 s |
+| MOSS-Audio 4B | 1.6 GB | 5.4 to 5.3 s | 12.0 to 10.7 s |
+| Canary-Qwen 2.5B (Q8_0) | 1.6 GB | 3.1 to 3.1 s | 6.6 to 5.7 s |
+| Hojo ASR | 1.6 GB | 11.2 to 11.0 s | 30.8 to 29.2 s |
+| Cohere Transcribe, Japanese (Arabic: same layout) | 0.5 GB | 1.1 to 1.2 s | 2.3 to 2.2 s |
+
+- The encoders take about half the time. The conversion costs 0.05 to 0.5 s once per start, so a server gains more than the table says.
+  `core_gguf::Q8Copies` does it for all of them and for Granite Speech, Granite NAR, Fun-ASR and Mini-Omni2, which had their own copies of the code.
+  F16 files stay as they are. `CRISPASR_<model>_ENC_Q8=0` turns it off (docs/environment-variables.md).
+- Same texts on clear speech in English. Differences: one full stop became a question mark (Ark-ASR) and one full stop became three dots (Diarize). MOSS-Transcribe,
+  which knows English only, words its translation of a Chinese clip differently; the old code does so too when single samples change by one step.
+- Tried and left out: FireRed ASR (its pointwise convolutions: 5 to 12 % off the computation, as much more for loading), and packing the language models of
+  the two MOSS-Transcribe (no gain).
+
+## 2026-12-28 — Granite Speech, Granite NAR and Gemma 4 on a CPU: a quarter to half the time less
+
+11 s of speech, Q4_K files, 4 vCPUs with AVX-512, best of several runs:
+
+| | before | now |
+|---|---:|---:|
+| Granite NAR 4.1 2B: encoder / projector / text model | 1720 / 275 / 650 ms | 660 / 54 / 485 ms |
+| Granite NAR 4.1 2B: whole transcription, 28 s of speech | 6.4 s | 3.2 s |
+| Granite Speech 3.3 2B: encoder / projector | 717 / 116 ms | 430 / 32 ms |
+| Granite Speech 3.3 2B: whole transcription, 28 s of speech | 5.2 s | 4.2 s |
+| Gemma 4 E2B: prompt / whole transcription | 1440 / 3120 ms | 515 / 2220 ms |
+| One core busy: encoder and projector of Granite NAR | 3.9 s | 1.1 s |
+| One core busy: encoder and projector of Granite Speech | 1.9 s | 0.7 s |
+
+- **Gemma 4, on every device:** the last 20 of its 35 text layers (E4B: 18 of 42) write no keys and values of their own, so nothing later
+  depends on what they compute for the prompt except its last token. They now compute that one only. Same tokens in transcription,
+  beam search and translation; probabilities within 2e-5, against 0.07 when the old code hears the audio a millionth louder.
+- **Granite's encoder:** Shaw's attention runs on `core/cpu_relpos_attention.h`, which now takes one table of positions for all heads and
+  several blocks at once, and the depthwise convolution on `core/cpu_depthwise_conv1d.h`. The table held a row for every pair of
+  positions, 200 x 200 per layer; it holds one per distance now, 399. Granite Speech needs 0.9 GB less at its peak.
+  `CRISPASR_GRANITE_CPU_OPS=0` brings the graph for GPUs back, with the bits of before.
+- **Projector:** up to 64 windows in one graph instead of one graph per window, also on GPUs; `CRISPASR_GRANITE_PROJ_WINDOWS=1` is
+  the old way. Same bits on the CPU.
+- **Granite NAR** loads its text model into ggml's packed layouts and converts the F32 matrices of encoder, projector and draft head to
+  Q8_0, as Granite Speech does for its encoder. That takes half a second at loading, which 11 s of speech already earn back (whole command 4.2 to
+  2.8 s), and 0.2 GB more memory. `CRISPASR_GRANITE_ENC_Q8=0` turns it off.
+- With the encoder in full precision (`CRISPASR_GRANITE_ENC_Q8=0`) its output differs from before by 5e-7 of its size. In Q8_0 it
+  differs by 1.7e-2, as much as from audio that is a millionth louder. The texts are the same on clear speech. They can differ
+  where the model is unsure: in 32 s of several speakers, Granite NAR changes a comma and a word. On a minute of repeated speech, Granite Speech 3.3
+  falls into a loop, which the old code does too with its encoder in full precision.
+- The changes for all devices, Gemma's last token and the projector, were measured on a CPU only.
+- `tests/test-granite-encoder.cpp` compares attention, positions, convolution and projector with the plain versions.
+
 ## 2026-12-28 — X-ASR's convolutions stay on the GPU with CUDA
 
 X-ASR's chunk-causal convolution modules pair a width-15 or -31 convolution with a causal half of width 8 or 16.
@@ -659,7 +865,6 @@ second, the limit of the machine.
 - No gain, nothing changed: LFM3-Audio (packed weights save at most a tenth on 60 s and cost more than that at loading short
   clips, so `CRISPASR_LFM3_AUDIO_REPACK=1` stays a choice); the upsampling of Kokoro, Piper and MeloTTS (under 3 % of the time);
   dots.tts's flow with the 8-bit copies of `core/cpu_byte_weights.h` (from 8 vectors on ggml's F16 product is as fast).
-
 
 ## 2026-12-27 — Chatterbox did not find the second file next to the model; Turbo and Qwen3-TTS CustomVoice read back
 
@@ -3299,7 +3504,6 @@ three window cloning arms score2/9, station arms pass, and the utility/DSP
 oracles remain green. This differs from M1 and requires matched original/native
 and judge diagnosis; no fixture selection or threshold relaxation.
 
-
 ## 2026-10-22 — PR521 merged: upstream OmniVoice audio utilities, with a vetted cloning reference
 
 Merged `0cd80cba2` (PR #521, contributor history preserved). Reference
@@ -5665,7 +5869,6 @@ audited public proofs and scopes are in docs/dia-self-kv-owned-input-results-
 2026-10-14.md and docs/dia-f32-first-divergence-2026-10-14.md. No runtime, filter,
 seed, default or quality-gate change; no performance or release acceptance.
 
-
 ## Dia complete layer17 diagnosis — 2026-10-14
 
 Whole original/native layer17 replay passes39 metric rows and32 scale controls;
@@ -5676,7 +5879,6 @@ hidden-input drift has the largest measured individual effect in this block.
 Complete coefficients, sources, arrays, methods and binary proof are public:
 docs/historical/dia-layer17-owned-input-results-2026-10-14.md and .json. Native speech
 remains rejected; no Q4/GPU/performance/default or release acceptance.
-
 
 ## Integrated Dia top-k correctness repair (2026-10-15)
 
@@ -5802,7 +6004,6 @@ This is scoped to the pinned F32 runtime and one prompt/seed; current-main
 defaults, additional prompts, GPU/Q4 and performance are not promoted.
 [Speech result](docs/historical/dia-serial-head-results-2026-10-16.md). [Cause](docs/historical/dia-reduction-cause-2026-10-16.md)
 and [hosted replay](docs/historical/dia-reduction-cause-hosted-2026-10-16.json).
-
 
 ## Dia opt-in CPU head arithmetic diagnostic
 
@@ -6214,8 +6415,6 @@ Next bounded task, requiring a new claim before implementation:
 3. Only a new demonstrated runtime defect justifies a production candidate;
    then rerun full decoded speech before performance, Q4 or GPU promotion.
 
-
-
 ## Dia terminal artifact auditor prepared — 2026-10-15
 
 Candidate63468e54 adds independent five-arm source/archive/capture validation
@@ -6459,7 +6658,6 @@ match exactly. Feature branch is removed with source preserved. This is a scoped
 correctness repair; existing full-model speech rejection is unchanged. Main-tip
 CI and release gates are separate. [Receipt](docs/historical/dia-output-protocol-2026-10-15.md).
 
-
 ## Dia key-history producer diagnosis complete — 2026-10-15
 
 Actual original layer0 producer reconstructs979 captured steps within its fixed
@@ -6482,7 +6680,6 @@ only on GitHub-hosted Linux. Hosted38723274160 is submitted with unchanged
 PCM/ASR gates; local complete diagnosis remains accepted. Neither failed hosted
 attempt establishes ASR success. [Receipt](docs/historical/dia-full-codec-preparation-2026-10-15.md).
 
-
 ## Dia hosted codec import dependency corrected — 2026-10-15
 
 Initial hosted38710473906 fails before original reference inference because
@@ -6493,7 +6690,6 @@ huggingface_hub1.10.1 without changing worker math. README command repair87a11e3
 is pushed on the diagnostic branch. Hosted numerical verification remains
 pending; the independently accepted local diagnosis is unaffected.
 [Receipt](docs/historical/dia-full-codec-preparation-2026-10-15.md).
-
 
 ## Dia complete original-DAC diagnosis and CANN probe integration — 2026-10-15
 
@@ -6515,7 +6711,6 @@ stale planning prose. Standalone probe/static SDK consumer repair are integrated
 production kernels/defaults are unchanged. Physical fallback/ACL/model/speed
 remain open. [Receipt](docs/historical/cann-composed-preparation-2026-10-15.md).
 
-
 ## Dia original output protocol: regression and candidate prepared — 2026-10-15
 
 Actual original Torch2.6 generation/output methods produced16 synthetic protocol
@@ -6528,7 +6723,6 @@ the production candidate is now rebased/ff integrated after13 general and10 lint
 checks. Original-DAC
 diagnosis is now independently completed locally. This completes regression preparation, not full speech acceptance.
 [Receipt](docs/historical/dia-output-protocol-2026-10-15.md).
-
 
 ## CANN composed probe: both official SDK final links verified — 2026-10-15
 
@@ -6548,7 +6742,6 @@ context, not for day-to-day reference. Live work is in `PLAN.md`;
 technical deep-dives are in `LEARNINGS.md`.
 
 ---
-
 
 ## Dia complete code reconstruction and original return-slice replay — 2026-10-15
 
@@ -8730,7 +8923,6 @@ commit's numbers, so both the fix and the harness are confirmed.
 
 ---
 
-
 ## DONE 2026-09-30 — #478 voxcpm2 CPU prefill: one batched graph pass, `-t` honoured
 
 The reporter (Windows CPU, 249-position voice-clone prompt, RTF 11.8) traced
@@ -10424,7 +10616,6 @@ and a "one FIXED, one OPEN" title whose body ended "BOTH FOLLOW-UPS NOW
 CLOSED"). Stale-open is the expensive direction of plan drift — it spends a
 session re-deriving finished work. Verify the claim before scheduling against it.
 
-
 ## 2026-08-03 — PLAN compaction: completed threads archived
 
 Moved out of `PLAN.md` so it reads as a plan again. Nothing here is open; each
@@ -11337,7 +11528,6 @@ All quants (F16, Q8_0, Q4_K) produce identical transcript:
 - [x] HuggingFace upload — 3 quants + README
 
 ---
-
 
 ## 2026-08-01 — v0.8.25 release: two new backends, and a decode table that was wrong
 
@@ -18491,7 +18681,6 @@ the same ctx synthesises repeatedly.
 
 ---
 
-
 ## 2026-05-20 voxcpm2-tts: LocEnc per-call ggml graph (PLAN #96 follow-on)
 
 **Change.** Added `build_locenc_graph` + cached `get_or_build_locenc_graph`
@@ -18525,7 +18714,6 @@ in build_prefill_inputs — that loop ate ~2.4 s before, now closer
 to ~0.8 s on Metal.
 
 ---
-
 
 ## 2026-05-20 voxcpm2-tts: SIMD-friendly transposed conv + causal conv layout (PLAN #96 follow-on)
 
@@ -18574,7 +18762,6 @@ for "Hello world" zero-shot Q4_K.
 
 ---
 
-
 ## 2026-05-20 voxcpm2-tts: parallelise VAE decode hot paths (PLAN #96 follow-on)
 
 **Change.** VAE decode was the dominant remaining wall-clock cost
@@ -18610,7 +18797,6 @@ PLAN #96 item.
 
 ---
 
-
 ## 2026-05-20 voxcpm2-tts: multi-bucket TSLM step graph (PLAN #96 follow-on)
 
 **Change.** Replaced the single TSLM-step cgraph cache (Lk=128) with
@@ -18634,7 +18820,6 @@ fires. Short-prompt zero-shot only fires Lk=128 (unchanged). Diff
 harness `voxcpm2-q4_k.gguf` still 14 pass / 0 fail / 3 skip.
 
 ---
-
 
 ## 2026-05-20 voxcpm2-tts: load weights on init_best — Metal live (PLAN #96 done)
 
@@ -18686,7 +18871,6 @@ wall-clock is still in VAE decode); then drop the legacy
 `VOXCPM2_USE_GRAPH=1`.
 
 ---
-
 
 ## 2026-05-19 voxcpm2-tts: graph caching — LocDiT one-shot + TSLM bucketed (PLAN #96 CPU target met)
 
@@ -18740,7 +18924,6 @@ on the backend, `matmul_mv_ggml` is dead. Multi-bucket Lk (128 /
 
 ---
 
-
 ## 2026-05-19 voxcpm2-tts: TSLM per-step ggml graph + backend-resident KV (PLAN #96 partial)
 
 **Problem.** TSLM step (28 MiniCPM-4 layers, T=1) was the #2 AR-step
@@ -18787,7 +18970,6 @@ alone.
 
 ---
 
-
 ## 2026-05-19 voxcpm2-tts: LocDiT per-call ggml graph (PLAN #96 partial)
 
 **Problem.** `cfm_euler_solve` was the AR-step hotspot at 63.7% of
@@ -18826,7 +19008,6 @@ bucket pattern) is the next CPU win; Metal is gated on the matching
 TSLM-step graph (PLAN #96 still-TODO).
 
 ---
-
 
 ## 2026-05-19 Issue #89 — chunking, overlap-save, CTC decode path
 
@@ -23989,7 +24170,6 @@ Completed / shipped / closed roadmap items relocated out of `PLAN.md` so that
 file holds only pending work. Preserved verbatim below (MOVE = fully done;
 SPLIT = done-portion of a section whose small pending remnant stays in PLAN).
 
-
 ## Untrusted-input parser hardening — follow-ups (MOSTLY DONE)
 
 The memory-safety fixes shipped (see HISTORY 2026-07-11). Test/tooling state:
@@ -27042,7 +27222,6 @@ Second compaction pass: PLAN.md now carries only the actionable TODO of each
 open item. The benchmark/A-B logs and completed-work narrative removed from those
 still-open sections are preserved below, keyed by the original PLAN header.
 
-
 ## Scoped next items (for a new agent picking up)
 
 ### qwen3-tts code predictor fused graph (#245, GPU-ONLY) — DONE (CP_DIRECT), verified 2026-07-12
@@ -28647,7 +28826,6 @@ ranked-options list, no completed-work narrative to archive. LEARNING preserved
 in PLAN: the handover's bottleneck theory was wrong, the profiler wasn't; measure
 before building.)
 
-
 ## Archived from PLAN.md — 2026-09-26 documentation audit
 
 The following completed or resolved sections were moved verbatim from the live roadmap.
@@ -30057,7 +30235,6 @@ and excluded. Binary publication is tracked separately from the release page.
 Receipt: `docs/historical/release-v0.8.42-validation.json`. Root notes cleaned up after
 publication; the tag retains their full text.
 
-
 ## DONE 2026-10-08 — data2vec independent transcript parity
 
 Integrated source `3cb9bb48ee1ed7d7a8c26a2032a158480c37661e` corrects the data2vec transcript target to
@@ -30072,7 +30249,6 @@ independent reference. No replacement model/first-layer precision policy was
 shipped. Proof: `docs/historical/data2vec-reference-parity-2026-10-08.json`.
 Released in v0.8.42 after native/lint/full33 gates passed.
 
-
 ## DONE 2026-10-08 — MiMo C ABI device/verbosity forwarding
 
 Integrated source `273b8a40ce833d1d247250d95e2f06fb293ced3d` forwards the requested device and verbosity
@@ -30085,7 +30261,6 @@ clang-tidy and clang-format also pass at that source. Full native CI
 main-tip CI and full33 passed before v0.8.42.
 Evidence: `docs/historical/mimo-cabi-device-2026-10-08.json`. This is parameter-forwarding
 proof, not a GPU/model-inference or performance claim.
-
 
 ## DONE 2026-10-08 — integrated Arabic platform validation
 
@@ -30208,7 +30383,6 @@ are published. All platform jobs are terminal. Immutable tag/source and full
 asset digests are recorded in `docs/historical/release-v0.8.42-validation.json`.
 Pending PR #492 salvage and OmniVoice/VoxCPM2/Echo experiments are excluded.
 
-
 ## Nemotron position-Q4 hybrid CUDA control — 2026-10-10
 
 Fresh-process Kaggle version 1 completed on dual Tesla T4. Independently
@@ -30225,7 +30399,6 @@ The 1,179,413,408-byte hybrid retains only 14,155,776 bytes of Q4 payload:
 8.3% smaller than F16, mostly source precision, no compact-Q4/default pin or
 speed claim. No original streaming parity, specific MMQ trace, or full
 24-layer GPU capture validation is claimed.
-
 
 ## 2026-10-12 — v0.8.43 publication and actual-package validation
 
@@ -30251,7 +30424,6 @@ UTF-8 byte/chunk-loss #533 reports are closed with release/proof links and
 explicit remaining reporter-hardware/benchmark limits. Dolphin #541 follows
 this frozen release and is pending final general CI at this checkpoint.
 
-
 ## 2026-10-12 — Dolphin noncausal decoding and automatic sessions (#541)
 
 Merged #541 as 065ae1fdd7ba1b4d4923ef8d254957f82a0f4f72 after 45 applicable
@@ -30265,7 +30437,6 @@ independently verified. See [full proof](docs/historical/dolphin-noncausal-2026-
 Issue #540 closed by the fix. Published v0.8.43 remains unchanged; reporter
 private clip/Kylin/GCC9 and GPU validation were not reproduced.
 
-
 ## 2026-10-13 — Terminal Dia actual-CUDA cache diagnostic retained
 
 Version 2 at immutable source `35945f527` proves actual T4 scheduler execution
@@ -30275,7 +30446,6 @@ arrays match exactly; F32 cache reaches the CPU step-978/head-2 boundary.
 The prior CPU-routing failure remains retained. Full terminal logs, all 56
 outputs and physical tensor audits are verified in
 [the physical control ledger](docs/historical/dia-cuda-cache-physical-2026-10-13.json).
-
 
 ## 2026-10-13 — Public cache, late-layer and causal diagnostics preserved
 
@@ -30288,7 +30458,6 @@ late-stage replay, rotary primitive and first-draw boundary controls are
 preserved without accepting native speech or changing defaults. [Publication
 receipt](docs/historical/dia-cache-public-proof-2026-10-13.json).
 
-
 ## 2026-10-13 — Completed bounded late-layer replay diagnostic
 
 Corrected hosted job `38382527357` at `ead5a5d5d` passes all 120 stage rows,
@@ -30297,7 +30466,6 @@ out-of-history rejection controls. All 170 files and full log are verified.
 The earlier logging failure stays retained. The separate original-timescale
 experiment rejects speech and leaves complete generated tokens/PCM unchanged;
 no runtime/model/default promotion follows. [Late capture receipt](docs/historical/dia-late-stage-hosted-2026-10-13.json).
-
 
 ## 2026-10-13 — Ascend 310P BF16 capability repair integrated
 
@@ -30342,7 +30510,6 @@ Two-architecture SDK matrix `38365667723` is submitted, including the real
 changed. The bounded physical rerun procedure is documented beside the verified
 original receipt. Candidate secret scans pass all four checks without skips.
 
-
 ## CLAIMED 2026-10-12 — Review and validate PR #544 CANN selection/build coverage
 
 Whole PR description, comments and three contributor commits read at head
@@ -30355,7 +30522,6 @@ contributor history; compilation is not Ascend hardware/model acceptance.
 
 
 </details>
-
 
 ## 2026-10-13 — Actual GPU rotary candidate rejected
 
@@ -30398,7 +30564,6 @@ or a reason to alter the running CPU controls.
 
 </details>
 
-
 ## 2026-10-13 — Dia RMSNorm primitive and CUDA package audits
 
 Actual Torch2.6 and packaged ggml CPU RMSNorm were compared on verified retained
@@ -30432,7 +30597,6 @@ results, including evidence against this hypothesis; no speech/speed promotion.
 
 </details>
 
-
 ## 2026-10-13 — Dia output-head cause isolated
 
 The exact-shape output-head probe reproduces every retained native step-978
@@ -30463,7 +30627,6 @@ results before considering a gated runtime candidate. No seed/filter/quality
 change or speech/speed acceptance follows from an isolated projection.
 
 </details>
-
 
 ## 2026-10-13 — Dia final norm/input alignment and final-main CANN SDK gates
 
@@ -30498,7 +30661,6 @@ its exact source and unchanged physical-operator scope.
 
 </details>
 
-
 ## 2026-10-13 — First decoder normalization and QKV isolation
 
 Block-0 pre-attention norm is byte-identical on all four verified embedding
@@ -30526,7 +30688,6 @@ and input errors before any runtime candidate or full-model run. Preserve
 repeats, negative controls and every result; no quality/seed/filter waiver.
 
 </details>
-
 
 ## 2026-10-13 — Dia actual-projection rotary isolation
 
@@ -30556,7 +30717,6 @@ speech/GPU acceptance. Latest main 921ddd8fa has green secret/Ruby checks;
 general CI/lint remain queued. Open issue updates and PR heads are unchanged.
 
 </details>
-
 
 ## 2026-10-13 — Dia bounded self-attention and cache source replay
 
@@ -30596,7 +30756,6 @@ The pinned-config 3072-slot original cache also reproduces all short-prefix
 Q/K/V/attention outputs and cache history bytes exactly, with exact repeats.
 This checks production cache stride, without claiming late-history acceptance.
 
-
 ## 2026-10-13 — Late-history Dia capture tooling and submission checkpoint
 
 Diagnostic source 42b111c5e adds opt-in original/native self-attention snapshots.
@@ -30607,7 +30766,6 @@ main checkpoint records the protocol and source; runtime changes are not merged.
 queues full original/native OFF/ON/OFF and 72 layer/history snapshots at step 978.
 Full-model, GPU and speech acceptance are pending; rejected controls remain binding.
 [Submission ledger](docs/historical/dia-attention-history-submission-2026-10-13.json).
-
 
 ## 2026-10-13 — Same-input attention replay consumer verified
 
@@ -30641,7 +30799,6 @@ controls; report cross-host/library limitations explicitly. All artifacts stay
 under storage. No model/default/reference/quality-gate changes or release tag.
 
 </details>
-
 
 ## 2026-10-13 — Matching late-attention CUDA bundle submission
 
@@ -30918,7 +31075,6 @@ Rebase/ff8f6aaca integrates the unchanged tested runner. Both official SDK build
 38605386237 remains in progress. No physical NPU, quant, ACL replay or speed
 acceptance. Evidence: docs/historical/cann-model-validator-preparation-2026-10-14.md/.json.
 
-
 ## Official CANN compiler metadata accepted — 2026-10-14
 
 Run38605386237 succeeds on both chips at230d7e490b243e1ecd47606467782e47bd254fe3.
@@ -30930,7 +31086,6 @@ positive/16 negative audit controls pass. Complete public proof is anonymously
 SHA verified. Compiler metadata gap is closed; no retained SDK ELF, physical
 NPU model, ACL replay, quant or performance acceptance. Details:
 docs/historical/cann-model-validator-preparation-2026-10-14.md and .json.
-
 
 ## Dia F32 sampling boundary diagnosed — 2026-10-14
 
@@ -30946,7 +31101,6 @@ audited public proofs and scopes are in docs/dia-self-kv-owned-input-results-
 2026-10-14.md and docs/dia-f32-first-divergence-2026-10-14.md. No runtime, filter,
 seed, default or quality-gate change; no performance or release acceptance.
 
-
 ## Dia complete layer17 diagnosis — 2026-10-14
 
 Whole original/native layer17 replay passes39 metric rows and32 scale controls;
@@ -30957,7 +31111,6 @@ hidden-input drift has the largest measured individual effect in this block.
 Complete coefficients, sources, arrays, methods and binary proof are public:
 docs/historical/dia-layer17-owned-input-results-2026-10-14.md and .json. Native speech
 remains rejected; no Q4/GPU/performance/default or release acceptance.
-
 
 ## Integrated Dia top-k correctness repair (2026-10-15)
 

@@ -137,14 +137,14 @@ SCNET_ACT_AVX2 inline __m256 tanh_avx2(__m256 x) {
     p = _mm256_fmadd_ps(p, square, _mm256_set1_ps(-17.0f / 315.0f));
     p = _mm256_fmadd_ps(p, square, _mm256_set1_ps(2.0f / 15.0f));
     p = _mm256_fmadd_ps(p, square, _mm256_set1_ps(-1.0f / 3.0f));
-    const __m256 small = _mm256_mul_ps(x, _mm256_fmadd_ps(p, square, one));
+    const __m256 low = _mm256_mul_ps(x, _mm256_fmadd_ps(p, square, one));
     // All |x| >= 20 already round to +/-1 in F32. Clamping before the
     // exponential also avoids overflowing -2*|x| for finite large inputs.
     const __m256 bounded = _mm256_min_ps(magnitude, _mm256_set1_ps(20.0f));
     const __m256 e = exp_avx2(_mm256_mul_ps(_mm256_set1_ps(-2.0f), bounded));
     const __m256 positive = _mm256_div_ps(_mm256_sub_ps(one, e), _mm256_add_ps(one, e));
     const __m256 large = _mm256_xor_ps(positive, _mm256_and_ps(sign, x));
-    const __m256 result = _mm256_blendv_ps(large, small, _mm256_cmp_ps(magnitude, _mm256_set1_ps(0.5f), _CMP_LE_OQ));
+    const __m256 result = _mm256_blendv_ps(large, low, _mm256_cmp_ps(magnitude, _mm256_set1_ps(0.5f), _CMP_LE_OQ));
     return _mm256_blendv_ps(result, x, _mm256_cmp_ps(x, x, _CMP_UNORD_Q));
 }
 
@@ -213,13 +213,13 @@ SCNET_ACT_AVX512 inline __m512 tanh_avx512(__m512 x) {
     p = _mm512_fmadd_ps(p, square, _mm512_set1_ps(-17.0f / 315.0f));
     p = _mm512_fmadd_ps(p, square, _mm512_set1_ps(2.0f / 15.0f));
     p = _mm512_fmadd_ps(p, square, _mm512_set1_ps(-1.0f / 3.0f));
-    const __m512 small = _mm512_mul_ps(x, _mm512_fmadd_ps(p, square, one));
+    const __m512 low = _mm512_mul_ps(x, _mm512_fmadd_ps(p, square, one));
     const __m512 bounded = _mm512_min_ps(magnitude, _mm512_set1_ps(20.0f));
     const __m512 e = exp_avx512(_mm512_mul_ps(_mm512_set1_ps(-2.0f), bounded));
     const __m512 positive = _mm512_div_ps(_mm512_sub_ps(one, e), _mm512_add_ps(one, e));
     const __m512 large = _mm512_xor_ps(positive, _mm512_and_ps(sign, x));
     const __m512 result =
-        _mm512_mask_blend_ps(_mm512_cmp_ps_mask(magnitude, _mm512_set1_ps(0.5f), _CMP_LE_OQ), large, small);
+        _mm512_mask_blend_ps(_mm512_cmp_ps_mask(magnitude, _mm512_set1_ps(0.5f), _CMP_LE_OQ), large, low);
     return _mm512_mask_blend_ps(_mm512_cmp_ps_mask(x, x, _CMP_UNORD_Q), result, x);
 }
 
@@ -302,13 +302,13 @@ inline float32x4_t tanh_neon(float32x4_t x) {
     p = vfmaq_f32(vdupq_n_f32(-17.0f / 315.0f), p, square);
     p = vfmaq_f32(vdupq_n_f32(2.0f / 15.0f), p, square);
     p = vfmaq_f32(vdupq_n_f32(-1.0f / 3.0f), p, square);
-    const float32x4_t small = vmulq_f32(x, vfmaq_f32(one, p, square));
+    const float32x4_t low = vmulq_f32(x, vfmaq_f32(one, p, square));
     const float32x4_t bounded = vminq_f32(magnitude, vdupq_n_f32(20.0f));
     const float32x4_t e = exp_neon(vmulq_n_f32(bounded, -2.0f));
     const float32x4_t positive = vdivq_f32(vsubq_f32(one, e), vaddq_f32(one, e));
     const uint32x4_t sign = vandq_u32(vreinterpretq_u32_f32(x), vdupq_n_u32(0x80000000u));
     const float32x4_t large = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(positive), sign));
-    const float32x4_t result = vbslq_f32(vcleq_f32(magnitude, vdupq_n_f32(0.5f)), small, large);
+    const float32x4_t result = vbslq_f32(vcleq_f32(magnitude, vdupq_n_f32(0.5f)), low, large);
     return vbslq_f32(vceqq_f32(x, x), result, x);
 }
 

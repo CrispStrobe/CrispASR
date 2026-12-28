@@ -1012,7 +1012,7 @@ static ggml_tensor* build_conformer_self_attn_legacy(ggml_context* ctx, ggml_ten
 
 // ── LLM graph builder (KV-cached) ─────────────────────────────────────────
 // Builds a graph for the Gemma4 LLM with KV cache.
-// Handles both prefill (T > 1) and decode (T = 1).
+// Handles both prefill (T > 1) and decode (T = 1). The logits are those of the last token.
 
 static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, int n_tokens) {
     const auto& m = ctx->model;
@@ -1025,7 +1025,7 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
     const int N = (int)lhp.num_layers;
     const float eps = lhp.rms_norm_eps;
     const float theta = lhp.rope_theta;
-    const int T = n_tokens;
+    int T = n_tokens; // 1 from `last_only_from` on
     const int Lk = n_past + T;
     const int ple_dim = 256; // hidden_size_per_layer_input
 
@@ -1152,7 +1152,27 @@ static ggml_cgraph* g4e_build_graph_llm_kv(gemma4_e2b_context* ctx, int n_past, 
                             (size_t)il * per_layer_inputs->nb[1]);
     };
 
+    // The last layers write no keys and values (E2B 20 of 35, E4B 18 of 42), so nothing there depends on the other tokens
+    // of a prompt: they compute the last one only.
+    uint32_t last_only_from = lhp.num_layers;
+    while (last_only_from > 0 && last_only_from <= lhp.kv_share_donor.size() &&
+           lhp.kv_share_donor[last_only_from - 1] >= 0)
+        last_only_from--;
+
     for (uint32_t il = 0; il < lhp.num_layers; il++) {
+        if (il == last_only_from && T > 1) {
+            const auto last_row = [&](ggml_tensor* t) {
+                return ggml_view_2d(ctx0, t, t->ne[0], 1, t->nb[1], (size_t)(T - 1) * t->nb[1]);
+            };
+            cur = last_row(cur);
+            positions = ggml_view_1d(ctx0, positions, 1, (size_t)(T - 1) * positions->nb[0]);
+            if (per_layer_inputs)
+                per_layer_inputs = ggml_view_3d(ctx0, per_layer_inputs, ple_dim, N, 1, per_layer_inputs->nb[1],
+                                                per_layer_inputs->nb[2], (size_t)(T - 1) * per_layer_inputs->nb[2]);
+            sliding_mask = sliding_mask == causal_mask ? nullptr : last_row(sliding_mask);
+            causal_mask = nullptr; // the last token sees all
+            T = 1;
+        }
         const auto& b = m.llm_layers[il];
         const bool full = is_full_layer(il);
         const auto& kvp = full ? kvp_full : kvp_local;

@@ -13,6 +13,9 @@
 // VITS has such a table for the values, too: v[k] + value_table[c]. Its distances outside the window count nothing, which is
 // a table with a row of zeros at both ends.
 //
+// block_attention() is attention() inside blocks of a fixed number of frames, with one table of positions for all heads
+// (Shaw's, in Granite Speech): out[i] = sum_k softmax_k((q[i] . k[k] + q[i] . table[B-1-i+k]) * scale) * v[k].
+//
 // A ggml custom op, so only for graphs that run on the CPU backend. Needs a CPU with tiles in core/cpu_packed_conv1d.h.
 #pragma once
 
@@ -60,8 +63,10 @@ inline const float* row(const ggml_tensor* t, int64_t i1, int64_t i2 = 0, int64_
     return (const float*)((const char*)t->data + i1 * t->nb[1] + i2 * t->nb[2] + i3 * t->nb[3]);
 }
 
-// src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1], bias_u and bias_v [d] or none of these, mask [T, T] or none.
-// Without positions and mask there can be another number of queries, q [d, n], and all can have a dimension more, a batch.
+// src: q [d, T], k and v [head_dim, heads, T], r [d, 2T-1] or for all heads [head_dim, 2T-1] or none, bias_u and bias_v [d]
+// or none, mask [T, T] or none.
+// Without a mask all but r can have a dimension more, a batch. Without positions, too, there can be another number of
+// queries, q [d, n].
 // If left_plus_1 is not 0, r is the table [head_dim, left + 1 + right] of clipped_attention() and bias_u its value_table.
 inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
     const ggml_tensor *q = dst->src[0], *k = dst->src[1], *v = dst->src[2], *mask = dst->src[6];
@@ -69,8 +74,8 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
     const ggml_tensor* value_table = left_plus_1 ? dst->src[4] : nullptr;
     const ggml_tensor* r = left_plus_1 ? nullptr : dst->src[3];
     const int left = (int)(intptr_t)left_plus_1 - 1, distances = table ? (int)table->ne[1] : 0;
-    const float* bias_u = r ? (const float*)dst->src[4]->data : nullptr;
-    const float* bias_v = r ? (const float*)dst->src[5]->data : nullptr;
+    const float* bias_u = r && dst->src[4] ? (const float*)dst->src[4]->data : nullptr;
+    const float* bias_v = r && dst->src[5] ? (const float*)dst->src[5]->data : nullptr;
     const int D = (int)k->ne[0], heads = (int)k->ne[1], T = (int)k->ne[2];
     const int n = (int)q->ne[1], batches = (int)q->ne[2];
     const float scale = 1.0f / std::sqrt((float)D);
@@ -92,9 +97,10 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* left_plus_1) {
         at += end - begin;
 
         pack(keys, D, T, [&](int c, int t) { return row(k, h, t, batch)[c]; });
+        const int r_head = r && r->ne[0] > D ? h : 0;
         const int low = T - end; // the positions these queries use: [T-1-(end-1), 2T-2-begin]
         if (r)
-            pack(positions, D, 2 * T - 1 - begin - low, [&](int c, int p) { return row(r, low + p)[h * D + c]; });
+            pack(positions, D, 2 * T - 1 - begin - low, [&](int c, int p) { return row(r, low + p)[r_head * D + c]; });
         if (table)
             pack(positions, D, distances, [&](int c, int p) { return row(table, p)[c]; });
         const int stride = keys.output_channels; // T filled up
@@ -219,6 +225,36 @@ inline ggml_tensor* batched_attention(ggml_context* ctx, ggml_tensor* q, ggml_te
         GGML_ASSERT(t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float));
     return ggml_custom_4d(ctx, GGML_TYPE_F32, q->ne[0], q->ne[1], q->ne[2], 1, args, 3, detail::op, GGML_N_TASKS_MAX,
                           nullptr);
+}
+
+// Attention inside blocks of B frames, of which the last can be shorter: q [d, T], k and v [head_dim, heads, T],
+// positions [head_dim, 2B-1] for all heads with the offsets B-1 .. -(B-1) of query to key -> [d, T]. All F32.
+inline ggml_tensor* block_attention(ggml_context* ctx, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v,
+                                    ggml_tensor* positions, int B) {
+    const int64_t D = k->ne[0], heads = k->ne[1], T = k->ne[2], d = q->ne[0];
+    GGML_ASSERT(D * heads == d && q->ne[1] == T && ggml_are_same_shape(k, v) && B > 0);
+    GGML_ASSERT(positions->ne[0] == D && positions->ne[1] == 2 * (int64_t)B - 1);
+    for (const ggml_tensor* t : {q, k, v, positions})
+        GGML_ASSERT(t->type == GGML_TYPE_F32 && t->nb[0] == sizeof(float));
+    // `count` blocks of `frames` frames from frame `first` on
+    const auto blocks = [&](int64_t first, int64_t frames, int64_t count) {
+        const auto part = [&](ggml_tensor* t) {
+            return ggml_view_4d(ctx, t, D, heads, frames, count, t->nb[1], t->nb[2], t->nb[2] * frames,
+                                t->nb[2] * first);
+        };
+        ggml_tensor* args[] = {
+            ggml_view_3d(ctx, q, d, frames, count, q->nb[1], q->nb[1] * frames, q->nb[1] * first), part(k), part(v),
+            ggml_view_2d(ctx, positions, D, 2 * frames - 1, positions->nb[1], positions->nb[1] * (B - frames))};
+        ggml_tensor* out =
+            ggml_custom_4d(ctx, GGML_TYPE_F32, d, frames, count, 1, args, 4, detail::op, GGML_N_TASKS_MAX, nullptr);
+        return ggml_reshape_2d(ctx, out, d, frames * count);
+    };
+    const int64_t whole = T / B, rest = T % B;
+    ggml_tensor* out = whole ? blocks(0, B, whole) : nullptr;
+    if (!rest)
+        return out;
+    ggml_tensor* last = blocks(whole * B, rest, 1);
+    return out ? ggml_concat(ctx, out, last, 1) : last;
 }
 
 } // namespace core_cpu_relpos

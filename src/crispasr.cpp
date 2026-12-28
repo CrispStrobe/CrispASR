@@ -213,6 +213,8 @@ static bool ggml_graph_compute_helper(struct ggml_cgraph* graph, int n_threads, 
 #include <mutex>
 #include <unordered_map>
 #include "core/ggml_cpu_backend.h"
+#include "core/env_gate.h"
+#include "core/q5_to_q8.h"
 struct cpu_pool_entry {
     ggml_threadpool_t pool = nullptr;
     int n_threads = 0;
@@ -1392,6 +1394,7 @@ struct whisper_state {
 
     // helpers for GPU offloading
     std::vector<float> inp_mel;
+    bool detection_encoded = false; // kv_cross holds the encoding of inp_mel, made to detect the language
     std::vector<float> inp_mask;
 
     // decode output (2-dimensional array: [n_tokens][n_vocab])
@@ -2361,12 +2364,31 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
         return false;
     }
 
+    // Q8_0 takes half as much memory again, which browsers and other 32-bit programs may not have.
+#ifdef __APPLE__
+    // Accelerate computes the Q5 matrices there, and which of the two is faster is not known yet.
+    const bool q5_as_q8 = core_env::on("CRISPASR_WHISPER_Q5_AS_Q8");
+#else
+    const bool q5_as_q8 = sizeof(void*) > 4 && !core_env::explicitly_off("CRISPASR_WHISPER_Q5_AS_Q8");
+#endif
+    ggml_context* meta_ctx = nullptr; // the tensors as they are in the file, without data
+
     auto create_tensor = [&](asr_tensor type, asr_system system, ggml_tensor* meta, int layer = 0) -> ggml_tensor* {
         ggml_op op = ASR_TENSOR_INFO.at(type);
         ggml_backend_buffer_type_t buft = select_weight_buft(hparams, meta, op, buft_list);
         if (!buft) {
             throw std::runtime_error(
                 format("failed to find a compatible buffer type for tensor %s", ASR_TENSOR_NAMES.at(system).at(type)));
+        }
+        // On a CPU that can pack Q8_0 but, like all of them, not Q5: see core/q5_to_q8.h.
+        if (q5_as_q8 && op == GGML_OP_MUL_MAT && core_q5::is_q5(meta->type) &&
+            buft == core_cpu_backend::buffer_type()) {
+            ggml_tensor* q8 = ggml_new_tensor(meta_ctx, GGML_TYPE_Q8_0, GGML_MAX_DIMS, meta->ne);
+            ggml_backend_buffer_type_t q8_buft = select_weight_buft(hparams, q8, op, buft_list);
+            if (q8_buft && q8_buft != buft) {
+                buft = q8_buft;
+                meta = q8;
+            }
         }
 
         ggml_context* ctx = get_ctx(buft);
@@ -2381,12 +2403,13 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
     // prepare tensors for the weights
     {
         ggml_init_params params = {
-            /*.mem_size   =*/n_tensors * ggml_tensor_overhead(),
+            /*.mem_size   =*/2 * n_tensors * ggml_tensor_overhead(),
             /*.mem_buffer =*/nullptr,
             /*.no_alloc   =*/true,
         };
 
         ggml_context* ctx = ggml_init(params);
+        meta_ctx = ctx;
 
         const auto& hparams = model.hparams;
 
@@ -2567,6 +2590,7 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
         model.n_loaded = 0;
 
         std::vector<char> read_buf;
+        std::vector<char> q8_buf;
 
         while (true) {
             int32_t n_dims;
@@ -2622,6 +2646,20 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
                     __func__, name.data(), (int)tensor->ne[0], (int)tensor->ne[1], (int)tensor->ne[2], ne[0], ne[1],
                     ne[2]);
                 return false;
+            }
+
+            if (tensor->type == GGML_TYPE_Q8_0 && core_q5::is_q5(wctx.wtype) && ttype == (int32_t)wctx.wtype) {
+                read_buf.resize(ggml_row_size(wctx.wtype, nelements));
+                if (loader->read(loader->context, read_buf.data(), read_buf.size()) != read_buf.size()) {
+                    CRISPASR_LOG_ERROR("%s: tensor '%s' is not complete\n", __func__, name.data());
+                    return false;
+                }
+                q8_buf.resize(ggml_nbytes(tensor));
+                core_q5::to_q8_0(wctx.wtype, read_buf.data(), q8_buf.data(), tensor->ne[0], ggml_nrows(tensor), 0);
+                ggml_backend_tensor_set(tensor, q8_buf.data(), 0, q8_buf.size());
+                total_size += read_buf.size();
+                model.n_loaded++;
+                continue;
             }
 
             const size_t bpe = ggml_type_size(ggml_type(ttype));
@@ -3013,6 +3051,26 @@ static struct ggml_cgraph* whisper_build_graph_cross(whisper_context& wctx, whis
     return gf;
 }
 
+// Has language detection just encoded this window? Then its encoding is still in kv_cross.
+static bool whisper_window_is_encoded(const whisper_context& wctx, const whisper_state& wstate, int mel_offset) {
+    static const bool enabled = !core_env::explicitly_off("CRISPASR_WHISPER_REUSE_ENCODING");
+    const auto& mel = wstate.mel;
+    const int n_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
+    const size_t width = 2 * (size_t)n_ctx;
+    if (!enabled || !wstate.detection_encoded || wstate.inp_mel.size() != width * mel.n_mel)
+        return false;
+    const int i0 = std::min(mel_offset, mel.n_len);
+    const size_t n = std::min(mel_offset + 2 * n_ctx, mel.n_len) - i0;
+    for (int j = 0; j < mel.n_mel; ++j) {
+        const float* used = wstate.inp_mel.data() + j * width;
+        if (n > 0 && memcmp(used, mel.data.data() + (size_t)j * mel.n_len + i0, n * sizeof(float)) != 0)
+            return false;
+        if (std::any_of(used + n, used + width, [](float x) { return x != 0.0f; }))
+            return false;
+    }
+    return true;
+}
+
 // evaluate the encoder with the given state
 //
 // given audio recording (more specifically, its log mel spectrogram), runs forward pass of the encoder
@@ -3027,6 +3085,7 @@ static bool whisper_encode_internal(whisper_context& wctx, whisper_state& wstate
                                     const int n_threads, ggml_abort_callback abort_callback,
                                     void* abort_callback_data) {
     const int64_t t_start_us = ggml_time_us();
+    wstate.detection_encoded = false;
 
     // conv
     {
@@ -4624,6 +4683,7 @@ int whisper_lang_auto_detect_with_state(struct whisper_context* ctx, struct whis
         CRISPASR_LOG_ERROR("%s: failed to encode\n", __func__);
         return -6;
     }
+    state->detection_encoded = true;
 
     const std::vector<whisper_token> prompt = {whisper_token_sot(ctx)};
 
@@ -8411,11 +8471,13 @@ int whisper_full_with_state(struct whisper_context* ctx, struct whisper_state* s
         }
 
         // encode audio features starting at offset seek
-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback,
+        if (!whisper_window_is_encoded(*ctx, *state, seek) &&
+            !whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback,
                                      params.abort_callback_user_data)) {
             CRISPASR_LOG_ERROR("%s: failed to encode\n", __func__);
             return -6;
         }
+        state->detection_encoded = false;
 
         // if there is a very short audio segment left to process, we remove any past prompt since it tends
         // to confuse the decoder and often make it repeat or hallucinate stuff

@@ -39,6 +39,7 @@
 #include "ggml.h"
 
 #include "chatterbox_campplus.h"
+#include "core/cpu_mish.h"
 #include "core/attention.h"
 #include "core/audio_resample.h"
 #include "core/bpe.h"
@@ -144,6 +145,8 @@ struct frt_ditblock {
     ggml_tensor* conv0_b = nullptr;
     ggml_tensor* conv2_w = nullptr;
     ggml_tensor* conv2_b = nullptr;
+    ggml_tensor* conv0_m = nullptr; // on CPUs the same weights as matrices (3 C, C'), see frt_prepare_flow()
+    ggml_tensor* conv2_m = nullptr;
 };
 
 struct fireredtts3_tts_context {
@@ -157,6 +160,8 @@ struct fireredtts3_tts_context {
     ggml_context* core_ctx = nullptr;
     ggml_backend_buffer_t core_buf = nullptr;       // packed language model weights on a CPU, otherwise everything
     ggml_backend_buffer_t core_buf_plain = nullptr; // the others, when core_buf is packed
+    ggml_context* conv_ctx = nullptr;               // frt_ditblock::conv0_m and conv2_m
+    core_gguf::Q8Copies flow_q8, decoder_q8;        // matrices converted at load on CPUs, see frt_prepare_flow()
     std::map<std::string, ggml_tensor*> core_tensors;
     ggml_context* redae_ctx = nullptr;
     ggml_backend_buffer_t redae_buf = nullptr;
@@ -461,7 +466,9 @@ static ggml_tensor* frt_qwen3_forward(ggml_context* ctx0, ggml_tensor* cur, cons
 // PatchEncoder / DiT shared pieces (x_transformers RoPE = mode NORMAL)
 // ─────────────────────────────────────────────────────────────────────────────
 
-static ggml_tensor* frt_mish(ggml_context* ctx0, ggml_tensor* x) {
+static ggml_tensor* frt_mish(ggml_context* ctx0, ggml_tensor* x, bool cpu) {
+    if (cpu) // ggml takes one thread and one value at a time for both functions
+        return core_cpu_mish::mish(ctx0, x);
     return ggml_mul(ctx0, x, ggml_tanh(ctx0, ggml_softplus(ctx0, x)));
 }
 
@@ -782,18 +789,19 @@ static bool frt_dit_prepare_modulation(fireredtts3_tts_context* ctx, const std::
     return true;
 }
 
-// Convolution with kernel 3 and padding 1 of x (C, T, B) by w (3, C, C'); returns (C', T, B). ggml_conv_1d mixes up
-// batches and wants the channels last.
-static ggml_tensor* frt_conv3(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* b, ggml_tensor* x) {
+// Convolution with kernel 3 and padding 1 of x (C, T, B) by w (3, C, C'), of which m is the matrix (3 C, C') if there is
+// one; returns (C', T, B). ggml_conv_1d mixes up batches and wants the channels last.
+static ggml_tensor* frt_conv3(ggml_context* ctx0, ggml_tensor* w, ggml_tensor* m, ggml_tensor* b, ggml_tensor* x) {
     x = ggml_cont(ctx0, ggml_permute(ctx0, x, 1, 0, 2, 3));                        // (T, C, B)
     x = ggml_im2col(ctx0, w, x, 1, 0, 1, 0, 1, 0, /*is_2D=*/false, GGML_TYPE_F32); // (3 C, T, B)
-    return frt_linear(ctx0, ggml_reshape_2d(ctx0, w, w->ne[0] * w->ne[1], w->ne[2]), b, x);
+    return frt_linear(ctx0, m ? m : ggml_reshape_2d(ctx0, w, w->ne[0] * w->ne[1], w->ne[2]), b, x);
 }
 
 // One evaluation. x_in: (1600, T, B), one batch entry per guidance arm; mod: a row of ctx->dit_mod. Returns (64, T, B).
 static ggml_tensor* frt_dit_body(fireredtts3_tts_context* ctx, ggml_context* ctx0, ggml_tensor* x_in, ggml_tensor* mod,
                                  ggml_tensor* positions) {
     const int d = ctx->dit_d;
+    const bool cpu = core_cpu_backend::is_cpu(ctx->backend);
     ggml_tensor* x = frt_linear(ctx0, ctx->dit_in_w, ctx->dit_in_b, x_in); // (1024, T, B)
 
     for (int il = 0; il < ctx->dit_layers; il++) {
@@ -806,8 +814,8 @@ static ggml_tensor* frt_dit_body(fireredtts3_tts_context* ctx, ggml_context* ctx
         auto gated = [&](ggml_tensor* h, int gate) { return ggml_add(ctx0, x, ggml_mul(ctx0, h, chunk(gate))); };
 
         x = gated(frt_dit_attn(ctx0, b, normed(b.norm1_w, 0), positions, nullptr, ctx->dit_heads), 2);
-        ggml_tensor* h = frt_mish(ctx0, frt_conv3(ctx0, b.conv0_w, b.conv0_b, normed(b.norm2_w, 6)));
-        x = gated(frt_conv3(ctx0, b.conv2_w, b.conv2_b, h), 8);
+        ggml_tensor* h = frt_mish(ctx0, frt_conv3(ctx0, b.conv0_w, b.conv0_m, b.conv0_b, normed(b.norm2_w, 6)), cpu);
+        x = gated(frt_conv3(ctx0, b.conv2_w, b.conv2_m, b.conv2_b, h), 8);
         x = gated(frt_dit_ffn(ctx0, b, normed(b.norm3_w, 3)), 5);
     }
 
@@ -1237,6 +1245,36 @@ static bool frt_bind_ditblocks(const std::map<std::string, ggml_tensor*>& tm, co
     return ok;
 }
 
+// For CPUs. Makes the matrices of the flow model's convolutions. The flow model reads all its weights, which published Q4_K files
+// keep in F16, in each of ten steps for 24 columns: the memory limits it. On a CPU they become Q8_0, like those of the
+// patch encoder and the audio decoder, only if the language model is quantized, so that its F16 file stays the reference.
+// CRISPASR_FIREREDTTS3_Q8=0 turns it off.
+static bool frt_prepare_flow(fireredtts3_tts_context* ctx) {
+    if (!core_cpu_backend::is_cpu(ctx->backend))
+        return true;
+    ctx->conv_ctx = ggml_init({2 * ctx->dit_blocks.size() * ggml_tensor_overhead(), nullptr, /*no_alloc=*/true});
+    if (!ctx->conv_ctx)
+        return false;
+    auto matrix = [&](const ggml_tensor* w) {
+        ggml_tensor* m = ggml_new_tensor_2d(ctx->conv_ctx, w->type, w->ne[0] * w->ne[1], w->ne[2]);
+        m->data = w->data;
+        m->buffer = w->buffer;
+        return m;
+    };
+    std::vector<ggml_tensor**> slots;
+    for (auto& b : ctx->dit_blocks) {
+        b.conv0_m = matrix(b.conv0_w);
+        b.conv2_m = matrix(b.conv2_w);
+        slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.o_w, &b.ffn_up_w, &b.ffn_down_w, &b.conv0_m, &b.conv2_m});
+    }
+    for (auto& b : ctx->penc_blocks)
+        slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.o_w, &b.ffn_up_w, &b.ffn_down_w});
+    if (!ctx->llm_blocks.empty())
+        ctx->flow_q8.convert(slots, ctx->llm_blocks[0].up_w, ctx->backend, ctx->params.n_threads,
+                             "CRISPASR_FIREREDTTS3_Q8", "fireredtts3", ctx->params.verbosity >= 1);
+    return true;
+}
+
 extern "C" struct fireredtts3_tts_context_params fireredtts3_tts_context_default_params(void) {
     fireredtts3_tts_context_params p{};
     p.n_threads = 4;
@@ -1401,7 +1439,7 @@ extern "C" struct fireredtts3_tts_context* fireredtts3_tts_init_from_file(
         if (ggml_tensor* ds = frt_get(tm, "frt.dprompt.spk_emb"))
             frt_read_f32(ds, ctx->dprompt_spk);
     }
-    if (!ok) {
+    if (!ok || !frt_prepare_flow(ctx)) {
         fireredtts3_tts_free(ctx);
         return nullptr;
     }
@@ -1479,6 +1517,13 @@ extern "C" int fireredtts3_tts_set_redae_path(struct fireredtts3_tts_context* ct
     ctx->dec_norm_w = frt_req(tm, "frt.dec.norm.weight", ok);
     ctx->dec_istft_w = frt_req(tm, "frt.dec.istft_out.weight", ok);
     ctx->dec_istft_b = frt_req(tm, "frt.dec.istft_out.bias", ok);
+    if (ok && !ctx->llm_blocks.empty()) {
+        std::vector<ggml_tensor**> slots;
+        for (auto& b : ctx->dec_blocks)
+            slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.o_w, &b.gate_w, &b.up_w, &b.down_w});
+        ctx->decoder_q8.convert(slots, ctx->llm_blocks[0].up_w, ctx->backend, ctx->params.n_threads,
+                                "CRISPASR_FIREREDTTS3_Q8", "fireredtts3", ctx->params.verbosity >= 1);
+    }
     if (ggml_tensor* w = frt_get(tm, "frt.dec.istft_window"))
         frt_read_f32(w, ctx->istft_window);
 
@@ -1985,6 +2030,8 @@ extern "C" void fireredtts3_tts_free(struct fireredtts3_tts_context* ctx) {
         core_gguf::release_weight_buffer(ctx->core_buf);
     if (ctx->core_buf_plain)
         core_gguf::release_weight_buffer(ctx->core_buf_plain);
+    if (ctx->conv_ctx)
+        ggml_free(ctx->conv_ctx);
     if (ctx->core_ctx)
         ggml_free(ctx->core_ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

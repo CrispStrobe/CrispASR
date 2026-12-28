@@ -38,6 +38,7 @@
 #include "core/fft.h"
 #include "core/granite_llm.h"
 #include "core/qformer.h"
+#include "core/sched_prof.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
 #include "core/mel.h"
@@ -239,11 +240,16 @@ struct granite_nle_model {
         std::vector<granite_nle_llm_block> blocks;
         ggml_tensor* norm_w = nullptr;
         // lm_head reuses token_embd_w when tie_word_embeddings is true.
+        ggml_tensor* lm_head_w = nullptr; // on CPUs a packed copy of it
     } llm;
 
     // Storage
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_cpu = nullptr; // on CPUs: what is not packed
+    core_gguf::Q8Copies q8;                  // encoder and projector matrices, see prepare_for_cpu()
+    ggml_context* head_ctx = nullptr;
+    ggml_backend_buffer_t head_buf = nullptr;
 };
 
 // ===========================================================================
@@ -261,11 +267,9 @@ struct granite_nle_context {
     ggml_backend_sched_t sched = nullptr;
     std::vector<uint8_t> compute_meta;
 
-    // Precomputed Shaw RPE lookup, per encoder layer:
-    //   rpe_per_layer[il][(c*ctx_size + r) * head_dim + d] =
-    //     rel_pos_emb_table[clamp(c-r, -ctx_size, ctx_size) + max_pos_emb][d]
-    // Built once at load time (RPE weights don't change at inference).
-    std::vector<std::vector<float>> rpe_per_layer;
+    // The rows of Shaw's position embeddings that a block of ctx_size frames uses, per encoder layer
+    // (core_conformer_ibm::shaw_positions).
+    std::vector<std::vector<float>> shaw_positions;
 
     // Parsed + normalised encoder_layer_indices (HF tuple convention):
     //   index 0 = post-input_linear hidden state
@@ -392,12 +396,23 @@ static bool granite_nle_load_model(granite_nle_model& model, const char* path, g
 
     // Pass 2: tensor data via shared helper.
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "granite_nle", wl)) {
+    // On CPUs the quantized matrices go into ggml's packed layouts. The token embedding is also a lookup table and stays.
+    const auto is_matrix = [](const char* name, void*) {
+        const std::string t(name);
+        if (t.size() <= 7 || t.compare(t.size() - 7, 7, ".weight") != 0 || t.find("norm") != std::string::npos)
+            return false;
+        return t.rfind("llm.blk.", 0) == 0 || (t.rfind("enc.blk.", 0) == 0 && core_conformer_ibm::is_matrix(t));
+    };
+    if (core_cpu_backend::is_cpu(backend)
+            ? !core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "granite_nle", wl, nullptr,
+                                              /*prefer_amx=*/true)
+            : !core_gguf::load_weights(path, backend, "granite_nle", wl)) {
         fprintf(stderr, "granite_nle: failed to load weights from %s\n", path);
         return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_cpu = wl.buf_cpu;
 
     // Helper: lookup-or-null
     auto get = [&](const std::string& name) -> ggml_tensor* {
@@ -506,7 +521,7 @@ static bool granite_nle_load_model(granite_nle_model& model, const char* path, g
     }
 
     // LLM
-    model.llm.token_embd_w = get("llm.token_embd.weight");
+    model.llm.token_embd_w = model.llm.lm_head_w = get("llm.token_embd.weight");
     model.llm.norm_w = get("llm.norm.weight");
     model.llm.blocks.resize(model.hparams.llm_n_layers);
     for (uint32_t il = 0; il < model.hparams.llm_n_layers; il++) {
@@ -532,6 +547,23 @@ static bool granite_nle_load_model(granite_nle_model& model, const char* path, g
 // Public C API — load + free
 // ===========================================================================
 
+// As in Granite Speech: the published Q4_K keeps the encoder, the projector and the head for the draft transcript in F32,
+// 2.5 GB that a CPU has to read. Their matrices become Q8_0 while loading, if the LLM is quantized;
+// CRISPASR_GRANITE_ENC_Q8=0 leaves them as they are. The LLM's head gets a packed copy of the embedding.
+static void prepare_for_cpu(granite_nle_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
+    if (!core_cpu_backend::is_cpu(backend) || !m.llm.token_embd_w || !ggml_is_quantized(m.llm.token_embd_w->type))
+        return;
+    if (ggml_tensor* head =
+            core_gguf::packed_copy(m.llm.token_embd_w, backend, /*prefer_amx=*/true, m.head_ctx, m.head_buf))
+        m.llm.lm_head_w = head;
+    std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
+    slots.insert(slots.end(), {&m.encoder.bpe_out_w, &m.projector.layer_proj_w, &m.projector.out_linear_w});
+    for (auto& b : m.projector.blocks)
+        slots.insert(slots.end(), {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w, &b.mlp_fc1_w, &b.mlp_fc2_w});
+    m.q8.convert(slots, m.llm.token_embd_w, backend, n_threads, "CRISPASR_GRANITE_ENC_Q8", "granite_nle",
+                 verbosity >= 1);
+}
+
 extern "C" struct granite_nle_context_params granite_nle_context_default_params(void) {
     return {/*n_threads=*/4, /*verbosity=*/1, /*use_gpu=*/true};
 }
@@ -556,6 +588,7 @@ extern "C" struct granite_nle_context* granite_nle_init_from_file(const char* pa
         granite_nle_free(ctx); // frees the backends this ctx already owns
         return nullptr;
     }
+    prepare_for_cpu(ctx->model, ctx->backend, ctx->n_threads, params.verbosity);
 
     // Load CTC + LLM tokenizer tables. Both are written by the converter
     // under the standard `granite_nle.ctc.*` and `tokenizer.ggml.*` keys.
@@ -675,27 +708,26 @@ extern "C" struct granite_nle_context* granite_nle_init_from_file(const char* pa
             fprintf(stderr, "granite_nle: BN folded for %d encoder layers\n", folded);
     }
 
-    // Precompute per-layer Shaw RPE lookup table (built via
-    // core_conformer_ibm::build_shaw_rpe_lookup; shared with granite_speech).
+    // Shaw's position embeddings of each layer as F32.
     {
         const int C = (int)ctx->model.hparams.enc_context_size;
         const int max_pos = (int)ctx->model.hparams.enc_max_pos_emb;
         const int hd = (int)ctx->model.hparams.enc_head_dim;
         const int n_layers = (int)ctx->model.hparams.enc_n_layers;
 
-        ctx->rpe_per_layer.assign(n_layers, {});
+        ctx->shaw_positions.assign(n_layers, {});
         for (int il = 0; il < n_layers; il++) {
             ggml_tensor* rpe_w = ctx->model.encoder.blocks[il].attn_rel_pos_w;
             if (!rpe_w)
                 continue;
-            if (!core_conformer_ibm::build_shaw_rpe_lookup(rpe_w, C, hd, max_pos, ctx->rpe_per_layer[il])) {
+            if (!core_conformer_ibm::shaw_positions(rpe_w, C, hd, max_pos, ctx->shaw_positions[il])) {
                 fprintf(stderr, "granite_nle: unsupported RPE type %s at layer %d — skipping\n",
                         ggml_type_name(rpe_w->type), il);
-                ctx->rpe_per_layer[il].clear();
+                ctx->shaw_positions[il].clear();
             }
         }
         if (params.verbosity >= 1)
-            fprintf(stderr, "granite_nle: RPE lookup precomputed (%d layers × %d × %d × %d)\n", n_layers, C, C, hd);
+            fprintf(stderr, "granite_nle: RPE rows (%d layers × %d × %d)\n", n_layers, 2 * C - 1, hd);
     }
 
     // Create backend scheduler
@@ -726,6 +758,12 @@ extern "C" void granite_nle_free(struct granite_nle_context* ctx) {
         ggml_backend_sched_free(ctx->sched);
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_cpu)
+        core_gguf::release_weight_buffer(ctx->model.buf_cpu);
+    if (ctx->model.head_buf)
+        ggml_backend_buffer_free(ctx->model.head_buf);
+    if (ctx->model.head_ctx)
+        ggml_free(ctx->model.head_ctx);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)
@@ -867,9 +905,9 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
     ggml_cgraph* gf = ggml_new_graph_custom(ctx0, 16384, false);
 
     // Per-layer Shaw RPE check (graph path needs all layers populated).
-    bool with_rpe = (int)ctx->rpe_per_layer.size() == n_layers;
+    bool with_rpe = (int)ctx->shaw_positions.size() == n_layers;
     for (int il = 0; il < n_layers && with_rpe; il++) {
-        if (ctx->rpe_per_layer[il].empty())
+        if (ctx->shaw_positions[il].empty())
             with_rpe = false;
     }
 
@@ -901,10 +939,19 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
         ggml_set_input(block_mask);
     }
 
-    ggml_tensor* rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, ctx_size * hd, ctx_size, with_rpe ? n_layers : 1);
-    ggml_set_name(rpe_tensor, "rpe_lookup");
-    ggml_set_input(rpe_tensor);
-    ggml_tensor* rpe_4d = with_rpe ? ggml_reshape_4d(ctx0, rpe_tensor, hd, ctx_size, ctx_size, n_layers) : nullptr;
+    // With the CPU operations: the 2 * ctx_size - 1 distinct rows of each layer, [hd, 2 * ctx_size - 1, n_layers].
+    const bool ops = with_rpe && core_conformer_ibm::cpu_ops(ctx->backend);
+    ggml_tensor *rpe_tensor = nullptr, *rpe_4d = nullptr;
+    if (ops) {
+        rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, hd, 2 * ctx_size - 1, n_layers);
+        ggml_set_name(rpe_tensor, "rpe_positions");
+        ggml_set_input(rpe_tensor);
+    } else if (with_rpe) {
+        rpe_tensor = ggml_new_tensor_3d(ctx0, GGML_TYPE_F32, ctx_size * hd, ctx_size, n_layers);
+        ggml_set_name(rpe_tensor, "rpe_lookup");
+        ggml_set_input(rpe_tensor);
+        rpe_4d = ggml_reshape_4d(ctx0, rpe_tensor, hd, ctx_size, ctx_size, n_layers);
+    }
 
     ggml_tensor* blank_prob_tap = nullptr;
 
@@ -940,59 +987,65 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
             ggml_tensor* Q = ggml_mul_mat(ctx0, b.attn_q_w, x);
             ggml_tensor* KV = ggml_mul_mat(ctx0, b.attn_kv_w, x);
 
-            int kv_dim = n_heads * hd;
-            ggml_tensor* K = ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], 0));
-            ggml_tensor* V = ggml_cont(
-                ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], (size_t)kv_dim * ggml_type_size(KV->type)));
-
-            Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, T);
-            K = ggml_reshape_3d(ctx0, K, hd, n_heads, T);
-            V = ggml_reshape_3d(ctx0, V, hd, n_heads, T);
-            Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
-            K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
-            V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));
-
             ggml_tensor* attn = nullptr;
-            if (with_rpe) {
-                ggml_tensor* rpe_3d_il = ggml_view_3d(ctx0, rpe_4d, hd, ctx_size, ctx_size, rpe_4d->nb[1],
-                                                      rpe_4d->nb[2], (size_t)il * rpe_4d->nb[3]);
-                std::vector<ggml_tensor*> block_outs;
-                block_outs.reserve(n_blocks_attn);
-                for (int blk = 0; blk < n_blocks_attn; blk++) {
-                    const int blk_start = blk * ctx_size;
-                    const int blk_len = std::min(ctx_size, T - blk_start);
-
-                    ggml_tensor* Q_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, Q, hd, blk_len, n_heads, Q->nb[1], Q->nb[2],
-                                                                      (size_t)blk_start * Q->nb[1]));
-                    ggml_tensor* K_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, K, hd, blk_len, n_heads, K->nb[1], K->nb[2],
-                                                                      (size_t)blk_start * K->nb[1]));
-                    ggml_tensor* V_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, V, hd, blk_len, n_heads, V->nb[1], V->nb[2],
-                                                                      (size_t)blk_start * V->nb[1]));
-
-                    ggml_tensor* scores = ggml_mul_mat(ctx0, K_blk, Q_blk);
-
-                    ggml_tensor* rpe_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, rpe_3d_il, hd, blk_len, blk_len,
-                                                                        rpe_3d_il->nb[1], rpe_3d_il->nb[2], 0));
-                    ggml_tensor* rpe_blk_4d = ggml_reshape_4d(ctx0, rpe_blk, hd, blk_len, blk_len, 1);
-                    ggml_tensor* Q_blk_4d = ggml_reshape_4d(ctx0, Q_blk, hd, 1, blk_len, n_heads);
-                    ggml_tensor* pos_bias_4d = ggml_mul_mat(ctx0, rpe_blk_4d, Q_blk_4d);
-                    ggml_tensor* pos_bias = ggml_reshape_3d(ctx0, pos_bias_4d, blk_len, blk_len, n_heads);
-
-                    scores = ggml_add(ctx0, scores, pos_bias);
-                    scores = ggml_soft_max_ext(ctx0, scores, /*mask*/ nullptr, attn_scale, 0.0f);
-
-                    ggml_tensor* V_blk_T = ggml_cont(ctx0, ggml_permute(ctx0, V_blk, 1, 0, 2, 3));
-                    ggml_tensor* out_blk = ggml_mul_mat(ctx0, V_blk_T, scores);
-                    block_outs.push_back(out_blk);
-                }
-                attn = block_outs[0];
-                for (size_t i = 1; i < block_outs.size(); i++)
-                    attn = ggml_concat(ctx0, attn, block_outs[i], 1);
-                attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
-                attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+            if (ops) {
+                ggml_tensor* positions = ggml_view_2d(ctx0, rpe_tensor, hd, 2 * ctx_size - 1, rpe_tensor->nb[1],
+                                                      (size_t)il * rpe_tensor->nb[2]);
+                attn = core_conformer_ibm::shaw_attention(ctx0, Q, KV, positions, hd, ctx_size);
             } else {
-                attn = ggml_flash_attn_ext(ctx0, Q, K, V, block_mask, attn_scale, 0.0f, 0.0f);
-                attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                int kv_dim = n_heads * hd;
+                ggml_tensor* K = ggml_cont(ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], 0));
+                ggml_tensor* V = ggml_cont(
+                    ctx0, ggml_view_2d(ctx0, KV, kv_dim, T, KV->nb[1], (size_t)kv_dim * ggml_type_size(KV->type)));
+
+                Q = ggml_reshape_3d(ctx0, Q, hd, n_heads, T);
+                K = ggml_reshape_3d(ctx0, K, hd, n_heads, T);
+                V = ggml_reshape_3d(ctx0, V, hd, n_heads, T);
+                Q = ggml_cont(ctx0, ggml_permute(ctx0, Q, 0, 2, 1, 3));
+                K = ggml_cont(ctx0, ggml_permute(ctx0, K, 0, 2, 1, 3));
+                V = ggml_cont(ctx0, ggml_permute(ctx0, V, 0, 2, 1, 3));
+
+                if (with_rpe) {
+                    ggml_tensor* rpe_3d_il = ggml_view_3d(ctx0, rpe_4d, hd, ctx_size, ctx_size, rpe_4d->nb[1],
+                                                          rpe_4d->nb[2], (size_t)il * rpe_4d->nb[3]);
+                    std::vector<ggml_tensor*> block_outs;
+                    block_outs.reserve(n_blocks_attn);
+                    for (int blk = 0; blk < n_blocks_attn; blk++) {
+                        const int blk_start = blk * ctx_size;
+                        const int blk_len = std::min(ctx_size, T - blk_start);
+
+                        ggml_tensor* Q_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, Q, hd, blk_len, n_heads, Q->nb[1],
+                                                                          Q->nb[2], (size_t)blk_start * Q->nb[1]));
+                        ggml_tensor* K_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, K, hd, blk_len, n_heads, K->nb[1],
+                                                                          K->nb[2], (size_t)blk_start * K->nb[1]));
+                        ggml_tensor* V_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, V, hd, blk_len, n_heads, V->nb[1],
+                                                                          V->nb[2], (size_t)blk_start * V->nb[1]));
+
+                        ggml_tensor* scores = ggml_mul_mat(ctx0, K_blk, Q_blk);
+
+                        ggml_tensor* rpe_blk = ggml_cont(ctx0, ggml_view_3d(ctx0, rpe_3d_il, hd, blk_len, blk_len,
+                                                                            rpe_3d_il->nb[1], rpe_3d_il->nb[2], 0));
+                        ggml_tensor* rpe_blk_4d = ggml_reshape_4d(ctx0, rpe_blk, hd, blk_len, blk_len, 1);
+                        ggml_tensor* Q_blk_4d = ggml_reshape_4d(ctx0, Q_blk, hd, 1, blk_len, n_heads);
+                        ggml_tensor* pos_bias_4d = ggml_mul_mat(ctx0, rpe_blk_4d, Q_blk_4d);
+                        ggml_tensor* pos_bias = ggml_reshape_3d(ctx0, pos_bias_4d, blk_len, blk_len, n_heads);
+
+                        scores = ggml_add(ctx0, scores, pos_bias);
+                        scores = ggml_soft_max_ext(ctx0, scores, /*mask*/ nullptr, attn_scale, 0.0f);
+
+                        ggml_tensor* V_blk_T = ggml_cont(ctx0, ggml_permute(ctx0, V_blk, 1, 0, 2, 3));
+                        ggml_tensor* out_blk = ggml_mul_mat(ctx0, V_blk_T, scores);
+                        block_outs.push_back(out_blk);
+                    }
+                    attn = block_outs[0];
+                    for (size_t i = 1; i < block_outs.size(); i++)
+                        attn = ggml_concat(ctx0, attn, block_outs[i], 1);
+                    attn = ggml_cont(ctx0, ggml_permute(ctx0, attn, 0, 2, 1, 3));
+                    attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                } else {
+                    attn = ggml_flash_attn_ext(ctx0, Q, K, V, block_mask, attn_scale, 0.0f, 0.0f);
+                    attn = ggml_reshape_2d(ctx0, attn, n_heads * hd, T);
+                }
             }
 
             attn = ggml_mul_mat(ctx0, b.attn_out_w, attn);
@@ -1019,18 +1072,8 @@ static ggml_cgraph* granite_nle_build_encoder(granite_nle_context* ctx, int T) {
                 ggml_cont(ctx0, ggml_view_2d(ctx0, x, half_dim, T, x->nb[1], half_dim * ggml_type_size(x->type)));
             x = ggml_mul(ctx0, x1, ggml_sigmoid(ctx0, x2));
 
-            if (b.conv_dw_w) {
-                int K = (int)b.conv_dw_w->ne[0];
-                int inner = half_dim;
-                int dw_pad = K / 2;
-                ggml_tensor* dw_w = ggml_cast(ctx0, b.conv_dw_w, GGML_TYPE_F32);
-                ggml_tensor* dw_w_4d = ggml_reshape_4d(ctx0, dw_w, K, 1, 1, inner);
-                ggml_tensor* x_t = ggml_cont(ctx0, ggml_transpose(ctx0, x));
-                x_t = ggml_reshape_4d(ctx0, x_t, T, 1, inner, 1);
-                x_t = ggml_conv_2d_dw_direct(ctx0, dw_w_4d, x_t, 1, 1, dw_pad, 0, 1, 1);
-                x = ggml_cont(ctx0, ggml_permute(ctx0, x_t, 1, 2, 0, 3));
-                x = ggml_reshape_2d(ctx0, x, inner, T);
-            }
+            if (b.conv_dw_w)
+                x = core_conformer_ibm::depthwise(ctx0, b.conv_dw_w, x, ops);
 
             if (b.conv_bn_w && b.conv_bn_b) {
                 x = ggml_mul(ctx0, x, b.conv_bn_w);
@@ -1154,9 +1197,9 @@ static float* granite_nle_run_encoder_graph(granite_nle_context* ctx, const floa
     const int n_layers = (int)hp.enc_n_layers;
     const int ctc_dim = (int)hp.enc_ctc_vocab;
 
-    bool with_rpe = (int)ctx->rpe_per_layer.size() == n_layers;
+    bool with_rpe = (int)ctx->shaw_positions.size() == n_layers;
     for (int il = 0; il < n_layers && with_rpe; il++) {
-        if (ctx->rpe_per_layer[il].empty())
+        if (ctx->shaw_positions[il].empty())
             with_rpe = false;
     }
 
@@ -1180,24 +1223,10 @@ static float* granite_nle_run_encoder_graph(granite_nle_context* ctx, const floa
         ggml_backend_tensor_set(mask_t, mask_data.data(), 0, mask_data.size() * sizeof(ggml_fp16_t));
     }
 
-    if (ggml_tensor* rpe_t = ggml_graph_get_tensor(gf, "rpe_lookup")) {
-        const size_t per_layer = (size_t)ctx_size * hd * ctx_size;
-        if (with_rpe) {
-            std::vector<float> stacked(per_layer * n_layers, 0.0f);
-            for (int il = 0; il < n_layers; il++) {
-                if ((int)ctx->rpe_per_layer.size() > il && ctx->rpe_per_layer[il].size() == per_layer) {
-                    std::memcpy(stacked.data() + (size_t)il * per_layer, ctx->rpe_per_layer[il].data(),
-                                per_layer * sizeof(float));
-                }
-            }
-            ggml_backend_tensor_set(rpe_t, stacked.data(), 0, stacked.size() * sizeof(float));
-        } else {
-            std::vector<float> rpe_zeros(per_layer, 0.0f);
-            ggml_backend_tensor_set(rpe_t, rpe_zeros.data(), 0, rpe_zeros.size() * sizeof(float));
-        }
-    }
+    if (with_rpe)
+        core_conformer_ibm::set_shaw_inputs(gf, ctx->shaw_positions, ctx_size, hd);
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
+    if (core_sched_prof::compute(ctx->sched, gf, "granite-nle") != GGML_STATUS_SUCCESS) {
         fprintf(stderr, "granite_nle_encoder_graph: compute failed\n");
         return nullptr;
     }
@@ -1333,6 +1362,7 @@ extern "C" float* granite_nle_run_encoder(struct granite_nle_context* ctx, const
     // Buffers reused across layers.
     std::vector<float> ffn_out((size_t)d * T);
     std::vector<float> Q((size_t)d * T), KV((size_t)d * 2 * T);
+    std::vector<float> pairs; // the positions of a layer for every pair of frames
     std::vector<float> attn_out((size_t)d * T);
     std::vector<float> conv_out((size_t)d * T);
     std::vector<float> proj_out((size_t)d * T);
@@ -1357,10 +1387,12 @@ extern "C" float* granite_nle_run_encoder(struct granite_nle_context* ctx, const
             std::memcpy(V.data() + (size_t)t * d, KV.data() + (size_t)t * 2 * d + d, d * sizeof(float));
         }
 
+        const bool with_positions = !ctx->shaw_positions[il].empty();
+        if (with_positions)
+            core_conformer_ibm::expand_shaw_positions(ctx->shaw_positions[il], ctx_size, hd, pairs);
         core_conformer_ibm::shaw_block_attention_cpu(attn_out.data(), Q.data(), K.data(), V.data(),
-                                                     ctx->rpe_per_layer[il].empty() ? nullptr
-                                                                                    : ctx->rpe_per_layer[il].data(),
-                                                     T, n_heads, hd, ctx_size, attn_scale, remainder, ctx->n_threads);
+                                                     with_positions ? pairs.data() : nullptr, T, n_heads, hd, ctx_size,
+                                                     attn_scale, remainder, ctx->n_threads);
 
         nle_run_matmul(ctx, proj_out.data(), attn_out.data(), d, T, b.attn_out_w, b.attn_out_b, d);
         for (size_t i = 0; i < (size_t)d * T; i++)
@@ -1552,7 +1584,7 @@ extern "C" const float* granite_nle_last_bpe_logits(struct granite_nle_context* 
 //             per-encoder-layer LayerNorm + concat → layer_proj → GELU
 //             input  (T, K*D) F32       (K=4, D=1024 → 4096-wide)
 //             output (T, hidden_size)  F32 (hidden_size=2048)
-//   pass B — per-block (block_size=15 frames) graph, repeated nblocks times:
+//   pass B — per block of block_size=15 frames, many blocks in one graph:
 //             query_embeds = query_template + mean_pool(block, downsample=5)
 //             enc_kv       = block + window_positions
 //             for each of 2 Q-Former layers:
@@ -1560,9 +1592,7 @@ extern "C" const float* granite_nle_last_bpe_logits(struct granite_nle_context* 
 //                cur = cur + mlp(mlp_norm(cur))   (fc1 → SiLU → fc2)
 //             out = out_linear(out_norm(cur))     (hidden_size → llm_dim)
 //
-// All compute lives inside ggml graphs so the GPU backend can pick them up
-// (the small per-block dispatch is the same pattern used by the base
-// granite_speech projector and is fast enough in practice).
+// All compute lives inside ggml graphs so the GPU backend can pick them up.
 
 // Per-window simplified Q-Former forward + pass-A LayerNorm/GELU helper now
 // live in core/qformer.h. The wrappers below build the core_qformer structs
@@ -1583,7 +1613,7 @@ static bool nle_proj_layer_proj(granite_nle_context* ctx, std::vector<float>& ou
                                         m.projector.layer_proj_w, m.projector.layer_proj_b);
 }
 
-static ggml_cgraph* nle_proj_build_block(granite_nle_context* ctx) {
+static ggml_cgraph* nle_proj_build_block(granite_nle_context* ctx, int windows) {
     const auto& m = ctx->model;
     const auto& hp = m.hparams;
     const int n_layers = (int)hp.proj_n_layers;
@@ -1608,7 +1638,7 @@ static ggml_cgraph* nle_proj_build_block(granite_nle_context* ctx) {
     core_qformer::OuterWeights outer = {m.projector.query,      m.projector.window_pos,   m.projector.out_norm_w,
                                         m.projector.out_norm_b, m.projector.out_linear_w, m.projector.out_linear_b};
 
-    return core_qformer::build_block(ctx->compute_meta, blocks, outer, qhp);
+    return core_qformer::build_block(ctx->compute_meta, blocks, outer, qhp, windows);
 }
 
 extern "C" float* granite_nle_run_projector(struct granite_nle_context* ctx, const float* enc_concat, int T, int dim,
@@ -1647,23 +1677,24 @@ extern "C" float* granite_nle_run_projector(struct granite_nle_context* ctx, con
         fprintf(stderr, "  projector: T=%d nblocks=%d q_len=%d hidden=%d → %d × %d\n", T, nblocks, q_len, hidden,
                 nblocks * q_len, llm_d);
 
-    // pass B: one Q-Former graph per block. Same shape every block, so we
-    // could batch via ne[3]; per-block keeps it simple and is fast enough.
+    // pass B: the Q-Former, many blocks per graph.
     const int total = nblocks * q_len;
     std::vector<float> all_out((size_t)total * llm_d, 0.0f);
 
-    for (int blk = 0; blk < nblocks; blk++) {
+    for (int blk = 0, windows; blk < nblocks; blk += windows) {
+        windows = std::min(core_qformer::windows_per_graph(), nblocks - blk);
         const float* blk_data = padded.data() + (size_t)blk * block_size * hidden;
-        ggml_cgraph* gf = nle_proj_build_block(ctx);
+        ggml_cgraph* gf = nle_proj_build_block(ctx, windows);
         ggml_backend_sched_reset(ctx->sched);
         if (!ggml_backend_sched_alloc_graph(ctx->sched, gf))
             return nullptr;
         ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "qformer_blk_in"), blk_data, 0,
-                                (size_t)hidden * block_size * sizeof(float));
-        if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+                                (size_t)windows * hidden * block_size * sizeof(float));
+        if (core_sched_prof::compute(ctx->sched, gf, "granite-nle") != GGML_STATUS_SUCCESS)
             return nullptr;
         ggml_backend_tensor_get(ggml_graph_get_tensor(gf, "qformer_blk_out"),
-                                all_out.data() + (size_t)blk * q_len * llm_d, 0, (size_t)q_len * llm_d * sizeof(float));
+                                all_out.data() + (size_t)blk * q_len * llm_d, 0,
+                                (size_t)windows * q_len * llm_d * sizeof(float));
     }
 
     if (ctx->params.verbosity >= 2) {
@@ -1790,7 +1821,7 @@ static ggml_cgraph* nle_build_llm(granite_nle_context* ctx, int n_audio, int n_t
     // Argmax (and therefore the slot-decoded transcript) is identical
     // either way; the raw logit values must match the bypassed path so
     // diff comparisons stay tight.
-    ggml_tensor* logits = ggml_mul_mat(ctx0, m.llm.token_embd_w, text_h);
+    ggml_tensor* logits = ggml_mul_mat(ctx0, m.llm.lm_head_w, text_h);
 
     ggml_set_name(logits, "logits");
     ggml_build_forward_expand(gf, logits);
@@ -1833,7 +1864,7 @@ extern "C" float* granite_nle_run_llm_editing(struct granite_nle_context* ctx, c
     ggml_backend_tensor_set(ggml_graph_get_tensor(gf, "positions"), positions.data(), 0,
                             positions.size() * sizeof(int32_t));
 
-    if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS)
+    if (core_sched_prof::compute(ctx->sched, gf, "granite-nle") != GGML_STATUS_SUCCESS)
         return nullptr;
 
     float* result = (float*)malloc((size_t)vocab * n_text * sizeof(float));

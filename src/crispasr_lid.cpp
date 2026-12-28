@@ -124,12 +124,8 @@ bool detect_whisper(const float* samples, int n_samples, const CrispasrLidOption
             fprintf(stderr, "crispasr[lid]: pcm_to_mel failed\n");
         return false;
     }
-    if (whisper_encode(ctx, 0, opts.n_threads) != 0) {
-        if (opts.verbose)
-            fprintf(stderr, "crispasr[lid]: encode failed\n");
-        return false;
-    }
 
+    // This runs the encoder, too.
     const int n_langs = whisper_lang_max_id() + 1;
     std::vector<float> probs((size_t)n_langs, 0.0f);
     const int lang_id = whisper_lang_auto_detect(ctx, /*offset_ms=*/0, opts.n_threads, probs.data());

@@ -196,3 +196,72 @@ TEST_CASE("ArkTTS cached codebook decoder picks the codes of full recomputation"
         }
     }
 }
+
+// The vocoder's convolutions on tiles against ggml's, with K = 1 and 7, dilated, transposed and by channel.
+TEST_CASE("ArkTTS vocoder convolutions match ggml's", "[unit][arktts][vocoder]") {
+    ggml_backend_t cpu = ggml_backend_cpu_init();
+    REQUIRE(cpu);
+    ggml_context* w_ctx = ggml_init({8 * ggml_tensor_overhead(), nullptr, true});
+    ggml_tensor* conv = ggml_new_tensor_3d(w_ctx, GGML_TYPE_F16, 7, 32, 48);
+    ggml_tensor* conv1 = ggml_new_tensor_3d(w_ctx, GGML_TYPE_F16, 1, 48, 48);
+    ggml_tensor* up = ggml_new_tensor_3d(w_ctx, GGML_TYPE_F16, 8, 24, 48);
+    ggml_tensor* dw = ggml_new_tensor_3d(w_ctx, GGML_TYPE_F16, 7, 1, 24);
+    ggml_tensor* b48 = ggml_new_tensor_1d(w_ctx, GGML_TYPE_F32, 48);
+    ggml_tensor* b24 = ggml_new_tensor_1d(w_ctx, GGML_TYPE_F32, 24);
+    ggml_backend_buffer_t w_buf = ggml_backend_alloc_ctx_tensors(w_ctx, cpu);
+    REQUIRE(w_buf);
+    std::mt19937 rng(5);
+    auto fill = [&](ggml_tensor* t) {
+        std::vector<float> v((size_t)ggml_nelements(t));
+        for (float& x : v)
+            x = ((int)(rng() % 2001) - 1000) * 0.0003f;
+        if (t->type == GGML_TYPE_F16)
+            ggml_fp32_to_fp16_row(v.data(), (ggml_fp16_t*)t->data, (int64_t)v.size());
+        else
+            std::memcpy(t->data, v.data(), v.size() * sizeof(float));
+    };
+    for (ggml_tensor* t : {conv, conv1, up, dw, b48, b24})
+        fill(t);
+
+    std::vector<float> want;
+    for (const bool tiles : {false, true}) {
+        arktts_context ctx;
+        ctx.convs.on_cpu = tiles;
+        ctx.tensors["up.weight"] = up;
+        ctx.tensors["up.bias"] = b24;
+        ggml_context* g = ggml_init({64 * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true});
+        ggml_tensor* x = ggml_new_tensor_2d(g, GGML_TYPE_F32, 32, 40);
+        ggml_set_input(x);
+        ggml_tensor* y = causal_conv1d(g, ctx.convs, x, conv, b48, 7, 3);
+        y = causal_conv1d(g, ctx.convs, y, conv1, b48, 1, 1);
+        y = causal_convt1d(g, &ctx, y, "up.", 4);
+        // without a bias tensor it takes ggml's path
+        y = tiles ? causal_conv1d_dw(g, y, dw, b24, 7, 1) : ggml_add(g, causal_conv1d_dw(g, y, dw, nullptr, 7, 1), b24);
+        REQUIRE(y->ne[0] == 24);
+        REQUIRE(y->ne[1] == 160);
+        ggml_cgraph* gf = ggml_new_graph(g);
+        ggml_build_forward_expand(gf, y);
+        ggml_gallocr_t alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(cpu));
+        REQUIRE(ggml_gallocr_alloc_graph(alloc, gf));
+        rng.seed(6);
+        fill(x);
+        core_cpu_backend::set_n_threads(cpu, 3);
+        REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
+        const std::vector<float> got((const float*)y->data, (const float*)y->data + ggml_nelements(y));
+        if (tiles) {
+            float worst = 0, size = 0;
+            for (size_t i = 0; i < got.size(); i++) {
+                worst = std::max(worst, std::fabs(got[i] - want[i]));
+                size = std::max(size, std::fabs(want[i]));
+            }
+            CHECK(size > 0.01f);
+            CHECK(worst < 1e-5f * size + 1e-6f);
+        }
+        want = got;
+        ggml_gallocr_free(alloc);
+        ggml_free(g);
+    }
+    ggml_backend_buffer_free(w_buf);
+    ggml_free(w_ctx);
+    ggml_backend_free(cpu);
+}

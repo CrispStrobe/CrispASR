@@ -1542,32 +1542,64 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
     ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     ggml_quantize_init(GGML_TYPE_Q8_0);
     const ggml_from_float_t simd = core_cpu_backend::from_float_for(GGML_TYPE_Q8_0);
-    core_parallel::for_each_task((int)jobs.size(), std::max(1, n_threads), [&](int i, int) {
-        // Row by row: only the Q8_0 matrix, which packing needs whole, is ever in memory twice.
-        const ggml_tensor* t = *jobs[(size_t)i].slot;
-        ggml_tensor* copy = jobs[(size_t)i].copy;
+    n_threads = std::max(1, n_threads);
+    int64_t total = 0;
+    for (const Job& j : jobs)
+        total += ggml_nelements(j.copy);
+    // Row by row: only the Q8_0 matrix, which packing needs whole, is ever in memory twice.
+    auto convert = [&](const Job& job, int threads) {
+        const ggml_tensor* t = *job.slot;
+        ggml_tensor* copy = job.copy;
         const int64_t n = copy->ne[0];
         const size_t row_size = ggml_row_size(GGML_TYPE_Q8_0, n);
-        std::vector<float> f32((size_t)n);
-        std::vector<uint8_t> q8(ggml_nbytes(copy));
-        for (int64_t r = 0; r < copy->ne[1]; r++) {
-            const float* src = (const float*)t->data + r * n;
-            if (t->type == GGML_TYPE_F16) {
-                ggml_fp16_to_fp32_row((const ggml_fp16_t*)t->data + r * n, f32.data(), n);
-                src = f32.data();
+        const std::unique_ptr<uint8_t[]> q8(new uint8_t[ggml_nbytes(copy)]); // unlike a vector not cleared first
+        core_parallel::for_each_chunk((int)copy->ne[1], threads, [&](int first, int last) {
+            std::vector<float> f32((size_t)n);
+            for (int64_t r = first; r < last; r++) {
+                const float* src = (const float*)t->data + r * n;
+                if (t->type == GGML_TYPE_F16) {
+                    core_cpu_backend::fp16_to_fp32_row((const ggml_fp16_t*)t->data + r * n, f32.data(), n);
+                    src = f32.data();
+                }
+                uint8_t* dst = &q8[(size_t)r * row_size];
+                if (simd)
+                    simd(src, dst, n);
+                else
+                    ggml_quantize_chunk(GGML_TYPE_Q8_0, src, dst, 0, 1, n, nullptr);
             }
-            uint8_t* dst = q8.data() + (size_t)r * row_size;
-            if (simd)
-                simd(src, dst, n);
-            else
-                ggml_quantize_chunk(GGML_TYPE_Q8_0, src, dst, 0, 1, n, nullptr);
-        }
-        ggml_backend_tensor_set(copy, q8.data(), 0, ggml_nbytes(copy));
+        });
+        ggml_backend_tensor_set(copy, q8.get(), 0, ggml_nbytes(copy));
         release_mapped_pages(t);
-    });
+    };
+    // The threads share out a matrix that is more than one thread's part of the work, and take the others whole.
+    std::vector<Job> single_thread;
+    for (const Job& j : jobs) {
+        if (ggml_nelements(j.copy) * n_threads > total)
+            convert(j, n_threads);
+        else
+            single_thread.push_back(j);
+    }
+    core_parallel::for_each_task((int)single_thread.size(), n_threads,
+                                 [&](int i, int) { convert(single_thread[(size_t)i], 1); });
     for (const Job& j : jobs)
         *j.slot = j.copy;
     return (int)jobs.size();
+}
+
+Q8Copies::~Q8Copies() {
+    if (buf)
+        ggml_backend_buffer_free(buf);
+    if (ctx)
+        ggml_free(ctx);
+}
+
+void Q8Copies::convert(const std::vector<ggml_tensor**>& slots, const ggml_tensor* llm_matrix, ggml_backend_t backend,
+                       int n_threads, const char* env, const char* model_tag, bool verbose) {
+    if (ctx || !llm_matrix || !ggml_is_quantized(llm_matrix->type) || core_env::explicitly_off(env))
+        return;
+    const int n = quantize_matrices_q8(slots, backend, /*prefer_amx=*/true, n_threads, ctx, buf);
+    if (n > 0 && verbose)
+        fprintf(stderr, "%s: %d matrices converted to Q8_0\n", model_tag, n);
 }
 
 // Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.

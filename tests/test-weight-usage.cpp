@@ -348,6 +348,22 @@ TEST_CASE("Unquantized matrices become Q8_0 ones that multiply the same", "[unit
             ggml_backend_buffer_free(q8_buf);
             ggml_free(q8_ctx);
         }
+
+    // A matrix that is most of the work is shared out by rows, with the same result as on one thread.
+    set_env("CRISPASR_GGUF_REPACK", "0");
+    for (ggml_tensor* plain : {f32, f16}) {
+        ggml_tensor *alone = plain, *shared = plain;
+        ggml_context *ctx1 = nullptr, *ctx3 = nullptr;
+        ggml_backend_buffer_t buf1 = nullptr, buf3 = nullptr;
+        REQUIRE(core_gguf::quantize_matrices_q8({&alone}, backend, false, 1, ctx1, buf1) == 1);
+        REQUIRE(core_gguf::quantize_matrices_q8({&shared}, backend, false, 3, ctx3, buf3) == 1);
+        REQUIRE(ggml_nbytes(alone) == ggml_nbytes(shared));
+        CHECK(std::memcmp(alone->data, shared->data, ggml_nbytes(alone)) == 0);
+        ggml_backend_buffer_free(buf1);
+        ggml_backend_buffer_free(buf3);
+        ggml_free(ctx1);
+        ggml_free(ctx3);
+    }
     set_env("CRISPASR_GGUF_REPACK", before ? saved.c_str() : nullptr);
 
     ggml_context* none_ctx = nullptr;
@@ -355,6 +371,37 @@ TEST_CASE("Unquantized matrices become Q8_0 ones that multiply the same", "[unit
     CHECK(core_gguf::quantize_matrices_q8({&odd, &q4}, backend, true, 2, none_ctx, none_buf) == 0);
     CHECK(none_ctx == nullptr);
     CHECK(none_buf == nullptr);
+
+    // What the models call: not for a file with an unquantized language model, not with the variable at 0, and only once.
+    {
+        const char* env = "CRISPASR_TEST_ENC_Q8";
+        core_gguf::Q8Copies copies;
+        ggml_tensor *a = f16, *c = kernel;
+        set_env(env, nullptr);
+        copies.convert({&a, &c}, f16, backend, 2, env, "test", false);
+        copies.convert({&a, &c}, nullptr, backend, 2, env, "test", false);
+        set_env(env, "0");
+        copies.convert({&a, &c}, q4, backend, 2, env, "test", false);
+        CHECK(copies.ctx == nullptr);
+        CHECK(a == f16);
+        CHECK(c == kernel);
+        set_env(env, nullptr);
+        copies.convert({&a, &c}, q4, backend, 2, env, "test", false);
+        CHECK(a->type == GGML_TYPE_Q8_0);
+        CHECK(c->type == GGML_TYPE_Q8_0);
+        ggml_tensor* const once = a;
+        a = f16;
+        copies.convert({&a}, q4, backend, 2, env, "test", false);
+        CHECK(a == f16);
+
+        ggml_context* g = ggml_init({4 * ggml_tensor_overhead(), nullptr, true});
+        CHECK(core_gguf::pointwise_matrix(g, once) == once);
+        ggml_tensor* as_matrix = core_gguf::pointwise_matrix(g, kernel);
+        CHECK(ggml_n_dims(as_matrix) == 2);
+        CHECK(as_matrix->ne[0] == 256);
+        CHECK(as_matrix->ne[1] == 64);
+        ggml_free(g);
+    }
     ggml_backend_buffer_free(buf);
     ggml_free(ctx);
     ggml_backend_free(backend);
