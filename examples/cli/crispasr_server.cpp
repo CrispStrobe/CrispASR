@@ -3266,6 +3266,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
         // Chunking degrades it, so keep the request as one synthesis call.
         auto t0 = std::chrono::steady_clock::now();
         const std::vector<std::string> sentences = crispasr_tts_plan_chunks_for_backend(text, backend->name());
+        rp.tts_text = text; // a backend may need the whole of it, e.g. for its language
 
         // Backend-declared output rate. Most TTS backends emit 24 kHz;
         // voxcpm2-tts emits 48 kHz. Hard-coding 24 kHz here is why

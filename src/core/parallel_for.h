@@ -125,7 +125,8 @@ inline ThreadTeam& team_of_this_thread(int n_threads) {
         owner.size = n_threads;
         owner.pid = getpid();
     }
-    // cppcheck-suppress returnReference ; owner belongs to the thread, not to this call
+    // Not a local variable, as cppcheck has it: static, one for each thread.
+    // cppcheck-suppress returnReference
     return *owner.team;
 }
 #endif

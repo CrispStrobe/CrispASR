@@ -1283,17 +1283,26 @@ static std::vector<int32_t> tokenize_text_full(const char* text, const char* lan
 
     const bool builtin_leads =
         mode == g2p_mode::builtin_first || (mode == g2p_mode::automatic && builtin_is_default_for(l));
-    // CRISPASR_ZONOS_WORDS=0: whole sentences to espeak, and no marks inside of them, as before.
+    // CRISPASR_ZONOS_WORDS=0: whole sentences to espeak, and no marks inside of them, as before. The dictionaries stress
+    // English and German words more than espeak-ng 1.51 does, so without espeak only French and Spanish gain from single
+    // words; 1 is for all.
+    const char* const fam = crispasr::builtin_g2p_language(l);
     const bool words = !core_env::explicitly_off("CRISPASR_ZONOS_WORDS");
+    const bool builtin_words =
+        words && fam &&
+        (core_env::on("CRISPASR_ZONOS_WORDS") || std::strcmp(fam, "fr") == 0 || std::strcmp(fam, "es") == 0);
     if (words) {
         const char* route = nullptr;
-        if (builtin_leads && (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
+        if (builtin_leads && builtin_words && (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
             return finish(route, ipa);
-        ipa = phonemize_words(l, text, /*builtin=*/false, route);
-        if (route)
-            return finish(route, ipa);
-        if (mode != g2p_mode::espeak_only && (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
-            return finish(route, ipa);
+        if (!builtin_leads || builtin_words) {
+            ipa = phonemize_words(l, text, /*builtin=*/false, route);
+            if (route)
+                return finish(route, ipa);
+            if (mode != g2p_mode::espeak_only && builtin_words &&
+                (ipa = phonemize_words(l, text, /*builtin=*/true, route), route))
+                return finish(route, ipa);
+        }
     }
 
     if (builtin_leads && phonemize_builtin_zonos(l, text, ipa))

@@ -1654,7 +1654,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 ### Text for TTS
 
 - `CRISPASR_TTS_SPELL_OUT` — `0` hands amounts, units, dates and numbers to the TTS models that take plain text
-  (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`, `lfm2-audio`)
+  (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`, `lfm2-audio`,
+  `orpheus`, `qwen3-tts`, `voxcpm2-tts`, `voxtral-tts`, `dia`, `fireredtts3`, `kugelaudio`)
   as written, not as words
 
 ### TaDa TTS
@@ -2023,6 +2024,7 @@ end-to-end cosine cannot do.
 - `CRISPASR_ZONOS_WORDS` — `0` gives espeak-ng whole sentences, as before December 2026:
   "mɪt" instead of "mˈɪt", and no commas, quotes or hyphens. By default Zonos
   gets what the original gives it: every word read alone, all marks kept.
+  The built-in G2P does that for French and Spanish only; `1`: for all languages.
 - `CRISPASR_ZONOS_G2P_DEBUG` — `1` prints the phonemisation readout to stderr:
   which path ran, the IPA, the full phoneme-ID sequence, and how many emitted
   codepoints zonos's inventory could not map (with a histogram of which). Off

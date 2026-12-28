@@ -63,6 +63,7 @@
 #include <utility>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // ===========================================================================
 // Bench instrumentation — `DIA_BENCH=1` for per-stage timings.
@@ -259,6 +260,7 @@ static std::vector<uint32_t> dia_tokenize(const std::string& text, uint32_t max_
             processed = processed.substr(start);
         }
     }
+    processed = core_spell_out::apply(processed, "en"); // the model speaks English only
     if (processed.substr(0, 4) != "[S1]" && processed.substr(0, 4) != "[S2]") {
         processed = "[S1] " + processed;
     }

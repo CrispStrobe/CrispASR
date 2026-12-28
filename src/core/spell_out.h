@@ -18,13 +18,21 @@
 #include "core/tts_lang.h"
 #include "core/written_quantities.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace core_spell_out {
 
-// The end of a tag that starts at `i` ("[laughs]", "<|endofprompt|>", "<break time="1s">"), or `i` without one.
+// The end of a tag that starts at `i`, or `i` without one: "[laughs]", "<|endofprompt|>", "<break time="1s">", and the
+// "Speaker 1:" that VibeVoice and KugelAudio have in front of what a person says.
 inline size_t tag_end(const std::string& t, size_t i) {
+    if (t.compare(i, 8, "Speaker ") == 0 && (i == 0 || std::isspace((unsigned char)t[i - 1]))) {
+        const size_t colon = t.find_first_not_of("0123456789", i + 8);
+        return colon != std::string::npos && colon > i + 8 && t[colon] == ':' ? colon + 1 : i;
+    }
     if (t[i] != '[' && t[i] != '<')
         return i;
     const bool opens = i + 1 < t.size() && (t[i] == '[' || std::strchr("|/", t[i + 1]) ||
@@ -46,12 +54,48 @@ inline bool has_quantities(const std::string& text) {
     return core_quantities::read(text, "en") != core_symbols::read(text, "en");
 }
 
+// The language of a text too short for core_tts_lang, by words only one of the four has: "Open until 17:45". "" with none,
+// with words of two languages, or with one that says it is another language.
+inline std::string short_text_language(const std::string& text) {
+    static const std::vector<std::pair<std::string, std::vector<std::string>>> table = {
+        {"en",
+         {"at",    "until", "except", "your",     "our",  "its",   "she",   "if",    "only",   "before", "between",
+          "every", "each",  "today",  "tomorrow", "cost", "costs", "price", "hours", "weighs", "speed"}},
+        {"de", {"bis",      "uhr",   "vom",    "beim",  "im",    "nur",     "heute",   "gestern",
+                "zwischen", "seit",  "kostet", "jede",  "jeden", "jeder",   "unser",   "unsere",
+                "mein",     "bitte", "etwa",   "wiegt", "preis", "stunden", "geöffnet"}},
+        {"fr",
+         {"jusqu", "chez", "depuis", "heures", "coûte", "coûtent", "seulement", "aujourd", "demain", "votre", "notre",
+          "ouvert", "environ", "pèse", "chaque", "au", "nous"}},
+        {"es",
+         {"hasta", "cuesta", "cuestan", "hoy", "mañana", "ayer", "precio", "nuestro", "nuestra", "abierto", "unos",
+          "reunión", "el"}},
+        {"",
+         {"og",    "det",  "af",  "til", "som", "att", "och", "het", "een", "niet", "voor", "tot",  "di", "che", "gli",
+          "della", "sono", "uma", "ao",  "às",  "até", "não", "é",   "è",   "più",  "się",  "jest", "od", "bir"}},
+    };
+    std::string found;
+    std::vector<std::string> words = core_tts_lang::words_lower(text);
+    for (const auto& row : table) {
+        for (const std::string& w : row.second) {
+            if (std::find(words.begin(), words.end(), w) == words.end())
+                continue;
+            if (row.first.empty() || (!found.empty() && found != row.first))
+                return "";
+            found = row.first;
+        }
+    }
+    return found;
+}
+
 // The language of the words decides, `lang` ("en", "de-DE", "auto", "") only where they do not tell.
 inline std::string language(const std::string& text, const std::string& lang) {
     std::string found = core_tts_lang::script_language(text);
     if (found.empty())
         found = core_tts_lang::latin_language(text, 2);
-    return !found.empty() ? found : lang == "auto" ? "" : core_tts_lang::norm(lang);
+    if (found.empty())
+        found = core_tts_lang::norm(lang);
+    return found.empty() ? short_text_language(text) : found;
 }
 
 inline std::string apply(const std::string& text, const std::string& lang) {
