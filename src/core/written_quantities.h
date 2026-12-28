@@ -183,14 +183,14 @@ inline std::string money_words(const money& m, const number& n, char lang) {
     const bool one = is_one(n.whole), none = n.whole == "0" && cents > 0;
     if (lang == 'e') {
         const bool pence = !std::strcmp(m.en_cent, "pence");
-        const std::string small = std::to_string(cents) + " " +
+        const std::string coins = std::to_string(cents) + " " +
                                   (cents == 1 && pence   ? "penny"
                                    : pence || cents == 1 ? m.en_cent
                                                          : "cents");
         if (none)
-            return small;
+            return coins;
         const std::string big = n.whole + " " + (one ? m.en : m.en_many);
-        return cents ? big + " and " + small : big;
+        return cents ? big + " and " + coins : big;
     }
     if (lang == 'f') {
         if (none)
@@ -592,8 +592,8 @@ inline std::string read_figures(const std::string& t, char lang) {
 inline std::string read(const std::string& input, const std::string& lang) {
     std::string text;
     for (size_t i = 0; i < input.size(); i++) { // no-break spaces, as French writes before "%" and "€"
-        if (at(input, i, "\u00a0") || at(input, i, "\u202f")) {
-            i += std::strlen(at(input, i, "\u00a0") ? "\u00a0" : "\u202f") - 1;
+        if (at(input, i, "\xc2\xa0") || at(input, i, "\xe2\x80\xaf")) {
+            i += std::strlen(at(input, i, "\xc2\xa0") ? "\xc2\xa0" : "\xe2\x80\xaf") - 1;
             text += ' ';
         } else {
             text += input[i];
