@@ -12,6 +12,8 @@ weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of
 | Canary CTC aligner, `q5_0` | 1.6 s | 0.6 s |
 
 - With AVX2 only, 40 % less for the last four: Nano 1.6 → 0.98 s, Canary 2.65 → 1.6, Parakeet 1.85 → 1.02, the aligner 1.47 → 0.92 with a shorter text.
+- Granite Speech 4.0 1B, `q5_0`, language model included: 27.7 → 19.5 s for 62 s of speech, 7.1 → 5.9 s for 15.5 s, 1.8 → 1.6 s for 2.5 s. A
+  generated token takes 5 to 18 % longer, because more memory is read; the prompt gains far more. 2.9 instead of 2.2 GB. The 8B files were not measured.
 - 2.5 s of speech take as long as before with AMX. With AVX2 only it is 50 to 80 ms more, once per start: 0.31 → 0.39 s for Nano,
   0.57 → 0.64 for Canary. The texts are the same; one word of 53 ends 80 ms later in the aligner. Canary's Q4_K file, whose encoder is
   packed now, too, sets one comma more.
