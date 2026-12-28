@@ -2242,6 +2242,7 @@ extern "C" struct hojo_asr_context* hojo_asr_init_from_file(const char* path_mod
         for (auto& b : m.adp.blocks)
             slots.insert(slots.end(), {&b.ffm_w1_w, &b.ffm_w2_w, &b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_o_w,
                                        &b.attn_pos_w, &b.ff_w1_w, &b.ff_w2_w});
+        slots.push_back(&m.llm.lm_head_w); // The output matrix, which every token reads as a whole
         ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
                               "CRISPASR_HOJO_ASR_ENC_Q8", "hojo_asr", ctx->params.verbosity >= 1);
     }

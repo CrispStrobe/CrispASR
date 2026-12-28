@@ -1604,6 +1604,7 @@ extern "C" struct moss_transcribe_context* moss_transcribe_init_from_file(
         auto& m = ctx->model;
         slots.insert(slots.end(), {&m.enc.conv_out_w, &m.enc.proj1_w, &m.enc.proj2_w, &m.adapter.gate_w,
                                    &m.adapter.up_w, &m.adapter.down_w});
+        slots.push_back(&m.llm.lm_head_w); // The output matrix, which every token reads as a whole
         ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
                               "CRISPASR_MOSS_TRANSCRIBE_ENC_Q8", "moss_transcribe", ctx->params.verbosity >= 1);
     }

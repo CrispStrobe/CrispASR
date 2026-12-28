@@ -130,7 +130,8 @@ struct ark_asr_model {
     ggml_tensor* mel_filters = nullptr; // (n_freqs, n_mels) F32
     ggml_tensor* mel_window = nullptr;  // (n_fft,) F32
     // decoder
-    ggml_tensor* embed_w = nullptr; // [hidden, vocab]; also tied lm_head
+    ggml_tensor* embed_w = nullptr; // [hidden, vocab]
+    ggml_tensor* head_w = nullptr;  // the same weights, or a copy in Q8_0, as the output matrix
     ggml_tensor* norm_w = nullptr;
     std::vector<ark_dec_block> dec;
 };
@@ -393,6 +394,7 @@ extern "C" struct ark_asr_context* ark_asr_init_from_file(const char* path_model
     m.adapter_fc2_w = req("adapter.fc2.weight");
     m.adapter_fc2_b = req("adapter.fc2.bias");
     m.embed_w = req("dec.embed.weight");
+    m.head_w = m.embed_w;
     m.norm_w = req("dec.norm.weight");
     m.dec.resize(hp.llm_layers);
     for (uint32_t i = 0; i < hp.llm_layers; i++) {
@@ -428,6 +430,7 @@ extern "C" struct ark_asr_context* ark_asr_init_from_file(const char* path_model
         for (auto& b : ctx->model.enc)
             slots.insert(slots.end(), {&b.q_w, &b.k_w, &b.v_w, &b.o_w, &b.fc1_w, &b.fc2_w});
         slots.insert(slots.end(), {&m.adapter_fc1_w, &m.adapter_fc2_w});
+        slots.push_back(&m.head_w); // The output matrix, which every token reads as a whole
         ctx->q8.convert(slots, ctx->model.dec[0].ffn_up_w, ctx->backend, ctx->n_threads, "CRISPASR_ARKASR_ENC_Q8",
                         "ark_asr", ctx->params.verbosity >= 1);
     }
@@ -733,7 +736,7 @@ static ggml_cgraph* ark_build_decoder_graph(ark_asr_context* ctx, int T, int n_p
     // logits at the last position only.
     ggml_tensor* last = ggml_view_2d(c, cur, hidden, 1, cur->nb[1], (size_t)(T - 1) * cur->nb[1]);
     last = ggml_cont(c, last);
-    ggml_tensor* logits = ggml_mul_mat(c, m.embed_w, last); // tied lm_head -> [vocab, 1]
+    ggml_tensor* logits = ggml_mul_mat(c, m.head_w, last); // tied lm_head -> [vocab, 1]
     ggml_set_name(logits, "logits");
     ggml_set_output(logits);
     ggml_build_forward_expand(gf, logits);

@@ -2339,6 +2339,7 @@ extern "C" struct moss_audio_context* moss_audio_init_from_file(const char* path
         for (auto* mlp :
              {&ctx->model.adapter, &ctx->model.deepstack[0], &ctx->model.deepstack[1], &ctx->model.deepstack[2]})
             slots.insert(slots.end(), {&mlp->gate_w, &mlp->up_w, &mlp->down_w});
+        slots.push_back(&ctx->model.llm.lm_head_w); // The output matrix, which every token reads as a whole
         ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
                               "CRISPASR_MOSS_AUDIO_ENC_Q8", "moss_audio", ctx->params.verbosity >= 1);
     }

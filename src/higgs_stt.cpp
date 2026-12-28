@@ -13,6 +13,7 @@
 // See qwen3-asr-todo.md for the full plan.
 
 #include "higgs_stt.h"
+#include "core/gguf_loader.h"
 #include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/crispasr_env.h"
@@ -198,6 +199,7 @@ struct higgs_stt_model {
     higgs_stt_hparams hparams;
     higgs_stt_audio_tower audio;
     higgs_stt_llm llm;
+    core_gguf::Q8Copies head_q8; // on CPUs: the output matrix
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
@@ -280,7 +282,6 @@ struct higgs_stt_context {
 // Loader helpers
 // ===========================================================================
 
-#include "core/gguf_loader.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -1347,6 +1348,11 @@ extern "C" higgs_stt_context* higgs_stt_init_from_file(const char* path, higgs_s
         delete ctx;
         return nullptr;
     }
+    // The output matrix, which every token reads as a whole and published Q4_K files keep in F16
+    if (!ctx->model.llm.blocks.empty())
+        ctx->model.head_q8.convert({&ctx->model.llm.output_w}, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend,
+                                   ctx->n_threads, "CRISPASR_HIGGS_STT_HEAD_Q8", "higgs_stt",
+                                   ctx->params.verbosity >= 1);
 
     // ---- Fuse Q+K+V weights for single-matmul LLM attention ----
     // PLAN #60d: type gate dropped May 2026 — concatenating along the

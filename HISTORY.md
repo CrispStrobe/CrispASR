@@ -1,3 +1,33 @@
+## 2026-12-28 — Output matrices in Q8_0 on CPUs, and the conversion while loading in a fifth of the time
+
+Published Q4_K files keep the output matrix in F16: 0.3 to 0.8 GB that a language model reads for every token. Ark-ASR, Canary-Qwen, Higgs-STT, Hojo
+ASR, MOSS-Audio, MOSS-Transcribe and MOSS-Transcribe-Diarize now convert it to Q8_0 like their encoders (where the embedding is the same table, it stays as it
+is). 151,936 x 2,048 on 4 vCPUs: 12.6 ms for a token, now 6.
+
+- **The conversion** used one thread for a single matrix and ggml's F16 step for one value at a time. Rows of a matrix that is most of the work are now
+  shared out, with the vector instructions of the CPU backend: 650 ms for that matrix, now 140. It would otherwise have cost short clips more
+  than it saves. The encoders that were converted before profit as well.
+- Whole command, median of five, before and after:
+
+| | 11 s of speech | 28 s |
+|---|---:|---:|
+| MOSS-Transcribe-Diarize 0.9B | 4.8 → 4.3 s | 11.3 → 9.9 s |
+| MOSS-Transcribe 2B | 3.3 → 3.2 s | 7.3 → 6.1 s |
+| Ark-ASR 3B | 7.4 → 7.0 s | 16.7 → 16.2 s |
+| Canary-Qwen 2.5B | 3.6 → 3.7 s | 6.5 → 5.8 s |
+| Higgs-STT | 6.2 → 6.2 s | 13.0 → 12.8 s |
+
+  The runs differ by up to 20 %, so differences of a few percent say little. The text is the same in all of them. Hojo ASR and MOSS-Audio were built but not timed.
+- Tried, stays off: MADLAD-400 (10 % faster for four sentences, but 5 % slower for one).
+
+## 2026-12-28 — test-quantizer-streaming hung for 180 seconds on CI
+
+It failed on pull requests 803 and 804 by its time limit. It measures the address space of the quantizer before the first input and allows 32 MiB more.
+OpenBLAS, which the CI build links, starts threads while it is loaded, and each reserves 128 MiB at some moment: under load the size was 108 to 492 MiB
+in 60 runs. After too small a measurement the quantizer ran out of memory, ggml started gdb for a backtrace, gdb inherited the limit, hung and kept
+the pipes open. The test now runs the quantizer with one BLAS thread (84 MiB in 60 of 60 runs), without the debugger and with a time limit per
+call. Under load: 6 of 12 runs failed before, 0 of 15 now.
+
 ## 2026-12-28 — Granite Speech 5.0: the F16 part of its Q4_K language model in Q8_0 on CPUs
 
 The Q4_K file has 1.17 GB of its LLM in F16 (`ffn_down`, `output`, `attn_v`), two thirds of the bytes a pass reads. On CPUs they are now Q8_0

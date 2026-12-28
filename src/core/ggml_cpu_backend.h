@@ -141,6 +141,11 @@ inline ggml_from_float_t from_float_for(enum ggml_type type) {
     return t ? t->from_float : nullptr;
 }
 
+// F16 to F32 with the CPU module's vector instructions; ggml_fp16_to_fp32_row() takes one value at a time.
+inline void fp16_to_fp32_row(const ggml_fp16_t* x, float* y, int64_t n) {
+    ggml_cpu_fp16_to_fp32(x, y, n);
+}
+
 // Plan + compute, kept separate so a hot loop can size its work buffer once and
 // reuse it across frames (the VAD per-frame and wav2vec2 per-layer paths).
 inline ggml_cplan plan(ggml_cgraph* gf, int n_threads, ggml_threadpool_t pool = nullptr) {
@@ -316,6 +321,9 @@ inline enum ggml_status compute(ggml_context* ctx, ggml_cgraph* gf, int n_thread
 // which is what it already does when the CPU backend has no kernel for a type.
 inline ggml_from_float_t from_float_for(enum ggml_type) {
     return nullptr;
+}
+inline void fp16_to_fp32_row(const ggml_fp16_t* x, float* y, int64_t n) {
+    ggml_fp16_to_fp32_row(x, y, n);
 }
 
 // ggml_graph_plan is a CPU-module symbol, so under DL there is no caller-owned

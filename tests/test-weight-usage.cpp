@@ -348,6 +348,22 @@ TEST_CASE("Unquantized matrices become Q8_0 ones that multiply the same", "[unit
             ggml_backend_buffer_free(q8_buf);
             ggml_free(q8_ctx);
         }
+
+    // A matrix that is most of the work is shared out by rows, with the same result as on one thread.
+    set_env("CRISPASR_GGUF_REPACK", "0");
+    for (ggml_tensor* plain : {f32, f16}) {
+        ggml_tensor *alone = plain, *shared = plain;
+        ggml_context *ctx1 = nullptr, *ctx3 = nullptr;
+        ggml_backend_buffer_t buf1 = nullptr, buf3 = nullptr;
+        REQUIRE(core_gguf::quantize_matrices_q8({&alone}, backend, false, 1, ctx1, buf1) == 1);
+        REQUIRE(core_gguf::quantize_matrices_q8({&shared}, backend, false, 3, ctx3, buf3) == 1);
+        REQUIRE(ggml_nbytes(alone) == ggml_nbytes(shared));
+        CHECK(std::memcmp(alone->data, shared->data, ggml_nbytes(alone)) == 0);
+        ggml_backend_buffer_free(buf1);
+        ggml_backend_buffer_free(buf3);
+        ggml_free(ctx1);
+        ggml_free(ctx3);
+    }
     set_env("CRISPASR_GGUF_REPACK", before ? saved.c_str() : nullptr);
 
     ggml_context* none_ctx = nullptr;

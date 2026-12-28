@@ -1761,6 +1761,7 @@ extern "C" struct moss_diarize_context* moss_diarize_init_from_file(const char* 
             slots.insert(slots.end(),
                          {&b.attn_q_w, &b.attn_k_w, &b.attn_v_w, &b.attn_out_w, &b.ffn_up_w, &b.ffn_down_w});
         slots.insert(slots.end(), {&ctx->model.adaptor.fc1_w, &ctx->model.adaptor.fc2_w});
+        slots.push_back(&ctx->model.llm.lm_head_w); // The output matrix, which every token reads as a whole
         ctx->model.q8.convert(slots, ctx->model.llm.blocks[0].ffn_up_w, ctx->backend, ctx->n_threads,
                               "CRISPASR_MOSS_DIARIZE_ENC_Q8", "moss_diarize", ctx->params.verbosity >= 1);
     }
