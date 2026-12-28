@@ -256,10 +256,9 @@ In this order. Other lanes stay with the sessions that hold them.
   Irodori and Sidon: the decoder up to 1.5 times as fast, read back; numbers in HISTORY.
 - [x] **TTS12 — Parler's Q4_K file spoke no words (done 2026-12-28, same branch).** Its decoder needs 8 bits;
   `crispasr-quantize` keeps them now, and the published file and its model card are replaced. Numbers in HISTORY.
-- [ ] **TTS13 — Read back the published speech models that nobody gets by default (P2, claimed 2026-12-28, same branch).** That gap hid
-  the broken Parler file. Done: Kartoffelbox and Chatterbox Nano (fixed: German in lower case), Pocket TTS (fixed: noise without a
-  voice), Bark small, FastPitch, Chatterbox, OuteTTS and MioTTS in 4 bits; see HISTORY. Left: LFM2-Audio JP and MOSS VoiceGenerator in
-  Q4_K, Dia Q8_0, Finnish Nano. The TADA 3B Q4_K file is larger than its Q8_0.
+- [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
+  broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
+  HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.

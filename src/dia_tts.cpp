@@ -1467,6 +1467,8 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
 
     if (p.verbosity >= 1) {
         fprintf(stderr, "dia_tts: encoder done, output shape (%d, %d, %d)\n", enc_hidden, T_enc, B);
+    }
+    if (dia_dump_dir) {
         // Print first few values of conditional encoder output for diff-testing
         // Conditional = batch index 1, offset = enc_hidden * T_enc * 1
         size_t cond_offset = (size_t)enc_hidden * T_enc;
@@ -1476,13 +1478,11 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
         float norm0 = 0;
         for (int d = 0; d < enc_hidden; d++)
             norm0 += encoder_output[cond_offset + d] * encoder_output[cond_offset + d];
-        fprintf(stderr, "dia_tts: enc cond pos0 norm: %.4f (ref: 2.2434)\n", sqrtf(norm0));
-        if (dia_dump_dir) {
-            float un0 = 0;
-            for (int d = 0; d < enc_hidden; d++)
-                un0 += encoder_output[d] * encoder_output[d]; // uncond = batch 0, pos 0
-            fprintf(stderr, "dia_tts: enc uncond pos0 norm: %.4f\n", sqrtf(un0));
-        }
+        fprintf(stderr, "dia_tts: enc cond pos0 norm: %.4f\n", sqrtf(norm0));
+        float un0 = 0;
+        for (int d = 0; d < enc_hidden; d++)
+            un0 += encoder_output[d] * encoder_output[d]; // uncond = batch 0, pos 0
+        fprintf(stderr, "dia_tts: enc uncond pos0 norm: %.4f\n", sqrtf(un0));
     }
 
     // ===================================================================
@@ -2162,7 +2162,7 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
             }
 
             // Read logits and apply CFG, then sample
-            if (step == 0 && p.verbosity >= 1) {
+            if (step == 0 && dia_dump_dir) {
                 fprintf(stderr, "dia_tts: decoder step 0 logits dump (for diff-testing):\n");
             }
             // Capture selected-step cond+uncond logits (9 x V); STEPLOGITS records every step.
@@ -2205,10 +2205,9 @@ float* dia_tts_synthesize(struct dia_tts_context* ctx, const char* text, int* ou
                 for (uint32_t i = 0; i < m.output_vocab_size; i++)
                     final_logits[i] = cond[i] + p.cfg_scale * (cond[i] - uncond[i]);
 
-                if (step == 0 && h == 0 && p.verbosity >= 1) {
+                if (step == 0 && h == 0 && dia_dump_dir) {
                     fprintf(stderr, "  cond h0 first4: %.4f %.4f %.4f %.4f argmax=%d\n", cond[0], cond[1], cond[2],
                             cond[3], (int)(std::max_element(cond, cond + m.output_vocab_size) - cond));
-                    fprintf(stderr, "  Python ref:     -2.8282 -1.6599 -4.0806 -0.2944 argmax=568\n");
                 }
 
                 // Dia logit masking (from Python _decoder_step):

@@ -14,12 +14,17 @@ Found by reading back published speech models that are not the automatic default
   | Chatterbox Turbo Q4_K, 330 words | 0 | 2 |
   | Chatterbox Nano Q8_0, 330 words | 1 | 1 |
 
-  The Finnish Nano was spared on the command line, not in the bindings; it was not read back.
+  The Finnish Nano was spared on the command line, not in the bindings.
 - **Pocket TTS without a voice** wrote seconds of noise and reported success. The default voice `samples/jfk.wav` is found only in the
   source folder. Synthesis now fails and says what is missing. The "novc" files have no voice encoder and take only prepared voices.
 - **MSVC** did not compile the kept weights of the fast convolutions (constants of a generic lambda in a lambda within it).
-- Read back without a finding (33 words each): Bark small, FastPitch, Chatterbox, Chatterbox V3, OuteTTS, Pocket TTS English and
-  MioTTS in Q4_K, OuteTTS in Q5_K, 0 to 2 errors.
+- Read back without a finding (three sentences each): Bark small, FastPitch, Chatterbox, Chatterbox V3, OuteTTS, Pocket TTS English,
+  MioTTS and LFM2-Audio JP in Q4_K, OuteTTS in Q5_K, Finnish Nano in Q8_0, 0 to 2 errors; MOSS VoiceGenerator Q4_K with one sentence.
+  Dia Q8_0 has 2 errors in 138 words with texts of more than 100 characters, Q4_K 1. Below that length, where the program
+  warns, Q8_0 lost 10 of 33 words, in one take each.
+- **Dia and Chatterbox** no longer print, for every text, figures to compare with one test sentence of the original model. They are
+  behind `DIA_DUMP_DIR` and verbosity 2. Chatterbox' vocoder takes the sines of its two short Fourier transforms from a table: the same
+  samples, some 50 ms less for 7 s of audio.
 
 ## 2026-12-28 — Parler in 4 bits spoke no words; a length limit no longer cuts off the AI notice
 
