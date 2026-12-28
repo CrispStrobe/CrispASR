@@ -20,7 +20,10 @@ FOLIO = '41cc466e86a21ef90bbd1e697eb540508db4561a'
 def folio_cli(work, native):
     build = work / 'build'
     cli, = (path for path in build.rglob('crispembed') if os.access(path, os.X_OK) and path.is_file())
-    library, = (path for path in build.rglob('libcrispembed.so') if path.is_file())
+    runner.checked(['cmake', '--build', build, '--parallel', runner.CPUS, '--target', 'crispembed-shared'])
+    libraries = [path for path in build.rglob('libcrispembed.so') if path.is_file()]
+    runner.require(len(libraries) == 1, 'Expected one CrispEmbed shared library for Folio')
+    library = libraries[0]
     models = work / 'folio-library' / 'models'
     models.mkdir(parents=True)
     shutil.copyfile(work / runner.MODELS['ichkil'][2], models / 'marks-arabic.gguf')
