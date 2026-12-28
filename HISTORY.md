@@ -16,6 +16,9 @@ The dictionaries of the built-in G2P come from a newer espeak-ng, which stresses
 library 74 % (English, German), 87 % (French) and 97 % (Spanish) are equal. "fr-fr" was unknown to the
 library, so French went through the program. `CRISPASR_ZONOS_WORDS=0` is the old way.
 
+Read back by Qwen3-ASR, German, 6 sentences with 108 words (`tools/ci-heavy/zonos_words_ab.py`): 11 wrong words before and 3 after with the library, 5 and 5
+with the built-in G2P. Zonos chooses by chance: a single stress mark on the last word made 12 wrong words of 1, so small counts say little.
+
 ## 2026-12-28 — German without espeak-ng: "zu", "wird" and "zwei" from the dictionary, "ich" with its ch, compounds as one word
 
 Found while reading back Zonos, which gets the same phonemes as Piper and Kokoro:
