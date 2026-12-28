@@ -863,8 +863,7 @@ inline std::string expand(const std::string& text) {
             }
         }
         if (value == 1 && int_part == "1" && frac_part.empty() && !is_ordinal && !is_percent && !designation &&
-            cs == core_currency::sym::none && i < n && text[i] == ' ' &&
-            !after_noun(out)) { // not "Formel 1 Rennen"
+            cs == core_currency::sym::none && i < n && text[i] == ' ' && !after_noun(out)) { // not "Formel 1 Rennen"
             size_t next = i + 1;
             const std::string one = one_before(text, next);
             if (!one.empty())

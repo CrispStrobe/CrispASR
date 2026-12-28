@@ -93,6 +93,44 @@ TEST_CASE("spell out: Portuguese", "[unit][spell-out]") {
             "Dom João sexto, século vinte, o terceiro lugar, a segunda vez");
 }
 
+TEST_CASE("spell out: Russian", "[unit][spell-out]") {
+    const auto ru = [](const std::string& t) { return core_spell_out::apply(t, "ru"); };
+    REQUIRE(ru("Комната 25 м² стоит 850 € в месяц.") ==
+            "Комната двадцать пять квадратных метров стоит восемьсот пятьдесят евро в месяц.");
+    REQUIRE(ru("1 руб., 2 рубля, 5 ₽, 101,50 руб., $3,5 млн") ==
+            "один рубль, 2 рубля, пять рублей, сто один рубль пятьдесят копеек, три с половиной миллиона долларов");
+    REQUIRE(ru("Открыто с 9:15 до 17:45, но не 06.01.2026.") ==
+            "Открыто с девяти пятнадцати до семнадцати сорока пяти, но не шестого января две тысячи двадцать шестого "
+            "года.");
+    REQUIRE(
+        ru("в 1987 году, к 1976 году, 6 января 2026 г., в XIX веке, 1990-х") ==
+        "в тысяча девятьсот восемьдесят седьмом году, к тысяча девятьсот семьдесят шестому году, шестого января две "
+        "тысячи двадцать шестого года, в девятнадцатом веке, тысяча девятьсот девяностых");
+    REQUIRE(ru("1 книга, 1 книгу, 2 минуты, 1,5 т, 2,3 т, около 800 человек, из 117 лыжниц") ==
+            "одна книга, одну книгу, две минуты, полторы тонны, две целых три десятых тонны, около восьмисот человек, "
+            "из ста семнадцати лыжниц");
+    REQUIRE(ru("5-й этаж, 3-я глава, счёт 3:2, № 5, 007") ==
+            "пятый этаж, третья глава, счёт три два, номер пять, ноль ноль семь");
+    // Without a language: Russian is recognised, its neighbours are left alone.
+    REQUIRE(apply("Комната стоит 850 €.", "") == "Комната стоит восемьсот пятьдесят евро.");
+    REQUIRE(apply("Поезд № 5 приходит в 14:30 на 3-й путь.", "") ==
+            "Поезд номер пять приходит в четырнадцать тридцать на третий путь.");
+    REQUIRE(apply("Това струва 25 € и е 5 км.", "") == "Това струва 25 € и е 5 км.");
+    REQUIRE(apply("Комната стоит 850 €.", "bg") == "Комната стоит 850 €.");
+    REQUIRE(apply("Це коштує 5 км.", "") == "Це коштує 5 км.");
+}
+
+TEST_CASE("spell out: for espeak-ng", "[unit][spell-out]") {
+    using core_spell_out::for_espeak;
+    REQUIRE(for_espeak("It is 25 m² for $3.50.", "en-us") ==
+            "It is twenty five square meters for three dollars and fifty cents.");
+    REQUIRE(for_espeak("Das *Zimmer* hat 25 m².", "de") == "Das Zimmer hat fünfundzwanzig Quadratmeter.");
+    REQUIRE(for_espeak("Комната 25 м², 5 книг.", "ru") == "Комната двадцать пять квадратных метров, 5 книг.");
+    REQUIRE(for_espeak("25 m²", "pt-br") == "vinte e cinco metros quadrados");
+    REQUIRE(for_espeak("Pokój ma 25 m².", "pl") == "Pokój ma 25 m².");
+    REQUIRE(for_espeak("25 m²", "") == "25 m²");
+}
+
 TEST_CASE("spell out: who speaks is not read", "[unit][spell-out]") {
     REQUIRE(
         apply("Speaker 1: Das Zimmer hat 25 m².\nSpeaker 2: Und es kostet 850 €.", "") ==

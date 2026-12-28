@@ -469,3 +469,13 @@ TEST_CASE("Russian number words also stay inside the inventory", "[g2p_ru][inven
         CHECK(outside_inventory(ipa).empty());
     }
 }
+
+TEST_CASE("ru g2p: units, amounts and dates are read, not dropped", "[unit][g2p-ru]") {
+    g2p_ru::context ctx;
+    const auto same = [&](const char* figures, const char* words) {
+        CHECK(g2p_ru::text_to_ipa(ctx, figures) == g2p_ru::text_to_ipa(ctx, words));
+    };
+    same("25 м² за 850 €", "двадцать пять квадратных метров за восемьсот пятьдесят евро");
+    same("в 1987 году", "в тысяча девятьсот восемьдесят седьмом году");
+    same("06.01.2026", "шестого января две тысячи двадцать шестого года");
+}

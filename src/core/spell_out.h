@@ -17,11 +17,14 @@
 #include "core/num2words_fr.h"
 #include "core/num2words_it.h"
 #include "core/num2words_pt.h"
+#include "core/num2words_ru.h"
 #include "core/tts_lang.h"
 #include "core/written_quantities.h"
+#include "core/written_quantities_ru.h"
 
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +47,8 @@ inline size_t tag_end(const std::string& t, size_t i) {
 }
 
 inline std::string words(const std::string& text, const std::string& lang) {
+    if (lang == "ru")
+        return core_num2words_ru::expand(core_g2p_alnum::split_letters_digits(core_quantities_ru::read(text)));
     std::string t = core_g2p_alnum::split_letters_digits(core_quantities::read(text, lang));
     return lang == "de"   ? core_num2words_de::expand(t)
            : lang == "fr" ? core_num2words_fr::expand(t)
@@ -97,9 +102,54 @@ inline std::string short_text_language(const std::string& text) {
     return found;
 }
 
+// Is a text in Cyrillic letters Russian? 1: it has a letter or word that the others hardly have. -1: it has one that
+// Russian does not have. 0: it does not tell ("В 14:30").
+inline int russian(const std::string& text) {
+    for (const char* other :
+         {"і", "ї", "є", "ґ", "ј", "љ", "њ", "ђ", "ћ", "џ", "ѓ", "ќ", "ѕ", "ў", "ә", "ғ", "қ", "ң", "ө",
+          "ұ", "ү", "һ", "ӯ", "ҳ", "ҷ", "ӣ", "І", "Ї", "Є", "Ґ", "Ј", "Ў", "Ә", "Қ", "Ө", "Ү", "Ҳ", "Ҷ"})
+        if (text.find(other) != std::string::npos)
+            return -1;
+    const std::vector<std::string> found = core_tts_lang::words_lower(text);
+    const auto any = [&](std::initializer_list<const char*> words) {
+        for (const char* w : words)
+            if (std::find(found.begin(), found.end(), w) != found.end())
+                return true;
+        return false;
+    };
+    if (any({"е",   "се",   "са",  "си",    "ще",   "съм",    "това",   "като", "които", "който", "която", "той",
+             "тя",  "беше", "във", "със",   "през", "година", "години", "сум",  "што",   "ги",    "жана",  "менен",
+             "бир", "деп",  "нь",  "байна", "бол",  "болон",  "гэж",    "ва",   "дар",   "аз"}))
+        return -1;
+    for (const char* letter : {"ы", "э", "ё", "Э"})
+        if (text.find(letter) != std::string::npos)
+            return 1;
+    if (text.find("ъ") != std::string::npos) // hardly a word in Russian
+        return 0;
+    for (const std::string& w : found) // "приходит", "новое": endings that the others hardly have
+        for (const char* ending : {"ит", "ут", "ют", "тся", "ая", "ую", "ое", "ее", "его", "ть"})
+            if (w.size() >= 10 && w.compare(w.size() - std::strlen(ending), std::string::npos, ending) == 0)
+                return 1;
+    return any({"что",     "он",   "это",  "был",     "было",  "его",   "для",  "чтобы", "стоит", "весит",
+                "также",   "году", "года", "только",  "после", "можно", "из",   "месяц", "часов", "рублей",
+                "открыто", "но",   "лет",  "человек", "цена",  "или",   "к",    "у",     "со",    "от",
+                "она",     "они",  "как",  "так",     "есть",  "уже",   "более"})
+               ? 1
+               : 0;
+}
+
 // The language of the words decides, `lang` ("en", "de-DE", "auto", "") only where they do not tell.
 inline std::string language(const std::string& text, const std::string& lang) {
     std::string found = core_tts_lang::script_language(text);
+    if (found == "ru") { // or another language with Cyrillic letters
+        const std::string named = core_tts_lang::norm(lang);
+        for (const char* other : {"uk", "be", "bg", "sr", "mk", "kk", "ky", "mn", "tg", "tt"})
+            if (named == other)
+                return named;
+        const int known = russian(text);
+        if (known < 1)
+            return named == "ru" && known < 0 ? "" : named;
+    }
     if (found.empty())
         found = core_tts_lang::latin_language(text, 2);
     if (found.empty())
@@ -122,15 +172,19 @@ inline std::string apply(const std::string& text, const std::string& lang) {
         i = end > i ? end : i;
     }
     const std::string l = language(plain, lang);
-    if (l != "en" && l != "de" && l != "fr" && l != "es" && l != "it" && l != "pt")
+    if (l != "en" && l != "de" && l != "fr" && l != "es" && l != "it" && l != "pt" && l != "ru")
         return text;
 
     if (l == "en" && !has_quantities(plain))
         return text;
+    // Bare Russian numbers stay: their case is the model's to know.
+    const auto spoken = [&](const std::string& part) {
+        return l == "ru" ? core_quantities_ru::read(part) : words(part, l);
+    };
 
     std::string out, part;
     auto flush = [&] {
-        out += part.find_first_of("0123456789") == std::string::npos ? part : words(part, l);
+        out += part.find_first_of("0123456789") == std::string::npos ? part : spoken(part);
         part.clear();
     };
     for (size_t i = 0; i < text.size();) {
@@ -145,6 +199,19 @@ inline std::string apply(const std::string& text, const std::string& lang) {
     }
     flush();
     return out;
+}
+
+// A text for espeak-ng, whose voice names the language ("de", "en-us"). It knows numbers but reads "25 m²" as "25 m two",
+// "$3.50" as "dollar three point five zero", 1987 as "nineteen hundred and eighty seven" and "06.01.2026" with the points. Without *markup*, too, in any language.
+inline std::string for_espeak(const std::string& text, const std::string& voice) {
+    const std::string plain = core_symbols::without_markup(text);
+    const std::string l = voice.size() == 2 || (voice.size() > 2 && voice[2] == '-') ? voice.substr(0, 2) : "";
+    const char* off = crispasr_env::get("CRISPASR_TTS_SPELL_OUT");
+    if ((off && off[0] == '0') || plain.find_first_of("0123456789") == std::string::npos)
+        return plain;
+    if (l == "ru")
+        return core_quantities_ru::read(plain);
+    return l == "en" || l == "de" || l == "fr" || l == "es" || l == "it" || l == "pt" ? words(plain, l) : plain;
 }
 
 } // namespace core_spell_out

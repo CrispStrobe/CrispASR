@@ -1,3 +1,18 @@
+## 2026-12-28 — Russian amounts, units, dates and years; the same for espeak-ng in seven languages
+
+Models that take plain text read Russian figures badly: Qwen3-TTS made "25 м²" "мексор", VoxCPM2 "120 км/ч" "километрий". They now
+get them as words, in the case that the text shows (`core/written_quantities_ru.h`): "25 квадратных метров", "в тысяча девятьсот
+восемьдесят седьмом году", "около восьмисот человек", "одну минуту, двадцать одну страницу". Other bare numbers stay figures. Read back,
+eight sentences with each model, seed 1: Qwen3-TTS seven right (none before), VoxCPM2 five, CosyVoice 3 seven; what was left were single words that
+change with the seed. Bulgarian, Ukrainian and other Cyrillic texts are left alone: of whole FLEURS sentences, 339 of 344 Russian ones are
+recognised, and 39 of 3,065 others are taken for Russian, 21 of them Kyrgyz. A language given with `-l` or `-tl` decides.
+
+Piper, Kokoro in Italian and Portuguese, and Zonos in Spanish, Italian, Portuguese and Russian hand the text to espeak-ng, which
+says "25 m two", "dollar three point five zero", "slash" in dates and "k m h". The text now goes there in words, in English, German, French, Spanish,
+Italian, Portuguese and Russian. All 20 sentences read back with Piper (English, German) and Kokoro (Italian, Portuguese, English through
+espeak-ng) have their numbers and units right, and seven of eight of a Russian Piper voice. The built-in Russian rules read them, too.
+`CRISPASR_TTS_SPELL_OUT=0` gives espeak-ng the text as written.
+
 ## 2026-12-28 — Italian and Portuguese numbers; "1 Person" and "200 personas" agree with their noun
 
 Models that take plain text now get Italian and Portuguese numbers, amounts, units, dates and times as words, too
