@@ -1270,6 +1270,12 @@ a start/end timestamp in seconds and a speaker label (`[S01]`, `[S02]`,
 etc.). The CLI adapter parses these into `crispasr_segment` entries with
 native timestamps and speaker IDs.
 
+**Long recordings:** up to 5 minutes are decoded in one pass, so speakers keep
+their number and no sentence is cut at a 30 s mark. Longer ones are split at
+quiet points, and the speaker numbers start again in each part. `--chunk-seconds 0`
+forces one pass (the model takes 90 minutes; about 0.2 GB of memory per minute,
+and it leaves out more sentences), `--chunk-seconds N` smaller pieces.
+
 **Prompt format:** ChatML with a system instruction requesting timestamped,
 speaker-labelled transcription. Hotwords are injected into the system prompt
 via `热词提示：word1, word2`. The user turn wraps the audio pad sequence

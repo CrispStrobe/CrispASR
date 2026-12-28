@@ -9224,7 +9224,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                 moss_diarize_set_ask(s->moss_diarize_ctx, nullptr);
             }
             // #292: forward the session's max_new_tokens (crispasr_session_set_max_new_tokens).
-            // <= 0 keeps the backend's 1024 default, matching the CLI adapter.
+            // <= 0: the limit follows the length of the recording, as in the CLI adapter.
             moss_diarize_set_max_new_tokens(s->moss_diarize_ctx, s->max_new_tokens);
             // #564: beam width and sampling, matching the CLI adapter.
             moss_diarize_set_beam_size(s->moss_diarize_ctx, s->beam_size);

@@ -59,9 +59,15 @@ int moss_diarize_transcribe_segments(struct moss_diarize_context* ctx, const flo
 // Set hotwords for prompt injection (comma-separated). Pass NULL to clear.
 void moss_diarize_set_hotwords(struct moss_diarize_context* ctx, const char* hotwords);
 
-// #292: forward --max-new-tokens. <= 0 keeps the backend's 1024 default (diarize
-// output is long; the global 512 truncates single-pass long audio).
+// #292: forward --max-new-tokens. <= 0 lets the limit follow the length of the
+// recording (moss_diarize_token_budget), which is the default.
 void moss_diarize_set_max_new_tokens(struct moss_diarize_context* ctx, int max_new_tokens);
+
+// Longest stretch of audio decoded in one pass; default 300 s. The model takes
+// 90 minutes, but leaves out more sentences the longer the pass, and its KV cache
+// grows by about 0.2 GB per minute. A longer recording is split at quiet points;
+// speaker numbers start again in each part. <= 0: always one pass.
+void moss_diarize_set_window_seconds(struct moss_diarize_context* ctx, int seconds);
 
 // Beam search width. 1 = greedy (default); >1 = beam search.
 void moss_diarize_set_beam_size(struct moss_diarize_context* ctx, int beam_size);

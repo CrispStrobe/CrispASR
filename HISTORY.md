@@ -16,6 +16,29 @@
   of the encoder. `-np` silences whisper.cpp's log in the dispatch as well.
 - `tests/test-marblenet-vad.cpp`; `tools/verify-remote-gguf.py --repo OWNER/NAME` checks all files of a repository.
 
+## 2026-12-28 — MOSS-Transcribe-Diarize: whole recordings
+
+The model was handed 30 s pieces, which cut sentences and numbered the speakers anew each time. Now up to 5 minutes go through in one pass
+(`moss_diarize_set_window_seconds`); longer recordings are split at quiet points. Wrong characters on FLEURS clips joined to recordings of about 4
+minutes (`q4_k` with time markers every 5 s, CPU):
+
+| Recordings | 30 s | 60 s | 120 s | One pass |
+|---|---:|---:|---:|---:|
+| English, two orders | 12.7 / 22.5 % | 30.7 / 19.9 % | 35.7 / 6.0 % | 6.0 / 4.9 % |
+| German, two orders | 6.6 / 4.4 % | 6.2 / 3.6 % | 4.6 / 3.1 % | 2.8 / 2.2 % |
+| Japanese, two orders | 13.5 / 23.4 % | 10.0 / 10.8 % | 10.8 / 10.9 % | 10.5 / 11.4 % |
+
+- Longer passes leave out sentences: of 11 minutes, 48 % wrong characters with 10-minute passes, 33 % with 5 and 34 % with 30 s. That is the
+  model: the original in PyTorch leaves out the same sentences of the same 104 s and gives the same times (193 tokens, `q8_0` here 192).
+- After a German passage, Japanese and Chinese speech in the same pass is written in Latin letters.
+- The output stopped at 1,024 tokens without a word: 3:11 of 7:55 minutes with `--chunk-seconds 0`, and always so through the C ABI. The limit now
+  follows the length of the recording, and reaching it is reported. The limit of 256 segments is gone from the CLI.
+- The prompt is processed in blocks of 512: for 8 minutes in one piece, the attention matrix alone has 2.3 GB.
+- One long segment without a closing time crashed the parser (`std::regex` recurses). It is a scanner now, and text over 1,023 bytes goes on in a
+  second segment instead of being cut within a character.
+- Published `q4_k`, the default file: it says "time marker every 2 seconds", original and other files 5. With 2, times are off by up to 7.6 s
+  (with 5: 1.8 s). A corrected file is ready (PLAN, HF02).
+
 ## 2026-12-28 — Headers of all published GGUF files compared
 
 Metadata and tensors of the files of each model against each other, and the size against what the header says, for 2,073 files.
