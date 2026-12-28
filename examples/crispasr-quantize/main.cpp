@@ -26,6 +26,7 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <thread>
@@ -146,9 +147,17 @@ static size_t quantize_rows(ggml_type type, const float* src, uint8_t* dst, int6
         written[i] = ggml_quantize_chunk(type, src, dst, first * n_per_row, last - first, n_per_row, imatrix);
     };
     std::vector<std::thread> threads;
-    for (int i = 1; i < n; i++)
-        threads.emplace_back(part, i);
+    threads.reserve((size_t)n);
+    int started = 1;
+    try {
+        for (; started < n; started++)
+            threads.emplace_back(part, started);
+    } catch (const std::system_error&) {
+        // No more threads, for example under a memory limit: this one does the rest.
+    }
     part(0);
+    for (int i = started; i < n; i++)
+        part(i);
     for (std::thread& t : threads)
         t.join();
     size_t sum = 0;

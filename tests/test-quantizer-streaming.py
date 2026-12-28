@@ -16,7 +16,7 @@ BASELINE = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
 
 def child_environment():
     env = {k: v for k, v in os.environ.items() if not k.startswith('CRISPASR_QUANT_')}
-    # The quantizer computes on one thread. A linked OpenBLAS starts more while it is loaded, and each reserves 128 MiB
+    # Threads need addresses for their stacks. A linked OpenBLAS starts more while it is loaded, and each reserves 128 MiB
     # of addresses at some later moment: the size before the first input would vary by that, and with it the limit.
     env.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     # After an uncaught exception ggml starts a debugger, which inherits the address limit, hangs and keeps our pipes.
@@ -225,7 +225,9 @@ class Streaming(unittest.TestCase):
         original = digest(self.source)
         for mode in ('q4_k', 'f16', 'f32'):
             with self.subTest(mode=mode):
-                result = self.run_quant(QUANT, self.source, self.root / 'bounded.gguf', mode, limit=True)
+                # One thread: the limit is for the buffers, and the stack of every other thread takes 8 MiB of addresses.
+                result = self.run_quant(QUANT, self.source, self.root / 'bounded.gguf', mode, '--threads', '1',
+                                        limit=True)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
                 if BASELINE is not None:
                     old = self.run_quant(BASELINE, self.source, self.root / 'old.gguf', mode, limit=True)
