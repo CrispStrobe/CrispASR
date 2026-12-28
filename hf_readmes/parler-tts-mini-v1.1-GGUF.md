@@ -30,8 +30,13 @@ Single GGUF contains all three components (T5 encoder + decoder + DAC codec).
 |---|---|---:|---|
 | `parler-tts-mini-v1.1-f16.gguf`  | F16  | 1.8 GB | Reference quality |
 | `parler-tts-mini-v1.1-q8_0.gguf` | Q8_0 | 979 MB | Recommended |
-| `parler-tts-mini-v1.1-q4_k.gguf` | Q4_K | 569 MB | Smallest (DAC codec kept at F16) |
+| `parler-tts-mini-v1.1-q4_k.gguf` | Q4_K | 817 MB | Smallest: T5 encoder in Q4_K, speech decoder in Q8_0, DAC codec at F16 |
 | `parler-mini-v1.1-ref.gguf`      | —    | 286 KB | CrispASR `crispasr-diff` per-stage F32 PyTorch reference (not a model) |
+
+> **`parler-tts-mini-v1.1-q4_k.gguf` was replaced on 2026-12-28.** The earlier file (569 MB) had the
+> speech decoder in 4 bits too and produced about 30 s of noise for any text. If yours has that size,
+> download it again. The new one makes 9 errors in 330 words when read back with Whisper small,
+> the Q8_0 file 7.
 
 > **A duplicate, tokenizer-broken file set was removed (2026-08-03).** The repo
 > also carried `parler-mini-v1.1-{f16,q4_k,q8_0}.gguf`. Their tensors were
@@ -100,7 +105,9 @@ python models/convert-parler-to-gguf.py \
 
 DAC audio codec weights are kept at F16 in all quantized variants — audio codecs are
 precision-sensitive and quantization noise produces audible artefacts. Only T5 encoder
-and MusicGen decoder weights are quantized. The BPE tokenizer is embedded in the GGUF
+and MusicGen decoder weights are quantized. The decoder needs 8 bits: in 4 bits it speaks no words, with
+Q6_K in its blocks some takes end too early. `crispasr-quantize` therefore keeps it at Q8_0 in every
+smaller file. The BPE tokenizer is embedded in the GGUF
 (`parler.tokenizer.is_bpe=true`) so the C++ runtime auto-selects the correct algorithm.
 
 ## Limitations

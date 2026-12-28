@@ -11,6 +11,7 @@
   | tables and heads 8 bits, blocks Q4_K | 655 MB | 1 of 4 takes empty |
 
   `crispasr-quantize` keeps the decoder at 8 bits now, whatever smaller type is asked for; `--tensor-type` still wins.
+  The file on Hugging Face was replaced on the same day.
 - **`--tts-max-speech-tokens`.** docs/tts.md advised it, but only the server had it (`max_speech_tokens`). It is on the command line now,
   for Chatterbox, MOSS-TTS, MOSS-TTS-Local and, new, Parler.
 - **The spoken AI notice** was made with the caller's length limits: a cap of a second cut it off, and `--tts-duration` squeezed
