@@ -582,9 +582,9 @@ job waited 49 minutes for a Linux runner (median).
 | | before | now |
 |---|---|---|
 | Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
-| `build.yml`, Linux: `make` and `ctest` on one of four cores | 27 to 34 minutes a job on average | all cores; to be measured |
-| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
-| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
+| `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
+| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
+| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
 | Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
 | `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
@@ -720,6 +720,23 @@ Mini-Omni2 answers a text, it does not read it aloud; docs/tts.md now says so.
   stays the default.
 - **Models packed for AMX no longer print a line per matrix** ("amx repack tensor", 240 for Mini-Omni2, 168 for
   VibeVoice). They were ggml's debug output. `CRISPASR_DEBUG_LOG=1` keeps it; a logger set by the application stays.
+
+## 2026-12-27 — The browser build: 4, 5 and 8-bit weights, softmax and SiLU
+
+A matrix product with Q8_0, Q4_0, Q5_0, Q4_1 or Q5_1 weights widened both sides to 16 bits again for every value. Eight
+rows are now widened once and used for all columns, 2.1 times as fast from a few columns on. softmax and SiLU called
+`expf()` for every value and use a vector routine now (ggml #17, pin `63da352b`).
+
+| Node, one thread | before | with this and the blocks below |
+|---|---:|---:|
+| Whisper base Q8_0, a clip of 5.9 s | 8.5 s | 5.8 s |
+| Whisper tiny Q5_1, 25 clips (206 s) | 139 s | 90 s |
+| Moonshine tiny Q8_0, the same clips | 29 s | 22 s |
+
+- 46 of 50 transcripts are the same. One word differs in each of the other four; three are right now, one is wrong both
+  ways. Kokoro and KittenTTS read back as with the entry below.
+- `ggml/tests/test-mul-mat-f32.cpp` covers these types too, `test-softmax-silu.cpp` is new; the browser build's CI runs
+  both. Whole models ran in Node only.
 
 ## 2026-12-27 — Moonshine: the default file is Q8_0, and `crispasr-quantize` no longer makes Q4_0 of it
 
