@@ -15,6 +15,7 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
   large-v3-turbo is the same.
 - Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
   included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
 
