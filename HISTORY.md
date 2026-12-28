@@ -642,9 +642,9 @@ job waited 49 minutes for a Linux runner (median).
 | | before | now |
 |---|---|---|
 | Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
-| `build.yml`, Linux: `make` and `ctest` on one of four cores | 27 to 34 minutes a job on average | all cores; to be measured |
-| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
-| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
+| `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
+| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
+| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
 | Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
 | `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
