@@ -96,6 +96,15 @@ weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of
 - Without AMX only Q5 matrices are packed. The entry above changes that.
 - Tried without a gain: huge pages for the packed weights.
 
+## 2026-12-28 — The number of threads no longer changes a CPU product
+
+Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.
+The packed Q8_0 and Q4_0 kernel for VNNI was chosen by the number of threads, though, and rounds differently from the
+one it replaces. So the same product with 17 to 127 rows could give other last bits from one moment to the next, and
+Cohere's check whether drafted words may be verified in blocks could answer wrongly; `cpu-exact-rows` failed in 8 of 655 runs
+under load. The kernel is now taken from 64 rows on, whatever the threads: 400 of 400 runs pass, and 1,920 products of
+eight types are the same with 1 to 4 threads (100 differed before). The test covers it.
+
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
 
 ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
@@ -343,6 +352,7 @@ Word errors of Qwen3-ASR over four English sentences (65 words), three German (4
 ones (30), one seed:
 
 | Model | before | after |
+|---|---:|---:|
 | Chatterbox v3, English / German / French / Spanish | 28 / 15 / 3 / 4 | 2 / 0 / 0 / 0 |
 | CosyVoice 3, English / German / French / Spanish | 9 / 5 / 5 / 15 | 0 / 0 / 0 / 0 |
 | TADA 1B | 19 | 1 |
@@ -352,8 +362,25 @@ ones (30), one seed:
 | Bark small | 9 | 9 |
 | LFM2-Audio 1.5B, first three English | 9 | 0 |
 | OuteTTS 0.3 1B, German / French | 18 / 12 | 7 / 2 |
+| Qwen3-TTS 0.6B CustomVoice, English / German / French / Spanish | 8 / 17 / 4 / 6 | 0 / 0 / 0 / 1 |
+| Orpheus 3B, first three English | 8 | 0 |
+| VoxCPM2, English / German / French / Spanish | 12 / 7 / 6 / 2 | 0 / 0 / 2 / 0 |
+| Voxtral-4B-TTS, English | 11 | 1 |
+| KugelAudio Q4_K, German / French / Spanish | 5 / 3 / 3 | 0 / 0 / 0 |
+
+Voxtral-4B-TTS has a native voice for each language, but took the English one unless `-l` was given. Without `-l` and
+`--voice` the command line and the server now choose by the language of the whole text, so that parts of a long one do not
+get different speakers. With both changes, 1 instead of 47 of 86 German, French and Spanish words is wrong. Bindings still
+name the language. Dia 1.6B (English only) no longer says "MMO" for "m²"; it was tested with one text.
+KugelAudio read "180 °C" as "one hundred eighty foles of gazebi wild lard" and did not get to the end of "$12.99"; all four
+English sentences are right now. So are those of FireRedTTS3 (English, its built-in voice), which said "twenty-five employees" for "25 m²".
+"Speaker 1:" in front of what a person says stays as it is: in German, French and Spanish dialogues for VibeVoice it had become
+"Speaker eins:". IndexTTS, which only speaks with the voice of a recording, was left as it was.
 
 OuteTTS wrote numbers as English words in every language, as the original does; it now uses the language of the text.
+The language of short texts ("Open until 17:45") is told from words only one language has. The function words that English
+or German share with others ("as", "do", "um", "in") no longer count for the others alone: "As soon as you get" was Portuguese,
+also where CosyVoice 3 asks for the language of a reference voice.
 Bark's dates and units are right now, but it left out the start of one sentence. Chatterbox Turbo, VibeVoice
 1.5B and TADA 3B use the same step and were not read back.
 

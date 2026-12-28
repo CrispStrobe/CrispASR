@@ -30,6 +30,7 @@
 
 #include "voxtral_tekken_vocab.h" // #338 active-vocabulary bound
 
+#include "core/spell_out.h"
 #include "core/attention.h"
 #include "core/backend_status.h"
 #include "core/conv.h"
@@ -1715,9 +1716,10 @@ extern "C" float* voxtral_tts_synthesize(voxtral_tts_context* ctx, const char* t
     }
 
     // Step 1: Tokenize text
-    std::vector<int32_t> text_ids = voxtral_tts_tokenize(ctx, text);
+    const std::string spoken = core_spell_out::apply(text, ctx->language);
+    std::vector<int32_t> text_ids = voxtral_tts_tokenize(ctx, spoken);
     if (ctx->verbosity >= 1) {
-        fprintf(stderr, "voxtral_tts: tokenized %d tokens from \"%s\"\n", (int)text_ids.size(), text);
+        fprintf(stderr, "voxtral_tts: tokenized %d tokens from \"%s\"\n", (int)text_ids.size(), spoken.c_str());
         if (env_bool("CRISPASR_VOXTRAL_TTS_DEBUG")) {
             fprintf(stderr, "voxtral_tts: token ids =");
             for (int32_t id : text_ids)
