@@ -22,14 +22,15 @@ class ArabicReaderEvidenceTests(unittest.TestCase):
         preview = suggestion_preview({'text': primary}, reviewed)
         self.assertEqual(preview, 'α عِلْم ثم عِلْم!')
 
-        offered = offered_readings(source, reviewed)
+        gold = [(0, 0, frozenset('ِ'), 'internal'), (2, 2, frozenset('ُ'), 'final')]
+        offered = offered_readings(source, reviewed, gold)
         self.assertEqual([row['input'] for row in offered], [[3, 6], [15, 6]])
         self.assertEqual([row['word_index'] for row in offered], [0, 2])
+        self.assertEqual([row['reference_positions'] for row in offered], [{'internal': 1}, {'final': 1}])
         self.assertEqual([row['original'] for row in offered], ['علم', 'علم'])
         self.assertEqual([row['primary'] for row in offered], ['عَلَم', 'عِلْمُ'])
         self.assertEqual([row['suggestion'] for row in offered], ['عِلْم', 'عِلْم'])
 
-        gold = [(0, 0, frozenset('ِ'), 'internal'), (2, 2, frozenset('ُ'), 'final')]
         effect, changes = suggestion_effect(source, primary, preview, gold)
         self.assertEqual(effect, {
             'internal': {'fixes': 1, 'regressions': 0},
@@ -62,7 +63,8 @@ class ArabicReaderEvidenceTests(unittest.TestCase):
     def test_preserves_an_offer_even_without_an_exact_scoring_word_span(self):
         rows = {'words': [{'input': [2, 4], 'text': 'لَم', 'second_opinion': 'لِم'}]}
         self.assertEqual(offered_readings('علم', rows), [
-            {'input': [2, 4], 'word_index': None, 'original': 'لم', 'primary': 'لَم', 'suggestion': 'لِم'},
+            {'input': [2, 4], 'word_index': None, 'reference_positions': None,
+             'original': 'لم', 'primary': 'لَم', 'suggestion': 'لِم'},
         ])
 
 
