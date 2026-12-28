@@ -11,6 +11,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'validation'))
 import arabic_second_opinion_remote as runner
 from arabic_reader_cases import grammar_cases
+from arabic_reader_review import review_receipt
 
 
 EMBED = 'ab59f40cc0e70d8100cea07c18d3c5cf1e30d556'
@@ -93,6 +94,10 @@ def main():
         '### Arabic reader validation\n\n' +
         ''.join(f"- {label} {row['status']}\n" for label, row in report.items())
     )
+    if report['native']['status'] == 'PASS':
+        (out / 'arabic-reader-review.json').write_text(
+            json.dumps(review_receipt(report), ensure_ascii=False, indent=2) + '\n'
+        )
     runner.require(all(row['status'] == 'PASS' for row in report.values()), 'One or more Arabic reader checks failed')
 
 
