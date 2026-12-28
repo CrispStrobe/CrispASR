@@ -1,3 +1,14 @@
+### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
+
+- Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
+  provenance-gated training recipe. The
+  [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
+  records the three exact source commits, the CPU validation payload, and the
+  provider and corpus blockers. Colab refused CPU allocation before any
+  build or runtime check. The next hosted run should use the existing pinned
+  payload when CPU capacity is available. Model training requires reviewed
+  modern MSA and classical reference text first.
+
 ### Arabic Tiny‑Voca and vowel front end (2026-12-28)
 
 - Compared existing Ichkil and Crisp Tashkeel Q8_0 through the published

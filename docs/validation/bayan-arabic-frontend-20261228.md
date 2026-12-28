@@ -124,3 +124,54 @@ use independently elicited, native-reviewed names and ambiguity pairs for
 speech. Keep published Bayan practice results as diagnostics. Validate a
 candidate against Ichkil and the fonts on the same hidden review set before
 promoting it. [Crisp Tashkeel training extensions and tradeoffs](https://github.com/CrispStrobe/CrispEmbed/blob/7ecf0e26f30a5676e80e1c01bc057865cb117a0e/docs/validation/nlp/vowels/README.md#additional-training)
+
+## Integration checkpoint
+
+The three source branches are local. The selector checks whether a second
+Arabic GGUF agrees with an existing doubtful alternative at the same UTF-8
+span. The Folio integration exposes the corroboration in opt-in
+`folio marks --second-opinion=yes` review, with edition readings and reader
+choices protected. The training recipe retains punctuation, masks absent
+labels in partial editions, and scores internal vowels and grammatical
+endings separately. Nahw speech and the existing classical controls are
+reserved for evaluation.
+
+| Work | Base commit | Candidate commit | Exact Git tree |
+|---|---|---|---|
+| CrispEmbed second opinion | `7ecf0e26f30a5676e80e1c01bc057865cb117a0e` | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `fb3d32bfce1ed8951b9af55a2d1fe98fcd2afaf9` |
+| CrispEmbed training recipe | `7ecf0e26f30a5676e80e1c01bc057865cb117a0e` | `4a07b267d8eba6330e716095265220ec45ce9554` | `fbabd99a48605b19ea08a7a1ece8803b9249b9a6` |
+| CrispFolio marks review | `a85e772b1b6cda5eccea87db362e63ec91ca62d0` | `41cc466e86a21ef90bbd1e697eb540508db4561a` | `3e29591e59a255f26e296964004b18bf867868dd` |
+
+All three scoped diff checks passed. The training recipe's three pure Python
+tests passed, covering provenance and split guards, missing-label masking,
+punctuation, and grammatical-ending positions before alif. Those tests use
+synthetic fixtures. The selector's native and CLI tests, Folio Dart tests,
+Folio-to-CrispEmbed real model check, new training, and comparative Arabic
+evaluation are pending.
+
+The Colab usage request succeeded. The CPU allocation request for
+`crisp-arabic-review-20261228` returned a failed precondition before running
+the payload. Colab listed two CPU sessions and one T4 session, with the
+specific allocation limit unconfirmed. Kaggle CPU requires mounted inputs
+for this offline build, and no existing bundle with the exact source, models,
+and dependencies was verified. No native build, model inference, training,
+benchmark, or GPU session started for this checkpoint. The local user slice
+limit is 5,368,709,120 bytes. Actual readings reached 5,366,767,616 bytes
+with a one-minute load average of 12.47 on four available CPUs.
+
+The [hosted runner](../../tools/validation/arabic_second_opinion_remote.py)
+has Python AST coverage. The dispatched payload SHA-256 was
+`bb63ead08d08378e70538c97f34347e72bbf027a28150f79815d077ba983c631`.
+For unpublished source, populate `SOURCE_OVERLAYS` in a temporary copy with
+each candidate SHA mapped to its `base`, `tree`, and Base64-encoded
+`git diff --binary BASE CANDIDATE` as `patch`. The worker fetches each base,
+applies that patch, and checks its staged tree before executing. After CPU
+allocation succeeds, run the bound selector and Folio tests and confirm at
+least one real eligible suggestion without primary drift. Then compare
+against the published font controls on held-out text.
+
+For training, acquire licensed human-reviewed modern MSA and review the
+classical annotations before building an author- and work-disjoint manifest.
+No eligible modern corpus or trained candidate is available for this
+checkpoint. The next model result must include internal and grammatical
+scores, native F32 parity, and F16/Q8 checks before any default change.
