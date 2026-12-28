@@ -21,10 +21,11 @@ static bool emulated_support(ggml_backend_dev_t, const ggml_tensor* op) {
     return legacy_support ? op->src[0]->ne[1] % 128 == 0 : ggml_cuda_ssm_conv_supported(op);
 }
 
-// Any channel count since #800 (the kernels skip the channels past the last one); widths as dispatched.
+// Any channel count since #800 (the kernels skip the channels past the last one); widths as dispatched
+// (8, 16, 31: X-ASR's chunk-causal convolutions).
 static bool expected_support(int k, int channels) {
     (void)channels;
-    return k == 2 || k == 3 || k == 4 || k == 5 || k == 7 || k == 9 || k == 15;
+    return k == 2 || k == 3 || k == 4 || k == 5 || k == 7 || k == 8 || k == 9 || k == 15 || k == 16 || k == 31;
 }
 
 static bool run_case(ggml_backend_t preferred, ggml_backend_t cpu, int k, int channels, int tokens) {
