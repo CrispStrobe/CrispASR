@@ -7940,6 +7940,7 @@ foreach(_stub fastconformer-ctc wav2vec2 bananamind-tts)
     target_link_libraries(${_tgt} PRIVATE Catch2::Catch2WithMain ggml ggml-cpu)
     catch_discover_tests(${_tgt} TEST_SPEC "[unit]" PROPERTIES LABELS "unit")
 endforeach()
+target_link_libraries(test-wav2vec2-params PRIVATE wav2vec2-ggml crispasr-core)
 
 # ─── test-subprocess — core/subprocess.h must hand argv to the child verbatim,
 # never through a shell (server uploads and TTS request fields reach it).
@@ -8272,6 +8273,10 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-parler-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(parler-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    add_test(NAME ctc-tdt-head-quant-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-ctc-tdt-head-quant-policy.py
+            $<TARGET_FILE:crispasr-quantize>)
+    set_tests_properties(ctc-tdt-head-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface

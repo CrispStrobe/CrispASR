@@ -930,6 +930,14 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                __func__);
     }
 
+    // TDT joint and embedding, and the head of the FastConformer CTC models: 8 bits at least. In 4 bits the blank loses
+    // to letters. Wrong characters in 12 recordings of FLEURS, Q4_K before -> with this floor (Q8_0):
+    //     parakeet-tdt-0.6b-ja    133.6 -> 6.2 % (5.9)    +2.5 MB, endless repetitions before
+    //     stt-uz-fastconformer     35.5 -> 9.8 % (7.6)    +0.3 MB, "...chonovchon" after every word before
+    //     parakeet-ctc-1.1b-ja     30.5 -> 22.4 % (20.2)  +2.1 MB
+    // 15 other FastConformer models and parakeet-tdt-0.6b-v3 are as good either way.
+    const bool ctc_or_tdt_floor = arch == "canary-ctc" || (is_parakeet && !parakeet_is_rnnt && !parakeet_quant_all);
+
     // Nemotron streaming RNN-T (arch "nemotron", #613): same joint argmax as
     // parakeet, but over a 13088-token multilingual vocab, plus the language
     // prompt projection (prompt_kernel.*). Quantizing them leaked rare-script
@@ -1431,6 +1439,12 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
 
         // Parler decoder Q8_0 floor (see is_parler note above).
         if (is_parler && sname.rfind("dec.", 0) == 0 && should_quantize && ggml_is_quantized(target_types[i])) {
+            target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
+        }
+
+        // Q8_0 floor of CTC heads and TDT joints (see ctc_or_tdt_floor above).
+        if (ctc_or_tdt_floor && should_quantize && ggml_is_quantized(target_types[i]) &&
+            (sname == "ctc.weight" || sname.rfind("joint.", 0) == 0 || sname.rfind("decoder.embed", 0) == 0)) {
             target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
         }
 

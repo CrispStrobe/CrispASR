@@ -7,6 +7,26 @@ the two went to the CPU and back. Widths 8, 16 and 31 are now compiled as well. 
 for the new widths; X-ASR zh-en F16 puts all 76 of its `SSM_CONV` nodes on the GPU (none on the CPU) and its
 transcripts equal the CPU's on an 11 s and a 66 s clip.
 
+## 2026-12-28 — Czech, Ukrainian and Uzbek recognition; Japanese Parakeet in 4 bits
+
+Found by running 82 published Q4_K and Q8_0 files for 20 languages on four recordings of FLEURS each.
+
+- **wav2vec2 for Czech and Ukrainian** wrote "[PAD]k[PAD]ů[PAD]r[PAD]a" in every file. The converter gave 0 as the CTC blank, but these
+  two have it at 43 and 2. The program takes it from the vocabulary now (`wav2vec2_blank_id`), so the published files work as they are.
+  They are also the default aligners for the two languages: the first word of a Czech recording starts at 0.52 s now, not at 0.
+- **Q4_K kept too little of the output layers** in three models. The quantizer leaves CTC heads and TDT joints at 8 bits now, for 2.5 MB at
+  most in these. Wrong characters, 12 recordings:
+
+| Q4_K | before | now | Q8_0 |
+|---|---:|---:|---:|
+| `stt-uz-fastconformer-hybrid-ctc-large` (the default file) | 35.5 % | 9.8 % | 7.6 % |
+| `parakeet-tdt-0.6b-ja` (repeated without end) | 133.6 % | 6.2 % | 5.9 % |
+| `parakeet-ctc-1.1b-ja` | 30.5 % | 22.4 % | 20.2 % |
+
+  The other 15 languages of the FastConformer family and Parakeet TDT 0.6B v3 are as good either way, their files can stay.
+- The rest of the 82 files is as good in Q4_K as in Q8_0, or a few points behind (Moonshine Tiny German 9.4 against 5.8 %, FastConformer
+  Ukrainian 15.0 against 11.8 %, Audar Flash 6.3 against 4.2 %).
+
 ## 2026-12-28 — OmniASR CTC 300M: sentences that went missing between two scripts
 
 Found by running the 61 published recognition files up to 1.3 GB that speak English and are not the default of their backend on

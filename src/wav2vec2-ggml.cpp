@@ -100,6 +100,20 @@ static float gguf_f32(gguf_context* gctx, const char* key, float def = 0.f) {
 // Model loading
 // ===========================================================================
 
+int wav2vec2_blank_id(const std::vector<std::string>& vocab, int stored) {
+    for (const char* pad : {"<pad>", "[PAD]"}) {
+        const auto it = std::find(vocab.begin(), vocab.end(), pad);
+        if (it != vocab.end())
+            return (int)(it - vocab.begin());
+    }
+    return stored;
+}
+
+// Tokens without text
+static bool is_special(const std::string& token) {
+    return token == "<unk>" || token == "[UNK]" || token == "<s>" || token == "</s>";
+}
+
 bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
     // Phase 1: metadata pass (no tensor allocation)
     gguf_init_params p_meta = {/*no_alloc=*/true, /*ctx=*/nullptr};
@@ -146,6 +160,7 @@ bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
                 model.vocab[i] = s ? s : "";
             }
         }
+        hp.pad_token_id = (uint32_t)wav2vec2_blank_id(model.vocab, (int)hp.pad_token_id);
     }
     gguf_free(gctx_meta);
 
@@ -2112,7 +2127,7 @@ std::string wav2vec2_greedy_decode(const wav2vec2_model& m, const float* logits,
                 const std::string& tok = m.vocab[best_id];
                 if (tok == "|")
                     result += ' ';
-                else if (tok != "<unk>" && tok != "<s>" && tok != "</s>")
+                else if (!is_special(tok))
                     result += tok;
             }
             prev_id = best_id;
@@ -2158,7 +2173,7 @@ std::vector<wav2vec2_token_prob> wav2vec2_greedy_decode_with_probs(const wav2vec
             // Close the previous run (if it was an emittable, non-blank token).
             if (prev_id >= 0 && prev_id != blank_id && prev_id < vocab_n) {
                 const std::string& tok = m.vocab[prev_id];
-                if (tok != "<unk>" && tok != "<s>" && tok != "</s>") {
+                if (!is_special(tok)) {
                     wav2vec2_token_prob tp;
                     tp.id = prev_id;
                     tp.text = (tok == "|") ? " " : tok;
@@ -2257,7 +2272,7 @@ std::vector<wav2vec2_token_prob> wav2vec2_beam_decode_with_probs(const wav2vec2_
                 const std::string& piece = m.vocab[tok];
                 if (piece == "|")
                     tp.text = " ";
-                else if (piece != "<unk>" && piece != "<s>" && piece != "</s>")
+                else if (!is_special(piece))
                     tp.text = piece;
                 tp.id = tok;
                 tp.prob = prob;

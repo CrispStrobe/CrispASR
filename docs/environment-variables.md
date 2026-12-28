@@ -1390,7 +1390,9 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   `off` disables proactive routing but cannot disable the encoder's
   physical-memory allocation guard.
 - `CRISPASR_PARAKEET_PIPELINE`
-- `CRISPASR_PARAKEET_QUANT_ALL`
+- `CRISPASR_PARAKEET_QUANT_ALL` — `1` = quantize the joint and the embedding
+  too. By default RNN-T models keep them at source precision and TDT models at
+  8 bits.
 - `CRISPASR_PARAKEET_SIMULATE_ENCODE_OOM`
 - `CRISPASR_PARAKEET_STREAM_CHUNK`
 - `CRISPASR_PARAKEET_STREAM_OVERLAP`
