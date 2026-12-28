@@ -1,3 +1,33 @@
+## 2026-12-28 — The number of threads no longer changes a CPU product
+
+Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.
+The packed Q8_0 and Q4_0 kernel for VNNI was chosen by the number of threads, though, and rounds differently from the
+one it replaces. So the same product with 17 to 127 rows could give other last bits from one moment to the next, and
+Cohere's check whether drafted words may be verified in blocks could answer wrongly; `cpu-exact-rows` failed in 8 of 655 runs
+under load. The kernel is now taken from 64 rows on, whatever the threads: 400 of 400 runs pass, and 1,920 products of
+eight types are the same with 1 to 4 threads (100 differed before). The test covers it.
+
+## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
+
+ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
+CPU they now become Q8_0 while loading (`core/q5_to_q8.h`). For Q5_0 these are the same numbers: same scale, five bits fit
+into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s of speech, 4 vCPUs, encoder run only once in both columns:
+
+| | AMX, before | after | AVX2 only, before | after |
+|---|---:|---:|---:|---:|
+| `ggml-tiny-q5_1` | 0.60 s | 0.45 s | 0.49 s | 0.32 s |
+| `ggml-base-q5_1` | 1.31 s | 0.83 s | 0.97 s | 0.55 s |
+| `ggml-small-q5_1` | 4.1 s | 2.1 s | 3.7 s | 1.9 s |
+| `ggml-large-v3-turbo-q5_0` | 13.2 s | 4.5 s | 9.7 s | 6.0 s |
+
+- Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
+- Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
+  large-v3-turbo is the same.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo.
+- Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
+- The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
+  included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.
+
 ## 2026-12-28 — Sidon's decoder on a CPU: profiled, nothing left to gain cheaply
 
 15.5 s of sound, `q8_0`, 4 vCPUs with AVX-512: 3.3 of 3.9 s are the DAC decoder, 0.55 the transformer. The time is spread over all five
@@ -95,36 +125,6 @@ weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of
 - q, k and v of FastConformer are merged after loading. The merged matrix goes into the packed layout; the three stay plain.
 - Without AMX only Q5 matrices are packed. The entry above changes that.
 - Tried without a gain: huge pages for the packed weights.
-
-## 2026-12-28 — The number of threads no longer changes a CPU product
-
-Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.
-The packed Q8_0 and Q4_0 kernel for VNNI was chosen by the number of threads, though, and rounds differently from the
-one it replaces. So the same product with 17 to 127 rows could give other last bits from one moment to the next, and
-Cohere's check whether drafted words may be verified in blocks could answer wrongly; `cpu-exact-rows` failed in 8 of 655 runs
-under load. The kernel is now taken from 64 rows on, whatever the threads: 400 of 400 runs pass, and 1,920 products of
-eight types are the same with 1 to 4 threads (100 differed before). The test covers it.
-
-## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
-
-ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
-CPU they now become Q8_0 while loading (`core/q5_to_q8.h`). For Q5_0 these are the same numbers: same scale, five bits fit
-into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s of speech, 4 vCPUs, encoder run only once in both columns:
-
-| | AMX, before | after | AVX2 only, before | after |
-|---|---:|---:|---:|---:|
-| `ggml-tiny-q5_1` | 0.60 s | 0.45 s | 0.49 s | 0.32 s |
-| `ggml-base-q5_1` | 1.31 s | 0.83 s | 0.97 s | 0.55 s |
-| `ggml-small-q5_1` | 4.1 s | 2.1 s | 3.7 s | 1.9 s |
-| `ggml-large-v3-turbo-q5_0` | 13.2 s | 4.5 s | 9.7 s | 6.0 s |
-
-- Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
-- Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
-  large-v3-turbo is the same.
-- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo.
-- Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
-- The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
-  included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.
 
 ## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
 
