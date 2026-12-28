@@ -19,6 +19,7 @@
 #include "core/conv.h"
 #include "core/ffn.h"
 #include "core/gguf_loader.h"
+#include "core/spell_out.h"
 #include "core/torch_rng.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -1209,7 +1210,7 @@ extern "C" float* kugelaudio_synthesize(struct kugelaudio_context* ctx, const ch
 
     // kugelaudio_processor.py: text.strip(), prefixed with "Speaker 0: " unless
     // it already names a speaker.
-    std::string body(text);
+    std::string body = core_spell_out::apply(text, "");
     {
         const char* ws = " \t\r\n";
         size_t b = body.find_first_not_of(ws), e = body.find_last_not_of(ws);

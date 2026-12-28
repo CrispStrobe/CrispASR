@@ -26,8 +26,13 @@
 
 namespace core_spell_out {
 
-// The end of a tag that starts at `i` ("[laughs]", "<|endofprompt|>", "<break time="1s">"), or `i` without one.
+// The end of a tag that starts at `i`, or `i` without one: "[laughs]", "<|endofprompt|>", "<break time="1s">", and the
+// "Speaker 1:" that VibeVoice and KugelAudio have in front of what a person says.
 inline size_t tag_end(const std::string& t, size_t i) {
+    if (t.compare(i, 8, "Speaker ") == 0 && (i == 0 || std::isspace((unsigned char)t[i - 1]))) {
+        const size_t colon = t.find_first_not_of("0123456789", i + 8);
+        return colon != std::string::npos && colon > i + 8 && t[colon] == ':' ? colon + 1 : i;
+    }
     if (t[i] != '[' && t[i] != '<')
         return i;
     const bool opens = i + 1 < t.size() && (t[i] == '[' || std::strchr("|/", t[i + 1]) ||

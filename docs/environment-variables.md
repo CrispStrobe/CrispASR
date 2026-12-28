@@ -1652,7 +1652,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 
 - `CRISPASR_TTS_SPELL_OUT` — `0` hands amounts, units, dates and numbers to the TTS models that take plain text
   (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`, `lfm2-audio`,
-  `orpheus`, `qwen3-tts`, `voxcpm2-tts`, `voxtral-tts`, `dia`)
+  `orpheus`, `qwen3-tts`, `voxcpm2-tts`, `voxtral-tts`, `dia`, `fireredtts3`, `kugelaudio`)
   as written, not as words
 
 ### TaDa TTS

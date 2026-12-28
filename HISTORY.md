@@ -268,11 +268,16 @@ ones (30), one seed:
 | Orpheus 3B, first three English | 8 | 0 |
 | VoxCPM2, English / German / French / Spanish | 12 / 7 / 6 / 2 | 0 / 0 / 2 / 0 |
 | Voxtral-4B-TTS, English | 11 | 1 |
+| KugelAudio Q4_K, German / French / Spanish | 5 / 3 / 3 | 0 / 0 / 0 |
 
 Voxtral-4B-TTS has a native voice for each language, but took the English one unless `-l` was given. Without `-l` and
 `--voice` the command line and the server now choose by the language of the whole text, so that parts of a long one do not
 get different speakers. With both changes, 1 instead of 47 of 86 German, French and Spanish words is wrong. Bindings still
 name the language. Dia 1.6B (English only) no longer says "MMO" for "m²"; it was tested with one text.
+KugelAudio read "180 °C" as "one hundred eighty foles of gazebi wild lard" and did not get to the end of "$12.99"; all four
+English sentences are right now. So are those of FireRedTTS3 (English, its built-in voice), which said "twenty-five employees" for "25 m²".
+"Speaker 1:" in front of what a person says stays as it is: in German, French and Spanish dialogues for VibeVoice it had become
+"Speaker eins:". IndexTTS, which only speaks with the voice of a recording, was left as it was.
 
 OuteTTS wrote numbers as English words in every language, as the original does; it now uses the language of the text.
 The language of short texts ("Open until 17:45") is told from words only one language has. The function words that English

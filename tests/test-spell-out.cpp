@@ -52,6 +52,15 @@ TEST_CASE("spell out: short texts", "[unit][spell-out]") {
     REQUIRE(language("Meeting at 5:30 pm", "it") == "it"); // the setting counts before single words
 }
 
+TEST_CASE("spell out: who speaks is not read", "[unit][spell-out]") {
+    REQUIRE(
+        apply("Speaker 1: Das Zimmer hat 25 m².\nSpeaker 2: Und es kostet 850 €.", "") ==
+        "Speaker 1: Das Zimmer hat fünfundzwanzig Quadratmeter.\nSpeaker 2: Und es kostet achthundertfünfzig Euro.");
+    REQUIRE(apply("Speaker 0: It is $5. Speaker 12: And open until 17:45.", "") ==
+            "Speaker 0: It is five dollars. Speaker 12: And open until seventeen forty five.");
+    REQUIRE(apply("Speaker 2 pays $5.", "en") == "Speaker two pays five dollars.");
+}
+
 TEST_CASE("spell out: tags are not read", "[unit][spell-out]") {
     REQUIRE(apply("[S1] There are 2 of them for $5. [laughs 2] <break time=\"1s\"> And 3 of the others.", "") ==
             "[S1] There are two of them for five dollars. [laughs 2] <break time=\"1s\"> And three of the others.");
