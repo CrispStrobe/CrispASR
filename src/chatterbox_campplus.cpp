@@ -1,16 +1,17 @@
 // chatterbox_campplus.cpp — see chatterbox_campplus.h for the full pipeline
 // contract. Implements both the Kaldi fbank front-end (Module 4 phase 1)
 // and the CAMPPlus TDNN forward (phase 2) — pure CPU float math, no ggml
-// graph. The forward runs on the order of seconds for an 11 s clip (one-shot
-// at voice-clone time, not on the synthesis hot path).
+// graph. It runs once per reference voice.
 
 #include "chatterbox_campplus.h"
 
 #include "core/campplus_segpool.h"
-
+#include "core/cpu_conv1d_op.h"
+#include "core/cpu_conv2d_op.h"
 #include "core/fft.h"
 #include "core/kaldi_fbank.h"
 #include "core/mel.h"
+#include "core/parallel_for.h"
 #include "core/crispasr_env.h"
 
 #include "ggml-backend.h"
@@ -23,6 +24,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace chatterbox_campplus {
@@ -220,8 +223,11 @@ struct UnitCache {
     bool has_bn = false;
 };
 
+struct Tiles;
+
 struct CampplusCache {
     bool initialised = false;
+    std::shared_ptr<const Tiles> tiles; // if there are any, the weights below are empty
     // FCM head
     std::vector<float> head_conv1_w; // (3, 3, 1, 32)
     std::vector<float> head_conv1_b;
@@ -622,6 +628,8 @@ static void fcm_forward(const CampplusCache& cache, const float* feat_t_80, int 
     T_out_final = W2;
 }
 
+constexpr int kSegLen = 100; // frames of a segment of the CAM layers' context
+
 // CAMDenseTDNNLayer forward. `in` is (C_in, T) where C_in is the running
 // concatenation channel count; `out` ends up appended (concat) onto in
 // to form the next input.
@@ -702,7 +710,6 @@ static std::vector<float> dense_layer_forward(const float* in, int C_in_actual, 
     // through 52 dense layers, feeding a sigmoid gate. Shared by every CAM++
     // consumer (chatterbox, confucius4, cosyvoice3, dots, fireredtts3); their
     // acceptance was end-to-end and never diffed this stage against upstream.
-    constexpr int kSegLen = 100;
     std::vector<float> seg((size_t)l.bn_channels * (size_t)campplus_segpool::n_segments(T, kSegLen), 0.0f);
     campplus_segpool::avg(bo.data(), l.bn_channels, T, kSegLen, seg.data(), tail);
     const int n_seg = campplus_segpool::n_segments(T, kSegLen);
@@ -867,6 +874,326 @@ static std::vector<float> stats_pool(const float* in, int C, int T, double var_f
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// The same network with the tiles of core/cpu_packed_conv1d.h
+// ---------------------------------------------------------------------------
+//
+// Here the channels of one frame are neighbours in memory, (T, C) instead of (C, T): a tile computes many output channels
+// from them at once, and frames can be shared out among threads. A BatchNorm behind a convolution goes into its weights.
+// The context of a CAM layer is the same for all frames of a segment, so its mask is computed once per segment.
+//
+// The loops above stay for CPUs without tiles, and as the reference of tests/test-campplus-tiles.cpp.
+
+struct Tiles {
+    using Conv1d = core_cpu_conv1d::PackedConv1d;
+    using Conv2d = core_cpu_conv2d::PackedConv2d;
+
+    struct Block {
+        Conv2d conv1, conv2, shortcut; // shortcut: not valid() for the identity
+    };
+    struct Layer {
+        BNFolded bn; // of the input
+        Conv1d l1, local, context1, context2;
+    };
+    struct Transit {
+        BNFolded bn;
+        Conv1d conv;
+    };
+
+    Conv2d head1, head2;
+    std::vector<Block> blocks;
+    Conv1d tdnn, dense;
+    std::vector<Layer> layers[3];
+    Transit transit[3];
+};
+
+// fn(begin, end) on up to n_threads threads, for work given in multiply-adds per item. Not on OpenMP's threads: the network
+// shares out about 60 pieces of work one after the other, and with a core busy elsewhere OpenMP's threads, which spin, take
+// 15 times as long for them.
+template <class F> static void in_chunks(int n_items, int n_threads, uint64_t work_per_item, F&& fn) {
+    constexpr uint64_t kMinWork = 4000000;
+    core_parallel::for_each_chunk(
+        n_items, core_parallel::resolve_threads_for_work(n_items, n_threads, work_per_item, kMinWork), fn);
+}
+
+// `w` (C_out, ...) and `b` (C_out) with the BatchNorm that follows the convolution.
+static void fold_into(std::vector<float>& w, std::vector<float>& b, const BNFolded& bn, int C_out) {
+    b.resize((size_t)C_out, 0.0f);
+    const size_t n = w.size() / (size_t)C_out;
+    for (int o = 0; o < C_out; o++) {
+        const float g = bn.gamma[(size_t)o];
+        for (size_t i = 0; i < n; i++)
+            w[(size_t)o * n + i] *= g;
+        b[(size_t)o] = b[(size_t)o] * g + bn.beta[(size_t)o];
+    }
+}
+
+static bool pack_conv1d(Tiles::Conv1d& conv, const std::vector<float>& w, const std::vector<float>& b, int k, int in,
+                        int out, int dilation = 1, int pad = 0) {
+    if (in <= 0 || out <= 0 || w.size() != (size_t)k * (size_t)in * (size_t)out ||
+        (!b.empty() && b.size() != (size_t)out))
+        return false;
+    const auto isa = core_cpu_conv1d::conv_isa();
+    if (core_cpu_conv1d::resolve_isa(isa, out) == core_cpu_conv1d::Isa::scalar ||
+        !conv.reset(w.data(), b.empty() ? nullptr : b.data(), k, in, out, dilation, pad))
+        return false;
+    conv.use_fused();
+    return true;
+}
+
+static bool pack_conv2d(Tiles::Conv2d& conv, std::vector<float> w, std::vector<float> b, const BNFolded& bn, int k,
+                        int in, int out, int stride_h, int pad) {
+    if (in <= 0 || out <= 0 || w.size() != (size_t)(k * k) * (size_t)in * (size_t)out || bn.gamma.size() != (size_t)out)
+        return false;
+    fold_into(w, b, bn, out);
+    return conv.pack(w.data(), b.data(), k, k, in, out, 1, pad, stride_h);
+}
+
+// Null if this CPU has no tiles for one of the convolutions, or if the shapes are not those of CAM++.
+static std::unique_ptr<Tiles> pack_tiles(const CampplusCache& c, const cb_campplus_model& m) {
+    std::unique_ptr<Tiles> t(new Tiles);
+    if (c.head_conv2_w.empty() || !pack_conv2d(t->head1, c.head_conv1_w, c.head_conv1_b, c.head_bn1, 3, 1, 32, 1, 1) ||
+        !pack_conv2d(t->head2, c.head_conv2_w, c.head_conv2_b, c.head_bn2, 3, 32, 32, 2, 1))
+        return nullptr;
+    for (const auto* stage : {&c.head_layer1, &c.head_layer2})
+        for (const ResBlockCache& b : *stage) {
+            t->blocks.emplace_back();
+            Tiles::Block& to = t->blocks.back();
+            if (!pack_conv2d(to.conv1, b.conv1_w, b.conv1_b, b.bn1, 3, b.conv1_in, b.conv1_out, b.stride, 1) ||
+                !pack_conv2d(to.conv2, b.conv2_w, b.conv2_b, b.bn2, 3, b.conv2_in, b.conv2_out, 1, 1) ||
+                (b.has_shortcut &&
+                 !pack_conv2d(to.shortcut, b.sc_w, b.sc_b, b.sc_bn, 1, b.sc_in, b.sc_out, b.stride, 0)))
+                return nullptr;
+        }
+
+    // tdnn has a stride: K frames of its input are one row of a matrix product
+    const UnitCache &u = c.xv_tdnn, &d = c.xv_dense;
+    if (!u.has_bn || !d.has_bn || d.kw != 1 || d.in_dim != 1024)
+        return nullptr;
+    std::vector<float> w(u.lin_w.size()), b = u.lin_b;
+    for (int o = 0; o < u.out_dim; o++)
+        for (int i = 0; i < u.in_dim; i++)
+            for (int k = 0; k < u.kw; k++)
+                w[((size_t)o * (size_t)u.kw + (size_t)k) * (size_t)u.in_dim + (size_t)i] =
+                    w1d(u.lin_w.data(), o, i, k, u.in_dim, u.kw);
+    fold_into(w, b, u.bn, u.out_dim);
+    if (!pack_conv1d(t->tdnn, w, b, 1, u.kw * u.in_dim, u.out_dim))
+        return nullptr;
+    w = d.lin_w, b = d.lin_b;
+    fold_into(w, b, d.bn, d.out_dim);
+    if (!pack_conv1d(t->dense, w, b, 1, d.in_dim, d.out_dim))
+        return nullptr;
+
+    const std::vector<DenseLayerCache>* blocks[] = {&c.block1, &c.block2, &c.block3};
+    const UnitCache* transits[] = {&c.xv_transit1, &c.xv_transit2, &c.xv_transit3};
+    const cb_campplus_unit* sources[] = {&m.transit1, &m.transit2, &m.transit3};
+    int C = u.out_dim;
+    for (int s = 0; s < 3; s++) {
+        for (const DenseLayerCache& l : *blocks[s]) {
+            t->layers[s].emplace_back();
+            Tiles::Layer& to = t->layers[s].back();
+            const int bn = l.bn_channels;
+            if (l.in_channels != C || bn <= 0)
+                return nullptr;
+            to.bn = l.nonl1_bn;
+            w = l.l1_w, b = l.l1_b;
+            fold_into(w, b, l.nonl2_bn, bn);
+            if (!pack_conv1d(to.l1, w, b, 1, C, bn) ||
+                !pack_conv1d(to.local, l.cam_ll_w, {}, l.cam_k, bn, l.cam_out, l.dilation, l.padding) ||
+                !pack_conv1d(to.context1, l.cam_l1_w, l.cam_l1_b, 1, bn, bn / 2) ||
+                !pack_conv1d(to.context2, l.cam_l2_w, l.cam_l2_b, 1, bn / 2, l.cam_out))
+                return nullptr;
+            C += l.cam_out;
+        }
+        const UnitCache& from = *transits[s];
+        const cb_campplus_unit& src = *sources[s];
+        if (from.in_dim != C || from.kw != 1)
+            return nullptr;
+        t->transit[s].bn = fold_bn(src.bn_m, src.bn_v, src.bn_w, src.bn_b, C);
+        C = from.out_dim;
+        w = from.lin_w, b = from.lin_b;
+        if (s == 2 && c.xv_out_nl.has_bn) // a bias of transit3 is there if the export folded this BatchNorm already
+            fold_into(w, b, c.xv_out_nl.bn, C);
+        if (!pack_conv1d(t->transit[s].conv, w, b, 1, from.in_dim, C))
+            return nullptr;
+    }
+    return C == 512 ? std::move(t) : nullptr;
+}
+
+// x [H][W][C] -> [H'][W][C']; adds `add` if there is one, then ReLU if asked.
+static std::vector<float> run_conv2d(const Tiles::Conv2d& conv, const std::vector<float>& x, int W, int& H,
+                                     int n_threads, bool relu, const std::vector<float>* add = nullptr) {
+    const int H_in = H, rows = (int)conv.rows(H);
+    const size_t row = (size_t)W * (size_t)conv.C_out;
+    std::vector<float> out((size_t)rows * row);
+    in_chunks(rows, n_threads, (uint64_t)row * (uint64_t)(conv.C_in * conv.Kh * conv.Kw), [&](int begin, int end) {
+        std::vector<float> scratch;
+        for (int h = begin; h < end; h++) {
+            float* y = out.data() + (size_t)h * row;
+            conv.run_row(x.data(), W, H_in, h, y, scratch);
+            if (add)
+                for (size_t i = 0; i < row; i++)
+                    y[i] += (*add)[(size_t)h * row + i];
+            if (relu)
+                for (size_t i = 0; i < row; i++)
+                    y[i] = y[i] < 0.0f ? 0.0f : y[i];
+        }
+    });
+    H = rows;
+    return out;
+}
+
+static void relu_frames(float* x, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        x[i] = x[i] < 0.0f ? 0.0f : x[i];
+}
+
+// relu(bn(x)) by a convolution without context, for T frames `stride` floats apart; the result is contiguous.
+static void bn_relu_conv(const BNFolded& bn, const Tiles::Conv1d& conv, const float* x, size_t stride, int T,
+                         float* out, bool relu, int n_threads) {
+    const int C = conv.input_channels, C_out = conv.output_channels;
+    in_chunks(T, n_threads, (uint64_t)C * (uint64_t)C_out, [&](int begin, int end) {
+        constexpr int kFrames = 16; // the normalized input stays in the cache
+        std::vector<float> a((size_t)kFrames * (size_t)C);
+        const float *g = bn.gamma.data(), *b = bn.beta.data();
+        for (int t = begin; t < end; t += kFrames) {
+            const int n = std::min(kFrames, end - t);
+            for (int i = 0; i < n; i++) {
+                const float* from = x + (size_t)(t + i) * stride;
+                float* to = a.data() + (size_t)i * (size_t)C;
+                for (int c = 0; c < C; c++) {
+                    const float v = from[c] * g[c] + b[c];
+                    to[c] = v < 0.0f ? 0.0f : v;
+                }
+            }
+            float* y = out + (size_t)t * (size_t)C_out;
+            conv.run_rows(a.data(), y, n, 0, n);
+            if (relu)
+                relu_frames(y, (size_t)n * (size_t)C_out);
+        }
+    });
+}
+
+// A CAMDenseTDNNBlock: every layer appends its channels to the frames in `run`, which are `stride` floats apart.
+static void run_dense_block(const std::vector<Tiles::Layer>& layers, float* run, size_t stride, int T,
+                            campplus_segpool::tail_divisor tail, int n_threads) {
+    const int n_seg = campplus_segpool::n_segments(T, kSegLen);
+    std::vector<float> x, y, mean, context, half, mask;
+    for (const Tiles::Layer& l : layers) {
+        const int C = l.l1.input_channels, bn = l.l1.output_channels, C_out = l.local.output_channels;
+        x.resize((size_t)T * (size_t)bn);
+        bn_relu_conv(l.bn, l.l1, run, stride, T, x.data(), true, n_threads);
+
+        mean.assign((size_t)bn, 0.0f);
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < bn; c++)
+                mean[(size_t)c] += x[(size_t)t * (size_t)bn + (size_t)c];
+        context.resize((size_t)n_seg * (size_t)bn);
+        campplus_segpool::avg_frames(x.data(), T, bn, kSegLen, context.data(), tail);
+        for (int s = 0; s < n_seg; s++)
+            for (int c = 0; c < bn; c++)
+                context[(size_t)s * (size_t)bn + (size_t)c] += mean[(size_t)c] / (float)T;
+        half.resize((size_t)n_seg * (size_t)(bn / 2));
+        l.context1.run_rows(context.data(), half.data(), n_seg, 0, n_seg);
+        relu_frames(half.data(), half.size());
+        mask.resize((size_t)n_seg * (size_t)C_out);
+        l.context2.run_rows(half.data(), mask.data(), n_seg, 0, n_seg);
+        for (float& v : mask)
+            v = 1.0f / (1.0f + std::exp(-v));
+
+        y.resize((size_t)T * (size_t)C_out);
+        const uint64_t work = (uint64_t)l.local.kernel * (uint64_t)bn * (uint64_t)C_out;
+        in_chunks(T, n_threads, work, [&](int begin, int end) {
+            l.local.run_rows(x.data(), y.data(), T, begin, end);
+            for (int t = begin; t < end; t++) {
+                const float *from = y.data() + (size_t)t * (size_t)C_out,
+                            *m = mask.data() + (size_t)(t / kSegLen) * (size_t)C_out;
+                float* to = run + (size_t)t * stride + C;
+                for (int c = 0; c < C_out; c++)
+                    to[c] = from[c] * m[c];
+            }
+        });
+    }
+}
+
+static std::vector<float> xvector_tiles(const Tiles& m, const float* feat_t_80, int T_in, double var_floor,
+                                        campplus_segpool::tail_divisor tail, int n_threads) {
+    // The head: (80 mel bins, T, channels)
+    int H = 80;
+    std::vector<float> x((size_t)H * (size_t)T_in);
+    {
+        cb_campplus_bench_stage _bs("fcm_head");
+        for (int t = 0; t < T_in; t++)
+            for (int h = 0; h < H; h++)
+                x[(size_t)h * (size_t)T_in + (size_t)t] = feat_t_80[(size_t)t * 80 + (size_t)h];
+        x = run_conv2d(m.head1, x, T_in, H, n_threads, true);
+        for (const Tiles::Block& b : m.blocks) {
+            int H_sc = H, H_out = H;
+            std::vector<float> y = run_conv2d(b.conv1, x, T_in, H_out, n_threads, true);
+            if (b.shortcut.valid())
+                x = run_conv2d(b.shortcut, x, T_in, H_sc, n_threads, false);
+            H = H_out;
+            x = run_conv2d(b.conv2, y, T_in, H_out, n_threads, true, &x);
+        }
+        x = run_conv2d(m.head2, x, T_in, H, n_threads, true);
+    }
+
+    // tdnn: 5 frames of (channels, mel bins) to every second frame
+    const int C_head = m.head2.C_out, K = m.tdnn.input_channels / (C_head * H), T = (T_in + 1) / 2;
+    if (K * C_head * H != m.tdnn.input_channels)
+        return {};
+    std::vector<float> run((size_t)T * 1024);
+    in_chunks(T, n_threads, (uint64_t)m.tdnn.input_channels * (uint64_t)m.tdnn.output_channels,
+              [&](int begin, int end) {
+                  std::vector<float> in((size_t)m.tdnn.input_channels);
+                  for (int t = begin; t < end; t++) {
+                      for (int k = 0; k < K; k++) {
+                          const int from = 2 * t - K / 2 + k;
+                          float* to = in.data() + (size_t)(k * C_head * H);
+                          for (int c = 0; c < C_head; c++)
+                              for (int h = 0; h < H; h++)
+                                  to[c * H + h] =
+                                      from >= 0 && from < T_in
+                                          ? x[((size_t)h * (size_t)T_in + (size_t)from) * (size_t)C_head + (size_t)c]
+                                          : 0.0f;
+                      }
+                      float* y = run.data() + (size_t)t * 1024;
+                      m.tdnn.run_rows(in.data(), y, 1, 0, 1);
+                      relu_frames(y, (size_t)m.tdnn.output_channels);
+                  }
+              });
+
+    for (int s = 0; s < 3; s++) {
+        run_dense_block(m.layers[s], run.data(), 1024, T, tail, n_threads);
+        const int C = m.transit[s].conv.output_channels;
+        x.resize((size_t)T * (size_t)C);
+        bn_relu_conv(m.transit[s].bn, m.transit[s].conv, run.data(), 1024, T, x.data(), s == 2, n_threads);
+        if (s < 2)
+            for (int t = 0; t < T; t++)
+                std::memcpy(run.data() + (size_t)t * 1024, x.data() + (size_t)t * (size_t)C, (size_t)C * sizeof(float));
+    }
+
+    // Mean and standard deviation over time, as in stats_pool()
+    std::vector<double> mean(512, 0.0), sum(512, 0.0);
+    for (int t = 0; t < T; t++)
+        for (int c = 0; c < 512; c++)
+            mean[(size_t)c] += (double)x[(size_t)t * 512 + (size_t)c];
+    for (double& v : mean)
+        v /= (double)T;
+    for (int t = 0; t < T; t++)
+        for (int c = 0; c < 512; c++) {
+            const double d = (double)x[(size_t)t * 512 + (size_t)c] - mean[(size_t)c];
+            sum[(size_t)c] += d * d;
+        }
+    std::vector<float> stats(1024), emb((size_t)m.dense.output_channels);
+    for (int c = 0; c < 512; c++) {
+        stats[(size_t)c] = (float)mean[(size_t)c];
+        stats[(size_t)c + 512] = (float)std::sqrt(std::max(T > 1 ? sum[(size_t)c] / (double)(T - 1) : 0.0, var_floor));
+    }
+    m.dense.run_rows(stats.data(), emb.data(), 1, 0, 1);
+    return emb;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -900,8 +1227,20 @@ std::vector<float> compute_xvector(const cb_campplus_model& m, cb_campplus_runti
         cache.impl = new CampplusCache();
         state = static_cast<CampplusCache*>(cache.impl);
     }
-    init_cache(*state, m);
+    if (!state->initialised) {
+        init_cache(*state, m);
+        std::shared_ptr<const Tiles> tiles;
+        if (!cache.plain_loops && core_cpu_conv1d::PackedConvs::enabled())
+            tiles = pack_tiles(*state, m);
+        if (tiles) {
+            *state = CampplusCache();
+            state->initialised = true;
+            state->tiles = std::move(tiles);
+        }
+    }
     cache.initialised = true;
+    if (state->tiles)
+        return xvector_tiles(*state->tiles, feat_t_80, T, (double)stats_var_floor, tail, cache.n_threads);
 
     const bool dbg = crispasr_env::get("CRISPASR_CHATTERBOX_DEBUG") != nullptr;
     auto dbg_norm = [&](const char* name, const float* v, size_t n) {
@@ -1061,7 +1400,8 @@ static std::vector<float> reflect_pad(const float* x, int n, int pad) {
 } // namespace
 
 std::vector<float> compute_prompt_feat(const float* pcm, int n_samples, int sample_rate, int n_fft, int hop, int win,
-                                       int n_mels, float fmin, float fmax, int max_samples, int& T_mel_out) {
+                                       int n_mels, float fmin, float fmax, int max_samples, int& T_mel_out,
+                                       int n_threads) {
     T_mel_out = 0;
     if (!pcm || n_samples <= 0)
         return {};
@@ -1094,39 +1434,54 @@ std::vector<float> compute_prompt_feat(const float* pcm, int n_samples, int samp
 
     const int n_freqs = n_fft / 2 + 1;
     std::vector<float> features((size_t)T * (size_t)n_mels, 0.0f);
-    std::vector<float> frame((size_t)n_fft, 0.0f);
-    std::vector<float> spec((size_t)2 * n_fft, 0.0f);
-    std::vector<float> mag((size_t)n_freqs, 0.0f);
-
-    for (int t = 0; t < T; t++) {
-        const int offset = t * hop;
-        for (int i = 0; i < n_fft; i++)
-            frame[(size_t)i] = padded[(size_t)(offset + i)] * hann[(size_t)i];
-        core_fft::fft_radix2_wrapper(frame.data(), n_fft, spec.data());
-        for (int k = 0; k < n_freqs; k++) {
-            const float re = spec[(size_t)2 * k];
-            const float im = spec[(size_t)2 * k + 1];
-            // sqrt(power + 1e-9) -- matches `torch.sqrt(spec.pow(2).sum(-1) + 1e-9)`.
-            mag[(size_t)k] = std::sqrt(re * re + im * im + kStftEps);
-        }
-        for (int m = 0; m < n_mels; m++) {
-            const float* row = mel_fb.data() + (size_t)m * (size_t)n_freqs;
-            double s = 0.0;
-            for (int k = 0; k < n_freqs; k++)
-                s += (double)row[(size_t)k] * (double)mag[(size_t)k];
-            // log(clamp(mel, 1e-5)) -- natural log, NOT log10.
-            features[(size_t)t * (size_t)n_mels + (size_t)m] = std::log(std::max((float)s, kClipVal));
-        }
+    // The triangles of the filterbank are narrow: the first and one past the last bin of each that is not zero.
+    std::vector<int> first((size_t)n_mels), last((size_t)n_mels);
+    for (int m = 0; m < n_mels; m++) {
+        const float* row = mel_fb.data() + (size_t)m * (size_t)n_freqs;
+        int a = 0, b = n_freqs;
+        while (a < b && row[a] == 0.0f)
+            a++;
+        while (b > a && row[b - 1] == 0.0f)
+            b--;
+        first[(size_t)m] = a, last[(size_t)m] = b;
     }
+
+    core_parallel::for_each_chunk(T, n_threads, [&](int begin, int end) {
+        std::vector<float> frame((size_t)n_fft, 0.0f);
+        std::vector<float> spec((size_t)2 * n_fft, 0.0f);
+        std::vector<float> mag((size_t)n_freqs, 0.0f);
+        for (int t = begin; t < end; t++) {
+            const int offset = t * hop;
+            for (int i = 0; i < n_fft; i++)
+                frame[(size_t)i] = padded[(size_t)(offset + i)] * hann[(size_t)i];
+            core_fft::fft_radix2_wrapper(frame.data(), n_fft, spec.data());
+            for (int k = 0; k < n_freqs; k++) {
+                const float re = spec[(size_t)2 * k];
+                const float im = spec[(size_t)2 * k + 1];
+                // sqrt(power + 1e-9) -- matches `torch.sqrt(spec.pow(2).sum(-1) + 1e-9)`.
+                mag[(size_t)k] = std::sqrt(re * re + im * im + kStftEps);
+            }
+            for (int m = 0; m < n_mels; m++) {
+                const float* row = mel_fb.data() + (size_t)m * (size_t)n_freqs;
+                double s = 0.0;
+                for (int k = first[(size_t)m]; k < last[(size_t)m]; k++)
+                    s += (double)row[(size_t)k] * (double)mag[(size_t)k];
+                // log(clamp(mel, 1e-5)) -- natural log, NOT log10.
+                features[(size_t)t * (size_t)n_mels + (size_t)m] = std::log(std::max((float)s, kClipVal));
+            }
+        }
+    });
 
     T_mel_out = T;
     return features;
 }
 
-std::vector<float> compute_prompt_feat_24k(const float* pcm_24k, int n_samples, int max_samples, int& T_mel_out) {
+std::vector<float> compute_prompt_feat_24k(const float* pcm_24k, int n_samples, int max_samples, int& T_mel_out,
+                                           int n_threads) {
     // CosyVoice/Matcha 24 kHz constants; see the generic form above.
     return compute_prompt_feat(pcm_24k, n_samples, /*sample_rate=*/24000, /*n_fft=*/1920, /*hop=*/480,
-                               /*win=*/1920, /*n_mels=*/80, /*fmin=*/0.0f, /*fmax=*/8000.0f, max_samples, T_mel_out);
+                               /*win=*/1920, /*n_mels=*/80, /*fmin=*/0.0f, /*fmax=*/8000.0f, max_samples, T_mel_out,
+                               n_threads);
 }
 
 } // namespace chatterbox_campplus

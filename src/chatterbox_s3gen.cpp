@@ -4397,6 +4397,7 @@ extern "C" float* chatterbox_s3gen_dump_campplus_xvector(struct chatterbox_s3gen
                                                          int n_samples) {
     if (!ctx || !pcm_16k || n_samples <= 0)
         return nullptr;
+    ctx->campplus_cache.n_threads = ctx->n_threads;
     auto emb = chatterbox_campplus::embed_speaker(ctx->campplus, ctx->campplus_cache, pcm_16k, n_samples);
     if (emb.size() != 192)
         return nullptr;
@@ -4434,7 +4435,7 @@ extern "C" float* chatterbox_s3gen_dump_prompt_feat_24k(struct chatterbox_s3gen_
     if (!ctx || !pcm_24k || n_samples <= 0 || !out_T_mel)
         return nullptr;
     int T_mel = 0;
-    auto mel = chatterbox_campplus::compute_prompt_feat_24k(pcm_24k, n_samples, max_samples, T_mel);
+    auto mel = chatterbox_campplus::compute_prompt_feat_24k(pcm_24k, n_samples, max_samples, T_mel, ctx->n_threads);
     if (mel.empty() || T_mel <= 0) {
         *out_T_mel = 0;
         return nullptr;

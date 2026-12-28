@@ -21,6 +21,7 @@
 #include "core/ggml_cpu_backend.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
+#include "core/istft.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -971,16 +972,11 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
     // spec = exp(clamp(log_mag)) * e^{i phase}; frame = irfft(spec, n_fft) * window_norm; overlap-add at hop;
     // drop the first istft_lookahead (2) hops: exactly TT * hop samples.
     const int N = c->NFFT, H = c->HOP;
-    std::vector<float> ct((size_t)NB * N), sn((size_t)NB * N);
-    for (int k = 0; k < NB; k++)
-        for (int n = 0; n < N; n++) {
-            const double a = 2.0 * kPi * (double)((int64_t)k * n % N) / (double)N;
-            ct[(size_t)k * N + n] = (float)std::cos(a);
-            sn[(size_t)k * N + n] = (float)std::sin(a);
-        }
+    const core_istft::irfft_plan plan(N);
     std::vector<std::vector<double>> fr(TT, std::vector<double>(N));
     auto work = [&](int f0, int f1) {
         std::vector<double> re(NB), im(NB);
+        core_istft::irfft_plan::scratch scratch;
         for (int f = f0; f < f1; f++) {
             const float* colp = &spec[(size_t)f * 2 * NB];
             for (int k = 0; k < NB; k++) {
@@ -989,12 +985,9 @@ static bool vocos(pokka_tts_context* c, const std::vector<float>& lat_dn, int F,
                 re[k] = mag * std::cos(ph);
                 im[k] = mag * std::sin(ph);
             }
-            for (int n = 0; n < N; n++) {
-                double v = re[0] + re[NB - 1] * ((n & 1) ? -1.0 : 1.0);
-                for (int k = 1; k < NB - 1; k++)
-                    v += 2.0 * (re[k] * ct[(size_t)k * N + n] - im[k] * sn[(size_t)k * N + n]);
-                fr[f][n] = v / N * (double)c->window[n];
-            }
+            plan.run(re.data(), im.data(), fr[f].data(), scratch);
+            for (int n = 0; n < N; n++)
+                fr[f][n] *= (double)c->window[n];
         }
     };
     const int nt = std::max(1, std::min(c->p.n_threads, TT));
@@ -1459,7 +1452,7 @@ static void split_lang(const char* language, const char* variety, std::string& l
             for (size_t i = dash + 1; i < var.size(); i++)
                 var[i] = (char)std::toupper((unsigned char)var[i]);
         }
-        lang = lang.substr(0, dash);
+        lang.resize(dash);
     }
     for (auto& ch : lang)
         ch = (char)std::tolower((unsigned char)ch);
@@ -1485,7 +1478,7 @@ static const voice_preset* resolve_voice(pokka_tts_context* c, const std::string
     std::string lang = key;
     const size_t dash = lang.find_first_of("-_");
     if (dash != std::string::npos)
-        lang = lang.substr(0, dash);
+        lang.resize(dash);
     auto it = c->default_by_lang.find(lang);
     if (it != c->default_by_lang.end())
         return find_voice(c, it->second);

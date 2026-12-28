@@ -25,12 +25,14 @@ namespace core_cpu_conv2d {
 struct PackedConv2d {
     core_cpu_conv1d::PackedConv1d tiles;
     int Kw = 0, Kh = 0, C_in = 0, C_out = 0, stride = 1, pad = 0;
+    int stride_h = 1; // from row to row
 
     bool valid() const { return Kw > 0; }
 
-    // w [C_out][C_in][K_h][K_w] and b [C_out] or null. The same stride and padding in both directions. False without
-    // tiles for this many output channels, or without a CPU that has them.
-    bool pack(const float* w, const float* b, int kw, int kh, int in, int out, int stride_value, int pad_value) {
+    // w [C_out][C_in][K_h][K_w] and b [C_out] or null. The same padding in both directions, and the same stride unless
+    // `row_stride` is given. False without tiles for this many output channels, or without a CPU that has them.
+    bool pack(const float* w, const float* b, int kw, int kh, int in, int out, int stride_value, int pad_value,
+              int row_stride = 0) {
         using namespace core_cpu_conv1d;
         if (resolve_isa(best_isa(), out) == Isa::scalar || stride_value < 1 || pad_value < 0)
             return false;
@@ -49,19 +51,21 @@ struct PackedConv2d {
             return false;
         tiles.use_fused();
         Kw = kw, Kh = kh, C_in = in, C_out = out, stride = stride_value, pad = pad_value;
+        stride_h = row_stride > 0 ? row_stride : stride_value;
         return true;
     }
 
     // w (K_w, K_h, C_in, C_out) as for ggml_conv_2d, any type; b (C_out) or null
-    bool pack(const ggml_tensor* w, const ggml_tensor* b, int stride_value, int pad_value) {
+    bool pack(const ggml_tensor* w, const ggml_tensor* b, int stride_value, int pad_value, int row_stride = 0) {
         const std::vector<float> weights = core_cpu::to_f32(w), bias = core_cpu::to_f32(b);
         if ((int64_t)weights.size() != ggml_nelements(w) || (b && (int64_t)bias.size() != w->ne[3]))
             return false;
         return pack(weights.data(), b ? bias.data() : nullptr, (int)w->ne[0], (int)w->ne[1], (int)w->ne[2],
-                    (int)w->ne[3], stride_value, pad_value);
+                    (int)w->ne[3], stride_value, pad_value, row_stride);
     }
 
-    int64_t size(int64_t n, int K) const { return (n + 2 * pad - K) / stride + 1; }
+    int64_t size(int64_t n, int K) const { return (n + 2 * pad - K) / stride + 1; } // places in a row
+    int64_t rows(int64_t H) const { return (H + 2 * pad - Kh) / stride_h + 1; }
 
     // Row `row` of the result, W_out = size(W, Kw) places of C_out channels, from x [H][W][C_in]. `in` is work space.
     void run_row(const float* x, int64_t W, int64_t H, int64_t row, float* out, std::vector<float>& in) const {
@@ -71,7 +75,7 @@ struct PackedConv2d {
         const int64_t frames = strided ? W_out : W + 2 * pad;
         in.resize((std::size_t)(frames * width));
         for (int64_t kh = 0; kh < Kh; kh++) {
-            const int64_t h = row * stride - pad + kh;
+            const int64_t h = row * stride_h - pad + kh;
             const float* line = h >= 0 && h < H ? x + h * W * C : nullptr;
             for (int64_t t = 0; t < frames; t++)
                 for (int64_t kw = 0; kw < places; kw++) {
@@ -104,7 +108,7 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* userdata) {
 // x (C_in, W, H, N) F32 -> (C_out, W', H', N). `conv` must live as long as the graph.
 inline ggml_tensor* conv2d(ggml_context* ctx, ggml_tensor* x, const PackedConv2d& conv) {
     GGML_ASSERT(conv.valid() && x->type == GGML_TYPE_F32 && ggml_is_contiguous(x) && x->ne[0] == conv.C_in);
-    const int64_t W = conv.size(x->ne[1], conv.Kw), H = conv.size(x->ne[2], conv.Kh);
+    const int64_t W = conv.size(x->ne[1], conv.Kw), H = conv.rows(x->ne[2]);
     GGML_ASSERT(W > 0 && H > 0);
     ggml_tensor* args[] = {x};
     return ggml_custom_4d(ctx, GGML_TYPE_F32, conv.C_out, W, H, x->ne[3], args, 1, detail::op, GGML_N_TASKS_MAX,

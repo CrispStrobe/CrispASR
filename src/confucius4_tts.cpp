@@ -1117,6 +1117,7 @@ int confucius4_tts_set_voice_path(confucius4_tts_context* ctx, const char* wav_p
 
     std::vector<float> pcm16 =
         sr == 16000 ? pcm : core_audio::resample_polyphase(pcm.data(), (int)pcm.size(), sr, 16000);
+    ctx->campplus_rt.n_threads = ctx->params.n_threads;
     auto style = chatterbox_campplus::embed_speaker(ctx->campplus_model, ctx->campplus_rt, pcm16.data(),
                                                     (int)pcm16.size(), /*stats_var_floor=*/0.0f);
     const int want_spk = ctx->s2a.hp.spk_embed_dim > 0 ? ctx->s2a.hp.spk_embed_dim : 192;
@@ -1135,7 +1136,7 @@ int confucius4_tts_set_voice_path(confucius4_tts_context* ctx, const char* wav_p
     auto pmel = chatterbox_campplus::compute_prompt_feat(pcm_tgt.data(), (int)pcm_tgt.size(), tgt_sr,
                                                          /*n_fft=*/1024, /*hop=*/256, /*win=*/1024, mel_dim,
                                                          /*fmin=*/0.0f, /*fmax=*/tgt_sr / 2.0f,
-                                                         /*max_samples=*/0, T_mel);
+                                                         /*max_samples=*/0, T_mel, ctx->params.n_threads);
     if (pmel.empty() || T_mel <= 0) {
         fprintf(stderr, "confucius4: prompt mel computation failed\n");
         return -1;

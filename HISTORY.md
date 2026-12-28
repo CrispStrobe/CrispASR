@@ -23,6 +23,65 @@
   3.5 instead of 3.8 s with loading (Q5_K; 13 of 14 pairs faster, median 0.44 s), and the samples are the same, also in
   speech-to-speech. VibeVoice 1.5B has the same waste in the second branch of
   `CRISPASR_VIBEVOICE_TTS_REFRESH_NEGATIVE=1`; leaving it out saved nothing measurable, so it stays.
+## 2026-12-27 — Nemotron and Parakeet on a CPU that other programs use too: 2 to 3 times as fast
+
+11 s of speech, Q4_K files, 4 vCPUs with AVX-512, decoder and whole transcription without loading:
+
+| | Nemotron decoder | whole | Parakeet decoder | whole |
+|---|---:|---:|---:|---:|
+| Quiet machine, before | 73 ms | 0.57 s | 24 ms | 0.42 s |
+| Quiet machine, now | 52 ms | 0.40 s | 25 ms | 0.42 s |
+| One core busy with another program, before | 1390 ms | 2.4 s | 460 ms | 1.1 s |
+| One core busy with another program, now | 84 ms | 0.71 s | 33 ms | 0.56 s |
+
+- The decoder ran a small ggml graph for every frame and every token, and in each step of a graph all threads wait for the slowest.
+  `core/rnnt_cpu.h` computes the same formulas without graphs: matrices packed in half precision (`core/packed_linear_f16.h`), up to
+  16 frames scored at once until the next token, and threads that take small pieces of work until none is left
+  (`core/thread_team.h`). All searches use it: greedy, beam, MAES, streaming. `CRISPASR_RNNT_CPU=0` brings the graphs back.
+- Same tokens and times in all of them; probabilities differ by up to 6e-6. The projection of the encoder's output for beam search,
+  MAES and streaming was a plain loop per frame and has the same bits now, computed for all frames at once.
+- The front end of Nemotron's encoder uses `core/cpu_conv_subsampling.h`, which now also takes two zeros in front instead of one: the
+  encoder takes 295 instead of 440 ms. Its output differs by 4e-7 of 1.3. The Q4_K encoder behind it makes more of that: single
+  probabilities move by a few hundredths, and one token by a frame, as they do when the audio gets a millionth louder. Same words.
+- Peak memory: Nemotron 871 to 621 MB, Parakeet 587 to 534 MB. The copies of the decoder's weights in 32 bits are gone.
+- Tests: `tests/test-rnnt-ggml.cpp` runs both decoders against the formulas, and the thread team, also under ThreadSanitizer.
+
+## 2026-12-27 — BananaMind's decoder six times as fast; Pokka-TTS, LFM3-Audio and Zonos: three slow loops less
+
+- BananaMind, 6 s of speech, Q8_0: the decoder takes 140 instead of 850 ms (for the spoken notice in front of it 65 instead of 200 to 420
+  ms), with the same samples. Its matrices are packed for `core/packed_linear.h`, on one thread, and the attention computes only
+  the places inside its window; those outside have a weight of zero.
+- Pokka-TTS and LFM3-Audio turned every frame of their spectrum into samples with a double loop over 960 and 1280 points. With the
+  fast transform of `core/istft.h`, a frame takes 0.036 instead of 1.0 ms and 0.044 instead of 1.8 ms on one thread. A second of
+  speech has 100 and 75 frames. The samples differ by 3e-9 of 0.15 before they are rounded to 32 bits.
+- Zonos multiplied each row of its prompt by a matrix of 2048 x 2048 in a plain loop on one thread: 144 ms for 60 rows, twice per
+  text. Now 17 ms, with the same bits.
+- These three were measured one by one with random input; the models were not run as a whole.
+
+## 2026-12-27 — A new voice for five models: the encoders 20 times as fast on a CPU
+
+What Chatterbox computes from 10 s of a reference recording, 4 vCPUs with AVX-512:
+
+| Step | before | now |
+|---|---:|---:|
+| Speaker vector (CAM++) | 2927 ms | 70 ms |
+| Voice encoder (LSTM) | 1121 ms | 85 ms |
+| Mel spectrogram of the prompt | 119 ms | 32 ms |
+| Prompt of the text model (every text) | 288 ms | 25 ms |
+| Speech tokens | 0.1 s | unchanged |
+
+- CosyVoice 3, Confucius4-TTS, FireRedTTS 3 and dots.tts use the same CAM++. These steps always run on the CPU, so they are faster
+  with a GPU too.
+- CAM++: the tiles of `core/cpu_packed_conv1d.h` and `core/cpu_conv2d_op.h` (which now takes another stride from row to row) with the
+  channels of a frame next to each other, on all threads. The batch norms are part of the weights. The mask of a CAM layer is the
+  same for 100 frames and is computed once for them.
+- CAM++ on OpenMP's threads took 33 ms, but 950 ms while another program kept one of the four cores busy: it shares out work about
+  a hundred times, and each time all threads wait for the slowest. Now only large pieces are shared out, among threads that do not
+  spin: 72 ms, and 84 ms on the busy machine. One thread alone takes 110 ms.
+- Voice encoder: its windows of 1.6 s do not depend on each other and are computed side by side.
+- The speaker vector differs by up to 1e-5 of values up to 2.7, the voice encoder by 4e-7 of 0.24. The mel spectrogram and the prompt
+  of the text model have the same bits. `tests/test-voice-encoders.cpp` compares both encoders with plain loops, without a model file.
+- Without tiles (`CRISPASR_PACKED_CONV=0`, the browser build), CAM++ runs the plain loops as before.
 
 ## 2026-12-27 — Vocoders in the browser: long convolutions with a third to a half of the multiplications
 
@@ -608,9 +667,9 @@ job waited 49 minutes for a Linux runner (median).
 | | before | now |
 |---|---|---|
 | Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
-| `build.yml`, Linux: `make` and `ctest` on one of four cores | 27 to 34 minutes a job on average | all cores; to be measured |
-| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | the second build from ccache; to be measured |
-| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache; 41 of 41 files in a trial with two trees |
+| `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
+| `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
+| Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
 | Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
 | `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
