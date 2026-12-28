@@ -224,11 +224,16 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **WEB09 — Memory in the browser: gaps in the heap (done 2026-12-27, branch
   `claude/lucid-gates-0j00hn`).** Kokoro after two long texts: 474 instead of 692 MiB;
   see HISTORY. BananaMind and Kokoro use `core/cpu_lstm_bidir.h`.
-- [ ] **WEB10 — Kokoro's generator in the browser: 80% of its time (P2, claimed
-  2026-12-27, branch `claude/lucid-gates-0j00hn`).** Tiles of 8 channels by 4 frames
-  reach 19.1 GMAC/s, 12 by 3 reached 16.5. The fused multiply-add of relaxed SIMD
-  brings another fifth on this machine (25.8 to 21.4 in a bare kernel), but a module
-  that contains it does not load in a browser without it, so it needs a second build.
+- [x] **WEB10 — Kokoro's generator in the browser (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Winograd's scheme for its long convolutions: 8.7 -> 5.0 s
+  for a sentence of 4.4 s on one thread; see HISTORY.
+- [ ] **WEB12 — Relaxed SIMD (P3).** Its fused multiply-add brings another fifth on this
+  machine (25.8 to 21.4 GMAC/s in a bare kernel), but a module that contains it does not
+  load in a browser without it, so it needs a second build.
+- [ ] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (P2).**
+  Transforming them in every call eats most of the gain there. Kept in memory they take 1.6 to
+  2.7 times the packed ones. Then try OpenVoice 2, F5-TTS, dots.tts, RVC, IndexTTS, TADA and the
+  DAC decoders, which read back with `CRISPASR_FAST_CONV=1` first.
 - [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
   failed in Chromium for every transcription, and only Node tested it. Now
   `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.
