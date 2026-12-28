@@ -8336,10 +8336,10 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-parler-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(parler-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
-    add_test(NAME ctc-tdt-head-quant-policy
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-ctc-tdt-head-quant-policy.py
+    add_test(NAME quant-floor-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-quant-floor-policy.py
             $<TARGET_FILE:crispasr-quantize>)
-    set_tests_properties(ctc-tdt-head-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    set_tests_properties(quant-floor-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface

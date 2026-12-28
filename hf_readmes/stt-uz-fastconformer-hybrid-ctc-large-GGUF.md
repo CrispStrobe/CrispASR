@@ -21,8 +21,10 @@ GGUF conversions of the **CTC branch** of [nvidia/stt_uz_fastconformer_hybrid_la
 | Quant | Size | Description |
 |---|---|---|
 | F16 | 219 MB | Full precision |
-| Q8_0 | 130 MB | 8-bit |
-| Q4_K | 82 MB | 4-bit K-quant (recommended) |
+| Q8_0 | 117 MB | 8-bit |
+| Q4_K | 70 MB | 4-bit K-quant, CTC head in 8 bits (recommended) |
+
+**The Q4_K file was replaced on 2026-12-28.** The earlier one had its CTC head in 4 bits and added letters after many words ("...chonovchon"). Please download it again. Wrong characters in 12 recordings of FLEURS (`uz_uz`): 35.5 % before, 9.8 % now, 7.6 % for Q8_0, 7.8 % for F16.
 
 ## Architecture
 
@@ -42,3 +44,11 @@ crispasr --align-only -am stt-uz-fastconformer-hybrid-ctc-large-q4_k.gguf \
 ## Attribution
 
 All credit for the model goes to NVIDIA's NeMo team; this repository only repackages the CTC branch in GGUF form under the same CC-BY-4.0 license. Conversion: `models/convert-stt-fastconformer-ctc-to-gguf.py` in CrispASR.
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [nvidia/stt_uz_fastconformer_hybrid_large_pc](https://huggingface.co/nvidia/stt_uz_fastconformer_hybrid_large_pc) — published by `nvidia`.
+- **Upstream licence:** `cc-by-4.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.

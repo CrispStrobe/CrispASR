@@ -1,3 +1,17 @@
+## 2026-12-28 — Gemma 4 E2B in 2 bits recognizes speech; the quantizer uses all cores
+
+- **Gemma 4 E2B Q2_K** answered jfk.wav with "How to (AI Voice).". Its layers need 4 bits, its two embedding tables (900 MB) do with 2.
+  `crispasr-quantize` keeps the layers and the audio encoder at Q4_K now. Wrong characters in 6 recordings of FLEURS, English and
+  German: 4.7 and 2.3 % with 2.14 GB, against 3.7 and 1.6 % for Q4_K with 2.79 GB.
+- **`crispasr-quantize`** quantizes the rows of a tensor on all cores, the bytes are the same (`--threads N`). OmniASR CTC 300M on 4 vCPUs:
+  Q4_K 31 -> 10 s, Q2_K 29 -> 7 s, Q5_K 21 -> 9 s, IQ4_XS 11 -> 5 s.
+- **New Q4_K files on Hugging Face** for Uzbek FastConformer, Parakeet TDT 0.6B Japanese and Parakeet CTC 1.1B Japanese, with the
+  sensitive parts in 8 bits: wrong characters 35.5 -> 9.8, 133.6 -> 6.2 and 30.5 -> 22.4 %.
+- **The large recognition files** (50 of 1.3 to 2.7 GB, and smaller ones of models without a tag) read jfk.wav without an error, or with
+  one; except for the Gemma file and OmniASR LLM 300M v2 Q8_0.
+- **Two tests that count threads** failed on busy machines, because ggml's own threads compute with fewer there. They ask for the exact
+  number now.
+
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
 
 ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a

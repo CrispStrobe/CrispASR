@@ -37,8 +37,8 @@ fell back to TDT).
 | File | Size | Notes |
 | --- | ---: | --- |
 | `parakeet-tdt-0.6b-ja.gguf`        | 1.25 GB | F16, **bit-exact match with NeMo on JSUT samples** |
-| `parakeet-tdt-0.6b-ja-q8_0.gguf`   | ~660 MB | Q8_0 — TDT output identical to F16 on our tests; recommended small file |
-| `parakeet-tdt-0.6b-ja-q4_k.gguf`   | ~476 MB | Q4_K — TDT decode degrades on this model (repetition loops); **use `--parakeet-decoder ctc`**, which is clean at Q4_K. See note below |
+| `parakeet-tdt-0.6b-ja-q8_0.gguf`   | 674 MB | Q8_0 — TDT output identical to F16 on our tests; recommended small file |
+| `parakeet-tdt-0.6b-ja-q4_k.gguf`   | 408 MB | Q4_K — joint network and embedding in 8 bits; nearly as good as Q8_0. See note below |
 
 ## Recommended: F16
 
@@ -53,18 +53,16 @@ The F16 GGUF produces an **identical transcript** to the official NeMo Python pi
 
 ### About the Q4_K variant
 
-The Japanese model uses an **80-mel** preprocessor (vs. 128 for the
-multilingual v3) and a smaller, more sensitive encoder distribution.
-With our default Q4_K quantisation, two of the most logit-shaping
-tensors (`joint.pred.weight`, `decoder.embed.weight`) fall back to
-`q4_0` because their dimensions don't tile cleanly for q4_k blocks.
-This is enough quantisation noise that the TDT decoder enters a
-fixed-point loop after the first ~8 tokens. Two clean options:
-prefer the **Q8_0** (TDT output identical to F16 in our tests), or
-keep the Q4_K and decode with the **CTC head**
-(`--parakeet-decoder ctc`) — CTC has no autoregressive feedback, so
-the quantisation noise doesn't compound, and its output matches the
-F16 CTC transcript.
+**The file was replaced on 2026-12-28.** The earlier one had the joint network and the
+decoder embedding in 4 bits, and the TDT decoder repeated itself without end after a few
+words. They are in 8 bits now, for 2.5 MB more, and the TDT decoder works. Please
+download the file again. Wrong characters in 12 recordings of FLEURS (`ja_jp`):
+
+| File | TDT decoder |
+| --- | ---: |
+| Q4_K, earlier | 133.6 % |
+| Q4_K, now | 6.2 % |
+| Q8_0 | 5.9 % |
 
 ## Quick start
 
@@ -163,3 +161,11 @@ serves both variants without per-model branches.
 ## License
 
 CC-BY-4.0, inherited from the base model. Use of these GGUF files must comply with the CC-BY-4.0 license including attribution.
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [nvidia/parakeet-tdt_ctc-0.6b-ja](https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja) — published by `nvidia`.
+- **Upstream licence:** `cc-by-4.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF/GGML). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.
