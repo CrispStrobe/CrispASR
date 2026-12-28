@@ -4,7 +4,9 @@ Found while reading back Zonos, which gets the same phonemes as Piper and Kokoro
 
 - **The dictionary stops at "winternd".** `espeak_de.tsv` lacks everything after it, 11 % of the words of a text ("wird", "wurde", "zu", "zwei",
   "Zeit"), and other words, 166,000 in all. Spelling rules read them, without stress. `tools/gen-g2p-dictionary.py` makes the missing entries
-  (99.8 % of 4,000 old ones come out the same), and a second file, `espeak_de_more.tsv`, is read after the first if it is there.
+  (99.9 % of 4,000 old ones come out the same), and a second file, `espeak_de_more.tsv`, is read after the first. It is
+  [published](https://huggingface.co/datasets/cstr/g2p-dicts) since the same day, like the four Piper voices converted again: `de_DE-mls`,
+  `de_DE-thorsten_emotional`, `en_US-libritts_r` and `en_GB-cori` (`tools/ci-heavy/publish_g2p_and_piper.py`).
 - **"(en)tˈiːm(de)"**: 1,732 German and 1,550 French entries carry espeak's marks for foreign words, and "Team" was read "en Tiim de". They are gone;
   also in what Zonos gets from espeak-ng itself.
 - **"Übung", "Ärzte", "Österreich"** were never found: only A to Z were made small when the file was read (1,527 words).
