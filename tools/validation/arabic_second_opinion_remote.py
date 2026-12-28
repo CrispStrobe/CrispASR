@@ -26,6 +26,7 @@ MODELS = {
 MARKS = re.compile(r'[\u064b-\u0652\u0670]')
 CPUS = '2'
 SOURCE_OVERLAYS = {}
+READER_CASES_SOURCE = None
 DART_VERSION = '3.12.0'
 
 
@@ -115,6 +116,35 @@ def read_words(cli, model, text, secondary=None, gated=False):
     return json.loads(data)
 
 
+def compare_readings(cli, ichkil, second, text):
+    primary = read_words(cli, ichkil, text)
+    augmented = read_words(cli, ichkil, text, secondary=second, gated=True)
+    secondary = read_words(cli, second, text)
+    require(primary['language'] == 'ar' and MARKS.sub('', primary['text']) == MARKS.sub('', text),
+            'Primary changed content or returned the wrong language')
+    require(primary['words'], 'Primary returned no Arabic words')
+    second_by_span = {tuple(word['input']): word['text'] for word in secondary['words']}
+    source = text.encode()
+    offered = []
+    baseline_words = []
+    for row in augmented['words']:
+        word = dict(row)
+        candidate = word.pop('second_opinion', None)
+        baseline_words.append(word)
+        if candidate is None:
+            continue
+        offset, length = word['input']
+        original = source[offset:offset + length].decode()
+        require(not MARKS.search(original), 'A supplied mark was offered a replacement')
+        require(candidate in word['readings'] and candidate == second_by_span[(offset, length)],
+                'Suggestion lacks agreement at the original byte span')
+        require(MARKS.sub('', candidate) == MARKS.sub('', original), 'Suggestion changed a base letter')
+        offered.append({'input': [offset, length], 'original': original, 'opinion': candidate})
+    require(dict(augmented, words=baseline_words) == primary,
+            'Second opinion changed primary response, offsets or certainty')
+    return primary, secondary, augmented, offered
+
+
 def operators(cli, ichkil, second):
     cases = (
         'قَال محمد، عَلَم وعلم.',
@@ -122,31 +152,8 @@ def operators(cli, ichkil, second):
         'شرح المعلم معنى البيت.\nأين تقع عمان؟',
         'مرّ بالباب ٢٠٢٦، ثم قال: هذا كتاب.',
     )
-    receipts = []
-    for case in cases:
-        primary = read_words(cli, ichkil, case)
-        augmented = read_words(cli, ichkil, case, secondary=second, gated=True)
-        secondary = read_words(cli, second, case)
-        require(primary['language'] == 'ar' and MARKS.sub('', primary['text']) == MARKS.sub('', case),
-                'Primary changed content or returned the wrong language')
-        require(primary['words'], 'Primary returned no Arabic words')
-        second_by_span = {tuple(word['input']): word['text'] for word in secondary['words']}
-        source = case.encode()
-        offered = []
-        for word in augmented['words']:
-            candidate = word.pop('second_opinion', None)
-            if candidate is None:
-                continue
-            offset, length = word['input']
-            original = source[offset:offset + length].decode()
-            require(not MARKS.search(original), 'A supplied mark was offered a replacement')
-            require(candidate in word['readings'] and candidate == second_by_span[(offset, length)],
-                    'Suggestion lacks agreement at the original byte span')
-            require(MARKS.sub('', candidate) == MARKS.sub('', original), 'Suggestion changed a base letter')
-            offered.append({'input': [offset, length], 'original': original, 'opinion': candidate})
-        require(augmented == primary, 'Second opinion changed primary response, offsets or certainty')
-        receipts.append({'text': case, 'offered': offered, 'primary_preserved': True})
-    return receipts
+    return [{'text': case, 'offered': compare_readings(cli, ichkil, second, case)[3], 'primary_preserved': True}
+            for case in cases]
 
 
 def native(work, args):
@@ -182,10 +189,24 @@ def native(work, args):
     checked([sys.executable, src / 'tests/test_diacritizer_clients.py', '--cli', binaries[0],
              'Clients.test_cli', 'Clients.test_cli_second_opinion_guards'], cwd=build)
     cases = operators(binaries[0], weights['ichkil'], weights['tashkeel'])
-    return {'source': args.embed_source, 'ggml': ggml, 'suite': 'native Arabic second-opinion CLI contract',
+    report = {'source': args.embed_source, 'ggml': ggml, 'suite': 'native Arabic second-opinion CLI contract',
             'cases': cases, 'total_agreements': sum(len(row['offered']) for row in cases),
             'weights': {name: spec[-1] for name, spec in MODELS.items()},
             'scope': 'Runs two real models. Positive selector coverage depends on the number of agreements. No accuracy or default-change verdict.'}
+    print(json.dumps({'native_contract': report}, ensure_ascii=False), flush=True)
+    if args.reader_cases:
+        if READER_CASES_SOURCE is not None:
+            module = work / 'arabic_reader_cases.py'
+            module.write_text(READER_CASES_SOURCE, encoding='utf-8')
+            print(json.dumps({'reader_case_source_sha256': digest(module)}), flush=True)
+            sys.path.insert(0, str(work))
+        from arabic_reader_cases import reader_checks
+
+        def predict(text):
+            return compare_readings(binaries[0], weights['ichkil'], weights['tashkeel'], text)[:3]
+
+        report['reader_cases'] = reader_checks(work, predict)
+    return report
 
 
 def training(work, sha):
@@ -211,6 +232,7 @@ def main():
     parser.add_argument('--embed-source', required=True, help='Full CrispStrobe/CrispEmbed commit')
     parser.add_argument('--folio-source', help='Full CrispStrobe/CrispFolio commit for the focused Dart tests')
     parser.add_argument('--training-source', help='Full CrispStrobe/CrispEmbed commit for training input controls')
+    parser.add_argument('--reader-cases', action='store_true', help='Compare the pinned reader control passages')
     parser.add_argument('--bundle', type=Path, help='Mounted Kaggle input with exact source and model files')
     args = parser.parse_args()
     for sha in (args.embed_source, args.folio_source, args.training_source):
@@ -219,8 +241,8 @@ def main():
     colab = 'google.colab' in sys.modules and Path('/content').is_dir()
     require(kaggle or colab, 'Run on a configured Kaggle CPU or Colab CPU worker')
     require(not kaggle or args.bundle is not None, 'Kaggle CPU requires mounted inputs')
-    require(not kaggle or not (args.training_source or args.folio_source),
-            'The optional training and Folio checkouts require Colab network access')
+    require(not kaggle or not (args.training_source or args.folio_source or args.reader_cases),
+            'The optional training, Folio, and reader checks require Colab network access')
     work = Path('/kaggle/temp' if kaggle else '/content') / 'arabic-second-opinion'
     work.mkdir(parents=True, exist_ok=False)
     report = {}
