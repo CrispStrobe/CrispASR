@@ -587,10 +587,11 @@ TEST_CASE("phonemize_builtin_tts carries punctuation through", "[unit][g2p][phon
     }
 
     SECTION("sentence = false reads every word alone, for this call only (Zonos)") {
+        // "aber" has a weak stress in a sentence: a strong one alone with the dictionary, none with the rules
         std::string in_sentence, alone, again;
-        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", in_sentence));
-        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", alone, /*sentence=*/false));
-        REQUIRE(crispasr::phonemize_builtin_tts("de", "und die Katze", again));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", in_sentence));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", alone, /*sentence=*/false));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", again));
         CHECK(in_sentence != alone);
         CHECK(in_sentence == again);
     }
