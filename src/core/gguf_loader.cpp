@@ -1423,7 +1423,7 @@ static bool x86_vnni_kernels() {
 // (core/q5_to_q8.h). AMX needs the packed layout. With AVX2 alone, products with packed matrices take 30 to 40 % less
 // time. With VNNI the plain ones are as fast, so packing only costs time while loading. `on_others`: the answer for
 // other CPUs, by what the model measured.
-static bool pack_everything(bool on_others) {
+bool packed_is_faster(bool on_others) {
     const char* forced = std::getenv("CRISPASR_GGUF_EXTRA_BUFT");
     if ((forced && *forced) || amx_available())
         return true;
@@ -1931,7 +1931,7 @@ bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend,
     if (!core_cpu_backend::is_cpu(cpu_backend))
         return load_weights(path, cpu_backend, model_tag, out);
     return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, n_repacked, /*prefer_amx=*/true,
-                       /*only_q5=*/!pack_everything(on_others));
+                       /*only_q5=*/!packed_is_faster(on_others));
 }
 
 ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
@@ -1939,7 +1939,7 @@ ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, g
     ggml_backend_buffer_type_t buft = repack_enabled() ? repack_buft(true) : nullptr;
     if (!buft || !core_cpu_backend::is_cpu(cpu_backend))
         return nullptr;
-    if (pack_everything(/*on_others=*/false) && buft_accepts(buft, type, ne0, ne1))
+    if (packed_is_faster(/*on_others=*/false) && buft_accepts(buft, type, ne0, ne1))
         return buft;
     if (!core_q5::is_q5(type) || !core_q5::convert_on_load() || !buft_accepts(buft, GGML_TYPE_Q8_0, ne0, ne1))
         return nullptr;

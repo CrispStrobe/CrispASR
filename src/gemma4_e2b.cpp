@@ -1931,8 +1931,9 @@ extern "C" struct gemma4_e2b_context* gemma4_e2b_init_from_file(const char* path
             return t.rfind("llm.layers.", 0) == 0 || t == "llm.per_layer_model_projection.weight" ||
                    (t.rfind("audio.layers.", 0) == 0 && t.find(".dw") == std::string::npos);
         };
-        if (!core_gguf::load_weights_repack(path_model, ctx->backend, is_matrix, nullptr, "gemma4_e2b", wl, nullptr,
-                                            /*prefer_amx=*/true)) {
+        if (!core_gguf::load_weights_repack_if_faster(path_model, ctx->backend, is_matrix, nullptr, "gemma4_e2b", wl,
+                                                      nullptr,
+                                                      /*on_others=*/true)) {
             fprintf(stderr, "gemma4_e2b: failed to load weights from '%s'\n", path_model);
             delete ctx;
             return nullptr;
