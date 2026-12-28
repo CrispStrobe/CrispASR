@@ -1231,7 +1231,10 @@ static std::string phonemize_words(const std::string& lang, const std::string& w
         }
     std::vector<std::string> lines;
     std::string line;
-    for (char c : espeak_program(lang, paragraphs) + "\n") {
+    const std::string printed = espeak_program(lang, paragraphs);
+    if (printed.empty()) // no such program
+        return "";
+    for (char c : printed + "\n") {
         if (c != '\n') {
             if (c != '\r')
                 line += c;
