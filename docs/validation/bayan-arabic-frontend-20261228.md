@@ -287,3 +287,32 @@ and its contract test, checks the reader cases against the pinned weights,
 runs the focused Folio Dart tests, and checks Folio CLI baseline preservation
 if both prerequisites pass. The run writes `arabic-reader-validation.json`
 to its artifact. The existing training controls were outside this dispatch.
+
+The run completed on December 28 at 09:44 UTC. The pinned CrispEmbed full
+CLI built on Ubuntu. The C++ contract and both Python CLI tests passed.
+Folio's five Dart tests and all three targeted analyzer invocations passed.
+The [downloaded receipt](arabic-reader-ubuntu-52262604042.json) is byte-exact
+to the workflow artifact, with SHA-256
+`5fecd228963767231edb1fdc3eca0a169ebafc5ea259969237f3e7d77b4c0289`.
+
+| Method | Qaṭr premarked words preserved | Speech internal | Speech final | Grammar internal | Grammatical endings |
+|---|---:|---:|---:|---:|---:|
+| Ichkil Q8_0 | 50/50 | 74/78 | 20/22 | 10/12 | 4/4 |
+| CrispTashkeel Q8_0 | 50/50 | 56/78 | 16/22 | 10/12 | 1/4 |
+| Prose Unicode export | 4/50 | 76/78 | 18/22 | 8/12 | 1/4 |
+| Ichkil with all offered suggestions previewed | — | 75/78 | 19/22 | 10/12 | 4/4 |
+
+The selector offered one suggestion in Qaṭr, four in the grammar fixtures,
+and four in the speech prompts. The preview corrected one agreed internal
+position on Nahw row 6 and regressed one agreed final position on row 13.
+It made no measured change on the grammar fixtures. The four original CLI
+probes produced zero suggestions and kept their primary responses intact.
+This sample provides no net measured gain to justify adding the reader panel.
+
+The job concluded red because the Folio CLI smoke expected `libcrispembed.so`
+before the build had requested the `crispembed-shared` target. It stopped
+before invoking Folio. The [harness repair](https://github.com/CrispStrobe/CrispASR/commit/c289af8ddc899f0916d516f61ac5a5a08323be3c)
+builds the missing target and gives an explicit error if its file is absent.
+The local mock passed for target selection, missing-file handling, and
+passing the resolved library to Folio. A hosted run of the repaired smoke
+is pending. The completed model and Dart tests were reused for this receipt.

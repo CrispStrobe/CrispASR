@@ -6,9 +6,11 @@
   CPU request before the native and Dart checks. The
   [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
   has ready private inputs. Kaggle blocked submission at five concurrent
-  CPU batch sessions. One [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
-  is queued to check the full CLI and Folio integration. The reader’s
-  word-details panel still requires useful real suggestions.
+  CPU batch sessions. The [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+  passed native validation and five Folio Dart tests. Its Folio CLI smoke
+  stopped at a missing shared-library build target. The nine suggestions
+  produced one measured correction and one regression. Hold the reader
+  panel for a demonstrated benefit on reviewed passages.
 - Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
   provenance-gated training recipe. The
   [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
