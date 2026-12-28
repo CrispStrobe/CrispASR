@@ -1,3 +1,31 @@
+### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
+
+- Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
+  provenance-gated training recipe. The
+  [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
+  records the three exact source commits, the CPU validation payload, and the
+  provider and corpus blockers. Colab refused CPU allocation before any
+  build or runtime check. The next hosted run should use the existing pinned
+  payload when CPU capacity is available. Model training requires reviewed
+  modern MSA and classical reference text first.
+
+### Arabic Tiny‑Voca and vowel front end (2026-12-28)
+
+- Compared existing Ichkil and Crisp Tashkeel Q8_0 through the published
+  Crisp Diacritics WASM engine on Bayan practice. Ichkil led 90/97 versus
+  58/97 on narration and 10/33 versus 0/33 on meaning pairs. Both preserve
+  base text and existing marks in the checked cases.
+- Actual HarfBuzz and Unicode export checks give Prose and Kitab 71/97
+  narration words and 5/33 meaning pairs each. Prose supplies five Market
+  readings Ichkil misses. Evaluate opt-in candidate selection in CrispEmbed
+  before a CrispFolio second-opinion integration or a default model change.
+- The Ichkil output produced a real 24 kHz WAV through Bayan and Tiny‑Voca
+  ONNX on CPU. [Evidence, model pins and port boundary](docs/validation/bayan-arabic-frontend-20261228.md).
+  A capture retained actual PM2 inputs and duration/audio outputs. Durations
+  repeat exactly, while graph excitation is stochastic. Use fixed excitation
+  for native waveform comparison.
+  Listening, ASR readback and physical-M1 measurements remain open.
+
 ### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
 
 Rounds one and two are in HISTORY (25 and 26 December). In this order:
@@ -196,11 +224,16 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **WEB09 — Memory in the browser: gaps in the heap (done 2026-12-27, branch
   `claude/lucid-gates-0j00hn`).** Kokoro after two long texts: 474 instead of 692 MiB;
   see HISTORY. BananaMind and Kokoro use `core/cpu_lstm_bidir.h`.
-- [ ] **WEB10 — Kokoro's generator in the browser: 80% of its time (P2, claimed
-  2026-12-27, branch `claude/lucid-gates-0j00hn`).** Tiles of 8 channels by 4 frames
-  reach 19.1 GMAC/s, 12 by 3 reached 16.5. The fused multiply-add of relaxed SIMD
-  brings another fifth on this machine (25.8 to 21.4 in a bare kernel), but a module
-  that contains it does not load in a browser without it, so it needs a second build.
+- [x] **WEB10 — Kokoro's generator in the browser (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Winograd's scheme for its long convolutions: 8.7 -> 5.0 s
+  for a sentence of 4.4 s on one thread; see HISTORY.
+- [ ] **WEB12 — Relaxed SIMD (P3).** Its fused multiply-add brings another fifth on this
+  machine (25.8 to 21.4 GMAC/s in a bare kernel), but a module that contains it does not
+  load in a browser without it, so it needs a second build.
+- [ ] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (P2).**
+  Transforming them in every call eats most of the gain there. Kept in memory they take 1.6 to
+  2.7 times the packed ones. Then try OpenVoice 2, F5-TTS, dots.tts, RVC, IndexTTS, TADA and the
+  DAC decoders, which read back with `CRISPASR_FAST_CONV=1` first.
 - [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
   failed in Chromium for every transcription, and only Node tested it. Now
   `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.
