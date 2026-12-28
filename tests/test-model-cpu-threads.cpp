@@ -14,10 +14,14 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 namespace {
+// ggml computes with fewer threads while another program takes a core; here the number that was asked for counts.
+const int fixed_threads = setenv("GGML_CPU_TEAM_ADAPT", "0", 1);
+
 struct WorkerProbe {
     std::atomic<int> calls{0};
     std::atomic<int> workers{0};
