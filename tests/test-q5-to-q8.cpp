@@ -1,13 +1,19 @@
 // core/q5_to_q8.h against ggml's own conversions.
 
+#include "core/gguf_loader.h"
+#include "core/parallel_for.h"
 #include "core/q5_to_q8.h"
+#include "ggml-backend.h"
 #include "ggml.h"
+#include "gguf.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <vector>
@@ -18,6 +24,14 @@ std::vector<float> as_f32(ggml_type type, const std::vector<uint8_t>& data, int6
     std::vector<float> values((size_t)n);
     ggml_get_type_traits(type)->to_float(data.data(), values.data(), n);
     return values;
+}
+
+void set_env(const char* name, const char* value) {
+#if defined(_WIN32)
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
 }
 
 } // namespace
@@ -60,4 +74,102 @@ TEST_CASE("Q5 weights as Q8_0", "[unit][q5-to-q8]") {
     }
     CHECK_FALSE(core_q5::is_q5(GGML_TYPE_Q5_K));
     CHECK_FALSE(core_q5::is_q5(GGML_TYPE_Q8_0));
+}
+
+TEST_CASE("The loader packs Q5 matrices as Q8_0 and leaves the others alone", "[unit][q5-to-q8]") {
+    constexpr int64_t width = 256, rows = 64, n_vectors = 5;
+    const char* path = "q5-to-q8-test.gguf";
+    std::mt19937 rng(11);
+    std::normal_distribution<float> normal(0.0f, 0.2f);
+    std::vector<float> weights((size_t)(width * rows)), x((size_t)(width * n_vectors));
+    for (float& v : weights)
+        v = normal(rng);
+    for (float& v : x)
+        v = normal(rng);
+    {
+        ggml_context* ctx = ggml_init({1 << 20, nullptr, false});
+        REQUIRE(ctx);
+        gguf_context* g = gguf_init_empty();
+        const struct {
+            const char* name;
+            ggml_type type;
+        } tensors[] = {{"a.matrix", GGML_TYPE_Q5_0},
+                       {"b.embedding", GGML_TYPE_Q5_0},
+                       {"c.matrix", GGML_TYPE_Q5_1},
+                       {"d.matrix", GGML_TYPE_Q8_0}};
+        for (const auto& t : tensors) {
+            ggml_tensor* m = ggml_new_tensor_2d(ctx, t.type, width, rows);
+            ggml_set_name(m, t.name);
+            ggml_quantize_chunk(t.type, weights.data(), m->data, 0, rows, width, nullptr);
+            gguf_add_tensor(g, m);
+        }
+        REQUIRE(gguf_write_to_file(g, path, false));
+        gguf_free(g);
+        ggml_free(ctx);
+    }
+    ggml_backend_t backend = core_cpu_backend::init();
+    REQUIRE(backend);
+    const bool packs = core_gguf::repack_buft_accepts(GGML_TYPE_Q8_0, width, rows, true) && sizeof(void*) > 4;
+    const char* const names[] = {"a.matrix", "b.embedding", "c.matrix", "d.matrix"};
+    std::vector<float> products[2][2][4]; // [mapped file or not][converted or not][matrix]
+    for (int mapped = 0; mapped < 2; mapped++)
+        for (int converted = 0; converted < 2; converted++) {
+            CAPTURE(mapped, converted, packs);
+            set_env("CRISPASR_GGUF_MMAP", mapped ? "1" : "0");
+            set_env("CRISPASR_Q5_AS_Q8", converted ? "1" : "0");
+            core_gguf::WeightLoad wl;
+            REQUIRE(core_gguf::load_weights_repack(
+                path, backend, [](const char* name, void*) { return std::strstr(name, ".matrix") != nullptr; }, nullptr,
+                "q5-test", wl, nullptr, /*prefer_amx=*/true));
+            const bool q8 = packs && converted;
+            CHECK(wl.tensors["a.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_0));
+            CHECK(wl.tensors["b.embedding"]->type == GGML_TYPE_Q5_0);
+            CHECK(wl.tensors["c.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_1));
+            CHECK(wl.tensors["d.matrix"]->type == GGML_TYPE_Q8_0);
+            for (int i = 0; i < 4; i++) {
+                ggml_context* ctx = ggml_init({1 << 20, nullptr, true});
+                ggml_tensor* in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, n_vectors);
+                ggml_tensor* out = ggml_mul_mat(ctx, wl.tensors[names[i]], in);
+                ggml_cgraph* graph = ggml_new_graph(ctx);
+                ggml_build_forward_expand(graph, out);
+                ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+                REQUIRE(buf);
+                ggml_backend_tensor_set(in, x.data(), 0, ggml_nbytes(in));
+                REQUIRE(ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS);
+                std::vector<float>& product = products[mapped][converted][i];
+                product.resize((size_t)(rows * n_vectors));
+                ggml_backend_tensor_get(out, product.data(), 0, ggml_nbytes(out));
+                ggml_backend_buffer_free(buf);
+                ggml_free(ctx);
+            }
+            core_gguf::free_weights(wl);
+        }
+    for (int i = 0; i < 4; i++) {
+        CAPTURE(names[i]);
+        CHECK(products[0][0][i] == products[1][0][i]); // plain weights copied or mapped
+        CHECK(products[0][1][i] == products[1][1][i]);
+        float largest = 0.0f, worst = 0.0f;
+        for (size_t k = 0; k < products[0][0][i].size(); k++) {
+            largest = std::max(largest, std::fabs(products[0][0][i][k]));
+            worst = std::max(worst, std::fabs(products[0][0][i][k] - products[0][1][i][k]));
+        }
+        CAPTURE(largest, worst);
+        CHECK(largest > 0.1f);
+        CHECK(worst <= (i == 2 ? 0.02f : 1e-3f) * largest); // Q5_1 is rounded again
+    }
+    ggml_backend_free(backend);
+    std::remove(path);
+}
+
+TEST_CASE("OneOpenMPThread restores the number of threads", "[unit][q5-to-q8]") {
+#if defined(_OPENMP)
+    const int before = omp_get_max_threads();
+    {
+        const core_parallel::OneOpenMPThread one;
+        CHECK(omp_get_max_threads() == 1);
+    }
+    CHECK(omp_get_max_threads() == before);
+#else
+    SUCCEED("built without OpenMP");
+#endif
 }

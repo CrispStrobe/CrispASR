@@ -17,7 +17,7 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
 - Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
-  included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
+  included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.
 
 ## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
 

@@ -323,7 +323,7 @@ In this order. Other lanes stay with the sessions that hold them.
   itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
-  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for tiny, small and
   large-v3-turbo; make it the default there if none is slower.
 - [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
   and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on

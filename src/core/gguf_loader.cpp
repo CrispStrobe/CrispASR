@@ -34,6 +34,7 @@
 #include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/parallel_for.h"
+#include "core/q5_to_q8.h"
 
 #if defined(_WIN32)
 #include <io.h>
@@ -1579,8 +1580,10 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
         else
             single_thread.push_back(j);
     }
-    core_parallel::for_each_task((int)single_thread.size(), n_threads,
-                                 [&](int i, int) { convert(single_thread[(size_t)i], 1); });
+    core_parallel::for_each_task((int)single_thread.size(), n_threads, [&](int i, int) {
+        const core_parallel::OneOpenMPThread one;
+        convert(single_thread[(size_t)i], 1);
+    });
     for (const Job& j : jobs)
         *j.slot = j.copy;
     return (int)jobs.size();
@@ -1602,14 +1605,18 @@ void Q8Copies::convert(const std::vector<ggml_tensor**>& slots, const ggml_tenso
         fprintf(stderr, "%s: %d matrices converted to Q8_0\n", model_tag, n);
 }
 
-// Threads that pack tensors side by side. AMX shares out every tensor itself; browsers create threads only in advance.
+// Threads that pack tensors side by side. AMX shares out every tensor itself, unless OneOpenMPThread keeps it from that;
+// browsers create threads only in advance.
 static int packing_threads(ggml_backend_buffer_type_t buft) {
 #if defined(__EMSCRIPTEN__)
     (void)buft;
     return 1;
 #else
+#if !defined(_OPENMP)
     if (std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0)
         return 1;
+#endif
+    (void)buft;
     return std::max(1, std::min(8, (int)std::thread::hardware_concurrency()));
 #endif
 }
@@ -1659,6 +1666,8 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
     // allocation.
     std::vector<ggml_tensor*> rep_tensors, def_tensors;
     size_t rep_size = 0, def_size = 0;
+    int n_from_q5 = 0;
+    const bool q5_as_q8 = core_q5::convert_on_load();
     std::map<std::tuple<int, int64_t, int64_t>, bool> accept_cache;
     for (ggml_tensor* t = ggml_get_first_tensor(out.ctx); t; t = ggml_get_next_tensor(out.ctx, t)) {
         const char* tname = ggml_get_name(t);
@@ -1666,11 +1675,23 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         const bool matmul_only = (t->flags & GGML_TENSOR_FLAG_WEIGHT_MATMUL_ONLY) != 0;
         bool to_repack = false;
         if (ggml_n_dims(t) == 2 && matmul_only) {
-            const auto key = std::make_tuple((int)t->type, t->ne[0], t->ne[1]);
-            auto it = accept_cache.find(key);
-            if (it == accept_cache.end())
-                it = accept_cache.emplace(key, buft_accepts(rbuft, t->type, t->ne[0], t->ne[1])).first;
-            to_repack = it->second;
+            auto accepts = [&](ggml_type type) {
+                const auto key = std::make_tuple((int)type, t->ne[0], t->ne[1]);
+                auto it = accept_cache.find(key);
+                if (it == accept_cache.end())
+                    it = accept_cache.emplace(key, buft_accepts(rbuft, type, t->ne[0], t->ne[1])).first;
+                return it->second;
+            };
+            to_repack = accepts(t->type);
+            // ggml has no packed kernels for Q5_0 and Q5_1: see core/q5_to_q8.h. Only the file says now what its bytes are.
+            if (!to_repack && q5_as_q8 && core_q5::is_q5(t->type) && accepts(GGML_TYPE_Q8_0)) {
+                to_repack = true;
+                n_from_q5++;
+                t->type = GGML_TYPE_Q8_0;
+                t->nb[0] = ggml_type_size(t->type);
+                t->nb[1] = ggml_row_size(t->type, t->ne[0]);
+                t->nb[2] = t->nb[3] = t->nb[1] * t->ne[1];
+            }
         }
         if (to_repack) {
             rep_tensors.push_back(t);
@@ -1767,6 +1788,17 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
         return v;
     }();
 
+    auto set_tensor = [](ggml_tensor* t, ggml_type file_type, const void* data, std::vector<uint8_t>& q8) {
+        if (file_type == t->type) {
+            ggml_backend_tensor_set(t, data, 0, ggml_nbytes(t));
+            return;
+        }
+        if (q8.size() < ggml_nbytes(t))
+            q8.resize(ggml_nbytes(t));
+        core_q5::to_q8_0(file_type, data, q8.data(), t->ne[0], t->ne[1], /*n_threads=*/1);
+        ggml_backend_tensor_set(t, q8.data(), 0, ggml_nbytes(t));
+    };
+
     // Copy. Every tensor goes through ggml_backend_tensor_set, which is a
     // memcpy for the default partition and the repack rewrite for the other.
     // There is no zero-copy variant of that second one — see the header.
@@ -1779,13 +1811,13 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
             gguf_free(gctx);
             return false;
         }
-        std::vector<uint8_t> tbuf;
+        std::vector<uint8_t> tbuf, q8;
         for (ggml_tensor* t : to_copy) {
             const int64_t tid = gguf_find_tensor(gctx, ggml_get_name(t));
             if (tid < 0)
                 continue;
             const size_t off = gguf_get_tensor_offset(gctx, tid);
-            const size_t nbytes = ggml_nbytes(t);
+            const size_t nbytes = gguf_get_tensor_size(gctx, tid);
             if (tbuf.size() < nbytes)
                 tbuf.resize(nbytes);
 #if defined(_WIN32)
@@ -1797,13 +1829,14 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
 #endif
             if (fread(tbuf.data(), 1, nbytes, fp) != nbytes)
                 break;
-            ggml_backend_tensor_set(t, tbuf.data(), 0, nbytes);
+            set_tensor(t, gguf_get_tensor_type(gctx, tid), tbuf.data(), q8);
         }
         fclose(fp);
     } else {
         struct Job {
             ggml_tensor* tensor;
-            size_t offset; // in the file
+            ggml_type type; // in the file, like the next two
+            size_t offset, nbytes;
         };
         std::vector<Job> jobs;
         for (ggml_tensor* t : to_copy) {
@@ -1811,7 +1844,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
             if (tid < 0)
                 continue;
             const size_t off = gguf_get_tensor_offset(gctx, tid);
-            const size_t nbytes = ggml_nbytes(t);
+            const size_t nbytes = gguf_get_tensor_size(gctx, tid);
             // Same overflow-safe bounds check as the split mmap path.
             if (data_off > mf.size || off > mf.size - data_off || nbytes > mf.size - data_off - off) {
                 fprintf(stderr,
@@ -1822,13 +1855,15 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                 gguf_free(gctx);
                 return false;
             }
-            jobs.push_back({t, data_off + off});
+            jobs.push_back({t, gguf_get_tensor_type(gctx, tid), data_off + off, nbytes});
         }
-        core_parallel::for_each_task((int)jobs.size(), packing_threads(rbuft), [&](int i, int) {
+        const int side_by_side = packing_threads(rbuft);
+        std::vector<std::vector<uint8_t>> q8((size_t)side_by_side);
+        core_parallel::for_each_task((int)jobs.size(), side_by_side, [&](int i, int slot) {
             const Job& job = jobs[(size_t)i];
-            const size_t nbytes = ggml_nbytes(job.tensor);
-            ggml_backend_tensor_set(job.tensor, (const char*)mf.base + job.offset, 0, nbytes);
-            mf.drop_pages(job.offset, nbytes);
+            const core_parallel::OneOpenMPThread one;
+            set_tensor(job.tensor, job.type, (const char*)mf.base + job.offset, q8[(size_t)slot]);
+            mf.drop_pages(job.offset, job.nbytes);
         });
     }
 
@@ -1839,6 +1874,8 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
     fprintf(stderr, "%s: extra buffer type '%s': %zu MiB (%zu tensors) repacked, %zu MiB (%zu tensors) default\n", tag,
             ggml_backend_buft_name(rbuft), rep_size / 1048576, rep_tensors.size(), def_size / 1048576,
             def_tensors.size());
+    if (n_from_q5 > 0)
+        fprintf(stderr, "%s: %d Q5 matrices converted to Q8_0\n", tag, n_from_q5);
 
     gguf_free(gctx);
     return true;
