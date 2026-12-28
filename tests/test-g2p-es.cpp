@@ -146,3 +146,11 @@ TEST_CASE("es: a quoted word is looked up without its quotes", "[g2p_es][unit][p
     const std::string bare = g2p_es::text_to_ipa(ctx, "ab");
     CHECK(quoted == bare);
 }
+
+TEST_CASE("g2p-es: capitals are spelled when they are no word", "[g2p_es][lts]") {
+    g2p_es::context ctx;
+    REQUIRE(g2p_es::text_to_ipa(ctx, "la UE").find("ˌuˈe") != std::string::npos);
+    REQUIRE(g2p_es::text_to_ipa(ctx, "su DNI").find("dˌeˌɛneˈi") != std::string::npos);
+    REQUIRE(g2p_es::text_to_ipa(ctx, "la OTAN") == g2p_es::text_to_ipa(ctx, "la otan"));
+    REQUIRE(g2p_es::text_to_ipa(ctx, "el IVA") == g2p_es::text_to_ipa(ctx, "el iva"));
+}

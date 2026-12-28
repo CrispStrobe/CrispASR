@@ -55,3 +55,35 @@ TEST_CASE("written text: markup, slashes, brackets", "[unit][written-text]") {
     REQUIRE(commas_only("(Yes) the word(s), [he] said") == "Yes, the words, he, said");
     REQUIRE(commas_only("tea, (black) or bread/cakes") == "tea, black, or bread, cakes");
 }
+
+TEST_CASE("written text: symbols as words", "[unit][written-text]") {
+    using core_symbols::read;
+    REQUIRE(read("coffee & tea, R&D", "en-us") == "coffee and tea, R and D");
+    REQUIRE(read("Kaffee & Tee, F&E", "de") == "Kaffee und Tee, F und E");
+    REQUIRE(read("caf\xc3\xa9 & th\xc3\xa9", "fr") == "caf\xc3\xa9 et th\xc3\xa9");
+    REQUIRE(read("pan & hielo & iglesia & hijo", "es") == "pan y hielo e iglesia e hijo");
+
+    REQUIRE(read("30\xc2\xb0" "C, 1 \xc2\xb0" "C, 21\xc2\xb0, 90 \xc2\xb0" "F.", "en") ==
+            "30 degrees Celsius, 1 degree Celsius, 21 degrees, 90 degrees Fahrenheit.");
+    REQUIRE(read("-5 \xe2\x84\x83 in", "de") == "-5 Grad Celsius in");
+    REQUIRE(read("48\xc2\xb0 Cold", "en") == "48 degrees Cold");
+    REQUIRE(read("n\xc2\xb0 5", "fr") == "n\xc2\xb0 5"); // "num\xc3\xa9ro"
+
+    REQUIRE(read("Mail info@example.com. Bye", "en") == "Mail info at example dot com. Bye");
+    REQUIRE(read("See www.example.com, e.g. 3.5", "en") == "See www dot example dot com, e.g. 3.5");
+    REQUIRE(read("@home", "en") == "at home");
+
+    REQUIRE(read("*very* `good` 2 * 3", "en") == "very good 2 * 3");
+    REQUIRE(read("\xd0\xb0 & \xd0\xb1", "ru") == "\xd0\xb0 & \xd0\xb1"); // no table
+    REQUIRE(read("", "en").empty());
+}
+
+TEST_CASE("written text: short forms", "[unit][written-text]") {
+    using core_symbols::read;
+    REQUIRE(read("Dr. Meier, z. B. Nr. 5 usw.", "de") == "Doktor Meier, zum Beispiel Nummer 5 und so weiter.");
+    REQUIRE(read("Tee usw. Danach 5 Mio. Euro bzw. mehr", "de") ==
+            "Tee und so weiter. Danach 5 Millionen Euro beziehungsweise mehr");
+    REQUIRE(read("Anr. 5, HDr. X", "de") == "Anr. 5, HDr. X");
+    REQUIRE(read("Mme Curie et Dr Roux, etc.", "fr") == "Madame Curie et Docteur Roux, et cetera.");
+    REQUIRE(read("En EE. UU. vive el Sr. Paz", "es") == "En Estados Unidos vive el se\xc3\xb1or Paz");
+}

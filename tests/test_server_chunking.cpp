@@ -62,6 +62,7 @@ TEST_CASE("splitter keeps abbreviations, initials and ordinals inside the senten
     auto en = crispasr_tts_split_sentences("Mr. Smith said hi.");
     REQUIRE(en.size() == 1);
     REQUIRE(en[0] == "Mr. Smith said hi.");
+    REQUIRE(crispasr_tts_split_sentences("Vive en EE. UU. con la Sra. Paz.").size() == 1);
     auto de = crispasr_tts_split_sentences("Am 3. Oktober kam Dr. Müller z. B. nach Berlin. Er blieb! Was nun?");
     REQUIRE(de.size() == 3);
     REQUIRE(de[0] == "Am 3. Oktober kam Dr. Müller z. B. nach Berlin.");

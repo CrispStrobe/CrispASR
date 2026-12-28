@@ -2600,11 +2600,9 @@ void tada_set_noise_temp(struct tada_context* ctx, float temp) {
 
 // The original's normalization. Before it, symbols it would leave to the model, which speaks nonsense for them.
 static std::string tada_normalize_text(const tada_context* ctx, const char* text) {
-    std::string t = core_written_text::split_slashes(core_written_text::without_markup(text ? text : ""));
     // The 1B model is English. The 3B one speaks ten languages, and which one is not known here.
-    if (ctx->hp.d_model == 2048)
-        t = core_written_text::replace_ampersand(t, "and");
-    return core_tada::normalize_text(t);
+    const std::string t = core_symbols::read(text ? text : "", ctx->hp.d_model == 2048 ? "en" : "");
+    return core_tada::normalize_text(core_written_text::split_slashes(t));
 }
 
 static void tada_build_input_ids_for_text(tada_context* ctx, const char* text, std::vector<int32_t>& full_ids,

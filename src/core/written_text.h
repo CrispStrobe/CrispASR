@@ -9,6 +9,7 @@
 #include "core/g2p_alnum.h"
 #include "core/num2words_de.h"
 #include "core/num2words_en.h"
+#include "core/spoken_symbols.h"
 #include "core/unicode_categ.h"
 
 #include <cstdint>
@@ -52,32 +53,6 @@ inline bool is_german(const std::string& lang) {
     return lang.compare(0, 2, "de") == 0;
 }
 
-// Without the marks of *emphasis* and `code`. No model has a sound for them, and some speak nonsense instead.
-inline std::string without_markup(const std::string& text) {
-    std::string out;
-    for (const char c : text)
-        if (c != '*' && c != '`')
-            out += c;
-    return out;
-}
-
-// "&" as a word of its own.
-inline std::string replace_ampersand(const std::string& text, const std::string& word) {
-    std::string out;
-    for (size_t i = 0; i < text.size(); i++) {
-        if (text[i] != '&') {
-            out += text[i];
-            continue;
-        }
-        if (!out.empty() && out.back() != ' ')
-            out += ' ';
-        out += word;
-        if (i + 1 < text.size() && text[i + 1] != ' ')
-            out += ' ';
-    }
-    return out;
-}
-
 // "bread/cakes" as "bread, cakes" and "and/or" as "and or". Only between words of two or more letters, so not
 // in 1/2, km/h or an address.
 inline std::string split_slashes(const std::string& text) {
@@ -98,7 +73,7 @@ inline std::string split_slashes(const std::string& text) {
 
 // Plain punctuation and single spaces, no markup. A character of `keep` stays as it is.
 inline std::string plain_punctuation(const std::string& input, const std::string& keep = "") {
-    const std::string text = without_markup(input);
+    const std::string text = core_symbols::without_markup(input);
     std::string plain;
     plain.reserve(text.size());
     auto add = [&](const std::string& s) {
@@ -158,11 +133,11 @@ inline std::string read_times(const std::string& text, bool german) {
     return out;
 }
 
-// plain_punctuation() and numbers as words, "&" as "and" or "und". lang: "de..." for German, anything
+// plain_punctuation() and numbers as words, "&", "@" and degrees too. lang: "de..." for German, anything
 // else is English.
 inline std::string read_out(const std::string& text, const std::string& lang, const std::string& keep = "") {
     const bool german = is_german(lang);
-    std::string words = replace_ampersand(text, german ? "und" : "and");
+    std::string words = core_symbols::read(text, german ? "de" : "en");
     words = read_times(plain_punctuation(words, keep), german);
     words = core_g2p_alnum::split_letters_digits(words); // "MP3" as "MP three"
     return german ? core_num2words_de::expand(words) : core_num2words_en::expand(words);

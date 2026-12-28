@@ -391,3 +391,14 @@ TEST_CASE("de: a single letter is read by its name, digits after it are kept", "
     CHECK(d4.size() > std::string("dˈeː ").size());
     CHECK(g2p_de::text_to_ipa(ctx, "f3").rfind("ˈɛf ", 0) == 0);
 }
+
+TEST_CASE("g2p-de: capitals are spelled when they are no word", "[g2p_de][lts]") {
+    g2p_de::context ctx;
+    REQUIRE(g2p_de::text_to_ipa(ctx, "Die EU") == g2p_de::text_to_ipa(ctx, "die") + " ˌeːˈuː");
+    REQUIRE(g2p_de::text_to_ipa(ctx, "der BMW").find("bˌeːˌɛmvˈeː") != std::string::npos);
+    REQUIRE(g2p_de::text_to_ipa(ctx, "zwei PCs").find("pˌeːtsˈeːs") != std::string::npos);
+    REQUIRE(g2p_de::text_to_ipa(ctx, "die NATO") == g2p_de::text_to_ipa(ctx, "die Nato")); // a word
+    REQUIRE(g2p_de::text_to_ipa(ctx, "das war GUT") == g2p_de::text_to_ipa(ctx, "das war gut"));
+    REQUIRE(g2p_de::text_to_ipa(ctx, "DIE EU TAGT") == g2p_de::text_to_ipa(ctx, "die eu tagt")); // all capitals
+    REQUIRE(g2p_de::text_to_ipa(ctx, "USA") == "ˌuːˌɛsˈɑː");
+}

@@ -131,6 +131,26 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — "EU", "BMW", "Dr.", "&" and "30 °C" in German, French and Spanish speech
+
+Kokoro, KittenTTS and Zonos use built-in pronunciation rules. They dropped "&", "@" and "°C" in every language ("coffee &
+tea" was "coffee tea"), and in German, French and Spanish they looked abbreviations up in lower case: "EU" was "oi",
+"SNCF" a string of consonants.
+
+- `core/g2p_letters.h` spells capitals as espeak-ng does, whose phonemes these voices were trained with: up to three
+  letters, or longer if nobody could say them. 18 of 20 abbreviations in ten German sentences are espeak's phonemes to the
+  symbol; "UNO" and "TÜV" are words here. Text all in capitals is read as before.
+- `core/spoken_symbols.h` reads "&", "@", degrees and the dots of an address as words in English, German, French and
+  Spanish, and short forms such as "Dr.", "z. B.", "bzw.", "Mme" and "EE. UU.", which espeak-ng spells. The models that use
+  `core/written_text.h` get them too. The sentence splitter no longer cuts after "EE.", "Sra." or "Ud.".
+- Piper no longer says "asterisk" for `*emphasis*`.
+- Read back with Qwen3-ASR: "La SNCF et la RATP sont en grève" and "La OTAN y la UE negocian" are right now. The German
+  Kokoro voice stays hard to understand at such names, with espeak-ng's phonemes too.
+- 15 of 150 German FLEURS sentences get other phonemes, all for such a word (USA, CEO, KI, "Dr."). The usual check texts
+  get the same ones, and 15 pairs of model and language read back as before: 0 to 5 % errors, the German voices of Piper 8 %
+  and Kokoro 17 % (builds of 26 December: 9 and 15 %).
+- Not done: Russian, and Roman numerals. Zonos was not read back.
+
 ## 2026-12-28 — CSM, Parler and TADA no longer babble over brackets, asterisks, slashes and "&"
 
 Symbols of ordinary written text for which these models speak nonsense: CSM said "sugar, shed brown sugar, ghen, and tea"

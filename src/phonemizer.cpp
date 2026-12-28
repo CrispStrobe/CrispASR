@@ -2,6 +2,7 @@
 
 #include "phonemizer.h"
 #include "espeak_dlopen.h"
+#include "core/spoken_symbols.h"
 #include "core/subprocess.h"
 #include "core/g2p_en.h"
 #include "core/g2p_inflect.h" // #316: pronounce regular inflections from their stems
@@ -394,7 +395,7 @@ bool phonemize_misaki_en(const std::string& lang, const std::string& text, std::
         ensure_misaki_lexicon_loaded();
         if (!g_g2p_misaki_ctx.espeak_ipa.loaded)
             return false;
-        out = g2p_en::text_to_ipa(g_g2p_misaki_ctx, text);
+        out = g2p_en::text_to_ipa(g_g2p_misaki_ctx, core_symbols::read(text, "en"));
     }
     return !out.empty();
 }
@@ -411,7 +412,7 @@ static bool builtin_en_with_style(const std::string& lang, const std::string& te
         ensure_cmudict_loaded();
         ensure_neural_g2p_loaded();
     }
-    out = g2p_en::text_to_ipa(g_g2p_ctx, text, st);
+    out = g2p_en::text_to_ipa(g_g2p_ctx, core_symbols::read(text, "en"), st);
     return !out.empty();
 }
 
@@ -463,7 +464,7 @@ bool phonemize_builtin_de(const std::string& lang, const std::string& text, std:
         return !(v && *v && std::strcmp(v, "0") == 0);
     }();
     g_g2p_de_ctx.unstress_function_words = de_unstress;
-    out = g2p_de::text_to_ipa(g_g2p_de_ctx, text);
+    out = g2p_de::text_to_ipa(g_g2p_de_ctx, core_symbols::read(text, "de"));
     return !out.empty();
 }
 
@@ -490,7 +491,7 @@ bool phonemize_builtin_fr(const std::string& lang, const std::string& text, std:
         ensure_fr_dict_loaded();
     }
     g_g2p_fr_ctx.emit_punctuation = tts_punctuation;
-    out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, text);
+    out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, core_symbols::read(text, "fr"));
     return !out.empty();
 }
 
@@ -517,7 +518,7 @@ bool phonemize_builtin_es(const std::string& lang, const std::string& text, std:
         ensure_es_dict_loaded();
     }
     g_g2p_es_ctx.emit_punctuation = tts_punctuation;
-    out = g2p_es::text_to_ipa(g_g2p_es_ctx, text);
+    out = g2p_es::text_to_ipa(g_g2p_es_ctx, core_symbols::read(text, "es"));
     return !out.empty();
 }
 

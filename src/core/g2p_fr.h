@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "core/g2p_letters.h"
 #include "core/num2words_fr.h" // #316: spell digits out before phonemizing
 #include "core/g2p_alnum.h"
 
@@ -560,15 +561,15 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     return tokens;
 }
 
-inline std::string word_to_ipa(const context& ctx, const std::string& word) {
-    std::string lower;
-    for (size_t i = 0; i < word.size(); i++) {
-        unsigned char c = (unsigned char)word[i];
+inline std::string to_lower_ascii(std::string word) {
+    for (char& c : word)
         if (c >= 'A' && c <= 'Z')
-            lower += (char)(c + 32);
-        else
-            lower += word[i];
-    }
+            c = (char)(c + 32);
+    return word;
+}
+
+inline std::string word_to_ipa(const context& ctx, const std::string& word) {
+    const std::string lower = to_lower_ascii(word);
     if (ctx.dict.loaded) {
         auto it = ctx.dict.entries.find(lower);
         if (it != ctx.dict.entries.end())
@@ -590,7 +591,9 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     // TTS vocabulary here.
     std::string ipa;
     bool pending_space = false;
-    for (const auto& w : words) {
+    const bool capitals = core_g2p_letters::applies(text);
+    for (size_t n = 0; n < words.size(); n++) {
+        const std::string& w = words[n];
         const bool punct = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
         if (punct && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
             if (!ipa.empty())
@@ -602,7 +605,17 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
             pending_space = true;
             continue;
         }
-        const std::string ph = word_to_ipa(ctx, w);
+        // "SNCF", "UE": letter by letter; the s of a plural is silent
+        std::string ph;
+        // "C'est" is not the letter C.
+        if (capitals && !(w.size() == 1 && n + 1 < words.size() && words[n + 1] == "'")) {
+            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_ascii(w)) > 0;
+            const size_t len = core_g2p_letters::spelled_length(w, "fr", known);
+            if (len > 0)
+                ph = core_g2p_letters::spell(w.substr(0, len), "fr");
+        }
+        if (ph.empty())
+            ph = word_to_ipa(ctx, w);
         if (ph.empty())
             continue;
         if (!ipa.empty() && (pending_space || ipa.back() != ' '))
