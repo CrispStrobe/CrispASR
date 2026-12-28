@@ -1,3 +1,17 @@
+## 2026-12-28 — ggml on x86 takes numbers below 1.2e-38 for zero: CosyVoice 3 a quarter faster
+
+The probabilities of a sharp softmax reach below the smallest normal number, and an x86 CPU needs over a hundred cycles for
+each operation with such a denormal number. ggml's threads now set the CPU to zero for them (FTZ and DAZ) while they compute a graph, and
+the caller's thread gets its own mode back. `GGML_CPU_DENORMALS=1` keeps the old behaviour. ARM is unchanged.
+
+Whole program, 4 vCPUs with AVX-512, medians of runs in turns:
+
+| Model | before | after | output |
+|---|---:|---:|---|
+| CosyVoice 3 (Q4_K, flow Q8_0), 6 pairs | 4.5–5.1 s | 3.7–3.8 s | same samples |
+| Qwen3-TTS 0.6B, OuteTTS 1B | 3.0 and 12.3 s | 3.0 and 11.9 s (noise) | same samples |
+| Qwen3-ASR 1.7B, Cohere Transcribe 2 Nano, 30 s of audio | 6.6 and 0.95 s | 6.4 and 0.89 s (noise) | same text |
+
 ## 2026-12-27 — Orpheus samples like the original; MioTTS and MOSS-TTS read only the speech rows
 
 - The original package of Orpheus samples with temperature 0.6, top-p 0.8 and a repetition penalty of 1.3, and its
