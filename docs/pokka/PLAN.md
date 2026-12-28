@@ -36,8 +36,9 @@ and CPU alike (the known Q8 vocoder tail). GPU and CPU audio are not bit-identic
 rounding; F16 correlation 0.55-0.9999, Q8_0 lower, frame counts +-3), but whisper gives the same transcript and
 CER on both devices in 28 of 28 pairs (en de fr es ru zh). First GPU call of a process ~7 s (CUDA start-up).
 
-Open: Mini stage diff on GPU (its reference dump stopped on the dumper's own streaming-vs-offline vocoder check,
-1.29e-4 over its threshold, before CrispASR ran); Vulkan / Metal timings.
+Mini stage diff on GPU (2026-12-28, Colab T4, tools/colab/pokka_mini_stage_diff.py on c687bb0c9; dumper vocoder
+self-check 1.29e-4 under a 1e-3 bound): F16 52/52 on GPU and CPU; Q8_0 46/52 on both (the known Q8 vocoder tail:
+vocos_block_8/9, final norm, head, audio). Open: Vulkan / Metal timings.
 
 ### Integration (stage-1 scaffolding)
 
