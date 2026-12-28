@@ -18,16 +18,31 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — SpeechT5 skips fewer words
+
+SpeechT5's decoder at times looks ten or more letters ahead in the text and leaves out what is between: "until late in
+the evening" becomes "until late evening". The original code and weights lose words there too, in 8 of 8 takes.
+
+- Five of its 72 heads that look at the text follow it letter by letter. What they look at is now the place in the text,
+  and letters more than four ahead of it score lower, by one for each letter, from the third of six layers on
+  (`core/speecht5_text_follow.h`). `CRISPASR_SPEECHT5_FOLLOW_TEXT=0` gives the audio from before, to the sample.
+- Read back with Qwen3-ASR: 10 errors instead of 31 in 880 words (six texts, eight seeds), which also served to choose
+  the four and the one; the first 20 of 55 FLEURS sentences too, 12 instead of 25 in 392 words. In the 35 others, 26
+  instead of 37 in 712.
+- A hard limit had 1 error in 440 words of the six texts, but got stuck in some FLEURS sentences: 23 errors, not 25.
+- The time is the same, 0.12 s for a second of speech on 4 vCPUs. The German model is as hard to understand as before.
+- "leave" is missing in 4 of 10 takes of one sentence. The original loses it as often (32 takes each).
+
 ## 2026-12-28 — TADA: the last word of a sentence is no longer lost
 
 TADA draws the length of every word from noise. In 4 of 16 takes of one sentence ("… in a small garden behind the
-house.", 1B, Q4_K and F16) the last word got a single frame of 20 ms and was not heard.
+house.", 1B, Q4_K and F16) the last word got a single frame of 20 ms. The three with Q4_K were read back, without it.
 
 - Drawing the length again does not help: eight draws gave one frame each time. The talker already took the sentence for
   finished, because of how the words before it came out.
 - The loop now goes back two words, then four, six and eight, and says them again. Takes without such a word are the
   same to the sample. `CRISPASR_TADA_REDRAW=0` turns it off.
-- Read back with Qwen3-ASR, 1B Q4_K: that sentence is complete with all of eight seeds, before with five. Ten sentences
+- Read back with Qwen3-ASR, 1B Q4_K: that sentence is complete with all of eight seeds, before with five. Six texts
   with three seeds have 4 errors in 330 words, before 6. The 3B model runs the same code and was not read back.
 
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory

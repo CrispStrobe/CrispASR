@@ -99,14 +99,21 @@ struct DecoderKvViews {
 
     // One query position q (head_dim, n_heads, 1, B) against K (head_dim, T, heads, B) and transposed V. With fewer
     // K/V heads than query heads, ggml_mul_mat lets each serve n_heads / heads consecutive ones, so nothing is
-    // repeated. Returns (head_dim * n_heads, 1, B).
-    ggml_tensor* attend(ggml_context* g, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v_t) const {
+    // repeated. `bias` (T) is added to the scores of every head; `weights` receives the softmax
+    // (T, 1, n_heads, B). Returns (head_dim * n_heads, 1, B).
+    ggml_tensor* attend(ggml_context* g, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v_t, ggml_tensor* bias = nullptr,
+                        ggml_tensor** weights = nullptr) const {
         const int64_t hd = q->ne[0], n_heads = q->ne[1], B = q->ne[3];
         GGML_ASSERT(q->ne[2] == 1);
         ggml_tensor* kq = ggml_mul_mat(g, k, ggml_reshape_4d(g, q, hd, 1, n_heads, B));
         if (scale != 1.0f)
             kq = ggml_scale(g, kq, scale);
-        ggml_tensor* out = ggml_mul_mat(g, v_t, ggml_soft_max(g, kq));
+        if (bias)
+            kq = ggml_add(g, kq, bias);
+        ggml_tensor* w = ggml_soft_max(g, kq);
+        if (weights)
+            *weights = w;
+        ggml_tensor* out = ggml_mul_mat(g, v_t, w);
         return ggml_reshape_3d(g, out, hd * n_heads, 1, B);
     }
 
@@ -125,8 +132,9 @@ struct DecoderKvViews {
                       ggml_view_4d(g, cv, pos + 1, hd, n_kv, B, cv->nb[1], cv->nb[2], cv->nb[3], 0));
     }
 
-    ggml_tensor* cross_attend(ggml_context* g, int l, ggml_tensor* q) const {
-        return attend(g, q, cross_k[l], cross_v[l]);
+    ggml_tensor* cross_attend(ggml_context* g, int l, ggml_tensor* q, ggml_tensor* bias = nullptr,
+                              ggml_tensor** weights = nullptr) const {
+        return attend(g, q, cross_k[l], cross_v[l], bias, weights);
     }
 
     // Call before adding the step's outputs to the graph: in layer order, every write lands ahead of its reads.

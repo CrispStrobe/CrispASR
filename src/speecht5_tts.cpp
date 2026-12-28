@@ -29,6 +29,7 @@
 #include "core/attention.h"
 #include "core/crispasr_env.h"
 #include "core/decoder_kv_views.h"
+#include "core/speecht5_text_follow.h"
 #include "core/speecht5_text.h"
 
 #include "ggml-backend.h"
@@ -243,6 +244,8 @@ struct speecht5_tts_context {
 
     // Both decoder caches for the in-place path (core/decoder_kv_views.h).
     core_attn::DecoderKvViews kv_views;
+    // Place in the text while decoding, -1 when the attention is left alone (core/speecht5_text_follow.h).
+    int text_pos = -1;
     bool use_views = false;
 
     ~speecht5_tts_context() {
@@ -756,6 +759,15 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
     // in-graph, concatenated. After compute, we read back the current K/V values
     // from named output tensors.
 
+    const bool follow = ctx->text_pos >= 0;
+    ggml_tensor* text_limit = nullptr;
+    if (follow) {
+        text_limit = ggml_new_tensor_1d(gc, GGML_TYPE_F32, T_enc);
+        ggml_set_name(text_limit, "text_limit");
+        ggml_set_input(text_limit);
+    }
+    std::vector<ggml_tensor*> cross_weights(hp.decoder_layers, nullptr);
+
     struct layer_kv_tensors {
         ggml_tensor* past_k_input; // (hidden_size, dec_step) or null if step 0
         ggml_tensor* past_v_input;
@@ -898,8 +910,10 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
         cq = ggml_scale(gc, cq, 1.0f / sqrtf((float)hp.head_dim()));
 
         ggml_tensor* cross_out;
+        ggml_tensor* bias = i >= speecht5_text_follow::k_first_layer ? text_limit : nullptr;
         if (ctx->use_views) {
-            cross_out = ctx->kv_views.cross_attend(gc, i, ggml_reshape_4d(gc, cq, hd, n_heads, 1, 1));
+            cross_out =
+                ctx->kv_views.cross_attend(gc, i, ggml_reshape_4d(gc, cq, hd, n_heads, 1, 1), bias, &cross_weights[i]);
             cross_out = ggml_reshape_2d(gc, cross_out, hp.hidden_size, 1);
         } else {
             // K, V: pre-computed device tensors — no per-step matmul needed
@@ -924,7 +938,10 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
             cv_mh = ggml_cont(gc, ggml_permute(gc, cv_mh, 0, 2, 1, 3)); // (hd, T_enc, n_heads)
 
             ggml_tensor* cross_attn_w = ggml_mul_mat(gc, ck_mh, cq_mh); // (T_enc, 1, n_heads)
+            if (bias)
+                cross_attn_w = ggml_add(gc, cross_attn_w, bias);
             cross_attn_w = ggml_soft_max(gc, cross_attn_w);
+            cross_weights[i] = cross_attn_w;
 
             // Output: cross_attn_w @ V
             // cross_attn_w: (T_enc, 1, n_heads), cv_mh: (hd, T_enc, n_heads)
@@ -936,6 +953,11 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
             cross_out = ggml_cont(gc, ggml_permute(gc, cross_out, 0, 2, 1, 3));
             cross_out = ggml_reshape_2d(gc, cross_out, hp.hidden_size, 1);
         }
+
+        if (follow)
+            for (const auto& head : speecht5_text_follow::k_heads)
+                if (head[0] == i)
+                    ggml_set_output(cross_weights[i]);
 
         // Output projection
         cross_out = ggml_mul_mat(gc, co_w, cross_out);
@@ -1050,7 +1072,21 @@ static decoder_step_result run_decoder_step(speecht5_tts_context* ctx,
         }
     }
 
+    if (follow)
+        mg.set_input(text_limit, speecht5_text_follow::limit(ctx->text_pos, T_enc).data(), T_enc * sizeof(float));
+
     ggml_backend_sched_graph_compute(ctx->sched, gf);
+
+    if (follow) {
+        std::vector<float> sum(T_enc, 0.0f), w(T_enc);
+        for (const auto& head : speecht5_text_follow::k_heads) {
+            ggml_backend_tensor_get(cross_weights[head[0]], w.data(), head[1] * T_enc * sizeof(float),
+                                    T_enc * sizeof(float));
+            for (int j = 0; j < T_enc; j++)
+                sum[j] += w[j];
+        }
+        ctx->text_pos = speecht5_text_follow::advance(ctx->text_pos, sum);
+    }
 
     // ── SPEECHT5_DUMP_DIR: per-step intermediate dumps ──
     {
@@ -1606,6 +1642,13 @@ float* speecht5_tts_synthesize(struct speecht5_tts_context* ctx, const char* tex
 
     // Reset KV cache for this synthesis
     ctx->self_kv_cache.reset(hp.decoder_layers);
+
+    // Not while dumping, which is for comparisons with the original.
+    const char* follow = std::getenv("CRISPASR_SPEECHT5_FOLLOW_TEXT");
+    ctx->text_pos = speecht5_text_follow::supported(hp.decoder_layers, hp.decoder_attention_heads) &&
+                            !(follow && *follow == '0') && !crispasr_env::get("CRISPASR_SPEECHT5_DUMP_DIR")
+                        ? 0
+                        : -1;
 
     // Start with zeros
     std::vector<float> prev_mel(hp.num_mel_bins, 0.0f);
