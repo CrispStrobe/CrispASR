@@ -1561,7 +1561,7 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
                     core_cpu_backend::fp16_to_fp32_row((const ggml_fp16_t*)t->data + r * n, f32.data(), n);
                     src = f32.data();
                 }
-                uint8_t* dst = q8.get() + (size_t)r * row_size;
+                uint8_t* dst = &q8[(size_t)r * row_size];
                 if (simd)
                     simd(src, dst, n);
                 else
