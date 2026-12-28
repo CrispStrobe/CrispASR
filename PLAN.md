@@ -297,8 +297,7 @@ In this order. Other lanes stay with the sessions that hold them.
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
 - [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
-  something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
-  landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
+  something are safe; F5-TTS, T5 and Pocket TTS only claimed in their messages to use a GPU, and no longer do. About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio
@@ -322,9 +321,9 @@ In this order. Other lanes stay with the sessions that hold them.
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
   itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
-- [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
-  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for tiny, small and
-  large-v3-turbo; make it the default there if none is slower.
+- [ ] **CPU09 — Q5 files on Macs without a GPU.** On other CPUs the matrices of Whisper, Cohere Transcribe, Parakeet, Canary, wav2vec2 and Granite Speech become Q8_0 while loading, two to three times as fast
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for Whisper tiny, small and
+  large-v3-turbo and for Parakeet; make it the default there if none is slower.
 - [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
   and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
   them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
