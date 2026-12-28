@@ -52,8 +52,53 @@ inline bool is_german(const std::string& lang) {
     return lang.compare(0, 2, "de") == 0;
 }
 
-// Plain punctuation and single spaces. A character of `keep` stays as it is.
-inline std::string plain_punctuation(const std::string& text, const std::string& keep = "") {
+// Without the marks of *emphasis* and `code`. No model has a sound for them, and some speak nonsense instead.
+inline std::string without_markup(const std::string& text) {
+    std::string out;
+    for (const char c : text)
+        if (c != '*' && c != '`')
+            out += c;
+    return out;
+}
+
+// "&" as a word of its own.
+inline std::string replace_ampersand(const std::string& text, const std::string& word) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] != '&') {
+            out += text[i];
+            continue;
+        }
+        if (!out.empty() && out.back() != ' ')
+            out += ' ';
+        out += word;
+        if (i + 1 < text.size() && text[i + 1] != ' ')
+            out += ' ';
+    }
+    return out;
+}
+
+// "bread/cakes" as "bread, cakes" and "and/or" as "and or". Only between words of two or more letters, so not
+// in 1/2, km/h or an address.
+inline std::string split_slashes(const std::string& text) {
+    auto letter = [&](size_t i) {
+        const unsigned char c = i < text.size() ? (unsigned char)text[i] : 0;
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80;
+    };
+    std::string out;
+    for (size_t i = 0; i < text.size(); i++) {
+        const bool words = text[i] == '/' && i >= 2 && letter(i - 1) && letter(i - 2) && letter(i + 1) && letter(i + 2);
+        if (!words)
+            out += text[i];
+        else
+            out += i >= 3 && text.compare(i - 3, 6, "and/or") == 0 && !letter(i + 3) ? " " : ", ";
+    }
+    return out;
+}
+
+// Plain punctuation and single spaces, no markup. A character of `keep` stays as it is.
+inline std::string plain_punctuation(const std::string& input, const std::string& keep = "") {
+    const std::string text = without_markup(input);
     std::string plain;
     plain.reserve(text.size());
     auto add = [&](const std::string& s) {
@@ -117,21 +162,31 @@ inline std::string read_times(const std::string& text, bool german) {
 // else is English.
 inline std::string read_out(const std::string& text, const std::string& lang, const std::string& keep = "") {
     const bool german = is_german(lang);
-    std::string words;
-    for (char c : text)
-        if (c == '&')
-            words += german ? " und " : " and ";
-        else
-            words += c;
+    std::string words = replace_ampersand(text, german ? "und" : "and");
     words = read_times(plain_punctuation(words, keep), german);
     words = core_g2p_alnum::split_letters_digits(words); // "MP3" as "MP three"
     return german ? core_num2words_de::expand(words) : core_num2words_en::expand(words);
 }
 
-// For a model that speaks nonsense in the place of quotation marks, colons, loose dashes and "...".
-inline std::string commas_only(const std::string& text) {
+// For a model that speaks nonsense in the place of quotation marks, colons, loose dashes, "...", brackets and
+// slashes.
+inline std::string commas_only(const std::string& input) {
+    const std::string text = split_slashes(input);
     std::string out;
     for (size_t i = 0; i < text.size(); i++) {
+        if (std::strchr("([{", text[i])) { // "sugar (brown) and" as "sugar, brown, and", "word(s)" as "words"
+            if (out.size() > 1 && out.back() == ' ' && !std::strchr(",.!?", out[out.size() - 2]))
+                out.insert(out.size() - 1, ",");
+            continue;
+        }
+        if (std::strchr(")]}", text[i])) {
+            const size_t open = text.find_last_of("([{", i);
+            const bool aside = open != std::string::npos && (open == 0 || text[open - 1] == ' ');
+            const bool ends = !out.empty() && std::strchr(",.!?", out.back());
+            if (aside && !ends && i + 1 < text.size() && text[i + 1] == ' ')
+                out += ',';
+            continue;
+        }
         const bool before_space = i + 1 < text.size() && text[i + 1] == ' ';
         if (text[i] == '"')
             continue;

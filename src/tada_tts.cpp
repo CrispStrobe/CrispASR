@@ -12,6 +12,8 @@
 #include "core/ffn.h"
 #include "core/bpe.h"
 #include "core/tada_prompt.h"
+#include "core/tada_text.h"
+#include "core/written_text.h"
 #include "core/tada_word_length.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/sched_prof.h"
@@ -2593,61 +2595,18 @@ void tada_set_noise_temp(struct tada_context* ctx, float temp) {
         ctx->params.noise_temp = temp;
 }
 
-static std::string tada_normalize_text(std::string text) {
-    auto replace_all = [](std::string& s, const std::string& from, const std::string& to) {
-        if (from.empty())
-            return;
-        size_t pos = 0;
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            s.replace(pos, from.size(), to);
-            pos += to.size();
-        }
-    };
-
-    replace_all(text, "; ", ". ");
-    replace_all(text, "\"", "");
-    replace_all(text, ":", ",");
-    replace_all(text, "(", "");
-    replace_all(text, ")", "");
-    replace_all(text, "--", "-");
-    replace_all(text, "-", ", ");
-    replace_all(text, ",,", ",");
-    replace_all(text, " '", " ");
-    replace_all(text, "' ", " ");
-    replace_all(text, "  ", " ");
-
-    std::string no_space_before_punct;
-    no_space_before_punct.reserve(text.size());
-    for (size_t i = 0; i < text.size(); i++) {
-        if (std::isspace((unsigned char)text[i]) && i + 1 < text.size() &&
-            (text[i + 1] == '.' || text[i + 1] == ',' || text[i + 1] == '?' || text[i + 1] == '!')) {
-            continue;
-        }
-        no_space_before_punct.push_back(text[i]);
-    }
-    text.swap(no_space_before_punct);
-
-    for (char& ch : text)
-        ch = (char)std::tolower((unsigned char)ch);
-
-    bool cap_next = true;
-    for (size_t i = 0; i < text.size(); i++) {
-        unsigned char ch = (unsigned char)text[i];
-        if (cap_next && std::isalnum(ch)) {
-            text[i] = (char)std::toupper(ch);
-            cap_next = false;
-        }
-        if ((text[i] == '.' || text[i] == '!' || text[i] == '?') && i + 1 < text.size() &&
-            std::isspace((unsigned char)text[i + 1])) {
-            cap_next = true;
-        }
-    }
-    return text;
+// The original's normalization. Before it, symbols it would leave to the model, which speaks nonsense for them.
+static std::string tada_normalize_text(const tada_context* ctx, const char* text) {
+    std::string t = core_written_text::split_slashes(core_written_text::without_markup(text ? text : ""));
+    // The 1B model is English. The 3B one speaks ten languages, and which one is not known here.
+    if (ctx->hp.d_model == 2048)
+        t = core_written_text::replace_ampersand(t, "and");
+    return core_tada::normalize_text(t);
 }
 
 static void tada_build_input_ids_for_text(tada_context* ctx, const char* text, std::vector<int32_t>& full_ids,
                                           std::vector<int32_t>* text_ids_out = nullptr) {
-    std::vector<int32_t> text_ids = tokenize(ctx, tada_normalize_text(std::string(text ? text : "")));
+    std::vector<int32_t> text_ids = tokenize(ctx, tada_normalize_text(ctx, text));
     auto lookup = [&](const char* name, int32_t fallback) -> int32_t {
         auto it = ctx->vocab.token_to_id.find(name);
         return (it != ctx->vocab.token_to_id.end()) ? it->second : fallback;
@@ -2814,7 +2773,7 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     tada_bench_stage _bs_synth("synthesize");
 
     // ── Tokenize ──
-    std::string norm_text = tada_normalize_text(std::string(text));
+    std::string norm_text = tada_normalize_text(ctx, text);
     std::vector<int32_t> text_ids = tokenize(ctx, norm_text);
     if (text_ids.empty()) {
         fprintf(stderr, "tada: empty tokenization\n");
@@ -2856,8 +2815,11 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     const char* prompt_text_env = crispasr_env::get("CRISPASR_TADA_PROMPT_TEXT");
     const std::string prompt_text = prompt_text_env ? prompt_text_env : ctx->prompt_text;
     if (!prompt_text.empty()) {
-        prompt_text_ids = core_tada::prompt_text_ids(ctx->vocab.token_to_id, ctx->vocab.merge_rank,
-                                                     tada_normalize_text(prompt_text), ctx->n_prompt);
+        for (const bool typographic : {true, false})
+            if (prompt_text_ids.empty())
+                prompt_text_ids =
+                    core_tada::prompt_text_ids(ctx->vocab.token_to_id, ctx->vocab.merge_rank,
+                                               core_tada::normalize_text(prompt_text, typographic), ctx->n_prompt);
         if (prompt_text_ids.empty())
             fprintf(stderr,
                     "tada: the transcript of the voice reference does not split into its %d tokens and is left out; "

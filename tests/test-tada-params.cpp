@@ -3,6 +3,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "core/tada_text.h"
 #include "core/tada_word_length.h"
 #include "tada_tts.h"
 
@@ -86,4 +87,18 @@ TEST_CASE("tada: a long word with a single frame has no time, others are left al
     CHECK_FALSE(tada_word_collapsed("\xc4\xa0the", 1));
     CHECK_FALSE(tada_word_collapsed(".", 1));
     CHECK_FALSE(tada_word_collapsed("\xe4\xbb\x8a\xe6\x97\xa5", 1));
+}
+
+// Expected values from tada/utils/text.py of hume-tada 0.1.9.
+TEST_CASE("tada: text is normalized as in the original", "[unit][tada]") {
+    using core_tada::normalize_text;
+    CHECK(normalize_text("\xe2\x80\x9c" "Come in,\xe2\x80\x9d she said \xe2\x80\x93 at LAST\xe2\x80\xa6 (or not)") ==
+          "Come in, she said, at last... Or not");
+    CHECK(normalize_text("One rule: wait; it bites  !") == "One rule, wait. It bites!");
+    // "ÄPFEL und Äpfel. über ŁÓDŹ" -> "Äpfel und äpfel. Über łódź"
+    CHECK(normalize_text("\xc3\x84PFEL und \xc3\x84pfel. \xc3\xbc" "ber \xc5\x81\xc3\x93" "D\xc5\xb9") ==
+          "\xc3\x84pfel und \xc3\xa4pfel. \xc3\x9c" "ber \xc5\x82\xc3\xb3" "d\xc5\xba");
+    CHECK(normalize_text("").empty());
+    // References made before kept typographic quotes.
+    CHECK(normalize_text("\xe2\x80\x9cYes\xe2\x80\x9d", false) == "\xe2\x80\x9cyes\xe2\x80\x9d");
 }

@@ -18,6 +18,22 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — CSM, Parler and TADA no longer babble over brackets, asterisks, slashes and "&"
+
+Symbols of ordinary written text for which these models speak nonsense: CSM said "sugar, shed brown sugar, ghen, and tea"
+for "sugar (brown sugar) and tea" in 7 of 8 takes, TADA "coffee, don't tea" for "coffee & tea" in 4 of 4.
+
+- `core/written_text.h` drops `*` and the backquote for every model that uses it, and reads "bread/cakes" as "bread, cakes"
+  and "and/or" as "and or" for CSM and TADA. CSM gets commas for brackets.
+- **TADA's text normalization was incomplete.** The original turns typographic quotes, dashes and "…" into plain ones and
+  lower-cases letters such as "Ä"; ours did neither. The encoder that makes voice references had a second copy, without
+  lower case, so a transcript could split into another number of tokens than its reference and was left out. Both use
+  `core/tada_text.h` now, which gives the original's result for 20,320 strings except for a sentence that starts with "ß".
+  References made before still fit.
+- "&" is "and" for TADA 1B. The 3B model speaks ten languages, and there it stays as it is, as in the original.
+- Seven sentences with such symbols, four seeds, read back: 25 of 28 takes right with CSM, 25 of 28 with TADA; Parler 3 of 4 for
+  the one with asterisks, before 0 of 2. FastPitch, MeloTTS, SpeechT5 and BananaMind read three of them right.
+
 ## 2026-12-28 — SpeechT5 skips fewer words
 
 SpeechT5's decoder at times looks ten or more letters ahead in the text and leaves out what is between: "until late in
@@ -656,7 +672,8 @@ kept from a mean confidence of 0.70 on. Session API, command line and server sha
 - The live stream of the C ABI hears its window again at the end, and once when text gives way to nothing. In running
   speech 1 of 202 windows of 8 s came back empty; for a short command the last window is the only one. A silence costs
   nothing extra.
-- Not covered: a lost first word when the rest of the sentence is there.
+- Not covered: a lost first word when the rest of the sentence is there. It is rare: with all silence before the speech
+  cut off, 1 of 300 FLEURS recordings loses it (German and English, 150 each), untouched none of the 150 German ones.
 
 ## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
 

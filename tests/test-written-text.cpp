@@ -44,3 +44,14 @@ TEST_CASE("written text: clock times", "[unit][written-text]") {
     REQUIRE(core_written_text::read_times("1:02:03 and 30:15 and 7:75 and 1.7:30", false) ==
             "1:02:03 and 30:15 and 7:75 and 1.7:30");
 }
+
+TEST_CASE("written text: markup, slashes, brackets", "[unit][written-text]") {
+    using namespace core_written_text;
+    REQUIRE(read_out("not *at all* `today`", "en") == "not at all today");
+    REQUIRE(read_out("R&D & tea", "en") == "R and D and tea");
+    REQUIRE(split_slashes("bread/cakes and/or 1/2 km/h") == "bread, cakes and or 1/2 km/h");
+    REQUIRE(commas_only("sugar (brown sugar) and tea") == "sugar, brown sugar, and tea");
+    REQUIRE(commas_only("He left (at last).") == "He left, at last.");
+    REQUIRE(commas_only("(Yes) the word(s), [he] said") == "Yes, the words, he, said");
+    REQUIRE(commas_only("tea, (black) or bread/cakes") == "tea, black, or bread, cakes");
+}
