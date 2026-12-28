@@ -1938,6 +1938,8 @@ end-to-end cosine cannot do.
 
 ### Whisper (Tiron speaker attribution)
 
+- `CRISPASR_WHISPER_Q5_AS_Q8` — `0` keeps the matrices of `q5_0` and `q5_1` files as they are on a CPU. By default they become `q8_0` while
+  loading where ggml can pack that: two to three times as fast, for half as much memory again. On Macs only with `1`.
 - `CRISPASR_WHISPER_REUSE_ENCODING` — `0` encodes the first window again after automatic language detection, for A/B. By default the
   transcription uses the encoding that the detection made, if its input is the same.
 - `CRISPASR_WHISPER_STREAM_AUDIO_CTX` — bounds Whisper encoder audio context during streaming (in 20 ms frames, e.g. `1024` for 33% speedup, `1` for adaptive window bounds; default: `0` = full 1500 padding / 30s).

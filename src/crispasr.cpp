@@ -214,6 +214,7 @@ static bool ggml_graph_compute_helper(struct ggml_cgraph* graph, int n_threads, 
 #include <unordered_map>
 #include "core/ggml_cpu_backend.h"
 #include "core/env_gate.h"
+#include "core/q5_to_q8.h"
 struct cpu_pool_entry {
     ggml_threadpool_t pool = nullptr;
     int n_threads = 0;
@@ -2363,12 +2364,31 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
         return false;
     }
 
+    // Q8_0 takes half as much memory again, which browsers and other 32-bit programs may not have.
+#ifdef __APPLE__
+    // Accelerate computes the Q5 matrices there, and which of the two is faster is not known yet.
+    const bool q5_as_q8 = core_env::on("CRISPASR_WHISPER_Q5_AS_Q8");
+#else
+    const bool q5_as_q8 = sizeof(void*) > 4 && !core_env::explicitly_off("CRISPASR_WHISPER_Q5_AS_Q8");
+#endif
+    ggml_context* meta_ctx = nullptr; // the tensors as they are in the file, without data
+
     auto create_tensor = [&](asr_tensor type, asr_system system, ggml_tensor* meta, int layer = 0) -> ggml_tensor* {
         ggml_op op = ASR_TENSOR_INFO.at(type);
         ggml_backend_buffer_type_t buft = select_weight_buft(hparams, meta, op, buft_list);
         if (!buft) {
             throw std::runtime_error(
                 format("failed to find a compatible buffer type for tensor %s", ASR_TENSOR_NAMES.at(system).at(type)));
+        }
+        // On a CPU that can pack Q8_0 but, like all of them, not Q5: see core/q5_to_q8.h.
+        if (q5_as_q8 && op == GGML_OP_MUL_MAT && core_q5::is_q5(meta->type) &&
+            buft == core_cpu_backend::buffer_type()) {
+            ggml_tensor* q8 = ggml_new_tensor(meta_ctx, GGML_TYPE_Q8_0, GGML_MAX_DIMS, meta->ne);
+            ggml_backend_buffer_type_t q8_buft = select_weight_buft(hparams, q8, op, buft_list);
+            if (q8_buft && q8_buft != buft) {
+                buft = q8_buft;
+                meta = q8;
+            }
         }
 
         ggml_context* ctx = get_ctx(buft);
@@ -2383,12 +2403,13 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
     // prepare tensors for the weights
     {
         ggml_init_params params = {
-            /*.mem_size   =*/n_tensors * ggml_tensor_overhead(),
+            /*.mem_size   =*/2 * n_tensors * ggml_tensor_overhead(),
             /*.mem_buffer =*/nullptr,
             /*.no_alloc   =*/true,
         };
 
         ggml_context* ctx = ggml_init(params);
+        meta_ctx = ctx;
 
         const auto& hparams = model.hparams;
 
@@ -2569,6 +2590,7 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
         model.n_loaded = 0;
 
         std::vector<char> read_buf;
+        std::vector<char> q8_buf;
 
         while (true) {
             int32_t n_dims;
@@ -2624,6 +2646,20 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
                     __func__, name.data(), (int)tensor->ne[0], (int)tensor->ne[1], (int)tensor->ne[2], ne[0], ne[1],
                     ne[2]);
                 return false;
+            }
+
+            if (tensor->type == GGML_TYPE_Q8_0 && core_q5::is_q5(wctx.wtype) && ttype == (int32_t)wctx.wtype) {
+                read_buf.resize(ggml_row_size(wctx.wtype, nelements));
+                if (loader->read(loader->context, read_buf.data(), read_buf.size()) != read_buf.size()) {
+                    CRISPASR_LOG_ERROR("%s: tensor '%s' is not complete\n", __func__, name.data());
+                    return false;
+                }
+                q8_buf.resize(ggml_nbytes(tensor));
+                core_q5::to_q8_0(wctx.wtype, read_buf.data(), q8_buf.data(), tensor->ne[0], ggml_nrows(tensor), 0);
+                ggml_backend_tensor_set(tensor, q8_buf.data(), 0, q8_buf.size());
+                total_size += read_buf.size();
+                model.n_loaded++;
+                continue;
             }
 
             const size_t bpe = ggml_type_size(ggml_type(ttype));

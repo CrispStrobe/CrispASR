@@ -309,6 +309,9 @@ In this order. Other lanes stay with the sessions that hold them.
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. Other loops that
   run many small graphs (one per token or frame) can use `core/thread_team.h` the same way; find them by timing with one core busy.
   **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
+  large-v3-turbo; make it the default there if none is slower.
 - [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
   and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
   them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change

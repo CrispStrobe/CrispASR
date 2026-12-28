@@ -6097,6 +6097,15 @@ catch_discover_tests(test-cpu-mish
     PROPERTIES LABELS "unit"
 )
 
+# ─── test-q5-to-q8 — core/q5_to_q8.h against ggml's conversions ─────────────────
+add_executable(test-q5-to-q8 test-q5-to-q8.cpp)
+target_include_directories(test-q5-to-q8 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-q5-to-q8 PRIVATE Catch2::Catch2WithMain crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+catch_discover_tests(test-q5-to-q8
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-leaky-relu — core/cpu_leaky_relu.h against ggml ───────────────────
 add_executable(test-cpu-leaky-relu test-cpu-leaky-relu.cpp)
 target_include_directories(test-cpu-leaky-relu PRIVATE ${PROJECT_SOURCE_DIR}/src)

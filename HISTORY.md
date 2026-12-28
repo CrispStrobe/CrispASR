@@ -1,3 +1,23 @@
+## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
+
+ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
+CPU they now become Q8_0 while loading (`core/q5_to_q8.h`). For Q5_0 these are the same numbers: same scale, five bits fit
+into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s of speech, 4 vCPUs, encoder run only once in both columns:
+
+| | AMX, before | after | AVX2 only, before | after |
+|---|---:|---:|---:|---:|
+| `ggml-tiny-q5_1` | 0.60 s | 0.45 s | 0.49 s | 0.32 s |
+| `ggml-base-q5_1` | 1.31 s | 0.83 s | 0.97 s | 0.55 s |
+| `ggml-small-q5_1` | 4.1 s | 2.1 s | 3.7 s | 1.9 s |
+| `ggml-large-v3-turbo-q5_0` | 13.2 s | 4.5 s | 9.7 s | 6.0 s |
+
+- Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
+- Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
+  large-v3-turbo is the same.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
+  included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
+
 ## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
 
 To detect the language, Whisper encodes the first 30 s. The transcription then encoded the same window again, although the result
@@ -6,15 +26,16 @@ default) and in the bindings for a detection followed by a transcription. Whole 
 
 | | before | after |
 |---|---:|---:|
-| `ggml-tiny` | 1.87 s | 1.45 s |
-| `ggml-base` | 3.0 s | 2.35 s |
-| Parakeet with `-l auto --lid-backend whisper` (`ggml-tiny`) | 2.39 s | 2.12 s |
+| `ggml-tiny` | 0.63 s | 0.50 s |
+| `ggml-base` | 1.58 s | 1.12 s |
+| `ggml-large-v3-turbo-q5_0` | 27.5 s | 13.2 s |
+| Parakeet with `-l auto --lid-backend whisper` (`ggml-tiny`) | 1.33 s | 1.10 s |
 
 - The last row is another one: `crispasr_lid.cpp`, the detection for all models without one of their own, and
   `crispasr_detect_language()` of the C interface called the encoder and then the detection, which runs the encoder itself.
 - The same text and JSON as before in eleven variants: 64 s of speech, offset, duration, beam search, translation, VAD, two
-  processors, DTW, several files, a shorter encoder context and a given language. Large models were not measured; the encoder is a larger part of
-  their time. `CRISPASR_WHISPER_REUSE_ENCODING=0` encodes again. Transcribing the same audio twice still encodes twice.
+  processors, DTW, several files, a shorter encoder context and a given language.
+  `CRISPASR_WHISPER_REUSE_ENCODING=0` encodes again. Transcribing the same audio twice still encodes twice.
 
 ## 2026-12-28 — Piper, MeloTTS, BananaMind, FastPitch, SpeechT5 and OpenVoice 2: activations and upsampling on all threads
 
