@@ -1,9 +1,26 @@
+## 2026-12-28 — CosyVoice 3 speaks German, Spanish and Italian without `-l`
+
+Its default voice comes with a Chinese transcript, which the model keeps to unless it is told that the text is in another language. Without
+`-l` or `-tl`, "Bitte schließen Sie das Fenster." came out as "British Licenciado". For these three languages it now goes by the text: of 180
+words in twelve sentences with two seeds, 24 were wrong when read back instead of 53, and 16 with the language given, since a very short text may not show it. English (none wrong) and Korean do not need it; French
+(28 of 210 wrong, 39 with the language named) and Russian (18 of 252 characters, 33 with it) are better as they were, and Japanese is wrong in most words either
+way. A voice in the language of the text is used as before.
+
+## 2026-12-28 — Romanian, Danish and others no longer get their numbers in English or French
+
+Since amounts are written out for models that take plain text, a Romanian "25 m²" became "twenty five square meters", even with `-l ro`:
+the words of a text decide its language, and languages that the list does not have passed for one that it has. A language given with
+`-l` or `-tl` for which there are no number words now leaves the text as it is, and so do words and letters of 14 such languages. Of 5,290 FLEURS test
+sentences in 16 other languages, 417 are taken for English, German, French, Spanish, Italian or Portuguese (1,530 before); 316 of these are
+Catalan and Galician. Short texts in the six languages are recognised more often: of the first three words of
+2,072 sentences, 1,260 instead of 1,127, with words taken from the FLEURS training texts.
+
 ## 2026-12-28 — Russian amounts, units, dates and years; the same for espeak-ng in seven languages
 
 Models that take plain text read Russian figures badly: Qwen3-TTS made "25 м²" "мексор", VoxCPM2 "120 км/ч" "километрий". They now
 get them as words, in the case that the text shows (`core/written_quantities_ru.h`): "25 квадратных метров", "в тысяча девятьсот
 восемьдесят седьмом году", "около восьмисот человек", "одну минуту, двадцать одну страницу". Other bare numbers stay figures. Read back,
-eight sentences with each model, seed 1: Qwen3-TTS seven right (none before), VoxCPM2 five, CosyVoice 3 seven; what was left were single words that
+eight sentences with each model, seed 1: Qwen3-TTS seven right (none before), VoxCPM2 six, CosyVoice 3 seven; what was left were single words that
 change with the seed. Bulgarian, Ukrainian and other Cyrillic texts are left alone: of whole FLEURS sentences, 339 of 344 Russian ones are
 recognised, and 39 of 3,065 others are taken for Russian, 21 of them Kyrgyz. A language given with `-l` or `-tl` decides.
 

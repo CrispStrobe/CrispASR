@@ -6052,7 +6052,16 @@ float* cv3_synth_with_voice(cosyvoice3_tts_context* ctx, const char* text, const
     // text and collapses the AR decode to 1-2 tokens. Same-language / no target
     // set stays full zero-shot (reference transcript + speech), the default.
     std::string prompt_for_lm = voice->prompt_text;
-    const std::string cv3_tgt = core_tts_lang::norm(ctx->target_language);
+    std::string cv3_tgt = core_tts_lang::norm(ctx->target_language);
+    const bool cv3_asked = !cv3_tgt.empty();
+    if (!cv3_asked) {
+        // With no language given, the Chinese transcript of the default voice turns short German, Spanish and Italian
+        // texts into other words (53 of 180 wrong when read back, 24 this way). English and Korean are right either
+        // way, French and Russian better with the transcript.
+        const std::string found = core_spell_out::language(text, "");
+        if (found == "de" || found == "es" || found == "it")
+            cv3_tgt = found;
+    }
     const std::string cv3_vlang = cv3_voice_language(voice->name, voice->prompt_text, ctx->reference_language);
     const bool cross_lingual = core_tts_lang::is_cross_lingual(cv3_tgt, cv3_vlang);
     // #329: a target language that cannot be acted on is worse than no target —
@@ -6061,7 +6070,7 @@ float* cv3_synth_with_voice(cosyvoice3_tts_context* ctx, const char* text, const
     // and the reference is unidentifiable, so it stays quiet on every default
     // and same-language run — so it is unconditional, like every other
     // "your request could not be honoured" line in this file.
-    if (!cv3_tgt.empty() && cv3_vlang.empty()) {
+    if (cv3_asked && cv3_vlang.empty()) {
         fprintf(stderr,
                 "cosyvoice3_tts: target language '%s' requested but the reference voice's language could not be "
                 "determined (transcript too short or unsupported script) — synthesising zero-shot, which keeps the "
