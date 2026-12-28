@@ -6070,6 +6070,15 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-rq-spline — core/rq_spline.h against the definition of the spline ─────────────────────
+add_executable(test-rq-spline test-rq-spline.cpp)
+target_include_directories(test-rq-spline PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-rq-spline PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-rq-spline
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-cpu-elu — core/cpu_elu.h against its definition ─────────────────────
 add_executable(test-cpu-elu test-cpu-elu.cpp)
 target_include_directories(test-cpu-elu PRIVATE ${PROJECT_SOURCE_DIR}/src)

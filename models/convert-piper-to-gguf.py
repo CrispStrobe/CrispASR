@@ -60,43 +60,21 @@ def load_onnx_tensors(model: onnx.ModelProto) -> dict[str, np.ndarray]:
     return tensors
 
 
-def rename_anonymous_flow_convs(tensors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Map anonymous onnx::Conv_NNNN weights to proper flow.flows.N.enc names.
+def name_anonymous_convs(model: onnx.ModelProto, tensors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Name the weights that the ONNX export calls onnx::Conv_NNNN after the bias of the same convolution.
 
-    The ONNX export strips names from the WaveNet dilated conv weights in
-    the residual coupling flow. There are 4 flow blocks (indices 0,2,4,6),
-    each with 4 WaveNet layers, each with an in_layer and a res_skip_layer.
-    The anonymous Conv tensors appear in sequential order matching this
-    layout.
+    These are the convolutions with weight normalization in the flow: in_layers and res_skip_layers, and
+    cond_layer in models with several speakers.
     """
-    anon_convs = sorted(
-        [(k, v) for k, v in tensors.items() if k.startswith("onnx::Conv_")],
-        key=lambda x: int(x[0].split("_")[-1]),
-    )
-
-    if len(anon_convs) != 32:
-        print(f"WARNING: expected 32 anonymous Conv tensors, got {len(anon_convs)}")
-        return tensors
-
-    # ONNX exports flows in reverse order (6, 4, 2, 0) because VITS runs
-    # them reversed during inference. The anonymous Conv weights follow
-    # this order, not the forward (0, 2, 4, 6) order.
-    flow_block_indices = [6, 4, 2, 0]
     renamed = dict(tensors)
-
-    for i, (old_name, arr) in enumerate(anon_convs):
-        block_num = i // 8
-        layer_in_block = i % 8
-        wn_layer = layer_in_block // 2
-        is_res_skip = layer_in_block % 2 == 1
-
-        flow_idx = flow_block_indices[block_num]
-        sublayer = "res_skip_layers" if is_res_skip else "in_layers"
-        new_name = f"flow.flows.{flow_idx}.enc.{sublayer}.{wn_layer}.weight"
-
-        renamed[new_name] = arr
-        del renamed[old_name]
-
+    for node in model.graph.node:
+        if node.op_type == "Conv" and len(node.input) == 3 and node.input[1].startswith("onnx::Conv_"):
+            weight, bias = node.input[1], node.input[2]
+            if weight in renamed and bias.endswith(".bias"):
+                renamed[bias[: -len("bias")] + "weight"] = renamed.pop(weight)
+    left = [k for k in renamed if k.startswith("onnx::Conv_")]
+    if left:
+        sys.exit(f"Convolution weights without a name: {left}")
     return renamed
 
 
@@ -132,8 +110,7 @@ def main():
     with open(json_path, encoding="utf-8") as f:
         config = json.load(f)
 
-    # Rename anonymous flow conv weights
-    tensors = rename_anonymous_flow_convs(tensors)
+    tensors = name_anonymous_convs(model, tensors)
 
     # Rename the phoneme embedding (ONNX names it 'sid' due to export quirk)
     if "sid" in tensors:
@@ -256,6 +233,9 @@ def main():
     writer.add_uint32("piper.upsample_initial_channel", upsample_initial_channel)
     writer.add_uint32("piper.num_symbols", num_symbols)
     writer.add_uint32("piper.num_speakers", num_speakers)
+    speaker_ids = config.get("speaker_id_map", {})
+    if num_speakers > 1 and sorted(speaker_ids.values()) == list(range(num_speakers)):
+        writer.add_array("piper.speaker_names", sorted(speaker_ids, key=speaker_ids.get))
     writer.add_uint32("piper.sample_rate", sample_rate)
     writer.add_uint32("piper.n_sdp_flows", n_sdp_flows)
     writer.add_uint32("piper.sdp_num_bins", sdp_num_bins)
@@ -287,15 +267,16 @@ def main():
     n_written = 0
     n_skipped = 0
 
-    # Extract dp.flows.0 ElementwiseAffine logs from ONNX constant
-    # The ONNX constant-folds exp(-logs) into /dp/flows.0/Exp_output_0.
-    # We recover logs = -log(exp_neg_logs) and store it.
-    ea_const_name = "/dp/flows.0/Exp_output_0"
-    if ea_const_name in tensors:
-        exp_neg_logs = tensors[ea_const_name].astype(np.float32)
-        logs = -np.log(exp_neg_logs)
-        tensors["dp.flows.0.logs"] = logs
-        print(f"Recovered dp.flows.0.logs from ONNX constant: {logs.flatten()}")
+    # The export keeps the last affine step of the duration predictor as (z - m) * exp(-logs), with exp(-logs) as a
+    # constant whose name depends on the version of torch. Without it the voice speaks too fast or too slowly.
+    after_m = {node.output[0] for node in model.graph.node if node.op_type == "Sub" and "dp.flows.0.m" in node.input}
+    scales = [i for node in model.graph.node if node.op_type == "Mul" and after_m & set(node.input)
+              for i in node.input if i in tensors]
+    if len(scales) != 1:
+        sys.exit(f"dp.flows.0: expected one constant after the mean, found {scales}")
+    logs = -np.log(tensors[scales[0]].astype(np.float32))
+    tensors["dp.flows.0.logs"] = logs
+    print(f"Recovered dp.flows.0.logs from {scales[0]}: {logs.flatten()}")
 
     for name, arr in sorted(tensors.items()):
         # Skip ONNX graph constants (not model weights)

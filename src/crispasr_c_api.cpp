@@ -11213,6 +11213,10 @@ CA_EXPORT int crispasr_session_set_speaker_name(crispasr_session* s, const char*
         return rc;
     }
 #endif
+#ifdef CA_HAVE_PIPER
+    if (s->piper_ctx)
+        return piper_tts_set_speaker_by_name(s->piper_ctx, name);
+#endif
     return -3;
 }
 
@@ -11304,6 +11308,10 @@ CA_EXPORT const char* crispasr_session_get_speaker_name(crispasr_session* s, int
 #ifdef CA_HAVE_QWEN3_TTS
     if (s->qwen3_tts_ctx && qwen3_tts_is_custom_voice(s->qwen3_tts_ctx))
         return qwen3_tts_get_speaker_name(s->qwen3_tts_ctx, i);
+#endif
+#ifdef CA_HAVE_PIPER
+    if (s->piper_ctx)
+        return piper_tts_get_speaker_name(s->piper_ctx, i);
 #endif
     return nullptr;
 }

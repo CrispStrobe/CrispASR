@@ -1,3 +1,29 @@
+## 2026-12-28 — Piper: right durations for every voice, voices of high quality, several speakers
+
+Found because the registered voice `de_DE-thorsten-high` could not speak. Compared with the original ONNX files, same phonemes, no noise:
+
+- **Durations were off in every voice.** The splines of the duration predictor added 0.00001 to bins and slopes; VITS uses 0.001 and keeps the
+  bins at the full range. Rounded up to whole frames, that made up to 18 frames more in 350. MeloTTS had the right version, both use
+  `core/rq_spline.h` now.
+- **High quality** has residual blocks of three steps with two convolutions (ResBlock1 of HiFi-GAN); they were read as two steps with one.
+- **Several speakers** were not supported: the converter wrote files without the 36 convolutions of the flow, and the runtime ignored speakers.
+  Now `--voice` takes a number or name. `crispasr_session_set_speaker_name()` and `..._get_speaker_name()` work for Piper, too.
+- **The converter** names weights by the graph instead of by counting, and finds the last scale of the durations under any name. It had been
+  lost in exports of older versions of torch: the voice then speaks at a wrong speed. The runtime says so, and refuses a file without needed weights.
+- Published files that need a new conversion: `de_DE-mls`, `de_DE-thorsten_emotional`, `en_US-libritts_r` (cannot speak) and `en_GB-cori`
+  (speed). They were not replaced yet.
+
+| voice (speakers tried) | samples, original and ours | correlation, F16 file | F32 file: largest difference |
+|---|---|---:|---:|
+| thorsten-high, ramona-low (1) | equal | 0.99999 | 0.00002 (high) |
+| cori-medium (1), converted again | equal | 0.9986 | 0.0001 |
+| thorsten_emotional (0, 4, 7 of 8) | equal | 0.99999 | 0.00002 |
+| mls (0, 5, 200 of 236) | equal | 0.9998 | 0.00002 |
+| libritts_r (0, 17, 903 of 904) | equal | 0.9999 | 0.0002 |
+
+Before the change the three with several speakers had 1 to 18 frames of 256 samples more. Qwen3-ASR reads the test sentences of
+the voices back, except `ramona-low`: it is as unclear with the original file.
+
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
 
 ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
