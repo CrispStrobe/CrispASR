@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Run the pinned CrispEmbed and CrispFolio Arabic checks in one Ubuntu job."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'validation'))
+import arabic_second_opinion_remote as runner
+from arabic_reader_cases import grammar_cases
+
+
+EMBED = 'ab59f40cc0e70d8100cea07c18d3c5cf1e30d556'
+FOLIO = '41cc466e86a21ef90bbd1e697eb540508db4561a'
+
+
+def folio_cli(work, native):
+    build = work / 'build'
+    cli, = (path for path in build.rglob('crispembed') if os.access(path, os.X_OK) and path.is_file())
+    library, = (path for path in build.rglob('libcrispembed.so') if path.is_file())
+    models = work / 'folio-library' / 'models'
+    models.mkdir(parents=True)
+    shutil.copyfile(work / runner.MODELS['ichkil'][2], models / 'marks-arabic.gguf')
+    shutil.copyfile(work / runner.MODELS['tashkeel'][2], models / 'marks-tashkeel.gguf')
+    package = work / 'CrispFolio' / 'packages' / 'folio_tools'
+    dart = work / 'dart-sdk' / 'bin' / 'dart'
+    env = dict(os.environ, FOLIO_HOME=str(models.parent), CRISPEMBED_EXECUTABLE=str(cli),
+               CRISPEMBED_LIBRARY=str(library), CRISPEMBED_DIACRITIZER_SECOND_OPINION='1')
+    probe = max(native['cases'], key=lambda row: len(row['offered']))['text']
+    _, grammar, _ = grammar_cases()[0]
+    receipts = []
+    for label, text in (('native_probe', probe), ('grammar', grammar), ('protected', 'قَال محمد، عَلَم وعلم.')):
+        call = [dart, 'run', 'bin/folio.dart', 'marks', '--json', '--model=marks-arabic']
+        baseline = json.loads(runner.capture([*call, text], cwd=package, env=env))
+        augmented = json.loads(runner.capture([*call, '--second-opinion=yes', text], cwd=package, env=env))
+        suggestions = [word.pop('second_opinion') for passage in augmented['passages']
+                       for word in passage['words'] if 'second_opinion' in word]
+        runner.require(augmented == baseline, f'Folio review changed its baseline response in {label}')
+        receipts.append({'case': label, 'suggestions': len(suggestions), 'baseline_preserved': True})
+    return receipts
+
+
+def main():
+    runner.require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_OS') == 'Linux',
+                   'Use the authorized GitHub-hosted Ubuntu job')
+    out = Path(os.environ['HEAVY_OUT'])
+    work = Path(os.environ['HEAVY_SCRATCH']) / 'arabic-reader'
+    work.mkdir(parents=True, exist_ok=False)
+    runner.SOURCE_OVERLAYS = json.loads(Path(__file__).with_name('arabic-reader-overlays.json').read_text())
+    args = SimpleNamespace(embed_source=EMBED, bundle=None, reader_cases=True)
+    report = {}
+
+    def run(label, source, check):
+        try:
+            data = check()
+        except Exception as error:
+            row = {'source': source, 'status': 'FAIL', 'error': str(error)}
+        else:
+            row = {'source': source, 'status': 'PASS', 'result': data}
+        report[label] = row
+        print(json.dumps({label: row}, ensure_ascii=False), flush=True)
+        (out / 'arabic-reader-validation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+
+    run('native', EMBED, lambda: runner.native(work, args))
+    run('folio_dart', FOLIO, lambda: runner.folio(work, FOLIO))
+    if report['native']['status'] == report['folio_dart']['status'] == 'PASS':
+        run('folio_cli', FOLIO, lambda: folio_cli(work, report['native']['result']))
+    else:
+        report['folio_cli'] = {'source': FOLIO, 'status': 'UNRUN', 'reason': 'Native or Dart prerequisite failed'}
+        (out / 'arabic-reader-validation.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+    (out / 'summary.md').write_text(
+        '### Arabic reader validation\n\n' +
+        ''.join(f"- {label} {row['status']}\n" for label, row in report.items())
+    )
+    runner.require(all(row['status'] == 'PASS' for row in report.values()), 'One or more Arabic reader checks failed')
+
+
+if __name__ == '__main__':
+    main()
