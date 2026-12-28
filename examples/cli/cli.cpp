@@ -669,6 +669,8 @@ static bool whisper_params_parse_arg_tts_sampling(int argc, char** argv, int& i,
         params.tts_top_k = std::stoi(ARGV_NEXT);
     } else if (arg == "--tts-top-p" || arg == "--top-p") {
         params.tts_top_p = std::stof(ARGV_NEXT);
+    } else if (arg == "--tts-repetition-penalty") {
+        params.tts_repetition_penalty = std::stof(ARGV_NEXT);
     } else {
         return false;
     }
@@ -1874,11 +1876,15 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --tts-top-k, --top-k N   [%-7s] top-k cutoff (dia/tada/chatterbox/moss-tts/moss-diarize); "
             "0 disables filtering\n",
             "default");
-    fprintf(
-        out,
-        "             --tts-top-p, --top-p X   [%-7s] nucleus threshold (dia/tada/chatterbox/moss-tts/moss-diarize); "
-        "1 disables filtering\n",
-        "default");
+    fprintf(out,
+            "             --tts-top-p, --top-p X   [%-7s] nucleus threshold "
+            "(dia/tada/chatterbox/orpheus/moss-tts/moss-diarize); "
+            "1 disables filtering\n",
+            "default");
+    fprintf(out,
+            "             --tts-repetition-penalty X [%-7s] repetition penalty "
+            "(orpheus/tada/chatterbox/moss-tts/bt2-tts); 1 = none\n",
+            "default");
     fprintf(out,
             "             --tts-cfg-scale X        [%-7s] TTS CFG guidance scale "
             "(vibevoice/chatterbox/f5/tada/irodori/bt2-tts; "

@@ -224,11 +224,16 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **WEB09 — Memory in the browser: gaps in the heap (done 2026-12-27, branch
   `claude/lucid-gates-0j00hn`).** Kokoro after two long texts: 474 instead of 692 MiB;
   see HISTORY. BananaMind and Kokoro use `core/cpu_lstm_bidir.h`.
-- [ ] **WEB10 — Kokoro's generator in the browser: 80% of its time (P2, claimed
-  2026-12-27, branch `claude/lucid-gates-0j00hn`).** Tiles of 8 channels by 4 frames
-  reach 19.1 GMAC/s, 12 by 3 reached 16.5. The fused multiply-add of relaxed SIMD
-  brings another fifth on this machine (25.8 to 21.4 in a bare kernel), but a module
-  that contains it does not load in a browser without it, so it needs a second build.
+- [x] **WEB10 — Kokoro's generator in the browser (done 2026-12-27, branch
+  `claude/lucid-gates-0j00hn`).** Winograd's scheme for its long convolutions: 8.7 -> 5.0 s
+  for a sentence of 4.4 s on one thread; see HISTORY.
+- [ ] **WEB12 — Relaxed SIMD (P3).** Its fused multiply-add brings another fifth on this
+  machine (25.8 to 21.4 GMAC/s in a bare kernel), but a module that contains it does not
+  load in a browser without it, so it needs a second build.
+- [ ] **CPU20 — Keep the transformed weights of `core/cpu_fast_conv1d.h` outside the browser (P2).**
+  Transforming them in every call eats most of the gain there. Kept in memory they take 1.6 to
+  2.7 times the packed ones. Then try OpenVoice 2, F5-TTS, dots.tts, RVC, IndexTTS, TADA and the
+  DAC decoders, which read back with `CRISPASR_FAST_CONV=1` first.
 - [x] **WEB11 — A real browser in CI (done 2026-12-27, same branch).** The finished module
   failed in Chromium for every transcription, and only Node tested it. Now
   `tests/test-wasm-transcribe.cjs --browser` runs it in headless Chrome; see HISTORY.
@@ -278,6 +283,10 @@ In this order. Other lanes stay with the sessions that hold them.
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin and X-ASR are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   **DoD:** time before and after, samples compared, for each.
+- [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
+  MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
+  so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
+  may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
 - [ ] **CPU07 — ggml's threads should treat denormal numbers as zero on x86.** The probabilities of a sharp softmax reach
   below 1.2e-38, and each operation with such a number takes over a hundred cycles: the fused attention alone got ten times
   slower in a test. With the flags FTZ and DAZ set while a graph is computed, the flow of CosyVoice 3 takes 2.4 instead of

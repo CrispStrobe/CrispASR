@@ -24,6 +24,7 @@
 //      the SNAC C++ decoder for 24 kHz mono PCM.
 
 #include "orpheus.h"
+#include "orpheus_sampler.h"
 #include "core/thread_object.h"
 #include "core/gpu_layers.h"
 #include "core/bpe.h"
@@ -34,6 +35,7 @@
 #include "llama3_rope.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
+#include "core/env_gate.h"
 
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -386,6 +388,8 @@ extern "C" struct orpheus_context_params orpheus_context_default_params(void) {
     // and produces unusable audio; 0.6 is the engine default and what
     // the slice (c) ASR roundtrip was validated against.
     p.temperature = 0.6f;
+    p.top_p = 0.8f;
+    p.repetition_penalty = 1.3f;
     p.seed = 0;
     p.max_audio_tokens = 0;
     p.flash_attn = true;
@@ -515,9 +519,17 @@ extern "C" void orpheus_set_n_threads(struct orpheus_context* ctx, int n_threads
     core_cpu_backend::set_n_threads_all(ctx->n_threads, ctx->backend, ctx->backend_cpu);
 }
 
-// Runtime temperature setter — the orpheus AR loop reads
-// `ctx->params.temperature` on every sample (see sample_logits call
-// in orpheus_synthesize), so mutating it between synth calls is safe.
+// The AR loop reads these on every sample, so changing them between synthesis calls is safe.
+extern "C" void orpheus_set_top_p(struct orpheus_context* ctx, float top_p) {
+    if (ctx)
+        ctx->params.top_p = top_p;
+}
+
+extern "C" void orpheus_set_repetition_penalty(struct orpheus_context* ctx, float penalty) {
+    if (ctx && penalty > 0.0f)
+        ctx->params.repetition_penalty = penalty;
+}
+
 // 0.0 = greedy / reproducible.
 extern "C" void orpheus_set_temperature(struct orpheus_context* ctx, float temperature) {
     if (!ctx) {
@@ -950,61 +962,7 @@ static float* run_talker_kv_bucket(orpheus_context* c, const float* embeds, int 
 }
 
 // Greedy argmax over the vocab.
-static int argmax_logits(const float* logits, int n) {
-    int best = 0;
-    float bv = logits[0];
-    for (int i = 1; i < n; i++) {
-        if (logits[i] > bv) {
-            bv = logits[i];
-            best = i;
-        }
-    }
-    return best;
-}
 
-// Top-k + temperature sampler. xorshift64* RNG via *rng_state. Falls back
-// to argmax when temperature == 0.
-static int sample_logits(const float* logits, int n, float temperature, int top_k, uint64_t* rng_state) {
-    if (temperature <= 0.0f) {
-        return argmax_logits(logits, n);
-    }
-    if (top_k <= 0 || top_k > n) {
-        top_k = n;
-    }
-    std::vector<int> idx(n);
-    for (int i = 0; i < n; i++) {
-        idx[i] = i;
-    }
-    std::partial_sort(idx.begin(), idx.begin() + top_k, idx.end(), [&](int a, int b) { return logits[a] > logits[b]; });
-    float max_l = logits[idx[0]];
-    std::vector<float> probs(top_k);
-    double sum = 0.0;
-    for (int i = 0; i < top_k; i++) {
-        double p = std::exp((double)(logits[idx[i]] - max_l) / (double)temperature);
-        probs[i] = (float)p;
-        sum += p;
-    }
-    if (sum <= 0.0) {
-        return idx[0];
-    }
-    for (int i = 0; i < top_k; i++) {
-        probs[i] = (float)(probs[i] / sum);
-    }
-    uint64_t x = *rng_state ? *rng_state : 0xdeadbeefcafebabeULL;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    *rng_state = x;
-    double r = (double)((x * 0x2545f4914f6cdd1dULL) >> 11) / (double)(1ULL << 53);
-    double cum = 0.0;
-    for (int i = 0; i < top_k; i++) {
-        cum += probs[i];
-        if (r < cum) {
-            return idx[i];
-        }
-    }
-    return idx[top_k - 1];
-}
 
 // Build the Orpheus talker prompt:
 //   [audio_start=128259, BOS=128000, ...tokenize("{name}: {text}")...,
@@ -1098,15 +1056,17 @@ extern "C" int32_t* orpheus_synthesize_codes(struct orpheus_context* ctx, const 
     // `tokens_decoder` does.
     std::vector<int32_t> custom_ids;
     custom_ids.reserve(max_audio);
-    const int top_k = 50; // engine_class.py default sampling shape
+    std::vector<int32_t> history = prompt_ids;
     const int n_logits = (int)(ctx->talker.output_w->ne[1] - hp.first_output);
     const bool debug = ctx->params.verbosity >= 2 || crispasr_env::get("CRISPASR_ORPHEUS_DEBUG") != nullptr;
     int n_dropped = 0;
     int first_tok = -1;
     int last_tok = -1;
     for (int step = 0; step < max_audio; step++) {
-        const int tok =
-            (int)hp.first_output + sample_logits(logits, n_logits, ctx->params.temperature, top_k, &ctx->rng_state);
+        std::vector<float> row(logits, logits + n_logits);
+        const int tok = orpheus_sampler::sample(row, (int)hp.first_output, history, ctx->params.temperature,
+                                                ctx->params.top_p, ctx->params.repetition_penalty, &ctx->rng_state);
+        history.push_back(tok);
         free(logits);
         logits = nullptr;
         if (first_tok < 0) {

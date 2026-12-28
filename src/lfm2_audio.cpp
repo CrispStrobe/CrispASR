@@ -935,7 +935,7 @@ static std::vector<float> lfm2_embed_tokens(lfm2_audio_context* ctx, const int32
 // ===========================================================================
 // Shared backbone forward step (gallocr, KV+conv cached).
 // Used by ASR decode, TTS prefill/decode, S2S prefill/decode.
-// Returns (logits, last_hidden) — both vectors may be empty on failure.
+// Returns (logits, last_hidden) — both are empty on failure, and the logits without want_logits.
 // ===========================================================================
 
 struct Lfm2StepResult {
@@ -943,7 +943,8 @@ struct Lfm2StepResult {
     std::vector<float> hidden;
 };
 
-static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* embeddings, int T_in) {
+static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* embeddings, int T_in,
+                                         bool want_logits = true) {
     auto& model = ctx->model;
     auto& hp = model.hparams;
     const int hidden = (int)hp.lfm_hidden_size;
@@ -1114,15 +1115,17 @@ static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* e
 
     // Logits at last position
     ggml_tensor* last = ggml_view_1d(ctx0, x, hidden, (int64_t)(T_in - 1) * hidden * sizeof(float));
-    ggml_tensor* logits = ggml_mul_mat(ctx0, model.lfm_embed_tokens_w, last);
-    ggml_tensor* out = ggml_dup(ctx0, logits);
-    ggml_set_name(out, "logits");
+    ggml_tensor* out = nullptr;
+    if (want_logits) {
+        out = ggml_dup(ctx0, ggml_mul_mat(ctx0, model.lfm_embed_tokens_w, last));
+        ggml_set_name(out, "logits");
+        ggml_build_forward_expand(gf, out);
+    }
 
     // Snap hidden state at last position for TTS/S2S
     ggml_tensor* hid_snap = ggml_dup(ctx0, last);
     ggml_set_name(hid_snap, "last_hidden");
 
-    ggml_build_forward_expand(gf, out);
     ggml_build_forward_expand(gf, hid_snap);
 
     // Allocate + compute directly on ctx->backend via gallocr (NOT the
@@ -1182,11 +1185,12 @@ static Lfm2StepResult lfm2_backbone_step(lfm2_audio_context* ctx, const float* e
         return {};
     }
 
-    int vocab_size = (int)out->ne[0];
     Lfm2StepResult result;
-    result.logits.resize(vocab_size);
+    if (out) {
+        result.logits.resize((size_t)out->ne[0]);
+        ggml_backend_tensor_get(out, result.logits.data(), 0, sizeof(float) * result.logits.size());
+    }
     result.hidden.resize(hidden);
-    ggml_backend_tensor_get(out, result.logits.data(), 0, sizeof(float) * vocab_size);
     // Extract hidden state from last position
     ggml_tensor* last_hid = ggml_graph_get_tensor(gf, "last_hidden");
     if (last_hid)
@@ -2388,7 +2392,7 @@ static std::vector<std::vector<int32_t>> lfm2_generate_speech(lfm2_audio_context
 
     ctx->reset_kv();
     auto state = lfm2_backbone_step(ctx, prompt.data(), (int)(prompt.size() / hp.lfm_hidden_size));
-    for (int step = 0; step < max_steps && !state.logits.empty(); step++) {
+    for (int step = 0; step < max_steps && !state.hidden.empty(); step++) {
         left--;
         std::vector<float> emb;
         if (!audio) {
@@ -2426,7 +2430,8 @@ static std::vector<std::vector<int32_t>> lfm2_generate_speech(lfm2_audio_context
         }
         if (emb.empty())
             break;
-        state = lfm2_backbone_step(ctx, emb.data(), 1);
+        // While it speaks, the 65,536 logits of the text are not read.
+        state = lfm2_backbone_step(ctx, emb.data(), 1, !audio);
     }
     return frames;
 }

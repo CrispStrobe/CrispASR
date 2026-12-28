@@ -98,6 +98,7 @@ These are not tied to a single backend.
 | `CRISPASR_GGUF_MAX_ALLOC_CHUNK` | Lower the per-buffer allocation cap in bytes (default 1.5 GiB) used to split a model across several backend buffers on drivers with a small `maxMemoryAllocationSize` (#276). |
 | `CRISPASR_PACKED_LSTM=0` | CPU only: the LSTMs of AudioSeal, BananaMind and Kokoro as graph nodes for every step instead of the one operation of `core/cpu_lstm.h`. |
 | `CRISPASR_PACKED_CONV=0` | CPU only: the convolutions of the Piper, MeloTTS, OpenVoice 2, Kokoro, SpeechT5, FastPitch, BananaMind and F5-TTS (HiFi-GAN, position convolution) graphs and of the DAC decoders (Sidon, Zonos, OmniVoice, Dia, Parler, Irodori), of TADA's codec, RVC, dots.tts, IndexTTS's vocoder, Pocket TTS's Mimi codec, Kyutai STT's Mimi encoder, AudioSeal, SNAC (Orpheus, Mini-Omni2), Qwen3-TTS's codec, ACE-Step's audio decoder, TitaNet and WeSpeaker as ggml operations instead of the tiled ones of `core/cpu_conv1d_op.h`. |
+| `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
 | `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
@@ -1037,6 +1038,12 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MINI_OMNI2_BENCH`
 - `CRISPASR_MINI_OMNI2_ENC_Q8` — Mini-Omni2 on CPUs converts the F16 matrices of its encoder to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 
+### MioTTS
+
+- `CRISPASR_MIOTTS_BENCH` — `1` prints milliseconds per stage for each synthesis.
+- `CRISPASR_MIOTTS_FULL_VOCAB` — `1` computes the logits of all 164,480 tokens at every step, not only of the
+  speech and control tokens.
+
 ### Moonshine
 
 - `CRISPASR_MOONSHINE_ALL_GPU`
@@ -1075,6 +1082,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_MOSS_TTS_BENCH`
 - `CRISPASR_MOSS_CODEC_CHUNK` — queries per attention block in the audio codecs of MOSS-TTS, MOSS-VoiceGenerator
   and MOSS-TTS-Local. Default 128 on a CPU, 2048 elsewhere. Smaller blocks need less memory.
+- `CRISPASR_MOSS_TTS_FULL_VOCAB` — `1` computes the logits of all text tokens at every step. Otherwise, between the
+  start and the end of the audio, only those of the tokens that may follow there.
 - `CRISPASR_MOSS_TTS_LOCAL_BENCH` — `1` prints seconds per stage for each synthesis.
 - `CRISPASR_MOSS_TTS_LOCAL_DEBUG`
 - `CRISPASR_MOSS_TTS_LOCAL_DEPTH_KV` — `0` runs the depth transformer without its

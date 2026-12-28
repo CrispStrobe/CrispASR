@@ -279,9 +279,14 @@ bool amx_available();
 // then points to its copy. In ggml's packed layout where the host has one for Q8_0. A 1x1 convolution kernel,
 // ne = (1, in, out), becomes the matrix (in, out). Same condition as for load_weights_repack(): only matrix products
 // may read them, as first operand. Leaves alone what is on another backend, already quantized, or has rows that do not
-// divide by 32. Returns how many it converted; free `buf` and then `ctx`.
+// divide by 32. Returns how many it converted; free `buf` and then `ctx`. The originals must be as they are in the file:
+// where that is mapped, their pages are given back.
 int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t cpu_backend, bool prefer_amx,
                          int n_threads, ggml_context*& ctx, ggml_backend_buffer_t& buf);
+
+// Drops the pages of a tensor that nobody reads any more from memory, if it lies in a mapped file and is unchanged:
+// reading it again would bring them back from there. Does nothing elsewhere.
+void release_mapped_pages(const ggml_tensor* t);
 
 // The same for a transformer whose weights have regular names: packs every "*.weight" that starts with one
 // of `prefixes`, apart from norms.
