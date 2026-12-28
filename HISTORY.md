@@ -1,3 +1,12 @@
+## 2026-12-28 — X-ASR's convolutions stay on the GPU with CUDA
+
+X-ASR's chunk-causal convolution modules pair a width-15 or -31 convolution with a causal half of width 8 or 16.
+ggml's CUDA `SSM_CONV` was compiled for widths 2, 3, 4, 5, 7, 9 and 15 only, so in every stage at least one of
+the two went to the CPU and back. Widths 8, 16 and 31 are now compiled as well. On a Colab T4
+(`tools/colab/ssm_conv_cuda_check.py`): `test-backend-ops` 280/280 `SSM_CONV` cases against the CPU, 35 each
+for the new widths; X-ASR zh-en F16 puts all 76 of its `SSM_CONV` nodes on the GPU (none on the CPU) and its
+transcripts equal the CPU's on an 11 s and a 66 s clip.
+
 ## 2026-12-28 — OmniASR CTC 300M: sentences that went missing between two scripts
 
 Found by running the 61 published recognition files up to 1.3 GB that speak English and are not the default of their backend on
