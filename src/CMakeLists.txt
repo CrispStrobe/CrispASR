@@ -1018,6 +1018,14 @@ endif()
 # header lives in ggml/src/ rather than ggml/include/, so we expose it
 # here as a private include path for this target only.
 target_include_directories(crispasr-core PRIVATE ../ggml/src)
+# A ggml built for AVX2 has a second set of kernels for CPUs with VNNI, if the compiler knows the instructions.
+# gguf_loader packs weights only where that is faster, and so asks ggml's own detection which kernels it takes.
+if(TARGET ggml-cpu)
+    get_target_property(_ggml_cpu_sources ggml-cpu SOURCES)
+    if(_ggml_cpu_sources MATCHES "repack-avx512vnni\\.cpp")
+        set_source_files_properties(core/gguf_loader.cpp PROPERTIES COMPILE_DEFINITIONS CRISPASR_GGML_VNNI_KERNELS)
+    endif()
+endif()
 target_compile_features   (crispasr-core PUBLIC cxx_std_17)
 # ${CMAKE_DL_LIBS} for phonemizer.cpp's espeak_dlopen.h (dlopen/dlsym). It was
 # never listed while the file lived in kokoro because every executable happened

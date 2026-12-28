@@ -1,3 +1,32 @@
+## 2026-12-28 — Speech recognition on CPUs without AMX: packed weights only where they are faster
+
+"Without AMX, packing Q4_K and Q8_0 is not faster" was measured on a CPU with VNNI, and holds only there. Products of 256 vectors with a
+1,280 x 1,280 matrix in ggml's plain and packed layout, 4 threads:
+
+| kernels | Q8_0 plain | packed | Q4_K plain | packed |
+|---|---:|---:|---:|---:|
+| AVX2 (AMD Zen 1 to 3, Intel before Ice Lake) | 5.4 ms | 3.7 ms | 3.4 ms | 2.1 ms |
+| AVX-512 VNNI | 1.3 ms | 1.6 ms | 1.5 ms | 1.4 ms |
+
+So `load_weights_repack_if_faster()` packs everything with AMX and with AVX2 alone, and only Q5 matrices with VNNI
+(it asks ggml's own detection). Whole command, 4 vCPUs, the CPU level set with `GGML_REPACK_X86_LEVEL`, medians:
+
+| | kernels | 2.5 s of speech | 15.5 s |
+|---|---|---:|---:|
+| Parakeet 0.6B v3 `q4_k` | AVX2 | 0.39 → 0.42 s | 1.60 → 1.20 s |
+| Parakeet 0.6B v3 `q8_0` | AVX2 | 0.52 → 0.58 s | 2.07 → 1.75 s |
+| wav2vec2 large `q8_0` | AVX2 | 0.79 → 0.71 s | 4.40 → 3.41 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-512 VNNI | 0.41 → 0.29 s | 1.03 → 0.88 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-VNNI | 0.43 → 0.29 s | 1.22 → 0.93 s |
+
+- Cohere Transcribe 2 had always packed, the others never without AMX. Canary, the CTC aligner and the first Cohere Transcribe use the same function;
+  not measured on AVX2 with these formats.
+- The 30 to 60 ms more for a short clip with AVX2 are spent once per start.
+- Errors in 1,083 words, clean and with noise, AVX2: Parakeet 145 before and 144 now, wav2vec2 264 and 264.
+- Not for speech synthesis: Qwen3-TTS computes one vector at a time and stays faster with packed weights, with VNNI too (54 to 64 instead of
+  64 to 74 ms per frame). Qwen3-ASR 0.6B `q4_k`: no difference.
+- Q5_K and Q6_K need no conversion to Q8_0: ggml's tiled products are about as fast (3.2 ms with AVX2, 1.8 with VNNI).
+
 ## 2026-12-28 — The `granite5` check no longer depends on the runner's CPU
 
 The `q4_k` prompt logits had a norm ratio of 1.0127 (limit 1.01) on runners with AVX-512 VNNI and 1.0058 on those with AVX2, so the same commit
@@ -33,7 +62,7 @@ weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of
   threads that had just packed one still spun and took the cores from the conversion: 500 instead of 110 ms for Nano. Whisper converts with
   one thread for the same reason: large-v3-turbo loads in 345 instead of 670 ms.
 - q, k and v of FastConformer are merged after loading. The merged matrix goes into the packed layout; the three stay plain.
-- Without AMX only Q5 matrices are packed; for Q4_K and Q8_0 it had not been faster (2026-12-26).
+- Without AMX only Q5 matrices are packed. The entry above changes that.
 - Tried without a gain: huge pages for the packed weights.
 
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast

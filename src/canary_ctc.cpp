@@ -557,7 +557,7 @@ static bool cc_load_model(cc_model& model, canary_ctc_vocab& vocab, const char* 
     }
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights_repack_amx_or_q5(path, backend, core_conformer::is_matrix_to_pack, nullptr,
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, core_conformer::is_matrix_to_pack, nullptr,
                                                   "canary_ctc", wl)) {
         return false;
     }

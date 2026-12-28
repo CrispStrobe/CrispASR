@@ -113,39 +113,54 @@ TEST_CASE("The loader packs Q5 matrices as Q8_0 and leaves the others alone", "[
     REQUIRE(backend);
     const bool packs = core_gguf::repack_buft_accepts(GGML_TYPE_Q8_0, width, rows, true) && sizeof(void*) > 4;
     const char* const names[] = {"a.matrix", "b.embedding", "c.matrix", "d.matrix"};
+    const auto is_matrix = [](const char* name, void*) { return std::strstr(name, ".matrix") != nullptr; };
     std::vector<float> products[2][2][4]; // [mapped file or not][converted or not][matrix]
-    for (int mapped = 0; mapped < 2; mapped++)
-        for (int converted = 0; converted < 2; converted++) {
-            CAPTURE(mapped, converted, packs);
-            set_env("CRISPASR_GGUF_MMAP", mapped ? "1" : "0");
-            set_env("CRISPASR_Q5_AS_Q8", converted ? "1" : "0");
-            core_gguf::WeightLoad wl;
-            REQUIRE(core_gguf::load_weights_repack(
-                path, backend, [](const char* name, void*) { return std::strstr(name, ".matrix") != nullptr; }, nullptr,
-                "q5-test", wl, nullptr, /*prefer_amx=*/true));
-            const bool q8 = packs && converted;
-            CHECK(wl.tensors["a.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_0));
-            CHECK(wl.tensors["b.embedding"]->type == GGML_TYPE_Q5_0);
-            CHECK(wl.tensors["c.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_1));
-            CHECK(wl.tensors["d.matrix"]->type == GGML_TYPE_Q8_0);
-            for (int i = 0; i < 4; i++) {
-                ggml_context* ctx = ggml_init({1 << 20, nullptr, true});
-                ggml_tensor* in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, n_vectors);
-                ggml_tensor* out = ggml_mul_mat(ctx, wl.tensors[names[i]], in);
-                ggml_cgraph* graph = ggml_new_graph(ctx);
-                ggml_build_forward_expand(graph, out);
-                ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
-                REQUIRE(buf);
-                ggml_backend_tensor_set(in, x.data(), 0, ggml_nbytes(in));
-                REQUIRE(ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS);
-                std::vector<float>& product = products[mapped][converted][i];
-                product.resize((size_t)(rows * n_vectors));
-                ggml_backend_tensor_get(out, product.data(), 0, ggml_nbytes(out));
-                ggml_backend_buffer_free(buf);
-                ggml_free(ctx);
+    for (int run = 0; run < 8; run++) {
+        const int mapped = run & 1, converted = (run >> 1) & 1;
+        const bool if_faster = run >= 4; // the loader that asks which CPU it is
+        CAPTURE(mapped, converted, packs, if_faster);
+        set_env("CRISPASR_GGUF_MMAP", mapped ? "1" : "0");
+        set_env("CRISPASR_Q5_AS_Q8", converted ? "1" : "0");
+        core_gguf::WeightLoad wl;
+        int n_packed = -1;
+        REQUIRE((if_faster ? core_gguf::load_weights_repack_if_faster(path, backend, is_matrix, nullptr, "q5-test", wl,
+                                                                      &n_packed)
+                           : core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "q5-test", wl, &n_packed,
+                                                            /*prefer_amx=*/true)));
+        // It may leave d.matrix plain, nothing else
+        const int n_expected = !packs ? 0 : converted ? 3 : 1;
+        CHECK(n_packed <= n_expected);
+        CHECK(n_packed >= (if_faster && packs ? n_expected - 1 : n_expected));
+        const bool q8 = packs && converted;
+        CHECK(wl.tensors["a.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_0));
+        CHECK(wl.tensors["b.embedding"]->type == GGML_TYPE_Q5_0);
+        CHECK(wl.tensors["c.matrix"]->type == (q8 ? GGML_TYPE_Q8_0 : GGML_TYPE_Q5_1));
+        CHECK(wl.tensors["d.matrix"]->type == GGML_TYPE_Q8_0);
+        for (int i = 0; i < 4; i++) {
+            ggml_context* ctx = ggml_init({1 << 20, nullptr, true});
+            ggml_tensor* in = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, width, n_vectors);
+            ggml_tensor* out = ggml_mul_mat(ctx, wl.tensors[names[i]], in);
+            ggml_cgraph* graph = ggml_new_graph(ctx);
+            ggml_build_forward_expand(graph, out);
+            ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+            REQUIRE(buf);
+            ggml_backend_tensor_set(in, x.data(), 0, ggml_nbytes(in));
+            REQUIRE(ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS);
+            std::vector<float> product((size_t)(rows * n_vectors));
+            ggml_backend_tensor_get(out, product.data(), 0, ggml_nbytes(out));
+            if (if_faster) {
+                float difference = 0.0f;
+                for (size_t k = 0; k < product.size(); k++)
+                    difference = std::max(difference, std::fabs(product[k] - products[mapped][converted][i][k]));
+                CHECK(difference < 1e-4f);
+            } else {
+                products[mapped][converted][i] = product;
             }
-            core_gguf::free_weights(wl);
+            ggml_backend_buffer_free(buf);
+            ggml_free(ctx);
         }
+        core_gguf::free_weights(wl);
+    }
     for (int i = 0; i < 4; i++) {
         CAPTURE(names[i]);
         CHECK(products[0][0][i] == products[1][0][i]); // plain weights copied or mapped

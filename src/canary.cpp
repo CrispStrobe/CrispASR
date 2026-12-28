@@ -670,7 +670,7 @@ static bool canary_load_model(canary_model& model, canary_vocab& vocab, const ch
 
     // ---- pass 2: tensor data via shared helper ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights_repack_amx_or_q5(path, backend, core_conformer::is_matrix_to_pack, nullptr, "canary",
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, core_conformer::is_matrix_to_pack, nullptr, "canary",
                                                   wl)) {
         return false;
     }

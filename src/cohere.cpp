@@ -1260,7 +1260,7 @@ static bool cohere_load_model(cohere_model& model, cohere_vocab& vocab, const ch
                    n.find("norm") == std::string::npos && n.size() > 7 && n.compare(n.size() - 7, 7, ".weight") == 0;
         };
         const bool loaded =
-            core_gguf::load_weights_repack_amx_or_q5(path, backend, is_encoder_matrix, nullptr, "cohere", wl);
+            core_gguf::load_weights_repack_if_faster(path, backend, is_encoder_matrix, nullptr, "cohere", wl);
         if (!loaded)
             return false;
         model.ctx = wl.ctx;

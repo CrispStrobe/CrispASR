@@ -36,6 +36,13 @@
 #include "core/parallel_for.h"
 #include "core/q5_to_q8.h"
 
+#if defined(CRISPASR_GGML_VNNI_KERNELS)
+// For ggml_repack_x86_level(): the kernels ggml takes on this CPU
+#define GGML_REPACK_X86_VARIANTS
+#include "ggml-cpu/arch/x86/repack-variants.h"
+#undef GGML_REPACK_X86_VARIANTS
+#endif
+
 #if defined(_WIN32)
 #include <io.h>
 #ifndef NOMINMAX
@@ -1399,6 +1406,35 @@ bool amx_available() {
     return buft && std::strcmp(ggml_backend_buft_name(buft), "AMX") == 0;
 }
 
+// Whether matrix products use ggml's kernels for VNNI, without which plain matrices are slower than packed ones on x86.
+static bool x86_vnni_kernels() {
+    static const bool available = [] {
+#if defined(CRISPASR_GGML_VNNI_KERNELS)
+        // Built for AVX2, with a second set of kernels that ggml takes on such a CPU
+        if (ggml_repack_x86_level() > 0)
+            return true;
+#endif
+        return core_cpu_backend::has_feature("AVX512_VNNI") || core_cpu_backend::has_feature("AVX_VNNI");
+    }();
+    return available;
+}
+
+// Whether to pack every matrix of a model that multiplies many vectors at once, or only those that become Q8_0
+// (core/q5_to_q8.h). AMX needs the packed layout. With AVX2 alone, products with packed matrices take 30 to 40 % less
+// time. With VNNI the plain ones are as fast, so packing only costs time while loading. `on_others`: the answer for
+// other CPUs, by what the model measured.
+static bool pack_everything(bool on_others) {
+    const char* forced = std::getenv("CRISPASR_GGUF_EXTRA_BUFT");
+    if ((forced && *forced) || amx_available())
+        return true;
+#if defined(__x86_64__) || defined(_M_X64)
+    (void)on_others;
+    return !x86_vnni_kernels();
+#else
+    return on_others;
+#endif
+}
+
 // The AMX buffer type attaches its traits to every tensor and packs whatever
 // quantized weight it is given, but its supports_op() then refuses other shapes.
 // ggml would read the packed bytes as an ordinary tensor, so check the shape here.
@@ -1887,20 +1923,23 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                        /*only_q5=*/false);
 }
 
-bool load_weights_repack_amx_or_q5(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
-                                   void* user, const char* model_tag, WeightLoad& out) {
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out, int* n_repacked,
+                                   bool on_others) {
+    if (n_repacked)
+        *n_repacked = 0;
     if (!core_cpu_backend::is_cpu(cpu_backend))
         return load_weights(path, cpu_backend, model_tag, out);
-    return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, nullptr, /*prefer_amx=*/true,
-                       /*only_q5=*/!amx_available());
+    return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, n_repacked, /*prefer_amx=*/true,
+                       /*only_q5=*/!pack_everything(on_others));
 }
 
-ggml_backend_buffer_type_t packed_layout_amx_or_q5(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
+ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
                                                    int64_t ne1) {
     ggml_backend_buffer_type_t buft = repack_enabled() ? repack_buft(true) : nullptr;
     if (!buft || !core_cpu_backend::is_cpu(cpu_backend))
         return nullptr;
-    if (amx_available() && buft_accepts(buft, type, ne0, ne1))
+    if (pack_everything(/*on_others=*/false) && buft_accepts(buft, type, ne0, ne1))
         return buft;
     if (!core_q5::is_q5(type) || !core_q5::convert_on_load() || !buft_accepts(buft, GGML_TYPE_Q8_0, ne0, ne1))
         return nullptr;

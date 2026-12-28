@@ -553,7 +553,7 @@ static bool parakeet_load_model(parakeet_model& model, parakeet_vocab& vocab, co
         loaded = core_gguf::load_weights_repack(path, backend, parakeet_is_ffn_weight, nullptr, "parakeet.ffn", wl,
                                                 nullptr, true);
     else if (automatic)
-        loaded = core_gguf::load_weights_repack_amx_or_q5(path, backend, core_conformer::is_matrix_to_pack, nullptr,
+        loaded = core_gguf::load_weights_repack_if_faster(path, backend, core_conformer::is_matrix_to_pack, nullptr,
                                                           "parakeet", wl);
     else
         loaded = core_gguf::load_weights(path, backend, "parakeet", wl);

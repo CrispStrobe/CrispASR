@@ -389,7 +389,7 @@ static inline int fc_pw_q8_mode() { // -1 = auto, 0 = off, 1 = on
 }
 
 // Matrices of the encoder that are only ever the first operand of a matrix product, for ggml's packed layouts
-// (core_gguf::load_weights_repack_amx_or_q5). Names of both schemas. Not q, k and v: fuse_qkv() reads them.
+// (core_gguf::load_weights_repack_if_faster). Names of both schemas. Not q, k and v: fuse_qkv() reads them.
 static inline bool is_matrix_to_pack(const char* name, void*) {
     if (std::strncmp(name, "encoder.layers.", 15) != 0 && std::strncmp(name, "enc.blocks.", 11) != 0)
         return false;
@@ -560,7 +560,7 @@ static inline int fuse_qkv(std::vector<BlockWeights*>& layers, ggml_backend_t ba
     const BlockWeights* first = *std::find_if(layers.begin(), layers.end(), eligible);
     const ggml_tensor* q0 = first->attn_q_w;
     ggml_type type = q0->type;
-    ggml_backend_buffer_type_t packed = core_gguf::packed_layout_amx_or_q5(backend, type, q0->ne[0], 3 * q0->ne[1]);
+    ggml_backend_buffer_type_t packed = core_gguf::packed_layout_if_faster(backend, type, q0->ne[0], 3 * q0->ne[1]);
     for (const BlockWeights* e : layers)
         if (eligible(e) && (e->attn_q_w->type != q0->type || !ggml_are_same_shape(e->attn_q_w, q0)))
             packed = nullptr;
