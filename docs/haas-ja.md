@@ -66,11 +66,19 @@ Q8_0, median of 3):
 | | clip | decode before → after | wall before → after |
 |---|---|---|---|
 | CPU, 4-thread Xeon | 140 s | 6.40 s → 0.40 s | 44.5 s → 38.7 s |
-| Tesla T4 | 14 s | 0.45 s → 0.13 s | 1.52 s → 1.32 s |
-| Tesla T4 | 140 s | 4.32 s → 0.81 s | 6.09 s → 2.42 s |
+| Tesla T4 | 14 s | 0.45 s → 0.12 s | 1.52 s → 1.27 s |
+| Tesla T4 | 140 s | 4.33 s → 0.39 s | 6.13 s → 2.07 s |
 
 Every arm keeps the token ids of the NeMo reference in both output modes, and
-the transcripts are identical to the previous decoder. On CPU the encoder is now
+the transcripts are identical to the previous decoder.
+
+Until #800 the KDA step itself did not run on CUDA: ggml's CUDA `SSM_CONV` took
+only multiples of 128 channels, and Haas's convolution has 320, so the step
+fell back to the CPU loops while the joint and the projection used the GPU.
+The earlier T4 figures (140 s: decode 0.81 s, wall 2.42 s) measured that mix;
+the rows above are with the whole decoder on the GPU (Kaggle T4, 2026-12-28).
+With `CRISPASR_PARAKEET_DECODE_TIMING=1` the timing line names where each part
+ran, e.g. `tdt_decode … (kda ggml, joint ggml, …, enc_proj=… backend)`. On CPU the encoder is now
 ~98 % of the time. Default on CPU and CUDA; `CRISPASR_HAAS_GGML_DECODE=0`
 restores the CPU loops (`=1` forces the graphs on other backends, which fall
 back to the loops if an op is missing). `CRISPASR_HAAS_KDA_FUSED=0` runs the six
