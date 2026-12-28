@@ -321,6 +321,10 @@ In this order. Other lanes stay with the sessions that hold them.
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
   itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
+- [ ] **CPU10 — The `granite5` check depends on the runner's CPU.** With the kernels for AVX-512 VNNI the `q4_k` prompt logits have a norm
+  ratio of 1.0127 (limit 1.01), with those for AVX2 1.0058; same transcript, and single products are equally exact on both. `main` fails, too,
+  when the job gets such a CPU. Proposal: `GGML_REPACK_X86_LEVEL=0` in that job, limits unchanged. **DoD:** the owner of the check agrees, and
+  the job gives the same `llm_prefill_logits.bin` on both kinds of runners.
 - [ ] **CPU09 — Q5 files on Macs without a GPU.** On other CPUs the matrices of Whisper, Cohere Transcribe, Parakeet, Canary, wav2vec2 and Granite Speech become Q8_0 while loading, two to three times as fast
   (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for Whisper tiny, small and
   large-v3-turbo and for Parakeet; make it the default there if none is slower.
