@@ -1,3 +1,15 @@
+## 2026-12-28 — The check of Granite Speech 5.0 measures its Q4_K file, not the CPU of the runner
+
+The job `granite5` failed on some runners: the size of the Q4_K logits after the prompt was 1.0127 of the original's, with 1.01 as the limit, and the
+transcript correct. One such value scatters by half a percent with the last bits of the input, so with the CPU kernels in use (VNNI 1.0127, AVX2
+1.0058). The probe now also computes the logits of 32 copies of the input with 0.01 % of noise. On CPUs, for quantized files, the size limit (0.99 to
+1.01) holds for their mean, and the direction limit (cosine 0.99) for each of them. The F16 file and the CUDA checks are as they were. Means for the
+original's input and for our own: 1.0038 and 1.0066 with VNNI, 1.0057 and 1.0065 with AVX2. One minute more on 4 vCPUs.
+
+The same probe on the matrices that a CPU converts from F16 to Q8_0 while loading (`CRISPASR_GRANITE_LLM_Q8`), own input, 32 copies: size 1.0066 with
+and 1.0004 without, cosine 0.99696 and 0.99712, distance of the predicted distribution from the original's (KL) 0.0041 and 0.0058. So the conversion
+moves the size by half a percent and does not make the prediction worse; it stays on.
+
 ## 2026-12-28 — Kokoro: Brazilian Portuguese, and pauses in the languages that espeak-ng reads
 
 - With `-l pt` espeak-ng read the Portuguese of Portugal, but Kokoro's voices are Brazilian, and the original uses `pt-br`. Read back by Qwen3-ASR
@@ -34,7 +46,8 @@ language, words equal to the original's:
 | Spanish | 54 % | 93 % |
 
 "Before" already has the dictionaries. Read back by Qwen3-ASR, 12 sentences each, no espeak-ng, wrong words before and after: Piper German 9 and 4 (of 182),
-French 15 and 10 (229), Spanish 5 and 7 (180), English 4 and 3 (210); Kokoro French 17 and 6, Spanish 4 and 5. KittenTTS and Zonos were not listened to.
+French 15 and 10 (229), Spanish 5 and 7 (180), English 4 and 3 (210); Kokoro French 17 and 6, Spanish 4 and 5. KittenTTS without
+espeak-ng 21 and 20 of 467. Zonos was not listened to.
 
 ## 2026-12-28 — The CPU switches, measured on ARM
 
