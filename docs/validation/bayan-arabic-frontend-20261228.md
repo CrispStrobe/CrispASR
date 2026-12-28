@@ -272,3 +272,18 @@ representations of `arabic_reader_cases.py` and
 GPU and TPU disabled. Read `arabic-reader-native.json` only after a worker
 completes successfully. Independently validate the full CLI and Folio
 before adding the reader panel.
+
+### Single Ubuntu fallback
+
+The existing Heavy CPU workflow accepted one Ubuntu job on
+`codex/arabic-reader-cpu-20261228` at
+`1ca8d0d24464eaea0bf432919b29122054dcf58e`. It was queued at the
+09:06 UTC check on December 28. No runner step had started at that check.
+[GitHub Actions run 52262604042](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+
+The 25-minute script checks the exact CrispEmbed and CrispFolio candidate
+trees from the integration checkpoint. It builds the full CrispEmbed CLI
+and its contract test, checks the reader cases against the pinned weights,
+runs the focused Folio Dart tests, and checks Folio CLI baseline preservation
+if both prerequisites pass. The run writes `arabic-reader-validation.json`
+to its artifact. The existing training controls were outside this dispatch.

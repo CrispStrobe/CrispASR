@@ -55,6 +55,21 @@ the plain tiles, with AVX2 and AVX-512. Whole program, one sentence of 10 s, AVX
   differ by 1 to 4 steps of 16 bits, those of SpeechT5 by up to 15.
 - The browser still transforms the weights in every call, because memory is scarce there. Not measured: Arm.
 
+## 2026-12-28 — Haas-ja: the whole decoder on CUDA; the timing line says where each part ran (#800)
+
+ggml's CUDA `SSM_CONV` launched blocks of 128 channels and required the channel count to be a multiple of 128.
+Haas's KDA convolution has 320 (5 heads of 64), so on CUDA the predictor step stayed on the CPU loops, with only
+the joint and the encoder projection on the GPU. The kernels now skip the channels past the last one, so any
+count runs; `test-backend-ops` on a T4 passes 150/150 `SSM_CONV` and 160/160 fused bias+SiLU cases, including
+320, 200 and 64 channels. Haas-ja-v1.5 Q8_0 on a T4, 140 s clip: decode 4.33 → 0.39 s (0.81 s before, with the
+step on the CPU), wall 6.13 → 2.07 s; token ids equal to the NeMo references in both modes.
+
+The timing line (`CRISPASR_PARAKEET_DECODE_TIMING=1`) printed `scalar` and `enc_proj … cpu` for Haas even when
+its graphs ran; it now says `kda ggml, joint ggml` and `backend`. A failed KDA build names the backend and the
+rejected shape. On the reporter's 834 s clip the loop and graph decoders differ only inside stretches of
+non-Japanese speech that both render as nonsense: near-ties, not a fault.
+
+
 ## 2026-12-28 — ggml on x86 takes numbers below 1.2e-38 for zero: CosyVoice 3 a quarter faster
 
 The probabilities of a sharp softmax reach below the smallest normal number, and an x86 CPU needs over a hundred cycles for
