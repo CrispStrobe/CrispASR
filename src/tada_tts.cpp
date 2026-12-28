@@ -43,6 +43,7 @@
 #include <unordered_set>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2601,7 +2602,9 @@ void tada_set_noise_temp(struct tada_context* ctx, float temp) {
 // The original's normalization. Before it, symbols it would leave to the model, which speaks nonsense for them.
 static std::string tada_normalize_text(const tada_context* ctx, const char* text) {
     // The 1B model is English. The 3B one speaks ten languages, and which one is not known here.
-    const std::string t = core_symbols::read(text ? text : "", ctx->hp.d_model == 2048 ? "en" : "");
+    const std::string t =
+        core_symbols::read(core_spell_out::apply(text ? text : "", ctx->hp.d_model == 2048 ? "en" : ""),
+                           ctx->hp.d_model == 2048 ? "en" : "");
     return core_tada::normalize_text(core_written_text::split_slashes(t));
 }
 

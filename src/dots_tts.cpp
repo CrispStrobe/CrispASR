@@ -65,6 +65,7 @@
 #include <string>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2930,7 +2931,7 @@ float* dots_tts_synthesize(struct dots_tts_context* ctx, const char* text, int* 
     static const int32_t TTS_AUDIO_PREFIX_IDS[] = {58, 108704, 103124, 105761, 60}; // "[文本对应语音]"
     const int audio_gen_start = ctx->token_audio_gen_span >= 0 ? ctx->token_audio_gen_span - 1 : 151668;
 
-    std::string input_text(text);
+    const std::string input_text = core_spell_out::apply(text, "");
     std::vector<int32_t> text_tok = dots_tokenize(ctx, input_text);
     if (text_tok.empty()) {
         std::fprintf(stderr, "dots_tts: tokenization failed\n");

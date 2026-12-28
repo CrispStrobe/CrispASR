@@ -1648,6 +1648,12 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_TABCNN_DEBUG`
 - `CRISPASR_TABCNN_NO_GPU`
 
+### Text for TTS
+
+- `CRISPASR_TTS_SPELL_OUT` — `0` hands amounts, units, dates and numbers to the TTS models that take plain text
+  (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`, `lfm2-audio`)
+  as written, not as words
+
 ### TaDa TTS
 
 - `CRISPASR_TADA_ACOUSTIC_CFG`

@@ -76,6 +76,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -6085,7 +6086,8 @@ float* cv3_synth_with_voice(cosyvoice3_tts_context* ctx, const char* text, const
     {
         cosyvoice3_bench_stage _b("tokenize");
         std::vector<int32_t> prompt_ids = cv3_tokenise_prompt(ctx->vocab, prompt_for_lm);
-        std::vector<int32_t> user_ids = cv3_tokenise_prompt(ctx->vocab, std::string(text));
+        std::vector<int32_t> user_ids =
+            cv3_tokenise_prompt(ctx->vocab, core_spell_out::apply(text, ctx->target_language));
         n_target_text_ids = (int)user_ids.size();
         text_ids.reserve(prompt_ids.size() + user_ids.size());
         text_ids.insert(text_ids.end(), prompt_ids.begin(), prompt_ids.end());

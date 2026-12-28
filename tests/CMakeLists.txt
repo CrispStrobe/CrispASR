@@ -7711,6 +7711,15 @@ catch_discover_tests(test-written-text
     PROPERTIES LABELS "unit;tts"
 )
 
+# ─── test-spell-out — numbers and amounts as words for TTS models that take plain text (hermetic, unit)
+add_executable(test-spell-out test-spell-out.cpp)
+target_include_directories(test-spell-out PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-spell-out PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-spell-out
+    TEST_SPEC "[spell-out]"
+    PROPERTIES LABELS "unit;tts"
+)
+
 # ─── test-num2words-de — German number expansion for the built-in G2P (hermetic, unit)
 add_executable(test-num2words-de test-num2words-de.cpp)
 target_include_directories(test-num2words-de PRIVATE ${PROJECT_SOURCE_DIR}/src)

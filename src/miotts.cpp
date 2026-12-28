@@ -36,6 +36,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // ── Hyperparameters ─────────────────────────────────────────────────
 
@@ -1859,7 +1860,7 @@ float* miotts_synthesize(miotts_context* ctx, const char* text, int* out_n) {
 
     // 1. Build ChatML prompt: <|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n
     std::string prompt = "<|im_start|>user\n";
-    prompt += text;
+    prompt += core_spell_out::apply(text, "");
     prompt += "<|im_end|>\n<|im_start|>assistant\n";
 
     // 2. Tokenize
