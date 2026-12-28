@@ -120,6 +120,19 @@ TEST_CASE("spell out: Russian", "[unit][spell-out]") {
     REQUIRE(apply("Це коштує 5 км.", "") == "Це коштує 5 км.");
 }
 
+TEST_CASE("spell out: languages without words here keep their figures", "[unit][spell-out]") {
+    for (const char* t : {"Camera are 25 m² și costă 850 € pe lună.", "Værelset er 25 m² og koster 850 €.",
+                          "Rummet är 25 m² och kostar 850 €.", "L'habitació té 25 m² i costa 850 €, més 5 % després.",
+                          "Oda 25 m² ve fiyatı 850 €."})
+        for (const char* lang : {"", "en"})
+            REQUIRE(apply(t, lang) == t);
+    REQUIRE(apply("Camera are 25 m² la 850 €.", "ro") == "Camera are 25 m² la 850 €.");
+    REQUIRE(apply("Der Präsident Erdoğan zahlt mit der Bahn nur 5 €.", "") ==
+            "Der Präsident Erdoğan zahlt mit der Bahn nur fünf Euro.");
+    REQUIRE(apply("L'auto pesa 5 kg e va a 120 km/h.", "") ==
+            "L'auto pesa cinque chilogrammi e va a centoventi chilometri all'ora.");
+}
+
 TEST_CASE("spell out: for espeak-ng", "[unit][spell-out]") {
     using core_spell_out::for_espeak;
     REQUIRE(for_espeak("It is 25 m² for $3.50.", "en-us") ==

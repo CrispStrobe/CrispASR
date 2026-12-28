@@ -67,29 +67,44 @@ inline bool has_quantities(const std::string& text) {
 // with words of two languages, or with one that says it is another language.
 inline std::string short_text_language(const std::string& text) {
     static const std::vector<std::pair<std::string, std::vector<std::string>>> table = {
-        {"en",
-         {"at",    "until", "except", "your",     "our",  "its",   "she",   "if",    "only",   "before", "between",
-          "every", "each",  "today",  "tomorrow", "cost", "costs", "price", "hours", "weighs", "speed"}},
-        {"de", {"bis",      "uhr",   "vom",    "beim",  "im",    "nur",     "heute",   "gestern",
-                "zwischen", "seit",  "kostet", "jede",  "jeden", "jeder",   "unser",   "unsere",
-                "mein",     "bitte", "etwa",   "wiegt", "preis", "stunden", "geöffnet"}},
+        {"en", {"at",      "until", "except",  "your",  "our",      "its",   "she",   "if",    "only",   "before",
+                "between", "every", "each",    "today", "tomorrow", "cost",  "costs", "price", "hours",  "weighs",
+                "speed",   "their", "people",  "after", "said",     "these", "into",  "while", "during", "two",
+                "very",    "them",  "because", "years", "should",   "then",  "since", "three", "now",    "high",
+                "could",   "know",  "right",   "how",   "great",    "near"}},
+        {"de", {"bis",    "uhr",     "vom",      "beim",    "im",    "nur",    "heute", "gestern", "zwischen", "seit",
+                "kostet", "jede",    "jeden",    "jeder",   "unser", "unsere", "mein",  "bitte",   "etwa",     "wiegt",
+                "preis",  "stunden", "geöffnet", "zu",      "dass",  "wurde",  "einer", "bei",     "einen",    "können",
+                "ihre",   "während", "keine",    "sollten", "zeit",  "gegen",  "zwei",  "oft",     "ohne",     "jahr",
+                "jahre",  "stadt",   "ab",       "unter",   "erste", "drei",   "neue"}},
         {"fr",
-         {"jusqu", "chez", "depuis", "heures", "coûte", "coûtent", "seulement", "aujourd", "demain", "votre", "notre",
-          "ouvert", "environ", "pèse", "chaque", "au", "nous"}},
-        {"es",
-         {"hasta", "cuesta", "cuestan", "hoy", "mañana", "ayer", "precio", "nuestro", "nuestra", "abierto", "unos",
-          "reunión", "el"}},
-        {"it", {"che",    "gli",    "della",  "sono",   "è",    "più",  "fino",   "alle",  "dalle",  "ore",    "oggi",
-                "domani", "aperto", "prezzo", "nostro", "mese", "mesi", "giorni", "metri", "minuti", "nostra", "ogni"}},
+         {"jusqu",  "chez",   "depuis",  "heures",    "coûte",  "coûtent", "seulement", "aujourd", "demain",  "votre",
+          "notre",  "ouvert", "environ", "pèse",      "chaque", "au",      "nous",      "comme",   "ces",     "même",
+          "fait",   "était",  "été",     "personnes", "où",     "pendant", "vers",      "moins",   "avant",   "selon",
+          "années", "contre", "près",    "plusieurs", "trois",  "deux",    "jour",      "mois",    "toujours"}},
+        {"es", {"hasta",   "cuesta", "cuestan", "hoy",   "mañana",  "ayer",   "precio", "nuestro",  "nuestra",
+                "abierto", "unos",   "reunión", "el",    "puede",   "pueden", "fue",    "personas", "años",
+                "año",     "donde",  "luego",   "hacia", "después", "ciudad", "hace",   "noche",    "según"}},
+        {"it",
+         {"che",    "gli",    "della",  "sono",   "è",       "più",     "fino",    "alle",  "dalle",  "ore",    "oggi",
+          "domani", "aperto", "prezzo", "nostro", "mese",    "mesi",    "giorni",  "metri", "minuti", "nostra", "ogni",
+          "dell",   "delle",  "dal",    "può",    "possono", "persone", "secondo", "dopo",  "dalla",  "città",  "anni",
+          "questa", "sulla",  "nell",   "senza",  "ancora",  "molti",   "oltre",   "nelle", "tutti",  "già"}},
         {"pt",
-         {"uma", "ao", "às", "até", "não", "é", "hoje", "amanhã", "ontem", "preço", "nosso", "nossa", "aberto", "horas",
-          "custam", "custa", "mês", "são"}},
+         {"uma",    "ao",    "às",     "até",   "não", "é",     "hoje",  "amanhã",  "ontem", "preço", "nosso", "nossa",
+          "aberto", "horas", "custam", "custa", "mês", "são",   "você",  "pessoas", "foram", "sem",   "pela",  "após",
+          "depois", "há",    "muitos", "ainda", "têm", "vezes", "então", "milhões", "três",  "dias",  "dois"}},
         {"",
          {"og", "det", "af", "til", "som", "att", "och", "het", "een", "niet", "voor", "tot", "się", "jest", "od",
           "bir"}},
     };
     std::string found;
     std::vector<std::string> words = core_tts_lang::words_lower(text);
+    // "L'auto pesa 1.250 kg e va a 120 km/h": French has "et" and Catalan "i".
+    const auto has = [&](const char* w) { return std::find(words.begin(), words.end(), w) != words.end(); };
+    if (has("e") && (text.find("l'") != std::string::npos || text.find("L'") != std::string::npos ||
+                     text.find("l’") != std::string::npos || text.find("L’") != std::string::npos))
+        found = "it";
     for (const auto& row : table) {
         for (const std::string& w : row.second) {
             if (std::find(words.begin(), words.end(), w) == words.end())
@@ -138,6 +153,41 @@ inline int russian(const std::string& text) {
                : 0;
 }
 
+// Is a text in Latin letters in a language that has no words here, "și", "och", "això"? Romanian passes for French
+// otherwise, Danish for German, and would get its numbers in that language.
+inline bool other_latin_language(const std::string& text) {
+    static const std::vector<std::string> words = {
+        "els",     "és",     "amb",   "més",    "dels",   "són",    "aquest", "aquesta", "això",    "també",
+        "després", "perquè", "quan",  "molt",
+        "seva", // Catalan
+        "unha",    "máis",   "tamén", "dun",    "dunha",  "súa",    "coa",    "aínda",   "persoas", "ata",
+        "despois", // Galician
+        "og",      "det",    "af",    "til",    "på",     "ikke",   "eller",  "fra",     "være",    "blev",
+        "ble",     "jeg",    "også",  "hvor",   "som",    "mellem", "efter",  "etter",   "ved", // Danish, Norwegian
+        "och",     "att",    "är",    "för",    "från",   "inte",   "ett",    "efter",   "när",     "till", // Swedish
+        "în",      "și",     "şi",    "cu",     "pentru", "din",    "să",     "că",      "sunt",    "sau",
+        "după",    "fost",   "este",  "lună",                                                                // Romanian
+        "bir",     "için",   "bu",    "daha",   "olarak", "çok",    "veya",   "ile",     "ve",      "sonra", // Turkish
+        "že",      "které",  "jako",  "jsou",   "může",   "být",    "jsem",   "nebo",    "ale",     "ktoré",
+        "ako",     "sú",     "alebo",                                                          // Czech, Slovak
+        "koji",    "što",    "koje",  "nije",   "kao",    "nakon",  "koja",   "može",    "iz", // Croatian
+        "és",      "hogy",   "egy",   "vagy",   "nem",    "meg",                               // Hungarian
+        "tai",     "ovat",   "että",  "oli",    "ja",     "mutta",  "kuin",   "joka",          // Finnish
+        "yang",    "untuk",  "dari",  "dengan", "tidak",  "dalam",  "atau",   "adalah",        // Indonesian
+        "và",      "có",     "của",   "được",   "các",    "là",                                // Vietnamese
+    };
+    static const char* letters[] = {"ă", "ș", "ț", "ş", "ţ", "ğ", "ı", "å", "ø", "č", "š", "ž",
+                                    "ř", "ě", "ů", "ő", "ű", "đ", "ơ", "ư", "ạ", "ấ", "ế", "ộ",
+                                    "ľ", "ť", "ď", "Ș", "Ț", "Å", "Ø", "Č", "Š", "Ž"};
+    const std::vector<std::string> found = core_tts_lang::words_lower(text);
+    size_t signs = 0;
+    for (const std::string& w : found)
+        signs += std::find(words.begin(), words.end(), w) != words.end() ||
+                 std::any_of(std::begin(letters), std::end(letters),
+                             [&](const char* l) { return w.find(l) != std::string::npos; });
+    return signs > 1 || (signs == 1 && found.size() < 8); // one name in a long sentence does not count
+}
+
 // The language of the words decides, `lang` ("en", "de-DE", "auto", "") only where they do not tell.
 inline std::string language(const std::string& text, const std::string& lang) {
     std::string found = core_tts_lang::script_language(text);
@@ -150,8 +200,16 @@ inline std::string language(const std::string& text, const std::string& lang) {
         if (known < 1)
             return named == "ru" && known < 0 ? "" : named;
     }
-    if (found.empty())
+    if (found.empty()) {
+        const std::string named = core_tts_lang::norm(lang);
+        for (const char* other : {"ro", "da", "sv", "no", "nb", "nn", "ca", "gl", "tr", "cs", "sk", "hr", "sl", "bs",
+                                  "hu", "fi", "et", "lv", "lt", "id", "ms", "vi", "is", "eu", "af", "sw", "tl", "sq"})
+            if (named == other)
+                return named;
+        if (other_latin_language(text))
+            return "";
         found = core_tts_lang::latin_language(text, 2);
+    }
     if (found.empty())
         found = core_tts_lang::norm(lang);
     return found.empty() ? short_text_language(text) : found;
