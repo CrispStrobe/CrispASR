@@ -8029,6 +8029,11 @@ catch_discover_tests(test-torchaudio-resample
     PROPERTIES LABELS "unit;resample"
 )
 
+add_executable(test-ctc-script test-ctc-script.cpp)
+target_include_directories(test-ctc-script PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-ctc-script PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-ctc-script TEST_SPEC "[unit]" PROPERTIES LABELS "unit")
+
 # ─── test-ctc-stitch — overlapping-window CTC grid stitching (omniASR CTC chunking; hermetic, unit)
 add_executable(test-ctc-stitch test-ctc-stitch.cpp)
 target_include_directories(test-ctc-stitch PRIVATE ${PROJECT_SOURCE_DIR}/examples/cli ${PROJECT_SOURCE_DIR}/src)

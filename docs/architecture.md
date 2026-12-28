@@ -826,9 +826,11 @@ RoPE, d=4096, 8 heads).
 collapse (blank = token 0 for both v1/fairseq2 and v2/HF formats). Only
 v2 (HF transformers) GGUFs work — the v1 fairseq2 `.pt` format produces
 empty output because fairseq2's model loader applies weight transforms
-we cannot replicate. The 300M model's positional encoding degrades beyond
-~7 s; the runtime auto-chunks long audio into 5 s segments. The 1B model
-handles all lengths.
+we cannot replicate. Both models degrade on long input, as the original does,
+so the runtime reads it in overlapping windows of at most 7 s and decodes the
+joined logits once. The vocabulary holds the letters of many scripts and the model does not
+know the language, so the decoder settles for one script per text, plus Latin
+(`src/core/ctc_script.h`); `-l` helps where the audio leaves it open.
 
 **LLM variant** (`omniasr-llm-300m-v2`): Encoder projection (1024→4096)
 + language conditioning (1694 FLORES-200 codes) + autoregressive decode.

@@ -48,6 +48,14 @@ char* omniasr_transcribe(struct omniasr_context* ctx, const float* samples, int 
 char* omniasr_transcribe_with_logits(struct omniasr_context* ctx, const float* samples, int n_samples,
                                      float** out_logits, int* out_n_vocab, int* out_n_frames);
 
+// CTC models choose one script for a text, see core/ctc_script.h. The language ("ru", "rus_Cyrl") helps when the audio
+// leaves it open. NULL or an unknown code: the audio decides alone. The language of the parameters is the default.
+void omniasr_set_ctc_language(struct omniasr_context* ctx, const char* language);
+
+// CTC models read a recording longer than this in overlapping windows, whose logits are joined before they are decoded.
+// Default 7 seconds, 0 = never split.
+void omniasr_set_ctc_window(struct omniasr_context* ctx, float seconds);
+
 // Greedy CTC decode of a frame-major logit grid as returned by
 // omniasr_transcribe_with_logits (logits[t*n_vocab + v]) — lets a caller stitch
 // the grids of overlapping chunks and decode once. CTC models only; returns a

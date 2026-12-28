@@ -1,3 +1,29 @@
+## 2026-12-28 — OmniASR CTC 300M: sentences that went missing between two scripts
+
+Found by running the 61 published recognition files up to 1.3 GB that speak English and are not the default of their backend on
+`samples/jfk.wav` (22 words, the program picks the backend). 51 return every word, 7 have one or two errors, as other files of the same
+model do or as expected at that size; the two of OmniASR CTC 300M v2 lost 16 words, and so did the default file. Fun-ASR MLT Nano Q4_K
+repeats "your country can do for you" (4 words); its default is F16.
+
+- **Cause.** The original model does the same. Its 10,288 tokens are letters of all scripts, and it gets no language. In quieter parts
+  it wavers: a frame gives "m" and the Arabic letter for m a fifth each, and the blank wins with a third.
+- **Now** a frame has a letter if that is likelier than none, and gets the best one of the script of the text, or a Latin one. The letters
+  the model is sure of choose the script, and `-l` does unless hardly a letter is in its script (`core/ctc_script.h`).
+  `CRISPASR_OMNIASR_ONE_SCRIPT=0` brings the old way back.
+- **The bindings** gave such a model the whole recording, only the command line cut it into windows of 7 s: from Python the text of
+  jfk.wav was one Arabic letter. The windows are in the library now.
+
+Wrong characters, Q4_K, 12 recordings of FLEURS for each language:
+
+| | before | now | with `-l` |
+|---|---:|---:|---:|
+| Hindi | 15.1 % | 14.2 % | 8.6 % |
+| English, German, Russian, Arabic | 7.9, 6.7, 8.5, 6.5 % | 7.7, 6.6, 8.5, 6.5 % | the same |
+| Japanese, Greek, Korean | 26.8, 10.8, 13.5 % | 27.3, 10.9, 13.7 % | the same |
+
+OmniASR CTC 1B v2 changes by 0.1 points at most in English, Hindi, Arabic and Korean. In jfk.wav the 300M model now has all the words, but
+not their spelling ("yor country", "dofor yo"): the 1B model is the better choice where 500 MB more do not matter.
+
 ## 2026-12-28 — Kartoffelbox got its German in lower case; Pocket TTS without a voice made noise
 
 Found by reading back published speech models that are not the automatic default of their backend.

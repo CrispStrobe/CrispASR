@@ -5,9 +5,11 @@
 // Input: raw 16kHz PCM (no mel features needed).
 
 #include "omniasr.h"
+#include "crispasr_ctc_stitch.h"
 #include "core/gpu_layers.h"
 #include "core/attention.h"
 #include "core/cpu_conv1d_op.h"
+#include "core/ctc_script.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/beam_decode.h"
 #include "core/ffn.h"
@@ -157,6 +159,15 @@ struct omniasr_context {
     std::vector<float>* capture_ctc_logits = nullptr;
     int* capture_ctc_n_vocab = nullptr;
     int* capture_ctc_n_frames = nullptr;
+    int ctc_language_script = -1; // omniasr_set_ctc_language
+    bool capture_only = false;    // no text, for one window of a longer recording
+
+    // CTC models read a longer recording in overlapping windows of at most this many seconds, 0 = in one piece.
+    // Measured 2026-09-27: the official fairseq2 pipeline and this port agree frame by frame (logits cos >= 0.99996 on
+    // omniASR CTC 300M-v2 / 1B-v2 at 11 s and 33 s) and BOTH degrade on long unsplit input - 300M-v2 already on 11 s
+    // jfk, 1B-v2 at 33 s. Across the window A/B (0 / 7 / 15 / 30 s x jfk, jfk x2, jfk x3, 31 s speech) 7 s was the
+    // most robust.
+    float ctc_window_sec = 7.0f;
 
     // Sticky per-call seed override for best-of-N sampling. 0 = derive
     // deterministically from the encoder output (repeated calls with the
@@ -279,15 +290,19 @@ static std::string ctc_greedy_text(const omniasr_context* ctx, const float* logi
     const int blank_id = 0;
     std::vector<int> tokens;
     int prev_id = -1;
+    std::vector<int> path;
+    const char* one_script = crispasr_env::get("CRISPASR_OMNIASR_ONE_SCRIPT");
+    if (V == (int)m.vocab.size() && !(one_script && one_script[0] == '0')) {
+        std::vector<int> scripts((size_t)V);
+        for (int v = 0; v < V; v++)
+            scripts[v] = v == hp.bos_id || v == hp.eos_id || v == hp.pad_id || v == hp.unk_id
+                             ? -1
+                             : core_ctc_script::script_of(m.vocab[v]);
+        path = core_ctc_script::best_path(logits, V, T, scripts, blank_id, ctx->ctc_language_script);
+    }
     for (int t = 0; t < T; t++) {
-        int best = 0;
-        float best_val = logits[(size_t)t * V];
-        for (int v = 1; v < V; v++) {
-            if (logits[(size_t)t * V + v] > best_val) {
-                best_val = logits[(size_t)t * V + v];
-                best = v;
-            }
-        }
+        const float* row = logits + (size_t)t * V;
+        const int best = path.empty() ? (int)(std::max_element(row, row + V) - row) : path[t];
         if (best != blank_id && best != prev_id)
             tokens.push_back(best);
         prev_id = best;
@@ -427,6 +442,9 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
                                                           struct omniasr_context_params params) {
     auto* ctx = new omniasr_context();
     ctx->params = params;
+    omniasr_set_ctc_language(ctx, params.language);
+    if (const char* e = crispasr_env::get("CRISPASR_OMNIASR_CTC_CHUNK_SEC"))
+        omniasr_set_ctc_window(ctx, (float)atof(e));
     auto& m = ctx->model;
     auto& hp = m.hp;
 
@@ -707,9 +725,79 @@ static char* omniasr_transcribe_llm(omniasr_context* ctx, const std::vector<floa
 // Transcribe
 // ===========================================================================
 
+// CTC models: equal windows with an overlap, whose logit grids are joined at a frame that both call blank, else in the
+// middle of the overlap (crispasr_ctc_stitch.h), and decoded ONCE. Joining the TEXT of windows gave the words of an
+// overlap twice, and fixed steps left a tiny last window that decodes as garbage.
+static char* ctc_transcribe_windows(omniasr_context* ctx, const float* samples, int n_samples) {
+    constexpr int SR = 16000;
+    const float window_sec = ctx->ctc_window_sec;
+    const int win = std::max(2, (int)(window_sec * SR));
+    const int overlap = std::min(SR, win / 4);
+    const int n_chunks = (n_samples - overlap + (win - overlap) - 1) / (win - overlap);
+    const int step = (n_samples - overlap + n_chunks - 1) / n_chunks; // equal windows of step + overlap
+
+    std::vector<float>* const capture = ctx->capture_ctc_logits;
+    int* const capture_n_vocab = ctx->capture_ctc_n_vocab;
+    int* const capture_n_frames = ctx->capture_ctc_n_frames;
+    std::vector<crispasr_ctc_stitch::Window> windows;
+    int V = 0;
+    ctx->ctc_window_sec = 0;
+    ctx->capture_only = true;
+    for (int c = 0; c < n_chunks; c++) {
+        crispasr_ctc_stitch::Window w;
+        int n_vocab = 0;
+        w.off = c * step;
+        w.end = c == n_chunks - 1 ? n_samples : std::min(n_samples, w.off + step + overlap);
+        ctx->capture_ctc_logits = &w.lg;
+        ctx->capture_ctc_n_vocab = &n_vocab;
+        ctx->capture_ctc_n_frames = &w.T;
+        free(omniasr_transcribe(ctx, samples + w.off, w.end - w.off));
+        if (!w.lg.empty() && w.T > 0 && (V == 0 || n_vocab == V)) {
+            V = n_vocab;
+            windows.push_back(std::move(w));
+        }
+    }
+    ctx->ctc_window_sec = window_sec;
+    ctx->capture_only = false;
+    ctx->capture_ctc_logits = capture;
+    ctx->capture_ctc_n_vocab = capture_n_vocab;
+    ctx->capture_ctc_n_frames = capture_n_frames;
+
+    int T = 0;
+    std::vector<float> grid = crispasr_ctc_stitch::stitch(windows, V, /*blank_id=*/0, &T);
+    if (T == 0)
+        return nullptr;
+    const std::string text = ctc_greedy_text(ctx, grid.data(), V, T);
+    if (capture) {
+        *capture = std::move(grid);
+        if (capture_n_vocab)
+            *capture_n_vocab = V;
+        if (capture_n_frames)
+            *capture_n_frames = T;
+    }
+    if (text.empty())
+        return nullptr;
+    char* out = (char*)malloc(text.size() + 1);
+    if (out)
+        memcpy(out, text.c_str(), text.size() + 1);
+    return out;
+}
+
+extern "C" void omniasr_set_ctc_language(struct omniasr_context* ctx, const char* language) {
+    if (ctx)
+        ctx->ctc_language_script = core_ctc_script::script_of_language(language ? language : "");
+}
+
+extern "C" void omniasr_set_ctc_window(struct omniasr_context* ctx, float seconds) {
+    if (ctx)
+        ctx->ctc_window_sec = std::max(0.0f, seconds);
+}
+
 extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* samples, int n_samples) {
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
+    if (ctx->model.hp.model_type == 0 && ctx->ctc_window_sec > 0 && n_samples > (int)(ctx->ctc_window_sec * 16000))
+        return ctc_transcribe_windows(ctx, samples, n_samples);
 
     omniasr_perf perf;
     const int64_t t_total0 = ggml_time_us();
@@ -1026,6 +1114,8 @@ extern "C" char* omniasr_transcribe(struct omniasr_context* ctx, const float* sa
             *ctx->capture_ctc_n_vocab = V;
         if (ctx->capture_ctc_n_frames)
             *ctx->capture_ctc_n_frames = T;
+        if (ctx->capture_only)
+            return nullptr;
     }
 
     if (ctx->params.verbosity >= 1)

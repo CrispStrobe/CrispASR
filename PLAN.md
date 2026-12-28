@@ -259,6 +259,9 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
   broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
+- [ ] **ASR01 — Run the published recognition files that nobody gets by default (P2, claimed 2026-12-28, same branch).** Done: 61 files up to
+  1.3 GB that speak English; found and fixed OmniASR CTC 300M, see HISTORY. Left: files for other languages (FastConformer, wav2vec2,
+  GigaAM, Moonshine, Japanese models) and those over 1.3 GB.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.

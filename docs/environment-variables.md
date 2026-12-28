@@ -1273,6 +1273,10 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   many seconds into equal overlapping windows whose logit grids are stitched
   and decoded once (default `7`; `0` = never split). The official pipeline
   degrades on long unsplit input the same way, so keep it on.
+- `CRISPASR_OMNIASR_ONE_SCRIPT` — CTC models: `0` = take the best token of each
+  frame, whatever its script. By default a text has one script, besides Latin,
+  which the audio and `-l` decide; without that the models drop words or
+  change script.
 - `CRISPASR_OMNIASR_DUMP_DIR`
 - `CRISPASR_OMNIASR_KEEP_F16_HEAD`
 - `CRISPASR_OMNIASR_KEEP_F16_TAIL`

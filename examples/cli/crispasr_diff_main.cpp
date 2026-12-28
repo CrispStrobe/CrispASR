@@ -7330,6 +7330,7 @@ int main(int argc, char** argv) {
         } else {
             float* lg = nullptr;
             int V = 0, T = 0;
+            omniasr_set_ctc_window(ctx, 0); // the reference reads the recording in one piece
             char* text = omniasr_transcribe_with_logits(ctx, samples.data(), (int)samples.size(), &lg, &V, &T);
             free(text);
             if (lg && V > 0 && T > 0) {
