@@ -18,6 +18,8 @@ Wrong characters in FLEURS, 4 recordings, 6 for German and English:
 - English is unchanged. The Unlimited model hardly listens to the language: Russian 3.3 % in both cases, Hindi 20.7 and 21.9 %.
 - The Q8_0 file is another model than the Q4_K and F16 files next to it: other decoder, 10,288 instead of 9,812 tokens. These are the
   numbers of Meta's v2 and first version, so probably only the Q8_0 file is v2.
+  With the right language the first version does better in English (6.3 against 12.2 %), German and Hindi, and v2 in Russian.
+  A Q8_0 file made from the F16 file: English 6.6, German 2.3, Hindi 5.3, Russian 4.4 %.
 
 ## 2026-12-28 — Gemma 4 E2B in 2 bits recognizes speech; the quantizer uses all cores
 
