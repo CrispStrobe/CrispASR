@@ -290,7 +290,8 @@ In this order. Other lanes stay with the sessions that hold them.
   nothing to gain. F5-TTS: done. OpenVoice 2: measured, 6 s
   of speech in 1.3 s, nothing to do. Qwen3-TTS's codec encoder: done. dots.tts: its LSTMs save 60 ms of 18 s and
   packed weights 0.25 s (left out); 80 % is the flow, which must stay F16. KugelAudio: done in PR 794 (HISTORY).
-  TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Next, claimed on
+  TitaNet and WeSpeaker (speaker separation): done. MioCodec: 0.2 of 7.6 s, nothing to do. Irodori-TTS (10.7 s of speech in 21 s): matrix products are 72 % of a step and
+  run at the CPU's peak, the fast convolutions change nothing; only fewer steps would help. Next, claimed on
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
@@ -299,7 +300,8 @@ In this order. Other lanes stay with the sessions that hold them.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
   and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
-  them (HISTORY, 2026-12-28). In the fork: all threads from some size on. **DoD:** same bits, and the time of a
+  them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
+  in the models that gate with it. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
   vocoder with `leaky_relu`, of HTDemucs (`sigmoid`) and of a graph with many small tensors, before and after.
 - [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
