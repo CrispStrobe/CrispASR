@@ -1,4 +1,4 @@
-## 2026-12-28 — Eight more speech models with their encoder in Q8_0 on CPUs
+## 2026-12-28 — Seven more speech models with their encoder in Q8_0 on CPUs
 
 Most of what a published Q4_K or Q8_0 file weighs can still be its encoder in F16, which a CPU has to read for every window. The headers of all 235
 quantized files in the registry were read for such matrices. 4 vCPUs with AVX-512, whole command with loading, best of two or more runs:
