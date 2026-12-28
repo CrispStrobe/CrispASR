@@ -1572,14 +1572,15 @@ int quantize_matrices_q8(const std::vector<ggml_tensor**>& slots, ggml_backend_t
         release_mapped_pages(t);
     };
     // The threads share out a matrix that is more than one thread's part of the work, and take the others whole.
-    std::vector<Job> small;
+    std::vector<Job> single_thread;
     for (const Job& j : jobs) {
         if (ggml_nelements(j.copy) * n_threads > total)
             convert(j, n_threads);
         else
-            small.push_back(j);
+            single_thread.push_back(j);
     }
-    core_parallel::for_each_task((int)small.size(), n_threads, [&](int i, int) { convert(small[(size_t)i], 1); });
+    core_parallel::for_each_task((int)single_thread.size(), n_threads,
+                                 [&](int i, int) { convert(single_thread[(size_t)i], 1); });
     for (const Job& j : jobs)
         *j.slot = j.copy;
     return (int)jobs.size();

@@ -252,6 +252,8 @@ jobs:
               - 'cmake/**'
               - 'ggml'
               - 'tools/check-cpu-backend-include.py'
+              - 'tools/check-windows-macro-names.py'
+              - 'tests/test_windows_macro_names.py'
               - '.github/workflows/lint.yml'
               - '.github/scripts/ci_changes.py'
             kaggle:
@@ -350,6 +352,13 @@ jobs:
       - name: 'Every core_cpu_backend:: user includes the header unconditionally'
         if: ${{ !cancelled() && steps.filter.outputs.cpp != 'false' }}
         run: python tools/check-cpu-backend-include.py
+
+      # <windows.h> has `#define small char`, `#define near` and more. A variable with
+      # such a name compiles everywhere except in the Windows build, which is one of
+      # the last to get a runner. This finds it in a second.
+      - name: No identifier that windows.h defines as a macro
+        if: ${{ !cancelled() && steps.filter.outputs.cpp != 'false' }}
+        run: python tools/check-windows-macro-names.py && python -m unittest tests/test_windows_macro_names.py
 
       # #342 asks for the three Windows CUDA runtime DLLs as separate downloads, so
       # a release that only changed CrispASR does not force everyone to re-fetch
@@ -545,6 +554,8 @@ jobs:
               - 'cmake/**'
               - 'ggml'
               - 'tools/check-cpu-backend-include.py'
+              - 'tools/check-windows-macro-names.py'
+              - 'tests/test_windows_macro_names.py'
               - '.github/workflows/lint.yml'
               - '.github/scripts/ci_changes.py'
               - '.github/scripts/cached_clang_tidy.py'

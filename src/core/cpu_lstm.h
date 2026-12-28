@@ -34,8 +34,8 @@ inline float tanh(float x) {
 
 inline float sigmoid(float x) {
     const float e = 1.0f + core_cpu_elu::expm1_negative(-std::fabs(x));
-    const float small = e / (1.0f + e);
-    return x < 0.0f ? small : 1.0f - small;
+    const float low = e / (1.0f + e);
+    return x < 0.0f ? low : 1.0f - low;
 }
 
 // All n threads wait for each other. A step takes microseconds, so they spin, and yield only if one is held up.

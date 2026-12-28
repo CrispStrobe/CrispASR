@@ -1,3 +1,10 @@
+## 2026-12-28 — A quick check for names that windows.h defines
+
+A variable called `small` broke the Windows build of #804: `<windows.h>` has `#define small char`. The job that shows it got a runner two hours after the push.
+`tools/check-windows-macro-names.py` finds such names (`small`, `near`, `far`, `hyper`, `pascal`, `cdecl`) in a second, in the quick Lint job and in every file, because a header
+breaks only once someone includes it together with `<windows.h>`. Three more files used one and were renamed. The repack benchmark no longer runs for
+changes to `gguf_loader.cpp`, which it does not contain; #804 waited 90 minutes for a Mac there, until GitHub gave up.
+
 ## 2026-12-28 — Fast convolutions in the DAC decoders of Sidon, Parler, Dia and Zonos
 
 `core/cpu_fast_conv1d.h` was on in the vocoders only. It also needed an F32 bias: files with F16 biases, such as Parler's, always took the plain convolution, even with
