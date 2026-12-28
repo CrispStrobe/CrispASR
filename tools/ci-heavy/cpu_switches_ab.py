@@ -135,7 +135,7 @@ def main():
         command = [re.sub(r'^\{(.*)\}$', lambda m: fetch(m[1], models), a) for a in MODELS[model]]
         wav = scratch / 'out.wav'
         tts = '--tts' in command
-        command += ['--tts-output', str(wav), '--seed', '3'] if tts else ['-f', str(speech), '-np']
+        command += ['--tts-output', str(wav), '--seed', '3'] if tts else ['-f', str(speech), '-np', '-nt']
         start = time.time()
         done = subprocess.run([program, *command, '-t', str(args.threads), '-ng'],
                               env={**os.environ, switch: value}, capture_output=True, text=True, timeout=900)

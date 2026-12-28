@@ -295,7 +295,7 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
-  ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
+  ARM64 are measured: 63.6 s against 64.6 for Chatterbox on a Neoverse-N2, so little to gain there (HISTORY, 2026-12-28).
 - [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
   something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
   landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
@@ -324,7 +324,8 @@ In this order. Other lanes stay with the sessions that hold them.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
   (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
-  large-v3-turbo; make it the default there if none is slower.
+  large-v3-turbo; make it the default there if none is slower. On ARM Linux it is
+  1.3 to 1.6 times as fast.
 - [x] **CPU08 — Activations that ggml computes on one thread (closed 2026-12-28, nothing changed).** They do not: when a graph is
   computed, every operation gets all threads, and the kernels split the rows. `ggml_get_n_tasks()` only sizes memory. Only `repeat` and
   `leaky_relu` run on one thread, at 0.2 to 0.3 ns per value. Slow are `tanh`, `elu` and `softplus`, 9 to 21 ns per value through the C
@@ -335,8 +336,9 @@ In this order. Other lanes stay with the sessions that hold them.
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
 - [ ] **CPU23 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
-  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure on ARM and with 8 or
-  more cores: waking many threads one after the other. (2) macOS and Windows: measure first, they cannot tell how long a
+  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure with 8 or
+  more cores: waking many threads one after the other. On ARM (4 cores) it is measured: with one core busy Kokoro takes 2.5 s instead of 2.9,
+  Parakeet the same, but Qwen3-ASR 12.5 instead of 11.7. Find out why. (2) macOS and Windows: measure first, they cannot tell how long a
   thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
@@ -609,7 +611,7 @@ No external draft weights are included or fetched.
   same bits (HISTORY, 2026-12-27).
 - [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Index Echo
   uses it too. Open: nothing was measured on ARM.
-- [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
+- [ ] The same for AMD and desktop CPUs: measure first. On ARM (Neoverse-N2) it makes no difference. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.

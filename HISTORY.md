@@ -26,6 +26,24 @@ language, words equal to the original's:
 "Before" already has the dictionaries. Read back by Qwen3-ASR, 12 sentences each, no espeak-ng, wrong words before and after: Piper German 9 and 4 (of 182),
 French 15 and 10 (229), Spanish 5 and 7 (180), English 4 and 3 (210); Kokoro French 17 and 6, Spanish 4 and 5. KittenTTS and Zonos were not listened to.
 
+## 2026-12-28 — The CPU switches, measured on ARM
+
+Whole programs on GitHub's ARM runner (Neoverse-N2, 4 cores, 4 threads), 7 rounds in turns, median, by `tools/ci-heavy/cpu_switches_ab.py`:
+
+| switch | model | off | on | off / on |
+|---|---|---:|---:|---:|
+| `CRISPASR_FAST_CONV` | Kokoro | 3.35 s | 2.01 s | 1.66 |
+| | Piper | 0.95 s | 0.93 s | 1.02 |
+| `CRISPASR_WHISPER_Q5_AS_Q8` | tiny / small / large-v3-turbo | 2.74 / 19.5 / 86.4 s | 2.14 / 12.9 / 53.6 s | 1.28 / 1.52 / 1.61 |
+| `CRISPASR_S3GEN_SIMDCONV` | Chatterbox | 64.6 s | 63.6 s | 1.02 |
+| `GGML_CPU_PREFETCH` | Qwen3-ASR | 9.16 s | 9.12 s | 1.00 |
+| `GGML_CPU_TEAM`, quiet | Qwen3-ASR / Parakeet / Kokoro | 8.75 / 4.43 / 1.93 s | 9.09 / 4.43 / 1.93 s | 0.96 / 1.00 / 1.00 |
+| `GGML_CPU_TEAM`, one core busy | the same | 11.7 / 5.97 / 2.91 s | 12.5 / 5.89 / 2.53 s | 0.93 / 1.01 / 1.15 |
+
+All of them stay on. A busy core costs much less here than on the x86 machine of the entry below, with either kind of threads. Why Qwen3-ASR is 4 to 7 % slower with
+ggml's own threads is open (PLAN, CPU23). Speech differs by at most one 16-bit step. The time stamps of Whisper small and turbo differ; whether words do,
+the script could not tell. It compares without time stamps now.
+
 ## 2026-12-28 — Piper: right durations for every voice, voices of high quality, several speakers
 
 Found because the registered voice `de_DE-thorsten-high` could not speak. Compared with the original ONNX files, same phonemes, no noise:
