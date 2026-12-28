@@ -19,13 +19,14 @@ Wrong characters in FLEURS, 4 recordings, 6 for German and English:
 - The Q8_0 file is another model than the Q4_K and F16 files next to it: other decoder, 10,288 instead of 9,812 tokens. These are the
   numbers of Meta's v2 and first version, so probably only the Q8_0 file is v2.
   With the right language the first version does better in English (6.3 against 11.3 %), German and Hindi, and v2 in Russian.
-  A Q8_0 file made from the F16 file: English 6.6, German 2.3, Hindi 5.3, Russian 4.4 %.
+  The Q8_0 file on Hugging Face was replaced by one made from the F16 file: English 6.6, German 2.3, Hindi 5.3, Russian 4.4 %.
 
 ## 2026-12-28 — Gemma 4 E2B in 2 bits recognizes speech; the quantizer uses all cores
 
 - **Gemma 4 E2B Q2_K** answered jfk.wav with "How to (AI Voice).". Its layers need 4 bits, its two embedding tables (900 MB) do with 2.
   `crispasr-quantize` keeps the layers and the audio encoder at Q4_K now. Wrong characters in 6 recordings of FLEURS, English and
-  German: 4.7 and 2.3 % with 2.14 GB, against 3.7 and 1.6 % for Q4_K with 2.79 GB.
+  German: 4.7 and 2.3 % with 2.14 GB, against 3.7 and 1.6 % for Q4_K with 2.79 GB. The file on Hugging Face
+  is replaced.
 - **`crispasr-quantize`** quantizes the rows of a tensor on all cores, the bytes are the same (`--threads N`). OmniASR CTC 300M on 4 vCPUs:
   Q4_K 31 -> 10 s, Q2_K 29 -> 7 s, Q5_K 21 -> 9 s, IQ4_XS 11 -> 5 s.
 - **New Q4_K files on Hugging Face** for Uzbek FastConformer, Parakeet TDT 0.6B Japanese and Parakeet CTC 1.1B Japanese, with the
