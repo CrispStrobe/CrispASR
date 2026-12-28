@@ -471,9 +471,12 @@ def dump(*, model_dir: Path, audio: np.ndarray, stages: Set[str], max_new_tokens
         parts.append(w.reshape(-1))
         stream = torch.cat(parts).numpy()
     sd = float(np.abs(stream - raw).max()) if stream.size == raw.size else float("inf")
-    checks.append(f"vocos streaming(1-frame chunks)==offline: max|d|={sd:.2e}")
-    if sd > 1e-4:
-        raise SystemExit(f"vocos streaming/offline self-check failed ({sd})")
+    # The two paths sum the convolutions in a different order: 1e-4 held locally, a Kaggle CPU measured 2.3e-4.
+    # POKKA_VOCOS_STREAM_TOL raises the bound for such machines; the measured value is always recorded.
+    tol = float(_env("POKKA_VOCOS_STREAM_TOL", "1e-4"))
+    checks.append(f"vocos streaming(1-frame chunks)==offline: max|d|={sd:.2e} (tol {tol:g})")
+    if sd > tol:
+        raise SystemExit(f"vocos streaming/offline self-check failed ({sd} > {tol:g})")
 
     if _env("POKKA_CROSSCHECK", "1") == "1":
         c0: Dict[str, np.ndarray] = {}

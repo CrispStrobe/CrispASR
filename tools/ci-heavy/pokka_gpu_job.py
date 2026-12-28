@@ -131,10 +131,12 @@ def build(res):
     return bd / "bin"
 
 
-def download(res):
+def download(res, keys=tuple(MODELS)):
     from huggingface_hub import hf_hub_download
     files = {}
     for key, (repo, stem) in MODELS.items():
+        if key not in keys:
+            continue
         for q in PRECS:
             f = Path(hf_hub_download(repo, f"{stem}-{q}.gguf", local_dir=str(SCR / "gguf" / key)))
             files[(key, q)] = f
@@ -255,22 +257,28 @@ def transcribe(res):
         torch.cuda.empty_cache()
 
 
-def stage_diff(bindir, files, res):
+def stage_diff(bindir, files, res, keys=tuple(MODELS)):
     """Blueprint refs (fork, CPU torch) for one sentence per model, then crispasr-diff pokka on GPU and CPU."""
     forkdir = mj.fork()
     res["stage_diff"] = {"ref": {}, "diff": {}}
     refs = {}
     for key, variant in (("mini", "mini"), ("flagship", "flagship")):
+        if key not in keys:
+            continue
         rd = OUT / "refdump" / key
         rd.mkdir(parents=True, exist_ok=True)
         ref = rd / "ref.gguf"
         env = {"POKKA_TEXT": REF_TEXT, "POKKA_VOICE": REF_VOICE, "POKKA_VARIETY": "", "POKKA_FORK": str(forkdir),
                "POKKA_VARIANT": variant, "POKKA_SEED": str(SEED), "POKKA_TEMP": "0.25", "POKKA_CROSSCHECK": "0",
                "POKKA_WAV": str(rd / "ref.wav"), "PYTHONUNBUFFERED": "1", "CUDA_VISIBLE_DEVICES": ""}
+        if os.environ.get("POKKA_VOCOS_STREAM_TOL"):  # the dumper's own vocoder self-check; recorded in its log
+            env["POKKA_VOCOS_STREAM_TOL"] = os.environ["POKKA_VOCOS_STREAM_TOL"]
         rc, dt, txt = sh([sys.executable, ROOT / "tools" / "dump_reference.py", "--backend", "pokka", "--model-dir",
                           mj.HF_REPO, "--output", ref], rd / "dump.log", env={**env, "POKKA_REVISION": mj.HF_REVISION})
         line = next((ln for ln in txt.splitlines() if ln.startswith("pokka ref:")), "")
-        res["stage_diff"]["ref"][key] = {"rc": rc, "seconds": round(dt), "summary": line or txt[-600:]}
+        vocos = next((ln.strip() for ln in txt.splitlines() if "vocos streaming" in ln), "")
+        res["stage_diff"]["ref"][key] = {"rc": rc, "seconds": round(dt), "summary": line or txt[-600:],
+                                         "vocos_self_check": vocos}
         save(res)
         if rc == 0 and ref.exists():
             refs[key] = ref
@@ -314,7 +322,7 @@ def summary(res):
     if sd:
         L += ["", "## crispasr-diff pokka (teacher-forced stages, ref " + REF_STEM + ")", ""]
         for k, v in sd.get("ref", {}).items():
-            L.append(f"- ref {k}: rc={v['rc']} {v['summary'][:300]}")
+            L.append(f"- ref {k}: rc={v['rc']} {v['summary'][:300]} | {v.get('vocos_self_check', '')}")
         for k, v in sd.get("diff", {}).items():
             L.append(f"- {k}: {v['summary']} | {v['free_running']} | fails {v['failed_stages'][:12]}")
     if res.get("error"):
@@ -327,7 +335,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-stage-diff", action="store_true")
     ap.add_argument("--langs", default=",".join(LANGS))
+    ap.add_argument("--stage-diff-only", action="store_true", help="build, download, stage diff; no synthesis/ASR")
+    ap.add_argument("--models", default=",".join(MODELS), help="subset of " + ",".join(MODELS))
     args = ap.parse_args()
+    keys = tuple(k for k in args.models.split(",") if k)
+    assert keys and all(k in MODELS for k in keys), keys
     OUT.mkdir(parents=True, exist_ok=True)
     SCR.mkdir(parents=True, exist_ok=True)
     cpu = ""
@@ -340,17 +352,18 @@ def main():
     save(res)
     try:
         bindir = build(res)
-        files = download(res)
-        synth(bindir, files, [x for x in args.langs.split(",") if x], res)
-        try:
-            transcribe(res)
-        except Exception as e:  # keep the timing/parity results even if the ASR stack fails
-            res["whisper_error"] = repr(e)[:800]
-            print(f"whisper failed: {e!r}", flush=True)
+        files = download(res, keys)
+        if not args.stage_diff_only:
+            synth(bindir, files, [x for x in args.langs.split(",") if x], res)
+            try:
+                transcribe(res)
+            except Exception as e:  # keep the timing/parity results even if the ASR stack fails
+                res["whisper_error"] = repr(e)[:800]
+                print(f"whisper failed: {e!r}", flush=True)
         save(res)
         if not args.skip_stage_diff:
             try:
-                stage_diff(bindir, files, res)
+                stage_diff(bindir, files, res, keys)
             except (Exception, SystemExit) as e:
                 res.setdefault("stage_diff", {})["error"] = repr(e)[:800]
                 print(f"stage diff failed: {e!r}", flush=True)
