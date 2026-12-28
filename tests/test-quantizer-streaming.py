@@ -14,6 +14,16 @@ QUANT = Path(sys.argv.pop(1)).resolve()
 BASELINE = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
 
 
+def child_environment():
+    env = {k: v for k, v in os.environ.items() if not k.startswith('CRISPASR_QUANT_')}
+    # The quantizer computes on one thread. A linked OpenBLAS starts more while it is loaded, and each reserves 128 MiB
+    # of addresses at some later moment: the size before the first input would vary by that, and with it the limit.
+    env.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
+    # After an uncaught exception ggml starts a debugger, which inherits the address limit, hangs and keeps our pipes.
+    env['GGML_NO_BACKTRACE'] = '1'
+    return env
+
+
 def string(value):
     encoded = value.encode()
     return struct.pack('<Q', len(encoded)) + encoded
@@ -86,12 +96,11 @@ class Streaming(unittest.TestCase):
             def preexec():
                 resource.setrlimit(resource.RLIMIT_AS, (self.address_limit,) * 2)
                 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        env = {k: v for k, v in os.environ.items() if not k.startswith('CRISPASR_QUANT_')}
         if mode in ('f16', 'f32'):
             extra = ('--tensor-type', '.*=' + mode, *extra)
             mode = 'q8_0'
         return subprocess.run([str(executable), str(source), str(output), mode, *extra],
-                              capture_output=True, env=env, preexec_fn=preexec)
+                              capture_output=True, env=child_environment(), preexec_fn=preexec, timeout=60)
 
     def test_chunk_concatenation(self):
         # Independently quantized row ranges must concatenate exactly, including
@@ -187,7 +196,7 @@ class Streaming(unittest.TestCase):
             self.skipTest(f'FIFO memory observer unavailable: {error}')
         with local:
             process = subprocess.Popen([str(executable), str(fifo), str(self.root / 'probe.gguf'), 'q8_0'],
-                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_environment())
             try:
                 for _ in range(300):
                     if process.poll() is not None:
