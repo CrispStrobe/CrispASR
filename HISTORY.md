@@ -1,3 +1,15 @@
+## 2026-12-28 — The check of Granite Speech 5.0 measures its Q4_K file, not the CPU of the runner
+
+The job `granite5` failed on some runners: the size of the Q4_K logits after the prompt was 1.0127 of the original's, with 1.01 as the limit, and the
+transcript correct. One such value scatters by half a percent with the last bits of the input, so with the CPU kernels in use (VNNI 1.0127, AVX2
+1.0058). The probe now also computes the logits of 32 copies of the input with 0.01 % of noise. On CPUs, for quantized files, the size limit (0.99 to
+1.01) holds for their mean, and the direction limit (cosine 0.99) for each of them. The F16 file and the CUDA checks are as they were. Means for the
+original's input and for our own: 1.0038 and 1.0066 with VNNI, 1.0057 and 1.0065 with AVX2. One minute more on 4 vCPUs.
+
+The same probe on the matrices that a CPU converts from F16 to Q8_0 while loading (`CRISPASR_GRANITE_LLM_Q8`), own input, 32 copies: size 1.0066 with
+and 1.0004 without, cosine 0.99696 and 0.99712, distance of the predicted distribution from the original's (KL) 0.0041 and 0.0058. So the conversion
+moves the size by half a percent and does not make the prediction worse; it stays on.
+
 ## 2026-12-28 — VADs other than Silero: MarbleNet found no speech, and Whisper models could not use them
 
 - **MarbleNet** never worked: no speech in `samples/jfk.wav` at any threshold down to 0.1. The mel bands and frames were swapped on the way

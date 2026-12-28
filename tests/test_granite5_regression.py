@@ -7,8 +7,11 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ci-heavy'))
 regression = importlib.import_module('granite5_regression')
+execution = importlib.import_module('granite5_execution')
 
 
 class Granite5RegressionInputs(unittest.TestCase):
@@ -22,6 +25,19 @@ class Granite5RegressionInputs(unittest.TestCase):
                 revision='0426caae5f4f536d87058f5cb36d77525dd5bcde',
                 path='granite-speech-5.0-2b/a02a0dd9299e0b759704f520fe3959f50a764f71/jfk-ref.gguf',
                 sha256='ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84', bytes=19195808))
+
+    def test_varied_inputs_average_the_size_and_nothing_else(self):
+        expected = np.linspace(1, 2, 1000, dtype='f4')
+        gate = lambda single, runs: execution.varied_gate(
+            expected, execution.metrics(expected, single), np.concatenate(runs).astype('f4'))['pass']
+        sizes = [expected * f for f in (.995, 1.013)]
+        self.assertTrue(gate(expected * 1.013, sizes))
+        self.assertFalse(gate(expected, [expected * f for f in (1.009, 1.013)]))  # the mean is off
+        other = expected[::-1] * 1.0
+        self.assertFalse(gate(other, sizes))  # one direction is off
+        self.assertFalse(gate(expected, [expected, other]))
+        with self.assertRaises(ValueError):
+            execution.varied_gate(expected, {}, expected[:-1])
 
     def test_rejects_mutable_or_unqualified_inputs(self):
         regression.check_pins(self.pins)
