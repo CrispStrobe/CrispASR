@@ -6,7 +6,7 @@
 
 using core_spell_out::apply;
 
-TEST_CASE("spell out: four languages, found from the words", "[unit][spell-out]") {
+TEST_CASE("spell out: the languages, found from the words", "[unit][spell-out]") {
     REQUIRE(apply("The ticket costs $3.50 and the train leaves at 14:30.", "") ==
             "The ticket costs three dollars and fifty cents and the train leaves at fourteen thirty.");
     REQUIRE(
@@ -24,9 +24,9 @@ TEST_CASE("spell out: four languages, found from the words", "[unit][spell-out]"
 TEST_CASE("spell out: what stays as written", "[unit][spell-out]") {
     for (const char* t :
          {"", "In 1984, 82 men on 7,000 islands won the 7th game.", "Hello & goodbye, *you* there.", "Room 12",
-          "\xe4\xbb\x8a\xe5\xa4\xa9\xe6\x98\xaf 2024 \xe5\xb9\xb4", "Ho 3 gatti e una casa che sono molto belli."})
+          "\xe4\xbb\x8a\xe5\xa4\xa9\xe6\x98\xaf 2024 \xe5\xb9\xb4", "Mam 3 koty i dom, które są bardzo duże."})
         REQUIRE(apply(t, "") == t);
-    REQUIRE(apply("Ho 3 gatti.", "it") == "Ho 3 gatti.");
+    REQUIRE(apply("Mam 3 koty.", "pl") == "Mam 3 koty.");
 }
 
 TEST_CASE("spell out: English amounts, units, dates and times", "[unit][spell-out]") {
@@ -45,11 +45,52 @@ TEST_CASE("spell out: short texts", "[unit][spell-out]") {
     REQUIRE(language("Das kostet 3,50 \xe2\x82\xac.", "") == "de");
     REQUIRE(language("Ouvert jusqu'\xc3\xa0 17:45", "") == "fr");
     REQUIRE(language("Abierto hasta las 17:45", "") == "es");
-    // not one of the four, or not clear
-    for (const char* t : {"Open tot 17:45", "Aperto alle ore 17:45", "Das 14:30 \xc3\xa0s 17:45",
-                          "Klokken 17:45 til 18:30", "Room 12", "17:45", "Meeting at 14:30 Uhr"})
+    REQUIRE(language("Aperto alle ore 17:45", "") == "it");
+    REQUIRE(language("Aberto até 17:45", "") == "pt");
+    // not one of them, or not clear
+    for (const char* t : {"Open tot 17:45", "Klokken 17:45 til 18:30", "Room 12", "17:45", "Meeting at 14:30 Uhr"})
         REQUIRE(language(t, "").empty());
     REQUIRE(language("Meeting at 5:30 pm", "it") == "it"); // the setting counts before single words
+}
+
+TEST_CASE("spell out: Italian", "[unit][spell-out]") {
+    const auto it = [](const char* t) { return apply(t, "it"); };
+    REQUIRE(apply("La stanza misura 25 m² e costa 850 € al mese.", "") ==
+            "La stanza misura venticinque metri quadrati e costa ottocentocinquanta euro al mese.");
+    REQUIRE(it("dalle 9:15 alle 17.45, ma non il 06/01/2026") ==
+            "dalle nove e quindici alle diciassette e quarantacinque, ma non il sei gennaio duemilaventisei");
+    REQUIRE(it("L'auto pesa 1.250 kg e va a 120 km/h.") ==
+            "L'auto pesa milleduecentocinquanta chilogrammi e va a centoventi chilometri all'ora.");
+    REQUIRE(it("del 7,5 % a 12,99 €") == "del sette virgola cinque per cento a dodici euro e novantanove");
+    REQUIRE(it("1 euro, 1 persona, 1 studente, 1 ora, 1 kg e 1.") ==
+            "un euro, una persona, uno studente, un'ora, un chilogrammo e uno.");
+    REQUIRE(it("21, 23, 28, 81, 103, 108, 180, 1003, 2000") ==
+            "ventuno, ventitré, ventotto, ottantuno, centotré, centotto, centottanta, milletré, duemila");
+    REQUIRE(it("Il 1° gennaio, 30° all'ombra, il 3º posto, la 23ª volta") ==
+            "Il primo gennaio, trenta gradi all'ombra, il terzo posto, la ventitreesima volta");
+    REQUIRE(it("Luigi XIV, il XX secolo, la II guerra mondiale: 1945") ==
+            "Luigi quattordicesimo, il ventesimo secolo, la seconda guerra mondiale: millenovecentoquarantacinque");
+    REQUIRE(it("Nel 1987 200 persone, 12 500 persone") ==
+            "Nel millenovecentottantasette duecento persone, dodicimilacinquecento persone");
+    REQUIRE(it("2.4Ghz, 1.200.000") == "due punto quattro Ghz, un milione duecentomila");
+}
+
+TEST_CASE("spell out: Portuguese", "[unit][spell-out]") {
+    const auto pt = [](const char* t) { return apply(t, "pt-BR"); };
+    REQUIRE(apply("O quarto tem 25 m² e custa 850 € por mês.", "") ==
+            "O quarto tem vinte e cinco metros quadrados e custa oitocentos e cinquenta euros por mês.");
+    REQUIRE(pt("das 9:15 às 14h30, mas não em 06/01/2026") ==
+            "das nove e quinze às catorze e trinta, mas não em seis de janeiro de dois mil e vinte e seis");
+    REQUIRE(pt("1.250 kg e 120 km/h") == "mil duzentos e cinquenta quilogramas e cento e vinte quilômetros por hora");
+    REQUIRE(pt("R$ 12,99, R$ 0,50, 1 real, 12,99 €, 7,5 %") ==
+            "doze reais e noventa e nove centavos, cinquenta centavos, um real, doze euros e noventa e nove, "
+            "sete vírgula cinco por cento");
+    REQUIRE(pt("2 horas, 2 dias, 200 pessoas, 1 pessoa, 22.000 cidades") ==
+            "duas horas, dois dias, duzentas pessoas, uma pessoa, vinte e duas mil cidades");
+    REQUIRE(pt("100, 101, 1100, 1987, 2000001") ==
+            "cem, cento e um, mil e cem, mil novecentos e oitenta e sete, dois milhões e um");
+    REQUIRE(pt("Dom João VI, século XX, o 3º lugar, a 2ª vez") ==
+            "Dom João sexto, século vinte, o terceiro lugar, a segunda vez");
 }
 
 TEST_CASE("spell out: who speaks is not read", "[unit][spell-out]") {

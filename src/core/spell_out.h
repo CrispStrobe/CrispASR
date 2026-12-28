@@ -3,8 +3,8 @@
 // Such a model has seen "$3.50" or "12/24/2025" too rarely to read it: CosyVoice 3 said a date in Chinese, Chatterbox
 // "three by cent pixed dollars", VibeVoice "kilometer hard" for "km/h". In words, all of them read the same text right.
 // Plain English numbers and years they read well as figures, so an English text is only changed where it has more than
-// those. In German both CosyVoice 3 and Chatterbox misread years and thousands: there, and in French and Spanish, every
-// number becomes words. Any other language comes back unchanged.
+// those. In German both CosyVoice 3 and Chatterbox misread years and thousands: there, and in French, Spanish, Italian and
+// Portuguese, every number becomes words. Any other language comes back unchanged.
 // CRISPASR_TTS_SPELL_OUT=0 hands the text to the model as written.
 
 #pragma once
@@ -15,6 +15,8 @@
 #include "core/num2words_en.h"
 #include "core/num2words_es.h"
 #include "core/num2words_fr.h"
+#include "core/num2words_it.h"
+#include "core/num2words_pt.h"
 #include "core/tts_lang.h"
 #include "core/written_quantities.h"
 
@@ -46,6 +48,8 @@ inline std::string words(const std::string& text, const std::string& lang) {
     return lang == "de"   ? core_num2words_de::expand(t)
            : lang == "fr" ? core_num2words_fr::expand(t)
            : lang == "es" ? core_num2words_es::expand(t)
+           : lang == "it" ? core_num2words_it::expand(t)
+           : lang == "pt" ? core_num2words_pt::expand(t)
                           : core_num2words_en::expand(t);
 }
 
@@ -54,7 +58,7 @@ inline bool has_quantities(const std::string& text) {
     return core_quantities::read(text, "en") != core_symbols::read(text, "en");
 }
 
-// The language of a text too short for core_tts_lang, by words only one of the four has: "Open until 17:45". "" with none,
+// The language of a text too short for core_tts_lang, by words only one of them has: "Open until 17:45". "" with none,
 // with words of two languages, or with one that says it is another language.
 inline std::string short_text_language(const std::string& text) {
     static const std::vector<std::pair<std::string, std::vector<std::string>>> table = {
@@ -70,9 +74,14 @@ inline std::string short_text_language(const std::string& text) {
         {"es",
          {"hasta", "cuesta", "cuestan", "hoy", "mañana", "ayer", "precio", "nuestro", "nuestra", "abierto", "unos",
           "reunión", "el"}},
+        {"it", {"che",    "gli",    "della",  "sono",   "è",    "più",  "fino",   "alle",  "dalle",  "ore",    "oggi",
+                "domani", "aperto", "prezzo", "nostro", "mese", "mesi", "giorni", "metri", "minuti", "nostra", "ogni"}},
+        {"pt",
+         {"uma", "ao", "às", "até", "não", "é", "hoje", "amanhã", "ontem", "preço", "nosso", "nossa", "aberto", "horas",
+          "custam", "custa", "mês", "são"}},
         {"",
-         {"og",    "det",  "af",  "til", "som", "att", "och", "het", "een", "niet", "voor", "tot",  "di", "che", "gli",
-          "della", "sono", "uma", "ao",  "às",  "até", "não", "é",   "è",   "più",  "się",  "jest", "od", "bir"}},
+         {"og", "det", "af", "til", "som", "att", "och", "het", "een", "niet", "voor", "tot", "się", "jest", "od",
+          "bir"}},
     };
     std::string found;
     std::vector<std::string> words = core_tts_lang::words_lower(text);
@@ -113,7 +122,7 @@ inline std::string apply(const std::string& text, const std::string& lang) {
         i = end > i ? end : i;
     }
     const std::string l = language(plain, lang);
-    if (l != "en" && l != "de" && l != "fr" && l != "es")
+    if (l != "en" && l != "de" && l != "fr" && l != "es" && l != "it" && l != "pt")
         return text;
 
     if (l == "en" && !has_quantities(plain))

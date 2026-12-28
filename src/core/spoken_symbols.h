@@ -22,7 +22,15 @@ inline const words* words_for(const std::string& lang) {
     static const words fr = {"et", "arobase", "point", "degr\xc3\xa9", "degr\xc3\xa9s", "Celsius", "Fahrenheit"};
     static const words es = {"y", "arroba", "punto", "grado", "grados", "Celsius", "Fahrenheit"};
     const std::string l = lang.substr(0, 2);
-    return l == "en" ? &en : l == "de" ? &de : l == "fr" ? &fr : l == "es" ? &es : nullptr;
+    static const words it = {"e", "chiocciola", "punto", "grado", "gradi", "Celsius", "Fahrenheit"};
+    static const words pt = {"e", "arroba", "ponto", "grau", "graus", "Celsius", "Fahrenheit"};
+    return l == "en"   ? &en
+           : l == "de" ? &de
+           : l == "fr" ? &fr
+           : l == "es" ? &es
+           : l == "it" ? &it
+           : l == "pt" ? &pt
+                       : nullptr;
 }
 
 // Without the marks of *emphasis* and `code`. The asterisk of "2 * 3" stays.
@@ -81,6 +89,20 @@ inline std::string expand_short_forms(const std::string& text, const std::string
         {"es", "Ud.", "usted", false},
         {"es", "Uds.", "ustedes", false},
         {"es", "etc.", "etc\xc3\xa9tera", true},
+        {"it", "Sig.", "signor", false},
+        {"it", "Sig.ra", "signora", false},
+        {"it", "Dott.", "dottor", false},
+        {"it", "dott.", "dottor", false},
+        {"it", "Dr.", "dottor", false},
+        {"it", "Prof.", "professor", false},
+        {"it", "n.", "numero", false},
+        {"it", "ecc.", "eccetera", true},
+        {"pt", "Sr.", "senhor", false},
+        {"pt", "Sra.", "senhora", false},
+        {"pt", "Dr.", "doutor", false},
+        {"pt", "Dra.", "doutora", false},
+        {"pt", "Prof.", "professor", false},
+        {"pt", "etc.", "et cetera", true},
     };
     auto inside = [&](size_t i) {
         return i < text.size() && (std::isalnum((unsigned char)text[i]) || (unsigned char)text[i] >= 0x80);
@@ -157,6 +179,13 @@ inline std::string read(const std::string& input, const std::string& lang) {
             else
                 out += '.';
         } else if (text.compare(i, 2, "\xc2\xb0") == 0 || text.compare(i, 3, "\xe2\x84\x83") == 0) {
+            if (lang.compare(0, 2, "it") == 0 && i > 0 && text[i - 1] == '1' && (i == 1 || text[i - 2] == ' ') &&
+                text.compare(i, 3, "\xc2\xb0 ") == 0 && i + 3 < text.size() &&
+                std::islower((unsigned char)text[i + 3])) {
+                out += "\xc2\xba"; // "1° gennaio": the first
+                i++;
+                continue;
+            }
             const bool with_scale = text[i] == '\xe2'; // the single character for degrees Celsius
             const size_t len = with_scale ? 3 : 2;
             size_t number = i; // the character after the number

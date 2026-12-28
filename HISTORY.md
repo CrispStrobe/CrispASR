@@ -1,3 +1,23 @@
+## 2026-12-28 — Italian and Portuguese numbers; "1 Person" and "200 personas" agree with their noun
+
+Models that take plain text now get Italian and Portuguese numbers, amounts, units, dates and times as words, too
+(`core/num2words_it.h`, `core/num2words_pt.h`, Brazilian spelling, "R$"). Qwen3-TTS had read "1.250 kg" as "anno primo da un
+tot cinquanta kilo" and VoxCPM2 "25 m²" as "módulos de garranis". Read back, 13 of 16
+sentences have the numbers right, before 1: all eight of Qwen3-TTS, five of eight of VoxCPM2, which twice said another number and once
+got the figures, since "L'auto pesa 1.250 kg" does not show its language and no `-l` reaches it. In FLEURS, 339 of 346 Italian and 333 of 349 Portuguese sentences
+are recognised (330 and 324 before); English, German, French, Spanish, Dutch and Polish ones as before.
+
+In German, French and Spanish, for the built-in pronunciation rules as well:
+
+- "1 Person", "1 Hund", "um 1 Uhr", "1 Mio. Euro" are "eine Person", "ein Hund", "um ein Uhr", "eine Million Euro", not "eins".
+  "Kapitel 1" stays "eins". "14.30 Uhr" is a time.
+- "1 personne" and "21 minutes" are "une personne" and "vingt et une minutes"; "1 libro", "21 personas" and "200 personas" are
+  "un libro", "veintiuna personas" and "doscientas personas".
+- "1987 200 personnes" are two numbers, not 1,987,200. "Version 2.0" has its "Punkt", "point" or "punto".
+
+Read back with CosyVoice 3 and the German Kokoro voice, old and new. Gender comes from the ending of the noun and short lists,
+so a rare noun can still be wrong.
+
 ## 2026-12-28 — The number of threads no longer changes a CPU product
 
 Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.

@@ -856,11 +856,11 @@ its last two digits are below ten — `1234` is "twelve thirty four" but `1005` 
 
 German, French, Spanish and Russian have number grammars of their own ("zweiundachtzig", "quatre-vingt-deux"). Units,
 amounts, percentages, times, dates, ratios, "§ 5" and Roman numerals ("World War II") are read as words in English,
-German, French and Spanish: "120 km/h", "$3.50", "14:30", "24/12/2025".
+German, French and Spanish, and for the models below also in Italian and Portuguese: "120 km/h", "$3.50", "14:30", "24/12/2025".
 
 Models that take plain text (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`,
 `lfm2-audio`, `orpheus`, `qwen3-tts`, `voxcpm2-tts`, `voxtral-tts`, `dia`, `fireredtts3`, `kugelaudio`) get amounts, units, percentages, dates and times as words too: English texts that have any of these, and every number in German,
-French and Spanish texts. The language is found from the text, or taken from `-tl` / `-l` where the text does not tell. Tags in
+French, Spanish, Italian and Portuguese texts. The language is found from the text, or taken from `-tl` / `-l` where the text does not tell. Tags in
 `[...]` and `<...>` and "Speaker 1:" are left alone. `CRISPASR_TTS_SPELL_OUT=0` hands the text over as written.
 
 ### Phoneme dialects — one G2P, several models

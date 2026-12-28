@@ -1,14 +1,17 @@
 // core/written_quantities.h — "120 km/h", "14:30", "24/12/2025", "$3.50", "50 %", "§ 5" and "siglo XX" with words.
 //
 // For the built-in pronunciation rules and models that need words. Runs before core/num2words_*.h: it writes the
-// words around the figures and leaves the figures to them. English, German, French and Spanish.
+// words around the figures and leaves the figures to them. English, German, French, Spanish,
+// Italian and Portuguese; inside, a language is one letter: e, d, f, s, i, p.
 
 #pragma once
 
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/spoken_symbols.h"
@@ -48,13 +51,13 @@ struct number {
     bool one() const { return text == "1"; }
 };
 
-// "1,250.50" in English, "1.250,50" in the others, "1 250" in French and Spanish.
+// "1,250.50" in English, "1.250,50" in the others, "1 250" also except in German.
 inline number read_number(const std::string& t, size_t i, char lang) {
     const char mark = lang == 'e' ? '.' : ',';
     number n;
     size_t p = i;
     auto group = [&](size_t q) {
-        return q < t.size() && (t[q] == (mark == '.' ? ',' : '.') || (t[q] == ' ' && (lang == 'f' || lang == 's'))) &&
+        return q < t.size() && (t[q] == (mark == '.' ? ',' : '.') || (t[q] == ' ' && lang != 'e' && lang != 'd')) &&
                digit(t, q + 1) && digit(t, q + 2) && digit(t, q + 3) && !digit(t, q + 4);
     };
     while (digit(t, p) || group(p))
@@ -76,57 +79,75 @@ inline number read_number(const std::string& t, size_t i, char lang) {
 struct unit {
     const char* symbol;
     const char *en, *en_many, *de, *fr, *es; // nullptr: not in that language
+    const char *it, *it_many, *pt;
+    const char* name(char lang) const {
+        return lang == 'e' ? en : lang == 'd' ? de : lang == 'f' ? fr : lang == 's' ? es : lang == 'i' ? it : pt;
+    }
 };
 
-// The longest first. French and Spanish get an "s" for more than one; "/" separates "kilomètre(s)/heure".
+// The longest first. French, Spanish and Portuguese get an "s" for more than one; "/" separates "kilomètre(s)/heure".
 inline const std::vector<unit>& units() {
     static const std::vector<unit> table = {
         {"km/h", "kilometer per hour", "kilometers per hour", "Kilometer pro Stunde", "kilomètre/ par heure",
-         "kilómetro/ por hora"},
+         "kilómetro/ por hora", "chilometro all'ora", "chilometri all'ora", "quilômetro/ por hora"},
         {"m/s", "meter per second", "meters per second", "Meter pro Sekunde", "mètre/ par seconde",
-         "metro/ por segundo"},
+         "metro/ por segundo", "metro al secondo", "metri al secondo", "metro/ por segundo"},
         {"km²", "square kilometer", "square kilometers", "Quadratkilometer", "kilomètre/ carré/",
-         "kilómetro/ cuadrado/"},
-        {"m²", "square meter", "square meters", "Quadratmeter", "mètre/ carré/", "metro/ cuadrado/"},
-        {"m³", "cubic meter", "cubic meters", "Kubikmeter", "mètre/ cube/", "metro/ cúbico/"},
-        {"qm", nullptr, nullptr, "Quadratmeter", nullptr, nullptr},
-        {"mph", "mile per hour", "miles per hour", nullptr, nullptr, nullptr},
-        {"kWh", "kilowatt hour", "kilowatt hours", "Kilowattstunden", "kilowattheure/", "kilovatio/ hora"},
-        {"kW", "kilowatt", "kilowatts", "Kilowatt", "kilowatt/", "kilovatio/"},
-        {"MW", "megawatt", "megawatts", "Megawatt", "mégawatt/", "megavatio/"},
-        {"GHz", "gigahertz", "gigahertz", "Gigahertz", "gigahertz", "gigahercio/"},
-        {"MHz", "megahertz", "megahertz", "Megahertz", "mégahertz", "megahercio/"},
-        {"kHz", "kilohertz", "kilohertz", "Kilohertz", "kilohertz", "kilohercio/"},
-        {"Hz", "hertz", "hertz", "Hertz", "hertz", "hercio/"},
-        {"GB", "gigabyte", "gigabytes", "Gigabyte", "gigabyte/", "gigabyte/"},
-        {"Go", nullptr, nullptr, nullptr, "gigaoctet/", nullptr},
-        {"MB", "megabyte", "megabytes", "Megabyte", "mégabyte/", "megabyte/"},
-        {"Mo", nullptr, nullptr, nullptr, "mégaoctet/", nullptr},
-        {"TB", "terabyte", "terabytes", "Terabyte", "térabyte/", "terabyte/"},
-        {"km", "kilometer", "kilometers", "Kilometer", "kilomètre/", "kilómetro/"},
-        {"cm", "centimeter", "centimeters", "Zentimeter", "centimètre/", "centímetro/"},
-        {"mm", "millimeter", "millimeters", "Millimeter", "millimètre/", "milímetro/"},
-        {"kg", "kilogram", "kilograms", "Kilogramm", "kilogramme/", "kilogramo/"},
-        {"mg", "milligram", "milligrams", "Milligramm", "milligramme/", "miligramo/"},
-        {"ml", "milliliter", "milliliters", "Milliliter", "millilitre/", "mililitro/"},
-        {"mL", "milliliter", "milliliters", "Milliliter", "millilitre/", "mililitro/"},
-        {"cl", nullptr, nullptr, "Zentiliter", "centilitre/", "centilitro/"},
-        {"ha", "hectare", "hectares", "Hektar", "hectare/", nullptr}, // "5 ha" can be a verb in Spanish
-        {"lbs", "pounds", "pounds", nullptr, nullptr, nullptr},
-        {"lb", "pound", "pounds", nullptr, nullptr, nullptr},
-        {"oz", "ounce", "ounces", nullptr, nullptr, nullptr},
-        {"ft", "foot", "feet", nullptr, nullptr, nullptr},
-        {"min", "minute", "minutes", "Minuten", "minute/", "minuto/"},
-        {"Std", nullptr, nullptr, "Stunden", nullptr, nullptr},
-        {"dB", "decibel", "decibels", "Dezibel", "décibel/", "decibelio/"},
-        {"m", "meter", "meters", "Meter", "mètre/", "metro/"},
-        {"g", "gram", "grams", "Gramm", "gramme/", "gramo/"},
-        {"l", "liter", "liters", "Liter", "litre/", "litro/"},
-        {"L", "liter", "liters", "Liter", "litre/", "litro/"},
-        {"h", "hour", "hours", "Stunden", "heure/", "hora/"},
-        {"W", "watt", "watts", "Watt", "watt/", "vatio/"},
-        {"V", "volt", "volts", "Volt", "volt/", "voltio/"},
-        {"t", nullptr, nullptr, "Tonnen", "tonne/", "tonelada/"},
+         "kilómetro/ cuadrado/", "chilometro quadrato", "chilometri quadrati", "quilômetro/ quadrado/"},
+        {"m²", "square meter", "square meters", "Quadratmeter", "mètre/ carré/", "metro/ cuadrado/", "metro quadrato",
+         "metri quadrati", "metro/ quadrado/"},
+        {"m³", "cubic meter", "cubic meters", "Kubikmeter", "mètre/ cube/", "metro/ cúbico/", "metro cubo",
+         "metri cubi", "metro/ cúbico/"},
+        {"qm", nullptr, nullptr, "Quadratmeter", nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"mph", "mile per hour", "miles per hour", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"kWh", "kilowatt hour", "kilowatt hours", "Kilowattstunden", "kilowattheure/", "kilovatio/ hora",
+         "chilowattora", "chilowattora", "quilowatt/-hora"},
+        {"kW", "kilowatt", "kilowatts", "Kilowatt", "kilowatt/", "kilovatio/", "chilowatt", "chilowatt", "quilowatt/"},
+        {"MW", "megawatt", "megawatts", "Megawatt", "mégawatt/", "megavatio/", "megawatt", "megawatt", "megawatt/"},
+        {"GHz", "gigahertz", "gigahertz", "Gigahertz", "gigahertz", "gigahercio/", "gigahertz", "gigahertz",
+         "gigahertz"},
+        {"MHz", "megahertz", "megahertz", "Megahertz", "mégahertz", "megahercio/", "megahertz", "megahertz",
+         "megahertz"},
+        {"kHz", "kilohertz", "kilohertz", "Kilohertz", "kilohertz", "kilohercio/", "chilohertz", "chilohertz",
+         "quilohertz"},
+        {"Hz", "hertz", "hertz", "Hertz", "hertz", "hercio/", "hertz", "hertz", "hertz"},
+        {"GB", "gigabyte", "gigabytes", "Gigabyte", "gigabyte/", "gigabyte/", "gigabyte", "gigabyte", "gigabyte/"},
+        {"Go", nullptr, nullptr, nullptr, "gigaoctet/", nullptr, nullptr, nullptr, nullptr},
+        {"MB", "megabyte", "megabytes", "Megabyte", "mégabyte/", "megabyte/", "megabyte", "megabyte", "megabyte/"},
+        {"Mo", nullptr, nullptr, nullptr, "mégaoctet/", nullptr, nullptr, nullptr, nullptr},
+        {"TB", "terabyte", "terabytes", "Terabyte", "térabyte/", "terabyte/", "terabyte", "terabyte", "terabyte/"},
+        {"km", "kilometer", "kilometers", "Kilometer", "kilomètre/", "kilómetro/", "chilometro", "chilometri",
+         "quilômetro/"},
+        {"cm", "centimeter", "centimeters", "Zentimeter", "centimètre/", "centímetro/", "centimetro", "centimetri",
+         "centímetro/"},
+        {"mm", "millimeter", "millimeters", "Millimeter", "millimètre/", "milímetro/", "millimetro", "millimetri",
+         "milímetro/"},
+        {"kg", "kilogram", "kilograms", "Kilogramm", "kilogramme/", "kilogramo/", "chilogrammo", "chilogrammi",
+         "quilograma/"},
+        {"mg", "milligram", "milligrams", "Milligramm", "milligramme/", "miligramo/", "milligrammo", "milligrammi",
+         "miligrama/"},
+        {"ml", "milliliter", "milliliters", "Milliliter", "millilitre/", "mililitro/", "millilitro", "millilitri",
+         "mililitro/"},
+        {"mL", "milliliter", "milliliters", "Milliliter", "millilitre/", "mililitro/", "millilitro", "millilitri",
+         "mililitro/"},
+        {"cl", nullptr, nullptr, "Zentiliter", "centilitre/", "centilitro/", "centilitro", "centilitri", "centilitro/"},
+        {"ha", "hectare", "hectares", "Hektar", "hectare/", nullptr, nullptr, nullptr,
+         "hectare/"}, // "5 ha" can be a verb in Spanish
+        {"lbs", "pounds", "pounds", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"lb", "pound", "pounds", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"oz", "ounce", "ounces", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"ft", "foot", "feet", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"min", "minute", "minutes", "Minuten", "minute/", "minuto/", "minuto", "minuti", "minuto/"},
+        {"Std", nullptr, nullptr, "Stunden", nullptr, nullptr, nullptr, nullptr, nullptr},
+        {"dB", "decibel", "decibels", "Dezibel", "décibel/", "decibelio/", "decibel", "decibel", "decibel"},
+        {"m", "meter", "meters", "Meter", "mètre/", "metro/", "metro", "metri", "metro/"},
+        {"g", "gram", "grams", "Gramm", "gramme/", "gramo/", "grammo", "grammi", "grama/"},
+        {"l", "liter", "liters", "Liter", "litre/", "litro/", "litro", "litri", "litro/"},
+        {"L", "liter", "liters", "Liter", "litre/", "litro/", "litro", "litri", "litro/"},
+        {"h", "hour", "hours", "Stunden", "heure/", "hora/", "ora", "ore", "hora/"},
+        {"W", "watt", "watts", "Watt", "watt/", "vatio/", "watt", "watt", "watt/"},
+        {"V", "volt", "volts", "Volt", "volt/", "voltio/", "volt", "volt", "volt/"},
+        {"t", nullptr, nullptr, "Tonnen", "tonne/", "tonelada/", "tonnellata", "tonnellate", "tonelada/"},
     };
     return table;
 }
@@ -134,7 +155,7 @@ inline const std::vector<unit>& units() {
 inline std::string unit_words(const unit& u, char lang, bool one) {
     if (lang == 'e')
         return one ? u.en : u.en_many;
-    std::string w = lang == 'd' ? u.de : lang == 'f' ? u.fr : u.es;
+    std::string w = lang == 'i' && !one ? u.it_many : u.name(lang);
     if (lang == 'd') { // "1 Stunde", "1 Minute", "1 Tonne"
         const bool en = w.size() > 5 && w.compare(w.size() - 2, 2, "en") == 0;
         return one && en ? w.substr(0, w.size() - 1) : w;
@@ -145,28 +166,48 @@ inline std::string unit_words(const unit& u, char lang, bool one) {
 }
 
 inline const char* one_word(const std::string& noun, char lang) {
-    const bool f = lang == 'd' ? noun.size() > 5 && noun.back() == 'e' && !at(noun, 0, "Giga") &&
-                                     !at(noun, 0, "Mega") && !at(noun, 0, "Tera")
-                   : lang == 'f' ? at(noun, 0, "heure") || at(noun, 0, "minute") || at(noun, 0, "tonne")
-                                 : at(noun, 0, "hora") || at(noun, 0, "tonelada");
-    return lang == 'e'   ? "one"
-           : lang == 'd' ? (f ? "eine" : "ein")
-           : lang == 'f' ? (f ? "une" : "un")
-           : f           ? "una"
-                         : "un";
+    const auto starts = [&](std::initializer_list<const char*> with) {
+        for (const char* w : with)
+            if (at(noun, 0, w))
+                return true;
+        return false;
+    };
+    switch (lang) {
+    case 'e':
+        return "one";
+    case 'd':
+        return noun.size() > 5 && noun.back() == 'e' && !starts({"Giga", "Mega", "Tera"}) ? "eine" : "ein";
+    case 'f':
+        return starts({"heure", "minute", "tonne"}) ? "une" : "un";
+    case 's':
+        return starts({"hora", "tonelada"}) ? "una" : "un";
+    case 'i':
+        return starts({"ora", "tonnellata"}) ? "una" : "un";
+    default:
+        return starts({"hora", "tonelada"}) ? "uma" : "um";
+    }
 }
 
 struct money {
     const char* sign;
-    const char *en, *en_many, *en_cent, *fr, *es, *es_many;
+    const char *en, *en_many, *en_cent, *fr, *es, *es_many, *it, *it_many, *pt, *pt_many;
+    std::string many(char lang) const {
+        return lang == 'e'   ? en_many
+               : lang == 'f' ? fr + std::string("s")
+               : lang == 's' ? es_many
+               : lang == 'i' ? it_many
+                             : pt_many;
+    }
 };
 
-inline const money* money_at(const std::string& t, size_t i, size_t& len) {
-    static const money table[] = {{"€", "euro", "euros", "cent", "euro", "euro", "euros"},
-                                  {"$", "dollar", "dollars", "cent", "dollar", "dólar", "dólares"},
-                                  {"£", "pound", "pounds", "pence", "livre", "libra", "libras"}};
+inline const money* money_at(const std::string& t, size_t i, char lang, size_t& len) {
+    static const money table[] = {
+        {"€", "euro", "euros", "cent", "euro", "euro", "euros", "euro", "euro", "euro", "euros"},
+        {"$", "dollar", "dollars", "cent", "dollar", "dólar", "dólares", "dollaro", "dollari", "dólar", "dólares"},
+        {"£", "pound", "pounds", "pence", "livre", "libra", "libras", "sterlina", "sterline", "libra", "libras"},
+        {"R$", "", "", "", "", "", "", "", "", "real", "reais"}}; // Portuguese only
     for (const money& m : table)
-        if (i < t.size() && at(t, i, m.sign)) {
+        if (i < t.size() && at(t, i, m.sign) && (m.en[0] || lang == 'p')) {
             len = std::strlen(m.sign);
             return &m;
         }
@@ -199,6 +240,21 @@ inline std::string money_words(const money& m, const number& n, char lang) {
         const std::string big = one ? un + std::string(m.fr) : n.whole + " " + m.fr + "s";
         return cents ? big + " " + std::to_string(cents) : big;
     }
+    if (lang == 'i') {
+        if (none)
+            return cents == 1 ? "un centesimo" : std::to_string(cents) + " centesimi";
+        const char* un = !std::strcmp(m.it, "sterlina") ? "una " : "un ";
+        const std::string big = one ? un + std::string(m.it) : n.whole + " " + m.it_many;
+        return cents ? big + " e " + std::to_string(cents) : big;
+    }
+    if (lang == 'p') {
+        const std::string coins = cents == 1 ? "um centavo" : std::to_string(cents) + " centavos";
+        if (none)
+            return coins;
+        const char* um = !std::strcmp(m.pt, "libra") ? "uma " : "um ";
+        const std::string big = one ? um + std::string(m.pt) : n.whole + " " + m.pt_many;
+        return !cents ? big : big + " e " + (std::strcmp(m.pt, "real") ? std::to_string(cents) : coins);
+    }
     if (none)
         return cents == 1 ? "un céntimo" : std::to_string(cents) + " céntimos";
     const char* un = !std::strcmp(m.es, "libra") ? "una " : "un ";
@@ -215,7 +271,11 @@ inline std::string month_name(int m, char lang) {
                                "juillet", "août",    "septembre", "octobre", "novembre", "décembre"};
     static const char* es[] = {"enero", "febrero", "marzo",      "abril",   "mayo",      "junio",
                                "julio", "agosto",  "septiembre", "octubre", "noviembre", "diciembre"};
-    return (lang == 'e' ? en : lang == 'd' ? de : lang == 'f' ? fr : es)[m - 1];
+    static const char* it[] = {"gennaio", "febbraio", "marzo",     "aprile",  "maggio",   "giugno",
+                               "luglio",  "agosto",   "settembre", "ottobre", "novembre", "dicembre"};
+    static const char* pt[] = {"janeiro", "fevereiro", "março",    "abril",   "maio",     "junho",
+                               "julho",   "agosto",    "setembro", "outubro", "novembro", "dezembro"};
+    return (lang == 'e' ? en : lang == 'd' ? de : lang == 'f' ? fr : lang == 's' ? es : lang == 'i' ? it : pt)[m - 1];
 }
 
 inline std::string date_words(int day, int month, int year, char lang) {
@@ -233,6 +293,10 @@ inline std::string date_words(int day, int month, int year, char lang) {
         return d + ". " + m + " " + y;
     case 'f':
         return (day == 1 ? "premier" : d) + " " + m + " " + y;
+    case 'i':
+        return (day == 1 ? "primo" : d) + " " + m + " " + y;
+    case 'p':
+        return (day == 1 ? "primeiro" : d) + " de " + m + " de " + y;
     default:
         return (day == 1 ? "primero" : d) + " de " + m + " de " + y;
     }
@@ -274,8 +338,13 @@ inline bool read_date(const std::string& t, size_t& i, char lang, std::string& o
     return true;
 }
 
-// "7:30" as "7 30", "7:05" as "7 oh 5", "7:00" as "7 o'clock"; "7 Uhr 30", "7 heures 30", "7 y 30".
-inline bool read_time(const std::string& t, size_t& i, char lang, std::string& out) {
+inline bool listed(const char* list, const std::string& w) {
+    return !w.empty() && std::strstr(list, (" " + w + " ").c_str());
+}
+
+// "7:30" as "7 30", "7:05" as "7 oh 5", "7:00" as "7 o'clock"; "7 Uhr 30", "7 heures 30", "7 y 30", "7 e 30".
+// `before`: the word in front.
+inline bool read_time(const std::string& t, size_t& i, char lang, const std::string& before, std::string& out) {
     size_t p = i;
     const int hour = read_int(t, p, 2);
     if (hour < 0 || hour > 24)
@@ -283,6 +352,19 @@ inline bool read_time(const std::string& t, size_t& i, char lang, std::string& o
     int minute = 0;
     if (p < t.size() && t[p] == ':' && digit(t, p + 1) && digit(t, p + 2) && !digit(t, p + 3) &&
         !(p + 3 < t.size() && t[p + 3] == ':' && digit(t, p + 4)) && t[p + 1] < '6') {
+        minute = std::atoi(t.substr(p + 1, 2).c_str());
+        p += 3;
+    } else if (lang == 'd' && p < t.size() && t[p] == '.' && digit(t, p + 1) && digit(t, p + 2) && t[p + 1] < '6' &&
+               at(t, p + 3, " Uhr") && !in_word(t, p + 7)) { // "14.30 Uhr"
+        minute = std::atoi(t.substr(p + 1, 2).c_str());
+        p += 3;
+    } else if (lang == 'i' && p < t.size() && t[p] == '.' && digit(t, p + 1) && digit(t, p + 2) && t[p + 1] < '6' &&
+               !in_word(t, p + 3) && !(p + 3 < t.size() && t[p + 3] == '.' && digit(t, p + 4)) &&
+               listed(" ore alle dalle Ore Alle Dalle ", before)) { // "alle 14.30"
+        minute = std::atoi(t.substr(p + 1, 2).c_str());
+        p += 3;
+    } else if (lang == 'p' && p + 2 < t.size() && t[p] == 'h' && digit(t, p + 1) && digit(t, p + 2) && t[p + 1] < '6' &&
+               !in_word(t, p + 3)) { // "14h30"
         minute = std::atoi(t.substr(p + 1, 2).c_str());
         p += 3;
     } else if (lang == 'f') { // "14h30", "14 h 30", "14h"
@@ -318,6 +400,17 @@ inline bool read_time(const std::string& t, size_t& i, char lang, std::string& o
         if (minute)
             out += " y";
         break;
+    case 'i':
+        out += hour == 1 ? "una" : h;
+        if (minute)
+            out += " e";
+        break;
+    case 'p':
+        out += hour == 1 ? "uma" : hour == 2 ? "duas" : hour == 21 ? "vinte e uma" : hour == 22 ? "vinte e duas" : h;
+        if (at(t, i, "h") && !in_word(t, i + 1))
+            i++;
+        out += minute ? " e" : hour == 1 ? " hora" : " horas";
+        break;
     default:
         out += h;
         if (minute == 0) {
@@ -344,11 +437,7 @@ inline int roman(const std::string& s) {
     return 0;
 }
 
-inline bool listed(const char* list, const std::string& w) {
-    return !w.empty() && std::strstr(list, (" " + w + " ").c_str());
-}
-
-// "World War II", "Henry VIII", "Kapitel IV", "XIXe siècle", "siglo XX". `before`: the word in front.
+// "World War II", "Henry VIII", "Kapitel IV", "XIXe siècle", "siglo XX", "XX secolo". `before`: the word in front.
 inline bool read_roman(const std::string& t, size_t& i, char lang, const std::string& before, std::string& out) {
     size_t p = i;
     while (p < t.size() && std::strchr("IVX", t[p]))
@@ -366,15 +455,25 @@ inline bool read_roman(const std::string& t, size_t& i, char lang, const std::st
                 return true;
             }
     }
+    if (lang == 'i' && !in_word(t, p)) { // "XX secolo", "II guerra mondiale", "secolo XX"
+        const bool she = at(t, p, " guerra") || at(t, p, " Guerra");
+        if (she || at(t, p, " secolo") || listed(" secolo Secolo ", before)) {
+            out += std::to_string(v) + (she ? "ª" : "º");
+            i = p;
+            return true;
+        }
+    }
     static const char* kings =
         " Henry Elizabeth Charles George Louis William Edward James Richard Philip Paul Benedict Pius Napoleon Nicholas"
         " Friedrich Wilhelm Ludwig Karl Heinrich Otto Johannes Benedikt Elisabeth Katharina Philipp Leo Felipe Carlos"
-        " Alfonso Fernando Enrique Juan Pablo Isabel Luis Benedicto Pío ";
+        " Alfonso Fernando Enrique Juan Pablo Isabel Luis Benedicto Pío Luigi Enrico Carlo Giovanni Paolo Benedetto Pio"
+        " Vittorio Emanuele Filippo Ferdinando Elisabetta João Pedro Afonso Henrique Luís Bento Paulo Filipe ";
     static const char* parts =
         " War Chapter Part Act Phase Type Volume Book Section Stage Class Mark Level Grade Weltkrieg Kapitel Teil Band"
         " Akt Phase Typ Stufe Klasse Artikel Abschnitt chapitre Chapitre tome Tome partie Partie acte Acte phase type"
         " Louis Henri Charles François Napoléon Jean Paul Benoît Pie Philippe siglo Siglo siglos capítulo Capítulo tomo"
-        " Tomo parte Parte acto Acto fase Fase tipo Tipo Guerra ";
+        " Tomo parte Parte acto Acto fase Fase tipo Tipo Guerra capitolo Capitolo atto Atto volume Volume classe Classe"
+        " século Século séculos capítulos ato Ato ";
     if (in_word(t, p) || (p - i == 1 && !listed(parts, before)))
         return false;
     const bool king = listed(kings, before) && lang != 'f';
@@ -391,8 +490,8 @@ inline bool read_roman(const std::string& t, size_t& i, char lang, const std::st
         out += (she ? "die " : "der ") + n + ".";
         if (p < t.size() && t[p] == '.')
             p++;
-    } else if (king && v <= 10) {
-        const bool she = before == "Isabel";
+    } else if (king && (v <= 10 || lang == 'i')) {
+        const bool she = before == "Isabel" || before == "Elisabetta";
         out += n + (she ? "ª" : "º");
     } else {
         out += n;
@@ -422,7 +521,10 @@ inline bool read_pair(const std::string& t, size_t& i, char lang, std::string& o
         const bool date = lang != 'e' && parts.size() == 3 && parts[2].size() != 1 && std::atoi(parts[1].c_str()) <= 12;
         if (parts.size() < 3 || thousands || date || in_word(t, p))
             return false;
-        const char* point = lang == 'd' ? " Punkt " : lang == 's' ? " punto " : " point ";
+        const char* point = lang == 'd'                  ? " Punkt "
+                            : lang == 's' || lang == 'i' ? " punto "
+                            : lang == 'p'                ? " ponto "
+                                                         : " point ";
         out += parts[0];
         for (size_t k = 1; k < parts.size(); k++)
             out += point + parts[k];
@@ -446,16 +548,17 @@ inline bool read_pair(const std::string& t, size_t& i, char lang, std::string& o
         return false;
     struct part {
         int a, b;
-        const char *en, *fr, *es;
+        const char *en, *fr, *es, *it, *pt;
     };
-    static const part table[] = {{1, 2, "one half", "un demi", "medio"},
-                                 {1, 3, "one third", "un tiers", "un tercio"},
-                                 {2, 3, "two thirds", "deux tiers", "dos tercios"},
-                                 {1, 4, "one quarter", "un quart", "un cuarto"},
-                                 {3, 4, "three quarters", "trois quarts", "tres cuartos"}};
+    static const part table[] = {
+        {1, 2, "one half", "un demi", "medio", "mezzo", "meio"},
+        {1, 3, "one third", "un tiers", "un tercio", "un terzo", "um terço"},
+        {2, 3, "two thirds", "deux tiers", "dos tercios", "due terzi", "dois terços"},
+        {1, 4, "one quarter", "un quart", "un cuarto", "un quarto", "um quarto"},
+        {3, 4, "three quarters", "trois quarts", "tres cuartos", "tre quarti", "três quartos"}};
     for (const part& f : table)
         if (f.a == a && f.b == b) {
-            out += lang == 'e' ? f.en : lang == 'f' ? f.fr : f.es;
+            out += lang == 'e' ? f.en : lang == 'f' ? f.fr : lang == 's' ? f.es : lang == 'i' ? f.it : f.pt;
             i = q;
             return true;
         }
@@ -467,27 +570,26 @@ inline std::string read_figures(const std::string& t, char lang) {
     const char* percent = lang == 'e'   ? " percent"
                           : lang == 'd' ? " Prozent"
                           : lang == 'f' ? " pour cent"
-                                        : " por ciento";
+                          : lang == 's' ? " por ciento"
+                          : lang == 'i' ? " per cento"
+                                        : " por cento";
     for (size_t i = 0; i < t.size();) {
         const bool starts = i == 0 || (!in_word(t, i - 1) &&
                                        !(digit(t, i) && std::strchr(".,:/", t[i - 1]) && i > 1 && digit(t, i - 2)));
         size_t len = 0;
         if (starts && !digit(t, i)) {
-            const money* m = money_at(t, i, len);
+            const money* m = money_at(t, i, lang, len);
             size_t p = i + len + (m && i + len < t.size() && t[i + len] == ' ');
             if (m && !digit(t, p) && !in_word(t, i + len)) { // "3.5 Mio. €", "in €"
                 const char* german = m->sign[0] == '$' ? "Dollar" : !std::strcmp(m->en, "euro") ? "Euro" : "Pfund";
-                out += lang == 'e'   ? m->en_many
-                       : lang == 'd' ? german
-                       : lang == 's' ? m->es_many
-                                     : m->fr + std::string("s");
+                out += lang == 'd' ? german : m->many(lang);
                 i += len;
                 continue;
             }
             if (m && lang != 'd' && digit(t, p)) { // "$3.50", "$3.5 million"
                 const number n = read_number(t, p, lang);
                 const bool plain = !n.fraction || !n.cents.empty();
-                const std::string many = lang == 'e' ? m->en_many : lang == 'f' ? m->fr + std::string("s") : m->es_many;
+                const std::string many = m->many(lang);
                 bool scaled = false;
                 for (const char* scale : {"million", "billion", "trillion", "thousand", "hundred"})
                     if (lang == 'e' && at(t, n.end, (std::string(" ") + scale).c_str()) &&
@@ -515,7 +617,9 @@ inline std::string read_figures(const std::string& t, char lang) {
                     out += lang == 'd'   ? (two ? "Paragrafen " : "Paragraf ")
                            : lang == 'e' ? (two ? "sections " : "section ")
                            : lang == 'f' ? (two ? "paragraphes " : "paragraphe ")
-                                         : (two ? "párrafos " : "párrafo ");
+                           : lang == 's' ? (two ? "párrafos " : "párrafo ")
+                           : lang == 'i' ? (two ? "paragrafi " : "paragrafo ")
+                                         : (two ? "parágrafos " : "parágrafo ");
                     i = p;
                     continue;
                 }
@@ -523,8 +627,8 @@ inline std::string read_figures(const std::string& t, char lang) {
             const char* numero[] = {"n.º ", "N.º ", "nº ", "Nº ", "n° ", "N° "};
             bool found = false;
             for (const char* s : numero)
-                if ((lang == 'f' || lang == 's') && at(t, i, s)) {
-                    out += lang == 'f' ? "numéro " : "número ";
+                if (lang != 'e' && lang != 'd' && at(t, i, s)) {
+                    out += lang == 'f' ? "numéro " : lang == 'i' ? "numero " : "número ";
                     i += std::strlen(s);
                     found = true;
                     break;
@@ -547,9 +651,11 @@ inline std::string read_figures(const std::string& t, char lang) {
             }
             continue;
         }
+        const std::string previous = std::move(before);
         before.clear();
         const bool in_name = i > 1 && t[i - 1] == '-' && in_word(t, i - 2); // "log-2025-12-24"
-        if ((!in_name && read_date(t, i, lang, out)) || read_time(t, i, lang, out) || read_pair(t, i, lang, out))
+        if ((!in_name && read_date(t, i, lang, out)) || read_time(t, i, lang, previous, out) ||
+            read_pair(t, i, lang, out))
             continue;
         const number n = read_number(t, i, lang);
         const size_t next = n.end + (n.end < t.size() && t[n.end] == ' ');
@@ -558,7 +664,7 @@ inline std::string read_figures(const std::string& t, char lang) {
             i = next + 1;
             continue;
         }
-        const money* m = lang == 'd' || lang == 'e' ? nullptr : money_at(t, next, len);
+        const money* m = lang == 'd' || lang == 'e' ? nullptr : money_at(t, next, lang, len);
         if (m && (!n.fraction || !n.cents.empty())) {
             out += money_words(*m, n, lang);
             i = next + len;
@@ -566,7 +672,7 @@ inline std::string read_figures(const std::string& t, char lang) {
         }
         const unit* u = nullptr;
         for (const unit& c : units()) {
-            const char* name = lang == 'e' ? c.en : lang == 'd' ? c.de : lang == 'f' ? c.fr : c.es;
+            const char* name = c.name(lang);
             const size_t after = next + std::strlen(c.symbol);
             if (!name || !at(t, next, c.symbol) || in_word(t, after) || at(t, after, "/") || at(t, after, "'"))
                 continue;
@@ -601,7 +707,10 @@ inline std::string read(const std::string& input, const std::string& lang) {
     }
     text = core_symbols::read(text, lang);
     const std::string l = lang.substr(0, 2);
-    const char c = l == "en" ? 'e' : l == "de" ? 'd' : l == "fr" ? 'f' : l == "es" ? 's' : '\0';
+    char c = '\0';
+    for (const char* known : {"en", "de", "fr", "es", "it", "pt"})
+        if (l == known)
+            c = l == "es" ? 's' : known[0];
     return c ? read_figures(text, c) : text;
 }
 
