@@ -26,10 +26,9 @@
 #include "core/conv.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/cpu_packed_conv1d.h"
-#include "core/g2p_de.h"
+#include "core/env_gate.h"
+#include "core/espeak_clauses.h"
 #include "core/g2p_en.h"
-#include "core/g2p_es.h"
-#include "core/g2p_fr.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -189,11 +188,28 @@ static bool parse_phoneme_id_map(const std::string& json, std::vector<phoneme_ma
 
 // ── Phoneme encoding ───────────────────────────────────────────────
 
-static std::vector<int64_t> encode_phonemes(const std::string& ipa_text, const std::vector<phoneme_map_entry>& pmap) {
+// Piper decomposes the phonemes: "ç" is "c" and a cedilla. Its map has an id for "ç" as well, which no voice saw in
+// training.
+static std::string decomposed(const std::string& ipa) {
+    static const struct {
+        const char* one;
+        const char* two;
+    } pairs[] = {{"ç", "c\u0327"}, {"ã", "a\u0303"}, {"ẽ", "e\u0303"}, {"ĩ", "i\u0303"},
+                 {"õ", "o\u0303"}, {"ũ", "u\u0303"}, {"ỹ", "y\u0303"}, {"ñ", "n\u0303"}};
+    std::string out = ipa;
+    for (const auto& p : pairs)
+        for (size_t at = 0; (at = out.find(p.one, at)) != std::string::npos; at += strlen(p.two))
+            out.replace(at, strlen(p.one), p.two);
+    return out;
+}
+
+static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::vector<phoneme_map_entry>& pmap) {
+    const std::string ipa_text = decomposed(ipa);
     // Build a lookup from phoneme string to id list
     // Try longest match first (some phonemes are multi-byte UTF-8)
     std::vector<int64_t> ids;
     ids.push_back(1); // BOS = ^
+    ids.push_back(0); // PAD, also after the start
 
     size_t pos = 0;
     while (pos < ipa_text.size()) {
@@ -252,6 +268,12 @@ static bool g_piper_espeak_init_failed = false;
 #define piper_pclose pclose
 #endif
 
+// The voices were trained with the marks that end clauses. CRISPASR_PIPER_PUNCT=0 leaves them out.
+static bool with_punctuation() {
+    static const bool on = !core_env::explicitly_off("CRISPASR_PIPER_PUNCT");
+    return on;
+}
+
 // Try in-process phonemization via linked or dlopen'd libespeak-ng.
 // Returns true if successful, false to fall through to popen.
 static bool phonemize_espeak_lib(const std::string& voice, const std::string& text, std::string& out) {
@@ -278,12 +300,11 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
+        const char* const clause = tp;
         const char* phon = espeak_TextToPhonemes((const void**)&tp, espeakCHARS_UTF8, 0x02);
-        if (phon && *phon) {
-            if (!out.empty())
-                out += ' ';
-            out += phon;
-        }
+        const char* const end = tp ? tp : text.c_str() + text.size();
+        if (phon)
+            core_espeak::add_clause(out, phon, with_punctuation() ? core_espeak::clause_mark(clause, end, !*end) : 0);
     }
     return !out.empty();
 #elif defined(CRISPASR_ESPEAK_DLOPEN)
@@ -316,12 +337,11 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
+        const char* const clause = tp;
         const char* phon = dl.TextToPhonemes((const void**)&tp, CRISPASR_ESPEAK_CHARS_UTF8, 0x02);
-        if (phon && *phon) {
-            if (!out.empty())
-                out += ' ';
-            out += phon;
-        }
+        const char* const end = tp ? tp : text.c_str() + text.size();
+        if (phon)
+            core_espeak::add_clause(out, phon, with_punctuation() ? core_espeak::clause_mark(clause, end, !*end) : 0);
     }
     return !out.empty();
 #else
@@ -397,36 +417,53 @@ static void g2p_ensure_cmudict() {
         g2p_en::load_cmudict_file(g_g2p_ctx.dict, path);
 }
 
-// Per-language G2P contexts (lazy-loaded, same pattern as kokoro.cpp).
-static g2p_de::context g_g2p_de_ctx;
-static g2p_fr::context g_g2p_fr_ctx;
-static g2p_es::context g_g2p_es_ctx;
+// The built-in phonemizers keep more marks than espeak: quotes and brackets go, and "?!" is "?".
+static void as_espeak_marks(std::string& ipa) {
+    static const char* const quotes[] = {"“", "”", "„", "«", "»", "\"", "(", ")", "[", "]"};
+    for (const char* q : quotes)
+        for (size_t at = 0; (at = ipa.find(q, at)) != std::string::npos;)
+            ipa.erase(at, strlen(q));
+    std::string kept;
+    for (const char c : ipa) {
+        const bool mark = strchr(".,;:!?", c) && c;
+        const char before = kept.empty() ? ' ' : kept.back();
+        if ((c == ' ' && before == ' ') || (mark && (kept.empty() || strchr(".,;:!?", before))))
+            continue;
+        if (mark && before == ' ')
+            kept.pop_back();
+        kept += c;
+    }
+    while (!kept.empty() && kept.back() == ' ')
+        kept.pop_back();
+    ipa = std::move(kept);
+}
 
-static bool phonemize_builtin(const std::string& voice, const std::string& text, std::string& out) {
-    // Language-specific built-in G2P based on espeak voice string
-    if (voice.find("de") != std::string::npos) {
-        out = g2p_de::text_to_ipa(g_g2p_de_ctx, text);
-        return !out.empty();
+static bool phonemize_builtin(const std::string& voice, const std::string& input, std::string& out) {
+    std::string text = input; // a dash separates like a semicolon
+    for (const char* dash : {" – ", " — ", " - "})
+        for (size_t at = 0; (at = text.find(dash, at)) != std::string::npos;)
+            text.replace(at, strlen(dash), "; ");
+    // This whole function is the tier BELOW espeak (see phonemize_espeak). German, French, Spanish and Russian go
+    // through crispasr-core's phonemizers, because those own the dictionaries and their auto-download. A local
+    // context would give the letter-to-sound rules only: no stress, and wrong vowels.
+    const char* const language = crispasr::builtin_g2p_language(voice);
+    if (language && strcmp(language, "en") != 0) {
+        const std::string l = language;
+        const bool punct = with_punctuation();
+        const bool ok = l == "de"   ? crispasr::phonemize_builtin_de(l, text, out, punct)
+                        : l == "fr" ? crispasr::phonemize_builtin_fr(l, text, out, punct)
+                        : l == "es" ? crispasr::phonemize_builtin_es(l, text, out, punct)
+                                    : crispasr::phonemize_builtin_ru(l, text, out, punct);
+        as_espeak_marks(out);
+        return ok && !out.empty();
     }
-    if (voice.find("fr") != std::string::npos) {
-        out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, text);
-        return !out.empty();
+    if (!language) {
+        static std::once_flag once;
+        std::call_once(once, [&] {
+            fprintf(stderr, "piper_tts: without espeak-ng this voice (%s) is read by the rules of English\n",
+                    voice.c_str());
+        });
     }
-    if (voice.find("es") != std::string::npos) {
-        out = g2p_es::text_to_ipa(g_g2p_es_ctx, text);
-        return !out.empty();
-    }
-    // Russian goes through crispasr-core's phonemizer rather than a bare
-    // g2p_ru::context, because that is what owns the 813K-entry dictionary and
-    // its auto-download. A local context would give the letter-to-sound rules
-    // only, which is a different and much worse thing wearing the same name.
-    //
-    // This whole function is the tier BELOW espeak (see phonemize_espeak), so
-    // this changes nothing on a machine that has espeak-ng — it is the
-    // difference between Russian speech and no Russian at all on one that does
-    // not.
-    if (voice.find("ru") != std::string::npos)
-        return crispasr::phonemize_builtin_ru(voice, text, out, /*tts_punctuation=*/false);
     // English: LTS + CMUdict (always available)
     {
         std::lock_guard<std::mutex> g(g_g2p_mu);
@@ -436,7 +473,11 @@ static bool phonemize_builtin(const std::string& voice, const std::string& text,
             g2p_ensure_cmudict();
         }
     }
-    out = g2p_en::text_to_ipa(g_g2p_ctx, text);
+    g2p_en::style style;
+    style.emit_punctuation = with_punctuation();
+    style.sentence_forms = !core_env::explicitly_off("CRISPASR_G2P_SENTENCE");
+    out = g2p_en::text_to_ipa(g_g2p_ctx, core_quantities::read(text, voice), style);
+    as_espeak_marks(out);
     return !out.empty();
 }
 
@@ -447,9 +488,9 @@ static bool phonemize_espeak(const std::string& voice, const std::string& input,
         crispasr::strip_espeak_lang_markers(out); // #169
         return true;
     }
-    if (crispasr::phonemize_espeak_popen(voice, text, out))
+    if (crispasr::phonemize_espeak_popen(voice, text, out, with_punctuation()))
         return true;
-    return phonemize_builtin(voice, core_quantities::read(text, voice), out);
+    return phonemize_builtin(voice, text, out);
 }
 
 // ── Hparams ────────────────────────────────────────────────────────

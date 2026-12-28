@@ -31,7 +31,9 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
 
 // Built-in backend: espeak-ng via popen subprocess.
 // Returns false if the espeak-ng binary is not on $PATH.
-bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out);
+// `punctuation`: with the marks that end clauses, see core/espeak_clauses.h.
+bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out,
+                            bool punctuation = false);
 
 // "de" for "de-DE", which espeak does not know. For a second try only: "pt-BR" and others it does know.
 inline std::string espeak_base_language(const std::string& lang) {
@@ -72,6 +74,8 @@ struct g2p_style {
     bool emit_punctuation = false;
     // Keep a hyphenated compound as one word.
     bool join_hyphenated = false;
+    // Read frequent words as espeak-ng does inside a sentence (core/g2p_sentence_forms.h): "the" is ðə, not ðˈə.
+    bool sentence_forms = false;
 };
 
 // Same English G2P, with the conventions stated explicitly instead of chosen by
@@ -115,8 +119,7 @@ bool misaki_lexicon_available();
 // or CRISPASR_DE_DICT_PATH env var, CC-BY-SA from open-dict-data).
 // For non-German, returns false and falls through.
 // `tts_punctuation` keeps `,.;:!?` in the phoneme string. Kokoro's vocabulary
-// has them and they are how it pauses; piper's espeak inventory has never been
-// fed them. See g2p_en::style — same split, one language further on.
+// has them and they are how it pauses, and so do Piper's voices. See g2p_en::style — same split, one language further on.
 bool phonemize_builtin_de(const std::string& lang, const std::string& text, std::string& out,
                           bool tts_punctuation = false);
 

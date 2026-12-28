@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "core/g2p_sentence_forms.h"
 #include "core/g2p_letters.h"
 #include "core/num2words_es.h" // #316: spell digits out before phonemizing
 #include "core/g2p_alnum.h"
@@ -349,10 +350,12 @@ struct context {
     // 178-symbol vocabulary contains `,.;:!?…—"«»“”` — they are how the model
     // knows to pause, and dropping them delivers a paragraph in one breath.
     // English proved it (misaki emits them and we did not); this is the same
-    // defect in the same shape. Off by default: piper's phoneme inventory is
-    // espeak's, and that consumer has never been fed punctuation, so the flag
-    // is the caller's to set. See g2p_en::style.
+    // defect in the same shape. Off by default, the caller sets it. See
+    // g2p_en::style.
     bool emit_punctuation = false;
+
+    // Read frequent words as espeak-ng does inside a sentence, see core/g2p_sentence_forms.h.
+    bool sentence_forms = false;
 };
 
 inline std::vector<std::string> tokenize(const std::string& text) {
@@ -377,21 +380,63 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     return tokens;
 }
 
-inline std::string to_lower_ascii(std::string word) {
-    for (char& c : word)
+inline std::string to_lower_latin(std::string word) {
+    for (size_t i = 0; i < word.size(); i++) {
+        char& c = word[i];
         if (c >= 'A' && c <= 'Z')
             c = (char)(c + 32);
+        else if ((unsigned char)c == 0xC3 && i + 1 < word.size()) { // "À" to "Þ"
+            const unsigned char d = (unsigned char)word[++i];
+            if (d >= 0x80 && d <= 0x9E && d != 0x97)
+                word[i] = (char)(d + 0x20);
+        } else if ((unsigned char)c == 0xC5 && i + 1 < word.size() && (unsigned char)word[i + 1] == 0x92) // "Œ"
+            word[++i] = (char)0x93;
+    }
     return word;
 }
 
 inline std::string word_to_ipa(const context& ctx, const std::string& word) {
-    const std::string lower = to_lower_ascii(word);
+    const std::string lower = to_lower_latin(word);
     if (ctx.dict.loaded) {
         auto it = ctx.dict.entries.find(lower);
         if (it != ctx.dict.entries.end())
             return it->second;
     }
     return lts_word_to_ipa(lower);
+}
+
+// Sounds that change next to the word before or after, if there is no mark between them: "de" is ðe after a vowel, "en
+// paz" is em. As espeak-ng has it.
+inline void across_words(std::vector<std::string>& parts, const std::vector<bool>& is_mark) {
+    const auto starts = [](const std::string& s, const char* x) { return s.compare(0, strlen(x), x) == 0; };
+    const auto ends = [](const std::string& s, const char* x) {
+        return s.size() >= strlen(x) && s.compare(s.size() - strlen(x), std::string::npos, x) == 0;
+    };
+    for (size_t n = 1; n < parts.size(); n++) {
+        std::string& before = parts[n - 1];
+        std::string& word = parts[n];
+        if (is_mark[n] || is_mark[n - 1] || before.empty() || word.empty())
+            continue;
+        size_t at = 0; // after the stress marks
+        while (starts(word.substr(at), "ˈ") || starts(word.substr(at), "ˌ"))
+            at += strlen("ˈ");
+        const std::string sound = word.substr(at);
+        const bool nasal = ends(before, "n") || ends(before, "m") || ends(before, "ŋ");
+        if (ends(before, "n")) {
+            if (starts(sound, "b") || starts(sound, "p"))
+                before.replace(before.size() - 1, 1, "m");
+            else if (starts(sound, "ɡ"))
+                before.replace(before.size() - 1, 1, "ŋ");
+        }
+        if (nasal)
+            continue;
+        if (starts(sound, "b"))
+            word.replace(at, 1, "β");
+        else if (starts(sound, "d") && !ends(before, "l"))
+            word.replace(at, 1, "ð");
+        else if (starts(sound, "ɡ"))
+            word.replace(at, strlen("ɡ"), "ɣ");
+    }
 }
 
 inline std::string text_to_ipa(const context& ctx, const std::string& text) {
@@ -405,38 +450,54 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     // want still separates its neighbours — with ONE space, not the two the old
     // loop produced around every comma. `-` is a separator only: it is in no
     // TTS vocabulary here.
-    std::string ipa;
-    bool pending_space = false;
     const bool capitals = core_g2p_letters::applies(text);
+    std::vector<std::string> parts(words.size()); // pronunciations, none for marks
+    std::vector<bool> is_mark(words.size());
     for (size_t n = 0; n < words.size(); n++) {
         const std::string& w = words[n];
-        const bool punct = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
-        if (punct && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
-            if (!ipa.empty())
-                pending_space = true;
+        is_mark[n] = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
+        if (is_mark[n])
             continue;
-        }
-        if (punct) {
-            ipa += w; // attaches to the word before it
-            pending_space = true;
-            continue;
-        }
         // "EU", "BMW": letter by letter
-        std::string ph;
+        std::string& ph = parts[n];
         if (capitals) {
-            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_ascii(w)) > 0;
+            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_latin(w)) > 0;
             const size_t len = core_g2p_letters::spelled_length(w, "es", known);
             if (len > 0)
                 ph = core_g2p_letters::spell(w.substr(0, len), "es") + (len < w.size() ? "s" : "");
         }
         if (ph.empty())
             ph = word_to_ipa(ctx, w);
-        if (ph.empty())
+    }
+    if (ctx.sentence_forms) {
+        std::vector<std::string> lower;
+        for (const auto& w : words)
+            lower.push_back(to_lower_latin(w));
+        core_g2p_sentence::apply(core_g2p_sentence::es(), lower, is_mark, parts);
+    }
+    if (ctx.sentence_forms)
+        across_words(parts, is_mark);
+
+    std::string ipa;
+    bool pending_space = false;
+    for (size_t n = 0; n < words.size(); n++) {
+        const std::string& w = words[n];
+        if (is_mark[n] && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
+            if (!ipa.empty())
+                pending_space = true;
+            continue;
+        }
+        if (is_mark[n]) {
+            ipa += w; // attaches to the word before it
+            pending_space = true;
+            continue;
+        }
+        if (parts[n].empty())
             continue;
         if (!ipa.empty() && (pending_space || ipa.back() != ' '))
             ipa += ' ';
         pending_space = false;
-        ipa += ph;
+        ipa += parts[n];
     }
     return ipa;
 }

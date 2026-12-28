@@ -6070,6 +6070,24 @@ catch_discover_tests(test-decoder-kv-views
     PROPERTIES LABELS "unit;attention"
 )
 
+# ─── test-espeak-clauses — core/espeak_clauses.h, the punctuation that espeak-ng leaves out ─────────────────────
+add_executable(test-espeak-clauses test-espeak-clauses.cpp)
+target_include_directories(test-espeak-clauses PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-espeak-clauses PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-espeak-clauses
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-g2p-sentence-forms — core/g2p_sentence_forms.h, frequent words inside a sentence ─────────────────────
+add_executable(test-g2p-sentence-forms test-g2p-sentence-forms.cpp)
+target_include_directories(test-g2p-sentence-forms PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-g2p-sentence-forms PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-g2p-sentence-forms
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
 # ─── test-rq-spline — core/rq_spline.h against the definition of the spline ─────────────────────
 add_executable(test-rq-spline test-rq-spline.cpp)
 target_include_directories(test-rq-spline PRIVATE ${PROJECT_SOURCE_DIR}/src)

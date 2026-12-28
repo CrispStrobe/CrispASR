@@ -2,6 +2,8 @@
 
 #include "phonemizer.h"
 #include "espeak_dlopen.h"
+#include "core/env_gate.h"
+#include "core/espeak_clauses.h"
 #include "core/written_quantities.h"
 #include "core/subprocess.h"
 #include "core/g2p_en.h"
@@ -400,6 +402,12 @@ bool phonemize_misaki_en(const std::string& lang, const std::string& text, std::
     return !out.empty();
 }
 
+// Frequent words as espeak-ng reads them inside a sentence. CRISPASR_G2P_SENTENCE=0 reads every word as if alone.
+static bool g2p_sentence_forms() {
+    static const bool on = !core_env::explicitly_off("CRISPASR_G2P_SENTENCE");
+    return on;
+}
+
 // Shared body for both public English entry points. `st` is already resolved to
 // the consumer's conventions by the time it gets here.
 static bool builtin_en_with_style(const std::string& lang, const std::string& text, std::string& out,
@@ -429,6 +437,7 @@ bool phonemize_builtin_en(const std::string& lang, const std::string& text, std:
     st.context_words = style.context_words;
     st.emit_punctuation = style.emit_punctuation;
     st.join_hyphenated = style.join_hyphenated;
+    st.sentence_forms = style.sentence_forms;
     return builtin_en_with_style(lang, text, out, st);
 }
 
@@ -464,6 +473,7 @@ bool phonemize_builtin_de(const std::string& lang, const std::string& text, std:
         return !(v && *v && std::strcmp(v, "0") == 0);
     }();
     g_g2p_de_ctx.unstress_function_words = de_unstress;
+    g_g2p_de_ctx.sentence_forms = de_unstress && g2p_sentence_forms();
     out = g2p_de::text_to_ipa(g_g2p_de_ctx, core_quantities::read(text, "de"));
     return !out.empty();
 }
@@ -491,6 +501,7 @@ bool phonemize_builtin_fr(const std::string& lang, const std::string& text, std:
         ensure_fr_dict_loaded();
     }
     g_g2p_fr_ctx.emit_punctuation = tts_punctuation;
+    g_g2p_fr_ctx.sentence_forms = g2p_sentence_forms();
     out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, core_quantities::read(text, "fr"));
     return !out.empty();
 }
@@ -518,6 +529,7 @@ bool phonemize_builtin_es(const std::string& lang, const std::string& text, std:
         ensure_es_dict_loaded();
     }
     g_g2p_es_ctx.emit_punctuation = tts_punctuation;
+    g_g2p_es_ctx.sentence_forms = g2p_sentence_forms();
     out = g2p_es::text_to_ipa(g_g2p_es_ctx, core_quantities::read(text, "es"));
     return !out.empty();
 }
@@ -613,6 +625,7 @@ bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std
     if (std::strcmp(fam, "en") == 0) {
         g2p_style st;
         st.emit_punctuation = true;
+        st.sentence_forms = g2p_sentence_forms();
         return phonemize_builtin_en(lang, text, out, st);
     }
     if (std::strcmp(fam, "de") == 0)
@@ -673,7 +686,7 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
 // ── espeak-ng via popen ──────────────────────────────────────────────
 
 // Without a shell: text and language can come from a server request.
-bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out) {
+bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out, bool punctuation) {
     out.clear();
     core_subprocess::ReadPipe p;
     if (lang.empty() || !p.open({"espeak-ng", "-q", "--ipa=3", "-v", lang, "--", text}))
@@ -684,6 +697,22 @@ bool phonemize_espeak_popen(const std::string& lang, const std::string& text, st
     p.close();
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
         out.pop_back();
+    if (punctuation) {
+        // One line for each clause. If espeak divided the text in another way, only the end is certain.
+        std::vector<std::string> lines(1);
+        for (char c : out) {
+            if (c == '\n')
+                lines.emplace_back();
+            else if (c != '\r')
+                lines.back() += c;
+        }
+        const std::vector<char> marks = core_espeak::clause_marks(text);
+        const char end = core_espeak::clause_mark(text.data(), text.data() + text.size(), true);
+        const bool same = lines.size() == marks.size() + (end ? 0 : 1);
+        out.clear();
+        for (size_t i = 0; i < lines.size(); ++i)
+            core_espeak::add_clause(out, lines[i], i + 1 == lines.size() ? end : same ? marks[i] : 0);
+    }
     for (char& c : out)
         if (c == '\n' || c == '\r')
             c = ' ';

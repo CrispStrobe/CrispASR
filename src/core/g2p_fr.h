@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "core/g2p_sentence_forms.h"
 #include "core/g2p_letters.h"
 #include "core/num2words_fr.h" // #316: spell digits out before phonemizing
 #include "core/g2p_alnum.h"
@@ -533,10 +534,12 @@ struct context {
     // 178-symbol vocabulary contains `,.;:!?…—"«»“”` — they are how the model
     // knows to pause, and dropping them delivers a paragraph in one breath.
     // English proved it (misaki emits them and we did not); this is the same
-    // defect in the same shape. Off by default: piper's phoneme inventory is
-    // espeak's, and that consumer has never been fed punctuation, so the flag
-    // is the caller's to set. See g2p_en::style.
+    // defect in the same shape. Off by default, the caller sets it. See
+    // g2p_en::style.
     bool emit_punctuation = false;
+
+    // Read frequent words as espeak-ng does inside a sentence, see core/g2p_sentence_forms.h.
+    bool sentence_forms = false;
 };
 
 inline std::vector<std::string> tokenize(const std::string& text) {
@@ -561,21 +564,39 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     return tokens;
 }
 
-inline std::string to_lower_ascii(std::string word) {
-    for (char& c : word)
+inline std::string to_lower_latin(std::string word) {
+    for (size_t i = 0; i < word.size(); i++) {
+        char& c = word[i];
         if (c >= 'A' && c <= 'Z')
             c = (char)(c + 32);
+        else if ((unsigned char)c == 0xC3 && i + 1 < word.size()) { // "À" to "Þ"
+            const unsigned char d = (unsigned char)word[++i];
+            if (d >= 0x80 && d <= 0x9E && d != 0x97)
+                word[i] = (char)(d + 0x20);
+        } else if ((unsigned char)c == 0xC5 && i + 1 < word.size() && (unsigned char)word[i + 1] == 0x92) // "Œ"
+            word[++i] = (char)0x93;
+    }
     return word;
 }
 
 inline std::string word_to_ipa(const context& ctx, const std::string& word) {
-    const std::string lower = to_lower_ascii(word);
+    const std::string lower = to_lower_latin(word);
     if (ctx.dict.loaded) {
         auto it = ctx.dict.entries.find(lower);
         if (it != ctx.dict.entries.end())
             return it->second;
     }
     return lts_word_to_ipa(lower);
+}
+
+// What is left of "le", "de", "que" ... before an apostrophe, nullptr for other words.
+inline const char* elided(const std::string& lower) {
+    static const std::map<std::string, const char*> t = {
+        {"l", "l"},          {"d", "d"},          {"j", "ʒ"},        {"m", "m"},  {"t", "t"},
+        {"s", "s"},          {"n", "n"},          {"c", "s"},        {"qu", "k"}, {"jusqu", "ʒysk"},
+        {"lorsqu", "lɔʁsk"}, {"puisqu", "pyisk"}, {"quelqu", "kɛlk"}};
+    const auto it = t.find(lower);
+    return it == t.end() ? nullptr : it->second;
 }
 
 inline std::string text_to_ipa(const context& ctx, const std::string& text) {
@@ -589,39 +610,74 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     // want still separates its neighbours — with ONE space, not the two the old
     // loop produced around every comma. `-` is a separator only: it is in no
     // TTS vocabulary here.
-    std::string ipa;
-    bool pending_space = false;
     const bool capitals = core_g2p_letters::applies(text);
+    std::vector<std::string> parts(words.size()); // pronunciations, none for marks
+    std::vector<bool> is_mark(words.size());
+    std::vector<std::string> prefix(words.size());
     for (size_t n = 0; n < words.size(); n++) {
         const std::string& w = words[n];
-        const bool punct = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
-        if (punct && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
-            if (!ipa.empty())
-                pending_space = true;
+        is_mark[n] = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
+        if (is_mark[n])
             continue;
-        }
-        if (punct) {
-            ipa += w; // attaches to the word before it
-            pending_space = true;
-            continue;
-        }
         // "SNCF", "UE": letter by letter; the s of a plural is silent
-        std::string ph;
+        std::string& ph = parts[n];
         // "C'est" is not the letter C.
         if (capitals && !(w.size() == 1 && n + 1 < words.size() && words[n + 1] == "'")) {
-            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_ascii(w)) > 0;
+            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_latin(w)) > 0;
             const size_t len = core_g2p_letters::spelled_length(w, "fr", known);
             if (len > 0)
                 ph = core_g2p_letters::spell(w.substr(0, len), "fr");
         }
         if (ph.empty())
             ph = word_to_ipa(ctx, w);
-        if (ph.empty())
+    }
+    if (ctx.sentence_forms) {
+        // "d'une", "c'est": the letter before the apostrophe is the start of the next word.
+        for (size_t n = 0; n + 2 < words.size(); n++) {
+            if (words[n + 1] != "'" || is_mark[n] || is_mark[n + 2])
+                continue;
+            const std::string whole = to_lower_latin(words[n] + "'" + words[n + 2]);
+            const auto known = ctx.dict.entries.find(whole); // "aujourd'hui"
+            const char* const start = elided(to_lower_latin(words[n]));
+            const bool frequent = core_g2p_sentence::fr().count(to_lower_latin(words[n + 2])) > 0;
+            if (known != ctx.dict.entries.end() && !(start && frequent)) {
+                parts[n + 2] = known->second;
+                words[n + 2] = whole;
+            } else if (start)
+                prefix[n + 2] = start;
+            else
+                continue;
+            parts[n].clear();
+            is_mark[n + 1] = false; // no space, no mark
+        }
+    }
+    if (ctx.sentence_forms) {
+        std::vector<std::string> lower;
+        for (const auto& w : words)
+            lower.push_back(to_lower_latin(w));
+        core_g2p_sentence::apply(core_g2p_sentence::fr(), lower, is_mark, parts, prefix);
+    }
+
+    std::string ipa;
+    bool pending_space = false;
+    for (size_t n = 0; n < words.size(); n++) {
+        const std::string& w = words[n];
+        if (is_mark[n] && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
+            if (!ipa.empty())
+                pending_space = true;
+            continue;
+        }
+        if (is_mark[n]) {
+            ipa += w; // attaches to the word before it
+            pending_space = true;
+            continue;
+        }
+        if (parts[n].empty())
             continue;
         if (!ipa.empty() && (pending_space || ipa.back() != ' '))
             ipa += ' ';
         pending_space = false;
-        ipa += ph;
+        ipa += prefix[n] + parts[n];
     }
     return ipa;
 }

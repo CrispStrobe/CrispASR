@@ -956,6 +956,12 @@ crispasr --backend piper -m auto --g2p-dict olaph --tts "Hello world"
 crispasr --backend piper -m auto --g2p-dict /path/to/my/dict.txt --tts "Hello world"
 ```
 
+Frequent words get the form they have inside a sentence, as espeak-ng would read them: "the" is ðə, and ðɪ before a
+vowel. `CRISPASR_G2P_SENTENCE=0` switches that off.
+
+Piper uses espeak-ng if it is installed, because its voices were trained with it, and the steps below if not. For
+languages without a dictionary here (Italian, Polish and others) Piper needs espeak-ng.
+
 The phonemization cascade tries in order:
 1. Pre-generated IPA dict (99.5% piper-compatible) — auto-download
 2. CMUdict + ARPAbet→IPA conversion (EN) / OLaPh dict (DE/FR/ES)

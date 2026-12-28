@@ -1,3 +1,29 @@
+## 2026-12-28 — Piper hears punctuation; words are read as in a sentence without espeak-ng, too
+
+Piper's voices were trained with what espeak-ng says about whole sentences, plus the marks between clauses. We gave them something else:
+
+- **No punctuation at all**, so no pauses and no questions. Now the marks are there, with the espeak library, its program and the built-in G2P
+  (`core/espeak_clauses.h`). `CRISPASR_PIPER_PUNCT=0` is the old way.
+- **"ç" as one symbol** ("ich"). The voices know it as c and cedilla only. The pad after the start symbol was missing as well.
+- **German, French and Spanish without espeak-ng** used spelling rules only; the dictionaries that Kokoro has were never loaded.
+- **Small words** were stressed like single words. `core/g2p_sentence_forms.h` has their forms inside a sentence, made by
+  `tools/gen-g2p-sentence-forms.py` from espeak-ng's reading of the training sentences of FLEURS. Kokoro (German, French, Spanish), KittenTTS and Zonos get
+  them, too. `CRISPASR_G2P_SENTENCE=0` is the old way.
+- French lost the d of "d'une" and the É of "École", and read "c'est" with a k. Both are fixed for all voices.
+
+With espeak-ng our phonemes are now those of the original Piper; what remains is its newer version of espeak. Without, 300 test sentences of FLEURS for each
+language, words equal to the original's:
+
+| | before | after |
+|---|---:|---:|
+| English | 54 % | 92 % |
+| German | 80 % | 89 % |
+| French | 43 % | 88 % |
+| Spanish | 54 % | 93 % |
+
+"Before" already has the dictionaries. Read back by Qwen3-ASR, 12 sentences each, no espeak-ng, wrong words before and after: Piper German 9 and 4 (of 182),
+French 15 and 10 (229), Spanish 5 and 7 (180), English 4 and 3 (210); Kokoro French 17 and 6, Spanish 4 and 5. KittenTTS and Zonos were not listened to.
+
 ## 2026-12-28 — Piper: right durations for every voice, voices of high quality, several speakers
 
 Found because the registered voice `de_DE-thorsten-high` could not speak. Compared with the original ONNX files, same phonemes, no noise:
