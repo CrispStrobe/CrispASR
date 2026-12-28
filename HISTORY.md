@@ -1,3 +1,21 @@
+## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
+
+To detect the language, Whisper encodes the first 30 s. The transcription then encoded the same window again, although the result
+was still in place. It now uses it, if the input is the same to the last bit. That is on every device, for Whisper with `-l auto` (the
+default) and in the bindings for a detection followed by a transcription. Whole command, 15.5 s of speech, 4 vCPUs:
+
+| | before | after |
+|---|---:|---:|
+| `ggml-tiny` | 1.87 s | 1.45 s |
+| `ggml-base` | 3.0 s | 2.35 s |
+| Parakeet with `-l auto --lid-backend whisper` (`ggml-tiny`) | 2.39 s | 2.12 s |
+
+- The last row is another one: `crispasr_lid.cpp`, the detection for all models without one of their own, and
+  `crispasr_detect_language()` of the C interface called the encoder and then the detection, which runs the encoder itself.
+- The same text and JSON as before in eleven variants: 64 s of speech, offset, duration, beam search, translation, VAD, two
+  processors, DTW, several files, a shorter encoder context and a given language. Large models were not measured; the encoder is a larger part of
+  their time. `CRISPASR_WHISPER_REUSE_ENCODING=0` encodes again. Transcribing the same audio twice still encodes twice.
+
 ## 2026-12-28 — Piper, MeloTTS, BananaMind, FastPitch, SpeechT5 and OpenVoice 2: activations and upsampling on all threads
 
 A profile of the vocoders showed `leaky_relu` with 12 to 13 % of the time, because ggml computes it on one thread, and the transposed convolutions as matrix product, `col2im` and

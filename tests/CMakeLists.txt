@@ -3583,6 +3583,18 @@ catch_discover_tests(test-issue-114-chunk-context-gate
     PROPERTIES LABELS "unit;chunk-context;issue-114"
 )
 
+# ─── test-whisper-encoder-runs — language detection and transcription encode the first window once ───
+add_executable(test-whisper-encoder-runs test-whisper-encoder-runs.cpp)
+target_compile_definitions(test-whisper-encoder-runs PRIVATE
+    CRISPASR_TEST_MODEL="${PROJECT_SOURCE_DIR}/models/for-tests-ggml-tiny.bin"
+)
+target_include_directories(test-whisper-encoder-runs PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(test-whisper-encoder-runs PRIVATE Catch2::Catch2WithMain crispasr-lib)
+catch_discover_tests(test-whisper-encoder-runs
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;whisper"
+)
+
 # ─── test-issue-356-gap-fill-overlap — issue #356 regression guard
 #
 # Pins crispasr_gap_fill_resolve_overlaps: the #89 gap-fill second pass used to

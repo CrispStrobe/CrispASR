@@ -1938,6 +1938,8 @@ end-to-end cosine cannot do.
 
 ### Whisper (Tiron speaker attribution)
 
+- `CRISPASR_WHISPER_REUSE_ENCODING` — `0` encodes the first window again after automatic language detection, for A/B. By default the
+  transcription uses the encoding that the detection made, if its input is the same.
 - `CRISPASR_WHISPER_STREAM_AUDIO_CTX` — bounds Whisper encoder audio context during streaming (in 20 ms frames, e.g. `1024` for 33% speedup, `1` for adaptive window bounds; default: `0` = full 1500 padding / 30s).
 - `CRISPASR_WHISPER_TIRON` — `0` forces the stock whisper decode for A/B. The
   Tiron constrained-decoding grammar is auto-on whenever the model's vocab has

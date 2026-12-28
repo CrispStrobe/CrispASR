@@ -804,18 +804,15 @@ CA_EXPORT float crispasr_detect_language(whisper_context* ctx, const float* pcm,
         return -1.0f;
     }
 
-    // whisper requires mel + encode before lang auto-detect can run.
     if (whisper_pcm_to_mel(ctx, pcm, n_samples, n_threads > 0 ? n_threads : 4) != 0) {
         return -2.0f;
     }
-    if (whisper_encode(ctx, 0, n_threads > 0 ? n_threads : 4) != 0) {
-        return -3.0f;
-    }
 
+    // This runs the encoder, too.
     std::vector<float> probs(whisper_lang_max_id() + 1, 0.0f);
     const int lang_id = whisper_lang_auto_detect(ctx, 0, n_threads > 0 ? n_threads : 4, probs.data());
     if (lang_id < 0)
-        return -4.0f;
+        return lang_id == -6 /* failed to encode */ ? -3.0f : -4.0f;
 
     const char* code = whisper_lang_str(lang_id);
     if (!code)

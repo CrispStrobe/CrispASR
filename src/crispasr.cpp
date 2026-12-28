@@ -213,6 +213,7 @@ static bool ggml_graph_compute_helper(struct ggml_cgraph* graph, int n_threads, 
 #include <mutex>
 #include <unordered_map>
 #include "core/ggml_cpu_backend.h"
+#include "core/env_gate.h"
 struct cpu_pool_entry {
     ggml_threadpool_t pool = nullptr;
     int n_threads = 0;
@@ -1392,6 +1393,7 @@ struct whisper_state {
 
     // helpers for GPU offloading
     std::vector<float> inp_mel;
+    bool detection_encoded = false; // kv_cross holds the encoding of inp_mel, made to detect the language
     std::vector<float> inp_mask;
 
     // decode output (2-dimensional array: [n_tokens][n_vocab])
@@ -3013,6 +3015,26 @@ static struct ggml_cgraph* whisper_build_graph_cross(whisper_context& wctx, whis
     return gf;
 }
 
+// Has language detection just encoded this window? Then its encoding is still in kv_cross.
+static bool whisper_window_is_encoded(const whisper_context& wctx, const whisper_state& wstate, int mel_offset) {
+    static const bool enabled = !core_env::explicitly_off("CRISPASR_WHISPER_REUSE_ENCODING");
+    const auto& mel = wstate.mel;
+    const int n_ctx = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
+    const size_t width = 2 * (size_t)n_ctx;
+    if (!enabled || !wstate.detection_encoded || wstate.inp_mel.size() != width * mel.n_mel)
+        return false;
+    const int i0 = std::min(mel_offset, mel.n_len);
+    const size_t n = std::min(mel_offset + 2 * n_ctx, mel.n_len) - i0;
+    for (int j = 0; j < mel.n_mel; ++j) {
+        const float* used = wstate.inp_mel.data() + j * width;
+        if (n > 0 && memcmp(used, mel.data.data() + (size_t)j * mel.n_len + i0, n * sizeof(float)) != 0)
+            return false;
+        if (std::any_of(used + n, used + width, [](float x) { return x != 0.0f; }))
+            return false;
+    }
+    return true;
+}
+
 // evaluate the encoder with the given state
 //
 // given audio recording (more specifically, its log mel spectrogram), runs forward pass of the encoder
@@ -3027,6 +3049,7 @@ static bool whisper_encode_internal(whisper_context& wctx, whisper_state& wstate
                                     const int n_threads, ggml_abort_callback abort_callback,
                                     void* abort_callback_data) {
     const int64_t t_start_us = ggml_time_us();
+    wstate.detection_encoded = false;
 
     // conv
     {
@@ -4624,6 +4647,7 @@ int whisper_lang_auto_detect_with_state(struct whisper_context* ctx, struct whis
         CRISPASR_LOG_ERROR("%s: failed to encode\n", __func__);
         return -6;
     }
+    state->detection_encoded = true;
 
     const std::vector<whisper_token> prompt = {whisper_token_sot(ctx)};
 
@@ -8411,11 +8435,13 @@ int whisper_full_with_state(struct whisper_context* ctx, struct whisper_state* s
         }
 
         // encode audio features starting at offset seek
-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback,
+        if (!whisper_window_is_encoded(*ctx, *state, seek) &&
+            !whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback,
                                      params.abort_callback_user_data)) {
             CRISPASR_LOG_ERROR("%s: failed to encode\n", __func__);
             return -6;
         }
+        state->detection_encoded = false;
 
         // if there is a very short audio segment left to process, we remove any past prompt since it tends
         // to confuse the decoder and often make it repeat or hallucinate stuff
