@@ -1,3 +1,16 @@
+### Arabic Tiny‑Voca and vowel front end (2026-12-28)
+
+- Compared existing Ichkil and Crisp Tashkeel Q8_0 through the published
+  Crisp Diacritics WASM engine on Bayan practice. Ichkil led 90/97 versus
+  58/97 on narration and 10/33 versus 0/33 on meaning pairs. Both preserve
+  base text and existing marks in the checked cases.
+- The Ichkil output produced a real 24 kHz WAV through Bayan and Tiny‑Voca
+  ONNX on CPU. [Evidence, model pins and port boundary](docs/validation/bayan-arabic-frontend-20261228.md).
+  A capture retained actual PM2 inputs and duration/audio outputs. Durations
+  repeat exactly, while graph excitation is stochastic. Use fixed excitation
+  for native waveform comparison.
+  Listening, ASR readback and physical-M1 measurements remain open.
+
 ### Speech read back with ASR, third round (claimed 2026-12-26, branch `claude/focused-goldberg-z9fsk0`)
 
 Rounds one and two are in HISTORY (25 and 26 December). In this order:
