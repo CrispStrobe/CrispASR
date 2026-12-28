@@ -395,6 +395,7 @@ static fastpitch_tts_context* load_model(const char* path, fastpitch_tts_params 
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
         ctx->convs.on_cpu = core_cpu_backend::is_cpu(ctx->backend);
+        ctx->convs.fast = true;
         ctx->convs.n_threads = params.n_threads;
         ctx->ups_w_perm.resize(n, nullptr);
         for (int i = 0; i < n; i++) {

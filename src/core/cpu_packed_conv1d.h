@@ -258,7 +258,11 @@ struct PackedConv1d {
 
     // Only the output channels [block_begin * width, block_end * width); the others in `output` stay as they are.
     void run_blocks(const float* input, float* output, int frames, int block_begin, int block_end) const {
-        run_rows_of_blocks(input, output, frames, 0, frames, block_begin, block_end, Identity{}, Identity{});
+        run_blocks(input, output, frames, 0, frames, block_begin, block_end);
+    }
+    void run_blocks(const float* input, float* output, int frames, int begin, int end, int block_begin,
+                    int block_end) const {
+        run_rows_of_blocks(input, output, frames, begin, end, block_begin, block_end, Identity{}, Identity{});
     }
 
     void run(const float* input, float* output, int frames, int n_threads = 1) const {

@@ -58,6 +58,26 @@ What Chatterbox computes from 10 s of a reference recording, 4 vCPUs with AVX-51
   of the text model have the same bits. `tests/test-voice-encoders.cpp` compares both encoders with plain loops, without a model file.
 - Without tiles (`CRISPASR_PACKED_CONV=0`, the browser build), CAM++ runs the plain loops as before.
 
+## 2026-12-27 — Vocoders in the browser: long convolutions with a third to a half of the multiplications
+
+78 % of Kokoro's time in the browser went to the convolutions of its generator, with kernels of 3, 7 and 11 frames.
+`core/cpu_fast_conv1d.h` computes them with Winograd's scheme: 6 output frames of 6 taps are 11 matrix products instead
+of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of the weights stays.
+
+- One sentence of 4.4 s in Node, one thread, the compiler of CI: **8.7 -> 5.0 s**, the generator 8.5 -> 4.8 s, the heap
+  as before (307 MiB).
+- The finished module in Chromium, one thread: 11.2 -> 7.4 s for a sentence of 6.3 s, read back word for word.
+- The scheme is on in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind.
+  `CRISPASR_FAST_CONV=0` turns it off.
+- Rounding: 4 to 11 times that of the plain sum for noise, 1 to 2 times for smooth signals. Not for Kokoro's pitch: the
+  generator adds it up over the whole text, and the waveform drifted from the plain one by up to 22 dB. With the scheme in the
+  generator alone they agree to 91 to 99 dB.
+- Read back with Whisper base, plain and fast, with the scheme forced on: the same number of errors in 110 words for each of the
+  seven (0, SpeechT5 and MeloTTS 5). The samples differ by 1 to 15 steps of 16 bits.
+- **Little gain outside the browser.** There the plain convolution keeps its weights packed and the scheme transforms them in
+  every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
+  Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
+
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
 Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table
