@@ -71,6 +71,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 #ifdef CRISPASR_HAVE_ESPEAK_NG
 #include <espeak-ng/speak_lib.h>
@@ -3549,7 +3550,7 @@ bool phonemize_cached(kokoro_context* ctx, const std::string& lang, const std::s
     // espeak-ng's JA voice handles kana fine but falls back to English
     // pronunciation for kanji (e.g. 日本語 → "Chinese letter"). MeCab
     // converts kanji → katakana reading which espeak then IPA-phonemizes.
-    std::string effective_text = text;
+    std::string effective_text = core_spell_out::for_espeak(text, lang); // "25 m²", "$3.50" as words
     // The JA kanji→kana pre-step (MeCab) is compiled under the same guard as
     // espeak (both live in the espeak #if block above), and it only matters as a
     // pre-step before espeak phonemization — so skip it cleanly on no-espeak

@@ -58,6 +58,7 @@
 #include "core/cpu_conv1d_op.h"
 #include "core/cpu_leaky_relu.h"
 #include "core/cpu_gemm.h"
+#include "core/spell_out.h"
 static bool piper_use_scalar() {
     static const bool force_scalar =
         !core_cpu_gemm::available() || crispasr_env::get("CRISPASR_PIPER_FORCE_SCALAR") != nullptr;
@@ -440,7 +441,7 @@ static bool phonemize_builtin(const std::string& voice, const std::string& text,
 }
 
 static bool phonemize_espeak(const std::string& voice, const std::string& input, std::string& out) {
-    const std::string text = core_symbols::without_markup(input); // espeak says "asterisk"
+    const std::string text = core_spell_out::for_espeak(input, voice); // it says "asterisk", and "m two" for "m²"
     // Try in-process espeak first, then popen, then built-in G2P.
     if (phonemize_espeak_lib(voice, text, out)) {
         crispasr::strip_espeak_lang_markers(out); // #169

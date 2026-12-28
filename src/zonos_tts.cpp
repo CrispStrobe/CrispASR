@@ -61,6 +61,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // -----------------------------------------------------------------------
 // Internal structures
@@ -1222,10 +1223,11 @@ static std::vector<int32_t> tokenize_text_full(const char* text, const char* lan
     if (builtin_leads && phonemize_builtin_zonos(l, text, ipa))
         return finish("builtin", ipa);
 
-    if (phonemize_espeak_inproc(l, text, ipa) && !ipa.empty())
+    const std::string spoken = core_spell_out::for_espeak(text, l); // "25 m²", "$3.50" as words
+    if (phonemize_espeak_inproc(l, spoken, ipa) && !ipa.empty())
         return finish("espeak_inproc", ipa);
 
-    ipa = phonemize_espeak(l, text);
+    ipa = phonemize_espeak(l, spoken);
     if (!ipa.empty())
         return finish("espeak_popen", ipa);
 
