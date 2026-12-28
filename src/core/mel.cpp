@@ -191,14 +191,12 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             // race with concurrent callers of the global OpenMP state. p.n_threads=0
             // keeps the previous omp_get_max_threads() default.
             const int omp_nt = p.n_threads > 0 ? p.n_threads : omp_get_max_threads();
-#pragma omp parallel num_threads(omp_nt)
-            {
+            core_parallel::for_each_chunk_pooled(T, omp_nt, [&](int t0, int t1) {
                 std::vector<float> fft_in((size_t)n_fft);
                 std::vector<float> fft_out((size_t)n_fft * 2);
-#pragma omp for schedule(static)
-                for (int t = 0; t < T; t++)
+                for (int t = t0; t < t1; t++)
                     compute_frame(t, fft_in.data(), fft_out.data());
-            }
+            });
 #else
             // Portable std::thread path (§305): AppleClang ships no libomp, so the
             // OpenMP path above is compiled out on macOS — without this the STFT
@@ -208,7 +206,7 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             // helper, so it is passed in rather than left to hardware_concurrency.
             const unsigned hw = std::thread::hardware_concurrency();
             const int cap = p.n_threads > 0 ? p.n_threads : (int)((hw == 0) ? 1u : std::min(hw, 8u));
-            core_parallel::for_each_chunk(T, cap, [&](int t0, int t1) {
+            core_parallel::for_each_chunk_pooled(T, cap, [&](int t0, int t1) {
                 std::vector<float> fft_in((size_t)n_fft), fft_out((size_t)n_fft * 2);
                 for (int t = t0; t < t1; t++)
                     compute_frame(t, fft_in.data(), fft_out.data());
@@ -293,9 +291,10 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
         if (projection_parallel && T >= 64) {
             const int omp_nt = p.n_threads > 0 ? p.n_threads : omp_get_max_threads();
             projection_threads = omp_nt;
-#pragma omp parallel for num_threads(omp_nt) schedule(static)
-            for (int t = 0; t < T; t++)
-                project(t);
+            core_parallel::for_each_chunk_pooled(T, omp_nt, [&](int t0, int t1) {
+                for (int t = t0; t < t1; t++)
+                    project(t);
+            });
             return;
         }
 #else
@@ -303,7 +302,7 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             const unsigned hw = std::thread::hardware_concurrency();
             const int cap = p.n_threads > 0 ? p.n_threads : (int)((hw == 0) ? 1u : std::min(hw, 8u));
             projection_threads = std::min(cap, T);
-            core_parallel::for_each_chunk(T, cap, [&](int t0, int t1) {
+            core_parallel::for_each_chunk_pooled(T, cap, [&](int t0, int t1) {
                 for (int t = t0; t < t1; t++)
                     project(t);
             });

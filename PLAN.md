@@ -319,8 +319,8 @@ In this order. Other lanes stay with the sessions that hold them.
   `claude/zealous-davinci-fciib8`: the other users of `ggml_conv_2d`, measured first. The voice isolator,
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
-  fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. Other loops that
-  run many small graphs (one per token or frame) can use `core/thread_team.h` the same way; find them by timing with one core busy.
+  fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
+  itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
   (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
@@ -334,6 +334,10 @@ In this order. Other lanes stay with the sessions that hold them.
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
+- [ ] **CPU08 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
+  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure on ARM and with 8 or
+  more cores: waking many threads one after the other. (2) macOS and Windows: measure first, they cannot tell how long a
+  thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams

@@ -212,3 +212,45 @@ TEST_CASE("work-aware chunks do not create nested OpenMP teams", "[parallel][uni
     CHECK(unexpected == 0);
 }
 #endif
+
+TEST_CASE("chunks on kept threads: one set of threads, serial inside of another loop", "[parallel][unit]") {
+    std::mutex mutex;
+    std::set<std::thread::id> threads;
+    for (int round = 0; round < 200; round++) {
+        std::vector<int> visits(1003, 0);
+        core_parallel::for_each_chunk_pooled(1003, 1 + round % 4, [&](int begin, int end) {
+            const auto self = std::this_thread::get_id();
+            for (int i = begin; i < end; ++i)
+                ++visits[(size_t)i];
+            std::atomic<int> inner{0};
+            core_parallel::for_each_chunk_pooled(100, 4, [&](int b, int e) { inner += e - b; });
+            std::lock_guard<std::mutex> lock(mutex);
+            // with one block the inner loop is the only one and may use threads
+            if (1 + round % 4 > 1 && inner != 100)
+                visits[0] = -1000;
+            threads.insert(self);
+        });
+        for (int v : visits)
+            REQUIRE(v == 1);
+    }
+#if defined(CORE_PARALLEL_TEAM)
+    CHECK(threads.size() <= 1 + 1 + 2 + 3); // the teams of 2, 3 and 4 threads
+#endif
+}
+
+TEST_CASE("chunks on kept threads from several callers", "[parallel][unit]") {
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> callers;
+    for (int c = 0; c < 4; c++)
+        callers.emplace_back([&] {
+            for (int round = 0; round < 50; round++) {
+                std::atomic<int> sum{0};
+                core_parallel::for_each_chunk_pooled(97, 3, [&](int begin, int end) { sum += end - begin; });
+                if (sum != 97)
+                    wrong++;
+            }
+        });
+    for (auto& t : callers)
+        t.join();
+    CHECK(wrong == 0);
+}
