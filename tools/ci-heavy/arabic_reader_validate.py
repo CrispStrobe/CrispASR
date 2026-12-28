@@ -32,17 +32,32 @@ def folio_cli(work, native):
     dart = work / 'dart-sdk' / 'bin' / 'dart'
     env = dict(os.environ, FOLIO_HOME=str(models.parent), CRISPEMBED_EXECUTABLE=str(cli),
                CRISPEMBED_LIBRARY=str(library), CRISPEMBED_DIACRITIZER_SECOND_OPINION='1')
-    probe = max(native['cases'], key=lambda row: len(row['offered']))['text']
-    _, grammar, _ = grammar_cases()[0]
+    probe = max(native['cases'], key=lambda row: len(row['offered']))
+    grammar = max(native['reader_cases']['comparison']['grammar_fixture'], key=lambda row: row['suggestions'])
+    grammar_text = {ref: text for ref, text, _ in grammar_cases()}[grammar['ref']]
+    checks = (
+        ('native_probe', probe['text'], {'native_offers': len(probe['offered'])}),
+        ('grammar', grammar_text, {'reference': grammar['ref'], 'native_offers': grammar['suggestions']}),
+        ('protected', 'قَال محمد، عَلَم وعلم.', {}),
+    )
     receipts = []
-    for label, text in (('native_probe', probe), ('grammar', grammar), ('protected', 'قَال محمد، عَلَم وعلم.')):
+    for label, text, metadata in checks:
         call = [dart, 'run', 'bin/folio.dart', 'marks', '--json', '--model=marks-arabic']
         baseline = json.loads(runner.capture([*call, text], cwd=package, env=env))
         augmented = json.loads(runner.capture([*call, '--second-opinion=yes', text], cwd=package, env=env))
-        suggestions = [word.pop('second_opinion') for passage in augmented['passages']
-                       for word in passage['words'] if 'second_opinion' in word]
+        suggestions = 0
+        for passage in augmented['passages']:
+            for word in passage['words']:
+                opinion = word.pop('second_opinion', None)
+                if opinion is None:
+                    continue
+                runner.require(word.get('marks') == 'modelled' and 'edition' not in word
+                               and word.get('doubtful') is True and opinion != word['text']
+                               and opinion in {other['text'] for other in word.get('other', [])},
+                               f'Folio returned an opinion outside its doubtful alternatives in {label}')
+                suggestions += 1
         runner.require(augmented == baseline, f'Folio review changed its baseline response in {label}')
-        receipts.append({'case': label, 'suggestions': len(suggestions), 'baseline_preserved': True})
+        receipts.append({'case': label, 'suggestions': suggestions, 'baseline_preserved': True, **metadata})
     return receipts
 
 
