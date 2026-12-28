@@ -18,23 +18,25 @@
 - **`tools/tts_asr_roundtrip.py`** counted sentences as missing that were there: Whisper small at times wrote down the notice
   and stopped. The notice is cut off before the clip is read back; Parler Q8_0 has 7 errors in 330 words that way, not 22.
 
-## 2026-12-28 — The audio decoders of Dia, Parler, OmniVoice, Irodori and Sidon: long convolutions with fewer multiplications
+## 2026-12-28 — The audio decoders of Dia, Parler, Zonos, OmniVoice, Irodori and Sidon: long convolutions with fewer multiplications
 
-The scheme of `core/cpu_fast_conv1d.h` (next entry) is now on in five more decoders, on CPUs outside the browser with kept weights.
+The scheme of `core/cpu_fast_conv1d.h` (next entry) is now on in six more decoders, on CPUs outside the browser with kept weights.
 AVX-512, 4 threads unless noted, one or two runs each:
 
 | | plain -> fast | largest difference of a sample (16 bits) |
 |---|---:|---:|
 | Dia Q4_K, audio decoder, 2 threads | 7.8 -> 5.3 s | 1 |
 | Parler, audio decoder, 60 s of audio, 2 threads | 43.6 -> 30.3 s | 4 |
+| Zonos, audio decoder, 5.6 s of audio | 2.3–2.5 -> 1.6–1.7 s | 1 |
 | Irodori Q4_K, whole program | 9.2 -> 7.3 s | 1 |
 | Sidon Q4_K, whole program | 3.2 -> 2.6 s | 1 |
 | OmniVoice Q4_K, whole program | 11.1 -> 11.5 s (noise) | 2 |
 
-- Sidon takes 764 instead of 709 MB. The memory of the others was not measured.
+- Sidon takes 764 instead of 709 MB, Zonos 2023 instead of 1968. The memory of the others was not measured.
 - Read back with Whisper small, plain and fast the same: Dia 0 errors in 110 words, OmniVoice 0 in 110, Parler Q8_0 2 in 110,
-  Irodori 1 in 75 Japanese characters. Sidon's restored recording reads back word for word.
+  Zonos Q4_K 4 in 110, Irodori 1 in 75 Japanese characters. Sidon's restored recording reads back word for word.
 - Parler's layers have F16 biases, which kept them out of the scheme; they are converted now.
+- Tried and left off: TADA (no gain) and dots.tts (vocoder 3.2 -> 2.9 s for 140 MB more).
 
 ## 2026-12-28 — Vocoders outside the browser: the long convolutions keep their transformed weights
 
