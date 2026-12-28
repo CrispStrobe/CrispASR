@@ -191,7 +191,7 @@ class DecoderActivationContract(unittest.TestCase):
         source=(ROOT/('src/'+backend+'.cpp')).read_text()
         signature='static bool hifigan_decode_cpu(' if backend=='openvoice2' else 'static bool hifigan_decode('
         decoder=body(source,signature)
-        calls=re.findall(r'x = ggml_leaky_relu\(gc, x, [^;]+;',decoder)
+        calls=re.findall(r'\bx = core_cpu_leaky_relu::leaky_relu\(gc, x, [^;]+;',decoder)
         self.assertEqual(len(calls),2)
         # Execute both real graph-builder calls on tiny signed inputs. The
         # original explicitly uses .1 in the upsample loop and F.leaky_relu's
@@ -201,10 +201,14 @@ class DecoderActivationContract(unittest.TestCase):
 #include <cmath>
 #include <cstdio>
 struct ggml_tensor {std::array<float,5> data;};
-ggml_tensor* ggml_leaky_relu(void*,ggml_tensor* x,float slope,bool){
+namespace core_cpu_leaky_relu {
+ggml_tensor* leaky_relu(void*,ggml_tensor* x,float slope,bool){
  for(float& v:x->data)if(v<0)v*=slope;return x;
 }
+}
+struct Context {struct {bool on_cpu=true;} convs;};
 int main(){
+ Context context;Context* ctx=&context;(void)ctx;
  void* gc=nullptr;
  for(int stage=0;stage<2;stage++){
   ggml_tensor tensor{{-10,-1,0,1,10}};ggml_tensor* x=&tensor;
