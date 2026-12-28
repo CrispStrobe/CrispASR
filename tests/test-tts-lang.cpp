@@ -159,3 +159,9 @@ TEST_CASE("tts-lang: #329 regression — Latin-script pairs engage cross-lingual
     REQUIRE(detect("Guten Tag").empty());
     REQUIRE(is_cross_lingual("en", resolve_reference_language("de", "", "Guten Tag")));
 }
+
+TEST_CASE("tts-lang: words that several languages share", "[unit][tts-lang]") {
+    REQUIRE(core_tts_lang::detect("As soon as you get out, do it.") == "en"); // "as" and "do" are Portuguese too
+    REQUIRE(core_tts_lang::detect("Um acht Uhr geht er in die Schule.") == "de");
+    REQUIRE(core_tts_lang::latin_language("Aperto alle ore", 2).empty()); // "alle" is German too
+}
