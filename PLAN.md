@@ -310,11 +310,10 @@ In this order. Other lanes stay with the sessions that hold them.
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
-- [ ] **CPU08 — Busy machines: the rest.** On Linux with OpenMP ggml has threads of its own, and uses fewer while a core is
-  missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Linux and Android builds without OpenMP
-  start new threads for every graph; let them use the team too. (2) Measure on ARM and with 8 or more cores: waking many
-  threads one after the other. (3) macOS and Windows: measure first, they cannot tell how long a thread waited for a core
-  in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
+- [ ] **CPU08 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
+  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure on ARM and with 8 or
+  more cores: waking many threads one after the other. (2) macOS and Windows: measure first, they cannot tell how long a
+  thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
   MADLAD decode all beams in one graph on CPUs. The backends with one cache for all beams

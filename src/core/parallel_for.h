@@ -55,9 +55,9 @@
 #include <omp.h>
 #endif
 
-#if defined(__linux__) && defined(_OPENMP)
-#include "core/env_gate.h"
-#include "core/thread_team.h"
+#if defined(__linux__)
+#include "env_gate.h" // relative: also for programs without src/ in their path
+#include "thread_team.h"
 
 #include <memory>
 #include <unistd.h>
@@ -98,10 +98,10 @@ inline bool in_ggml_graph() {
 #if defined(CORE_PARALLEL_TEAM)
 inline thread_local bool in_team_piece = false;
 
-// OpenMP's threads keep spinning for milliseconds after a loop. If other programs want the cores too, that slows down
-// whatever comes next, often a graph of ggml with threads of its own: Cohere Transcribe 2 Nano with one of four cores
-// taken: 2.0 instead of 1.2 s. So on Linux the loops of this header run on a core/thread_team.h, one for each calling
-// thread. CRISPASR_PARALLEL_TEAM=0 returns to OpenMP.
+// OpenMP's threads keep spinning for milliseconds after a loop, and without OpenMP every loop starts new ones. If other
+// programs want the cores too, the spinning slows down whatever comes next, often a graph of ggml with threads of its
+// own: Cohere Transcribe 2 Nano with one of four cores taken: 2.0 instead of 1.2 s. So on Linux the loops of this
+// header run on a core/thread_team.h, one for each calling thread. CRISPASR_PARALLEL_TEAM=0 returns to the others.
 inline bool team_enabled() {
     static const bool on = !core_env::explicitly_off("CRISPASR_PARALLEL_TEAM");
     return on;
@@ -159,10 +159,10 @@ inline int resolve_threads_for_work(int n_items, int n_threads, uint64_t work_pe
     // Avoid even querying the runtime/hardware for cheap loops.
     if (useful == 1)
         return 1;
-#if defined(_OPENMP)
     // Do not create nested teams under an existing parallel operation.
     if (in_parallel())
         return 1;
+#if defined(_OPENMP)
     if (n_threads <= 0)
         n_threads = omp_get_max_threads();
 #endif
@@ -214,7 +214,7 @@ template <typename F> void for_each_chunk_pooled(int n_items, int nt, F&& fn) {
         fn(0, n_items);
         return;
     }
-#if defined(_OPENMP)
+#if defined(_OPENMP) || defined(CORE_PARALLEL_TEAM)
     // Divide with int64_t intermediates so large ranges cannot overflow.
     // An exception ends the program, on every thread and with both kinds of threads.
     auto block = [&](int t) noexcept {
@@ -222,6 +222,7 @@ template <typename F> void for_each_chunk_pooled(int n_items, int nt, F&& fn) {
         const int end = (int)((int64_t)n_items * (t + 1) / nt);
         fn(begin, end);
     };
+#endif
 #if defined(CORE_PARALLEL_TEAM)
     if (team_enabled()) {
         team_of_this_thread(nt).run(nt, [&](int t) {
@@ -232,6 +233,7 @@ template <typename F> void for_each_chunk_pooled(int n_items, int nt, F&& fn) {
         return;
     }
 #endif
+#if defined(_OPENMP)
 #pragma omp parallel for schedule(static) num_threads(nt)
     for (int t = 0; t < nt; ++t)
         block(t);

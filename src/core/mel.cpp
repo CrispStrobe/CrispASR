@@ -206,7 +206,7 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             // helper, so it is passed in rather than left to hardware_concurrency.
             const unsigned hw = std::thread::hardware_concurrency();
             const int cap = p.n_threads > 0 ? p.n_threads : (int)((hw == 0) ? 1u : std::min(hw, 8u));
-            core_parallel::for_each_chunk(T, cap, [&](int t0, int t1) {
+            core_parallel::for_each_chunk_pooled(T, cap, [&](int t0, int t1) {
                 std::vector<float> fft_in((size_t)n_fft), fft_out((size_t)n_fft * 2);
                 for (int t = t0; t < t1; t++)
                     compute_frame(t, fft_in.data(), fft_out.data());
@@ -302,7 +302,7 @@ std::vector<float> compute(const float* samples, int n_samples, const float* win
             const unsigned hw = std::thread::hardware_concurrency();
             const int cap = p.n_threads > 0 ? p.n_threads : (int)((hw == 0) ? 1u : std::min(hw, 8u));
             projection_threads = std::min(cap, T);
-            core_parallel::for_each_chunk(T, cap, [&](int t0, int t1) {
+            core_parallel::for_each_chunk_pooled(T, cap, [&](int t0, int t1) {
                 for (int t = t0; t < t1; t++)
                     project(t);
             });

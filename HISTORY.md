@@ -1,6 +1,6 @@
 ## 2026-12-28 — CPU: up to four times as fast while other programs use the CPU too
 
-ggml left its graphs to OpenMP on Linux. OpenMP's threads spin for milliseconds between two graphs, which uses up their share of a
+ggml left its graphs to OpenMP on Linux (builds without it: see below). OpenMP's threads spin for milliseconds between two graphs, which uses up their share of a
 core that another program wants, and then every node of the graph waits for the thread without a core. Now ggml keeps threads of
 its own there (`ggml_team_compute()` in the fork): they sleep after some microseconds, and while one of them has to wait for a
 core, which Linux counts for each thread, the graph runs with one thread less, but never with less than half. `core/parallel_for.h`,
@@ -19,10 +19,13 @@ Whole program with `-t 4` on 4 vCPUs with AVX-512 and AMX, medians of 3 runs in 
   `test-backend-ops` were compared with 1 to 8 threads, bit for bit: only `FLASH_ATTN_EXT` differed, for one new token and a cache of 512
   or more, because it made one chunk per thread. It has chunks of 64 cells now, up to the last one in use. OuteTTS, whose speech
   depended on `-t`, gives the same samples with 1 to 4 threads; it and Qwen3-TTS read back without an error in 34 words each.
+- Builds without OpenMP (`-DGGML_OPENMP=OFF`, Android) started new threads for every graph and every loop. They use the same threads now.
+  With one core busy, medians of 3: Cohere Nano 2.8 → 1.4 s, Qwen3-ASR 8.2 → 5.1 s, Qwen3-TTS 16.6 → 7.1 s; quiet 1.34 → 1.25, 4.3 → 4.3
+  and 5.6 → 5.1 s. (The machine was slower than for the table; both builds take the same time when run in turns.)
 - `GGML_CPU_TEAM=0`, `GGML_CPU_TEAM_ADAPT=0` and `CRISPASR_PARALLEL_TEAM=0` bring back the old ways. Whoever sets `OMP_PROC_BIND`,
   `GOMP_SPINCOUNT` or the like gets OpenMP's threads as before.
 - Tried first and useless: a shorter time slice for the threads (Linux 6.12, `sched_setattr`).
-- Not measured: ARM, more than 4 cores. Not changed: macOS, Windows, Linux builds without OpenMP.
+- Not measured: ARM, Android, more than 4 cores. Not changed: macOS, Windows.
 - Tests: `tests/test-cpu-team.cpp` in the fork (no free core, changing numbers of threads, several callers, nested graphs, fork; also
   under ThreadSanitizer and AddressSanitizer), `tests/test-parallel-for.cpp`.
 
