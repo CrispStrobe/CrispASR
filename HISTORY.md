@@ -5,22 +5,10 @@ A variable called `small` broke the Windows build of #804: `<windows.h>` has `#d
 breaks only once someone includes it together with `<windows.h>`. Three more files used one and were renamed. The repack benchmark no longer runs for
 changes to `gguf_loader.cpp`, which it does not contain; #804 waited 90 minutes for a Mac there, until GitHub gave up.
 
-## 2026-12-28 — Fast convolutions in the DAC decoders of Sidon, Parler, Dia and Zonos
+## 2026-12-28 — Measured and left as it is: MT-Sidon, Qwen3-TTS, AudioSeal
 
-`core/cpu_fast_conv1d.h` was on in the vocoders only. It also needed an F32 bias: files with F16 biases, such as Parler's, always took the plain convolution, even with
-`CRISPASR_FAST_CONV=1`. It converts them now. Medians on 4 vCPUs with AVX-512, in runs that differ by up to 30 %:
-
-| | before | after | the two outputs |
-|---|---:|---:|---|
-| MT-Sidon, whole command, 11 s of speech | 3.2 s | 2.7 s | 84 to 88 dB apart, at most 4 of 32,768 (three speakers in 49 s) |
-| MT-Sidon, whole command, 28 s | 6.5 s | 6.1 s | |
-| Zonos, DAC decoder, 4.8 s of speech | 1.9 s | 1.7 s | 93 dB |
-| Parler, DAC decoder, 6 s of speech | 2.4 s | 2.1 s | 97 dB |
-
-Dia reads the same decoder file as Zonos; it was not run itself. AVX2 gains more from these convolutions than AVX-512 (see the header), not measured here.
-
-- Tried, stays off: Qwen3-TTS (its codec takes as long as before), and MT-Sidon's pointwise convolutions in Q8_0 (4 % faster, but the waveforms are only 15 dB
-  apart and two of three transcripts change).
+- Qwen3-TTS's codec takes as long with the convolutions of `core/cpu_fast_conv1d.h` as without (`CRISPASR_FAST_CONV=1`). AudioSeal too: 28 s of speech take 0.9 s to mark and 0.5 s to check either way.
+- MT-Sidon's pointwise convolutions in Q8_0: 4 % faster, but the waveforms are only 15 dB apart and two of three transcripts change.
 - MT-Sidon returns near silence for a voice that repeats the same recording word for word, as `samples/multispeaker.wav` does. All four forms of its
   attention agree on that, and upstream is nearly silent on a recording of that kind too (docs/mt-sidon.md). Test it with continuous speech.
 

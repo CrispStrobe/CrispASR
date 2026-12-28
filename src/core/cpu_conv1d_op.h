@@ -194,7 +194,7 @@ private:
         const bool fits = resolve_isa(conv_isa(), (int)w->ne[2]) != Isa::scalar;
         // Operations that read the weights where they are and keep no packed copy
         const bool readable = (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) &&
-                              (!b || b->type == GGML_TYPE_F16 || b->type == GGML_TYPE_F32);
+                              (!b || b->type == GGML_TYPE_F32);
         ggml_custom_op_t in_place = nullptr;
         if (readable && fast_wanted() &&
             fast_conv1d_pays((int)w->ne[0], (int)w->ne[1], (int)w->ne[2], dilation, x->ne[1]))
@@ -316,20 +316,10 @@ private:
                        (int)(T * (ith + 1) / nth));
     }
 
-    // The bias of an operation that reads the weights where they are: F32, or F16 converted into `f32`, or null.
-    static const float* bias_values(const ggml_tensor* b, std::vector<float>& f32) {
-        if (!b || b->type == GGML_TYPE_F32)
-            return b ? (const float*)b->data : nullptr;
-        f32.resize((size_t)ggml_nelements(b));
-        ggml_fp16_to_fp32_row((const ggml_fp16_t*)b->data, f32.data(), (int64_t)f32.size());
-        return f32.data();
-    }
-
     static void compute_fast(ggml_tensor* dst, int ith, int nth, void*) {
-        const ggml_tensor *x = dst->src[0], *w = dst->src[1];
-        std::vector<float> f32;
-        conv1d_fast((const float*)x->data, (int)x->ne[1], w, bias_values(dst->src[3], f32), (int)dst->src[2]->ne[1] - 1,
-                    (int)dst->src[2]->ne[0], (float*)dst->data, ith, nth);
+        const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[3];
+        conv1d_fast((const float*)x->data, (int)x->ne[1], w, b ? (const float*)b->data : nullptr,
+                    (int)dst->src[2]->ne[1] - 1, (int)dst->src[2]->ne[0], (float*)dst->data, ith, nth);
     }
 
     static void compute_grouped(ggml_tensor* dst, int ith, int nth, void* userdata) {
@@ -342,7 +332,7 @@ private:
 #if defined(__wasm_simd128__)
     // Packs the weights of one tile's channels at a time, right before it uses them.
     static void compute_unpacked(ggml_tensor* dst, int ith, int nth, void*) {
-        const ggml_tensor *x = dst->src[0], *w = dst->src[1];
+        const ggml_tensor *x = dst->src[0], *w = dst->src[1], *b = dst->src[3];
         const int dilation = (int)dst->src[2]->ne[0], left = (int)dst->src[2]->ne[1] - 1;
         const int K = (int)w->ne[0], C_in = (int)w->ne[1], C_out = (int)w->ne[2], T = (int)x->ne[1];
         constexpr int step = 4 * detail::WasmTile::blocks;
@@ -353,8 +343,7 @@ private:
         const int begin = by_channels ? 0 : (int)((int64_t)T * ith / nth);
         const int end = by_channels ? T : (int)((int64_t)T * (ith + 1) / nth);
         const size_t kernel_size = (size_t)K * C_in;
-        std::vector<float> rows(w->type == GGML_TYPE_F16 ? kernel_size * step : 0), f32;
-        const float* bias = bias_values(dst->src[3], f32);
+        std::vector<float> rows(w->type == GGML_TYPE_F16 ? kernel_size * step : 0);
         PackedConv1d conv;
         for (int c = first * step; c < std::min(last * step, C_out); c += step) {
             const int n = std::min(step, C_out - c);
@@ -363,7 +352,7 @@ private:
                 ggml_fp16_to_fp32_row((const ggml_fp16_t*)w->data + c * kernel_size, rows.data(), n * kernel_size);
             else
                 from = (const float*)w->data + c * kernel_size;
-            conv.reset(from, bias ? bias + c : nullptr, K, C_in, n, dilation, left);
+            conv.reset(from, b ? (const float*)b->data + c : nullptr, K, C_in, n, dilation, left);
             conv.output_stride = C_out;
             conv.run_rows((const float*)x->data, (float*)dst->data + c, T, begin, end);
         }

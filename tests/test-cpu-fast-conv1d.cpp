@@ -110,24 +110,15 @@ TEST_CASE("PackedConvs: fast only if asked for", "[unit][core][cpu_conv1d]") {
     ggml_tensor* plain = convs.conv1d(g, x, w, b, 5);
     convs.fast = true;
     ggml_tensor* fast = convs.conv1d(g, x, w, b, 5);
-    ggml_tensor* half_bias = convs.conv1d(g, x, w, ggml_cast(g, b, GGML_TYPE_F16), 5);
     ggml_cgraph* gf = ggml_new_graph(g);
     ggml_build_forward_expand(gf, plain);
     ggml_build_forward_expand(gf, fast);
-    ggml_build_forward_expand(gf, half_bias);
     ggml_backend_buffer_t results = ggml_backend_alloc_ctx_tensors(g, cpu);
     REQUIRE(ggml_are_same_shape(plain, fast));
     REQUIRE(ggml_backend_graph_compute(cpu, gf) == GGML_STATUS_SUCCESS);
     std::vector<float> direct((size_t)ggml_nelements(fast));
     conv1d_fast(p.x.data(), p.T, &p.weights, p.b.data(), 5, 1, direct.data(), 0, 1);
     CHECK(std::memcmp(direct.data(), fast->data, ggml_nbytes(fast)) == 0);
-    std::vector<ggml_fp16_t> half((size_t)p.C_out);
-    std::vector<float> rounded((size_t)p.C_out);
-    ggml_fp32_to_fp16_row(p.b.data(), half.data(), p.C_out);
-    ggml_fp16_to_fp32_row(half.data(), rounded.data(), p.C_out);
-    std::vector<float> with_rounded(direct.size());
-    conv1d_fast(p.x.data(), p.T, &p.weights, rounded.data(), 5, 1, with_rounded.data(), 0, 1);
-    CHECK(std::memcmp(with_rounded.data(), half_bias->data, ggml_nbytes(half_bias)) == 0);
     float worst = 0.0f;
     for (size_t i = 0; i < direct.size(); i++)
         worst = std::max(worst, std::fabs(direct[i] - ((const float*)plain->data)[i]));
