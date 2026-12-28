@@ -54,6 +54,7 @@
 #include <unordered_map>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // ====================================================================
 // Bench instrumentation — `VIBEVOICE_BENCH=1` for per-stage timings.
@@ -3710,6 +3711,8 @@ static bool run_base_tts_decoder(vibevoice_context* ctx, const float* embeds, in
 extern "C" float* vibevoice_synthesize(struct vibevoice_context* ctx, const char* text, int* out_n_samples) {
     if (!ctx || !text || !text[0])
         return nullptr;
+    const std::string spelled = core_spell_out::apply(text, "");
+    text = spelled.c_str();
 
     // #589: the realtime model needs a voice prompt; without one it speaks an
     // unconditioned voice and garbles text ("quick brown farts" for "quick brown

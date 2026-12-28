@@ -2065,6 +2065,7 @@ static std::vector<int32_t> lfm2_depthformer_sample_frame(lfm2_audio_context* ct
 // Uses the detokenizer model weights if loaded, otherwise returns nullptr.
 #include "core/istft.h"
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // Helper: embed audio codes via audio_embedding and sum across codebooks.
 // Returns (hidden,) float vector = sum_c audio_embd[code_c + c * audio_vocab].
@@ -2501,7 +2502,7 @@ float* lfm2_audio_synthesize(lfm2_audio_context* ctx, const char* text, const ch
     };
     const std::string system = lfm2_tts_system_prompt(ctx, text, language);
     turn("system", system);
-    const size_t n_text = turn("user", text);
+    const size_t n_text = turn("user", core_spell_out::apply(text, language ? language : ""));
     if (n_text == 0) {
         fprintf(stderr, "lfm2-audio: could not tokenize input text\n");
         return nullptr;

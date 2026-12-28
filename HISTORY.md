@@ -1,3 +1,31 @@
+## 2026-12-28 — Amounts, units, dates and times as words for models that take plain text
+
+Read back, Chatterbox v3, CosyVoice 3, VibeVoice Realtime, TADA, MioTTS, Bark and dots.tts said "$3.50", "120 km/h", "25 m²" or
+"12/24/2025" wrong: "three by cent pixed dollars", "kilometer hard", "twenty-five m quatreir", a date in Chinese. The same
+text in words they say right. `src/core/spell_out.h` now writes it out, in the language of the text itself: in English only
+where a text has more than plain numbers and years, which these models read well; in German, French and Spanish every
+number, as CosyVoice 3 and Chatterbox misread German years and thousands. Tags ("[laughs]", `<|endofprompt|>`) stay.
+`CRISPASR_TTS_SPELL_OUT=0` turns it off.
+
+Word errors of Qwen3-ASR over four English sentences (65 words), three German (41), two French (26) and two Spanish
+ones (30), one seed:
+
+| Model | before | after |
+|---|---:|---:|
+| Chatterbox v3, English / German / French / Spanish | 28 / 15 / 3 / 4 | 2 / 0 / 0 / 0 |
+| CosyVoice 3, English / German / French / Spanish | 9 / 5 / 5 / 15 | 0 / 0 / 0 / 0 |
+| TADA 1B | 19 | 1 |
+| VibeVoice Realtime 0.5B | 13 | 0 |
+| MioTTS 0.6B | 10 | 4 |
+| dots.tts | 9 | 0 |
+| Bark small | 9 | 9 |
+| LFM2-Audio 1.5B, first three English | 9 | 0 |
+| OuteTTS 0.3 1B, German / French | 18 / 12 | 7 / 2 |
+
+OuteTTS wrote numbers as English words in every language, as the original does; it now uses the language of the text.
+Bark's dates and units are right now, but it left out the start of one sentence. Chatterbox Turbo, VibeVoice
+1.5B and TADA 3B use the same step and were not read back.
+
 ## 2026-12-28 — Haas-ja: the whole decoder on CUDA; the timing line says where each part ran (#800)
 
 ggml's CUDA `SSM_CONV` launched blocks of 128 channels and required the channel count to be a multiple of 128.

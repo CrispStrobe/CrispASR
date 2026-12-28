@@ -63,6 +63,7 @@
 #include <utility>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
+#include "core/spell_out.h"
 
 // ---------------------------------------------------------------------------
 // Internal types
@@ -1116,7 +1117,7 @@ static std::vector<int32_t> tokenize_text(bark_context* ctx, const char* text, i
         // 101/102. Prepending [CLS] shifted the whole prompt right by one token,
         // which made the semantic model hallucinate a spurious leading word and
         // truncate early (WER 0.78 vs the reference's 0.00).
-        std::vector<int32_t> wp_ids = ctx->tokenizer.tokenize(text);
+        std::vector<int32_t> wp_ids = ctx->tokenizer.tokenize(core_spell_out::apply(text, "").c_str());
         for (int32_t id : wp_ids) {
             if ((int)tokens.size() >= max_len)
                 break;

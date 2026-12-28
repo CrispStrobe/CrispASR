@@ -66,7 +66,7 @@ can reduce speech quality.
 | [`vibevoice-1.5b`](#vibevoice-15b--base-tts-with-wav-cloning) | Base VibeVoice TTS model with WAV cloning. | Yes (`CRISPASR_VIBEVOICE_VOICE_AUDIO=<wav>` or `--voice <wav>`) | ~1.6 GB via `-m auto` |
 | [`orpheus`](#orpheus--llama-32-3b--snac-codec) | Llama-3.2-3B talker + SNAC 24 kHz codec. 8 baked English speakers; expressive output. | Preset names via `--voice tara/leah/...` | ~3.5 GB via `-m auto` (talker Q8 + 26 MB SNAC) |
 | [`chatterbox`](#chatterbox--flow-matching-tts-voice-cloning--multilingual) | T3 AR + S3Gen flow-matching + HiFTGenerator. Built-in voice baked into the T3 GGUF; clones via a baked voice GGUF (see workflow below). EN/AR/DE variants share runtime. | Yes (`--voice <voice.gguf>`, baked from a WAV with `models/bake-chatterbox-voice-from-wav.py`) | ~880 MB via `-m auto` (T3 Q8 + S3Gen Q8) |
-| **`outetts`** | OuteTTS-0.3-1B: OLMo-1B LLM + WavTokenizer single-codebook VQ-GAN. CC-BY-NC-SA-4.0 (non-commercial, ShareAlike). 24 kHz output. English, German, French, Korean, Japanese and Chinese. The model reads digits as English words, so write numbers out in other languages; Japanese and Chinese words are cut by rule, less exactly than in the original. | Yes (`--voice <speaker.json>`, created with `tools/reference_backends/outetts_create_speaker.py`) | ~2.5 GB via `-m auto` (talker F16 + WavTokenizer decoder) |
+| **`outetts`** | OuteTTS-0.3-1B: OLMo-1B LLM + WavTokenizer single-codebook VQ-GAN. CC-BY-NC-SA-4.0 (non-commercial, ShareAlike). 24 kHz output. English, German, French, Korean, Japanese and Chinese. Numbers are read in English, German and French; in other languages write them out, the model would say them in English. Japanese and Chinese words are cut by rule, less exactly than in the original. | Yes (`--voice <speaker.json>`, created with `tools/reference_backends/outetts_create_speaker.py`) | ~2.5 GB via `-m auto` (talker F16 + WavTokenizer decoder) |
 | [`f5-tts`](#f5-tts--dit-flow-matching-voice-cloning) | F5-TTS v1 Base: 22-layer DiT flow-matching TTS + Vocos iSTFT vocoder. MIT license. High-quality zero-shot voice cloning from 3-15s reference audio. 24 kHz output. English + Chinese (built-in pinyin g2p, #294). | Yes (`--voice <ref.wav> --ref-text "transcript"`) | ~953 MB via `-m auto` (single F16 GGUF, DiT + Vocos) |
 | [`raon`](#f5-tts--dit-flow-matching-voice-cloning) | Raon-OpenTTS 0.3B (KRAFTON): F5-TTS DiT on the same runtime, paired with a 16 kHz HiFi-GAN vocoder (sbhifigan16k, slaney mel). English zero-shot voice cloning. **CC-BY-NC-4.0** (non-commercial; auto-download prints the restriction). TTS→ASR roundtrip validated (0.90). Note: CPU vocoder ~40s/utterance. | Yes (`--voice <ref.wav> --ref-text "transcript"`) | ~959 MB via `-m auto` (single GGUF: DiT + HiFi-GAN) |
 | [`raon-1b`](#f5-tts--dit-flow-matching-voice-cloning) | Raon-OpenTTS 1B (KRAFTON): the larger DiT (dim 1408, depth 28, 24x64 heads) on the same runtime and the same sbhifigan16k HiFi-GAN vocoder as `raon`. **CC-BY-NC-4.0** (non-commercial; auto-download prints the restriction). TTS->ASR roundtrip validated on Kaggle GPU. Needs the default manual-SDPA attention path — `CRISPASR_F5_FLASH=1` reintroduces the F16 KQ accumulation that made this size diverge to NaN on kernels ignoring the precision hint. | Yes (`--voice <ref.wav> --ref-text "transcript"`) | ~2.8 GB via `-m auto` (single GGUF: DiT + HiFi-GAN) |
@@ -854,11 +854,14 @@ A four-digit number reads as a **year** (two halves) unless it ends in `00` or
 its last two digits are below ten — `1234` is "twelve thirty four" but `1005` is
 "one thousand five". A digit inside a word (`mp3`, `x64`) is left alone.
 
-> **English only.** The expansion lives in the English G2P, so it also fixes
-> piper's EN voices. German, French and Spanish have their own G2P front ends
-> and still drop numeric tokens — `82` phonemizes to nothing there. Each needs
-> its own number grammar (German compounds "zweiundachtzig" rather than reading
-> the digits in order), so this is not a shared routine.
+German, French, Spanish and Russian have number grammars of their own ("zweiundachtzig", "quatre-vingt-deux"). Units,
+amounts, percentages, times, dates, ratios, "§ 5" and Roman numerals ("World War II") are read as words in English,
+German, French and Spanish: "120 km/h", "$3.50", "14:30", "24/12/2025".
+
+Models that take plain text (`chatterbox`, `cosyvoice3-tts`, `vibevoice`, `tada`, `miotts`, `bark`, `dots-tts`,
+`lfm2-audio`) get amounts, units, percentages, dates and times as words too: English texts that have any of these, and every number in German,
+French and Spanish texts. The language is found from the text, or taken from `-tl` / `-l` where the text does not tell. Tags in
+`[...]` and `<...>` are left alone. `CRISPASR_TTS_SPELL_OUT=0` hands the text over as written.
 
 ### Phoneme dialects — one G2P, several models
 

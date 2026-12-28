@@ -1,0 +1,97 @@
+// core/spell_out.h: numbers, amounts, units, times and dates as words, for TTS models that take plain text.
+//
+// Such a model has seen "$3.50" or "12/24/2025" too rarely to read it: CosyVoice 3 said a date in Chinese, Chatterbox
+// "three by cent pixed dollars", VibeVoice "kilometer hard" for "km/h". In words, all of them read the same text right.
+// Plain English numbers and years they read well as figures, so an English text is only changed where it has more than
+// those. In German both CosyVoice 3 and Chatterbox misread years and thousands: there, and in French and Spanish, every
+// number becomes words. Any other language comes back unchanged.
+// CRISPASR_TTS_SPELL_OUT=0 hands the text to the model as written.
+
+#pragma once
+
+#include "core/crispasr_env.h"
+#include "core/g2p_alnum.h"
+#include "core/num2words_de.h"
+#include "core/num2words_en.h"
+#include "core/num2words_es.h"
+#include "core/num2words_fr.h"
+#include "core/tts_lang.h"
+#include "core/written_quantities.h"
+
+#include <cstring>
+#include <string>
+
+namespace core_spell_out {
+
+// The end of a tag that starts at `i` ("[laughs]", "<|endofprompt|>", "<break time="1s">"), or `i` without one.
+inline size_t tag_end(const std::string& t, size_t i) {
+    if (t[i] != '[' && t[i] != '<')
+        return i;
+    const bool opens = i + 1 < t.size() && (t[i] == '[' || std::strchr("|/", t[i + 1]) ||
+                                            std::isalpha((unsigned char)t[i + 1])); // not "3 < 5"
+    const size_t end = opens ? t.find(t[i] == '[' ? ']' : '>', i) : std::string::npos;
+    return end == std::string::npos ? i : end + 1;
+}
+
+inline std::string words(const std::string& text, const std::string& lang) {
+    std::string t = core_g2p_alnum::split_letters_digits(core_quantities::read(text, lang));
+    return lang == "de"   ? core_num2words_de::expand(t)
+           : lang == "fr" ? core_num2words_fr::expand(t)
+           : lang == "es" ? core_num2words_es::expand(t)
+                          : core_num2words_en::expand(t);
+}
+
+// Does an English text have amounts, units, dates or times, not only plain numbers?
+inline bool has_quantities(const std::string& text) {
+    return core_quantities::read(text, "en") != core_symbols::read(text, "en");
+}
+
+// The language of the words decides, `lang` ("en", "de-DE", "auto", "") only where they do not tell.
+inline std::string language(const std::string& text, const std::string& lang) {
+    std::string found = core_tts_lang::script_language(text);
+    if (found.empty())
+        found = core_tts_lang::latin_language(text, 2);
+    return !found.empty() ? found : lang == "auto" ? "" : core_tts_lang::norm(lang);
+}
+
+inline std::string apply(const std::string& text, const std::string& lang) {
+    if (text.find_first_of("0123456789") == std::string::npos)
+        return text;
+    const char* off = crispasr_env::get("CRISPASR_TTS_SPELL_OUT");
+    if (off && off[0] == '0')
+        return text;
+
+    std::string plain; // without the tags, whose words may be in another language
+    for (size_t i = 0; i < text.size();) {
+        const size_t end = tag_end(text, i);
+        if (end == i)
+            plain += text[i++];
+        i = end > i ? end : i;
+    }
+    const std::string l = language(plain, lang);
+    if (l != "en" && l != "de" && l != "fr" && l != "es")
+        return text;
+
+    if (l == "en" && !has_quantities(plain))
+        return text;
+
+    std::string out, part;
+    auto flush = [&] {
+        out += part.find_first_of("0123456789") == std::string::npos ? part : words(part, l);
+        part.clear();
+    };
+    for (size_t i = 0; i < text.size();) {
+        const size_t end = tag_end(text, i);
+        if (end == i) {
+            part += text[i++];
+            continue;
+        }
+        flush();
+        out += text.substr(i, end - i);
+        i = end;
+    }
+    flush();
+    return out;
+}
+
+} // namespace core_spell_out

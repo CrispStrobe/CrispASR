@@ -48,6 +48,7 @@
 #include <vector>
 #include "core/ggml_cpu_backend.h"
 #include "core/sched_prof.h"
+#include "core/spell_out.h"
 
 namespace {
 
@@ -3338,7 +3339,8 @@ extern "C" int32_t* chatterbox_dump_text_tokens(struct chatterbox_context* ctx, 
     // Mirror the tokenization block of chatterbox_synthesize_tokens exactly:
     // normalize (NFKD on the multilingual path, #170) → BPE tokenize →
     // prepend [lang]. Deterministic — no AR sampling.
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text =
+        chatterbox_text_prep::normalize(core_spell_out::apply(text, ctx->language), !ctx->language.empty());
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)
@@ -3372,7 +3374,8 @@ extern "C" int32_t* chatterbox_synthesize_tokens(struct chatterbox_context* ctx,
 
     // 1. Normalize and tokenize text
     int64_t t_tok0 = ggml_time_us();
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text =
+        chatterbox_text_prep::normalize(core_spell_out::apply(text, ctx->language), !ctx->language.empty());
 
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
@@ -4808,7 +4811,8 @@ extern "C" float* chatterbox_dump_t3_prefill_emb(struct chatterbox_context* ctx,
     if (!ctx->conds.loaded)
         return nullptr;
 
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text =
+        chatterbox_text_prep::normalize(core_spell_out::apply(text, ctx->language), !ctx->language.empty());
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)
@@ -4861,7 +4865,8 @@ extern "C" int chatterbox_dump_t3_next_logits(struct chatterbox_context* ctx, co
         return -3;
     }
 
-    std::string norm_text = chatterbox_text_prep::normalize(text, !ctx->language.empty());
+    std::string norm_text =
+        chatterbox_text_prep::normalize(core_spell_out::apply(text, ctx->language), !ctx->language.empty());
     std::vector<int32_t> text_tokens;
     if (ctx->tokenizer.has_bpe) {
         text_tokens = ctx->tokenizer.bpe_byte_level ? tokenize_text_bpe(ctx->tokenizer, norm_text)

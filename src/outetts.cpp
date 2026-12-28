@@ -21,6 +21,7 @@
 #include "core/attention.h"
 #include "core/bpe.h"
 #include "core/outetts_text.h"
+#include "core/spell_out.h"
 #include "core/written_text.h"
 #include "core/repetition_penalty.h"
 #include "core/ffn.h"
@@ -764,11 +765,16 @@ static std::vector<int32_t> build_prompt_ids(outetts_context* c, const std::stri
     const bool has_speaker = !c->speaker.words.empty();
 
     const std::vector<core_outetts::word> spk = speaker_words(c->speaker);
-    // The package drops "$", "%" and "&" and reads "1,000" as "one, zero". It spells numbers in English whatever the
-    // language, so English words can take their place here.
-    const bool has_figures = text.find_first_of("0123456789&%$") != std::string::npos;
-    const std::vector<core_outetts::word> words =
-        core_outetts::process_text(has_figures ? core_written_text::read_out(text, "en") : text);
+    // The package drops "$", "%" and "&", reads "1,000" as "one, zero" and spells numbers in English whatever the
+    // language. Here they become words of the language of the text.
+    std::string spoken = text;
+    if (text.find_first_of("0123456789&%$") != std::string::npos) {
+        const std::string lang = core_spell_out::language(text, "");
+        if (lang == "de" || lang == "fr" || lang == "es")
+            spoken = core_spell_out::words(text, lang);
+        spoken = core_written_text::read_out(spoken, "en");
+    }
+    const std::vector<core_outetts::word> words = core_outetts::process_text(spoken);
 
     std::vector<int32_t> out;
     out.reserve(has_speaker ? 4096 : 256);
