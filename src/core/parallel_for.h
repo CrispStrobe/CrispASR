@@ -125,6 +125,7 @@ inline ThreadTeam& team_of_this_thread(int n_threads) {
         owner.size = n_threads;
         owner.pid = getpid();
     }
+    // cppcheck-suppress returnReference ; owner belongs to the thread, not to this call
     return *owner.team;
 }
 #endif
