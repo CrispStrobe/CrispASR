@@ -1,5 +1,10 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- [Qaṭr review](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
+  found all 92 original signs still present and 128 additions in 46 words.
+  Keep the reader's whole-word lock. For training, review vowel provenance
+  and hold shared translators and reviewers together under the
+  [new audit](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/arabic-candidate.md).
 - The [offline report](docs/validation/bayan-arabic-frontend-20261228.md#offline-suggestion-review)
   groups corrections and regressions by offer and distinguishes words with
   no reference marks. It reproduces the older Ubuntu receipt's aggregate

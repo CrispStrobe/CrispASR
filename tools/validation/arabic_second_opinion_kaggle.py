@@ -125,13 +125,9 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
     controls = []
     for ref, text in reader.qatr_passages((mount / 'qatr.csv').read_bytes()).items():
         one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
-        preserves = {name: reader.unchanged_marked_words(text, values['text'])
-                     for name, values in (('ichkil', one), ('tashkeel', two))}
-        require(all(total > 0 and total == count for total, count in preserves.values()),
-                f'Whole-word protection failed for Qaṭr {ref}')
+        protection = reader.protection_control(ref, text, {'ichkil': one['text'], 'tashkeel': two['text']})
         offered = reader.offered_readings(text, marked)
-        controls.append({'ref': ref, 'protected_total_and_unchanged': preserves, 'suggestions': len(offered),
-                         'offered': offered})
+        controls.append({'ref': ref, **protection, 'suggestions': len(offered), 'offered': offered})
     domains = {'grammar_fixture': reader.grammar_cases(),
                'speech_agreement': reader.speech_cases((mount / 'nahw.jsonl').read_bytes())}
     comparison = {}
