@@ -936,6 +936,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_IRODORI_ODE_STEPS`
 - `CRISPASR_IRODORI_PERSIST_GRAPH`
 - `CRISPASR_IRODORI_REF_NOISE`
+- `CRISPASR_IRODORI_START_FRAMES` — most latent frames (of 40 ms) for the time without words, 12 by default. 0: no limit, as the original; short sentences then often get extra words.
 - `CRISPASR_IRODORI_TOKEN_IDS`
 - `CRISPASR_IRODORI_T_LATENT`
 
@@ -1630,6 +1631,7 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 ### SpeechT5
 
 - `CRISPASR_SPEECHT5_DUMP_DIR` (also turns the decoder's dropout off, to compare with a reference)
+- `CRISPASR_SPEECHT5_FOLLOW_TEXT` — `0` lets the decoder look as far ahead in the text as it likes, as in the original
 - `CRISPASR_SPEECHT5_FASTCONV`
 - `CRISPASR_SPEECHT5_FASTCONV_DEBUG`
 - `CRISPASR_SPEECHT5_TTS_BENCH`
@@ -1679,6 +1681,8 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
 - `CRISPASR_TADA_PROMPT_CACHE`
 - `CRISPASR_TADA_PROMPT_TEXT`
 - `CRISPASR_TADA_QUANT_ALL`
+- `CRISPASR_TADA_REDRAW` — `0` leaves a word that got no time as it is, instead of going back some words and saying
+  them again
 - `CRISPASR_TADA_REPETITION_PENALTY`
 - `CRISPASR_TADA_SCORER`
 - `CRISPASR_TADA_TALKER_PAIR` — `0` runs the two passes of classifier-free guidance one after the other on a CPU,

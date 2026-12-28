@@ -22,6 +22,7 @@
 
 #include "tada_encoder.h"
 #include "wav2vec2-ggml.h"
+#include "core/tada_text.h"
 #include "core/bpe.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/gguf_loader.h"
@@ -864,40 +865,6 @@ int tada_encoder_encode_with_positions(tada_encoder_context* ctx, const float* a
     return 0;
 }
 
-// Text normalization matching tada/utils/text.py normalize_text().
-static std::string normalize_text(std::string text) {
-    auto replace_all = [](std::string& s, const std::string& from, const std::string& to) {
-        if (from.empty())
-            return;
-        size_t pos = 0;
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            s.replace(pos, from.size(), to);
-            pos += to.size();
-        }
-    };
-    replace_all(text, "; ", ". ");
-    replace_all(text, "\"", "");
-    replace_all(text, ":", ",");
-    replace_all(text, "(", "");
-    replace_all(text, ")", "");
-    replace_all(text, "--", "-");
-    replace_all(text, "-", ", ");
-    replace_all(text, ",,", ",");
-    replace_all(text, " '", " ");
-    replace_all(text, "' ", " ");
-    replace_all(text, "  ", " ");
-
-    std::string out;
-    out.reserve(text.size());
-    for (size_t i = 0; i < text.size(); i++) {
-        if (std::isspace((unsigned char)text[i]) && i + 1 < text.size() &&
-            (text[i + 1] == '.' || text[i + 1] == ',' || text[i + 1] == '?' || text[i + 1] == '!'))
-            continue;
-        out.push_back(text[i]);
-    }
-    return out;
-}
-
 int tada_encoder_encode(tada_encoder_context* ctx, const char* aligner_gguf, const float* audio_24k, int n_samples_24k,
                         const char* transcript, tada_encoder_result& result) {
     // Step 1: Resample 24kHz → 16kHz for aligner
@@ -1004,7 +971,7 @@ int tada_encoder_encode(tada_encoder_context* ctx, const char* aligner_gguf, con
         return -3;
     }
 
-    std::string norm = normalize_text(std::string(transcript));
+    std::string norm = core_tada::normalize_text(transcript);
     std::vector<int32_t> text_tokens = core_bpe::tokenize_qwen_text(token_to_id, merge_rank, norm, 3);
 
     if (text_tokens.empty()) {

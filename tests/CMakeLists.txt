@@ -3052,6 +3052,15 @@ catch_discover_tests(test-tada-params
     PROPERTIES LABELS "unit;tada"
 )
 
+# ─── test-irodori-duration — length of an Irodori-TTS clip. Header only, no model. ──
+add_executable(test-irodori-duration test-irodori-duration.cpp)
+target_include_directories(test-irodori-duration PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-irodori-duration PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-irodori-duration
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;irodori"
+)
+
 # ─── test-vibevoice-params — Catch2 unit tests for vibevoice_context_params defaults
 # and task-capability coverage. Tiny generated GGUFs; no model required. ───────────────────────────────────
 add_executable(test-vibevoice-params

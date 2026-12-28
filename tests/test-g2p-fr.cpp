@@ -155,3 +155,12 @@ TEST_CASE("fr: a quoted word is looked up without its quotes", "[g2p_fr][unit][p
     const std::string bare = g2p_fr::text_to_ipa(ctx, "ab");
     CHECK(quoted == bare);
 }
+
+TEST_CASE("g2p-fr: capitals are spelled when they are no word", "[g2p_fr][lts]") {
+    g2p_fr::context ctx;
+    REQUIRE(g2p_fr::text_to_ipa(ctx, "la SNCF").find("ˌɛsˌɛnsˌeˈɛf") != std::string::npos);
+    REQUIRE(g2p_fr::text_to_ipa(ctx, "la RATP").find("ˌɛʁˌatˌepˈe") != std::string::npos);
+    REQUIRE(g2p_fr::text_to_ipa(ctx, "vitamine C").find("sˈe") != std::string::npos);
+    REQUIRE(g2p_fr::text_to_ipa(ctx, "C'est") == g2p_fr::text_to_ipa(ctx, "c'est"));
+    REQUIRE(g2p_fr::text_to_ipa(ctx, "un OVNI") == g2p_fr::text_to_ipa(ctx, "un ovni"));
+}

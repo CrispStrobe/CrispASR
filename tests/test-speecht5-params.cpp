@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "core/speecht5_text.h"
+#include "core/speecht5_text_follow.h"
 #include "speecht5_tts.h"
 
 #include <map>
@@ -160,4 +161,26 @@ TEST_CASE("speecht5_text: numbers", "[unit][speecht5]") {
     REQUIRE(speecht5_read("In 1984, 82 men") == "_In_nineteen_eighty_four,_eighty_two_men</s>");
     REQUIRE(speecht5_read("um 12 Uhr", "de") == "_um_zwoelf_Uhr</s>");
     REQUIRE(speecht5_read("um 12 Uhr", "de-DE") == "_um_zwoelf_Uhr</s>");
+}
+
+TEST_CASE("speecht5: characters far ahead of the place in the text score lower", "[unit][speecht5]") {
+    namespace f = speecht5_text_follow;
+    const auto v = f::limit(3, 12);
+    REQUIRE(v.size() == 12);
+    for (int j = 0; j <= 3 + f::k_free_chars; j++)
+        CHECK(v[j] == 0.0f);
+    CHECK(v[8] == -1.0f);
+    CHECK(v[11] == -4.0f);
+    for (float x : f::limit(9, 12)) // nothing left to limit at the end
+        CHECK(x == 0.0f);
+
+    CHECK(f::advance(2, {0.0f, 0.1f, 0.2f, 0.9f}) == 3);
+    CHECK(f::advance(2, {0.9f, 0.1f, 0.2f, 0.1f}) == 2); // never back
+
+    CHECK(f::supported(6, 12));
+    CHECK_FALSE(f::supported(4, 12));
+    for (const auto& head : f::k_heads) {
+        CHECK(head[0] < 6);
+        CHECK(head[1] < 12);
+    }
 }

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "core/g2p_de_unstressed.h"
+#include "core/g2p_letters.h"
 #include "core/num2words_de.h" // #316: spell digits out before phonemizing
 #include "core/g2p_alnum.h"
 
@@ -662,13 +663,13 @@ inline std::vector<std::string> tokenize(const std::string& text) {
     std::string cur;
     for (size_t i = 0; i < text.size(); i++) {
         char c = text[i];
-        if (c == ' ' || c == ',' || c == '.' || c == '!' || c == '?' || c == ';' || c == ':' || c == '-' || c == '\n' ||
-            c == '"' || c == '(' || c == ')' || c == '[' || c == ']') {
+        if (c == ' ' || c == '/' || c == ',' || c == '.' || c == '!' || c == '?' || c == ';' || c == ':' || c == '-' ||
+            c == '\n' || c == '"' || c == '(' || c == ')' || c == '[' || c == ']') {
             if (!cur.empty()) {
                 tokens.push_back(cur);
                 cur.clear();
             }
-            if (c != ' ')
+            if (c != ' ' && c != '/')
                 tokens.push_back(std::string(1, c));
         } else {
             cur += c;
@@ -755,7 +756,9 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     // TTS vocabulary here.
     std::string ipa;
     bool pending_space = false;
-    for (const auto& w : words) {
+    const bool capitals = core_g2p_letters::applies(text);
+    for (size_t n = 0; n < words.size(); n++) {
+        const std::string& w = words[n];
         const bool punct = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
         if (punct && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
             if (!ipa.empty())
@@ -767,7 +770,16 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
             pending_space = true;
             continue;
         }
-        std::string ph = word_to_ipa(ctx, w);
+        // "EU", "BMW": letter by letter
+        std::string ph;
+        if (capitals) {
+            const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_de(w)) > 0;
+            const size_t len = core_g2p_letters::spelled_length(w, "de", known);
+            if (len > 0)
+                ph = core_g2p_letters::spell(w.substr(0, len), "de") + (len < w.size() ? "s" : "");
+        }
+        if (ph.empty())
+            ph = word_to_ipa(ctx, w);
         if (ph.empty())
             continue;
         if (ctx.unstress_function_words) {

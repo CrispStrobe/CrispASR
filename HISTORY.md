@@ -510,6 +510,100 @@ of 36, and the tiles of `core/cpu_packed_conv1d.h` do those products. No copy of
   every call. Alone, a wide layer gains up to 1.6 times with AVX2 and 1.3 times with AVX-512. Whole models with AVX-512:
   Kokoro 1.1 times, the others within the noise of 5 %. `fast_conv1d_pays()` holds the measured limits.
 
+## 2026-12-28 — Units, amounts, times, dates and Roman numerals read as words
+
+The built-in pronunciation rules read "120 km/h" as "120 k m h", dropped "50 %" to "50" in French and Spanish and the
+sign of "3,5 Mio. €", and read "£1,250" as "twelve fifty pounds" and "24/12/2025" as three numbers.
+
+- `core/written_quantities.h` writes the words around the figures in English, German, French and Spanish: units, amounts
+  with cents, percent, clock times, dates, ratios, fractions, version numbers, "§", "n°", and Roman numerals after a word
+  that takes one ("World War II", "XIXe siècle", "Felipe VI"). "03/04/2025" stays in English: nobody can tell the month.
+- For Kokoro, KittenTTS, MeloTTS, FastPitch, BananaMind, CSM, Parler, OuteTTS, and Piper and Zonos without espeak-ng.
+- In German, French and Spanish a slash separates words ("und/oder" was one word), and no-break spaces are spaces.
+- Read back with Kokoro and Qwen3-ASR, three sentences for each language: the quantities are right in all twelve. In 300
+  German and English FLEURS sentences 7 change, for metres, square kilometres and "World War I". The usual check texts
+  read back as before with nine pairs of model and language; Parler gets the same words for them.
+- Not read back: OuteTTS, Zonos. Not done: Russian, phone numbers, "Ludwig XIV." in the other German cases.
+
+## 2026-12-28 — Irodori-TTS no longer says extra words around short sentences
+
+The weekly sweep failed on 「今日はとても良い天気です。」: after the sentence came a second of silence and then "スイート". The
+clip was 3.6 s long, the sentence takes 1.8 s.
+
+- The duration predictor gives each token its frames. The start token, time without words, gets about 12 (0.5 s) or 45 to
+  50 (2 s), and with 2 s the model says something of its own. F16, Q8_0 and Q4_K predict the same within 7 frames.
+- The start token gets 12 frames at most now (`core/irodori_duration.h`). `CRISPASR_IRODORI_START_FRAMES=0` is the
+  original's length.
+- Twelve short sentences with two seeds, 500M Q4_K: extra or repeated words in 1 of 24 takes, before in 9. With the
+  VoiceDesign model 28 wrong characters of 131, before 41, most of them kana for kanji.
+- Twelve FLEURS sentences: 24 wrong characters of 592 both ways, eleven of the clips as long as before.
+- Not tried: a cloned voice, whose predictor gets the same limit.
+- The other failure of the sweep, Kartoffelbox, was chance; packed and plain weights miss as many words (63 and 57 of
+  252). The check now takes five sentences together. One of 28 takes was English babble throughout, not looked into.
+
+## 2026-12-28 — "EU", "BMW", "Dr.", "&" and "30 °C" in German, French and Spanish speech
+
+Kokoro, KittenTTS and Zonos use built-in pronunciation rules. They dropped "&", "@" and "°C" in every language ("coffee &
+tea" was "coffee tea"), and in German, French and Spanish they looked abbreviations up in lower case: "EU" was "oi",
+"SNCF" a string of consonants.
+
+- `core/g2p_letters.h` spells capitals as espeak-ng does, whose phonemes these voices were trained with: up to three
+  letters, or longer if nobody could say them. 18 of 20 abbreviations in ten German sentences are espeak's phonemes to the
+  symbol; "UNO" and "TÜV" are words here. Text all in capitals is read as before.
+- `core/spoken_symbols.h` reads "&", "@", degrees and the dots of an address as words in English, German, French and
+  Spanish, and short forms such as "Dr.", "z. B.", "bzw.", "Mme" and "EE. UU.", which espeak-ng spells. The models that use
+  `core/written_text.h` get them too. The sentence splitter no longer cuts after "EE.", "Sra." or "Ud.".
+- Piper no longer says "asterisk" for `*emphasis*`.
+- Read back with Qwen3-ASR: "La SNCF et la RATP sont en grève" and "La OTAN y la UE negocian" are right now. The German
+  Kokoro voice stays hard to understand at such names, with espeak-ng's phonemes too.
+- 15 of 150 German FLEURS sentences get other phonemes, all for such a word (USA, CEO, KI, "Dr."). The usual check texts
+  get the same ones, and 15 pairs of model and language read back as before: 0 to 5 % errors, the German voices of Piper 8 %
+  and Kokoro 17 % (builds of 26 December: 9 and 15 %).
+- Not done: Russian, and Roman numerals. Zonos was not read back.
+
+## 2026-12-28 — CSM, Parler and TADA no longer babble over brackets, asterisks, slashes and "&"
+
+Symbols of ordinary written text for which these models speak nonsense: CSM said "sugar, shed brown sugar, ghen, and tea"
+for "sugar (brown sugar) and tea" in 7 of 8 takes, TADA "coffee, don't tea" for "coffee & tea" in 4 of 4.
+
+- `core/written_text.h` drops `*` and the backquote for every model that uses it, and reads "bread/cakes" as "bread, cakes"
+  and "and/or" as "and or" for CSM and TADA. CSM gets commas for brackets.
+- **TADA's text normalization was incomplete.** The original turns typographic quotes, dashes and "…" into plain ones and
+  lower-cases letters such as "Ä"; ours did neither. The encoder that makes voice references had a second copy, without
+  lower case, so a transcript could split into another number of tokens than its reference and was left out. Both use
+  `core/tada_text.h` now, which gives the original's result for 20,320 strings except for a sentence that starts with "ß".
+  References made before still fit.
+- "&" is "and" for TADA 1B. The 3B model speaks ten languages, and there it stays as it is, as in the original.
+- Seven sentences with such symbols, four seeds, read back: 25 of 28 takes right with CSM, 25 of 28 with TADA; Parler 3 of 4 for
+  the one with asterisks, before 0 of 2. FastPitch, MeloTTS, SpeechT5 and BananaMind read three of them right.
+
+## 2026-12-28 — SpeechT5 skips fewer words
+
+SpeechT5's decoder at times looks ten or more letters ahead in the text and leaves out what is between: "until late in
+the evening" becomes "until late evening". The original code and weights lose words there too, in 8 of 8 takes.
+
+- Five of its 72 heads that look at the text follow it letter by letter. What they look at is now the place in the text,
+  and letters more than four ahead of it score lower, by one for each letter, from the third of six layers on
+  (`core/speecht5_text_follow.h`). `CRISPASR_SPEECHT5_FOLLOW_TEXT=0` gives the audio from before, to the sample.
+- Read back with Qwen3-ASR: 10 errors instead of 31 in 880 words (six texts, eight seeds), which also served to choose
+  the four and the one; the first 20 of 55 FLEURS sentences too, 12 instead of 25 in 392 words. In the 35 others, 26
+  instead of 37 in 712.
+- A hard limit had 1 error in 440 words of the six texts, but got stuck in some FLEURS sentences: 23 errors, not 25.
+- The time is the same, 0.12 s for a second of speech on 4 vCPUs. The German model is as hard to understand as before.
+- "leave" is missing in 4 of 10 takes of one sentence. The original loses it as often (32 takes each).
+
+## 2026-12-28 — TADA: the last word of a sentence is no longer lost
+
+TADA draws the length of every word from noise. In 4 of 16 takes of one sentence ("… in a small garden behind the
+house.", 1B, Q4_K and F16) the last word got a single frame of 20 ms. The three with Q4_K were read back, without it.
+
+- Drawing the length again does not help: eight draws gave one frame each time. The talker already took the sentence for
+  finished, because of how the words before it came out.
+- The loop now goes back two words, then four, six and eight, and says them again. Takes without such a word are the
+  same to the sample. `CRISPASR_TADA_REDRAW=0` turns it off.
+- Read back with Qwen3-ASR, 1B Q4_K: that sentence is complete with all of eight seeds, before with five. Six texts
+  with three seeds have 4 errors in 330 words, before 6. The 3B model runs the same code and was not read back.
+
 ## 2026-12-27 — Parakeet keeps long audio in one pass on CPUs with little memory
 
 Audio up to 300 s is read in one pass if the estimate of its memory stays below half of what is free. The estimate counted a table
@@ -1072,13 +1166,13 @@ job waited 49 minutes for a Linux runner (median).
 
 | | before | now |
 |---|---|---|
-| Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs, about 5 hours or less (estimate) |
+| Weekly extended sweep, 142 backends | 142 jobs, 26 runner hours, 1.8 of them tests | 16 jobs; the first 15 took 3.7 hours for 133 backends |
 | `build.yml`, Linux: `make` and `ctest` on one of four cores | ARM64 37 minutes, clang Debug 32, sanitizers 42 (medians) | all cores: 12, 10 and 20 |
 | `build.yml`, Windows: builds twice, the second time with OpenBLAS | 15 + 15 minutes | second build 9 minutes; the first took 29 with an empty cache |
 | Ruby: `test_package` compiles the whole gem again | 490 of 1,000 s | from ccache: the job took 728 s with nothing saved before |
 | `linux-unit`: the unit tests one after the other | 120 to 162 s | four at a time |
-| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | all runs find those not built with `-march=native`; to be measured |
-| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 3 of 3 files in a trial with two SDK directories; to be measured |
+| Linux jobs with the compiler cache, 28 runs of five jobs | 12 runs found none of their objects, the others up to 99 % | `linux-x86_64` and `linux-unit` find 95 to 99.7 %, in 1.4 and 4.6 minutes |
+| `build-wasm`: two jobs of 13 to 16 minutes | none of 587 objects found, ever | 99.7 % found, 5.5 to 7 and 9.7 minutes |
 
 `build.yml` alone was 36 % of the runner time, although it only runs for a new ggml.
 
@@ -1120,7 +1214,8 @@ kept from a mean confidence of 0.70 on. Session API, command line and server sha
 - The live stream of the C ABI hears its window again at the end, and once when text gives way to nothing. In running
   speech 1 of 202 windows of 8 s came back empty; for a short command the last window is the only one. A silence costs
   nothing extra.
-- Not covered: a lost first word when the rest of the sentence is there.
+- Not covered: a lost first word when the rest of the sentence is there. It is rare: with all silence before the speech
+  cut off, 1 of 300 FLEURS recordings loses it (German and English, 150 each), untouched none of the 150 German ones.
 
 ## 2026-12-27 — VibeVoice and KugelAudio: text is split as the original does
 

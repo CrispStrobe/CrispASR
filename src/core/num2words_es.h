@@ -242,10 +242,11 @@ inline std::string expand(const std::string& text) {
                 frac_part += text[i++];
         }
         // Ordinal marks: 1º / 1ª / 1er.
-        bool is_ordinal = false;
+        bool is_ordinal = false, feminine = false;
         if (frac_part.empty() && i < n) {
             if (text.compare(i, 2, "º") == 0 || text.compare(i, 2, "ª") == 0) {
                 is_ordinal = true;
+                feminine = text.compare(i, 2, "ª") == 0;
                 i += 2;
             } else if (text.compare(i, 2, "er") == 0) {
                 is_ordinal = true;
@@ -282,6 +283,8 @@ inline std::string expand(const std::string& text) {
             words = cardinal(value) + " coma " + detail::digits_each(frac_part);
         else
             words = cardinal(value);
+        if (feminine && value >= 1 && value <= 10)
+            words.back() = 'a'; // "la segunda"
         if (negative)
             words = "menos " + words;
 

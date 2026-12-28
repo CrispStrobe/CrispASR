@@ -375,6 +375,9 @@ CRISPASR_TADA_NUM_CANDIDATES=8 crispasr --backend tada-3b-ml -m auto -l de \
     --tts "Guten Tag, wie geht es Ihnen?" --tts-output out.wav
 ```
 
+A long word that got a single frame would not be heard at all, most often the last one of a sentence. CrispASR notices
+this, goes back some words and says them again. `CRISPASR_TADA_REDRAW=0` turns that off, as in the reference.
+
 All candidates for a step are solved in a single batched flow-matching forward,
 so raising the count adds little wall-clock on top of the (model-load-dominated)
 baseline. `1` reproduces a single draw and is the fastest.

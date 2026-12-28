@@ -241,9 +241,10 @@ inline bool lt_ends_sentence(const std::vector<lt_word>& w, size_t i) {
     if (n.find('.') != std::string::npos)
         return false;
     static const char* const kAbbrev[] = {
-        "dr",  "prof", "nr",  "bzw", "ca",  "usw", "evtl", "ggf",    "ggfs", "inkl", "vgl",  "sog", "st",  "mr",
-        "mrs", "ms",   "vs",  "jr",  "sr",  "inc", "ltd",  "mio",    "mrd",  "tel",  "str",  "abs", "bsp", "zzgl",
-        "fig", "gen",  "gov", "rev", "hon", "mt",  "etc",  "approx", "no",   "vol",  "dipl", "ing", "hr",  "fr",
+        "dr",  "prof", "nr",  "bzw", "ca",  "usw",  "evtl", "ggf", "ggfs", "inkl",   "vgl", "sog", "st",
+        "mr",  "mrs",  "ms",  "vs",  "jr",  "sr",   "inc",  "ltd", "mio",  "mrd",    "tel", "str", "abs",
+        "bsp", "zzgl", "fig", "gen", "gov", "rev",  "hon",  "mt",  "etc",  "approx", "no",  "vol", "dipl",
+        "ing", "hr",   "fr",  "sra", "dra", "srta", "ud",   "uds", "ee",   "uu",     "ej", // Spanish
     };
     for (const char* a : kAbbrev)
         if (n == a)

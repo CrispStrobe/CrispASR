@@ -12,6 +12,9 @@
 #include "core/ffn.h"
 #include "core/bpe.h"
 #include "core/tada_prompt.h"
+#include "core/tada_text.h"
+#include "core/written_text.h"
+#include "core/tada_word_length.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/sched_prof.h"
 #include "core/crispasr_env.h"
@@ -2595,61 +2598,16 @@ void tada_set_noise_temp(struct tada_context* ctx, float temp) {
         ctx->params.noise_temp = temp;
 }
 
-static std::string tada_normalize_text(std::string text) {
-    auto replace_all = [](std::string& s, const std::string& from, const std::string& to) {
-        if (from.empty())
-            return;
-        size_t pos = 0;
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            s.replace(pos, from.size(), to);
-            pos += to.size();
-        }
-    };
-
-    replace_all(text, "; ", ". ");
-    replace_all(text, "\"", "");
-    replace_all(text, ":", ",");
-    replace_all(text, "(", "");
-    replace_all(text, ")", "");
-    replace_all(text, "--", "-");
-    replace_all(text, "-", ", ");
-    replace_all(text, ",,", ",");
-    replace_all(text, " '", " ");
-    replace_all(text, "' ", " ");
-    replace_all(text, "  ", " ");
-
-    std::string no_space_before_punct;
-    no_space_before_punct.reserve(text.size());
-    for (size_t i = 0; i < text.size(); i++) {
-        if (std::isspace((unsigned char)text[i]) && i + 1 < text.size() &&
-            (text[i + 1] == '.' || text[i + 1] == ',' || text[i + 1] == '?' || text[i + 1] == '!')) {
-            continue;
-        }
-        no_space_before_punct.push_back(text[i]);
-    }
-    text.swap(no_space_before_punct);
-
-    for (char& ch : text)
-        ch = (char)std::tolower((unsigned char)ch);
-
-    bool cap_next = true;
-    for (size_t i = 0; i < text.size(); i++) {
-        unsigned char ch = (unsigned char)text[i];
-        if (cap_next && std::isalnum(ch)) {
-            text[i] = (char)std::toupper(ch);
-            cap_next = false;
-        }
-        if ((text[i] == '.' || text[i] == '!' || text[i] == '?') && i + 1 < text.size() &&
-            std::isspace((unsigned char)text[i + 1])) {
-            cap_next = true;
-        }
-    }
-    return text;
+// The original's normalization. Before it, symbols it would leave to the model, which speaks nonsense for them.
+static std::string tada_normalize_text(const tada_context* ctx, const char* text) {
+    // The 1B model is English. The 3B one speaks ten languages, and which one is not known here.
+    const std::string t = core_symbols::read(text ? text : "", ctx->hp.d_model == 2048 ? "en" : "");
+    return core_tada::normalize_text(core_written_text::split_slashes(t));
 }
 
 static void tada_build_input_ids_for_text(tada_context* ctx, const char* text, std::vector<int32_t>& full_ids,
                                           std::vector<int32_t>* text_ids_out = nullptr) {
-    std::vector<int32_t> text_ids = tokenize(ctx, tada_normalize_text(std::string(text ? text : "")));
+    std::vector<int32_t> text_ids = tokenize(ctx, tada_normalize_text(ctx, text));
     auto lookup = [&](const char* name, int32_t fallback) -> int32_t {
         auto it = ctx->vocab.token_to_id.find(name);
         return (it != ctx->vocab.token_to_id.end()) ? it->second : fallback;
@@ -2816,7 +2774,7 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     tada_bench_stage _bs_synth("synthesize");
 
     // ── Tokenize ──
-    std::string norm_text = tada_normalize_text(std::string(text));
+    std::string norm_text = tada_normalize_text(ctx, text);
     std::vector<int32_t> text_ids = tokenize(ctx, norm_text);
     if (text_ids.empty()) {
         fprintf(stderr, "tada: empty tokenization\n");
@@ -2858,8 +2816,11 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     const char* prompt_text_env = crispasr_env::get("CRISPASR_TADA_PROMPT_TEXT");
     const std::string prompt_text = prompt_text_env ? prompt_text_env : ctx->prompt_text;
     if (!prompt_text.empty()) {
-        prompt_text_ids = core_tada::prompt_text_ids(ctx->vocab.token_to_id, ctx->vocab.merge_rank,
-                                                     tada_normalize_text(prompt_text), ctx->n_prompt);
+        for (const bool typographic : {true, false})
+            if (prompt_text_ids.empty())
+                prompt_text_ids =
+                    core_tada::prompt_text_ids(ctx->vocab.token_to_id, ctx->vocab.merge_rank,
+                                               core_tada::normalize_text(prompt_text, typographic), ctx->n_prompt);
         if (prompt_text_ids.empty())
             fprintf(stderr,
                     "tada: the transcript of the voice reference does not split into its %d tokens and is left out; "
@@ -3112,11 +3073,29 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
     int64_t t_talker_pos_first_us = 0, t_talker_neg_first_us = 0;
     const int64_t t_loop_start_us = s_talker_timing ? ggml_time_us() : 0;
 
+    // Where each step with a drawn result started, to go back to when a word got no time.
+    struct tada_step_start {
+        std::vector<float> acoustic;
+        int32_t mask, t_before, t_after;
+        size_t n_features;
+        int n_past;
+    };
+    std::vector<tada_step_start> step_starts;
+    const bool redraw = !dump_fm_steps && []() {
+        const char* e = std::getenv("CRISPASR_TADA_REDRAW");
+        return !(e && *e == '0');
+    }();
+    int redraw_word = -1, n_redraw = 0;
+
     // Main AR + FM loop: runs for exactly total_steps steps.
     bool done = false;
     for (int step = loop_start; step < total_steps && !done; step++) {
         if ((int)acoustic_features.size() >= max_tokens)
             break;
+
+        if (redraw && step - shift >= prompt_used_len)
+            step_starts.push_back(
+                {cur_acoustic, cur_mask, cur_t_before, cur_t_after, acoustic_features.size(), n_past});
 
         int32_t cur_token = all_ids[step];
         // Compute logits starting at the last fixed-input token (num_prompt-1)
@@ -3298,6 +3277,45 @@ float* tada_synthesize(struct tada_context* ctx, const char* text, int* out_n_sa
 
         if (need_fm && !cand_already_solved)
             fm_euler_solve(ctx, speech.data(), tr.hidden, num_fm_steps, cfg_scale, neg_hidden, dump_trajectory);
+
+        // A step predicts the sound of the next word and the time after it, which is the word's length. When the
+        // word got no time, the talker takes the sentence for finished because of how the words before it came
+        // out, and no other noise at this step changes that. Go back some words and speak them again. The
+        // other takes keep their noise and stay the same.
+        const int word_idx = step - shift + 1;
+        if (redraw && need_fm && word_idx > prompt_used_len && word_idx < num_prompt && all_ids[word_idx] < bos) {
+            const std::string& word = ctx->vocab.id_to_token[all_ids[word_idx]];
+            if (word_idx > redraw_word) { // not while words are said again, so that this ends
+                redraw_word = word_idx;
+                n_redraw = 0;
+            }
+            if (n_redraw < 4 && !step_starts.empty() &&
+                tada_word_collapsed(word, decode_gray_code(speech.data() + ad + hp.num_time_bits, hp.num_time_bits))) {
+                n_redraw++;
+                const int first = step - (int)step_starts.size() + 1;
+                const int back = std::max(first, step - 2 * n_redraw);
+                if (back < step) {
+                    if (ctx->params.verbosity >= 1)
+                        fprintf(stderr, "tada: no time for token %d ('%s'), going back %d steps\n", word_idx,
+                                word.c_str(), step - back);
+                    step_starts.resize((size_t)(back - first) + 1);
+                    const tada_step_start& at = step_starts.back();
+                    cur_acoustic = at.acoustic;
+                    cur_mask = at.mask;
+                    cur_t_before = at.t_before;
+                    cur_t_after = at.t_after;
+                    acoustic_features.resize(at.n_features);
+                    time_before_list.resize(at.n_features);
+                    n_past = at.n_past;
+                    step_starts.pop_back();
+                    free(tr.hidden);
+                    free(tr.logits);
+                    free(neg_hidden);
+                    step = back - 1;
+                    continue;
+                }
+            }
+        }
 
         float speech_rms = 0;
         for (int j = 0; j < ad; j++)
