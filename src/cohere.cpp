@@ -1252,7 +1252,7 @@ static bool cohere_load_model(cohere_model& model, cohere_vocab& vocab, const ch
     // Second pass: tensor data via shared helper
     {
         core_gguf::WeightLoad wl;
-        // The matrices of the encoder in AMX's layout, if the CPU has it.
+        // The matrices of the encoder in a packed layout, if the CPU has one that is faster.
         const auto is_encoder_matrix = [](const char* name, void*) {
             const std::string n = name;
             return n.compare(0, 8, "enc.blk.") == 0 &&
@@ -1260,9 +1260,7 @@ static bool cohere_load_model(cohere_model& model, cohere_vocab& vocab, const ch
                    n.find("norm") == std::string::npos && n.size() > 7 && n.compare(n.size() - 7, 7, ".weight") == 0;
         };
         const bool loaded =
-            core_cpu_backend::is_cpu(backend) && core_gguf::amx_available()
-                ? core_gguf::load_weights_repack(path, backend, is_encoder_matrix, nullptr, "cohere", wl, nullptr, true)
-                : core_gguf::load_weights(path, backend, "cohere", wl);
+            core_gguf::load_weights_repack_amx_or_q5(path, backend, is_encoder_matrix, nullptr, "cohere", wl);
         if (!loaded)
             return false;
         model.ctx = wl.ctx;

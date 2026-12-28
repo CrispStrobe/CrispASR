@@ -29,10 +29,12 @@
 #include "ggml-cpu.h"
 #include "ggml.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 #include "core/ggml_cpu_backend.h"
 #include "core/attention_mask.h"
@@ -40,6 +42,7 @@
 #include "core/cpu_depthwise_conv1d.h"
 #include "core/cpu_relpos_attention.h"
 #include "core/gguf_loader.h"
+#include "core/q5_to_q8.h"
 
 namespace core_conformer {
 
@@ -385,17 +388,41 @@ static inline int fc_pw_q8_mode() { // -1 = auto, 0 = off, 1 = on
     return v;
 }
 
+// Matrices of the encoder that are only ever the first operand of a matrix product, for ggml's packed layouts
+// (core_gguf::load_weights_repack_amx_or_q5). Names of both schemas. Not q, k and v: fuse_qkv() reads them.
+static inline bool is_matrix_to_pack(const char* name, void*) {
+    if (std::strncmp(name, "encoder.layers.", 15) != 0 && std::strncmp(name, "enc.blocks.", 11) != 0)
+        return false;
+    const size_t n = std::strlen(name);
+    for (const char* suffix :
+         {".ff1.linear1.weight", ".ff1.linear2.weight", ".ff2.linear1.weight", ".ff2.linear2.weight",
+          ".attn.out.weight", ".attn.pos.weight", ".attn.linear_out.weight", ".attn.linear_pos.weight",
+          ".conv.pw1.weight", ".conv.pw2.weight", ".conv.pointwise1.weight", ".conv.pointwise2.weight"}) {
+        const size_t l = std::strlen(suffix);
+        if (n >= l && std::strcmp(name + n - l, suffix) == 0)
+            return true;
+    }
+    return false;
+}
+
 struct PwRepackBuf {
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    // Matrices in ggml's packed layout, which cannot share a buffer with other tensors
+    ggml_context* packed_ctx = nullptr;
+    ggml_backend_buffer_t packed_buf = nullptr;
 
     void free() {
-        if (buf)
-            ggml_backend_buffer_free(buf);
-        if (ctx)
-            ggml_free(ctx);
-        buf = nullptr;
-        ctx = nullptr;
+        for (ggml_backend_buffer_t* b : {&buf, &packed_buf}) {
+            if (*b)
+                ggml_backend_buffer_free(*b);
+            *b = nullptr;
+        }
+        for (ggml_context** c : {&ctx, &packed_ctx}) {
+            if (*c)
+                ggml_free(*c);
+            *c = nullptr;
+        }
     }
 };
 
@@ -529,10 +556,23 @@ static inline int fuse_qkv(std::vector<BlockWeights*>& layers, ggml_backend_t ba
     if (n_tensors == 0)
         return 0;
 
-    ggml_init_params ip = {n_tensors * ggml_tensor_overhead(), nullptr, true};
+    // On a CPU in ggml's packed layout, where that is faster and all layers have the same matrices.
+    const BlockWeights* first = *std::find_if(layers.begin(), layers.end(), eligible);
+    const ggml_tensor* q0 = first->attn_q_w;
+    ggml_type type = q0->type;
+    ggml_backend_buffer_type_t packed = core_gguf::packed_layout_amx_or_q5(backend, type, q0->ne[0], 3 * q0->ne[1]);
+    for (const BlockWeights* e : layers)
+        if (eligible(e) && (e->attn_q_w->type != q0->type || !ggml_are_same_shape(e->attn_q_w, q0)))
+            packed = nullptr;
+
+    ggml_init_params ip = {(n_tensors + 1) * ggml_tensor_overhead(), nullptr, true};
     out.ctx = ggml_init(ip);
-    if (!out.ctx)
+    if (packed)
+        out.packed_ctx = ggml_init(ip);
+    if (!out.ctx || (packed && !out.packed_ctx)) {
+        out.free();
         return 0;
+    }
 
     struct Job {
         BlockWeights* e;
@@ -544,29 +584,40 @@ static inline int fuse_qkv(std::vector<BlockWeights*>& layers, ggml_backend_t ba
             continue;
         Job j;
         j.e = e;
-        j.w = ggml_new_tensor_2d(out.ctx, e->attn_q_w->type, e->attn_q_w->ne[0], 3 * e->attn_q_w->ne[1]);
+        j.w = ggml_new_tensor_2d(packed ? out.packed_ctx : out.ctx, packed ? type : e->attn_q_w->type,
+                                 e->attn_q_w->ne[0], 3 * e->attn_q_w->ne[1]);
         if (e->attn_q_b)
             j.b = ggml_new_tensor_1d(out.ctx, GGML_TYPE_F32, 3 * e->attn_q_b->ne[0]);
         // cppcheck-suppress uninitvar
         jobs.push_back(j);
     }
-    ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(out.ctx, backend);
-    if (!buf) {
+    const bool plain = !packed || jobs[0].b; // else no tensor is left for this buffer
+    if (plain)
+        out.buf = ggml_backend_alloc_ctx_tensors(out.ctx, backend);
+    if (packed)
+        out.packed_buf = ggml_backend_alloc_ctx_tensors_from_buft(out.packed_ctx, packed);
+    if ((plain && !out.buf) || (packed && !out.packed_buf)) {
         out.free();
         return 0;
     }
-    out.buf = buf;
+    if (packed)
+        ggml_backend_buffer_set_usage(out.packed_buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 
-    std::vector<uint8_t> h;
+    std::vector<uint8_t> h, q8;
     int n_fused = 0;
     for (auto& j : jobs) {
         size_t off = 0;
+        h.resize(3 * ggml_nbytes(j.e->attn_q_w));
         for (ggml_tensor* src : {j.e->attn_q_w, j.e->attn_k_w, j.e->attn_v_w}) {
-            const size_t nb = ggml_nbytes(src);
-            h.resize(nb);
-            ggml_backend_tensor_get(src, h.data(), 0, nb);
-            ggml_backend_tensor_set(j.w, h.data(), off, nb);
-            off += nb;
+            ggml_backend_tensor_get(src, h.data() + off, 0, ggml_nbytes(src));
+            off += ggml_nbytes(src);
+        }
+        if (j.w->type != j.e->attn_q_w->type) {
+            q8.resize(ggml_nbytes(j.w));
+            core_q5::to_q8_0(j.e->attn_q_w->type, h.data(), q8.data(), j.w->ne[0], j.w->ne[1], /*n_threads=*/1);
+            ggml_backend_tensor_set(j.w, q8.data(), 0, q8.size());
+        } else {
+            ggml_backend_tensor_set(j.w, h.data(), 0, off);
         }
         j.e->attn_qkv_w = j.w;
         if (j.b) {

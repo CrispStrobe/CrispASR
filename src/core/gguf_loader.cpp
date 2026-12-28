@@ -1621,8 +1621,8 @@ static int packing_threads(ggml_backend_buffer_type_t buft) {
 #endif
 }
 
-bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
-                         const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx) {
+static bool load_packed(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
+                        const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx, bool only_q5) {
     const char* tag = model_tag ? model_tag : "core_gguf";
     if (n_repacked)
         *n_repacked = 0;
@@ -1682,7 +1682,7 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
                     it = accept_cache.emplace(key, buft_accepts(rbuft, type, t->ne[0], t->ne[1])).first;
                 return it->second;
             };
-            to_repack = accepts(t->type);
+            to_repack = !only_q5 && accepts(t->type);
             // ggml has no packed kernels for Q5_0 and Q5_1: see core/q5_to_q8.h. Only the file says now what its bytes are.
             if (!to_repack && q5_as_q8 && core_q5::is_q5(t->type) && accepts(GGML_TYPE_Q8_0)) {
                 to_repack = true;
@@ -1879,6 +1879,33 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
 
     gguf_free(gctx);
     return true;
+}
+
+bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
+                         const char* model_tag, WeightLoad& out, int* n_repacked, bool prefer_amx) {
+    return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, n_repacked, prefer_amx,
+                       /*only_q5=*/false);
+}
+
+bool load_weights_repack_amx_or_q5(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out) {
+    if (!core_cpu_backend::is_cpu(cpu_backend))
+        return load_weights(path, cpu_backend, model_tag, out);
+    return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, nullptr, /*prefer_amx=*/true,
+                       /*only_q5=*/!amx_available());
+}
+
+ggml_backend_buffer_type_t packed_layout_amx_or_q5(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
+                                                   int64_t ne1) {
+    ggml_backend_buffer_type_t buft = repack_enabled() ? repack_buft(true) : nullptr;
+    if (!buft || !core_cpu_backend::is_cpu(cpu_backend))
+        return nullptr;
+    if (amx_available() && buft_accepts(buft, type, ne0, ne1))
+        return buft;
+    if (!core_q5::is_q5(type) || !core_q5::convert_on_load() || !buft_accepts(buft, GGML_TYPE_Q8_0, ne0, ne1))
+        return nullptr;
+    type = GGML_TYPE_Q8_0;
+    return buft;
 }
 
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,

@@ -1,3 +1,27 @@
+## 2026-12-28 — Q5 files of Cohere Transcribe, Parakeet, Canary and the CTC aligner: half the time on a CPU
+
+As in Whisper (next entry), the `q5_0` and `q5_1` matrices become Q8_0 while loading, now in the shared loader. Canary and the aligner had no packed
+weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of speech, 4 vCPUs with AMX:
+
+| | before | after |
+|---|---:|---:|
+| Cohere Transcribe 2, `q5_0` | 3.5 s | 1.5 s |
+| Cohere Transcribe 2 Nano, `q5_0` | 1.18 s | 0.61 s |
+| Canary 1B v2, `q5_0` | 1.9 s | 0.94 s |
+| Parakeet TDT 0.6B v3, `q5_0` | 1.1 s | 0.49 s |
+| Canary CTC aligner, `q5_0` | 1.6 s | 0.6 s |
+
+- With AVX2 only, 40 % less for the last four: Nano 1.6 → 0.98 s, Canary 2.65 → 1.6, Parakeet 1.85 → 1.02, the aligner 1.47 → 0.92 with a shorter text.
+- 2.5 s of speech take as long as before with AMX. With AVX2 only it is 50 to 80 ms more, once per start: 0.31 → 0.39 s for Nano,
+  0.57 → 0.64 for Canary. The texts are the same; one word of 53 ends 80 ms later in the aligner. Canary's Q4_K file, whose encoder is
+  packed now, too, sets one comma more.
+- **Loading**: one thread converts and packs a matrix, several matrices at once. With all threads on one matrix, as before, the
+  threads that had just packed one still spun and took the cores from the conversion: 500 instead of 110 ms for Nano. Whisper converts with
+  one thread for the same reason: large-v3-turbo loads in 345 instead of 670 ms.
+- q, k and v of FastConformer are merged after loading. The merged matrix goes into the packed layout; the three stay plain.
+- Without AMX only Q5 matrices are packed; for Q4_K and Q8_0 it had not been faster (2026-12-26).
+- Tried without a gain: huge pages for the packed weights.
+
 ## 2026-12-28 — Whisper files in q5_0 and q5_1 on a CPU: two to three times as fast
 
 ggml packs Q8_0 matrices for its fastest kernels, but has none for Q5_0 and Q5_1, the usual formats of quantized Whisper files. On a
@@ -14,7 +38,7 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
 - Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
   large-v3-turbo is the same.
-- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo.
 - Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
   included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.

@@ -272,6 +272,16 @@ using IsMatmulWeight = bool (*)(const char* tensor_name, void* user);
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked = nullptr, bool prefer_amx = false);
 
+// The same with prefer_amx, for models that ggml's other packed layout does not make faster: without AMX it packs only the
+// Q5_0 and Q5_1 matrices, which become Q8_0 (core/q5_to_q8.h).
+bool load_weights_repack_amx_or_q5(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out);
+
+// The layout for a matrix that a model puts together itself, under the same condition. `type` becomes Q8_0 for a Q5
+// matrix. Null: keep the matrix plain, and `type` as it is.
+ggml_backend_buffer_type_t packed_layout_amx_or_q5(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
+                                                   int64_t ne1);
+
 // Whether load_weights_repack(prefer_amx) would take AMX, for models that only AMX makes faster.
 bool amx_available();
 

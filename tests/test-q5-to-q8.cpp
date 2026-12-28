@@ -1,5 +1,6 @@
 // core/q5_to_q8.h against ggml's own conversions.
 
+#include "core/fastconformer.h"
 #include "core/gguf_loader.h"
 #include "core/parallel_for.h"
 #include "core/q5_to_q8.h"
@@ -172,4 +173,113 @@ TEST_CASE("OneOpenMPThread restores the number of threads", "[unit][q5-to-q8]") 
 #else
     SUCCEED("built without OpenMP");
 #endif
+}
+
+TEST_CASE("Merged q, k and v give the products of the single matrices, packed or not", "[unit][q5-to-q8]") {
+    constexpr int64_t d = 128, n_vectors = 7, n_layers = 2;
+    std::mt19937 rng(5);
+    std::normal_distribution<float> normal(0.0f, 0.2f);
+    std::vector<float> weights((size_t)(d * d)), x((size_t)(d * n_vectors));
+    for (float& v : x)
+        v = normal(rng);
+    ggml_backend_t backend = core_cpu_backend::init();
+    REQUIRE(backend);
+    for (const ggml_type type : {GGML_TYPE_F16, GGML_TYPE_Q4_K, GGML_TYPE_Q5_0, GGML_TYPE_Q8_0})
+        for (const bool converted : {false, true})
+            for (const bool biases : {false, true}) {
+                // The rows of Q4_K hold 256 values
+                const int64_t width = type == GGML_TYPE_Q4_K ? 2 * d : d;
+                CAPTURE(ggml_type_name(type), converted, biases);
+                set_env("CRISPASR_Q5_AS_Q8", converted ? "1" : "0");
+                weights.resize((size_t)(width * d));
+                x.resize((size_t)(width * n_vectors), 0.1f);
+                ggml_context* ctx = ggml_init({1 << 20, nullptr, true});
+                std::vector<core_conformer::BlockWeights> blocks((size_t)n_layers);
+                std::vector<core_conformer::BlockWeights*> layers;
+                for (auto& e : blocks) {
+                    for (ggml_tensor** w : {&e.attn_q_w, &e.attn_k_w, &e.attn_v_w})
+                        *w = ggml_new_tensor_2d(ctx, type, width, d);
+                    if (biases)
+                        for (ggml_tensor** b : {&e.attn_q_b, &e.attn_k_b, &e.attn_v_b})
+                            *b = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, d);
+                    layers.push_back(&e);
+                }
+                ggml_backend_buffer_t buf = ggml_backend_alloc_ctx_tensors(ctx, backend);
+                REQUIRE(buf);
+                for (ggml_tensor* t = ggml_get_first_tensor(ctx); t; t = ggml_get_next_tensor(ctx, t)) {
+                    for (float& v : weights)
+                        v = normal(rng);
+                    std::vector<uint8_t> data(ggml_nbytes(t));
+                    if (t->type == GGML_TYPE_F32)
+                        std::memcpy(data.data(), weights.data(), data.size());
+                    else
+                        ggml_quantize_chunk(type, weights.data(), data.data(), 0, d, width, nullptr);
+                    ggml_backend_tensor_set(t, data.data(), 0, data.size());
+                }
+                core_conformer::PwRepackBuf merged;
+                REQUIRE(core_conformer::fuse_qkv(layers, backend, merged, "test") == n_layers);
+                if (!converted)
+                    CHECK(blocks[0].attn_qkv_w->type == type);
+
+                for (const auto& e : blocks) {
+                    ggml_context* gctx = ggml_init({1 << 20, nullptr, true});
+                    ggml_tensor* in = ggml_new_tensor_2d(gctx, GGML_TYPE_F32, width, n_vectors);
+                    ggml_tensor* single =
+                        ggml_concat(gctx, ggml_mul_mat(gctx, e.attn_q_w, in), ggml_mul_mat(gctx, e.attn_k_w, in), 0);
+                    single = ggml_concat(gctx, single, ggml_mul_mat(gctx, e.attn_v_w, in), 0);
+                    ggml_tensor* all = ggml_mul_mat(gctx, e.attn_qkv_w, in);
+                    ggml_cgraph* graph = ggml_new_graph(gctx);
+                    ggml_build_forward_expand(graph, single);
+                    ggml_build_forward_expand(graph, all);
+                    ggml_backend_buffer_t gbuf = ggml_backend_alloc_ctx_tensors(gctx, backend);
+                    REQUIRE(gbuf);
+                    ggml_backend_tensor_set(in, x.data(), 0, ggml_nbytes(in));
+                    REQUIRE(ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS);
+                    std::vector<float> a((size_t)ggml_nelements(single)), b(a.size());
+                    REQUIRE(ggml_nelements(all) == ggml_nelements(single));
+                    ggml_backend_tensor_get(single, a.data(), 0, ggml_nbytes(single));
+                    ggml_backend_tensor_get(all, b.data(), 0, ggml_nbytes(all));
+                    float largest = 0.0f, worst = 0.0f;
+                    for (size_t i = 0; i < a.size(); i++) {
+                        largest = std::max(largest, std::fabs(a[i]));
+                        worst = std::max(worst, std::fabs(a[i] - b[i]));
+                    }
+                    CAPTURE(largest, worst);
+                    CHECK(largest > 0.1f);
+                    CHECK(worst <= 1e-3f * largest);
+                    if (biases) {
+                        std::vector<float> q((size_t)d), k(q), v(q), qkv((size_t)(3 * d));
+                        ggml_backend_tensor_get(e.attn_q_b, q.data(), 0, ggml_nbytes(e.attn_q_b));
+                        ggml_backend_tensor_get(e.attn_k_b, k.data(), 0, ggml_nbytes(e.attn_k_b));
+                        ggml_backend_tensor_get(e.attn_v_b, v.data(), 0, ggml_nbytes(e.attn_v_b));
+                        ggml_backend_tensor_get(e.attn_qkv_b, qkv.data(), 0, ggml_nbytes(e.attn_qkv_b));
+                        q.insert(q.end(), k.begin(), k.end());
+                        q.insert(q.end(), v.begin(), v.end());
+                        CHECK(q == qkv);
+                    }
+                    ggml_backend_buffer_free(gbuf);
+                    ggml_free(gctx);
+                }
+                merged.free();
+                ggml_backend_buffer_free(buf);
+                ggml_free(ctx);
+            }
+    ggml_backend_free(backend);
+}
+
+TEST_CASE("Matrices of a FastConformer that may be packed", "[unit][q5-to-q8]") {
+    for (const char* name : {"encoder.layers.0.ff1.linear1.weight", "enc.blocks.31.ff2.linear2.weight",
+                             "encoder.layers.3.attn.out.weight", "enc.blocks.3.attn.linear_pos.weight",
+                             "encoder.layers.3.conv.pw1.weight", "enc.blocks.3.conv.pointwise2.weight"}) {
+        INFO(name);
+        CHECK(core_conformer::is_matrix_to_pack(name, nullptr));
+    }
+    // fuse_qkv() reads q, k and v; the others are no matrix products
+    for (const char* name :
+         {"encoder.layers.0.attn.q.weight", "enc.blocks.0.attn.linear_v.weight", "encoder.layers.0.norm_ff1.weight",
+          "encoder.layers.0.conv.dw.weight", "encoder.layers.0.ff1.linear1.bias", "decoder.layers.0.ff_in.weight",
+          "encoder.pre.out.weight", "decoder.embed.weight"}) {
+        INFO(name);
+        CHECK_FALSE(core_conformer::is_matrix_to_pack(name, nullptr));
+    }
 }
