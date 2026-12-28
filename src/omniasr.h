@@ -22,7 +22,7 @@ struct omniasr_context_params {
     int n_threads;
     int max_new_tokens;   // LLM decoder generation cap
     int verbosity;        // 0=silent 1=normal 2=verbose
-    const char* language; // ISO 639-3 lang code for LLM (e.g. "eng_Latn"), NULL for auto
+    const char* language; // omniasr_set_language, NULL for none
     bool use_gpu;         // false => force CPU backend
     float temperature;    // 0 = greedy argmax, >0 = softmax sampling
     int beam_size;        // 1 = greedy/sampled (default); >1 = deterministic beam search (LLM variant only)
@@ -48,9 +48,10 @@ char* omniasr_transcribe(struct omniasr_context* ctx, const float* samples, int 
 char* omniasr_transcribe_with_logits(struct omniasr_context* ctx, const float* samples, int n_samples,
                                      float** out_logits, int* out_n_vocab, int* out_n_frames);
 
-// CTC models choose one script for a text, see core/ctc_script.h. The language ("ru", "rus_Cyrl") helps when the audio
-// leaves it open. NULL or an unknown code: the audio decides alone. The language of the parameters is the default.
-void omniasr_set_ctc_language(struct omniasr_context* ctx, const char* language);
+// The language as "de", "deu" or "deu_Latn", see core/omniasr_langs.h. LLM models are told it. CTC models choose one script
+// for a text, see core/ctc_script.h, and the language helps when the audio leaves it open. NULL, "auto" or an unknown
+// code: the audio decides alone. The language of the parameters is the default.
+void omniasr_set_language(struct omniasr_context* ctx, const char* language);
 
 // CTC models read a recording longer than this in overlapping windows, whose logits are joined before they are decoded.
 // Default 7 seconds, 0 = never split.

@@ -261,6 +261,8 @@ In this order. Other lanes stay with the sessions that hold them.
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
 - [x] **ASR01 — Run the published recognition files that nobody gets by default (P2, done 2026-12-28).** 193 files up to 2.7 GB, see HISTORY
   for what was broken. Left: a new `gemma4-e2b-it-q2_k.gguf` on Hugging Face; the files over 2.7 GB.
+- [ ] **OMNI01 — OmniASR LLM 300M: one version per repository (P2).** `cstr/omniasr-llm-300m-v2-GGUF` holds two models, see HISTORY
+  2026-12-28. Compare the first version and v2 on more languages, then publish F16, Q8_0 and Q4_K of the better one.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.

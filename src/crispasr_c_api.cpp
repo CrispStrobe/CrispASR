@@ -8907,7 +8907,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             omniasr_set_beam_size((omniasr_context*)s->omniasr_ctx, s->beam_size);
         }
-        omniasr_set_ctc_language((omniasr_context*)s->omniasr_ctx, s->source_language.c_str());
+        omniasr_set_language((omniasr_context*)s->omniasr_ctx, lang_set ? language : s->source_language.c_str());
         // LLM variant produces per-token probs; CTC variant returns nullptr
         // here — fall through to the plain-text path below.
         omniasr_result* oar = omniasr_transcribe_with_probs((omniasr_context*)s->omniasr_ctx, pcm, n_samples);

@@ -10,6 +10,7 @@
 #include "core/attention.h"
 #include "core/cpu_conv1d_op.h"
 #include "core/ctc_script.h"
+#include "core/omniasr_langs.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/beam_decode.h"
 #include "core/ffn.h"
@@ -159,7 +160,8 @@ struct omniasr_context {
     std::vector<float>* capture_ctc_logits = nullptr;
     int* capture_ctc_n_vocab = nullptr;
     int* capture_ctc_n_frames = nullptr;
-    int ctc_language_script = -1; // omniasr_set_ctc_language
+    std::string language;         // omniasr_set_language
+    int ctc_language_script = -1; // the same
     bool capture_only = false;    // no text, for one window of a longer recording
 
     // CTC models read a longer recording in overlapping windows of at most this many seconds, 0 = in one piece.
@@ -442,7 +444,7 @@ extern "C" struct omniasr_context* omniasr_init_from_file(const char* path_model
                                                           struct omniasr_context_params params) {
     auto* ctx = new omniasr_context();
     ctx->params = params;
-    omniasr_set_ctc_language(ctx, params.language);
+    omniasr_set_language(ctx, params.language);
     if (const char* e = crispasr_env::get("CRISPASR_OMNIASR_CTC_CHUNK_SEC"))
         omniasr_set_ctc_window(ctx, (float)atof(e));
     auto& m = ctx->model;
@@ -783,9 +785,11 @@ static char* ctc_transcribe_windows(omniasr_context* ctx, const float* samples, 
     return out;
 }
 
-extern "C" void omniasr_set_ctc_language(struct omniasr_context* ctx, const char* language) {
-    if (ctx)
-        ctx->ctc_language_script = core_ctc_script::script_of_language(language ? language : "");
+extern "C" void omniasr_set_language(struct omniasr_context* ctx, const char* language) {
+    if (!ctx)
+        return;
+    ctx->language = language ? language : "";
+    ctx->ctc_language_script = core_ctc_script::script_of_language(ctx->language);
 }
 
 extern "C" void omniasr_set_ctc_window(struct omniasr_context* ctx, float seconds) {
@@ -1501,43 +1505,18 @@ static char* omniasr_transcribe_llm(omniasr_context* ctx, const std::vector<floa
     int dd = hp.d_dec; // 4096
 
     const int tok_emb_size = ctx->tok_emb_w ? (int)ctx->tok_emb_w->ne[1] : 0;
-    // Look up language ID from embedded mapping or params
-    int lang_id = 417; // eng_Latn default
-    if (ctx->params.language && ctx->params.language[0]) {
-        std::string lang_str(ctx->params.language);
-        // Try direct FLORES-200 match first (e.g. "eng_Latn")
-        for (int i = 0; i < (int)m.lang_codes.size(); i++) {
-            if (m.lang_codes[i] == lang_str) {
-                lang_id = i + 1; // +1 per factory.py convention
-                break;
-            }
-        }
-        // Try ISO 639-1 → FLORES-200 mapping for common codes
-        static const std::pair<const char*, const char*> iso_to_flores[] = {
-            {"en", "eng_Latn"}, {"de", "deu_Latn"}, {"fr", "fra_Latn"}, {"es", "spa_Latn"},
-            {"it", "ita_Latn"}, {"pt", "por_Latn"}, {"nl", "nld_Latn"}, {"ru", "rus_Cyrl"},
-            {"zh", "zho_Hans"}, {"ja", "jpn_Jpan"}, {"ko", "kor_Hang"}, {"ar", "arb_Arab"},
-            {"hi", "hin_Deva"}, {"tr", "tur_Latn"}, {"pl", "pol_Latn"}, {"sv", "swe_Latn"},
-        };
-        for (auto& [iso, flores] : iso_to_flores) {
-            if (lang_str == iso) {
-                for (int i = 0; i < (int)m.lang_codes.size(); i++) {
-                    if (m.lang_codes[i] == flores) {
-                        lang_id = i + 1;
-                        break;
-                    }
-                }
-                break;
-            }
-        }
-    }
+    // Without a language the model gets none, as in its training for half of the recordings.
+    const bool named = !m.lang_codes.empty() && m.lang_codes[0] != "lang_0";
+    const auto& languages = named ? m.lang_codes : core_omniasr::languages();
+    const int lang_id =
+        hp.n_langs == (int)languages.size() + 1 ? core_omniasr::language_row(languages, ctx->language) : 0;
 
     bool use_lang = (hp.n_langs > 0 && ctx->lang_emb_w);
     // Standard sequence: [audio_embs] [lid_marker] [lang_emb] [BOS] [generated...]
     // Streaming sequence: [audio_embs] [lid_marker] [lang_emb] [seg_marker] [BOS] [generated...]
     // lid_marker = vocab_size (streaming_lang token in unlimited variant)
     int lid_marker_id = hp.vocab_size;
-    if (lang_id < 0 || lang_id >= hp.n_langs || lid_marker_id >= tok_emb_size)
+    if (lang_id <= 0 || lid_marker_id >= tok_emb_size)
         use_lang = false;
 
     // Streaming/unlimited: insert segment marker between lang_emb and BOS.

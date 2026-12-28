@@ -1,3 +1,24 @@
+## 2026-12-28 — OmniASR LLM is told the right language
+
+It was told "English" for every recording, whatever `-l` said: converted files have placeholders instead of the names of the languages, or
+none, and then row 417 was used. The library has the original's list of 1,693 languages now (`core/omniasr_langs.h`), so the published
+files work as they are. Without a language the model gets none. The C API passes the language of a call on, not only that of the session.
+
+Wrong characters in FLEURS, 4 recordings, 6 for German and English:
+
+| | told English (before) | no language | the right one |
+|---|---:|---:|---:|
+| `omniasr-llm-300m-v2-q4_k`, the default: German | 2.3 % | 2.0 % | 2.3 % |
+| Russian | 64.6 % | 5.2 % | 5.2 % |
+| Hindi | 5.6 % | 4.4 % | 4.7 % |
+| `omniasr-llm-300m-v2-q8_0`: German | 25.0 % | 4.0 % | 4.4 % |
+| Russian | 56.9 % | 3.6 % | 2.8 % |
+| Hindi | 296.9 % | 27.0 % | 14.1 % |
+
+- English is unchanged. The Unlimited model hardly listens to the language: Russian 3.3 % in both cases, Hindi 20.7 and 21.9 %.
+- The Q8_0 file is another model than the Q4_K and F16 files next to it: other decoder, 10,288 instead of 9,812 tokens. These are the
+  numbers of Meta's v2 and first version, so probably only the Q8_0 file is v2.
+
 ## 2026-12-28 — Gemma 4 E2B in 2 bits recognizes speech; the quantizer uses all cores
 
 - **Gemma 4 E2B Q2_K** answered jfk.wav with "How to (AI Voice).". Its layers need 4 bits, its two embedding tables (900 MB) do with 2.

@@ -833,8 +833,10 @@ know the language, so the decoder settles for one script per text, plus Latin
 (`src/core/ctc_script.h`); `-l` helps where the audio leaves it open.
 
 **LLM variant** (`omniasr-llm-300m-v2`): Encoder projection (1024→4096)
-+ language conditioning (1694 FLORES-200 codes) + autoregressive decode.
-Best quality for the 1600+ language family.
++ language conditioning (1693 languages, `src/core/omniasr_langs.h`) +
+autoregressive decode. `-l` takes `de`, `deu` or `deu_Latn`; without a
+language the model gets none and goes by the audio. Best quality for the
+1600+ language family.
 
 **Unlimited variant** (`omniasr-llm-unlimited-300m-v2`): Same architecture
 but trained with a streaming segment-token protocol. Audio is split into
