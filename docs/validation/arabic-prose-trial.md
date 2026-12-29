@@ -75,7 +75,7 @@ Keep Ichkil preferred and retain the original Crisp pilot. For the next training
 
 ## Mixed continuation
 
-Version 6 starts from the original pilot. It uses the same four modern training works and adds up to 1,800 shuffled windows from al-Kāfī volume 8. The [replay code](../../tools/validation/arabic_mixed.py) retains the original pilot's targets on marked classical words, including blank slots. Unmarked words supply context. Modern supervision remains restricted to supplied vowels.
+For the byte-identical version 6 script use CrispASR commit `cf6821872f465e42e1f227fddba369f9ec268527`. Version 6 starts from the original pilot. It uses the same four modern training works and adds up to 1,800 shuffled windows from al-Kāfī volume 8. The [replay code](../../tools/validation/arabic_mixed.py) retains the original pilot's targets on marked classical words, including blank slots. Unmarked words supply context. Modern supervision remains restricted to supplied vowels.
 
 Use the [CrispEmbed edition manifest](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_sources.json) and attribution for `al-kafi.csv`, `al-kafi-vol-1-book-3.csv`, `nahj-al-balagha.csv`, `sifat-al-shia.csv` and `test.csv`. The latter three serve only to exclude overlapping reports. Mount these five files alongside the previous six modern works and two classical evaluation volumes. Use the same offline native build inputs. Keep credits with all private outputs.
 
@@ -106,3 +106,27 @@ The [version 6 receipt](arabic-mixed-adapt-20261229.json) records 813 eligible c
 The downloaded export matched the original pilot SHA-256. Both conversion checks returned 992/993. Crane and Nahw reproduced the pilot results. No trained epoch went through native held-out evaluation and no paired classical run was needed for identical weights. The earlier modern-only trial remains private.
 
 A follow-up could balance the number of classical and modern windows per batch. Only 18.4% of training windows were classical here. Whether that imbalance explains the loss remains untested. Keep the same two development requirements.
+
+## Balanced continuation
+
+Version 7 tests the sampling ratio with the same data, pilot, random seed, four epochs, 92 updates per epoch, optimizer, loss and checkpoint selection as version 6. The budget remains 4,414 contexts per epoch. Every full batch has 24 modern and 24 classical contexts. The last batch has 23 of each. Equal window counts still allow differences in the number of supervised letters.
+
+The sampler ranks each pool by cumulative visits, breaking ties with the training permutation. It cycles through each ranked pool and interleaves the two streams. Over four epochs each modern context appears two or three times and each classical context ten or eleven times. The verifier checks these ranges, the per-epoch totals and the original splits and starting scores against version 6.
+
+Use the version 6 inputs and replace `--mixed` with `--balanced` in the pack command. Run the same offline verifier. The downloaded Kaggle script matched SHA-256 `2bc676475efbda6230a13a87085e2e2fa8b0a336bcf11adee30dd2bae3ab0b84`.
+
+### Balanced results on 29 December 2026
+
+The [version 7 receipt](arabic-balanced-adapt-20261229.json) passed the offline checks for the exported GGUF, starting scores, sampling budget, coverage and checkpoint selection.
+
+| Epoch | Defoe supplied marks / 50,795 | al-Kāfī exact words / 7,258 | Exact words lost vs pilot |
+|---|---:|---:|---:|
+| 0 | 42,900 | 5,721 | 0 |
+| 1 | 43,804 | 5,679 | 42 |
+| 2 | 44,254 | 5,664 | 57 |
+| 3 | 44,486 | 5,650 | 71 |
+| 4 | 44,601 | 5,634 | 87 |
+
+At epoch one the balanced run retained 67 more exact classical words than version 6 while matching 290 fewer modern marks. Across all four epochs the smallest classical deficit fell from 96 to 42 words. After epoch one every additional epoch gained modern marks and lost exact classical words. These are development results from one seed.
+
+The unchanged rule selected epoch zero. The exported bytes matched the pilot. Only the original pilot was evaluated as the trial on Crane and Nahw. No new classical held-out evaluation ran. Keep the earlier modern-only candidate private. Before another training change, break down classical development regressions by internal marks, endings and positions left blank in the source. Aggregate exact scores alone cannot identify which changes to target.

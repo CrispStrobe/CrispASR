@@ -106,3 +106,17 @@ def choose(history):
             return -1
         return m * first['words'] + c * first['marks']
     return max(range(len(history)), key=lambda i: gain(history[i]))
+
+
+def balanced_order(order, modern, counts):
+    """Use a shuffled order to break ties among the least-used examples."""
+    if len(order) % 2 or not 0 < modern < len(order) or len(counts) != len(order):
+        raise ValueError('Expected two nonempty pools and an even training budget')
+    result = [None] * len(order)
+    for side in (0, 1):
+        pool = sorted((i for i in order if (i >= modern) == side), key=counts.__getitem__)
+        for slot in range(len(order)//2):
+            index = pool[slot % len(pool)]
+            result[2*slot+side] = index
+            counts[index] += 1
+    return result

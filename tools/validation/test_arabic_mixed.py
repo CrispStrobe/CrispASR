@@ -50,3 +50,43 @@ class MixedTests(unittest.TestCase):
         report['selected'] = 4
         with self.assertRaisesRegex(ValueError, 'Wrong checkpoint'):
             verify(report, None, prose, reference)
+
+    def test_balanced_keeps_budget_and_covers_both_pools(self):
+        import random
+        rng = random.Random(291229)
+        counts = [0]*4414
+        order = list(range(len(counts)))
+        for _ in range(4):
+            rng.shuffle(order)
+            trial = mixed.balanced_order(order, 3601, counts)
+            self.assertEqual(len(trial), len(order))
+            for start in range(0, len(order), 48):
+                group = trial[start:start+48]
+                self.assertEqual(sum(i < 3601 for i in group)*2, len(group))
+                self.assertEqual(len(group), len(set(group)))
+            for pool in (counts[:3601], counts[3601:]):
+                self.assertLessEqual(max(pool)-min(pool), 1)
+        self.assertEqual(set(counts[:3601]), {2, 3})
+        self.assertEqual(set(counts[3601:]), {10, 11})
+        with self.assertRaises(ValueError):
+            mixed.balanced_order([0, 1, 2], 1, [0]*3)
+
+    def test_balanced_receipt_matches_original_budget(self):
+        from pathlib import Path
+        from verify_arabic_mixed import read, verify, verify_sampling
+        docs = Path(__file__).resolve().parents[2]/'docs/validation'
+        baseline = read(docs/'arabic-mixed-adapt-20261229.json')
+        report = read(docs/'arabic-balanced-adapt-20261229.json')
+        verify(report, None, read(docs/'arabic-prose-adapt-20261229.json'),
+               read(docs/'arabic-prose-classical-20261229.json'))
+        verify_sampling(report, baseline)
+        report['sampling']['epochs'][0]['modern'] += 1
+        with self.assertRaisesRegex(ValueError, 'Unbalanced epoch'):
+            verify_sampling(report, baseline)
+        report['sampling']['epochs'][0]['modern'] -= 1
+        report['sampling']['epochs'][3]['classical_range'] = [9, 12]
+        with self.assertRaisesRegex(ValueError, 'Uneven coverage'):
+            verify_sampling(report, baseline)
+        report['history'][0]['classical'] -= 1
+        with self.assertRaisesRegex(ValueError, 'Changed version 6 development baseline'):
+            verify_sampling(report, baseline)

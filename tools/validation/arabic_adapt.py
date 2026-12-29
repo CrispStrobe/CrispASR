@@ -8,6 +8,7 @@ import unicodedata
 
 WORKER = None
 MIXED = None
+BALANCED = False
 CLASSICAL = None
 TEXT = None
 BOOKS = {
@@ -154,15 +155,24 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev, mixed=None, classical_dev=None):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None):
     import copy
     import torch
     from torch.nn import functional as F
     teacher = copy.deepcopy(model).eval().requires_grad_(False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.00035)
 
+    counts = [0] * len(train)
+
     def batches(rows, training):
         order = torch.randperm(len(rows)).tolist() if training else list(range(len(rows)))
+        if training and sampling is not None:
+            boundary = sampling['modern_pool']
+            order = mixed.balanced_order(order, boundary, counts)
+            sampling['epochs'].append(dict(modern=sum(i < boundary for i in order),
+                                           classical=sum(i >= boundary for i in order),
+                                           modern_range=[min(counts[:boundary]), max(counts[:boundary])],
+                                           classical_range=[min(counts[boundary:]), max(counts[boundary:])]))
         for start in range(0, len(rows), 48):
             batch = [rows[i] for i in order[start:start+48]]
             width = max(len(x) for _, x, _ in batch)
@@ -281,7 +291,9 @@ def main():
         replay, classical_dev = mixed.prepare(root.parent, codec, reserved)
         train.extend(replay)
         report['replay'] = dict(train=len(replay), dev=len(classical_dev), sources=mixed.SOURCES)
-    report['history'] = fit(model, train, dev, mixed, classical_dev)
+    if BALANCED:
+        report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
+    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'))
     selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
     report['selected'] = selected
     candidate = out / ('arabic-mixed-trial.gguf' if mixed else 'arabic-prose-trial.gguf')
