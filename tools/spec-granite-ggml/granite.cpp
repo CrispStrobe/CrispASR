@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -26,13 +27,18 @@
 namespace {
 using Tensor = ggml_tensor*;
 using Context = std::unique_ptr<ggml_context, decltype(&ggml_free)>;
+using Arena = std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)>;
 constexpr int hidden = 1024, heads = 8, dim = 128, window = 128, vocab = 16384;
 constexpr size_t nodes = 4096;
 
 struct Model {
     std::unique_ptr<gguf_context, decltype(&gguf_free)> file{nullptr, gguf_free};
     std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu{nullptr, ggml_backend_free};
-    std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> arena{nullptr, ggml_gallocr_free};
+    // gallocr may reuse a previous reservation based on graph sizes, not
+    // output flags or topology. Keep one bounded timed reservation per
+    // layout and invalidate it on shape changes. Inspection is isolated.
+    Arena timed_arenas[2] = {{nullptr, ggml_gallocr_free}, {nullptr, ggml_gallocr_free}};
+    int timed_frames = 0;
     struct Weights {
         core_gguf::WeightLoad load;
         ~Weights() { core_gguf::free_weights(load); }
@@ -52,8 +58,7 @@ struct Model {
             std::strcmp(gguf_get_val_str(file.get(), key), "granite_speech5_ctc") != 0)
             throw std::runtime_error("wrong architecture");
         cpu.reset(ggml_backend_cpu_init());
-        arena.reset(ggml_gallocr_new(ggml_backend_cpu_buffer_type()));
-        if (!cpu || !arena)
+        if (!cpu)
             throw std::runtime_error("CPU initialization failed");
         ggml_backend_cpu_set_n_threads(cpu.get(), n);
         // Only 2-D linear operands are safe to repack. In particular Shaw's
@@ -90,16 +95,20 @@ struct Encoder {
     Context meta{ggml_init({nodes * ggml_tensor_overhead() + ggml_graph_overhead_custom(nodes, false), nullptr, true}),
                  ggml_free};
     ggml_context* ctx = meta.get();
-    Tensor distances = nullptr;
+    std::vector<std::pair<int, Tensor>> distance_tables;
     std::vector<std::pair<Tensor, int>> masks;
     std::vector<std::pair<std::string, Tensor>> stages;
     const char* dump;
+    const bool padded_attention;
 
-    Encoder(Model& m, const char* directory) : model(m), dump(directory) {
+    static bool padded_attention_requested() {
+        const char* value = std::getenv("CRISPASR_SPEC_GRANITE_PADDED_ATTENTION");
+        return value && std::strcmp(value, "1") == 0;
+    }
+
+    Encoder(Model& m, const char* directory) : model(m), dump(directory), padded_attention(padded_attention_requested()) {
         if (!ctx)
             throw std::bad_alloc();
-        distances = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, window * window);
-        ggml_set_input(distances);
     }
 
     void mark(const std::string& name, Tensor t) {
@@ -128,7 +137,57 @@ struct Encoder {
         return ggml_add(ctx, x, ggml_scale(ctx, y, 0.5f));
     }
 
+    Tensor distances(int width) {
+        for (auto [w, table] : distance_tables)
+            if (w == width) return table;
+        auto table = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, width * width);
+        ggml_set_input(table);
+        distance_tables.emplace_back(width, table);
+        return table;
+    }
+
+    // Compute a batch of equal-width local windows. q/kv are channel-major
+    // projections over real frames; offset selects the first window. Shaw's
+    // position difference is unchanged by removing the masked tail padding.
+    Tensor attention_windows(Tensor q, Tensor kv, Tensor table, int offset, int width, int groups) {
+        auto split = [&](Tensor t, size_t channel_offset) {
+            auto a = ggml_view_4d(ctx, t, dim, heads, width, groups, dim * sizeof(float), t->nb[1],
+                                  width * t->nb[1], offset * t->nb[1] + channel_offset);
+            return ggml_permute(ctx, a, 0, 2, 1, 3);
+        };
+        auto scores = ggml_mul_mat(ctx, split(kv, 0), split(q, 0));
+        auto relative = ggml_reshape_3d(ctx, ggml_get_rows(ctx, table, distances(width)), dim, width, width);
+        auto queries = ggml_view_4d(ctx, q, dim, heads, width, groups, dim * sizeof(float), q->nb[1],
+                                    width * q->nb[1], offset * q->nb[1]);
+        queries = ggml_cont_3d(ctx, ggml_permute(ctx, queries, 0, 1, 3, 2), dim, heads * groups, width);
+        auto bias = ggml_mul_mat(ctx, relative, queries);
+        bias = ggml_reshape_4d(ctx, bias, width, heads, groups, width);
+        bias = ggml_permute(ctx, bias, 0, 2, 3, 1);
+        scores = ggml_scale(ctx, ggml_add(ctx, scores, bias), 1.0f / std::sqrt(float(dim)));
+        auto values = ggml_cont(ctx, ggml_transpose(ctx, split(kv, hidden * sizeof(float))));
+        auto mix = ggml_mul_mat(ctx, values, ggml_soft_max(ctx, scores));
+        return ggml_cont_2d(ctx, ggml_permute(ctx, mix, 0, 2, 1, 3), hidden, width * groups);
+    }
+
     Tensor attention(const std::string& block, Tensor x) {
+        const int frames = x->ne[1];
+        if (padded_attention || frames % window == 0)
+            return attention_padded(block, x);
+        const auto prefix = block + "attn.";
+        auto y = norm(block + "norm_attn", x);
+        auto q = linear(prefix + "q", y, hidden, false);
+        auto kv = linear(prefix + "kv", y, 2 * hidden, false);
+        auto table = model.get(prefix + "rel_pos_emb.weight", dim, 1025, 1, GGML_TYPE_Q8_0);
+        const int full = frames / window, tail = frames % window;
+        auto mix = attention_windows(q, kv, table, full * window, tail, 1);
+        if (full) {
+            auto first = attention_windows(q, kv, table, 0, window, full);
+            mix = ggml_concat(ctx, first, mix, 1);
+        }
+        return ggml_add(ctx, x, linear(prefix + "out", mix, hidden));
+    }
+
+    Tensor attention_padded(const std::string& block, Tensor x) {
         const int frames = x->ne[1];
         const int groups = (frames + window - 1) / window;
         const int padded = groups * window;
@@ -150,7 +209,7 @@ struct Encoder {
         // Shaw bias q[t,h] dot E[t-s]. Gather a single [dim,key,query]
         // table for all groups, then batch heads and groups for each query.
         auto table = model.get(prefix + "rel_pos_emb.weight", dim, 1025, 1, GGML_TYPE_Q8_0);
-        auto relative = ggml_reshape_3d(ctx, ggml_get_rows(ctx, table, distances), dim, window, window);
+        auto relative = ggml_reshape_3d(ctx, ggml_get_rows(ctx, table, distances(window)), dim, window, window);
         auto queries = ggml_reshape_4d(ctx, q, dim, heads, window, groups);
         queries = ggml_cont_3d(ctx, ggml_permute(ctx, queries, 0, 1, 3, 2), dim, heads * groups, window);
         auto bias = ggml_mul_mat(ctx, relative, queries);
@@ -231,13 +290,31 @@ struct Encoder {
         mark("dec.ctc_logits", logits);
         auto graph = ggml_new_graph_custom(ctx, nodes, false);
         ggml_build_forward_expand(graph, logits);
-        if (!ggml_gallocr_alloc_graph(model.arena.get(), graph))
+        Arena inspect_arena{nullptr, ggml_gallocr_free};
+        const int frames = input->ne[1], layout = padded_attention ? 1 : 0;
+        // Release both prior-shape reservations before a different shape's
+        // inspection or timing. Never retain two shapes plus the dump arena.
+        if (model.timed_frames != frames) {
+            for (auto& cached : model.timed_arenas) cached.reset();
+            model.timed_frames = frames;
+        }
+        ggml_gallocr* allocator;
+        if (dump) {
+            inspect_arena.reset(ggml_gallocr_new(ggml_backend_cpu_buffer_type()));
+            allocator = inspect_arena.get();
+        } else {
+            auto& cached = model.timed_arenas[layout];
+            if (!cached) cached.reset(ggml_gallocr_new(ggml_backend_cpu_buffer_type()));
+            allocator = cached.get();
+        }
+        if (!allocator || !ggml_gallocr_alloc_graph(allocator, graph))
             throw std::runtime_error("graph allocation failed");
         std::memcpy(input->data, features.data(), features.size() * sizeof(float));
         *static_cast<float*>(epsilon->data) = 1e-5f;
-        for (int t = 0; t < window; ++t)
-            for (int s = 0; s < window; ++s)
-                static_cast<int32_t*>(distances->data)[t * window + s] = 512 + t - s;
+        for (auto [width, table] : distance_tables)
+            for (int t = 0; t < width; ++t)
+                for (int s = 0; s < width; ++s)
+                    static_cast<int32_t*>(table->data)[t * width + s] = 512 + t - s;
         for (auto [mask, frames] : masks) {
             auto data = static_cast<float*>(mask->data);
             for (int i = 0; i < ggml_nelements(mask); ++i)

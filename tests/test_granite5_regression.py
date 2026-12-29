@@ -36,6 +36,32 @@ class Granite5RegressionInputs(unittest.TestCase):
                 self.assertGreater(result['cosine'], 0.99999)
                 self.assertEqual(result['pass'], accepted)
 
+    def test_vnni_ceiling_cannot_silently_fall_back(self):
+        flags = 'flags : ' + ' '.join(sorted(regression.VNNI_FLAGS))
+        symbols = '\n'.join(regression.VNNI_SYMBOLS)
+        regression.require_vnni(flags + '\n' + flags, symbols)
+        for cpuinfo, library in ((flags.replace('avx512_vnni', ''), symbols),
+                                 (flags + '\nflags : avx2', symbols),
+                                 ('', symbols), (flags, regression.VNNI_SYMBOLS[0])):
+            with self.subTest(cpuinfo=cpuinfo, library=library), self.assertRaises(ValueError):
+                regression.require_vnni(cpuinfo, library)
+
+    def test_isa_difference_is_diagnostic_and_handles_missing_stages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = [Path(directory) / n for n in ('a', 'b')]
+            a.mkdir(); b.mkdir()
+            x = np.arange(1, 21, dtype='<f4')
+            x.tofile(a / 'llm_prefill_logits.bin')
+            (x * 1.0127).tofile(b / 'llm_prefill_logits.bin')
+            r = regression.isa_difference(a, b)
+            self.assertFalse(r['encoder_out']['valid'])
+            self.assertTrue(r['llm_prefill_logits']['valid'])
+            self.assertNotIn('pass', r['llm_prefill_logits'])
+            self.assertAlmostEqual(r['llm_prefill_logits']['norm_ratio'], 1.0127, places=5)
+            np.zeros(20, dtype='<f4').tofile(b / 'llm_prefill_logits.bin')
+            # Zero-norm diagnostics cannot pass or mask the original failure.
+            self.assertFalse(regression.isa_difference(a, b)['llm_prefill_logits']['valid'])
+
     def test_rejects_mutable_or_unqualified_inputs(self):
         regression.check_pins(self.pins)
         mutations = [

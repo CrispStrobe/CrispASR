@@ -25,3 +25,9 @@ add_test(NAME granite-decode COMMAND test-granite-decode)
 add_executable(test-granite-frontend test-frontend.cpp)
 target_link_libraries(test-granite-frontend PRIVATE spec-granite-ggml)
 add_test(NAME granite-frontend COMMAND test-granite-frontend)
+
+# Manual diagnostic only: a native build without dispatched variants cannot
+# establish cross-ISA parity. No automatic extra hosted job.
+add_executable(spec-granite-isa-probe isa_probe.cpp)
+target_include_directories(spec-granite-isa-probe PRIVATE "${GGML_SOURCE}/src")
+target_link_libraries(spec-granite-isa-probe PRIVATE ggml)

@@ -380,6 +380,24 @@ limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
   claim until a matched native replay passes. Use one targeted free CPU
   job when a matching worker is available.
 
+**2026-12-29 follow-up (claimed).** Separate the fixed-input Granite Speech 5.0
+ISA discrepancy from TurboCTC draft performance. First isolate quantized
+matmul/activation rounding on the actual AVX2 and VNNI dispatch paths, then
+require original full-model gates before declaring VNNI qualified. For SPEC-06,
+remove work on masked padding in the native draft's local Shaw attention;
+compare against the padded baseline, retaining exact transcript and stage gates.
+Proceed with SPEC-05/07/09/10/11 only on evidence; no default enablement.
+The [local A/B receipt](docs/validation/spec-granite-attention-20261229.md)
+records all 147 stage checks per ISA and exact CTC output on seven inputs
+(two recordings, five deterministic crops), median paired draft ratios
+1.126x AVX2 and 1.173x VNNI; noisy shared-host measurements only. The
+separate fixed-matmul comparison matched 198,400 values (F16/Q8/Q4, three
+ISAs) exactly; no model-level VNNI fix is implied. Same-worker full-model
+paired replay is now a manual option, with both strict gates unchanged.
+SPEC-07 model-free batched cursor/control implementation passes 1,200
+randomized mixed batches against scalar plus malformed-routing, failure,
+and cancellation controls. Native backend batching remains open.
+
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
 alignment head as an accelerator for the two tested languages. All 32
 [alignment comparisons](docs/validation/cohere-spec-alignment-20261224.md)

@@ -78,6 +78,11 @@ jobs:
           python "$PORT/parity.py" --model reference-results/weights/gguf/granite-speech-5.0-470m-turboctc-Q8_0.gguf \
             --probe reference-build/spec-granite-native --reference reference-results/report.json \
             --audio granite-audio --granite-lib native-build/libspec-granite-ggml.so --output parity.json
+      - name: Same-resident-model padded versus ragged attention
+        run: |
+          python "$PORT/attention_ab.py" --model reference-results/weights/gguf/granite-speech-5.0-470m-turboctc-Q8_0.gguf \
+            --granite-lib native-build/libspec-granite-ggml.so --german granite-audio/de.wav \
+            --runs 2 --output attention-ab.json
       - name: Fetch and verify the two permissive targets
         run: |
           PYTHONPATH=tools python - <<'PY'
@@ -121,6 +126,7 @@ jobs:
             granite-audio/audio.json
             targets.json
             parity.json
+            attention-ab.json
             native-results/report.json
             additional-targets.json
           retention-days: 14
