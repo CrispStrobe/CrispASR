@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import wave
 
 from qualify import ROOT, REV, PINS, MODES, KS, parse, pcm, sha
 
@@ -23,13 +24,21 @@ def positive(x):
     return n
 
 
-def parse_independent(log, level):
+def draft_audio_context(samples, bounded):
+    if not 16000 <= samples <= 29 * 16000:
+        raise ValueError('invalid audio length')
+    return min(1500, (((samples + 319) // 320 + 100 + 31) // 32) * 32) if bounded else 1500
+
+
+def parse_independent(log, level, expected_audio_ctx=None):
     report = parse(log, level, require_timestamps=True, drafts=('independent',))
-    draft, wall, encode, vocab, oracle_seen = {}, {}, [], [], set()
+    draft, wall, encode, vocab, oracle_seen, audio_ctx = {}, {}, [], [], set(), []
     for line in log.splitlines():
         f = line.split('\t')
         if f[0] == 'VOCAB_MATCH':
             vocab.append(int(f[1]))
+        elif f[0] == 'DRAFT_AUDIO_CTX':
+            audio_ctx.append(tuple(map(int, f[1:])))
         elif f[0] == 'DRAFT_ENCODE_MS':
             encode.append(positive(f[1]))
         elif f[0] == 'INDEPENDENT_DRAFT':
@@ -47,6 +56,8 @@ def parse_independent(log, level):
             if key in wall or mode not in MODES or int(k) not in KS:
                 raise ValueError('invalid wall timing case')
             wall[key] = positive(scalar), positive(target)
+    if expected_audio_ctx is not None and audio_ctx != [(expected_audio_ctx, 1500)]:
+        raise ValueError('missing or wrong draft audio context evidence')
     if vocab != [51865] or len(encode) != 1 or set(draft) != set(MODES) or set(wall) != set(itertools.product(MODES, KS)):
         raise ValueError('incomplete independent qualification evidence')
     any_different = False
@@ -70,7 +81,8 @@ def parse_independent(log, level):
         c['scalar_prefill_decode_ms'], c['target_prefill_decode_ms'] = scalar, target
     if not any(c['proposed'] and c['accepted'] for c in report['cases']):
         raise ValueError('no real draft proposal acceptance')
-    report.update(draft_encode_ms=encode[0], vocab_size=vocab[0], independent_drafts=draft)
+    report.update(draft_encode_ms=encode[0], vocab_size=vocab[0], independent_drafts=draft,
+                  draft_audio_ctx=audio_ctx[0][0] if audio_ctx else None)
     return report
 
 
@@ -81,6 +93,7 @@ def main():
     p.add_argument('--levels', type=int, nargs='+', choices=(0, 2), default=[0, 2])
     p.add_argument('--threads', type=int, default=4)
     p.add_argument('--draft-quant', choices=tuple(DRAFT_PINS), default='f16')
+    p.add_argument('--draft-context', choices=('full','bounded'), default='full')
     a = p.parse_args()
     if a.levels not in ([0], [0, 2]) or not 1 <= a.threads <= 8:
         raise ValueError('require AVX2 baseline and optional VNNI, 1-8 threads')
@@ -102,7 +115,7 @@ def main():
             if name not in symbols:
                 raise ValueError('dispatch variant absent from probe')
     receipt = dict(complete=False, qualification=False, scope='independent fixed-window native Tiny -> Base, not production',
-                   revision=REV, model_card_license='mit', card_sha256=sha(a.card), pins=pins, draft_quant=a.draft_quant,
+                   revision=REV, model_card_license='mit', card_sha256=sha(a.card), pins=pins, draft_quant=a.draft_quant, draft_context=a.draft_context,
                    probe_sha256=sha(a.probe), base_commit=subprocess.check_output(['git','-C',ROOT,'rev-parse','HEAD'],text=True).strip(),
                    sources_sha256={k:sha(Path(__file__).with_name(k)) for k in ('independent.py','qualify.py','probe.cpp','CMakeLists.txt')},
                    native_source_sha256=sha(ROOT/'src/crispasr.cpp'), ggml=subprocess.check_output(['git','-C',ROOT/'ggml','rev-parse','HEAD'],text=True).strip(),
@@ -118,14 +131,19 @@ def main():
             pcm(paths[lang],temp/(lang+'.f32'))
         for level,lang in itertools.product(a.levels,('en','de')):
             key=f'{level}-{lang}'
-            proc=subprocess.run([a.probe.resolve(),paths['base'].resolve(),temp/(lang+'.f32'),str(a.threads),lang,paths['tiny'].resolve()],
+            command=[a.probe.resolve(),paths['base'].resolve(),temp/(lang+'.f32'),str(a.threads),lang,paths['tiny'].resolve()]
+            if a.draft_context == 'bounded':
+                command.append('bounded')
+            with wave.open(str(paths[lang]), 'rb') as wav:
+                expected_ctx=draft_audio_context(wav.getnframes(), a.draft_context == 'bounded')
+            proc=subprocess.run(command,
                                 env=dict(os.environ,GGML_REPACK_X86_LEVEL=str(level),OMP_NUM_THREADS=str(a.threads),OPENBLAS_NUM_THREADS='1'),
                                 capture_output=True,text=True,timeout=300)
             log=a.output.parent/(a.output.stem+'-'+key+'.log')
             log.write_text(proc.stdout+'\n'+proc.stderr)
             if proc.returncode:
                 raise RuntimeError(f'{key} native probe failed ({proc.returncode}): {proc.stderr[-500:]}')
-            receipt['rows'][key]=parse_independent(proc.stdout,level)
+            receipt['rows'][key]=parse_independent(proc.stdout,level,expected_ctx)
             receipt['rows'][key]['raw_log_sha256']=sha(log)
             save()
             print(key,'20 independent native cases exact',flush=True)

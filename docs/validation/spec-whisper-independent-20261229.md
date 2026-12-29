@@ -54,8 +54,9 @@ The optimistic upper bound charges target encoder + draft encoder + full
 proposal generation but assumes zero target verification cost. On these
 measurements even that bound remains below 1 in every mode; optimizing K
 alone cannot compensate. Keep production off. Prefer target-resident draft
-heads/shared encoder or a cheaper independent draft encoder. The next local
-experiment is bounded draft-only context reduction, leaving target unchanged.
+heads/shared encoder or a cheaper independent draft encoder. The [next local experiment](spec-whisper-bounded-context-20261229.md) reduced
+the draft context only; all 240 replay comparisons passed across three runs,
+but no case median total speed ratio exceeded 1. Keep production off.
 Separate full multi-window/retry/prompt carryover, independent longer
 recordings/speakers, fallback, word/DTW timestamps and controlled end-to-end
 measurements remain mandatory. No hosted CI or production changes.

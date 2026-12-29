@@ -565,6 +565,16 @@ zero-verification upper bound is below 1 in all 16 modes per draft. Keep off.
 Test bounded draft-only audio context next without changing target. No
 production routing or hosted CI.
 
+**2026-12-29 SPEC-09 draft context optimization (repeated local qualification).**
+[Receipt](docs/validation/spec-whisper-bounded-context-20261229.md): Q5_1
+Tiny draft context 1500 -> 672 (complete recording + bounded 2 s padding),
+unchanged full Base target. Three sweeps 240/240 exact selected IDs/EOS/bounds,
+120/120 default and 120/120 stress token times, same scalar target oracles.
+Observed draft-encoder component 1.59–2.57x cheaper vs single full-context
+baseline; 0/80 case median total wins, median ratio 0.862. Keep off. Next
+prioritize target-resident multilingual heads/shared features (SPEC-10),
+full Whisper window/retry and fallback. No new hosted CI.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.

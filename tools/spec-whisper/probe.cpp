@@ -368,8 +368,10 @@ void report(const std::string& mode, const char* draft, int k, const Result& bas
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 5 || argc == 6, "usage: probe model.bin mono-16k-f32.raw threads en|de [draft.bin]");
-        const bool independent = argc == 6;
+        require(argc >= 5 && argc <= 7, "usage: probe model.bin mono-16k-f32.raw threads en|de [draft.bin [bounded]]");
+        const bool independent = argc >= 6;
+        const bool bounded_draft = argc == 7;
+        require(!bounded_draft || std::string(argv[6]) == "bounded", "unknown draft context policy");
         const int threads = std::stoi(argv[3]);
         const std::string language = argv[4];
         require(language == "en" || language == "de", "explicit EN/DE only");
@@ -404,6 +406,16 @@ int main(int argc, char** argv) {
                     "expected standard multilingual Tiny draft");
             require_compatible_vocab(*ctx, *draft_ctx);
             std::cout << "VOCAB_MATCH\t" << ctx->vocab.n_vocab << '\n';
+            const int full_ctx = draft_ctx->model.hparams.n_audio_ctx;
+            require(full_ctx == 1500, "unexpected Tiny audio context");
+            // Whisper encodes one context position per 20 ms (320 samples).
+            // Include the complete signal, at least two seconds right padding,
+            // rounded up to 32 positions and capped by the model context.
+            const int needed = int((pcm.size() + 319) / 320) + 100;
+            const int effective_ctx = bounded_draft ? std::min(full_ctx, ((needed + 31) / 32) * 32) : full_ctx;
+            require(effective_ctx >= int((pcm.size() + 319) / 320), "draft context truncates the input");
+            if (bounded_draft) draft_ctx->state->exp_n_audio_ctx = effective_ctx;
+            std::cout << "DRAFT_AUDIO_CTX\t" << effective_ctx << '\t' << full_ctx << '\n';
             const auto draft_encode_start = Clock::now();
             require(whisper_pcm_to_mel_with_state(draft_ctx.get(), draft_ctx->state, pcm.data(), int(pcm.size()), threads) == 0 &&
                     whisper_encode_with_state(draft_ctx.get(), draft_ctx->state, 0, threads) == 0, "draft encoder failed");

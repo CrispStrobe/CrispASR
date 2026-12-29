@@ -75,3 +75,11 @@ both draft and target encoders charged; excludes model load and public
 transcription/postprocessing. One run per case on a shared worker is a
 screening measurement, not a statistically controlled speed claim. No new
 production route or hosted CI job.
+
+`--draft-context bounded` uses the real draft-only experimental audio context
+rounded to the complete recording plus 2 s right padding, capped at the
+model's full context. The target stays full and the runner checks the actual
+draft context record against the PCM sample count. Compare repeated receipts
+using `compare_contexts.py --full ... --bounded ... ... ... --output ...`;
+this requires identical target oracles/boundaries and distinct observations.
+See the [repeated context receipt](../../docs/validation/spec-whisper-bounded-context-20261229.md).

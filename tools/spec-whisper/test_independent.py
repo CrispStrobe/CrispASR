@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Independent qualification evidence controls, no models required."""
 import unittest
-from independent import parse_independent
+from independent import parse_independent, draft_audio_context
 from qualify import MODES, KS
 
 
@@ -20,6 +20,21 @@ def fixture():
 
 
 class TestIndependent(unittest.TestCase):
+    def test_bounded_context_and_evidence(self):
+        self.assertEqual(draft_audio_context(16000, True), 160)
+        self.assertEqual(draft_audio_context(16001, True), 160)
+        self.assertEqual(draft_audio_context(29*16000, True), 1500)
+        self.assertEqual(draft_audio_context(16000, False), 1500)
+        for samples in (0, 29*16000+1):
+            with self.assertRaises(ValueError):
+                draft_audio_context(samples, True)
+        rows = fixture()
+        rows.insert(3, 'DRAFT_AUDIO_CTX\t672\t1500')
+        self.assertEqual(parse_independent('\n'.join(rows), 0, 672)['draft_audio_ctx'], 672)
+        for bad in (fixture(), rows + [rows[3]], rows[:3] + ['DRAFT_AUDIO_CTX\t640\t1500'] + rows[4:]):
+            with self.assertRaises(ValueError):
+                parse_independent('\n'.join(bad), 0, 672)
+
     def test_complete_and_total_cost(self):
         report=parse_independent('\n'.join(fixture()),0)
         self.assertEqual(len(report['cases']),20)
