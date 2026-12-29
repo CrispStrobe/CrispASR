@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import zipfile
 
 import numpy as np
 
@@ -22,6 +23,11 @@ from granite5_first_layer_ab import (
 )
 
 N_VOCAB = 100353
+HOSTED_RUN = 52405255885
+HOSTED_ARTIFACT = 18104361178
+HOSTED_ZIP_SHA = '36ced87991e0abc932a64907af33f524d85ceb85a0ea87033563a64612c19447'
+BASE_MODES = ('f16', 'q8')
+SPLIT_MODES = ('v-q8', 'down-q8')
 TENSORS = {'output.weight': ((2048, N_VOCAB), 'F16'),
            'output_norm.weight': ((2048,), 'F32')}
 
@@ -81,6 +87,36 @@ def metrics(expected, actual):
                 expected_top_gap=float(np.max(b) - b[pick]))
 
 
+def checked_decoder_receipt(path, modes):
+    r = json.loads(path.read_text())
+    if (not r['complete'] or r['model_revision'] != REVISION or r['model_sha256'] != FILE_SHA or
+            r['header_sha256'] != HEADER_SHA or r['reference_sha256'] != REF_SHA or
+            r['embeds_sha256'] != EMBED_SHA or [x['layer'] for x in r['layers']] != list(range(40)) or
+            set(r['layers'][-1]['output_sha256']) != {f'{m}-{i}' for m in modes for i in (0, 2)}):
+        raise ValueError('not a complete pinned decoder receipt')
+    return r
+
+
+def hosted_logits(path, teacher):
+    if sha(path) != HOSTED_ZIP_SHA:
+        raise ValueError('wrong archived hosted failure artifact')
+    with zipfile.ZipFile(path) as archive:
+        # Only read the known exact files, never extract the archive to disk.
+        raw = archive.read('q4_k/llm_prefill_logits.bin')
+        result = json.loads(archive.read('q4_k/acceptance.json'))
+    if len(raw) != N_VOCAB * 4 or result['accepted'] or result['stages']['llm_prefill_logits']['pass']:
+        raise ValueError('not the expected failing teacher output')
+    values = np.frombuffer(raw, '<f4')
+    observed = metrics(teacher, values)
+    original = result['stages']['llm_prefill_logits']
+    for key in ('norm_ratio', 'cosine', 'relative_l2', 'maxabs'):
+        if not np.isclose(observed[key], original[key], rtol=1e-12, atol=1e-12):
+            raise ValueError('archived logits disagree with the reported failure')
+    return values, dict(run=HOSTED_RUN, artifact=HOSTED_ARTIFACT, zip_sha256=HOSTED_ZIP_SHA,
+                        failed_logits_sha256=hashlib.sha256(raw).hexdigest(),
+                        teacher=observed, qualification=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('header', 'weights'):
@@ -88,6 +124,12 @@ def main():
     for name in ('probe', 'reference', 'decoder-receipt', 'states', 'output'):
         p.add_argument('--' + name, type=Path)
     p.add_argument('--prepare-only', action='store_true')
+    p.add_argument('--expect-llamafile', choices=('on', 'off'),
+                   help='Require the specified linked llamafile VNNI kernel configuration.')
+    p.add_argument('--split-decoder-receipt', type=Path)
+    p.add_argument('--split-states', type=Path)
+    p.add_argument('--hosted-failure-zip', type=Path,
+                   help='Optional pinned local archived failed GH run, diagnostic comparisons only.')
     a = p.parse_args()
     if a.prepare_only:
         prepare(a.header, a.weights)
@@ -102,12 +144,23 @@ def main():
     symbols = subprocess.check_output(['nm', '--defined-only', a.probe], text=True)
     if 'ggml_compute_forward_mul_mat_tiled_avx512vnni' not in symbols:
         raise ValueError('missing ISA variants')
-    r = json.loads(a.decoder_receipt.read_text())
-    if (not r['complete'] or r['model_revision'] != REVISION or r['model_sha256'] != FILE_SHA or
-            r['header_sha256'] != HEADER_SHA or r['reference_sha256'] != REF_SHA or
-            r['embeds_sha256'] != EMBED_SHA or [x['layer'] for x in r['layers']] != list(range(40))):
-        raise ValueError('not a complete pinned decoder receipt')
-    state_hashes = r['layers'][-1]['output_sha256']
+    linked_llamafile = 'llamafile_sgemm_avx512vnni' in symbols
+    if a.expect_llamafile and linked_llamafile != (a.expect_llamafile == 'on'):
+        raise ValueError('unexpected llamafile VNNI kernel configuration')
+    r = checked_decoder_receipt(a.decoder_receipt, BASE_MODES)
+    modes = BASE_MODES
+    state_hashes = dict(r['layers'][-1]['output_sha256'])
+    state_dirs = dict.fromkeys(BASE_MODES, a.states)
+    if bool(a.split_decoder_receipt) != bool(a.split_states):
+        p.error('split receipt and states must both be supplied')
+    if a.split_decoder_receipt:
+        split = checked_decoder_receipt(a.split_decoder_receipt, SPLIT_MODES)
+        if (split['baseline_receipt_sha256'] != sha(a.decoder_receipt) or split['ggml'] != r['ggml'] or
+                any(x['range'] != y['range'] for x, y in zip(split['layers'], r['layers']))):
+            raise ValueError('split precision receipt does not match the baseline')
+        modes += SPLIT_MODES
+        state_hashes.update(split['layers'][-1]['output_sha256'])
+        state_dirs.update(dict.fromkeys(SPLIT_MODES, a.split_states))
     ranges = json.loads((a.weights / 'head-ranges.json').read_text())
     if ranges['revision'] != REVISION or ranges['model_sha256'] != FILE_SHA:
         raise ValueError('wrong head provenance')
@@ -133,19 +186,26 @@ def main():
     report = dict(complete=False, decoder_receipt_sha256=sha(a.decoder_receipt), head_ranges=ranges,
                   source_sha256=sha(Path(__file__).with_name('decoder_head_probe.cpp')),
                   driver_sha256=sha(Path(__file__)), probe_sha256=sha(a.probe), reference_sha256=REF_SHA,
-                  teacher={})
+                  linked_llamafile_vnni=linked_llamafile, teacher={})
+    hosted = None
+    if a.hosted_failure_zip:
+        hosted, archived = hosted_logits(a.hosted_failure_zip, expected)
+        report['hosted_failure'] = archived
+        report['vs_hosted_failure'] = {}
+    if a.split_decoder_receipt:
+        report['split_decoder_receipt_sha256'] = sha(a.split_decoder_receipt)
     with a.output.open('x') as out:
         json.dump(report, out)
     with tempfile.TemporaryDirectory(dir=a.output.parent) as tmp:
         # Four combinations of block V/down and head weight precision at
         # both ceilings. The two diagonal arms mirror the loader's global
         # Q8 off/on; crossed arms distinguish head from block approximation.
-        for block_mode in ('f16', 'q8'):
+        for block_mode in modes:
             for head_mode in ('f16', 'q8'):
                 for level in (0, 2):
                     state_key = f'{block_mode}-{level}'
                     key = f'{block_mode}-{head_mode}-{level}'
-                    state = a.states / (state_key + '.f32')
+                    state = state_dirs[block_mode] / (state_key + '.f32')
                     if sha(state) != state_hashes[state_key]:
                         raise ValueError('state not from final verified layer')
                     out = Path(tmp) / (key + '.bin')
@@ -155,18 +215,26 @@ def main():
                                             GGML_CPU_TILED_MM_FORCE='0'), check=True)
                     values[key] = np.fromfile(out, '<f4')
                     report['teacher'][key] = metrics(expected, values[key])
+                    if hosted is not None:
+                        report['vs_hosted_failure'][key] = metrics(hosted, values[key])
                     print(key, report['teacher'][key], flush=True)
         report['cross_isa'] = {f'{b}-{h}': metrics(values[f'{b}-{h}-0'], values[f'{b}-{h}-2'])
-                               for b in ('f16', 'q8') for h in ('f16', 'q8')}
+                               for b in modes for h in ('f16', 'q8')}
         report['runtime_q8_delta'] = {
             str(level): metrics(values[f'f16-f16-{level}'], values[f'q8-q8-{level}'])
             for level in (0, 2)}
         report['head_only_delta'] = {
             f'{b}-{level}': metrics(values[f'{b}-f16-{level}'], values[f'{b}-q8-{level}'])
-            for b in ('f16', 'q8') for level in (0, 2)}
+            for b in modes for level in (0, 2)}
         report['block_only_delta'] = {
             f'{h}-{level}': metrics(values[f'f16-{h}-{level}'], values[f'q8-{h}-{level}'])
             for h in ('f16', 'q8') for level in (0, 2)}
+        if a.split_decoder_receipt:
+            # Compare at fixed head precision to distinguish conversion of
+            # just one matrix family from its interaction with the other.
+            report['split_precision_delta'] = {
+                f'{b}-{h}-{level}': metrics(values[f'f16-{h}-{level}'], values[f'{b}-{h}-{level}'])
+                for b in SPLIT_MODES for h in ('f16', 'q8') for level in (0, 2)}
         report['complete'] = True
         a.output.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
 

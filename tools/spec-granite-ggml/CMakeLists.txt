@@ -44,3 +44,23 @@ target_link_libraries(spec-granite-decoder-block-probe PRIVATE ggml)
 add_executable(spec-granite-decoder-head-probe EXCLUDE_FROM_ALL decoder_head_probe.cpp)
 target_include_directories(spec-granite-decoder-head-probe PRIVATE "${GGML_SOURCE}/src")
 target_link_libraries(spec-granite-decoder-head-probe PRIVATE ggml)
+
+# Linux GNU-linker diagnostic only: same native graph and VNNI dispatch, but
+# the plain Q8_0 VNNI SGEMM returns false to exercise the vec_dot fallback.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND GGML_LLAMAFILE)
+    add_executable(spec-granite-decoder-sgemm-q8-fallback-probe EXCLUDE_FROM_ALL
+        decoder_block_probe.cpp sgemm_q8_fallback.cpp)
+    target_include_directories(spec-granite-decoder-sgemm-q8-fallback-probe PRIVATE "${ROOT}/src" "${GGML_SOURCE}/src")
+    target_link_libraries(spec-granite-decoder-sgemm-q8-fallback-probe PRIVATE ggml)
+    target_link_options(spec-granite-decoder-sgemm-q8-fallback-probe PRIVATE "-Wl,--wrap=llamafile_sgemm_avx512vnni")
+endif()
+
+add_executable(test-granite-q8-policy test-q8-policy.cpp)
+target_include_directories(test-granite-q8-policy PRIVATE "${ROOT}/src")
+target_link_libraries(test-granite-q8-policy PRIVATE ggml)
+add_test(NAME granite-q8-policy COMMAND test-granite-q8-policy)
+
+# Separate manual timing binary, so a replay can retain its pinned executable.
+add_executable(spec-granite-decoder-block-bench EXCLUDE_FROM_ALL decoder_block_probe.cpp)
+target_include_directories(spec-granite-decoder-block-bench PRIVATE "${ROOT}/src" "${GGML_SOURCE}/src")
+target_link_libraries(spec-granite-decoder-block-bench PRIVATE ggml)

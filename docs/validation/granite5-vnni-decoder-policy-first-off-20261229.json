@@ -1,0 +1,204 @@
+{
+  "complete": true,
+  "requested_layers": 1,
+  "model_revision": "e1df7d2cabb0ddba9863d7fc90cb6e78e8f19a6d",
+  "model_sha256": "63324167e3a85a67539a44712aef1a4624882561a939597cc20e1a31e864674d",
+  "header_sha256": "eeb4b33dd3219efacdfcfc23a4f68772c7222d6e6797ed9277b0878399a1109a",
+  "reference_sha256": "ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84",
+  "embeds_sha256": "4b0bdc74c66b6a2d56e9a749557eeabea19ad0cbd229f55070e1acee65b69dfe",
+  "probe_sha256": "e2b6d33d0e448779441cb6181479cc7328f0810b3a82bb45304d64ad89fc73f5",
+  "source_sha256": "3d825b9e5e258c4c5f42c0bb7308698fb0cffce0cc1bacc7e18bb65a036b00aa",
+  "driver_sha256": "7c2b16f5e518188e06947c46f2abd4b559415f0b6d10b4130c1d56b32b5526a6",
+  "ggml": "491312a896c1fb2b0c50d4c1bcd27a90d857a164",
+  "qualification": "repeat baseline precision arms; fixed prompt; same pinned ranges as baseline",
+  "modes": [
+    "f16",
+    "q8"
+  ],
+  "linked_llamafile_vnni": true,
+  "layers": [
+    {
+      "layer": 0,
+      "range": {
+        "start": 2586307264,
+        "end": 2619943615,
+        "sha256": "c1be84908849a1656b35e3d8fb968a6afaf424ef60ec6655b190d0591a958d74",
+        "tensors": {
+          "attn_norm": "3cc29bac43a0b2df6c316625dfa1cad791a8d0c45f26df09391dbe4a3cd6910c",
+          "attn_q": "fc215b93455a9aa83bc4893fbd029b5a4ae61bba96810b3b5979421cf186a1a5",
+          "attn_k": "e530312756cea609f9442d352ce5582e8a15af8c2caceb9f36759e6798bed99d",
+          "attn_v": "b97eb18ccd11021ebd2298adc61b9284ed86733f66c561c01de9b4bd9e0d97ac",
+          "attn_output": "1fc90a7f624721cb2fe6a37e7cd4b765a68df0ad8cd1740cf517719cd855e079",
+          "ffn_norm": "1fa7922b81c301d36c94965884b6965da22880d728dc74e8adfb1be2b4b1f6f7",
+          "ffn_gate": "f7a6bb34efc9c55b6b9ac6fce353f029159086681741eb333b520be92b0b2b33",
+          "ffn_up": "a7860356fb75b0c8afb9466513e7bda1fe209375a2b427a2afe5c058e1e53bf6",
+          "ffn_down": "57bcf97579aa8840856e406fcd53606b20582dafc023ccea38cfdc7465c0a9c6"
+        }
+      },
+      "cross_isa": {
+        "f16": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 16098,
+            "relative_l2": 1.9189752950335567e-05,
+            "norm_ratio": 0.9999997947758785
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 14078,
+            "relative_l2": 8.38349810393538e-06,
+            "norm_ratio": 0.9999999398289154
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 13963,
+            "relative_l2": 8.818184871952671e-06,
+            "norm_ratio": 0.9999999980455311
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 241113,
+            "relative_l2": 0.0005932527981039144,
+            "norm_ratio": 1.0000026244478968
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 204111,
+            "relative_l2": 0.00017896265975603676,
+            "norm_ratio": 0.9999997976409456
+          }
+        },
+        "q8": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 120900,
+            "relative_l2": 3.3718574876884816e-05,
+            "norm_ratio": 0.9999997070260385
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 94937,
+            "relative_l2": 1.472280122502505e-05,
+            "norm_ratio": 0.9999998796544042
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 92083,
+            "relative_l2": 1.2941227339886102e-05,
+            "norm_ratio": 1.0000000145210193
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 238820,
+            "relative_l2": 0.0009865308174053845,
+            "norm_ratio": 0.9999971291445066
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 202365,
+            "relative_l2": 0.0002981991018355796,
+            "norm_ratio": 0.9999998018864746
+          }
+        }
+      },
+      "output_sha256": {
+        "f16-0": "89afa65b6372e68c6b661471e06c0118887ee8dfb2cf4d50d32b2d4426162dd2",
+        "f16-2": "45ce6c318f8962c853591e15bf2f6bf82ca3dc2cb3735fc165b8b169e6c7334f",
+        "q8-0": "ede39ec7d81f932379552fd23506cf8d78e3c444715bd1424b95c57ba7be23fd",
+        "q8-2": "a948411769124420357130d55e1f08285e16bd5f69dfd1560359f5461e901d3e"
+      },
+      "runtime_q8_delta": {
+        "0": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.011450941195788801,
+            "norm_ratio": 0.9992063767286187
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.005002654260017907,
+            "norm_ratio": 0.9997449902326921
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 264187,
+            "relative_l2": 0.005085808361838088,
+            "norm_ratio": 0.9999201584342433
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 264192,
+            "relative_l2": 0.023371573341272225,
+            "norm_ratio": 1.0007680735493016
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 264191,
+            "relative_l2": 0.00793348491684103,
+            "norm_ratio": 0.999673927360776
+          }
+        },
+        "2": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.011450591921666304,
+            "norm_ratio": 0.9992062890484009
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.005002501131818707,
+            "norm_ratio": 0.9997449300735224
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 264188,
+            "relative_l2": 0.005085663088049465,
+            "norm_ratio": 0.9999201749084162
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 264192,
+            "relative_l2": 0.023375310634823575,
+            "norm_ratio": 1.0007625740395474
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 264191,
+            "relative_l2": 0.00793312124582144,
+            "norm_ratio": 0.9996739316049216
+          }
+        }
+      }
+    }
+  ],
+  "baseline_ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "baseline_receipt_sha256": "e01accb8a9a75dad13b4471ab1b1b7d48ec66f3572a051a0ed8145c116b9dec8"
+}

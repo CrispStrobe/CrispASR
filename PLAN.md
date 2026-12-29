@@ -413,6 +413,26 @@ replay still required, followed by separate value/down precision
 diagnostics if reproduced. No production change, new hosted job,
 or weights/activations redistributed.
 
+**2026-12-29 Granite 2B separate V/down precision and VNNI root cause.**
+[Receipt](docs/validation/granite5-vnni-q8-sgemm-20261229.md):
+with the application's actual llamafile kernel configuration, the
+streamed 40-block Q4_K/runtime-Q8 VNNI result reproduces all 100,353
+archived failed logits bit-for-bit (norm 1.012655539132261).
+The earlier standalone control had llamafile disabled. With only the
+VNNI plain-Q8 SGEMM bypassed, all 63,406,080 default-Q8 stage values and
+the entire head match AVX2 exactly (norm 1.0057516862894629);
+40/40 fallback markers and 80/80 exact residual-state hashes. Separate
+V-only/down-only conversion does not support a simple cheap F16
+safeguard. The actual Granite CPU-only opt-in graph hint reproduces the
+interposer through all 40 layers and full head, not a default or a
+relaxation of the gate. Retain the full-model matched
+native stage/public API/token and text gate before defaults. Compare
+prefill and decode latency with the targeted fallback. First-block
+packed V+down makes both ISA outputs identical but matches the failing
+VNNI path, not the fallback; despite promising AVX2 timing, do not
+enable it without full-depth accuracy and throughput qualification. No shared TTS default changes,
+no weights redistributed or new hosted job.
+
 **2026-12-29 TurboCTC CPU depthwise follow-up (diagnostic).** The existing
 channels-first direct ggml depthwise path matches an independent numeric
 reference in 120 shape/thread cases and runs 6.7–28.8x faster in isolated

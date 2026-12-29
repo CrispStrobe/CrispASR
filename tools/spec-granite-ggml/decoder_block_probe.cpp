@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Test-only, one real Granite 2B decoder block; never a model acceptance gate.
 #include "core/granite_llm.h"
+#include "core/granite_q8_policy.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
@@ -10,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -63,7 +65,8 @@ ggml_backend_buffer_type_t repack(ggml_backend_t cpu) {
             return *bs;
     throw std::runtime_error("CPU_REPACK unavailable");
 }
-void run(const fs::path& weights, const fs::path& input, const fs::path& out, bool first, bool q8) {
+void run(const fs::path& weights, const fs::path& input, const fs::path& out, bool first, bool value_q8, bool down_q8,
+         bool pack_q8, int repeats) {
     Backend cpu{ggml_backend_cpu_init()};
     require(cpu.p != nullptr, "CPU initialization");
     ggml_backend_cpu_set_n_threads(cpu.p, 4);
@@ -88,8 +91,10 @@ void run(const fs::path& weights, const fs::path& input, const fs::path& out, bo
     };
     std::vector<Weight> w;
     auto make = [&](const char* name, ggml_type type, int k, int n) {
-        const auto final_type = q8 && type == GGML_TYPE_F16 ? GGML_TYPE_Q8_0 : type;
-        auto ctx = type == GGML_TYPE_Q4_K ? pc.p : wc.p;
+        const bool quantize =
+            (value_q8 && std::strcmp(name, "attn_v") == 0) || (down_q8 && std::strcmp(name, "ffn_down") == 0);
+        const auto final_type = quantize && type == GGML_TYPE_F16 ? GGML_TYPE_Q8_0 : type;
+        auto ctx = type == GGML_TYPE_Q4_K || (pack_q8 && final_type == GGML_TYPE_Q8_0) ? pc.p : wc.p;
         auto* t = n == 1 ? ggml_new_tensor_1d(ctx, final_type, k) : ggml_new_tensor_2d(ctx, final_type, k, n);
         w.push_back({name, type, t});
         return t;
@@ -111,7 +116,7 @@ void run(const fs::path& weights, const fs::path& input, const fs::path& out, bo
     ggml_backend_buffer_set_usage(packed.p, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     for (auto& i : w) {
         auto* t = i.t;
-        if (i.original == GGML_TYPE_Q4_K)
+        if (i.original == GGML_TYPE_Q4_K || (pack_q8 && t->type == GGML_TYPE_Q8_0))
             require(t->extra != nullptr, "missing repack kernel");
         auto raw =
             read<uint8_t>(weights / (std::string(i.name) + ".bin"), ggml_row_size(i.original, t->ne[0]) * t->ne[1]);
@@ -156,6 +161,11 @@ void run(const fs::path& weights, const fs::path& input, const fs::path& out, bo
     for (auto& stage : stages)
         ggml_set_output(stage.second);
     ggml_build_forward_expand(graph, result);
+    if (core_granite_q8::enabled(std::getenv("CRISPASR_GRANITE_LLM_Q8_SGEMM_FALLBACK"), true)) {
+        const int marked = core_granite_q8::mark_stable_q8_matmuls(graph);
+        require(marked == int(value_q8) + int(down_q8), "wrong Q8 hint count");
+        std::fprintf(stderr, "GRANITE_DIAG_Q8_HINTS %d\n", marked);
+    }
     Buffer work{ggml_backend_alloc_ctx_tensors(c.p, cpu.p)};
     require(work.p != nullptr, "graph allocation");
     auto embeds = read<float>(input, D * T);
@@ -172,11 +182,35 @@ void run(const fs::path& weights, const fs::path& input, const fs::path& out, bo
     require(ggml_backend_graph_compute(cpu.p, graph) == GGML_STATUS_SUCCESS, "graph compute");
     for (auto& stage : stages)
         save(out / (std::string(stage.first) + ".f32"), stage.second);
+    if (repeats > 0) {
+        // Warm resident graph only: no range I/O, allocation, conversion or
+        // repack in the timed interval. The cache writes are idempotent.
+        require(ggml_backend_graph_compute(cpu.p, graph) == GGML_STATUS_SUCCESS, "warm graph");
+        std::vector<double> elapsed;
+        for (int j = 0; j < repeats; ++j) {
+            auto start = std::chrono::steady_clock::now();
+            require(ggml_backend_graph_compute(cpu.p, graph) == GGML_STATUS_SUCCESS, "timed graph");
+            elapsed.push_back(
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        // Do not report a latency from a changed post-timing output.
+        for (auto& stage : stages) {
+            auto* t = stage.second;
+            auto before = read<float>(out / (std::string(stage.first) + ".f32"), ggml_nelements(t));
+            std::vector<float> after(ggml_nelements(t));
+            ggml_backend_tensor_get(t, after.data(), 0, ggml_nbytes(t));
+            require(std::memcmp(before.data(), after.data(), ggml_nbytes(t)) == 0, "timed output differs");
+        }
+        std::ofstream timing(out / "timing-ms.txt");
+        for (double ms : elapsed)
+            timing << ms << '\n';
+        require(bool(timing.flush()), "write timings");
+    }
 }
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 7)
+    if (argc != 7 && argc != 8)
         return 2;
     try {
 #if defined(__x86_64__) && !defined(_MSC_VER)
@@ -184,8 +218,14 @@ int main(int argc, char** argv) {
 #else
         require(false, "x86 dispatch probe requires x86-64");
 #endif
-        require(std::string(argv[2]) == "q8" || std::string(argv[2]) == "f16", "matrix mode");
-        run(argv[3], argv[4], argv[5], std::string(argv[6]) == "first", std::string(argv[2]) == "q8");
+        const std::string mode = argv[2];
+        require(mode == "q8" || mode == "f16" || mode == "v-q8" || mode == "down-q8" || mode == "q8-packed",
+                "matrix mode");
+        const int repeats = argc == 8 ? std::stoi(argv[7]) : 0;
+        require(repeats >= 0 && repeats <= 30, "invalid repeat count");
+        const bool pack_q8 = mode == "q8-packed";
+        run(argv[3], argv[4], argv[5], std::string(argv[6]) == "first", mode == "q8" || mode == "v-q8" || pack_q8,
+            mode == "q8" || mode == "down-q8" || pack_q8, pack_q8, repeats);
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());

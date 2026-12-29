@@ -22,6 +22,7 @@
 #include "core/cpu_ops.h"
 #include "core/fft.h"
 #include "core/granite_llm.h"
+#include "core/granite_q8_policy.h"
 #include "core/mel.h"
 #include "core/qformer.h"
 #include "ggml.h"
@@ -292,6 +293,9 @@ struct granite_speech_context {
     ggml_tensor* kv_v = nullptr;
 
     int n_threads = 4;
+    // Explicit provisional CPU policy; capture the option at model load so
+    // cached decoding graphs never disagree with newly built graphs.
+    bool stable_q8_sgemm = false;
 
     // Cached bucketed LLM-decode graph: fixed KV read extent (dec_bucket_len)
     // keeps topology shape-stable across steps for CUDA-graph capture. nullptr
@@ -763,6 +767,10 @@ extern "C" struct granite_speech_context* granite_speech_init_from_file(const ch
         core_cpu_backend::set_n_threads(ctx->backend_cpu, ctx->n_threads);
     if (core_cpu_backend::is_cpu(ctx->backend))
         core_cpu_backend::set_n_threads(ctx->backend, ctx->n_threads);
+    ctx->stable_q8_sgemm = core_granite_q8::enabled(std::getenv("CRISPASR_GRANITE_LLM_Q8_SGEMM_FALLBACK"),
+                                                    core_cpu_backend::is_cpu(ctx->backend));
+    if (ctx->stable_q8_sgemm && params.verbosity >= 1)
+        fprintf(stderr, "granite_speech: opt-in AVX512 Q8 SGEMM fallback\n");
 
     if (!granite_speech_load_model(ctx->model, path, ctx->backend, ctx->backend_cpu)) {
         granite_speech_free(ctx); // frees the backends this ctx already owns
@@ -2289,6 +2297,8 @@ static ggml_cgraph* granite_build_llm_kv(granite_speech_context* ctx, int n_past
 
     ggml_set_name(cur, "logits");
     ggml_build_forward_expand(gf, cur);
+    if (ctx->stable_q8_sgemm)
+        core_granite_q8::mark_stable_q8_matmuls(gf);
     ggml_free(ctx0);
     return gf;
 }
@@ -2549,6 +2559,8 @@ static ggml_cgraph* granite_build_bucket_decode(granite_speech_context* ctx, int
     cur = ggml_scale(ctx0, cur, 1.0f / hp.logits_scaling);
     ggml_set_name(cur, "logits");
     ggml_build_forward_expand(gf, cur);
+    if (ctx->stable_q8_sgemm)
+        core_granite_q8::mark_stable_q8_matmuls(gf);
 
     ctx->cached_dec_gf = gf;
     ctx->cached_dec_bucket = bucket_len;
@@ -2694,6 +2706,8 @@ static ggml_cgraph* granite_build_argmax_decode(granite_speech_context* ctx, int
     ggml_tensor* am = ggml_argmax(ctx0, cur);
     ggml_set_name(am, "argmax");
     ggml_build_forward_expand(gf, am);
+    if (ctx->stable_q8_sgemm)
+        core_granite_q8::mark_stable_q8_matmuls(gf);
 
     ctx->cached_argmax_gf = gf;
     return gf;

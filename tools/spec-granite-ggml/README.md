@@ -160,3 +160,47 @@ See the [streamed decoder receipt](../../docs/validation/granite5-streamed-decod
 for provenance and restrictions. Streaming isolates the decoder's prompt
 arithmetic; it does not qualify audio, greedy decode, the full model
 loader/scheduler or another worker. No acceptance gate is relaxed.
+
+### Reproduce the actual VNNI plain-Q8 discrepancy
+
+See the [failure reproduction and opt-in policy receipt](../../docs/validation/granite5-vnni-q8-sgemm-20261229.md).
+Use a dispatched baseline AVX2 Release build with **llamafile explicitly
+enabled**; `GGML_NATIVE=OFF GGML_AVX2=ON GGML_AVX512=OFF
+GGML_AVX512_VBMI=OFF GGML_AVX512_VNNI=OFF` are CMake options (pass
+each with `-D`). Use the patched ggml gitlink, or an explicitly selected
+committed alternate tree with `-DGGML_SOURCE=...`.
+
+```sh
+cmake -S "$PORT" -B policy-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_AVX512=OFF \
+  -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_LLAMAFILE=ON
+cmake --build policy-build --target spec-granite-decoder-block-probe \
+  spec-granite-decoder-head-probe spec-granite-decoder-block-bench -j2
+python "$PORT/granite5_decoder_ab.py" \
+  --probe policy-build/spec-granite-decoder-block-probe \
+  --header "$SCRATCH/q4-header.bin" --reference "$SCRATCH/ref.gguf" \
+  --replay-baseline docs/validation/granite5-streamed-decoder-20261229.json \
+  --allow-ggml-change --expect-llamafile on --policy-hint \
+  --output "$SCRATCH/policy.json" --retain-final-state "$SCRATCH/policy-states"
+python "$PORT/granite5_head_ab.py" \
+  --probe policy-build/spec-granite-decoder-head-probe \
+  --header "$SCRATCH/q4-header.bin" --reference "$SCRATCH/ref.gguf" \
+  --decoder-receipt "$SCRATCH/policy.json" --states "$SCRATCH/policy-states" \
+  --weights "$SCRATCH/head" --expect-llamafile on --output "$SCRATCH/policy-head.json"
+python "$PORT/granite5_packed_ab.py" \
+  --probe policy-build/spec-granite-decoder-block-bench \
+  --header "$SCRATCH/q4-header.bin" --reference "$SCRATCH/ref.gguf" \
+  --baseline "$SCRATCH/policy.json" --output "$SCRATCH/packed-timing.json"
+```
+
+Omit `--policy-hint` for the actual no-hint control. On Linux x86-64
+with llamafile enabled the manual linker-wrapped target
+`spec-granite-decoder-sgemm-q8-fallback-probe` independently tests the
+same fallback without the hint. Only use it without `--policy-hint`.
+The runner checks actual linked symbols and exact model/range identities.
+For alternate ggml trees pass `--ggml-source` to the decoder runner.
+The separate V/down arms require an identical pinned baseline and
+`--split-precision BASELINE_RECEIPT` instead of `--replay-baseline`;
+run with llamafile off to reproduce the split receipt. Optionally compare
+the verified original failure archive using the head runner's
+`--hosted-failure-zip` (local only). No acceptance gate is relaxed.
