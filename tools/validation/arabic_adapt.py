@@ -10,6 +10,7 @@ WORKER = None
 MIXED = None
 BALANCED = False
 DIAGNOSE = False
+PROTECT = False
 CLASSICAL = None
 TEXT = None
 BOOKS = {
@@ -156,7 +157,7 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None, protection=None):
     import copy
     import torch
     from torch.nn import functional as F
@@ -170,6 +171,8 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
         if training and sampling is not None:
             boundary = sampling['modern_pool']
             order = mixed.balanced_order(order, boundary, counts)
+            if protection is not None and any((i >= boundary) != (j % 2) for j, i in enumerate(order)):
+                raise ValueError('Expected interleaved modern and classical contexts')
             sampling['epochs'].append(dict(modern=sum(i < boundary for i in order),
                                            classical=sum(i >= boundary for i in order),
                                            modern_range=[min(counts[:boundary]), max(counts[:boundary])],
@@ -185,13 +188,25 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
     for epoch in range(5):
         if epoch:
             model.train()
+            if protection is not None:
+                exposure = dict(supplied=0, protected=0)
+                protection['epochs'].append(exposure)
             for x, y in batches(train, True):
                 optimizer.zero_grad()
                 logits = model(x)
-                ce = F.cross_entropy(logits.transpose(1, 2), y)
-                # Retain pilot behavior where the publisher supplied no vowel label.
-                unknown = (y == -100) & (x > 1)
                 prior = teacher(x).softmax(-1)
+                if protection is not None:
+                    # Balanced batches alternate modern and classical, starting with modern.
+                    exposure['supplied'] += int((y[::2] > 0).sum())
+                    for i in range(0, len(x), 2):
+                        slots = mixed.protected_slots(x[i].tolist(), y[i].tolist(), prior[i, :, 0].tolist(),
+                                                      protection['threshold'])
+                        if slots:
+                            y[i, slots] = -100
+                            exposure['protected'] += len(slots)
+                ce = F.cross_entropy(logits.transpose(1, 2), y)
+                # Retain pilot behavior on unsupervised Arabic positions.
+                unknown = (y == -100) & (x > 1)
                 kl = F.kl_div(logits.log_softmax(-1), prior, reduction='none').sum(-1)
                 loss = ce + 0.6 * (kl * unknown).sum() / unknown.sum().clamp_min(1)
                 loss.backward()
@@ -306,10 +321,13 @@ def main():
         report['replay'] = dict(train=len(replay), dev=len(classical_dev), sources=mixed.SOURCES)
     if BALANCED:
         report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
-    if DIAGNOSE:
+    if PROTECT:
+        report['protection'] = dict(threshold=0.8, epochs=[])
+    if DIAGNOSE or PROTECT:
         report['changes'] = []
         report['labels'] = codec.LABELS
-    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'), report.get('changes'))
+    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'),
+                            report.get('changes'), report.get('protection'))
     selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
     report['selected'] = selected
     if DIAGNOSE:

@@ -4,16 +4,27 @@ from collections import Counter
 from pathlib import Path
 
 from verify_arabic_mixed import check, read
+from arabic_mixed import choose
 
 
 def verify(report, balanced):
     for field in ('books', 'inputs', 'rows', 'torch', 'pilot_sha256', 'replay', 'sampling',
-                  'dev_total', 'history', 'selected'):
+                  'dev_total'):
         check(report[field] == balanced[field], 'Different balanced run '+field)
     pilot = balanced['history'][0]
+    history = report['history']
+    if 'protection' in report:
+        check(len(history) == 5 and history[0] == pilot, 'Different pilot')
+        check(report['protection']['threshold'] == 0.8, 'Different protection threshold')
+        epochs = report['protection']['epochs']
+        check(len(epochs) == 4 and all(0 < e['protected'] < e['supplied'] for e in epochs), 'Invalid protection')
+        check(report['selected'] == choose(history), 'Wrong checkpoint')
+    else:
+        check(history == balanced['history'] and report['selected'] == balanced['selected'],
+              'Different balanced trajectory')
     kinds = {'internal_mark', 'internal_blank', 'final_mark', 'final_blank'}
     baseline = None
-    for row, changes in zip(balanced['history'][1:], report['changes'], strict=True):
+    for row, changes in zip(history[1:], report['changes'], strict=True):
         words = Counter(changes['words'])
         check(sum(words.values()) == pilot['words'], 'Word count')
         check(words['kept'] + words['loss'] == pilot['classical'], 'Pilot exact')

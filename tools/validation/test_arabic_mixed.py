@@ -106,6 +106,15 @@ class MixedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mixed.diagnose([(ids, gold, old)], [(ids, gold, new[:-1])])
 
+    def test_confident_blanks_only_on_internal_modern_targets(self):
+        ids = [2, 3, 1, 4, 5, 6, 7, 8, 0, 0]
+        gold = [1, 1, -100, 2, -100, 4, 0, 3, -100, -100]
+        confidence = [.8, .9, .9, .79, .9, .95, .9, .9, .9, .9]
+        self.assertEqual(mixed.protected_slots(ids, gold, confidence, .8), [0, 5])
+        self.assertEqual(mixed.protected_slots([2], [1], [1.0], .8), [])
+        with self.assertRaises(ValueError):
+            mixed.protected_slots(ids, gold, [], .8)
+
     def test_paired_diagnostic_reproduces_balanced_run(self):
         from pathlib import Path
         from verify_arabic_diagnostic import read, verify
@@ -116,3 +125,18 @@ class MixedTests(unittest.TestCase):
         receipt['changes'][0]['groups']['loss']['internal_blank'] -= 1
         with self.assertRaisesRegex(ValueError, 'Group count'):
             verify(receipt, balanced)
+
+    def test_protected_training_preserves_sampler_and_selection(self):
+        from pathlib import Path
+        from verify_arabic_diagnostic import verify as diagnostic
+        from verify_arabic_mixed import read, verify, verify_sampling
+        docs = Path(__file__).resolve().parents[2]/'docs/validation'
+        report = read(docs/'arabic-protected-adapt-20261229.json')
+        balanced = read(docs/'arabic-balanced-adapt-20261229.json')
+        verify(report, None, read(docs/'arabic-prose-adapt-20261229.json'),
+               read(docs/'arabic-prose-classical-20261229.json'))
+        verify_sampling(report, read(docs/'arabic-mixed-adapt-20261229.json'))
+        diagnostic(report, balanced)
+        report['protection']['epochs'][0]['protected'] = 0
+        with self.assertRaisesRegex(ValueError, 'Invalid protection'):
+            diagnostic(report, balanced)

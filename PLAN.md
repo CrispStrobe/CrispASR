@@ -1,6 +1,6 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- [Balanced Arabic Q8 trial](docs/validation/arabic-prose-trial.md#balanced-continuation) cut the smallest classical development loss to 42 words. No epoch qualified. Keep the pilot and private modern-only trial separate. Next, measure which word positions lose exact matches on development data before changing training again.
+- [Internal blank protection](docs/validation/arabic-prose-trial.md#internal-blank-protection) reduced the smallest classical development loss from 42 to 33 words. The pilot remains selected. Review a sample of blank disagreements against editorial conventions before further tuning. Keep the modern-only candidate private.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
   additional prompts. Keep the selector experimental. Require separate

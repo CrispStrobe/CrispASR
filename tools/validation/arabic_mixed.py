@@ -162,3 +162,11 @@ def diagnose(baseline, trial):
             if outcome in groups:
                 groups[outcome]['+'.join(sorted(changed))] += 1
     return dict(words=outcomes, groups=groups, positions=positions, transitions=transitions)
+
+
+def protected_slots(ids, targets, blank_probs, threshold):
+    """Only supplied modern labels strictly inside a word are eligible."""
+    if len(ids) != len(targets) or len(ids) != len(blank_probs):
+        raise ValueError('Unaligned teacher predictions')
+    return [i for i in range(len(ids)-1) if ids[i] > 1 and ids[i+1] > 1
+            and targets[i] > 0 and blank_probs[i] >= threshold]

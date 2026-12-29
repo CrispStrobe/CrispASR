@@ -133,7 +133,7 @@ The unchanged rule selected epoch zero. The exported bytes matched the pilot. On
 
 ## Classical development diagnostic
 
-Version 8 replays version 7 with the same inputs and training budget. It skips native compilation, export and held-out inference. It compares each epoch directly with the original pilot on al-Kāfī development windows. Use the version 7 pack command with `--diagnose` in place of `--balanced`. The downloaded payload matched SHA-256 `c102c5dede68179a4dd65e1139a533d7a50720a2399da415d5b6e55945f609c7`.
+For the byte-identical version 8 script use CrispASR commit `59f74e10afad875a8ced1527f8712b262b51e109`. Version 8 replays version 7 with the same inputs and training budget. It skips native compilation, export and held-out inference. It compares each epoch directly with the original pilot on al-Kāfī development windows. Use the version 7 pack command with `--diagnose` in place of `--balanced`. The downloaded payload matched SHA-256 `c102c5dede68179a4dd65e1139a533d7a50720a2399da415d5b6e55945f609c7`.
 
 A loss changes a previously exact word to an inexact reading. A fix does the reverse. Each changed word appears once under the combination of affected positions in `groups`. A final position is the last Arabic letter of a word. Blank means the edition supplied no mark in that slot of an otherwise marked word. It does not establish that a predicted vowel is linguistically incorrect.
 
@@ -149,3 +149,22 @@ The [diagnostic receipt](arabic-balanced-diagnostic-20261229.json) reproduces th
 | 4 | 176 | 263 | +80 | +24 | −166 | +1 |
 
 At epoch one, 73 exact losses and one fix involved internal blanks alone. All other categories combined gained 30 exact words, for a net loss of 42. The most common inserted marks at internal blanks in lost words were fatḥa (43 letters), kasra (17) and fatḥatan (15). The direction persisted at epoch four, with 117 losses and one fix from internal blanks alone. This suggests testing protection of blank predictions during training. It does not resolve whether each added mark is appropriate for speech.
+
+## Internal blank protection
+
+Version 9 starts from version 7's pilot and keeps its sampler, budget, development panels and selection rule. Only modern training labels are eligible for the new treatment. When the frozen pilot gives a blank probability of at least 0.8 on an internal letter with a supplied mark, that position switches from the supervised loss to the existing distribution-matching penalty. The threshold is an experimental choice. Endings and all classical supervision are unchanged. The protection counts include repeated presentations of the same training context.
+
+Pack with `--protect` using version 7 inputs. The downloaded payload matched SHA-256 `22b8766cbd0cb202c2a10ecdb5e185966c58ad96fd075bca77d690d0134f2b81`. Run the mixed verifier on the private output directory and the diagnostic verifier on its `adapt.json`.
+
+The [version 9 receipt](arabic-protected-adapt-20261229.json) records 5,190 protected positions among 480,332 supplied modern training labels (1.08%). All four epochs improved modern development counts. None retained the pilot's 5,721 exact classical words.
+
+| Epoch | Defoe supplied / 50,795 | al-Kāfī exact / 7,258 | Exact fixes | Exact losses | Net internal blanks |
+|---|---:|---:|---:|---:|---:|
+| 1 | 43,457 | 5,685 | 121 | 157 | −38 |
+| 2 | 43,827 | 5,688 | 142 | 175 | −48 |
+| 3 | 44,001 | 5,687 | 152 | 186 | −52 |
+| 4 | 44,139 | 5,685 | 167 | 203 | −53 |
+
+The smallest deficit fell from 42 to 33 exact words. At epoch two protection recovered 24 exact words relative to the balanced run at the same epoch, at a cost of 427 modern marks. Relative to the pilot, the protected run matched 927 additional modern marks and 54 additional supplied classical marks. It lost 48 internal blank matches and one final blank match. Whole words still fell short because those changes occurred in different words.
+
+The verifier confirmed that epoch zero won and the GGUF was byte-identical to the pilot. No trained epoch received native held-out evaluation. These single-seed development results support reviewing blank disagreements against the edition and intended speech reading before further tuning. Keep the existing selection criterion and published defaults.
