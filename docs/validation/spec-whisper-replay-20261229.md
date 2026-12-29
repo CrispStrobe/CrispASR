@@ -30,6 +30,8 @@ and prefill (recorded separately), not an end-to-end speedup.
 
 ## Important timestamp limitation
 
+**Follow-up:** [Actual legacy token timestamp postprocessing](spec-whisper-timestamps-20261229.md) passed 240/240 default comparisons; zero-threshold stress exposed 40 German differences (up to 30 ms). Full multi-window/word/DTW qualification remains open. The original auxiliary observations below are retained.
+
 40/480 cases (20 per ISA ceiling, all German, timestamps without prior prompt)
 differ in **auxiliary** timestamp ID at token index 7, selected text ID 390.
 Scalar tid 50554, replay tid 50548; timestamp mass is below 0.0008 on both,

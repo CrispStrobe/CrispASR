@@ -35,4 +35,10 @@ prefix-dependent logit filters. The replay bounds its known oracle length;
 full window retry/seek logic, token/word timings, language autodetection,
 grammar, callbacks, beam/sampling and end-to-end speed are unqualified.
 Auxiliary timestamp differences are explicitly retained as diagnostics, not
-hidden by the selected-token gate. See the [actual CPU receipt](../../docs/validation/spec-whisper-replay-20261229.md).
+hidden by the selected-token gate. The updated probe also reconstructs the
+ordinary single-window segments and invokes the real legacy timestamp/energy
+postprocessor at default thresholds and at zero thresholds (stress only).
+The runner requires a complete timestamp matrix and exits nonzero on any
+default postprocessed token-time difference, retaining the receipt; stress
+differences are recorded separately. This does not claim full API, DTW,
+word grouping, multi-window or alternate-threshold parity. See the [actual CPU receipt](../../docs/validation/spec-whisper-replay-20261229.md).

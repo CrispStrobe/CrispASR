@@ -32,9 +32,11 @@ def sha(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def parse(log, level):
+def parse(log, level, require_timestamps=False):
     expected = set(itertools.product(MODES, DRAFTS, KS))
     oracle, results, flags, encode, aux_rows = {}, {}, [], [], {}
+    timed, time_diffs = {}, {}
+    time_expected = {(*key, stress) for key in expected if key[0].startswith("timestamps") for stress in (0, 1)}
     for line in log.splitlines():
         if line.startswith('ISA_LEVEL\t'):
             flags.append(int(line.split('\t')[1]))
@@ -65,6 +67,33 @@ def parse(log, level):
                 raise ValueError('duplicate auxiliary timestamp evidence')
             diffs.append(dict(row=row, token=token, scalar_tid=a, replay_tid=b,
                               scalar_pt=ap, replay_pt=bp, scalar_ptsum=asum, replay_ptsum=bsum))
+        elif line.startswith('TS_DIFF\t'):
+            _, mode, draft, k, stress, segment, token, tid, a0, a1, b0, b1 = line.split('\t')
+            key = mode, draft, int(k), int(stress)
+            segment, token, tid, a0, a1, b0, b1 = map(int, (segment, token, tid, a0, a1, b0, b1))
+            if (key not in time_expected or key in timed or key[:3] not in results or
+                min(segment, token, tid, a0, b0) < 0 or a1 < a0 or b1 < b0 or (a0, a1) == (b0, b1)):
+                raise ValueError('invalid token time difference')
+            rows = time_diffs.setdefault(key, [])
+            if any((x['segment'], x['token']) == (segment, token) for x in rows):
+                raise ValueError('duplicate token time difference')
+            rows.append(dict(segment=segment, token=token, id=tid, scalar=[a0,a1], replay=[b0,b1]))
+        elif line.startswith('TS_POST\t'):
+            _, mode, draft, k, stress, segments, tokens, diff, delta, pt, ptsum = line.split('\t')
+            key = mode, draft, int(k), int(stress)
+            segments, tokens, diff, delta = map(int, (segments, tokens, diff, delta))
+            pt, ptsum = map(float, (pt, ptsum))
+            rows = time_diffs.get(key, [])
+            observed_delta = max((abs(a-b) for d in rows for a,b in zip(d['scalar'],d['replay'])), default=0)
+            if (key not in time_expected or key in timed or key[:3] not in results or
+                not 1 <= segments <= tokens <= results[key[:3]]['result_len'] or not 0 <= diff <= tokens or
+                diff != len(rows) or delta != observed_delta or any(d['segment'] >= segments or d['token'] >= tokens for d in rows) or
+                not math.isclose(pt, 0.0 if key[-1] else 0.01, abs_tol=1e-8) or
+                not math.isclose(ptsum, 0.0 if key[-1] else 0.01, abs_tol=1e-8)):
+                raise ValueError('invalid timestamp postprocess record')
+            timed[key] = dict(stress=bool(key[-1]), threshold_pt=pt, threshold_ptsum=ptsum,
+                              segments=segments, tokens=tokens, differences=diff, max_delta_centiseconds=delta,
+                              details=rows, exact=diff == 0)
         elif line.startswith('SPEC_WHISPER\t'):
             fields = line.split('\t')
             if len(fields) != 18:
@@ -98,7 +127,18 @@ def parse(log, level):
         bounds = {(r['tokens'], r['seek_delta'], r['result_len']) for r in results.values() if r['mode'] == mode}
         if len(bounds) != 1:
             raise ValueError('inconsistent segment boundary')
-    return dict(encode_ms=encode[0], oracle=oracle, cases=list(results.values()))
+    if (require_timestamps or timed or time_diffs) and set(timed) != time_expected:
+        raise ValueError('incomplete timestamp postprocess matrix')
+    if timed:
+        for key, row in timed.items():
+            results[key[:3]].setdefault('timestamp_postprocess', []).append(row)
+        for mode in ('timestamps', 'timestamps+prompt'):
+            # Segment/token counts may not depend on draft, K or thresholds.
+            if len({(v['segments'], v['tokens']) for key, v in timed.items() if key[0] == mode}) != 1:
+                raise ValueError('inconsistent postprocessed segment/token count')
+    return dict(encode_ms=encode[0], oracle=oracle, cases=list(results.values()),
+                timestamp_postprocess_complete=bool(timed),
+                timestamp_default_exact=all(v['exact'] for k,v in timed.items() if k[-1] == 0) if timed else None)
 
 
 def pcm(wav, path):
@@ -162,11 +202,14 @@ def main():
             log.write_text(proc.stdout + '\n' + proc.stderr)
             if proc.returncode:
                 raise RuntimeError(f'{key} native probe failed ({proc.returncode}): {proc.stderr[-500:]}')
-            report['rows'][key] = parse(proc.stdout, level)
+            report['rows'][key] = parse(proc.stdout, level, require_timestamps=True)
             save()
             print(key, len(report['rows'][key]['cases']), 'native cases exact', flush=True)
     report['complete'] = True
+    report['timestamp_default_exact'] = all(r['timestamp_default_exact'] for r in report['rows'].values())
     save()
+    if not report['timestamp_default_exact']:
+        raise ValueError('default token timestamp parity failed; receipt retained')
 
 
 if __name__ == '__main__':

@@ -43,6 +43,42 @@ class TestReceipt(unittest.TestCase):
             with self.subTest(index=index, value=value), self.assertRaises(ValueError):
                 parse('\n'.join(rows), 0)
 
+    def timestamp_fixture(self):
+        rows = []
+        for line in fixture():
+            rows.append(line)
+            fields = line.split('\t')
+            if fields[0] == 'SPEC_WHISPER' and fields[1].startswith('timestamps'):
+                mode, draft, k = fields[1:4]
+                for stress in (0, 1):
+                    threshold = 0 if stress else 0.01
+                    rows.append(f'TS_POST\t{mode}\t{draft}\t{k}\t{stress}\t1\t4\t0\t0\t{threshold}\t{threshold}')
+        return rows
+
+    def test_timestamp_matrix_and_negative_controls(self):
+        rows = self.timestamp_fixture()
+        report = parse('\n'.join(rows), 0, require_timestamps=True)
+        self.assertTrue(report['timestamp_default_exact'])
+        for bad in (rows[:-1], rows + [rows[-1]], fixture()):
+            with self.assertRaises(ValueError):
+                parse('\n'.join(bad), 0, require_timestamps=True)
+        fields = rows[-1].split('\t')
+        for index, value in ((6, '0'), (7, '1'), (8, '1'), (9, '0.01')):
+            changed = fields.copy(); changed[index] = value
+            with self.assertRaises(ValueError):
+                parse('\n'.join(rows[:-1] + ['\t'.join(changed)]), 0, require_timestamps=True)
+
+    def test_default_timestamp_difference_retained(self):
+        rows = self.timestamp_fixture()
+        index = next(i for i, row in enumerate(rows) if row.startswith('TS_POST\t') and row.split('\t')[4] == '0')
+        fields = rows[index].split('\t')
+        fields[7:9] = ['1', '3']
+        diff = '\t'.join(['TS_DIFF', *fields[1:5], '0', '1', '4', '10', '20', '13', '20'])
+        rows[index:index+1] = [diff, '\t'.join(fields)]
+        result = parse('\n'.join(rows), 0, require_timestamps=True)
+        self.assertFalse(result['timestamp_default_exact'])
+        self.assertEqual(next(c for c in result['cases'] if 'timestamp_postprocess' in c)['timestamp_postprocess'][0]['max_delta_centiseconds'], 3)
+
     def test_reject_unexpected_oracle(self):
         rows = fixture()
         rows[2] = rows[2].replace('ORACLE\ttext\t', 'ORACLE\tunknown\t')

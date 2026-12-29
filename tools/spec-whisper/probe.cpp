@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <tuple>
 
 namespace {
 using core_spec_decode::Tokens;
@@ -182,6 +183,99 @@ Result run(whisper_context& ctx, whisper_state& st, const Tokens& prompt, const 
     return r;
 }
 
+// Rebuild the ordinary timestamp-only single-window segments, then call the
+// real legacy timestamp postprocessor (including signal-energy/VAD). This
+// does not exercise whisper_full retry, prompt carryover, callbacks or DTW.
+using TimedToken = std::tuple<int, int64_t, int64_t>;
+struct TimedSegment {
+    int64_t t0, t1;
+    std::string text;
+    std::vector<TimedToken> tokens;
+};
+std::vector<TimedSegment> timestamp_segments(whisper_context& ctx, whisper_state& st, const Window& w,
+                                             int seek_end, float pt, float ptsum) {
+    st.result_all.clear();
+    st.t_beg = st.t_last = 0;
+    st.tid_last = 0;
+    require(w.result_len > 0 && size_t(w.result_len) <= w.history.size(), "bad committed window length");
+    const auto bound = [&](int64_t t) { return std::clamp<int64_t>(t, 0, seek_end); };
+    const auto& tokens = w.history;
+    const auto beg = whisper_token_beg(&ctx);
+    int i0 = 0;
+    int64_t t0 = 2 * (tokens.front().tid - beg);
+    std::string text;
+    const auto emit = [&](int last, int64_t end) {
+        if (text.empty()) return;
+        const auto start = bound(t0);
+        st.result_all.push_back({start, std::max(start, bound(end)), text, 0.0f,
+                                 {tokens.begin() + i0, tokens.begin() + last + 1}, false, {}});
+        auto& seg = st.result_all.back();
+        whisper_exp_compute_token_level_timestamps(ctx, st, int(st.result_all.size()) - 1, pt, ptsum);
+        for (auto& t : seg.tokens) {
+            if (t.t0 >= 0) t.t0 = std::clamp(t.t0, seg.t0, seg.t1);
+            if (t.t1 >= 0) t.t1 = std::clamp(t.t1, seg.t0, seg.t1);
+            if (t.t0 >= 0 && t.t1 >= 0) t.t1 = std::max(t.t0, t.t1);
+        }
+        text.clear();
+    };
+    for (int i = 0; i < w.result_len; ++i) {
+        if (tokens[i].id < whisper_token_eot(&ctx)) text += whisper_token_to_str(&ctx, tokens[i].id);
+        if (tokens[i].id > beg && ctx.vocab.is_timestamp(tokens[i].id)) {
+            const int64_t end = 2 * (tokens[i].tid - beg);
+            emit(i, end);
+            t0 = end;
+            while (i + 1 < w.result_len && tokens[i + 1].id > beg && ctx.vocab.is_timestamp(tokens[i + 1].id)) {
+                ++i;
+                t0 = 2 * (tokens[i].tid - beg);
+            }
+            i0 = i + 1;
+        }
+    }
+    emit(w.result_len - 1, w.seek_delta);
+    std::vector<TimedSegment> out;
+    for (const auto& seg : st.result_all) {
+        TimedSegment ts{seg.t0, seg.t1, seg.text, {}};
+        for (const auto& t : seg.tokens) {
+            require(t.t0 >= seg.t0 && t.t1 >= t.t0 && t.t1 <= seg.t1, "unresolved or out-of-bounds token timestamp");
+            ts.tokens.emplace_back(t.id, t.t0, t.t1);
+        }
+        require(!ts.tokens.empty(), "empty timed segment");
+        out.push_back(std::move(ts));
+    }
+    st.result_all.clear();
+    require(!out.empty(), "no timed segments");
+    return out;
+}
+void report_timestamps(whisper_context& ctx, whisper_state& st, const whisper_full_params& p, int seek_end,
+                       const std::string& mode, const char* draft, int k, const Window& a, const Window& b) {
+    for (bool stress : {false, true}) {
+        const float pt = stress ? 0.0f : p.thold_pt, ptsum = stress ? 0.0f : p.thold_ptsum;
+        auto x = timestamp_segments(ctx, st, a, seek_end, pt, ptsum);
+        auto y = timestamp_segments(ctx, st, b, seek_end, pt, ptsum);
+        require(x.size() == y.size(), "timed segment count mismatch");
+        int count = 0, differences = 0;
+        int64_t max_delta = 0;
+        for (size_t i = 0; i < x.size(); ++i) {
+            require(x[i].t0 == y[i].t0 && x[i].t1 == y[i].t1 && x[i].text == y[i].text &&
+                        x[i].tokens.size() == y[i].tokens.size(), "timed segment boundary/text mismatch");
+            for (size_t j = 0; j < x[i].tokens.size(); ++j) {
+                const auto [id1, a0, a1] = x[i].tokens[j];
+                const auto [id2, b0, b1] = y[i].tokens[j];
+                require(id1 == id2, "timed token ID mismatch");
+                ++count;
+                if (a0 != b0 || a1 != b1) {
+                    ++differences;
+                    max_delta = std::max({max_delta, std::abs(a0 - b0), std::abs(a1 - b1)});
+                    std::cout << "TS_DIFF\t" << mode << '\t' << draft << '\t' << k << '\t' << stress << '\t'
+                              << i << '\t' << j << '\t' << id1 << '\t' << a0 << '\t' << a1 << '\t' << b0 << '\t' << b1 << '\n';
+                }
+            }
+        }
+        std::cout << "TS_POST\t" << mode << '\t' << draft << '\t' << k << '\t' << stress << '\t' << x.size()
+                  << '\t' << count << '\t' << differences << '\t' << max_delta << '\t' << pt << '\t' << ptsum << '\n';
+    }
+}
+
 void report(const std::string& mode, const char* draft, int k, const Result& base, const Result& actual) {
     const auto& a = base.window;
     const auto& b = actual.window;
@@ -248,6 +342,7 @@ int main(int argc, char** argv) {
         require(whisper_pcm_to_mel_with_state(ctx.get(), &st, pcm.data(), int(pcm.size()), threads) == 0 &&
                 whisper_encode_with_state(ctx.get(), &st, 0, threads) == 0, "native encoder failed");
         std::cout << "ENCODE_MS\t" << milliseconds(encode_start) << '\n';
+        st.energy = get_signal_energy(pcm.data(), int(pcm.size()), 32);
         for (bool timestamps : {false, true}) for (bool with_prompt : {false, true}) {
             auto params = whisper_full_default_params(CRISPASR_SAMPLING_GREEDY);
             params.n_threads = threads;
@@ -298,7 +393,9 @@ int main(int argc, char** argv) {
                 late[at] = oracle[at] == 1 ? 2 : 1;
                 for (auto item : {std::make_pair("oracle", &oracle), std::make_pair("early", &early),
                                   std::make_pair("late", &late), std::make_pair("control", &control)}) {
-                    report(mode, item.first, k, base, run(*ctx, st, prompt, params, seek_end, k, item.second, &base.window));
+                    auto actual = run(*ctx, st, prompt, params, seek_end, k, item.second, &base.window);
+                    report(mode, item.first, k, base, actual);
+                    if (timestamps) report_timestamps(*ctx, st, params, seek_end, mode, item.first, k, base.window, actual.window);
                 }
             }
         }

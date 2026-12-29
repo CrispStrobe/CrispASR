@@ -542,6 +542,15 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Also correct the two SPEC header clang-format 18.1.8 violations from the
   failed integration lint job, without changing code tokens.
 
+**2026-12-29 SPEC-09 timestamp follow-up (local qualification complete).**
+[Receipt](docs/validation/spec-whisper-timestamps-20261229.md): all 480
+selected IDs/EOS/window cases pass again; actual native legacy energy/VAD
+timestamp postprocessor passes 240/240 exact segment/token-time comparisons
+at default thresholds. Zero-threshold stress yields 200/240 exact, with 40
+German differences (160 changed token times, maximum 30 ms). Preserve this
+negative control; full window/retry, word/DTW timestamps, independent drafts
+and production selection remain open. No new hosted CI or runtime change.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.
