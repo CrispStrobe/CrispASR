@@ -16,7 +16,7 @@ on:
       toolkit:
         description: CUDA Toolkit version (use an architecture list it supports)
         type: choice
-        options: ['12.8.0', '12.6.3']
+        options: ['12.8.0', '12.6.3', '12.4.0']
         default: '12.8.0'
       package_mmq_pair:
         description: 'Build experimental CUDA 12.6.3 CLI ON/OFF MMQ packages (fixed 61-virtual;80-virtual targets)'
@@ -51,6 +51,7 @@ jobs:
           cmake -S . -B build -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
             -DGGML_CUDA=ON ^
+            -C cmake/redistributable-avx2.cmake ^
             -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.arch }}" ^
             -DCRISPASR_OPUS_FETCH=ON || exit /b 1
           echo === compiling ggml-cpu + 2 CUDA kernels (verbose shows compiler commands) ===
@@ -59,6 +60,13 @@ jobs:
             ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/acc.cu.obj ^
             ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/add-id.cu.obj || exit /b 1
           echo === WIN_CUDA_SMOKE_OK arch='${{ inputs.arch }}' ===
+
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
+
 
   mmq-package:
     if: ${{ inputs.package_mmq_pair }}
@@ -86,9 +94,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
             -DGGML_CUDA=ON -DGGML_CUDA_FORCE_MMQ=${{ matrix.mmq }} ^
             -DCMAKE_CUDA_ARCHITECTURES="61-virtual;80-virtual" ^
-            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON ^
+            -C cmake/redistributable-avx2.cmake ^
             -DCRISPASR_OPUS_FETCH=ON || exit /b 1
           cmake --build build --target crispasr-cli crispasr-quantize -j 4 || exit /b 1
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
+
       - name: Verify staged package and record exact configuration
         shell: pwsh
         run: tools/package-mmq-experiment.ps1 -Mode '${{ matrix.mmq }}'

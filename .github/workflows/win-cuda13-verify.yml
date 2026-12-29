@@ -80,10 +80,16 @@ jobs:
           cmake -S . -B build -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
             -DGGML_CUDA=ON ^
-            -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON ^
+            -C cmake/redistributable-avx2.cmake ^
             -DCMAKE_CUDA_ARCHITECTURES="%CUDA_ARCHS%" ^
             -DCRISPASR_OPUS_FETCH=ON
           cmake --build build --target crispasr-cli crispasr-quantize -j %NUMBER_OF_PROCESSORS%
+
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
 
       - name: Package (complete CUDA 13 bundle, as the release job does)
         shell: pwsh

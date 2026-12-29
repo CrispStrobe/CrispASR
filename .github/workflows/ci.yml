@@ -348,6 +348,9 @@ jobs:
           python3 -m pip install numpy pytest gguf
           python3 tests/test_breeze_guided_validation.py -v
 
+      - name: Check distribution CPU configurations (no models)
+        run: python3 tests/test_cpu_portability_config.py
+
       - name: Run the unit tier
         run: ctest --test-dir build -L unit -E live -j"$(nproc)" --output-on-failure --timeout 300
 

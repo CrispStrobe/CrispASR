@@ -1,3 +1,13 @@
+### Windows development artifact portability (#767, prepared 2026-12-29)
+
+- Traced and verified artifact 17970780710 at bf925994; its CPU DLL has an
+  AVX-512 baseline. The development workflow escaped the release-only guard.
+- Prepared fixed-AVX2 configuration, cache/PE checks, and targeted regressions;
+  retained generic, explicit AVX-512 and runtime-dispatched optimized paths.
+- Local checks pass; Windows rebuild and non-AVX-512 execution remain pending.
+- [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
+  Await approval before push, PR, hosted dispatch, publication or issue reply.
+
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
 - [Kaggle v2](docs/validation/bayan-arabic-frontend-20261228.md#kaggle-v2-and-whole-word-agreement)
