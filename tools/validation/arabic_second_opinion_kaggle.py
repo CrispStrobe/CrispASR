@@ -83,7 +83,7 @@ def extract(archive, target, revision):
         package.extractall(target, filter='data')
 
 
-def run():
+def build_native():
     root = Path('/kaggle/input')
     output = Path('/kaggle/working')
     require(root.is_dir() and output.is_dir() and os.environ.get('KAGGLE_KERNEL_RUN_TYPE'),
@@ -119,6 +119,11 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
     command('cmake', '--build', build, '--parallel', '2', '--target', 'reader-cli', 'test-diacritizer')
     command(build / 'test-diacritizer', timeout=60)
     cli = build / 'reader-cli'
+    return mount, output, cli
+
+
+def run():
+    mount, output, cli = build_native()
     baseline = mount / 'ichkil-q8_0.gguf'
     secondary = mount / 'arabic-q8_0.gguf'
     contract = load('native_contract', CONTRACT_TEXT)

@@ -1,5 +1,6 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- Run the [Arabic Q8 adaptation trial](docs/validation/arabic-prose-trial.md) when CPU admission resumes. The pinned payload and private inputs are ready. Kaggle returned HTTP 429 and Colab CPU allocation returned Service Unavailable.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
   additional prompts. Keep the selector experimental. Require separate
