@@ -62,7 +62,8 @@ std::vector<BatchResult> run_batch(const std::vector<BatchLane>& lanes, Verify v
         } else {
             result.tokens.push_back(lane.first);
             cursors[i] = initial_cursor(lane.first, lane.draft);
-            if (lane.limit == 1) result.status = LaneStatus::complete;
+            if (lane.limit == 1)
+                result.status = LaneStatus::complete;
         }
     }
     for (;;) {
@@ -70,7 +71,8 @@ std::vector<BatchResult> run_batch(const std::vector<BatchLane>& lanes, Verify v
         for (size_t i = 0; i < lanes.size(); ++i) {
             auto& result = results[i];
             const auto& lane = lanes[i];
-            if (result.status != LaneStatus::active) continue;
+            if (result.status != LaneStatus::active)
+                continue;
             if (cancel(i)) {
                 invalidate(i, LaneStatus::cancelled);
                 continue;
@@ -79,19 +81,22 @@ std::vector<BatchResult> run_batch(const std::vector<BatchLane>& lanes, Verify v
             prepare_rows(result.tokens, lane.draft, lane.limit, lane.k, cursors[i], req.ids);
             requests.push_back(std::move(req));
         }
-        if (requests.empty()) break;
+        if (requests.empty())
+            break;
         std::vector<BatchReply> replies;
         bool routed = verify(requests, replies) && replies.size() == requests.size();
         std::vector<const BatchReply*> by_lane(lanes.size(), nullptr);
         std::vector<bool> pending(lanes.size(), false);
-        for (const auto& req : requests) pending[req.lane] = true;
-        if (routed) for (const auto& reply : replies) {
-            if (reply.lane >= lanes.size() || !pending[reply.lane] || by_lane[reply.lane]) {
-                routed = false;
-                break;
+        for (const auto& req : requests)
+            pending[req.lane] = true;
+        if (routed)
+            for (const auto& reply : replies) {
+                if (reply.lane >= lanes.size() || !pending[reply.lane] || by_lane[reply.lane]) {
+                    routed = false;
+                    break;
+                }
+                by_lane[reply.lane] = &reply;
             }
-            by_lane[reply.lane] = &reply;
-        }
         for (const auto& req : requests) {
             const auto i = req.lane;
             const auto& lane = lanes[i];
@@ -102,8 +107,8 @@ std::vector<BatchResult> run_batch(const std::vector<BatchLane>& lanes, Verify v
             }
             IgnoreToken ignore;
             if (!routed || !by_lane[i] || !by_lane[i]->ok ||
-                !commit_rows(lane.eos, lane.draft, req.ids, by_lane[i]->predictions, cursors[i],
-                             result.tokens, result.stats, ignore)) {
+                !commit_rows(lane.eos, lane.draft, req.ids, by_lane[i]->predictions, cursors[i], result.tokens,
+                             result.stats, ignore)) {
                 invalidate(i, LaneStatus::failed);
             } else if (result.stats.eos || result.tokens.size() == lane.limit) {
                 result.status = LaneStatus::complete;

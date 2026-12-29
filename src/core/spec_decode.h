@@ -84,7 +84,8 @@ inline void prepare_rows(const Tokens& out, const Tokens& draft, size_t limit, s
 template <class OnToken>
 bool commit_rows(int32_t eos, const Tokens& draft, const Tokens& ids, const Tokens& predictions, Cursor& cursor,
                  Tokens& out, Stats& stats, OnToken& on_token) {
-    if (ids.empty() || predictions.size() != ids.size()) return false;
+    if (ids.empty() || predictions.size() != ids.size())
+        return false;
     const size_t n = ids.size() - 1;
     ++stats.passes;
     stats.proposed += n;
@@ -92,13 +93,16 @@ bool commit_rows(int32_t eos, const Tokens& draft, const Tokens& ids, const Toke
         const auto token = predictions[i];
         if (token == eos) {
             if (i < n) {
-                if (token == ids[i + 1]) ++stats.accepted;
-                else ++stats.corrections;
+                if (token == ids[i + 1])
+                    ++stats.accepted;
+                else
+                    ++stats.corrections;
             }
             stats.eos = true;
             return true;
         }
-        if (!on_token(i, token)) return false;
+        if (!on_token(i, token))
+            return false;
         out.push_back(token);
         if (i < n && token == ids[i + 1]) {
             ++stats.accepted;

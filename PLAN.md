@@ -463,6 +463,17 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Check model attribution, EN/DE parity and total cost including both encoders.
   Granite TurboCTC may use the official Apache-2.0 reference in qualification
   until a native port is available. No AGPL code or runtime dependency.
+- [x] **SPEC-09 — native fixed-window qualification (2026-12-29).**
+  [Receipt](docs/validation/spec-whisper-replay-20261229.md): actual Tiny.en
+  EN and Tiny EN/DE, AVX2 and AVX512-VNNI dispatch ceilings, 480/480 exact
+  selected tokens/EOS/window boundaries for five K values, prompts,
+  timestamp constraints and oracle/three corrupted drafts. K=32 oracle
+  replay reduces 23–33 passes to 1–2. Auxiliary German timestamp ID differs
+  in 40 cases (very low timestamp mass); token/word timestamps are not
+  qualified. No production change, new hosted job or model redistribution.
+  Also correct the two SPEC header clang-format 18.1.8 violations from the
+  failed integration lint job, without changing code tokens.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.
