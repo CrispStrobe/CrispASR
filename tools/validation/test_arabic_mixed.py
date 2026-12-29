@@ -90,3 +90,29 @@ class MixedTests(unittest.TestCase):
         report['history'][0]['classical'] -= 1
         with self.assertRaisesRegex(ValueError, 'Changed version 6 development baseline'):
             verify_sampling(report, baseline)
+
+    def test_diagnose_disjoint_groups_and_partial_changes(self):
+        ids = [2, 3, 1, 4, 5, 1, 6, 7, 1, 8, 0]
+        gold = [0, 1, -100, 4, 0, -100, 1, 2, -100, -100, -100]
+        old = [0, 1, 0, 2, 0, 0, 1, 3, 0, 2, 0]
+        new = [2, 3, 0, 4, 0, 0, 3, 2, 0, 1, 0]
+        report = mixed.diagnose([(ids, gold, old)], [(ids, gold, new)])
+        self.assertEqual(report['words'], {'fix': 1, 'loss': 1, 'miss': 1})
+        self.assertEqual(report['groups']['loss'], {'final_mark+internal_blank': 1})
+        self.assertEqual(report['groups']['fix'], {'internal_mark': 1})
+        self.assertEqual(report['transitions']['final_mark:2:3'], {'fix': 1})
+        self.assertEqual(report['transitions']['internal_blank:0:2'], {'loss': 1, 'word_loss': 1})
+        self.assertEqual(report['positions']['final_blank']['total'], 1)
+        with self.assertRaises(ValueError):
+            mixed.diagnose([(ids, gold, old)], [(ids, gold, new[:-1])])
+
+    def test_paired_diagnostic_reproduces_balanced_run(self):
+        from pathlib import Path
+        from verify_arabic_diagnostic import read, verify
+        docs = Path(__file__).resolve().parents[2]/'docs/validation'
+        receipt = read(docs/'arabic-balanced-diagnostic-20261229.json')
+        balanced = read(docs/'arabic-balanced-adapt-20261229.json')
+        verify(receipt, balanced)
+        receipt['changes'][0]['groups']['loss']['internal_blank'] -= 1
+        with self.assertRaisesRegex(ValueError, 'Group count'):
+            verify(receipt, balanced)

@@ -82,18 +82,24 @@ def prepare(folder, codec, reserved):
     return sets[TRAIN][:1800], sets[DEV]
 
 
-def exact(ids, labels, guesses):
-    hits = total = start = 0
+def scored_words(ids, labels):
+    start = 0
     for end, token in enumerate([*ids, 0]):
         if token > 1:
             continue
         gold = labels[start:end]
         if gold and min(gold) >= 0 and max(gold) > 0:
-            hits += gold == guesses[start:end]
-            total += 1
+            yield start, end
         if not token:
             break
         start = end + 1
+
+
+def exact(ids, labels, guesses):
+    hits = total = 0
+    for start, end in scored_words(ids, labels):
+        hits += labels[start:end] == guesses[start:end]
+        total += 1
     return hits, total
 
 
@@ -120,3 +126,39 @@ def balanced_order(order, modern, counts):
             result[2*slot+side] = index
             counts[index] += 1
     return result
+
+
+def diagnose(baseline, trial):
+    """Count disjoint word outcomes and aligned label errors against epoch zero."""
+    from collections import Counter
+    outcomes = Counter()
+    groups = {direction: Counter() for direction in ('fix', 'loss')}
+    positions = {}
+    transitions = {}
+    for (ids, gold, old), (seq, labels, new) in zip(baseline, trial, strict=True):
+        if ids != seq or gold != labels or len({len(ids), len(gold), len(old), len(new)}) != 1:
+            raise ValueError('Unaligned development rows')
+        for a, b in scored_words(ids, gold):
+            before, after = old[a:b] == gold[a:b], new[a:b] == gold[a:b]
+            outcome = ('kept' if after else 'loss') if before else ('fix' if after else 'miss')
+            outcomes[outcome] += 1
+            changed = set()
+            for i in range(a, b):
+                kind = ('final' if i == b-1 else 'internal') + ('_mark' if gold[i] else '_blank')
+                tally = positions.setdefault(kind, Counter())
+                tally['total'] += 1
+                tally['pilot'] += old[i] == gold[i]
+                tally['trial'] += new[i] == gold[i]
+                if (old[i] == gold[i]) == (new[i] == gold[i]):
+                    continue
+                changed.add(kind)
+                direction = 'fix' if new[i] == gold[i] else 'loss'
+                wrong = old[i] if direction == 'fix' else new[i]
+                key = f'{kind}:{gold[i]}:{wrong}'
+                counts = transitions.setdefault(key, Counter())
+                counts[direction] += 1
+                if outcome == direction:
+                    counts['word_'+direction] += 1
+            if outcome in groups:
+                groups[outcome]['+'.join(sorted(changed))] += 1
+    return dict(words=outcomes, groups=groups, positions=positions, transitions=transitions)

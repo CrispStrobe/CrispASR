@@ -109,7 +109,7 @@ A follow-up could balance the number of classical and modern windows per batch. 
 
 ## Balanced continuation
 
-Version 7 tests the sampling ratio with the same data, pilot, random seed, four epochs, 92 updates per epoch, optimizer, loss and checkpoint selection as version 6. The budget remains 4,414 contexts per epoch. Every full batch has 24 modern and 24 classical contexts. The last batch has 23 of each. Equal window counts still allow differences in the number of supervised letters.
+For the byte-identical version 7 script use CrispASR commit `acdb8d1c94a0c44a5188b10f888759f63fc741d5`. Version 7 tests the sampling ratio with the same data, pilot, random seed, four epochs, 92 updates per epoch, optimizer, loss and checkpoint selection as version 6. The budget remains 4,414 contexts per epoch. Every full batch has 24 modern and 24 classical contexts. The last batch has 23 of each. Equal window counts still allow differences in the number of supervised letters.
 
 The sampler ranks each pool by cumulative visits, breaking ties with the training permutation. It cycles through each ranked pool and interleaves the two streams. Over four epochs each modern context appears two or three times and each classical context ten or eleven times. The verifier checks these ranges, the per-epoch totals and the original splits and starting scores against version 6.
 
@@ -130,3 +130,22 @@ The [version 7 receipt](arabic-balanced-adapt-20261229.json) passed the offline 
 At epoch one the balanced run retained 67 more exact classical words than version 6 while matching 290 fewer modern marks. Across all four epochs the smallest classical deficit fell from 96 to 42 words. After epoch one every additional epoch gained modern marks and lost exact classical words. These are development results from one seed.
 
 The unchanged rule selected epoch zero. The exported bytes matched the pilot. Only the original pilot was evaluated as the trial on Crane and Nahw. No new classical held-out evaluation ran. Keep the earlier modern-only candidate private. Before another training change, break down classical development regressions by internal marks, endings and positions left blank in the source. Aggregate exact scores alone cannot identify which changes to target.
+
+## Classical development diagnostic
+
+Version 8 replays version 7 with the same inputs and training budget. It skips native compilation, export and held-out inference. It compares each epoch directly with the original pilot on al-Kāfī development windows. Use the version 7 pack command with `--diagnose` in place of `--balanced`. The downloaded payload matched SHA-256 `c102c5dede68179a4dd65e1139a533d7a50720a2399da415d5b6e55945f609c7`.
+
+A loss changes a previously exact word to an inexact reading. A fix does the reverse. Each changed word appears once under the combination of affected positions in `groups`. A final position is the last Arabic letter of a word. Blank means the edition supplied no mark in that slot of an otherwise marked word. It does not establish that a predicted vowel is linguistically incorrect.
+
+The `transitions` keys give the position category, expected label index and incorrect label index in that order. The `labels` array maps indices to marks. Letter counts include changes within words that remain inexact. The `word_fix` and `word_loss` subsets count affected letters in words that changed exact status. Multiple letters may contribute to a single word.
+
+The [diagnostic receipt](arabic-balanced-diagnostic-20261229.json) reproduces the version 7 history exactly. Run `python3 -B tools/validation/verify_arabic_diagnostic.py docs/validation/arabic-balanced-diagnostic-20261229.json` to reconcile the counts.
+
+| Epoch | Exact fixes | Exact losses | Net supplied internal letters | Net supplied endings | Net internal blanks | Net final blanks |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 150 | 192 | +60 | +4 | −99 | −2 |
+| 2 | 164 | 221 | +82 | +18 | −138 | 0 |
+| 3 | 166 | 237 | +88 | +13 | −150 | +2 |
+| 4 | 176 | 263 | +80 | +24 | −166 | +1 |
+
+At epoch one, 73 exact losses and one fix involved internal blanks alone. All other categories combined gained 30 exact words, for a net loss of 42. The most common inserted marks at internal blanks in lost words were fatḥa (43 letters), kasra (17) and fatḥatan (15). The direction persisted at epoch four, with 117 losses and one fix from internal blanks alone. This suggests testing protection of blank predictions during training. It does not resolve whether each added mark is appropriate for speech.

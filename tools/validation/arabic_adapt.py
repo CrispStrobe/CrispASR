@@ -9,6 +9,7 @@ import unicodedata
 WORKER = None
 MIXED = None
 BALANCED = False
+DIAGNOSE = False
 CLASSICAL = None
 TEXT = None
 BOOKS = {
@@ -155,7 +156,7 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None):
     import copy
     import torch
     from torch.nn import functional as F
@@ -201,12 +202,20 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None):
             hits = sum(int((model(x).argmax(-1) == y).sum()) for x, y in batches(dev, False))
             if mixed:
                 correct = total = 0
+                panel = []
                 for x, y in batches(classical_dev, False):
                     predictions = model(x).argmax(-1)
                     for seq, gold, pred in zip(x.tolist(), y.tolist(), predictions.tolist(), strict=True):
                         good, count = mixed.exact(seq, gold, pred)
+                        if diagnostic is not None:
+                            panel.append((seq, gold, pred))
                         correct += good
                         total += count
+                if diagnostic is not None:
+                    if epoch == 0:
+                        baseline = panel
+                    else:
+                        diagnostic.append(mixed.diagnose(baseline, panel))
                 if not total:
                     raise ValueError('Empty classical development panel')
                 hits = dict(modern=hits, marks=sum(v >= 0 for _, _, ys in dev for v in ys),
@@ -224,7 +233,10 @@ def main():
     import types
     worker = types.ModuleType('worker')
     exec(WORKER, worker.__dict__)
-    mount, out, cli = worker.build_native()
+    if DIAGNOSE:
+        mount, out = worker.verified_inputs()
+    else:
+        mount, out, cli = worker.build_native()
     codec = worker.load('codec', TEXT)
     reader = worker.load('reader', worker.READER_TEXT)
     contract = worker.load('contract', worker.CONTRACT_TEXT)
@@ -286,16 +298,23 @@ def main():
         return [hits, total]
 
     model.eval()
-    report['before'] = parity(pilot)
+    if not DIAGNOSE:
+        report['before'] = parity(pilot)
     if mixed:
         replay, classical_dev = mixed.prepare(root.parent, codec, reserved)
         train.extend(replay)
         report['replay'] = dict(train=len(replay), dev=len(classical_dev), sources=mixed.SOURCES)
     if BALANCED:
         report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
-    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'))
+    if DIAGNOSE:
+        report['changes'] = []
+        report['labels'] = codec.LABELS
+    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'), report.get('changes'))
     selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
     report['selected'] = selected
+    if DIAGNOSE:
+        (out/'diagnostic.json').write_text(json.dumps(report, indent=2)+'\n')
+        return
     candidate = out / ('arabic-mixed-trial.gguf' if mixed else 'arabic-prose-trial.gguf')
     candidate.write_bytes(export(data, model) if selected else data)
     report['candidate'] = sha(candidate.read_bytes())

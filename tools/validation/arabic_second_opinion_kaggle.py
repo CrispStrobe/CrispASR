@@ -83,7 +83,7 @@ def extract(archive, target, revision):
         package.extractall(target, filter='data')
 
 
-def build_native():
+def verified_inputs():
     root = Path('/kaggle/input')
     output = Path('/kaggle/working')
     require(root.is_dir() and output.is_dir() and os.environ.get('KAGGLE_KERNEL_RUN_TYPE'),
@@ -98,6 +98,11 @@ def build_native():
     mem = Path('/proc/meminfo').read_text()
     available = int(next(line.split()[1] for line in mem.splitlines() if line.startswith('MemAvailable:')))
     require(available >= 3 * 1024**2, 'The remote worker needs 3 GiB available memory')
+    return mount, output
+
+
+def build_native():
+    mount, output = verified_inputs()
     work = Path('/kaggle/temp/crisp-arabic-reader')
     source = work / 'source'
     source.mkdir(parents=True, exist_ok=False)

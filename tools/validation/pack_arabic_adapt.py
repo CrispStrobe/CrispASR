@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 
 
-def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced=False):
+def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced=False, diagnose=False):
+    balanced = balanced or diagnose
     mixed = mixed or balanced
     root = Path(__file__).resolve().parent
     if hashlib.sha256(codec).hexdigest() != '0833ca12dd393186b704f5b11f93393e8868ebc4596634f79bd68889dc6ac313':
@@ -33,6 +34,8 @@ def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced
                 raise ValueError('Mixed training starts from the original pilot')
             classical = source.replace('TEXT = None', 'TEXT = '+repr(text))
             source = (root / 'arabic_adapt.py').read_text(encoding='utf-8')
+            if diagnose:
+                source = source.replace('DIAGNOSE = False', 'DIAGNOSE = True', 1)
             if balanced:
                 source = source.replace('BALANCED = False', 'BALANCED = True', 1)
             source = source.replace('MIXED = None', 'MIXED = '+repr((root/'arabic_mixed.py').read_text()))
@@ -47,15 +50,17 @@ if __name__ == '__main__':
     parser.add_argument('codec', type=Path)
     parser.add_argument('output', type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--diagnose', action='store_true', help='Replay balanced training for development diagnostics only')
     mode.add_argument('--balanced', action='store_true', help='Mix equal counts per batch at the original budget')
     mode.add_argument('--classical', metavar='GGUF_SHA256', help='Pack the paired classical evaluation instead')
     mode.add_argument('--mixed', action='store_true', help='Train with classical replay and evaluate both domains')
     args = parser.parse_args()
     train = args.codec.parent
-    native = args.classical or args.mixed or args.balanced
+    native = args.classical or args.mixed or args.balanced or args.diagnose
     payload = pack(args.codec.read_bytes(), args.classical,
                    (train.parent/'engine.py').read_bytes() if native else None,
-                   (train/'eval_arabic.py').read_bytes() if native else None, mixed=args.mixed, balanced=args.balanced)
+                   (train/'eval_arabic.py').read_bytes() if native else None, mixed=args.mixed, balanced=args.balanced,
+                   diagnose=args.diagnose)
     with args.output.open('xb') as output:
         output.write(payload)
     print(hashlib.sha256(payload).hexdigest())
