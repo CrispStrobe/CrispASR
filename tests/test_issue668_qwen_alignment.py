@@ -4,6 +4,7 @@ Injected timestamp-head results test acceptance and transactional fallback, not
 model accuracy. Actual native-word anchors deliberately have very uneven speech
 density so proportional transcript partitioning cannot satisfy these cases.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -35,6 +36,7 @@ class QwenAlignmentIntegrity(unittest.TestCase):
     def setUpClass(cls):
         aligner = (ROOT / 'src/crispasr_aligner.cpp').read_text()
         cli = (ROOT / 'examples/cli/crispasr_run.cpp').read_text()
+        abi = (ROOT / 'src/crispasr_c_api.cpp').read_text()
         cls.temp = tempfile.TemporaryDirectory(prefix='issue668-qwen-')
         path = Path(cls.temp.name)
         fixture = (ROOT / 'tests/fixtures/issue668-qwen-alignment.cpp').read_text()
@@ -56,25 +58,76 @@ class QwenAlignmentIntegrity(unittest.TestCase):
             'bool crispasr_words_have_positive_span(', 'static bool crispasr_alignment_has_input_units(',
             'static bool crispasr_align_slice_segments('))
         fixture = fixture.replace('// PRODUCTION_CLI', functions)
+        fixture = fixture.replace('// PRODUCTION_STRICT', definition(
+            (ROOT / 'examples/cli/crispasr_strict.h').read_text(), 'inline int crispasr_count_missing_word_ts(') +
+            '\n' + definition(cli, 'static int crispasr_strict_check_words('))
+        fixture = fixture.replace('// PRODUCTION_ADAPTER', definition(
+            (ROOT / 'examples/cli/crispasr_aligner_cli.cpp').read_text(), 'std::vector<crispasr_word> crispasr_ctc_align('))
+        fixture = fixture.replace('// PRODUCTION_ABI', '\n'.join(definition(abi, marker) for marker in (
+            'CA_EXPORT crispasr_align_result* crispasr_align_words_abi(',
+            'CA_EXPORT int crispasr_align_result_n_words(',
+            'CA_EXPORT const char* crispasr_align_result_word_text(',
+            'CA_EXPORT int64_t crispasr_align_result_word_t0(',
+            'CA_EXPORT int64_t crispasr_align_result_word_t1(',
+            'CA_EXPORT void crispasr_align_result_free(')).replace('CA_EXPORT ', ''))
         (path / 'probe.cpp').write_text(fixture)
         cls.binary = path / 'probe'
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-O1',
                         '-fsanitize=undefined', '-fno-sanitize-recover=all',
-                        '-I' + str(ROOT / 'src'), str(path / 'probe.cpp'), '-o', str(cls.binary)], check=True)
+                        '-I' + str(ROOT / 'src'), '-I' + str(ROOT / 'examples/cli'),
+                        str(path / 'probe.cpp'), str(ROOT / 'examples/cli/crispasr_output.cpp'),
+                        '-o', str(cls.binary)], check=True)
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def check_case(self, case):
-        run = subprocess.run([str(self.binary), case], capture_output=True, text=True, timeout=15)
+    def check_case(self, case, *args):
+        run = subprocess.run([str(self.binary), case, *map(str, args)], capture_output=True, text=True, timeout=15,
+                             cwd=self.temp.name)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
 
     def test_valid_measured_spans_keep_absolute_offset(self):
         self.check_case('valid')
 
     def test_sparse_ties_coalesce_without_inventing_time(self):
         self.check_case('sparse-ties')
+
+    def test_issue816_isolated_ask_keeps_neighbour_timestamps(self):
+        self.check_case('isolated-ask')
+
+    def test_recorded_issue816_audio_head_preserves_all_74_input_units(self):
+        self.check_case('recorded-816', ROOT / 'tests/fixtures/issue816-qwen-head.tsv')
+
+    def test_isolated_ties_respect_next_word_and_clip_grid_limit(self):
+        self.check_case('isolated-bounds')
+
+    def test_isolated_ties_survive_slice_restore_grouping_and_strict_checks(self):
+        run = self.check_case('isolated-outputs')
+        path = Path(self.temp.name)
+        full = json.loads((path / 'isolated.json').read_text())
+        words = [w for s in full['transcription'] for w in s['words']]
+        self.assertEqual([(w['text'], w['t0'], w['t1']) for w in words],
+                         [('you,', 1539, 1571), ('ask', 1611, 1619), ('what', 1643, 1691)])
+        self.assertEqual(words[1]['offsets'], {'from': 16110, 'to': 16190})
+        self.assertEqual(json.loads((path / 'align-only.json').read_text()),
+                         {'word': 'ask', 'start': 16.11, 'end': 16.19})
+        for name in ('verbose', 'diarized'):
+            data = json.loads((path / f'{name}.json').read_text())
+            self.assertEqual([(w['word'], w['start'], w['end']) for s in data['segments'] for w in s['words']],
+                             [('you,', 15.39, 15.71), ('ask', 16.11, 16.19), ('what', 16.43, 16.91)])
+        native = json.loads((path / 'native.json').read_text())
+        self.assertEqual((native['segments'][1]['t0'], native['segments'][1]['t1']), (16110, 16190))
+        self.assertEqual(json.loads((path / 'openai.json').read_text())['text'], 'you, ask what')
+        for name in ('isolated.srt', 'server.srt'):
+            self.assertIn('00:00:16,110 --> 00:00:16,190', (path / name).read_text())
+        for name in ('isolated.vtt', 'server.vtt'):
+            self.assertIn('00:00:16.110 --> 00:00:16.190', (path / name).read_text())
+        self.assertIn('[00:00:16.110 --> 00:00:16.190]', run.stdout)
+        self.assertIn('ask', (path / 'isolated.txt').read_text())
+        self.assertIn('ask', (path / 'isolated.csv').read_text())
+        self.assertIn('[00:16.11]', (path / 'isolated.lrc').read_text())
 
     def test_long_collapses_and_invalid_timestamps_are_rejected(self):
         self.check_case('collapsed')

@@ -266,9 +266,14 @@ static constexpr int QWEN3_FA_MAX_CHUNK_SAMPLES = 120 * 16000; // 120 s @ 16 kHz
 
 // The timestamp head has an 80 ms grid, so a fast syllable can tie its neighbor.
 // Coalesce at most two tied units into an adjacent *measured* positive span.
-// A longer run, a tie without an adjacent span, or an all-zero result is not a
-// usable alignment. Never invent sub-frame timestamps to make it look valid.
-static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<CrispasrAlignedWord> words) {
+// An isolated single zero between pauses instead retains its own grid cell
+// (#816), bounded by the next word and the clip's existing final-cell allowance.
+// This is quantization uncertainty, not a newly measured word duration. Never
+// spread collapsed runs across silence or turn an all-zero result into speech.
+static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<CrispasrAlignedWord> words,
+                                                            int64_t max_end_cs) {
+    if (std::none_of(words.begin(), words.end(), [](const CrispasrAlignedWord& w) { return w.t1_cs > w.t0_cs; }))
+        return {};
     std::vector<CrispasrAlignedWord> out;
     for (size_t i = 0; i < words.size();) {
         if (words[i].t1_cs > words[i].t0_cs) {
@@ -299,6 +304,15 @@ static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<Crispasr
                 joined.input_units += words[i].input_units;
             }
             out.push_back(std::move(joined));
+        } else if (end - i == 1 && (i == 0 || words[i - 1].t1_cs > words[i - 1].t0_cs) &&
+                   (end == words.size() || words[end].t1_cs > words[end].t0_cs)) {
+            // Use raw neighbours: a repaired zero must not anchor another zero.
+            const int64_t limit = end < words.size() ? std::min(max_end_cs, words[end].t0_cs) : max_end_cs;
+            if (tick >= limit)
+                return {};
+            // Subtract before adding to avoid overflowing an absolute timestamp.
+            words[i].t1_cs = tick + std::min<int64_t>(8, limit - tick);
+            out.push_back(std::move(words[i++]));
         } else {
             fprintf(stderr, "crispasr[aligner-qwen3]: isolated zero-duration unit at %lld cs; discarding alignment\n",
                     (long long)tick);
@@ -360,7 +374,7 @@ static std::vector<CrispasrAlignedWord> align_qwen3_fa_one_chunk(qwen3_asr_conte
         previous_end_cs = stop_cs;
         previous_end_ms = end_ms[i];
     }
-    return coalesce_qwen3_ties(std::move(out));
+    return coalesce_qwen3_ties(std::move(out), t_offset_cs + end_cs + 8);
 }
 
 std::vector<CrispasrAlignedWord> align_qwen3_fa(const std::string& model_path, const std::vector<std::string>& words,

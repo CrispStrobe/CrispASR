@@ -44,9 +44,10 @@ struct CrispasrAlignedWord {
     int64_t t0_cs = 0; // centiseconds, absolute (includes t_offset_cs)
     int64_t t1_cs = 0;
     std::vector<CrispasrAlignedCharacter> characters{}; // measured wav2vec2 CTC labels only
-    // Number of transcript alignment units represented by this measured span.
+    // Number of transcript alignment units represented by this span.
     // Qwen3's 80 ms grid can tie one or two adjacent characters; they are
-    // coalesced into a neighboring positive span, not given invented times.
+    // coalesced into a neighboring measured span. An isolated single zero
+    // retains one bounded grid cell with input_units == 1 (#816).
     size_t input_units = 1;
 };
 

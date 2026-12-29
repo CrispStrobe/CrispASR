@@ -1,3 +1,14 @@
+### Qwen3 isolated timestamp ties — #816 (local review ready, 2026-12-29)
+
+- Fixed isolated single zero spans in the shared Qwen wrapper; preserved
+  touching-tie coalescing, long-collapse rejection and transactional fallback.
+- Reproduced v0.8.61 exit 31 at 1611 cs; patched native alignment covers all
+  74 input units in 72 spans, preserving all 71 measured positive spans.
+- 15/15 UBSan alignment/output tests and 15/15 adjacent tests pass.
+  [Evidence and qualification limits](docs/validation/issue816-qwen-ties.md).
+- Maintainer authorized push and merge on 2026-12-29; issue reply remains
+  unposted. Hosted CI unchanged.
+
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
 - [Internal blank protection](docs/validation/arabic-prose-trial.md#internal-blank-protection) reduced the smallest classical development loss from 42 to 33 words. The pilot remains selected. Review a sample of blank disagreements against editorial conventions before further tuning. Keep the modern-only candidate private.
