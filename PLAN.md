@@ -556,6 +556,15 @@ German differences (160 changed token times, maximum 30 ms). Preserve this
 negative control; full window/retry, word/DTW timestamps, independent drafts
 and production selection remain open. No new hosted CI or runtime change.
 
+**2026-12-29 SPEC-09 independent draft (full-context qualification).**
+[Receipt](docs/validation/spec-whisper-independent-20261229.md): Tiny F16 and
+Q5_1 independently draft Base F16; each 80/80 selected IDs/EOS/bounds and
+40/40 default token-time cases exact across EN/DE and two ISA ceilings with
+real corrections. Both encoders charged; every measured case loses, even
+zero-verification upper bound is below 1 in all 16 modes per draft. Keep off.
+Test bounded draft-only audio context next without changing target. No
+production routing or hosted CI.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.

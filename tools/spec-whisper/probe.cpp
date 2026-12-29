@@ -183,6 +183,65 @@ Result run(whisper_context& ctx, whisper_state& st, const Tokens& prompt, const 
     return r;
 }
 
+// Independent complete draft. No reference output, length or EOS is an input.
+// This diagnostic variant uses the shared cursor/realignment policy, but
+// terminates on the target's genuine non-EOS window boundary as well as EOS.
+Result run_independent(whisper_context& ctx, whisper_state& st, const Tokens& prompt,
+                       const whisper_full_params& p, int seek_end, int k, const Tokens& draft) {
+    Result r;
+    whisper_decoder filter{};
+    const int threads = p.n_threads;
+    const int capacity = ctx.model.hparams.n_text_ctx - int(prompt.size());
+    require(capacity > 1 && k > 1 && !draft.empty(), "invalid independent replay capacity/draft");
+    const size_t limit = size_t(std::min(128, capacity));
+    whisper_kv_cache_clear(st.kv_self);
+    decode(ctx, st, prompt, 0, threads, false);
+    advance(r.window, ctx, p, seek_end, select(ctx, st, filter, r.window, int(prompt.size()) - 1, p));
+    Tokens out = r.window.ids(), in;
+    auto cursor = core_spec_decode::initial_cursor(out.front(), draft);
+    const auto started = Clock::now();
+    while (!r.window.completed && out.size() < limit) {
+        core_spec_decode::prepare_rows(out, draft, limit, size_t(k), cursor, in);
+        decode(ctx, st, in, int(prompt.size() + out.size() - 1), threads, true);
+        ++r.passes;
+        const size_t n = in.size() - 1;
+        r.proposed += n;
+        for (size_t i = 0; i <= n; ++i) {
+            auto t = select(ctx, st, filter, r.window, int(i), p);
+            advance(r.window, ctx, p, seek_end, t);
+            out.push_back(t.id);
+            const bool match = i < n && t.id == in[i + 1];
+            r.accepted += match;
+            r.corrections += i < n && !match;
+            if (r.window.completed) break;
+            if (match) continue;
+            // Correction or bonus: new cursor uses only committed target IDs.
+            const size_t base = cursor.draft_pos < draft.size() ? cursor.draft_pos : cursor.expected;
+            cursor.expected = base + i + 1;
+            if (i == n && cursor.draft_pos + i < draft.size() && t.id == draft[cursor.draft_pos + i])
+                cursor.draft_pos += i + 1;
+            else
+                cursor.draft_pos = core_spec_decode::align_suffix(out, draft, cursor.expected);
+            break;
+        }
+        require(out.size() <= limit, "target committed beyond capacity");
+    }
+    r.milliseconds = milliseconds(started);
+    require(r.window.completed && out == r.window.ids(), "independent target failed to reach real window boundary");
+    return r;
+}
+void require_compatible_vocab(const whisper_context& target, const whisper_context& draft) {
+    const auto& a = target.vocab;
+    const auto& b = draft.vocab;
+    require(a.multilingual && b.multilingual && !a.has_speakers && !b.has_speakers &&
+            a.n_vocab == b.n_vocab && a.n_lang == b.n_lang && a.id_to_token == b.id_to_token &&
+            a.token_to_id == b.token_to_id && a.token_eot == b.token_eot && a.token_sot == b.token_sot &&
+            a.token_translate == b.token_translate && a.token_transcribe == b.token_transcribe &&
+            a.token_solm == b.token_solm && a.token_prev == b.token_prev && a.token_nosp == b.token_nosp &&
+            a.token_not == b.token_not && a.token_beg == b.token_beg && a.timestamp_end() == b.timestamp_end(),
+            "independent draft tokenizer is not exactly compatible");
+}
+
 // Rebuild the ordinary timestamp-only single-window segments, then call the
 // real legacy timestamp postprocessor (including signal-energy/VAD). This
 // does not exercise whisper_full retry, prompt carryover, callbacks or DTW.
@@ -303,13 +362,14 @@ void report(const std::string& mode, const char* draft, int k, const Result& bas
               << '\t' << base.milliseconds << '\t' << actual.milliseconds << '\t' << max_logp << '\t' << max_p
               << '\t' << timestamp_aux_differences << '\t' << exact << '\n' << std::flush;
     require(exact, "token, EOS or timestamp boundary mismatch");
-    if (std::string(draft) != "oracle" && k > 1) require(actual.corrections > 0, "corrupted draft did not exercise rejection");
+    if (std::string(draft) != "oracle" && std::string(draft) != "independent" && k > 1) require(actual.corrections > 0, "corrupted draft did not exercise rejection");
 }
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 5, "usage: probe model.bin mono-16k-f32.raw threads en|de");
+        require(argc == 5 || argc == 6, "usage: probe model.bin mono-16k-f32.raw threads en|de [draft.bin]");
+        const bool independent = argc == 6;
         const int threads = std::stoi(argv[3]);
         const std::string language = argv[4];
         require(language == "en" || language == "de", "explicit EN/DE only");
@@ -333,10 +393,22 @@ int main(int argc, char** argv) {
         auto cp = whisper_context_default_params();
         cp.use_gpu = false;
         std::unique_ptr<whisper_context, decltype(&whisper_free)> ctx(whisper_init_from_file_with_params(argv[1], cp), whisper_free);
-        require(bool(ctx) && ctx->state && !ctx->vocab.has_speakers && ctx->model.hparams.n_text_layer == 4,
-                "expected standard Whisper Tiny or Tiny.en");
+        require(bool(ctx) && ctx->state && !ctx->vocab.has_speakers && ctx->model.hparams.n_text_layer == (independent ? 6 : 4),
+                "expected standard Whisper Base target or Tiny/Tiny.en replay");
         const bool multi = whisper_is_multilingual(ctx.get());
         require(multi || language == "en", "English-only model cannot qualify German");
+        std::unique_ptr<whisper_context, decltype(&whisper_free)> draft_ctx(nullptr, whisper_free);
+        if (independent) {
+            draft_ctx.reset(whisper_init_from_file_with_params(argv[5], cp));
+            require(bool(draft_ctx) && draft_ctx->state && draft_ctx->model.hparams.n_text_layer == 4,
+                    "expected standard multilingual Tiny draft");
+            require_compatible_vocab(*ctx, *draft_ctx);
+            std::cout << "VOCAB_MATCH\t" << ctx->vocab.n_vocab << '\n';
+            const auto draft_encode_start = Clock::now();
+            require(whisper_pcm_to_mel_with_state(draft_ctx.get(), draft_ctx->state, pcm.data(), int(pcm.size()), threads) == 0 &&
+                    whisper_encode_with_state(draft_ctx.get(), draft_ctx->state, 0, threads) == 0, "draft encoder failed");
+            std::cout << "DRAFT_ENCODE_MS\t" << milliseconds(draft_encode_start) << '\n';
+        }
         auto& st = *ctx->state;
         const auto encode_start = Clock::now();
         require(whisper_pcm_to_mel_with_state(ctx.get(), &st, pcm.data(), int(pcm.size()), threads) == 0 &&
@@ -370,7 +442,20 @@ int main(int argc, char** argv) {
             if (!timestamps) prompt.push_back(whisper_token_not(ctx.get()));
             const auto mode = std::string(timestamps ? "timestamps" : "text") + (with_prompt ? "+prompt" : "");
             const int seek_end = int(pcm.size() / 160);
+            Tokens proposal;
+            double draft_ms = 0.0;
+            if (independent) {
+                const auto started = Clock::now();
+                const auto generated = run(*draft_ctx, *draft_ctx->state, prompt, params, seek_end, 1, nullptr, nullptr);
+                draft_ms = milliseconds(started);
+                proposal = generated.window.ids();
+                std::cout << "INDEPENDENT_DRAFT\t" << mode << '\t' << draft_ms << '\t' << generated.passes << '\t';
+                for (auto t : proposal) std::cout << t << ',';
+                std::cout << '\n';
+            }
+            const auto scalar_start = Clock::now();
             const Result base = run(*ctx, st, prompt, params, seek_end, 1, nullptr, nullptr);
+            const double scalar_ms = milliseconds(scalar_start);
             auto oracle = base.window.ids();
             require(oracle.size() >= 3, "too short to qualify rejection");
             std::cout << "ORACLE\t" << mode << '\t';
@@ -378,6 +463,17 @@ int main(int argc, char** argv) {
             std::cout << '\t';
             for (auto t : oracle) std::cout << t << ',';
             std::cout << '\t' << (oracle.back() == whisper_token_eot(ctx.get())) << '\n';
+            if (independent) {
+                for (int k : {2, 4, 8, 16, 32}) {
+                    const auto started = Clock::now();
+                    auto actual = run_independent(*ctx, st, prompt, params, seek_end, k, proposal);
+                    const double target_ms = milliseconds(started);
+                    report(mode, "independent", k, base, actual);
+                    std::cout << "INDEPENDENT_WALL\t" << mode << '\t' << k << '\t' << scalar_ms << '\t' << target_ms << '\n';
+                    if (timestamps) report_timestamps(*ctx, st, params, seek_end, mode, "independent", k, base.window, actual.window);
+                }
+                continue;
+            }
             // Wrong second token and an early spurious EOT must be rejected.
             auto early = oracle, control = oracle;
             early[1] = oracle[1] == 1 ? 2 : 1;

@@ -32,8 +32,8 @@ def sha(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def parse(log, level, require_timestamps=False):
-    expected = set(itertools.product(MODES, DRAFTS, KS))
+def parse(log, level, require_timestamps=False, drafts=DRAFTS):
+    expected = set(itertools.product(MODES, drafts, KS))
     oracle, results, flags, encode, aux_rows = {}, {}, [], [], {}
     timed, time_diffs = {}, {}
     time_expected = {(*key, stress) for key in expected if key[0].startswith("timestamps") for stress in (0, 1)}
@@ -108,7 +108,7 @@ def parse(log, level, require_timestamps=False):
             if (nt != len(oracle[mode]['tokens']) or not 1 <= result_len <= nt or seek <= 0 or
                 scalar != nt - 1 or not 1 <= passes <= scalar or not 0 <= accepted <= proposed or
                 corrections < 0 or aux != len(aux_rows.get(key, [])) or (draft == 'oracle' and corrections != 0) or
-                (draft != 'oracle' and corrections == 0) or
+                (draft not in ('oracle', 'independent') and corrections == 0) or
                 not all(math.isfinite(x) and x >= 0 for x in (scalar_ms, replay_ms, max_logp, max_p)) or
                 scalar_ms <= 0 or replay_ms <= 0):
                 raise ValueError('inconsistent replay receipt')

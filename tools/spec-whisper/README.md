@@ -42,3 +42,36 @@ The runner requires a complete timestamp matrix and exits nonzero on any
 default postprocessed token-time difference, retaining the receipt; stress
 differences are recorded separately. This does not claim full API, DTW,
 word grouping, multi-window or alternate-threshold parity. See the [actual CPU receipt](../../docs/validation/spec-whisper-replay-20261229.md).
+
+## Independent multilingual draft qualification
+
+The optional last argument of `spec-whisper-probe` loads a separate standard
+multilingual Whisper Tiny model as the drafter for Whisper Base. The probe
+requires exact equality of both vocabulary maps, all relevant special IDs and
+language/timestamp ranges. Draft generation completes before the target
+scalar reference is decoded. Target replay uses actual generated tokens and
+its own context capacity (128-token diagnostic cap), with no scalar-oracle
+length, token or termination input. The existing causal decoder/filters,
+shared draft cursor and bounded suffix realignment are used; non-EOS window
+termination is checked directly by the qualification-only loop.
+
+```sh
+python tools/spec-whisper/independent.py --probe build/spec-whisper/spec-whisper-probe \
+  --tiny /path/ggml-tiny.bin --base /path/ggml-base.bin \
+  --german /path/de-1738.wav --card /path/pinned-whisper-card.json \
+  --output build/spec-whisper/independent-f16.json
+# Optionally use the same pinned revision's ggml-tiny-q5_1.bin:
+# --draft-quant q5_1 --tiny /path/ggml-tiny-q5_1.bin
+python tools/spec-whisper/test_independent.py
+```
+
+The immutable MIT model card and each full model/audio hash must match.
+For each language and ISA ceiling, four prompt/timestamp modes and five K
+values must complete, with actual discrepancies in independent draft IDs,
+accepted proposals and exact target selected IDs, EOS/window boundaries and
+default legacy token timestamps. Stress timestamps are retained separately.
+The cost model sums measured encoder and prefill/decode wall components, with
+both draft and target encoders charged; excludes model load and public
+transcription/postprocessing. One run per case on a shared worker is a
+screening measurement, not a statistically controlled speed claim. No new
+production route or hosted CI job.
