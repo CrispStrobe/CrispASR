@@ -86,3 +86,24 @@ cancellation and duplicate/unknown reply controls pass. Existing single-lane
 10,000 randomized cases and exhaustive perfect-draft controls also pass.
 Real backend multi-sequence KV masks, device batching and throughput remain
 open; no production route enabled.
+
+## Integration red repair and retained-output regression (later 2026-12-29)
+
+The Go job at integration head `80ed8951` failed to compile `src/kokoro.cpp`
+when the optional in-process eSpeak mode was OFF. The original source reproduced
+all four undeclared-helper errors locally. Moved the identical punctuation
+helper outside the optional guard. Both the OFF and dlopen compilation modes
+now produce actual C++ objects locally. Added both syntax checks to the existing
+Linux unit job (no extra job and no GPL-linked build). The working configurations
+have no changed audio computation; no complete Go link, TTS model readback or
+Apple test was run locally. The old Metal-cache job was cancelled and macOS was
+still queued; those are not passes. Only a green fresh integration head qualifies.
+
+The focused A/B now also inspects both layouts AFTER both have been warmed and
+timed at the same shape. This specifically guards the retained-output lifetime
+bug rather than only testing different dimensions. Actual pinned 40,640-sample
+JFK crop on the final library: **84/84 identical retained stage files** (21 per
+layout per ISA), exact text and zero final-frame argmax differences. The CPU
+level detector and fixed-matrix probe succeeded again for levels 0 and 2. See
+[post-timing receipt](spec-granite-retained-20261229.json). Two pairs per mode;
+these timings are a short regression control, not a new speedup benchmark.

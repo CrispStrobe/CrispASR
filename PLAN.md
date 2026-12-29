@@ -1,6 +1,6 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- Run the [Arabic Q8 adaptation trial](docs/validation/arabic-prose-trial.md) when CPU admission resumes. The pinned payload and private inputs are ready. Kaggle returned HTTP 429 and Colab CPU allocation returned Service Unavailable.
+- [Balanced Arabic Q8 trial](docs/validation/arabic-prose-trial.md#balanced-continuation) cut the smallest classical development loss to 42 words. No epoch qualified. Keep the pilot and private modern-only trial separate. Next, measure which word positions lose exact matches on development data before changing training again.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
   additional prompts. Keep the selector experimental. Require separate
@@ -379,6 +379,19 @@ limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
   replacing the unperturbed gate. No VNNI acceptance or production speed
   claim until a matched native replay passes. Use one targeted free CPU
   job when a matching worker is available.
+
+**2026-12-29 integration repair (claimed).** Fold the already published SPEC-06/07/08
+follow-up into the red #809 integration (contains #812), rather than launch
+another full hosted CI wave. Preserve the three intervening Arabic data/tooling
+commits on main. Reproduce the Go static/no-eSpeak compiler failure, move the
+unchanged punctuation helper out of the optional in-process guard, and keep
+a small syntax compile for both OFF and dlopen modes in the existing Linux
+unit job. Require all fresh exact-head checks, especially Go, macOS, Metal
+cache and the focused SPEC-08 reference/target/A-B gate; do not waive the
+cancelled Metal job or the pending macOS job from the old head. No production
+TTS audio behavior or SPEC default changed by this repair. Both object compiles passed; the
+[post-timing same-shape control](docs/validation/spec-granite-attention-20261229.md#integration-red-repair-and-retained-output-regression-later-2026-12-29)
+matched all 84 retained stage files on AVX2 and VNNI. Fresh hosted gates pending.
 
 **2026-12-29 follow-up (claimed).** Separate the fixed-input Granite Speech 5.0
 ISA discrepancy from TurboCTC draft performance. First isolate quantized

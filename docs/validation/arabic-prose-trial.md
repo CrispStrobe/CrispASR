@@ -22,7 +22,7 @@ Check at least 98% native versus PyTorch decision agreement on the first twelve 
 
 ## Reproduce
 
-Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
+For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
 
 ```sh
 python3 tools/validation/pack_arabic_adapt.py arabic_text.py arabic-prose.py
@@ -31,18 +31,102 @@ python3 -B -m unittest discover -s tools/validation -p 'test_arabic_*.py'
 
 Submit the generated Python file as a private Kaggle CPU script with both input datasets mounted and internet disabled. Packed script SHA-256 is `46cad6447d2deefdcc86b353e343a0e5aa16306abcea1f6feee6759b607bdafb`. Keep the experimental weights and source credits together. Only a completed run with adapt.json and a verified output hash qualifies as a measured result.
 
-## 29 December checkpoint
+## Private CPU results on 29 December 2026
 
-The six publisher files passed their pinned SHA-256 checks and the private
-input dataset became ready. The 28 lightweight tests passed. Repacking the
-worker reproduced the submitted bytes. Kaggle returned HTTP 429 at
-`SaveKernel`, including after a five-minute cooldown. No run was confirmed.
-Both standard and high-memory Colab CPU allocation requests returned
-Service Unavailable before execution. No new VM remained active.
-Weight import, fitting, conversion, native parity and comparative evaluation
-remain unrun. The published Q8 weights are unchanged.
+After new-kernel admission failed, version 4 of the existing private reader kernel ran the identical payload. The [training and native scores](arabic-prose-adapt-20261229.json) record 3,601 training contexts. Development matches rose from 42,900 to 44,888 of 50,795 at epoch four, the selected checkpoint. Native and PyTorch decisions agreed on 992/993 before fitting and 993/993 after export. The downloaded Q8_0 file matched SHA-256 `88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf`. The file remains private with attribution. In the raw receipt, `pilot` denotes the eight-prompt Nahw panel. The original weights digest is under `inputs.arabic-q8_0.gguf`.
 
-When admission resumes, first check for an existing `arabic-prose-trial-20261229`
-version. If absent, use the prepared payload with the existing private
-`crisp-arabic-reader-input-20261228` version 2 and
-`arabic-reader-adaptation-texts-20261229` inputs.
+| Held-out Crane, 815 contexts | Supplied internal / 32,086 | Supplied final / 9,476 | Combined / 41,562 |
+|---|---:|---:|---:|
+| Crisp pilot | 28,116 | 7,491 | 85.67% |
+| Crisp prose trial | 29,842 | 7,999 | 91.05% |
+| Ichkil | 31,355 | 8,835 | 96.70% |
+
+The trial reduced errors from 5,955 to 3,721 (37.5%) on supplied marks. Omitted vowels contribute no score. This result measures one translation and cannot establish how often a complete reading is correct.
+
+| Nahw consensus words | Pilot | Prose trial | Ichkil from [v3](arabic-reader-kaggle-v3-20261229.json) |
+|---|---:|---:|---:|
+| Original 8 prompts | 5/28 | 6/28 | Outside v3 |
+| Matched 53 | 85/174 | 99/174 | 104/174 |
+| Broader 70 | 58/151 | 67/151 | 82/151 |
+
+On the 123 later prompts combined, exact matches rose from 143 to 166 of 325. Internal matches rose from 880 to 914 of 1,035 and final matches from 197 to 214 of 248. The pilot counts and input digests match v3. This compares the models individually. The earlier second-opinion selector has not been evaluated with the adapted model.
+
+## Classical regression check
+
+Use the same codec path inside the pinned CrispEmbed checkout so the packer can also verify its adjacent engine and scoring sources. Mount the trial GGUF as `arabic-prose-trial.gguf` alongside the two original Thaqalayn CSV editions specified in [the evaluator](../../tools/validation/arabic_classical.py), retaining their credits. Keep the original reader inputs mounted.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py classical.py \
+    --classical 88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf
+```
+
+The version 5 payload SHA-256 is `71fbf0d33d054ff5890e9fd81ab94e90b8786360c0bb42b4836aeccd7b678bab`. Compare with the [original Q8 evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/native.json). Exact matches require the whole mark sequence, including blank slots, on scorable words with at least one mark. Report supplied marks separately since editions can omit vowels.
+
+Version 5 completed. The [paired scores](arabic-prose-classical-20261229.json) reproduce every archived pilot count for both volumes.
+
+| Both volumes | Exact words / 146,206 | Supplied marks / 430,871 | Supplied endings / 110,300 |
+|---|---:|---:|---:|
+| Pilot | 82,382 (56.35%) | 377,220 | 87,126 |
+| Prose trial | 80,278 (54.91%) | 377,375 | 87,308 |
+
+The trial corrected 4,129 words and lost 6,233. Supplied endings account for the small gain in individual marks. Internal supplied matches fell by 27. The whole-word regression rules out a general replacement even though the trial helped on modern prose.
+
+Keep Ichkil preferred and retain the original Crisp pilot. For the next training experiment, mix in classical training passages with their original supervision. Reserve separate classical development material for checkpoint selection alongside modern prose. Keep both evaluation volumes and the speech panels out of selection. Obtain fresh, independently reviewed passages before making a release decision.
+
+## Mixed continuation
+
+For the byte-identical version 6 script use CrispASR commit `cf6821872f465e42e1f227fddba369f9ec268527`. Version 6 starts from the original pilot. It uses the same four modern training works and adds up to 1,800 shuffled windows from al-Kāfī volume 8. The [replay code](../../tools/validation/arabic_mixed.py) retains the original pilot's targets on marked classical words, including blank slots. Unmarked words supply context. Modern supervision remains restricted to supplied vowels.
+
+Use the [CrispEmbed edition manifest](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_sources.json) and attribution for `al-kafi.csv`, `al-kafi-vol-1-book-3.csv`, `nahj-al-balagha.csv`, `sifat-al-shia.csv` and `test.csv`. The latter three serve only to exclude overlapping reports. Mount these five files alongside the previous six modern works and two classical evaluation volumes. Use the same offline native build inputs. Keep credits with all private outputs.
+
+The modern development measure counts supplied marks on Defoe. The classical measure counts exact marked words on al-Kāfī volume 1, book 3. Both use the PyTorch training graph in evaluation mode on padded batches. Classical development passages overlapping the reserved modern stream, held-out volumes or controls are excluded. The two al-Kāfī splits share a work and author, so this is a retention check within that work. The native evaluation volumes come from another author. Previous trials have already exposed their aggregate scores.
+
+Reject epochs below the original pilot on either development measure. Maximize the mean of the two accuracies among eligible epochs, choosing the earliest tie. Epoch zero preserves the original bytes. Only a selected continuation runs the paired classical evaluation. Neither the Crane scores, the Nahw answers nor the two classical evaluation scores enter selection.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py mixed.py --mixed
+# After the private Kaggle CPU run, verify the downloaded files.
+python3 -B tools/validation/verify_arabic_mixed.py OUTPUT_DIRECTORY
+```
+
+Submitted script SHA-256 `0f7d97fca62ad73b96dff1859449cdb9478ab3d4a3daf9059764148d70a6e51a` matched the downloaded version.
+
+### Result on 29 December 2026
+
+The [version 6 receipt](arabic-mixed-adapt-20261229.json) records 813 eligible classical training windows alongside 3,601 modern windows. The classical development book supplied 331 windows. All four epochs improved modern accuracy and lost exact classical words.
+
+| Epoch | Defoe supplied marks / 50,795 | al-Kāfī exact words / 7,258 | Eligible |
+|---|---:|---:|---|
+| 0 | 42,900 | 5,721 | Yes |
+| 1 | 44,094 | 5,612 | No |
+| 2 | 44,542 | 5,605 | No |
+| 3 | 44,737 | 5,624 | No |
+| 4 | 44,909 | 5,625 | No |
+
+The downloaded export matched the original pilot SHA-256. Both conversion checks returned 992/993. Crane and Nahw reproduced the pilot results. No trained epoch went through native held-out evaluation and no paired classical run was needed for identical weights. The earlier modern-only trial remains private.
+
+A follow-up could balance the number of classical and modern windows per batch. Only 18.4% of training windows were classical here. Whether that imbalance explains the loss remains untested. Keep the same two development requirements.
+
+## Balanced continuation
+
+Version 7 tests the sampling ratio with the same data, pilot, random seed, four epochs, 92 updates per epoch, optimizer, loss and checkpoint selection as version 6. The budget remains 4,414 contexts per epoch. Every full batch has 24 modern and 24 classical contexts. The last batch has 23 of each. Equal window counts still allow differences in the number of supervised letters.
+
+The sampler ranks each pool by cumulative visits, breaking ties with the training permutation. It cycles through each ranked pool and interleaves the two streams. Over four epochs each modern context appears two or three times and each classical context ten or eleven times. The verifier checks these ranges, the per-epoch totals and the original splits and starting scores against version 6.
+
+Use the version 6 inputs and replace `--mixed` with `--balanced` in the pack command. Run the same offline verifier. The downloaded Kaggle script matched SHA-256 `2bc676475efbda6230a13a87085e2e2fa8b0a336bcf11adee30dd2bae3ab0b84`.
+
+### Balanced results on 29 December 2026
+
+The [version 7 receipt](arabic-balanced-adapt-20261229.json) passed the offline checks for the exported GGUF, starting scores, sampling budget, coverage and checkpoint selection.
+
+| Epoch | Defoe supplied marks / 50,795 | al-Kāfī exact words / 7,258 | Exact words lost vs pilot |
+|---|---:|---:|---:|
+| 0 | 42,900 | 5,721 | 0 |
+| 1 | 43,804 | 5,679 | 42 |
+| 2 | 44,254 | 5,664 | 57 |
+| 3 | 44,486 | 5,650 | 71 |
+| 4 | 44,601 | 5,634 | 87 |
+
+At epoch one the balanced run retained 67 more exact classical words than version 6 while matching 290 fewer modern marks. Across all four epochs the smallest classical deficit fell from 96 to 42 words. After epoch one every additional epoch gained modern marks and lost exact classical words. These are development results from one seed.
+
+The unchanged rule selected epoch zero. The exported bytes matched the pilot. Only the original pilot was evaluated as the trial on Crane and Nahw. No new classical held-out evaluation ran. Keep the earlier modern-only candidate private. Before another training change, break down classical development regressions by internal marks, endings and positions left blank in the source. Aggregate exact scores alone cannot identify which changes to target.

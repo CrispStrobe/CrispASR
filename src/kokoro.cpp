@@ -3365,6 +3365,15 @@ void rstrip_inplace(std::string& s) {
     s = s.substr(b, e - b);
 }
 
+// Punctuation in the phonemes, for the non-English built-in G2Ps and for espeak. CRISPASR_KOKORO_PUNCT=0 leaves it out.
+bool kokoro_punctuation() {
+    static const bool on = [] {
+        const char* v = crispasr_env::get("CRISPASR_KOKORO_PUNCT");
+        return !(v && *v && strcmp(v, "0") == 0);
+    }();
+    return on;
+}
+
 #if defined(CRISPASR_HAVE_ESPEAK_NG) || defined(CRISPASR_ESPEAK_DLOPEN)
 // libespeak-ng's state is process-global, so all access goes through one
 // mutex. Init is one-shot; voice switches are sticky.
@@ -3446,15 +3455,6 @@ static bool kanji_to_kana(const std::string& text, std::string& kana) {
     while (!kana.empty() && (kana.back() == '\n' || kana.back() == '\r'))
         kana.pop_back();
     return !kana.empty();
-}
-
-// Punctuation in the phonemes, for the non-English built-in G2Ps and for espeak. CRISPASR_KOKORO_PUNCT=0 leaves it out.
-bool kokoro_punctuation() {
-    static const bool on = [] {
-        const char* v = crispasr_env::get("CRISPASR_KOKORO_PUNCT");
-        return !(v && *v && strcmp(v, "0") == 0);
-    }();
-    return on;
 }
 
 // Returns true on success and fills `out`. Returns false to signal "fall

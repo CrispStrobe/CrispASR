@@ -7,6 +7,9 @@ import struct
 import unicodedata
 
 WORKER = None
+MIXED = None
+BALANCED = False
+CLASSICAL = None
 TEXT = None
 BOOKS = {
     '60835807': 'ceb4333e9d36f6c37411c992232dfaa192e4eebc94060a94d9bc0186f1107abe',
@@ -152,15 +155,24 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None):
     import copy
     import torch
     from torch.nn import functional as F
     teacher = copy.deepcopy(model).eval().requires_grad_(False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.00035)
 
+    counts = [0] * len(train)
+
     def batches(rows, training):
         order = torch.randperm(len(rows)).tolist() if training else list(range(len(rows)))
+        if training and sampling is not None:
+            boundary = sampling['modern_pool']
+            order = mixed.balanced_order(order, boundary, counts)
+            sampling['epochs'].append(dict(modern=sum(i < boundary for i in order),
+                                           classical=sum(i >= boundary for i in order),
+                                           modern_range=[min(counts[:boundary]), max(counts[:boundary])],
+                                           classical_range=[min(counts[boundary:]), max(counts[boundary:])]))
         for start in range(0, len(rows), 48):
             batch = [rows[i] for i in order[start:start+48]]
             width = max(len(x) for _, x, _ in batch)
@@ -187,9 +199,22 @@ def fit(model, train, dev):
         model.eval()
         with torch.no_grad():
             hits = sum(int((model(x).argmax(-1) == y).sum()) for x, y in batches(dev, False))
-        if not history or hits > max(history):
-            best = copy.deepcopy(model.state_dict())
+            if mixed:
+                correct = total = 0
+                for x, y in batches(classical_dev, False):
+                    predictions = model(x).argmax(-1)
+                    for seq, gold, pred in zip(x.tolist(), y.tolist(), predictions.tolist(), strict=True):
+                        good, count = mixed.exact(seq, gold, pred)
+                        correct += good
+                        total += count
+                if not total:
+                    raise ValueError('Empty classical development panel')
+                hits = dict(modern=hits, marks=sum(v >= 0 for _, _, ys in dev for v in ys),
+                            classical=correct, words=total)
         history.append(hits)
+        index = mixed.choose(history) if mixed else history.index(max(history))
+        if index == epoch:
+            best = copy.deepcopy(model.state_dict())
         print('dev', epoch, hits, flush=True)
     model.load_state_dict(best)
     return history
@@ -215,8 +240,14 @@ def main():
     reserved = set()
     for sentence in groups:
         reserved.update(codec.keys(list(codec.words(sentence))))
+    mixed = classical_dev = None
+    if MIXED:
+        mixed = worker.load('mixed', MIXED)
+        classical = worker.load('classical', CLASSICAL)
     sets = {}
     for book in reversed(BOOKS):
+        if mixed and len(sets) == 2:
+            mixed.reserve(root.parent, codec, reserved, classical.VOLUMES)
         raw = root.with_name(book+'.txt').read_bytes()
         worker.require(sha(raw) == BOOKS[book], book)
         rows, used, seen = [], set(), set()
@@ -231,7 +262,7 @@ def main():
         sets[book] = rows
     test, dev, *parts = sets.values()
     train = sum(parts, [])
-    report = {'books': BOOKS, 'pilot': PILOT, 'torch': torch.__version__, 'inputs': worker.EXPECTED,
+    report = {'books': BOOKS, 'pilot_sha256': PILOT, 'torch': torch.__version__, 'inputs': worker.EXPECTED,
               'rows': {k: len(v) for k,v in sets.items()}, 'dev_total': sum(y >= 0 for _,_,ys in dev for y in ys)}
 
     def predict(path, text):
@@ -256,9 +287,17 @@ def main():
 
     model.eval()
     report['before'] = parity(pilot)
-    report['history'] = fit(model, train, dev)
-    candidate = out / 'arabic-prose-trial.gguf'
-    candidate.write_bytes(export(data, model))
+    if mixed:
+        replay, classical_dev = mixed.prepare(root.parent, codec, reserved)
+        train.extend(replay)
+        report['replay'] = dict(train=len(replay), dev=len(classical_dev), sources=mixed.SOURCES)
+    if BALANCED:
+        report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
+    report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'))
+    selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
+    report['selected'] = selected
+    candidate = out / ('arabic-mixed-trial.gguf' if mixed else 'arabic-prose-trial.gguf')
+    candidate.write_bytes(export(data, model) if selected else data)
     report['candidate'] = sha(candidate.read_bytes())
     report['after'] = parity(candidate)
     import shutil
@@ -297,6 +336,8 @@ def main():
         report[panel] = dict(counts)
     (out/'adapt.json').write_text(json.dumps(report, indent=2)+'\n')
     print(report, flush=True)
+    if mixed and selected:
+        classical.evaluate(worker, mount, out, cli, candidate, root.parent)
 
 
 if __name__ == '__main__':
