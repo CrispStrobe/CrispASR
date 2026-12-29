@@ -464,3 +464,33 @@ a native offer. Folio abstentions are recorded separately.
 Colab refused the CPU allocation before execution. Twenty lightweight tests
 passed, including mock forwarding and comparison with the Kaggle artifact.
 The full Folio command with real native inference still awaits hosted proof.
+
+### Blind review of the nine offers
+
+Download the [Arabic form](arabic-reader-blind.html) and open it locally in a
+browser. Give each independent reviewer only that file. It contains nine
+source passages with the specific occurrence highlighted, including separate
+questions for two words in one sentence. It contains neither model's answers.
+The reviewer supplies a code and a complete reading in connected speech, or
+marks the case ambiguous or skipped. The form generates a local JSON download.
+Keep the answers private. Unsaved entries disappear on reload.
+
+Score a returned file from the repository root with Python 3.11 or newer.
+
+```sh
+python3 tools/validation/arabic_reader_blind.py arabic-review.json
+```
+
+The scorer checks the frozen Kaggle receipt digest, requires a decision for
+each distinct UTF-8 occurrence and compares NFC readings with both candidates.
+It reports ambiguity and skips separately. A reviewer can supply a third
+reading. The tool checks spelling and basic mark consistency. Completeness
+and grammatical quality still require a human. Compare reviewers independently
+before resolving disagreements. These nine selected examples cannot estimate
+general accuracy or qualify training data.
+
+All nine passages matched the pinned source texts. The 23 reader tests
+passed. A Node DOM mock exercised incomplete, invalid and completed forms
+through the JSON scorer. Browser and human review remain pending. The
+[commentary review tool](https://github.com/CrispStrobe/crisp-diacritics/blob/202dfe01488b20ec137c49ec5ad48664965adaf7/experiments/arabic-context/adjudicate_review.mjs)
+handles a separate set of letter-level annotations.
