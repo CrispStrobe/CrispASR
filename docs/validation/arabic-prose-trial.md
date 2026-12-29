@@ -31,18 +31,44 @@ python3 -B -m unittest discover -s tools/validation -p 'test_arabic_*.py'
 
 Submit the generated Python file as a private Kaggle CPU script with both input datasets mounted and internet disabled. Packed script SHA-256 is `46cad6447d2deefdcc86b353e343a0e5aa16306abcea1f6feee6759b607bdafb`. Keep the experimental weights and source credits together. Only a completed run with adapt.json and a verified output hash qualifies as a measured result.
 
-## 29 December checkpoint
+## Private CPU results on 29 December 2026
 
-The six publisher files passed their pinned SHA-256 checks and the private
-input dataset became ready. The 28 lightweight tests passed. Repacking the
-worker reproduced the submitted bytes. Kaggle returned HTTP 429 at
-`SaveKernel`, including after a five-minute cooldown. No run was confirmed.
-Both standard and high-memory Colab CPU allocation requests returned
-Service Unavailable before execution. No new VM remained active.
-Weight import, fitting, conversion, native parity and comparative evaluation
-remain unrun. The published Q8 weights are unchanged.
+After new-kernel admission failed, version 4 of the existing private reader kernel ran the identical payload. The [training and native scores](arabic-prose-adapt-20261229.json) record 3,601 training contexts. Development matches rose from 42,900 to 44,888 of 50,795 at epoch four, the selected checkpoint. Native and PyTorch decisions agreed on 992/993 before fitting and 993/993 after export. The downloaded Q8_0 file matched SHA-256 `88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf`. The file remains private with attribution. In the raw receipt, `pilot` denotes the eight-prompt Nahw panel. The original weights digest is under `inputs.arabic-q8_0.gguf`.
 
-When admission resumes, first check for an existing `arabic-prose-trial-20261229`
-version. If absent, use the prepared payload with the existing private
-`crisp-arabic-reader-input-20261228` version 2 and
-`arabic-reader-adaptation-texts-20261229` inputs.
+| Held-out Crane, 815 contexts | Supplied internal / 32,086 | Supplied final / 9,476 | Combined / 41,562 |
+|---|---:|---:|---:|
+| Crisp pilot | 28,116 | 7,491 | 85.67% |
+| Crisp prose trial | 29,842 | 7,999 | 91.05% |
+| Ichkil | 31,355 | 8,835 | 96.70% |
+
+The trial reduced errors from 5,955 to 3,721 (37.5%) on supplied marks. Omitted vowels contribute no score. This result measures one translation and cannot establish how often a complete reading is correct.
+
+| Nahw consensus words | Pilot | Prose trial | Ichkil from [v3](arabic-reader-kaggle-v3-20261229.json) |
+|---|---:|---:|---:|
+| Original 8 prompts | 5/28 | 6/28 | Outside v3 |
+| Matched 53 | 85/174 | 99/174 | 104/174 |
+| Broader 70 | 58/151 | 67/151 | 82/151 |
+
+On the 123 later prompts combined, exact matches rose from 143 to 166 of 325. Internal matches rose from 880 to 914 of 1,035 and final matches from 197 to 214 of 248. The pilot counts and input digests match v3. This compares the models individually. The earlier second-opinion selector has not been evaluated with the adapted model.
+
+## Classical regression check
+
+Use the same codec path inside the pinned CrispEmbed checkout so the packer can also verify its adjacent engine and scoring sources. Mount the trial GGUF as `arabic-prose-trial.gguf` alongside the two original Thaqalayn CSV editions specified in [the evaluator](../../tools/validation/arabic_classical.py), retaining their credits. Keep the original reader inputs mounted.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py classical.py \
+    --classical 88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf
+```
+
+The version 5 payload SHA-256 is `71fbf0d33d054ff5890e9fd81ab94e90b8786360c0bb42b4836aeccd7b678bab`. Compare with the [original Q8 evaluation](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/native.json). Exact matches require the whole mark sequence, including blank slots, on scorable words with at least one mark. Report supplied marks separately since editions can omit vowels.
+
+Version 5 completed. The [paired scores](arabic-prose-classical-20261229.json) reproduce every archived pilot count for both volumes.
+
+| Both volumes | Exact words / 146,206 | Supplied marks / 430,871 | Supplied endings / 110,300 |
+|---|---:|---:|---:|
+| Pilot | 82,382 (56.35%) | 377,220 | 87,126 |
+| Prose trial | 80,278 (54.91%) | 377,375 | 87,308 |
+
+The trial corrected 4,129 words and lost 6,233. Supplied endings account for the small gain in individual marks. Internal supplied matches fell by 27. The whole-word regression rules out a general replacement even though the trial helped on modern prose.
+
+Keep Ichkil preferred and retain the original Crisp pilot. For the next training experiment, mix in classical training passages with their original supervision. Reserve separate classical development material for checkpoint selection alongside modern prose. Keep both evaluation volumes and the speech panels out of selection. Obtain fresh, independently reviewed passages before making a release decision.

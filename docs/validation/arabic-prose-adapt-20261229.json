@@ -1,0 +1,95 @@
+{
+  "books": {
+    "60835807": "ceb4333e9d36f6c37411c992232dfaa192e4eebc94060a94d9bc0186f1107abe",
+    "47360402": "7c818524a9b7bcd1eaed43922eea1b5a4beb2d3f49c4498d8a9e0066e638ec72",
+    "72647050": "88a47187444a865ee099a26d8b9578e149f2d601165cbdaabc922e176d15a4ef",
+    "18528352": "a0326c38ba07c5fb91dc1938349b1dabbc48fd4744d5a03fa5f0aac2f1e1a5c6",
+    "48246418": "c40cc852c69360e25cba8dd3845ea61b7de3c5ca4d68fc47ad045499e9d26127",
+    "83091497": "706c5ac258369473a6e1e3a545e97e378ebc40ac4eb77786e25586145953c7e7"
+  },
+  "pilot": {
+    "pilot_internal": 56,
+    "internal_total": 78,
+    "pilot_final": 16,
+    "final_total": 22,
+    "pilot_exact": 5,
+    "exact_total": 28,
+    "trial_internal": 61,
+    "trial_final": 18,
+    "trial_exact": 6
+  },
+  "torch": "2.11.0+cpu",
+  "inputs": {
+    "arabic-q8_0.gguf": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+    "embed-candidate.bin": "41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4",
+    "ggml-cpu-source.bin": "c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169",
+    "ichkil-q8_0.gguf": "58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd",
+    "nahw.jsonl": "eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb",
+    "qatr.csv": "f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f"
+  },
+  "rows": {
+    "83091497": 815,
+    "48246418": 850,
+    "18528352": 750,
+    "72647050": 1015,
+    "47360402": 937,
+    "60835807": 899
+  },
+  "dev_total": 50795,
+  "before": [
+    992,
+    993
+  ],
+  "history": [
+    42900,
+    43997,
+    44477,
+    44693,
+    44888
+  ],
+  "candidate": "88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf",
+  "after": [
+    993,
+    993
+  ],
+  "crane_pilot": {
+    "internal_total": 32086,
+    "internal_hit": 28116,
+    "final_total": 9476,
+    "final_hit": 7491
+  },
+  "crane_trial": {
+    "internal_total": 32086,
+    "internal_hit": 29842,
+    "final_total": 9476,
+    "final_hit": 7999
+  },
+  "crane_ichkil": {
+    "internal_total": 32086,
+    "internal_hit": 31355,
+    "final_total": 9476,
+    "final_hit": 8835
+  },
+  "same_criteria": {
+    "pilot_internal": 471,
+    "internal_total": 541,
+    "pilot_final": 111,
+    "final_total": 141,
+    "pilot_exact": 85,
+    "exact_total": 174,
+    "trial_internal": 492,
+    "trial_final": 121,
+    "trial_exact": 99
+  },
+  "broader": {
+    "pilot_internal": 409,
+    "internal_total": 494,
+    "pilot_final": 86,
+    "final_total": 107,
+    "pilot_exact": 58,
+    "exact_total": 151,
+    "trial_internal": 422,
+    "trial_final": 93,
+    "trial_exact": 67
+  }
+}
