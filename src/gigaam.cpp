@@ -685,10 +685,7 @@ static bool gigaam_load_model(gigaam_model& model, gigaam_vocab& vocab, const ch
     }
 
     core_gguf::WeightLoad wl;
-    // Q8_0, 60 s of audio: 0.92 instead of 1.32 s with AMX, but slower in ggml's other packed layout.
-    const bool pack = core_cpu_backend::is_cpu(backend) && core_gguf::amx_available();
-    if (!(pack ? core_gguf::load_weights_repack(path, backend, {"encoder.layers."}, "gigaam", wl, /*prefer_amx=*/true)
-               : core_gguf::load_weights(path, backend, "gigaam", wl)))
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, {"encoder.layers."}, "gigaam", wl))
         return false;
     model.ctx = wl.ctx;
     model.buf = wl.buf;

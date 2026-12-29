@@ -272,6 +272,22 @@ using IsMatmulWeight = bool (*)(const char* tensor_name, void* user);
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight, void* user,
                          const char* model_tag, WeightLoad& out, int* n_repacked = nullptr, bool prefer_amx = false);
 
+// The same with prefer_amx, for models where most products have many vectors, such as speech recognition: x86 CPUs with VNNI and without
+// AMX multiply plain matrices as fast then, so only the Q5_0 and Q5_1 ones are packed there, which become Q8_0
+// (core/q5_to_q8.h). Not for models that spend their time on single vectors, such as speech synthesis: packed matrices are
+// faster for those. On CPUs other than x86, `on_others` decides whether to pack all matrices or only the Q5 ones.
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out, int* n_repacked = nullptr,
+                                   bool on_others = false);
+
+// Whether that function packs all matrices on this CPU: for packed_copy().
+bool packed_is_faster(bool on_others);
+
+// The layout for a matrix that a model puts together itself, under the same condition. `type` becomes Q8_0 for a Q5
+// matrix. Null: keep the matrix plain, and `type` as it is.
+ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,
+                                                   int64_t ne1);
+
 // Whether load_weights_repack(prefer_amx) would take AMX, for models that only AMX makes faster.
 bool amx_available();
 
@@ -313,6 +329,8 @@ struct Q8Copies {
 // of `prefixes`, apart from norms.
 bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, const std::vector<std::string>& prefixes,
                          const char* model_tag, WeightLoad& out, bool prefer_amx);
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend,
+                                   const std::vector<std::string>& prefixes, const char* model_tag, WeightLoad& out);
 
 // A packed second copy of `src`, for a weight that mat-muls share with another op.
 // A tied LM head is the usual case: the token embedding is read by GET_ROWS, so

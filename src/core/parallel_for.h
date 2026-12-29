@@ -287,4 +287,25 @@ template <typename F> void for_each_task(int n_tasks, int n_threads, F&& fn) {
     }
 }
 
+// While it lives, OpenMP regions that this thread starts have one thread. For workers that call into ggml, whose AMX
+// packing is such a region: with a team for each worker, or one that still spins after the last matrix, they would share
+// the cores.
+class OneOpenMPThread {
+public:
+#if defined(_OPENMP)
+    OneOpenMPThread() : before_(omp_get_max_threads()) { omp_set_num_threads(1); }
+    ~OneOpenMPThread() { omp_set_num_threads(before_); }
+
+private:
+    int before_;
+
+public:
+#else
+    OneOpenMPThread() {}
+    ~OneOpenMPThread() {}
+#endif
+    OneOpenMPThread(const OneOpenMPThread&) = delete;
+    OneOpenMPThread& operator=(const OneOpenMPThread&) = delete;
+};
+
 } // namespace core_parallel

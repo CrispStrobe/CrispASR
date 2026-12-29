@@ -2364,13 +2364,7 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
         return false;
     }
 
-    // Q8_0 takes half as much memory again, which browsers and other 32-bit programs may not have.
-#ifdef __APPLE__
-    // Accelerate computes the Q5 matrices there, and which of the two is faster is not known yet.
-    const bool q5_as_q8 = core_env::on("CRISPASR_WHISPER_Q5_AS_Q8");
-#else
-    const bool q5_as_q8 = sizeof(void*) > 4 && !core_env::explicitly_off("CRISPASR_WHISPER_Q5_AS_Q8");
-#endif
+    const bool q5_as_q8 = core_q5::convert_on_load();
     ggml_context* meta_ctx = nullptr; // the tensors as they are in the file, without data
 
     auto create_tensor = [&](asr_tensor type, asr_system system, ggml_tensor* meta, int layer = 0) -> ggml_tensor* {
@@ -2655,7 +2649,7 @@ static bool whisper_model_load(struct whisper_model_loader* loader, whisper_cont
                     return false;
                 }
                 q8_buf.resize(ggml_nbytes(tensor));
-                core_q5::to_q8_0(wctx.wtype, read_buf.data(), q8_buf.data(), tensor->ne[0], ggml_nrows(tensor), 0);
+                core_q5::to_q8_0(wctx.wtype, read_buf.data(), q8_buf.data(), tensor->ne[0], ggml_nrows(tensor), 1);
                 ggml_backend_tensor_set(tensor, q8_buf.data(), 0, q8_buf.size());
                 total_size += read_buf.size();
                 model.n_loaded++;

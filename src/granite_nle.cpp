@@ -403,10 +403,8 @@ static bool granite_nle_load_model(granite_nle_model& model, const char* path, g
             return false;
         return t.rfind("llm.blk.", 0) == 0 || (t.rfind("enc.blk.", 0) == 0 && core_conformer_ibm::is_matrix(t));
     };
-    if (core_cpu_backend::is_cpu(backend)
-            ? !core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "granite_nle", wl, nullptr,
-                                              /*prefer_amx=*/true)
-            : !core_gguf::load_weights(path, backend, "granite_nle", wl)) {
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, is_matrix, nullptr, "granite_nle", wl, nullptr,
+                                                  /*on_others=*/true)) {
         fprintf(stderr, "granite_nle: failed to load weights from %s\n", path);
         return false;
     }
@@ -553,9 +551,11 @@ static bool granite_nle_load_model(granite_nle_model& model, const char* path, g
 static void prepare_for_cpu(granite_nle_model& m, ggml_backend_t backend, int n_threads, int verbosity) {
     if (!core_cpu_backend::is_cpu(backend) || !m.llm.token_embd_w || !ggml_is_quantized(m.llm.token_embd_w->type))
         return;
-    if (ggml_tensor* head =
-            core_gguf::packed_copy(m.llm.token_embd_w, backend, /*prefer_amx=*/true, m.head_ctx, m.head_buf))
-        m.llm.lm_head_w = head;
+    if (core_gguf::packed_is_faster(/*on_others=*/true)) {
+        if (ggml_tensor* head =
+                core_gguf::packed_copy(m.llm.token_embd_w, backend, /*prefer_amx=*/true, m.head_ctx, m.head_buf))
+            m.llm.lm_head_w = head;
+    }
     std::vector<ggml_tensor**> slots = core_conformer_ibm::matrices(m.encoder.blocks);
     slots.insert(slots.end(), {&m.encoder.bpe_out_w, &m.projector.layer_proj_w, &m.projector.out_linear_w});
     for (auto& b : m.projector.blocks)

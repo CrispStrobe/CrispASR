@@ -23,10 +23,108 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
 - Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
   large-v3-turbo is the same.
-- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo.
 - Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
-  included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
+  included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.
+
+## 2026-12-28 — Sidon's decoder on a CPU: profiled, nothing left to gain cheaply
+
+15.5 s of sound, `q8_0`, 4 vCPUs with AVX-512: 3.3 of 3.9 s are the DAC decoder, 0.55 the transformer. The time is spread over all five
+levels of the decoder, and the convolutions run at 140 to 350 billion multiplications per second, with the fast ones of
+`core/cpu_fast_conv1d.h` already on (without: 4.5 s). Windows (`CRISPASR_SIDON_DECODER_CHUNK_FRAMES`): one for the whole file
+3.1 s, 512 frames (default) 3.3 s, 256 3.7 s, 128 4.0 s, 64 4.5 s, all equal to 3 steps of 16 bits. The default stays; it bounds the memory.
+Open and small: two of the transformer's matrices per layer are F16 and take 0.16 s; as Q8_0 about 0.1 s less.
+
+## 2026-12-28 — Speech recognition on CPUs without AMX: packed weights only where they are faster
+
+"Without AMX, packing Q4_K and Q8_0 is not faster" was measured on a CPU with VNNI, and holds only there. Products of 256 vectors with a
+1,280 x 1,280 matrix in ggml's plain and packed layout, 4 threads:
+
+| kernels | Q8_0 plain | packed | Q4_K plain | packed |
+|---|---:|---:|---:|---:|
+| AVX2 (AMD Zen 1 to 3, Intel before Ice Lake) | 5.4 ms | 3.7 ms | 3.4 ms | 2.1 ms |
+| AVX-512 VNNI | 1.3 ms | 1.6 ms | 1.5 ms | 1.4 ms |
+
+So `load_weights_repack_if_faster()` packs everything with AMX and with AVX2 alone, and only Q5 matrices with VNNI
+(it asks ggml's own detection). Whole command, 4 vCPUs, the CPU level set with `GGML_REPACK_X86_LEVEL`, medians:
+
+| | kernels | 2.5 s of speech | 15.5 s |
+|---|---|---:|---:|
+| Parakeet 0.6B v3 `q4_k` | AVX2 | 0.39 → 0.42 s | 1.60 → 1.20 s |
+| Parakeet 0.6B v3 `q8_0` | AVX2 | 0.52 → 0.58 s | 2.07 → 1.75 s |
+| wav2vec2 large `q8_0` | AVX2 | 0.79 → 0.71 s | 4.40 → 3.41 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-512 VNNI | 0.41 → 0.29 s | 1.03 → 0.88 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-VNNI | 0.43 → 0.29 s | 1.22 → 0.93 s |
+
+The same comparison for five more models, plain and packed; each now takes the better one:
+
+| `q8_0` | AVX2, 2.5 s | AVX2, 15.5 s | AVX-512 VNNI, 2.5 s | AVX-512 VNNI, 15.5 s |
+|---|---:|---:|---:|---:|
+| Nemotron 3.5 streaming 0.6B | 0.91, 0.91 s | 1.93, 1.81 s | 0.58, 0.68 s | 0.91, 1.05 s |
+| Dolphin dialect small | 0.73, 0.79 s | 2.12, 1.93 s | 0.52, 0.61 s | 1.24, 1.42 s |
+| GigaAM v3 CTC | 0.27, 0.28 s | 1.38, 1.03 s | 0.12, 0.19 s | 0.38, 0.55 s |
+| OmniASR CTC 300M v2 | 1.17, 1.04 s | 3.89, 3.03 s | 0.58, 0.70 s | 1.89, 2.19 s |
+| Voice isolator | 7.6, 5.1 s | not measured | 2.8, 3.0 s | not measured |
+
+And four that had always packed:
+
+| plain, packed | AVX2, 2.5 s | AVX2, 15.5 s | AVX-512 VNNI, 2.5 s | AVX-512 VNNI, 15.5 s |
+|---|---:|---:|---:|---:|
+| Granite Speech 4.0 1B `q4_k` | 3.51, 2.65 s | 12.0, 9.3 s | 1.85, 2.34 s | 6.2, 7.1 s |
+| Granite Speech 4.1 NAR `q4_k-mini` | 2.32, 2.16 s | 9.0, 6.9 s | 1.40, 1.74 s | 5.0, 5.0 s |
+| Gemma 4 E2B `q4_k` | 2.00, 2.08 s | 6.9, 6.7 s | 1.69, 2.13 s | 5.7, 5.6 s |
+| Sidon `q8_0`, the transformer | not measured alone | | | 0.85, 0.95 s |
+
+- Cohere Transcribe 2, Nemotron and Dolphin had always packed, too, the others above never without AMX. Canary, the CTC aligner and the first Cohere Transcribe use the same function;
+  not measured on AVX2 with these formats.
+- The 30 to 60 ms more for a short clip with AVX2 are spent once per start.
+- Errors in 1,083 words, clean and with noise, AVX2: Parakeet 145 before and 144 now, wav2vec2 264 and 264. GigaAM on 40 Russian
+  FLEURS clips (742 words): 42 with plain and 41 with packed weights. Granite Speech with
+  VNNI: 149 and 149 in 1,083 words.
+- `--separate --sep-output-dir` creates the folder, and says so before the separation if it cannot. Mel-Band RoFormer and HTDemucs now
+  return an error, like the other models, if no file could be written.
+- Not for speech synthesis: Qwen3-TTS computes one vector at a time and stays faster with packed weights, with VNNI too (54 to 64 instead of
+  64 to 74 ms per frame). Qwen3-ASR 0.6B `q4_k`: no difference.
+- Q5_K and Q6_K need no conversion to Q8_0: ggml's tiled products are about as fast (3.2 ms with AVX2, 1.8 with VNNI).
+
+## 2026-12-28 — The `granite5` check no longer depends on the runner's CPU
+
+The `q4_k` prompt logits had a norm ratio of 1.0127 (limit 1.01) on runners with AVX-512 VNNI and 1.0058 on those with AVX2, so the same commit
+passed or failed by chance, `main` included. Same transcript on both; single `q4_K` and `q8_0` products are equally close to the exact result and differ
+by at most 2e-7 between the two. The job now always uses the AVX2 kernels (`GGML_REPACK_X86_LEVEL=0`). The limits are unchanged; with this model
+the VNNI kernels are no longer checked against them.
+
+## 2026-12-28 — wav2vec2 with packed matrices on a CPU: `q5_0` in 1.6 instead of 3.8 s
+
+15.5 s of speech, `wav2vec2-large-xlsr-53-english`, 4 vCPUs with AMX; 2.5 s of speech: 0.41 instead of 0.71 s. `q4_k`: 1.8 instead of 2.0 s, and the same
+as before for 2.5 s. Same texts. The path of the next entry; HuBERT and data2vec load the same way.
+
+## 2026-12-28 — Q5 files of Cohere Transcribe, Parakeet, Canary and the CTC aligner: half the time on a CPU
+
+As in Whisper (next entry), the `q5_0` and `q5_1` matrices become Q8_0 while loading, now in the shared loader. Canary and the aligner had no packed
+weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of speech, 4 vCPUs with AMX:
+
+| | before | after |
+|---|---:|---:|
+| Cohere Transcribe 2, `q5_0` | 3.5 s | 1.5 s |
+| Cohere Transcribe 2 Nano, `q5_0` | 1.18 s | 0.61 s |
+| Canary 1B v2, `q5_0` | 1.9 s | 0.94 s |
+| Parakeet TDT 0.6B v3, `q5_0` | 1.1 s | 0.49 s |
+| Canary CTC aligner, `q5_0` | 1.6 s | 0.6 s |
+
+- With AVX2 only, 40 % less for the last four: Nano 1.6 → 0.98 s, Canary 2.65 → 1.6, Parakeet 1.85 → 1.02, the aligner 1.47 → 0.92 with a shorter text.
+- Granite Speech 4.0 1B, `q5_0`, language model included: 27.7 → 19.5 s for 62 s of speech, 7.1 → 5.9 s for 15.5 s, 1.8 → 1.6 s for 2.5 s. A
+  generated token takes 5 to 18 % longer, because more memory is read; the prompt gains far more. 2.9 instead of 2.2 GB. The 8B files were not measured.
+- 2.5 s of speech take as long as before with AMX. With AVX2 only it is 50 to 80 ms more, once per start: 0.31 → 0.39 s for Nano,
+  0.57 → 0.64 for Canary. The texts are the same; one word of 53 ends 80 ms later in the aligner. Canary's Q4_K file, whose encoder is
+  packed now, too, sets one comma more.
+- **Loading**: one thread converts and packs a matrix, several matrices at once. With all threads on one matrix, as before, the
+  threads that had just packed one still spun and took the cores from the conversion: 500 instead of 110 ms for Nano. Whisper converts with
+  one thread for the same reason: large-v3-turbo loads in 345 instead of 670 ms.
+- q, k and v of FastConformer are merged after loading. The merged matrix goes into the packed layout; the three stay plain.
+- Without AMX only Q5 matrices are packed. The entry above changes that.
+- Tried without a gain: huge pages for the packed weights.
 
 ## 2026-12-28 — Whisper with automatic language detection: one encoder run less per recording
 
