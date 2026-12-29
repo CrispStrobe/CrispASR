@@ -542,6 +542,11 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Also correct the two SPEC header clang-format 18.1.8 violations from the
   failed integration lint job, without changing code tokens.
 
+**2026-12-29 Granite public acceptance follow-up.** Full local CLI and
+shared C ABI build succeeded; both default-pair model execution arms blocked
+by the original 5 GiB available-RAM guard before stages. [Receipt](docs/validation/granite5-public-build-20261229.json).
+Do not claim CLI/Session/model pass or lower the guard; await headroom.
+
 **2026-12-29 SPEC-09 timestamp follow-up (local qualification complete).**
 [Receipt](docs/validation/spec-whisper-timestamps-20261229.md): all 480
 selected IDs/EOS/window cases pass again; actual native legacy energy/VAD

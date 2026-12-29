@@ -96,3 +96,15 @@ the requested original tests; `--require policy` requires all
 four arms and their positive controls. Diagnostic-only mode cannot
 claim production acceptance. The original automated regression and
 its strict gate remain unchanged.
+
+## Public build follow-up (same date)
+
+Full Release `crispasr-cli` and `crispasr-lib` targets now built locally;
+CLI version 0.8.61, embedded runtime source `469333ec949d7700eabc06ea824da8292309169b`,
+shared C ABI library dynamically loaded. The source tree's subsequent
+changes are diagnostic tools/docs only. [Build and resource receipt](granite5-public-build-20261229.json).
+The full default-pair runner was invoked against both actual ISA ceilings,
+with the model/reference SHA checks intact. Both arms failed the unchanged
+5 GiB available-RAM preflight **before** stage computation, after their
+bounded wait. No CLI/Session model execution or public qualification.
+Repeat only on a worker with sufficient headroom; do not lower the guard.

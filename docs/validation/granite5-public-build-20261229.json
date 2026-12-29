@@ -1,0 +1,61 @@
+{
+  "source": "bc7701c5d7032f7505a8256ae9846a185110afe6",
+  "ggml": "e91e3ae7eceba8c5f85fe59c43d708e8fae56c92",
+  "driver_sha256": "6b2682792f26d8b7039f0027c69626343175352bf8a68386793630399860a89a",
+  "pins_sha256": "87627c3b6ddad775f641b3c582ae970105aa38526b59210a038662300fa3f73c",
+  "card_sha256": "957290c3de0a000f5decc3b1e87a3b21f2a19ffba36edc4f8c9fa33de64e7809",
+  "model_sha256": "63324167e3a85a67539a44712aef1a4624882561a939597cc20e1a31e864674d",
+  "reference_sha256": "ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84",
+  "cpu_library_sha256": "7fc05a33b2d007641bd73ca2cc6c88722aa342801f377dad395bdc45c08f72f0",
+  "cpu_models": [
+    "INTEL(R) XEON(R) PLATINUM 8573C"
+  ],
+  "binaries": {
+    "granite5-stage-probe": "75ff45b1da6dd6e260dbecfbaf7519a83f03c09ecc6011517b3556f4f5664f5d",
+    "crispasr": "35b659df29c1aa678ab436ff13cc253368f6ca530772517a2cd636afdd010a26",
+    "libcrispasr.so": "f721edf601ee47fa0ceac7e4132d40a5513cd2864c0147db4e3aaa423b9ef747"
+  },
+  "runtime_build_source": "469333ec949d7700eabc06ea824da8292309169b",
+  "build_success": true,
+  "cli_version": "0.8.61",
+  "shared_library_load": true,
+  "complete": false,
+  "qualification": false,
+  "required_available_kib": 5242880,
+  "arms": {
+    "avx2-off": {
+      "actual_vnni": false,
+      "accepted": false,
+      "stage_guard": {
+        "load_average": [
+          4.50390625,
+          4.61865234375,
+          2.8232421875
+        ],
+        "cpus": 9,
+        "memory_available_kib": 3858636
+      },
+      "stages_executed": false,
+      "session_executed": false,
+      "cli_model_execution": false
+    },
+    "vnni-off": {
+      "actual_vnni": true,
+      "accepted": false,
+      "stage_guard": {
+        "load_average": [
+          1.2216796875,
+          3.46533203125,
+          2.72509765625
+        ],
+        "cpus": 9,
+        "memory_available_kib": 5135172
+      },
+      "stages_executed": false,
+      "session_executed": false,
+      "cli_model_execution": false
+    }
+  },
+  "raw_receipt_sha256": "a7bf75b992272fb573fa7c7ae5c80fedd60be27fac4e935b1551a761c641d2f4",
+  "notes": "Runtime binaries built from the parent before diagnostic-only commits. Both attempts stopped before stages by the unchanged resource guard after the bounded wait. No model CLI or Session run, no hosted CI, no production qualification."
+}
