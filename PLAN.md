@@ -433,6 +433,22 @@ VNNI path, not the fallback; despite promising AVX2 timing, do not
 enable it without full-depth accuracy and throughput qualification. No shared TTS default changes,
 no weights redistributed or new hosted job.
 
+**2026-12-29 Granite 2B full-loader layout correction.**
+[Receipt](docs/validation/granite5-vnni-loader-20261229.md): the current
+unforced VNNI loader leaves 200 Q4_K matrices plain; the AVX2 and
+previous streamed graphs pack them. Five actual stage-probe arms all
+matched prompt, 27 bucketed and 27 dynamic generated IDs with EOS,
+and native text. Default AVX2 and VNNI off passed both strict numeric
+gates; forced packed VNNI off reproduced the archived failed logits
+hash exactly. The opt-in fallback failed teacher magnitude on default
+VNNI (1.0166), and pipeline magnitude on forced packed VNNI (1.0119)
+despite exact teacher parity. Do not enable the candidate; preserve
+the unforced optimized layout and original gates. AVX2-on blocked by
+the unchanged RAM guard; CLI/Session and broader EN/DE/other-host
+gates remain to test. Whole model and all previous local range/head
+hashes verified. Manual runner reuses fully verified model files; no
+new hosted jobs or model redistribution.
+
 **2026-12-29 TurboCTC CPU depthwise follow-up (diagnostic).** The existing
 channels-first direct ggml depthwise path matches an independent numeric
 reference in 120 shape/thread cases and runs 6.7–28.8x faster in isolated

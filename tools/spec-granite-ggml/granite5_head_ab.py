@@ -19,7 +19,7 @@ import numpy as np
 
 from granite5_first_layer_ab import (
     EMBED_SHA, FILE_SHA, HEADER_SHA, REF_SHA, REVISION, SIZE, URL, XET,
-    difference, gguf_metadata, sha,
+    difference, gguf_metadata, sha, verify_local_model, copy_local_range,
 )
 
 N_VOCAB = 100353
@@ -32,7 +32,9 @@ TENSORS = {'output.weight': ((2048, N_VOCAB), 'F16'),
            'output_norm.weight': ((2048,), 'F32')}
 
 
-def prepare(header_path, directory):
+def prepare(header_path, directory, local_model=None):
+    if local_model:
+        verify_local_model(local_model)
     header, _ = gguf_metadata(header_path, HEADER_SHA)
     if header['expected_size'] != SIZE:
         raise ValueError('wrong model size')
@@ -54,14 +56,17 @@ def prepare(header_path, directory):
                 for a in range(start, start + size, 64 * 1024 * 1024):
                     b = min(a + 64 * 1024 * 1024, start + size) - 1
                     h, payload = d / 'headers', d / 'payload'
-                    subprocess.run(['curl', '-fsSL', '--retry', '2', '--range', f'{a}-{b}',
-                                    '--max-filesize', str(b-a+1), '--max-time', '180',
-                                    '-D', str(h), '-o', str(payload), URL], check=True)
-                    headers = h.read_text().lower()
-                    if (f'content-range: bytes {a}-{b}/{SIZE}' not in headers or
-                        f'x-linked-etag: "{FILE_SHA}"' not in headers or f'etag: "{XET}"' not in headers or
-                            payload.stat().st_size != b-a+1):
-                        raise ValueError('unverified head range')
+                    if local_model is not None:
+                        copy_local_range(local_model, a, b, payload)
+                    else:
+                        subprocess.run(['curl', '-fsSL', '--retry', '2', '--range', f'{a}-{b}',
+                                        '--max-filesize', str(b-a+1), '--max-time', '180',
+                                        '-D', str(h), '-o', str(payload), URL], check=True)
+                        headers = h.read_text().lower()
+                        if (f'content-range: bytes {a}-{b}/{SIZE}' not in headers or
+                            f'x-linked-etag: "{FILE_SHA}"' not in headers or f'etag: "{XET}"' not in headers or
+                                payload.stat().st_size != b-a+1):
+                            raise ValueError('unverified head range')
                     digest = hashlib.sha256()
                     with payload.open('rb') as f:
                         while chunk := f.read(1024 * 1024):
@@ -124,6 +129,7 @@ def main():
     for name in ('probe', 'reference', 'decoder-receipt', 'states', 'output'):
         p.add_argument('--' + name, type=Path)
     p.add_argument('--prepare-only', action='store_true')
+    p.add_argument('--local-model', type=Path, help='With --prepare-only, reuse SHA-verified full checkpoint.')
     p.add_argument('--expect-llamafile', choices=('on', 'off'),
                    help='Require the specified linked llamafile VNNI kernel configuration.')
     p.add_argument('--split-decoder-receipt', type=Path)
@@ -132,8 +138,10 @@ def main():
                    help='Optional pinned local archived failed GH run, diagnostic comparisons only.')
     a = p.parse_args()
     if a.prepare_only:
-        prepare(a.header, a.weights)
+        prepare(a.header, a.weights, a.local_model)
         return
+    if a.local_model:
+        p.error('--local-model is only valid with --prepare-only')
     if not all((a.probe, a.reference, a.decoder_receipt, a.states, a.output)):
         p.error('head replay needs probe, reference, decoder receipt, states and output')
     header, _ = gguf_metadata(a.header, HEADER_SHA)

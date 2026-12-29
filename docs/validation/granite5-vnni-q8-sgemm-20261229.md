@@ -2,6 +2,13 @@
 
 2026-12-29 · fixed-prompt decoder diagnostic, not full-model acceptance.
 
+**Superseding full-loader result:** [native loader A/B](granite5-vnni-loader-20261229.md).
+The current unforced VNNI loader does not pack Q4_K decoder matrices and
+passes the original stage/token checks in the tested sample. The opt-in
+fallback fails the strict gate in both actual VNNI layouts (teacher or
+pipeline respectively); do not enable it. The fixed-prompt arithmetic
+results below remain valid only for their recorded packed layout.
+
 ## Reproduction against the original failure
 
 Recovered the original [failed run 52405255885](https://github.com/CrispStrobe/CrispASR/actions/runs/52405255885)

@@ -817,7 +817,7 @@ suffixes.
 - `CRISPASR_GRANITE_ENC_F16`
 - `CRISPASR_GRANITE_ENC_Q8` — Granite Speech and Granite NAR on CPUs convert the F32 or F16 matrices of their encoder (NAR: also of the projector) to Q8_0 while loading when the LLM is quantized. Default on, `0` leaves them as they are.
 - `CRISPASR_GRANITE_LLM_Q8` — Granite Speech on CPUs converts the matrices that a quantized LLM still has in F16 (`ffn_down`, `output` and `attn_v` in Granite Speech 5.0) to Q8_0 while loading. Default on, `0` leaves them as they are.
-- `CRISPASR_GRANITE_LLM_Q8_SGEMM_FALLBACK=1` — experimental Granite Speech CPU-only decoder policy, captured when a model is opened. Marks Q8_0 decoder matmuls to bypass **only** the AVX512-VNNI plain-Q8 llamafile SGEMM in favor of the native vec-dot fallback; repack/tiled kernels, encoder, F16 and other backends are unchanged. Default off. Fixed-prompt Granite Speech 5.0 2B Q4_K diagnostics only; full audio/token and throughput qualification is still required.
+- `CRISPASR_GRANITE_LLM_Q8_SGEMM_FALLBACK=1` — experimental Granite Speech CPU-only decoder policy, captured when a model is opened. Marks Q8_0 decoder matmuls to bypass **only** the AVX512-VNNI plain-Q8 llamafile SGEMM in favor of the native vec-dot fallback; repack/tiled kernels, encoder, F16 and other backends are unchanged. Default off; diagnostic only. **Do not enable in production:** full-loader Granite Speech 5.0 2B Q4_K testing failed the teacher gate with the default VNNI layout and the pipeline gate with forced packed VNNI; the unforced VNNI path passed both in the tested sample.
 - `CRISPASR_GRANITE_FORCE_SCALAR`
 - `CRISPASR_GRANITE_NLE_BENCH`
 - `CRISPASR_GRANITE_NLE_EDIT_DUMP`

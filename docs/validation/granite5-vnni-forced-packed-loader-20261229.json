@@ -1,0 +1,301 @@
+{
+  "complete": true,
+  "qualification": false,
+  "stages_only": true,
+  "production_release": false,
+  "layout": "cpu-repack",
+  "requested_arms": [
+    "vnni-off",
+    "vnni-on"
+  ],
+  "source": "469333ec949d7700eabc06ea824da8292309169b",
+  "ggml": "e91e3ae7eceba8c5f85fe59c43d708e8fae56c92",
+  "driver_sha256": "340eac14ff966e1a8e24ec315f4f4703f84a6e7ae4b1cd00e08ad70ea2cf3e0d",
+  "pins_sha256": "87627c3b6ddad775f641b3c582ae970105aa38526b59210a038662300fa3f73c",
+  "card_sha256": "957290c3de0a000f5decc3b1e87a3b21f2a19ffba36edc4f8c9fa33de64e7809",
+  "model_sha256": "63324167e3a85a67539a44712aef1a4624882561a939597cc20e1a31e864674d",
+  "reference_sha256": "ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84",
+  "cpu_library_sha256": "7fc05a33b2d007641bd73ca2cc6c88722aa342801f377dad395bdc45c08f72f0",
+  "cpu_models": [
+    "INTEL(R) XEON(R) PLATINUM 8573C"
+  ],
+  "binaries": {
+    "granite5-stage-probe": "75ff45b1da6dd6e260dbecfbaf7519a83f03c09ecc6011517b3556f4f5664f5d"
+  },
+  "arms": {
+    "vnni-off": {
+      "level": "2",
+      "hint": "0",
+      "accepted": false,
+      "actual_vnni": true,
+      "execution": {
+        "command": [
+          "../forced-packed/runtime/granite5-stage-probe",
+          "../inputs/granite-speech-5.0-2b-q4_k.gguf",
+          "../inputs/ref.gguf",
+          "../forced-packed/vnni-off",
+          "transcribe the speech with proper punctuation and capitalization.",
+          "cpu"
+        ],
+        "resources": {
+          "load_average": [
+            3.91796875,
+            4.353515625,
+            2.68115234375
+          ],
+          "cpus": 9,
+          "memory_available_kib": 6052900
+        },
+        "peak_gpu_mib": 0,
+        "returncode": 0
+      },
+      "seconds": 25.12803992800002,
+      "audit": {
+        "stages": {
+          "mel_spectrogram": {
+            "cosine": 0.9999999781546868,
+            "norm_ratio": 1.0000001326059051,
+            "relative_l2": 0.00020902309411873317,
+            "maxabs": 0.02021205425262451,
+            "pass": true
+          },
+          "encoder_out": {
+            "cosine": 0.9997750301678503,
+            "norm_ratio": 0.9998942701535192,
+            "relative_l2": 0.021210923389794474,
+            "maxabs": 2.8911403119564056,
+            "pass": true
+          },
+          "projector_out": {
+            "cosine": 0.9998663777081069,
+            "norm_ratio": 1.001590964703675,
+            "relative_l2": 0.016437789668206644,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_inputs_embeds": {
+            "cosine": 0.9998795269472803,
+            "norm_ratio": 1.0014329462205303,
+            "relative_l2": 0.015599509707785236,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_prefill_logits": {
+            "cosine": 0.9966787098583803,
+            "norm_ratio": 1.0126555391322607,
+            "relative_l2": 0.08298679647199239,
+            "maxabs": 1.4436283111572266,
+            "pass": false
+          },
+          "pipeline_prefill_logits": {
+            "cosine": 0.9973499494777642,
+            "norm_ratio": 1.0047835953116637,
+            "relative_l2": 0.07313232778387162,
+            "maxabs": 1.3183460235595703,
+            "pass": true
+          }
+        },
+        "hashes": {
+          "mel_spectrogram": "2a5361b3a402e396f76d04436ea714db117593be85c11ba2ac957c354cb3fd49",
+          "encoder_out": "079f563f6f0edc468e0dde590e63914a2c908c5ad422607799f27eabf262b17c",
+          "projector_out": "c585f5bf81a4a5e0b65a22bf50afe260cdb87ad3c19ac106af83b5cec3c4c5fb",
+          "llm_inputs_embeds": "303108d5a7ecd05c5f1b2c12fa3c363ea4377997d88f958a6553925d496fd877",
+          "llm_prefill_logits": "7e7d4dccdd217744d8226d405263036d25c267c6abc1943c31e4dcad505e5680",
+          "pipeline_prefill_logits": "97b9b6181ab8c48353707cb567ed6e427c7bec75f32c807c4fad81dead319bb4",
+          "generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132",
+          "dynamic_generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132"
+        },
+        "prompt_ids_exact": true,
+        "generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "dynamic_generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "text_exact": true,
+        "stage_and_token_gate": false
+      },
+      "marker_matches": true,
+      "llm_repacked_count": 200
+    },
+    "vnni-on": {
+      "level": "2",
+      "hint": "1",
+      "accepted": false,
+      "actual_vnni": true,
+      "execution": {
+        "command": [
+          "../forced-packed/runtime/granite5-stage-probe",
+          "../inputs/granite-speech-5.0-2b-q4_k.gguf",
+          "../inputs/ref.gguf",
+          "../forced-packed/vnni-on",
+          "transcribe the speech with proper punctuation and capitalization.",
+          "cpu"
+        ],
+        "resources": {
+          "load_average": [
+            5.79345703125,
+            4.77294921875,
+            2.86572265625
+          ],
+          "cpus": 9,
+          "memory_available_kib": 5620688
+        },
+        "peak_gpu_mib": 0,
+        "returncode": 0
+      },
+      "seconds": 25.932715097999903,
+      "audit": {
+        "stages": {
+          "mel_spectrogram": {
+            "cosine": 0.9999999781546868,
+            "norm_ratio": 1.0000001326059051,
+            "relative_l2": 0.00020902309411873317,
+            "maxabs": 0.02021205425262451,
+            "pass": true
+          },
+          "encoder_out": {
+            "cosine": 0.9997750301678503,
+            "norm_ratio": 0.9998942701535192,
+            "relative_l2": 0.021210923389794474,
+            "maxabs": 2.8911403119564056,
+            "pass": true
+          },
+          "projector_out": {
+            "cosine": 0.9998663777081069,
+            "norm_ratio": 1.001590964703675,
+            "relative_l2": 0.016437789668206644,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_inputs_embeds": {
+            "cosine": 0.9998795269472803,
+            "norm_ratio": 1.0014329462205303,
+            "relative_l2": 0.015599509707785236,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_prefill_logits": {
+            "cosine": 0.9964743335244717,
+            "norm_ratio": 1.0057516862894624,
+            "relative_l2": 0.08440954863810733,
+            "maxabs": 1.5210223197937012,
+            "pass": true
+          },
+          "pipeline_prefill_logits": {
+            "cosine": 0.9969001633091179,
+            "norm_ratio": 1.0118744077444057,
+            "relative_l2": 0.08008927762605968,
+            "maxabs": 1.3854360580444336,
+            "pass": false
+          }
+        },
+        "hashes": {
+          "mel_spectrogram": "2a5361b3a402e396f76d04436ea714db117593be85c11ba2ac957c354cb3fd49",
+          "encoder_out": "079f563f6f0edc468e0dde590e63914a2c908c5ad422607799f27eabf262b17c",
+          "projector_out": "c585f5bf81a4a5e0b65a22bf50afe260cdb87ad3c19ac106af83b5cec3c4c5fb",
+          "llm_inputs_embeds": "303108d5a7ecd05c5f1b2c12fa3c363ea4377997d88f958a6553925d496fd877",
+          "llm_prefill_logits": "9f8475287d553df3109bd7c811358e8be1611f9dab6cc12fdfe0a60177d211ca",
+          "pipeline_prefill_logits": "ac7429566cfe756826fcdd105db6a8543239a3351a5db001aa8463c492287a52",
+          "generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132",
+          "dynamic_generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132"
+        },
+        "prompt_ids_exact": true,
+        "generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "dynamic_generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "text_exact": true,
+        "stage_and_token_gate": false
+      },
+      "marker_matches": true,
+      "llm_repacked_count": 200
+    }
+  },
+  "comparisons": {
+    "vnni-off--vnni-on": {
+      "mel_spectrogram": {
+        "valid": true,
+        "equal_values": 88000,
+        "total_values": 88000,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "encoder_out": {
+        "valid": true,
+        "equal_values": 563200,
+        "total_values": 563200,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "projector_out": {
+        "valid": true,
+        "equal_values": 227328,
+        "total_values": 227328,
+        "cosine": 0.9999999999999999,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "llm_inputs_embeds": {
+        "valid": true,
+        "equal_values": 264192,
+        "total_values": 264192,
+        "cosine": 1.0000000000000002,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "llm_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9997157239520478,
+        "norm_ratio": 0.9931824272163523,
+        "relative_l2": 0.02472155434580281,
+        "maxabs": 0.5700480937957764
+      },
+      "pipeline_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9996778382143787,
+        "norm_ratio": 1.0070570543406838,
+        "relative_l2": 0.026432415963506883,
+        "maxabs": 0.44750237464904785
+      }
+    }
+  },
+  "stage_policy_pass": false,
+  "policy_public_api_pass": false
+}

@@ -1,0 +1,540 @@
+{
+  "complete": false,
+  "qualification": false,
+  "stages_only": true,
+  "production_release": false,
+  "source": "469333ec949d7700eabc06ea824da8292309169b",
+  "ggml": "e91e3ae7eceba8c5f85fe59c43d708e8fae56c92",
+  "driver_sha256": "52e9ab563c6eed5f29ac9124ed5c8524ee6e794bb964883912b9ee6513481417",
+  "pins_sha256": "87627c3b6ddad775f641b3c582ae970105aa38526b59210a038662300fa3f73c",
+  "card_sha256": "957290c3de0a000f5decc3b1e87a3b21f2a19ffba36edc4f8c9fa33de64e7809",
+  "model_sha256": "63324167e3a85a67539a44712aef1a4624882561a939597cc20e1a31e864674d",
+  "reference_sha256": "ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84",
+  "cpu_library_sha256": "7fc05a33b2d007641bd73ca2cc6c88722aa342801f377dad395bdc45c08f72f0",
+  "cpu_models": [
+    "INTEL(R) XEON(R) PLATINUM 8573C"
+  ],
+  "binaries": {
+    "granite5-stage-probe": "75ff45b1da6dd6e260dbecfbaf7519a83f03c09ecc6011517b3556f4f5664f5d"
+  },
+  "arms": {
+    "avx2-off": {
+      "level": "0",
+      "hint": "0",
+      "accepted": false,
+      "actual_vnni": false,
+      "execution": {
+        "command": [
+          "../stage-policy/runtime/granite5-stage-probe",
+          "../inputs/granite-speech-5.0-2b-q4_k.gguf",
+          "../inputs/ref.gguf",
+          "../stage-policy/avx2-off",
+          "transcribe the speech with proper punctuation and capitalization.",
+          "cpu"
+        ],
+        "resources": {
+          "load_average": [
+            8.13818359375,
+            5.15576171875,
+            2.25634765625
+          ],
+          "cpus": 9,
+          "memory_available_kib": 6056676
+        },
+        "peak_gpu_mib": 0,
+        "returncode": 0
+      },
+      "seconds": 23.244595934999893,
+      "audit": {
+        "stages": {
+          "mel_spectrogram": {
+            "cosine": 0.9999999781546849,
+            "norm_ratio": 1.0000001326059051,
+            "relative_l2": 0.00020902309411873325,
+            "maxabs": 0.02021205425262451,
+            "pass": true
+          },
+          "encoder_out": {
+            "cosine": 0.9997567127637842,
+            "norm_ratio": 0.9998975331957487,
+            "relative_l2": 0.022057540980342908,
+            "maxabs": 5.037960767745972,
+            "pass": true
+          },
+          "projector_out": {
+            "cosine": 0.9998599227084073,
+            "norm_ratio": 1.0014336852271353,
+            "relative_l2": 0.016811058562254007,
+            "maxabs": 0.013362884521484375,
+            "pass": true
+          },
+          "llm_inputs_embeds": {
+            "cosine": 0.9998737357844564,
+            "norm_ratio": 1.001291278059222,
+            "relative_l2": 0.015953742962610755,
+            "maxabs": 0.013362884521484375,
+            "pass": true
+          },
+          "llm_prefill_logits": {
+            "cosine": 0.9964743335244699,
+            "norm_ratio": 1.0057516862894629,
+            "relative_l2": 0.08440954863810696,
+            "maxabs": 1.5210223197937012,
+            "pass": true
+          },
+          "pipeline_prefill_logits": {
+            "cosine": 0.9971407030970495,
+            "norm_ratio": 0.9973326913479375,
+            "relative_l2": 0.07556755313366582,
+            "maxabs": 1.3518900871276855,
+            "pass": true
+          }
+        },
+        "hashes": {
+          "mel_spectrogram": "2a5361b3a402e396f76d04436ea714db117593be85c11ba2ac957c354cb3fd49",
+          "encoder_out": "4b95c5de638aeb66b8bebed53b37f7e8ec788dcccf9258d5036d02cd72d66941",
+          "projector_out": "f7153f923b0d6c61222d2f38dbc7486f1cc563c973b34ac84da2fd56b419835a",
+          "llm_inputs_embeds": "8edcb4f144b1dbf534076dcee4beb6b7c636cff080cf845fdf7e4e317494e004",
+          "llm_prefill_logits": "9f8475287d553df3109bd7c811358e8be1611f9dab6cc12fdfe0a60177d211ca",
+          "pipeline_prefill_logits": "a7da01aec7a78a4b9e8f32251d3e815be84d09960ff6c6759adaa0880521d884",
+          "generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132",
+          "dynamic_generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132"
+        },
+        "prompt_ids_exact": true,
+        "generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "dynamic_generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "text_exact": true,
+        "stage_and_token_gate": true
+      },
+      "marker_matches": true
+    },
+    "vnni-off": {
+      "level": "2",
+      "hint": "0",
+      "accepted": false,
+      "actual_vnni": true,
+      "execution": {
+        "command": [
+          "../stage-policy/runtime/granite5-stage-probe",
+          "../inputs/granite-speech-5.0-2b-q4_k.gguf",
+          "../inputs/ref.gguf",
+          "../stage-policy/vnni-off",
+          "transcribe the speech with proper punctuation and capitalization.",
+          "cpu"
+        ],
+        "resources": {
+          "load_average": [
+            7.34326171875,
+            5.1630859375,
+            2.3212890625
+          ],
+          "cpus": 9,
+          "memory_available_kib": 5997916
+        },
+        "peak_gpu_mib": 0,
+        "returncode": 0
+      },
+      "seconds": 19.04288714900008,
+      "audit": {
+        "stages": {
+          "mel_spectrogram": {
+            "cosine": 0.9999999781546849,
+            "norm_ratio": 1.0000001326059051,
+            "relative_l2": 0.00020902309411873325,
+            "maxabs": 0.02021205425262451,
+            "pass": true
+          },
+          "encoder_out": {
+            "cosine": 0.9997750301678273,
+            "norm_ratio": 0.9998942701535194,
+            "relative_l2": 0.021210923389793877,
+            "maxabs": 2.8911403119564056,
+            "pass": true
+          },
+          "projector_out": {
+            "cosine": 0.999866377708097,
+            "norm_ratio": 1.0015909647036747,
+            "relative_l2": 0.01643778966820652,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_inputs_embeds": {
+            "cosine": 0.9998795269472709,
+            "norm_ratio": 1.0014329462205303,
+            "relative_l2": 0.015599509707785121,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_prefill_logits": {
+            "cosine": 0.9970354628352293,
+            "norm_ratio": 1.0045584970285217,
+            "relative_l2": 0.07731029616042238,
+            "maxabs": 1.51375150680542,
+            "pass": true
+          },
+          "pipeline_prefill_logits": {
+            "cosine": 0.9969279404213863,
+            "norm_ratio": 1.004562360801319,
+            "relative_l2": 0.0786954000034927,
+            "maxabs": 1.4248814582824707,
+            "pass": true
+          }
+        },
+        "hashes": {
+          "mel_spectrogram": "2a5361b3a402e396f76d04436ea714db117593be85c11ba2ac957c354cb3fd49",
+          "encoder_out": "079f563f6f0edc468e0dde590e63914a2c908c5ad422607799f27eabf262b17c",
+          "projector_out": "c585f5bf81a4a5e0b65a22bf50afe260cdb87ad3c19ac106af83b5cec3c4c5fb",
+          "llm_inputs_embeds": "303108d5a7ecd05c5f1b2c12fa3c363ea4377997d88f958a6553925d496fd877",
+          "llm_prefill_logits": "1aaa5f4443d8ee5c9d12710a515f56bc73fb1711526ee0c8496d26ea90417fae",
+          "pipeline_prefill_logits": "4cb447e34e1a2fa34f8f912a65a4f052916d0e6a55fdc95c990c4f149c9097e2",
+          "generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132",
+          "dynamic_generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132"
+        },
+        "prompt_ids_exact": true,
+        "generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "dynamic_generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "text_exact": true,
+        "stage_and_token_gate": true
+      },
+      "marker_matches": true
+    },
+    "vnni-on": {
+      "level": "2",
+      "hint": "1",
+      "accepted": false,
+      "actual_vnni": true,
+      "execution": {
+        "command": [
+          "../stage-policy/runtime/granite5-stage-probe",
+          "../inputs/granite-speech-5.0-2b-q4_k.gguf",
+          "../inputs/ref.gguf",
+          "../stage-policy/vnni-on",
+          "transcribe the speech with proper punctuation and capitalization.",
+          "cpu"
+        ],
+        "resources": {
+          "load_average": [
+            6.37060546875,
+            5.0859375,
+            2.3583984375
+          ],
+          "cpus": 9,
+          "memory_available_kib": 5353900
+        },
+        "peak_gpu_mib": 0,
+        "returncode": 0
+      },
+      "seconds": 40.253947064000045,
+      "audit": {
+        "stages": {
+          "mel_spectrogram": {
+            "cosine": 0.9999999781546849,
+            "norm_ratio": 1.0000001326059051,
+            "relative_l2": 0.00020902309411873325,
+            "maxabs": 0.02021205425262451,
+            "pass": true
+          },
+          "encoder_out": {
+            "cosine": 0.9997750301678273,
+            "norm_ratio": 0.9998942701535194,
+            "relative_l2": 0.021210923389793877,
+            "maxabs": 2.8911403119564056,
+            "pass": true
+          },
+          "projector_out": {
+            "cosine": 0.999866377708097,
+            "norm_ratio": 1.0015909647036747,
+            "relative_l2": 0.01643778966820652,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_inputs_embeds": {
+            "cosine": 0.9998795269472709,
+            "norm_ratio": 1.0014329462205303,
+            "relative_l2": 0.015599509707785121,
+            "maxabs": 0.012468338012695312,
+            "pass": true
+          },
+          "llm_prefill_logits": {
+            "cosine": 0.9965378876894309,
+            "norm_ratio": 1.0166237765075439,
+            "relative_l2": 0.08553175626105533,
+            "maxabs": 1.551614761352539,
+            "pass": false
+          },
+          "pipeline_prefill_logits": {
+            "cosine": 0.9971876102928836,
+            "norm_ratio": 0.9958381078340689,
+            "relative_l2": 0.07495792843491537,
+            "maxabs": 1.391733169555664,
+            "pass": true
+          }
+        },
+        "hashes": {
+          "mel_spectrogram": "2a5361b3a402e396f76d04436ea714db117593be85c11ba2ac957c354cb3fd49",
+          "encoder_out": "079f563f6f0edc468e0dde590e63914a2c908c5ad422607799f27eabf262b17c",
+          "projector_out": "c585f5bf81a4a5e0b65a22bf50afe260cdb87ad3c19ac106af83b5cec3c4c5fb",
+          "llm_inputs_embeds": "303108d5a7ecd05c5f1b2c12fa3c363ea4377997d88f958a6553925d496fd877",
+          "llm_prefill_logits": "5e387b1ce0e1989acfc47e79809958813a2e5970819d49b4155caeecb8296c12",
+          "pipeline_prefill_logits": "23447b5ce35723ede1b083e115a05ede925c8951cfb416daf25f3bfc78c7c2ac",
+          "generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132",
+          "dynamic_generated_ids": "6d9b00f126a3e6a942910978b7ac0f0abc58063a59f79ab9a76cbf03b4d7d132"
+        },
+        "prompt_ids_exact": true,
+        "generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "dynamic_generated_ids": {
+          "exact": true,
+          "expected_count": 27,
+          "actual_count": 27,
+          "matching_prefix_count": 27,
+          "first_difference": null,
+          "expected_token": null,
+          "actual_token": null
+        },
+        "text_exact": true,
+        "stage_and_token_gate": false
+      },
+      "marker_matches": true
+    },
+    "avx2-on": {
+      "level": "0",
+      "hint": "1",
+      "accepted": false,
+      "actual_vnni": false,
+      "error": "Insufficient execution headroom before stages",
+      "audit_error": "[Errno 2] No such file or directory: '../stage-policy/avx2-on/mel_spectrogram.bin'"
+    }
+  },
+  "comparisons": {
+    "avx2-off--vnni-off": {
+      "mel_spectrogram": {
+        "valid": true,
+        "equal_values": 88000,
+        "total_values": 88000,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "encoder_out": {
+        "valid": true,
+        "equal_values": 2,
+        "total_values": 563200,
+        "cosine": 0.9998954094973045,
+        "norm_ratio": 0.999996736623383,
+        "relative_l2": 0.014463067909663268,
+        "maxabs": 4.863019585609436
+      },
+      "projector_out": {
+        "valid": true,
+        "equal_values": 0,
+        "total_values": 227328,
+        "cosine": 0.9999606098634989,
+        "norm_ratio": 1.000157054310095,
+        "relative_l2": 0.008877911456220569,
+        "maxabs": 0.008546113967895508
+      },
+      "llm_inputs_embeds": {
+        "valid": true,
+        "equal_values": 36864,
+        "total_values": 264192,
+        "cosine": 0.9999645132434845,
+        "norm_ratio": 1.0001414854642325,
+        "relative_l2": 0.008426361781514697,
+        "maxabs": 0.008546113967895508
+      },
+      "llm_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9997272053048496,
+        "norm_ratio": 0.9988136343421475,
+        "relative_l2": 0.023374122128051192,
+        "maxabs": 0.40294623374938965
+      },
+      "pipeline_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9997182580865455,
+        "norm_ratio": 1.0072490047865674,
+        "relative_l2": 0.02490214035502682,
+        "maxabs": 0.3916764259338379
+      }
+    },
+    "avx2-off--vnni-on": {
+      "mel_spectrogram": {
+        "valid": true,
+        "equal_values": 88000,
+        "total_values": 88000,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "encoder_out": {
+        "valid": true,
+        "equal_values": 2,
+        "total_values": 563200,
+        "cosine": 0.9998954094973045,
+        "norm_ratio": 0.999996736623383,
+        "relative_l2": 0.014463067909663268,
+        "maxabs": 4.863019585609436
+      },
+      "projector_out": {
+        "valid": true,
+        "equal_values": 0,
+        "total_values": 227328,
+        "cosine": 0.9999606098634989,
+        "norm_ratio": 1.000157054310095,
+        "relative_l2": 0.008877911456220569,
+        "maxabs": 0.008546113967895508
+      },
+      "llm_inputs_embeds": {
+        "valid": true,
+        "equal_values": 36864,
+        "total_values": 264192,
+        "cosine": 0.9999645132434845,
+        "norm_ratio": 1.0001414854642325,
+        "relative_l2": 0.008426361781514697,
+        "maxabs": 0.008546113967895508
+      },
+      "llm_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.999686128567153,
+        "norm_ratio": 1.01080991497831,
+        "relative_l2": 0.02741136579117618,
+        "maxabs": 0.48781585693359375
+      },
+      "pipeline_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9996581590000054,
+        "norm_ratio": 0.9985014193088882,
+        "relative_l2": 0.026170655158592012,
+        "maxabs": 0.5564670562744141
+      }
+    },
+    "avx2-off--avx2-on": {
+      "mel_spectrogram": {
+        "valid": false
+      },
+      "encoder_out": {
+        "valid": false
+      },
+      "projector_out": {
+        "valid": false
+      },
+      "llm_inputs_embeds": {
+        "valid": false
+      },
+      "llm_prefill_logits": {
+        "valid": false
+      },
+      "pipeline_prefill_logits": {
+        "valid": false
+      }
+    },
+    "vnni-off--vnni-on": {
+      "mel_spectrogram": {
+        "valid": true,
+        "equal_values": 88000,
+        "total_values": 88000,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "encoder_out": {
+        "valid": true,
+        "equal_values": 563200,
+        "total_values": 563200,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "projector_out": {
+        "valid": true,
+        "equal_values": 227328,
+        "total_values": 227328,
+        "cosine": 0.9999999999999999,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "llm_inputs_embeds": {
+        "valid": true,
+        "equal_values": 264192,
+        "total_values": 264192,
+        "cosine": 1.0,
+        "norm_ratio": 1.0,
+        "relative_l2": 0.0,
+        "maxabs": 0.0
+      },
+      "llm_prefill_logits": {
+        "valid": true,
+        "equal_values": 2,
+        "total_values": 100353,
+        "cosine": 0.9996866858608286,
+        "norm_ratio": 1.0120105295159127,
+        "relative_l2": 0.027899950448450138,
+        "maxabs": 0.4527139663696289
+      },
+      "pipeline_prefill_logits": {
+        "valid": true,
+        "equal_values": 1,
+        "total_values": 100353,
+        "cosine": 0.9996570479962923,
+        "norm_ratio": 0.9913153694507418,
+        "relative_l2": 0.02748399520255248,
+        "maxabs": 0.45260417461395264
+      }
+    }
+  },
+  "stage_policy_pass": false,
+  "policy_public_api_pass": false
+}

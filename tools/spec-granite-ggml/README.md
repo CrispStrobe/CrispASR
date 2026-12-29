@@ -204,3 +204,37 @@ The separate V/down arms require an identical pinned baseline and
 run with llamafile off to reproduce the split receipt. Optionally compare
 the verified original failure archive using the head runner's
 `--hosted-failure-zip` (local only). No acceptance gate is relaxed.
+
+### Real product loader and strict native gate
+
+The [full-loader result](../../docs/validation/granite5-vnni-loader-20261229.md)
+supersedes the fixed-prompt conclusion for production. The opt-in
+fallback is **not qualified**: forced-packed and default VNNI have
+different arithmetic, and each opt-in arm fails an original gate.
+Use the normal unforced layout as the starting point.
+
+The existing full product build in `.github/workflows/regression.yml`
+supplies `granite5-stage-probe`, `crispasr` and `libcrispasr.so`. With
+the exact model, reference and model-info JSON from the existing pins,
+run the new manual diagnostic as follows (omit `--stages-only` only
+when CLI and C ABI also built):
+
+```sh
+python tools/ci-heavy/granite5_q8_policy_ab.py --build-root build-granite5 \
+  --model "$SCRATCH/granite-speech-5.0-2b-q4_k.gguf" \
+  --reference "$SCRATCH/ref.gguf" --card "$SCRATCH/card.json" \
+  --out "$SCRATCH/default-pair" --arms avx2-off vnni-off \
+  --require default-pair --stages-only
+```
+
+For the independent forced-layout diagnostic, select
+`--layout cpu-repack --arms vnni-off vnni-on --require diagnostic`
+and a fresh output directory. This retains failed gates as evidence;
+exit success denotes diagnostic completeness only. `--require policy`
+requires all four arms. Existing headroom and numerical gates are
+unchanged. No additional CI workflow is necessary.
+
+When the entire exact checkpoint is already local, pass
+`--local-model /path/to/verified.gguf` to the streamed decoder or packed
+benchmark runner, and to the head runner with `--prepare-only`.
+The full size and SHA-256 are checked before reading any local range.

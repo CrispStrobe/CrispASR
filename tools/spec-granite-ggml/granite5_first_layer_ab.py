@@ -45,6 +45,27 @@ def sha(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
+def verify_local_model(path, size=SIZE, digest=FILE_SHA):
+    """Only reuse local complete bytes after checking the whole immutable file."""
+    if path.stat().st_size != size or sha(path) != digest:
+        raise ValueError('local model does not match pinned complete file')
+
+
+def copy_local_range(model, start, end, destination):
+    """Inclusive bounded slice, no unbounded model-sized allocation."""
+    if not 0 <= start <= end < model.stat().st_size:
+        raise ValueError('invalid local model range')
+    with model.open('rb') as src, destination.open('xb') as dst:
+        src.seek(start)
+        remaining = end - start + 1
+        while remaining:
+            chunk = src.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError('truncated local model range')
+            dst.write(chunk)
+            remaining -= len(chunk)
+
+
 def gguf_metadata(path, digest):
     if sha(path) != digest:
         raise ValueError(f'wrong pinned input digest: {path.name}')

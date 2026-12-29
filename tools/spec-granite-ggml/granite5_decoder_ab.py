@@ -20,7 +20,7 @@ import numpy as np
 
 from granite5_first_layer_ab import (
     EMBED_SHA, FILE_SHA, HEADER_SHA, REF_SHA, REVISION, ROOT, SIZE, URL, XET,
-    difference, gguf_metadata, sha,
+    difference, gguf_metadata, sha, verify_local_model, copy_local_range,
 )
 
 SHAPES = {
@@ -40,7 +40,7 @@ MODES = ('f16', 'q8')
 SPLIT_MODES = ('v-q8', 'down-q8')
 
 
-def acquire(entries, layer, d):
+def acquire(entries, layer, d, local_model=None):
     tensors = {}
     for name, (shape, typ) in SHAPES.items():
         t = entries[f'blk.{layer}.{name}.weight']
@@ -50,14 +50,17 @@ def acquire(entries, layer, d):
     start = min(t[2] for t in tensors.values())
     end = max(t[2] + t[3] for t in tensors.values()) - 1
     headers, payload = d / 'headers', d / 'payload'
-    subprocess.run(['curl', '-fsSL', '--retry', '2', '--range', f'{start}-{end}',
-                    '--max-filesize', str(end-start+1), '--max-time', '180',
-                    '-D', str(headers), '-o', str(payload), URL], check=True)
-    h = headers.read_text().lower()
-    if (f'content-range: bytes {start}-{end}/{SIZE}' not in h or
-            f'x-linked-etag: "{FILE_SHA}"' not in h or f'etag: "{XET}"' not in h or
-            payload.stat().st_size != end-start+1):
-        raise ValueError('unverified range')
+    if local_model is not None:
+        copy_local_range(local_model, start, end, payload)
+    else:
+        subprocess.run(['curl', '-fsSL', '--retry', '2', '--range', f'{start}-{end}',
+                        '--max-filesize', str(end-start+1), '--max-time', '180',
+                        '-D', str(headers), '-o', str(payload), URL], check=True)
+        h = headers.read_text().lower()
+        if (f'content-range: bytes {start}-{end}/{SIZE}' not in h or
+                f'x-linked-etag: "{FILE_SHA}"' not in h or f'etag: "{XET}"' not in h or
+                payload.stat().st_size != end-start+1):
+            raise ValueError('unverified range')
     receipt = {'start': start, 'end': end, 'sha256': sha(payload), 'tensors': {}}
     with payload.open('rb') as f:
         for name, (_, _, offset, size) in tensors.items():
@@ -75,6 +78,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('probe', 'header', 'reference', 'output'):
         p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--local-model', type=Path, help='Reuse full SHA-verified checkpoint instead of range downloads.')
     p.add_argument('--layers', type=int, default=40, choices=range(1, 41))
     replay = p.add_mutually_exclusive_group()
     replay.add_argument('--split-precision', type=Path, metavar='BASELINE_RECEIPT',
@@ -91,6 +95,8 @@ def main():
     p.add_argument('--retain-final-state', type=Path,
                    help='Optional new LOCAL directory for four final activation arrays (never publish).')
     a = p.parse_args()
+    if a.local_model:
+        verify_local_model(a.local_model)
     header, _ = gguf_metadata(a.header, HEADER_SHA)
     if header['expected_size'] != SIZE:
         raise ValueError('wrong model size')
@@ -135,6 +141,8 @@ def main():
                  ['git', '-C', a.ggml_source, 'rev-parse', 'HEAD'], text=True).strip(),
              qualification='fixed prompt, packed Q4_K and plain F16 or runtime Q8_0; no output head or audio',
              modes=list(modes), linked_llamafile_vnni=linked_llamafile, layers=[])
+    if a.local_model:
+        r['local_complete_file_sha256_verified'] = True
     if a.policy_hint:
         r['policy_hint'] = True
         r['policy_source_sha256'] = sha(ROOT / 'src/core/granite_q8_policy.h')
@@ -166,7 +174,7 @@ def main():
         for layer in range(a.layers):
             with tempfile.TemporaryDirectory(dir=base) as work:
                 d = Path(work)
-                receipt = acquire(entries, layer, d)
+                receipt = acquire(entries, layer, d, a.local_model)
                 if baseline and receipt != baseline['layers'][layer]['range']:
                     raise ValueError(f'weight range differs from baseline at layer {layer}')
                 arrays = {}

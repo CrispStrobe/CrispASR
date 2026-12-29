@@ -13,7 +13,7 @@ import tempfile
 import numpy as np
 
 from granite5_decoder_ab import (
-    acquire, gguf_metadata, sha, HEADER_SHA, REF_SHA, EMBED_SHA, STAGES, difference,
+    acquire, gguf_metadata, sha, HEADER_SHA, REF_SHA, EMBED_SHA, STAGES, difference, verify_local_model,
 )
 
 CASES = (
@@ -34,7 +34,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('probe', 'header', 'reference', 'baseline', 'output'):
         p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--local-model', type=Path, help='Reuse full SHA-verified checkpoint.')
     a = p.parse_args()
+    if a.local_model:
+        verify_local_model(a.local_model)
     base = json.loads(a.baseline.read_text())
     if not base['complete'] or not base['policy_hint'] or not base['linked_llamafile_vnni']:
         raise ValueError('require a complete actual-policy baseline')
@@ -53,6 +56,8 @@ def main():
                   source_sha256=sha(Path(__file__).with_name('decoder_block_probe.cpp')),
                   baseline_sha256=sha(a.baseline), ggml=base['ggml'], runs={},
                   case_hashes={}, comparisons={})
+    if a.local_model:
+        report['local_complete_file_sha256_verified'] = True
     with a.output.open('x') as out:
         json.dump(report, out)
     with tempfile.TemporaryDirectory(dir=a.output.parent) as tmp:
@@ -61,7 +66,7 @@ def main():
         w.mkdir()
         inp = d / 'embeds.f32'
         inp.write_bytes(embeds)
-        report['range'] = acquire(entries, 0, w)
+        report['range'] = acquire(entries, 0, w, a.local_model)
         if report['range'] != base['layers'][0]['range']:
             raise ValueError('first layer differs from actual-policy baseline')
         values = {}
