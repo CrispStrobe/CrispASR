@@ -54,11 +54,79 @@
       "outputs": 512,
       "max_abs_error": 0
     },
-    "windows_rebuild": "NOT RUN",
+    "windows_rebuild": "CPU DLL + two CUDA kernels PASS; full package NOT RUN",
     "non_avx512_host": "NOT RUN",
     "cuda_inference": "NOT RUN",
     "tts_asr_readback": "NOT RUN (no model qualification in this build-tooling change)",
-    "hosted_jobs_started": 0,
-    "external_writes": 0
+    "hosted_jobs_started": 1,
+    "external_writes": "Branch and draft PR #814; temporary verification trigger removed; issue reply unposted"
+  },
+  "hosted_smoke": {
+    "run_id": 52462768652,
+    "job_id": 162295415394,
+    "conclusion": "success",
+    "attempts": 1,
+    "hosted_jobs_executed": 1,
+    "other_jobs_skipped": 2,
+    "toolkit": "12.4.0",
+    "cuda_architectures": "75-real",
+    "package_mmq_pair": false,
+    "pr": 814,
+    "pr_code_sha": "7b2c11b6add9151765c2e5480af05f2ed97621fc",
+    "verification_sha": "3a722fa6004afcf06ac5d0d001fdfd08ef879057",
+    "verification_difference": "Only smoke workflow trigger, fixed fallback inputs and evidence upload; application, profile and guard sources identical to PR code SHA",
+    "trigger_cleanup_sha": "c3614108a7e63df93882eaecf125301907395472",
+    "artifact_id": 18119759242,
+    "artifact_sha256": "313e86b01f9268acf1bd3ab70ae8fb2319c5e687badac13b781581ad73d7a29c",
+    "download_digest_verified": true,
+    "binary": {
+      "file": "ggml-cpu.dll",
+      "sha256": "797d3a34f1c1160f00f88deb9e5f9a745b2f55b4fe021e1b9b7f8962aeb6374b",
+      "features": {
+        "avx_vnni": 0,
+        "avx512": 0,
+        "avx512_vbmi": 0,
+        "avx512_vnni": 0,
+        "avx512_bf16": 0,
+        "amx_int8": 0,
+        "avx": 1,
+        "avx2": 1,
+        "fma": 1,
+        "f16c": 1,
+        "bmi2": 1,
+        "sse3": 1,
+        "ssse3": 1
+      }
+    },
+    "cache": {
+      "GGML_NATIVE": "OFF",
+      "GGML_AVX_VNNI": "OFF",
+      "GGML_AVX512": "OFF",
+      "GGML_AVX512_VBMI": "OFF",
+      "GGML_AVX512_VNNI": "OFF",
+      "GGML_AVX512_BF16": "OFF",
+      "GGML_AMX_INT8": "OFF",
+      "GGML_AMX_TILE": "OFF",
+      "GGML_AMX_BF16": "OFF",
+      "GGML_AVX": "ON",
+      "GGML_AVX2": "ON",
+      "GGML_FMA": "ON",
+      "GGML_F16C": "ON",
+      "GGML_SSE42": "ON",
+      "GGML_BMI2": "ON"
+    },
+    "retained_optimized_sources": [
+      "repack-avx512vnni.cpp",
+      "repack-avxvnni.cpp",
+      "sgemm-avx512vnni.cpp",
+      "sgemm-avxvnni.cpp",
+      "tiled-avx512vnni.cpp",
+      "tiled-avxvnni.cpp"
+    ],
+    "compiled_cuda_objects": [
+      "acc.cu.obj",
+      "add-id.cu.obj"
+    ],
+    "independent_download_check": "PASS"
   }
 }

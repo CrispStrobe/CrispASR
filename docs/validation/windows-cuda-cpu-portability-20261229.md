@@ -116,16 +116,47 @@ fallback; it does not mask the CPU's hardware capabilities.
 **Unverified:** a rebuilt Windows package, execution on a non-AVX-512 Windows
 CPU, CUDA inference, model-level ASR/TTS output and TTS ASR readback. The local
 host supports AVX-512. No broad platform or speech-quality qualification is
-claimed. No hosted jobs or external writes were made during this investigation.
+claimed. The initial local investigation used no hosted jobs; the subsequently
+authorized Windows check is recorded below.
 The machine-readable [receipt](windows-cuda-cpu-portability-20261229.json)
 contains exact provenance and selected build-log evidence.
 
-After approval, the smallest initial Windows check is the existing
-`win-cuda-smoke.yml` at the patched source, with `toolkit=12.4.0`,
-`arch=75-real`, `package_mmq_pair=false`: one Windows job builds the CPU DLL
-and two CUDA kernels, then checks the cache and DLL. This does not produce a
-replacement full package. A complete package and a non-AVX-512 machine remain
-separate acceptance steps before calling the reporter's problem resolved.
+## Authorized Windows smoke — passed
+
+[Draft PR #814](https://github.com/CrispStrobe/CrispASR/pull/814) contains the
+patch. The existing Windows smoke job passed on its first attempt with
+`toolkit=12.4.0`, `arch=75-real`, `package_mmq_pair=false`:
+[run 52462768652, job 162295415394](https://github.com/CrispStrobe/CrispASR/actions/runs/52462768652/job/162295415394).
+Exactly one hosted job executed; both packaging jobs were skipped. Automatic
+PR matrices were suppressed with `[skip ci]`.
+
+The available GitHub connector cannot dispatch workflows. A temporary,
+branch-specific push trigger ran the existing smoke job on verification commit
+`3a722fa6004afcf06ac5d0d001fdfd08ef879057`, based on PR code commit
+`7b2c11b6add9151765c2e5480af05f2ed97621fc`. Only the smoke workflow differs:
+the trigger, explicit fallback inputs and evidence upload. Application sources,
+ggml, preload profile and validation scripts are identical. The temporary
+trigger is outside the PR and was removed in
+`c3614108a7e63df93882eaecf125301907395472` with `[skip ci]`.
+
+The job compiled `ggml-cpu.dll`, `acc.cu.obj` and `add-id.cu.obj`. Its log reports
+`/arch:AVX2 GGML_AVX2;GGML_FMA;GGML_F16C;__BMI2__;GGML_BMI2` and confirms all
+six guarded AVX-VNNI/AVX-512-VNNI repack, tiled and llamafile source variants
+remain built. The cache and DLL gate passed on Windows. The downloaded evidence
+was then checked independently on Linux without executing the DLL:
+
+| Check | Result |
+| --- | --- |
+| Artifact | `18119759242`, `cpu-portability-cuda124`, 571,074 bytes |
+| Archive SHA-256 | `313e86b01f9268acf1bd3ab70ae8fb2319c5e687badac13b781581ad73d7a29c`, matches GitHub metadata |
+| DLL SHA-256 | `797d3a34f1c1160f00f88deb9e5f9a745b2f55b4fe021e1b9b7f8962aeb6374b`, matches hosted gate |
+| Compiled baseline probes | AVX/AVX2/FMA/F16C/BMI2 = 1; AVX-VNNI/AVX-512 family/AMX-INT8 = 0 |
+| Effective cache | Fixed AVX2 profile PASS; native and higher baseline options OFF |
+
+No build failure or retry was needed. This smoke does not produce a replacement
+full package or execute CUDA inference. A complete package and execution on a
+non-AVX-512 Windows machine remain separate acceptance steps before calling the
+reporter's problem resolved. The issue response below remains unposted.
 
 ## English issue response draft — not posted
 
@@ -138,9 +169,12 @@ cause is in the development packaging workflow: it left ggml's native CPU
 detection enabled, while our existing portability check only covered the
 release workflow.
 
-I have prepared a fix that pins these development builds to the existing
+I have opened draft PR #814 with a fix that pins these development builds to the existing
 AVX2 release baseline and adds checks of both the configuration and the
 compiled DLL. It preserves the guarded optimized CPU kernels. The new check
-rejects the affected DLL, and local regression tests pass. A rebuilt Windows
-package and a test on a CPU without AVX-512 are still pending; I am not yet
-claiming the replacement package is verified.
+rejects the affected DLL, and local regression tests pass. A single Windows
+CUDA 12.4 smoke job has now rebuilt the CPU DLL and two CUDA kernels successfully.
+Both the hosted check and an independent check of the downloaded DLL confirm
+the AVX2 baseline, with the guarded optimized kernels retained. A full rebuilt
+Windows package and a test on a CPU without AVX-512 are still pending; I am not
+yet claiming the replacement package is verified.

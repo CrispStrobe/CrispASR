@@ -1,12 +1,16 @@
-### Windows development artifact portability (#767, prepared 2026-12-29)
+### Windows development artifact portability (#767, draft PR #814, 2026-12-29)
 
 - Traced and verified artifact 17970780710 at bf925994; its CPU DLL has an
   AVX-512 baseline. The development workflow escaped the release-only guard.
 - Prepared fixed-AVX2 configuration, cache/PE checks, and targeted regressions;
   retained generic, explicit AVX-512 and runtime-dispatched optimized paths.
-- Local checks pass; Windows rebuild and non-AVX-512 execution remain pending.
+- Local checks and the single CUDA 12.4 Windows smoke job pass (run 52462768652,
+  first attempt). Downloaded CPU DLL independently verifies the AVX2 baseline;
+  all six guarded VNNI variants remain built. No additional hosted jobs ran.
+- Full package rebuild and non-AVX-512 Windows execution remain pending.
 - [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
-  Await approval before push, PR, hosted dispatch, publication or issue reply.
+  Branch pushed and draft PR opened with authorization. Temporary verification
+  trigger removed; issue response remains unposted. No merge or release made.
 
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
