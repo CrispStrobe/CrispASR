@@ -36,3 +36,11 @@ add_executable(test-granite-depthwise test-depthwise.cpp)
 target_include_directories(test-granite-depthwise PRIVATE "${ROOT}/src")
 target_link_libraries(test-granite-depthwise PRIVATE ggml)
 add_test(NAME granite-depthwise COMMAND test-granite-depthwise)
+
+# Manual, memory-bounded real-weight diagnostic; no extra hosted job.
+add_executable(spec-granite-decoder-block-probe EXCLUDE_FROM_ALL decoder_block_probe.cpp)
+target_include_directories(spec-granite-decoder-block-probe PRIVATE "${ROOT}/src" "${GGML_SOURCE}/src")
+target_link_libraries(spec-granite-decoder-block-probe PRIVATE ggml)
+add_executable(spec-granite-decoder-head-probe EXCLUDE_FROM_ALL decoder_head_probe.cpp)
+target_include_directories(spec-granite-decoder-head-probe PRIVATE "${GGML_SOURCE}/src")
+target_link_libraries(spec-granite-decoder-head-probe PRIVATE ggml)

@@ -131,3 +131,32 @@ the real first-layer prompt norm and Q/K/V projections at both dispatch
 ceilings. Local tensor slices and fixtures must not be checked in.
 The [receipt](../../docs/validation/granite5-real-first-layer-20261229.md)
 is independent of TurboCTC and does not qualify the full 2B model.
+
+## Granite Speech 5.0 2B: streamed decoder and full-vocabulary diagnostic
+
+For a baseline AVX2 build with dispatched VNNI variants, build the two
+manual targets (not built by default). These runners bypass the encoder
+and compare the actual 129-row regression prompt over the pinned Q4_K
+decoder weights. Only one block's weights and working graph are resident
+at once; the separate head probe allocates the real, unsplit vocabulary
+matrix. Retained activation arrays and model ranges are **local only**.
+
+```sh
+cmake --build native-build --target spec-granite-decoder-block-probe spec-granite-decoder-head-probe -j2
+python "$PORT/granite5_decoder_ab.py" \
+  --probe native-build/spec-granite-decoder-block-probe \
+  --header "$SCRATCH/q4-header.bin" --reference "$SCRATCH/ref.gguf" \
+  --output "$SCRATCH/decoder.json" --retain-final-state "$SCRATCH/decoder-states"
+python "$PORT/granite5_head_ab.py" --prepare-only \
+  --header "$SCRATCH/q4-header.bin" --weights "$SCRATCH/head"
+python "$PORT/granite5_head_ab.py" \
+  --probe native-build/spec-granite-decoder-head-probe \
+  --header "$SCRATCH/q4-header.bin" --reference "$SCRATCH/ref.gguf" \
+  --decoder-receipt "$SCRATCH/decoder.json" --states "$SCRATCH/decoder-states" \
+  --weights "$SCRATCH/head" --output "$SCRATCH/head.json"
+```
+
+See the [streamed decoder receipt](../../docs/validation/granite5-streamed-decoder-20261229.md)
+for provenance and restrictions. Streaming isolates the decoder's prompt
+arithmetic; it does not qualify audio, greedy decode, the full model
+loader/scheduler or another worker. No acceptance gate is relaxed.

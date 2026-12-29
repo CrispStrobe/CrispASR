@@ -1,0 +1,197 @@
+{
+  "complete": true,
+  "requested_layers": 1,
+  "model_revision": "e1df7d2cabb0ddba9863d7fc90cb6e78e8f19a6d",
+  "model_sha256": "63324167e3a85a67539a44712aef1a4624882561a939597cc20e1a31e864674d",
+  "header_sha256": "eeb4b33dd3219efacdfcfc23a4f68772c7222d6e6797ed9277b0878399a1109a",
+  "reference_sha256": "ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84",
+  "embeds_sha256": "4b0bdc74c66b6a2d56e9a749557eeabea19ad0cbd229f55070e1acee65b69dfe",
+  "probe_sha256": "46597780f043392e1a1d23cfe8780361a08decd2cf190e2bcfa747210185a233",
+  "source_sha256": "64ac329971ee08dbe68a3f5c16e881eb8898890c1f8f953931a25d43dba90b1f",
+  "driver_sha256": "6501578ca65bb25a79c302464eaece101d84ab2bdc9d612a3525dfdf02ea5f3d",
+  "ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "qualification": "fixed prompt, packed Q4_K and plain F16 or runtime Q8_0; no output head or audio",
+  "layers": [
+    {
+      "layer": 0,
+      "range": {
+        "start": 2586307264,
+        "end": 2619943615,
+        "sha256": "c1be84908849a1656b35e3d8fb968a6afaf424ef60ec6655b190d0591a958d74",
+        "tensors": {
+          "attn_norm": "3cc29bac43a0b2df6c316625dfa1cad791a8d0c45f26df09391dbe4a3cd6910c",
+          "attn_q": "fc215b93455a9aa83bc4893fbd029b5a4ae61bba96810b3b5979421cf186a1a5",
+          "attn_k": "e530312756cea609f9442d352ce5582e8a15af8c2caceb9f36759e6798bed99d",
+          "attn_v": "b97eb18ccd11021ebd2298adc61b9284ed86733f66c561c01de9b4bd9e0d97ac",
+          "attn_output": "1fc90a7f624721cb2fe6a37e7cd4b765a68df0ad8cd1740cf517719cd855e079",
+          "ffn_norm": "1fa7922b81c301d36c94965884b6965da22880d728dc74e8adfb1be2b4b1f6f7",
+          "ffn_gate": "f7a6bb34efc9c55b6b9ac6fce353f029159086681741eb333b520be92b0b2b33",
+          "ffn_up": "a7860356fb75b0c8afb9466513e7bda1fe209375a2b427a2afe5c058e1e53bf6",
+          "ffn_down": "57bcf97579aa8840856e406fcd53606b20582dafc023ccea38cfdc7465c0a9c6"
+        }
+      },
+      "cross_isa": {
+        "f16": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          }
+        },
+        "q8": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          }
+        }
+      },
+      "runtime_q8_delta": {
+        "0": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.011450943868022175,
+            "norm_ratio": 0.9992063734975002
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.005002655490996079,
+            "norm_ratio": 0.9997449877709409
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 264188,
+            "relative_l2": 0.0050858121793227636,
+            "norm_ratio": 0.9999201566043877
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 264191,
+            "relative_l2": 0.02337109900414183,
+            "norm_ratio": 1.000769495644892
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 264189,
+            "relative_l2": 0.007933353651797015,
+            "norm_ratio": 0.999673883031581
+          }
+        },
+        "2": {
+          "norm": {
+            "count": 264192,
+            "unequal": 0,
+            "relative_l2": 0.0,
+            "norm_ratio": 1.0
+          },
+          "attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.011450943868022175,
+            "norm_ratio": 0.9992063734975002
+          },
+          "after_attn": {
+            "count": 264192,
+            "unequal": 264190,
+            "relative_l2": 0.005002655490996079,
+            "norm_ratio": 0.9997449877709409
+          },
+          "ffn_norm": {
+            "count": 264192,
+            "unequal": 264188,
+            "relative_l2": 0.0050858121793227636,
+            "norm_ratio": 0.9999201566043877
+          },
+          "ffn": {
+            "count": 264192,
+            "unequal": 264191,
+            "relative_l2": 0.02337109900414183,
+            "norm_ratio": 1.000769495644892
+          },
+          "block": {
+            "count": 264192,
+            "unequal": 264189,
+            "relative_l2": 0.007933353651797015,
+            "norm_ratio": 0.999673883031581
+          }
+        }
+      },
+      "output_sha256": {
+        "f16-0": "2422bf745682599dbba871facc6040e742be2e59f85d272e3302dfef5491dab5",
+        "f16-2": "2422bf745682599dbba871facc6040e742be2e59f85d272e3302dfef5491dab5",
+        "q8-0": "ede39ec7d81f932379552fd23506cf8d78e3c444715bd1424b95c57ba7be23fd",
+        "q8-2": "ede39ec7d81f932379552fd23506cf8d78e3c444715bd1424b95c57ba7be23fd"
+      }
+    }
+  ]
+}

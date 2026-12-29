@@ -399,6 +399,20 @@ TTS audio behavior or SPEC default changed by this repair. Both object compiles 
 [post-timing same-shape control](docs/validation/spec-granite-attention-20261229.md#integration-red-repair-and-retained-output-regression-later-2026-12-29)
 matched all 84 retained stage files on AVX2 and VNNI. Fresh hosted gates pending.
 
+**2026-12-29 Granite 2B streamed decoder diagnostic (completed).**
+[Receipt](docs/validation/granite5-streamed-decoder-20261229.md):
+40 native blocks, fixed teacher prompt, 126,812,160/126,812,160
+bit-identical stage values and all 401,412 full-vocabulary comparisons
+across AVX2/VNNI. All four block-V/down and head F16/Q8 combinations
+pass the original teacher-logit norm/cosine thresholds on this worker;
+default runtime Q8 yields 1.00575169 in both ceilings, matching the
+earlier AVX2 1.0058, not VNNI 1.0127. Value/down Q8 raises the norm;
+protecting the head alone does not improve the margin. Keep the
+CI-GRANITE5-VNNI lane open: existing targeted same-worker full-model
+replay still required, followed by separate value/down precision
+diagnostics if reproduced. No production change, new hosted job,
+or weights/activations redistributed.
+
 **2026-12-29 TurboCTC CPU depthwise follow-up (diagnostic).** The existing
 channels-first direct ggml depthwise path matches an independent numeric
 reference in 120 shape/thread cases and runs 6.7–28.8x faster in isolated
