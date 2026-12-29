@@ -3,6 +3,7 @@
 // Single sequence, Q8_0, CPU. No dependency on the external reference runtime.
 #include "granite.h"
 #include "decode.h"
+#include "depthwise.h"
 #include "frontend.h"
 
 #include "core/gguf_loader.h"
@@ -37,7 +38,8 @@ struct Model {
     // gallocr may reuse a previous reservation based on graph sizes, not
     // output flags or topology. Keep one bounded timed reservation per
     // layout and invalidate it on shape changes. Inspection is isolated.
-    Arena timed_arenas[2] = {{nullptr, ggml_gallocr_free}, {nullptr, ggml_gallocr_free}};
+    Arena timed_arenas[4] = {{nullptr, ggml_gallocr_free}, {nullptr, ggml_gallocr_free},
+                             {nullptr, ggml_gallocr_free}, {nullptr, ggml_gallocr_free}};
     int timed_frames = 0;
     struct Weights {
         core_gguf::WeightLoad load;
@@ -100,13 +102,21 @@ struct Encoder {
     std::vector<std::pair<std::string, Tensor>> stages;
     const char* dump;
     const bool padded_attention;
+    const bool direct_depthwise;
 
     static bool padded_attention_requested() {
         const char* value = std::getenv("CRISPASR_SPEC_GRANITE_PADDED_ATTENTION");
         return value && std::strcmp(value, "1") == 0;
     }
 
-    Encoder(Model& m, const char* directory) : model(m), dump(directory), padded_attention(padded_attention_requested()) {
+    static bool direct_depthwise_requested() {
+        const char* value = std::getenv("CRISPASR_SPEC_GRANITE_DIRECT_DW");
+        return value && std::strcmp(value, "1") == 0;
+    }
+
+    Encoder(Model& m, const char* directory)
+        : model(m), dump(directory), padded_attention(padded_attention_requested()),
+          direct_depthwise(direct_depthwise_requested()) {
         if (!ctx)
             throw std::bad_alloc();
     }
@@ -240,11 +250,7 @@ struct Encoder {
         auto gate = ggml_view_2d(ctx, up, channels, frames, up->nb[1], channels * sizeof(float));
         auto glu = ggml_mul(ctx, ggml_cont(ctx, signal), ggml_sigmoid(ctx, ggml_cont(ctx, gate)));
         auto kernel = model.get(prefix + "depthwise.weight", 7, 1, channels);
-        auto conv = ggml_conv_1d_dw(ctx, kernel, ggml_cont(ctx, ggml_transpose(ctx, glu)), stride, 3, 1);
-        conv = ggml_cont(ctx, ggml_transpose(ctx, conv));
-        // A stride-2 depthwise convolution rounds up. The residual uses
-        // complete frame pairs, so omit the final convolution row if odd.
-        conv = ggml_view_2d(ctx, conv, channels, out_frames, conv->nb[1], 0);
+        auto conv = granite5::depthwise(ctx, kernel, glu, stride, direct_depthwise);
         auto bn = [&](const char* suffix) { return model.get(prefix + "bn." + suffix, channels); };
         auto sigma = ggml_sqrt(ctx, ggml_add(ctx, bn("running_var"), epsilon));
         auto scale = ggml_div(ctx, bn("weight"), sigma);
@@ -291,8 +297,8 @@ struct Encoder {
         auto graph = ggml_new_graph_custom(ctx, nodes, false);
         ggml_build_forward_expand(graph, logits);
         Arena inspect_arena{nullptr, ggml_gallocr_free};
-        const int frames = input->ne[1], layout = padded_attention ? 1 : 0;
-        // Release both prior-shape reservations before a different shape's
+        const int frames = input->ne[1], layout = (padded_attention ? 1 : 0) + (direct_depthwise ? 2 : 0);
+        // Release all prior-shape reservations before a different shape's
         // inspection or timing. Never retain two shapes plus the dump arena.
         if (model.timed_frames != frames) {
             for (auto& cached : model.timed_arenas) cached.reset();

@@ -31,3 +31,8 @@ add_test(NAME granite-frontend COMMAND test-granite-frontend)
 add_executable(spec-granite-isa-probe isa_probe.cpp)
 target_include_directories(spec-granite-isa-probe PRIVATE "${GGML_SOURCE}/src")
 target_link_libraries(spec-granite-isa-probe PRIVATE ggml)
+
+add_executable(test-granite-depthwise test-depthwise.cpp)
+target_include_directories(test-granite-depthwise PRIVATE "${ROOT}/src")
+target_link_libraries(test-granite-depthwise PRIVATE ggml)
+add_test(NAME granite-depthwise COMMAND test-granite-depthwise)

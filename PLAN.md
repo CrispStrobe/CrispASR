@@ -393,6 +393,18 @@ TTS audio behavior or SPEC default changed by this repair. Both object compiles 
 [post-timing same-shape control](docs/validation/spec-granite-attention-20261229.md#integration-red-repair-and-retained-output-regression-later-2026-12-29)
 matched all 84 retained stage files on AVX2 and VNNI. Fresh hosted gates pending.
 
+**2026-12-29 TurboCTC CPU depthwise follow-up (diagnostic).** The existing
+channels-first direct ggml depthwise path matches an independent numeric
+reference in 120 shape/thread cases and runs 6.7–28.8x faster in isolated
+2048-channel synthetic convolution. Native 470M unpacked EN/DE crops pass
+126 calibrated stage comparisons, exact CTC IDs/text and all 828
+post-timing retained stage files across AVX2/VNNI ceilings, but all six
+paired latency ratios fail to establish a win. Packed model attempts
+were killed (exit 137). [Receipt](docs/validation/spec-granite-depthwise-20261229.md).
+Keep the candidate off by default; require a packed resident A/B and then
+independent reference/target gates before any acceleration claim. Pending
+#809 exact head and 2B autoregressive model gate remain unchanged.
+
 **2026-12-29 follow-up (claimed).** Separate the fixed-input Granite Speech 5.0
 ISA discrepancy from TurboCTC draft performance. First isolate quantized
 matmul/activation rounding on the actual AVX2 and VNNI dispatch paths, then

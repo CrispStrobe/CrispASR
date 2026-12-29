@@ -101,3 +101,22 @@ fixed-input results and compare both ISA paths without doubling build jobs.
 For debugging only, `CRISPASR_GGUF_REPACK=0` disables the shared loader's packing.
 It affects the target as well, so use the initial unpacked draft build with the
 same target probe to isolate the effect of the draft loader.
+
+## Experimental direct depthwise path (2026-12-29)
+
+The optional `CRISPASR_SPEC_GRANITE_DIRECT_DW=1` uses the existing
+channels-first direct F32 convolution; the default remains transpose/im2col.
+It is not a qualified acceleration. The isolated model-free benchmark is
+`native-build/test-granite-depthwise --benchmark`; CTest covers the
+independent numerical reference, odd lengths and stride two.
+
+For one local same-resident-model A/B (no extra CI job), use
+`depthwise_ab.py --help` and the same pinned model/German inputs as
+`attention_ab.py`. Supply the standalone ISA probe plus library paths and
+one real ISA ceiling at a time; the two runs use otherwise identical build
+and input pins. By default all eight clips include identical-shape EN/DE
+crops, window-boundary crops, and full recordings. `--clips` deliberately
+narrows coverage. `--unpacked` and `--timing-only` are explicitly diagnostic,
+not packed stage qualification. No mode or timing ratio is accepted as
+production parity. Results and blocked packed trials are recorded in the
+[depthwise receipt](../../docs/validation/spec-granite-depthwise-20261229.md).
