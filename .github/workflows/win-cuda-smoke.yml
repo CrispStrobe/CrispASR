@@ -7,9 +7,6 @@
 name: Windows CUDA Smoke
 
 on:
-  # One-off verification branch; this trigger is not part of PR #814.
-  push:
-    branches: ['verify/767-cuda124-portability']
   workflow_dispatch:
     inputs:
       arch:
@@ -39,10 +36,10 @@ jobs:
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory
           Get-CimInstance Win32_Processor | Select-Object Name,LoadPercentage
-      - name: Install CUDA Toolkit ${{ inputs.toolkit || '12.4.0' }}
+      - name: Install CUDA Toolkit ${{ inputs.toolkit }}
         uses: Jimver/cuda-toolkit@v0.2.35
         with:
-          cuda: ${{ inputs.toolkit || '12.4.0' }}
+          cuda: ${{ inputs.toolkit }}
           method: 'network'
           sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "nvrtc", "nvrtc_dev", "nvtx", "cuda_profiler_api", "visual_studio_integration"]'
       - name: Configure + compile 2 ggml-cuda kernels (verbose)
@@ -50,19 +47,19 @@ jobs:
         run: |
           for /f "tokens=*" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do set VSINSTALL=%%i
           call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat"
-          echo === ARCH: ${{ inputs.arch || '75-real' }} ===
+          echo === ARCH: ${{ inputs.arch }} ===
           cmake -S . -B build -G Ninja ^
             -DCMAKE_BUILD_TYPE=Release ^
             -DGGML_CUDA=ON ^
             -C cmake/redistributable-avx2.cmake ^
-            -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.arch || '75-real' }}" ^
+            -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.arch }}" ^
             -DCRISPASR_OPUS_FETCH=ON || exit /b 1
           echo === compiling ggml-cpu + 2 CUDA kernels (verbose shows compiler commands) ===
           cmake --build build --verbose -- ^
             ggml-cpu ^
             ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/acc.cu.obj ^
             ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/add-id.cu.obj || exit /b 1
-          echo === WIN_CUDA_SMOKE_OK arch='${{ inputs.arch || '75-real' }}' ===
+          echo === WIN_CUDA_SMOKE_OK arch='${{ inputs.arch }}' ===
 
       - name: Verify compiled CPU baseline
         shell: pwsh
@@ -70,16 +67,6 @@ jobs:
           python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/ggml-cpu.dll
           if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
 
-      - name: Retain CPU portability evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cpu-portability-cuda124
-          path: |
-            build/bin/ggml-cpu.dll
-            build/CMakeCache.txt
-          retention-days: 7
-          if-no-files-found: warn
 
   mmq-package:
     if: ${{ inputs.package_mmq_pair }}
