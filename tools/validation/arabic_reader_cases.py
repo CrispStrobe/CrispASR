@@ -86,12 +86,11 @@ def speech_groups(jsonl_bytes):
     return groups
 
 
-def speech_cases(jsonl_bytes):
-    cases = []
+def speech_panels(jsonl_bytes):
+    panels = {'pilot': [], 'same_criteria': [], 'broader': []}
     for text, rows in speech_groups(jsonl_bytes).items():
         transcripts = {row['transcription'] for row in rows}
-        if not (4 <= len(words(text)) <= 8 and len(transcripts) >= 2
-                and len({row['speaker_id'] for row in rows}) >= 3):
+        if not words(text) or len({row['speaker_id'] for row in rows}) < 3:
             continue
         references = [mark_rows(item) for item in transcripts]
         gold = []
@@ -100,12 +99,30 @@ def speech_cases(jsonl_bytes):
                 if signs[0] and all(current == signs[0] for current in signs):
                     scope = 'final' if letter == len(readings[0]) - 1 else 'internal'
                     gold.append((word, letter, signs[0], scope))
-        if {scope for _, _, _, scope in gold} == {'internal', 'final'}:
-            cases.append((str(rows[0]['row']), text, gold))
-        if len(cases) == 8:
-            break
-    require(len(cases) == 8, 'Expected eight preselected speech agreement cases')
-    return cases
+        panel = 'broader'
+        if (4 <= len(words(text)) <= 8 and len(transcripts) >= 2
+                and {scope for _, _, _, scope in gold} == {'internal', 'final'}):
+            panel = 'pilot' if len(panels['pilot']) < 8 else 'same_criteria'
+        panels[panel].append((str(rows[0]['row']), text, gold))
+    require(len(panels['pilot']) == 8, 'Expected eight preselected speech agreement cases')
+    return panels
+
+
+def speech_cases(jsonl_bytes):
+    return speech_panels(jsonl_bytes)['pilot']
+
+
+def exact_speech_words(rows, methods):
+    """Keep only marked words identical across every aligned transcript after NFC."""
+    references = [words(row['transcription']) for row in rows]
+    outputs = {name: words(value) for name, value in methods.items()}
+    require(all(len(row) == len(references[0]) for row in outputs.values()), 'Word count changed')
+    gold = {i: group[0] for i, group in enumerate(zip(*references, strict=True))
+            if len(set(group)) == 1 and MARKS.search(group[0])}
+    hits = {name: {i for i, expected in gold.items() if row[i] == expected} for name, row in outputs.items()}
+    before, after = hits['ichkil'], hits['suggestions_preview']
+    return {'total': len(gold), 'hits': {name: len(indices) for name, indices in hits.items()},
+            'fixes': sorted(after - before), 'regressions': sorted(before - after)}
 
 
 def grammar_cases():

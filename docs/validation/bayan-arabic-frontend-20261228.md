@@ -449,6 +449,47 @@ python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-k
 python3 -B -m unittest discover -s tools/validation -p 'test_arabic_reader_*.py'
 ```
 
+### Additional Nahw prompts
+
+On 29 December 2026, version 3 of the same offline Kaggle CPU kernel
+passed the native contract and evaluated the remaining 123 prompts
+with at least three aligned speakers. It excluded the eight original
+prompts before inference. The 53 matching prompts have four to eight
+words, multiple distinct transcriptions and agreed marks at both internal
+and final positions. The other 70 meet the speaker requirement but fall
+outside at least one of those conditions.
+
+| Prompts | Measure | Ichkil | Crisp Tashkeel | Ichkil accepting all offers |
+|---|---|---:|---:|---:|
+| 53 matching | Exact marked words | 104/174 | 85/174 | 103/174 |
+| | Internal positions | 532/541 | 471/541 | 531/541 |
+| | Final positions | 122/141 | 111/141 | 120/141 |
+| 70 broader | Exact marked words | 82/151 | 58/151 | 76/151 |
+| | Internal positions | 476/494 | 409/494 | 471/494 |
+| | Final positions | 99/107 | 86/107 | 97/107 |
+
+Exact agreement requires identical NFC word readings across every aligned
+transcript and at least one supplied sign. Extra marks can break that
+agreement while still recovering every supplied sign. A transcript can
+be partially marked. These counts describe the transcripts and cannot
+establish pronunciation quality or grammatical correctness.
+
+Of 27 offers, 10 lacked a unanimous word reference and six missed it
+with both readings. The matching set had two corrections and three
+regressions. The broader set had zero corrections and six regressions.
+Across the two sets, the two corrections were لَسْتَ → لَسْتُ and
+تَكَلَّمَ → تَكَلَّمْ. On agreed positions, accepting all offers fixed
+four and spoiled 14. Keep Ichkil preferred and the panel on hold.
+
+The [native receipt](arabic-reader-kaggle-v3-20261229.json) has SHA-256
+`df4de391faec81a6c78e5c9455aff220aa490f456dbc4f6f730c793a43c3162d`.
+All six input hashes, source revisions and CPU settings match v2.
+Set `FOLLOWUP = True` in the Kaggle template and embed the reader and
+remote modules as above. The submitted script SHA-256 was
+`ae4e00f85e3e30580ee553543dc52a21a9b419cd058b382b2a13e20869ed5ca2`.
+Run the offline review with this receipt and the same pinned Nahw file
+to check each offered word. No Folio, GPU or training job ran here.
+
 ### Folio integration gate
 
 The [networked worker](../../tools/validation/arabic_second_opinion_remote.py)

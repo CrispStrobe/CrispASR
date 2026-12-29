@@ -1,5 +1,9 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
+  found two exact word corrections and nine regressions across 123
+  additional prompts. Keep the selector experimental. Require separate
+  reviewed evidence for any future selection rule.
 - Collect independent Arabic readings using the [blind review form](docs/validation/bayan-arabic-frontend-20261228.md#blind-review-of-the-nine-offers).
   Keep decisions separate from speech agreement and training.
 - [Kaggle v2](docs/validation/bayan-arabic-frontend-20261228.md#kaggle-v2-and-whole-word-agreement)

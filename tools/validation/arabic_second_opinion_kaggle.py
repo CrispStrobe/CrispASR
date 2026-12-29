@@ -23,6 +23,7 @@ SOURCE = 'ab59f40cc0e70d8100cea07c18d3c5cf1e30d556'
 GGML = '1954f130d2ba20a40cd026b321edb61603b67906'
 READER_TEXT = None
 CONTRACT_TEXT = None
+FOLLOWUP = False
 
 # Thin entry point for the standalone library. The source-owned parser,
 # inference, selector and JSON code compile directly from the pinned input.
@@ -122,15 +123,19 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
     secondary = mount / 'arabic-q8_0.gguf'
     contract = load('native_contract', CONTRACT_TEXT)
     reader = load('reader_cases', READER_TEXT)
-    probes = contract.operators(cli, baseline, secondary)
+    speech = (mount / 'nahw.jsonl').read_bytes()
+    panels = reader.speech_panels(speech)
+    groups = reader.speech_groups(speech)
+    probes = [] if FOLLOWUP else contract.operators(cli, baseline, secondary)
     controls = []
-    for ref, text in reader.qatr_passages((mount / 'qatr.csv').read_bytes()).items():
+    passages = {} if FOLLOWUP else reader.qatr_passages((mount / 'qatr.csv').read_bytes())
+    for ref, text in passages.items():
         one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
         protection = reader.protection_control(ref, text, {'ichkil': one['text'], 'tashkeel': two['text']})
         offered = reader.offered_readings(text, marked)
         controls.append({'ref': ref, **protection, 'suggestions': len(offered), 'offered': offered})
-    domains = {'grammar_fixture': reader.grammar_cases(),
-               'speech_agreement': reader.speech_cases((mount / 'nahw.jsonl').read_bytes())}
+    pilot = panels.pop('pilot')
+    domains = panels if FOLLOWUP else {'grammar_fixture': reader.grammar_cases(), 'speech_agreement': pilot}
     comparison = {}
     for domain, cases in domains.items():
         results = []
@@ -140,14 +145,17 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
             offered = reader.offered_readings(text, marked, gold)
             effect, changes = reader.suggestion_effect(text, one['text'], preview, gold)
             methods = {'ichkil': one['text'], 'tashkeel': two['text'], 'suggestions_preview': preview}
+            extra = {'exact': reader.exact_speech_words(groups[text], methods)} if FOLLOWUP else {}
             results.append({'ref': ref, 'suggestions': len(offered), 'offered': offered,
                             'scores': {name: reader.scores(text, value, gold) for name, value in methods.items()},
-                            'suggestion_effect': effect, 'scored_mark_changes': changes})
+                            'suggestion_effect': effect, 'scored_mark_changes': changes, **extra})
         comparison[domain] = results
     receipt = {'source': SOURCE, 'ggml': GGML, 'inputs': EXPECTED, 'probes': probes, 'qatr': controls,
                'comparison': comparison, 'scope': 'Standalone native dispatch and real models. Full CLI and Folio are separate.'}
+    if FOLLOWUP:
+        receipt['excluded_pilot'] = [ref for ref, _, _ in pilot]
     (output / 'arabic-reader-native.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
-    print(json.dumps(receipt, ensure_ascii=False), flush=True)
+    print({name: len(rows) for name, rows in comparison.items()}, flush=True)
 
 
 if __name__ == '__main__':

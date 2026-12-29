@@ -10,6 +10,16 @@ from arabic_reader_cases import (mark_preservation, offered_readings, protection
 
 
 class ArabicReaderEvidenceTests(unittest.TestCase):
+    def test_exact_consensus_excludes_disagreements_and_unmarked_words(self):
+        rows = [{'transcription': 'رَدَّ عَلَم في وَجَدَ'}, {'transcription': 'رَدَّ عِلْم في وَجَدَ'}]
+        methods = {'ichkil': 'رَدَّ عَلَم في وُجِدَ', 'tashkeel': 'رُدَّ عِلْم في وَجَدَ',
+                   'suggestions_preview': 'رُدَّ عَلَم في وَجَدَ'}
+        result = reader.exact_speech_words(rows, methods)
+        self.assertEqual(result['total'], 2)
+        self.assertEqual(result['hits'], dict.fromkeys(methods, 1))
+        self.assertEqual(result['fixes'], [3])
+        self.assertEqual(result['regressions'], [0])
+
     def test_offline_export_receipt_matches_earlier_word_counts(self):
         docs = Path(__file__).resolve().parents[2] / 'docs' / 'validation'
         earlier = json.loads((docs / 'arabic-reader-prose-20261228.json').read_text())
